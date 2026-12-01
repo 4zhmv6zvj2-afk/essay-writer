@@ -386,35 +386,30 @@ def test_session_calls_ignore_catalog_text():
     assert void is None and warning == "GetDynamicTools"
 
 
-def test_source_stages_use_scoped_approval_and_more_turns():
-    source = record_run.stage_args("4a", "stay on the brief")
-    short = record_run.stage_args("2", "stay on the brief")
+def test_source_stages_use_the_operator_rules(tmp_path):
+    """The probe and every stage share one rule list. File tools stay denied."""
+    home = tmp_path.resolve()
+    source = record_run.stage_args("4a", "stay on the brief", home=home)
+    short = record_run.stage_args("2", "stay on the brief", home=home)
+    probe = record_run.stage_args("probe", "List the groups", home=home, turns="2")
+    rules = record_run.session_rules(home)
+    assert source[: len(rules)] == short[: len(rules)] == probe[: len(rules)] == rules
     assert source[source.index("--max-turns") + 1] == "120"
     assert short[short.index("--max-turns") + 1] == "60"
+    allows = [source[i + 1] for i, flag in enumerate(source) if flag == "--allow"]
+    denies = [source[i + 1] for i, flag in enumerate(source) if flag == "--deny"]
+    assert allows == ["MCPTool(essay-writer__*)", "MCPTool(essay-reviewer__*)"]
+    for rule in ("MCPTool(user-*)", "MCPTool(cursor__*)", "Bash", "WebFetch", "WebSearch", "Write", "Edit"):
+        assert rule in denies
+    assert f"Read({home}/**)" in denies
+    assert f"Read({ROOT.resolve()}/**)" in denies
+    assert f"Read({Path.home().resolve()}/**)" in denies
+    assert "Read(/cursor/**)" in denies
     assert "--always-approve" not in source
     assert "--permission-mode" in source and "dontAsk" in source
-    assert "MCPTool(essay-writer__*)" in source and "MCPTool(user-*)" in source
+    assert "--no-subagents" in source and "--no-memory" in source
     assert "Execute" in " ".join(source) and "SendFeedback" in " ".join(source)
     assert "Never set or export" in source[-1]
-
-
-def test_search_keys_stay_off_disk_and_out_of_grok(tmp_path):
-    """The value reaches the essay server through memory, not a file or grok's env."""
-    value = _PARENT["CONSENSUS_API_KEY"]
-    door = record_run.KeyDoor({"CONSENSUS_API_KEY": value})
-    try:
-        body = record_run.write_key_wrapper(tmp_path, door).read_text(encoding="utf-8")
-        assert value not in body and value[-4:] not in body
-        assert door.fetch()["CONSENSUS_API_KEY"] == value
-    finally:
-        door.close()
-    toml = record_run.mcp_toml(tmp_path)
-    assert value not in toml and value[-4:] not in toml
-    assert "shared_daemon = false" in toml and "managed_mcps" in toml
-    assert "consensus-value" not in toml
-    line = record_run.rotation_line("CONSENSUS_API_KEY")
-    assert line == "CONSENSUS_API_KEY must be rotated"
-    assert record_run.key_leak(f"seen {value[-4:]}", {"CONSENSUS_API_KEY": value}) == "CONSENSUS_API_KEY"
 
 
 def _quoted(stage: str = "4a") -> str:

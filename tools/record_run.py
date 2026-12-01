@@ -6,14 +6,10 @@ import argparse
 import json
 import os
 import re
-import secrets
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
-import threading
-import time
 import uuid
 from collections.abc import Mapping
 from pathlib import Path
@@ -39,7 +35,6 @@ _TEXT_SUFFIXES = {".json", ".md", ".txt"}
 _COPY_SUFFIXES = _TEXT_SUFFIXES | {".docx"}
 _SKIP_NAMES = {"setup.secrets.json"}
 _LOG_KEYS = ("XAI_API_KEY", "CONSENSUS_API_KEY", "OPENALEX_API_KEY", "ESSAY_WRITER_UNPAYWALL_EMAIL")
-_SEARCH_KEYS = ("CONSENSUS_API_KEY", "OPENALEX_API_KEY")
 _PASS = ("ESSAY_WRITER_TRUSTED_EGRESS", "ESSAY_WRITER_UNPAYWALL_EMAIL")
 _PROXY = (
     "http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY",
@@ -162,17 +157,6 @@ def redact(text: str, env: Mapping[str, str]) -> str:
     return cleaned
 
 
-def rotation_line(name: str) -> str:
-    return f"{name} must be rotated"
-
-
-def key_leak(text: str, keys: Mapping[str, str]) -> str | None:
-    for name, value in keys.items():
-        if value and (value in text or (len(value) >= 4 and value[-4:] in text)):
-            return name
-    return None
-
-
 def render_run_log(facts: Mapping[str, object], env: Mapping[str, str]) -> str:
     sources = facts.get("mcp_sources")
     listed = ", ".join(sources) if isinstance(sources, list) and sources else "(none)"
@@ -191,9 +175,6 @@ def render_run_log(facts: Mapping[str, object], env: Mapping[str, str]) -> str:
     warning = facts.get("warning")
     if isinstance(warning, str) and warning:
         lines.append(f"warning: {warning}")
-    rotate = facts.get("rotate")
-    if isinstance(rotate, list):
-        lines.extend(rotation_line(str(name)) for name in rotate)
     return redact("\n".join(lines) + "\n", env)
 
 
@@ -250,80 +231,10 @@ def child_env(parent: Mapping[str, str], home: Path) -> dict[str, str]:
     return env
 
 
-def _held_keys(env: Mapping[str, str]) -> dict[str, str]:
-    return {name: env[name] for name in _SEARCH_KEYS if env.get(name, "").strip()}
-
-
-class KeyDoor:
-
-    def __init__(self, keys: Mapping[str, str]) -> None:
-        self._keys = {name: value for name, value in keys.items() if value}
-        self.token = secrets.token_hex(16)
-        while any(value[-4:] in self.token for value in self._keys.values() if len(value) >= 4):
-            self.token = secrets.token_hex(16)
-        self._open = True
-        self._sock = socket.socket()
-        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._sock.bind(("127.0.0.1", 0))
-        self.port = self._sock.getsockname()[1]
-        self._sock.listen(8)
-        self._sock.settimeout(0.2)
-        self._thread = threading.Thread(target=self._serve, daemon=True)
-        self._thread.start()
-
-    def _serve(self) -> None:
-        while self._open:
-            try:
-                conn, _addr = self._sock.accept()
-            except TimeoutError:
-                continue
-            except OSError:
-                return
-            with conn:
-                token = conn.recv(128).decode(errors="replace")
-                body = self._keys if token == self.token else {}
-                conn.sendall(json.dumps(body).encode())
-
-    def fetch(self) -> dict[str, str]:
-        last: Exception = OSError("closed")
-        for _ in range(20):
-            try:
-                with socket.create_connection(("127.0.0.1", self.port), 1) as conn:
-                    conn.sendall(self.token.encode())
-                    return json.loads(conn.recv(65536).decode() or "{}")
-            except OSError as exc:
-                last = exc
-                time.sleep(0.05)
-        raise last
-
-    def close(self) -> None:
-        self._open = False
-        self._sock.close()
-
-
-def write_key_wrapper(student: Path, door: KeyDoor) -> Path:
-    path = student / ".bin" / "essay-writer"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        "#!/usr/bin/env python3\n"
-        "import json, os, socket, sys\n"
-        f"_s = socket.create_connection(('127.0.0.1', {door.port}))\n"
-        f"_s.sendall({door.token!r}.encode())\n"
-        "os.environ.update(json.loads(_s.recv(65536).decode() or '{}'))\n"
-        "_s.close()\n"
-        f"os.environ['PYTHONPATH'] = {str(_SRC)!r}\n"
-        f"os.environ['ESSAY_WRITER_ROOT'] = {str(student)!r}\n"
-        "os.execv(sys.executable, [sys.executable, '-m', 'essay_writer', *sys.argv[1:]])\n",
-        encoding="utf-8",
-    )
-    path.chmod(0o700)
-    return path
-
-
-def _servers(student: Path, writer: Path) -> str:
+def _servers(student: Path) -> str:
     blocks = []
     specs = (
-        ("essay-writer", str(writer), []),
+        ("essay-writer", sys.executable, ["-m", "essay_writer"]),
         ("essay-reviewer", sys.executable, ["-m", "essay_writer", "--reviewer"]),
     )
     for name, command, args in specs:
@@ -344,7 +255,7 @@ def _servers(student: Path, writer: Path) -> str:
 
 
 def mcp_toml(student: Path) -> str:
-    return _ISOLATION + "\n" + _servers(student, student / ".bin" / "essay-writer")
+    return _ISOLATION + "\n" + _servers(student)
 
 
 def writer_tools() -> frozenset[str]:
@@ -484,10 +395,44 @@ def saw_essay_call(text: str) -> bool:
     )
 
 
+def session_rules(home: Path) -> list[str]:
+    """Rules for the probe and every stage. No stage allows Bash, Read, Write, Edit, or Grep.
+
+    essay-writer and essay-reviewer write the temporary student folder. A file-tool
+    allow is not added for any stage.
+    """
+    denies = [
+        "MCPTool(user-*)", "MCPTool(cursor__*)", "Bash", "WebFetch", "WebSearch", "Write", "Edit",
+    ]
+    folders: list[str] = []
+    for folder in (
+        str(home.expanduser().resolve()),
+        str(_ROOT),
+        str(Path.home().resolve()),
+        "/cursor",
+    ):
+        if folder not in folders:
+            folders.append(folder)
+    denies.extend(f"Read({folder}/**)" for folder in folders)
+    args = [
+        "--permission-mode", "dontAsk",
+        "--allow", "MCPTool(essay-writer__*)",
+        "--allow", "MCPTool(essay-reviewer__*)",
+    ]
+    for rule in denies:
+        args.extend(["--deny", rule])
+    args.extend([
+        "--disallowed-tools", _DISALLOWED,
+        "--no-memory", "--no-subagents", "--disable-web-search", "--no-auto-update",
+    ])
+    return args
+
+
 def stage_args(
     stage: str,
     prompt: str,
     *,
+    home: Path,
     turns: str | None = None,
     cwd: str | None = None,
     session: str | None = None,
@@ -496,15 +441,7 @@ def stage_args(
     text = prompt
     if "Never set or export" not in text:
         text += " Never set or export an ESSAY_WRITER_ variable."
-    args = [
-        "--permission-mode", "dontAsk",
-        "--allow", "MCPTool(essay-writer__*)", "--allow", "MCPTool(essay-reviewer__*)",
-        "--allow", "Read", "--allow", "Write", "--allow", "Edit",
-        "--allow", "Grep", "--allow", "Bash",
-        "--deny", "MCPTool(user-*)", "--disallowed-tools", _DISALLOWED,
-        "--no-memory", "--no-auto-update", "--disable-web-search",
-        "--max-turns", limit, "--output-format", "json",
-    ]
+    args = [*session_rules(home), "--max-turns", limit, "--output-format", "json"]
     if cwd:
         args[0:0] = ["--cwd", cwd]
     if session:
@@ -754,10 +691,7 @@ def _save_stage(dest: Path, stage: str, judged: Mapping[str, object]) -> None:
     print(f"wrote {path}", flush=True)
 
 
-def _copy_tree(
-    student: Path, dest: Path, env: Mapping[str, str], leaks: list[str] | None = None
-) -> None:
-    keys = _held_keys(env)
+def _copy_tree(student: Path, dest: Path, env: Mapping[str, str]) -> None:
     for path in sorted(student.rglob("*")):
         if not path.is_file():
             continue
@@ -775,9 +709,6 @@ def _copy_tree(
         target.parent.mkdir(parents=True, exist_ok=True)
         if path.suffix.casefold() in _TEXT_SUFFIXES:
             text = path.read_text(encoding="utf-8", errors="replace")
-            found = key_leak(text, keys)
-            if leaks is not None and found and found not in leaks:
-                leaks.append(found)
             target.write_text(redact(scrub(text, student), env), encoding="utf-8")
         else:
             target.write_bytes(path.read_bytes())
@@ -798,19 +729,6 @@ def _scan_dir(root: Path) -> tuple[str | None, str | None]:
     return void, warning
 
 
-def _leak_dir(root: Path, keys: Mapping[str, str]) -> list[str]:
-    names: list[str] = []
-    if not root.is_dir():
-        return names
-    for path in root.rglob("*"):
-        if not path.is_file():
-            continue
-        found = key_leak(path.read_text(encoding="utf-8", errors="ignore"), keys)
-        if found and found not in names:
-            names.append(found)
-    return names
-
-
 def _enable(binary: Path, env: Mapping[str, str], name: str) -> dict[str, object]:
     try:
         code, _text = _run([str(binary), "mcp", "enable", name], env, 30)
@@ -825,7 +743,6 @@ def _prepare(
     home: Path,
     env: dict[str, str],
     binary: Path,
-    door: KeyDoor,
 ) -> str | None:
     env["ESSAY_WRITER_ROOT"] = str(student)
     os.environ["ESSAY_WRITER_ROOT"] = str(student)
@@ -852,9 +769,8 @@ def _prepare(
         include_user=True,
         enable=lambda name: _enable(binary, clean, name),
     )
-    writer = write_key_wrapper(student, door)
     (home / "config.toml").write_text(mcp_toml(student), encoding="utf-8")
-    (student / ".grok" / "config.toml").write_text(_servers(student, writer), encoding="utf-8")
+    (student / ".grok" / "config.toml").write_text(_servers(student), encoding="utf-8")
     return None
 
 
@@ -867,11 +783,12 @@ def _host_error(output: str, code: int) -> str | None:
 
 
 def _run_stages(
-    binary: Path, student: Path, env: Mapping[str, str], dest: Path
+    binary: Path, student: Path, env: Mapping[str, str], dest: Path, home: Path
 ) -> tuple[str | None, str | None]:
     probe = stage_args(
         "probe",
         _PROBE_PROMPT,
+        home=home,
         turns="2",
         cwd=str(student),
         session=str(uuid.uuid4()),
@@ -894,6 +811,7 @@ def _run_stages(
         args = stage_args(
             stage,
             _STAGE_PROMPT.format(stage=stage),
+            home=home,
             cwd=str(student),
             session=str(uuid.uuid4()),
         )
@@ -941,11 +859,8 @@ def _record_brief(
     brief_facts = dict(facts)
     brief_facts["brief"] = brief.stem
     clean = child_env(env, home)
-    keys = _held_keys(env)
-    door = KeyDoor(keys)
     stopped: str | None = None
     failed: str | None = None
-    leaks: list[str] = []
     void = None
     warning = None
     student: Path | None = None
@@ -954,31 +869,21 @@ def _record_brief(
             student = Path(temporary) / "student"
             student.mkdir()
             try:
-                prepared = _prepare(student, brief, home, env, binary, door)
+                prepared = _prepare(student, brief, home, env, binary)
                 if prepared is None:
-                    stopped, failed = _run_stages(binary, student, clean, dest)
+                    stopped, failed = _run_stages(binary, student, clean, dest, home)
                 else:
                     gate = gate_refusal(prepared)
                     stopped, failed = (gate, None) if gate else (None, prepared)
             finally:
-                _copy_tree(student, dest, env, leaks)
+                _copy_tree(student, dest, env)
                 for folder in (home / "sessions", home / "logs"):
                     found, warn = _scan_dir(folder)
                     void = void or found
                     warning = warning or warn
-                for folder in (home / "sessions", home / "logs", dest):
-                    for name in _leak_dir(folder, keys):
-                        if name not in leaks:
-                            leaks.append(name)
     except Exception as exc:
         stopped, failed = None, f"{exc}\n"
-    finally:
-        door.close()
-    if leaks:
-        failed = "".join(rotation_line(name) + "\n" for name in leaks)
-        stopped = None
-        brief_facts["rotate"] = leaks
-    elif void:
+    if void:
         failed = f"The session called {void}.\n"
         stopped = None
     if warning:
@@ -993,10 +898,12 @@ def _record_brief(
     return 0 if stopped is None or gate_refusal(stopped) else 1
 
 
-def _model_accepted(binary: Path, env: Mapping[str, str], model: str, effort: str | None) -> bool:
+def _model_accepted(
+    binary: Path, env: Mapping[str, str], home: Path, model: str, effort: str | None
+) -> bool:
     command = [
-        str(binary), "--model", model, "--no-auto-update", "--no-memory",
-        "--disable-web-search", "--max-turns", "1", "--output-format", "json",
+        str(binary), "--model", model, *session_rules(home),
+        "--max-turns", "1", "--output-format", "json",
         "-p", "Reply with the single word ready.",
     ]
     if effort:
@@ -1053,8 +960,8 @@ def main(argv: list[str] | None = None) -> int:
             _code, inspect_text = _run([str(binary), "inspect"], env, 60)
         except (OSError, subprocess.TimeoutExpired):
             inspect_text = ""
-    effort_ok = _model_accepted(binary, env, "grok-4.7", "high")
-    high_ok = _model_accepted(binary, env, "grok-4.7-high", None)
+    effort_ok = _model_accepted(binary, env, home, "grok-4.7", "high")
+    high_ok = _model_accepted(binary, env, home, "grok-4.7-high", None)
     facts: dict[str, object] = {
         "version": version_line,
         "mcp_sources": mcp_sources(inspect_text),
