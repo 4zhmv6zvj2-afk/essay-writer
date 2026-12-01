@@ -1,9 +1,8 @@
 """Record one run of the essay tool on each brief in tests/fixtures.
 
-The host is the grok program, version 2. Pass the grok home and the output
-folder. Downloaded paper files are not copied. Each one is replaced by its
-sha256 and the printed pages the tool already reads. A refusal is saved when
-a step stops.
+Pass the grok 2 home and the output folder. A gate stop is refusal.txt.
+A grok or script failure is error.txt and a non-zero exit. Downloaded papers
+are not copied.
 """
 
 from __future__ import annotations
@@ -98,7 +97,7 @@ def save_paper(path: Path, dest: Path) -> Path:
         target = dest / "papers" / f"{path.parent.name}-{path.name}.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(note, indent=2) + "\n", encoding="utf-8")
-    print(f"wrote {target}")
+    print(f"wrote {target}", flush=True)
     return target
 
 
@@ -145,18 +144,27 @@ def write_log(dest: Path, facts: Mapping[str, object], env: Mapping[str, str]) -
     dest.mkdir(parents=True, exist_ok=True)
     path = dest / "run-log.txt"
     path.write_text(render_run_log(facts, env), encoding="utf-8")
-    print(f"wrote {path}")
+    print(f"wrote {path}", flush=True)
     return path
 
 
-def save_refusal(dest: Path, text: str, env: Mapping[str, str] | None = None) -> Path:
+def save_refusal(
+    dest: Path,
+    text: str,
+    env: Mapping[str, str] | None = None,
+    name: str = "refusal.txt",
+) -> Path:
     """Store a stop as given. Secret values are removed when an environment is passed."""
     dest.mkdir(parents=True, exist_ok=True)
-    path = dest / "refusal.txt"
-    body = text if env is None else redact(text, env)
-    path.write_text(body, encoding="utf-8")
-    print(f"wrote {path}")
+    path = dest / name
+    path.write_text(text if env is None else redact(text, env), encoding="utf-8")
+    print(f"wrote {path}", flush=True)
     return path
+
+
+def save_error(dest: Path, text: str, env: Mapping[str, str] | None = None) -> Path:
+    """Store a grok or script failure. This is not a gate refusal."""
+    return save_refusal(dest, text, env, "error.txt")
 
 
 def _cursor_path(path: Path) -> bool:
@@ -185,7 +193,7 @@ def find_grok(home: Path) -> Path:
 
 
 def has_saved_memory(home: Path) -> bool:
-    for name in ("memory", "memories", "MEMORY.md"):
+    for name in ("memory", "memories", "MEMORY.md", "memory-v2"):
         path = home / name
         if path.is_file() and path.stat().st_size:
             return True
@@ -339,6 +347,21 @@ def _refusal_slice(raw: str) -> str | None:
             return failed
 
 
+_SESSION_IN_USE = re.compile(r"Session ID \S+ is already in use\.")
+
+
+def gate_refusal(text: str) -> str | None:
+    """The essay tool's own stop. A grok session error is not one."""
+    if not text or _SESSION_IN_USE.search(text):
+        return None
+    found = _refusal_slice(text)
+    if found:
+        return found
+    if "essay.product." in text:
+        return text
+    return None
+
+
 def _copy_tree(student: Path, dest: Path, env: Mapping[str, str]) -> None:
     for path in sorted(student.rglob("*")):
         if not path.is_file():
@@ -359,10 +382,13 @@ def _copy_tree(student: Path, dest: Path, env: Mapping[str, str]) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         if path.suffix.casefold() in _TEXT_SUFFIXES:
             text = path.read_text(encoding="utf-8", errors="replace")
+            # The temp folder name changes every run. Keep the saved file stable.
+            for old in sorted({str(student), str(student.resolve())}, key=len, reverse=True):
+                text = text.replace(old, "/student")
             target.write_text(redact(text, env), encoding="utf-8")
         else:
             target.write_bytes(path.read_bytes())
-        print(f"wrote {target}")
+        print(f"wrote {target}", flush=True)
 
 
 def _prepare(student: Path, brief: Path, home: Path, env: dict[str, str]) -> str | None:
@@ -415,51 +441,72 @@ def _record_brief(
     dest: Path,
     env: dict[str, str],
     facts: dict[str, object],
-) -> None:
+) -> int:
     dest.mkdir(parents=True, exist_ok=True)
     brief_facts = dict(facts)
     brief_facts["brief"] = brief.stem
-    with tempfile.TemporaryDirectory(prefix="record-run-") as temporary:
-        student = Path(temporary) / "student"
-        student.mkdir()
-        stopped = _prepare(student, brief, home, env)
-        if stopped is None:
-            child = _tool_env(student, env)
-            session = str(uuid.uuid4())
-            for stage in STAGE_ORDER:
-                launch = stage_launch(stage)
-                command = [str(binary), *launch["command"][1:]]
-                command.extend(
-                    [
-                        "--cwd",
-                        str(student),
-                        "--session-id",
-                        session,
-                        "--always-approve",
-                        "--no-memory",
-                        "--no-auto-update",
-                        "--disable-web-search",
-                        "--max-turns",
-                        "60",
-                        "--output-format",
-                        "json",
-                        "-p",
-                        _STAGE_PROMPT.format(stage=stage),
-                    ]
-                )
-                try:
-                    code, output = _run(command, child, _STAGE_TIMEOUT)
-                except subprocess.TimeoutExpired as exc:
-                    output = exc.stdout if isinstance(exc.stdout, str) else ""
-                    code = 1
-                found = _refusal_slice(output)
-                if code != 0 or found:
-                    stopped = found or output or "The step stopped.\n"
-                    break
-        if stopped:
-            save_refusal(dest, stopped, env)
-        _copy_tree(student, dest, env)
+    stopped: str | None = None
+    failed: str | None = None
+    try:
+        with tempfile.TemporaryDirectory(prefix="record-run-") as temporary:
+            student = Path(temporary) / "student"
+            student.mkdir()
+            try:
+                prepared = _prepare(student, brief, home, env)
+                if prepared is None:
+                    child = _tool_env(student, env)
+                    stopped, failed = _run_stages(binary, student, child)
+                else:
+                    gate = gate_refusal(prepared)
+                    stopped, failed = (gate, None) if gate else (None, prepared)
+            finally:
+                _copy_tree(student, dest, env)
+    except Exception as exc:
+        stopped, failed = None, f"{exc}\n"
+    if failed:
+        save_error(dest, failed, env)
+    elif stopped:
+        save_refusal(dest, stopped, env)
     write_log(dest, brief_facts, env)
+    return 1 if failed else 0
+
+
+def _run_stages(
+    binary: Path, student: Path, env: Mapping[str, str]
+) -> tuple[str | None, str | None]:
+    """Run every stage in its own grok session. Return a gate stop or a host error."""
+    for stage in STAGE_ORDER:
+        print(f"stage {stage}", flush=True)
+        command = [str(binary), *stage_launch(stage)["command"][1:]]
+        command.extend(
+            [
+                "--cwd",
+                str(student),
+                "--session-id",
+                str(uuid.uuid4()),
+                "--always-approve",
+                "--no-memory",
+                "--no-auto-update",
+                "--disable-web-search",
+                "--max-turns",
+                "60",
+                "--output-format",
+                "json",
+                "-p",
+                _STAGE_PROMPT.format(stage=stage),
+            ]
+        )
+        try:
+            code, output = _run(command, env, _STAGE_TIMEOUT)
+        except subprocess.TimeoutExpired as exc:
+            output = exc.stdout if isinstance(exc.stdout, str) else ""
+            code = 1
+        gate = gate_refusal(output)
+        if gate is None and (code != 0 or _SESSION_IN_USE.search(output)):
+            return None, output or "The step stopped.\n"
+        if gate:
+            return gate, None
+    return None, None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -508,9 +555,10 @@ def main(argv: list[str] | None = None) -> int:
         "key_variables": _key_variables(env),
         "memory": remembered,
     }
+    status = 0
     for brief in BRIEFS:
-        _record_brief(binary, home, brief, output / brief.stem, env, facts)
-    return 0
+        status |= _record_brief(binary, home, brief, output / brief.stem, env, facts)
+    return status
 
 
 if __name__ == "__main__":
