@@ -1,0 +1,33 @@
+{
+  "essay_id": "SYN6004AA-1",
+  "sources": [
+    {
+      "id": "doi:10.3390/su11041137",
+      "annotation": "Saeed and Kersten ran a systematic literature review of drivers of sustainable supply chain management, which means running the chain so environmental and social performance sit inside management rather than beside it. From 217 journal articles they extracted 1,559 driver mentions and reduced them to 40 drivers. Counted by how often the literature cited them, external drivers outnumbered internal drivers, 1,022 to 537, and market pressures (495) and regulatory pressures (323) were the most cited groups. The source shows which pressures the literature treats as most common. The report will use that count in the drivers section. It is not evidence of how any one named firm is run."
+    },
+    {
+      "id": "doi:10.1007/s11573-022-01117-5",
+      "annotation": "Siems, Seuring and Schilling reviewed 78 peer-reviewed articles from 2000 to 2020 on who takes part in sustainable supply chain management. They found that internal and external stakeholders can drive, facilitate, or inspect the practices, and that governmental and non-governmental organisations are key drivers and can also support implementation. Proactive engagement, they argue, helps the firm learn before pressure turns into a loss of reputation. The source shows roles, which is a different view from a frequency count of drivers. The report will use it in the drivers section. The authors note limits in the constructs they chose and a risk of bias inside the studies they reviewed."
+    },
+    {
+      "id": "doi:10.1371/journal.pone.0147502",
+      "annotation": "Türkay, Saraçoğlu and Arslan reworked aggregate planning, the medium-term decision on production, inventory, capacity, and labour, so that environmental and social criteria sit beside cost. In the real-life case they modelled, a tighter carbon cap and a higher service level raised cost, and raising the overtime limit past 17 percent lowered total cost because in-house production replaced dearer subcontracting, while the social cost rose. The source shows a benefit and a trade-off inside one planning decision. The report will use it for benefits and for integration into supply chain management. The paper does not name the manufacturer, so no firm is named from this file."
+    },
+    {
+      "id": "doi:10.3390/su14020818",
+      "annotation": "Mukhsin and Suryanto surveyed 100 people in pottery joint business groups in Banten, Indonesia, and tested the links with structural equation modelling, a statistical check of whether one measured relationship runs through another. Sustainable supply chain management was positively related to competitive advantage, a path of 0.845, and to company performance, a path of 0.707, and competitive advantage was positively related to performance, a path of 0.289. All three paths were significant. Competitive advantage here means a position that lets the firm outperform rivals. The source shows one positive path in a small craft sample. The report will use it as one view in the integration section. It is not evidence about a global named chain."
+    },
+    {
+      "id": "doi:10.55094/hoec.1.1.05",
+      "annotation": "Karcıoğlu and Öztürk analysed Migros sustainability reports from 2016 to 2020 with qualitative coding. In those reports, environmental themes they marked as priorities included green building design, renewable energy, and stakeholder education. Social themes included human rights and diversity. Economic themes included shareholder value and corporate governance. Across the five reports, food and agriculture was the most frequent sustainable-value theme they counted, 260 mentions, and they report that stocking changes extended product shelf life by 30 percent. Their conclusion is that sustainable costs are a very important factor for business success in modern retail, especially during an economic crisis. The source shows one named retailer's own reports, including a crisis claim. The report can use that claim in the recession section. Migros is not yet the chain this report is locked to."
+    },
+    {
+      "id": "doi:10.1007/s10479-020-03640-6",
+      "annotation": "Ivanov sets out a viable supply chain as one that can survive a changing environment by redesigning its structure, and he treats viability as spanning agility, resilience, and sustainability. He argues that resilience is the central piece, and he distinguishes four control situations: the plan still works, the plan works because of spare capacity, the plan can be recovered, or no recovery programme can restore the plan and viability has to be judged instead. The source shows a model for short disruptions and for long shocks with social and economic change, written around the COVID-19 pandemic. The report will use it in the recession section as evidence about surviving a long shock. The paper does not measure a recession."
+    },
+    {
+      "id": "doi:10.1007/s12063-026-00596-x",
+      "annotation": "Ruiz-Benitez and López build a decision model for adopting lean and resilient supply chain practices together when the budget is tight, and they illustrate it with an aerospace case. They find that some practices make other practices easier, so a sequential order can lower the cost of raising sustainability performance, and that their model did this more efficiently than the traditional models they compared. The source shows what changes under budgetary pressure. The report will use it in the recession section as evidence about a tight budget. The paper does not call that pressure a recession."
+    }
+  ]
+}

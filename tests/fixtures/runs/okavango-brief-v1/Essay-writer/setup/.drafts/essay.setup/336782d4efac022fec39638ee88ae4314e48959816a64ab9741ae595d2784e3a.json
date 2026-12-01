@@ -1,0 +1,37 @@
+{
+  "tool": "essay.setup",
+  "essay_id": "setup",
+  "digest": "336782d4efac022fec39638ee88ae4314e48959816a64ab9741ae595d2784e3a",
+  "payload": {
+    "action": "setup",
+    "app": "/workspace/Essay-writer/app",
+    "kb1": "/workspace/Essay-writer/KB1",
+    "where": "grokbot-cloud-computer",
+    "consensus_key": false,
+    "unpaywall_email": false,
+    "openalex_key": false,
+    "consensus_key_sha256": "",
+    "unpaywall_email_sha256": "",
+    "openalex_key_sha256": "",
+    "consensus_paid": "",
+    "acknowledge_skipped_searches": false,
+    "mid_office_shell": "grok_build"
+  },
+  "fingerprint": {
+    "action": "setup",
+    "app": "/workspace/Essay-writer/app",
+    "kb1": "/workspace/Essay-writer/KB1",
+    "where": "grokbot-cloud-computer",
+    "consensus_key": false,
+    "unpaywall_email": false,
+    "openalex_key": false,
+    "consensus_key_sha256": "",
+    "unpaywall_email_sha256": "",
+    "openalex_key_sha256": "",
+    "consensus_paid": "",
+    "acknowledge_skipped_searches": false,
+    "mid_office_shell": "grok_build"
+  },
+  "created_at": "2026-12-01T16:07:22+00:00",
+  "written_ns": 1796141242109530643
+}

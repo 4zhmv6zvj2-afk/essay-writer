@@ -1,0 +1,233 @@
+# Dig card
+
+Sequence: PHIL5001HK-1
+Query: Whose interests count when Colorado River water is allocated, weighing legal water shares against harm to people and sentient animals
+
+Consensus is on for dig because a key is present. ESSAY_WRITER_CONSENSUS=0 turns it off.
+
+## OpenAlex
+- Resurrecting the Dammed: A Look at Colorado River Restoration (2001). https://doi.org/10.1641/0006-3568(2001)051[0998:rtdala]2.0.co;2
+- The Colorado River water crisis: Its origin and the future (2023). https://doi.org/10.1002/wat2.1672
+- Understanding Uncertainties in Future Colorado River Streamflow (2013). https://doi.org/10.1175/bams-d-12-00228.1
+- Evolving together: transboundary water governance in the Colorado River Basin (2021). https://doi.org/10.1007/s10784-021-09538-3
+- TRANSBOUNDARY WATER JUSTICE IN THE COLORADO RIVER (2019).
+- Moral standing in environmental ethics (2009). https://doi.org/10.14288/1.0099166
+- Sentientism, Wellbeing, and Environmentalism (2010). https://doi.org/10.1111/j.1468-5930.2009.00475.x
+- Nature as a sentient being: Can rivers be legal persons? (2024). https://doi.org/10.1111/reel.12529
+- Individualism without Atomism in Animal and Environmental Ethics (2026). https://doi.org/10.7358/rela-2025-01-mard
+- Two Views of Animals in Environmental Ethics (2016).
+- The Long Count on Dempsey: No Final Decision on Water Right Abduction (1969).
+- International human right to water and environmental protection concerning the Senegal River (2015).
+- River Management & Restoration: What River Do We Wish for (2021). https://doi.org/10.3390/w13101336
+- Environmental flow requirements for rivers : An integrated approach for river and coastal zone management (2003).
+- A Future History of Water (2019). https://doi.org/10.2307/jj.33506921
+- Water, politics and river basin governance: repoliticizing approaches to river basin management (2009). https://doi.org/10.1080/02508060802677846
+- Value : counting ecosystems as water infrastructure (2004). https://doi.org/10.2305/iucn.ch.2004.wani.3.en
+- Analysis on Management Policies on Water Quantity Conflict in Transboundary Rivers Embedded with Virtual Water—Using Ili River as the Case (2022). https://doi.org/10.3390/su14159406
+- TRANSBOUNDARY WATER JUSTICE IN THE COLORADO RIVER (2019).
+- Working for the "Working River": Willamette River Water Pollution, 1926 to 1962 (2000). https://doi.org/10.15760/etd.5454
+
+## Consensus
+Tier: unspecified
+- New water accounting reveals why the Colorado River no longer reaches the sea (2024). https://doi.org/10.1038/s43247-024-01291-0
+- The Three Colorado Rivers: Hydrologic, Infrastructural, and Economic Flows of Water in a Shared River Basin (2022). https://doi.org/10.1111/1752-1688.12997
+- Network Analysis of Water Calls and Interdependencies in the Colorado River Basin (2026). https://doi.org/10.5281/zenodo.19369804
+- Database of surface water diversion sites and daily withdrawals for the Upper Colorado River Basin, 1980–2022 (2024). https://doi.org/10.1038/s41597-024-04123-0
+- Network Analysis of Water Rights and Demand in the Colorado River Basin (2026). https://doi.org/10.5281/zenodo.21459771
+- Green Light for Adaptive Policies on the Colorado River (2021). https://doi.org/10.3390/w14010002
+- Institutional levels of water management in the Colorado River basin region: A macro-historical geographic review (2023). https://doi.org/10.3389/frwa.2022.1024055
+- The Disappearing Colorado River: Historic and Modern Attempts to Manage the Lifeline of the United States Southwest (2021). https://doi.org/10.4236/ojss.2021.1111027
+- Colorado River Basin: conflict management under hydrologic stress and institutional gridlock (2023). https://doi.org/10.1080/15715124.2023.2229802
+- Agricultural Water Footprints and Productivity in the Colorado River Basin (2023). https://doi.org/10.3390/hydrology11010005
+- DOWNSTREAM IMPACTS OF DAMMING THE COLORADO RIVER (2015).
+- Closing Loopholes in Water Rights Systems to Save Water: The Colorado River Basin (2024). https://doi.org/10.1029/2023wr036667
+- Institutional analysis of water governance in the Colorado River Basin, 1922–2022 (2024). https://doi.org/10.3389/frwa.2024.1451854
+- Water Resources Management in the Colorado River Basin (2021). https://doi.org/10.1002/9781119531241.ch18
+- A strategic environmental water rights market for Colorado River reallocation (2025). https://doi.org/10.1038/s41893-025-01585-x
+- THE LAW OF THE COLORADO RIVER: COPING WITH SEVERE SUSTAINED DROUGHT1 (1995). https://doi.org/10.1111/j.1752-1688.1995.tb03404.x
+- Defining Robustness, Vulnerabilities, and Consequential Scenarios for Diverse Stakeholder Interests in Institutionally Complex River Basins (2020). https://doi.org/10.1029/2020ef001503
+- Allocation and Scheduling of the Colorado River System (2022). https://doi.org/10.54097/hset.v4i.915
+- Policy Nook — Policy Note: Tough Tradeoffs in the Colorado River Basin (2025). https://doi.org/10.1142/s2382624x24710024
+- Competing Demands for the Colorado River (1985).
+- Moral standing in environmental ethics (2009). https://doi.org/10.14288/1.0099166
+- Individualism without Atomism in Animal and Environmental Ethics (2026). https://doi.org/10.7358/rela-2025-01-mard
+- Moral uncertainty in the Anthropocene: moral circle and precautionary animism (2026). https://doi.org/10.1007/s44204-026-00426-8
+- Ethical Responsibilities to Animals and the Environment (2011).
+- DELIMITING JUSTICE: ANIMAL, VEGETABLE, ECOSYSTEM? (2018). https://doi.org/10.7202/1055125ar
+- Animal Liberation and Environmental Ethics: Bad Marriage, Quick Divorce (2017). https://doi.org/10.4324/9781315262529-15
+- If Rivers Have Rights, do Fish Have Rights Too? Examining the Relationship Between Rights of Nature and Animal Rights (2026). https://doi.org/10.58590/leoh.2026.005
+- The moral status of animals: Degrees of moral status and the interest-based approach (2021). https://doi.org/10.2298/fid2102282t
+- Standing and status : a dissertation on the necessary and sufficient conditions for moral standing and an analysis of moral status (2023). https://doi.org/10.32469/10355/96968
+- Constructing river ethics: A new paradigm for the harmonious coexistence between humans and rivers (2024). https://doi.org/10.1002/rvr2.100
+- Towards a Contemporary Islamic Environmental Ethics: The Nature and Moral Status of Animals (2025). https://doi.org/10.1163/24685542-20250009
+- Do Animals Have Rights? (2023). https://doi.org/10.3390/ani13071220
+- Sentience and Why It Matters (2025). https://doi.org/10.1017/s0963180126100085
+- Nature as a sentient being: Can rivers be legal persons? (2024). https://doi.org/10.1111/reel.12529
+- Sentientism, Wellbeing, and Environmentalism (2010). https://doi.org/10.1111/j.1468-5930.2009.00475.x
+- The moral significance of protecting environmental and cultural objects (2023). https://doi.org/10.1371/journal.pone.0280393
+- Biocultural Ethics for Human–River–Biosphere Co-Inhabitation (2026). https://doi.org/10.3390/philosophies11040123
+- It’s Splitsville: Why Animal Ethics and Environmental Ethics Are Incompatible (2019). https://doi.org/10.1177/0002764219830467
+- Buddhist environmental ethics and climate change (2024). https://doi.org/10.1111/rec3.12483
+- Aesthetic Animism (2022). https://doi.org/10.1007/s11098-022-01830-5
+- The geometric adjudication of water rights in international rivers (2026). https://doi.org/10.1016/j.geb.2026.104067
+- Rivers as living beings: rights in law, but no rights to water? (2020). https://doi.org/10.1080/10383441.2020.1881304
+- Rights of nature, an ornamental legal framework: water extractivism and backbone rivers with rights in Colombia (2024). https://doi.org/10.1080/03066150.2024.2349228
+- River Rights - Pathways To Restoring Riverine Ecosystems (2025). https://doi.org/10.64252/c9zygp70
+- Instream Flow Rights within the Prior Appropriation Doctrine: Insights from Colorado (2019).
+- Of rivers, law and justice in the Anthropocene (2022). https://doi.org/10.1111/geoj.12442
+- A strategic environmental water rights market for Colorado River reallocation (2025). https://doi.org/10.1038/s41893-025-01585-x
+- THE PROBLEM OF INSTREAM FLOWS (1986). https://doi.org/10.1111/j.1465-7295.1986.tb01832.x
+- Toward a property rights theory of legal rights for rivers (2019). https://doi.org/10.1016/j.ecolecon.2019.06.007
+- The Allocation of Riparian Water Rights (2025). https://doi.org/10.1007/s10640-025-01044-3
+- Wind River (2018). https://doi.org/10.59236/emro.v3i1a1175
+- On the problem of the justification of river rights (2019). https://doi.org/10.1080/02508060.2019.1643523
+- Can a State’s Water Rights Be Dammed? Environmental Flows And Federal Dams In The Supreme Court (2019). https://doi.org/10.36640/mjeal.8.2.can
+- Chapter X.15: Advancing water law through rights of nature (2021). https://doi.org/10.4337/9781783477005.x.15
+- Closing Loopholes in Water Rights Systems to Save Water: The Colorado River Basin (2024). https://doi.org/10.1029/2023wr036667
+- Creating legal rights for rivers: lessons from Australia, New Zealand, and India (2018). https://doi.org/10.5751/es-09854-230107
+- Contested Waters (2025). https://doi.org/10.22146/pcd.v12i2.16675
+- Towards a Holistic Environmental Flow Regime in Chile: Providing for Ecosystem Health and Indigenous Rights (2020). https://doi.org/10.1017/s2047102520000254
+- An ecological perspective on a river’s rights: a recipe for more effective water quality governance? (2019). https://doi.org/10.1080/02508060.2019.1615773
+- “Rights of Nature” in a Water Market (2021). https://doi.org/10.4324/9780367479589-4
+- The Allocation of Riparian Water Rights (2025). https://doi.org/10.1007/s10640-025-01044-3
+- The geometric adjudication of water rights in international rivers (2026). https://doi.org/10.1016/j.geb.2026.104067
+- Community perceptions of environmental water: a review (2023). https://doi.org/10.1017/s0376892923000036
+- Multi-objective optimization of water resources allocation in Han River basin (China) integrating efficiency, equity and sustainability (2022). https://doi.org/10.1038/s41598-021-04734-2
+- Managing Rivers for Multiple Benefits–A Coherent Approach to Research, Policy and Planning (2017). https://doi.org/10.3389/fenvs.2017.00004
+- The logics and politics of environmental flows - A review (2023).
+- Evaluation of cooperative and non-cooperative game theoretic approaches for water allocation of transboundary rivers (2022). https://doi.org/10.1038/s41598-022-07971-1
+- Contested Waters (2025). https://doi.org/10.22146/pcd.v12i2.16675
+- The International Journal of Environmental, Cultural, Economic, and Social Sustainability: Annual Review (2026). https://doi.org/10.18848/1832-2077/cgp
+- When private water rights become a public asset: Stakeholder perspectives on the fairness of environmental water management (2016). https://doi.org/10.1016/j.jhydrol.2016.02.045
+- Conceptualizing Hydro-socio-ecological Relationships to Enable More Integrated and Inclusive Water Allocation Planning (2019). https://doi.org/10.1016/j.oneear.2019.10.021
+- Modeling Incentive‐Driven Cooperation in Agricultural Water Use Under Unequal Withdrawal Condition (2026). https://doi.org/10.1029/2025wr042236
+- The Ecological Reserve: Towards a common understanding for river management in South Africa (2007). https://doi.org/10.4314/wsa.v32i3.5266
+- Tradeoffs between Water Uses and Environmental Flows: A Hydroeconomic Analysis in the Ebro Basin (2019). https://doi.org/10.1007/s11269-019-02254-3
+- Sharing water and benefits in transboundary river basins (2016). https://doi.org/10.5194/hess-20-2135-2016
+- Fair water resources allocation with application to the south saskatchewan river basin (2013). https://doi.org/10.1080/07011784.2013.773767
+- Asymmetric Bargaining Model for Water Resource Allocation over Transboundary Rivers (2019). https://doi.org/10.3390/ijerph16101733
+- Investigation of water allocation using integrated water resource management approaches in the Zayandehroud River basin, Iran (2023). https://doi.org/10.1016/j.jclepro.2023.136339
+- ‘We’re managing a different river now’: a political ecology of nature-based recreation in the Dolores River Watershed (2023). https://doi.org/10.1080/14616688.2023.2183249
+- Water Allocation Using the Bankruptcy Model: A Case Study of the Missouri River (2020). https://doi.org/10.3390/w12030619
+
+## Unpaywall
+- 10.1641/0006-3568(2001)051[0998:rtdala]2.0.co;2: no open copy returned.
+- 10.1002/wat2.1672: https://onlinelibrary.wiley/doi/pdfdirect/10.1002/wat2.1672
+- 10.1175/bams-d-12-00228.1: https://journals.ametsoc.org/downloadpdf/journals/bams/95/1/bams-d-12-00228.1.pdf
+- 10.1007/s10784-021-09538-3: https://pmc.ncbi.nlm.nih.gov/articles/PMC8132736/pdf/
+- 10.1038/s43247-024-01291-0: https://www.nature/articles/s43247-024-01291-0.pdf
+- 10.1111/1752-1688.12997: no open copy returned.
+- 10.5281/zenodo.19369804: the look-up was refused. HTTP 404
+- 10.1038/s41597-024-04123-0: https://www.nature/articles/s41597-024-04123-0.pdf
+- 10.5281/zenodo.21459771: the look-up was refused. HTTP 404
+- 10.3390/w14010002: https://www.mdpi/2073-4441/14/1/2/pdf?version=1640338720
+- 10.3389/frwa.2022.1024055: https://www.frontiersin.org/articles/10.3389/frwa.2022.1024055/pdf
+- 10.4236/ojss.2021.1111027: https://www.scirp.org/journal/PaperDownload.aspx?paperID=113355
+- 10.1080/15715124.2023.2229802: no open copy returned.
+- 10.3390/hydrology11010005: https://www.mdpi/2306-5338/11/1/5/pdf?version=1703916559
+- 10.1029/2023wr036667: https://onlinelibrary.wiley/doi/pdfdirect/10.1029/2023WR036667
+- 10.3389/frwa.2024.1451854: https://www.frontiersin.org/journals/water/articles/10.3389/frwa.2024.1451854/pdf
+- 10.1002/9781119531241.ch18: no open copy returned.
+- 10.1038/s41893-025-01585-x: https://www.nature/articles/s41893-025-01585-x.pdf
+- 10.1111/j.1752-1688.1995.tb03404.x: no open copy returned.
+- 10.1029/2020ef001503: https://agupubs.onlinelibrary.wiley/doi/pdfdirect/10.1029/2020EF001503
+- 10.54097/hset.v4i.915: https://drpress.org/ojs/index.php/HSET/article/download/915/847
+- 10.1142/s2382624x24710024: no open copy returned.
+- 10.14288/1.0099166: the look-up was refused. HTTP 404
+- 10.1111/j.1468-5930.2009.00475.x: https://onlinelibrary.wiley/doi/pdfdirect/10.1111/j.1468-5930.2009.00475.x
+- 10.1111/reel.12529: https://onlinelibrary.wiley/doi/pdfdirect/10.1111/reel.12529
+- 10.7358/rela-2025-01-mard: https://www.ledonline.it/index.php/Relations/article/download/7555/2132
+- 10.1007/s44204-026-00426-8: https://link.springer/content/pdf/10.1007/s44204-026-00426-8.pdf
+- 10.7202/1055125ar: https://doi.org/10.7202/1055125ar
+- 10.4324/9781315262529-15: no open copy returned.
+- 10.58590/leoh.2026.005: https://leoh.ch/article/download/9848/7891
+- 10.2298/fid2102282t: http://www.doiserbia.nb.rs/ft.aspx?id=0353-57382102282T
+- 10.32469/10355/96968: https://mospace.umsystem.edu/xmlui/bitstream/10355/96968/1/GriffithSelwynResearch.pdf
+- 10.1002/rvr2.100: https://onlinelibrary.wiley/doi/pdfdirect/10.1002/rvr2.100
+- 10.1163/24685542-20250009: https://brill/downloadpdf/view/journals/jie/aop/article-10.1163-24685542-20250009/article-10.1163-24685542-20250009.pdf
+- 10.3390/ani13071220: https://www.mdpi/2076-2615/13/7/1220/pdf?version=1680251446
+- 10.1017/s0963180126100085: https://www.cambridge.org/core/services/aop-cambridge-core/content/view/4225ECED8AA5DF00B7959E1BFCB0CF13/S0963180126100085a.pdf/div-class-title-sentience-and-why-it-matters-div.pdf
+- 10.1371/journal.pone.0280393: https://journals.plos.org/plosone/article/file?id=10.1371/journal.pone.0280393&type=printable
+- 10.3390/philosophies11040123: https://www.mdpi/2409-9287/11/4/123/pdf?version=1784289424
+- 10.1177/0002764219830467: no open copy returned.
+- 10.1111/rec3.12483: no open copy returned.
+- 10.1007/s11098-022-01830-5: https://link.springer/content/pdf/10.1007/s11098-022-01830-5.pdf
+- 10.3390/w13101336: https://www.mdpi/2073-4441/13/10/1336/pdf?version=1620811013
+- 10.2307/jj.33506921: https://doi.org/10.1515/9781478090946
+- 10.1016/j.geb.2026.104067: https://www.sciencedirect/science/article/pii/S0899825626001636/pdf
+- 10.1080/10383441.2020.1881304: no open copy returned.
+- 10.1080/03066150.2024.2349228: https://doi.org/10.1080/03066150.2024.2349228
+- 10.64252/c9zygp70: https://theaspd/index.php/ijes/article/download/12059/8557
+- 10.1111/geoj.12442: https://onlinelibrary.wiley/doi/pdfdirect/10.1111/geoj.12442
+- 10.1111/j.1465-7295.1986.tb01832.x: no open copy returned.
+- 10.1016/j.ecolecon.2019.06.007: no open copy returned.
+- 10.1007/s10640-025-01044-3: https://link.springer/content/pdf/10.1007/s10640-025-01044-3.pdf
+- 10.59236/emro.v3i1a1175: https://doi.org/10.59236/emro.v3i1a1175
+- 10.1080/02508060.2019.1643523: https://www.tandfonline/doi/pdf/10.1080/02508060.2019.1643523?needAccess=true
+- 10.36640/mjeal.8.2.can: https://repository.law.umich.edu/cgi/viewcontent.cgi?article=1090&context=mjeal
+- 10.4337/9781783477005.x.15: no open copy returned.
+- 10.5751/es-09854-230107: https://www.ecologyandsociety.org/vol23/iss1/art7/ES-2017-9854.pdf
+- 10.22146/pcd.v12i2.16675: https://journal.ugm.ac.id/v3/PCD/article/download/16675/5596
+- 10.1017/s2047102520000254: https://www.cambridge.org/core/services/aop-cambridge-core/content/view/3EE487A4E0E2311FF32A59AF885CF3F9/S2047102520000254a.pdf/div-class-title-towards-a-holistic-environmental-flow-regime-in-chile-providing-for-ecosystem-health-and-indigenous-rights-div.pdf
+- 10.1080/02508060.2019.1615773: https://www.tandfonline/doi/pdf/10.1080/02508060.2019.1615773?needAccess=true
+- 10.4324/9780367479589-4: no open copy returned.
+- 10.1080/02508060802677846: https://www.tandfonline/doi/pdf/10.1080/02508060802677846?download=true
+- 10.2305/iucn.ch.2004.wani.3.en: https://portals.iucn.org/library/sites/library/files/documents/2004-046.pdf
+- 10.3390/su14159406: https://www.mdpi/2071-1050/14/15/9406/pdf?version=1659349793
+- 10.15760/etd.5454: https://pdxscholar.library.pdx.edu/cgi/viewcontent.cgi?article=4579&context=open_access_etds
+- 10.1017/s0376892923000036: https://www.cambridge.org/core/services/aop-cambridge-core/content/view/6FEB798281598C1FC4DC9B8719342A8C/S0376892923000036a.pdf/div-class-title-community-perceptions-of-environmental-water-a-review-div.pdf
+- 10.1038/s41598-021-04734-2: https://www.nature/articles/s41598-021-04734-2.pdf
+- 10.3389/fenvs.2017.00004: https://www.frontiersin.org/articles/10.3389/fenvs.2017.00004/pdf
+- 10.1038/s41598-022-07971-1: https://www.nature/articles/s41598-022-07971-1.pdf
+- 10.18848/1832-2077/cgp: https://doi.org/10.18848/1832-2077/cgp
+- 10.1016/j.jhydrol.2016.02.045: no open copy returned.
+- 10.1016/j.oneear.2019.10.021: https://www.cell/article/S2590332219301356/pdf
+- 10.1029/2025wr042236: https://onlinelibrary.wiley/doi/pdfdirect/10.1029/2025WR042236
+- 10.4314/wsa.v32i3.5266: https://www.ajol.info/index.php/wsa/article/download/5266/12844
+- 10.1007/s11269-019-02254-3: https://link.springer/content/pdf/10.1007/s11269-019-02254-3.pdf
+- 10.5194/hess-20-2135-2016: https://www.hydrol-earth-syst-sci.net/20/2135/2016/hess-20-2135-2016.pdf
+- 10.1080/07011784.2013.773767: https://www.tandfonline/doi/pdf/10.1080/07011784.2013.773767?needAccess=true
+- 10.3390/ijerph16101733: https://www.mdpi/1660-4601/16/10/1733/pdf?version=1558002249
+- 10.1016/j.jclepro.2023.136339: https://www.sciencedirect/science/article/pii/S0959652623004973
+- 10.1080/14616688.2023.2183249: no open copy returned.
+- 10.3390/w12030619: https://www.mdpi/2073-4441/12/3/619/pdf?version=1584097738
+
+## Downloads
+- International human right to water and environmental protection concerning the Senegal River: saved PDF.
+- 10.3390/su14159406: saved PDF.
+- 10.1038/s41597-024-04123-0: saved PDF.
+- 10.3389/frwa.2022.1024055: saved PDF.
+- 10.4236/ojss.2021.1111027: saved PDF.
+- 10.1038/s41893-025-01585-x: saved PDF.
+- 10.58590/leoh.2026.005: saved PDF.
+- 10.3390/philosophies11040123: saved PDF.
+- 10.1007/s10640-025-01044-3: saved PDF.
+- 10.1017/s0376892923000036: saved PDF.
+- 10.1007/s11269-019-02254-3: saved PDF.
+- 10.3390/w12030619: saved PDF.
+- 10.1002/wat2.1672: Paywall. Not a paper.
+- 10.1175/bams-d-12-00228.1: Paywall. Not a paper.
+- 10.1111/reel.12529: Paywall. Not a paper.
+- The Long Count on Dempsey: No Final Decision on Water Right Abduction: Paywall. Not a paper.
+- Environmental flow requirements for rivers : An integrated approach for river and coastal zone management: Empty download. Not a paper.
+- 10.1029/2023wr036667: Paywall. Not a paper.
+- 10.54097/hset.v4i.915: HTML abstract page. Not a paper.
+- 10.2298/fid2102282t: Empty download. Not a paper.
+- 10.1002/rvr2.100: Paywall. Not a paper.
+- 10.1080/03066150.2024.2349228: Paywall. Not a paper.
+- 10.64252/c9zygp70: HTML abstract page. Not a paper.
+- 10.36640/mjeal.8.2.can: Paywall. Not a paper.
+
+## Questions
+- How is Colorado River water divided among users and who depends on the flow: 25 sources.
+- Crossref was not used as a question search.
+- Which environmental ethics arguments give moral standing to sentient animals or to a river: 21 sources.
+- Crossref was not used as a question search.
+- Does a legal water right decide whose interests count when river flow is lost: 25 sources.
+- Crossref was not used as a question search.
+- Whose interests count when a river's water is allocated?: 24 sources.
+- Crossref was not used as a question search.
+
+Official sources: 89. Uploaded files: 0.
+
+invent-forbid: a line appears only when that look-up returned it.

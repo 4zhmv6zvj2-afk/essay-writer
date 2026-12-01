@@ -1,0 +1,263 @@
+# Dig card
+
+Sequence: SYN6004AA-1
+Query: How can a named supply chain integrate sustainability for competitive advantage, and why does that matter in a recession?
+
+Consensus is on for dig because a key is present. ESSAY_WRITER_CONSENSUS=0 turns it off.
+
+## OpenAlex
+- Modern slavery challenges to supply chain management (2015). https://doi.org/10.1108/scm-02-2015-0046
+- Sustainability in Supply Chain Management: Aggregate Planning from Sustainability Perspective (2016). https://doi.org/10.1371/journal.pone.0147502
+- Blockchain technology: implications for operations and supply chain management (2019). https://doi.org/10.1108/scm-09-2018-0309
+- A Systematic Literature Review of Sustainable Packaging in Supply Chain Management (2022). https://doi.org/10.3390/su14094921
+- Big Data Analytics in Sustainable Supply Chain Management: A Focus on Manufacturing Supply Chains (2021). https://doi.org/10.3390/su13137101
+- Supply chain integrating sustainability and ethics: Strategies for modern supply chain management (2024). https://doi.org/10.30574/wjarr.2024.22.1.1259
+- Information technology for competitive advantage within logistics and supply chains: A review (2017). https://doi.org/10.1016/j.tre.2016.12.008
+- Supply Chain Management and Marketing Integration for Competitive Advantage (2024). https://doi.org/10.70693/itphss.v1i1.133
+- Integrated logistics and supply chain management, global sourcing and sustainable competitive advantage (2005).
+- EXPLORING THE INTEGRATION OF SUSTAINABLE MATERIALS IN SUPPLY CHAIN MANAGEMENT FOR ENVIRONMENTAL IMPACT (2023). https://doi.org/10.51594/estj.v4i3.546
+- Do Creativity and Intellectual Capital Matter for SMEs Sustainability? The Role of Competitive Advantage (2020). https://doi.org/10.13106/jafeb.2020.vol7.no12.397
+- THE MODEL OF MODERN INNOVATION INFLUENCE TO COMPETITIVENESS AT RECESSION (2009). https://doi.org/10.5755/j01.eis.0.3.25746
+- Innovation drivers of external competitiveness in the great recession (2021). https://doi.org/10.1007/s11187-021-00453-0
+- Lithuanian export competitiveness before economic recession (2011). https://doi.org/10.15208/beh.2011.4
+- The Environmental Strategy of Businesses as an Option under Recession in Greece (2018). https://doi.org/10.3390/su10124399
+- Social and Environmental Sustainability: An Empirical Analysis of Supply Chain Profitability and the Recession (2020). https://doi.org/10.31387/oscm0410261
+- Evolutionary Supply Chain Risk Management: Transforming Culture for Sustainable Competitive Advantage (2008).
+- Hotel industry on the Spanish market : supply chain management a way of creating a competitive advantage? (2014).
+- Producers responding to environmental turbulence in the Greek agricultural supply chain: does buyer type matter? (2020). https://doi.org/10.1080/09537287.2020.1796138
+- Assessing the State of Supply Chain Sustainability (2020).
+
+## Consensus
+Tier: unspecified
+- Drivers of Sustainable Supply Chain Management: Identification and Classification (2019). https://doi.org/10.3390/su11041137
+- Drivers and Obstacles for Creating Sustainable Supply Chain Management and Operations (2025). https://doi.org/10.18260/1-2-1153-53956
+- A review of how pressures and their sources drive sustainable supply chain management practices (2023). https://doi.org/10.1111/jbl.12332
+- Developing sustainable supply chain management: The interplay of institutional pressures and sustainability capabilities (2021). https://doi.org/10.1016/j.spc.2021.04.017
+- Putting the S in Sustainable Supply Chain Management: A People‐Centric Research Agenda (2025). https://doi.org/10.1111/jscm.12337
+- A state-of-the-art review and meta-analysis on sustainable supply chain management: Future research directions (2020). https://doi.org/10.1016/j.jclepro.2020.123357
+- From a literature review to a conceptual framework for sustainable supply chain management (2008). https://doi.org/10.1016/j.jclepro.2008.04.020
+- Sustainable supply chain management: framework and further research directions (2016). https://doi.org/10.1016/j.jclepro.2016.03.117
+- Stakeholder roles in sustainable supply chain management: a literature review (2022). https://doi.org/10.1007/s11573-022-01117-5
+- A systematic review of sustainable supply chain management in global supply chains (2018). https://doi.org/10.1016/j.jclepro.2018.10.033
+- A framework of sustainable supply chain management: moving toward new theory (2008). https://doi.org/10.1108/09600030810882816
+- Evolution of sustainability in supply chain management: A literature review (2017). https://doi.org/10.1016/j.jclepro.2017.05.026
+- Putting sustainability into supply chain management (2014). https://doi.org/10.1108/scm-12-2013-0432
+- Making connections: a review of supply chain management and sustainability literature (2012). https://doi.org/10.1108/13598541211258573
+- Entrepreneurial Orientation and Supply Chain Sustainability: A Systematic Literature Review (2026). https://doi.org/10.1002/bse.70794
+- Greening the supply chain: Institutional pressures, data‐driven innovations, and the road to circular sustainability (2024). https://doi.org/10.1002/bse.3788
+- Managerial perspectives on drivers for and barriers to sustainable supply chain management implementation: Evidence from New Zealand (2019). https://doi.org/10.1002/bse.2389
+- Green Supply Chain Management Research Trends and Linkages to UN Sustainable Development Goals (2023). https://doi.org/10.3390/su152215848
+- Navigating paradoxical tensions in pursuit of sustainable supply chain management: review and guidance for future inquiry (2025). https://doi.org/10.1108/ijlm-02-2024-0078
+- Confronting the grand challenge of environmental sustainability within supply chains: How can organizational strategic agility drive environmental innovation? (2023). https://doi.org/10.1111/jpim.12692
+- The Impact of Green Supply Chain Management on Competitive Advantage, Operational Efficiency, and Business Sustainability (2025). https://doi.org/10.63163/jpehss.v3i1.187
+- Sustainable Supply Chain Management for Business Competitiveness: A Systematic Literature Review (2024). https://doi.org/10.59890/ijbmp.v2i4.2415
+- Green Supply Chain Management: Create Competitive Advantage and Sustainability Performance (2025). https://doi.org/10.18421/tem141-27
+- A COMPREHENSIVE ANALYSIS OF SUSTAINABLE SUPPLY CHAIN MANAGEMENT FOR ACHIEVING A COMPETITIVE ADVANTAGE: AN INTERNATIONAL OVERVIEW (2024). https://doi.org/10.35631/ijemp.724002
+- Sustainable supply chain management and inter‐organizational resources: a literature review (2010). https://doi.org/10.1002/csr.207
+- Supply chain integrating sustainability and ethics: Strategies for modern supply chain management (2024). https://doi.org/10.30574/wjarr.2024.22.1.1259
+- The effect of green supply chain management practices on corporate environmental performance: Does supply chain competitive advantage matter? (2023). https://doi.org/10.1002/bse.3606
+- The Effect of Sustainable Supply Chain Management on Company Performance Mediated by Competitive Advantage (2022). https://doi.org/10.3390/su14020818
+- Sustainable Supply Chain Management as a Competitive Strategy in Modern Commerce (2019). https://doi.org/10.36948/ijfmr.2019.v01i02.75039
+- Modeling the antecedents of sustainable supply chain management on sustainable innovation ambidexterity and competitive advantage (2026). https://doi.org/10.1016/j.actpsy.2026.107894
+- Green Supply Chain Management Practices and Competitive Advantage: Evidence from Emerging-Market Firms (2026). https://doi.org/10.5539/ijbm.v21n5p1
+- Sustainable Supply Chain Management and Organizational Performance: The Intermediary Role of Competitive Advantage (2019). https://doi.org/10.5539/jms.v9n1p119
+- Green supply chain practices and competitive advantage: The roles of integration and environmental uncertainty (2026). https://doi.org/10.21511/ppm.24(3).2026.44
+- Entrepreneurial Orientation and Supply Chain Sustainability: A Systematic Literature Review (2026). https://doi.org/10.1002/bse.70794
+- Green Initiatives in Supply Chain Management Drives Enterprises’ Competitiveness and Sustainability (2021). https://doi.org/10.5772/intechopen.94770
+- A meta-analysis of sustainable supply chain management and firm performance: Some new findings on sustainable supply chain management (2023). https://doi.org/10.1016/j.spc.2023.04.015
+- Sustainable Supply Chain Strategy and Sustainable Competitive Advantage: A Mediated and Moderated Model (2022). https://doi.org/10.3389/fpubh.2022.895482
+- Sustainability in supply chain management - a literature review (2018). https://doi.org/10.7433/s98.2015.19
+- Exploring future competitive advantage through sustainable supply chains (2007). https://doi.org/10.1108/09600030710840859
+- SUSTAINABLE GLOBAL SUPPLIER MANAGEMENT: THE ROLE OF DYNAMIC CAPABILITIES IN ACHIEVING COMPETITIVE ADVANTAGE (2010). https://doi.org/10.1111/j.1745-493x.2010.03189.x
+- Recessions and competitive leapfrogging: evidence from manufacturing industries (2025). https://doi.org/10.1108/md-02-2024-0324
+- The Strategic Value of Recessions: An Integrated Real Option and Strategic Factor Market Approach (2023). https://doi.org/10.5465/amproc.2023.314bp
+- Distortions in firm selection during recessions: a comparison across European countries (2019). https://doi.org/10.1093/icc/dtz061
+- Firm characteristics and capabilities that enable superior performance in recessions (2020). https://doi.org/10.1016/j.jbusres.2020.07.042
+- Achieving Competitive Advantage in Economic Crisis (2015). https://doi.org/10.5539/ijef.v7n9p287
+- Marketing in a recession: retrench or invest? (2011). https://doi.org/10.1080/0965254x.2011.581386
+- Jump! The Effect of Recessions on Competitive Positioning (2017). https://doi.org/10.5465/ambpp.2017.13510abstract
+- Regional Clusters and Product Market Outcomes During Turbulent Times (2025). https://doi.org/10.1017/s0022109024000942
+- Revisiting the firm, industry, and country effects on profitability under recessionary and expansion periods: A multilevel analysis (2015). https://doi.org/10.1002/smj.2422
+- The strategic value of recessions : how firms can develop competitive advantages after negative shocks (2021). https://doi.org/10.7764/tesisuc/ing/62471
+- The effects of staffing and training on firm productivity and profit growth before, during, and after the Great Recession. (2014). https://doi.org/10.1037/a0035408
+- Learning to Love Recessions. (Current Research) (2002).
+- What strategic investments should you make during a recession to gain competitive advantage in the recovery? (2003). https://doi.org/10.1108/10878570310483960
+- Strategic management during the financial crisis: How firms adjust their strategic investments in response to credit market disruptions (2021). https://doi.org/10.1002/smj.3265
+- Marketing in an Economic Downturn – Challenges and Opportunities (2019). https://doi.org/10.4018/ijbsa.2020010104
+- Turning adversity into advantage: Does proactive marketing during a recession pay off? (2005). https://doi.org/10.1016/j.ijresmar.2004.05.002
+- What doesn't kill you makes you stronger: The evolution of competition and entry‐order advantages in economically turbulent contexts (2013). https://doi.org/10.1002/smj.2189
+- When good management shows : creating value in an uncertain economy : leadership (2008).
+- The wisdom and madness of crowds: How information networks and board cognition help or hinder firm performance across the business cycle (2021). https://doi.org/10.1016/j.lrp.2021.102180
+- Strategies for winning in the current and post‐recession environment (2009). https://doi.org/10.1108/10878570911001444
+- A Conceptual Framework to Manage Resilience and Increase Sustainability in the Supply Chain (2020). https://doi.org/10.3390/su12166300
+- Integrating sustainability and resilience in the supply chain: A systematic literature review and a research agenda (2021). https://doi.org/10.1002/bse.2776
+- Social and Environmental Sustainability: An Empirical Analysis of Supply Chain Profitability and the Recession (2020). https://doi.org/10.31387/oscm0410261
+- Supply chain strategies adoption for sustainability under budgetary pressure (2026). https://doi.org/10.1007/s12063-026-00596-x
+- SUSTAINABLE SUPPLY CHAIN: A NECESSITY IN TODAYS GLOBAL MARKETPLACE (2014).
+- Sustainable cost management in the supply chain: A case analysis (2022). https://doi.org/10.55094/hoec.1.1.05
+- Supply chain sustainability: learning from the COVID-19 pandemic (2020). https://doi.org/10.1108/ijopm-08-2020-0568
+- Sustainable Supply Chain Management for Business Competitiveness: A Systematic Literature Review (2024). https://doi.org/10.59890/ijbmp.v2i4.2415
+- SUSTAINABILITY AS A FACTOR IN SUPPLY CHAIN MANAGEMENT (2021). https://doi.org/10.32843/infrastruct51-22
+- How Does Supply Chain Resilience Affect Supply Chain Performance? The Mediating Effect of Sustainability (2022). https://doi.org/10.3390/su142114626
+- Improving sustainable supply chain performance through organisational culture: A competing values framework approach (2023). https://doi.org/10.1016/j.pursup.2023.100821
+- Effect of supply chain resilience on firm’s sustainable competitive advantage: a dynamic capability perspective (2022). https://doi.org/10.1007/s11356-022-22483-1
+- The Impact of Green Supply Chain Management on Competitive Advantage, Operational Efficiency, and Business Sustainability (2025). https://doi.org/10.63163/jpehss.v3i1.187
+- Drivers and Obstacles for Creating Sustainable Supply Chain Management and Operations (2025). https://doi.org/10.18260/1-2-1153-53956
+- Supply chains' sustainability trajectories and resilience: a learning perspective in turbulent environments (2022). https://doi.org/10.1108/ijopm-12-2021-0759
+- Supply chain sustainability and performance of firms: A meta-analysis of the literature (2020). https://doi.org/10.1016/j.tre.2020.101923
+- Implementing Strategic Sustainable Supply Chain Management (2021). https://doi.org/10.3390/su13158132
+- Viable supply chain model: integrating agility, resilience and sustainability perspectives—lessons from and thinking beyond the COVID-19 pandemic (2020). https://doi.org/10.1007/s10479-020-03640-6
+- Green Supply Chain Management: Create Competitive Advantage and Sustainability Performance (2025). https://doi.org/10.18421/tem141-27
+- Guest editorial: Resilience in sustainable supply chain post-COVID-19: future pathways (2023). https://doi.org/10.1108/ijlm-07-2023-603
+
+## Unpaywall
+- 10.1108/scm-02-2015-0046: https://nottingham-repository.worktribe/preview/753052/prepub%20version%20Modern%20slavery%20challenges%20to%20supply%20chain%20management.pdf
+- 10.1371/journal.pone.0147502: https://journals.plos.org/plosone/article/file?id=10.1371/journal.pone.0147502&type=printable
+- 10.1108/scm-09-2018-0309: https://openresearch.surrey.ac.uk/view/delivery/44SUR_INST/12140124800002346/13140321240002346
+- 10.3390/su14094921: https://www.mdpi/2071-1050/14/9/4921/pdf?version=1650428104
+- 10.3390/su13137101: https://www.mdpi/2071-1050/13/13/7101/pdf
+- 10.3390/su11041137: https://www.mdpi/2071-1050/11/4/1137/pdf?version=1550833715
+- 10.18260/1-2-1153-53956: https://peer.asee.org/53956.pdf
+- 10.1111/jbl.12332: https://doi.org/10.1111/jbl.12332
+- 10.1016/j.spc.2021.04.017: no open copy returned.
+- 10.1111/jscm.12337: https://onlinelibrary.wiley/doi/pdfdirect/10.1111/jscm.12337
+- 10.1016/j.jclepro.2020.123357: no open copy returned.
+- 10.1016/j.jclepro.2008.04.020: no open copy returned.
+- 10.1016/j.jclepro.2016.03.117: https://kar.kent.ac.uk/57193/1/1-s2.0-S0959652616301883-mainSustainability%20further%20research.pdf
+- 10.1007/s11573-022-01117-5: https://link.springer/content/pdf/10.1007/s11573-022-01117-5.pdf
+- 10.1016/j.jclepro.2018.10.033: no open copy returned.
+- 10.1108/09600030810882816: no open copy returned.
+- 10.1016/j.jclepro.2017.05.026: no open copy returned.
+- 10.1108/scm-12-2013-0432: no open copy returned.
+- 10.1108/13598541211258573: no open copy returned.
+- 10.1002/bse.70794: https://doi.org/10.1002/bse.70794
+- 10.1002/bse.3788: no open copy returned.
+- 10.1002/bse.2389: no open copy returned.
+- 10.3390/su152215848: https://www.mdpi/2071-1050/15/22/15848/pdf?version=1699679618
+- 10.1108/ijlm-02-2024-0078: https://doi.org/10.1108/ijlm-02-2024-0078
+- 10.1111/jpim.12692: https://onlinelibrary.wiley/doi/pdfdirect/10.1111/jpim.12692
+- 10.30574/wjarr.2024.22.1.1259: https://wjarr/sites/default/files/WJARR-2024-1259.pdf
+- 10.1016/j.tre.2016.12.008: https://kar.kent.ac.uk/59742/3/TRE_06_12_CLEAN_proof%20read.pdf
+- 10.70693/itphss.v1i1.133: https://ojs.wisvora/index.php/itphss/article/download/133/52
+- 10.51594/estj.v4i3.546: https://www.fepbl/index.php/estj/article/download/546/700
+- 10.63163/jpehss.v3i1.187: https://journal-of-social-education.org/index.php/Jorunal/article/download/187/201
+- 10.59890/ijbmp.v2i4.2415: https://journal.multitechpublisher/index.php/ijbmp/article/download/2415/2598
+- 10.18421/tem141-27: https://www.temjournal/content/141/TEMJournalFebruary2025_301_314.pdf
+- 10.35631/ijemp.724002: https://doi.org/10.35631/ijemp.724002
+- 10.1002/csr.207: no open copy returned.
+- 10.1002/bse.3606: https://onlinelibrary.wiley/doi/pdfdirect/10.1002/bse.3606
+- 10.3390/su14020818: https://www.mdpi/2071-1050/14/2/818/pdf?version=1641984426
+- 10.36948/ijfmr.2019.v01i02.75039: https://www.ijfmr/papers/2019/2/75039.pdf
+- 10.1016/j.actpsy.2026.107894: https://www.sciencedirect/science/article/pii/S0001691826016951/pdf
+- 10.5539/ijbm.v21n5p1: https://ccsenet.org/journal/index.php/ijbm/article/download/0/0/53594/58485
+- 10.5539/jms.v9n1p119: https://www.ccsenet.org/journal/index.php/jms/article/download/0/0/39439/40292
+- 10.21511/ppm.24(3).2026.44: https://businessperspectives.org/images/pdf/applications/publishing/templates/article/assets/25190/PPM_2026_03_Ali.pdf
+- 10.5772/intechopen.94770: https://www.intechopen/citation-pdf-url/74081
+- 10.1016/j.spc.2023.04.015: no open copy returned.
+- 10.3389/fpubh.2022.895482: https://www.frontiersin.org/articles/10.3389/fpubh.2022.895482/pdf
+- 10.7433/s98.2015.19: https://doi.org/10.7433/s98.2015.19
+- 10.1108/09600030710840859: no open copy returned.
+- 10.1111/j.1745-493x.2010.03189.x: no open copy returned.
+- 10.13106/jafeb.2020.vol7.no12.397: https://koreascience.or.kr/article/JAKO202034651879275.pdf
+- 10.5755/j01.eis.0.3.25746: https://eis.ktu.lt/index.php/EIS/article/download/25746/18163
+- 10.1007/s11187-021-00453-0: https://link.springer/content/pdf/10.1007/s11187-021-00453-0.pdf
+- 10.15208/beh.2011.4: http://ageconsearch.umn.edu/record/204184
+- 10.3390/su10124399: https://www.mdpi/2071-1050/10/12/4399/pdf?version=1543053158
+- 10.1108/md-02-2024-0324: no open copy returned.
+- 10.5465/amproc.2023.314bp: no open copy returned.
+- 10.1093/icc/dtz061: https://www.repository.unipr.it/bitstream/1889/3234/1/Landini%20WP11.pdf
+- 10.1016/j.jbusres.2020.07.042: https://pmc.ncbi.nlm.nih.gov/articles/PMC7434408/pdf/
+- 10.5539/ijef.v7n9p287: https://www.ccsenet.org/journal/index.php/ijef/article/download/52608/28162
+- 10.1080/0965254x.2011.581386: no open copy returned.
+- 10.5465/ambpp.2017.13510abstract: no open copy returned.
+- 10.1017/s0022109024000942: https://www.cambridge.org/core/services/aop-cambridge-core/content/view/2AE51609428A6DCB6BB32DBA3A35E9ED/S0022109024000942a.pdf/div-class-title-regional-clusters-and-product-market-outcomes-during-turbulent-times-div.pdf
+- 10.1002/smj.2422: no open copy returned.
+- 10.7764/tesisuc/ing/62471: no open copy returned.
+- 10.1037/a0035408: no open copy returned.
+- 10.1108/10878570310483960: no open copy returned.
+- 10.1002/smj.3265: https://lbsresearch.london.edu/id/eprint/1619/1/FlammerIoannou_Nov2020.pdf
+- 10.4018/ijbsa.2020010104: https://www.igi-global/ViewTitle.aspx?TitleId=245690&isxn=9781799803539
+- 10.1016/j.ijresmar.2004.05.002: no open copy returned.
+- 10.1002/smj.2189: https://onlinelibrary.wiley/doi/pdfdirect/10.1002/smj.2189
+- 10.1016/j.lrp.2021.102180: https://orca.cardiff.ac.uk/id/eprint/146327/1/Final%20-%20LRP%20Manuscript.pdf
+- 10.1108/10878570911001444: no open copy returned.
+- 10.31387/oscm0410261: https://journal.oscm-forum.org/journal/journal/download/20200313024130_Paper_6_Vol._13_No_._2,_2020_.pdf
+- 10.1080/09537287.2020.1796138: https://pure.hud.ac.uk/en/publications/b9c69334-66a2-4126-87cb-50bfe4f90f2a
+- 10.3390/su12166300: https://www.mdpi/2071-1050/12/16/6300/pdf?version=1597107836
+- 10.1002/bse.2776: https://onlinelibrary.wiley/doi/pdfdirect/10.1002/bse.2776
+- 10.1007/s12063-026-00596-x: https://link.springer/content/pdf/10.1007/s12063-026-00596-x.pdf
+- 10.55094/hoec.1.1.05: https://journals.gen.tr/index.php/holistecon/article/download/1693/1073/9922
+- 10.1108/ijopm-08-2020-0568: http://hdl.handle.net/10227/402120
+- 10.32843/infrastruct51-22: https://doi.org/10.32843/infrastruct51-22
+- 10.3390/su142114626: https://www.mdpi/2071-1050/14/21/14626/pdf?version=1667817166
+- 10.1016/j.pursup.2023.100821: https://doi.org/10.1016/j.pursup.2023.100821
+- 10.1007/s11356-022-22483-1: https://pmc.ncbi.nlm.nih.gov/articles/PMC9381999/pdf/
+- 10.1108/ijopm-12-2021-0759: https://pure.au.dk/ws/files/356638680/Supply_chains_sustainability_trajectories_and_resilience.AM.pdf
+- 10.1016/j.tre.2020.101923: https://www.sciencedirect/science/article/pii/S1366554519315194/pdf
+- 10.3390/su13158132: https://www.mdpi/2071-1050/13/15/8132/pdf?version=1626859616
+- 10.1007/s10479-020-03640-6: https://link.springer/content/pdf/10.1007/s10479-020-03640-6.pdf
+- 10.1108/ijlm-07-2023-603: https://www.emerald/insight/content/doi/10.1108/IJLM-07-2023-603/full/pdf?title=guest-editorial-resilience-in-sustainable-supply-chain-post-covid-19-future-pathways
+
+## Downloads
+- 10.1371/journal.pone.0147502: saved PDF.
+- 10.1108/scm-09-2018-0309: saved PDF.
+- 10.3390/su14094921: saved PDF.
+- 10.3390/su13137101: saved PDF.
+- 10.30574/wjarr.2024.22.1.1259: saved PDF.
+- 10.1016/j.tre.2016.12.008: saved PDF.
+- 10.1007/s11187-021-00453-0: saved PDF.
+- 10.3390/su11041137: saved PDF.
+- 10.18260/1-2-1153-53956: saved PDF.
+- 10.1016/j.jclepro.2016.03.117: saved PDF.
+- 10.1007/s11573-022-01117-5: saved PDF.
+- 10.3390/su152215848: saved PDF.
+- 10.59890/ijbmp.v2i4.2415: saved PDF.
+- 10.18421/tem141-27: saved PDF.
+- 10.3390/su14020818: saved PDF.
+- 10.36948/ijfmr.2019.v01i02.75039: saved PDF.
+- 10.5772/intechopen.94770: saved PDF.
+- 10.1007/s12063-026-00596-x: saved PDF.
+- 10.55094/hoec.1.1.05: saved PDF.
+- 10.1007/s10479-020-03640-6: saved PDF.
+- 10.1108/scm-02-2015-0046: Paywall. Not a paper.
+- 10.70693/itphss.v1i1.133: Empty download. Not a paper.
+- Integrated logistics and supply chain management, global sourcing and sustainable competitive advantage: Paywall. Not a paper.
+- 10.51594/estj.v4i3.546: Paywall. Not a paper.
+- 10.15208/beh.2011.4: Empty download. Not a paper.
+- Evolutionary Supply Chain Risk Management: Transforming Culture for Sustainable Competitive Advantage: Empty download. Not a paper.
+- Hotel industry on the Spanish market : supply chain management a way of creating a competitive advantage?: Empty download. Not a paper.
+- 10.1080/09537287.2020.1796138: HTML abstract page. Not a paper.
+- Assessing the State of Supply Chain Sustainability: HTML abstract page. Not a paper.
+- 10.1111/jbl.12332: Paywall. Not a paper.
+- 10.1111/jscm.12337: Paywall. Not a paper.
+- 10.1108/ijlm-02-2024-0078: Paywall. Not a paper.
+- 10.63163/jpehss.v3i1.187: Not found (404). Not a paper.
+- 10.35631/ijemp.724002: Empty download. Not a paper.
+- 10.1002/bse.3606: Paywall. Not a paper.
+- 10.1016/j.actpsy.2026.107894: Paywall. Not a paper.
+- 10.5539/ijbm.v21n5p1: Not a PDF. Not a paper.
+- 10.5539/jms.v9n1p119: Not a PDF. Not a paper.
+- 10.21511/ppm.24(3).2026.44: Empty download. Not a paper.
+- 10.7433/s98.2015.19: HTML abstract page. Not a paper.
+- 10.1093/icc/dtz061: Empty download. Not a paper.
+- 10.1016/j.jbusres.2020.07.042: HTML abstract page. Not a paper.
+- 10.1002/smj.2189: Paywall. Not a paper.
+- 10.1002/bse.2776: Paywall. Not a paper.
+- 10.32843/infrastruct51-22: Empty download. Not a paper.
+- 10.1016/j.pursup.2023.100821: HTML abstract page. Not a paper.
+- 10.1007/s11356-022-22483-1: HTML abstract page. Not a paper.
+- 10.1016/j.tre.2020.101923: Paywall. Not a paper.
+
+## Questions
+- What drives sustainability-centric supply chain management?: 25 sources.
+- Crossref was not used as a question search.
+- What benefits follow when sustainability is integrated into supply chain management, and how does that integration become a competitive advantage?: 24 sources.
+- Crossref was not used as a question search.
+- Why does that competitive advantage matter in a recession?: 25 sources.
+- Crossref was not used as a question search.
+- How can a named supply chain integrate sustainability for competitive advantage, and why does that matter in a recession?: 24 sources.
+- Crossref was not used as a question search.
+
+Official sources: 93. Uploaded files: 0.
+
+invent-forbid: a line appears only when that look-up returned it.

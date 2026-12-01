@@ -1,0 +1,24 @@
+{
+  "current": "4b",
+  "saved": [
+    "1",
+    "2",
+    "3",
+    "4a"
+  ],
+  "files": {
+    "1": "Essay-writer/PHIL5001HK/sequences/1/tracking/1.md",
+    "2": "Essay-writer/PHIL5001HK/sequences/1/tracking/2.md",
+    "3": "Essay-writer/PHIL5001HK/sequences/1/tracking/3.md",
+    "4a": "Essay-writer/PHIL5001HK/sequences/1/tracking/4a.md"
+  },
+  "closed": false,
+  "revisit_open": null,
+  "revisit_after_lock": false,
+  "chain_armed": false,
+  "room_grant": null,
+  "room_lock": false,
+  "waiting_stage": null,
+  "waiting_digest": null,
+  "revision": 9
+}

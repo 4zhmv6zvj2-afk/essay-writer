@@ -1,0 +1,422 @@
+{
+  "attempts": {
+    "https://nottingham-repository.worktribe/preview/753052/prepub%20version%20Modern%20slavery%20challenges%20to%20supply%20chain%20management.pdf": 1,
+    "https://ojs.wisvora/index.php/itphss/article/download/133/52": 1,
+    "https://orca.cardiff.ac.uk/55161/1/U585550.pdf": 1,
+    "https://www.fepbl/index.php/estj/article/download/546/700": 1,
+    "http://ageconsearch.umn.edu/record/204184": 1,
+    "http://hdl.handle.net/1721.1/42928": 1,
+    "http://hdl.handle.net/10788/2268": 1,
+    "https://pure.hud.ac.uk/en/publications/b9c69334-66a2-4126-87cb-50bfe4f90f2a": 1,
+    "https://hdl.handle.net/1721.1/126373": 1,
+    "https://doi.org/10.1111/jbl.12332": 1,
+    "https://onlinelibrary.wiley/doi/pdfdirect/10.1111/jscm.12337": 1,
+    "https://doi.org/10.1108/ijlm-02-2024-0078": 1,
+    "https://journal-of-social-education.org/index.php/Jorunal/article/download/187/201": 1,
+    "https://doi.org/10.35631/ijemp.724002": 1,
+    "https://onlinelibrary.wiley/doi/pdfdirect/10.1002/bse.3606": 1,
+    "https://www.sciencedirect/science/article/pii/S0001691826016951/pdf": 1,
+    "https://ccsenet.org/journal/index.php/ijbm/article/download/0/0/53594/58485": 1,
+    "https://www.ccsenet.org/journal/index.php/jms/article/download/0/0/39439/40292": 1,
+    "https://businessperspectives.org/images/pdf/applications/publishing/templates/article/assets/25190/PPM_2026_03_Ali.pdf": 1,
+    "https://doi.org/10.7433/s98.2015.19": 1,
+    "https://www.repository.unipr.it/bitstream/1889/3234/1/Landini%20WP11.pdf": 1,
+    "https://pmc.ncbi.nlm.nih.gov/articles/PMC7434408/pdf/": 1,
+    "https://onlinelibrary.wiley/doi/pdfdirect/10.1002/smj.2189": 1,
+    "https://onlinelibrary.wiley/doi/pdfdirect/10.1002/bse.2776": 1,
+    "https://doi.org/10.32843/infrastruct51-22": 1,
+    "https://doi.org/10.1016/j.pursup.2023.100821": 1,
+    "https://pmc.ncbi.nlm.nih.gov/articles/PMC9381999/pdf/": 1,
+    "https://www.sciencedirect/science/article/pii/S1366554519315194/pdf": 1
+  },
+  "seen_urls": [
+    "http://ageconsearch.umn.edu/record/204184",
+    "http://hdl.handle.net/10788/2268",
+    "http://hdl.handle.net/1721.1/42928",
+    "https://businessperspectives.org/images/pdf/applications/publishing/templates/article/assets/25190/PPM_2026_03_Ali.pdf",
+    "https://ccsenet.org/journal/index.php/ijbm/article/download/0/0/53594/58485",
+    "https://doi.org/10.1016/j.pursup.2023.100821",
+    "https://doi.org/10.1108/ijlm-02-2024-0078",
+    "https://doi.org/10.1111/jbl.12332",
+    "https://doi.org/10.32843/infrastruct51-22",
+    "https://doi.org/10.35631/ijemp.724002",
+    "https://doi.org/10.7433/s98.2015.19",
+    "https://hdl.handle.net/1721.1/126373",
+    "https://journal-of-social-education.org/index.php/Jorunal/article/download/187/201",
+    "https://journal.multitechpublisher/index.php/ijbmp/article/download/2415/2598",
+    "https://journals.gen.tr/index.php/holistecon/article/download/1693/1073/9922",
+    "https://journals.plos.org/plosone/article/file?id=10.1371/journal.pone.0147502&type=printable",
+    "https://kar.kent.ac.uk/57193/1/1-s2.0-S0959652616301883-mainSustainability%20further%20research.pdf",
+    "https://kar.kent.ac.uk/59742/3/TRE_06_12_CLEAN_proof%20read.pdf",
+    "https://link.springer/content/pdf/10.1007/s10479-020-03640-6.pdf",
+    "https://link.springer/content/pdf/10.1007/s11187-021-00453-0.pdf",
+    "https://link.springer/content/pdf/10.1007/s11573-022-01117-5.pdf",
+    "https://link.springer/content/pdf/10.1007/s12063-026-00596-x.pdf",
+    "https://nottingham-repository.worktribe/preview/753052/prepub%20version%20Modern%20slavery%20challenges%20to%20supply%20chain%20management.pdf",
+    "https://ojs.wisvora/index.php/itphss/article/download/133/52",
+    "https://onlinelibrary.wiley/doi/pdfdirect/10.1002/bse.2776",
+    "https://onlinelibrary.wiley/doi/pdfdirect/10.1002/bse.3606",
+    "https://onlinelibrary.wiley/doi/pdfdirect/10.1002/smj.2189",
+    "https://onlinelibrary.wiley/doi/pdfdirect/10.1111/jscm.12337",
+    "https://openresearch.surrey.ac.uk/view/delivery/44SUR_INST/12140124800002346/13140321240002346",
+    "https://orca.cardiff.ac.uk/55161/1/U585550.pdf",
+    "https://peer.asee.org/53956.pdf",
+    "https://pmc.ncbi.nlm.nih.gov/articles/PMC7434408/pdf/",
+    "https://pmc.ncbi.nlm.nih.gov/articles/PMC9381999/pdf/",
+    "https://pure.hud.ac.uk/en/publications/b9c69334-66a2-4126-87cb-50bfe4f90f2a",
+    "https://wjarr/sites/default/files/WJARR-2024-1259.pdf",
+    "https://www.ccsenet.org/journal/index.php/jms/article/download/0/0/39439/40292",
+    "https://www.fepbl/index.php/estj/article/download/546/700",
+    "https://www.ijfmr/papers/2019/2/75039.pdf",
+    "https://www.intechopen/citation-pdf-url/74081",
+    "https://www.mdpi/2071-1050/11/4/1137/pdf?version=1550833715",
+    "https://www.mdpi/2071-1050/13/13/7101/pdf",
+    "https://www.mdpi/2071-1050/14/2/818/pdf?version=1641984426",
+    "https://www.mdpi/2071-1050/14/9/4921/pdf?version=1650428104",
+    "https://www.mdpi/2071-1050/15/22/15848/pdf?version=1699679618",
+    "https://www.repository.unipr.it/bitstream/1889/3234/1/Landini%20WP11.pdf",
+    "https://www.sciencedirect/science/article/pii/S0001691826016951/pdf",
+    "https://www.sciencedirect/science/article/pii/S1366554519315194/pdf",
+    "https://www.temjournal/content/141/TEMJournalFebruary2025_301_314.pdf"
+  ],
+  "failures": [
+    {
+      "url": "https://nottingham-repository.worktribe/preview/753052/prepub%20version%20Modern%20slavery%20challenges%20to%20supply%20chain%20management.pdf",
+      "bucket": "paywall",
+      "attempts": 1,
+      "doi": "10.1108/scm-02-2015-0046",
+      "title": "Modern slavery challenges to supply chain management"
+    },
+    {
+      "url": "https://ojs.wisvora/index.php/itphss/article/download/133/52",
+      "bucket": "empty",
+      "attempts": 1,
+      "doi": "10.70693/itphss.v1i1.133",
+      "title": "Supply Chain Management and Marketing Integration for Competitive Advantage"
+    },
+    {
+      "url": "https://orca.cardiff.ac.uk/55161/1/U585550.pdf",
+      "bucket": "paywall",
+      "attempts": 1,
+      "title": "Integrated logistics and supply chain management, global sourcing and sustainable competitive advantage"
+    },
+    {
+      "url": "https://www.fepbl/index.php/estj/article/download/546/700",
+      "bucket": "paywall",
+      "attempts": 1,
+      "doi": "10.51594/estj.v4i3.546",
+      "title": "EXPLORING THE INTEGRATION OF SUSTAINABLE MATERIALS IN SUPPLY CHAIN MANAGEMENT FOR ENVIRONMENTAL IMPACT"
+    },
+    {
+      "url": "http://ageconsearch.umn.edu/record/204184",
+      "bucket": "empty",
+      "attempts": 1,
+      "doi": "10.15208/beh.2011.4",
+      "title": "Lithuanian export competitiveness before economic recession"
+    },
+    {
+      "url": "http://hdl.handle.net/1721.1/42928",
+      "bucket": "empty",
+      "attempts": 1,
+      "title": "Evolutionary Supply Chain Risk Management: Transforming Culture for Sustainable Competitive Advantage"
+    },
+    {
+      "url": "http://hdl.handle.net/10788/2268",
+      "bucket": "empty",
+      "attempts": 1,
+      "title": "Hotel industry on the Spanish market : supply chain management a way of creating a competitive advantage?"
+    },
+    {
+      "url": "https://pure.hud.ac.uk/en/publications/b9c69334-66a2-4126-87cb-50bfe4f90f2a",
+      "bucket": "html-abstract",
+      "attempts": 1,
+      "doi": "10.1080/09537287.2020.1796138",
+      "title": "Producers responding to environmental turbulence in the Greek agricultural supply chain: does buyer type matter?"
+    },
+    {
+      "url": "https://hdl.handle.net/1721.1/126373",
+      "bucket": "html-abstract",
+      "attempts": 1,
+      "title": "Assessing the State of Supply Chain Sustainability"
+    },
+    {
+      "url": "https://doi.org/10.1111/jbl.12332",
+      "bucket": "paywall",
+      "attempts": 1,
+      "doi": "10.1111/jbl.12332",
+      "title": "A review of how pressures and their sources drive sustainable supply chain management practices"
+    },
+    {
+      "url": "https://onlinelibrary.wiley/doi/pdfdirect/10.1111/jscm.12337",
+      "bucket": "paywall",
+      "attempts": 1,
+      "doi": "10.1111/jscm.12337",
+      "title": "Putting the S in Sustainable Supply Chain Management: A People‐Centric Research Agenda"
+    },
+    {
+      "url": "https://doi.org/10.1108/ijlm-02-2024-0078",
+      "bucket": "paywall",
+      "attempts": 1,
+      "doi": "10.1108/ijlm-02-2024-0078",
+      "title": "Navigating paradoxical tensions in pursuit of sustainable supply chain management: review and guidance for future inquiry"
+    },
+    {
+      "url": "https://journal-of-social-education.org/index.php/Jorunal/article/download/187/201",
+      "bucket": "404",
+      "attempts": 1,
+      "doi": "10.63163/jpehss.v3i1.187",
+      "title": "The Impact of Green Supply Chain Management on Competitive Advantage, Operational Efficiency, and Business Sustainability"
+    },
+    {
+      "url": "https://doi.org/10.35631/ijemp.724002",
+      "bucket": "empty",
+      "attempts": 1,
+      "doi": "10.35631/ijemp.724002",
+      "title": "A COMPREHENSIVE ANALYSIS OF SUSTAINABLE SUPPLY CHAIN MANAGEMENT FOR ACHIEVING A COMPETITIVE ADVANTAGE: AN INTERNATIONAL OVERVIEW"
+    },
+    {
+      "url": "https://onlinelibrary.wiley/doi/pdfdirect/10.1002/bse.3606",
+      "bucket": "paywall",
+      "attempts": 1,
+      "doi": "10.1002/bse.3606",
+      "title": "The effect of green supply chain management practices on corporate environmental performance: Does supply chain competitive advantage matter?"
+    },
+    {
+      "url": "https://www.sciencedirect/science/article/pii/S0001691826016951/pdf",
+      "bucket": "paywall",
+      "attempts": 1,
+      "doi": "10.1016/j.actpsy.2026.107894",
+      "title": "Modeling the antecedents of sustainable supply chain management on sustainable innovation ambidexterity and competitive advantage"
+    },
+    {
+      "url": "https://ccsenet.org/journal/index.php/ijbm/article/download/0/0/53594/58485",
+      "bucket": "not-pdf",
+      "attempts": 1,
+      "doi": "10.5539/ijbm.v21n5p1",
+      "title": "Green Supply Chain Management Practices and Competitive Advantage: Evidence from Emerging-Market Firms"
+    },
+    {
+      "url": "https://www.ccsenet.org/journal/index.php/jms/article/download/0/0/39439/40292",
+      "bucket": "not-pdf",
+      "attempts": 1,
+      "doi": "10.5539/jms.v9n1p119",
+      "title": "Sustainable Supply Chain Management and Organizational Performance: The Intermediary Role of Competitive Advantage"
+    },
+    {
+      "url": "https://businessperspectives.org/images/pdf/applications/publishing/templates/article/assets/25190/PPM_2026_03_Ali.pdf",
+      "bucket": "empty",
+      "attempts": 1,
+      "doi": "10.21511/ppm.24(3).2026.44",
+      "title": "Green supply chain practices and competitive advantage: The roles of integration and environmental uncertainty"
+    },
+    {
+      "url": "https://doi.org/10.7433/s98.2015.19",
+      "bucket": "html-abstract",
+      "attempts": 1,
+      "doi": "10.7433/s98.2015.19",
+      "title": "Sustainability in supply chain management - a literature review"
+    },
+    {
+      "url": "https://www.repository.unipr.it/bitstream/1889/3234/1/Landini%20WP11.pdf",
+      "bucket": "empty",
+      "attempts": 1,
+      "doi": "10.1093/icc/dtz061",
+      "title": "Distortions in firm selection during recessions: a comparison across European countries"
+    },
+    {
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7434408/pdf/",
+      "bucket": "html-abstract",
+      "attempts": 1,
+      "doi": "10.1016/j.jbusres.2020.07.042",
+      "title": "Firm characteristics and capabilities that enable superior performance in recessions"
+    },
+    {
+      "url": "https://onlinelibrary.wiley/doi/pdfdirect/10.1002/smj.2189",
+      "bucket": "paywall",
+      "attempts": 1,
+      "doi": "10.1002/smj.2189",
+      "title": "What doesn't kill you makes you stronger: The evolution of competition and entry‐order advantages in economically turbulent contexts"
+    },
+    {
+      "url": "https://onlinelibrary.wiley/doi/pdfdirect/10.1002/bse.2776",
+      "bucket": "paywall",
+      "attempts": 1,
+      "doi": "10.1002/bse.2776",
+      "title": "Integrating sustainability and resilience in the supply chain: A systematic literature review and a research agenda"
+    },
+    {
+      "url": "https://doi.org/10.32843/infrastruct51-22",
+      "bucket": "empty",
+      "attempts": 1,
+      "doi": "10.32843/infrastruct51-22",
+      "title": "SUSTAINABILITY AS A FACTOR IN SUPPLY CHAIN MANAGEMENT"
+    },
+    {
+      "url": "https://doi.org/10.1016/j.pursup.2023.100821",
+      "bucket": "html-abstract",
+      "attempts": 1,
+      "doi": "10.1016/j.pursup.2023.100821",
+      "title": "Improving sustainable supply chain performance through organisational culture: A competing values framework approach"
+    },
+    {
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC9381999/pdf/",
+      "bucket": "html-abstract",
+      "attempts": 1,
+      "doi": "10.1007/s11356-022-22483-1",
+      "title": "Effect of supply chain resilience on firm’s sustainable competitive advantage: a dynamic capability perspective"
+    },
+    {
+      "url": "https://www.sciencedirect/science/article/pii/S1366554519315194/pdf",
+      "bucket": "paywall",
+      "attempts": 1,
+      "doi": "10.1016/j.tre.2020.101923",
+      "title": "Supply chain sustainability and performance of firms: A meta-analysis of the literature"
+    }
+  ],
+  "papers": [
+    {
+      "url": "https://journals.plos.org/plosone/article/file?id=10.1371/journal.pone.0147502&type=printable",
+      "path": "uploads/SYN6004AA/10.1371_journal.pone.0147502.pdf",
+      "bucket": "paper",
+      "doi": "10.1371/journal.pone.0147502",
+      "title": "Sustainability in Supply Chain Management: Aggregate Planning from Sustainability Perspective"
+    },
+    {
+      "url": "https://openresearch.surrey.ac.uk/view/delivery/44SUR_INST/12140124800002346/13140321240002346",
+      "path": "uploads/SYN6004AA/10.1108_scm-09-2018-0309.pdf",
+      "bucket": "paper",
+      "doi": "10.1108/scm-09-2018-0309",
+      "title": "Blockchain technology: implications for operations and supply chain management"
+    },
+    {
+      "url": "https://www.mdpi/2071-1050/14/9/4921/pdf?version=1650428104",
+      "path": "uploads/SYN6004AA/10.3390_su14094921.pdf",
+      "bucket": "paper",
+      "doi": "10.3390/su14094921",
+      "title": "A Systematic Literature Review of Sustainable Packaging in Supply Chain Management"
+    },
+    {
+      "url": "https://www.mdpi/2071-1050/13/13/7101/pdf",
+      "path": "uploads/SYN6004AA/10.3390_su13137101.pdf",
+      "bucket": "paper",
+      "doi": "10.3390/su13137101",
+      "title": "Big Data Analytics in Sustainable Supply Chain Management: A Focus on Manufacturing Supply Chains"
+    },
+    {
+      "url": "https://wjarr/sites/default/files/WJARR-2024-1259.pdf",
+      "path": "uploads/SYN6004AA/10.30574_wjarr.2024.22.1.1259.pdf",
+      "bucket": "paper",
+      "doi": "10.30574/wjarr.2024.22.1.1259",
+      "title": "Supply chain integrating sustainability and ethics: Strategies for modern supply chain management"
+    },
+    {
+      "url": "https://kar.kent.ac.uk/59742/3/TRE_06_12_CLEAN_proof%20read.pdf",
+      "path": "uploads/SYN6004AA/10.1016_j.tre.2016.12.008.pdf",
+      "bucket": "paper",
+      "doi": "10.1016/j.tre.2016.12.008",
+      "title": "Information technology for competitive advantage within logistics and supply chains: A review"
+    },
+    {
+      "url": "https://link.springer/content/pdf/10.1007/s11187-021-00453-0.pdf",
+      "path": "uploads/SYN6004AA/10.1007_s11187-021-00453-0.pdf",
+      "bucket": "paper",
+      "doi": "10.1007/s11187-021-00453-0",
+      "title": "Innovation drivers of external competitiveness in the great recession"
+    },
+    {
+      "url": "https://www.mdpi/2071-1050/11/4/1137/pdf?version=1550833715",
+      "path": "uploads/SYN6004AA/10.3390_su11041137.pdf",
+      "bucket": "paper",
+      "doi": "10.3390/su11041137",
+      "title": "Drivers of Sustainable Supply Chain Management: Identification and Classification"
+    },
+    {
+      "url": "https://peer.asee.org/53956.pdf",
+      "path": "uploads/SYN6004AA/10.18260_1-2-1153-53956.pdf",
+      "bucket": "paper",
+      "doi": "10.18260/1-2-1153-53956",
+      "title": "Drivers and Obstacles for Creating Sustainable Supply Chain Management and Operations"
+    },
+    {
+      "url": "https://kar.kent.ac.uk/57193/1/1-s2.0-S0959652616301883-mainSustainability%20further%20research.pdf",
+      "path": "uploads/SYN6004AA/10.1016_j.jclepro.2016.03.117.pdf",
+      "bucket": "paper",
+      "doi": "10.1016/j.jclepro.2016.03.117",
+      "title": "Sustainable supply chain management: framework and further research directions"
+    },
+    {
+      "url": "https://link.springer/content/pdf/10.1007/s11573-022-01117-5.pdf",
+      "path": "uploads/SYN6004AA/10.1007_s11573-022-01117-5.pdf",
+      "bucket": "paper",
+      "doi": "10.1007/s11573-022-01117-5",
+      "title": "Stakeholder roles in sustainable supply chain management: a literature review"
+    },
+    {
+      "url": "https://www.mdpi/2071-1050/15/22/15848/pdf?version=1699679618",
+      "path": "uploads/SYN6004AA/10.3390_su152215848.pdf",
+      "bucket": "paper",
+      "doi": "10.3390/su152215848",
+      "title": "Green Supply Chain Management Research Trends and Linkages to UN Sustainable Development Goals"
+    },
+    {
+      "url": "https://journal.multitechpublisher/index.php/ijbmp/article/download/2415/2598",
+      "path": "uploads/SYN6004AA/10.59890_ijbmp.v2i4.2415.pdf",
+      "bucket": "paper",
+      "doi": "10.59890/ijbmp.v2i4.2415",
+      "title": "Sustainable Supply Chain Management for Business Competitiveness: A Systematic Literature Review"
+    },
+    {
+      "url": "https://www.temjournal/content/141/TEMJournalFebruary2025_301_314.pdf",
+      "path": "uploads/SYN6004AA/10.18421_tem141-27.pdf",
+      "bucket": "paper",
+      "doi": "10.18421/tem141-27",
+      "title": "Green Supply Chain Management: Create Competitive Advantage and Sustainability Performance"
+    },
+    {
+      "url": "https://www.mdpi/2071-1050/14/2/818/pdf?version=1641984426",
+      "path": "uploads/SYN6004AA/10.3390_su14020818.pdf",
+      "bucket": "paper",
+      "doi": "10.3390/su14020818",
+      "title": "The Effect of Sustainable Supply Chain Management on Company Performance Mediated by Competitive Advantage"
+    },
+    {
+      "url": "https://www.ijfmr/papers/2019/2/75039.pdf",
+      "path": "uploads/SYN6004AA/10.36948_ijfmr.2019.v01i02.75039.pdf",
+      "bucket": "paper",
+      "doi": "10.36948/ijfmr.2019.v01i02.75039",
+      "title": "Sustainable Supply Chain Management as a Competitive Strategy in Modern Commerce"
+    },
+    {
+      "url": "https://www.intechopen/citation-pdf-url/74081",
+      "path": "uploads/SYN6004AA/10.5772_intechopen.94770.pdf",
+      "bucket": "paper",
+      "doi": "10.5772/intechopen.94770",
+      "title": "Green Initiatives in Supply Chain Management Drives Enterprises’ Competitiveness and Sustainability"
+    },
+    {
+      "url": "https://link.springer/content/pdf/10.1007/s12063-026-00596-x.pdf",
+      "path": "uploads/SYN6004AA/10.1007_s12063-026-00596-x.pdf",
+      "bucket": "paper",
+      "doi": "10.1007/s12063-026-00596-x",
+      "title": "Supply chain strategies adoption for sustainability under budgetary pressure"
+    },
+    {
+      "url": "https://journals.gen.tr/index.php/holistecon/article/download/1693/1073/9922",
+      "path": "uploads/SYN6004AA/10.55094_hoec.1.1.05.pdf",
+      "bucket": "paper",
+      "doi": "10.55094/hoec.1.1.05",
+      "title": "Sustainable cost management in the supply chain: A case analysis"
+    },
+    {
+      "url": "https://link.springer/content/pdf/10.1007/s10479-020-03640-6.pdf",
+      "path": "uploads/SYN6004AA/10.1007_s10479-020-03640-6.pdf",
+      "bucket": "paper",
+      "doi": "10.1007/s10479-020-03640-6",
+      "title": "Viable supply chain model: integrating agility, resilience and sustainability perspectives—lessons from and thinking beyond the COVID-19 pandemic"
+    }
+  ],
+  "started_at": "2026-12-01T17:30:43+00:00",
+  "last_useful_at": "2026-12-01T17:30:43+00:00",
+  "stopped": false,
+  "stop_reason": null
+}

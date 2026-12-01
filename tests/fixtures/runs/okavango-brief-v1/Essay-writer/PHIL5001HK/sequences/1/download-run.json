@@ -1,0 +1,215 @@
+{
+  "attempts": {
+    "https://onlinelibrary.wiley/doi/pdfdirect/10.1002/wat2.1672": 1,
+    "https://journals.ametsoc.org/downloadpdf/journals/bams/95/1/bams-d-12-00228.1.pdf": 1,
+    "https://onlinelibrary.wiley/doi/pdfdirect/10.1111/reel.12529": 1,
+    "https://scholarworks.umt.edu/cgi/viewcontent.cgi?article=1790&context=mlr": 1,
+    "http://resolver.tudelft.nl/uuid:ae661060-5509-47de-8f83-bf110c77a4e6": 1,
+    "https://onlinelibrary.wiley/doi/pdfdirect/10.1029/2023WR036667": 1,
+    "https://drpress.org/ojs/index.php/HSET/article/download/915/847": 1,
+    "http://www.doiserbia.nb.rs/ft.aspx?id=0353-57382102282T": 1,
+    "https://onlinelibrary.wiley/doi/pdfdirect/10.1002/rvr2.100": 1,
+    "https://doi.org/10.1080/03066150.2024.2349228": 1,
+    "https://theaspd/index.php/ijes/article/download/12059/8557": 1,
+    "https://repository.law.umich.edu/cgi/viewcontent.cgi?article=1090&context=mjeal": 1
+  },
+  "seen_urls": [
+    "http://resolver.tudelft.nl/uuid:ae661060-5509-47de-8f83-bf110c77a4e6",
+    "http://www.doiserbia.nb.rs/ft.aspx?id=0353-57382102282T",
+    "https://doi.org/10.1080/03066150.2024.2349228",
+    "https://drpress.org/ojs/index.php/HSET/article/download/915/847",
+    "https://journals.ametsoc.org/downloadpdf/journals/bams/95/1/bams-d-12-00228.1.pdf",
+    "https://leoh.ch/article/download/9848/7891",
+    "https://link.springer/content/pdf/10.1007/s10640-025-01044-3.pdf",
+    "https://link.springer/content/pdf/10.1007/s11269-019-02254-3.pdf",
+    "https://lup.lub.lu.se/student-papers/record/5470213/file/5474189.pdf",
+    "https://onlinelibrary.wiley/doi/pdfdirect/10.1002/rvr2.100",
+    "https://onlinelibrary.wiley/doi/pdfdirect/10.1002/wat2.1672",
+    "https://onlinelibrary.wiley/doi/pdfdirect/10.1029/2023WR036667",
+    "https://onlinelibrary.wiley/doi/pdfdirect/10.1111/reel.12529",
+    "https://repository.law.umich.edu/cgi/viewcontent.cgi?article=1090&context=mjeal",
+    "https://scholarworks.umt.edu/cgi/viewcontent.cgi?article=1790&context=mlr",
+    "https://theaspd/index.php/ijes/article/download/12059/8557",
+    "https://www.cambridge.org/core/services/aop-cambridge-core/content/view/6FEB798281598C1FC4DC9B8719342A8C/S0376892923000036a.pdf/div-class-title-community-perceptions-of-environmental-water-a-review-div.pdf",
+    "https://www.frontiersin.org/articles/10.3389/frwa.2022.1024055/pdf",
+    "https://www.mdpi/2071-1050/14/15/9406/pdf?version=1659349793",
+    "https://www.mdpi/2073-4441/12/3/619/pdf?version=1584097738",
+    "https://www.mdpi/2409-9287/11/4/123/pdf?version=1784289424",
+    "https://www.nature/articles/s41597-024-04123-0.pdf",
+    "https://www.nature/articles/s41893-025-01585-x.pdf",
+    "https://www.scirp.org/journal/PaperDownload.aspx?paperID=113355"
+  ],
+  "failures": [
+    {
+      "url": "https://onlinelibrary.wiley/doi/pdfdirect/10.1002/wat2.1672",
+      "bucket": "paywall",
+      "attempts": 1,
+      "doi": "10.1002/wat2.1672",
+      "title": "The Colorado River water crisis: Its origin and the future"
+    },
+    {
+      "url": "https://journals.ametsoc.org/downloadpdf/journals/bams/95/1/bams-d-12-00228.1.pdf",
+      "bucket": "paywall",
+      "attempts": 1,
+      "doi": "10.1175/bams-d-12-00228.1",
+      "title": "Understanding Uncertainties in Future Colorado River Streamflow"
+    },
+    {
+      "url": "https://onlinelibrary.wiley/doi/pdfdirect/10.1111/reel.12529",
+      "bucket": "paywall",
+      "attempts": 1,
+      "doi": "10.1111/reel.12529",
+      "title": "Nature as a sentient being: Can rivers be legal persons?"
+    },
+    {
+      "url": "https://scholarworks.umt.edu/cgi/viewcontent.cgi?article=1790&context=mlr",
+      "bucket": "paywall",
+      "attempts": 1,
+      "title": "The Long Count on Dempsey: No Final Decision on Water Right Abduction"
+    },
+    {
+      "url": "http://resolver.tudelft.nl/uuid:ae661060-5509-47de-8f83-bf110c77a4e6",
+      "bucket": "empty",
+      "attempts": 1,
+      "title": "Environmental flow requirements for rivers : An integrated approach for river and coastal zone management"
+    },
+    {
+      "url": "https://onlinelibrary.wiley/doi/pdfdirect/10.1029/2023WR036667",
+      "bucket": "paywall",
+      "attempts": 1,
+      "doi": "10.1029/2023wr036667",
+      "title": "Closing Loopholes in Water Rights Systems to Save Water: The Colorado River Basin"
+    },
+    {
+      "url": "https://drpress.org/ojs/index.php/HSET/article/download/915/847",
+      "bucket": "html-abstract",
+      "attempts": 1,
+      "doi": "10.54097/hset.v4i.915",
+      "title": "Allocation and Scheduling of the Colorado River System"
+    },
+    {
+      "url": "http://www.doiserbia.nb.rs/ft.aspx?id=0353-57382102282T",
+      "bucket": "empty",
+      "attempts": 1,
+      "doi": "10.2298/fid2102282t",
+      "title": "The moral status of animals: Degrees of moral status and the interest-based approach"
+    },
+    {
+      "url": "https://onlinelibrary.wiley/doi/pdfdirect/10.1002/rvr2.100",
+      "bucket": "paywall",
+      "attempts": 1,
+      "doi": "10.1002/rvr2.100",
+      "title": "Constructing river ethics: A new paradigm for the harmonious coexistence between humans and rivers"
+    },
+    {
+      "url": "https://doi.org/10.1080/03066150.2024.2349228",
+      "bucket": "paywall",
+      "attempts": 1,
+      "doi": "10.1080/03066150.2024.2349228",
+      "title": "Rights of nature, an ornamental legal framework: water extractivism and backbone rivers with rights in Colombia"
+    },
+    {
+      "url": "https://theaspd/index.php/ijes/article/download/12059/8557",
+      "bucket": "html-abstract",
+      "attempts": 1,
+      "doi": "10.64252/c9zygp70",
+      "title": "River Rights - Pathways To Restoring Riverine Ecosystems"
+    },
+    {
+      "url": "https://repository.law.umich.edu/cgi/viewcontent.cgi?article=1090&context=mjeal",
+      "bucket": "paywall",
+      "attempts": 1,
+      "doi": "10.36640/mjeal.8.2.can",
+      "title": "Can a State’s Water Rights Be Dammed? Environmental Flows And Federal Dams In The Supreme Court"
+    }
+  ],
+  "papers": [
+    {
+      "url": "https://lup.lub.lu.se/student-papers/record/5470213/file/5474189.pdf",
+      "path": "uploads/PHIL5001HK/lup.lub.lu.se_student-papers_record_5470213_file_5474189.pdf.pdf",
+      "bucket": "paper",
+      "title": "International human right to water and environmental protection concerning the Senegal River"
+    },
+    {
+      "url": "https://www.mdpi/2071-1050/14/15/9406/pdf?version=1659349793",
+      "path": "uploads/PHIL5001HK/10.3390_su14159406.pdf",
+      "bucket": "paper",
+      "doi": "10.3390/su14159406",
+      "title": "Analysis on Management Policies on Water Quantity Conflict in Transboundary Rivers Embedded with Virtual Water—Using Ili River as the Case"
+    },
+    {
+      "url": "https://www.nature/articles/s41597-024-04123-0.pdf",
+      "path": "uploads/PHIL5001HK/10.1038_s41597-024-04123-0.pdf",
+      "bucket": "paper",
+      "doi": "10.1038/s41597-024-04123-0",
+      "title": "Database of surface water diversion sites and daily withdrawals for the Upper Colorado River Basin, 1980–2022"
+    },
+    {
+      "url": "https://www.frontiersin.org/articles/10.3389/frwa.2022.1024055/pdf",
+      "path": "uploads/PHIL5001HK/10.3389_frwa.2022.1024055.pdf",
+      "bucket": "paper",
+      "doi": "10.3389/frwa.2022.1024055",
+      "title": "Institutional levels of water management in the Colorado River basin region: A macro-historical geographic review"
+    },
+    {
+      "url": "https://www.scirp.org/journal/PaperDownload.aspx?paperID=113355",
+      "path": "uploads/PHIL5001HK/10.4236_ojss.2021.1111027.pdf",
+      "bucket": "paper",
+      "doi": "10.4236/ojss.2021.1111027",
+      "title": "The Disappearing Colorado River: Historic and Modern Attempts to Manage the Lifeline of the United States Southwest"
+    },
+    {
+      "url": "https://www.nature/articles/s41893-025-01585-x.pdf",
+      "path": "uploads/PHIL5001HK/10.1038_s41893-025-01585-x.pdf",
+      "bucket": "paper",
+      "doi": "10.1038/s41893-025-01585-x",
+      "title": "A strategic environmental water rights market for Colorado River reallocation"
+    },
+    {
+      "url": "https://leoh.ch/article/download/9848/7891",
+      "path": "uploads/PHIL5001HK/10.58590_leoh.2026.005.pdf",
+      "bucket": "paper",
+      "doi": "10.58590/leoh.2026.005",
+      "title": "If Rivers Have Rights, do Fish Have Rights Too? Examining the Relationship Between Rights of Nature and Animal Rights"
+    },
+    {
+      "url": "https://www.mdpi/2409-9287/11/4/123/pdf?version=1784289424",
+      "path": "uploads/PHIL5001HK/10.3390_philosophies11040123.pdf",
+      "bucket": "paper",
+      "doi": "10.3390/philosophies11040123",
+      "title": "Biocultural Ethics for Human–River–Biosphere Co-Inhabitation"
+    },
+    {
+      "url": "https://link.springer/content/pdf/10.1007/s10640-025-01044-3.pdf",
+      "path": "uploads/PHIL5001HK/10.1007_s10640-025-01044-3.pdf",
+      "bucket": "paper",
+      "doi": "10.1007/s10640-025-01044-3",
+      "title": "The Allocation of Riparian Water Rights"
+    },
+    {
+      "url": "https://www.cambridge.org/core/services/aop-cambridge-core/content/view/6FEB798281598C1FC4DC9B8719342A8C/S0376892923000036a.pdf/div-class-title-community-perceptions-of-environmental-water-a-review-div.pdf",
+      "path": "uploads/PHIL5001HK/10.1017_s0376892923000036.pdf",
+      "bucket": "paper",
+      "doi": "10.1017/s0376892923000036",
+      "title": "Community perceptions of environmental water: a review"
+    },
+    {
+      "url": "https://link.springer/content/pdf/10.1007/s11269-019-02254-3.pdf",
+      "path": "uploads/PHIL5001HK/10.1007_s11269-019-02254-3.pdf",
+      "bucket": "paper",
+      "doi": "10.1007/s11269-019-02254-3",
+      "title": "Tradeoffs between Water Uses and Environmental Flows: A Hydroeconomic Analysis in the Ebro Basin"
+    },
+    {
+      "url": "https://www.mdpi/2073-4441/12/3/619/pdf?version=1584097738",
+      "path": "uploads/PHIL5001HK/10.3390_w12030619.pdf",
+      "bucket": "paper",
+      "doi": "10.3390/w12030619",
+      "title": "Water Allocation Using the Bankruptcy Model: A Case Study of the Missouri River"
+    }
+  ],
+  "started_at": "2026-12-01T16:42:52+00:00",
+  "last_useful_at": "2026-12-01T16:42:52+00:00",
+  "stopped": false,
+  "stop_reason": null
+}
