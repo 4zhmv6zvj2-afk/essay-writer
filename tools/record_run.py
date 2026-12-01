@@ -16,7 +16,6 @@ import tempfile
 import threading
 import uuid
 import zipfile
-import zlib
 from collections.abc import Mapping
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -903,6 +902,32 @@ def _rewrite_runs(xml: str, runs: list[str]) -> str:
     return "".join(chunks)
 
 
+def _decode_part(data: bytes) -> str:
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", errors="replace")
+    if data.startswith(b"<\x00"):
+        return data.decode("utf-16-le", errors="replace")
+    if data.startswith(b"\x00<"):
+        return data.decode("utf-16-be", errors="replace")
+    return data.decode("utf-8", errors="replace")
+
+
+def _stored_forms(needles: list[str]) -> list[bytes]:
+    texts: list[str] = []
+    for value in needles:
+        for text in (escape(value), value):
+            if text not in texts:
+                texts.append(text)
+    texts.sort(key=len, reverse=True)
+    forms: list[bytes] = []
+    for text in texts:
+        for encoding in ("utf-8", "utf-16-le", "utf-16-be"):
+            encoded = text.encode(encoding)
+            if encoded not in forms:
+                forms.append(encoded)
+    return forms
+
+
 def _docx_plain(path: Path) -> str | None:
     try:
         with zipfile.ZipFile(path) as archive:
@@ -910,12 +935,13 @@ def _docx_plain(path: Path) -> str | None:
             for info in archive.infolist():
                 if info.is_dir():
                     continue
-                text = archive.read(info.filename).decode("utf-8", errors="replace")
+                text = _decode_part(archive.read(info.filename))
                 chunks.append(text)
+                chunks.append(html.unescape(text))
                 if _word_xml(info.filename):
                     chunks.append("".join(_runs(text)))
             return "\n".join(chunks)
-    except (OSError, ValueError, zipfile.BadZipFile, zlib.error):
+    except Exception:
         return None
 
 
@@ -934,11 +960,11 @@ def _redact_word_xml(parts: list[str], needles: list[str], student: Path) -> lis
 
 
 def _strip_part(name: str, data: bytes, needles: list[str], student: Path) -> bytes:
-    if _word_xml(name):
+    if _word_xml(name) and not data.startswith((b"\xff\xfe", b"\xfe\xff", b"<\x00", b"\x00<")):
         text = data.decode("utf-8", errors="replace")
         data = _redact_word_xml([text], needles, student)[0].encode("utf-8")
-    for value in needles:
-        data = data.replace(value.encode("utf-8"), b"")
+    for form in _stored_forms(needles):
+        data = data.replace(form, b"")
     return data
 
 
@@ -954,7 +980,8 @@ def _write_redacted_docx(source: Path, target: Path, env: Mapping[str, str], stu
 
 def _copy_tree(
     student: Path, dest: Path, env: Mapping[str, str], leaks: list[str] | None = None
-) -> None:
+) -> str | None:
+    blocked = False
     keys = dict(_search_needles(env))
     for path in sorted(student.rglob("*")):
         if not path.is_file():
@@ -977,26 +1004,32 @@ def _copy_tree(
         if path.suffix.casefold() == ".docx":
             plain = _docx_plain(path)
             if plain is None:
+                blocked = True
                 continue
             found = key_leak(plain, keys)
             if leaks is not None and found and found not in leaks:
                 leaks.append(found)
             target.parent.mkdir(parents=True, exist_ok=True)
-            if found:
-                _write_redacted_docx(path, target, env, student)
-            else:
-                target.write_bytes(path.read_bytes())
-        elif path.suffix.casefold() in _TEXT_SUFFIXES:
+            try:
+                if found:
+                    _write_redacted_docx(path, target, env, student)
+                else:
+                    target.write_bytes(path.read_bytes())
+            except Exception:
+                blocked = True
+                target.unlink(missing_ok=True)
+                continue
+        else:
             target.parent.mkdir(parents=True, exist_ok=True)
             text = path.read_text(encoding="utf-8", errors="replace")
             found = key_leak(text, keys)
             if leaks is not None and found and found not in leaks:
                 leaks.append(found)
             target.write_text(redact(scrub(text, student), env), encoding="utf-8")
-        else:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(path.read_bytes())
         print(f"wrote {target}", flush=True)
+    if blocked:
+        return "A Word file could not be scanned.\n"
+    return None
 
 
 def _scan_dir(root: Path) -> tuple[str | None, str | None]:
@@ -1192,6 +1225,7 @@ def _record_brief(
     leaks: list[str] = []
     void = None
     warning = None
+    unread: str | None = None
     student: Path | None = None
     try:
         with tempfile.TemporaryDirectory(prefix="record-run-") as temporary:
@@ -1205,7 +1239,7 @@ def _record_brief(
                     gate = gate_refusal(prepared)
                     stopped, failed = (gate, None) if gate else (None, prepared)
             finally:
-                _copy_tree(student, dest, env, leaks)
+                unread = _copy_tree(student, dest, env, leaks)
                 for folder in (home / "sessions", home / "logs"):
                     found, warn = _scan_dir(folder)
                     void = void or found
@@ -1225,6 +1259,8 @@ def _record_brief(
     elif void:
         failed = f"The session called {void}.\n"
         stopped = None
+    elif failed is None and unread:
+        failed = unread
     if warning:
         brief_facts["warning"] = warning
     if failed:

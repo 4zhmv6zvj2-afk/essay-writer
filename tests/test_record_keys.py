@@ -326,6 +326,119 @@ def test_a_rotation_notice_names_a_search_key(tmp_path):
     assert _VALUE not in (dest / "error.txt").read_text(encoding="utf-8")
 
 
+_AMP = "ab&cd-key-123456"
+
+
+def test_a_utf16_part_does_not_keep_a_search_key(tmp_path):
+    student, source, leaks = _word_copy(tmp_path, "draft.docx")
+    payload = f'<?xml version="1.0" encoding="UTF-16"?><root>{_VALUE}</root>'.encode("utf-16")
+    _plant(source, "customXml/item1.xml", payload)
+    dest = tmp_path / "out"
+    record_run._copy_tree(student, dest, {"CONSENSUS_API_KEY": _VALUE}, leaks)
+    saved = dest / "Essay-writer" / "course" / "output" / "draft.docx"
+    assert saved.is_file()
+    with zipfile.ZipFile(saved) as archive:
+        stored = archive.read("customXml/item1.xml")
+    assert _VALUE.encode("utf-16-le") not in stored
+    assert _VALUE.encode("utf-8") not in stored
+    assert leaks == ["CONSENSUS_API_KEY"]
+
+
+def test_an_escaped_hyperlink_target_does_not_keep_a_search_key(tmp_path):
+    student, source, leaks = _word_copy(tmp_path, "draft.docx")
+    with zipfile.ZipFile(source) as archive:
+        rels = archive.read("word/_rels/document.xml.rels").decode("utf-8")
+    escaped = _AMP.replace("&", "&amp;")
+    rels = rels.replace(
+        "</Relationships>",
+        '<Relationship Id="rIdNeedle" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" '
+        f'Target="https://example.test/{escaped}" TargetMode="External"/></Relationships>',
+        1,
+    )
+    _plant(source, "word/_rels/document.xml.rels", rels.encode())
+    assert _AMP not in _run_text(source)
+    dest = tmp_path / "out"
+    record_run._copy_tree(student, dest, {"CONSENSUS_API_KEY": _AMP}, leaks)
+    saved = dest / "Essay-writer" / "course" / "output" / "draft.docx"
+    assert saved.is_file()
+    stored = _member_text(saved)
+    assert _AMP not in stored and escaped not in stored
+    assert leaks == ["CONSENSUS_API_KEY"]
+
+
+def test_an_unscannable_word_file_voids_the_run_and_copy_continues(tmp_path, monkeypatch):
+    student = tmp_path / "student"
+    folder = student / "Essay-writer" / "course" / "output"
+    folder.mkdir(parents=True)
+    document = Document()
+    document.add_paragraph("a plain note")
+    document.save(folder / "draft.docx")
+    (folder / "broken.docx").write_bytes(b"PK\x03\x04truncated")
+    (student / "Essay-writer" / "notes.md").write_text("kept note\n", encoding="utf-8")
+    real = record_run.zipfile.ZipFile
+
+    class _Encrypted(real):
+        def read(self, name, pwd=None):
+            raise RuntimeError("encrypted")
+
+    monkeypatch.setattr(record_run.zipfile, "ZipFile", _Encrypted)
+    dest = tmp_path / "out"
+    problem = record_run._copy_tree(student, dest, {"CONSENSUS_API_KEY": _VALUE}, [])
+    assert problem == "A Word file could not be scanned.\n"
+    assert not (dest / "Essay-writer" / "course" / "output" / "draft.docx").is_file()
+    assert not (dest / "Essay-writer" / "course" / "output" / "broken.docx").is_file()
+    assert (dest / "Essay-writer" / "notes.md").read_text(encoding="utf-8") == "kept note\n"
+
+    def prepare(root, *_args, **_kwargs):
+        held = root / "Essay-writer"
+        held.mkdir(parents=True)
+        (held / "notes.md").write_text("kept note\n", encoding="utf-8")
+        (held / "bad.docx").write_bytes(b"PK\x03\x04truncated")
+        return None
+
+    monkeypatch.setattr(record_run, "_prepare", prepare)
+    monkeypatch.setattr(record_run, "_run_stages", lambda *_args, **_kwargs: (None, None))
+    monkeypatch.setattr(record_run.zipfile, "ZipFile", real)
+    home = tmp_path / "home"
+    home.mkdir()
+    brief = tmp_path / "brief.md"
+    brief.write_text("Question: water\n", encoding="utf-8")
+    run = tmp_path / "run"
+    code = record_run._record_brief(
+        Path("grok"),
+        home,
+        brief,
+        run,
+        {"CONSENSUS_API_KEY": _VALUE, "PATH": "/usr/bin", "HOME": str(home)},
+        {},
+    )
+    assert code == 1
+    assert not (run / "Essay-writer" / "bad.docx").is_file()
+    assert (run / "Essay-writer" / "notes.md").read_text(encoding="utf-8") == "kept note\n"
+    assert "could not be scanned" in (run / "error.txt").read_text(encoding="utf-8")
+
+
+def test_a_word_rewrite_does_not_change_other_text(tmp_path):
+    student, source, leaks = _word_copy(tmp_path, "draft.docx")
+    document = Document()
+    document.add_paragraph("price=ab&cd")
+    document.add_paragraph(_VALUE)
+    document.save(source)
+    with zipfile.ZipFile(source) as archive:
+        original = archive.read("word/document.xml").decode("utf-8")
+    assert "price=ab&amp;cd" in original and "price=ab&amp;amp;cd" not in original
+    dest = tmp_path / "out"
+    record_run._copy_tree(student, dest, {"CONSENSUS_API_KEY": _VALUE}, leaks)
+    saved = dest / "Essay-writer" / "course" / "output" / "draft.docx"
+    with zipfile.ZipFile(saved) as archive:
+        rewritten = archive.read("word/document.xml").decode("utf-8")
+    assert "price=ab&amp;cd" in rewritten
+    assert "price=ab&amp;amp;cd" not in rewritten
+    assert _VALUE not in rewritten
+    assert leaks == ["CONSENSUS_API_KEY"]
+
+
 def test_a_forwarded_email_and_a_host_key_are_not_needles(tmp_path):
     student = tmp_path / "student"
     folder = student / "Essay-writer"
