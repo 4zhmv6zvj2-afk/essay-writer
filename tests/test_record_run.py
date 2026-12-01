@@ -149,18 +149,48 @@ def _go(tmp_path: Path, brief_name: str) -> tuple[object, Path]:
     return code, dest
 
 
+def _advance(student: Path, stage: str) -> None:
+    order = list(record_run.STAGE_ORDER)
+    folder = student / "Essay-writer" / "tracking"
+    folder.mkdir(parents=True, exist_ok=True)
+    index = order.index(stage)
+    nxt = order[index + 1] if index + 1 < len(order) else stage
+    (folder / "stage.json").write_text(
+        json.dumps({"current": nxt, "saved": order[: index + 1]}),
+        encoding="utf-8",
+    )
+
+
+def _live(box: dict[str, object]):
+    """A probe that lists every essay tool, then one advancing call per stage."""
+    cursor = {"n": 0}
+
+    def run(args, _env, _timeout):
+        if args[-1].startswith("List"):
+            return 0, json.dumps(_probe_payload())
+        stage = record_run.STAGE_ORDER[cursor["n"]]
+        cursor["n"] += 1
+        _advance(box["student"], stage)  # type: ignore[arg-type]
+        box.setdefault("ids", []).append(args[args.index("--session-id") + 1])  # type: ignore[union-attr]
+        return 0, _essay_call()
+
+    def prepare(student, *_args, **_kwargs):
+        box["student"] = student
+        return None
+
+    return run, prepare
+
+
 @pytest.mark.parametrize("brief_name", BRIEFS)
 def test_each_stage_has_its_own_session(monkeypatch, tmp_path, brief_name):
     """One grok session cannot be reused for the next stage."""
-    seen: list[str] = []
-
-    def run(args, _env, _timeout):
-        seen.append(args[args.index("--session-id") + 1])
-        return 0, ""
-
-    _quiet(monkeypatch, run)
+    box: dict[str, object] = {}
+    run, prepare = _live(box)
+    _quiet(monkeypatch, run, prepare)
     code, _dest = _go(tmp_path, brief_name)
-    assert len(seen) == len(set(seen)) == len(record_run.STAGE_ORDER) and code == 0
+    ids = box["ids"]
+    assert isinstance(ids, list)
+    assert len(ids) == len(set(ids)) == len(record_run.STAGE_ORDER) and code == 0
 
 
 @pytest.mark.parametrize("brief_name", BRIEFS)
@@ -253,7 +283,8 @@ def test_each_stage_line_is_flushed(monkeypatch, tmp_path, brief_name):
             flushes += 1
 
     monkeypatch.setattr(sys, "stdout", _Out())
-    _quiet(monkeypatch, lambda *_args: (0, ""))
+    run, prepare = _live({})
+    _quiet(monkeypatch, run, prepare)
     code, _dest = _go(tmp_path, brief_name)
     assert "stage 2" in "".join(chunks) and flushes >= len(record_run.STAGE_ORDER)
     assert code == 0
