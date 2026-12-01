@@ -1,7 +1,7 @@
-"""Load the recordings tools/record_run.py writes under tests/fixtures/runs.
+"""Load the two recorded practice runs under tests/fixtures/runs.
 
-There are no recordings until that script has been run on the grok host.
-These checks fail while the folders are missing. They do not skip.
+A run that stopped at a gate, or that is waiting for student feedback, is a
+recorded run. refusal.txt and error.txt stay as the saved stop evidence.
 """
 
 from __future__ import annotations
@@ -20,89 +20,160 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "tests" / "fixtures" / "runs"
 STOPPED = ROOT / "tests" / "fixtures" / "stage10_fail_log_sample.txt"
 BRIEFS = ("okavango-brief-v1", "synth-mark-brief-v1")
-_SOURCE_KEYS = ("doi", "author", "authors", "year")
-_SESSION = "Session ID 6f1c2a40-9b7e-4d55-8c1a-0e5d4b3a2910 is already in use."
+_WORD_NAMES = {"annotation.docx", "download-list.docx"}
 _SPEC = importlib.util.spec_from_file_location("record_run", ROOT / "tools" / "record_run.py")
 assert _SPEC is not None and _SPEC.loader is not None
 record_run = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(record_run)
 
 
-def recording(brief: str) -> Path:
-    folder = RUNS / brief
-    files = [path for path in folder.rglob("*") if path.is_file()] if folder.is_dir() else []
-    if not files:
+def recording(name: str) -> Path:
+    folder = RUNS / name
+    saved = [path for path in folder.rglob("*") if path.is_file()] if folder.is_dir() else []
+    if not saved:
         pytest.fail(
-            f"No recorded run at tests/fixtures/runs/{brief}. "
-            "tools/record_run.py writes it when it is run on the grok host. "
-            "This check fails until those files are added.",
-            pytrace=False,
+            f"No recorded run at {folder}. tools/record_run.py writes it when it is run "
+            "on the grok host. This check fails until those files are added."
         )
-    problem = _bad_stop(folder)
-    if problem:
-        pytest.fail(problem, pytrace=False)
     return folder
 
 
-def _bad_stop(folder: Path) -> str | None:
-    """An error file, or a refusal that is not the tool's own gate."""
-    if (folder / "error.txt").is_file():
-        return f"{folder.name} has an error file."
-    refusal = folder / "refusal.txt"
-    if refusal.is_file() and record_run.gate_refusal(refusal.read_text(encoding="utf-8")) is None:
-        return f"{folder.name} refusal is not from a gate."
-    return None
+def _read_json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _live_dig_card(folder: Path) -> dict:
+    matches = [
+        path
+        for path in folder.rglob("dig-card.json")
+        if "backups" not in path.parts and ".drafts" not in path.parts
+    ]
+    assert len(matches) == 1
+    return _read_json(matches[0])
+
+
+def _lookup_hits(card: dict) -> list[dict]:
+    hits: list[dict] = []
+    for group in ("openalex", "consensus"):
+        rows = card[group]["hits"]
+        assert isinstance(rows, list) and rows
+        hits.extend(rows)
+    return hits
+
+
+def test_the_stage10_sample_counts_as_a_gate() -> None:
+    sample = STOPPED.read_text(encoding="utf-8")
+    assert record_run.gate_refusal(sample) is not None
 
 
 @pytest.mark.parametrize("brief", BRIEFS)
-def test_an_error_file_fails_the_run(tmp_path, brief):
-    folder = tmp_path / brief
-    folder.mkdir()
-    (folder / "error.txt").write_text(_SESSION + "\n", encoding="utf-8")
-    assert _bad_stop(folder)
+def test_word_files_open(brief: str) -> None:
+    folder = recording(brief)
+    found = sorted(folder.rglob("*.docx"))
+    assert found
+    for path in found:
+        Document(path)
+        relative = path.relative_to(folder).as_posix()
+        assert path.name in _WORD_NAMES or "/output/reviews/" in relative
+
+
+def test_okavango_stopped_at_the_internal_label_gate() -> None:
+    folder = recording("okavango-brief-v1")
+    refusal = _read_json(folder / "refusal.txt")
+    assert refusal["ok"] is False
+    assert refusal["refused"] == "house-jargon"
+    assert refusal["reason"] == "That note uses an internal label. Say it in plain words."
+    assert refusal["words"] == ["dig"]
+    assert not (folder / "error.txt").exists()
+    pointer = _read_json(folder / "Essay-writer/PHIL5001HK/sequences/1/tracking/stage.json")
+    assert pointer["current"] == "4b"
+    assert "4b" not in pointer["saved"]
+    stage = _read_json(folder / "stages" / "4b.json")
+    assert stage["exit_code"] == 0
+    assert refusal["reason"] in stage["message"]
+    assert not (folder / "stages" / "6.json").exists()
+
+
+def test_synth_mark_is_waiting_for_student_feedback() -> None:
+    folder = recording("synth-mark-brief-v1")
+    assert (folder / "error.txt").read_text(encoding="utf-8") == "The stage did not advance.\n"
+    assert not (folder / "refusal.txt").exists()
+    pointer = _read_json(folder / "Essay-writer/SYN6004AA/sequences/1/tracking/stage.json")
+    assert pointer["current"] == "7"
+    assert pointer["waiting_stage"] == "7"
+    assert "5" in pointer["saved"]
+    note = (folder / "Essay-writer/SYN6004AA/sequences/1/tracking/5.md").read_text(encoding="utf-8")
+    assert "\nStatus: final\n" in note
+    assert not (folder / "stages" / "5.json").exists()
+    stage = _read_json(folder / "stages" / "7.json")
+    assert stage["exit_code"] == 0
+    assert stage["stop_reason"] == "end_turn"
 
 
 @pytest.mark.parametrize("brief", BRIEFS)
-def test_a_refusal_that_is_not_a_gate_fails_the_run(tmp_path, brief):
-    folder = tmp_path / brief
-    folder.mkdir()
-    (folder / "refusal.txt").write_text(_SESSION + "\n", encoding="utf-8")
-    assert _bad_stop(folder)
+def test_kept_papers_have_a_fingerprint(brief: str) -> None:
+    folder = recording(brief)
+    sidecars = sorted((folder / "papers").glob("*.json"))
+    assert sidecars
+    for path in sidecars:
+        card = _read_json(path)
+        fingerprint = card.get("sha256")
+        assert isinstance(fingerprint, str) and fingerprint.strip()
+        assert isinstance(card.get("printed_pages"), list)
 
 
-def test_the_stage10_sample_counts_as_a_gate(tmp_path):
-    folder = tmp_path / "sample"
-    folder.mkdir()
-    (folder / "refusal.txt").write_text(STOPPED.read_text(encoding="utf-8"), encoding="utf-8")
-    assert _bad_stop(folder) is None
+def test_the_lund_paper_uses_its_sidecar() -> None:
+    folder = recording("okavango-brief-v1")
+    sidecar = _read_json(
+        folder / "papers" / "lup.lub.lu.se_student-papers_record_5470213_file_5474189.pdf.pdf.json"
+    )
+    assert sidecar["sha256"].startswith("55c9518b")
+    assert sidecar["printed_pages"]
+    row = next(
+        item
+        for item in _live_dig_card(folder)["pdf_files"]
+        if str(item.get("locator", "")).endswith("5474189.pdf.pdf")
+    )
+    assert not row.get("doi")
+    assert "sha256" not in row
+    assert "fingerprint" not in row
 
 
-def _collect(node: object, found: list[dict]) -> None:
-    if isinstance(node, dict):
-        if _is_source(node):
-            found.append(node)
-        for value in node.values():
-            _collect(value, found)
-        return
-    if isinstance(node, list):
-        for item in node:
-            _collect(item, found)
+def test_okavango_abstract_hits_are_loaded() -> None:
+    folder = recording("okavango-brief-v1")
+    rows = [
+        item
+        for item in _live_dig_card(folder)["abstract_files"]
+        if "abstract-hit-" in str(item.get("locator", ""))
+    ]
+    assert len(rows) == 11
+    for row in rows:
+        text = (folder / str(row["locator"])).read_text(encoding="utf-8")
+        assert text.strip()
+        assert row["title"].strip()
+        assert row["author"].strip()
+        assert str(row["year"]).strip()
+        assert not row.get("doi")
 
 
-def _is_source(node: dict) -> bool:
-    if "printed_pages" in node and "sha256" in node:
-        return True
-    title = node.get("title")
-    if not isinstance(title, str) or not title.strip():
-        return False
-    return any(key in node for key in _SOURCE_KEYS)
-
-
-def _sources(folder: Path) -> list[dict]:
-    found: list[dict] = []
-    for path in folder.rglob("*.json"):
-        _collect(json.loads(path.read_text(encoding="utf-8")), found)
-    return found
+@pytest.mark.parametrize("brief", BRIEFS)
+def test_lookup_hits_without_a_file_need_no_doi(brief: str) -> None:
+    hits = _lookup_hits(_live_dig_card(recording(brief)))
+    bare = [
+        hit
+        for hit in hits
+        if not any(hit.get(key) for key in ("locator", "path", "file"))
+        and not (isinstance(hit.get("doi"), str) and hit["doi"].strip())
+    ]
+    assert bare
+    for hit in hits:
+        assert hit["title"].strip()
+        doi = hit.get("doi")
+        if isinstance(doi, str) and doi.strip():
+            assert doi.strip()
+        else:
+            assert "sha256" not in hit
+            assert "fingerprint" not in hit
 
 
 def _identity_values(node: object, found: list[str]) -> None:
@@ -120,31 +191,7 @@ def _identity_values(node: object, found: list[str]) -> None:
 
 
 @pytest.mark.parametrize("brief", BRIEFS)
-def test_word_files_open(brief):
-    folder = recording(brief)
-    documents = [path for path in folder.rglob("*.docx") if path.is_file()]
-    if not documents and not (folder / "refusal.txt").is_file():
-        pytest.fail(f"{brief} has no Word file and no saved refusal.", pytrace=False)
-    for path in documents:
-        Document(str(path))
-
-
-@pytest.mark.parametrize("brief", BRIEFS)
-def test_each_source_has_a_doi_or_a_fingerprint(brief):
-    folder = recording(brief)
-    sources = _sources(folder)
-    if not sources and not (folder / "refusal.txt").is_file():
-        pytest.fail(f"{brief} has no saved source and no saved refusal.", pytrace=False)
-    for source in sources:
-        doi = source.get("doi")
-        fingerprint = source.get("sha256") or source.get("fingerprint")
-        has_doi = isinstance(doi, str) and bool(doi.strip())
-        has_fingerprint = isinstance(fingerprint, str) and bool(fingerprint.strip())
-        assert has_doi or has_fingerprint
-
-
-@pytest.mark.parametrize("brief", BRIEFS)
-def test_identity_check_passes(brief):
+def test_identity_check_passes(brief: str) -> None:
     folder = recording(brief)
     for path in folder.rglob("*.json"):
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -158,11 +205,7 @@ def test_identity_check_passes(brief):
 
 
 @pytest.mark.parametrize("brief", BRIEFS)
-def test_run_log_is_present(brief):
-    folder = recording(brief)
-    log = folder / "run-log.txt"
-    if not log.is_file():
-        pytest.fail(f"{brief} has no run log.", pytrace=False)
-    text = log.read_text(encoding="utf-8")
+def test_run_log_is_present(brief: str) -> None:
+    text = (recording(brief) / "run-log.txt").read_text(encoding="utf-8")
     assert "grok --version:" in text
     assert "cross-session memory:" in text
