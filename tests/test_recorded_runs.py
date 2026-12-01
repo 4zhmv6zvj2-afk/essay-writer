@@ -6,6 +6,7 @@ These checks fail while the folders are missing. They do not skip.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 from pathlib import Path
 
@@ -17,8 +18,14 @@ from essay_writer.programme import STUDENT_KEYS
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "tests" / "fixtures" / "runs"
+STOPPED = ROOT / "tests" / "fixtures" / "stage10_fail_log_sample.txt"
 BRIEFS = ("okavango-brief-v1", "synth-mark-brief-v1")
 _SOURCE_KEYS = ("doi", "author", "authors", "year")
+_SESSION = "Session ID 6f1c2a40-9b7e-4d55-8c1a-0e5d4b3a2910 is already in use."
+_SPEC = importlib.util.spec_from_file_location("record_run", ROOT / "tools" / "record_run.py")
+assert _SPEC is not None and _SPEC.loader is not None
+record_run = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(record_run)
 
 
 def recording(brief: str) -> Path:
@@ -31,7 +38,43 @@ def recording(brief: str) -> Path:
             "This check fails until those files are added.",
             pytrace=False,
         )
+    problem = _bad_stop(folder)
+    if problem:
+        pytest.fail(problem, pytrace=False)
     return folder
+
+
+def _bad_stop(folder: Path) -> str | None:
+    """An error file, or a refusal that is not the tool's own gate."""
+    if (folder / "error.txt").is_file():
+        return f"{folder.name} has an error file."
+    refusal = folder / "refusal.txt"
+    if refusal.is_file() and record_run.gate_refusal(refusal.read_text(encoding="utf-8")) is None:
+        return f"{folder.name} refusal is not from a gate."
+    return None
+
+
+@pytest.mark.parametrize("brief", BRIEFS)
+def test_an_error_file_fails_the_run(tmp_path, brief):
+    folder = tmp_path / brief
+    folder.mkdir()
+    (folder / "error.txt").write_text(_SESSION + "\n", encoding="utf-8")
+    assert _bad_stop(folder)
+
+
+@pytest.mark.parametrize("brief", BRIEFS)
+def test_a_refusal_that_is_not_a_gate_fails_the_run(tmp_path, brief):
+    folder = tmp_path / brief
+    folder.mkdir()
+    (folder / "refusal.txt").write_text(_SESSION + "\n", encoding="utf-8")
+    assert _bad_stop(folder)
+
+
+def test_the_stage10_sample_counts_as_a_gate(tmp_path):
+    folder = tmp_path / "sample"
+    folder.mkdir()
+    (folder / "refusal.txt").write_text(STOPPED.read_text(encoding="utf-8"), encoding="utf-8")
+    assert _bad_stop(folder) is None
 
 
 def _collect(node: object, found: list[dict]) -> None:
