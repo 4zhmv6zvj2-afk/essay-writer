@@ -37,12 +37,27 @@ _SKIP_NAMES = {"setup.secrets.json"}
 _LOG_KEYS = ("XAI_API_KEY", "CONSENSUS_API_KEY", "OPENALEX_API_KEY", "ESSAY_WRITER_UNPAYWALL_EMAIL")
 _PASS = ("ESSAY_WRITER_TRUSTED_EGRESS", "ESSAY_WRITER_UNPAYWALL_EMAIL")
 _PROXY = (
-    "http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY",
-    "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy",
+    "http_proxy",
+    "https_proxy",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "all_proxy",
+    "NO_PROXY",
+    "no_proxy",
 )
 CONNECTORS = (
-    "Agentmail", "banana-email", "cursor-testing", "Google Docs", "Google Sheets",
-    "Google Slides", "Vercel", "Clerk", "Composio", "1231FS", "parallel-search",
+    "Agentmail",
+    "banana-email",
+    "cursor-testing",
+    "Google Docs",
+    "Google Sheets",
+    "Google Slides",
+    "Vercel",
+    "Clerk",
+    "Composio",
+    "1231FS",
+    "parallel-search",
 )
 _ESSAY = {"essay-writer", "essay-reviewer"}
 _BUILTIN = {"builtin", "built-in", "grok", "file", "shell", "tools"}
@@ -240,8 +255,7 @@ def _servers(student: Path) -> str:
     for name, command, args in specs:
         rendered = ", ".join(json.dumps(arg) for arg in args)
         env = (
-            f"PYTHONPATH = {json.dumps(str(_SRC))}, "
-            f"ESSAY_WRITER_ROOT = {json.dumps(str(student))}"
+            f"PYTHONPATH = {json.dumps(str(_SRC))}, ESSAY_WRITER_ROOT = {json.dumps(str(student))}"
         )
         blocks.append(
             f"[mcp_servers.{name}]\n"
@@ -402,7 +416,13 @@ def session_rules(home: Path) -> list[str]:
     allow is not added for any stage.
     """
     denies = [
-        "MCPTool(user-*)", "MCPTool(cursor__*)", "Bash", "WebFetch", "WebSearch", "Write", "Edit",
+        "MCPTool(user-*)",
+        "MCPTool(cursor__*)",
+        "Bash",
+        "WebFetch",
+        "WebSearch",
+        "Write",
+        "Edit",
     ]
     folders: list[str] = []
     for folder in (
@@ -415,16 +435,25 @@ def session_rules(home: Path) -> list[str]:
             folders.append(folder)
     denies.extend(f"Read({folder}/**)" for folder in folders)
     args = [
-        "--permission-mode", "dontAsk",
-        "--allow", "MCPTool(essay-writer__*)",
-        "--allow", "MCPTool(essay-reviewer__*)",
+        "--permission-mode",
+        "dontAsk",
+        "--allow",
+        "MCPTool(essay-writer__*)",
+        "--allow",
+        "MCPTool(essay-reviewer__*)",
     ]
     for rule in denies:
         args.extend(["--deny", rule])
-    args.extend([
-        "--disallowed-tools", _DISALLOWED,
-        "--no-memory", "--no-subagents", "--disable-web-search", "--no-auto-update",
-    ])
+    args.extend(
+        [
+            "--disallowed-tools",
+            _DISALLOWED,
+            "--no-memory",
+            "--no-subagents",
+            "--disable-web-search",
+            "--no-auto-update",
+        ]
+    )
     return args
 
 
@@ -506,7 +535,11 @@ def judge(
         note = "stop: max_turn_requests"
         return {**base, "kind": "error", "text": note + "\n", "message": note}
     if _ASSIGN.search(raw) or _SHELL.search(raw):
-        return {**base, "kind": "error", "text": "The session changed the tool or ran it from the shell.\n"}
+        return {
+            **base,
+            "kind": "error",
+            "text": "The session changed the tool or ran it from the shell.\n",
+        }
     void, _warning = scan_calls(raw)
     if void:
         return {**base, "kind": "error", "text": f"The session called {void}.\n"}
@@ -532,7 +565,11 @@ def find_grok(home: Path) -> Path:
     if found:
         candidates.append(Path(found))
     candidates.extend(
-        [home / "bin" / "grok", Path.home() / ".local" / "bin" / "grok", Path.home() / ".grok" / "bin" / "grok"]
+        [
+            home / "bin" / "grok",
+            Path.home() / ".local" / "bin" / "grok",
+            Path.home() / ".grok" / "bin" / "grok",
+        ]
     )
     for candidate in candidates:
         if candidate.is_file() and candidate.name == "grok" and not _cursor_path(candidate):
@@ -588,7 +625,9 @@ def mcp_sources(raw: str) -> list[str]:
         if isinstance(node, dict):
             for key, value in node.items():
                 if "mcp" in str(key).casefold() and isinstance(value, dict):
-                    found.extend(name.strip() for name in value if isinstance(name, str) and name.strip())
+                    found.extend(
+                        name.strip() for name in value if isinstance(name, str) and name.strip()
+                    )
                 elif "mcp" in str(key).casefold() and isinstance(value, list):
                     for item in value:
                         if isinstance(item, str) and item.strip():
@@ -698,7 +737,11 @@ def _copy_tree(student: Path, dest: Path, env: Mapping[str, str]) -> None:
         relative = path.relative_to(student)
         if not relative.parts or relative.parts[0] not in _KEEP_ROOTS:
             continue
-        if path.name in _SKIP_NAMES or path.suffix.casefold() == ".zip" or ".grok" in relative.parts:
+        if (
+            path.name in _SKIP_NAMES
+            or path.suffix.casefold() == ".zip"
+            or ".grok" in relative.parts
+        ):
             continue
         if path.suffix.casefold() == ".pdf":
             save_paper(path, dest)
@@ -815,7 +858,9 @@ def _run_stages(
             cwd=str(student),
             session=str(uuid.uuid4()),
         )
-        code, output = _launch(binary, env, [*stage_launch(stage)["command"][1:], *args], _STAGE_TIMEOUT)
+        code, output = _launch(
+            binary, env, [*stage_launch(stage)["command"][1:], *args], _STAGE_TIMEOUT
+        )
         gate = gate_refusal(output)
         if gate:
             return gate, None
@@ -902,9 +947,16 @@ def _model_accepted(
     binary: Path, env: Mapping[str, str], home: Path, model: str, effort: str | None
 ) -> bool:
     command = [
-        str(binary), "--model", model, *session_rules(home),
-        "--max-turns", "1", "--output-format", "json",
-        "-p", "Reply with the single word ready.",
+        str(binary),
+        "--model",
+        model,
+        *session_rules(home),
+        "--max-turns",
+        "1",
+        "--output-format",
+        "json",
+        "-p",
+        "Reply with the single word ready.",
     ]
     if effort:
         command[3:3] = ["--effort", effort]

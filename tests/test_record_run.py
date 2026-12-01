@@ -379,9 +379,7 @@ def test_session_calls_ignore_catalog_text():
         {"name": "CallDynamicTool", "input": {"namespace": "connect", "toolName": "auth"}}
     )
     assert record_run.scan_calls(auth)[0]
-    warned = text + json.dumps(
-        {"name": "GetDynamicTools", "input": {"namespace": "Composio"}}
-    )
+    warned = text + json.dumps({"name": "GetDynamicTools", "input": {"namespace": "Composio"}})
     void, warning = record_run.scan_calls(warned)
     assert void is None and warning == "GetDynamicTools"
 
@@ -399,7 +397,15 @@ def test_source_stages_use_the_operator_rules(tmp_path):
     allows = [source[i + 1] for i, flag in enumerate(source) if flag == "--allow"]
     denies = [source[i + 1] for i, flag in enumerate(source) if flag == "--deny"]
     assert allows == ["MCPTool(essay-writer__*)", "MCPTool(essay-reviewer__*)"]
-    for rule in ("MCPTool(user-*)", "MCPTool(cursor__*)", "Bash", "WebFetch", "WebSearch", "Write", "Edit"):
+    for rule in (
+        "MCPTool(user-*)",
+        "MCPTool(cursor__*)",
+        "Bash",
+        "WebFetch",
+        "WebSearch",
+        "Write",
+        "Edit",
+    ):
         assert rule in denies
     assert f"Read({home}/**)" in denies
     assert f"Read({ROOT.resolve()}/**)" in denies
@@ -449,7 +455,12 @@ def test_a_stage_without_an_essay_call_is_an_error():
     before = {"current": "1", "saved": []}
     after = {"current": "2", "saved": ["1"]}
     shell = json.dumps(
-        {"stopReason": "end_turn", "text": "ran it", "num_turns": 2, "commands": ["python -m essay_writer"]}
+        {
+            "stopReason": "end_turn",
+            "text": "ran it",
+            "num_turns": 2,
+            "commands": ["python -m essay_writer"],
+        }
     )
     assert record_run.judge(shell, before, after, "1")["kind"] == "error"
     missing = json.dumps({"stopReason": "end_turn", "text": "saved", "num_turns": 1})
