@@ -902,14 +902,82 @@ def _rewrite_runs(xml: str, runs: list[str]) -> str:
     return "".join(chunks)
 
 
-def _decode_part(data: bytes) -> str:
-    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return data.decode("utf-16", errors="replace")
-    if data.startswith(b"<\x00"):
-        return data.decode("utf-16-le", errors="replace")
-    if data.startswith(b"\x00<"):
-        return data.decode("utf-16-be", errors="replace")
-    return data.decode("utf-8", errors="replace")
+def _text_part(name: str) -> bool:
+    folded = name.casefold()
+    return folded.endswith(".xml") or folded.endswith(".rels")
+
+
+def _bom_encoding(data: bytes) -> tuple[str, str] | None:
+    if data.startswith(b"\xff\xfe\x00\x00"):
+        return "utf-32", "utf-32"
+    if data.startswith(b"\x00\x00\xfe\xff"):
+        return "utf-32", "utf-32-be-bom"
+    if data.startswith(b"\xff\xfe"):
+        return "utf-16", "utf-16"
+    if data.startswith(b"\xfe\xff"):
+        return "utf-16", "utf-16-be-bom"
+    return None
+
+
+def _nul_at(data: bytes, width: int, index: int) -> bool:
+    return set(data[index::width]) == {0}
+
+
+def _wide_encoding(data: bytes) -> str | None:
+    if len(data) >= 4 and len(data) % 4 == 0 and data.startswith(b"<\x00\x00\x00"):
+        return "utf-32-le"
+    if len(data) >= 4 and len(data) % 4 == 0 and data.startswith(b"\x00\x00\x00<"):
+        return "utf-32-be"
+    if len(data) >= 2 and len(data) % 2 == 0 and data.startswith(b"<\x00"):
+        return "utf-16-le"
+    if len(data) >= 2 and len(data) % 2 == 0 and data.startswith(b"\x00<"):
+        return "utf-16-be"
+    if len(data) >= 8 and len(data) % 4 == 0:
+        if _nul_at(data, 4, 1) and _nul_at(data, 4, 2) and _nul_at(data, 4, 3):
+            return "utf-32-le"
+        if _nul_at(data, 4, 0) and _nul_at(data, 4, 1) and _nul_at(data, 4, 2):
+            return "utf-32-be"
+    if len(data) >= 4 and len(data) % 2 == 0:
+        if _nul_at(data, 2, 1):
+            return "utf-16-le"
+        if _nul_at(data, 2, 0):
+            return "utf-16-be"
+    return None
+
+
+def _open_text(data: bytes) -> tuple[str, str] | None:
+    marked = _bom_encoding(data)
+    if marked is not None:
+        codec, write_as = marked
+        return data.decode(codec), write_as
+    wide = _wide_encoding(data)
+    if wide is not None:
+        return data.decode(wide), wide
+    if b"\x00" in data:
+        return None
+    try:
+        return data.decode("utf-8"), "utf-8"
+    except UnicodeDecodeError:
+        return None
+
+
+def _encode_text(text: str, encoding: str) -> bytes:
+    if encoding == "utf-32-be-bom":
+        return b"\x00\x00\xfe\xff" + text.encode("utf-32-be")
+    if encoding == "utf-16-be-bom":
+        return b"\xfe\xff" + text.encode("utf-16-be")
+    return text.encode(encoding)
+
+
+def _drop_stored_text(text: str, needles: list[str]) -> str:
+    forms: list[str] = []
+    for value in needles:
+        for form in (escape(value), value):
+            if form and form not in forms:
+                forms.append(form)
+    for form in sorted(forms, key=len, reverse=True):
+        text = text.replace(form, "")
+    return text
 
 
 def _stored_forms(needles: list[str]) -> list[bytes]:
@@ -935,7 +1003,14 @@ def _docx_plain(path: Path) -> str | None:
             for info in archive.infolist():
                 if info.is_dir():
                     continue
-                text = _decode_part(archive.read(info.filename))
+                data = archive.read(info.filename)
+                opened = _open_text(data)
+                if opened is None:
+                    if _text_part(info.filename):
+                        return None
+                    chunks.append(data.decode("latin-1"))
+                    continue
+                text, _encoding = opened
                 chunks.append(text)
                 chunks.append(html.unescape(text))
                 if _word_xml(info.filename):
@@ -960,12 +1035,17 @@ def _redact_word_xml(parts: list[str], needles: list[str], student: Path) -> lis
 
 
 def _strip_part(name: str, data: bytes, needles: list[str], student: Path) -> bytes:
-    if _word_xml(name) and not data.startswith((b"\xff\xfe", b"\xfe\xff", b"<\x00", b"\x00<")):
-        text = data.decode("utf-8", errors="replace")
-        data = _redact_word_xml([text], needles, student)[0].encode("utf-8")
-    for form in _stored_forms(needles):
-        data = data.replace(form, b"")
-    return data
+    opened = _open_text(data)
+    if opened is None:
+        if _text_part(name) and data:
+            raise UnicodeError(name)
+        for form in _stored_forms(needles):
+            data = data.replace(form, b"")
+        return data
+    text, encoding = opened
+    if _word_xml(name):
+        text = _redact_word_xml([text], needles, student)[0]
+    return _encode_text(_drop_stored_text(text, needles), encoding)
 
 
 def _write_redacted_docx(source: Path, target: Path, env: Mapping[str, str], student: Path) -> None:
@@ -981,7 +1061,8 @@ def _write_redacted_docx(source: Path, target: Path, env: Mapping[str, str], stu
 def _copy_tree(
     student: Path, dest: Path, env: Mapping[str, str], leaks: list[str] | None = None
 ) -> str | None:
-    blocked = False
+    word_blocked = False
+    text_blocked = False
     keys = dict(_search_needles(env))
     for path in sorted(student.rglob("*")):
         if not path.is_file():
@@ -1004,7 +1085,7 @@ def _copy_tree(
         if path.suffix.casefold() == ".docx":
             plain = _docx_plain(path)
             if plain is None:
-                blocked = True
+                word_blocked = True
                 continue
             found = key_leak(plain, keys)
             if leaks is not None and found and found not in leaks:
@@ -1016,19 +1097,30 @@ def _copy_tree(
                 else:
                     target.write_bytes(path.read_bytes())
             except Exception:
-                blocked = True
+                word_blocked = True
                 target.unlink(missing_ok=True)
                 continue
         else:
             target.parent.mkdir(parents=True, exist_ok=True)
-            text = path.read_text(encoding="utf-8", errors="replace")
-            found = key_leak(text, keys)
+            try:
+                opened = _open_text(path.read_bytes())
+            except UnicodeError:
+                text_blocked = True
+                continue
+            if opened is None:
+                text_blocked = True
+                continue
+            text, encoding = opened
+            found = key_leak(text, keys) or key_leak(html.unescape(text), keys)
             if leaks is not None and found and found not in leaks:
                 leaks.append(found)
-            target.write_text(redact(scrub(text, student), env), encoding="utf-8")
+            cleaned = _drop_stored_text(redact(scrub(text, student), env), list(keys.values()))
+            target.write_bytes(_encode_text(cleaned, encoding))
         print(f"wrote {target}", flush=True)
-    if blocked:
+    if word_blocked:
         return "A Word file could not be scanned.\n"
+    if text_blocked:
+        return "A text file could not be scanned.\n"
     return None
 
 

@@ -439,6 +439,88 @@ def test_a_word_rewrite_does_not_change_other_text(tmp_path):
     assert leaks == ["CONSENSUS_API_KEY"]
 
 
+def _recode_part(path: Path, name: str, encoding: str) -> None:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(path) as source, zipfile.ZipFile(buffer, "w") as copied:
+        for info in source.infolist():
+            data = source.read(info.filename)
+            if info.filename == name:
+                text = data.decode("utf-8").replace('encoding="UTF-8"', f'encoding="{encoding}"')
+                data = text.encode(encoding)
+            copied.writestr(info, data)
+    path.write_bytes(buffer.getvalue())
+
+
+def _joined_runs(data: bytes) -> str:
+    if data.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        xml = data.decode("utf-32")
+    elif data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        xml = data.decode("utf-16")
+    elif data.startswith(b"<\x00\x00\x00"):
+        xml = data.decode("utf-32-le")
+    elif data.startswith(b"\x00\x00\x00<"):
+        xml = data.decode("utf-32-be")
+    elif data.startswith(b"<\x00"):
+        xml = data.decode("utf-16-le")
+    elif data.startswith(b"\x00<"):
+        xml = data.decode("utf-16-be")
+    else:
+        xml = data.decode("utf-8")
+    return "".join(
+        html.unescape(match) for match in re.findall(r"<w:t\b[^>]*>(.*?)</w:t>", xml, re.DOTALL)
+    )
+
+
+def test_a_split_value_in_utf16_runs_is_removed(tmp_path):
+    student, source, leaks = _word_copy(tmp_path, "draft.docx")
+    _split_runs(source, _VALUE[:-2], _VALUE[-2:])
+    _recode_part(source, "word/document.xml", "utf-16")
+    dest = tmp_path / "out"
+    record_run._copy_tree(student, dest, {"CONSENSUS_API_KEY": _VALUE}, leaks)
+    saved = dest / "Essay-writer" / "course" / "output" / "draft.docx"
+    assert saved.is_file()
+    with zipfile.ZipFile(saved) as archive:
+        stored = archive.read("word/document.xml")
+    assert _VALUE not in _joined_runs(stored)
+    assert _VALUE not in "\n".join(paragraph.text for paragraph in Document(saved).paragraphs)
+    assert leaks == ["CONSENSUS_API_KEY"]
+
+
+def test_a_utf32_word_part_does_not_keep_a_search_key(tmp_path):
+    for encoding in ("utf-32", "utf-32-le", "utf-32-be"):
+        student, source, leaks = _word_copy(tmp_path / encoding, "draft.docx")
+        document = Document()
+        document.add_paragraph(f"note {_VALUE} end")
+        document.save(source)
+        _recode_part(source, "word/document.xml", encoding)
+        dest = tmp_path / encoding / "out"
+        record_run._copy_tree(student, dest, {"CONSENSUS_API_KEY": _VALUE}, leaks)
+        saved = dest / "Essay-writer" / "course" / "output" / "draft.docx"
+        assert saved.is_file()
+        with zipfile.ZipFile(saved) as archive:
+            stored = archive.read("word/document.xml")
+        assert _VALUE not in _joined_runs(stored)
+        assert _VALUE.encode(encoding) not in stored
+        assert leaks == ["CONSENSUS_API_KEY"]
+
+
+def test_a_utf16_text_file_does_not_keep_a_search_key(tmp_path):
+    student = tmp_path / "student"
+    folder = student / "Essay-writer"
+    folder.mkdir(parents=True)
+    (folder / "notes.md").write_bytes(f"note {_VALUE} end\n".encode("utf-16"))
+    (folder / "notes.txt").write_bytes(f"line {_VALUE} end\n".encode("utf-16"))
+    leaks: list[str] = []
+    dest = tmp_path / "out"
+    record_run._copy_tree(student, dest, {"CONSENSUS_API_KEY": _VALUE}, leaks)
+    for name in ("notes.md", "notes.txt"):
+        saved = dest / "Essay-writer" / name
+        assert saved.is_file()
+        assert _VALUE.encode("utf-16-le") not in saved.read_bytes()
+        assert _VALUE not in saved.read_bytes().decode("utf-16")
+    assert leaks == ["CONSENSUS_API_KEY"]
+
+
 def test_a_forwarded_email_and_a_host_key_are_not_needles(tmp_path):
     student = tmp_path / "student"
     folder = student / "Essay-writer"
