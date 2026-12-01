@@ -349,7 +349,7 @@ def test_the_probe_parses_groups_and_requires_every_essay_tool():
     assert record_run.probe_problem({"text": "essay-writer essay.health"})
     short = sorted(record_run.writer_tools())[:-1]
     missing = record_run.probe_problem(_probe_payload(short))
-    assert missing and "skipped by session admission" in missing
+    assert missing and "may skip a dotted tool name" in missing
     catalog = _probe_payload(prompt="Connector catalog: Composio, Vercel")
     assert record_run.probe_problem(catalog)
     foreign = _probe_payload()

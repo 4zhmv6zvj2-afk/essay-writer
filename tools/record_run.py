@@ -13,8 +13,8 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 import uuid
+import zipfile
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -269,8 +269,11 @@ def _held_keys(env: Mapping[str, str]) -> dict[str, str]:
     return {name: env[name] for name in _SEARCH_KEYS if env.get(name, "").strip()}
 
 
-class KeyDoor:
-    """Hands search keys to the essay-writer process. The bytes are not written down."""
+class SearchKeySocket:
+    """Hands search keys to the essay-writer process over a localhost socket.
+
+    The bytes are not written down.
+    """
 
     def __init__(self, keys: Mapping[str, str]) -> None:
         self._keys = {name: value for name, value in keys.items() if value}
@@ -300,31 +303,19 @@ class KeyDoor:
                 body = self._keys if token == self.token else {}
                 conn.sendall(json.dumps(body).encode())
 
-    def fetch(self) -> dict[str, str]:
-        last: Exception = OSError("closed")
-        for _ in range(20):
-            try:
-                with socket.create_connection(("127.0.0.1", self.port), 1) as conn:
-                    conn.sendall(self.token.encode())
-                    return json.loads(conn.recv(65536).decode() or "{}")
-            except OSError as exc:
-                last = exc
-                time.sleep(0.05)
-        raise last
-
     def close(self) -> None:
         self._open = False
         self._sock.close()
 
 
-def write_key_wrapper(student: Path, door: KeyDoor) -> Path:
+def write_key_wrapper(student: Path, relay: SearchKeySocket) -> Path:
     path = student / ".bin" / "essay-writer"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         "#!/usr/bin/env python3\n"
         "import json, os, socket, sys\n"
-        f"_s = socket.create_connection(('127.0.0.1', {door.port}))\n"
-        f"_s.sendall({door.token!r}.encode())\n"
+        f"_s = socket.create_connection(('127.0.0.1', {relay.port}))\n"
+        f"_s.sendall({relay.token!r}.encode())\n"
         "os.environ.update(json.loads(_s.recv(65536).decode() or '{}'))\n"
         "_s.close()\n"
         f"os.environ['PYTHONPATH'] = {str(_SRC)!r}\n"
@@ -336,9 +327,9 @@ def write_key_wrapper(student: Path, door: KeyDoor) -> Path:
     return path
 
 
-def _servers(student: Path, writer: tuple[str, list[str]] | None = None) -> str:
+def _servers(student: Path, writer: tuple[str, list[str]]) -> str:
     blocks = []
-    command, cmd_args = writer or (sys.executable, ["-m", "essay_writer"])
+    command, cmd_args = writer
     specs = (
         ("essay-writer", command, cmd_args),
         ("essay-reviewer", sys.executable, ["-m", "essay_writer", "--reviewer"]),
@@ -357,10 +348,6 @@ def _servers(student: Path, writer: tuple[str, list[str]] | None = None) -> str:
             f"env = {{ {env} }}\n"
         )
     return "\n".join(blocks)
-
-
-def mcp_toml(student: Path) -> str:
-    return _ISOLATION + "\n" + _servers(student)
 
 
 def writer_tools() -> frozenset[str]:
@@ -416,10 +403,7 @@ def probe_problem(payload: Mapping[str, object]) -> str | None:
         missing = sorted(tools - got)
         if missing:
             listed = ", ".join(missing)
-            return (
-                f"The session is missing {listed}. "
-                "grok mcp doctor may mark dotted tool names skipped by session admission."
-            )
+            return f"The session is missing {listed}. grok mcp doctor may skip a dotted tool name."
     for name, tools in groups.items():
         if name not in _ESSAY and name not in _BUILTIN:
             return f"The probe listed {name}."
@@ -501,10 +485,11 @@ def saw_essay_call(text: str) -> bool:
 
 
 def session_rules(home: Path) -> list[str]:
-    """Rules for the probe and every stage. No stage allows Bash, Read, Write, Edit, or Grep.
+    """Rules for the probe and every stage. No stage allows Bash, Write, or Edit.
 
-    essay-writer and essay-reviewer write the temporary student folder. A file-tool
-    allow is not added for any stage.
+    Read is denied for the recording home, this checkout, the operator home, and
+    /cursor. essay-writer and essay-reviewer write the temporary student folder.
+    A file-tool allow is not added for any stage.
     """
     denies = [
         "MCPTool(user-*)",
@@ -813,12 +798,55 @@ def _stage_open(pointer: dict | None, stage: str) -> bool:
     return pointer.get("current") == stage
 
 
-def _save_stage(dest: Path, stage: str, judged: Mapping[str, object]) -> None:
+def _save_stage(
+    dest: Path,
+    stage: str,
+    judged: Mapping[str, object],
+    keys: Mapping[str, str],
+    leaks: list[str] | None = None,
+) -> None:
     path = dest / "stages" / f"{stage}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     body = {key: judged.get(key) for key in ("exit_code", "stop_reason", "message", "turns")}
+    for key, value in list(body.items()):
+        if not isinstance(value, str):
+            continue
+        found = key_leak(value, keys)
+        if leaks is not None and found and found not in leaks:
+            leaks.append(found)
+        body[key] = redact(value, keys)
     path.write_text(json.dumps(body) + "\n", encoding="utf-8")
     print(f"wrote {path}", flush=True)
+
+
+def _office_text(path: Path) -> str:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            return "\n".join(
+                archive.read(name).decode("utf-8", errors="replace")
+                for name in archive.namelist()
+                if name.endswith((".xml", ".rels"))
+            )
+    except (OSError, zipfile.BadZipFile):
+        return path.read_bytes().decode("utf-8", errors="replace")
+
+
+def _write_redacted_docx(source: Path, target: Path, env: Mapping[str, str], student: Path) -> None:
+    keys = _held_keys(env)
+    with zipfile.ZipFile(source) as archive, zipfile.ZipFile(target, "w") as copied:
+        for info in archive.infolist():
+            data = archive.read(info.filename)
+            if info.filename.endswith((".xml", ".rels")):
+                text = redact(scrub(data.decode("utf-8", errors="replace"), student), env)
+                data = text.encode("utf-8")
+            else:
+                for value in keys.values():
+                    if not value:
+                        continue
+                    data = data.replace(value.encode(), b"")
+                    if len(value) >= 4:
+                        data = data.replace(value[-4:].encode(), b"")
+            copied.writestr(info.filename, data)
 
 
 def _copy_tree(
@@ -844,7 +872,16 @@ def _copy_tree(
             continue
         target = dest / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        if path.suffix.casefold() in _TEXT_SUFFIXES:
+        if path.suffix.casefold() == ".docx":
+            text = _office_text(path)
+            found = key_leak(text, keys)
+            if leaks is not None and found and found not in leaks:
+                leaks.append(found)
+            if found:
+                _write_redacted_docx(path, target, env, student)
+            else:
+                target.write_bytes(path.read_bytes())
+        elif path.suffix.casefold() in _TEXT_SUFFIXES:
             text = path.read_text(encoding="utf-8", errors="replace")
             found = key_leak(text, keys)
             if leaks is not None and found and found not in leaks:
@@ -896,10 +933,27 @@ def _prepare(
     home: Path,
     env: dict[str, str],
     binary: Path,
-    door: KeyDoor,
+    relay: SearchKeySocket,
 ) -> str | None:
-    env["ESSAY_WRITER_ROOT"] = str(student)
+    previous = os.environ.get("ESSAY_WRITER_ROOT")
     os.environ["ESSAY_WRITER_ROOT"] = str(student)
+    try:
+        return _prepare_student(student, brief, home, env, binary, relay)
+    finally:
+        if previous is None:
+            os.environ.pop("ESSAY_WRITER_ROOT", None)
+        else:
+            os.environ["ESSAY_WRITER_ROOT"] = previous
+
+
+def _prepare_student(
+    student: Path,
+    brief: Path,
+    home: Path,
+    env: dict[str, str],
+    binary: Path,
+    relay: SearchKeySocket,
+) -> str | None:
     kwargs = {
         "app_path": str(student),
         "kb1_path": str(student / "KB1"),
@@ -923,7 +977,7 @@ def _prepare(
         include_user=True,
         enable=lambda name: _enable(binary, clean, name),
     )
-    writer = write_key_wrapper(student, door)
+    writer = write_key_wrapper(student, relay)
     table = _servers(student, (str(writer), []))
     (home / "config.toml").write_text(_ISOLATION + "\n" + table, encoding="utf-8")
     (student / ".grok").mkdir(parents=True, exist_ok=True)
@@ -940,7 +994,13 @@ def _host_error(output: str, code: int) -> str | None:
 
 
 def _run_stages(
-    binary: Path, student: Path, env: Mapping[str, str], dest: Path, home: Path
+    binary: Path,
+    student: Path,
+    env: Mapping[str, str],
+    dest: Path,
+    home: Path,
+    keys: Mapping[str, str] | None = None,
+    leaks: list[str] | None = None,
 ) -> tuple[str | None, str | None]:
     probe = stage_args(
         "probe",
@@ -983,7 +1043,7 @@ def _run_stages(
             return None, scrub(failed, student)
         judged = judge(output, before, _pointer(student), stage, code)
         judged["message"] = scrub(str(judged["message"]), student)
-        _save_stage(dest, stage, judged)
+        _save_stage(dest, stage, judged, keys or {}, leaks)
         if judged["kind"] == "refusal":
             return scrub(str(judged["text"]), student), None
         if judged["kind"] == "error":
@@ -1019,7 +1079,7 @@ def _record_brief(
     brief_facts["brief"] = brief.stem
     clean = child_env(env, home)
     keys = _held_keys(env)
-    door = KeyDoor(keys)
+    relay = SearchKeySocket(keys)
     stopped: str | None = None
     failed: str | None = None
     leaks: list[str] = []
@@ -1031,9 +1091,9 @@ def _record_brief(
             student = Path(temporary) / "student"
             student.mkdir()
             try:
-                prepared = _prepare(student, brief, home, env, binary, door)
+                prepared = _prepare(student, brief, home, env, binary, relay)
                 if prepared is None:
-                    stopped, failed = _run_stages(binary, student, clean, dest, home)
+                    stopped, failed = _run_stages(binary, student, clean, dest, home, keys, leaks)
                 else:
                     gate = gate_refusal(prepared)
                     stopped, failed = (gate, None) if gate else (None, prepared)
@@ -1050,7 +1110,7 @@ def _record_brief(
     except Exception as exc:
         stopped, failed = None, f"{exc}\n"
     finally:
-        door.close()
+        relay.close()
     if leaks:
         failed = "".join(rotation_line(name) + "\n" for name in leaks)
         stopped = None
