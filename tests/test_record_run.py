@@ -257,3 +257,224 @@ def test_each_stage_line_is_flushed(monkeypatch, tmp_path, brief_name):
     code, _dest = _go(tmp_path, brief_name)
     assert "stage 2" in "".join(chunks) and flushes >= len(record_run.STAGE_ORDER)
     assert code == 0
+
+
+_PARENT = {
+    "HOME": "/home/student",
+    "PATH": "/usr/bin",
+    "LANG": "C.UTF-8",
+    "https_proxy": "http://proxy.example:8080",
+    "ESSAY_WRITER_TRUSTED_EGRESS": "1",
+    "ESSAY_WRITER_UNPAYWALL_EMAIL": "ops@example.com",
+    "CONSENSUS_API_KEY": "consensus-value-9f3c",
+    "OPENALEX_API_KEY": "openalex-value-77ab",
+    "XAI_API_KEY": "drop-me",
+    "CURSOR_SESSION": "cursor",
+    "GROK_BOT_ID": "bot",
+    "SAND_AGENT_ID": "sand",
+    "CLOUD_AGENT_ID": "cloud",
+    "AGENT_TRANSCRIPTS": "/tmp/transcripts",
+}
+_DROPPED = (
+    "CONSENSUS_API_KEY",
+    "OPENALEX_API_KEY",
+    "XAI_API_KEY",
+    "CURSOR_SESSION",
+    "GROK_BOT_ID",
+    "SAND_AGENT_ID",
+    "CLOUD_AGENT_ID",
+    "AGENT_TRANSCRIPTS",
+)
+_HOST_SESSION = FIXTURES / "sessions" / "host-session.jsonl"
+
+
+def test_the_grok_child_environment_is_an_allowlist(tmp_path):
+    """Agent variables and search-key values stay out of every grok process."""
+    child = record_run.child_env(_PARENT, tmp_path)
+    assert child["HOME"] == child["GROK_HOME"] == str(tmp_path)
+    assert child["PATH"] == "/usr/bin" and child["LANG"] == "C.UTF-8"
+    assert child["https_proxy"] == _PARENT["https_proxy"]
+    assert child["ESSAY_WRITER_TRUSTED_EGRESS"] == "1"
+    assert child["ESSAY_WRITER_UNPAYWALL_EMAIL"] == _PARENT["ESSAY_WRITER_UNPAYWALL_EMAIL"]
+    assert all(name not in child for name in _DROPPED)
+    assert "9f3c" not in json.dumps(child) and "77ab" not in json.dumps(child)
+
+
+def _probe_payload(writer: list[str] | None = None, prompt: str = "") -> dict[str, object]:
+    names = sorted(record_run.writer_tools()) if writer is None else writer
+    return {
+        "groups": [
+            {"name": "inline:essay-writer", "tools": names},
+            {"name": "inline:essay-reviewer", "tools": sorted(record_run.reviewer_tools())},
+            {"name": "builtin", "tools": ["bash", "read_file"]},
+        ],
+        "prompt": prompt,
+    }
+
+
+def test_the_probe_parses_groups_and_requires_every_essay_tool():
+    """A catalog, a foreign group, or a missing dotted tool refuses the run."""
+    assert record_run.probe_problem(_probe_payload()) is None
+    assert record_run.probe_problem({"text": "essay-writer essay.health"})
+    short = sorted(record_run.writer_tools())[:-1]
+    missing = record_run.probe_problem(_probe_payload(short))
+    assert missing and "skipped by session admission" in missing
+    catalog = _probe_payload(prompt="Connector catalog: Composio, Vercel")
+    assert record_run.probe_problem(catalog)
+    foreign = _probe_payload()
+    groups = foreign["groups"]
+    assert isinstance(groups, list)
+    groups.append({"name": "user-essay-writer", "tools": ["essay.health"]})
+    assert record_run.probe_problem(foreign)
+
+
+def test_session_calls_ignore_catalog_text():
+    """host-session.jsonl is a shortened copy of the host session.
+
+    The one change is the system line: it names Composio, Vercel, and Clerk.
+    The CallDynamicTool line is the host call, namespace essay-writer,
+    toolName essay.health, and the daemon line is the host's mcp record.
+    """
+    text = _HOST_SESSION.read_text(encoding="utf-8")
+    assert record_run.scan_calls(text) == (None, None)
+    assert record_run.saw_essay_call(text)
+    foreign = text + json.dumps(
+        {"name": "CallDynamicTool", "input": {"namespace": "Composio", "toolName": "run"}}
+    )
+    assert record_run.scan_calls(foreign)[0]
+    sent = text + json.dumps({"name": "SendToAgent", "input": {}})
+    assert record_run.scan_calls(sent)[0] == "SendToAgent"
+    auth = text + json.dumps(
+        {"name": "CallDynamicTool", "input": {"namespace": "connect", "toolName": "auth"}}
+    )
+    assert record_run.scan_calls(auth)[0]
+    warned = text + json.dumps(
+        {"name": "GetDynamicTools", "input": {"namespace": "Composio"}}
+    )
+    void, warning = record_run.scan_calls(warned)
+    assert void is None and warning == "GetDynamicTools"
+
+
+def test_source_stages_use_scoped_approval_and_more_turns():
+    source = record_run.stage_args("4a", "stay on the brief")
+    short = record_run.stage_args("2", "stay on the brief")
+    assert source[source.index("--max-turns") + 1] == "120"
+    assert short[short.index("--max-turns") + 1] == "60"
+    assert "--always-approve" not in source
+    assert "--permission-mode" in source and "dontAsk" in source
+    assert "MCPTool(essay-writer__*)" in source and "MCPTool(user-*)" in source
+    assert "Execute" in " ".join(source) and "SendFeedback" in " ".join(source)
+    assert "Never set or export" in source[-1]
+
+
+def test_search_keys_stay_off_disk_and_out_of_grok(tmp_path):
+    """The value reaches the essay server through memory, not a file or grok's env."""
+    value = _PARENT["CONSENSUS_API_KEY"]
+    door = record_run.KeyDoor({"CONSENSUS_API_KEY": value})
+    try:
+        body = record_run.write_key_wrapper(tmp_path, door).read_text(encoding="utf-8")
+        assert value not in body and value[-4:] not in body
+        assert door.fetch()["CONSENSUS_API_KEY"] == value
+    finally:
+        door.close()
+    toml = record_run.mcp_toml(tmp_path)
+    assert value not in toml and value[-4:] not in toml
+    assert "shared_daemon = false" in toml and "managed_mcps" in toml
+    assert "consensus-value" not in toml
+    line = record_run.rotation_line("CONSENSUS_API_KEY")
+    assert line == "CONSENSUS_API_KEY must be rotated"
+    assert record_run.key_leak(f"seen {value[-4:]}", {"CONSENSUS_API_KEY": value}) == "CONSENSUS_API_KEY"
+
+
+def _quoted(stage: str = "4a") -> str:
+    reason = f"The current stage is {stage}. Finish that step in this chat before stage 4b."
+    return json.dumps(
+        {
+            "stopReason": "end_turn",
+            "num_turns": 4,
+            "reasoning": "a long private trace that must not be stored",
+            "text": json.dumps({"ok": False, "refused": "stage", "reason": reason}),
+        }
+    )
+
+
+def _essay_call(text: str = "saved the note") -> str:
+    return json.dumps(
+        {
+            "stopReason": "end_turn",
+            "num_turns": 3,
+            "reasoning": "do not keep",
+            "text": text,
+            "name": "CallDynamicTool",
+            "input": {"namespace": "essay-writer", "toolName": "essay.stage"},
+        }
+    )
+
+
+def test_a_quoted_stage_refusal_is_parsed_from_grok_json():
+    before = {"current": "4a", "saved": ["1", "2", "3"]}
+    judged = record_run.judge(_quoted(), before, before, "4a")
+    assert judged["kind"] == "refusal" and judged["text"].startswith("The current stage is 4a.")
+    assert judged["stop_reason"] == "end_turn" and judged["turns"] == 4
+    assert "reasoning" not in judged and "private trace" not in judged["message"]
+
+
+def test_a_stage_without_an_essay_call_is_an_error():
+    before = {"current": "1", "saved": []}
+    after = {"current": "2", "saved": ["1"]}
+    shell = json.dumps(
+        {"stopReason": "end_turn", "text": "ran it", "num_turns": 2, "commands": ["python -m essay_writer"]}
+    )
+    assert record_run.judge(shell, before, after, "1")["kind"] == "error"
+    missing = json.dumps({"stopReason": "end_turn", "text": "saved", "num_turns": 1})
+    assert record_run.judge(missing, before, after, "1")["kind"] == "error"
+    exported = json.dumps(
+        {
+            "stopReason": "end_turn",
+            "text": "export ESSAY_WRITER_TRUSTED_EGRESS=1",
+            "num_turns": 1,
+            "name": "CallDynamicTool",
+            "input": {"namespace": "essay-writer", "toolName": "essay.stage"},
+        }
+    )
+    assert record_run.judge(exported, before, after, "1")["kind"] == "error"
+    turned = json.dumps({"stopReason": "max_turn_requests", "text": "stopped", "num_turns": 60})
+    named = record_run.judge(turned, before, before, "4a")
+    assert named["kind"] == "error" and named["text"].startswith("stop: max_turn_requests")
+
+
+def test_a_saved_stage_records_a_trimmed_result():
+    before = {"current": "1", "saved": []}
+    after = {"current": "2", "saved": ["1"]}
+    judged = record_run.judge(_essay_call(), before, after, "1")
+    assert judged["kind"] == "ok" and judged["exit_code"] == 0
+    assert judged["message"] == "saved the note" and "do not keep" not in json.dumps(judged)
+
+
+def test_a_host_path_is_scrubbed_from_an_error(tmp_path):
+    student = tmp_path / "record-run-cccc" / "student"
+    assert record_run.scrub(f"failed in {student / 'Essay-writer'}", student) == (
+        "failed in /student/Essay-writer"
+    )
+
+
+@pytest.mark.parametrize("brief_name", BRIEFS)
+def test_a_stage_that_does_not_advance_stops_the_brief(monkeypatch, tmp_path, brief_name):
+    launched: list[str] = []
+
+    def run(args, env, _timeout):
+        assert "CURSOR_SESSION" not in env and "CONSENSUS_API_KEY" not in env
+        prompt = args[-1]
+        if prompt.startswith("List"):
+            return 0, json.dumps(_probe_payload())
+        launched.append(prompt)
+        return 0, _quoted()
+
+    _quiet(monkeypatch, run)
+    dest = tmp_path / Path(brief_name).stem
+    code = record_run._record_brief(
+        Path("grok"), tmp_path, FIXTURES / brief_name, dest, dict(_PARENT), {}
+    )
+    saved = (dest / "refusal.txt").read_text(encoding="utf-8")
+    assert code == 1 and len(launched) == 1 and saved.startswith("The current stage is 4a.")
+    assert "9f3c" not in saved and "record-run" not in saved
