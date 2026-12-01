@@ -59,22 +59,23 @@ def test_downloaded_paper_is_replaced_by_fingerprint(tmp_path, capsys, brief_nam
 
 @pytest.mark.parametrize("brief_name", BRIEFS)
 def test_run_log_keeps_the_key_name_and_drops_the_value(tmp_path, brief_name):
-    """A fake key and an email in the environment must not be written out."""
-    secret = "not-a-token-just-a-key-9f3c2b"
+    """A search-key value, an email address, and a home path are not written out."""
+    secret = "consensus-value-9f3c"
     email = "recorder@example.com"
     home = "/home/student"
     env = {
-        "XAI_API_KEY": secret,
+        "CONSENSUS_API_KEY": secret,
         "ESSAY_WRITER_UNPAYWALL_EMAIL": email,
+        "GIT_CONFIG_KEY_0": "config-Path",
         "HOME": home,
     }
     facts = {
-        "version": f"grok 2.0.0 {secret} {email} {home}",
+        "version": f"grok 2.0.0 {secret} {email} {home} Path notes.example.com",
         "mcp_sources": ["essay-writer", "essay-reviewer"],
         "effort_accepted": True,
         "high_accepted": False,
         "sign_in": "api key",
-        "key_variables": ["XAI_API_KEY"],
+        "key_variables": ["CONSENSUS_API_KEY"],
         "memory": False,
         "brief": Path(brief_name).stem,
     }
@@ -82,7 +83,8 @@ def test_run_log_keeps_the_key_name_and_drops_the_value(tmp_path, brief_name):
     assert secret not in text
     assert email not in text
     assert home not in text
-    assert "XAI_API_KEY" in text
+    assert "Path" in text and ".com" in text
+    assert "CONSENSUS_API_KEY" in text
     assert "grok --version:" in text
     assert "cross-session memory: off" in text
     path = tmp_path / Path(brief_name).stem / "run-log.txt"

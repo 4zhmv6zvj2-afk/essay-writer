@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import os
 import re
@@ -17,6 +18,7 @@ import uuid
 import zipfile
 from collections.abc import Mapping
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 _ROOT = Path(__file__).resolve().parents[1]
 _SRC = _ROOT / "src"
@@ -82,6 +84,8 @@ _BEARER = re.compile(r"(?i)Bearer\s+\S+")
 _ASSIGN = re.compile(r"export\s+ESSAY_WRITER_[A-Z0-9_]+|ESSAY_WRITER_[A-Z0-9_]+\s*=")
 _SHELL = re.compile(r"python3?\s+-m\s+essay_writer|(?:^|[\s\"'])src/")
 _SESSION_IN_USE = re.compile(r"Session ID \S+ is already in use\.")
+_WT_INNER = re.compile(r"(<w:t\b[^>]*>)(.*?)(</w:t>)", re.DOTALL)
+_ROTATION_SUFFIX = " must be rotated"
 _TOOLS = _SRC / "essay_writer" / "prompts" / "front_office" / "tools.json"
 _STAGE_PROMPT = (
     "Use the essay-writer tools for stage {stage} only. "
@@ -157,19 +161,27 @@ def save_paper(path: Path, dest: Path) -> Path:
     return target
 
 
-def _secret_name(name: str) -> bool:
-    folded = name.casefold()
-    return any(part in folded for part in ("key", "token", "secret", "password", "email"))
+def _search_needles(env: Mapping[str, str]) -> list[tuple[str, str]]:
+    """Full values of the search keys held for the essay server, longest first.
+
+    A host variable, and ESSAY_WRITER_UNPAYWALL_EMAIL, are not needles.
+    The full value is the only needle.
+    """
+    found: list[tuple[str, str]] = []
+    for name in _SEARCH_KEYS:
+        raw = env.get(name, "")
+        value = raw.strip() if isinstance(raw, str) else ""
+        if value:
+            found.append((name, value))
+    found.sort(key=lambda item: len(item[1]), reverse=True)
+    return found
 
 
 def redact(text: str, env: Mapping[str, str]) -> str:
+    """Remove held search-key values, then email, home, token, and bearer shapes."""
     cleaned = text
-    values = [
-        value for name, value in env.items() if value and len(value) >= 8 and _secret_name(name)
-    ]
-    for value in sorted(values, key=len, reverse=True):
+    for _name, value in _search_needles(env):
         cleaned = cleaned.replace(value, "")
-        cleaned = cleaned.replace(value[-4:], "")
     cleaned = _EMAIL.sub("", cleaned)
     cleaned = _HOME.sub("", cleaned)
     cleaned = _TOKEN.sub("", cleaned)
@@ -178,12 +190,25 @@ def redact(text: str, env: Mapping[str, str]) -> str:
 
 
 def rotation_line(name: str) -> str:
-    return f"{name} must be rotated"
+    return f"{name}{_ROTATION_SUFFIX}"
+
+
+def _rotation_notice(text: str) -> str | None:
+    lines = text.splitlines()
+    if not lines:
+        return None
+    for line in lines:
+        if not line.endswith(_ROTATION_SUFFIX):
+            return None
+        name = line[: -len(_ROTATION_SUFFIX)]
+        if not name or any(char.isspace() for char in name) or line != rotation_line(name):
+            return None
+    return "".join(f"{line}\n" for line in lines)
 
 
 def key_leak(text: str, keys: Mapping[str, str]) -> str | None:
-    for name, value in keys.items():
-        if value and (value in text or (len(value) >= 4 and value[-4:] in text)):
+    for name, value in _search_needles(keys):
+        if value in text:
             return name
     return None
 
@@ -199,17 +224,23 @@ def render_run_log(facts: Mapping[str, object], env: Mapping[str, str]) -> str:
         f"grok-4.7 with --effort accepted: {'yes' if facts.get('effort_accepted') else 'no'}",
         f"grok-4.7-high accepted: {'yes' if facts.get('high_accepted') else 'no'}",
         f"sign-in: {facts.get('sign_in', '')}",
-        f"key variable: {key_line}",
+    ]
+    tail = [
         f"cross-session memory: {'on' if facts.get('memory') else 'off'}",
         f"brief: {facts.get('brief', '')}",
     ]
     warning = facts.get("warning")
     if isinstance(warning, str) and warning:
-        lines.append(f"warning: {warning}")
+        tail.append(f"warning: {warning}")
+    text = (
+        redact("\n".join(lines), env)
+        + f"\nkey variable: {key_line}\n"
+        + redact("\n".join(tail) + "\n", env)
+    )
     rotate = facts.get("rotate")
     if isinstance(rotate, list):
-        lines.extend(rotation_line(str(name)) for name in rotate)
-    return redact("\n".join(lines) + "\n", env)
+        text += "".join(rotation_line(str(name)) + "\n" for name in rotate)
+    return text
 
 
 def write_log(dest: Path, facts: Mapping[str, object], env: Mapping[str, str]) -> Path:
@@ -248,7 +279,14 @@ def save_error(
     env: Mapping[str, str] | None = None,
     student: Path | None = None,
 ) -> Path:
-    return save_refusal(dest, text, env, "error.txt", student)
+    notice = _rotation_notice(text)
+    if notice is None:
+        return save_refusal(dest, text, env, "error.txt", student)
+    dest.mkdir(parents=True, exist_ok=True)
+    path = dest / "error.txt"
+    path.write_text(notice, encoding="utf-8")
+    print(f"wrote {path}", flush=True)
+    return path
 
 
 def child_env(parent: Mapping[str, str], home: Path) -> dict[str, str]:
@@ -819,34 +857,92 @@ def _save_stage(
     print(f"wrote {path}", flush=True)
 
 
-def _office_text(path: Path) -> str:
+def _word_xml(name: str) -> bool:
+    return name.startswith("word/") and name.endswith(".xml")
+
+
+def _runs(xml: str) -> list[str]:
+    return [html.unescape(match.group(2)) for match in _WT_INNER.finditer(xml)]
+
+
+def _cut_needles(pieces: list[str], needles: list[str]) -> list[str]:
+    if not pieces or not needles:
+        return list(pieces)
+    joined = "".join(pieces)
+    drop = [False] * len(joined)
+    for needle in needles:
+        start = 0
+        while start <= len(joined) - len(needle):
+            at = joined.find(needle, start)
+            if at < 0:
+                break
+            for index in range(at, at + len(needle)):
+                drop[index] = True
+            start = at + 1
+    if not any(drop):
+        return list(pieces)
+    kept: list[str] = []
+    pos = 0
+    for piece in pieces:
+        chars: list[str] = []
+        for char in piece:
+            if not drop[pos]:
+                chars.append(char)
+            pos += 1
+        kept.append("".join(chars))
+    return kept
+
+
+def _rewrite_runs(xml: str, runs: list[str]) -> str:
+    matches = list(_WT_INNER.finditer(xml))
+    chunks: list[str] = []
+    last = 0
+    for match, text in zip(matches, runs, strict=True):
+        chunks.append(xml[last : match.start(2)])
+        chunks.append(escape(text))
+        last = match.end(2)
+    chunks.append(xml[last:])
+    return "".join(chunks)
+
+
+def _docx_plain(path: Path) -> str:
     try:
         with zipfile.ZipFile(path) as archive:
-            return "\n".join(
-                archive.read(name).decode("utf-8", errors="replace")
-                for name in archive.namelist()
-                if name.endswith((".xml", ".rels"))
-            )
+            pieces: list[str] = []
+            for name in archive.namelist():
+                if _word_xml(name):
+                    pieces.extend(_runs(archive.read(name).decode("utf-8", errors="replace")))
+            return "".join(pieces)
     except (OSError, zipfile.BadZipFile):
-        return path.read_bytes().decode("utf-8", errors="replace")
+        return ""
+
+
+def _redact_word_xml(parts: list[str], needles: list[str], student: Path) -> list[str]:
+    groups = [[scrub(piece, student) for piece in _runs(xml)] for xml in parts]
+    flat = [piece for group in groups for piece in group]
+    cut = _cut_needles(flat, needles)
+    rewritten: list[str] = []
+    offset = 0
+    for xml, runs in zip(parts, groups, strict=True):
+        count = len(runs)
+        piece = cut[offset : offset + count]
+        offset += count
+        rewritten.append(xml if piece == _runs(xml) else _rewrite_runs(xml, piece))
+    return rewritten
 
 
 def _write_redacted_docx(source: Path, target: Path, env: Mapping[str, str], student: Path) -> None:
-    keys = _held_keys(env)
+    needles = [value for _name, value in _search_needles(env)]
     with zipfile.ZipFile(source) as archive, zipfile.ZipFile(target, "w") as copied:
+        names = [name for name in archive.namelist() if _word_xml(name)]
+        parts = [archive.read(name).decode("utf-8", errors="replace") for name in names]
+        updated = dict(zip(names, _redact_word_xml(parts, needles, student), strict=True))
         for info in archive.infolist():
-            data = archive.read(info.filename)
-            if info.filename.endswith((".xml", ".rels")):
-                text = redact(scrub(data.decode("utf-8", errors="replace"), student), env)
-                data = text.encode("utf-8")
+            if info.filename in updated:
+                data = updated[info.filename].encode("utf-8")
             else:
-                for value in keys.values():
-                    if not value:
-                        continue
-                    data = data.replace(value.encode(), b"")
-                    if len(value) >= 4:
-                        data = data.replace(value[-4:].encode(), b"")
-            copied.writestr(info.filename, data)
+                data = archive.read(info.filename)
+            copied.writestr(info, data)
 
 
 def _copy_tree(
@@ -873,8 +969,7 @@ def _copy_tree(
         target = dest / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         if path.suffix.casefold() == ".docx":
-            text = _office_text(path)
-            found = key_leak(text, keys)
+            found = key_leak(_docx_plain(path), keys)
             if leaks is not None and found and found not in leaks:
                 leaks.append(found)
             if found:

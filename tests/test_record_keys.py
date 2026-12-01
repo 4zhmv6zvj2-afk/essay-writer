@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import html
 import importlib.util
+import io
 import json
 import os
+import re
 import socket
 import zipfile
 from pathlib import Path
@@ -18,6 +21,8 @@ record_run = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(record_run)
 
 _VALUE = "consensus-value-9f3c"
+_SHORT = "abzzqq"
+_NOTICE = "CONSENSUS_API_KEY must be rotated"
 
 
 def test_the_wrapper_fetches_the_key_and_does_not_store_it(tmp_path, monkeypatch):
@@ -55,7 +60,9 @@ def test_the_wrapper_fetches_the_key_and_does_not_store_it(tmp_path, monkeypatch
 def test_a_leaked_key_names_itself_for_rotation():
     assert record_run.rotation_line("CONSENSUS_API_KEY") == "CONSENSUS_API_KEY must be rotated"
     keys = {"CONSENSUS_API_KEY": _VALUE, "OPENALEX_API_KEY": "openalex-value-77ab"}
-    assert record_run.key_leak(f"seen {_VALUE[-4:]}", keys) == "CONSENSUS_API_KEY"
+    assert record_run.key_leak(f"seen {_VALUE}", keys) == "CONSENSUS_API_KEY"
+    assert record_run.key_leak(f"seen {_VALUE[-4:]}", keys) is None
+    assert record_run.key_leak(_SHORT, {"CONSENSUS_API_KEY": _SHORT}) == "CONSENSUS_API_KEY"
     assert record_run.key_leak("openalex-value-77ab", keys) == "OPENALEX_API_KEY"
     assert record_run.key_leak("no key here", keys) is None
 
@@ -79,6 +86,40 @@ def _docx_text(path: Path) -> str:
             for name in archive.namelist()
             if name.endswith((".xml", ".rels"))
         )
+
+
+def _run_text(path: Path) -> str:
+    pieces: list[str] = []
+    with zipfile.ZipFile(path) as archive:
+        for name in archive.namelist():
+            if not (name.startswith("word/") and name.endswith(".xml")):
+                continue
+            xml = archive.read(name).decode("utf-8", errors="replace")
+            pieces.extend(
+                html.unescape(match)
+                for match in re.findall(r"<w:t\b[^>]*>(.*?)</w:t>", xml, re.DOTALL)
+            )
+    return "".join(pieces)
+
+
+def _split_runs(path: Path, left: str, right: str) -> None:
+    document = Document()
+    document.add_paragraph("placeholder")
+    document.save(path)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(path) as source, zipfile.ZipFile(buffer, "w") as copied:
+        for info in source.infolist():
+            data = source.read(info.filename)
+            if info.filename == "word/document.xml":
+                text = data.decode("utf-8")
+                text = text.replace(
+                    ">placeholder<",
+                    f">{left}</w:t></w:r><w:r><w:t>{right}<",
+                    1,
+                )
+                data = text.encode("utf-8")
+            copied.writestr(info, data)
+    path.write_bytes(buffer.getvalue())
 
 
 def test_a_stage_message_does_not_keep_a_search_key(tmp_path, monkeypatch):
@@ -121,3 +162,85 @@ def test_a_copied_word_file_does_not_keep_a_search_key(tmp_path):
     text = _docx_text(saved)
     assert _VALUE not in text and _VALUE[-4:] not in text
     assert leaks == ["CONSENSUS_API_KEY"]
+
+
+def test_the_rotation_notice_keeps_the_key_name(tmp_path):
+    env = {"GIT_CONFIG_KEY_0": "hostval_KEY", "CONSENSUS_API_KEY": _VALUE}
+    facts = {
+        "version": "grok 2.0.0",
+        "mcp_sources": ["essay-writer"],
+        "effort_accepted": True,
+        "high_accepted": False,
+        "sign_in": "saved sign-in",
+        "key_variables": ["CONSENSUS_API_KEY"],
+        "memory": False,
+        "brief": "okavango-brief-v1",
+        "rotate": ["CONSENSUS_API_KEY"],
+    }
+    text = record_run.render_run_log(facts, env)
+    assert _NOTICE in text
+    dest = tmp_path / "out"
+    record_run.save_error(dest, _NOTICE + "\n", env)
+    assert (dest / "error.txt").read_text(encoding="utf-8") == _NOTICE + "\n"
+
+
+def test_a_short_search_key_is_removed_from_saved_files(tmp_path):
+    stage_dest = tmp_path / "stage"
+    leaks: list[str] = []
+    record_run._save_stage(
+        stage_dest,
+        "1",
+        {"exit_code": 0, "stop_reason": "end_turn", "message": f"used {_SHORT} now", "turns": 1},
+        {"CONSENSUS_API_KEY": _SHORT},
+        leaks,
+    )
+    saved = (stage_dest / "stages" / "1.json").read_text(encoding="utf-8")
+    assert _SHORT not in saved
+    assert leaks == ["CONSENSUS_API_KEY"]
+    student = tmp_path / "student"
+    folder = student / "Essay-writer" / "course" / "output"
+    folder.mkdir(parents=True)
+    source = folder / "draft.docx"
+    document = Document()
+    document.add_paragraph(f"note {_SHORT} end")
+    document.save(source)
+    word_dest = tmp_path / "word"
+    word_leaks: list[str] = []
+    record_run._copy_tree(student, word_dest, {"CONSENSUS_API_KEY": _SHORT}, word_leaks)
+    copied = word_dest / "Essay-writer" / "course" / "output" / "draft.docx"
+    assert _SHORT not in _docx_text(copied)
+    assert word_leaks == ["CONSENSUS_API_KEY"]
+
+
+def test_a_word_run_split_does_not_keep_a_search_key(tmp_path):
+    student = tmp_path / "student"
+    folder = student / "Essay-writer" / "course" / "output"
+    folder.mkdir(parents=True)
+    source = folder / "draft.docx"
+    _split_runs(source, _VALUE[:-2], _VALUE[-2:])
+    assert _VALUE not in _docx_text(source)
+    assert _VALUE in _run_text(source)
+    dest = tmp_path / "out"
+    leaks: list[str] = []
+    record_run._copy_tree(student, dest, {"CONSENSUS_API_KEY": _VALUE}, leaks)
+    saved = dest / "Essay-writer" / "course" / "output" / "draft.docx"
+    plain = _run_text(saved)
+    assert _VALUE not in plain and _VALUE[-4:] not in plain
+    assert leaks == ["CONSENSUS_API_KEY"]
+
+
+def test_a_forwarded_email_and_a_host_key_are_not_needles(tmp_path):
+    student = tmp_path / "student"
+    folder = student / "Essay-writer"
+    folder.mkdir(parents=True)
+    (folder / "notes.md").write_text("Read Path and notes.example.com today.\n", encoding="utf-8")
+    env = {
+        "ESSAY_WRITER_UNPAYWALL_EMAIL": "reader@example.com",
+        "GIT_CONFIG_KEY_0": "config-Path",
+        "CONSENSUS_API_KEY": _VALUE,
+    }
+    dest = tmp_path / "out"
+    record_run._copy_tree(student, dest, env, [])
+    saved = (dest / "Essay-writer" / "notes.md").read_text(encoding="utf-8")
+    assert "Path" in saved
+    assert ".com" in saved
