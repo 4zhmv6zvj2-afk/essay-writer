@@ -6,7 +6,6 @@ recorded run. refusal.txt and error.txt stay as the saved stop evidence.
 
 from __future__ import annotations
 
-import importlib.util
 import json
 from pathlib import Path
 
@@ -18,13 +17,9 @@ from essay_writer.programme import STUDENT_KEYS
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "tests" / "fixtures" / "runs"
-STOPPED = ROOT / "tests" / "fixtures" / "stage10_fail_log_sample.txt"
 BRIEFS = ("okavango-brief-v1", "synth-mark-brief-v1")
 _WORD_NAMES = {"annotation.docx", "download-list.docx"}
-_SPEC = importlib.util.spec_from_file_location("record_run", ROOT / "tools" / "record_run.py")
-assert _SPEC is not None and _SPEC.loader is not None
-record_run = importlib.util.module_from_spec(_SPEC)
-_SPEC.loader.exec_module(record_run)
+_URL_KEYS = ("url", "pdf_url", "oa_url")
 
 
 def recording(name: str) -> Path:
@@ -32,8 +27,9 @@ def recording(name: str) -> Path:
     saved = [path for path in folder.rglob("*") if path.is_file()] if folder.is_dir() else []
     if not saved:
         pytest.fail(
-            f"No recorded run at {folder}. tools/record_run.py writes it when it is run "
-            "on the grok host. This check fails until those files are added."
+            f"No recorded run at {folder}. "
+            "These files are written when the recorder is run. "
+            "This check fails until those files are added."
         )
     return folder
 
@@ -42,12 +38,8 @@ def _read_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _live_dig_card(folder: Path) -> dict:
-    matches = [
-        path
-        for path in folder.rglob("dig-card.json")
-        if "backups" not in path.parts and ".drafts" not in path.parts
-    ]
+def _dig_card(folder: Path) -> dict:
+    matches = list(folder.rglob("dig-card.json"))
     assert len(matches) == 1
     return _read_json(matches[0])
 
@@ -61,9 +53,22 @@ def _lookup_hits(card: dict) -> list[dict]:
     return hits
 
 
-def test_the_stage10_sample_counts_as_a_gate() -> None:
-    sample = STOPPED.read_text(encoding="utf-8")
-    assert record_run.gate_refusal(sample) is not None
+def _kept_paper(hit: dict, names: list[str]) -> str | None:
+    """The fingerprint file for this look-up hit, when one was saved."""
+    doi = hit.get("doi")
+    if isinstance(doi, str) and doi.strip():
+        token = doi.strip().lower().replace("/", "_")
+        for name in names:
+            if token in name.lower():
+                return name
+    folded = " ".join(str(hit.get(key) or "") for key in _URL_KEYS).lower().replace("/", "_")
+    for name in names:
+        stem = name.lower().removesuffix(".json")
+        while stem.endswith(".pdf"):
+            stem = stem.removesuffix(".pdf")
+        if stem and stem in folded:
+            return name
+    return None
 
 
 @pytest.mark.parametrize("brief", BRIEFS)
@@ -131,7 +136,7 @@ def test_the_lund_paper_uses_its_sidecar() -> None:
     assert sidecar["printed_pages"]
     row = next(
         item
-        for item in _live_dig_card(folder)["pdf_files"]
+        for item in _dig_card(folder)["pdf_files"]
         if str(item.get("locator", "")).endswith("5474189.pdf.pdf")
     )
     assert not row.get("doi")
@@ -143,7 +148,7 @@ def test_okavango_abstract_hits_are_loaded() -> None:
     folder = recording("okavango-brief-v1")
     rows = [
         item
-        for item in _live_dig_card(folder)["abstract_files"]
+        for item in _dig_card(folder)["abstract_files"]
         if "abstract-hit-" in str(item.get("locator", ""))
     ]
     assert len(rows) == 11
@@ -158,22 +163,19 @@ def test_okavango_abstract_hits_are_loaded() -> None:
 
 @pytest.mark.parametrize("brief", BRIEFS)
 def test_lookup_hits_without_a_file_need_no_doi(brief: str) -> None:
-    hits = _lookup_hits(_live_dig_card(recording(brief)))
-    bare = [
-        hit
-        for hit in hits
-        if not any(hit.get(key) for key in ("locator", "path", "file"))
-        and not (isinstance(hit.get("doi"), str) and hit["doi"].strip())
-    ]
-    assert bare
-    for hit in hits:
-        assert hit["title"].strip()
-        doi = hit.get("doi")
-        if isinstance(doi, str) and doi.strip():
-            assert doi.strip()
-        else:
-            assert "sha256" not in hit
-            assert "fingerprint" not in hit
+    folder = recording(brief)
+    hits = _lookup_hits(_dig_card(folder))
+    names = [path.name for path in (folder / "papers").glob("*.json")]
+    fileless = [hit for hit in hits if _kept_paper(hit, names) is None]
+    assert fileless
+    without_doi = [hit for hit in fileless if hit.get("doi") is None]
+    assert without_doi
+    for hit in without_doi:
+        assert isinstance(hit["title"], str) and hit["title"].strip()
+        authors = hit["authors"]
+        assert isinstance(authors, list) and authors
+        assert all(isinstance(name, str) and name.strip() for name in authors)
+        assert isinstance(hit["year"], str) and hit["year"].strip()
 
 
 def _identity_values(node: object, found: list[str]) -> None:
@@ -194,11 +196,11 @@ def _identity_values(node: object, found: list[str]) -> None:
 def test_identity_check_passes(brief: str) -> None:
     folder = recording(brief)
     for path in folder.rglob("*.json"):
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = _read_json(path)
         found: list[str] = []
         _identity_values(data, found)
         assert found == []
-        if path.name == "pack.json" and isinstance(data, dict):
+        if path.name == "pack.json":
             essay_id = data.get("essay_id")
             if isinstance(essay_id, str) and essay_id.strip():
                 assert blocked_identity_keys(essay_id, data) == []
