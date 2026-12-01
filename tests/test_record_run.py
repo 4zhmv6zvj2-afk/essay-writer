@@ -61,7 +61,7 @@ def test_run_log_keeps_the_key_name_and_drops_the_value(tmp_path, brief_name):
     """A fake key and an email in the environment must not be written out."""
     secret = "not-a-token-just-a-key-9f3c2b"
     email = "recorder@example.com"
-    home = "/home/recorder"
+    home = "/home/student"
     env = {
         "XAI_API_KEY": secret,
         "ESSAY_WRITER_UNPAYWALL_EMAIL": email,
