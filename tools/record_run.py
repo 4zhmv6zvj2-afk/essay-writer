@@ -16,6 +16,7 @@ import tempfile
 import threading
 import uuid
 import zipfile
+import zlib
 from collections.abc import Mapping
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -178,7 +179,6 @@ def _search_needles(env: Mapping[str, str]) -> list[tuple[str, str]]:
 
 
 def redact(text: str, env: Mapping[str, str]) -> str:
-    """Remove held search-key values, then email, home, token, and bearer shapes."""
     cleaned = text
     for _name, value in _search_needles(env):
         cleaned = cleaned.replace(value, "")
@@ -201,7 +201,7 @@ def _rotation_notice(text: str) -> str | None:
         if not line.endswith(_ROTATION_SUFFIX):
             return None
         name = line[: -len(_ROTATION_SUFFIX)]
-        if not name or any(char.isspace() for char in name) or line != rotation_line(name):
+        if not name or any(char.isspace() for char in name) or name not in _SEARCH_KEYS:
             return None
     return "".join(f"{line}\n" for line in lines)
 
@@ -258,6 +258,14 @@ def scrub(text: str, student: Path) -> str:
     return cleaned
 
 
+def _write_text(dest: Path, name: str, body: str) -> Path:
+    dest.mkdir(parents=True, exist_ok=True)
+    path = dest / name
+    path.write_text(body, encoding="utf-8")
+    print(f"wrote {path}", flush=True)
+    return path
+
+
 def save_refusal(
     dest: Path,
     text: str,
@@ -265,12 +273,10 @@ def save_refusal(
     name: str = "refusal.txt",
     student: Path | None = None,
 ) -> Path:
-    dest.mkdir(parents=True, exist_ok=True)
     body = scrub(text, student) if student is not None else text
-    path = dest / name
-    path.write_text(body if env is None else redact(body, env), encoding="utf-8")
-    print(f"wrote {path}", flush=True)
-    return path
+    if env is not None:
+        body = redact(body, env)
+    return _write_text(dest, name, body)
 
 
 def save_error(
@@ -280,13 +286,9 @@ def save_error(
     student: Path | None = None,
 ) -> Path:
     notice = _rotation_notice(text)
-    if notice is None:
-        return save_refusal(dest, text, env, "error.txt", student)
-    dest.mkdir(parents=True, exist_ok=True)
-    path = dest / "error.txt"
-    path.write_text(notice, encoding="utf-8")
-    print(f"wrote {path}", flush=True)
-    return path
+    if notice is not None:
+        return _write_text(dest, "error.txt", notice)
+    return save_refusal(dest, text, env, "error.txt", student)
 
 
 def child_env(parent: Mapping[str, str], home: Path) -> dict[str, str]:
@@ -301,10 +303,6 @@ def child_env(parent: Mapping[str, str], home: Path) -> dict[str, str]:
         if value:
             env[name] = parent[name]
     return env
-
-
-def _held_keys(env: Mapping[str, str]) -> dict[str, str]:
-    return {name: env[name] for name in _SEARCH_KEYS if env.get(name, "").strip()}
 
 
 class SearchKeySocket:
@@ -905,16 +903,20 @@ def _rewrite_runs(xml: str, runs: list[str]) -> str:
     return "".join(chunks)
 
 
-def _docx_plain(path: Path) -> str:
+def _docx_plain(path: Path) -> str | None:
     try:
         with zipfile.ZipFile(path) as archive:
-            pieces: list[str] = []
-            for name in archive.namelist():
-                if _word_xml(name):
-                    pieces.extend(_runs(archive.read(name).decode("utf-8", errors="replace")))
-            return "".join(pieces)
-    except (OSError, zipfile.BadZipFile):
-        return ""
+            chunks: list[str] = []
+            for info in archive.infolist():
+                if info.is_dir():
+                    continue
+                text = archive.read(info.filename).decode("utf-8", errors="replace")
+                chunks.append(text)
+                if _word_xml(info.filename):
+                    chunks.append("".join(_runs(text)))
+            return "\n".join(chunks)
+    except (OSError, ValueError, zipfile.BadZipFile, zlib.error):
+        return None
 
 
 def _redact_word_xml(parts: list[str], needles: list[str], student: Path) -> list[str]:
@@ -931,24 +933,29 @@ def _redact_word_xml(parts: list[str], needles: list[str], student: Path) -> lis
     return rewritten
 
 
+def _strip_part(name: str, data: bytes, needles: list[str], student: Path) -> bytes:
+    if _word_xml(name):
+        text = data.decode("utf-8", errors="replace")
+        data = _redact_word_xml([text], needles, student)[0].encode("utf-8")
+    for value in needles:
+        data = data.replace(value.encode("utf-8"), b"")
+    return data
+
+
 def _write_redacted_docx(source: Path, target: Path, env: Mapping[str, str], student: Path) -> None:
     needles = [value for _name, value in _search_needles(env)]
     with zipfile.ZipFile(source) as archive, zipfile.ZipFile(target, "w") as copied:
-        names = [name for name in archive.namelist() if _word_xml(name)]
-        parts = [archive.read(name).decode("utf-8", errors="replace") for name in names]
-        updated = dict(zip(names, _redact_word_xml(parts, needles, student), strict=True))
         for info in archive.infolist():
-            if info.filename in updated:
-                data = updated[info.filename].encode("utf-8")
-            else:
-                data = archive.read(info.filename)
+            if info.is_dir():
+                continue
+            data = _strip_part(info.filename, archive.read(info.filename), needles, student)
             copied.writestr(info, data)
 
 
 def _copy_tree(
     student: Path, dest: Path, env: Mapping[str, str], leaks: list[str] | None = None
 ) -> None:
-    keys = _held_keys(env)
+    keys = dict(_search_needles(env))
     for path in sorted(student.rglob("*")):
         if not path.is_file():
             continue
@@ -967,22 +974,27 @@ def _copy_tree(
         if path.suffix.casefold() not in _COPY_SUFFIXES:
             continue
         target = dest / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
         if path.suffix.casefold() == ".docx":
-            found = key_leak(_docx_plain(path), keys)
+            plain = _docx_plain(path)
+            if plain is None:
+                continue
+            found = key_leak(plain, keys)
             if leaks is not None and found and found not in leaks:
                 leaks.append(found)
+            target.parent.mkdir(parents=True, exist_ok=True)
             if found:
                 _write_redacted_docx(path, target, env, student)
             else:
                 target.write_bytes(path.read_bytes())
         elif path.suffix.casefold() in _TEXT_SUFFIXES:
+            target.parent.mkdir(parents=True, exist_ok=True)
             text = path.read_text(encoding="utf-8", errors="replace")
             found = key_leak(text, keys)
             if leaks is not None and found and found not in leaks:
                 leaks.append(found)
             target.write_text(redact(scrub(text, student), env), encoding="utf-8")
         else:
+            target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(path.read_bytes())
         print(f"wrote {target}", flush=True)
 
@@ -1173,7 +1185,7 @@ def _record_brief(
     brief_facts = dict(facts)
     brief_facts["brief"] = brief.stem
     clean = child_env(env, home)
-    keys = _held_keys(env)
+    keys = dict(_search_needles(env))
     relay = SearchKeySocket(keys)
     stopped: str | None = None
     failed: str | None = None

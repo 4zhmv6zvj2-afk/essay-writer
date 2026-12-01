@@ -229,6 +229,103 @@ def test_a_word_run_split_does_not_keep_a_search_key(tmp_path):
     assert leaks == ["CONSENSUS_API_KEY"]
 
 
+def _member_text(path: Path) -> str:
+    with zipfile.ZipFile(path) as archive:
+        return "\n".join(
+            archive.read(name).decode("utf-8", errors="replace") for name in archive.namelist()
+        )
+
+
+def _plant(path: Path, name: str, payload: bytes) -> None:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(path) as source, zipfile.ZipFile(buffer, "w") as copied:
+        replaced = False
+        for info in source.infolist():
+            data = payload if info.filename == name else source.read(info.filename)
+            if info.filename == name:
+                replaced = True
+            copied.writestr(info, data)
+        if not replaced:
+            copied.writestr(name, payload)
+    path.write_bytes(buffer.getvalue())
+
+
+def _word_copy(tmp_path: Path, name: str) -> tuple[Path, Path, list[str]]:
+    student = tmp_path / "student"
+    folder = student / "Essay-writer" / "course" / "output"
+    folder.mkdir(parents=True)
+    source = folder / name
+    document = Document()
+    document.add_paragraph("a plain note")
+    document.save(source)
+    return student, source, []
+
+
+def test_a_hyperlink_target_does_not_keep_a_search_key(tmp_path):
+    student, source, leaks = _word_copy(tmp_path, "draft.docx")
+    with zipfile.ZipFile(source) as archive:
+        rels = archive.read("word/_rels/document.xml.rels").decode("utf-8")
+    rels = rels.replace(
+        "</Relationships>",
+        '<Relationship Id="rIdNeedle" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" '
+        f'Target="https://example.test/{_VALUE}" TargetMode="External"/></Relationships>',
+        1,
+    )
+    _plant(source, "word/_rels/document.xml.rels", rels.encode())
+    assert _VALUE not in _run_text(source)
+    dest = tmp_path / "out"
+    record_run._copy_tree(student, dest, {"CONSENSUS_API_KEY": _VALUE}, leaks)
+    saved = dest / "Essay-writer" / "course" / "output" / "draft.docx"
+    assert saved.is_file()
+    assert _VALUE not in _member_text(saved)
+    assert leaks == ["CONSENSUS_API_KEY"]
+
+
+def test_an_unreadable_word_file_is_not_copied(tmp_path):
+    student = tmp_path / "student"
+    folder = student / "Essay-writer" / "course" / "output"
+    folder.mkdir(parents=True)
+    (folder / "draft.docx").write_bytes(b"PK\x03\x04" + _VALUE.encode())
+    dest = tmp_path / "out"
+    record_run._copy_tree(student, dest, {"CONSENSUS_API_KEY": _VALUE}, [])
+    saved = dest / "Essay-writer" / "course" / "output" / "draft.docx"
+    assert not saved.is_file()
+    assert not any(
+        path.is_file() and _VALUE.encode() in path.read_bytes() for path in dest.rglob("*")
+    )
+
+
+def test_a_key_in_document_properties_is_removed(tmp_path):
+    student, source, leaks = _word_copy(tmp_path, "draft.docx")
+    with zipfile.ZipFile(source) as archive:
+        core = archive.read("docProps/core.xml").decode("utf-8")
+    core = core.replace(
+        "</cp:coreProperties>",
+        f"<dc:title>{_VALUE}</dc:title></cp:coreProperties>",
+        1,
+    )
+    _plant(source, "docProps/core.xml", core.encode())
+    _plant(
+        source,
+        "customXml/item1.xml",
+        f'<?xml version="1.0" encoding="UTF-8"?><root>{_VALUE}</root>'.encode(),
+    )
+    assert _VALUE not in _run_text(source)
+    dest = tmp_path / "out"
+    record_run._copy_tree(student, dest, {"CONSENSUS_API_KEY": _VALUE}, leaks)
+    saved = dest / "Essay-writer" / "course" / "output" / "draft.docx"
+    assert saved.is_file()
+    assert _VALUE not in _member_text(saved)
+    assert leaks == ["CONSENSUS_API_KEY"]
+
+
+def test_a_rotation_notice_names_a_search_key(tmp_path):
+    dest = tmp_path / "out"
+    record_run.save_error(dest, f"{_VALUE} must be rotated\n", {"CONSENSUS_API_KEY": _VALUE})
+    assert _VALUE not in (dest / "error.txt").read_text(encoding="utf-8")
+
+
 def test_a_forwarded_email_and_a_host_key_are_not_needles(tmp_path):
     student = tmp_path / "student"
     folder = student / "Essay-writer"
