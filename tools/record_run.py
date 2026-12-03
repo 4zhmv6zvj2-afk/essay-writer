@@ -39,7 +39,7 @@ BRIEFS = (
     _ROOT / "tests" / "fixtures" / "synth-mark-brief-v1.md",
 )
 _KEEP_ROOTS = {"Essay-writer", "uploads", "unassigned"}
-_TEXT_SUFFIXES = {".json", ".md", ".txt"}
+_TEXT_SUFFIXES = {".csv", ".json", ".md", ".txt"}
 _COPY_SUFFIXES = _TEXT_SUFFIXES | {".docx"}
 _SKIP_NAMES = {"setup.secrets.json"}
 _LOG_KEYS = ("XAI_API_KEY", "CONSENSUS_API_KEY", "OPENALEX_API_KEY", "ESSAY_WRITER_UNPAYWALL_EMAIL")
@@ -89,11 +89,11 @@ _SESSION_IN_USE = re.compile(r"Session ID \S+ is already in use\.")
 _XML_ENCODING = {
     "utf-8": "UTF-8",
     "utf-16": "UTF-16",
-    "utf-16-le": "UTF-16",
+    "utf-16-le": "UTF-16LE",
     "utf-16-be": "UTF-16BE",
     "utf-16-be-bom": "UTF-16BE",
     "utf-32": "UTF-32",
-    "utf-32-le": "UTF-32",
+    "utf-32-le": "UTF-32LE",
     "utf-32-be": "UTF-32BE",
     "utf-32-be-bom": "UTF-32BE",
 }
@@ -162,11 +162,16 @@ def printed_pages(path: Path) -> list[str]:
     return list(open_for_citation(path).printed_pages)
 
 
-def save_paper(path: Path, dest: Path) -> Path:
-    note = {"name": path.name, "sha256": file_sha256(path), "printed_pages": printed_pages(path)}
+def save_paper(path: Path, dest: Path, env: Mapping[str, str] | None = None) -> Path | None:
+    keys = dict(_search_needles(env or {}))
+    if _name_leak((path.name,), keys):
+        return None
     target = dest / "papers" / f"{path.name}.json"
     if target.exists():
+        if _name_leak((path.parent.name,), keys):
+            return None
         target = dest / "papers" / f"{path.parent.name}-{path.name}.json"
+    note = {"name": path.name, "sha256": file_sha256(path), "printed_pages": printed_pages(path)}
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(note, indent=2) + "\n", encoding="utf-8")
     print(f"wrote {target}", flush=True)
@@ -222,6 +227,54 @@ def key_leak(text: str, keys: Mapping[str, str]) -> str | None:
         if value in text:
             return name
     return None
+
+
+def _name_leak(parts: tuple[str, ...] | list[str], keys: Mapping[str, str]) -> str | None:
+    for part in parts:
+        found = key_leak(part, keys)
+        if found:
+            return found
+    return None
+
+
+_KEY_ENCODINGS = ("utf-8", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be")
+
+
+def _content_leak(path: Path, keys: Mapping[str, str]) -> str | None:
+    data = path.read_bytes()
+    opened = _open_text(data)
+    if opened is not None:
+        text = opened[0]
+        return key_leak(text, keys) or key_leak(html.unescape(text), keys)
+    for name, value in _search_needles(keys):
+        for encoding in _KEY_ENCODINGS:
+            if value.encode(encoding) in data:
+                return name
+    return None
+
+
+def _path_leak(path: Path, root: Path, keys: Mapping[str, str]) -> str | None:
+    found = _name_leak(path.relative_to(root).parts, keys)
+    if found is None and path.is_file():
+        return _content_leak(path, keys)
+    return found
+
+
+def _drop_leaking_tree(root: Path, env: Mapping[str, str]) -> None:
+    keys = dict(_search_needles(env))
+    if not keys or not root.is_dir():
+        return
+    paths = sorted(root.rglob("*"), key=lambda item: len(item.parts), reverse=True)
+    for path in paths:
+        if not path.exists():
+            continue
+        found = _path_leak(path, root, keys)
+        if not found:
+            continue
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
 
 
 def render_run_log(facts: Mapping[str, object], env: Mapping[str, str]) -> str:
@@ -298,8 +351,12 @@ def save_error(
 ) -> Path:
     notice = _rotation_notice(text)
     if notice is not None:
-        return _write_text(dest, "error.txt", notice)
-    return save_refusal(dest, text, env, "error.txt", student)
+        written = _write_text(dest, "error.txt", notice)
+    else:
+        written = save_refusal(dest, text, env, "error.txt", student)
+    if env is not None:
+        _drop_leaking_tree(dest, env)
+    return written
 
 
 def child_env(parent: Mapping[str, str], home: Path) -> dict[str, str]:
@@ -1118,8 +1175,13 @@ def _copy_tree(
             or ".grok" in relative.parts
         ):
             continue
+        named = _name_leak(relative.parts, keys)
+        if named:
+            if leaks is not None and named not in leaks:
+                leaks.append(named)
+            continue
         if path.suffix.casefold() == ".pdf":
-            save_paper(path, dest)
+            save_paper(path, dest, env)
             continue
         if path.suffix.casefold() not in _COPY_SUFFIXES:
             continue
@@ -1174,7 +1236,10 @@ def _scan_dir(root: Path) -> tuple[str | None, str | None]:
     for path in root.rglob("*"):
         if not path.is_file() or path.suffix.casefold() not in {".json", ".jsonl", ".txt", ".log"}:
             continue
-        found, warn = scan_calls(path.read_text(encoding="utf-8", errors="ignore"))
+        opened = _open_text(path.read_bytes())
+        if opened is None:
+            continue
+        found, warn = scan_calls(opened[0])
         void = void or found
         warning = warning or warn
     return void, warning
@@ -1185,9 +1250,7 @@ def _leak_dir(root: Path, keys: Mapping[str, str]) -> list[str]:
     if not root.is_dir():
         return names
     for path in root.rglob("*"):
-        if not path.is_file():
-            continue
-        found = key_leak(path.read_text(encoding="utf-8", errors="ignore"), keys)
+        found = _path_leak(path, root, keys)
         if found and found not in names:
             names.append(found)
     return names

@@ -5,7 +5,7 @@ that research. Status stays plain English and does not skip Confirm.
 """
 
 import pytest
-from helpers import ESSAY, open_sequence, picked
+from helpers import ESSAY, open_sequence, picked, stage_command
 
 from essay_writer.build_office import stage_launch
 from essay_writer.build_status import (
@@ -105,8 +105,9 @@ def test_ac1_stage_4a_launches_cursor_cli_not_the_front_office(workspace, monkey
     draft = essay_stage(seq, "4a", "draft", look)
     assert draft["ok"] is True, draft
     research = draft["mid_office_launch"]["research"]
+    cursor_4a = stage_command(["agent", "--model", "grok-4.7-high"], "cursor")
     assert research["runner"] == "cursor-cli"
-    assert research["command"] == ["agent", "--model", "grok-4.7-high"]
+    assert research["command"] == cursor_4a
     assert research["command"] == cursor_stage_launch("4a")["command"]
     assert research["command"] == stage_host_launch("4a")["command"]
     assert research["command"][0] == "agent"
@@ -114,11 +115,11 @@ def test_ac1_stage_4a_launches_cursor_cli_not_the_front_office(workspace, monkey
     assert "http" not in " ".join(research["command"])
     assert "cursor.com" not in " ".join(research["command"])
     launch_command = draft["mid_office_launch"]["command"]
-    assert launch_command == ["agent", "--model", "grok-4.7-high"]
+    assert launch_command == cursor_4a
     assert "url" not in draft["mid_office_launch"]
     assert "cursor.com/agents" not in " ".join(launch_command)
     assert research["heartbeat_seconds"] == HEARTBEAT_SECONDS
-    assert seen == [["agent", "--model", "grok-4.7-high"]]
+    assert seen == [cursor_4a]
     assert draft["card"]["kind"] == "confirm"
     spoken = front_office_call(
         "essay.stage",
@@ -138,7 +139,7 @@ def test_ac1_stage_4a_launches_cursor_cli_not_the_front_office(workspace, monkey
             "settings": stage_settings("4a"),
         },
     )
-    assert kept["command"] == ["agent", "--model", "grok-4.7-high"]
+    assert kept["command"] == cursor_4a
     assert kept["reason"] != REMOTE_CLOUD_BANNED
     assert "url" not in kept
     assert "cursor.com" not in " ".join(kept["command"])
@@ -277,7 +278,8 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
     assert seeded["status"] == [start_sentence("gathering", "your report")]
     for line in seeded["status"]:
         _plain(line)
-    assert calls == [["agent", "--model", "grok-4.7-high"]]
+    cursor_4a = stage_command(["agent", "--model", "grok-4.7-high"], "cursor")
+    assert calls == [cursor_4a]
     assert load_pointer(seq)["current"] == "4a"
     draft = front_office_call(
         "essay.stage",
@@ -290,9 +292,7 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
     assert draft["basics_pass"][2] == f"Question: {QUESTION}"
     assert "mid_office_launch" not in draft
     assert draft.get("kind") != "watch"
-    assert len(calls) == 2 and all(
-        entry == ["agent", "--model", "grok-4.7-high"] for entry in calls
-    )
+    assert len(calls) == 2 and all(entry == cursor_4a for entry in calls)
     assert "4a" not in load_pointer(seq)["saved"]
     typed = front_office_call(
         "essay.stage",
@@ -324,9 +324,7 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
     assert held.get("advanced") is False
     assert held.get("stored") is not True
     assert load_pointer(seq)["current"] == "4a"
-    assert len(calls) == 2 and all(
-        entry == ["agent", "--model", "grok-4.7-high"] for entry in calls
-    )
+    assert len(calls) == 2 and all(entry == cursor_4a for entry in calls)
 
 
 def test_ac5_build_covered_shared_handlers_and_stage_settings(monkeypatch):

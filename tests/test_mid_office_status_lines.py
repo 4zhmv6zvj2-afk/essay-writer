@@ -93,6 +93,9 @@ def test_ac1_live_stdout_signals_a_real_phase_for_both_shells(requires_pty, work
     seen: list[str] = []
 
     def popen(argv, **kwargs):
+        command = [str(part) for part in argv]
+        if command[-1:] in (["--version"], ["version"]):
+            return real_popen(command, **kwargs)
         assert kwargs.get("shell") is False
         assert kwargs.get("stderr") is subprocess.PIPE
         assert kwargs.get("stdin") not in (None, subprocess.DEVNULL)

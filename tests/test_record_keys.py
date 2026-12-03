@@ -237,16 +237,19 @@ def _member_text(path: Path) -> str:
         )
 
 
-def _plant(path: Path, name: str, payload: bytes) -> None:
+def _plant(path: Path, name: str, payload: bytes, drop: str | None = None) -> None:
     buffer = io.BytesIO()
     with zipfile.ZipFile(path) as source, zipfile.ZipFile(buffer, "w") as copied:
-        replaced = False
+        written = False
         for info in source.infolist():
-            data = payload if info.filename == name else source.read(info.filename)
+            if drop is not None and info.filename == drop:
+                continue
             if info.filename == name:
-                replaced = True
-            copied.writestr(info, data)
-        if not replaced:
+                copied.writestr(info, payload)
+                written = True
+                continue
+            copied.writestr(info, source.read(info.filename))
+        if not written:
             copied.writestr(name, payload)
     path.write_bytes(buffer.getvalue())
 
@@ -452,29 +455,6 @@ def _recode_part(path: Path, name: str, encoding: str) -> None:
     path.write_bytes(buffer.getvalue())
 
 
-def _decoded_xml(data: bytes) -> str:
-    if data.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
-        return data.decode("utf-32")
-    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return data.decode("utf-16")
-    if data.startswith(b"<\x00\x00\x00"):
-        return data.decode("utf-32-le")
-    if data.startswith(b"\x00\x00\x00<"):
-        return data.decode("utf-32-be")
-    if data.startswith(b"<\x00"):
-        return data.decode("utf-16-le")
-    if data.startswith(b"\x00<"):
-        return data.decode("utf-16-be")
-    return data.decode("utf-8")
-
-
-def _joined_runs(data: bytes) -> str:
-    xml = _decoded_xml(data)
-    return "".join(
-        html.unescape(match) for match in re.findall(r"<w:t\b[^>]*>(.*?)</w:t>", xml, re.DOTALL)
-    )
-
-
 def _character_data(data: bytes) -> str:
     parser = etree.XMLParser(
         resolve_entities=False,
@@ -495,10 +475,6 @@ def _character_data(data: bytes) -> str:
 
     walk(root)
     return "".join(pieces)
-
-
-def _joined_word_text(data: bytes) -> str:
-    return _character_data(data)
 
 
 def _write_document(path: Path, xml: str) -> None:
@@ -662,23 +638,6 @@ def test_a_split_across_any_text_element_does_not_keep_a_search_key(tmp_path):
             assert leaks == ["CONSENSUS_API_KEY"]
 
 
-def _store_part(path: Path, name: str, payload: bytes, drop: str | None = None) -> None:
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(path) as source, zipfile.ZipFile(buffer, "w") as copied:
-        written = False
-        for info in source.infolist():
-            if info.filename == drop:
-                continue
-            if info.filename == name:
-                copied.writestr(info, payload)
-                written = True
-                continue
-            copied.writestr(info, source.read(info.filename))
-        if not written:
-            copied.writestr(name, payload)
-    path.write_bytes(buffer.getvalue())
-
-
 def _plant_split_part(path: Path, part: str) -> None:
     left, right = _VALUE[:-2], _VALUE[-2:]
     if part == "docProps/core.xml":
@@ -689,7 +648,7 @@ def _plant_split_part(path: Path, part: str) -> None:
             f"<dc:title>{left}</dc:title><dc:subject>{right}</dc:subject>",
             1,
         )
-        _store_part(path, part, xml.encode())
+        _plant(path, part, xml.encode())
         return
     if part == "docProps/app.xml":
         with zipfile.ZipFile(path) as archive:
@@ -699,7 +658,7 @@ def _plant_split_part(path: Path, part: str) -> None:
             f"<Company>{left}</Company><Manager>{right}</Manager>",
             1,
         )
-        _store_part(path, part, xml.encode())
+        _plant(path, part, xml.encode())
         return
     if part == "customXml/item1.xml":
         payload = (
@@ -707,7 +666,7 @@ def _plant_split_part(path: Path, part: str) -> None:
             '<root xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
             f"<w:t>{left}</w:t><w:t>{right}</w:t></root>"
         )
-        _store_part(path, part, payload.encode())
+        _plant(path, part, payload.encode())
         return
     if part == "word/_rels/document.xml.rels":
         with zipfile.ZipFile(path) as archive:
@@ -718,7 +677,7 @@ def _plant_split_part(path: Path, part: str) -> None:
             f'<Relationship Id="rIdRight">{right}</Relationship></Relationships>',
             1,
         )
-        _store_part(path, part, xml.encode())
+        _plant(path, part, xml.encode())
         return
     if part == "word/document.XML":
         with zipfile.ZipFile(path) as archive:
@@ -728,7 +687,7 @@ def _plant_split_part(path: Path, part: str) -> None:
             f"<w:r><w:t>{left}</w:t></w:r><w:r><w:t>{right}</w:t></w:r>",
             1,
         )
-        _store_part(path, part, xml.encode(), drop="word/document.xml")
+        _plant(path, part, xml.encode(), drop="word/document.xml")
         return
     raise AssertionError(part)
 
@@ -796,7 +755,7 @@ def test_a_split_deleted_text_does_not_keep_a_search_key(tmp_path):
         assert saved.is_file()
         with zipfile.ZipFile(saved) as archive:
             stored = archive.read("word/document.xml")
-        assert _VALUE not in _joined_word_text(stored)
+        assert _VALUE not in _character_data(stored)
         assert leaks == ["CONSENSUS_API_KEY"]
 
 
@@ -806,7 +765,7 @@ def test_a_split_field_instruction_does_not_keep_a_search_key(tmp_path):
         assert saved.is_file()
         with zipfile.ZipFile(saved) as archive:
             stored = archive.read("word/document.xml")
-        assert _VALUE not in _joined_word_text(stored)
+        assert _VALUE not in _character_data(stored)
         assert leaks == ["CONSENSUS_API_KEY"]
 
 
@@ -816,7 +775,7 @@ def test_a_split_text_with_another_word_prefix_does_not_keep_a_search_key(tmp_pa
         assert saved.is_file()
         with zipfile.ZipFile(saved) as archive:
             stored = archive.read("word/document.xml")
-        joined = _joined_word_text(stored)
+        joined = _character_data(stored)
         assert _VALUE not in joined
         assert _VALUE not in "\n".join(paragraph.text for paragraph in Document(saved).paragraphs)
         assert leaks == ["CONSENSUS_API_KEY"]
@@ -832,7 +791,7 @@ def test_a_split_value_in_utf16_runs_is_removed(tmp_path):
     assert saved.is_file()
     with zipfile.ZipFile(saved) as archive:
         stored = archive.read("word/document.xml")
-    assert _VALUE not in _joined_runs(stored)
+    assert _VALUE not in _character_data(stored)
     assert _VALUE not in "\n".join(paragraph.text for paragraph in Document(saved).paragraphs)
     assert leaks == ["CONSENSUS_API_KEY"]
 
@@ -850,7 +809,7 @@ def test_a_utf32_word_part_does_not_keep_a_search_key(tmp_path):
         assert saved.is_file()
         with zipfile.ZipFile(saved) as archive:
             stored = archive.read("word/document.xml")
-        assert _VALUE not in _joined_runs(stored)
+        assert _VALUE not in _character_data(stored)
         assert _VALUE.encode(encoding) not in stored
         assert leaks == ["CONSENSUS_API_KEY"]
 
@@ -887,3 +846,116 @@ def test_a_forwarded_email_and_a_host_key_are_not_needles(tmp_path):
     saved = (dest / "Essay-writer" / "notes.md").read_text(encoding="utf-8")
     assert "Path" in saved
     assert ".com" in saved
+
+
+def _saved_names(dest: Path) -> str:
+    return "\n".join(str(path.relative_to(dest)) for path in dest.rglob("*"))
+
+
+def test_a_search_key_in_a_file_or_folder_name_is_not_copied(tmp_path):
+    """A search-key value in a saved path is not copied, and the key is named."""
+    student = tmp_path / "student"
+    folder = student / "Essay-writer" / _VALUE / "notes"
+    folder.mkdir(parents=True)
+    (folder / "notes.md").write_text("plain note\n", encoding="utf-8")
+    (folder / f"{_VALUE}.txt").write_text("plain note\n", encoding="utf-8")
+    leaks: list[str] = []
+    dest = tmp_path / "out"
+    record_run._copy_tree(student, dest, {"CONSENSUS_API_KEY": _VALUE}, leaks)
+    assert _VALUE not in _saved_names(dest)
+    assert leaks == ["CONSENSUS_API_KEY"]
+
+
+def test_a_paper_note_does_not_keep_a_search_key_in_its_name(tmp_path):
+    """save_paper does not write path.name when that name holds a search-key value."""
+    source = tmp_path / f"{_VALUE}.md"
+    source.write_text("A short paper.\n", encoding="utf-8")
+    dest = tmp_path / "papers"
+    written = record_run.save_paper(source, dest, {"CONSENSUS_API_KEY": _VALUE})
+    assert written is None
+    assert not dest.exists()
+
+
+def test_a_voided_run_does_not_keep_a_leaking_leftover(tmp_path):
+    """A file or folder already saved with a search-key value is removed when the run is voided."""
+    dest = tmp_path / "out"
+    kept = dest / "Essay-writer"
+    nested = kept / _VALUE
+    nested.mkdir(parents=True)
+    (kept / "notes.md").write_text("plain note\n", encoding="utf-8")
+    (nested / "leaf.txt").write_text("plain note\n", encoding="utf-8")
+    (kept / "wide.txt").write_bytes(f"note {_VALUE} end\n".encode("utf-16-le"))
+    record_run.save_error(
+        dest,
+        "CONSENSUS_API_KEY must be rotated\n",
+        {"CONSENSUS_API_KEY": _VALUE},
+    )
+    assert (kept / "notes.md").read_text(encoding="utf-8") == "plain note\n"
+    assert not nested.exists()
+    assert not (kept / "wide.txt").exists()
+    notice = (dest / "error.txt").read_text(encoding="utf-8")
+    assert notice == "CONSENSUS_API_KEY must be rotated\n"
+    assert _VALUE not in notice
+
+
+def test_a_csv_copy_does_not_keep_a_search_key(tmp_path):
+    """A .csv file is copied with the search-key value removed."""
+    student = tmp_path / "student"
+    folder = student / "Essay-writer" / "course"
+    folder.mkdir(parents=True)
+    (folder / "marks.csv").write_text(f"name,note\nAda,{_VALUE}\n", encoding="utf-8")
+    leaks: list[str] = []
+    dest = tmp_path / "out"
+    record_run._copy_tree(student, dest, {"CONSENSUS_API_KEY": _VALUE}, leaks)
+    saved = dest / "Essay-writer" / "course" / "marks.csv"
+    assert saved.is_file()
+    text = saved.read_text(encoding="utf-8")
+    assert _VALUE not in text
+    assert "name,note" in text
+    assert "Ada" in text
+    assert leaks == ["CONSENSUS_API_KEY"]
+
+
+def test_a_wide_saved_file_does_not_hide_a_search_key(tmp_path):
+    """A later scan reads the file's encoding and does not drop bytes to hide a value."""
+    root = tmp_path / "saved"
+    folder = root / "logs"
+    folder.mkdir(parents=True)
+    (folder / "session.json").write_bytes(
+        json.dumps({"name": "SendToAgent", "input": {}}).encode("utf-16-le")
+    )
+    (folder / "note.txt").write_bytes(f"used {_VALUE}\n".encode("utf-16-le"))
+    (folder / "odd.log").write_bytes(_VALUE.encode("utf-8") + b"\xff")
+    void, _warning = record_run._scan_dir(folder)
+    assert void == "SendToAgent"
+    assert record_run._leak_dir(root, {"CONSENSUS_API_KEY": _VALUE}) == ["CONSENSUS_API_KEY"]
+
+
+def test_a_search_key_in_a_saved_name_is_reported(tmp_path):
+    """Leak detection covers file and folder names, not only file contents."""
+    root = tmp_path / "saved"
+    folder = root / "Essay-writer" / _VALUE
+    folder.mkdir(parents=True)
+    (folder / "notes.md").write_text("plain note\n", encoding="utf-8")
+    assert record_run._leak_dir(root, {"CONSENSUS_API_KEY": _VALUE}) == ["CONSENSUS_API_KEY"]
+
+
+def test_bomless_little_endian_declares_the_written_encoding(tmp_path):
+    """A BOM-less little-endian part names the encoding that was written."""
+    for encoding, declared in (("utf-16-le", "UTF-16LE"), ("utf-32-le", "UTF-32LE")):
+        student, source, leaks = _word_copy(tmp_path / encoding, "draft.docx")
+        document = Document()
+        document.add_paragraph(f"note {_VALUE} end")
+        document.save(source)
+        _recode_part(source, "word/document.xml", encoding)
+        dest = tmp_path / encoding / "out"
+        record_run._copy_tree(student, dest, {"CONSENSUS_API_KEY": _VALUE}, leaks)
+        saved = dest / "Essay-writer" / "course" / "output" / "draft.docx"
+        assert saved.is_file()
+        with zipfile.ZipFile(saved) as archive:
+            stored = archive.read("word/document.xml")
+        assert not stored.startswith((b"\xff\xfe", b"\xfe\xff"))
+        text = stored.decode(encoding)
+        assert f"encoding='{declared}'" in text or f'encoding="{declared}"' in text
+        assert _VALUE not in _character_data(stored)
+        assert leaks == ["CONSENSUS_API_KEY"]

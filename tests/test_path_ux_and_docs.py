@@ -4,9 +4,11 @@ import hashlib
 import zipfile
 from pathlib import Path
 
+from helpers import office_version_line
 from test_projects import MODULE, _confirm_new
 
 from essay_writer.build_office import RESIDUALS, stage_launch
+from essay_writer.cursor_office import unified_grok_2
 from essay_writer.first_run import (
     copy_deliverable_to_mac,
     grok_config_home,
@@ -57,8 +59,14 @@ def test_front_office_call_scrubs_delete_chat(workspace):
 
 def test_stage_launch_documents_context_window_on_rules():
     launch = stage_launch("4b")
-    rules = launch["command"][-1]
+    command = launch["command"]
+    rules = command[command.index("--rules") + 1]
     assert "Context window 256000" in rules
+    if unified_grok_2(office_version_line("grok")):
+        assert command[-2] == rules
+        assert command[-1] == "--no-memory"
+    else:
+        assert command[-1] == rules
     assert launch["context_residual_id"] == "context-flag"
     assert RESIDUALS["context-flag"] in launch["context_residual"]
 

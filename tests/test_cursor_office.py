@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from helpers import open_sequence
+from helpers import open_sequence, stage_command
 
 from essay_writer.build_office import stage_launch
 from essay_writer.cursor_office import RESIDUALS, cursor_stage_launch, stage_host_launch
@@ -20,9 +20,13 @@ def test_cursor_launch_puts_model_and_effort_on_the_model_flag():
         assert launch["source"] == "essay_writer.stage_llm.stage_settings"
         assert launch["settings"] == item
         command = launch["command"]
-        assert command == ["agent", "--model", f"grok-4.7-{item['reasoning']}"]
-        assert command[command.index("--model") + 1] == f"{item['model']}-{item['reasoning']}"
-        assert not command[-1].endswith("-fast")
+        model = command[command.index("--model") + 1]
+        assert command == stage_command(
+            ["agent", "--model", f"grok-4.7-{item['reasoning']}"],
+            "cursor",
+        )
+        assert model == f"{item['model']}-{item['reasoning']}"
+        assert not model.endswith("-fast")
         assert "--effort" not in command
         assert "--context" not in command
         assert "--context-window" not in command
@@ -38,9 +42,10 @@ def test_cursor_launch_puts_model_and_effort_on_the_model_flag():
 
 
 def test_cursor_effort_ids_match_the_stage_locks():
-    effort = {
-        stage: cursor_stage_launch(stage)["command"][-1].rsplit("-", 1)[-1] for stage in STAGE_KEYS
-    }
+    effort = {}
+    for stage in STAGE_KEYS:
+        command = cursor_stage_launch(stage)["command"]
+        effort[stage] = command[command.index("--model") + 1].rsplit("-", 1)[-1]
     assert effort["4b"] == "xhigh"
     assert effort["5"] == "xhigh"
     assert effort["eqr"] == "xhigh"
@@ -72,7 +77,7 @@ def test_cursor_launch_refuses_fast(monkeypatch):
 def test_cursor_stage_launch_cli_prints_the_4b_model(capsys):
     server_main(["--cursor-stage-launch", "4b"])
     payload = json.loads(capsys.readouterr().out)
-    assert payload["command"] == ["agent", "--model", "grok-4.7-xhigh"]
+    assert payload["command"] == stage_command(["agent", "--model", "grok-4.7-xhigh"], "cursor")
     assert payload["settings"]["context_window"] == 256_000
     assert "256000" not in payload["command"]
     assert "500000" not in payload["command"]
@@ -88,7 +93,7 @@ def test_stage_door_uses_the_cursor_model_id(workspace):
     draft = essay_stage(seq, "1", "draft", "The task asks for a short report.")
     assert draft["ok"] is True, draft
     launch = draft["mid_office_launch"]
-    assert launch["command"] == ["agent", "--model", "grok-4.7-high"]
+    assert launch["command"] == stage_command(["agent", "--model", "grok-4.7-high"], "cursor")
     assert launch["shell"] == "cursor"
     assert "256000" not in launch["command"]
 
