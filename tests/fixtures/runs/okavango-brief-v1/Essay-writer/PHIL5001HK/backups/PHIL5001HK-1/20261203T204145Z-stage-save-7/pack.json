@@ -1,0 +1,55 @@
+{
+  "essay_id": "PHIL5001HK-1",
+  "stage": "7",
+  "look": "No mark scheme is on this module.\nFormat: essay.\nQuestion: Whose interests count when a river's water is allocated?\n\nBasics, recorded for the tracking note. No mark scheme was filed, so nothing is scored from a table. The brief names an essay. The question, in the brief's words, is whose interests count when a river's water is allocated. Length is 2000 words, plus or minus 10%, so 1800 to 2200 words. One named case only: the Colorado River, from the allow-list of the Okavango Delta, the Aral Sea, or the Colorado River. No database is named. No cover rules, referencing rules, or due date are in the brief. The brief names no sections and no word split.\n\nThe questions were asked in the chat before any sentence was changed. The student answered. Feedback is not evidence.\n\nQuestions.\n1. Does the structure still match the brief?\n2. Does the argument still answer the question?\n3. Which sentences are unclear?\n4. Which claims should be checked for currency?\n5. Which lines are too vague to defend from the sources?\n\nStudent answers.\n1. Yes. It is an essay: the thesis, then the reasons, then the judgement. I do not want new headings. The harm test comes too late. Put one sentence straight after the thesis that states the harm test, before the legal paragraphs.\n2. Yes. Keep the claim: people who depend on the Colorado River, and sentient animals that need the water, count. A legal share does not by itself make an interest count. Leave the gap. Do not name a species.\n3. \"the bodies that share the river can barely move\" does not say what the bodies are. The opening defines interests, count, allocated, sentientism, and moral standing in one rush. I am not giving a replacement sentence for those lines.\n4. Do not look anything new up. Keep the dates already in the draft: the 1922 Compact, the 2017 withdrawals, storage from January 2000 to April 2023, and the papers from 2023, 2024, and 2025. No newer figure.\n5. \"The same positions can hold while shortage sets other people back\" does not say which people. Use only Los Angeles, Las Vegas, United States agricultural regions, and downstream interests. Do not add a group.\n\nLight check: currency, academic tone, and clarity.\nCurrency: no new look-up. The dates already in the draft stay: the 1922 Compact, the 22-year drought, the wet 2022-3 winter, storage from January 2000 to April 2023, the 13% to 20% drop in basin-wide use, the 2017 withdrawals, and the papers dated 2023, 2024, and 2025. No newer figure is added.\nAcademic tone: the draft stays a third-person essay. No stock connector is added, and no intensifier is added. Sentientism stays glossed as moral standing for beings that can feel.\nClarity: the bodies line stays, because no replacement sentence was given. The definition sentences are already one short sentence each, so they stay. The vague people line uses only the groups the student named.\n\nSentences from the answers.\nThe same positions can hold while shortage sets back Los Angeles, Las Vegas, United States agricultural regions, and downstream interests.\nThe loss of flow must be able to set that being's welfare back.\n\nDelta. Every sentence whose claim or limit changed.\n1. Old: The same positions can hold while shortage sets other people back. New: The same positions can hold while shortage sets back Los Angeles, Las Vegas, United States agricultural regions, and downstream interests. The claim narrows other people to groups the drought paragraph already names. No new group is added. The limit stays: this is not a count of people, and it is not a finding that every user is set back.\n2. The existing sentence \"The loss of flow must be able to set that being's welfare back.\" is placed straight after the thesis, before the legal paragraphs. The claim does not change. It is the harm test the draft already states. No species is added.",
+  "critical_reviews": [
+    {
+      "paper_id": "A-strategic-environmental-water-rights-market-for-Colorado-River-reallocation",
+      "markdown": "A strategic environmental water rights market for Colorado River reallocation. Available at: doi:10.1038/s41893-025-01585-x.\n"
+    },
+    {
+      "paper_id": "Analysis-on-Management-Policies-on-Water-Quantity-Conflict-in-Transboundary-Rivers-Embedded-with-Virtual-Water-Using-Ili-River-as-the-Case",
+      "markdown": "Analysis on Management Policies on Water Quantity Conflict in Transboundary Rivers Embedded with Virtual Water—Using Ili River as the Case. Available at: doi:10.3390/su14159406.\n"
+    },
+    {
+      "paper_id": "Biocultural-Ethics-for-Human-River-Biosphere-Co-Inhabitation",
+      "markdown": "Biocultural Ethics for Human–River–Biosphere Co-Inhabitation. Available at: doi:10.3390/philosophies11040123.\n"
+    },
+    {
+      "paper_id": "Community-perceptions-of-environmental-water-a-review",
+      "markdown": "Community perceptions of environmental water: a review. Available at: doi:10.1017/s0376892923000036.\n"
+    },
+    {
+      "paper_id": "Database-of-surface-water-diversion-sites-and-daily-withdrawals-for-the-Upper-Colorado-River-Basin-1980-2022",
+      "markdown": "Database of surface water diversion sites and daily withdrawals for the Upper Colorado River Basin, 1980–2022. Available at: doi:10.1038/s41597-024-04123-0.\n"
+    },
+    {
+      "paper_id": "If-Rivers-Have-Rights-do-Fish-Have-Rights-Too-Examining-the-Relationship-Between-Rights-of-Nature-and-Animal-Rights",
+      "markdown": "If Rivers Have Rights, do Fish Have Rights Too? Examining the Relationship Between Rights of Nature and Animal Rights. Available at: doi:10.58590/leoh.2026.005.\n"
+    },
+    {
+      "paper_id": "Institutional-levels-of-water-management-in-the-Colorado-River-basin-region-A-macro-historical-geographic-review",
+      "markdown": "Institutional levels of water management in the Colorado River basin region: A macro-historical geographic review. Available at: doi:10.3389/frwa.2022.1024055.\n"
+    },
+    {
+      "paper_id": "International-human-right-to-water-and-environmental-protection-concerning-the-Senegal-River",
+      "markdown": "International human right to water and environmental protection concerning the Senegal River. Available at: https://lup.lub.lu.se/student-papers/record/5470213/file/5474189.pdf.\n"
+    },
+    {
+      "paper_id": "The-Allocation-of-Riparian-Water-Rights",
+      "markdown": "The Allocation of Riparian Water Rights. Available at: doi:10.1007/s10640-025-01044-3.\n"
+    },
+    {
+      "paper_id": "The-Disappearing-Colorado-River-Historic-and-Modern-Attempts-to-Manage-the-Lifeline-of-the-United-States-Southwest",
+      "markdown": "The Disappearing Colorado River: Historic and Modern Attempts to Manage the Lifeline of the United States Southwest. Available at: doi:10.4236/ojss.2021.1111027.\n"
+    },
+    {
+      "paper_id": "Tradeoffs-between-Water-Uses-and-Environmental-Flows-A-Hydroeconomic-Analysis-in-the-Ebro-Basin",
+      "markdown": "Tradeoffs between Water Uses and Environmental Flows: A Hydroeconomic Analysis in the Ebro Basin. Available at: doi:10.1007/s11269-019-02254-3.\n"
+    },
+    {
+      "paper_id": "Water-Allocation-Using-the-Bankruptcy-Model-A-Case-Study-of-the-Missouri-River",
+      "markdown": "Water Allocation Using the Bankruptcy Model: A Case Study of the Missouri River. Available at: doi:10.3390/w12030619.\n"
+    }
+  ]
+}

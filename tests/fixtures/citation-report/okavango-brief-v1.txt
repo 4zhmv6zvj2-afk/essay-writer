@@ -1,3 +1,123 @@
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T193606Z-stage-save-4b/reviews/A-strategic-environmental-water-rights-market-for-Colorado-River-reallocation.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T193606Z-stage-save-4b/reviews/Biocultural-Ethics-for-Human-River-Biosphere-Co-Inhabitation.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T193606Z-stage-save-4b/reviews/Community-perceptions-of-environmental-water-a-review.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T193606Z-stage-save-4b/reviews/The-Allocation-of-Riparian-Water-Rights.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T193606Z-stage-save-4b/reviews/Water-Allocation-Using-the-Bankruptcy-Model-A-Case-Study-of-the-Missouri-River.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T201647Z-stage-save-5/reviews/A-strategic-environmental-water-rights-market-for-Colorado-River-reallocation.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T201647Z-stage-save-5/reviews/Biocultural-Ethics-for-Human-River-Biosphere-Co-Inhabitation.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T201647Z-stage-save-5/reviews/Community-perceptions-of-environmental-water-a-review.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T201647Z-stage-save-5/reviews/The-Allocation-of-Riparian-Water-Rights.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T201647Z-stage-save-5/reviews/Water-Allocation-Using-the-Bankruptcy-Model-A-Case-Study-of-the-Missouri-River.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T202245Z-stage-save-6/reviews/A-strategic-environmental-water-rights-market-for-Colorado-River-reallocation.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T202245Z-stage-save-6/reviews/Biocultural-Ethics-for-Human-River-Biosphere-Co-Inhabitation.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T202245Z-stage-save-6/reviews/Community-perceptions-of-environmental-water-a-review.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T202245Z-stage-save-6/reviews/The-Allocation-of-Riparian-Water-Rights.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T202245Z-stage-save-6/reviews/Water-Allocation-Using-the-Bankruptcy-Model-A-Case-Study-of-the-Missouri-River.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T204145Z-stage-save-7/reviews/A-strategic-environmental-water-rights-market-for-Colorado-River-reallocation.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T204145Z-stage-save-7/reviews/Biocultural-Ethics-for-Human-River-Biosphere-Co-Inhabitation.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T204145Z-stage-save-7/reviews/Community-perceptions-of-environmental-water-a-review.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T204145Z-stage-save-7/reviews/The-Allocation-of-Riparian-Water-Rights.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T204145Z-stage-save-7/reviews/Water-Allocation-Using-the-Bankruptcy-Model-A-Case-Study-of-the-Missouri-River.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T204756Z-stage-save-8/reviews/A-strategic-environmental-water-rights-market-for-Colorado-River-reallocation.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T204756Z-stage-save-8/reviews/Biocultural-Ethics-for-Human-River-Biosphere-Co-Inhabitation.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T204756Z-stage-save-8/reviews/Community-perceptions-of-environmental-water-a-review.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T204756Z-stage-save-8/reviews/The-Allocation-of-Riparian-Water-Rights.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T204756Z-stage-save-8/reviews/Water-Allocation-Using-the-Bankruptcy-Model-A-Case-Study-of-the-Missouri-River.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T205433Z-stage-save-9/reviews/A-strategic-environmental-water-rights-market-for-Colorado-River-reallocation.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T205433Z-stage-save-9/reviews/Biocultural-Ethics-for-Human-River-Biosphere-Co-Inhabitation.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T205433Z-stage-save-9/reviews/Community-perceptions-of-environmental-water-a-review.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T205433Z-stage-save-9/reviews/The-Allocation-of-Riparian-Water-Rights.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/backups/PHIL5001HK-1/20261203T205433Z-stage-save-9/reviews/Water-Allocation-Using-the-Bankruptcy-Model-A-Case-Study-of-the-Missouri-River.md
+opened	yes
+sightings	none
+
 file	Essay-writer/PHIL5001HK/brief.md
 opened	yes
 sightings	none
@@ -133,6 +253,10 @@ file	Essay-writer/PHIL5001HK/sequences/1/tracking/1.md
 opened	yes
 misses	bracket	-	(MOD1004AA = report)
 
+file	Essay-writer/PHIL5001HK/sequences/1/tracking/10.md
+opened	yes
+sightings	none
+
 file	Essay-writer/PHIL5001HK/sequences/1/tracking/2.md
 opened	yes
 sightings	none
@@ -145,13 +269,107 @@ file	Essay-writer/PHIL5001HK/sequences/1/tracking/4a.md
 opened	yes
 sightings	none
 
+file	Essay-writer/PHIL5001HK/sequences/1/tracking/4b.md
+opened	yes
+reads	bracket	hard	(Smith, 2020)
+reads	narrative	hard	Schmidt, Yackulic and Kuhn (2023)
+reads	narrative	possible	Grigg (2023)
+reads	narrative	hard	Lawless, Garcia and White (2024)
+misses	bracket	-	(2024)
+reads	narrative	hard	Colby, Hansen and Sorensen (2025)
+reads	narrative	possible	Truong (2019)
+reads	narrative	possible	Sullivan (2009)
+reads	narrative	possible	Rodogno (2010)
+reads	narrative	hard	Edirisinghe and Suchet-Pearson (2024)
+reads	bracket	hard	(Schmidt, Yackulic and Kuhn, 2023)
+blocks	narrative	-	Schmidt, J.C., Yackulic, C.B. and Kuhn, E. (2023)
+reads	bracket	hard	(Grigg, 2023)
+blocks	narrative	-	Grigg, N.S. (2023)
+reads	bracket	hard	(Lawless, Garcia and White, 2024)
+blocks	narrative	-	Lawless, K.L., Garcia, M. and White, D.D. (2024)
+reads	bracket	hard	(Debaere et al., 2024)
+blocks	narrative	-	Debaere, P., Li, T., Fox, S., Bennett, K.F., Block, P., Hietpas, K.R., Mekonnen, M.M., Quinn, J.D., Richter, B.D., Sharma, S.K. and Singh, S. (2024)
+reads	bracket	hard	(Colby, Hansen and Sorensen, 2025)
+blocks	narrative	-	Colby, B.G., Hansen, K. and Sorensen, K. (2025)
+reads	bracket	hard	(Truong, 2019)
+blocks	narrative	-	Truong, U.H. (2019)
+reads	bracket	hard	(Sullivan, 2009)
+reads	narrative	hard	Sullivan, C. (2009)
+reads	bracket	hard	(Rodogno, 2010)
+reads	narrative	hard	Rodogno, R. (2010)
+reads	bracket	hard	(Edirisinghe and Suchet-Pearson, 2024)
+reads	narrative	hard	Edirisinghe, A. and Suchet-Pearson, S. (2024)
+
+file	Essay-writer/PHIL5001HK/sequences/1/tracking/5.md
+opened	yes
+blocks	narrative	-	Schmidt, J.C., Yackulic, C.B. and Kuhn, E. (2023)
+blocks	narrative	-	Grigg, N.S. (2023)
+blocks	narrative	-	Lawless, K.L., Garcia, M. and White, D.D. (2024)
+blocks	narrative	-	Debaere, P., Li, T., Fox, S., Bennett, K.F., Block, P., Hietpas, K.R., Mekonnen, M.M., Quinn, J.D., Richter, B.D., Sharma, S.K. and Singh, S. (2024)
+blocks	narrative	-	Colby, B.G., Hansen, K. and Sorensen, K. (2025)
+blocks	narrative	-	Truong, U.H. (2019)
+reads	narrative	hard	Sullivan, C. (2009)
+reads	narrative	hard	Rodogno, R. (2010)
+reads	narrative	hard	Edirisinghe, A. and Suchet-Pearson, S. (2024)
+
+file	Essay-writer/PHIL5001HK/sequences/1/tracking/6.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/sequences/1/tracking/7.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/sequences/1/tracking/8.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/sequences/1/tracking/9.md
+opened	yes
+reads	bracket	hard	(Sullivan, 2009)
+reads	bracket	hard	(Grigg, 2023)
+reads	bracket	hard	(Lawless, Garcia and White, 2024)
+reads	bracket	hard	(Debaere et al., 2024)
+reads	bracket	hard	(Colby, Hansen and Sorensen, 2025)
+reads	bracket	hard	(Truong, 2019)
+reads	bracket	hard	(Truong, 2019)
+reads	bracket	hard	(Grigg, 2023)
+reads	bracket	hard	(Lawless, Garcia and White, 2024)
+reads	bracket	hard	(Debaere et al., 2024)
+reads	bracket	hard	(Colby, Hansen and Sorensen, 2025)
+reads	bracket	hard	(Sullivan, 2009)
+reads	bracket	hard	(Sullivan, 2009)
+reads	bracket	hard	(Edirisinghe and Suchet-Pearson, 2024)
+reads	bracket	hard	(Rodogno, 2010)
+reads	bracket	hard	(Schmidt, Yackulic and Kuhn, 2023)
+reads	bracket	hard	(Grigg, 2023)
+reads	bracket	hard	(Sullivan, 2009)
+reads	bracket	hard	(Colby, Hansen and Sorensen, 2025)
+reads	bracket	hard	(Schmidt, Yackulic and Kuhn, 2023)
+reads	bracket	hard	(Debaere et al., 2024)
+reads	bracket	hard	(Truong, 2019)
+reads	bracket	hard	(Schmidt, Yackulic and Kuhn, 2023)
+blocks	narrative	-	Schmidt, J.C., Yackulic, C.B. and Kuhn, E. (2023)
+blocks	narrative	-	Grigg, N.S. (2023)
+blocks	narrative	-	Lawless, K.L., Garcia, M. and White, D.D. (2024)
+blocks	narrative	-	Debaere, P., Li, T., Fox, S., Bennett, K.F., Block, P., Hietpas, K.R., Mekonnen, M.M., Quinn, J.D., Richter, B.D., Sharma, S.K. and Singh, S. (2024)
+blocks	narrative	-	Colby, B.G., Hansen, K. and Sorensen, K. (2025)
+blocks	narrative	-	Truong, U.H. (2019)
+reads	narrative	hard	Sullivan, C. (2009)
+reads	narrative	hard	Rodogno, R. (2010)
+reads	narrative	hard	Edirisinghe, A. and Suchet-Pearson, S. (2024)
+
+file	error.txt
+opened	yes
+sightings	none
+
 file	refusal.txt
 opened	yes
 sightings	none
 
 file	run-log.txt
 opened	yes
-misses	bracket	-	(945b2101f8a1, public 1.0.97)
+sightings	none
 
 file	unassigned/brief.md
 opened	yes

@@ -1,0 +1,14 @@
+{
+  "asked": true,
+  "edited": false,
+  "questions": [
+    "Does the structure still match the brief?",
+    "Does the argument still answer the question?",
+    "Which sentences are unclear?",
+    "Which claims should be checked for currency?",
+    "Which lines are too vague to defend from the sources?"
+  ],
+  "answers": "",
+  "delta": [],
+  "comments": ""
+}

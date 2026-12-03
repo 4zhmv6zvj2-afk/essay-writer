@@ -1,0 +1,15 @@
+{
+  "tool": "essay.stage",
+  "essay_id": "PHIL5001HK-1",
+  "digest": "487cece6c8435fe6ac98aa46f39dba79e9c31b4ba52a1c7e5666a043cbb458dd",
+  "payload": {
+    "essay_id": "PHIL5001HK-1",
+    "stage": "7",
+    "look": "No mark scheme is on this module.\nFormat: essay.\nQuestion: Whose interests count when a river's water is allocated?\n\nLight check: currency, academic tone, and clarity.\nCurrency: no new look-up. The dates already in the draft stay. No newer figure is added.\nAcademic tone: third-person essay. No stock connector is added.\nClarity: two lines are unclear. No sentence is changed on this pass."
+  },
+  "fingerprint": {
+    "stage": "7"
+  },
+  "created_at": "2026-12-03T20:38:30+00:00",
+  "written_ns": 1796330310029885328
+}
