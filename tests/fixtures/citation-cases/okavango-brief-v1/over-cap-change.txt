@@ -1,0 +1,3 @@
+recorded: Essay-writer/PHIL5001HK/sequences/1/tracking/9.md
+start: Five basin texts leave the legal record
+reason: One paragraph of the recorded draft is repeated while the distinct cited works per 1,000 words stay above 12. One further copy of that paragraph would not stay above 12.

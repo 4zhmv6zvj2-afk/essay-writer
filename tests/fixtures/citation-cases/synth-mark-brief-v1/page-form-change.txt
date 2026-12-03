@@ -1,0 +1,6 @@
+recorded: Essay-writer/SYN6004AA/sequences/1/tracking/5.md
+old: Country and industry change which drivers matter (Saeed and Kersten, 2019).
+new: Country and industry change which drivers matter (Saeed and Kersten, 2019, p. 23).
+page: 23
+sidecar: papers/10.3390_su11041137.pdf.json
+reason: The recorded draft has no page-form citation. Page 23 is one of the pages recorded for the opened file, and the draft reference line names pages 1-23.

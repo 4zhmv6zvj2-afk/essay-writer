@@ -1,0 +1,6 @@
+recorded: Essay-writer/PHIL5001HK/sequences/1/tracking/9.md
+field: author
+title: Colorado River Basin: conflict management under hydrologic stress and institutional gridlock
+old: Grigg, N.S.
+new: Schmidt, J.C., Yackulic, C.B. and Kuhn, E.
+reason: No two cited sources share a first author. The saved citation list leaves these authors blank, so the change is made on the reference list in the recorded draft. This cited source takes the author list of the other cited source from 2023. Both works stay cited.
