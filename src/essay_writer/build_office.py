@@ -75,30 +75,49 @@ def _rules(item: dict[str, Any]) -> str:
     )
 
 
+def _grok_version_line() -> str | None:
+    from essay_writer.setup import grokbuild_binary, grokbuild_version
+
+    binary = grokbuild_binary()
+    if not binary:
+        return None
+    return grokbuild_version(binary)
+
+
 def stage_launch(
     stage: str,
     *,
     reviews: list[dict[str, Any]] | None = None,
     reopens: list[dict[str, Any]] | None = None,
     budget: int | None = None,
+    version_line: str | None = None,
 ) -> dict[str, Any]:
     """Grok command for one stage. Settings come from stage_settings.
 
     Cursor reads that same row through cursor_office.cursor_stage_launch.
     The rules on grok --rules are the Basics checklist walk, and for stages
     2, 3, 4a, 4b, and 5 the plan revisit. There is no second copy for Grok Build.
+    A unified 2.x version line adds --no-memory.
     """
     item = stage_settings(stage)
     _refuse_fast(item)
-    command = [
-        "grok",
-        "--model",
-        item["model"],
-        "--effort",
-        item["reasoning"],
-        "--rules",
-        _rules(item),
-    ]
+    if version_line is None:
+        version_line = _grok_version_line()
+    # Deferred: build_office and cursor_office import each other.
+    from essay_writer.cursor_office import command_for_version
+
+    command = command_for_version(
+        [
+            "grok",
+            "--model",
+            item["model"],
+            "--effort",
+            item["reasoning"],
+            "--rules",
+            _rules(item),
+        ],
+        version_line,
+    )
     launch = {
         "ok": True,
         "stage": stage,

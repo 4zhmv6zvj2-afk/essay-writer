@@ -69,20 +69,49 @@ def cursor_model_id(item: dict[str, Any]) -> str:
     return f"{model}-{reasoning}"
 
 
+def unified_grok_2(version_line: str | None) -> bool:
+    """True when the version line is the unified 2.x build."""
+    if not version_line:
+        return False
+    text = " ".join(version_line.split()).casefold()
+    return "grok 2." in text and "[unified]" in text
+
+
+def command_for_version(command: list[str], version_line: str | None) -> list[str]:
+    """Append --no-memory when the version line is the unified 2.x build."""
+    argv = [str(part) for part in command]
+    if unified_grok_2(version_line) and argv[-1:] != ["--no-memory"]:
+        argv.append("--no-memory")
+    return argv
+
+
+def _cursor_version_line() -> str | None:
+    from essay_writer.setup import cursor_cli_binary, cursor_cli_version
+
+    binary = cursor_cli_binary()
+    if not binary:
+        return None
+    return cursor_cli_version(binary)
+
+
 def cursor_stage_launch(
     stage: str,
     *,
     reviews: list[dict[str, Any]] | None = None,
     reopens: list[dict[str, Any]] | None = None,
     budget: int | None = None,
+    version_line: str | None = None,
 ) -> dict[str, Any]:
     """Agent command for one stage. Settings come from stage_settings.
 
     The only model flag is --model. Its value is grok-4.7-<reasoning>
     when fast is off. Context is not a flag and is not added to the prompt.
+    A unified 2.x version line adds --no-memory.
     """
     item = stage_settings(stage)
-    command = ["agent", MODEL_FLAG, cursor_model_id(item)]
+    if version_line is None:
+        version_line = _cursor_version_line()
+    command = command_for_version(["agent", MODEL_FLAG, cursor_model_id(item)], version_line)
     launch = {
         "ok": True,
         "stage": stage,

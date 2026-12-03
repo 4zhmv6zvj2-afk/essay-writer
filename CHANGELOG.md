@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A stage command adds `--no-memory` when the program's version line is the unified 2.x build (`grok 2.` and `[unified]`). The Cursor command and the Grok Build command both get the flag. A version line that does not report `[unified]` keeps today's command.
+- A search key in a saved file or folder name is not copied. A voided run removes a leftover that still carries that value.
+- Copied text includes `.csv` files.
+- A scan of the saved tree reads each file in the encoding it was written in. It does not drop undecodable bytes, and it does not read that tree as UTF-8 only.
+- A BOM-less little-endian Word part declares `UTF-16LE` or `UTF-32LE`, matching the bytes that were written.
 - The superseded stage-split notes are removed. The module map and the import rule stay in `ARCHITECTURE.md`. The README and the glossary no longer repeat that map.
 
 ## 0.9.25 — 2026-11-26
