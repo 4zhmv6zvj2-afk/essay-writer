@@ -451,24 +451,128 @@ def _recode_part(path: Path, name: str, encoding: str) -> None:
     path.write_bytes(buffer.getvalue())
 
 
-def _joined_runs(data: bytes) -> str:
+def _decoded_xml(data: bytes) -> str:
     if data.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
-        xml = data.decode("utf-32")
-    elif data.startswith((b"\xff\xfe", b"\xfe\xff")):
-        xml = data.decode("utf-16")
-    elif data.startswith(b"<\x00\x00\x00"):
-        xml = data.decode("utf-32-le")
-    elif data.startswith(b"\x00\x00\x00<"):
-        xml = data.decode("utf-32-be")
-    elif data.startswith(b"<\x00"):
-        xml = data.decode("utf-16-le")
-    elif data.startswith(b"\x00<"):
-        xml = data.decode("utf-16-be")
-    else:
-        xml = data.decode("utf-8")
+        return data.decode("utf-32")
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16")
+    if data.startswith(b"<\x00\x00\x00"):
+        return data.decode("utf-32-le")
+    if data.startswith(b"\x00\x00\x00<"):
+        return data.decode("utf-32-be")
+    if data.startswith(b"<\x00"):
+        return data.decode("utf-16-le")
+    if data.startswith(b"\x00<"):
+        return data.decode("utf-16-be")
+    return data.decode("utf-8")
+
+
+def _joined_runs(data: bytes) -> str:
+    xml = _decoded_xml(data)
     return "".join(
         html.unescape(match) for match in re.findall(r"<w:t\b[^>]*>(.*?)</w:t>", xml, re.DOTALL)
     )
+
+
+_WORD_TEXT_INNER = re.compile(
+    r"<([A-Za-z_][\w.-]*:)(?:t|delText|instrText)\b[^>]*>(.*?)</\1(?:t|delText|instrText)>",
+    re.DOTALL,
+)
+
+
+def _joined_word_text(data: bytes) -> str:
+    xml = _decoded_xml(data)
+    return "".join(html.unescape(match.group(2)) for match in _WORD_TEXT_INNER.finditer(xml))
+
+
+def _write_document(path: Path, xml: str) -> None:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(path) as source, zipfile.ZipFile(buffer, "w") as copied:
+        for info in source.infolist():
+            data = source.read(info.filename)
+            if info.filename == "word/document.xml":
+                data = xml.encode("utf-8")
+            copied.writestr(info, data)
+    path.write_bytes(buffer.getvalue())
+
+
+def _plant_split_elements(path: Path, kind: str) -> None:
+    left, right = _VALUE[:-2], _VALUE[-2:]
+    with zipfile.ZipFile(path) as archive:
+        xml = archive.read("word/document.xml").decode("utf-8")
+    if kind == "delText":
+        repl = (
+            "<w:r><w:t>Marked essay</w:t></w:r>"
+            '<w:del w:id="1" w:author="A" w:date="2020-01-01T00:00:00Z">'
+            f"<w:r><w:delText>{left}</w:delText></w:r>"
+            f"<w:r><w:delText>{right}</w:delText></w:r></w:del>"
+        )
+        xml = xml.replace("<w:r><w:t>placeholder</w:t></w:r>", repl, 1)
+    elif kind == "instrText":
+        repl = (
+            "<w:r><w:t>Marked essay</w:t></w:r>"
+            f'<w:r><w:instrText xml:space="preserve">{left}</w:instrText></w:r>'
+            f'<w:r><w:instrText xml:space="preserve">{right}</w:instrText></w:r>'
+        )
+        xml = xml.replace("<w:r><w:t>placeholder</w:t></w:r>", repl, 1)
+    elif kind == "wx":
+        xml = xml.replace(
+            "<w:document ",
+            '<w:document xmlns:wx="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ',
+            1,
+        )
+        repl = (
+            f"<w:t>Marked essay</w:t></w:r><w:r><wx:t>{left}</wx:t></w:r><w:r><wx:t>{right}</wx:t>"
+        )
+        xml = xml.replace("<w:t>placeholder</w:t>", repl, 1)
+    else:
+        raise AssertionError(kind)
+    _write_document(path, xml)
+
+
+def _saved_document(tmp_path: Path, kind: str, encoding: str) -> tuple[Path, list[str]]:
+    student, source, leaks = _word_copy(tmp_path, "draft.docx")
+    document = Document()
+    document.add_paragraph("placeholder")
+    document.save(source)
+    _plant_split_elements(source, kind)
+    if encoding != "utf-8":
+        _recode_part(source, "word/document.xml", encoding)
+    dest = tmp_path / "out"
+    record_run._copy_tree(student, dest, {"CONSENSUS_API_KEY": _VALUE}, leaks)
+    return dest / "Essay-writer" / "course" / "output" / "draft.docx", leaks
+
+
+def test_a_split_deleted_text_does_not_keep_a_search_key(tmp_path):
+    for encoding in ("utf-8", "utf-16"):
+        saved, leaks = _saved_document(tmp_path / encoding, "delText", encoding)
+        assert saved.is_file()
+        with zipfile.ZipFile(saved) as archive:
+            stored = archive.read("word/document.xml")
+        assert _VALUE not in _joined_word_text(stored)
+        assert leaks == ["CONSENSUS_API_KEY"]
+
+
+def test_a_split_field_instruction_does_not_keep_a_search_key(tmp_path):
+    for encoding in ("utf-8", "utf-16"):
+        saved, leaks = _saved_document(tmp_path / encoding, "instrText", encoding)
+        assert saved.is_file()
+        with zipfile.ZipFile(saved) as archive:
+            stored = archive.read("word/document.xml")
+        assert _VALUE not in _joined_word_text(stored)
+        assert leaks == ["CONSENSUS_API_KEY"]
+
+
+def test_a_split_text_with_another_word_prefix_does_not_keep_a_search_key(tmp_path):
+    for encoding in ("utf-8", "utf-16"):
+        saved, leaks = _saved_document(tmp_path / encoding, "wx", encoding)
+        assert saved.is_file()
+        with zipfile.ZipFile(saved) as archive:
+            stored = archive.read("word/document.xml")
+        joined = _joined_word_text(stored)
+        assert _VALUE not in joined
+        assert _VALUE not in "\n".join(paragraph.text for paragraph in Document(saved).paragraphs)
+        assert leaks == ["CONSENSUS_API_KEY"]
 
 
 def test_a_split_value_in_utf16_runs_is_removed(tmp_path):

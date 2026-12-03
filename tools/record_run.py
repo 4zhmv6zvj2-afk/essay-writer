@@ -84,7 +84,9 @@ _BEARER = re.compile(r"(?i)Bearer\s+\S+")
 _ASSIGN = re.compile(r"export\s+ESSAY_WRITER_[A-Z0-9_]+|ESSAY_WRITER_[A-Z0-9_]+\s*=")
 _SHELL = re.compile(r"python3?\s+-m\s+essay_writer|(?:^|[\s\"'])src/")
 _SESSION_IN_USE = re.compile(r"Session ID \S+ is already in use\.")
-_WT_INNER = re.compile(r"(<w:t\b[^>]*>)(.*?)(</w:t>)", re.DOTALL)
+_WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_WORD_TEXT = ("t", "delText", "instrText")
+_XMLNS = re.compile(r"""xmlns(?::([A-Za-z_][\w.-]*))?\s*=\s*(['"])([^'"]*)\2""")
 _ROTATION_SUFFIX = " must be rotated"
 _TOOLS = _SRC / "essay_writer" / "prompts" / "front_office" / "tools.json"
 _STAGE_PROMPT = (
@@ -858,8 +860,35 @@ def _word_xml(name: str) -> bool:
     return name.startswith("word/") and name.endswith(".xml")
 
 
+def _word_text_pattern(xml: str) -> re.Pattern[str] | None:
+    names: list[str] = []
+    default = False
+    for match in _XMLNS.finditer(xml):
+        prefix, uri = match.group(1), match.group(3)
+        if uri != _WORD_NS:
+            continue
+        if prefix is None:
+            default = True
+            continue
+        for local in _WORD_TEXT:
+            token = f"{prefix}:{local}"
+            if token not in names:
+                names.append(token)
+    if default:
+        for local in _WORD_TEXT:
+            if local not in names:
+                names.append(local)
+    if not names:
+        return None
+    body = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
+    return re.compile(rf"(<({body})\b[^>]*>)(.*?)(</\2>)", re.DOTALL)
+
+
 def _runs(xml: str) -> list[str]:
-    return [html.unescape(match.group(2)) for match in _WT_INNER.finditer(xml)]
+    pattern = _word_text_pattern(xml)
+    if pattern is None:
+        return []
+    return [html.unescape(match.group(3)) for match in pattern.finditer(xml)]
 
 
 def _cut_needles(pieces: list[str], needles: list[str]) -> list[str]:
@@ -891,13 +920,14 @@ def _cut_needles(pieces: list[str], needles: list[str]) -> list[str]:
 
 
 def _rewrite_runs(xml: str, runs: list[str]) -> str:
-    matches = list(_WT_INNER.finditer(xml))
+    pattern = _word_text_pattern(xml)
+    matches = list(pattern.finditer(xml)) if pattern is not None else []
     chunks: list[str] = []
     last = 0
     for match, text in zip(matches, runs, strict=True):
-        chunks.append(xml[last : match.start(2)])
+        chunks.append(xml[last : match.start(3)])
         chunks.append(escape(text))
-        last = match.end(2)
+        last = match.end(3)
     chunks.append(xml[last:])
     return "".join(chunks)
 
