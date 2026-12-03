@@ -1026,6 +1026,19 @@ def _draft_reference_lines(essay_id: str, text: str) -> list[str]:
     return lines
 
 
+def _host_accepted_length(essay_id: str) -> bool:
+    """Whether the host already accepted this length on a validated pack.
+
+    A stored pack carries that field on the pack. A pack built from the saved
+    final draft reads the same field from the pack the host sent through
+    essay.pack.validate. This door does not set the field and does not store it.
+    """
+    from essay_writer.pack_backup import _durable_pack
+
+    host = _durable_pack(essay_id)
+    return isinstance(host, dict) and host.get("word_count_acknowledged") is True
+
+
 def _pack_from_saved_draft(essay_id: str) -> dict[str, Any] | None:
     """The saved final first draft, when no pack and no essay Word file exist yet.
 
@@ -1047,6 +1060,8 @@ def _pack_from_saved_draft(essay_id: str) -> dict[str, Any] | None:
     lines = _draft_reference_lines(essay_id, text)
     if lines:
         pack["references_markdown"] = "\n".join(lines)
+    if _host_accepted_length(essay_id):
+        pack["word_count_acknowledged"] = True
     return pack
 
 

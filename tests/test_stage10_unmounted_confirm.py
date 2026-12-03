@@ -16,19 +16,26 @@ from helpers import (
     picked,
     plant_gathered_source,
     plant_saved_draft,
+    source,
+    write_upload,
 )
 
 from essay_writer.build_office import stage_launch
 from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.paths import essay_dir, module_code, work_dir
+from essay_writer.paths import essay_dir, module_code, work_dir, workspace_root
 from essay_writer.setup import SHELL_CURSOR, SHELL_GROK_BUILD
 from essay_writer.shells import cursor_shell, front_office
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import load_pointer
+from essay_writer.state import load_state
+from essay_writer.textutil import count_words
+from essay_writer.validate import essay_pack_validate
 
 DRAFT = "The corridor depends on a narrow strait (Smith, 2020)."
+# The host sets this field on a pack. Student next and reason never name it.
+_ACCEPTED = "word_count_acknowledged"
 BRIEF = (
     "Genre: report\n"
     "Assignment title: Individual report\n"
@@ -37,12 +44,49 @@ BRIEF = (
     "Question: How do chokepoints constrain the corridor?\n"
     "Title page: module title, module code, assignment title, and the word count.\n"
 )
+BANDED = BRIEF + "Word count: 2000 words, plus or minus 10%.\n"
 
 
-def _brief() -> None:
+def _brief(text: str = BRIEF) -> None:
     folder = essay_dir(ESSAY)
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "brief.md").write_text(BRIEF, encoding="utf-8")
+    (folder / "brief.md").write_text(text, encoding="utf-8")
+
+
+def _over_band() -> str:
+    """A saved draft past the brief band, so length is the stop until the host accepts it."""
+    body = f"{DRAFT} How do chokepoints constrain the corridor?"
+    extra = "The flow continues through the corridor."
+    while count_words(body, exclude_citations=False) <= 2300:
+        body = f"{body} {extra}"
+    return body
+
+
+def _host_pack(seq: str, body: str, *, accepted: bool) -> dict:
+    pack = {
+        "essay_id": seq,
+        "title": "Individual report",
+        "assessment": "Individual report",
+        "referencing": "harvard",
+        "conclusion": "noted",
+        "sections": [{"heading": "Draft", "body": body}],
+    }
+    if accepted:
+        pack[_ACCEPTED] = True
+    return pack
+
+
+def _host_validate(seq: str, body: str, *, accepted: bool) -> None:
+    """The host sends the pack through essay.pack.validate. The door does not set the flag."""
+    write_upload(workspace_root(), ESSAY)
+    pack = _host_pack(seq, body, accepted=accepted)
+    pack["sources"] = [source(ESSAY)]
+    drafted = essay_pack_validate(seq, pack, "draft")
+    assert drafted.get("ok") is True, drafted
+    stored = essay_pack_validate(seq, pack, "confirm")
+    assert stored.get("stored") is True, stored
+    assert load_state(seq).get(_ACCEPTED) is not True
+    assert load_state(seq).get("saved_pack") is None
 
 
 def _park(seq: str) -> None:
@@ -84,17 +128,23 @@ def _text(path: Path) -> str:
     return "\n".join(paragraph.text for paragraph in Document(str(path)).paragraphs)
 
 
-def _ready(monkeypatch, documents: Path | None) -> tuple[str, dict]:
+def _ready(
+    monkeypatch,
+    documents: Path | None,
+    *,
+    brief: str = BRIEF,
+    look: str = DRAFT,
+) -> tuple[str, dict]:
     if documents is None:
         monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     else:
         documents.mkdir(parents=True, exist_ok=True)
         monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
-    _brief()
+    _brief(brief)
     seq = open_sequence()
     plant_gathered_source(seq)
     _park(seq)
-    plant_saved_draft(seq, DRAFT)
+    plant_saved_draft(seq, look)
     _bibliography(seq)
     assert _docx_names(seq) == ["annotation.docx", "download-list.docx"]
     assert not (work_dir(seq) / "output" / f"{seq}.docx").is_file()
@@ -134,6 +184,51 @@ def test_ac1_unmounted_confirm_writes_the_essay_into_the_sequence(workspace, mon
     assert "sequence" in spoken
     assert load_pointer(seq)["closed"] is True
     assert "10" in load_pointer(seq)["saved"]
+
+
+def _student_lines(saved: dict) -> str:
+    return f"{saved.get('next') or ''}\n{saved.get('reason') or ''}"
+
+
+def test_host_accepted_length_writes_the_unmounted_draft(workspace, monkeypatch):
+    """A host-set accepted length lets the unmounted last step write the saved draft."""
+    look = _over_band()
+    seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
+    _host_validate(seq, look, accepted=False)
+    _host_validate(seq, look, accepted=True)
+    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    assert saved["ok"] is True, saved
+    assert saved["wrote"] is True
+    assert saved["stored"] is True
+    assert saved.get("waiting_confirm") is not True
+    assert saved.get("refused") != "word-count"
+    essay = work_dir(seq) / "output" / f"{seq}.docx"
+    assert essay.is_file()
+    assert "narrow strait" in _text(essay)
+    assert not (workspace / "Documents").exists()
+    assert "Documents/" not in _student_lines(saved)
+    assert _ACCEPTED not in _student_lines(saved)
+    assert load_state(seq).get(_ACCEPTED) is not True
+    assert load_state(seq).get("saved_pack") is None
+    assert load_pointer(seq)["closed"] is True
+
+
+def test_unaccepted_length_still_blocks_the_unmounted_draft(workspace, monkeypatch):
+    """Without a host-set accepted length, the existing word-count stop still holds."""
+    look = _over_band()
+    seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
+    _host_validate(seq, look, accepted=False)
+    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    assert saved["ok"] is False, saved
+    assert saved["wrote"] is False
+    assert saved["stored"] is False
+    assert saved.get("refused") == "word-count"
+    assert not (work_dir(seq) / "output" / f"{seq}.docx").is_file()
+    spoken = _student_lines(saved)
+    assert "Shorten it, or tell me you accept this length." in spoken
+    assert _ACCEPTED not in spoken
+    assert load_state(seq).get(_ACCEPTED) is not True
+    assert not (workspace / "Documents").exists()
 
 
 def test_ac2_mounted_documents_still_copies_the_final(workspace, monkeypatch, tmp_path):
