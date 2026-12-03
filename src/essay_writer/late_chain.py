@@ -977,7 +977,8 @@ def _load_stage10_pack(
     """Finish reads the saved draft when it is present, otherwise the working Word file.
 
     The saved draft is the stored pack. The working Word file is the sequence
-    document. Both are input to the same one build.
+    document. Both are input to the same one build. A missing pair is filled
+    later from the saved final first draft.
     """
     saved_pack = _saved_pack(essay_id)
     pack_path = "saved_pack" if saved_pack is not None else "missing"
@@ -993,14 +994,72 @@ def _load_stage10_pack(
     return pack, pack_path, saved_pack_state, existing_ref_lines
 
 
+def _draft_reference_lines(essay_id: str, text: str) -> list[str]:
+    """Reference lines for a saved draft that has no Word pack yet.
+
+    A written citation list supplies the lines for the draft's citations.
+    Otherwise the lines are the gathered sources. Nothing is invented.
+    """
+    from essay_writer.citation_list import list_written, reference_entries_for_token
+    from essay_writer.textutil import citation_tokens, reference_line
+
+    lines: list[str] = []
+    seen: set[str] = set()
+
+    def keep(line: object) -> None:
+        if not isinstance(line, str):
+            return
+        cleaned = line.strip()
+        if not cleaned or cleaned in seen:
+            return
+        seen.add(cleaned)
+        lines.append(cleaned)
+
+    if list_written(essay_id):
+        for token in citation_tokens(text):
+            for entry in reference_entries_for_token(essay_id, token):
+                keep(entry.get("reference"))
+        if lines:
+            return lines
+    for source in _pack_sources(essay_id, {"essay_id": essay_id}):
+        keep(reference_line(source))
+    return lines
+
+
+def _pack_from_saved_draft(essay_id: str) -> dict[str, Any] | None:
+    """The saved final first draft, when no pack and no essay Word file exist yet.
+
+    The last step writes that draft into the sequence. A missing Documents
+    folder is not a reason to skip it. word.py calls back into this module,
+    so the draft reader stays local to this function.
+    """
+    from essay_writer.word import saved_first_draft_text
+
+    text = saved_first_draft_text(essay_id)
+    if not isinstance(text, str) or not text.strip():
+        return None
+    pack: dict[str, Any] = {
+        "essay_id": essay_id,
+        "referencing": "harvard",
+        "conclusion": "noted",
+        "sections": [{"heading": "Draft", "body": text.strip()}],
+    }
+    lines = _draft_reference_lines(essay_id, text)
+    if lines:
+        pack["references_markdown"] = "\n".join(lines)
+    return pack
+
+
 def _missing_stage10_pack(
     essay_id: str,
     body: dict[str, Any],
     *,
-    root: Path | None,
     saved_pack_state: str,
 ) -> dict[str, Any]:
-    """The saved draft Word file and a usable pack are both absent."""
+    """The saved draft and a usable pack are both absent.
+
+    A missing Documents folder does not replace this reason.
+    """
     body["ok"] = False
     body["reason"] = "The saved draft Word file is not there yet."
     from essay_writer.debug_log import log_word_step
@@ -1013,9 +1072,6 @@ def _missing_stage10_pack(
         refused="missing-pack",
         reason=body["reason"],
     )
-    if root is None:
-        _unmounted_documents(body)
-        body["ok"] = False
     return body
 
 
@@ -1418,6 +1474,9 @@ def write_stage10(essay_id: str, *, documents: Path | None = None) -> dict[str, 
     Page-number and reference checks run on that one file. The same bytes are
     saved as the working sequence file, copied to output/<module>-10/<module>-final.docx,
     and copied to the student's folder when that folder is on this computer.
+    A saved final first draft is written the same way when no pack and no
+    essay Word file are already there. A missing Documents folder does not
+    skip that sequence file.
     A failed check leaves the previous files in place. A successful build is
     remembered whether or not that folder is here. The same draft later returns
     the remembered result and does not build again. A missing registration
@@ -1444,10 +1503,15 @@ def write_stage10(essay_id: str, *, documents: Path | None = None) -> dict[str, 
         body,
     )
     if pack is None:
+        drafted = _pack_from_saved_draft(essay_id)
+        if drafted is not None:
+            pack = drafted
+            pack_path = "saved_draft"
+            body["pack_path"] = pack_path
+    if pack is None:
         return _missing_stage10_pack(
             essay_id,
             body,
-            root=root,
             saved_pack_state=saved_pack_state,
         )
     prepared, stopped = _stage10_manifest(
