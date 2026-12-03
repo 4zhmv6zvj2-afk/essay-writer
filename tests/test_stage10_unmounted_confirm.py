@@ -330,6 +330,37 @@ def test_draft_reference_lines_write_when_the_citation_list_has_no_match(workspa
     assert load_state(seq).get("saved_pack") is None
 
 
+def _withhold(seq: str, names: list[str]) -> None:
+    """The withheld-citation record lists these names. Nothing else is added."""
+    path = work_dir(seq) / "cite-fit.json"
+    path.write_text(
+        json.dumps({"ok": [], "rejected": [], "withheld": names}) + "\n",
+        encoding="utf-8",
+    )
+
+
+def test_draft_reference_lines_stay_when_the_withheld_record_lists_them(workspace, monkeypatch):
+    """Draft reference lines stay in Word when the withheld record lists those names."""
+    look = _with_draft_references(_over_band())
+    seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
+    _citation_list_without_the_draft_cite(seq)
+    _withhold(seq, ["smith, 2020"])
+    _host_validate_unstored(seq, look, accepted=True)
+    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    assert saved["ok"] is True, saved
+    assert saved["wrote"] is True
+    assert saved["stored"] is True
+    assert saved.get("refused") != "empty-references"
+    essay = work_dir(seq) / "output" / f"{seq}.docx"
+    assert essay.is_file()
+    assert DRAFT_REFERENCE in _official_references(essay)
+    assert "narrow strait" in _text(essay)
+    assert not (workspace / "Documents").exists()
+    assert _ACCEPTED not in _student_lines(saved)
+    assert load_state(seq).get(_ACCEPTED) is not True
+    assert load_state(seq).get("saved_pack") is None
+
+
 def test_draft_without_reference_lines_still_blocks_on_empty_references(workspace, monkeypatch):
     """A saved draft with no reference lines still stops on the existing empty-references line."""
     look = _over_band()

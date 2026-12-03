@@ -1310,11 +1310,35 @@ def _stage10_gate(
     return prepared, None
 
 
+def _saved_draft_lines_for_write(
+    essay_id: str,
+    prepared: dict[str, Any],
+) -> list[str] | None:
+    """Lines already on the saved draft, when this write is using those lines.
+
+    A record that names those authors does not remove them. Nothing is added.
+    """
+    if prepared.get("pack_path") != "saved_draft":
+        return None
+    from essay_writer.word import saved_first_draft_text
+    from essay_writer.word_references import references_markdown_lines
+
+    draft_lines = _reference_lines_in_text(saved_first_draft_text(essay_id) or "")
+    pack = prepared.get("pack")
+    if not draft_lines or not isinstance(pack, dict):
+        return None
+    if references_markdown_lines(pack) != draft_lines:
+        return None
+    return draft_lines
+
+
 def build_finished_word(
     essay_id: str,
     pack: dict[str, Any],
     report: dict[str, Any],
     path: Path,
+    *,
+    saved_draft_lines: list[str] | None = None,
 ) -> Path:
     """Build the finished Word document once and return that file.
 
@@ -1325,7 +1349,14 @@ def build_finished_word(
     """
     from essay_writer.word import write_docx
 
-    write_docx(essay_id, pack, report, path, product_log=False)
+    write_docx(
+        essay_id,
+        pack,
+        report,
+        path,
+        product_log=False,
+        saved_draft_lines=saved_draft_lines,
+    )
     return path
 
 
@@ -1358,7 +1389,13 @@ def _write_stage10_sequence(
     cover = prepared["cover"]
     pending = docx_temp(source)
     try:
-        build_finished_word(essay_id, pack, report, pending)
+        build_finished_word(
+            essay_id,
+            pack,
+            report,
+            pending,
+            saved_draft_lines=_saved_draft_lines_for_write(essay_id, prepared),
+        )
     except EmptyFooter:
         pending.unlink(missing_ok=True)
         return None, _footer_stop(

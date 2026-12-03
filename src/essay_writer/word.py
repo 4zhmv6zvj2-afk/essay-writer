@@ -564,6 +564,7 @@ def write_docx(
     path,
     *,
     product_log: bool = True,
+    saved_draft_lines: list[str] | None = None,
 ) -> None:
     from essay_writer.brief_contract import pack_with_registration
 
@@ -610,6 +611,12 @@ def write_docx(
         references_markdown_lines(pack),
         printed_sources,
     )
+    if saved_draft_lines:
+        # Lines already on the saved draft stay in this file. A record that
+        # names those authors does not remove them. Nothing is added.
+        markdown_lines = [
+            line.strip() for line in saved_draft_lines if isinstance(line, str) and line.strip()
+        ]
 
     if markdown_lines:
         from essay_writer.word_references import styled_reference_runs
