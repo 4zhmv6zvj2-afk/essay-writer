@@ -3,16 +3,24 @@
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import os
 import re
+import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import uuid
+import zipfile
 from collections.abc import Mapping
 from pathlib import Path
+from xml.sax.saxutils import escape
+
+from lxml import etree
 
 _ROOT = Path(__file__).resolve().parents[1]
 _SRC = _ROOT / "src"
@@ -35,6 +43,7 @@ _TEXT_SUFFIXES = {".json", ".md", ".txt"}
 _COPY_SUFFIXES = _TEXT_SUFFIXES | {".docx"}
 _SKIP_NAMES = {"setup.secrets.json"}
 _LOG_KEYS = ("XAI_API_KEY", "CONSENSUS_API_KEY", "OPENALEX_API_KEY", "ESSAY_WRITER_UNPAYWALL_EMAIL")
+_SEARCH_KEYS = ("CONSENSUS_API_KEY", "OPENALEX_API_KEY")
 _PASS = ("ESSAY_WRITER_TRUSTED_EGRESS", "ESSAY_WRITER_UNPAYWALL_EMAIL")
 _PROXY = (
     "http_proxy",
@@ -77,6 +86,18 @@ _BEARER = re.compile(r"(?i)Bearer\s+\S+")
 _ASSIGN = re.compile(r"export\s+ESSAY_WRITER_[A-Z0-9_]+|ESSAY_WRITER_[A-Z0-9_]+\s*=")
 _SHELL = re.compile(r"python3?\s+-m\s+essay_writer|(?:^|[\s\"'])src/")
 _SESSION_IN_USE = re.compile(r"Session ID \S+ is already in use\.")
+_XML_ENCODING = {
+    "utf-8": "UTF-8",
+    "utf-16": "UTF-16",
+    "utf-16-le": "UTF-16",
+    "utf-16-be": "UTF-16BE",
+    "utf-16-be-bom": "UTF-16BE",
+    "utf-32": "UTF-32",
+    "utf-32-le": "UTF-32",
+    "utf-32-be": "UTF-32BE",
+    "utf-32-be-bom": "UTF-32BE",
+}
+_ROTATION_SUFFIX = " must be rotated"
 _TOOLS = _SRC / "essay_writer" / "prompts" / "front_office" / "tools.json"
 _STAGE_PROMPT = (
     "Use the essay-writer tools for stage {stage} only. "
@@ -152,24 +173,55 @@ def save_paper(path: Path, dest: Path) -> Path:
     return target
 
 
-def _secret_name(name: str) -> bool:
-    folded = name.casefold()
-    return any(part in folded for part in ("key", "token", "secret", "password", "email"))
+def _search_needles(env: Mapping[str, str]) -> list[tuple[str, str]]:
+    """Full values of the search keys held for the essay server, longest first.
+
+    A host variable, and ESSAY_WRITER_UNPAYWALL_EMAIL, are not needles.
+    The full value is the only needle.
+    """
+    found: list[tuple[str, str]] = []
+    for name in _SEARCH_KEYS:
+        raw = env.get(name, "")
+        value = raw.strip() if isinstance(raw, str) else ""
+        if value:
+            found.append((name, value))
+    found.sort(key=lambda item: len(item[1]), reverse=True)
+    return found
 
 
 def redact(text: str, env: Mapping[str, str]) -> str:
     cleaned = text
-    values = [
-        value for name, value in env.items() if value and len(value) >= 8 and _secret_name(name)
-    ]
-    for value in sorted(values, key=len, reverse=True):
+    for _name, value in _search_needles(env):
         cleaned = cleaned.replace(value, "")
-        cleaned = cleaned.replace(value[-4:], "")
     cleaned = _EMAIL.sub("", cleaned)
     cleaned = _HOME.sub("", cleaned)
     cleaned = _TOKEN.sub("", cleaned)
     cleaned = _BEARER.sub("", cleaned)
     return cleaned
+
+
+def rotation_line(name: str) -> str:
+    return f"{name}{_ROTATION_SUFFIX}"
+
+
+def _rotation_notice(text: str) -> str | None:
+    lines = text.splitlines()
+    if not lines:
+        return None
+    for line in lines:
+        if not line.endswith(_ROTATION_SUFFIX):
+            return None
+        name = line[: -len(_ROTATION_SUFFIX)]
+        if not name or any(char.isspace() for char in name) or name not in _SEARCH_KEYS:
+            return None
+    return "".join(f"{line}\n" for line in lines)
+
+
+def key_leak(text: str, keys: Mapping[str, str]) -> str | None:
+    for name, value in _search_needles(keys):
+        if value in text:
+            return name
+    return None
 
 
 def render_run_log(facts: Mapping[str, object], env: Mapping[str, str]) -> str:
@@ -183,14 +235,23 @@ def render_run_log(facts: Mapping[str, object], env: Mapping[str, str]) -> str:
         f"grok-4.7 with --effort accepted: {'yes' if facts.get('effort_accepted') else 'no'}",
         f"grok-4.7-high accepted: {'yes' if facts.get('high_accepted') else 'no'}",
         f"sign-in: {facts.get('sign_in', '')}",
-        f"key variable: {key_line}",
+    ]
+    tail = [
         f"cross-session memory: {'on' if facts.get('memory') else 'off'}",
         f"brief: {facts.get('brief', '')}",
     ]
     warning = facts.get("warning")
     if isinstance(warning, str) and warning:
-        lines.append(f"warning: {warning}")
-    return redact("\n".join(lines) + "\n", env)
+        tail.append(f"warning: {warning}")
+    text = (
+        redact("\n".join(lines), env)
+        + f"\nkey variable: {key_line}\n"
+        + redact("\n".join(tail) + "\n", env)
+    )
+    rotate = facts.get("rotate")
+    if isinstance(rotate, list):
+        text += "".join(rotation_line(str(name)) + "\n" for name in rotate)
+    return text
 
 
 def write_log(dest: Path, facts: Mapping[str, object], env: Mapping[str, str]) -> Path:
@@ -208,6 +269,14 @@ def scrub(text: str, student: Path) -> str:
     return cleaned
 
 
+def _write_text(dest: Path, name: str, body: str) -> Path:
+    dest.mkdir(parents=True, exist_ok=True)
+    path = dest / name
+    path.write_text(body, encoding="utf-8")
+    print(f"wrote {path}", flush=True)
+    return path
+
+
 def save_refusal(
     dest: Path,
     text: str,
@@ -215,12 +284,10 @@ def save_refusal(
     name: str = "refusal.txt",
     student: Path | None = None,
 ) -> Path:
-    dest.mkdir(parents=True, exist_ok=True)
     body = scrub(text, student) if student is not None else text
-    path = dest / name
-    path.write_text(body if env is None else redact(body, env), encoding="utf-8")
-    print(f"wrote {path}", flush=True)
-    return path
+    if env is not None:
+        body = redact(body, env)
+    return _write_text(dest, name, body)
 
 
 def save_error(
@@ -229,6 +296,9 @@ def save_error(
     env: Mapping[str, str] | None = None,
     student: Path | None = None,
 ) -> Path:
+    notice = _rotation_notice(text)
+    if notice is not None:
+        return _write_text(dest, "error.txt", notice)
     return save_refusal(dest, text, env, "error.txt", student)
 
 
@@ -246,10 +316,69 @@ def child_env(parent: Mapping[str, str], home: Path) -> dict[str, str]:
     return env
 
 
-def _servers(student: Path) -> str:
+class SearchKeySocket:
+    """Hands search keys to the essay-writer process over a localhost socket.
+
+    The bytes are not written down.
+    """
+
+    def __init__(self, keys: Mapping[str, str]) -> None:
+        self._keys = {name: value for name, value in keys.items() if value}
+        self.token = secrets.token_hex(16)
+        while any(len(value) >= 4 and value[-4:] in self.token for value in self._keys.values()):
+            self.token = secrets.token_hex(16)
+        self._open = True
+        self._sock = socket.socket()
+        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._sock.bind(("127.0.0.1", 0))
+        self.port = self._sock.getsockname()[1]
+        self._sock.listen(8)
+        self._sock.settimeout(0.2)
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self) -> None:
+        while self._open:
+            try:
+                conn, _addr = self._sock.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            with conn:
+                token = conn.recv(128).decode(errors="replace")
+                body = self._keys if token == self.token else {}
+                conn.sendall(json.dumps(body).encode())
+
+    def close(self) -> None:
+        self._open = False
+        self._sock.close()
+
+
+def write_key_wrapper(student: Path, relay: SearchKeySocket) -> Path:
+    path = student / ".bin" / "essay-writer"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, os, socket, sys\n"
+        f"_s = socket.create_connection(('127.0.0.1', {relay.port}))\n"
+        f"_s.sendall({relay.token!r}.encode())\n"
+        "os.environ.update(json.loads(_s.recv(65536).decode() or '{}'))\n"
+        "_s.close()\n"
+        f"os.environ['PYTHONPATH'] = {str(_SRC)!r}\n"
+        f"os.environ['ESSAY_WRITER_ROOT'] = {str(student)!r}\n"
+        "os.execv(sys.executable, [sys.executable, '-m', 'essay_writer', *sys.argv[1:]])\n",
+        encoding="utf-8",
+    )
+    path.chmod(0o700)
+    return path
+
+
+def _servers(student: Path, writer: tuple[str, list[str]]) -> str:
     blocks = []
+    command, cmd_args = writer
     specs = (
-        ("essay-writer", sys.executable, ["-m", "essay_writer"]),
+        ("essay-writer", command, cmd_args),
         ("essay-reviewer", sys.executable, ["-m", "essay_writer", "--reviewer"]),
     )
     for name, command, args in specs:
@@ -266,10 +395,6 @@ def _servers(student: Path) -> str:
             f"env = {{ {env} }}\n"
         )
     return "\n".join(blocks)
-
-
-def mcp_toml(student: Path) -> str:
-    return _ISOLATION + "\n" + _servers(student)
 
 
 def writer_tools() -> frozenset[str]:
@@ -325,10 +450,7 @@ def probe_problem(payload: Mapping[str, object]) -> str | None:
         missing = sorted(tools - got)
         if missing:
             listed = ", ".join(missing)
-            return (
-                f"The session is missing {listed}. "
-                "grok mcp doctor may mark dotted tool names skipped by session admission."
-            )
+            return f"The session is missing {listed}. grok mcp doctor may skip a dotted tool name."
     for name, tools in groups.items():
         if name not in _ESSAY and name not in _BUILTIN:
             return f"The probe listed {name}."
@@ -410,10 +532,11 @@ def saw_essay_call(text: str) -> bool:
 
 
 def session_rules(home: Path) -> list[str]:
-    """Rules for the probe and every stage. No stage allows Bash, Read, Write, Edit, or Grep.
+    """Rules for the probe and every stage. No stage allows Bash, Write, or Edit.
 
-    essay-writer and essay-reviewer write the temporary student folder. A file-tool
-    allow is not added for any stage.
+    Read is denied for the recording home, this checkout, the operator home, and
+    /cursor. essay-writer and essay-reviewer write the temporary student folder.
+    A file-tool allow is not added for any stage.
     """
     denies = [
         "MCPTool(user-*)",
@@ -722,15 +845,267 @@ def _stage_open(pointer: dict | None, stage: str) -> bool:
     return pointer.get("current") == stage
 
 
-def _save_stage(dest: Path, stage: str, judged: Mapping[str, object]) -> None:
+def _save_stage(
+    dest: Path,
+    stage: str,
+    judged: Mapping[str, object],
+    keys: Mapping[str, str],
+    leaks: list[str] | None = None,
+) -> None:
     path = dest / "stages" / f"{stage}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     body = {key: judged.get(key) for key in ("exit_code", "stop_reason", "message", "turns")}
+    for key, value in list(body.items()):
+        if not isinstance(value, str):
+            continue
+        found = key_leak(value, keys)
+        if leaks is not None and found and found not in leaks:
+            leaks.append(found)
+        body[key] = redact(value, keys)
     path.write_text(json.dumps(body) + "\n", encoding="utf-8")
     print(f"wrote {path}", flush=True)
 
 
-def _copy_tree(student: Path, dest: Path, env: Mapping[str, str]) -> None:
+def _word_parser() -> etree.XMLParser:
+    return etree.XMLParser(
+        resolve_entities=False,
+        no_network=True,
+        load_dtd=False,
+        remove_comments=False,
+        remove_blank_text=False,
+        huge_tree=False,
+    )
+
+
+def _word_slots(root: etree._Element) -> list[tuple[etree._Element, str]]:
+    slots: list[tuple[etree._Element, str]] = []
+
+    def walk(el: etree._Element) -> None:
+        if isinstance(el.tag, str):
+            slots.append((el, "text"))
+        for child in el:
+            walk(child)
+            slots.append((child, "tail"))
+
+    walk(root)
+    return slots
+
+
+def _slot_text(el: etree._Element, kind: str) -> str:
+    raw = el.text if kind == "text" else el.tail
+    return raw or ""
+
+
+def _set_slot(el: etree._Element, kind: str, value: str) -> None:
+    stored = value or None
+    if kind == "text":
+        el.text = stored
+    else:
+        el.tail = stored
+
+
+def _word_character_data(data: bytes) -> str:
+    root = etree.fromstring(data, _word_parser())
+    return "".join(_slot_text(el, kind) for el, kind in _word_slots(root))
+
+
+def _cut_needles(pieces: list[str], needles: list[str]) -> list[str]:
+    if not pieces or not needles:
+        return list(pieces)
+    joined = "".join(pieces)
+    drop = [False] * len(joined)
+    for needle in needles:
+        start = 0
+        while start <= len(joined) - len(needle):
+            at = joined.find(needle, start)
+            if at < 0:
+                break
+            for index in range(at, at + len(needle)):
+                drop[index] = True
+            start = at + 1
+    if not any(drop):
+        return list(pieces)
+    kept: list[str] = []
+    pos = 0
+    for piece in pieces:
+        chars: list[str] = []
+        for char in piece:
+            if not drop[pos]:
+                chars.append(char)
+            pos += 1
+        kept.append("".join(chars))
+    return kept
+
+
+def _rewrite_word_part(
+    data: bytes, needles: list[str], student: Path, encoding: str
+) -> bytes | None:
+    root = etree.fromstring(data, _word_parser())
+    slots = _word_slots(root)
+    original = [_slot_text(el, kind) for el, kind in slots]
+    cut = _cut_needles([scrub(piece, student) for piece in original], needles)
+    if cut == original:
+        return None
+    for (el, kind), value in zip(slots, cut, strict=True):
+        _set_slot(el, kind, value)
+    rewritten = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+    text = rewritten.decode("utf-8")
+    declared = _XML_ENCODING[encoding]
+    text = text.replace("encoding='UTF-8'", f"encoding='{declared}'", 1)
+    text = text.replace('encoding="UTF-8"', f'encoding="{declared}"', 1)
+    return _encode_text(_drop_stored_text(text, needles), encoding)
+
+
+def _text_part(name: str) -> bool:
+    folded = name.casefold()
+    return folded.endswith(".xml") or folded.endswith(".rels")
+
+
+def _bom_encoding(data: bytes) -> tuple[str, str] | None:
+    if data.startswith(b"\xff\xfe\x00\x00"):
+        return "utf-32", "utf-32"
+    if data.startswith(b"\x00\x00\xfe\xff"):
+        return "utf-32", "utf-32-be-bom"
+    if data.startswith(b"\xff\xfe"):
+        return "utf-16", "utf-16"
+    if data.startswith(b"\xfe\xff"):
+        return "utf-16", "utf-16-be-bom"
+    return None
+
+
+def _nul_at(data: bytes, width: int, index: int) -> bool:
+    return set(data[index::width]) == {0}
+
+
+def _wide_encoding(data: bytes) -> str | None:
+    if len(data) >= 4 and len(data) % 4 == 0 and data.startswith(b"<\x00\x00\x00"):
+        return "utf-32-le"
+    if len(data) >= 4 and len(data) % 4 == 0 and data.startswith(b"\x00\x00\x00<"):
+        return "utf-32-be"
+    if len(data) >= 2 and len(data) % 2 == 0 and data.startswith(b"<\x00"):
+        return "utf-16-le"
+    if len(data) >= 2 and len(data) % 2 == 0 and data.startswith(b"\x00<"):
+        return "utf-16-be"
+    if len(data) >= 8 and len(data) % 4 == 0:
+        if _nul_at(data, 4, 1) and _nul_at(data, 4, 2) and _nul_at(data, 4, 3):
+            return "utf-32-le"
+        if _nul_at(data, 4, 0) and _nul_at(data, 4, 1) and _nul_at(data, 4, 2):
+            return "utf-32-be"
+    if len(data) >= 4 and len(data) % 2 == 0:
+        if _nul_at(data, 2, 1):
+            return "utf-16-le"
+        if _nul_at(data, 2, 0):
+            return "utf-16-be"
+    return None
+
+
+def _open_text(data: bytes) -> tuple[str, str] | None:
+    marked = _bom_encoding(data)
+    if marked is not None:
+        codec, write_as = marked
+        return data.decode(codec), write_as
+    wide = _wide_encoding(data)
+    if wide is not None:
+        return data.decode(wide), wide
+    if b"\x00" in data:
+        return None
+    try:
+        return data.decode("utf-8"), "utf-8"
+    except UnicodeDecodeError:
+        return None
+
+
+def _encode_text(text: str, encoding: str) -> bytes:
+    if encoding == "utf-32-be-bom":
+        return b"\x00\x00\xfe\xff" + text.encode("utf-32-be")
+    if encoding == "utf-16-be-bom":
+        return b"\xfe\xff" + text.encode("utf-16-be")
+    return text.encode(encoding)
+
+
+def _drop_stored_text(text: str, needles: list[str]) -> str:
+    forms: list[str] = []
+    for value in needles:
+        for form in (escape(value), value):
+            if form and form not in forms:
+                forms.append(form)
+    for form in sorted(forms, key=len, reverse=True):
+        text = text.replace(form, "")
+    return text
+
+
+def _stored_forms(needles: list[str]) -> list[bytes]:
+    texts: list[str] = []
+    for value in needles:
+        for text in (escape(value), value):
+            if text not in texts:
+                texts.append(text)
+    texts.sort(key=len, reverse=True)
+    forms: list[bytes] = []
+    for text in texts:
+        for encoding in ("utf-8", "utf-16-le", "utf-16-be"):
+            encoded = text.encode(encoding)
+            if encoded not in forms:
+                forms.append(encoded)
+    return forms
+
+
+def _docx_plain(path: Path) -> str | None:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            chunks: list[str] = []
+            for info in archive.infolist():
+                if info.is_dir():
+                    continue
+                data = archive.read(info.filename)
+                opened = _open_text(data)
+                if opened is None:
+                    if _text_part(info.filename):
+                        return None
+                    chunks.append(data.decode("latin-1"))
+                    continue
+                text, _encoding = opened
+                chunks.append(text)
+                chunks.append(html.unescape(text))
+                if _text_part(info.filename):
+                    chunks.append(_word_character_data(data))
+            return "\n".join(chunks)
+    except Exception:
+        return None
+
+
+def _strip_part(name: str, data: bytes, needles: list[str], student: Path) -> bytes:
+    opened = _open_text(data)
+    if opened is None:
+        if _text_part(name) and data:
+            raise UnicodeError(name)
+        for form in _stored_forms(needles):
+            data = data.replace(form, b"")
+        return data
+    text, encoding = opened
+    if _text_part(name):
+        updated = _rewrite_word_part(data, needles, student, encoding)
+        if updated is not None:
+            return updated
+    return _encode_text(_drop_stored_text(text, needles), encoding)
+
+
+def _write_redacted_docx(source: Path, target: Path, env: Mapping[str, str], student: Path) -> None:
+    needles = [value for _name, value in _search_needles(env)]
+    with zipfile.ZipFile(source) as archive, zipfile.ZipFile(target, "w") as copied:
+        for info in archive.infolist():
+            if info.is_dir():
+                continue
+            data = _strip_part(info.filename, archive.read(info.filename), needles, student)
+            copied.writestr(info, data)
+
+
+def _copy_tree(
+    student: Path, dest: Path, env: Mapping[str, str], leaks: list[str] | None = None
+) -> str | None:
+    word_blocked = False
+    text_blocked = False
+    keys = dict(_search_needles(env))
     for path in sorted(student.rglob("*")):
         if not path.is_file():
             continue
@@ -749,13 +1124,46 @@ def _copy_tree(student: Path, dest: Path, env: Mapping[str, str]) -> None:
         if path.suffix.casefold() not in _COPY_SUFFIXES:
             continue
         target = dest / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if path.suffix.casefold() in _TEXT_SUFFIXES:
-            text = path.read_text(encoding="utf-8", errors="replace")
-            target.write_text(redact(scrub(text, student), env), encoding="utf-8")
+        if path.suffix.casefold() == ".docx":
+            plain = _docx_plain(path)
+            if plain is None:
+                word_blocked = True
+                continue
+            found = key_leak(plain, keys)
+            if leaks is not None and found and found not in leaks:
+                leaks.append(found)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                if found:
+                    _write_redacted_docx(path, target, env, student)
+                else:
+                    target.write_bytes(path.read_bytes())
+            except Exception:
+                word_blocked = True
+                target.unlink(missing_ok=True)
+                continue
         else:
-            target.write_bytes(path.read_bytes())
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                opened = _open_text(path.read_bytes())
+            except UnicodeError:
+                text_blocked = True
+                continue
+            if opened is None:
+                text_blocked = True
+                continue
+            text, encoding = opened
+            found = key_leak(text, keys) or key_leak(html.unescape(text), keys)
+            if leaks is not None and found and found not in leaks:
+                leaks.append(found)
+            cleaned = _drop_stored_text(redact(scrub(text, student), env), list(keys.values()))
+            target.write_bytes(_encode_text(cleaned, encoding))
         print(f"wrote {target}", flush=True)
+    if word_blocked:
+        return "A Word file could not be scanned.\n"
+    if text_blocked:
+        return "A text file could not be scanned.\n"
+    return None
 
 
 def _scan_dir(root: Path) -> tuple[str | None, str | None]:
@@ -772,6 +1180,19 @@ def _scan_dir(root: Path) -> tuple[str | None, str | None]:
     return void, warning
 
 
+def _leak_dir(root: Path, keys: Mapping[str, str]) -> list[str]:
+    names: list[str] = []
+    if not root.is_dir():
+        return names
+    for path in root.rglob("*"):
+        if not path.is_file():
+            continue
+        found = key_leak(path.read_text(encoding="utf-8", errors="ignore"), keys)
+        if found and found not in names:
+            names.append(found)
+    return names
+
+
 def _enable(binary: Path, env: Mapping[str, str], name: str) -> dict[str, object]:
     try:
         code, _text = _run([str(binary), "mcp", "enable", name], env, 30)
@@ -786,9 +1207,27 @@ def _prepare(
     home: Path,
     env: dict[str, str],
     binary: Path,
+    relay: SearchKeySocket,
 ) -> str | None:
-    env["ESSAY_WRITER_ROOT"] = str(student)
+    previous = os.environ.get("ESSAY_WRITER_ROOT")
     os.environ["ESSAY_WRITER_ROOT"] = str(student)
+    try:
+        return _prepare_student(student, brief, home, env, binary, relay)
+    finally:
+        if previous is None:
+            os.environ.pop("ESSAY_WRITER_ROOT", None)
+        else:
+            os.environ["ESSAY_WRITER_ROOT"] = previous
+
+
+def _prepare_student(
+    student: Path,
+    brief: Path,
+    home: Path,
+    env: dict[str, str],
+    binary: Path,
+    relay: SearchKeySocket,
+) -> str | None:
     kwargs = {
         "app_path": str(student),
         "kb1_path": str(student / "KB1"),
@@ -812,8 +1251,11 @@ def _prepare(
         include_user=True,
         enable=lambda name: _enable(binary, clean, name),
     )
-    (home / "config.toml").write_text(mcp_toml(student), encoding="utf-8")
-    (student / ".grok" / "config.toml").write_text(_servers(student), encoding="utf-8")
+    writer = write_key_wrapper(student, relay)
+    table = _servers(student, (str(writer), []))
+    (home / "config.toml").write_text(_ISOLATION + "\n" + table, encoding="utf-8")
+    (student / ".grok").mkdir(parents=True, exist_ok=True)
+    (student / ".grok" / "config.toml").write_text(table, encoding="utf-8")
     return None
 
 
@@ -826,7 +1268,13 @@ def _host_error(output: str, code: int) -> str | None:
 
 
 def _run_stages(
-    binary: Path, student: Path, env: Mapping[str, str], dest: Path, home: Path
+    binary: Path,
+    student: Path,
+    env: Mapping[str, str],
+    dest: Path,
+    home: Path,
+    keys: Mapping[str, str] | None = None,
+    leaks: list[str] | None = None,
 ) -> tuple[str | None, str | None]:
     probe = stage_args(
         "probe",
@@ -869,7 +1317,7 @@ def _run_stages(
             return None, scrub(failed, student)
         judged = judge(output, before, _pointer(student), stage, code)
         judged["message"] = scrub(str(judged["message"]), student)
-        _save_stage(dest, stage, judged)
+        _save_stage(dest, stage, judged, keys or {}, leaks)
         if judged["kind"] == "refusal":
             return scrub(str(judged["text"]), student), None
         if judged["kind"] == "error":
@@ -904,33 +1352,49 @@ def _record_brief(
     brief_facts = dict(facts)
     brief_facts["brief"] = brief.stem
     clean = child_env(env, home)
+    keys = dict(_search_needles(env))
+    relay = SearchKeySocket(keys)
     stopped: str | None = None
     failed: str | None = None
+    leaks: list[str] = []
     void = None
     warning = None
+    unread: str | None = None
     student: Path | None = None
     try:
         with tempfile.TemporaryDirectory(prefix="record-run-") as temporary:
             student = Path(temporary) / "student"
             student.mkdir()
             try:
-                prepared = _prepare(student, brief, home, env, binary)
+                prepared = _prepare(student, brief, home, env, binary, relay)
                 if prepared is None:
-                    stopped, failed = _run_stages(binary, student, clean, dest, home)
+                    stopped, failed = _run_stages(binary, student, clean, dest, home, keys, leaks)
                 else:
                     gate = gate_refusal(prepared)
                     stopped, failed = (gate, None) if gate else (None, prepared)
             finally:
-                _copy_tree(student, dest, env)
+                unread = _copy_tree(student, dest, env, leaks)
                 for folder in (home / "sessions", home / "logs"):
                     found, warn = _scan_dir(folder)
                     void = void or found
                     warning = warning or warn
+                for folder in (home / "sessions", home / "logs", dest):
+                    for name in _leak_dir(folder, keys):
+                        if name not in leaks:
+                            leaks.append(name)
     except Exception as exc:
         stopped, failed = None, f"{exc}\n"
-    if void:
+    finally:
+        relay.close()
+    if leaks:
+        failed = "".join(rotation_line(name) + "\n" for name in leaks)
+        stopped = None
+        brief_facts["rotate"] = leaks
+    elif void:
         failed = f"The session called {void}.\n"
         stopped = None
+    elif failed is None and unread:
+        failed = unread
     if warning:
         brief_facts["warning"] = warning
     if failed:
