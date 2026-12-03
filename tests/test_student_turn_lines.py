@@ -9,10 +9,10 @@ import re
 from pathlib import Path
 
 import pytest
-from helpers import open_sequence
+from helpers import office_version_line, open_sequence
 
 from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
+from essay_writer.cursor_office import cursor_stage_launch, unified_grok_2
 from essay_writer.doors import DOORS
 from essay_writer.health import essay_health
 from essay_writer.late_chain import STAGE6_READ_LIST, quiet_stage5
@@ -204,7 +204,13 @@ def test_ac5_both_shells_carry_the_same_student_lines():
         assert line in rules
         assert stage_launch(stage)["settings"]["rules"] == rules
         assert cursor_stage_launch(stage)["settings"]["rules"] == rules
-        assert line in stage_launch(stage)["command"][-1]
+        command = stage_launch(stage)["command"]
+        assert line in command[command.index("--rules") + 1]
+        if unified_grok_2(office_version_line("grok")):
+            assert line in command[-2]
+            assert command[-1] == "--no-memory"
+        else:
+            assert line in command[-1]
         for genre in (None, "essay", "report", "diary"):
             assert stage_settings(stage, genre)["rules"].count(line) == 1
     bot = BOT.read_text(encoding="utf-8")

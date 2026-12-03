@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from helpers import ESSAY, open_sequence, picked, plant_gathered_source, write_upload
+from helpers import ESSAY, open_sequence, picked, plant_gathered_source, stage_command, write_upload
 
 from essay_writer.build_office import stage_launch
 from essay_writer.build_status import (
@@ -120,7 +120,7 @@ def test_cursor_and_build_share_the_same_sentences(workspace):
     cursor = cursor_stage_launch("4a")
     assert launch["command"][0] == "grok"
     assert "--rules" in launch["command"]
-    assert cursor["command"] == ["agent", "--model", "grok-4.7-high"]
+    assert cursor["command"] == stage_command(["agent", "--model", "grok-4.7-high"], "cursor")
     assert launch["status"] == launch_status("4a")
     assert cursor["status"] == launch["status"]
     assert "status" not in cursor_stage_launch("6")

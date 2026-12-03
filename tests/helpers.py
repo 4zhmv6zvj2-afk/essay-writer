@@ -1,3 +1,26 @@
+import essay_writer.setup as setup
+from essay_writer.cursor_office import unified_grok_2
+
+
+def office_version_line(shell: str) -> str | None:
+    """The version line the stage command reads for this shell."""
+    if shell == "cursor":
+        binary = setup.cursor_cli_binary()
+        return setup.cursor_cli_version(binary) if binary else None
+    if shell == "grok":
+        binary = setup.grokbuild_binary()
+        return setup.grokbuild_version(binary) if binary else None
+    raise ValueError(shell)
+
+
+def stage_command(base: list[str], shell: str) -> list[str]:
+    """Today's command, with --no-memory when this host is the unified 2.x build."""
+    command = list(base)
+    if unified_grok_2(office_version_line(shell)):
+        command.append("--no-memory")
+    return command
+
+
 def store_confirmed_question(seq: str, question: str) -> None:
     """Store a labelled question on the module brief so a gather can search it.
 

@@ -13,6 +13,7 @@ from essay_writer.cursor_office import (
 from essay_writer.stage_llm import stage_settings
 
 _UNIFIED = "grok 2.4.1 [unified]"
+_REPORTED = "grok 2.0.9 (a43f92cc35ed, public 1.0.100) [unified]"
 _OLDER = (
     "grok 2.0.0",
     "grok 2.4.1 (unified)",
@@ -32,7 +33,7 @@ def test_unified_stage_commands_end_with_no_memory():
     item = stage_settings("4a")
     cursor_today = ["agent", "--model", f"{item['model']}-{item['reasoning']}"]
     build_today = stage_launch("4a", version_line="grok 2.0.0")["command"]
-    for line in (_UNIFIED, "grok 2.0.0 [unified]", "Grok 2.3.1 [Unified]"):
+    for line in (_UNIFIED, _REPORTED, "grok 2.0.0 [unified]", "Grok 2.3.1 [Unified]"):
         cursor = cursor_stage_launch("4a", version_line=line)["command"]
         build = stage_launch("4a", version_line=line)["command"]
         assert cursor == [*cursor_today, "--no-memory"]
@@ -86,3 +87,23 @@ def test_cloud_refusal_runs_on_the_longer_command():
     assert refused_build["started"] is False
     assert refused_build["reason"] == "not-grok-build"
     assert refused_build["command"] == longer_build
+
+
+def _install_version(monkeypatch, line: str) -> None:
+    monkeypatch.setattr("essay_writer.setup.cursor_cli_binary", lambda: "/bin/agent")
+    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: "/bin/grok")
+    monkeypatch.setattr("essay_writer.setup.cursor_cli_version", lambda _binary: line)
+    monkeypatch.setattr("essay_writer.setup.grokbuild_version", lambda _binary: line)
+
+
+def test_a_live_probe_follows_the_version_line(monkeypatch):
+    """The default stage command reads the installed program's version line."""
+    item = stage_settings("4a")
+    cursor_today = ["agent", "--model", f"{item['model']}-{item['reasoning']}"]
+    build_today = stage_launch("4a", version_line="grok 2.0.0")["command"]
+    _install_version(monkeypatch, "grok 2.0.0")
+    assert cursor_stage_launch("4a")["command"] == cursor_today
+    assert stage_launch("4a")["command"] == build_today
+    _install_version(monkeypatch, _REPORTED)
+    assert cursor_stage_launch("4a")["command"] == [*cursor_today, "--no-memory"]
+    assert stage_launch("4a")["command"] == [*build_today, "--no-memory"]
