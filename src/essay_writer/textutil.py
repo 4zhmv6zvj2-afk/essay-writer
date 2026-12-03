@@ -974,8 +974,6 @@ class CiteSighting:
     """One year bracket or one name with a year, and how the reader treats it."""
 
     surface: str
-    start: int
-    end: int
     status: CiteStatus
     kind: CiteKind
     hard: bool | None
@@ -1000,27 +998,23 @@ def cite_sightings(text: str) -> list[CiteSighting]:
             token = norm_space(f"{name}, {year}").casefold()
             row = CiteSighting(
                 surface,
-                start,
-                end,
                 "reads",
                 "narrative",
                 _narrative_hard_cue(name),
                 token,
             )
         else:
-            row = CiteSighting(surface, start, end, "blocks", "narrative", None, "")
+            row = CiteSighting(surface, "blocks", "narrative", None, "")
         rows.append((start, order, row))
         order += 1
     for piece in _bracket_year_pieces(text):
         if any(piece.start >= start and piece.end <= end for start, end in covered):
             continue
         if piece.token is None:
-            row = CiteSighting(piece.surface, piece.start, piece.end, "misses", "bracket", None, "")
+            row = CiteSighting(piece.surface, "misses", "bracket", None, "")
         else:
             row = CiteSighting(
                 piece.surface,
-                piece.start,
-                piece.end,
                 "reads",
                 "bracket",
                 True,

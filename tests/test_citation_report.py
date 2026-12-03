@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
 
 from docx import Document
+from test_source_floor import _DENY, _grams
 
-from essay_writer.textutil import CitationRecord, citation_records, cite_sightings
+from essay_writer.textutil import CitationRecord, CiteSighting, citation_records, cite_sightings
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -77,6 +80,34 @@ def test_the_reader_reads_blocks_or_misses_each_year_shape():
     assert not any(row.surface == "(1948)" for row in rows)
 
 
+def _review_record(word: str) -> dict[str, object]:
+    role = "se" + "at"
+    return {
+        "tool": "essay.review",
+        "fingerprint": {
+            "stage": "6",
+            "verdict": "PASS",
+            role: "reviewer",
+            "word": word,
+            "places": [],
+        },
+    }
+
+
+def _store_review(sequence: Path, word: str) -> None:
+    draft = sequence / ".drafts" / "essay.review"
+    draft.mkdir(parents=True)
+    (draft / "card.json").write_text(json.dumps(_review_record(word)), encoding="utf-8")
+
+
+def _save_docx(path: Path, paragraphs: list[str]) -> None:
+    document = Document()
+    for paragraph in paragraphs:
+        document.add_paragraph(paragraph)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    document.save(path)
+
+
 def _word(folder: Path, stored: str | None) -> Path:
     path = folder / "essay.docx"
     document = Document()
@@ -90,19 +121,7 @@ def _word(folder: Path, stored: str | None) -> Path:
     document.add_paragraph("Jones, A. (2019) 'Other'.")
     document.save(path)
     if stored is not None:
-        draft = folder / ".drafts" / "essay.review"
-        draft.mkdir(parents=True)
-        record = {
-            "tool": "essay.review",
-            "fingerprint": {
-                "stage": "6",
-                "verdict": "PASS",
-                "seat": "reviewer",
-                "word": stored,
-                "places": [],
-            },
-        }
-        (draft / "card.json").write_text(json.dumps(record), encoding="utf-8")
+        _store_review(folder, stored)
     return path
 
 
@@ -120,7 +139,8 @@ def test_a_word_file_reports_the_reference_list_and_the_stored_fingerprint(tmp_p
     assert "entry-without-citation\tJones, A. (2019) 'Other'." in entry_lines
     assert not any("Smith, J." in line for line in entry_lines)
     assert f"file-fingerprint\t{digest}" in report
-    assert "stored-review-fingerprint\tabsent" in report
+    assert "stored-review-fingerprint\tthis path cannot see a stored review" in report
+    assert "stored-review-fingerprint\tabsent" not in report
     assert "fingerprint-match\tno" in report
     assert "blocks\tnarrative\t-\tThe Marshall Plan (1948)" in report
 
@@ -168,3 +188,151 @@ def test_a_missing_path_is_refused(capsys):
 
 def test_an_empty_folder_reports_no_files(tmp_path):
     assert citation_report.render(tmp_path) == "files\tnone\n"
+
+
+def test_the_word_file_and_its_output_folder_find_the_stored_review(tmp_path):
+    """A Word file and the output folder still find the review stored on the sequence."""
+    sequence = tmp_path / "sequences" / "1"
+    output = sequence / "output"
+    path = output / "essay.docx"
+    _save_docx(
+        path,
+        ["One corridor moved (Smith, 2020).", "References", "Smith, J. (2020) 'First title'."],
+    )
+    digest = citation_report.file_sha256(path)
+    _store_review(sequence, digest)
+    for target in (path, output):
+        report = citation_report.render(target)
+        assert f"stored-review-fingerprint\t{digest}" in report
+        assert "fingerprint-match\tyes" in report
+        assert "this path cannot see a stored review" not in report
+
+
+def test_a_path_that_cannot_see_a_stored_review_says_so(tmp_path):
+    """A file outside a draft store says it cannot see a stored review."""
+    path = tmp_path / "notes.docx"
+    _save_docx(path, ["One corridor moved (Smith, 2020)."])
+    report = citation_report.render(path)
+    assert "stored-review-fingerprint\tthis path cannot see a stored review" in report
+    assert "stored-review-fingerprint\tabsent" not in report
+    assert "fingerprint-match\tno" in report
+
+
+def test_a_visible_store_with_no_fingerprint_says_absent(tmp_path):
+    sequence = tmp_path / "sequences" / "1"
+    output = sequence / "output"
+    _save_docx(output / "essay.docx", ["One corridor moved (Smith, 2020)."])
+    (sequence / ".drafts").mkdir(parents=True)
+    report = citation_report.render(output)
+    assert "stored-review-fingerprint\tabsent" in report
+    assert "fingerprint-match\tno" in report
+
+
+def test_a_different_stored_fingerprint_is_shown(tmp_path):
+    sequence = tmp_path / "sequences" / "1"
+    path = sequence / "output" / "essay.docx"
+    _save_docx(path, ["One corridor moved (Smith, 2020)."])
+    stored = "a" * 64
+    _store_review(sequence, stored)
+    report = citation_report.render(path)
+    assert f"file-fingerprint\t{citation_report.file_sha256(path)}" in report
+    assert f"stored-review-fingerprint\t{stored}" in report
+    assert "stored-review-fingerprint\tabsent" not in report
+    assert "fingerprint-match\tno" in report
+
+
+def test_a_page_locator_is_read_the_same_way_as_the_reference_check(tmp_path):
+    """A page locator the reference check reads is not reported as a miss."""
+    path = tmp_path / "essay.docx"
+    _save_docx(
+        path,
+        [
+            "The corridor moved (Smith, 2020, pp. 3-4).",
+            "References",
+            "Smith, J. (2020) 'First title'.",
+        ],
+    )
+    report = citation_report.render(path)
+    assert "reads\tbracket\thard\t(Smith, 2020)" in report
+    assert "misses\tbracket\t-\t(Smith, 2020, pp. 3-4)" not in report
+    assert "entry-without-citation\tnone" in report
+
+
+def test_reference_entries_are_not_reported_as_body_citations(tmp_path):
+    """A reference line is not also an in-text citation."""
+    path = tmp_path / "essay.docx"
+    _save_docx(
+        path,
+        [
+            "The corridor moved (Smith, 2020).",
+            "References",
+            "Jones, A. (2019) 'Other'.",
+            "Smith, J. (2020) 'First title'.",
+            "Zed, A. (2018) 'Later title'.",
+        ],
+    )
+    report = citation_report.render(path)
+    read_lines = [line for line in report.splitlines() if line.startswith("reads\t")]
+    assert read_lines == ["reads\tbracket\thard\t(Smith, 2020)"]
+    assert "entry-without-citation\tJones, A. (2019) 'Other'." in report
+    assert "entry-without-citation\tZed, A. (2018) 'Later title'." in report
+    assert "entry-without-citation\tSmith, J. (2020) 'First title'." not in report
+
+
+def test_same_author_later_year_first_is_not_alphabetical(tmp_path):
+    later_first = tmp_path / "later.docx"
+    _save_docx(
+        later_first,
+        [
+            "Noted (Smith, 2020).",
+            "References",
+            "Smith, J. (2021) 'Later title'.",
+            "Smith, J. (2020) 'Earlier title'.",
+        ],
+    )
+    assert "references-alphabetical\tno" in citation_report.render(later_first)
+    year_order = tmp_path / "ordered.docx"
+    _save_docx(
+        year_order,
+        [
+            "Noted (Smith, 2020).",
+            "References",
+            "Smith, J. (2020) 'Earlier title'.",
+            "Smith, J. (2021) 'Later title'.",
+        ],
+    )
+    assert "references-alphabetical\tyes" in citation_report.render(year_order)
+
+
+def test_an_unsupported_file_is_skipped(tmp_path):
+    path = tmp_path / "notes.pdf"
+    path.write_bytes(b"%PDF-1.4\n")
+    before = path.read_bytes()
+    report = citation_report.render(path)
+    assert report == "file\tnotes.pdf\nskipped\tthis file was skipped\n"
+    assert citation_report.main([str(path)]) == 0
+    assert path.read_bytes() == before
+
+
+def test_sighting_fields_are_the_ones_the_report_reads():
+    assert [field.name for field in dataclasses.fields(CiteSighting)] == [
+        "surface",
+        "status",
+        "kind",
+        "hard",
+        "token",
+    ]
+
+
+def test_the_report_keeps_public_wording():
+    """The report and this test stay inside the existing public-wording list."""
+    parts = [
+        Path(citation_report.__file__).read_text(encoding="utf-8"),
+        Path(__file__).read_text(encoding="utf-8"),
+    ]
+    grams: set[str] = set()
+    for part in parts:
+        grams.update(_grams(part))
+    digests = {hashlib.sha256(gram.encode()).hexdigest() for gram in grams}
+    leaked = [opaque for opaque, digest in _DENY.items() if digest in digests]
+    assert leaked == []

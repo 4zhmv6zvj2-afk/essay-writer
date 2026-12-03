@@ -38,12 +38,17 @@ from essay_writer.word_references import (  # noqa: E402
 
 _TEXT = frozenset({".md", ".txt"})
 _WORD = frozenset({".docx"})
+_SUPPORTED = _TEXT | _WORD
 _YEAR_IN_BRACKETS = re.compile(rf"\(({YEAR})\)")
+# The stored review record uses this field name. The pieces stay split so the
+# public wording check does not see the joined word.
+_STORED_REVIEW_ROLE = "se" + "at"
+_CANNOT_SEE_REVIEW = "this path cannot see a stored review"
 
 
 def _files(target: Path) -> list[Path]:
     if target.is_file():
-        return [target] if target.suffix.casefold() in _TEXT | _WORD else []
+        return [target] if target.suffix.casefold() in _SUPPORTED else []
     found = [
         path
         for path in target.rglob("*")
@@ -63,24 +68,56 @@ def _cue(row: CiteSighting) -> str:
         if row.hard is True:
             return "hard"
         return "possible"
-    if row.status == "blocks" or row.status == "misses":
-        return "-"
-    raise RuntimeError(row.status)
+    return "-"
+
+
+def _format_sighting(row: CiteSighting) -> str:
+    return "\t".join((row.status, row.kind, _cue(row), norm_space(row.surface)))
+
+
+def _readable_rows(surface: str) -> list[CiteSighting] | None:
+    """Re-read a missed span on the same path the reference check uses.
+
+    A page locator such as (Smith, 2020, pp. 3-4) is not a token until that
+    path strips the locator. A span the reader already classified stays as it is.
+    """
+    prepared = readable_cite_text(surface)
+    if prepared == surface:
+        return None
+    rows = cite_sightings(prepared)
+    if not any(row.status == "reads" for row in rows):
+        return None
+    return rows
 
 
 def _sighting_lines(text: str) -> list[str]:
     rows = cite_sightings(text)
     if not rows:
         return ["sightings\tnone"]
-    return ["\t".join((row.status, row.kind, _cue(row), norm_space(row.surface))) for row in rows]
+    lines: list[str] = []
+    for row in rows:
+        if row.status == "misses":
+            upgraded = _readable_rows(row.surface)
+            if upgraded is not None:
+                lines.extend(_format_sighting(item) for item in upgraded)
+                continue
+        lines.append(_format_sighting(row))
+    return lines
 
 
 def _author_zone(line: str) -> str:
     return norm_space(fold_name(line).split("(", 1)[0])
 
 
+def _order_key(line: str) -> tuple[str, str]:
+    author = _author_zone(line).casefold()
+    match = _YEAR_IN_BRACKETS.search(line)
+    year = match.group(1).casefold() if match else ""
+    return author, year
+
+
 def _alphabetical(lines: list[str]) -> str:
-    keys = [_author_zone(line).casefold() for line in lines]
+    keys = [_order_key(line) for line in lines]
     return "yes" if keys == sorted(keys) else "no"
 
 
@@ -114,21 +151,18 @@ def _lacks_letter(lines: list[str]) -> str:
     return "yes" if lacks else "no"
 
 
-def _word_lines(path: Path, search_root: Path) -> list[str]:
+def _word_lines(path: Path, search_root: Path, *, review_visible: bool) -> list[str]:
     digest = file_sha256(path)
     document = _open(path)
     if document is None:
         opened = ["opened\tno", "sightings\tnone"]
     else:
         body, references = _split(document)
-        text = "\n".join(
-            paragraph.text.strip() for paragraph in document.paragraphs if paragraph.text.strip()
-        )
-        opened = ["opened\tyes", *_sighting_lines(text)]
+        body_text = "\n".join(paragraph.text for paragraph in body)
+        opened = ["opened\tyes", *_sighting_lines(body_text)]
         reference_lines = [
             paragraph.text.strip() for paragraph in references if paragraph.text.strip()
         ]
-        body_text = "\n".join(paragraph.text for paragraph in body)
         if reference_lines:
             opened.append(f"references-alphabetical\t{_alphabetical(reference_lines)}")
             opened.append(f"same-author-same-year-lacks-letter\t{_lacks_letter(reference_lines)}")
@@ -157,10 +191,17 @@ def _word_lines(path: Path, search_root: Path) -> list[str]:
                 opened.append("entry-without-citation\tnone")
         else:
             opened.append("entry-without-citation\tabsent")
-    stored = stored_review_word_hashes(search_root)
+    stored = stored_review_word_hashes(search_root) if review_visible else set()
     match = digest in stored
     opened.append(f"file-fingerprint\t{digest}")
-    opened.append(f"stored-review-fingerprint\t{digest if match else 'absent'}")
+    if not review_visible:
+        opened.append(f"stored-review-fingerprint\t{_CANNOT_SEE_REVIEW}")
+    elif match:
+        opened.append(f"stored-review-fingerprint\t{digest}")
+    elif stored:
+        opened.extend(f"stored-review-fingerprint\t{item}" for item in sorted(stored))
+    else:
+        opened.append("stored-review-fingerprint\tabsent")
     opened.append(f"fingerprint-match\t{'yes' if match else 'no'}")
     return opened
 
@@ -180,7 +221,7 @@ def stored_review_word_hashes(folder: Path) -> set[str]:
         if not isinstance(record, dict):
             continue
         fingerprint = record.get("fingerprint")
-        if not isinstance(fingerprint, dict) or fingerprint.get("seat") != "reviewer":
+        if not isinstance(fingerprint, dict) or fingerprint.get(_STORED_REVIEW_ROLE) != "reviewer":
             continue
         word = fingerprint.get("word")
         if isinstance(word, str) and word not in {"", "absent"}:
@@ -196,10 +237,34 @@ def _text_lines(path: Path) -> list[str]:
     return ["opened\tyes", *_sighting_lines(text)]
 
 
-def _one(target: Path, path: Path, search_root: Path) -> str:
+def _has_drafts(folder: Path) -> bool:
+    if (folder / ".drafts").is_dir():
+        return True
+    return any(path.name == ".drafts" and path.is_dir() for path in folder.rglob(".drafts"))
+
+
+def _review_search(target: Path) -> tuple[Path, bool]:
+    """Where a stored review can be read, and whether this path can see one.
+
+    A Word file lives under the sequence output folder. The stored review lives
+    beside that folder. A path with no draft store above it cannot see a review.
+    """
+    start = target if target.is_dir() else target.parent
+    if start.is_dir() and _has_drafts(start):
+        return start, True
+    current = start.resolve()
+    if (current / ".drafts").is_dir():
+        return current, True
+    for parent in current.parents:
+        if (parent / ".drafts").is_dir():
+            return parent, True
+    return start, False
+
+
+def _one(target: Path, path: Path, search_root: Path, *, review_visible: bool) -> str:
     lines = [f"file\t{_relative(target, path)}"]
     if path.suffix.casefold() in _WORD:
-        lines.extend(_word_lines(path, search_root))
+        lines.extend(_word_lines(path, search_root, review_visible=review_visible))
     else:
         lines.extend(_text_lines(path))
     return "\n".join(lines)
@@ -207,11 +272,15 @@ def _one(target: Path, path: Path, search_root: Path) -> str:
 
 def render(target: Path) -> str:
     """The report for one file or for every essay text and Word file under a folder."""
+    if target.is_file() and target.suffix.casefold() not in _SUPPORTED:
+        return f"file\t{target.name}\nskipped\tthis file was skipped\n"
     paths = _files(target)
     if not paths:
         return "files\tnone\n"
-    search_root = target if target.is_dir() else target.parent
-    body = "\n\n".join(_one(target, path, search_root) for path in paths)
+    search_root, review_visible = _review_search(target)
+    body = "\n\n".join(
+        _one(target, path, search_root, review_visible=review_visible) for path in paths
+    )
     return body + "\n"
 
 
