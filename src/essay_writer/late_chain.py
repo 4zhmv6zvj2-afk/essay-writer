@@ -994,11 +994,35 @@ def _load_stage10_pack(
     return pack, pack_path, saved_pack_state, existing_ref_lines
 
 
+def _reference_lines_in_text(text: str) -> list[str]:
+    """Lines under a References heading in saved draft text. Nothing is added."""
+    lines: list[str] = []
+    seen = False
+    for raw in text.splitlines():
+        cleaned = raw.strip()
+        if not cleaned:
+            continue
+        name = cleaned.strip("#").strip().strip("*").strip().casefold()
+        if name in {"references", "reference list"}:
+            seen = True
+            lines = []
+            continue
+        if not seen:
+            continue
+        if cleaned.startswith("#"):
+            break
+        lines.append(cleaned)
+    return lines
+
+
 def _draft_reference_lines(essay_id: str, text: str) -> list[str]:
     """Reference lines for a saved draft that has no Word pack yet.
 
-    A written citation list supplies the lines for the draft's citations.
-    Otherwise the lines are the gathered sources. Nothing is invented.
+    A written citation list supplies the lines when it has one for each
+    in-text citation. Otherwise the lines already under References in the
+    saved draft are used. Gathered sources are the fallback only when the
+    draft has no reference lines and the list has not been written.
+    Nothing is invented.
     """
     from essay_writer.citation_list import list_written, reference_entries_for_token
     from essay_writer.textutil import citation_tokens, reference_line
@@ -1015,12 +1039,18 @@ def _draft_reference_lines(essay_id: str, text: str) -> list[str]:
         seen.add(cleaned)
         lines.append(cleaned)
 
-    if list_written(essay_id):
+    written = list_written(essay_id)
+    if written:
         for token in citation_tokens(text):
             for entry in reference_entries_for_token(essay_id, token):
                 keep(entry.get("reference"))
         if lines:
             return lines
+    drafted = _reference_lines_in_text(text)
+    if drafted:
+        return drafted
+    if written:
+        return []
     for source in _pack_sources(essay_id, {"essay_id": essay_id}):
         keep(reference_line(source))
     return lines
@@ -1137,10 +1167,19 @@ def _stage10_manifest(
     existing_ref_lines: int,
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """Manifest the pack and refuse a recovery that would drop references."""
-    from essay_writer.word import word_manifest
+    from essay_writer.word import saved_first_draft_text, word_manifest
 
+    draft_lines: list[str] = []
+    if pack_path == "saved_draft":
+        draft_lines = _reference_lines_in_text(saved_first_draft_text(essay_id) or "")
     pack, report = word_manifest(essay_id, pack, product_log=False)
     refs_count = len(report.get("references") or [])
+    if draft_lines and refs_count == 0:
+        pack = dict(pack)
+        pack["references_markdown"] = "\n".join(draft_lines)
+        report = dict(report)
+        report["references"] = list(draft_lines)
+        refs_count = len(draft_lines)
     sources_count = len(report.get("sources") or [])
     cover = report.get("cover") if isinstance(report.get("cover"), list) else []
     if pack_path == "pack_from_docx" and existing_ref_lines > 0 and refs_count == 0:

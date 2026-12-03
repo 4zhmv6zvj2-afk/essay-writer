@@ -34,6 +34,7 @@ from essay_writer.textutil import count_words
 from essay_writer.validate import essay_pack_validate
 
 DRAFT = "The corridor depends on a narrow strait (Smith, 2020)."
+DRAFT_REFERENCE = "Smith, J. (2020) 'Chokepoints and crude'."
 # The host sets this field on a pack. Student next and reason never name it.
 _ACCEPTED = "word_count_acknowledged"
 BRIEF = (
@@ -260,6 +261,92 @@ def test_unstored_validate_without_acceptance_still_blocks(workspace, monkeypatc
     spoken = _student_lines(saved)
     assert "Shorten it, or tell me you accept this length." in spoken
     assert _ACCEPTED not in spoken
+    assert load_state(seq).get(_ACCEPTED) is not True
+    assert load_state(seq).get("saved_pack") is None
+    assert not (workspace / "Documents").exists()
+
+
+def _with_draft_references(body: str) -> str:
+    return f"{body}\n\nReferences\n{DRAFT_REFERENCE}\n"
+
+
+def _citation_list_without_the_draft_cite(seq: str) -> None:
+    """A written citation list with no line for the draft's in-text cite."""
+    payload = {
+        "written": True,
+        "entries": [
+            {
+                "source_id": "jones",
+                "author": "Jones, A.",
+                "year": "2011",
+                "title": "Other corridor",
+                "in_text": "(Jones, 2011)",
+                "reference": "Jones, A. (2011) 'Other corridor'.",
+                "usable": True,
+            }
+        ],
+    }
+    path = work_dir(seq) / "citation-list.json"
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+def _official_references(path: Path) -> list[str]:
+    document = Document(str(path))
+    lines: list[str] = []
+    current = False
+    for paragraph in document.paragraphs:
+        style = paragraph.style.name if paragraph.style is not None else ""
+        text = paragraph.text.strip()
+        heading = style.startswith("Heading")
+        if heading and text.casefold() == "references":
+            current = True
+            lines = []
+            continue
+        if current and heading and text:
+            break
+        if current and text:
+            lines.append(text)
+    return lines
+
+
+def test_draft_reference_lines_write_when_the_citation_list_has_no_match(workspace, monkeypatch):
+    """Reference lines already on the saved draft are written when the list has no match."""
+    look = _with_draft_references(_over_band())
+    seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
+    _citation_list_without_the_draft_cite(seq)
+    _host_validate_unstored(seq, look, accepted=True)
+    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    assert saved["ok"] is True, saved
+    assert saved["wrote"] is True
+    assert saved["stored"] is True
+    assert saved.get("refused") != "empty-references"
+    essay = work_dir(seq) / "output" / f"{seq}.docx"
+    assert essay.is_file()
+    assert DRAFT_REFERENCE in _official_references(essay)
+    assert "narrow strait" in _text(essay)
+    assert not (workspace / "Documents").exists()
+    assert _ACCEPTED not in _student_lines(saved)
+    assert load_state(seq).get(_ACCEPTED) is not True
+    assert load_state(seq).get("saved_pack") is None
+
+
+def test_draft_without_reference_lines_still_blocks_on_empty_references(workspace, monkeypatch):
+    """A saved draft with no reference lines still stops on the existing empty-references line."""
+    look = _over_band()
+    seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
+    _citation_list_without_the_draft_cite(seq)
+    _host_validate_unstored(seq, look, accepted=True)
+    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    assert saved["ok"] is False, saved
+    assert saved["wrote"] is False
+    assert saved["stored"] is False
+    assert saved.get("refused") == "empty-references"
+    assert (
+        saved.get("reason")
+        == "The References section has no entries. Add reference lines before this step can close."
+    )
+    assert not (work_dir(seq) / "output" / f"{seq}.docx").is_file()
+    assert _ACCEPTED not in _student_lines(saved)
     assert load_state(seq).get(_ACCEPTED) is not True
     assert load_state(seq).get("saved_pack") is None
     assert not (workspace / "Documents").exists()
