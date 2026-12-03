@@ -893,8 +893,7 @@ reads	narrative	hard	Ruiz-Benítez, R. and López, C. (2026)
 
 file	Essay-writer/SYN6004AA/sequences/1/tracking/7.md
 opened	yes
-reads	narrative	hard	Türkay, Saraçoğlu and Arslan (2016)
-reads	narrative	hard	Mukhsin and Suryanto (2022)
+sightings	none
 
 file	error.txt
 opened	yes
@@ -902,7 +901,7 @@ sightings	none
 
 file	run-log.txt
 opened	yes
-misses	bracket	-	(945b2101f8a1, public 1.0.97)
+sightings	none
 
 file	unassigned/brief.md
 opened	yes
