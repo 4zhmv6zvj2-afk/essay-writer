@@ -1,0 +1,10 @@
+{
+  "ok": false,
+  "refused": "house-jargon",
+  "reason": "That note uses an internal label. Say it in plain words.",
+  "wrote": false,
+  "stored": false,
+  "words": [
+    "dig"
+  ]
+}

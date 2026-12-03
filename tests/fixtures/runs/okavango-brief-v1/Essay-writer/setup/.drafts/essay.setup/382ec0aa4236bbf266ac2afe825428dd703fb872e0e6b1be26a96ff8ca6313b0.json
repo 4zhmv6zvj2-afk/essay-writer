@@ -1,0 +1,37 @@
+{
+  "tool": "essay.setup",
+  "essay_id": "setup",
+  "digest": "382ec0aa4236bbf266ac2afe825428dd703fb872e0e6b1be26a96ff8ca6313b0",
+  "payload": {
+    "action": "setup",
+    "app": "/student",
+    "kb1": "/student/KB1",
+    "where": "user-local",
+    "consensus_key": false,
+    "unpaywall_email": false,
+    "openalex_key": false,
+    "consensus_key_sha256": "",
+    "unpaywall_email_sha256": "",
+    "openalex_key_sha256": "",
+    "consensus_paid": "",
+    "acknowledge_skipped_searches": false,
+    "mid_office_shell": "grok_build"
+  },
+  "fingerprint": {
+    "action": "setup",
+    "app": "/student",
+    "kb1": "/student/KB1",
+    "where": "user-local",
+    "consensus_key": false,
+    "unpaywall_email": false,
+    "openalex_key": false,
+    "consensus_key_sha256": "",
+    "unpaywall_email_sha256": "",
+    "openalex_key_sha256": "",
+    "consensus_paid": "",
+    "acknowledge_skipped_searches": false,
+    "mid_office_shell": "grok_build"
+  },
+  "created_at": "2026-12-01T16:08:46+00:00",
+  "written_ns": 1796141326754544750
+}

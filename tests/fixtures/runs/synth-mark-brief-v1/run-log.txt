@@ -1,0 +1,8 @@
+grok --version: grok 2.0.6 (945b2101f8a1, public 1.0.97) [unified]
+mcp sources: (none)
+grok-4.7 with --effort accepted: yes
+grok-4.7-high accepted: yes
+sign-in: saved sign-in
+key variable: CONSENSUS_API_KEY, OPENALEX_API_KEY, ESSAY_WRITER_UNPAYWALL_EMAIL
+cross-session memory: off
+brief: synth-mark-brief-v1

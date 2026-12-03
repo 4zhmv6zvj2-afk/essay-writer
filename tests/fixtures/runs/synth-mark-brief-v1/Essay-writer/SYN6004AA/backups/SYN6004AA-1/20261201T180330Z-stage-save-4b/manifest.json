@@ -1,0 +1,18 @@
+{
+  "essay_id": "SYN6004AA-1",
+  "snapshot_id": "20261201T180330Z-stage-save-4b",
+  "reason": "stage-save",
+  "stage": "4b",
+  "created_at": "2026-12-01T18:03:30+00:00",
+  "pack": "pack.json",
+  "annotation_report": "annotation-report.json",
+  "reviews": [
+    "reviews/doi-10.1007-s10479-020-03640-6.md",
+    "reviews/doi-10.1007-s11573-022-01117-5.md",
+    "reviews/doi-10.1007-s12063-026-00596-x.md",
+    "reviews/doi-10.1371-journal.pone.0147502.md",
+    "reviews/doi-10.3390-su11041137.md",
+    "reviews/doi-10.3390-su14020818.md",
+    "reviews/doi-10.55094-hoec.1.1.05.md"
+  ]
+}

@@ -1,0 +1,101 @@
+{
+  "bytes_leave_machine": false,
+  "gaps": [
+    {
+      "source": "lup.lub.lu.se_student-papers_record_5470213_file_5474189.pdf.pdf",
+      "part": 1,
+      "reason": "unreadable",
+      "detail": "[Errno 2] No such file or directory: '/student/uploads/PHIL5001HK/lup.lub.lu.se_student-papers_record_5470213_file_5474189.pdf.pdf'",
+      "bytes_on_machine": false,
+      "quoted": false
+    },
+    {
+      "source": "10.3390_su14159406.pdf",
+      "part": 1,
+      "reason": "unreadable",
+      "detail": "[Errno 2] No such file or directory: '/student/uploads/PHIL5001HK/10.3390_su14159406.pdf'",
+      "bytes_on_machine": false,
+      "quoted": false
+    },
+    {
+      "source": "10.1038_s41597-024-04123-0.pdf",
+      "part": 1,
+      "reason": "unreadable",
+      "detail": "[Errno 2] No such file or directory: '/student/uploads/PHIL5001HK/10.1038_s41597-024-04123-0.pdf'",
+      "bytes_on_machine": false,
+      "quoted": false
+    },
+    {
+      "source": "10.3389_frwa.2022.1024055.pdf",
+      "part": 1,
+      "reason": "unreadable",
+      "detail": "[Errno 2] No such file or directory: '/student/uploads/PHIL5001HK/10.3389_frwa.2022.1024055.pdf'",
+      "bytes_on_machine": false,
+      "quoted": false
+    },
+    {
+      "source": "10.4236_ojss.2021.1111027.pdf",
+      "part": 1,
+      "reason": "unreadable",
+      "detail": "[Errno 2] No such file or directory: '/student/uploads/PHIL5001HK/10.4236_ojss.2021.1111027.pdf'",
+      "bytes_on_machine": false,
+      "quoted": false
+    },
+    {
+      "source": "10.1038_s41893-025-01585-x.pdf",
+      "part": 1,
+      "reason": "unreadable",
+      "detail": "[Errno 2] No such file or directory: '/student/uploads/PHIL5001HK/10.1038_s41893-025-01585-x.pdf'",
+      "bytes_on_machine": false,
+      "quoted": false
+    },
+    {
+      "source": "10.58590_leoh.2026.005.pdf",
+      "part": 1,
+      "reason": "unreadable",
+      "detail": "[Errno 2] No such file or directory: '/student/uploads/PHIL5001HK/10.58590_leoh.2026.005.pdf'",
+      "bytes_on_machine": false,
+      "quoted": false
+    },
+    {
+      "source": "10.3390_philosophies11040123.pdf",
+      "part": 1,
+      "reason": "unreadable",
+      "detail": "[Errno 2] No such file or directory: '/student/uploads/PHIL5001HK/10.3390_philosophies11040123.pdf'",
+      "bytes_on_machine": false,
+      "quoted": false
+    },
+    {
+      "source": "10.1007_s10640-025-01044-3.pdf",
+      "part": 1,
+      "reason": "unreadable",
+      "detail": "[Errno 2] No such file or directory: '/student/uploads/PHIL5001HK/10.1007_s10640-025-01044-3.pdf'",
+      "bytes_on_machine": false,
+      "quoted": false
+    },
+    {
+      "source": "10.1017_s0376892923000036.pdf",
+      "part": 1,
+      "reason": "unreadable",
+      "detail": "[Errno 2] No such file or directory: '/student/uploads/PHIL5001HK/10.1017_s0376892923000036.pdf'",
+      "bytes_on_machine": false,
+      "quoted": false
+    },
+    {
+      "source": "10.1007_s11269-019-02254-3.pdf",
+      "part": 1,
+      "reason": "unreadable",
+      "detail": "[Errno 2] No such file or directory: '/student/uploads/PHIL5001HK/10.1007_s11269-019-02254-3.pdf'",
+      "bytes_on_machine": false,
+      "quoted": false
+    },
+    {
+      "source": "10.3390_w12030619.pdf",
+      "part": 1,
+      "reason": "unreadable",
+      "detail": "[Errno 2] No such file or directory: '/student/uploads/PHIL5001HK/10.3390_w12030619.pdf'",
+      "bytes_on_machine": false,
+      "quoted": false
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "current": "7",
+  "saved": [
+    "1",
+    "2",
+    "3",
+    "4a",
+    "4b",
+    "5",
+    "6"
+  ],
+  "files": {
+    "1": "Essay-writer/SYN6004AA/sequences/1/tracking/1.md",
+    "2": "Essay-writer/SYN6004AA/sequences/1/tracking/2.md",
+    "3": "Essay-writer/SYN6004AA/sequences/1/tracking/3.md",
+    "4a": "Essay-writer/SYN6004AA/sequences/1/tracking/4a.md",
+    "4b": "Essay-writer/SYN6004AA/sequences/1/tracking/4b.md",
+    "5": "Essay-writer/SYN6004AA/sequences/1/tracking/5.md",
+    "6": "Essay-writer/SYN6004AA/sequences/1/tracking/6.md"
+  },
+  "closed": false,
+  "revisit_open": null,
+  "revisit_after_lock": false,
+  "chain_armed": false,
+  "room_grant": null,
+  "room_lock": false,
+  "waiting_stage": "7",
+  "waiting_digest": "83b715e2daf5d7719a3d0daef3e29b6d39156a06e0d1c8d0cf8d69a5329ed44a",
+  "revision": 14
+}
