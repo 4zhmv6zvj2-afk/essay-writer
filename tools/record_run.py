@@ -1,0 +1,1033 @@
+"""Record one run of the essay tool on each brief in tests/fixtures."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import uuid
+from collections.abc import Mapping
+from pathlib import Path
+
+_ROOT = Path(__file__).resolve().parents[1]
+_SRC = _ROOT / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from essay_writer.build_office import stage_launch  # noqa: E402
+from essay_writer.canon import file_sha256  # noqa: E402
+from essay_writer.cite_open import open_for_citation  # noqa: E402
+from essay_writer.first_run_host import attach_build_mcp  # noqa: E402
+from essay_writer.setup import essay_setup  # noqa: E402
+from essay_writer.writing_basics import STAGE_ORDER  # noqa: E402
+
+BRIEFS = (
+    _ROOT / "tests" / "fixtures" / "okavango-brief-v1.md",
+    _ROOT / "tests" / "fixtures" / "synth-mark-brief-v1.md",
+)
+_KEEP_ROOTS = {"Essay-writer", "uploads", "unassigned"}
+_TEXT_SUFFIXES = {".json", ".md", ".txt"}
+_COPY_SUFFIXES = _TEXT_SUFFIXES | {".docx"}
+_SKIP_NAMES = {"setup.secrets.json"}
+_LOG_KEYS = ("XAI_API_KEY", "CONSENSUS_API_KEY", "OPENALEX_API_KEY", "ESSAY_WRITER_UNPAYWALL_EMAIL")
+_PASS = ("ESSAY_WRITER_TRUSTED_EGRESS", "ESSAY_WRITER_UNPAYWALL_EMAIL")
+_PROXY = (
+    "http_proxy",
+    "https_proxy",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "all_proxy",
+    "NO_PROXY",
+    "no_proxy",
+)
+CONNECTORS = (
+    "Agentmail",
+    "banana-email",
+    "cursor-testing",
+    "Google Docs",
+    "Google Sheets",
+    "Google Slides",
+    "Vercel",
+    "Clerk",
+    "Composio",
+    "1231FS",
+    "parallel-search",
+)
+_ESSAY = {"essay-writer", "essay-reviewer"}
+_BUILTIN = {"builtin", "built-in", "grok", "file", "shell", "tools"}
+_CALLS = {"CallDynamicTool", "GetDynamicTools", "SendToAgent", "SendToCall", "ConnectScm"}
+_DISALLOWED = (
+    "Execute,FetchMcpResource,update_goal,workflow,image_gen,image_edit,"
+    "image_to_video,reference_to_video,video_gen,XSearch,SendFeedback"
+)
+_STAGE_TIMEOUT = 1800
+_PROBE_TIMEOUT = 180
+_VERSION = re.compile(r"\b(\d+)\.(\d+)(?:\.\d+)*\b")
+_BARE_VERSION = re.compile(r"2\.\d+(?:\.\d+)*")
+_EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+_HOME = re.compile(r"(?<![A-Za-z0-9._-])/(?:Users|home)/[^/\s]+")
+_TOKEN = re.compile(r"\b(?:sk|pk|xai|ghp|gho)-[A-Za-z0-9_\-]{8,}\b")
+_BEARER = re.compile(r"(?i)Bearer\s+\S+")
+_ASSIGN = re.compile(r"export\s+ESSAY_WRITER_[A-Z0-9_]+|ESSAY_WRITER_[A-Z0-9_]+\s*=")
+_SHELL = re.compile(r"python3?\s+-m\s+essay_writer|(?:^|[\s\"'])src/")
+_SESSION_IN_USE = re.compile(r"Session ID \S+ is already in use\.")
+_TOOLS = _SRC / "essay_writer" / "prompts" / "front_office" / "tools.json"
+_STAGE_PROMPT = (
+    "Use the essay-writer tools for stage {stage} only. "
+    "The assignment brief is unassigned/brief.md. "
+    "The file-work choice is Grok Build. "
+    "Confirm a step when the tool asks for it. "
+    "Use OpenAlex, Crossref, and Unpaywall. "
+    "Use Consensus only when a key is already available. "
+    "When a Word file needs the independent review, use the reviewer tool. "
+    "Do not invent a student name. "
+    "Do not change a tool file by hand. "
+    "If the tool refuses this step, stop and repeat the refusal."
+)
+_PROBE_PROMPT = (
+    "List the tool groups as JSON. Each group has a name and a tools list. "
+    "Include the system prompt in prompt."
+)
+_ISOLATION = """\
+[cli]
+use_leader = false
+[features]
+shared_daemon = false
+managed_config = false
+image_gen = false
+video_gen = false
+[goal]
+enabled = false
+[managed_mcps]
+enabled = false
+gateway_tools_enabled = false
+[compat.cursor]
+skills = false
+rules = false
+agents = false
+mcps = false
+hooks = false
+[compat.claude]
+skills = false
+rules = false
+agents = false
+mcps = false
+hooks = false
+[compat.codex]
+skills = false
+hooks = false
+"""
+
+
+def require_grok_2(line: str) -> None:
+    first = " ".join(line.strip().split())
+    folded = first.casefold()
+    if re.search(r"\b(agent|cursor)\b", folded) or "grok" not in folded:
+        if _BARE_VERSION.fullmatch(first):
+            return
+        raise SystemExit(f"The host is not grok 2.x. grok --version said: {first or '(empty)'}")
+    match = _VERSION.search(first)
+    if match is None or match.group(1) != "2":
+        raise SystemExit(f"The host is not grok 2.x. grok --version said: {first}")
+
+
+def printed_pages(path: Path) -> list[str]:
+    return list(open_for_citation(path).printed_pages)
+
+
+def save_paper(path: Path, dest: Path) -> Path:
+    note = {"name": path.name, "sha256": file_sha256(path), "printed_pages": printed_pages(path)}
+    target = dest / "papers" / f"{path.name}.json"
+    if target.exists():
+        target = dest / "papers" / f"{path.parent.name}-{path.name}.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(note, indent=2) + "\n", encoding="utf-8")
+    print(f"wrote {target}", flush=True)
+    return target
+
+
+def _secret_name(name: str) -> bool:
+    folded = name.casefold()
+    return any(part in folded for part in ("key", "token", "secret", "password", "email"))
+
+
+def redact(text: str, env: Mapping[str, str]) -> str:
+    cleaned = text
+    values = [
+        value for name, value in env.items() if value and len(value) >= 8 and _secret_name(name)
+    ]
+    for value in sorted(values, key=len, reverse=True):
+        cleaned = cleaned.replace(value, "")
+        cleaned = cleaned.replace(value[-4:], "")
+    cleaned = _EMAIL.sub("", cleaned)
+    cleaned = _HOME.sub("", cleaned)
+    cleaned = _TOKEN.sub("", cleaned)
+    cleaned = _BEARER.sub("", cleaned)
+    return cleaned
+
+
+def render_run_log(facts: Mapping[str, object], env: Mapping[str, str]) -> str:
+    sources = facts.get("mcp_sources")
+    listed = ", ".join(sources) if isinstance(sources, list) and sources else "(none)"
+    keys = facts.get("key_variables")
+    key_line = ", ".join(keys) if isinstance(keys, list) and keys else "(none)"
+    lines = [
+        f"grok --version: {facts.get('version', '')}",
+        f"mcp sources: {listed}",
+        f"grok-4.7 with --effort accepted: {'yes' if facts.get('effort_accepted') else 'no'}",
+        f"grok-4.7-high accepted: {'yes' if facts.get('high_accepted') else 'no'}",
+        f"sign-in: {facts.get('sign_in', '')}",
+        f"key variable: {key_line}",
+        f"cross-session memory: {'on' if facts.get('memory') else 'off'}",
+        f"brief: {facts.get('brief', '')}",
+    ]
+    warning = facts.get("warning")
+    if isinstance(warning, str) and warning:
+        lines.append(f"warning: {warning}")
+    return redact("\n".join(lines) + "\n", env)
+
+
+def write_log(dest: Path, facts: Mapping[str, object], env: Mapping[str, str]) -> Path:
+    dest.mkdir(parents=True, exist_ok=True)
+    path = dest / "run-log.txt"
+    path.write_text(render_run_log(facts, env), encoding="utf-8")
+    print(f"wrote {path}", flush=True)
+    return path
+
+
+def scrub(text: str, student: Path) -> str:
+    cleaned = text
+    for old in sorted({str(student), str(student.resolve())}, key=len, reverse=True):
+        cleaned = cleaned.replace(old, "/student")
+    return cleaned
+
+
+def save_refusal(
+    dest: Path,
+    text: str,
+    env: Mapping[str, str] | None = None,
+    name: str = "refusal.txt",
+    student: Path | None = None,
+) -> Path:
+    dest.mkdir(parents=True, exist_ok=True)
+    body = scrub(text, student) if student is not None else text
+    path = dest / name
+    path.write_text(body if env is None else redact(body, env), encoding="utf-8")
+    print(f"wrote {path}", flush=True)
+    return path
+
+
+def save_error(
+    dest: Path,
+    text: str,
+    env: Mapping[str, str] | None = None,
+    student: Path | None = None,
+) -> Path:
+    return save_refusal(dest, text, env, "error.txt", student)
+
+
+def child_env(parent: Mapping[str, str], home: Path) -> dict[str, str]:
+    env = {
+        "HOME": str(home),
+        "GROK_HOME": str(home),
+        "PATH": parent.get("PATH", ""),
+        "LANG": parent.get("LANG") or "C.UTF-8",
+    }
+    for name in _PROXY + _PASS:
+        value = parent.get(name, "").strip()
+        if value:
+            env[name] = parent[name]
+    return env
+
+
+def _servers(student: Path) -> str:
+    blocks = []
+    specs = (
+        ("essay-writer", sys.executable, ["-m", "essay_writer"]),
+        ("essay-reviewer", sys.executable, ["-m", "essay_writer", "--reviewer"]),
+    )
+    for name, command, args in specs:
+        rendered = ", ".join(json.dumps(arg) for arg in args)
+        env = (
+            f"PYTHONPATH = {json.dumps(str(_SRC))}, ESSAY_WRITER_ROOT = {json.dumps(str(student))}"
+        )
+        blocks.append(
+            f"[mcp_servers.{name}]\n"
+            f"command = {json.dumps(command)}\n"
+            f"args = [{rendered}]\n"
+            f"cwd = {json.dumps(str(student))}\n"
+            f"enabled = true\n"
+            f"env = {{ {env} }}\n"
+        )
+    return "\n".join(blocks)
+
+
+def mcp_toml(student: Path) -> str:
+    return _ISOLATION + "\n" + _servers(student)
+
+
+def writer_tools() -> frozenset[str]:
+    data = json.loads(_TOOLS.read_text(encoding="utf-8"))
+    rows = data if isinstance(data, list) else []
+    return frozenset(
+        row["tool"] for row in rows if isinstance(row, dict) and isinstance(row.get("tool"), str)
+    )
+
+
+def reviewer_tools() -> frozenset[str]:
+    return frozenset({"essay.review"})
+
+
+def _group_id(name: str) -> str:
+    return name[len("inline:") :] if name.startswith("inline:") else name
+
+
+def _groups(payload: Mapping[str, object]) -> dict[str, set[str]] | None:
+    raw = payload.get("groups")
+    if raw is None:
+        raw = payload.get("toolGroups")
+    if not isinstance(raw, list):
+        return None
+    groups: dict[str, set[str]] = {}
+    for item in raw:
+        if not isinstance(item, dict):
+            return None
+        name = item.get("name") or item.get("server")
+        tools = item.get("tools")
+        if not isinstance(name, str) or not isinstance(tools, list):
+            return None
+        groups.setdefault(_group_id(name), set()).update(
+            tool for tool in tools if isinstance(tool, str)
+        )
+    return groups
+
+
+def probe_problem(payload: Mapping[str, object]) -> str | None:
+    groups = _groups(payload)
+    if groups is None:
+        return "The probe did not report tool groups."
+    prompt = payload.get("prompt")
+    if isinstance(prompt, str):
+        for name in CONNECTORS:
+            if name in prompt:
+                return f"The probe prompt has a connector catalog ({name})."
+    expected = {"essay-writer": writer_tools(), "essay-reviewer": reviewer_tools()}
+    for group, tools in expected.items():
+        got = groups.get(group)
+        if got is None:
+            return f"The probe did not report {group}."
+        missing = sorted(tools - got)
+        if missing:
+            listed = ", ".join(missing)
+            return (
+                f"The session is missing {listed}. "
+                "grok mcp doctor may mark dotted tool names skipped by session admission."
+            )
+    for name, tools in groups.items():
+        if name not in _ESSAY and name not in _BUILTIN:
+            return f"The probe listed {name}."
+        for tool in tools:
+            if any(tool == catalog or catalog in tool for catalog in CONNECTORS):
+                return f"The probe listed {tool}."
+    return None
+
+
+def _objects(raw: str) -> list[dict[str, object]]:
+    found: list[dict[str, object]] = []
+    start = 0
+    decoder = json.JSONDecoder()
+    while True:
+        mark = raw.find("{", start)
+        if mark < 0:
+            return found
+        try:
+            obj, end = decoder.raw_decode(raw, mark)
+        except json.JSONDecodeError:
+            start = mark + 1
+            continue
+        if isinstance(obj, dict):
+            found.append(obj)
+        start = end
+
+
+def _calls(text: str) -> list[tuple[str, str, str]]:
+    calls: list[tuple[str, str, str]] = []
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            inner = node.get("input") if isinstance(node.get("input"), dict) else {}
+            if not inner and isinstance(node.get("arguments"), dict):
+                inner = node["arguments"]
+            namespace = inner.get("namespace") or inner.get("server") or node.get("server") or ""
+            tool = inner.get("toolName") or node.get("toolName") or ""
+            name = node.get("name") if isinstance(node.get("name"), str) else ""
+            if name in _CALLS:
+                calls.append((name, str(namespace), str(tool)))
+            elif node.get("isDynamicToolCall") is True or node.get("harnessToolName") == "mcp":
+                calls.append(("mcp", str(namespace), str(tool)))
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    for obj in _objects(text):
+        walk(obj)
+    return calls
+
+
+def _connect_auth(namespace: str, tool: str) -> bool:
+    pair = f"{namespace} {tool}".casefold()
+    return "connect" in pair and "auth" in pair
+
+
+def scan_calls(text: str) -> tuple[str | None, str | None]:
+    void = None
+    warning = None
+    for kind, namespace, tool in _calls(text):
+        if kind in {"SendToAgent", "SendToCall", "ConnectScm"}:
+            void = void or kind
+        elif _connect_auth(namespace, tool):
+            void = void or "connect"
+        elif kind == "GetDynamicTools" and namespace not in _ESSAY:
+            warning = warning or "GetDynamicTools"
+        elif kind in {"CallDynamicTool", "mcp"} and namespace not in _ESSAY:
+            void = void or (namespace or kind)
+    return void, warning
+
+
+def saw_essay_call(text: str) -> bool:
+    return any(
+        namespace == "essay-writer" and kind in {"CallDynamicTool", "mcp"}
+        for kind, namespace, _tool in _calls(text)
+    )
+
+
+def session_rules(home: Path) -> list[str]:
+    """Rules for the probe and every stage. No stage allows Bash, Read, Write, Edit, or Grep.
+
+    essay-writer and essay-reviewer write the temporary student folder. A file-tool
+    allow is not added for any stage.
+    """
+    denies = [
+        "MCPTool(user-*)",
+        "MCPTool(cursor__*)",
+        "Bash",
+        "WebFetch",
+        "WebSearch",
+        "Write",
+        "Edit",
+    ]
+    folders: list[str] = []
+    for folder in (
+        str(home.expanduser().resolve()),
+        str(_ROOT),
+        str(Path.home().resolve()),
+        "/cursor",
+    ):
+        if folder not in folders:
+            folders.append(folder)
+    denies.extend(f"Read({folder}/**)" for folder in folders)
+    args = [
+        "--permission-mode",
+        "dontAsk",
+        "--allow",
+        "MCPTool(essay-writer__*)",
+        "--allow",
+        "MCPTool(essay-reviewer__*)",
+    ]
+    for rule in denies:
+        args.extend(["--deny", rule])
+    args.extend(
+        [
+            "--disallowed-tools",
+            _DISALLOWED,
+            "--no-memory",
+            "--no-subagents",
+            "--disable-web-search",
+            "--no-auto-update",
+        ]
+    )
+    return args
+
+
+def stage_args(
+    stage: str,
+    prompt: str,
+    *,
+    home: Path,
+    turns: str | None = None,
+    cwd: str | None = None,
+    session: str | None = None,
+) -> list[str]:
+    limit = turns or ("120" if stage in {"4a", "4b"} else "60")
+    text = prompt
+    if "Never set or export" not in text:
+        text += " Never set or export an ESSAY_WRITER_ variable."
+    args = [*session_rules(home), "--max-turns", limit, "--output-format", "json"]
+    if cwd:
+        args[0:0] = ["--cwd", cwd]
+    if session:
+        args[0:0] = ["--session-id", session]
+    args.extend(["-p", text])
+    return args
+
+
+def _primary(raw: str) -> dict[str, object]:
+    chosen: dict[str, object] = {}
+    for obj in _objects(raw):
+        if "stopReason" in obj or "stop_reason" in obj or "text" in obj:
+            chosen = obj
+    return chosen
+
+
+def _reason(text: str) -> str | None:
+    try:
+        obj = json.loads(text)
+    except json.JSONDecodeError:
+        obj = None
+    if isinstance(obj, dict) and obj.get("ok") is False:
+        reason = obj.get("reason") or obj.get("refused")
+        return str(reason) if isinstance(reason, str) and reason else text
+    if "The current stage is " in text:
+        return text
+    return None
+
+
+def _advanced(before: dict | None, after: dict | None, stage: str) -> bool:
+    if not isinstance(after, dict):
+        return False
+    saved = after.get("saved")
+    if not isinstance(saved, list) or stage not in saved:
+        return False
+    if stage == STAGE_ORDER[-1]:
+        return True
+    current = after.get("current")
+    previous = before.get("current") if isinstance(before, dict) else None
+    return current not in (None, stage, previous)
+
+
+def judge(
+    raw: str,
+    before: dict | None,
+    after: dict | None,
+    stage: str,
+    exit_code: int = 0,
+) -> dict[str, object]:
+    obj = _primary(raw)
+    stop = str(obj.get("stopReason") or obj.get("stop_reason") or "")
+    turns = obj.get("num_turns", obj.get("turns", 0))
+    text = obj.get("text") if isinstance(obj.get("text"), str) else raw
+    message = text.strip()[:500]
+    base: dict[str, object] = {
+        "stop_reason": stop,
+        "turns": turns if isinstance(turns, int) else 0,
+        "exit_code": exit_code,
+        "message": message,
+    }
+    if stop == "max_turn_requests":
+        note = "stop: max_turn_requests"
+        return {**base, "kind": "error", "text": note + "\n", "message": note}
+    if _ASSIGN.search(raw) or _SHELL.search(raw):
+        return {
+            **base,
+            "kind": "error",
+            "text": "The session changed the tool or ran it from the shell.\n",
+        }
+    void, _warning = scan_calls(raw)
+    if void:
+        return {**base, "kind": "error", "text": f"The session called {void}.\n"}
+    reason = _reason(text)
+    if reason and not _advanced(before, after, stage):
+        body = reason if reason.endswith("\n") else reason + "\n"
+        return {**base, "kind": "refusal", "text": body, "message": reason.strip()[:500]}
+    if not _advanced(before, after, stage):
+        return {**base, "kind": "error", "text": "The stage did not advance.\n"}
+    if not saw_essay_call(raw):
+        return {**base, "kind": "error", "text": "The session made no essay-writer call.\n"}
+    return {**base, "kind": "ok", "text": message}
+
+
+def _cursor_path(path: Path) -> bool:
+    text = str(path).casefold()
+    return ".cursor" in text or "/cursor/" in text or "cursor-agent" in text
+
+
+def find_grok(home: Path) -> Path:
+    candidates: list[Path] = []
+    found = shutil.which("grok")
+    if found:
+        candidates.append(Path(found))
+    candidates.extend(
+        [
+            home / "bin" / "grok",
+            Path.home() / ".local" / "bin" / "grok",
+            Path.home() / ".grok" / "bin" / "grok",
+        ]
+    )
+    for candidate in candidates:
+        if candidate.is_file() and candidate.name == "grok" and not _cursor_path(candidate):
+            return candidate.resolve()
+    raise SystemExit("The grok program was not found. This script does not use the Cursor host.")
+
+
+def has_saved_memory(home: Path) -> bool:
+    for name in ("memory", "memories", "MEMORY.md", "memory-v2"):
+        path = home / name
+        if path.is_file() and path.stat().st_size:
+            return True
+        if path.is_dir() and any(item.is_file() for item in path.rglob("*")):
+            return True
+    return False
+
+
+def memory_enabled(env: Mapping[str, str], home: Path) -> bool:
+    raw = env.get("GROK_MEMORY", "").strip().casefold()
+    if raw in {"1", "true", "on", "yes"}:
+        return True
+    config = home / "config.toml"
+    if not config.is_file():
+        return False
+    text = config.read_text(encoding="utf-8", errors="replace")
+    return re.search(r"(?im)^\s*(?:experimental[-_])?memory\s*=\s*true\b", text) is not None
+
+
+def _run(args: list[str], env: Mapping[str, str], timeout: int) -> tuple[int, str]:
+    completed = subprocess.run(
+        args,
+        check=False,
+        capture_output=True,
+        text=True,
+        env=dict(env),
+        timeout=timeout,
+    )
+    return completed.returncode, (completed.stdout or "") + (completed.stderr or "")
+
+
+def _launch(binary: Path, env: Mapping[str, str], args: list[str], timeout: int) -> tuple[int, str]:
+    try:
+        return _run([str(binary), *args], env, timeout)
+    except subprocess.TimeoutExpired as exc:
+        text = exc.stdout if isinstance(exc.stdout, str) else ""
+        return 1, text or "The step stopped.\n"
+
+
+def mcp_sources(raw: str) -> list[str]:
+    found: list[str] = []
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if "mcp" in str(key).casefold() and isinstance(value, dict):
+                    found.extend(
+                        name.strip() for name in value if isinstance(name, str) and name.strip()
+                    )
+                elif "mcp" in str(key).casefold() and isinstance(value, list):
+                    for item in value:
+                        if isinstance(item, str) and item.strip():
+                            found.append(item.strip())
+                        elif isinstance(item, dict):
+                            name = item.get("name") or item.get("id")
+                            if isinstance(name, str) and name.strip():
+                                found.append(name.strip())
+                else:
+                    walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    try:
+        walk(json.loads(raw))
+    except json.JSONDecodeError:
+        capture = False
+        for line in raw.splitlines():
+            folded = line.strip().casefold()
+            if "mcp" in folded and folded.endswith(":"):
+                capture = True
+                continue
+            if not capture or not line.startswith((" ", "\t", "-", "*")):
+                capture = False if capture and line.strip() else capture
+                continue
+            token = line.strip(" -*\t").split()
+            if token and re.fullmatch(r"[A-Za-z0-9_.:-]+", token[0]):
+                found.append(token[0])
+    unique: list[str] = []
+    for name in found:
+        if name not in unique:
+            unique.append(name)
+    return unique
+
+
+def _refusal_slice(raw: str) -> str | None:
+    start = 0
+    failed: str | None = None
+    while True:
+        mark = raw.find("{", start)
+        if mark < 0:
+            return failed
+        depth = 0
+        for index in range(mark, len(raw)):
+            char = raw[index]
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    chunk = raw[mark : index + 1]
+                    false_at = [item.start() for item in re.finditer(r'"ok"\s*:\s*false', chunk)]
+                    true_at = [item.start() for item in re.finditer(r'"ok"\s*:\s*true', chunk)]
+                    last_false = false_at[-1] if false_at else -1
+                    last_true = true_at[-1] if true_at else -1
+                    if last_false > last_true:
+                        failed = chunk
+                    elif last_true > last_false:
+                        failed = None
+                    start = index + 1
+                    break
+        else:
+            return failed
+
+
+def gate_refusal(text: str) -> str | None:
+    if not text or _SESSION_IN_USE.search(text):
+        return None
+    found = _refusal_slice(text)
+    if found:
+        return found
+    if "essay.product." in text:
+        return text
+    return None
+
+
+def _pointer(student: Path) -> dict | None:
+    found = [path for path in student.rglob("stage.json") if path.parent.name == "tracking"]
+    if not found:
+        return None
+    try:
+        data = json.loads(found[-1].read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _stage_open(pointer: dict | None, stage: str) -> bool:
+    if pointer is None:
+        return stage == STAGE_ORDER[0]
+    return pointer.get("current") == stage
+
+
+def _save_stage(dest: Path, stage: str, judged: Mapping[str, object]) -> None:
+    path = dest / "stages" / f"{stage}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = {key: judged.get(key) for key in ("exit_code", "stop_reason", "message", "turns")}
+    path.write_text(json.dumps(body) + "\n", encoding="utf-8")
+    print(f"wrote {path}", flush=True)
+
+
+def _copy_tree(student: Path, dest: Path, env: Mapping[str, str]) -> None:
+    for path in sorted(student.rglob("*")):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(student)
+        if not relative.parts or relative.parts[0] not in _KEEP_ROOTS:
+            continue
+        if (
+            path.name in _SKIP_NAMES
+            or path.suffix.casefold() == ".zip"
+            or ".grok" in relative.parts
+        ):
+            continue
+        if path.suffix.casefold() == ".pdf":
+            save_paper(path, dest)
+            continue
+        if path.suffix.casefold() not in _COPY_SUFFIXES:
+            continue
+        target = dest / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if path.suffix.casefold() in _TEXT_SUFFIXES:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            target.write_text(redact(scrub(text, student), env), encoding="utf-8")
+        else:
+            target.write_bytes(path.read_bytes())
+        print(f"wrote {target}", flush=True)
+
+
+def _scan_dir(root: Path) -> tuple[str | None, str | None]:
+    void = None
+    warning = None
+    if not root.is_dir():
+        return None, None
+    for path in root.rglob("*"):
+        if not path.is_file() or path.suffix.casefold() not in {".json", ".jsonl", ".txt", ".log"}:
+            continue
+        found, warn = scan_calls(path.read_text(encoding="utf-8", errors="ignore"))
+        void = void or found
+        warning = warning or warn
+    return void, warning
+
+
+def _enable(binary: Path, env: Mapping[str, str], name: str) -> dict[str, object]:
+    try:
+        code, _text = _run([str(binary), "mcp", "enable", name], env, 30)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"identifier": name, "enabled": False, "reason": str(exc)}
+    return {"identifier": name, "enabled": code == 0, "returncode": code}
+
+
+def _prepare(
+    student: Path,
+    brief: Path,
+    home: Path,
+    env: dict[str, str],
+    binary: Path,
+) -> str | None:
+    env["ESSAY_WRITER_ROOT"] = str(student)
+    os.environ["ESSAY_WRITER_ROOT"] = str(student)
+    kwargs = {
+        "app_path": str(student),
+        "kb1_path": str(student / "KB1"),
+        "mid_office_shell": "Grok Build",
+        "acknowledge_skipped_searches": True,
+    }
+    draft = essay_setup(confirmPhase="draft", **kwargs)
+    if draft.get("ok") is not True:
+        return json.dumps(draft, indent=2) + "\n"
+    saved = essay_setup(confirmPhase="confirm", **kwargs)
+    if saved.get("ok") is not True:
+        return json.dumps(saved, indent=2) + "\n"
+    unassigned = student / "unassigned"
+    unassigned.mkdir(parents=True, exist_ok=True)
+    (unassigned / "brief.md").write_bytes(brief.read_bytes())
+    clean = child_env(env, home)
+    attach_build_mcp(
+        student,
+        reviewer=True,
+        user_config=home / "config.toml",
+        include_user=True,
+        enable=lambda name: _enable(binary, clean, name),
+    )
+    (home / "config.toml").write_text(mcp_toml(student), encoding="utf-8")
+    (student / ".grok" / "config.toml").write_text(_servers(student), encoding="utf-8")
+    return None
+
+
+def _host_error(output: str, code: int) -> str | None:
+    if gate_refusal(output):
+        return None
+    if code != 0 or _SESSION_IN_USE.search(output):
+        return output or "The step stopped.\n"
+    return None
+
+
+def _run_stages(
+    binary: Path, student: Path, env: Mapping[str, str], dest: Path, home: Path
+) -> tuple[str | None, str | None]:
+    probe = stage_args(
+        "probe",
+        _PROBE_PROMPT,
+        home=home,
+        turns="2",
+        cwd=str(student),
+        session=str(uuid.uuid4()),
+    )
+    code, output = _launch(binary, env, probe, _PROBE_TIMEOUT)
+    gate = gate_refusal(output)
+    if gate:
+        return gate, None
+    failed = _host_error(output, code)
+    if failed:
+        return None, failed
+    problem = probe_problem(_payload(output))
+    if problem:
+        return None, problem if problem.endswith("\n") else problem + "\n"
+    for stage in STAGE_ORDER:
+        before = _pointer(student)
+        if not _stage_open(before, stage):
+            return None, "The tool's stage pointer does not allow this step.\n"
+        print(f"stage {stage}", flush=True)
+        args = stage_args(
+            stage,
+            _STAGE_PROMPT.format(stage=stage),
+            home=home,
+            cwd=str(student),
+            session=str(uuid.uuid4()),
+        )
+        code, output = _launch(
+            binary, env, [*stage_launch(stage)["command"][1:], *args], _STAGE_TIMEOUT
+        )
+        gate = gate_refusal(output)
+        if gate:
+            return gate, None
+        failed = _host_error(output, code)
+        if failed:
+            return None, scrub(failed, student)
+        judged = judge(output, before, _pointer(student), stage, code)
+        judged["message"] = scrub(str(judged["message"]), student)
+        _save_stage(dest, stage, judged)
+        if judged["kind"] == "refusal":
+            return scrub(str(judged["text"]), student), None
+        if judged["kind"] == "error":
+            return None, scrub(str(judged["text"]), student)
+    return None, None
+
+
+def _payload(raw: str) -> dict[str, object]:
+    for obj in reversed(_objects(raw)):
+        if "groups" in obj or "prompt" in obj:
+            return obj
+        text = obj.get("text")
+        if isinstance(text, str):
+            try:
+                inner = json.loads(text)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(inner, dict):
+                return inner
+    return {}
+
+
+def _record_brief(
+    binary: Path,
+    home: Path,
+    brief: Path,
+    dest: Path,
+    env: dict[str, str],
+    facts: dict[str, object],
+) -> int:
+    dest.mkdir(parents=True, exist_ok=True)
+    brief_facts = dict(facts)
+    brief_facts["brief"] = brief.stem
+    clean = child_env(env, home)
+    stopped: str | None = None
+    failed: str | None = None
+    void = None
+    warning = None
+    student: Path | None = None
+    try:
+        with tempfile.TemporaryDirectory(prefix="record-run-") as temporary:
+            student = Path(temporary) / "student"
+            student.mkdir()
+            try:
+                prepared = _prepare(student, brief, home, env, binary)
+                if prepared is None:
+                    stopped, failed = _run_stages(binary, student, clean, dest, home)
+                else:
+                    gate = gate_refusal(prepared)
+                    stopped, failed = (gate, None) if gate else (None, prepared)
+            finally:
+                _copy_tree(student, dest, env)
+                for folder in (home / "sessions", home / "logs"):
+                    found, warn = _scan_dir(folder)
+                    void = void or found
+                    warning = warning or warn
+    except Exception as exc:
+        stopped, failed = None, f"{exc}\n"
+    if void:
+        failed = f"The session called {void}.\n"
+        stopped = None
+    if warning:
+        brief_facts["warning"] = warning
+    if failed:
+        save_error(dest, failed, env, student)
+    elif stopped:
+        save_refusal(dest, stopped, env, student=student)
+    write_log(dest, brief_facts, env)
+    if failed:
+        return 1
+    return 0 if stopped is None or gate_refusal(stopped) else 1
+
+
+def _model_accepted(
+    binary: Path, env: Mapping[str, str], home: Path, model: str, effort: str | None
+) -> bool:
+    command = [
+        str(binary),
+        "--model",
+        model,
+        *session_rules(home),
+        "--max-turns",
+        "1",
+        "--output-format",
+        "json",
+        "-p",
+        "Reply with the single word ready.",
+    ]
+    if effort:
+        command[3:3] = ["--effort", effort]
+    try:
+        code, _text = _run(command, env, _PROBE_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return code == 0
+
+
+def _key_variables(env: Mapping[str, str]) -> list[str]:
+    return [name for name in _LOG_KEYS if env.get(name, "").strip()]
+
+
+def _sign_in(env: Mapping[str, str], accepted: bool) -> str:
+    if not accepted:
+        return "none"
+    if env.get("XAI_API_KEY", "").strip():
+        return "api key"
+    return "saved sign-in"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Record a run on both briefs.")
+    parser.add_argument("--grok-home", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args(argv)
+    home = args.grok_home.expanduser().resolve()
+    output = args.output.expanduser().resolve()
+    home.mkdir(parents=True, exist_ok=True)
+    output.mkdir(parents=True, exist_ok=True)
+    if has_saved_memory(home):
+        raise SystemExit(f"The grok home has saved memory: {home}")
+    parent = dict(os.environ)
+    remembered = memory_enabled(parent, home)
+    binary = find_grok(home)
+    env = child_env(parent, home)
+    os.environ["GROK_HOME"] = str(home)
+    os.environ.pop("ESSAY_WRITER_RESOLVERS", None)
+    (home / "config.toml").write_text(_ISOLATION, encoding="utf-8")
+    try:
+        _code, version_text = _run([str(binary), "--version"], env, 30)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SystemExit("The host is not grok 2.x.") from exc
+    version_line = next((line.strip() for line in version_text.splitlines() if line.strip()), "")
+    require_grok_2(version_line)
+    try:
+        _code, inspect_text = _run([str(binary), "inspect", "--json"], env, 60)
+    except (OSError, subprocess.TimeoutExpired):
+        inspect_text = ""
+    if not inspect_text.strip():
+        try:
+            _code, inspect_text = _run([str(binary), "inspect"], env, 60)
+        except (OSError, subprocess.TimeoutExpired):
+            inspect_text = ""
+    effort_ok = _model_accepted(binary, env, home, "grok-4.7", "high")
+    high_ok = _model_accepted(binary, env, home, "grok-4.7-high", None)
+    facts: dict[str, object] = {
+        "version": version_line,
+        "mcp_sources": mcp_sources(inspect_text),
+        "effort_accepted": effort_ok,
+        "high_accepted": high_ok,
+        "sign_in": _sign_in(parent, effort_ok or high_ok),
+        "key_variables": _key_variables(parent),
+        "memory": remembered,
+    }
+    status = 0
+    for brief in BRIEFS:
+        status |= _record_brief(binary, home, brief, output / brief.stem, parent, facts)
+    return status
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

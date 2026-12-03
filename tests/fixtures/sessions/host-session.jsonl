@@ -1,0 +1,3 @@
+{"type":"system","text":"Connector catalog: Composio, Vercel, Clerk"}
+{"type":"tool_call","name":"CallDynamicTool","input":{"namespace":"essay-writer","toolName":"essay.health","arguments":{}}}
+{"harnessToolName":"mcp","isDynamicToolCall":true,"message":"tools/mcp: MCP tool call","toolName":"essay.health","server":"essay-writer"}
