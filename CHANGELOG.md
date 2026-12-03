@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- A stage command adds `--no-memory` when the program's version line is the unified 2.x build (`grok 2.` and `[unified]`). The Cursor command and the Grok Build command both get the flag. A version line that does not report `[unified]` keeps today's command.
+- A stage command adds `--no-memory` when the program's version line is the unified 2.x build (`grok 2.` and `[unified]`). The Cursor command and the Grok Build command both get the flag. An older command is unchanged.
+- A recorded stage command carries `--no-memory` once. A unified 2.x command still ends with one `--no-memory`. An older command is unchanged.
 - A search key in a saved file or folder name is not copied. A voided run removes a leftover that still carries that value.
 - Copied text includes `.csv` files.
 - A scan of the saved tree reads each file in the encoding it was written in. It does not drop undecodable bytes, and it does not read that tree as UTF-8 only.
