@@ -392,10 +392,7 @@ def place_findings_note(essay_id: str, *, documents=None) -> dict[str, object]:
 
 
 def _review_word(fingerprint: object) -> str | None:
-    if not isinstance(fingerprint, dict):
-        return None
-    marked = any(value == "reviewer" for value in fingerprint.values())
-    if not marked:
+    if not isinstance(fingerprint, dict) or fingerprint.get("seat") != "reviewer":
         return None
     word = fingerprint.get("word")
     if isinstance(word, str) and word not in {"", "absent"}:
@@ -420,19 +417,6 @@ def stored_review_word_hashes(folder: Path) -> set[str]:
         if word is not None:
             found.add(word)
     return found
-
-
-def record_review_word(folder: Path, word: str) -> None:
-    """Store the independent review's word fingerprint for this sequence."""
-    payload = {"essay_id": "local", "stage": "6", "verdict": "PASS", "role": "reviewer"}
-    fingerprint = {
-        "stage": "6",
-        "verdict": "PASS",
-        "role": "reviewer",
-        "word": word,
-        "places": [],
-    }
-    save_draft("local", TOOL, payload, fingerprint, root=folder)
 
 
 # Operator briefing. The stage prompt is REVIEW_PROMPT. This tail is not that prompt.
