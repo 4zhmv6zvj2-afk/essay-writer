@@ -386,6 +386,23 @@ def test_session_calls_ignore_catalog_text():
     assert void is None and warning == "GetDynamicTools"
 
 
+def test_a_recorded_stage_command_carries_no_memory_once(tmp_path):
+    """A unified host does not pass --no-memory twice. An older command stays as it is."""
+    home = tmp_path.resolve()
+    args = record_run.stage_args("4a", "stay on the brief", home=home)
+    older_launch = record_run.stage_launch("4a", version_line="grok 2.0.0")["command"]
+    unified_launch = record_run.stage_launch("4a", version_line="grok 2.4.1 [unified]")["command"]
+    older = record_run.recorded_stage_argv("4a", args, version_line="grok 2.0.0")
+    unified = record_run.recorded_stage_argv("4a", args, version_line="grok 2.4.1 [unified]")
+    assert "--no-memory" not in older_launch
+    assert older == [*older_launch[1:], *args]
+    assert older.count("--no-memory") == 1
+    assert unified_launch[-1] == "--no-memory"
+    assert unified_launch.count("--no-memory") == 1
+    assert unified.count("--no-memory") == 1
+    assert unified == older
+
+
 def test_source_stages_use_the_operator_rules(tmp_path):
     """The probe and every stage share one rule list. File tools stay denied."""
     home = tmp_path.resolve()

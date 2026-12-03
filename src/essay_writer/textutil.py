@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal, assert_never
 
 from essay_writer.paths import BRIEF_NAMES, essay_dir, module_code
 from essay_writer.programme import MODULE_EXAMPLES
@@ -895,22 +895,36 @@ def _take_trailing_name(text: str, end: int) -> tuple[int, str]:
     return chosen[0].start(), text[chosen[0].start() : chosen[-1].end()]
 
 
-def _narrative_spans(text: str) -> list[tuple[int, int, str, str]]:
-    """Person-shaped narrative citations as (start, end, surface name, year)."""
-    spans: list[tuple[int, int, str, str]] = []
+def _narrative_attempts(text: str) -> list[tuple[int, int, str, str, bool]]:
+    """Each name the reader considers before a year bracket.
+
+    The last item is true when that name is person-shaped. `et al.` is part of
+    the name only after that check, which is the same order the reader uses.
+    """
+    attempts: list[tuple[int, int, str, str, bool]] = []
     for match in _NARRATIVE_YEAR.finditer(text):
         start, raw = _take_trailing_name(text, match.start())
         name = _narrative_name(raw)
-        if not name or not _person_shaped(name):
+        if not name:
             continue
         if name != raw:
-            found = raw.casefold().rfind(name.casefold())
-            if found >= 0:
-                start += found
+            located = raw.casefold().rfind(name.casefold())
+            if located >= 0:
+                start += located
+        person = _person_shaped(name)
         if match.group("etal"):
             name = f"{name} et al."
-        spans.append((start, match.end(), name, match.group("year")))
-    return spans
+        attempts.append((start, match.end(), name, match.group("year"), person))
+    return attempts
+
+
+def _narrative_spans(text: str) -> list[tuple[int, int, str, str]]:
+    """Person-shaped narrative citations as (start, end, surface name, year)."""
+    return [
+        (start, end, name, year)
+        for start, end, name, year, person in _narrative_attempts(text)
+        if person
+    ]
 
 
 @dataclass(frozen=True)
@@ -920,6 +934,96 @@ class CitationRecord:
     token: str
     hard: bool
     kind: str
+
+
+@dataclass(frozen=True)
+class _BracketPiece:
+    """One year-bearing piece inside a bracket. `token` is set when the reader records it."""
+
+    start: int
+    end: int
+    surface: str
+    token: str | None
+
+
+def _bracket_year_pieces(text: str) -> list[_BracketPiece]:
+    """Year-bearing pieces of each bracket, in the order the reader walks them."""
+    pieces: list[_BracketPiece] = []
+    for match in PAREN.finditer(text):
+        inner = norm_space(match.group(1))
+        if re.fullmatch(YEAR, inner):
+            pieces.append(_BracketPiece(match.start(), match.end(), match.group(0), None))
+            continue
+        for part in match.group(1).split(";"):
+            cleaned = norm_space(part)
+            if re.search(YEAR, cleaned) is None:
+                continue
+            token = None
+            if re.fullmatch(rf".+,\s*{YEAR}", cleaned):
+                token = _without_leading_transition(cleaned).casefold()
+            pieces.append(_BracketPiece(match.start(), match.end(), f"({cleaned})", token))
+    return pieces
+
+
+CiteStatus = Literal["reads", "blocks", "misses"]
+CiteKind = Literal["bracket", "narrative"]
+
+
+@dataclass(frozen=True)
+class CiteSighting:
+    """One year bracket or one name with a year, and how the reader treats it."""
+
+    surface: str
+    status: CiteStatus
+    kind: CiteKind
+    hard: bool | None
+    token: str
+
+
+def cite_sightings(text: str) -> list[CiteSighting]:
+    """Each year bracket and each name with a year, as the current reader treats it.
+
+    reads: the reader records a citation. hard is true for an unambiguous shape.
+    blocks: the reader sees a name and a year and does not record it.
+    misses: a year bracket the reader does not record.
+    A year bracket that belongs to a name is reported with that name, not again.
+    """
+    attempts = _narrative_attempts(text)
+    covered = [(start, end) for start, end, _name, _year, _person in attempts]
+    rows: list[tuple[int, int, CiteSighting]] = []
+    order = 0
+    for start, end, name, year, person in attempts:
+        surface = text[start:end]
+        if person:
+            token = norm_space(f"{name}, {year}").casefold()
+            row = CiteSighting(
+                surface,
+                "reads",
+                "narrative",
+                _narrative_hard_cue(name),
+                token,
+            )
+        else:
+            row = CiteSighting(surface, "blocks", "narrative", None, "")
+        rows.append((start, order, row))
+        order += 1
+    for piece in _bracket_year_pieces(text):
+        if any(piece.start >= start and piece.end <= end for start, end in covered):
+            continue
+        if piece.token is None:
+            row = CiteSighting(piece.surface, "misses", "bracket", None, "")
+        else:
+            row = CiteSighting(
+                piece.surface,
+                "reads",
+                "bracket",
+                True,
+                piece.token,
+            )
+        rows.append((piece.start, order, row))
+        order += 1
+    rows.sort(key=lambda item: (item[0], item[1]))
+    return [row for _start, _order, row in rows]
 
 
 def _narrative_hard_cue(name: str) -> bool:
@@ -952,20 +1056,19 @@ def _narrative_hard_cue(name: str) -> bool:
 
 def citation_records(text: str) -> list[CitationRecord]:
     """Parenthetical citations are hard. Narrative citations are hard only with a person cue."""
-    found: list[CitationRecord] = []
-    for match in PAREN.finditer(text):
-        inner = norm_space(match.group(1))
-        if re.fullmatch(YEAR, inner):
+    parenthetical: list[CitationRecord] = []
+    narrative: list[CitationRecord] = []
+    for row in cite_sightings(text):
+        if row.status != "reads":
             continue
-        for part in match.group(1).split(";"):
-            part = norm_space(part)
-            if re.fullmatch(rf".+,\s*{YEAR}", part):
-                token = _without_leading_transition(part).casefold()
-                found.append(CitationRecord(token, True, "parenthetical"))
-    for _start, _end, name, year in _narrative_spans(text):
-        token = norm_space(f"{name}, {year}").casefold()
-        found.append(CitationRecord(token, _narrative_hard_cue(name), "narrative"))
-    return found
+        if row.kind == "bracket":
+            parenthetical.append(CitationRecord(row.token, True, "parenthetical"))
+            continue
+        if row.kind == "narrative":
+            narrative.append(CitationRecord(row.token, row.hard is True, "narrative"))
+            continue
+        assert_never(row.kind)
+    return parenthetical + narrative
 
 
 def citation_tokens(text: str) -> list[str]:

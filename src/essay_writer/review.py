@@ -6,6 +6,9 @@ Only seat=reviewer can store PASS or FAIL.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 from essay_writer.confirm import (
     CONFIRM,
     DRAFT,
@@ -386,6 +389,34 @@ def place_findings_note(essay_id: str, *, documents=None) -> dict[str, object]:
             state["eqr"] = eqr
             save_state(essay_id, state)
     return written
+
+
+def _review_word(fingerprint: object) -> str | None:
+    if not isinstance(fingerprint, dict) or fingerprint.get("seat") != "reviewer":
+        return None
+    word = fingerprint.get("word")
+    if isinstance(word, str) and word not in {"", "absent"}:
+        return word
+    return None
+
+
+def stored_review_word_hashes(folder: Path) -> set[str]:
+    """Word hashes stored for the independent review on this sequence."""
+    found: set[str] = set()
+    drafts = folder / ".drafts" / TOOL
+    if not drafts.is_dir():
+        return found
+    for path in drafts.glob("*.json"):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            continue
+        if not isinstance(record, dict):
+            continue
+        word = _review_word(record.get("fingerprint"))
+        if word is not None:
+            found.add(word)
+    return found
 
 
 # Operator briefing. The stage prompt is REVIEW_PROMPT. This tail is not that prompt.

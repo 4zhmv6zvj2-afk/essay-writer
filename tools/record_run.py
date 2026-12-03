@@ -637,6 +637,24 @@ def session_rules(home: Path) -> list[str]:
     return args
 
 
+def recorded_stage_argv(
+    stage: str,
+    args: list[str],
+    *,
+    version_line: str | None = None,
+) -> list[str]:
+    """Stage flags plus the recorded-run arguments.
+
+    The recorded rules already carry --no-memory. A unified 2.x stage command
+    also ends with that flag, so the joined command would carry it twice.
+    Keep one. An older stage command is unchanged.
+    """
+    launch = stage_launch(stage, version_line=version_line)["command"][1:]
+    if launch[-1:] == ["--no-memory"] and "--no-memory" in args:
+        launch = launch[:-1]
+    return [*launch, *args]
+
+
 def stage_args(
     stage: str,
     prompt: str,
@@ -1369,9 +1387,7 @@ def _run_stages(
             cwd=str(student),
             session=str(uuid.uuid4()),
         )
-        code, output = _launch(
-            binary, env, [*stage_launch(stage)["command"][1:], *args], _STAGE_TIMEOUT
-        )
+        code, output = _launch(binary, env, recorded_stage_argv(stage, args), _STAGE_TIMEOUT)
         gate = gate_refusal(output)
         if gate:
             return gate, None

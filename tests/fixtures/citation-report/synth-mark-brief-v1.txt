@@ -1,0 +1,1209 @@
+file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T180330Z-stage-save-4b/reviews/doi-10.1007-s10479-020-03640-6.md
+opened	yes
+reads	bracket	hard	(Ivanov, 2020)
+
+file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T180330Z-stage-save-4b/reviews/doi-10.1007-s11573-022-01117-5.md
+opened	yes
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+
+file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T180330Z-stage-save-4b/reviews/doi-10.1007-s12063-026-00596-x.md
+opened	yes
+reads	bracket	hard	(Ruiz-Benítez and López, 2026)
+
+file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T180330Z-stage-save-4b/reviews/doi-10.1371-journal.pone.0147502.md
+opened	yes
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+
+file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T180330Z-stage-save-4b/reviews/doi-10.3390-su11041137.md
+opened	yes
+reads	bracket	hard	(Saeed and Kersten, 2019)
+
+file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T180330Z-stage-save-4b/reviews/doi-10.3390-su14020818.md
+opened	yes
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+
+file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T180330Z-stage-save-4b/reviews/doi-10.55094-hoec.1.1.05.md
+opened	yes
+reads	bracket	hard	(Karcıoğlu and Öztürk, 2022)
+
+file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T183404Z-stage-save-5/reviews/doi-10.1007-s10479-020-03640-6.md
+opened	yes
+reads	bracket	hard	(Ivanov, 2020)
+
+file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T183404Z-stage-save-5/reviews/doi-10.1007-s11573-022-01117-5.md
+opened	yes
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+
+file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T183404Z-stage-save-5/reviews/doi-10.1007-s12063-026-00596-x.md
+opened	yes
+reads	bracket	hard	(Ruiz-Benítez and López, 2026)
+
+file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T183404Z-stage-save-5/reviews/doi-10.1371-journal.pone.0147502.md
+opened	yes
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+
+file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T183404Z-stage-save-5/reviews/doi-10.3390-su11041137.md
+opened	yes
+reads	bracket	hard	(Saeed and Kersten, 2019)
+
+file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T183404Z-stage-save-5/reviews/doi-10.3390-su14020818.md
+opened	yes
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+
+file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T183404Z-stage-save-5/reviews/doi-10.55094-hoec.1.1.05.md
+opened	yes
+reads	bracket	hard	(Karcıoğlu and Öztürk, 2022)
+
+file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T184415Z-stage-save-6/reviews/doi-10.1007-s10479-020-03640-6.md
+opened	yes
+reads	bracket	hard	(Ivanov, 2020)
+
+file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T184415Z-stage-save-6/reviews/doi-10.1007-s11573-022-01117-5.md
+opened	yes
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+
+file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T184415Z-stage-save-6/reviews/doi-10.1007-s12063-026-00596-x.md
+opened	yes
+reads	bracket	hard	(Ruiz-Benítez and López, 2026)
+
+file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T184415Z-stage-save-6/reviews/doi-10.1371-journal.pone.0147502.md
+opened	yes
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+
+file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T184415Z-stage-save-6/reviews/doi-10.3390-su11041137.md
+opened	yes
+reads	bracket	hard	(Saeed and Kersten, 2019)
+
+file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T184415Z-stage-save-6/reviews/doi-10.3390-su14020818.md
+opened	yes
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+
+file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T184415Z-stage-save-6/reviews/doi-10.55094-hoec.1.1.05.md
+opened	yes
+reads	bracket	hard	(Karcıoğlu and Öztürk, 2022)
+
+file	Essay-writer/SYN6004AA/brief.md
+opened	yes
+sightings	none
+
+file	Essay-writer/SYN6004AA/sequences/1/dig-card.md
+opened	yes
+misses	bracket	-	(2015)
+reads	narrative	hard	Sustainability Perspective (2016)
+misses	bracket	-	(2019)
+reads	narrative	hard	Supply Chain Management (2022)
+reads	narrative	hard	Manufacturing Supply Chains (2021)
+misses	bracket	-	(2024)
+misses	bracket	-	(2017)
+reads	narrative	hard	Competitive Advantage (2024)
+misses	bracket	-	(2005)
+blocks	narrative	-	EXPLORING THE INTEGRATION OF SUSTAINABLE MATERIALS IN SUPPLY CHAIN MANAGEMENT FOR ENVIRONMENTAL IMPACT (2023)
+reads	narrative	hard	Competitive Advantage (2020)
+blocks	narrative	-	THE MODEL OF MODERN INNOVATION INFLUENCE TO COMPETITIVENESS AT RECESSION (2009)
+misses	bracket	-	(2021)
+misses	bracket	-	(2011)
+reads	narrative	possible	Greece (2018)
+reads	narrative	possible	Recession (2020)
+reads	narrative	hard	Sustainable Competitive Advantage (2008)
+misses	bracket	-	(2014)
+misses	bracket	-	(2020)
+reads	narrative	hard	Supply Chain Sustainability (2020)
+reads	narrative	hard	Identification and Classification (2019)
+reads	narrative	hard	Creating Sustainable Supply Chain Management and Operations (2025)
+misses	bracket	-	(2023)
+misses	bracket	-	(2021)
+reads	narrative	hard	Centric Research Agenda (2025)
+misses	bracket	-	(2020)
+misses	bracket	-	(2008)
+misses	bracket	-	(2016)
+misses	bracket	-	(2022)
+misses	bracket	-	(2018)
+misses	bracket	-	(2008)
+misses	bracket	-	(2017)
+misses	bracket	-	(2014)
+misses	bracket	-	(2012)
+blocks	narrative	-	A Systematic Literature Review (2026)
+misses	bracket	-	(2024)
+reads	narrative	hard	New Zealand (2019)
+blocks	narrative	-	UN Sustainable Development Goals (2023)
+misses	bracket	-	(2025)
+misses	bracket	-	(2023)
+reads	narrative	hard	Competitive Advantage, Operational Efficiency, and Business Sustainability (2025)
+blocks	narrative	-	A Systematic Literature Review (2024)
+reads	narrative	hard	Create Competitive Advantage and Sustainability Performance (2025)
+blocks	narrative	-	AN INTERNATIONAL OVERVIEW (2024)
+misses	bracket	-	(2010)
+misses	bracket	-	(2024)
+misses	bracket	-	(2023)
+reads	narrative	hard	Competitive Advantage (2022)
+reads	narrative	hard	Modern Commerce (2019)
+misses	bracket	-	(2026)
+reads	narrative	hard	Emerging-Market Firms (2026)
+reads	narrative	hard	Competitive Advantage (2019)
+misses	bracket	-	(2026)
+blocks	narrative	-	A Systematic Literature Review (2026)
+reads	narrative	hard	Competitiveness and Sustainability (2021)
+misses	bracket	-	(2023)
+reads	narrative	hard	A Mediated and Moderated Model (2022)
+misses	bracket	-	(2018)
+misses	bracket	-	(2007)
+blocks	narrative	-	THE ROLE OF DYNAMIC CAPABILITIES IN ACHIEVING COMPETITIVE ADVANTAGE (2010)
+misses	bracket	-	(2025)
+reads	narrative	hard	An Integrated Real Option and Strategic Factor Market Approach (2023)
+misses	bracket	-	(2019)
+misses	bracket	-	(2020)
+blocks	narrative	-	Economic Crisis (2015)
+misses	bracket	-	(2011)
+reads	narrative	hard	Competitive Positioning (2017)
+reads	narrative	hard	Regional Clusters and Product Market Outcomes During Turbulent Times (2025)
+misses	bracket	-	(2015)
+misses	bracket	-	(2021)
+blocks	narrative	-	Great Recession. (2014)
+misses	bracket	-	(2002)
+misses	bracket	-	(2003)
+misses	bracket	-	(2021)
+reads	narrative	hard	Challenges and Opportunities (2019)
+misses	bracket	-	(2005)
+misses	bracket	-	(2013)
+misses	bracket	-	(2008)
+misses	bracket	-	(2021)
+misses	bracket	-	(2009)
+reads	narrative	hard	Supply Chain (2020)
+misses	bracket	-	(2021)
+reads	narrative	possible	Recession (2020)
+misses	bracket	-	(2026)
+blocks	narrative	-	A NECESSITY IN TODAYS GLOBAL MARKETPLACE (2014)
+misses	bracket	-	(2022)
+misses	bracket	-	(2020)
+blocks	narrative	-	A Systematic Literature Review (2024)
+blocks	narrative	-	SUSTAINABILITY AS A FACTOR IN SUPPLY CHAIN MANAGEMENT (2021)
+reads	narrative	possible	Sustainability (2022)
+misses	bracket	-	(2023)
+misses	bracket	-	(2022)
+reads	narrative	hard	Competitive Advantage, Operational Efficiency, and Business Sustainability (2025)
+reads	narrative	hard	Creating Sustainable Supply Chain Management and Operations (2025)
+misses	bracket	-	(2022)
+misses	bracket	-	(2020)
+reads	narrative	hard	Implementing Strategic Sustainable Supply Chain Management (2021)
+misses	bracket	-	(2020)
+reads	narrative	hard	Create Competitive Advantage and Sustainability Performance (2025)
+misses	bracket	-	(2023)
+
+file	Essay-writer/SYN6004AA/sequences/1/output/annotation.docx
+opened	yes
+sightings	none
+references-alphabetical	absent
+same-author-same-year-lacks-letter	absent
+citation-without-entry	none
+entry-without-citation	absent
+file-fingerprint	53cd1685641641afcf6ecd8dbed826cc9dc83bc7cbf5d684c7fe932fd02f8b56
+stored-review-fingerprint	absent
+fingerprint-match	no
+
+file	Essay-writer/SYN6004AA/sequences/1/output/download-list.docx
+opened	yes
+sightings	none
+references-alphabetical	absent
+same-author-same-year-lacks-letter	absent
+citation-without-entry	none
+entry-without-citation	absent
+file-fingerprint	495e99a266afe124bcf6e7c1271db048f69a37ad2a39a1c10870bdbd6114bb5e
+stored-review-fingerprint	absent
+fingerprint-match	no
+
+file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s10479-020-03640-6-2.docx
+opened	yes
+reads	bracket	hard	(Ivanov, 2020)
+reads	bracket	hard	(Saeed and Kersten, 2019)
+reads	narrative	hard	Muhammad Amad Saeed and Wolfgang Kersten (2019)
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+reads	narrative	hard	Erik Siems and Stefan A. Seuring and Lara Schilling (2022)
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+reads	narrative	hard	Metin Türkay and Öztürk Saraçoğlu and Mehmet Can Arslan (2016)
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+reads	narrative	hard	Moh. Mukhsin and Tulus Suryanto (2022)
+reads	bracket	hard	(Karcıoğlu and ÖZTÜRK, 2022)
+reads	narrative	hard	Reşat Karcıoğlu and Seyhan ÖZTÜRK (2022)
+reads	bracket	hard	(Dmitry Ivanov, 2020)
+reads	narrative	hard	Dmitry Ivanov (2020)
+reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
+reads	narrative	hard	Benítez and Cristina López (2026)
+references-alphabetical	absent
+same-author-same-year-lacks-letter	absent
+citation-without-entry	(ivanov, 2020)
+citation-without-entry	(saeed and kersten, 2019)
+citation-without-entry	(siems, seuring and schilling, 2022)
+citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
+citation-without-entry	(mukhsin and suryanto, 2022)
+citation-without-entry	(karcıoğlu and öztürk, 2022)
+citation-without-entry	(dmitry ivanov, 2020)
+citation-without-entry	(ruiz‐benítez and lópez, 2026)
+citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
+citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
+citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
+citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
+citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
+citation-without-entry	(benítez and cristina lópez, 2026)
+entry-without-citation	absent
+file-fingerprint	0a283a9046c65d82f56a387159f06cf5860a5d8e38344eaf687b546f890c882e
+stored-review-fingerprint	absent
+fingerprint-match	no
+
+file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s10479-020-03640-6.docx
+opened	yes
+reads	bracket	hard	(Ivanov, 2020)
+reads	bracket	hard	(Saeed and Kersten, 2019)
+reads	narrative	hard	Muhammad Amad Saeed and Wolfgang Kersten (2019)
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+reads	narrative	hard	Erik Siems and Stefan A. Seuring and Lara Schilling (2022)
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+reads	narrative	hard	Metin Türkay and Öztürk Saraçoğlu and Mehmet Can Arslan (2016)
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+reads	narrative	hard	Moh. Mukhsin and Tulus Suryanto (2022)
+reads	bracket	hard	(Karcıoğlu and ÖZTÜRK, 2022)
+reads	narrative	hard	Reşat Karcıoğlu and Seyhan ÖZTÜRK (2022)
+reads	bracket	hard	(Dmitry Ivanov, 2020)
+reads	narrative	hard	Dmitry Ivanov (2020)
+reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
+reads	narrative	hard	Benítez and Cristina López (2026)
+references-alphabetical	absent
+same-author-same-year-lacks-letter	absent
+citation-without-entry	(ivanov, 2020)
+citation-without-entry	(saeed and kersten, 2019)
+citation-without-entry	(siems, seuring and schilling, 2022)
+citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
+citation-without-entry	(mukhsin and suryanto, 2022)
+citation-without-entry	(karcıoğlu and öztürk, 2022)
+citation-without-entry	(dmitry ivanov, 2020)
+citation-without-entry	(ruiz‐benítez and lópez, 2026)
+citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
+citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
+citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
+citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
+citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
+citation-without-entry	(benítez and cristina lópez, 2026)
+entry-without-citation	absent
+file-fingerprint	f9acdb6e8156049837e857d87289a2f6d01350ee1552552452e854a7415cb1cb
+stored-review-fingerprint	absent
+fingerprint-match	no
+
+file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s10479-020-03640-6.md
+opened	yes
+reads	bracket	hard	(Ivanov, 2020)
+
+file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s11573-022-01117-5-2.docx
+opened	yes
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+reads	bracket	hard	(Saeed and Kersten, 2019)
+reads	narrative	hard	Muhammad Amad Saeed and Wolfgang Kersten (2019)
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+reads	narrative	hard	Erik Siems and Stefan A. Seuring and Lara Schilling (2022)
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+reads	narrative	hard	Metin Türkay and Öztürk Saraçoğlu and Mehmet Can Arslan (2016)
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+reads	narrative	hard	Moh. Mukhsin and Tulus Suryanto (2022)
+reads	bracket	hard	(Karcıoğlu and ÖZTÜRK, 2022)
+reads	narrative	hard	Reşat Karcıoğlu and Seyhan ÖZTÜRK (2022)
+reads	bracket	hard	(Dmitry Ivanov, 2020)
+reads	narrative	hard	Dmitry Ivanov (2020)
+reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
+reads	narrative	hard	Benítez and Cristina López (2026)
+references-alphabetical	absent
+same-author-same-year-lacks-letter	absent
+citation-without-entry	(siems, seuring and schilling, 2022)
+citation-without-entry	(saeed and kersten, 2019)
+citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
+citation-without-entry	(mukhsin and suryanto, 2022)
+citation-without-entry	(karcıoğlu and öztürk, 2022)
+citation-without-entry	(dmitry ivanov, 2020)
+citation-without-entry	(ruiz‐benítez and lópez, 2026)
+citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
+citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
+citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
+citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
+citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
+citation-without-entry	(benítez and cristina lópez, 2026)
+entry-without-citation	absent
+file-fingerprint	e5dc4e2b36d25bd6ac09646409dcd3cdc9549db188de3f10455443654664d2b5
+stored-review-fingerprint	absent
+fingerprint-match	no
+
+file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s11573-022-01117-5.docx
+opened	yes
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+reads	bracket	hard	(Saeed and Kersten, 2019)
+reads	narrative	hard	Muhammad Amad Saeed and Wolfgang Kersten (2019)
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+reads	narrative	hard	Erik Siems and Stefan A. Seuring and Lara Schilling (2022)
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+reads	narrative	hard	Metin Türkay and Öztürk Saraçoğlu and Mehmet Can Arslan (2016)
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+reads	narrative	hard	Moh. Mukhsin and Tulus Suryanto (2022)
+reads	bracket	hard	(Karcıoğlu and ÖZTÜRK, 2022)
+reads	narrative	hard	Reşat Karcıoğlu and Seyhan ÖZTÜRK (2022)
+reads	bracket	hard	(Dmitry Ivanov, 2020)
+reads	narrative	hard	Dmitry Ivanov (2020)
+reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
+reads	narrative	hard	Benítez and Cristina López (2026)
+references-alphabetical	absent
+same-author-same-year-lacks-letter	absent
+citation-without-entry	(siems, seuring and schilling, 2022)
+citation-without-entry	(saeed and kersten, 2019)
+citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
+citation-without-entry	(mukhsin and suryanto, 2022)
+citation-without-entry	(karcıoğlu and öztürk, 2022)
+citation-without-entry	(dmitry ivanov, 2020)
+citation-without-entry	(ruiz‐benítez and lópez, 2026)
+citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
+citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
+citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
+citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
+citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
+citation-without-entry	(benítez and cristina lópez, 2026)
+entry-without-citation	absent
+file-fingerprint	e5dc4e2b36d25bd6ac09646409dcd3cdc9549db188de3f10455443654664d2b5
+stored-review-fingerprint	absent
+fingerprint-match	no
+
+file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s11573-022-01117-5.md
+opened	yes
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+
+file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s12063-026-00596-x-2.docx
+opened	yes
+reads	bracket	hard	(Ruiz-Benítez and López, 2026)
+reads	bracket	hard	(Saeed and Kersten, 2019)
+reads	narrative	hard	Muhammad Amad Saeed and Wolfgang Kersten (2019)
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+reads	narrative	hard	Erik Siems and Stefan A. Seuring and Lara Schilling (2022)
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+reads	narrative	hard	Metin Türkay and Öztürk Saraçoğlu and Mehmet Can Arslan (2016)
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+reads	narrative	hard	Moh. Mukhsin and Tulus Suryanto (2022)
+reads	bracket	hard	(Karcıoğlu and ÖZTÜRK, 2022)
+reads	narrative	hard	Reşat Karcıoğlu and Seyhan ÖZTÜRK (2022)
+reads	bracket	hard	(Dmitry Ivanov, 2020)
+reads	narrative	hard	Dmitry Ivanov (2020)
+reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
+reads	narrative	hard	Benítez and Cristina López (2026)
+references-alphabetical	absent
+same-author-same-year-lacks-letter	absent
+citation-without-entry	(ruiz-benítez and lópez, 2026)
+citation-without-entry	(saeed and kersten, 2019)
+citation-without-entry	(siems, seuring and schilling, 2022)
+citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
+citation-without-entry	(mukhsin and suryanto, 2022)
+citation-without-entry	(karcıoğlu and öztürk, 2022)
+citation-without-entry	(dmitry ivanov, 2020)
+citation-without-entry	(ruiz‐benítez and lópez, 2026)
+citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
+citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
+citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
+citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
+citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
+citation-without-entry	(benítez and cristina lópez, 2026)
+entry-without-citation	absent
+file-fingerprint	18b758e405655784ce3e5dec51a53f530bf81561ce973093d0b4ead105767a5a
+stored-review-fingerprint	absent
+fingerprint-match	no
+
+file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s12063-026-00596-x.docx
+opened	yes
+reads	bracket	hard	(Ruiz-Benítez and López, 2026)
+reads	bracket	hard	(Saeed and Kersten, 2019)
+reads	narrative	hard	Muhammad Amad Saeed and Wolfgang Kersten (2019)
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+reads	narrative	hard	Erik Siems and Stefan A. Seuring and Lara Schilling (2022)
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+reads	narrative	hard	Metin Türkay and Öztürk Saraçoğlu and Mehmet Can Arslan (2016)
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+reads	narrative	hard	Moh. Mukhsin and Tulus Suryanto (2022)
+reads	bracket	hard	(Karcıoğlu and ÖZTÜRK, 2022)
+reads	narrative	hard	Reşat Karcıoğlu and Seyhan ÖZTÜRK (2022)
+reads	bracket	hard	(Dmitry Ivanov, 2020)
+reads	narrative	hard	Dmitry Ivanov (2020)
+reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
+reads	narrative	hard	Benítez and Cristina López (2026)
+references-alphabetical	absent
+same-author-same-year-lacks-letter	absent
+citation-without-entry	(ruiz-benítez and lópez, 2026)
+citation-without-entry	(saeed and kersten, 2019)
+citation-without-entry	(siems, seuring and schilling, 2022)
+citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
+citation-without-entry	(mukhsin and suryanto, 2022)
+citation-without-entry	(karcıoğlu and öztürk, 2022)
+citation-without-entry	(dmitry ivanov, 2020)
+citation-without-entry	(ruiz‐benítez and lópez, 2026)
+citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
+citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
+citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
+citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
+citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
+citation-without-entry	(benítez and cristina lópez, 2026)
+entry-without-citation	absent
+file-fingerprint	4d07c04b4794ae5916afaf23832df39bd0d6ad9eaf72669070e1c1e3b05cb6c1
+stored-review-fingerprint	absent
+fingerprint-match	no
+
+file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s12063-026-00596-x.md
+opened	yes
+reads	bracket	hard	(Ruiz-Benítez and López, 2026)
+
+file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1371-journal.pone.0147502-2.docx
+opened	yes
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+reads	bracket	hard	(Saeed and Kersten, 2019)
+reads	narrative	hard	Muhammad Amad Saeed and Wolfgang Kersten (2019)
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+reads	narrative	hard	Erik Siems and Stefan A. Seuring and Lara Schilling (2022)
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+reads	narrative	hard	Metin Türkay and Öztürk Saraçoğlu and Mehmet Can Arslan (2016)
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+reads	narrative	hard	Moh. Mukhsin and Tulus Suryanto (2022)
+reads	bracket	hard	(Karcıoğlu and ÖZTÜRK, 2022)
+reads	narrative	hard	Reşat Karcıoğlu and Seyhan ÖZTÜRK (2022)
+reads	bracket	hard	(Dmitry Ivanov, 2020)
+reads	narrative	hard	Dmitry Ivanov (2020)
+reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
+reads	narrative	hard	Benítez and Cristina López (2026)
+references-alphabetical	absent
+same-author-same-year-lacks-letter	absent
+citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
+citation-without-entry	(saeed and kersten, 2019)
+citation-without-entry	(siems, seuring and schilling, 2022)
+citation-without-entry	(mukhsin and suryanto, 2022)
+citation-without-entry	(karcıoğlu and öztürk, 2022)
+citation-without-entry	(dmitry ivanov, 2020)
+citation-without-entry	(ruiz‐benítez and lópez, 2026)
+citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
+citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
+citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
+citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
+citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
+citation-without-entry	(benítez and cristina lópez, 2026)
+entry-without-citation	absent
+file-fingerprint	8cfd26d346b8af74f34c8f3923067749cec32a87f0005a26b539301e7c9ed6c8
+stored-review-fingerprint	absent
+fingerprint-match	no
+
+file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1371-journal.pone.0147502.docx
+opened	yes
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+reads	bracket	hard	(Saeed and Kersten, 2019)
+reads	narrative	hard	Muhammad Amad Saeed and Wolfgang Kersten (2019)
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+reads	narrative	hard	Erik Siems and Stefan A. Seuring and Lara Schilling (2022)
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+reads	narrative	hard	Metin Türkay and Öztürk Saraçoğlu and Mehmet Can Arslan (2016)
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+reads	narrative	hard	Moh. Mukhsin and Tulus Suryanto (2022)
+reads	bracket	hard	(Karcıoğlu and ÖZTÜRK, 2022)
+reads	narrative	hard	Reşat Karcıoğlu and Seyhan ÖZTÜRK (2022)
+reads	bracket	hard	(Dmitry Ivanov, 2020)
+reads	narrative	hard	Dmitry Ivanov (2020)
+reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
+reads	narrative	hard	Benítez and Cristina López (2026)
+references-alphabetical	absent
+same-author-same-year-lacks-letter	absent
+citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
+citation-without-entry	(saeed and kersten, 2019)
+citation-without-entry	(siems, seuring and schilling, 2022)
+citation-without-entry	(mukhsin and suryanto, 2022)
+citation-without-entry	(karcıoğlu and öztürk, 2022)
+citation-without-entry	(dmitry ivanov, 2020)
+citation-without-entry	(ruiz‐benítez and lópez, 2026)
+citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
+citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
+citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
+citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
+citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
+citation-without-entry	(benítez and cristina lópez, 2026)
+entry-without-citation	absent
+file-fingerprint	8cfd26d346b8af74f34c8f3923067749cec32a87f0005a26b539301e7c9ed6c8
+stored-review-fingerprint	absent
+fingerprint-match	no
+
+file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1371-journal.pone.0147502.md
+opened	yes
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+
+file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.3390-su11041137-2.docx
+opened	yes
+reads	bracket	hard	(Saeed and Kersten, 2019)
+reads	bracket	hard	(Saeed and Kersten, 2019)
+reads	narrative	hard	Muhammad Amad Saeed and Wolfgang Kersten (2019)
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+reads	narrative	hard	Erik Siems and Stefan A. Seuring and Lara Schilling (2022)
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+reads	narrative	hard	Metin Türkay and Öztürk Saraçoğlu and Mehmet Can Arslan (2016)
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+reads	narrative	hard	Moh. Mukhsin and Tulus Suryanto (2022)
+reads	bracket	hard	(Karcıoğlu and ÖZTÜRK, 2022)
+reads	narrative	hard	Reşat Karcıoğlu and Seyhan ÖZTÜRK (2022)
+reads	bracket	hard	(Dmitry Ivanov, 2020)
+reads	narrative	hard	Dmitry Ivanov (2020)
+reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
+reads	narrative	hard	Benítez and Cristina López (2026)
+references-alphabetical	absent
+same-author-same-year-lacks-letter	absent
+citation-without-entry	(saeed and kersten, 2019)
+citation-without-entry	(siems, seuring and schilling, 2022)
+citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
+citation-without-entry	(mukhsin and suryanto, 2022)
+citation-without-entry	(karcıoğlu and öztürk, 2022)
+citation-without-entry	(dmitry ivanov, 2020)
+citation-without-entry	(ruiz‐benítez and lópez, 2026)
+citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
+citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
+citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
+citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
+citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
+citation-without-entry	(benítez and cristina lópez, 2026)
+entry-without-citation	absent
+file-fingerprint	5a9d9c6819ebd74f78d144396955e518fc569cee6f1d1546a61fc52709c8b80f
+stored-review-fingerprint	absent
+fingerprint-match	no
+
+file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.3390-su11041137.docx
+opened	yes
+reads	bracket	hard	(Saeed and Kersten, 2019)
+reads	bracket	hard	(Saeed and Kersten, 2019)
+reads	narrative	hard	Muhammad Amad Saeed and Wolfgang Kersten (2019)
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+reads	narrative	hard	Erik Siems and Stefan A. Seuring and Lara Schilling (2022)
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+reads	narrative	hard	Metin Türkay and Öztürk Saraçoğlu and Mehmet Can Arslan (2016)
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+reads	narrative	hard	Moh. Mukhsin and Tulus Suryanto (2022)
+reads	bracket	hard	(Karcıoğlu and ÖZTÜRK, 2022)
+reads	narrative	hard	Reşat Karcıoğlu and Seyhan ÖZTÜRK (2022)
+reads	bracket	hard	(Dmitry Ivanov, 2020)
+reads	narrative	hard	Dmitry Ivanov (2020)
+reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
+reads	narrative	hard	Benítez and Cristina López (2026)
+references-alphabetical	absent
+same-author-same-year-lacks-letter	absent
+citation-without-entry	(saeed and kersten, 2019)
+citation-without-entry	(siems, seuring and schilling, 2022)
+citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
+citation-without-entry	(mukhsin and suryanto, 2022)
+citation-without-entry	(karcıoğlu and öztürk, 2022)
+citation-without-entry	(dmitry ivanov, 2020)
+citation-without-entry	(ruiz‐benítez and lópez, 2026)
+citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
+citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
+citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
+citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
+citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
+citation-without-entry	(benítez and cristina lópez, 2026)
+entry-without-citation	absent
+file-fingerprint	5a9d9c6819ebd74f78d144396955e518fc569cee6f1d1546a61fc52709c8b80f
+stored-review-fingerprint	absent
+fingerprint-match	no
+
+file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.3390-su11041137.md
+opened	yes
+reads	bracket	hard	(Saeed and Kersten, 2019)
+
+file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.3390-su14020818-2.docx
+opened	yes
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+reads	bracket	hard	(Saeed and Kersten, 2019)
+reads	narrative	hard	Muhammad Amad Saeed and Wolfgang Kersten (2019)
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+reads	narrative	hard	Erik Siems and Stefan A. Seuring and Lara Schilling (2022)
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+reads	narrative	hard	Metin Türkay and Öztürk Saraçoğlu and Mehmet Can Arslan (2016)
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+reads	narrative	hard	Moh. Mukhsin and Tulus Suryanto (2022)
+reads	bracket	hard	(Karcıoğlu and ÖZTÜRK, 2022)
+reads	narrative	hard	Reşat Karcıoğlu and Seyhan ÖZTÜRK (2022)
+reads	bracket	hard	(Dmitry Ivanov, 2020)
+reads	narrative	hard	Dmitry Ivanov (2020)
+reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
+reads	narrative	hard	Benítez and Cristina López (2026)
+references-alphabetical	absent
+same-author-same-year-lacks-letter	absent
+citation-without-entry	(mukhsin and suryanto, 2022)
+citation-without-entry	(saeed and kersten, 2019)
+citation-without-entry	(siems, seuring and schilling, 2022)
+citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
+citation-without-entry	(karcıoğlu and öztürk, 2022)
+citation-without-entry	(dmitry ivanov, 2020)
+citation-without-entry	(ruiz‐benítez and lópez, 2026)
+citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
+citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
+citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
+citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
+citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
+citation-without-entry	(benítez and cristina lópez, 2026)
+entry-without-citation	absent
+file-fingerprint	9e0e2f5c978aaf01d64fad32f884da7b157ca9b3492577cd7bb950257da72a26
+stored-review-fingerprint	absent
+fingerprint-match	no
+
+file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.3390-su14020818.docx
+opened	yes
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+reads	bracket	hard	(Saeed and Kersten, 2019)
+reads	narrative	hard	Muhammad Amad Saeed and Wolfgang Kersten (2019)
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+reads	narrative	hard	Erik Siems and Stefan A. Seuring and Lara Schilling (2022)
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+reads	narrative	hard	Metin Türkay and Öztürk Saraçoğlu and Mehmet Can Arslan (2016)
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+reads	narrative	hard	Moh. Mukhsin and Tulus Suryanto (2022)
+reads	bracket	hard	(Karcıoğlu and ÖZTÜRK, 2022)
+reads	narrative	hard	Reşat Karcıoğlu and Seyhan ÖZTÜRK (2022)
+reads	bracket	hard	(Dmitry Ivanov, 2020)
+reads	narrative	hard	Dmitry Ivanov (2020)
+reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
+reads	narrative	hard	Benítez and Cristina López (2026)
+references-alphabetical	absent
+same-author-same-year-lacks-letter	absent
+citation-without-entry	(mukhsin and suryanto, 2022)
+citation-without-entry	(saeed and kersten, 2019)
+citation-without-entry	(siems, seuring and schilling, 2022)
+citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
+citation-without-entry	(karcıoğlu and öztürk, 2022)
+citation-without-entry	(dmitry ivanov, 2020)
+citation-without-entry	(ruiz‐benítez and lópez, 2026)
+citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
+citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
+citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
+citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
+citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
+citation-without-entry	(benítez and cristina lópez, 2026)
+entry-without-citation	absent
+file-fingerprint	9e0e2f5c978aaf01d64fad32f884da7b157ca9b3492577cd7bb950257da72a26
+stored-review-fingerprint	absent
+fingerprint-match	no
+
+file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.3390-su14020818.md
+opened	yes
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+
+file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.55094-hoec.1.1.05-2.docx
+opened	yes
+reads	bracket	hard	(Karcıoğlu and Öztürk, 2022)
+reads	bracket	hard	(Saeed and Kersten, 2019)
+reads	narrative	hard	Muhammad Amad Saeed and Wolfgang Kersten (2019)
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+reads	narrative	hard	Erik Siems and Stefan A. Seuring and Lara Schilling (2022)
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+reads	narrative	hard	Metin Türkay and Öztürk Saraçoğlu and Mehmet Can Arslan (2016)
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+reads	narrative	hard	Moh. Mukhsin and Tulus Suryanto (2022)
+reads	bracket	hard	(Karcıoğlu and ÖZTÜRK, 2022)
+reads	narrative	hard	Reşat Karcıoğlu and Seyhan ÖZTÜRK (2022)
+reads	bracket	hard	(Dmitry Ivanov, 2020)
+reads	narrative	hard	Dmitry Ivanov (2020)
+reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
+reads	narrative	hard	Benítez and Cristina López (2026)
+references-alphabetical	absent
+same-author-same-year-lacks-letter	absent
+citation-without-entry	(karcıoğlu and öztürk, 2022)
+citation-without-entry	(saeed and kersten, 2019)
+citation-without-entry	(siems, seuring and schilling, 2022)
+citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
+citation-without-entry	(mukhsin and suryanto, 2022)
+citation-without-entry	(dmitry ivanov, 2020)
+citation-without-entry	(ruiz‐benítez and lópez, 2026)
+citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
+citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
+citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
+citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
+citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
+citation-without-entry	(benítez and cristina lópez, 2026)
+entry-without-citation	absent
+file-fingerprint	465b7c888c1af2199fd28c3362031b53b11fa2aee0d7d77cd1ac16d338936a5d
+stored-review-fingerprint	absent
+fingerprint-match	no
+
+file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.55094-hoec.1.1.05.docx
+opened	yes
+reads	bracket	hard	(Karcıoğlu and Öztürk, 2022)
+reads	bracket	hard	(Saeed and Kersten, 2019)
+reads	narrative	hard	Muhammad Amad Saeed and Wolfgang Kersten (2019)
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+reads	narrative	hard	Erik Siems and Stefan A. Seuring and Lara Schilling (2022)
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+reads	narrative	hard	Metin Türkay and Öztürk Saraçoğlu and Mehmet Can Arslan (2016)
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+reads	narrative	hard	Moh. Mukhsin and Tulus Suryanto (2022)
+reads	bracket	hard	(Karcıoğlu and ÖZTÜRK, 2022)
+reads	narrative	hard	Reşat Karcıoğlu and Seyhan ÖZTÜRK (2022)
+reads	bracket	hard	(Dmitry Ivanov, 2020)
+reads	narrative	hard	Dmitry Ivanov (2020)
+reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
+reads	narrative	hard	Benítez and Cristina López (2026)
+references-alphabetical	absent
+same-author-same-year-lacks-letter	absent
+citation-without-entry	(karcıoğlu and öztürk, 2022)
+citation-without-entry	(saeed and kersten, 2019)
+citation-without-entry	(siems, seuring and schilling, 2022)
+citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
+citation-without-entry	(mukhsin and suryanto, 2022)
+citation-without-entry	(dmitry ivanov, 2020)
+citation-without-entry	(ruiz‐benítez and lópez, 2026)
+citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
+citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
+citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
+citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
+citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
+citation-without-entry	(benítez and cristina lópez, 2026)
+entry-without-citation	absent
+file-fingerprint	9272498388d2c734c57832bf1268f21b38261406913b8b64470e996406053ab0
+stored-review-fingerprint	absent
+fingerprint-match	no
+
+file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.55094-hoec.1.1.05.md
+opened	yes
+reads	bracket	hard	(Karcıoğlu and Öztürk, 2022)
+
+file	Essay-writer/SYN6004AA/sequences/1/tracking/1.md
+opened	yes
+misses	bracket	-	(MOD1004AA = report)
+
+file	Essay-writer/SYN6004AA/sequences/1/tracking/2.md
+opened	yes
+sightings	none
+
+file	Essay-writer/SYN6004AA/sequences/1/tracking/3.md
+opened	yes
+sightings	none
+
+file	Essay-writer/SYN6004AA/sequences/1/tracking/4a.md
+opened	yes
+blocks	narrative	-	Saeed, M.A. and Kersten, W. (2019)
+blocks	narrative	-	Siems, E., Seuring, S.A. and Schilling, L. (2022)
+blocks	narrative	-	Türkay, M., Saraçoğlu, Ö. and Arslan, M.C. (2016)
+reads	narrative	hard	Mukhsin, M. and Suryanto, T. (2022)
+reads	narrative	hard	Karcıoğlu, R. and Öztürk, S. (2022)
+reads	narrative	hard	Ivanov, D. (2020)
+reads	narrative	hard	Ruiz-Benítez, R. and López, C. (2026)
+
+file	Essay-writer/SYN6004AA/sequences/1/tracking/4b.md
+opened	yes
+reads	bracket	hard	(Smith, 2020)
+reads	narrative	hard	Saeed and Kersten (2019)
+reads	narrative	hard	Siems, Seuring and Schilling (2022)
+reads	narrative	hard	Türkay, Saraçoğlu and Arslan (2016)
+reads	narrative	hard	Mukhsin and Suryanto (2022)
+reads	narrative	hard	Karcıoğlu and Öztürk (2022)
+reads	narrative	possible	Ivanov (2020)
+reads	narrative	hard	Ruiz-Benítez and López (2026)
+reads	narrative	hard	Saeed and Kersten (2019)
+reads	narrative	hard	Mukhsin and Suryanto (2022)
+reads	bracket	hard	(Saeed and Kersten, 2019)
+blocks	narrative	-	Saeed, M.A. and Kersten, W. (2019)
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+blocks	narrative	-	Siems, E., Seuring, S.A. and Schilling, L. (2022)
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+blocks	narrative	-	Türkay, M., Saraçoğlu, Ö. and Arslan, M.C. (2016)
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+reads	narrative	hard	Mukhsin, M. and Suryanto, T. (2022)
+reads	bracket	hard	(Karcıoğlu and Öztürk, 2022)
+reads	narrative	hard	Karcıoğlu, R. and Öztürk, S. (2022)
+reads	bracket	hard	(Ivanov, 2020)
+reads	narrative	hard	Ivanov, D. (2020)
+reads	bracket	hard	(Ruiz-Benítez and López, 2026)
+reads	narrative	hard	Ruiz-Benítez, R. and López, C. (2026)
+
+file	Essay-writer/SYN6004AA/sequences/1/tracking/5.md
+opened	yes
+reads	narrative	hard	Türkay, Saraçoğlu and Arslan (2016)
+reads	narrative	possible	Ivanov (2020)
+reads	narrative	hard	Ruiz-Benítez and López (2026)
+reads	narrative	hard	Karcıoğlu and Öztürk (2022)
+reads	narrative	hard	Saeed and Kersten (2019)
+reads	narrative	hard	Siems, Seuring and Schilling (2022)
+reads	narrative	hard	Türkay, Saraçoğlu and Arslan (2016)
+reads	narrative	hard	Banten, Indonesia. Karcıoğlu and Öztürk (2022)
+reads	narrative	possible	Ivanov (2020)
+reads	narrative	hard	Ruiz-Benítez and López (2026)
+reads	narrative	hard	Saeed and Kersten (2019)
+reads	bracket	hard	(Saeed and Kersten, 2019)
+reads	bracket	hard	(Saeed and Kersten, 2019)
+reads	narrative	hard	Siems, Seuring and Schilling (2022)
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+reads	narrative	hard	Türkay, Saraçoğlu and Arslan (2016)
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+reads	narrative	hard	Ruiz-Benítez and López (2026)
+reads	narrative	hard	Karcıoğlu and Öztürk (2022)
+reads	narrative	hard	Türkay, Saraçoğlu and Arslan (2016)
+reads	narrative	hard	Ruiz-Benítez and López (2026)
+reads	narrative	hard	Siems, Seuring and Schilling (2022)
+reads	narrative	hard	Siems, Seuring and Schilling (2022)
+reads	narrative	hard	Ruiz-Benítez and López (2026)
+reads	narrative	possible	Ivanov (2020)
+reads	narrative	hard	Mukhsin and Suryanto (2022)
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+reads	narrative	hard	Siems, Seuring and Schilling (2022)
+reads	narrative	hard	Karcıoğlu and Öztürk (2022)
+reads	narrative	hard	Türkay, Saraçoğlu and Arslan (2016)
+reads	narrative	hard	Ruiz-Benítez and López (2026)
+reads	narrative	possible	Ivanov (2020)
+reads	narrative	hard	Ruiz-Benítez and López (2026)
+reads	narrative	hard	Karcıoğlu and Öztürk (2022)
+reads	bracket	hard	(Dmitry Ivanov, 2020)
+reads	bracket	hard	(Ruiz-Benítez and López, 2026)
+reads	bracket	hard	(Karcıoğlu and Öztürk, 2022)
+reads	bracket	hard	(Saeed and Kersten, 2019)
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+reads	bracket	hard	(Ruiz-Benítez and López, 2026)
+reads	bracket	hard	(Karcıoğlu and Öztürk, 2022)
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+blocks	narrative	-	Saeed, M.A. and Kersten, W. (2019)
+blocks	narrative	-	Siems, E., Seuring, S.A. and Schilling, L. (2022)
+blocks	narrative	-	Türkay, M., Saraçoğlu, Ö. and Arslan, M.C. (2016)
+reads	narrative	hard	Mukhsin, M. and Suryanto, T. (2022)
+reads	narrative	hard	Karcıoğlu, R. and Öztürk, S. (2022)
+reads	narrative	hard	Ivanov, D. (2020)
+reads	narrative	hard	Ruiz-Benítez, R. and López, C. (2026)
+
+file	Essay-writer/SYN6004AA/sequences/1/tracking/6.md
+opened	yes
+reads	narrative	hard	Saeed and Kersten (2019)
+reads	narrative	hard	Siems, Seuring and Schilling (2022)
+reads	narrative	hard	Türkay, Saraçoğlu and Arslan (2016)
+reads	narrative	hard	Mukhsin and Suryanto (2022)
+reads	narrative	hard	Karcıoğlu and Öztürk (2022)
+reads	narrative	possible	Ivanov (2020)
+reads	narrative	hard	Ruiz-Benítez and López (2026)
+reads	narrative	hard	Saeed and Kersten (2019)
+reads	narrative	hard	Mukhsin and Suryanto (2022)
+reads	bracket	hard	(Saeed and Kersten, 2019)
+blocks	narrative	-	Saeed, M.A. and Kersten, W. (2019)
+reads	bracket	hard	(Siems, Seuring and Schilling, 2022)
+blocks	narrative	-	Siems, E., Seuring, S.A. and Schilling, L. (2022)
+reads	bracket	hard	(Türkay, Saraçoğlu and Arslan, 2016)
+blocks	narrative	-	Türkay, M., Saraçoğlu, Ö. and Arslan, M.C. (2016)
+reads	bracket	hard	(Mukhsin and Suryanto, 2022)
+reads	narrative	hard	Mukhsin, M. and Suryanto, T. (2022)
+reads	bracket	hard	(Karcıoğlu and Öztürk, 2022)
+reads	narrative	hard	Karcıoğlu, R. and Öztürk, S. (2022)
+reads	bracket	hard	(Dmitry Ivanov, 2020)
+reads	narrative	hard	Ivanov, D. (2020)
+reads	bracket	hard	(Ruiz-Benítez and López, 2026)
+reads	narrative	hard	Ruiz-Benítez, R. and López, C. (2026)
+
+file	Essay-writer/SYN6004AA/sequences/1/tracking/7.md
+opened	yes
+reads	narrative	hard	Türkay, Saraçoğlu and Arslan (2016)
+reads	narrative	hard	Mukhsin and Suryanto (2022)
+
+file	error.txt
+opened	yes
+sightings	none
+
+file	run-log.txt
+opened	yes
+misses	bracket	-	(945b2101f8a1, public 1.0.97)
+
+file	unassigned/brief.md
+opened	yes
+sightings	none
+
+file	uploads/SYN6004AA/abstract-10-1002-bse-2389.md
+opened	yes
+reads	narrative	hard	Aymen Sajjad and Gabriel Eweje and David Tappin (2019)
+
+file	uploads/SYN6004AA/abstract-10-1002-bse-2776.md
+opened	yes
+reads	narrative	hard	Marta Negri and Enrico Cagno and Claudia Colicchia and Joseph Sarkis (2021)
+
+file	uploads/SYN6004AA/abstract-10-1002-bse-3606.md
+opened	yes
+reads	narrative	hard	John Wiredu and Qian Yang and Agyemang Kwasi Sampene and Bright Akwasi Gyamfi and Simplice Anutechia Asongu (2023)
+
+file	uploads/SYN6004AA/abstract-10-1002-bse-3788.md
+opened	yes
+reads	narrative	hard	Rohit Kumar Singh and Heena Thanki (2024)
+
+file	uploads/SYN6004AA/abstract-10-1002-bse-70794.md
+opened	yes
+reads	narrative	hard	Olivia Finnerty and Graham Heaslip and Simon Stephens and Roisin M. Lyons and George Onofrei (2026)
+
+file	uploads/SYN6004AA/abstract-10-1002-csr-207.md
+opened	yes
+reads	narrative	hard	Stefan Gold and Stefan A. Seuring and Philip Beske (2010)
+
+file	uploads/SYN6004AA/abstract-10-1002-smj-2189.md
+opened	yes
+reads	narrative	hard	Sánchez and Luiz F. Mesquita and Roberto S. Vassolo (2013)
+
+file	uploads/SYN6004AA/abstract-10-1002-smj-2422.md
+opened	yes
+reads	narrative	hard	Vassiliki C. Bamiatzi and Konstantinos Bozos and Salih Tamer Cavusgil and G. Tomas M. Hult (2015)
+
+file	uploads/SYN6004AA/abstract-10-1002-smj-3265.md
+opened	yes
+reads	narrative	hard	Caroline Flammer and Ioannis Ioannou (2021)
+
+file	uploads/SYN6004AA/abstract-10-1007-s11356-022-22483-1.md
+opened	yes
+reads	narrative	hard	Guoli Pu and Shuting Li and Ju Bai (2022)
+
+file	uploads/SYN6004AA/abstract-10-1016-j-actpsy-2026-107894.md
+opened	yes
+reads	narrative	hard	Chia-Hung Hsieh (2026)
+
+file	uploads/SYN6004AA/abstract-10-1016-j-ijresmar-2004-05-002.md
+opened	yes
+reads	narrative	hard	Raji Srinivasan and Arvind Rangaswamy and Gary L. Lilien (2005)
+
+file	uploads/SYN6004AA/abstract-10-1016-j-jbusres-2020-07-042.md
+opened	yes
+reads	narrative	hard	Claudio Ramos Conti and Rafael Burstein Goldszmidt and Flávio Carvalho de Vasconcelos (2020)
+
+file	uploads/SYN6004AA/abstract-10-1016-j-jclepro-2008-04-020.md
+opened	yes
+reads	narrative	hard	Stefan A. Seuring and Martin Müller (2008)
+
+file	uploads/SYN6004AA/abstract-10-1016-j-jclepro-2017-05-026.md
+opened	yes
+reads	narrative	hard	A. Rajeev and Rupesh Kumar Pati and Sidhartha S. Padhi and Kannan Govindan (2017)
+
+file	uploads/SYN6004AA/abstract-10-1016-j-jclepro-2018-10-033.md
+opened	yes
+reads	narrative	hard	Esteban Koberg and Annachiara Longoni (2018)
+
+file	uploads/SYN6004AA/abstract-10-1016-j-jclepro-2020-123357.md
+opened	yes
+reads	narrative	hard	Syed Abdul Rehman Khan and Zhang Yu and Hêriş Golpîra and Arshian Sharif and Abbas Mardani (2020)
+misses	bracket	-	(2004–2019)
+
+file	uploads/SYN6004AA/abstract-10-1016-j-lrp-2021-102180.md
+opened	yes
+reads	narrative	hard	Kerry Hudson and Robert E. Morgan (2021)
+
+file	uploads/SYN6004AA/abstract-10-1016-j-pursup-2023-100821.md
+opened	yes
+reads	narrative	hard	Martin Boakye Osei and Θάνος Παπαδόπουλος and Adolf Akwei Acquaye and Teta Stamati (2023)
+
+file	uploads/SYN6004AA/abstract-10-1016-j-spc-2021-04-017.md
+opened	yes
+reads	narrative	hard	Jun Dai and Li Xie and Zhaofang Chu (2021)
+
+file	uploads/SYN6004AA/abstract-10-1016-j-spc-2023-04-015.md
+opened	yes
+reads	narrative	hard	Jinfeng Wang and Lei Zhu and Lijie Feng and Jian Feng (2023)
+
+file	uploads/SYN6004AA/abstract-10-1016-j-tre-2020-101923.md
+opened	yes
+reads	narrative	hard	Kannan Govindan and A. Rajeev and Sidhartha S. Padhi and Rupesh Kumar Pati (2020)
+
+file	uploads/SYN6004AA/abstract-10-1017-s0022109024000942.md
+opened	yes
+reads	narrative	hard	Molina and Matthew A. Serfling (2025)
+
+file	uploads/SYN6004AA/abstract-10-1037-a0035408.md
+opened	yes
+reads	narrative	hard	Youngsang Kim and Robert E. Ployhart (2014)
+
+file	uploads/SYN6004AA/abstract-10-1080-09537287-2020-1796138.md
+opened	yes
+reads	narrative	hard	Stella Despoudi and Grammatoula Papaioannou and Samir Dani (2020)
+
+file	uploads/SYN6004AA/abstract-10-1080-0965254x-2011-581386.md
+opened	yes
+reads	narrative	hard	Lisa O’Malley and Vicky Mary Story and Vicky O'Sullivan (2011)
+
+file	uploads/SYN6004AA/abstract-10-1093-icc-dtz061.md
+opened	yes
+reads	narrative	hard	Fabio Landini (2019)
+
+file	uploads/SYN6004AA/abstract-10-1108-09600030710840859.md
+opened	yes
+reads	narrative	hard	Melissa Markley Rountree and Lenita M. Davis (2007)
+
+file	uploads/SYN6004AA/abstract-10-1108-09600030810882816.md
+opened	yes
+reads	narrative	hard	Craig R. Carter and Dale Stewart Rogers (2008)
+
+file	uploads/SYN6004AA/abstract-10-1108-10878570310483960.md
+opened	yes
+reads	narrative	hard	Keith John Roberts (2003)
+
+file	uploads/SYN6004AA/abstract-10-1108-10878570911001444.md
+opened	yes
+reads	narrative	hard	Martin Reeves and Michael S. Deimler (2009)
+
+file	uploads/SYN6004AA/abstract-10-1108-13598541211258573.md
+opened	yes
+reads	narrative	hard	Alison Ashby and Mike Leat and Melanie Hudson Smith (2012)
+
+file	uploads/SYN6004AA/abstract-10-1108-ijlm-02-2024-0078.md
+opened	yes
+blocks	narrative	-	Marzenna Cichosz and Maria Aluchna and Ewa Sońta-Drączkowska and August Michael Knemeyer (2025)
+
+file	uploads/SYN6004AA/abstract-10-1108-ijlm-07-2023-603.md
+opened	yes
+reads	narrative	hard	Kaliyan Mathiyazhagan and Abhijit Majumdar and Andrea Appolloni (2023)
+reads	bracket	hard	(Ivanov, 2020)
+reads	bracket	hard	(Sarkis et al., 2020)
+reads	narrative	hard	Sarkis et al. (2020)
+reads	bracket	hard	(Majumdar et al., 2020)
+reads	bracket	hard	(Kholaif et al., 2022)
+reads	bracket	hard	(Kumar et al., 2021)
+
+file	uploads/SYN6004AA/abstract-10-1108-ijopm-08-2020-0568.md
+opened	yes
+reads	narrative	hard	Joseph Sarkis (2020)
+
+file	uploads/SYN6004AA/abstract-10-1108-ijopm-12-2021-0759.md
+opened	yes
+reads	narrative	hard	Philipp C. Sauer and Minelle Enéas da Silva and Martin C. Schleper (2022)
+
+file	uploads/SYN6004AA/abstract-10-1108-md-02-2024-0324.md
+opened	yes
+reads	narrative	hard	Roberto S. Vassolo and Tomás H. Reyes and Alejandra Parrao and Benjamin Laker and Marco Antonio Sepúlveda Lasen (2025)
+
+file	uploads/SYN6004AA/abstract-10-1108-scm-02-2015-0046.md
+opened	yes
+reads	narrative	hard	Stefan Gold and Alexander Trautrims and Zoe Trodd (2015)
+
+file	uploads/SYN6004AA/abstract-10-1108-scm-12-2013-0432.md
+opened	yes
+reads	narrative	hard	Philip Beske and Stefan A. Seuring (2014)
+
+file	uploads/SYN6004AA/abstract-10-1111-j-1745-493x-2010-03189-x.md
+opened	yes
+reads	narrative	hard	Carsten Reuter and Kai Dominik Foerstl and Evi Hartmann and Constantin Blome (2010)
+
+file	uploads/SYN6004AA/abstract-10-1111-jbl-12332.md
+opened	yes
+reads	narrative	hard	Alina Marculetiu and Çiğdem Ataseven and Alan W. Mackelprang (2023)
+
+file	uploads/SYN6004AA/abstract-10-1111-jpim-12692.md
+opened	yes
+reads	narrative	hard	Abderaouf Bouguerra and Mathew Hughes and Peter Rodgers and Peter John Stokes and Ekrem Tatoğlu (2023)
+
+file	uploads/SYN6004AA/abstract-10-1111-jscm-12337.md
+opened	yes
+reads	narrative	hard	Mark D. Pagell and Miriam Michiko Wilhelm (2025)
+
+file	uploads/SYN6004AA/abstract-10-13106-jafeb-2020-vol7-no12-397.md
+opened	yes
+reads	narrative	hard	Srikalimah Srikalimah and Ludi Wishnu Wardana and Diana Gusti Ambarwati and Ustadus Sholihin and Rizky Arief Shobirin and Nuraidya Fajariah and Agus Wibowo (2020)
+
+file	uploads/SYN6004AA/abstract-10-15208-beh-2011-4.md
+opened	yes
+reads	narrative	hard	Jonė Kalendienė and Giedrius Miliauskas (2011)
+
+file	uploads/SYN6004AA/abstract-10-21511-ppm-24-3--2026-44.md
+opened	yes
+reads	narrative	hard	Ahmed Ali Atieh Ali and Rany Abu Eitah (2026)
+
+file	uploads/SYN6004AA/abstract-10-31387-oscm0410261.md
+opened	yes
+reads	narrative	hard	Trisha D. Anderson and Zugang Liu and José M. Cruz and Jia Wang (2020)
+
+file	uploads/SYN6004AA/abstract-10-32843-infrastruct51-22.md
+opened	yes
+reads	narrative	hard	Ekaterina Kitrish (2021)
+
+file	uploads/SYN6004AA/abstract-10-3389-fpubh-2022-895482.md
+opened	yes
+reads	narrative	hard	Jianmin Sun and Muddassar Sarfraz and Kausar Fiaz Khawaja and Muhammad Ibrahim Abdullah (2022)
+
+file	uploads/SYN6004AA/abstract-10-3390-su10124399.md
+opened	yes
+reads	narrative	hard	Andreas E. Fousteris and Eleni A. Didaskalou and Markos H. Tsogas and Dimitrios A. Géorgakèllos (2018)
+
+file	uploads/SYN6004AA/abstract-10-3390-su12166300.md
+opened	yes
+reads	narrative	hard	Antonio Xavier Zavala-Alcívar and María-José Verdecho and Juan-José Alfaro-Saíz (2020)
+
+file	uploads/SYN6004AA/abstract-10-3390-su13158132.md
+opened	yes
+reads	narrative	hard	Cecilia Bratt and Robert P. Sroufe and Göran Ingvar Broman (2021)
+
+file	uploads/SYN6004AA/abstract-10-3390-su142114626.md
+opened	yes
+reads	narrative	hard	Xinqiu Zhu and Yenchun Jim Wu (2022)
+
+file	uploads/SYN6004AA/abstract-10-35631-ijemp-724002.md
+opened	yes
+reads	narrative	hard	Nur Zharifah Che Adenan and Roshima Haji Said and Corina Joseph (2024)
+
+file	uploads/SYN6004AA/abstract-10-4018-ijbsa-2020010104.md
+opened	yes
+reads	narrative	hard	Pratap Chandra Mandal (2019)
+
+file	uploads/SYN6004AA/abstract-10-51594-estj-v4i3-546.md
+opened	yes
+reads	narrative	hard	Casandra Okogwu and Mercy Odochi Agho and Mojisola Abimbola Adeyinka and Bukola A. Odulaja and Nsisong Louis Eyo-Udo and Chibuike Daraojimba and Adeyinka Alex Banso (2023)
+
+file	uploads/SYN6004AA/abstract-10-5465-ambpp-2017-13510abstract.md
+opened	yes
+reads	narrative	hard	Roberto S. Vassolo and Tomás H. Reyes and Marco Antonio Sepúlveda Lasen and Joaquin Trucco (2017)
+
+file	uploads/SYN6004AA/abstract-10-5465-amproc-2023-314bp.md
+opened	yes
+reads	narrative	hard	Roberto S. Vassolo and Tomás H. Reyes and Alejandra Parrao (2023)
+
+file	uploads/SYN6004AA/abstract-10-5539-ijbm-v21n5p1.md
+opened	yes
+reads	narrative	hard	Junbi Dong (2026)
+
+file	uploads/SYN6004AA/abstract-10-5539-ijef-v7n9p287.md
+opened	yes
+reads	narrative	hard	Salem Ahmad Alrhaimi (2015)
+
+file	uploads/SYN6004AA/abstract-10-5539-jms-v9n1p119.md
+opened	yes
+reads	narrative	hard	Charles Baah and Zhihong Jin (2019)
+
+file	uploads/SYN6004AA/abstract-10-5755-j01-eis-0-3-25746.md
+opened	yes
+reads	narrative	possible	Author (2009)
+
+file	uploads/SYN6004AA/abstract-10-63163-jpehss-v3i1-187.md
+opened	yes
+reads	narrative	hard	Rabia Jamayat and Anees Shehzad and Aliza Tabassam (2025)
+
+file	uploads/SYN6004AA/abstract-10-70693-itphss-v1i1-133.md
+opened	yes
+reads	narrative	hard	Tingyu Liu and Hazrita Ab Rahim and Zhihua Li (2024)
+
+file	uploads/SYN6004AA/abstract-10-7433-s98-2015-19.md
+opened	yes
+reads	narrative	hard	Enrico Massaroni and Alessandra Cozzolino and Ewa Wankowicz (2018)
+
+file	uploads/SYN6004AA/abstract-10-7764-tesisuc-ing-62471.md
+opened	yes
+reads	narrative	hard	Consuelo Gamé (2021)
+
+file	uploads/SYN6004AA/abstract-hit-16.md
+opened	yes
+reads	narrative	hard	Romain Lévy (2008)
+
+file	uploads/SYN6004AA/abstract-hit-17.md
+opened	yes
+reads	narrative	hard	Sophie Dubreuil (2014)
+
+file	uploads/SYN6004AA/abstract-hit-19.md
+opened	yes
+reads	narrative	hard	Ashley Barrington and Laura Allegue Lara (2020)
+
+file	uploads/SYN6004AA/abstract-hit-71.md
+opened	yes
+reads	narrative	hard	Richard F. C. Dobbs and Tomas Karakolev and Francis Malige (2002)
+misses	bracket	-	(1982-99)
+
+file	uploads/SYN6004AA/abstract-hit-77.md
+opened	yes
+reads	narrative	hard	Mark S. Foster and Shamalan Soobiah (2008)
+
+file	uploads/SYN6004AA/abstract-hit-8.md
+opened	yes
+reads	narrative	hard	Sangyoon Lee (2005)
+
+file	uploads/SYN6004AA/abstract-hit-84.md
+opened	yes
+reads	narrative	hard	Jaideep G. Motwani and Norman Christopher (2014)
