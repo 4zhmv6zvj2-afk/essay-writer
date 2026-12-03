@@ -866,10 +866,6 @@ def _save_stage(
     print(f"wrote {path}", flush=True)
 
 
-def _word_xml(name: str) -> bool:
-    return name.startswith("word/") and name.endswith(".xml")
-
-
 def _word_parser() -> etree.XMLParser:
     return etree.XMLParser(
         resolve_entities=False,
@@ -1071,7 +1067,7 @@ def _docx_plain(path: Path) -> str | None:
                 text, _encoding = opened
                 chunks.append(text)
                 chunks.append(html.unescape(text))
-                if _word_xml(info.filename):
+                if _text_part(info.filename):
                     chunks.append(_word_character_data(data))
             return "\n".join(chunks)
     except Exception:
@@ -1087,7 +1083,7 @@ def _strip_part(name: str, data: bytes, needles: list[str], student: Path) -> by
             data = data.replace(form, b"")
         return data
     text, encoding = opened
-    if _word_xml(name):
+    if _text_part(name):
         updated = _rewrite_word_part(data, needles, student, encoding)
         if updated is not None:
             return updated

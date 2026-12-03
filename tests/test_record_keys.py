@@ -662,6 +662,105 @@ def test_a_split_across_any_text_element_does_not_keep_a_search_key(tmp_path):
             assert leaks == ["CONSENSUS_API_KEY"]
 
 
+def _store_part(path: Path, name: str, payload: bytes, drop: str | None = None) -> None:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(path) as source, zipfile.ZipFile(buffer, "w") as copied:
+        written = False
+        for info in source.infolist():
+            if info.filename == drop:
+                continue
+            if info.filename == name:
+                copied.writestr(info, payload)
+                written = True
+                continue
+            copied.writestr(info, source.read(info.filename))
+        if not written:
+            copied.writestr(name, payload)
+    path.write_bytes(buffer.getvalue())
+
+
+def _plant_split_part(path: Path, part: str) -> None:
+    left, right = _VALUE[:-2], _VALUE[-2:]
+    if part == "docProps/core.xml":
+        with zipfile.ZipFile(path) as archive:
+            xml = archive.read(part).decode("utf-8")
+        xml = xml.replace(
+            "<dc:title/><dc:subject/>",
+            f"<dc:title>{left}</dc:title><dc:subject>{right}</dc:subject>",
+            1,
+        )
+        _store_part(path, part, xml.encode())
+        return
+    if part == "docProps/app.xml":
+        with zipfile.ZipFile(path) as archive:
+            xml = archive.read(part).decode("utf-8")
+        xml = xml.replace(
+            "<Manager/>\n  <Company/>",
+            f"<Company>{left}</Company><Manager>{right}</Manager>",
+            1,
+        )
+        _store_part(path, part, xml.encode())
+        return
+    if part == "customXml/item1.xml":
+        payload = (
+            "<?xml version='1.0' encoding='UTF-8' standalone='yes'?>"
+            '<root xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            f"<w:t>{left}</w:t><w:t>{right}</w:t></root>"
+        )
+        _store_part(path, part, payload.encode())
+        return
+    if part == "word/_rels/document.xml.rels":
+        with zipfile.ZipFile(path) as archive:
+            xml = archive.read(part).decode("utf-8")
+        xml = xml.replace(
+            "</Relationships>",
+            f'<Relationship Id="rIdLeft">{left}</Relationship>'
+            f'<Relationship Id="rIdRight">{right}</Relationship></Relationships>',
+            1,
+        )
+        _store_part(path, part, xml.encode())
+        return
+    if part == "word/document.XML":
+        with zipfile.ZipFile(path) as archive:
+            xml = archive.read("word/document.xml").decode("utf-8")
+        xml = xml.replace(
+            "<w:r><w:t>a plain note</w:t></w:r>",
+            f"<w:r><w:t>{left}</w:t></w:r><w:r><w:t>{right}</w:t></w:r>",
+            1,
+        )
+        _store_part(path, part, xml.encode(), drop="word/document.xml")
+        return
+    raise AssertionError(part)
+
+
+def test_a_split_in_any_text_part_does_not_keep_a_search_key(tmp_path):
+    parts = (
+        "docProps/core.xml",
+        "docProps/app.xml",
+        "customXml/item1.xml",
+        "word/_rels/document.xml.rels",
+        "word/document.XML",
+    )
+    kept: list[str] = []
+    for part in parts:
+        for encoding in ("utf-8", "utf-16"):
+            root = tmp_path / part.replace("/", "-") / encoding
+            student, source, leaks = _word_copy(root, "draft.docx")
+            _plant_split_part(source, part)
+            if encoding != "utf-8":
+                _recode_part(source, part, encoding)
+            dest = root / "out"
+            problem = record_run._copy_tree(student, dest, {"CONSENSUS_API_KEY": _VALUE}, leaks)
+            saved = dest / "Essay-writer" / "course" / "output" / "draft.docx"
+            joined = ""
+            if saved.is_file():
+                with zipfile.ZipFile(saved) as archive:
+                    joined = _character_data(archive.read(part))
+            if problem is not None or _VALUE in joined or leaks != ["CONSENSUS_API_KEY"]:
+                kept.append(f"{part} {encoding}")
+    assert kept == []
+
+
 def _assert_saved_text_lost(saved: Path, leaks: list[str], *, paragraphs: bool) -> None:
     assert saved.is_file()
     with zipfile.ZipFile(saved) as archive:
