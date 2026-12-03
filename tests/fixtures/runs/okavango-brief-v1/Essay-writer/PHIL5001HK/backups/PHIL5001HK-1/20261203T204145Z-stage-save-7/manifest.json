@@ -1,0 +1,16 @@
+{
+  "essay_id": "PHIL5001HK-1",
+  "snapshot_id": "20261203T204145Z-stage-save-7",
+  "reason": "stage-save",
+  "stage": "7",
+  "created_at": "2026-12-03T20:41:45+00:00",
+  "pack": "pack.json",
+  "annotation_report": null,
+  "reviews": [
+    "reviews/A-strategic-environmental-water-rights-market-for-Colorado-River-reallocation.md",
+    "reviews/Biocultural-Ethics-for-Human-River-Biosphere-Co-Inhabitation.md",
+    "reviews/Community-perceptions-of-environmental-water-a-review.md",
+    "reviews/The-Allocation-of-Riparian-Water-Rights.md",
+    "reviews/Water-Allocation-Using-the-Bankruptcy-Model-A-Case-Study-of-the-Missouri-River.md"
+  ]
+}

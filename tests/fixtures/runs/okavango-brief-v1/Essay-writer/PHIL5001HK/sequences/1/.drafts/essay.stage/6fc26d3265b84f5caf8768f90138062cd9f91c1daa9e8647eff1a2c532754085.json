@@ -1,0 +1,15 @@
+{
+  "tool": "essay.stage",
+  "essay_id": "PHIL5001HK-1",
+  "digest": "6fc26d3265b84f5caf8768f90138062cd9f91c1daa9e8647eff1a2c532754085",
+  "payload": {
+    "essay_id": "PHIL5001HK-1",
+    "stage": "10",
+    "look": "No mark scheme is on this module.\nFormat: essay.\nQuestion: Whose interests count when a river's water is allocated?\n\nBasics, recorded for the tracking note. No mark scheme was filed, so nothing is scored from a table. The brief names an essay. The question, in the brief's words, is whose interests count when a river's water is allocated. Length is 2000 words, plus or minus 10%, so 1800 to 2200 words. One named case only: the Colorado River, from the allow-list of the Okavango Delta, the Aral Sea, or the Colorado River. No database is named. The brief names no due date, no late penalty, no place the work goes, and no recipient. No cover sheet is required, and the brief names no font, no sections, and no word split.\n\nThe finished essay is written as a final Word file under a new name, kept in this chat, and this step does not submit it."
+  },
+  "fingerprint": {
+    "stage": "10"
+  },
+  "created_at": "2026-12-03T20:56:49+00:00",
+  "written_ns": 1796331409056906286
+}

@@ -1,4 +1,4 @@
-grok --version: grok 2.0.6 (945b2101f8a1, public 1.0.97) [unified]
+grok --version: grok 2.0.9 (a43f92cc35ed, public 1.0.100) [unified]
 mcp sources: (none)
 grok-4.7 with --effort accepted: yes
 grok-4.7-high accepted: yes
