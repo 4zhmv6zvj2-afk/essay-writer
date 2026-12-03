@@ -1,0 +1,13 @@
+file	first-draft-broken-v1.md
+opened	yes
+reads	narrative	hard	Pell, Quinn and Ash (2006)
+reads	narrative	hard	Keel, Binder, Lumen and Marlow (2014)
+reads	narrative	hard	Alden, Hopper and Quay (2024)
+reads	narrative	hard	North, South and Tide (2020)
+reads	narrative	hard	Pell, Quinn and Ash (2006)
+reads	narrative	hard	Keel, Binder, Lumen and Marlow (2014)
+reads	narrative	hard	Keel, Binder, Lumen and Marlow (2014)
+reads	narrative	hard	Alden, Hopper and Quay (2024)
+reads	narrative	hard	North, South and Tide (2020)
+reads	narrative	hard	Alden, Hopper and Quay (2024)
+reads	narrative	hard	North, South and Tide (2020)
