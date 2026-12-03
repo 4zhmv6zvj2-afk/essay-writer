@@ -1026,17 +1026,28 @@ def _draft_reference_lines(essay_id: str, text: str) -> list[str]:
     return lines
 
 
+def _pack_accepts_length(pack: object) -> bool:
+    return isinstance(pack, dict) and pack.get("word_count_acknowledged") is True
+
+
 def _host_accepted_length(essay_id: str) -> bool:
-    """Whether the host already accepted this length on a validated pack.
+    """Whether the host already accepted this length on a pack sent to validate.
 
     A stored pack carries that field on the pack. A pack built from the saved
-    final draft reads the same field from the pack the host sent through
-    essay.pack.validate. This door does not set the field and does not store it.
+    final draft reads the same field from the latest pack the host sent through
+    essay.pack.validate, including a call that did not store. This door does
+    not set the field and does not store it.
     """
+    from essay_writer.confirm import latest_draft
     from essay_writer.pack_backup import _durable_pack
+    from essay_writer.validate import TOOL as VALIDATE_TOOL
 
-    host = _durable_pack(essay_id)
-    return isinstance(host, dict) and host.get("word_count_acknowledged") is True
+    record = latest_draft(essay_id, VALIDATE_TOOL)
+    if isinstance(record, dict):
+        payload = record.get("payload")
+        pack = payload.get("pack") if isinstance(payload, dict) else None
+        return _pack_accepts_length(pack)
+    return _pack_accepts_length(_durable_pack(essay_id))
 
 
 def _pack_from_saved_draft(essay_id: str) -> dict[str, Any] | None:

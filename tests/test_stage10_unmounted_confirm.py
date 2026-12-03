@@ -89,6 +89,19 @@ def _host_validate(seq: str, body: str, *, accepted: bool) -> None:
     assert load_state(seq).get("saved_pack") is None
 
 
+def _host_validate_unstored(seq: str, body: str, *, accepted: bool) -> None:
+    """The host sends the pack, and another gate keeps that validate from storing."""
+    pack = _host_pack(seq, body, accepted=accepted)
+    pack["sources"] = [source(ESSAY)]
+    checked = essay_pack_validate(seq, pack, "draft")
+    assert checked.get("ok") is False, checked
+    assert checked.get("stored") is not True, checked
+    assert checked.get("refused") not in (None, "word-count"), checked
+    assert "accept this length" not in str(checked.get("reason") or "")
+    assert load_state(seq).get(_ACCEPTED) is not True
+    assert load_state(seq).get("saved_pack") is None
+
+
 def _park(seq: str) -> None:
     pointer = load_pointer(seq)
     pointer["current"] = "10"
@@ -211,6 +224,45 @@ def test_host_accepted_length_writes_the_unmounted_draft(workspace, monkeypatch)
     assert load_state(seq).get(_ACCEPTED) is not True
     assert load_state(seq).get("saved_pack") is None
     assert load_pointer(seq)["closed"] is True
+
+
+def test_unstored_host_validate_still_writes_the_unmounted_draft(workspace, monkeypatch):
+    """An accepted length still counts when validate does not store the pack."""
+    look = _over_band()
+    seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
+    _host_validate_unstored(seq, look, accepted=True)
+    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    assert saved["ok"] is True, saved
+    assert saved["wrote"] is True
+    assert saved["stored"] is True
+    assert saved.get("refused") != "word-count"
+    essay = work_dir(seq) / "output" / f"{seq}.docx"
+    assert essay.is_file()
+    assert "narrow strait" in _text(essay)
+    assert not (workspace / "Documents").exists()
+    assert _ACCEPTED not in _student_lines(saved)
+    assert load_state(seq).get(_ACCEPTED) is not True
+    assert load_state(seq).get("saved_pack") is None
+    assert load_pointer(seq)["closed"] is True
+
+
+def test_unstored_validate_without_acceptance_still_blocks(workspace, monkeypatch):
+    """The same unstored validate without an accepted length still stops on word count."""
+    look = _over_band()
+    seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
+    _host_validate_unstored(seq, look, accepted=False)
+    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    assert saved["ok"] is False, saved
+    assert saved["wrote"] is False
+    assert saved["stored"] is False
+    assert saved.get("refused") == "word-count"
+    assert not (work_dir(seq) / "output" / f"{seq}.docx").is_file()
+    spoken = _student_lines(saved)
+    assert "Shorten it, or tell me you accept this length." in spoken
+    assert _ACCEPTED not in spoken
+    assert load_state(seq).get(_ACCEPTED) is not True
+    assert load_state(seq).get("saved_pack") is None
+    assert not (workspace / "Documents").exists()
 
 
 def test_unaccepted_length_still_blocks_the_unmounted_draft(workspace, monkeypatch):
