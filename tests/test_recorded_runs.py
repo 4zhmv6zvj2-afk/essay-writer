@@ -99,9 +99,13 @@ def test_okavango_reached_stage_10_without_a_final_word_file() -> None:
     assert "5" in pointer["saved"]
     assert "9" in pointer["saved"]
     assert "10" not in pointer["saved"]
-    note5 = (folder / "Essay-writer/PHIL5001HK/sequences/1/tracking/5.md").read_text(encoding="utf-8")
+    note5 = (folder / "Essay-writer/PHIL5001HK/sequences/1/tracking/5.md").read_text(
+        encoding="utf-8"
+    )
     assert "\nStatus: final\n" in note5
-    note10 = (folder / "Essay-writer/PHIL5001HK/sequences/1/tracking/10.md").read_text(encoding="utf-8")
+    note10 = (folder / "Essay-writer/PHIL5001HK/sequences/1/tracking/10.md").read_text(
+        encoding="utf-8"
+    )
     assert "\nStatus: draft\n" in note10
     stage10 = _read_json(folder / "stages" / "10.json")
     assert stage10["exit_code"] == 0
