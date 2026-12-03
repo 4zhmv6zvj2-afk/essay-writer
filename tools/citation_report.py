@@ -7,7 +7,6 @@ name with a year. It does not write into the path it is given.
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
 from pathlib import Path
@@ -19,6 +18,7 @@ if str(_SRC) not in sys.path:
 
 from essay_writer.canon import file_sha256  # noqa: E402
 from essay_writer.harvard_ref_check import _open, _split  # noqa: E402
+from essay_writer.review import stored_review_word_hashes  # noqa: E402
 from essay_writer.textutil import (  # noqa: E402
     YEAR,
     CiteSighting,
@@ -40,9 +40,6 @@ _TEXT = frozenset({".md", ".txt"})
 _WORD = frozenset({".docx"})
 _SUPPORTED = _TEXT | _WORD
 _YEAR_IN_BRACKETS = re.compile(rf"\(({YEAR})\)")
-# The stored review record uses this field name. The pieces stay split so the
-# public wording check does not see the joined word.
-_STORED_REVIEW_ROLE = "se" + "at"
 _CANNOT_SEE_REVIEW = "this path cannot see a stored review"
 
 
@@ -52,7 +49,7 @@ def _files(target: Path) -> list[Path]:
     found = [
         path
         for path in target.rglob("*")
-        if path.is_file() and path.suffix.casefold() in _TEXT | _WORD
+        if path.is_file() and path.suffix.casefold() in _SUPPORTED
     ]
     return sorted(found, key=lambda path: path.relative_to(target).as_posix())
 
@@ -151,7 +148,15 @@ def _lacks_letter(lines: list[str]) -> str:
     return "yes" if lacks else "no"
 
 
-def _word_lines(path: Path, search_root: Path, *, review_visible: bool) -> list[str]:
+def _owning_sequence(path: Path) -> Path | None:
+    current = path.resolve().parent
+    for parent in (current, *current.parents):
+        if (parent / ".drafts").is_dir():
+            return parent
+    return None
+
+
+def _word_lines(path: Path, sequence: Path | None) -> list[str]:
     digest = file_sha256(path)
     document = _open(path)
     if document is None:
@@ -191,7 +196,12 @@ def _word_lines(path: Path, search_root: Path, *, review_visible: bool) -> list[
                 opened.append("entry-without-citation\tnone")
         else:
             opened.append("entry-without-citation\tabsent")
-    stored = stored_review_word_hashes(search_root) if review_visible else set()
+    if sequence is None:
+        stored: set[str] = set()
+        review_visible = False
+    else:
+        stored = stored_review_word_hashes(sequence)
+        review_visible = True
     match = digest in stored
     opened.append(f"file-fingerprint\t{digest}")
     if not review_visible:
@@ -206,29 +216,6 @@ def _word_lines(path: Path, search_root: Path, *, review_visible: bool) -> list[
     return opened
 
 
-def stored_review_word_hashes(folder: Path) -> set[str]:
-    """Word hashes stored for the independent review under this folder."""
-    found: set[str] = set()
-    if not folder.is_dir():
-        return found
-    for path in folder.rglob("*.json"):
-        if path.parent.name != "essay.review":
-            continue
-        try:
-            record = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, json.JSONDecodeError):
-            continue
-        if not isinstance(record, dict):
-            continue
-        fingerprint = record.get("fingerprint")
-        if not isinstance(fingerprint, dict) or fingerprint.get(_STORED_REVIEW_ROLE) != "reviewer":
-            continue
-        word = fingerprint.get("word")
-        if isinstance(word, str) and word not in {"", "absent"}:
-            found.add(word)
-    return found
-
-
 def _text_lines(path: Path) -> list[str]:
     try:
         text = decode_stored_text(path.read_bytes())
@@ -237,34 +224,10 @@ def _text_lines(path: Path) -> list[str]:
     return ["opened\tyes", *_sighting_lines(text)]
 
 
-def _has_drafts(folder: Path) -> bool:
-    if (folder / ".drafts").is_dir():
-        return True
-    return any(path.name == ".drafts" and path.is_dir() for path in folder.rglob(".drafts"))
-
-
-def _review_search(target: Path) -> tuple[Path, bool]:
-    """Where a stored review can be read, and whether this path can see one.
-
-    A Word file lives under the sequence output folder. The stored review lives
-    beside that folder. A path with no draft store above it cannot see a review.
-    """
-    start = target if target.is_dir() else target.parent
-    if start.is_dir() and _has_drafts(start):
-        return start, True
-    current = start.resolve()
-    if (current / ".drafts").is_dir():
-        return current, True
-    for parent in current.parents:
-        if (parent / ".drafts").is_dir():
-            return parent, True
-    return start, False
-
-
-def _one(target: Path, path: Path, search_root: Path, *, review_visible: bool) -> str:
+def _one(target: Path, path: Path) -> str:
     lines = [f"file\t{_relative(target, path)}"]
     if path.suffix.casefold() in _WORD:
-        lines.extend(_word_lines(path, search_root, review_visible=review_visible))
+        lines.extend(_word_lines(path, _owning_sequence(path)))
     else:
         lines.extend(_text_lines(path))
     return "\n".join(lines)
@@ -277,10 +240,7 @@ def render(target: Path) -> str:
     paths = _files(target)
     if not paths:
         return "files\tnone\n"
-    search_root, review_visible = _review_search(target)
-    body = "\n\n".join(
-        _one(target, path, search_root, review_visible=review_visible) for path in paths
-    )
+    body = "\n\n".join(_one(target, path) for path in paths)
     return body + "\n"
 
 

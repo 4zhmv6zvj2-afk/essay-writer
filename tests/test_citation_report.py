@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import hashlib
 import importlib.util
-import json
 import os
 from pathlib import Path
 
 from docx import Document
 from test_source_floor import _DENY, _grams
 
+from essay_writer.paths import essay_dir, work_dir
+from essay_writer.projects import essay_sequence_new
+from essay_writer.review import essay_review, record_review_word, stored_review_word_hashes
 from essay_writer.textutil import CitationRecord, CiteSighting, citation_records, cite_sightings
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -80,26 +83,6 @@ def test_the_reader_reads_blocks_or_misses_each_year_shape():
     assert not any(row.surface == "(1948)" for row in rows)
 
 
-def _review_record(word: str) -> dict[str, object]:
-    role = "se" + "at"
-    return {
-        "tool": "essay.review",
-        "fingerprint": {
-            "stage": "6",
-            "verdict": "PASS",
-            role: "reviewer",
-            "word": word,
-            "places": [],
-        },
-    }
-
-
-def _store_review(sequence: Path, word: str) -> None:
-    draft = sequence / ".drafts" / "essay.review"
-    draft.mkdir(parents=True)
-    (draft / "card.json").write_text(json.dumps(_review_record(word)), encoding="utf-8")
-
-
 def _save_docx(path: Path, paragraphs: list[str]) -> None:
     document = Document()
     for paragraph in paragraphs:
@@ -121,7 +104,7 @@ def _word(folder: Path, stored: str | None) -> Path:
     document.add_paragraph("Jones, A. (2019) 'Other'.")
     document.save(path)
     if stored is not None:
-        _store_review(folder, stored)
+        record_review_word(folder, stored)
     return path
 
 
@@ -146,13 +129,9 @@ def test_a_word_file_reports_the_reference_list_and_the_stored_fingerprint(tmp_p
 
     matched = tmp_path / "matched"
     matched.mkdir()
-    _word(matched, digest)
-    # The saved copy has its own bytes. Store that copy's fingerprint.
-    saved = citation_report.file_sha256(matched / "essay.docx")
-    record_path = matched / ".drafts" / "essay.review" / "card.json"
-    record = json.loads(record_path.read_text(encoding="utf-8"))
-    record["fingerprint"]["word"] = saved
-    record_path.write_text(json.dumps(record), encoding="utf-8")
+    copied = _word(matched, None)
+    saved = citation_report.file_sha256(copied)
+    record_review_word(matched, saved)
     matched_report = citation_report.render(matched)
     assert f"stored-review-fingerprint\t{saved}" in matched_report
     assert "fingerprint-match\tyes" in matched_report
@@ -200,7 +179,7 @@ def test_the_word_file_and_its_output_folder_find_the_stored_review(tmp_path):
         ["One corridor moved (Smith, 2020).", "References", "Smith, J. (2020) 'First title'."],
     )
     digest = citation_report.file_sha256(path)
-    _store_review(sequence, digest)
+    record_review_word(sequence, digest)
     for target in (path, output):
         report = citation_report.render(target)
         assert f"stored-review-fingerprint\t{digest}" in report
@@ -233,7 +212,7 @@ def test_a_different_stored_fingerprint_is_shown(tmp_path):
     path = sequence / "output" / "essay.docx"
     _save_docx(path, ["One corridor moved (Smith, 2020)."])
     stored = "a" * 64
-    _store_review(sequence, stored)
+    record_review_word(sequence, stored)
     report = citation_report.render(path)
     assert f"file-fingerprint\t{citation_report.file_sha256(path)}" in report
     assert f"stored-review-fingerprint\t{stored}" in report
@@ -248,6 +227,7 @@ def test_a_page_locator_is_read_the_same_way_as_the_reference_check(tmp_path):
         path,
         [
             "The corridor moved (Smith, 2020, pp. 3-4).",
+            "A later note (Smith, 2020, p. 3).",
             "References",
             "Smith, J. (2020) 'First title'.",
         ],
@@ -255,6 +235,7 @@ def test_a_page_locator_is_read_the_same_way_as_the_reference_check(tmp_path):
     report = citation_report.render(path)
     assert "reads\tbracket\thard\t(Smith, 2020)" in report
     assert "misses\tbracket\t-\t(Smith, 2020, pp. 3-4)" not in report
+    assert "misses\tbracket\t-\t(Smith, 2020, p. 3)" not in report
     assert "entry-without-citation\tnone" in report
 
 
@@ -324,15 +305,80 @@ def test_sighting_fields_are_the_ones_the_report_reads():
     ]
 
 
+def _folded_text(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        parts: list[str] = []
+        for value in node.values:
+            if not isinstance(value, ast.Constant) or not isinstance(value.value, str):
+                return None
+            parts.append(value.value)
+        return "".join(parts)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _folded_text(node.left)
+        right = _folded_text(node.right)
+        if left is None or right is None:
+            return None
+        return left + right
+    return None
+
+
+def _public_wording_grams(*texts: str) -> set[str]:
+    grams: set[str] = set()
+    for text in texts:
+        grams.update(_grams(text))
+        for node in ast.walk(ast.parse(text)):
+            folded = _folded_text(node)
+            if folded:
+                grams.update(_grams(folded))
+    return grams
+
+
 def test_the_report_keeps_public_wording():
     """The report and this test stay inside the existing public-wording list."""
-    parts = [
+    grams = _public_wording_grams(
         Path(citation_report.__file__).read_text(encoding="utf-8"),
         Path(__file__).read_text(encoding="utf-8"),
-    ]
-    grams: set[str] = set()
-    for part in parts:
-        grams.update(_grams(part))
+    )
+    for value in vars(citation_report).values():
+        if isinstance(value, str):
+            grams.update(_grams(value))
     digests = {hashlib.sha256(gram.encode()).hexdigest() for gram in grams}
     leaked = [opaque for opaque, digest in _DENY.items() if digest in digests]
     assert leaked == []
+
+
+def test_a_sibling_sequence_fingerprint_stays_on_its_own_file(workspace):
+    """A module with two sequences reports each Word file from its own sequence."""
+    module = "MOD1004AA"
+    essay_sequence_new(module, "draft")
+    first = essay_sequence_new(module, "confirm")["sequence_id"]
+    essay_sequence_new(module, "draft")
+    second = essay_sequence_new(module, "confirm")["sequence_id"]
+    sentences = {
+        first: "One corridor moved (Smith, 2020).",
+        second: "Another corridor moved (Jones, 2019).",
+    }
+    for essay_id, sentence in sentences.items():
+        path = work_dir(essay_id) / "output" / f"{essay_id}.docx"
+        _save_docx(path, [sentence])
+        stored = essay_review(essay_id, "6", "FAIL", "draft")
+        assert stored.get("ok") is True
+        _save_docx(path, [f"{sentence} Revised."])
+    own = {
+        first: stored_review_word_hashes(work_dir(first)).pop(),
+        second: stored_review_word_hashes(work_dir(second)).pop(),
+    }
+    report = citation_report.render(essay_dir(module))
+    sections = {
+        block.splitlines()[0]: block for block in report.strip().split("\n\n") if block.strip()
+    }
+    first_section = sections[f"file\tsequences/1/output/{first}.docx"]
+    second_section = sections[f"file\tsequences/2/output/{second}.docx"]
+    assert f"stored-review-fingerprint\t{own[first]}" in first_section
+    assert own[second] not in first_section
+    assert f"stored-review-fingerprint\t{own[second]}" in second_section
+    assert own[first] not in second_section
+    assert "fingerprint-match\tno" in first_section
+    assert "fingerprint-match\tno" in second_section
