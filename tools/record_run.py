@@ -86,9 +86,6 @@ _BEARER = re.compile(r"(?i)Bearer\s+\S+")
 _ASSIGN = re.compile(r"export\s+ESSAY_WRITER_[A-Z0-9_]+|ESSAY_WRITER_[A-Z0-9_]+\s*=")
 _SHELL = re.compile(r"python3?\s+-m\s+essay_writer|(?:^|[\s\"'])src/")
 _SESSION_IN_USE = re.compile(r"Session ID \S+ is already in use\.")
-_WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-_WORD_TEXT = ("t", "delText", "instrText")
-_WORD_TEXT_TAGS = tuple(f"{{{_WORD_NS}}}{name}" for name in _WORD_TEXT)
 _XML_ENCODING = {
     "utf-8": "UTF-8",
     "utf-16": "UTF-16",
@@ -888,13 +885,11 @@ def _word_slots(root: etree._Element) -> list[tuple[etree._Element, str]]:
     slots: list[tuple[etree._Element, str]] = []
 
     def walk(el: etree._Element) -> None:
-        tag = el.tag if isinstance(el.tag, str) else ""
-        if tag in _WORD_TEXT_TAGS:
+        if isinstance(el.tag, str):
             slots.append((el, "text"))
         for child in el:
             walk(child)
-            if tag in _WORD_TEXT_TAGS:
-                slots.append((child, "tail"))
+            slots.append((child, "tail"))
 
     walk(root)
     return slots

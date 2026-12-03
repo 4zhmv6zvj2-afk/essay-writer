@@ -475,15 +475,30 @@ def _joined_runs(data: bytes) -> str:
     )
 
 
-_WORD_TEXT_INNER = re.compile(
-    r"<([A-Za-z_][\w.-]*:)(?:t|delText|instrText)\b[^>]*>(.*?)</\1(?:t|delText|instrText)>",
-    re.DOTALL,
-)
+def _character_data(data: bytes) -> str:
+    parser = etree.XMLParser(
+        resolve_entities=False,
+        no_network=True,
+        load_dtd=False,
+        remove_comments=False,
+        huge_tree=False,
+    )
+    root = etree.fromstring(data, parser)
+    pieces: list[str] = []
+
+    def walk(el: etree._Element) -> None:
+        if isinstance(el.tag, str):
+            pieces.append(el.text or "")
+        for child in el:
+            walk(child)
+            pieces.append(child.tail or "")
+
+    walk(root)
+    return "".join(pieces)
 
 
 def _joined_word_text(data: bytes) -> str:
-    xml = _decoded_xml(data)
-    return "".join(html.unescape(match.group(2)) for match in _WORD_TEXT_INNER.finditer(xml))
+    return _character_data(data)
 
 
 def _write_document(path: Path, xml: str) -> None:
@@ -566,30 +581,85 @@ def _saved_document(tmp_path: Path, kind: str, encoding: str) -> tuple[Path, lis
     return dest / "Essay-writer" / "course" / "output" / "draft.docx", leaks
 
 
-def _character_data(data: bytes) -> str:
-    parser = etree.XMLParser(
-        resolve_entities=False,
-        no_network=True,
-        load_dtd=False,
-        remove_comments=False,
-        huge_tree=False,
+def _text_markup(name: str, text: str) -> str:
+    if name == "t":
+        return f"<w:r><w:t>{text}</w:t></w:r>"
+    if name == "delText":
+        return (
+            '<w:del w:id="1" w:author="A" w:date="2020-01-01T00:00:00Z">'
+            f"<w:r><w:delText>{text}</w:delText></w:r></w:del>"
+        )
+    if name == "instrText":
+        return f"<w:r><w:instrText>{text}</w:instrText></w:r>"
+    if name == "delInstrText":
+        return (
+            '<w:del w:id="2" w:author="A" w:date="2020-01-01T00:00:00Z">'
+            f"<w:r><w:delInstrText>{text}</w:delInstrText></w:r></w:del>"
+        )
+    if name == "fldData":
+        return f'<w:r><w:fldChar w:fldCharType="begin"/><w:fldData>{text}</w:fldData></w:r>'
+    if name == "m:t":
+        return f"<m:oMath><m:r><m:t>{text}</m:t></m:r></m:oMath>"
+    raise AssertionError(name)
+
+
+def _plant_pair(path: Path, left_kind: str, right_kind: str) -> None:
+    left, right = _VALUE[:-2], _VALUE[-2:]
+    with zipfile.ZipFile(path) as archive:
+        xml = archive.read("word/document.xml").decode("utf-8")
+    if "m:t" in (left_kind, right_kind) and "xmlns:m=" not in xml:
+        xml = xml.replace(
+            "<w:document ",
+            '<w:document xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" ',
+            1,
+        )
+    repl = _text_markup(left_kind, left) + _text_markup(right_kind, right)
+    xml = xml.replace("<w:r><w:t>placeholder</w:t></w:r>", repl, 1)
+    _write_document(path, xml)
+
+
+def _saved_pair(
+    tmp_path: Path, left_kind: str, right_kind: str, encoding: str
+) -> tuple[Path, list[str]]:
+    student, source, leaks = _word_copy(tmp_path, "draft.docx")
+    document = Document()
+    document.add_paragraph("placeholder")
+    document.save(source)
+    _plant_pair(source, left_kind, right_kind)
+    if encoding != "utf-8":
+        _recode_part(source, "word/document.xml", encoding)
+    dest = tmp_path / "out"
+    record_run._copy_tree(student, dest, {"CONSENSUS_API_KEY": _VALUE}, leaks)
+    return dest / "Essay-writer" / "course" / "output" / "draft.docx", leaks
+
+
+def test_a_split_across_any_text_element_does_not_keep_a_search_key(tmp_path):
+    pairs = (
+        ("t", "delInstrText"),
+        ("instrText", "delInstrText"),
+        ("delText", "delInstrText"),
+        ("delInstrText", "delInstrText"),
+        ("t", "fldData"),
+        ("fldData", "fldData"),
+        ("delText", "fldData"),
+        ("instrText", "fldData"),
+        ("delInstrText", "fldData"),
+        ("m:t", "m:t"),
+        ("t", "m:t"),
     )
-    root = etree.fromstring(data, parser)
-    ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-    tags = {f"{ns}t", f"{ns}delText", f"{ns}instrText"}
-    pieces: list[str] = []
-
-    def walk(el: etree._Element) -> None:
-        tag = el.tag if isinstance(el.tag, str) else ""
-        if tag in tags:
-            pieces.append(el.text or "")
-        for child in el:
-            walk(child)
-            if tag in tags:
-                pieces.append(child.tail or "")
-
-    walk(root)
-    return "".join(pieces)
+    for left_kind, right_kind in pairs:
+        for encoding in ("utf-8", "utf-16"):
+            saved, leaks = _saved_pair(
+                tmp_path / f"{left_kind}-{right_kind}" / encoding,
+                left_kind,
+                right_kind,
+                encoding,
+            )
+            assert saved.is_file()
+            with zipfile.ZipFile(saved) as archive:
+                stored = archive.read("word/document.xml")
+            assert _VALUE not in _character_data(stored)
+            assert leaks == ["CONSENSUS_API_KEY"]
 
 
 def _assert_saved_text_lost(saved: Path, leaks: list[str], *, paragraphs: bool) -> None:
