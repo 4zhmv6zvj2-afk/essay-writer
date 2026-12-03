@@ -20,6 +20,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from lxml import etree
+
 _ROOT = Path(__file__).resolve().parents[1]
 _SRC = _ROOT / "src"
 if str(_SRC) not in sys.path:
@@ -86,7 +88,18 @@ _SHELL = re.compile(r"python3?\s+-m\s+essay_writer|(?:^|[\s\"'])src/")
 _SESSION_IN_USE = re.compile(r"Session ID \S+ is already in use\.")
 _WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _WORD_TEXT = ("t", "delText", "instrText")
-_XMLNS = re.compile(r"""xmlns(?::([A-Za-z_][\w.-]*))?\s*=\s*(['"])([^'"]*)\2""")
+_WORD_TEXT_TAGS = tuple(f"{{{_WORD_NS}}}{name}" for name in _WORD_TEXT)
+_XML_ENCODING = {
+    "utf-8": "UTF-8",
+    "utf-16": "UTF-16",
+    "utf-16-le": "UTF-16",
+    "utf-16-be": "UTF-16BE",
+    "utf-16-be-bom": "UTF-16BE",
+    "utf-32": "UTF-32",
+    "utf-32-le": "UTF-32",
+    "utf-32-be": "UTF-32BE",
+    "utf-32-be-bom": "UTF-32BE",
+}
 _ROTATION_SUFFIX = " must be rotated"
 _TOOLS = _SRC / "essay_writer" / "prompts" / "front_office" / "tools.json"
 _STAGE_PROMPT = (
@@ -860,35 +873,49 @@ def _word_xml(name: str) -> bool:
     return name.startswith("word/") and name.endswith(".xml")
 
 
-def _word_text_pattern(xml: str) -> re.Pattern[str] | None:
-    names: list[str] = []
-    default = False
-    for match in _XMLNS.finditer(xml):
-        prefix, uri = match.group(1), match.group(3)
-        if uri != _WORD_NS:
-            continue
-        if prefix is None:
-            default = True
-            continue
-        for local in _WORD_TEXT:
-            token = f"{prefix}:{local}"
-            if token not in names:
-                names.append(token)
-    if default:
-        for local in _WORD_TEXT:
-            if local not in names:
-                names.append(local)
-    if not names:
-        return None
-    body = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
-    return re.compile(rf"(<({body})\b[^>]*>)(.*?)(</\2>)", re.DOTALL)
+def _word_parser() -> etree.XMLParser:
+    return etree.XMLParser(
+        resolve_entities=False,
+        no_network=True,
+        load_dtd=False,
+        remove_comments=False,
+        remove_blank_text=False,
+        huge_tree=False,
+    )
 
 
-def _runs(xml: str) -> list[str]:
-    pattern = _word_text_pattern(xml)
-    if pattern is None:
-        return []
-    return [html.unescape(match.group(3)) for match in pattern.finditer(xml)]
+def _word_slots(root: etree._Element) -> list[tuple[etree._Element, str]]:
+    slots: list[tuple[etree._Element, str]] = []
+
+    def walk(el: etree._Element) -> None:
+        tag = el.tag if isinstance(el.tag, str) else ""
+        if tag in _WORD_TEXT_TAGS:
+            slots.append((el, "text"))
+        for child in el:
+            walk(child)
+            if tag in _WORD_TEXT_TAGS:
+                slots.append((child, "tail"))
+
+    walk(root)
+    return slots
+
+
+def _slot_text(el: etree._Element, kind: str) -> str:
+    raw = el.text if kind == "text" else el.tail
+    return raw or ""
+
+
+def _set_slot(el: etree._Element, kind: str, value: str) -> None:
+    stored = value or None
+    if kind == "text":
+        el.text = stored
+    else:
+        el.tail = stored
+
+
+def _word_character_data(data: bytes) -> str:
+    root = etree.fromstring(data, _word_parser())
+    return "".join(_slot_text(el, kind) for el, kind in _word_slots(root))
 
 
 def _cut_needles(pieces: list[str], needles: list[str]) -> list[str]:
@@ -919,17 +946,23 @@ def _cut_needles(pieces: list[str], needles: list[str]) -> list[str]:
     return kept
 
 
-def _rewrite_runs(xml: str, runs: list[str]) -> str:
-    pattern = _word_text_pattern(xml)
-    matches = list(pattern.finditer(xml)) if pattern is not None else []
-    chunks: list[str] = []
-    last = 0
-    for match, text in zip(matches, runs, strict=True):
-        chunks.append(xml[last : match.start(3)])
-        chunks.append(escape(text))
-        last = match.end(3)
-    chunks.append(xml[last:])
-    return "".join(chunks)
+def _rewrite_word_part(
+    data: bytes, needles: list[str], student: Path, encoding: str
+) -> bytes | None:
+    root = etree.fromstring(data, _word_parser())
+    slots = _word_slots(root)
+    original = [_slot_text(el, kind) for el, kind in slots]
+    cut = _cut_needles([scrub(piece, student) for piece in original], needles)
+    if cut == original:
+        return None
+    for (el, kind), value in zip(slots, cut, strict=True):
+        _set_slot(el, kind, value)
+    rewritten = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+    text = rewritten.decode("utf-8")
+    declared = _XML_ENCODING[encoding]
+    text = text.replace("encoding='UTF-8'", f"encoding='{declared}'", 1)
+    text = text.replace('encoding="UTF-8"', f'encoding="{declared}"', 1)
+    return _encode_text(_drop_stored_text(text, needles), encoding)
 
 
 def _text_part(name: str) -> bool:
@@ -1044,24 +1077,10 @@ def _docx_plain(path: Path) -> str | None:
                 chunks.append(text)
                 chunks.append(html.unescape(text))
                 if _word_xml(info.filename):
-                    chunks.append("".join(_runs(text)))
+                    chunks.append(_word_character_data(data))
             return "\n".join(chunks)
     except Exception:
         return None
-
-
-def _redact_word_xml(parts: list[str], needles: list[str], student: Path) -> list[str]:
-    groups = [[scrub(piece, student) for piece in _runs(xml)] for xml in parts]
-    flat = [piece for group in groups for piece in group]
-    cut = _cut_needles(flat, needles)
-    rewritten: list[str] = []
-    offset = 0
-    for xml, runs in zip(parts, groups, strict=True):
-        count = len(runs)
-        piece = cut[offset : offset + count]
-        offset += count
-        rewritten.append(xml if piece == _runs(xml) else _rewrite_runs(xml, piece))
-    return rewritten
 
 
 def _strip_part(name: str, data: bytes, needles: list[str], student: Path) -> bytes:
@@ -1074,7 +1093,9 @@ def _strip_part(name: str, data: bytes, needles: list[str], student: Path) -> by
         return data
     text, encoding = opened
     if _word_xml(name):
-        text = _redact_word_xml([text], needles, student)[0]
+        updated = _rewrite_word_part(data, needles, student, encoding)
+        if updated is not None:
+            return updated
     return _encode_text(_drop_stored_text(text, needles), encoding)
 
 

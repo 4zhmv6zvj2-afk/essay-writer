@@ -13,6 +13,7 @@ import zipfile
 from pathlib import Path
 
 from docx import Document
+from lxml import etree
 
 ROOT = Path(__file__).resolve().parents[1]
 _SPEC = importlib.util.spec_from_file_location("record_run", ROOT / "tools" / "record_run.py")
@@ -515,6 +516,28 @@ def _plant_split_elements(path: Path, kind: str) -> None:
             f'<w:r><w:instrText xml:space="preserve">{right}</w:instrText></w:r>'
         )
         xml = xml.replace("<w:r><w:t>placeholder</w:t></w:r>", repl, 1)
+    elif kind == "empty-t":
+        repl = f"<w:r><w:t>{left}</w:t></w:r><w:r><w:t/></w:r><w:r><w:t>{right}</w:t></w:r>"
+        xml = xml.replace("<w:r><w:t>placeholder</w:t></w:r>", repl, 1)
+    elif kind == "empty-del":
+        repl = (
+            '<w:del w:id="1" w:author="A" w:date="2020-01-01T00:00:00Z">'
+            f"<w:r><w:delText>{left}</w:delText></w:r><w:r><w:delText/></w:r>"
+            f"<w:r><w:delText>{right}</w:delText></w:r></w:del>"
+        )
+        xml = xml.replace("<w:r><w:t>placeholder</w:t></w:r>", repl, 1)
+    elif kind == "empty-instr":
+        repl = (
+            f"<w:r><w:instrText>{left}</w:instrText></w:r><w:r><w:instrText/></w:r>"
+            f"<w:r><w:instrText>{right}</w:instrText></w:r>"
+        )
+        xml = xml.replace("<w:r><w:t>placeholder</w:t></w:r>", repl, 1)
+    elif kind == "cdata":
+        repl = f"<w:r><w:t><![CDATA[{left}]]></w:t></w:r><w:r><w:t>{right}</w:t></w:r>"
+        xml = xml.replace("<w:r><w:t>placeholder</w:t></w:r>", repl, 1)
+    elif kind == "comment":
+        repl = f"<w:r><w:t>{left}<!-- note -->{right}</w:t></w:r>"
+        xml = xml.replace("<w:r><w:t>placeholder</w:t></w:r>", repl, 1)
     elif kind == "wx":
         xml = xml.replace(
             "<w:document ",
@@ -541,6 +564,61 @@ def _saved_document(tmp_path: Path, kind: str, encoding: str) -> tuple[Path, lis
     dest = tmp_path / "out"
     record_run._copy_tree(student, dest, {"CONSENSUS_API_KEY": _VALUE}, leaks)
     return dest / "Essay-writer" / "course" / "output" / "draft.docx", leaks
+
+
+def _character_data(data: bytes) -> str:
+    parser = etree.XMLParser(
+        resolve_entities=False,
+        no_network=True,
+        load_dtd=False,
+        remove_comments=False,
+        huge_tree=False,
+    )
+    root = etree.fromstring(data, parser)
+    ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    tags = {f"{ns}t", f"{ns}delText", f"{ns}instrText"}
+    pieces: list[str] = []
+
+    def walk(el: etree._Element) -> None:
+        tag = el.tag if isinstance(el.tag, str) else ""
+        if tag in tags:
+            pieces.append(el.text or "")
+        for child in el:
+            walk(child)
+            if tag in tags:
+                pieces.append(child.tail or "")
+
+    walk(root)
+    return "".join(pieces)
+
+
+def _assert_saved_text_lost(saved: Path, leaks: list[str], *, paragraphs: bool) -> None:
+    assert saved.is_file()
+    with zipfile.ZipFile(saved) as archive:
+        stored = archive.read("word/document.xml")
+    assert _VALUE not in _character_data(stored)
+    if paragraphs:
+        assert _VALUE not in "\n".join(paragraph.text for paragraph in Document(saved).paragraphs)
+    assert leaks == ["CONSENSUS_API_KEY"]
+
+
+def test_a_self_closing_text_split_does_not_keep_a_search_key(tmp_path):
+    for kind in ("empty-t", "empty-del", "empty-instr"):
+        for encoding in ("utf-8", "utf-16"):
+            saved, leaks = _saved_document(tmp_path / kind / encoding, kind, encoding)
+            _assert_saved_text_lost(saved, leaks, paragraphs=kind == "empty-t")
+
+
+def test_a_cdata_split_does_not_keep_a_search_key(tmp_path):
+    for encoding in ("utf-8", "utf-16"):
+        saved, leaks = _saved_document(tmp_path / encoding, "cdata", encoding)
+        _assert_saved_text_lost(saved, leaks, paragraphs=True)
+
+
+def test_a_comment_inside_text_does_not_keep_a_search_key(tmp_path):
+    for encoding in ("utf-8", "utf-16"):
+        saved, leaks = _saved_document(tmp_path / encoding, "comment", encoding)
+        _assert_saved_text_lost(saved, leaks, paragraphs=True)
 
 
 def test_a_split_deleted_text_does_not_keep_a_search_key(tmp_path):
