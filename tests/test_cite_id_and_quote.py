@@ -51,9 +51,11 @@ LIST_KEYS = {
     "in_text",
     "reference",
     "note",
+    "short_id",
+    "authors",
 }
 # Stored with the Harvard line so a later check can mark the journal or the title.
-# These are allowed. Any other key is still a surprise.
+# short_id and authors are stored when the entry is saved. Any other key is still a surprise.
 PRINT_KEYS = {
     "accessed",
     "article_number",

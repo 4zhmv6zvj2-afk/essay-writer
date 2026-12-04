@@ -6,6 +6,10 @@ title, and year, then from the file locator. ``same_source`` is that
 identity: an id, then a canonical DOI, then the normalized title, year,
 and author. A title on its own is not enough. A catalog filename overlap
 is a separate check and is not this identity.
+
+The short id on a citation-list entry is separate from that minted id.
+It is ``S1``, ``S2``, and so on, stored when the entry is saved. A later
+save keeps it. A removed id is not given to another entry.
 """
 
 from __future__ import annotations
@@ -722,3 +726,183 @@ def stored_for_part(
     if len(wordings) == 1:
         return wordings[0]
     return None
+
+
+_SHORT_ID = re.compile(r"^S([1-9][0-9]*)$")
+_JOINED_NAMES = re.compile(r"\s+(?:and|&)\s+", re.IGNORECASE)
+
+
+def _clean(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    return value.strip()
+
+
+def short_id_number(value: object) -> int | None:
+    """The number in ``S1`` or ``S2``. Any other text is not a short id."""
+    if not isinstance(value, str):
+        return None
+    match = _SHORT_ID.fullmatch(value.strip())
+    if match is None:
+        return None
+    return int(match.group(1))
+
+
+def _issued_count(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return 0
+    return value
+
+
+def _parse_person(value: str) -> dict[str, str] | None:
+    """One person. A comma stores family, then given. Otherwise the last word is the family name."""
+    raw = value.strip()
+    if not raw:
+        return None
+    if "," in raw:
+        family, given = raw.split(",", 1)
+        person: dict[str, str] = {}
+        if family.strip():
+            person["family"] = family.strip()
+        if given.strip():
+            person["given"] = given.strip()
+        return person or None
+    words = raw.split()
+    if len(words) == 1:
+        return {"family": words[0]}
+    return {"family": words[-1], "given": " ".join(words[:-1])}
+
+
+def _from_display(value: str) -> list[dict[str, str]]:
+    found: list[dict[str, str]] = []
+    for part in _JOINED_NAMES.split(value):
+        person = _parse_person(part)
+        if person:
+            found.append(person)
+    return found
+
+
+def _structured_name(item: Mapping[str, Any]) -> dict[str, str] | None:
+    """Copy family and given, or an organisation. A display name is not read once those fields exist."""
+    family = _clean(item.get("family"))
+    given = _clean(item.get("given"))
+    if family or given:
+        person: dict[str, str] = {}
+        if family:
+            person["family"] = family
+        if given:
+            person["given"] = given
+        return person
+    organisation = _clean(item.get("organisation")) or _clean(item.get("organization"))
+    if organisation:
+        return {"organisation": organisation}
+    return None
+
+
+def _expand_author(item: object) -> list[dict[str, str]]:
+    if isinstance(item, dict):
+        copied = _structured_name(item)
+        if copied:
+            return [copied]
+        display = _clean(item.get("display_name")) or _clean(item.get("name"))
+        if display:
+            return _from_display(display)
+        return []
+    if isinstance(item, str):
+        return _from_display(item)
+    return []
+
+
+def structured_authors(value: object) -> list[dict[str, str]]:
+    """Authors copied from a look-up field.
+
+    Each item is ``{family, given}`` or ``{organisation}``. A display name
+    is left unread when family, given, or organisation is already present.
+    A display string is split only when those fields are absent.
+    """
+    if isinstance(value, list):
+        found: list[dict[str, str]] = []
+        for item in value:
+            found.extend(_expand_author(item))
+        return found
+    return _expand_author(value)
+
+
+def _lookup_has_structured(value: object) -> bool:
+    items = value if isinstance(value, list) else [value]
+    for item in items:
+        if isinstance(item, dict) and _structured_name(item):
+            return True
+    return False
+
+
+def _authors_ready(value: object) -> bool:
+    """True when ``value`` is a non-empty stored author list.
+
+    An empty list is not finished. A later save can still copy an author.
+    """
+    if not isinstance(value, list) or not value:
+        return False
+    for item in value:
+        if not isinstance(item, dict) or _structured_name(item) != dict(item):
+            return False
+    return True
+
+
+def stored_authors(existing: Mapping[str, Any] | None, lookup: object) -> list[dict[str, str]]:
+    """Authors to store.
+
+    Structured look-up fields win, and a display string is not parsed when
+    those fields are present. A non-empty saved list is kept when the later
+    look-up has no structured names. An empty list is not finished: a later
+    author or structured name fills it.
+    """
+    if _lookup_has_structured(lookup):
+        return structured_authors(lookup)
+    current = existing.get("authors") if isinstance(existing, Mapping) else None
+    if isinstance(current, list) and _authors_ready(current):
+        return [dict(item) for item in current]
+    if lookup not in (None, "", []):
+        return structured_authors(lookup)
+    if isinstance(existing, Mapping):
+        return structured_authors(existing.get("author"))
+    return []
+
+
+def assign_short_ids(
+    entries: list[dict[str, Any]], issued: int = 0
+) -> tuple[list[dict[str, Any]], int]:
+    """Give each entry ``S1``, ``S2``, and so on.
+
+    An id already on an entry is kept. The next id is one past every id
+    already issued, so a gap is not filled and a removed id is not reused.
+    """
+    high = _issued_count(issued)
+    kept: list[dict[str, Any]] = []
+    used: set[int] = set()
+    numbers: list[int | None] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        copied = dict(entry)
+        number = short_id_number(copied.get("short_id"))
+        if number is not None and number not in used:
+            used.add(number)
+            numbers.append(number)
+        else:
+            numbers.append(None)
+        kept.append(copied)
+    if used:
+        high = max(high, max(used))
+    nxt = high + 1
+    for entry, number in zip(kept, numbers, strict=True):
+        if number is None:
+            while nxt in used:
+                nxt += 1
+            entry["short_id"] = f"S{nxt}"
+            used.add(nxt)
+            high = max(high, nxt)
+            nxt += 1
+            continue
+        entry["short_id"] = f"S{number}"
+    return kept, high

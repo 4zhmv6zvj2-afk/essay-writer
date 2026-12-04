@@ -20,7 +20,9 @@
       "url": "https://lup.lub.lu.se/student-papers/record/5470213/file/5474189.pdf",
       "accessed": "",
       "edition": "",
-      "article_number": ""
+      "article_number": "",
+      "authors": [],
+      "short_id": "S1"
     },
     {
       "source_id": "Analysis on Management Policies on Water Quantity Conflict in Transboundary Rivers Embedded with Virtual Water—Using Ili River as the Case",
@@ -41,7 +43,9 @@
       "url": "https://www.mdpi/2071-1050/14/15/9406/pdf?version=1659349793",
       "accessed": "",
       "edition": "",
-      "article_number": ""
+      "article_number": "",
+      "authors": [],
+      "short_id": "S2"
     },
     {
       "source_id": "Database of surface water diversion sites and daily withdrawals for the Upper Colorado River Basin, 1980–2022",
@@ -62,7 +66,9 @@
       "url": "https://www.nature/articles/s41597-024-04123-0.pdf",
       "accessed": "",
       "edition": "",
-      "article_number": ""
+      "article_number": "",
+      "authors": [],
+      "short_id": "S3"
     },
     {
       "source_id": "Institutional levels of water management in the Colorado River basin region: A macro-historical geographic review",
@@ -83,7 +89,9 @@
       "url": "https://www.frontiersin.org/articles/10.3389/frwa.2022.1024055/pdf",
       "accessed": "",
       "edition": "",
-      "article_number": ""
+      "article_number": "",
+      "authors": [],
+      "short_id": "S4"
     },
     {
       "source_id": "The Disappearing Colorado River: Historic and Modern Attempts to Manage the Lifeline of the United States Southwest",
@@ -104,7 +112,9 @@
       "url": "https://www.scirp.org/journal/PaperDownload.aspx?paperID=113355",
       "accessed": "",
       "edition": "",
-      "article_number": ""
+      "article_number": "",
+      "authors": [],
+      "short_id": "S5"
     },
     {
       "source_id": "A strategic environmental water rights market for Colorado River reallocation",
@@ -125,7 +135,9 @@
       "url": "https://www.nature/articles/s41893-025-01585-x.pdf",
       "accessed": "",
       "edition": "",
-      "article_number": ""
+      "article_number": "",
+      "authors": [],
+      "short_id": "S6"
     },
     {
       "source_id": "If Rivers Have Rights, do Fish Have Rights Too? Examining the Relationship Between Rights of Nature and Animal Rights",
@@ -146,7 +158,9 @@
       "url": "https://leoh.ch/article/download/9848/7891",
       "accessed": "",
       "edition": "",
-      "article_number": ""
+      "article_number": "",
+      "authors": [],
+      "short_id": "S7"
     },
     {
       "source_id": "Biocultural Ethics for Human–River–Biosphere Co-Inhabitation",
@@ -167,7 +181,9 @@
       "url": "https://www.mdpi/2409-9287/11/4/123/pdf?version=1784289424",
       "accessed": "",
       "edition": "",
-      "article_number": ""
+      "article_number": "",
+      "authors": [],
+      "short_id": "S8"
     },
     {
       "source_id": "The Allocation of Riparian Water Rights",
@@ -188,7 +204,9 @@
       "url": "https://link.springer/content/pdf/10.1007/s10640-025-01044-3.pdf",
       "accessed": "",
       "edition": "",
-      "article_number": ""
+      "article_number": "",
+      "authors": [],
+      "short_id": "S9"
     },
     {
       "source_id": "Community perceptions of environmental water: a review",
@@ -209,7 +227,9 @@
       "url": "https://www.cambridge.org/core/services/aop-cambridge-core/content/view/6FEB798281598C1FC4DC9B8719342A8C/S0376892923000036a.pdf/div-class-title-community-perceptions-of-environmental-water-a-review-div.pdf",
       "accessed": "",
       "edition": "",
-      "article_number": ""
+      "article_number": "",
+      "authors": [],
+      "short_id": "S10"
     },
     {
       "source_id": "Tradeoffs between Water Uses and Environmental Flows: A Hydroeconomic Analysis in the Ebro Basin",
@@ -230,7 +250,9 @@
       "url": "https://link.springer/content/pdf/10.1007/s11269-019-02254-3.pdf",
       "accessed": "",
       "edition": "",
-      "article_number": ""
+      "article_number": "",
+      "authors": [],
+      "short_id": "S11"
     },
     {
       "source_id": "Water Allocation Using the Bankruptcy Model: A Case Study of the Missouri River",
@@ -251,7 +273,10 @@
       "url": "https://www.mdpi/2073-4441/12/3/619/pdf?version=1584097738",
       "accessed": "",
       "edition": "",
-      "article_number": ""
+      "article_number": "",
+      "authors": [],
+      "short_id": "S12"
     }
-  ]
+  ],
+  "short_ids_issued": 12
 }
