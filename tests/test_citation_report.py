@@ -11,10 +11,10 @@ import os
 from pathlib import Path
 
 from docx import Document
+from helpers import ESSAY, open_sequence
 from test_source_floor import _DENY, _grams
 
 from essay_writer.paths import essay_dir, work_dir
-from essay_writer.projects import essay_sequence_new
 from essay_writer.review import essay_review, stored_review_word_hashes
 from essay_writer.textutil import CitationRecord, CiteSighting, citation_records, cite_sightings
 
@@ -22,7 +22,6 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
 RUNS = FIXTURES / "runs"
 BASE = FIXTURES / "citation-report"
-_MODULE = "MOD1004AA"
 _SPEC = importlib.util.spec_from_file_location(
     "citation_report", ROOT / "tools" / "citation_report.py"
 )
@@ -108,15 +107,8 @@ def _word(folder: Path) -> Path:
     return path
 
 
-def _open_sequence() -> str:
-    essay_sequence_new(_MODULE, "draft")
-    opened = essay_sequence_new(_MODULE, "confirm")
-    assert opened.get("ok") is True
-    return opened["sequence_id"]
-
-
 def _reviewed_copy(paragraphs: list[str]) -> tuple[str, Path]:
-    essay_id = _open_sequence()
+    essay_id = open_sequence()
     path = work_dir(essay_id) / "output" / f"{essay_id}.docx"
     _save_docx(path, paragraphs)
     reviewed = essay_review(essay_id, "6", "FAIL", "draft")
@@ -393,8 +385,8 @@ def test_a_role_marker_is_not_a_stored_review(tmp_path):
 
 def test_a_sibling_sequence_fingerprint_stays_on_its_own_file(workspace):
     """A module with two sequences reports each Word file from its own sequence."""
-    first = _open_sequence()
-    second = _open_sequence()
+    first = open_sequence()
+    second = open_sequence()
     sentences = {
         first: "One corridor moved (Smith, 2020).",
         second: "Another corridor moved (Jones, 2019).",
@@ -409,7 +401,7 @@ def test_a_sibling_sequence_fingerprint_stays_on_its_own_file(workspace):
         first: stored_review_word_hashes(work_dir(first)).pop(),
         second: stored_review_word_hashes(work_dir(second)).pop(),
     }
-    report = citation_report.render(essay_dir(_MODULE))
+    report = citation_report.render(essay_dir(ESSAY))
     sections = {
         block.splitlines()[0]: block for block in report.strip().split("\n\n") if block.strip()
     }

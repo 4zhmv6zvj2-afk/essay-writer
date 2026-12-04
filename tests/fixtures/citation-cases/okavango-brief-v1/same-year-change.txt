@@ -1,0 +1,5 @@
+recorded: Essay-writer/PHIL5001HK/sequences/1/tracking/9.md
+field: author
+title: Colorado River Basin: conflict management under hydrologic stress and institutional gridlock
+old: Grigg, N.S.
+new: Schmidt, J.C., Yackulic, C.B. and Kuhn, E.
