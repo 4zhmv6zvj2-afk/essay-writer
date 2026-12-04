@@ -1,0 +1,382 @@
+"""Cite Them Right citations and reference lines, checked against recorded sources.
+
+The essay save path does not call these functions. Expected lines for the
+recorded citation lists are the lines already stored, with a missing year
+written as "no date". Lookup works use only the fields recorded on each row.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import zipfile
+from pathlib import Path
+
+from test_recorded_citation_cases import _note, _same_year_sources
+
+from essay_writer.harvard import (
+    in_text,
+    load_style,
+    reference_list,
+    word_control_document,
+    word_field_document,
+)
+from essay_writer.harvard_4a import harvard_4a_line
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNS = ROOT / "tests" / "fixtures" / "runs"
+LOOKUPS = (
+    ROOT / "tests" / "fixtures" / "lookup-official-fields-v1.json",
+    ROOT / "tests" / "fixtures" / "lookup-abstract-paywall-v1.json",
+)
+LISTS = (
+    ("okavango-brief-v1", "PHIL5001HK"),
+    ("synth-mark-brief-v1", "SYN6004AA"),
+)
+SYNTH_DRAFT = (
+    RUNS
+    / "synth-mark-brief-v1"
+    / "Essay-writer"
+    / "SYN6004AA"
+    / "sequences"
+    / "1"
+    / "tracking"
+    / "5.md"
+)
+FIELD_DOC = ROOT / "tests" / "fixtures" / "citation-forms" / "citation-field.docx"
+CONTROL_DOC = ROOT / "tests" / "fixtures" / "citation-forms" / "citation-control.docx"
+RECORDED_CITE = "Saeed and Kersten (2019)"
+RECORDED_SOURCE = "doi:10.3390/su11041137"
+_RENDER = re.compile(r"essay_writer\.harvard(?![\w.])|(?:from|import)\s+harvard(?![\w.])")
+
+
+def _entries(brief: str, module: str) -> list[dict]:
+    path = RUNS / brief / "Essay-writer" / module / "sequences" / "1" / "citation-list.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return [dict(entry) for entry in data["entries"]]
+
+
+def _expected_line(entry: dict) -> str:
+    stored = str(entry.get("reference") or "").strip()
+    if str(entry.get("year") or "").strip():
+        return stored
+    return f"(no date) {stored}"
+
+
+def _lookup_sources(path: Path) -> list[dict]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    sources: list[dict] = []
+    for kind in ("openalex", "consensus"):
+        for index, row in enumerate(data[kind]):
+            source: dict[str, str] = {
+                "source_id": f"{path.stem}-{kind}-{index}",
+                "title": row["title"],
+            }
+            authors = row.get("authors") or []
+            if authors:
+                source["author"] = " and ".join(authors)
+            year = row.get("publication_year", row.get("publish_year"))
+            if year:
+                source["year"] = str(year)
+            doi = row.get("doi") or ""
+            if isinstance(doi, str) and doi:
+                source["doi"] = doi.removeprefix("https://doi.org/")
+            if row.get("journal_name"):
+                source["container"] = row["journal_name"]
+            if row.get("pages"):
+                source["pages"] = row["pages"]
+            if row.get("volume"):
+                source["volume"] = str(row["volume"])
+            url = row.get("pdf_url") or row.get("oa_url") or row.get("url")
+            if url:
+                source["url"] = url
+            sources.append(source)
+    return sources
+
+
+def _builder_line(source: dict) -> str:
+    prepared = dict(source)
+    if not str(prepared.get("year") or "").strip():
+        prepared["year"] = "no date"
+    return harvard_4a_line(prepared)
+
+
+def _introduction() -> str:
+    text = SYNTH_DRAFT.read_text(encoding="utf-8")
+    start = text.split("\nIntroduction\n", 1)[1]
+    return start.split("\nDrivers of sustainability-centric SCM\n", 1)[0]
+
+
+def _visible(xml: str) -> str:
+    return "".join(re.findall(r"<w:t(?:\s[^>]*)?>([^<]*)</w:t>", xml))
+
+
+def _document_xml(path: Path) -> str:
+    return zipfile.ZipFile(path).read("word/document.xml").decode("utf-8")
+
+
+def test_style_file_names_the_edition_and_its_source() -> None:
+    style = load_style()
+    assert style["edition"] == "Cite Them Right author-date"
+    assert "CC BY 4.0" in style["source"]
+    assert "docs/referencing-harvard.md" in style["source"]
+    assert style["et_al_from"] == 4
+    assert style["author_and"] == "and"
+    assert style["page_single"] == "p."
+    assert style["page_range"] == "pp."
+    assert style["missing_year"] == "no date"
+
+
+def test_family_names_pages_organisation_and_a_missing_year() -> None:
+    one = {"source_id": "one", "author": "Khan", "year": "2021", "title": "One name"}
+    two = {
+        "source_id": "two",
+        "author": "Muhammad Amad Saeed and Wolfgang Kersten",
+        "year": "2019",
+        "title": "Two names",
+    }
+    three = {
+        "source_id": "three",
+        "author": "Erik Siems and Stefan A. Seuring and Lara Schilling",
+        "year": "2022",
+        "title": "Three names",
+    }
+    four = {
+        "source_id": "four",
+        "author": "Ann Alpha and Bea Beta and Cal Gamma and Dee Delta",
+        "year": "2020",
+        "title": "Four names",
+    }
+    initials = {
+        "source_id": "initials",
+        "author": "Schmidt, J.C., Yackulic, C.B. and Kuhn, E.",
+        "year": "2023",
+        "title": "Initials",
+    }
+    org = {
+        "source_id": "org",
+        "author": "United Nations",
+        "organisation": True,
+        "year": "1996",
+        "title": "An organisational report",
+    }
+    missing = {"source_id": "missing", "author": "Khan", "title": "No year"}
+    sources = [one, two, three, four, initials, org, missing]
+    assert in_text([{"source_id": "one"}], sources) == "(Khan, 2021)"
+    assert in_text([{"source_id": "one", "form": "narrative"}], sources) == "Khan (2021)"
+    assert in_text([{"source_id": "two"}], sources) == "(Saeed and Kersten, 2019)"
+    assert in_text([{"source_id": "three"}], sources) == "(Siems, Seuring and Schilling, 2022)"
+    assert in_text([{"source_id": "four"}], sources) == "(Alpha et al., 2020)"
+    assert in_text([{"source_id": "initials"}], sources) == "(Schmidt, Yackulic and Kuhn, 2023)"
+    assert in_text([{"source_id": "org"}], sources) == "(United Nations, 1996)"
+    assert in_text([{"source_id": "missing"}], sources) == "(Khan, no date)"
+    assert in_text([{"source_id": "one", "page": "32"}], sources) == "(Khan, 2021, p. 32)"
+    assert in_text([{"source_id": "one", "page": "31-32"}], sources) == "(Khan, 2021, pp. 31-32)"
+    assert "(Alpha et al." not in reference_list(["four"], sources)[0]
+    assert (
+        "Ann Alpha and Bea Beta and Cal Gamma and Dee Delta (2020)"
+        in reference_list(["four"], sources)[0]
+    )
+    assert reference_list(["missing"], sources) == [harvard_4a_line({**missing, "year": "no date"})]
+
+
+def test_several_sources_follow_the_handbook_order() -> None:
+    sources = [
+        {"source_id": "g", "author": "Gandelsonas", "year": "2002", "title": "Later"},
+        {
+            "source_id": "u",
+            "author": "UNCHS",
+            "organisation": True,
+            "year": "1996",
+            "title": "Habitat",
+        },
+        {"source_id": "s", "author": "Smith", "year": "1994", "title": "Same year b"},
+        {"source_id": "m", "author": "Midgley", "year": "1994", "title": "Same year a"},
+    ]
+    shown = in_text(
+        [{"source_id": "g"}, {"source_id": "u"}, {"source_id": "s"}, {"source_id": "m"}],
+        sources,
+    )
+    assert shown == "(Midgley, 1994; Smith, 1994; UNCHS, 1996; Gandelsonas, 2002)"
+
+
+def test_same_author_and_year_are_lettered_in_the_list_and_the_text() -> None:
+    apples = {"source_id": "apples", "author": "Ada Smith", "year": "2018", "title": "Apples"}
+    bananas = {"source_id": "bananas", "author": "Ada Smith", "year": "2018", "title": "Bananas"}
+    other = {"source_id": "other", "author": "Bea Jones", "year": "2018", "title": "Other"}
+    sources = [bananas, other, apples]
+    assert reference_list(["bananas", "other", "apples"], sources) == [
+        harvard_4a_line({**other, "year": "2018"}),
+        harvard_4a_line({**apples, "year": "2018a"}),
+        harvard_4a_line({**bananas, "year": "2018b"}),
+    ]
+    assert in_text([{"source_id": "apples"}], sources) == "(Smith, 2018a)"
+    assert in_text([{"source_id": "bananas", "page": "4"}], sources) == "(Smith, 2018b, p. 4)"
+    assert in_text([{"source_id": "other"}], sources) == "(Jones, 2018)"
+
+
+def test_labels_are_read_from_the_style_file(monkeypatch) -> None:
+    style = load_style()
+    style["page_single"] = "pg"
+    style["et_al_from"] = 3
+    style["missing_year"] = "n.d."
+    monkeypatch.setattr("essay_writer.harvard.load_style", lambda: style)
+    three = {
+        "source_id": "three",
+        "author": "Ann Alpha and Bea Beta and Cal Gamma",
+        "year": "2020",
+        "title": "Three",
+    }
+    undated = {"source_id": "undated", "author": "Khan", "title": "Undated"}
+    assert in_text([{"source_id": "three", "page": "2"}], [three]) == "(Alpha et al., 2020, pg 2)"
+    assert in_text([{"source_id": "undated"}], [undated]) == "(Khan, n.d.)"
+
+
+def test_recorded_sources_render_in_list_order() -> None:
+    for brief, module in LISTS:
+        entries = _entries(brief, module)
+        rendered = [reference_list([entry["source_id"]], [entry])[0] for entry in entries]
+        assert rendered == [_expected_line(entry) for entry in entries]
+        assert rendered == [_builder_line(entry) for entry in entries]
+
+
+def test_recorded_in_text_uses_family_names_in_list_order() -> None:
+    entries = _entries("synth-mark-brief-v1", "SYN6004AA")
+    expected = [
+        "(Saeed and Kersten, 2019)",
+        "(Siems, Seuring and Schilling, 2022)",
+        "(Türkay, Saraçoğlu and Arslan, 2016)",
+        "(Mukhsin and Suryanto, 2022)",
+        "(Karcıoğlu and ÖZTÜRK, 2022)",
+        "(Ivanov, 2020)",
+        "(Ruiz‐Benítez and López, 2026)",
+    ]
+    shown = [in_text([{"source_id": entry["source_id"]}], entries) for entry in entries]
+    assert shown == expected
+
+
+def test_synth_reference_list_is_alphabetical() -> None:
+    entries = _entries("synth-mark-brief-v1", "SYN6004AA")
+    lines = reference_list([entry["source_id"] for entry in entries], entries)
+    titles = [
+        "Viable supply chain model: integrating agility, resilience and sustainability perspectives—lessons from and thinking beyond the COVID-19 pandemic",
+        "Sustainable cost management in the supply chain: A case analysis",
+        "The Effect of Sustainable Supply Chain Management on Company Performance Mediated by Competitive Advantage",
+        "Supply chain strategies adoption for sustainability under budgetary pressure",
+        "Drivers of Sustainable Supply Chain Management: Identification and Classification",
+        "Stakeholder roles in sustainable supply chain management: a literature review",
+        "Sustainability in Supply Chain Management: Aggregate Planning from Sustainability Perspective",
+    ]
+    indexes = [next(index for index, line in enumerate(lines) if title in line) for title in titles]
+    assert indexes == list(range(len(titles)))
+    assert all("2022a" not in line for line in lines)
+
+
+def test_okavango_reference_list_sorts_untitled_authors_by_title() -> None:
+    entries = _entries("okavango-brief-v1", "PHIL5001HK")
+    lines = reference_list([entry["source_id"] for entry in entries], entries)
+    order = sorted((entry["title"] for entry in entries), key=str.casefold)
+    indexes = [next(index for index, line in enumerate(lines) if title in line) for title in order]
+    assert indexes == list(range(len(order)))
+    assert all(line.startswith("(no date) ") for line in lines)
+
+
+def test_lookup_works_render_in_fixture_order() -> None:
+    expected = {
+        "lookup-official-fields-v1": [
+            "Ada Lovelace (2019) Open lane under a named limit. Available at: doi:10.1000/oa-full.",
+            "(2020) A note with no address.",
+            "Mary Jackson (2018) A work with a file and no open page. Available at: doi:10.1000/oa-notitle.",
+            "Grace Hopper (2021) 'Consensus lane with a journal line', Journal of Lanes, 4, pp. 12-18. Available at: doi:10.1000/cs-full.",
+            "(no date) Consensus paper with a title only.",
+        ],
+        "lookup-abstract-paywall-v1": [
+            "Ada Lovelace (2019) Corridor capacity under a named constraint. Available at: doi:10.1000/kept-oa.",
+            "(2020) A note with no name.",
+            "Grace Hopper (2021) Consensus paper kept from the look-up. Available at: doi:10.1000/kept-cs.",
+            "(no date) Consensus paper with a title only.",
+        ],
+    }
+    for path in LOOKUPS:
+        sources = _lookup_sources(path)
+        rendered = [reference_list([source["source_id"]], [source])[0] for source in sources]
+        assert rendered == expected[path.stem]
+        assert rendered == [_builder_line(source) for source in sources]
+
+
+def test_recorded_same_author_same_year_list_is_lettered() -> None:
+    for brief in ("okavango-brief-v1", "synth-mark-brief-v1"):
+        _before, sources, _body = _same_year_sources(brief)
+        note = _note(brief, "same-year-change.txt")
+        prepared: list[dict] = []
+        for index, source in enumerate(sources):
+            row = dict(source)
+            if not row.get("source_id"):
+                row["source_id"] = f"{brief}-{index}"
+            prepared.append(row)
+        ids = [str(row["source_id"]) for row in prepared]
+        lines = reference_list(list(reversed(ids)), prepared)
+        assert lines == reference_list(ids, prepared)
+        paired = [row for row in prepared if row.get("author") == note["new"]]
+        assert len(paired) == 2
+        year = str(paired[0]["year"])
+        ordered = sorted(paired, key=lambda row: str(row["title"]).casefold())
+        indexes: list[int] = []
+        texts: list[str] = []
+        for letter, source in zip("ab", ordered, strict=True):
+            matches = [line for line in lines if str(source["title"]) in line]
+            assert matches == [harvard_4a_line({**source, "year": f"{year}{letter}"})]
+            indexes.append(lines.index(matches[0]))
+            texts.append(in_text([{"source_id": source["source_id"]}], prepared))
+            assert texts[-1].endswith(f", {year}{letter})")
+        assert indexes == sorted(indexes)
+        assert texts[0][: texts[0].rfind(",")] == texts[1][: texts[1].rfind(",")]
+
+
+def test_a_missing_source_and_an_unknown_form_are_refused() -> None:
+    source = {"source_id": "one", "author": "Khan", "year": "2021", "title": "One"}
+    try:
+        in_text([{"source_id": "missing"}], [source])
+    except ValueError as error:
+        assert "not in the list" in str(error)
+    else:
+        raise AssertionError("missing source was accepted")
+    try:
+        in_text([{"source_id": "one", "form": "footnote"}], [source])
+    except ValueError as error:
+        assert "form" in str(error)
+    else:
+        raise AssertionError("unknown form was accepted")
+
+
+def test_the_essay_modules_do_not_call_the_renderer() -> None:
+    root = ROOT / "src" / "essay_writer"
+    hits = [
+        path.relative_to(root).as_posix()
+        for path in root.rglob("*.py")
+        if path.name != "harvard.py" and _RENDER.search(path.read_text(encoding="utf-8"))
+    ]
+    assert hits == []
+
+
+def test_word_forms_show_the_recorded_introduction_citation() -> None:
+    section = _introduction()
+    assert RECORDED_CITE in section
+    assert "p." not in section
+    entries = _entries("synth-mark-brief-v1", "SYN6004AA")
+    marker = {"source_id": RECORDED_SOURCE, "form": "narrative", "page": ""}
+    assert in_text([marker], entries) == RECORDED_CITE
+    field = word_field_document(marker, entries)
+    control = word_control_document(marker, entries)
+    field_xml = field.element.xml
+    control_xml = control.element.xml
+    assert _visible(field_xml) == RECORDED_CITE
+    assert _visible(control_xml) == RECORDED_CITE
+    assert RECORDED_SOURCE in field_xml
+    assert RECORDED_SOURCE in control_xml
+    assert "page=" in control_xml
+    assert '\\p ""' in field_xml
+    assert _visible(_document_xml(FIELD_DOC)) == RECORDED_CITE
+    assert _visible(_document_xml(CONTROL_DOC)) == RECORDED_CITE
+    assert RECORDED_SOURCE in _document_xml(FIELD_DOC)
+    assert RECORDED_SOURCE in _document_xml(CONTROL_DOC)
