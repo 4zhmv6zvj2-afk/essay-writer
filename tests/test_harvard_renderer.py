@@ -309,6 +309,47 @@ def test_a_capitalised_van_stays_a_given_name() -> None:
     assert in_text([{"source_id": "jones"}], [jones]) == "(Jones, 2018)"
 
 
+def test_two_inverted_authors_stay_two_authors() -> None:
+    smith = {
+        "source_id": "smith",
+        "author": "Smith, Ada and Jones, Bea",
+        "year": "2018",
+        "title": "Two inverted authors",
+    }
+    berg = {
+        "source_id": "berg",
+        "author": "van der Berg, Ann and Smith, Ada",
+        "year": "2018",
+        "title": "Particle and inverted",
+    }
+    assert in_text([{"source_id": "smith"}], [smith]) == "(Smith and Jones, 2018)"
+    assert in_text([{"source_id": "berg"}], [berg]) == "(van der Berg and Smith, 2018)"
+
+
+def test_a_capitalised_particle_stays_on_an_inverted_surname() -> None:
+    berg = {
+        "source_id": "berg",
+        "author": "Van der Berg, Ann",
+        "year": "2018",
+        "title": "Capital particle",
+    }
+    cruz = {
+        "source_id": "cruz",
+        "author": "De la Cruz, Juan",
+        "year": "2018",
+        "title": "Two particles",
+    }
+    gogh = {
+        "source_id": "gogh",
+        "author": "Van Gogh, Vincent",
+        "year": "2018",
+        "title": "One particle",
+    }
+    assert in_text([{"source_id": "berg"}], [berg]) == "(Van der Berg, 2018)"
+    assert in_text([{"source_id": "cruz"}], [cruz]) == "(De la Cruz, 2018)"
+    assert in_text([{"source_id": "gogh"}], [gogh]) == "(Van Gogh, 2018)"
+
+
 def test_labels_are_read_from_the_style_file(monkeypatch) -> None:
     style = load_style()
     style["page_single"] = "pg"
@@ -504,3 +545,28 @@ def test_word_doors_keep_the_year_letter() -> None:
     assert _visible(control.element.xml) == expected
     assert "smith-bananas" in field.element.xml
     assert "smith-bananas" in control.element.xml
+
+
+def test_word_doors_leave_an_uncited_work_unlettered() -> None:
+    first = {
+        "source_id": "smith-apples",
+        "author": "Ada Smith",
+        "year": "2018",
+        "title": "Apples",
+    }
+    second = {
+        "source_id": "smith-bananas",
+        "author": "Ada Smith",
+        "year": "2018",
+        "title": "Bananas",
+    }
+    sources = [first, second]
+    cited = ["smith-apples"]
+    marker = {"source_id": "smith-apples"}
+    expected = "(Smith, 2018)"
+    assert in_text([marker], sources, cited) == expected
+    assert reference_list(cited, sources) == [harvard_4a_line({**first, "year": "2018"})]
+    field = word_field_document(marker, sources, cited)
+    control = word_control_document(marker, sources, cited)
+    assert _visible(field.element.xml) == expected
+    assert _visible(control.element.xml) == expected
