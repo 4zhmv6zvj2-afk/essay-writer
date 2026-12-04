@@ -463,15 +463,41 @@ def _letter(index: int) -> str:
 
 
 def _author_key(source: Mapping[str, Any]) -> str:
+    organisation = _organisation_name(source)
+    if organisation:
+        return "org:" + organisation.casefold()
     listed = _list_author(source)
     if listed:
         return "person:" + listed.casefold()
-    if source.get("organisation") is True:
-        return "org:" + (_clean(source.get("author")) or "").casefold()
     author = _clean(source.get("author")) or ""
     if author:
         return "person:" + author.casefold()
     return "title:" + (_clean(source.get("title")) or "").casefold()
+
+
+def _organisation_name(source: Mapping[str, Any]) -> str:
+    """The organisation name when every stored author is an organisation."""
+    records = source.get("authors")
+    if isinstance(records, (list, tuple)) and records:
+        names: list[str] = []
+        for record in records:
+            if isinstance(record, str):
+                if record.strip():
+                    return ""
+                continue
+            if not isinstance(record, Mapping):
+                continue
+            organisation = record.get("organisation")
+            if isinstance(organisation, str) and organisation.strip():
+                names.append(organisation.strip())
+                continue
+            if _clean(record.get("family")) or _clean(record.get("given")):
+                return ""
+        if names:
+            return " and ".join(names)
+    if source.get("organisation") is True:
+        return _clean(source.get("author")) or ""
+    return ""
 
 
 def _base_year(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:

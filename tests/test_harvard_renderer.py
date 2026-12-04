@@ -1071,6 +1071,194 @@ def test_a_work_organisation_with_an_empty_authors_list_keeps_its_name() -> None
     ]
 
 
+def test_the_same_organisation_letters_across_a_flag_and_a_structured_list() -> None:
+    listed = {
+        "source_id": "listed",
+        "organisation": True,
+        "author": "United Nations",
+        "authors": [{"organisation": "United Nations"}],
+        "year": "2018",
+        "title": "Apples",
+    }
+    flagged = {
+        "source_id": "flagged",
+        "organisation": True,
+        "author": "United Nations",
+        "year": "2018",
+        "title": "Bananas",
+    }
+    sources = [flagged, listed]
+    cited = ["listed", "flagged"]
+    assert _shown({"source_id": "listed"}, sources, cited) == ("(United Nations, 2018a)",) * 3
+    assert _shown({"source_id": "flagged"}, sources, cited) == ("(United Nations, 2018b)",) * 3
+    assert (
+        in_text([{"source_id": "listed"}, {"source_id": "flagged"}], sources)
+        == "(United Nations, 2018a; United Nations, 2018b)"
+    )
+    assert _shown({"source_id": "listed"}, sources) == ("(United Nations, 2018)",) * 3
+    assert reference_list(cited, sources) == [
+        harvard_4a_line({"author": "United Nations", "year": "2018a", "title": "Apples"}),
+        harvard_4a_line({"author": "United Nations", "year": "2018b", "title": "Bananas"}),
+    ]
+
+
+def test_a_structured_organisation_letters_with_a_flagged_author_string() -> None:
+    listed = {
+        "source_id": "listed",
+        "authors": [{"organisation": "United Nations"}],
+        "year": "2018",
+        "title": "Apples",
+    }
+    flagged = {
+        "source_id": "flagged",
+        "organisation": True,
+        "author": "United Nations",
+        "year": "2018",
+        "title": "Bananas",
+    }
+    sources = [flagged, listed]
+    cited = ["listed", "flagged"]
+    assert _shown({"source_id": "flagged"}, sources, cited) == ("(United Nations, 2018b)",) * 3
+    assert reference_list(cited, sources) == [
+        harvard_4a_line({"author": "United Nations", "year": "2018a", "title": "Apples"}),
+        harvard_4a_line({"author": "United Nations", "year": "2018b", "title": "Bananas"}),
+    ]
+    assert _shown({"source_id": "flagged"}, sources, ["flagged"]) == ("(United Nations, 2018)",) * 3
+
+
+def test_an_agreeing_organisation_record_letters_with_a_flagged_string() -> None:
+    listed = {
+        "source_id": "listed",
+        "organisation": True,
+        "author": "united nations",
+        "authors": [{"organisation": "United Nations"}],
+        "year": "2018",
+        "title": "Apples",
+    }
+    flagged = {
+        "source_id": "flagged",
+        "organisation": True,
+        "author": "United Nations",
+        "year": "2018",
+        "title": "Bananas",
+    }
+    sources = [flagged, listed]
+    cited = ["listed", "flagged"]
+    assert _shown({"source_id": "listed"}, sources, cited) == ("(United Nations, 2018a)",) * 3
+    assert reference_list(cited, sources) == [
+        harvard_4a_line({"author": "United Nations", "year": "2018a", "title": "Apples"}),
+        harvard_4a_line({"author": "United Nations", "year": "2018b", "title": "Bananas"}),
+    ]
+
+
+def test_an_empty_organisation_list_letters_with_a_structured_organisation() -> None:
+    empty = {
+        "source_id": "empty",
+        "organisation": True,
+        "author": "United Nations",
+        "authors": [],
+        "year": "2018",
+        "title": "Apples",
+    }
+    listed = {
+        "source_id": "listed",
+        "authors": [{"organisation": "United Nations"}],
+        "year": "2018",
+        "title": "Bananas",
+    }
+    sources = [listed, empty]
+    cited = ["empty", "listed"]
+    assert _shown({"source_id": "listed"}, sources, cited) == ("(United Nations, 2018b)",) * 3
+    assert reference_list(cited, sources) == [
+        harvard_4a_line({"author": "United Nations", "year": "2018a", "title": "Apples"}),
+        harvard_4a_line({"author": "United Nations", "year": "2018b", "title": "Bananas"}),
+    ]
+
+
+def test_two_organisation_names_letter_with_the_joined_author_string() -> None:
+    listed = {
+        "source_id": "listed",
+        "authors": [
+            {"organisation": "United Nations"},
+            {"organisation": "World Bank"},
+        ],
+        "year": "2018",
+        "title": "Apples",
+    }
+    flagged = {
+        "source_id": "flagged",
+        "organisation": True,
+        "author": "United Nations and World Bank",
+        "year": "2018",
+        "title": "Bananas",
+    }
+    sources = [flagged, listed]
+    cited = ["listed", "flagged"]
+    expected = "(United Nations and World Bank, 2018b)"
+    assert _shown({"source_id": "flagged"}, sources, cited) == (expected,) * 3
+    assert reference_list(cited, sources) == [
+        harvard_4a_line(
+            {"author": "United Nations and World Bank", "year": "2018a", "title": "Apples"}
+        ),
+        harvard_4a_line(
+            {"author": "United Nations and World Bank", "year": "2018b", "title": "Bananas"}
+        ),
+    ]
+
+
+def test_different_organisations_do_not_share_a_letter() -> None:
+    listed = {
+        "source_id": "listed",
+        "authors": [{"organisation": "United Nations"}],
+        "year": "2018",
+        "title": "Apples",
+    }
+    flagged = {
+        "source_id": "flagged",
+        "organisation": True,
+        "author": "World Bank",
+        "year": "2018",
+        "title": "Bananas",
+    }
+    sources = [flagged, listed]
+    cited = ["listed", "flagged"]
+    assert in_text([{"source_id": "listed"}, {"source_id": "flagged"}], sources, cited) == (
+        "(United Nations, 2018; World Bank, 2018)"
+    )
+    assert reference_list(cited, sources) == [
+        harvard_4a_line({"author": "United Nations", "year": "2018", "title": "Apples"}),
+        harvard_4a_line({"author": "World Bank", "year": "2018", "title": "Bananas"}),
+    ]
+
+
+def test_a_structured_person_does_not_share_an_organisation_letter() -> None:
+    person = {
+        "source_id": "person",
+        "organisation": True,
+        "author": "United Nations",
+        "authors": [{"family": "Jones", "given": "Bea"}],
+        "year": "2018",
+        "title": "Apples",
+    }
+    flagged = {
+        "source_id": "flagged",
+        "organisation": True,
+        "author": "United Nations",
+        "year": "2018",
+        "title": "Bananas",
+    }
+    sources = [flagged, person]
+    cited = ["person", "flagged"]
+    assert in_text([{"source_id": "person"}, {"source_id": "flagged"}], sources, cited) == (
+        "(Jones, 2018; United Nations, 2018)"
+    )
+    assert _shown({"source_id": "person"}, sources, cited) == ("(Jones, 2018)",) * 3
+    assert reference_list(cited, sources) == [
+        harvard_4a_line({"author": "Bea Jones", "year": "2018", "title": "Apples"}),
+        harvard_4a_line({"author": "United Nations", "year": "2018", "title": "Bananas"}),
+    ]
+
+
 def test_a_capitalised_particle_stays_on_an_inverted_surname() -> None:
     berg = {
         "source_id": "berg",
