@@ -18,7 +18,9 @@ from pathlib import Path
 import pytest
 from docx import Document
 
+from essay_writer.citation_list import _source_lookup, stored_authors
 from essay_writer.gates import evaluate_gates
+from essay_writer.harvard import _author_key
 from essay_writer.source_floor import cap_for_words
 from essay_writer.specialists.writer import finish_first_draft
 from essay_writer.textutil import (
@@ -167,6 +169,32 @@ def _reference_sources(text: str) -> list[dict[str, str]]:
     return sources
 
 
+def _shared_authors(
+    receiver: dict[str, object], donor: dict[str, object]
+) -> list[dict[str, str]] | None:
+    """The stored author list that goes with the changed display author.
+
+    The renderer letters a list from the structured authors first and the
+    display string second. A recorded entry that already carries a non-empty
+    list keeps it through a save, so the changed entry takes the donor's list
+    and both entries reach the same lettering key. An entry saved without a
+    list, or with an empty one, keeps what it has: the display string is its
+    key, as stored, and no authors are invented for it.
+    """
+    stored: list[list[object]] = []
+    for side in (receiver, donor):
+        records = side.get("authors")
+        if not isinstance(records, list) or not records:
+            return None
+        stored.append(records)
+    copied: list[dict[str, str]] = []
+    for record in stored[1]:
+        if not isinstance(record, dict):
+            return None
+        copied.append({str(key): str(value) for key, value in record.items()})
+    return copied
+
+
 def _same_year_sources(brief: str) -> tuple[list[dict[str, object]], list[dict[str, object]], str]:
     note = _note(brief, "same-year-change.txt")
     if note["recorded"].endswith(".json"):
@@ -201,6 +229,10 @@ def _same_year_sources(brief: str) -> tuple[list[dict[str, object]], list[dict[s
     donors = [source for source in before if source.get("author") == note["new"]]
     assert len(donors) == 1
     assert donors[0].get("year") == receiver.get("year")
+    shared = _shared_authors(receiver, donors[0])
+    if shared is not None:
+        after_item = next(item for item in after if selected(item))
+        after_item["authors"] = shared
     folded = draft.casefold()
     assert _first_family(note["old"]) in folded
     assert _first_family(note["new"]) in folded
@@ -263,6 +295,61 @@ def test_same_year_change_is_one_recorded_change(brief: str) -> None:
     before, after, _draft = _same_year_sources(brief)
     assert before != after
     assert sum(left != right for left, right in zip(before, after, strict=True)) == 1
+
+
+def _same_year_pair(brief: str) -> tuple[dict[str, object], dict[str, object]]:
+    note = _note(brief, "same-year-change.txt")
+    _before, after, _draft = _same_year_sources(brief)
+    receiver = next(
+        row
+        for row in after
+        if row.get("source_id") == note.get("source_id") or row.get("title") == note.get("title")
+    )
+    donor = next(row for row in after if row is not receiver and row.get("author") == note["new"])
+    return receiver, donor
+
+
+def test_changed_entry_shares_the_donor_lettering_authors() -> None:
+    """A structured citation list plants the donor's stored authors on the changed entry."""
+    receiver, donor = _same_year_pair("synth-mark-brief-v1")
+    assert isinstance(donor.get("authors"), list) and donor["authors"]
+    assert receiver["authors"] == donor["authors"]
+    assert _author_key(receiver) == _author_key(donor)
+    assert receiver.get("year") == donor.get("year")
+
+
+def test_markdown_list_entries_keep_their_display_author_key() -> None:
+    """The markdown path carries no authors list, so the display string is not rewritten."""
+    note = _note("okavango-brief-v1", "same-year-change.txt")
+    receiver, donor = _same_year_pair("okavango-brief-v1")
+    assert "authors" not in receiver and "authors" not in donor
+    assert _author_key(receiver) == _author_key({"author": note["new"]})
+    assert _author_key(receiver) == _author_key(donor)
+
+
+def test_an_empty_author_list_is_left_alone() -> None:
+    """An empty list is not finished, so no authors are planted on it."""
+    donor = {"author": "Schmidt, J.C.", "year": "2019", "title": "River", "authors": []}
+    empty = {
+        "author": "Grigg, N.S.",
+        "year": "2019",
+        "title": "Colorado River Basin",
+        "authors": [],
+    }
+    assert _shared_authors(empty, donor) is None
+    bare = {"author": "Grigg, N.S.", "year": "2019", "title": "Colorado River Basin"}
+    assert _shared_authors(bare, donor) is None
+
+
+def test_shared_authors_survive_the_list_save_door() -> None:
+    """The planted list is the list a save would keep for that entry."""
+    receiver, donor = _same_year_pair("synth-mark-brief-v1")
+    shared = _shared_authors(receiver, donor)
+    assert shared is not None
+    planted = {**receiver, "authors": shared}
+    kept = stored_authors(planted, _source_lookup(planted))
+    assert kept == planted["authors"]
+    assert kept is not donor["authors"]
 
 
 @pytest.mark.parametrize("brief", BRIEFS)
