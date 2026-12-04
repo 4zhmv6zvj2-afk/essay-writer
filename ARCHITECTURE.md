@@ -95,6 +95,7 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `gates.py`
 - `gathered_set.py`
 - `handbook.py`
+- `harvard.py`
 - `harvard_4a.py`
 - `harvard_ref_check.py`
 - `health.py`
