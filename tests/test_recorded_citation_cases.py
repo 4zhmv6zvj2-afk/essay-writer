@@ -1,8 +1,10 @@
 """Checks on the two recorded drafts.
 
-A page citation, an invented page citation, a place name with a year, two
-works by one author in one year, and a draft over the citation cap. The
-citation report is part of each check so the current result is visible.
+Copy checks confirm one recorded edit, opened abstracts print no page, and
+product code does not repeat the briefs. Behaviour checks cover a page
+citation, an invented page citation, a place name with a year, two works by
+one author in one year, and a draft over the citation cap. The citation
+report is part of those behaviour checks so the current result is visible.
 """
 
 from __future__ import annotations
@@ -21,7 +23,6 @@ from essay_writer.source_floor import cap_for_words
 from essay_writer.specialists.writer import finish_first_draft
 from essay_writer.textutil import (
     align_in_text_cites,
-    citation_records,
     citation_tokens,
     count_words,
 )
@@ -96,17 +97,9 @@ def _mount(workspace: Path, brief: str) -> None:
         shutil.copytree(source / name, workspace / name, dirs_exist_ok=True)
 
 
-def _genre(brief: str) -> str:
-    text = _recorded(brief, f"Essay-writer/{_module(brief)}/brief.md").read_text(encoding="utf-8")
-    if re.search(r"\breport\b", text, flags=re.IGNORECASE):
-        return "report"
-    return "essay"
-
-
-def _gates(essay_id: str, body: str, sources: list[dict[str, object]], genre: str) -> dict:
+def _gates(essay_id: str, body: str, sources: list[dict[str, object]]) -> dict:
     pack = {
         "essay_id": essay_id,
-        "genre": genre,
         "title": "Recorded draft",
         "sources": sources,
         "conclusion": "open",
@@ -249,7 +242,7 @@ def test_invented_page_copy_is_one_recorded_change() -> None:
     _changed_paragraph(_PAGE_BRIEF, "invented-page")
     draft = _recorded(_PAGE_BRIEF, note["recorded"]).read_text(encoding="utf-8")
     saved = _recorded(
-        _PAGE_BRIEF, "Essay-writer/SYN6004AA/sequences/1/citation-list.json"
+        _PAGE_BRIEF, f"Essay-writer/{_module(_PAGE_BRIEF)}/sequences/1/citation-list.json"
     ).read_text(encoding="utf-8")
     assert note["name"] not in draft
     assert note["name"] not in saved
@@ -283,9 +276,7 @@ def test_over_cap_copy_repeats_one_recorded_paragraph(brief: str) -> None:
 
 def test_okavango_opened_abstracts_print_no_page() -> None:
     brief = "okavango-brief-v1"
-    note = (CASES / brief / "no-printed-page.txt").read_text(encoding="utf-8")
-    assert "do not print a page" in note
-    draft = _recorded(brief, "Essay-writer/PHIL5001HK/sequences/1/tracking/9.md").read_text(
+    draft = _recorded(brief, f"Essay-writer/{_module(brief)}/sequences/1/tracking/9.md").read_text(
         encoding="utf-8"
     )
     uploads = RUNS / brief / "uploads" / _module(brief)
@@ -328,8 +319,8 @@ def test_a_page_citation_is_read_and_the_reference_list_is_required(tmp_path, wo
     _mount(workspace, _PAGE_BRIEF)
     text = _changed_paragraph(_PAGE_BRIEF, "page-form")
     report = _text_report(tmp_path, "page-form.md", text)
-    gates = _gates(_essay_id(_PAGE_BRIEF), text, [_saeed_source(_PAGE_BRIEF)], _genre(_PAGE_BRIEF))
-    tokens = [record.token for record in citation_records(text)]
+    gates = _gates(_essay_id(_PAGE_BRIEF), text, [_saeed_source(_PAGE_BRIEF)])
+    tokens = citation_tokens(text)
     detail = report + "\n" + gates["references"]["reason"]
     assert "saeed and kersten, 2019" in tokens, detail
     assert gates["references"]["reason"] != _NOT_REQUIRED, detail
@@ -345,7 +336,7 @@ def test_an_invented_page_citation_is_refused(tmp_path, workspace) -> None:
     _mount(workspace, _PAGE_BRIEF)
     text = _changed_paragraph(_PAGE_BRIEF, "invented-page")
     report = _text_report(tmp_path, "invented-page.md", text)
-    gates = _gates(_essay_id(_PAGE_BRIEF), text, [_saeed_source(_PAGE_BRIEF)], _genre(_PAGE_BRIEF))
+    gates = _gates(_essay_id(_PAGE_BRIEF), text, [_saeed_source(_PAGE_BRIEF)])
     reason = gates["citations"]["reason"]
     detail = report + "\n" + reason
     assert gates["citations"]["passed"] is False, detail
@@ -358,7 +349,7 @@ def test_a_place_name_with_a_year_is_not_refused(tmp_path, workspace, brief: str
     _mount(workspace, brief)
     text = _changed_paragraph(brief, "place-name")
     report = _text_report(tmp_path, "place-name.md", text)
-    gates = _gates(_essay_id(brief), text, [], _genre(brief))
+    gates = _gates(_essay_id(brief), text, [])
     detail = report + "\n" + gates["citations"]["reason"]
     assert gates["citations"]["passed"] is True, detail
 
