@@ -1,8 +1,8 @@
 """Cite Them Right citations and reference lines, checked against recorded sources.
 
-The essay save path does not call these functions. Expected lines for the
-recorded citation lists are the lines already stored, with a missing year
-written as "no date". Lookup works use only the fields recorded on each row.
+Expected lines for the recorded citation lists are the lines already stored,
+with a missing year written as "no date". Lookup works use only the fields
+recorded on each row.
 """
 
 from __future__ import annotations
@@ -297,6 +297,23 @@ def test_comma_separated_family_names_are_kept() -> None:
     assert in_text([{"source_id": "four"}], [four]) == "(Smith et al., 2018)"
 
 
+def test_comma_separated_family_names_without_and_keep_every_name() -> None:
+    three = {
+        "source_id": "three",
+        "author": "Smith, Jones, Brown",
+        "year": "2018",
+        "title": "Three family names",
+    }
+    initials = {
+        "source_id": "initials",
+        "author": "Jones, J.C., Smith",
+        "year": "2018",
+        "title": "Initials between surnames",
+    }
+    assert in_text([{"source_id": "three"}], [three]) == "(Smith, Jones and Brown, 2018)"
+    assert in_text([{"source_id": "initials"}], [initials]) == "(Jones and Smith, 2018)"
+
+
 def test_a_capitalised_van_stays_a_given_name() -> None:
     morrison = {
         "source_id": "morrison",
@@ -324,6 +341,16 @@ def test_two_inverted_authors_stay_two_authors() -> None:
     }
     assert in_text([{"source_id": "smith"}], [smith]) == "(Smith and Jones, 2018)"
     assert in_text([{"source_id": "berg"}], [berg]) == "(van der Berg and Smith, 2018)"
+
+
+def test_an_inverted_name_and_a_natural_name_stay_two_authors() -> None:
+    source = {
+        "source_id": "mixed",
+        "author": "van der Berg, Ann and Ada Smith",
+        "year": "2018",
+        "title": "Mixed order",
+    }
+    assert in_text([{"source_id": "mixed"}], [source]) == "(van der Berg and Smith, 2018)"
 
 
 def test_a_capitalised_particle_stays_on_an_inverted_surname() -> None:
@@ -539,8 +566,8 @@ def test_word_doors_keep_the_year_letter() -> None:
         harvard_4a_line({**first, "year": "2018a"}),
         harvard_4a_line({**second, "year": "2018b"}),
     ]
-    field = word_field_document(marker, sources)
-    control = word_control_document(marker, sources)
+    field = word_field_document(marker, sources, cited)
+    control = word_control_document(marker, sources, cited)
     assert _visible(field.element.xml) == expected
     assert _visible(control.element.xml) == expected
     assert "smith-bananas" in field.element.xml
@@ -565,8 +592,31 @@ def test_word_doors_leave_an_uncited_work_unlettered() -> None:
     marker = {"source_id": "smith-apples"}
     expected = "(Smith, 2018)"
     assert in_text([marker], sources, cited) == expected
-    assert reference_list(cited, sources) == [harvard_4a_line({**first, "year": "2018"})]
+    assert reference_list(cited, sources) == [harvard_4a_line(first)]
     field = word_field_document(marker, sources, cited)
     control = word_control_document(marker, sources, cited)
+    assert _visible(field.element.xml) == expected
+    assert _visible(control.element.xml) == expected
+
+
+def test_word_doors_without_a_cited_set_match_the_text() -> None:
+    first = {
+        "source_id": "smith-apples",
+        "author": "Ada Smith",
+        "year": "2018",
+        "title": "Apples",
+    }
+    second = {
+        "source_id": "smith-bananas",
+        "author": "Ada Smith",
+        "year": "2018",
+        "title": "Bananas",
+    }
+    sources = [first, second]
+    marker = {"source_id": "smith-apples"}
+    expected = "(Smith, 2018)"
+    assert in_text([marker], sources) == expected
+    field = word_field_document(marker, sources)
+    control = word_control_document(marker, sources)
     assert _visible(field.element.xml) == expected
     assert _visible(control.element.xml) == expected

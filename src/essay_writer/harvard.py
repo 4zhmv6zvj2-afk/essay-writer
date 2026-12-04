@@ -1,7 +1,6 @@
 """Cite Them Right in-text citations and reference-list lines.
 
-List lines come from the Harvard reference builder. The essay save path does
-not call this module.
+List lines come from the Harvard reference builder.
 """
 
 from __future__ import annotations
@@ -114,7 +113,7 @@ def word_field_document(
     cited_ids: Sequence[str] | None = None,
 ) -> DocumentType:
     """One citation as a Word field. The shown text matches the citation."""
-    shown = in_text([marker], sources, _cited_ids(sources, cited_ids))
+    shown = in_text([marker], sources, cited_ids)
     source_id, page = _record_id(marker), _clean(marker.get("page")) or ""
     document = make_document()
     paragraph = document.add_paragraph()
@@ -128,7 +127,7 @@ def word_control_document(
     cited_ids: Sequence[str] | None = None,
 ) -> DocumentType:
     """One citation as a content control carrying the source id and page."""
-    shown = in_text([marker], sources, _cited_ids(sources, cited_ids))
+    shown = in_text([marker], sources, cited_ids)
     source_id, page = _record_id(marker), _clean(marker.get("page")) or ""
     document = make_document()
     body = document.element.body
@@ -261,22 +260,34 @@ def _sort_name(source: Mapping[str, Any]) -> str:
 
 def _family_names(author: str) -> list[str]:
     chunks = [piece.strip() for piece in _AND.split(author.strip()) if piece.strip()]
-    if chunks and all("," in chunk for chunk in chunks):
+    if _surname_list(chunks):
         names: list[str] = []
         for chunk in chunks:
-            names.extend(_inverted_families(chunk))
+            for part in [piece.strip() for piece in chunk.split(",") if piece.strip()]:
+                if not _initials_only(part):
+                    names.append(_natural_family(part))
         return names
     names = []
     for chunk in chunks:
-        for part in [piece.strip() for piece in chunk.split(",") if piece.strip()]:
-            if not _initials_only(part):
-                names.append(_natural_family(part))
+        if "," in chunk:
+            names.extend(_inverted_families(chunk))
+        else:
+            names.append(_natural_family(chunk))
     return names
 
 
+def _surname_list(chunks: list[str]) -> bool:
+    """Commas separate surnames when one of the names is only a family name."""
+    if not any("," in chunk for chunk in chunks):
+        return False
+    return any("," not in chunk and " " not in chunk for chunk in chunks)
+
+
 def _inverted_families(chunk: str) -> list[str]:
-    """One inverted author, or several when initials separate the surnames."""
+    """One inverted author, or several surnames when the chunk is a list."""
     parts = [piece.strip() for piece in chunk.split(",") if piece.strip()]
+    if len(parts) == 2 and not _initials_only(parts[0]) and not _initials_only(parts[1]):
+        return [parts[0]]
     names: list[str] = []
     index = 0
     while index < len(parts):
@@ -286,9 +297,6 @@ def _inverted_families(chunk: str) -> list[str]:
         family = parts[index]
         index += 1
         while index < len(parts) and _initials_only(parts[index]):
-            index += 1
-        followed_by_initials = index + 1 < len(parts) and _initials_only(parts[index + 1])
-        if index < len(parts) and not _initials_only(parts[index]) and not followed_by_initials:
             index += 1
         names.append(family)
     return names
@@ -407,16 +415,6 @@ def _index(sources: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]
         if ident and ident not in found:
             found[ident] = source
     return found
-
-
-def _source_ids(sources: Sequence[Mapping[str, Any]]) -> list[str]:
-    return [ident for source in sources if (ident := _record_id(source))]
-
-
-def _cited_ids(sources: Sequence[Mapping[str, Any]], cited_ids: Sequence[str] | None) -> list[str]:
-    if cited_ids is None:
-        return _source_ids(sources)
-    return list(cited_ids)
 
 
 def _record_id(record: Mapping[str, Any]) -> str:
