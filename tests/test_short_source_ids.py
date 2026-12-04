@@ -14,12 +14,13 @@ from pathlib import Path
 
 from helpers import open_sequence
 
+from essay_writer import citation_list, sources
 from essay_writer.citation_list import all_gathered, receive_sources
 from essay_writer.paths import work_dir
 from essay_writer.research import essay_research_full
 from essay_writer.server import HANDLERS
 from essay_writer.shells import cursor_shell, front_office
-from essay_writer.sources import same_source, structured_authors
+from essay_writer.sources import same_source, stored_authors, structured_authors
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -163,19 +164,6 @@ def _sources_being_saved(seq: str, entries: list[dict]) -> list[dict]:
             }
         )
     return sources
-
-
-def _copied_authors(source: dict) -> list[dict[str, str]]:
-    """Authors the save copies from this source. Blank look-up fields stay blank."""
-    authors = source.get("authors")
-    if isinstance(authors, (list, dict)) and authors:
-        copied = structured_authors(authors)
-        if copied:
-            return copied
-    author = source.get("author")
-    if isinstance(author, str) and author.strip():
-        return structured_authors(author)
-    return []
 
 
 def test_lookup_records_keep_ids_and_copy_authors(workspace) -> None:
@@ -527,10 +515,30 @@ def test_recorded_lists_gain_the_fields_once(workspace) -> None:
             for key, value in before.items():
                 assert after[key] == value
             assert set(after) == set(before) | {"short_id", "authors"}
-            assert after["authors"] == _copied_authors(source)
+            assert after["authors"] == stored_authors(before, before.get("author"))
         receive_sources(seq, list(reversed(sources)), {})
         assert path.read_text(encoding="utf-8") == saved_text
     assert workspace.is_dir()
+
+
+def test_the_okavango_list_stays_without_authors(workspace) -> None:
+    """Sources saved with no author keep an empty list. No look-up author is invented for them."""
+    seq = _mount_run(workspace, "okavango-brief-v1")
+    path = work_dir(seq) / "citation-list.json"
+    stripped = _strip_saved_fields(json.loads(path.read_text(encoding="utf-8")))
+    sources = _sources_being_saved(seq, stripped["entries"])
+    assert all(not source.get("author") for source in sources)
+    receive_sources(seq, sources, {})
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert [entry["authors"] for entry in saved["entries"]] == [[] for _ in saved["entries"]]
+    assert workspace.is_dir()
+
+
+def test_the_issue_count_rule_has_one_helper() -> None:
+    """The issue count is read by the one helper ``sources`` already ships, and not a second copy."""
+    assert citation_list._issued_count is sources._issued_count
+    assert not hasattr(citation_list, "_issued")
+    assert not hasattr(citation_list, "_previous_entry")
 
 
 def test_both_shells_share_the_save() -> None:

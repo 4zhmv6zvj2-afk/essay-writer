@@ -25,12 +25,12 @@ from essay_writer.durable import replace_text
 from essay_writer.paths import work_dir, workspace_root
 from essay_writer.records import read_json, write_json
 from essay_writer.sources import (
+    _issued_count,
     assign_short_ids,
     identifier_keys,
     part_names,
     same_source,
     short_form,
-    short_id_number,
     stored_authors,
     stored_for_part,
     token_matches,
@@ -93,12 +93,6 @@ def _blank() -> dict[str, Any]:
     return {"written": False, "entries": []}
 
 
-def _issued(value: object) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        return 0
-    return value
-
-
 def _raw(essay_id: str) -> dict[str, Any]:
     data = read_json(_path(essay_id))
     if not isinstance(data, dict):
@@ -111,7 +105,7 @@ def _raw(essay_id: str) -> dict[str, Any]:
     gap = data.get("gap")
     if isinstance(gap, str):
         record["gap"] = gap
-    record["short_ids_issued"] = _issued(data.get("short_ids_issued"))
+    record["short_ids_issued"] = _issued_count(data.get("short_ids_issued"))
     return record
 
 
@@ -130,37 +124,24 @@ def _source_lookup(source: Mapping[str, Any] | None) -> object:
     return None
 
 
-def _previous_entry(
-    entry: Mapping[str, Any], previous: list[dict[str, Any]], used: set[int]
-) -> dict[str, Any] | None:
-    for index, item in enumerate(previous):
-        if index in used:
-            continue
-        if same_source(item, entry):
-            used.add(index)
-            return item
-    return None
-
-
 def _save(essay_id: str, record: dict[str, Any]) -> None:
+    """Store the entries as given. An id already on an entry is kept, and a new one takes the next.
+
+    Each shipped caller carries a stored short id and a stored author list into
+    this save: ``receive_sources`` through ``_freeze``, and ``_store_list_official``
+    and ``attach_note`` with the entries already on disk. So this writes what it
+    is handed. An entry's authors come from its own look-up fields, and the
+    issue count never goes backwards.
+    """
     previous = _raw(essay_id)
-    issued = _issued(previous.get("short_ids_issued"))
-    issued = max(issued, _issued(record.get("short_ids_issued")))
-    used: set[int] = set()
+    issued = _issued_count(previous.get("short_ids_issued"))
+    issued = max(issued, _issued_count(record.get("short_ids_issued")))
     prepared: list[dict[str, Any]] = []
     for item in record.get("entries") or []:
         if not isinstance(item, dict):
             continue
         entry = dict(item)
-        earlier = _previous_entry(entry, list(previous.get("entries") or []), used)
-        if short_id_number(entry.get("short_id")) is None and earlier is not None:
-            kept_id = earlier.get("short_id")
-            if short_id_number(kept_id) is not None:
-                entry["short_id"] = kept_id
-        authors = stored_authors(entry, _source_lookup(entry))
-        if not authors and earlier is not None:
-            authors = stored_authors(earlier, _source_lookup(earlier))
-        entry["authors"] = authors
+        entry["authors"] = stored_authors(entry, _source_lookup(entry))
         prepared.append(entry)
     entries, issued = assign_short_ids(prepared, issued)
     stored: dict[str, Any] = {
