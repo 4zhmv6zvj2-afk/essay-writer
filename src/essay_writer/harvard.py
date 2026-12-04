@@ -103,10 +103,9 @@ def reference_list(cited_ids: Sequence[str], sources: Sequence[Mapping[str, Any]
         prepared["year"] = _with_letter(
             _base_year(source, style), letters.get(_record_id(source), "")
         )
-        if not _clean(prepared.get("author")):
-            author = _list_author(source)
-            if author:
-                prepared["author"] = author
+        listed = _list_author(source)
+        if listed:
+            prepared["author"] = listed
         lines.append(harvard_4a_line(prepared))
     return lines
 
@@ -229,17 +228,17 @@ def _inside(name: str, year: str, page_bit: str) -> str:
 
 
 def _cite_name(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
-    if source.get("organisation") is True:
+    structured = _structured_families(source)
+    if not structured and source.get("organisation") is True:
         author = _clean(source.get("author"))
         if author:
             return author
     author = _clean(source.get("author")) or ""
-    structured = _structured_families(source)
-    if structured is None and author and _ET_AL.search(author):
+    if not structured and author and _ET_AL.search(author):
         names = _family_names(_ET_AL.sub("", author))
         first = names[0] if names else author
         return f"{first} {style['et_al_label']}"
-    names = structured if structured is not None else _family_names(author)
+    names = structured if structured else _family_names(author)
     if not names:
         return author or _clean(source.get("title")) or ""
     if len(names) >= int(style["et_al_from"]):
@@ -253,12 +252,10 @@ def _cite_name(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
 
 
 def _sort_name(source: Mapping[str, Any]) -> str:
-    if source.get("organisation") is True:
-        return _clean(source.get("author")) or _clean(source.get("title")) or ""
     structured = _structured_families(source)
-    names = (
-        structured if structured is not None else _family_names(_clean(source.get("author")) or "")
-    )
+    if not structured and source.get("organisation") is True:
+        return _clean(source.get("author")) or _clean(source.get("title")) or ""
+    names = structured if structured else _family_names(_clean(source.get("author")) or "")
     if names:
         return names[0]
     return _clean(source.get("title")) or ""
@@ -294,7 +291,7 @@ def _structured_name(record: Mapping[str, Any]) -> str:
 
 
 def _list_author(source: Mapping[str, Any]) -> str:
-    """Author text for the list and the lettering key when no author string is stored."""
+    """Author text for the list and the lettering key when a structured list is stored."""
     records = source.get("authors")
     if not isinstance(records, (list, tuple)) or not records:
         return ""
@@ -466,9 +463,12 @@ def _letter(index: int) -> str:
 
 
 def _author_key(source: Mapping[str, Any]) -> str:
+    listed = _list_author(source)
+    if listed:
+        return "person:" + listed.casefold()
     if source.get("organisation") is True:
         return "org:" + (_clean(source.get("author")) or "").casefold()
-    author = _clean(source.get("author")) or _list_author(source)
+    author = _clean(source.get("author")) or ""
     if author:
         return "person:" + author.casefold()
     return "title:" + (_clean(source.get("title")) or "").casefold()
