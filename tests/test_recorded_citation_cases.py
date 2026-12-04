@@ -3,11 +3,6 @@
 A page citation, an invented page citation, a place name with a year, two
 works by one author in one year, and a draft over the citation cap. The
 citation report is part of each check so the current result is visible.
-
-Neither recording has a stage 6 essay Word file. Okavango waits at stage 10
-with no delivered essay Word file, and the synth run waits at stage 7, so
-those Word-file checks are not written here. The opened Okavango abstracts
-the draft cites do not print a page, so no page was added on that brief.
 """
 
 from __future__ import annotations
@@ -150,7 +145,7 @@ def _page_is_recorded(brief: str, note: dict[str, str]) -> None:
 
 def _saeed_source(brief: str) -> dict[str, object]:
     data = json.loads(
-        _recorded(brief, "Essay-writer/SYN6004AA/sequences/1/citation-list.json").read_text(
+        _recorded(brief, f"Essay-writer/{_module(brief)}/sequences/1/citation-list.json").read_text(
             encoding="utf-8"
         )
     )

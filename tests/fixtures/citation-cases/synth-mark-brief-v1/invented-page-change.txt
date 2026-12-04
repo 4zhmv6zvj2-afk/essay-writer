@@ -4,4 +4,3 @@ new: Country and industry change which drivers matter (Quill, 2019, p. 23).
 page: 23
 name: Quill
 sidecar: papers/10.3390_su11041137.pdf.json
-reason: The family name is not a saved source. The page is one recorded for the opened file of the citation this replaces.
