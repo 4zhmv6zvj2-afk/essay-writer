@@ -81,6 +81,7 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `download_shortlist.py`
 - `downloads.py`
 - `draft_from_review.py`
+- `draft_record.py`
 - `durable.py`
 - `encourage.py`
 - `essay_cites.py`
