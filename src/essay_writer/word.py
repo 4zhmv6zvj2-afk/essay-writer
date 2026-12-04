@@ -603,24 +603,22 @@ def write_docx(
         _font(run, heading_size, bold=True)
     from essay_writer.word_references import (
         references_markdown_lines,
+        styled_reference_runs,
         without_withheld_reference_lines,
     )
 
-    markdown_lines = without_withheld_reference_lines(
-        essay_id,
-        references_markdown_lines(pack),
-        printed_sources,
-    )
     if saved_draft_lines:
-        # Lines already on the saved draft stay in this file. A record that
-        # names those authors does not remove them. Nothing is added.
         markdown_lines = [
             line.strip() for line in saved_draft_lines if isinstance(line, str) and line.strip()
         ]
+    else:
+        markdown_lines = without_withheld_reference_lines(
+            essay_id,
+            references_markdown_lines(pack),
+            printed_sources,
+        )
 
     if markdown_lines:
-        from essay_writer.word_references import styled_reference_runs
-
         for line in markdown_lines:
             cleaned = strip_word_labels(line)
             if not cleaned.strip():

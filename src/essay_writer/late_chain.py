@@ -994,41 +994,37 @@ def _load_stage10_pack(
     return pack, pack_path, saved_pack_state, existing_ref_lines
 
 
-def _essay_body_without_references(text: str) -> str:
-    """The saved draft with its References section left out of the essay body.
+def _saved_draft_parts(text: str) -> tuple[str, list[str]]:
+    """Printed essay body, and the lines under a reference heading.
 
-    Those lines are printed once, under the Word References heading.
-    Nothing is added.
+    The heading and those lines are left out of the body. Text after the list
+    stays. The word count still uses the whole saved draft.
     """
-    kept: list[str] = []
+    body: list[str] = []
+    lines: list[str] = []
+    in_list = False
     for raw in text.splitlines():
         cleaned = raw.strip()
-        name = cleaned.strip("#").strip().strip("*").strip().casefold()
-        if name in {"references", "reference list"}:
-            break
-        kept.append(raw)
-    return "\n".join(kept).strip()
+        if essay_textutil.is_reference_heading(cleaned):
+            in_list = True
+            lines = []
+            continue
+        if in_list:
+            if not cleaned:
+                continue
+            if cleaned.startswith("#"):
+                in_list = False
+                body.append(raw)
+                continue
+            lines.append(cleaned)
+            continue
+        body.append(raw)
+    return "\n".join(body).strip(), lines
 
 
 def _reference_lines_in_text(text: str) -> list[str]:
-    """Lines under a References heading in saved draft text. Nothing is added."""
-    lines: list[str] = []
-    seen = False
-    for raw in text.splitlines():
-        cleaned = raw.strip()
-        if not cleaned:
-            continue
-        name = cleaned.strip("#").strip().strip("*").strip().casefold()
-        if name in {"references", "reference list"}:
-            seen = True
-            lines = []
-            continue
-        if not seen:
-            continue
-        if cleaned.startswith("#"):
-            break
-        lines.append(cleaned)
-    return lines
+    """Lines under a reference heading in saved draft text."""
+    return _saved_draft_parts(text)[1]
 
 
 def _draft_reference_lines(essay_id: str, text: str) -> list[str]:
@@ -1112,7 +1108,7 @@ def _pack_from_saved_draft(essay_id: str) -> dict[str, Any] | None:
         "essay_id": essay_id,
         "referencing": "harvard",
         "conclusion": "noted",
-        "sections": [{"heading": "Draft", "body": _essay_body_without_references(text)}],
+        "sections": [{"heading": "Draft", "body": text.strip()}],
     }
     lines = _draft_reference_lines(essay_id, text)
     if lines:
@@ -1326,13 +1322,35 @@ def _stage10_gate(
     return prepared, None
 
 
+def _report_for_saved_draft_write(report: dict[str, Any]) -> dict[str, Any]:
+    """Print the saved draft without a second copy of its reference list."""
+    sections = report.get("sections")
+    if not isinstance(sections, list):
+        return report
+    printed: list[object] = []
+    for section in sections:
+        if not isinstance(section, dict):
+            printed.append(section)
+            continue
+        body = section.get("body")
+        if not isinstance(body, str):
+            printed.append(section)
+            continue
+        row = dict(section)
+        row["body"] = _saved_draft_parts(body)[0]
+        printed.append(row)
+    updated = dict(report)
+    updated["sections"] = printed
+    return updated
+
+
 def _saved_draft_lines_for_write(
     essay_id: str,
     prepared: dict[str, Any],
 ) -> list[str] | None:
     """Lines already on the saved draft, when this write is using those lines.
 
-    A record that names those authors does not remove them. Nothing is added.
+    A record that names those authors does not remove them.
     """
     if prepared.get("pack_path") != "saved_draft":
         return None
@@ -1399,6 +1417,8 @@ def _write_stage10_sequence(
 
     pack = prepared["pack"]
     report = prepared["report"]
+    if prepared.get("pack_path") == "saved_draft":
+        report = _report_for_saved_draft_write(report)
     saved_pack_state = prepared["saved_pack_state"]
     refs_count = prepared["refs_count"]
     sources_count = prepared["sources_count"]

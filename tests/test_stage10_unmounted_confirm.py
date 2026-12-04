@@ -63,6 +63,33 @@ def _over_band() -> str:
     return body
 
 
+def _prose_of(words: int) -> str:
+    """Essay prose of an exact word count, before any References heading."""
+    body = f"{DRAFT} How do chokepoints constrain the corridor? This is an Individual report."
+    while count_words(body, exclude_citations=False) < words:
+        body = f"{body} corridor"
+    return body
+
+
+def _three_reference_lines(words: int) -> str:
+    """Three reference lines. The first names the in-text cite. The rest pad the count."""
+    rest = words - count_words(DRAFT_REFERENCE, exclude_citations=False)
+    first = rest // 2
+    second = rest - first
+    return "\n".join(
+        (
+            DRAFT_REFERENCE,
+            " ".join(["Lane"] * first),
+            " ".join(["Note"] * second),
+        )
+    )
+
+
+def _draft_with_reference_lines(prose_words: int, list_words: int) -> str:
+    """Full saved draft: prose, a References heading, and three reference lines."""
+    return f"{_prose_of(prose_words)}\n\nReferences\n{_three_reference_lines(list_words)}\n"
+
+
 def _host_pack(seq: str, body: str, *, accepted: bool) -> dict:
     pack = {
         "essay_id": seq,
@@ -290,21 +317,28 @@ def _citation_list_without_the_draft_cite(seq: str) -> None:
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
-def _official_references(path: Path) -> list[str]:
+def _paragraph_rows(path: Path) -> list[tuple[int, str, bool]]:
+    """One walk of the Word file: index, text, and whether the paragraph is a heading."""
     document = Document(str(path))
-    lines: list[str] = []
-    current = False
-    for paragraph in document.paragraphs:
+    rows: list[tuple[int, str, bool]] = []
+    for index, paragraph in enumerate(document.paragraphs):
         style = paragraph.style.name if paragraph.style is not None else ""
-        text = paragraph.text.strip()
-        heading = style.startswith("Heading")
+        rows.append((index, paragraph.text.strip(), style.startswith("Heading")))
+    return rows
+
+
+def _official_reference_lines(rows: list[tuple[int, str, bool]]) -> list[str]:
+    """Lines under the last References heading in one paragraph walk."""
+    lines: list[str] = []
+    opened = False
+    for _index, text, heading in rows:
         if heading and text.casefold() == "references":
-            current = True
+            opened = True
             lines = []
             continue
-        if current and heading and text:
+        if opened and heading and text:
             break
-        if current and text:
+        if opened and text:
             lines.append(text)
     return lines
 
@@ -322,7 +356,7 @@ def test_draft_reference_lines_write_when_the_citation_list_has_no_match(workspa
     assert saved.get("refused") != "empty-references"
     essay = work_dir(seq) / "output" / f"{seq}.docx"
     assert essay.is_file()
-    assert DRAFT_REFERENCE in _official_references(essay)
+    assert DRAFT_REFERENCE in _official_reference_lines(_paragraph_rows(essay))
     assert "narrow strait" in _text(essay)
     assert not (workspace / "Documents").exists()
     assert _ACCEPTED not in _student_lines(saved)
@@ -353,26 +387,12 @@ def test_draft_reference_lines_stay_when_the_withheld_record_lists_them(workspac
     assert saved.get("refused") != "empty-references"
     essay = work_dir(seq) / "output" / f"{seq}.docx"
     assert essay.is_file()
-    assert DRAFT_REFERENCE in _official_references(essay)
+    assert DRAFT_REFERENCE in _official_reference_lines(_paragraph_rows(essay))
     assert "narrow strait" in _text(essay)
     assert not (workspace / "Documents").exists()
     assert _ACCEPTED not in _student_lines(saved)
     assert load_state(seq).get(_ACCEPTED) is not True
     assert load_state(seq).get("saved_pack") is None
-
-
-def _reference_appearances(path: Path) -> tuple[list[int], list[int]]:
-    """Every References label and every copy of the draft line, in order."""
-    document = Document(str(path))
-    labels: list[int] = []
-    lines: list[int] = []
-    for index, paragraph in enumerate(document.paragraphs):
-        text = paragraph.text.strip()
-        if text.casefold() == "references":
-            labels.append(index)
-        if text == DRAFT_REFERENCE:
-            lines.append(index)
-    return labels, lines
 
 
 def test_draft_reference_lines_are_printed_once(workspace, monkeypatch):
@@ -388,13 +408,79 @@ def test_draft_reference_lines_are_printed_once(workspace, monkeypatch):
     assert saved["stored"] is True
     essay = work_dir(seq) / "output" / f"{seq}.docx"
     assert essay.is_file()
-    labels, lines = _reference_appearances(essay)
+    rows = _paragraph_rows(essay)
+    labels = [(index, heading) for index, text, heading in rows if text.casefold() == "references"]
+    copies = [index for index, text, _heading in rows if text == DRAFT_REFERENCE]
     assert len(labels) == 1, labels
-    assert len(lines) == 1, lines
-    assert lines[0] > labels[0]
-    style = Document(str(essay)).paragraphs[labels[0]].style
-    assert style is not None and style.name.startswith("Heading")
+    assert len(copies) == 1, copies
+    assert copies[0] > labels[0][0]
+    assert labels[0][1] is True
     assert "narrow strait" in _text(essay)
+    assert not (workspace / "Documents").exists()
+    assert _ACCEPTED not in _student_lines(saved)
+    assert load_state(seq).get(_ACCEPTED) is not True
+    assert load_state(seq).get("saved_pack") is None
+
+
+def test_unaccepted_in_band_count_includes_the_reference_lines(workspace, monkeypatch):
+    """Reference lines still count, so a draft inside the band is written."""
+    look = _draft_with_reference_lines(1790, 50)
+    assert count_words(look.split("\n\nReferences\n", 1)[0], exclude_citations=False) == 1790
+    assert count_words(look, exclude_citations=False) == 1841
+    seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
+    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    assert saved["ok"] is True, saved
+    assert saved["wrote"] is True
+    assert saved["stored"] is True
+    assert saved["closed"] is True
+    assert saved.get("refused") != "word-count"
+    essay = work_dir(seq) / "output" / f"{seq}.docx"
+    assert essay.is_file()
+    assert DRAFT_REFERENCE in _text(essay)
+    assert not (workspace / "Documents").exists()
+    assert _ACCEPTED not in _student_lines(saved)
+    assert load_state(seq).get(_ACCEPTED) is not True
+    assert load_state(seq).get("saved_pack") is None
+
+
+def test_unaccepted_over_band_count_includes_the_reference_lines(workspace, monkeypatch):
+    """Reference lines still count, so a draft past the band still stops."""
+    look = _draft_with_reference_lines(2195, 24)
+    assert count_words(look.split("\n\nReferences\n", 1)[0], exclude_citations=False) == 2195
+    assert count_words(look, exclude_citations=False) == 2220
+    seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
+    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    assert saved["ok"] is False, saved
+    assert saved["wrote"] is False
+    assert saved["stored"] is False
+    assert saved["closed"] is not True
+    assert saved.get("refused") == "word-count"
+    assert "Shorten it, or tell me you accept this length." in _student_lines(saved)
+    assert not (work_dir(seq) / "output" / f"{seq}.docx").is_file()
+    assert _ACCEPTED not in _student_lines(saved)
+    assert load_state(seq).get(_ACCEPTED) is not True
+    assert load_state(seq).get("saved_pack") is None
+    assert not (workspace / "Documents").exists()
+
+
+def test_text_after_the_reference_list_stays_in_the_word_file(workspace, monkeypatch):
+    """Text after the saved draft's reference list is still in the Word file."""
+    note = "The annex keeps the later corridor note."
+    look = f"{_with_draft_references(_over_band())}\n# Appendix\n{note}\n"
+    seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
+    _citation_list_without_the_draft_cite(seq)
+    _withhold(seq, ["smith, 2020"])
+    _host_validate_unstored(seq, look, accepted=True)
+    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    assert saved["ok"] is True, saved
+    assert saved["wrote"] is True
+    assert saved["stored"] is True
+    essay = work_dir(seq) / "output" / f"{seq}.docx"
+    assert essay.is_file()
+    text = _text(essay)
+    assert note in text
+    assert text.index(note) < text.casefold().rindex("references")
+    assert text.count(DRAFT_REFERENCE) == 1
     assert not (workspace / "Documents").exists()
     assert _ACCEPTED not in _student_lines(saved)
     assert load_state(seq).get(_ACCEPTED) is not True
