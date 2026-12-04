@@ -22,6 +22,12 @@ later carries an author, the same fill ``receive_sources`` already does. That
 fill is checked for a first newer file, a second one, a source that gains an
 author but no newer file, one entry beside another, a source with no year, a
 source under a new id, a blank author, a different author, and a missing note.
+The same fill is checked when that opened source brings structured names or an
+authors list and no display author string. A list of names, structured people,
+an organisation, a family name, and a name carried only inside blank fields all
+fill. Structured names replace a stored list. A list of name strings does not.
+Nothing is written when the file is unchanged or the note is missing. A blank
+authors list stays empty.
 """
 
 from __future__ import annotations
@@ -824,6 +830,604 @@ def test_a_missing_research_note_leaves_the_empty_author_list_alone(workspace) -
     (work_dir(seq) / "output" / "reviews" / "plain-note.md").unlink()
 
     _gathered_gains(seq, "plain", author="Bengtsson, M.")
+    _opened_file(seq, "plain.md", "A newer file for a paper whose note has gone.\n")
+    shown = _presented(seq, "plain")
+
+    assert _record(seq, "plain")["file_sha256"] == digest
+    assert _path(seq).read_text(encoding="utf-8") == before
+    assert shown["gap"]
+    assert shown["usable"] is False
+
+    after = _entry(seq, "plain")
+    assert after["short_id"] == "S1"
+    assert after["author"] == ""
+    assert after["authors"] == []
+    assert workspace is not None
+
+
+def test_a_newer_file_fills_an_empty_author_list_from_structured_names_or_an_authors_list(
+    workspace,
+) -> None:
+    """Names on the opened source fill an empty list when the display author is absent.
+
+    The stage 4b supply already fills from an authors list or from structured
+    names with no display author. The official refresh is that later save, so
+    the same opened source fills the list, and the refresh writes.
+    """
+    seq = open_sequence()
+    first = _authorless_ready(seq, "roster")
+    structured = _source(
+        "named",
+        locator=_opened_file(seq, "named.md", "The first file for structured names.\n"),
+        year="2018",
+        title="A paper whose names arrive structured",
+    )
+    receive_sources(seq, [structured], {"named": _note(seq, "named-note", "The second note.\n")})
+    _gathered(seq, [*_gathered_rows(seq), structured])
+    load_citation_list(seq)
+    assert [item["short_id"] for item in _stored(seq)["entries"]] == ["S1", "S2"]
+    assert [item["authors"] for item in _stored(seq)["entries"]] == [[], []]
+    roster_digest = _record(seq, "roster")["file_sha256"]
+    named_digest = _record(seq, "named")["file_sha256"]
+    before = _path(seq).read_text(encoding="utf-8")
+
+    _gathered_gains(seq, "roster", authors=["Grace Hopper", "Ada Lovelace"])
+    _gathered_gains(
+        seq,
+        "named",
+        authors=[
+            {"family": "Bengtsson", "given": "Malin"},
+            {"family": "Lovelace", "given": "Ada"},
+        ],
+    )
+    roster_locator = _opened_file(seq, "roster.md", "A newer file whose names arrive as a list.\n")
+    named_locator = _opened_file(seq, "named.md", "A newer file whose names arrive structured.\n")
+    roster_shown = _presented(seq, "roster")
+    named_shown = _presented(seq, "named")
+
+    assert _record(seq, "roster")["file_sha256"] == file_sha256(workspace_root() / roster_locator)
+    assert _record(seq, "roster")["file_sha256"] != roster_digest
+    assert _record(seq, "named")["file_sha256"] == file_sha256(workspace_root() / named_locator)
+    assert _record(seq, "named")["file_sha256"] != named_digest
+    assert _record(seq, "roster")["author"] == ""
+    assert _record(seq, "named")["author"] == ""
+    assert _note_record(seq, "roster-note")["author"] == ""
+    assert _note_record(seq, "named-note")["author"] == ""
+    assert _path(seq).read_text(encoding="utf-8") != before
+
+    after = {item["source_id"]: item for item in _stored(seq)["entries"]}
+    assert after["roster"]["short_id"] == first["short_id"] == "S1"
+    assert after["roster"]["author"] == ""
+    assert after["roster"]["authors"] == [
+        {"family": "Hopper", "given": "Grace"},
+        {"family": "Lovelace", "given": "Ada"},
+    ]
+    assert after["roster"]["in_text"] == ""
+    assert after["roster"]["reference"].startswith("(2019)")
+    assert "Hopper" not in after["roster"]["reference"]
+    assert after["named"]["short_id"] == "S2"
+    assert after["named"]["author"] == ""
+    assert after["named"]["authors"] == [
+        {"family": "Bengtsson", "given": "Malin"},
+        {"family": "Lovelace", "given": "Ada"},
+    ]
+    assert after["named"]["in_text"] == ""
+    assert after["named"]["reference"].startswith("(2018)")
+    assert "Bengtsson" not in after["named"]["reference"]
+    assert _stored(seq)["short_ids_issued"] == 2
+    assert roster_shown["usable"] is True
+    assert named_shown["usable"] is True
+    assert roster_shown["conflict"] == ""
+    assert named_shown["conflict"] == ""
+    assert workspace is not None
+
+
+def test_a_newer_file_fills_an_empty_author_list_from_an_organisation(workspace) -> None:
+    """An organisation on the opened source fills the empty list. Its display name is unread."""
+    seq = open_sequence()
+    first = _authorless_ready(seq, "org")
+    digest = _record(seq, "org")["file_sha256"]
+    before = _path(seq).read_text(encoding="utf-8")
+
+    _gathered_gains(
+        seq,
+        "org",
+        authors={"organization": "Royal Society", "display_name": "Mary Jackson"},
+    )
+    locator = _opened_file(seq, "org.md", "A newer file from an organisation.\n")
+    shown = _presented(seq, "org")
+
+    assert _record(seq, "org")["file_sha256"] == file_sha256(workspace_root() / locator)
+    assert _record(seq, "org")["file_sha256"] != digest
+    assert _record(seq, "org")["author"] == ""
+    assert _note_record(seq, "org-note")["author"] == ""
+    assert _path(seq).read_text(encoding="utf-8") != before
+
+    after = _entry(seq, "org")
+    assert after["short_id"] == first["short_id"] == "S1"
+    assert after["author"] == ""
+    assert after["authors"] == [{"organisation": "Royal Society"}]
+    assert after["in_text"] == ""
+    assert "Jackson" not in after["reference"]
+    assert "Royal Society" not in after["reference"]
+    assert shown["usable"] is True
+    assert _stored(seq)["short_ids_issued"] == 1
+    assert workspace is not None
+
+
+def test_a_newer_file_fills_an_empty_author_list_from_a_family_name(workspace) -> None:
+    """A family name on the opened source fills the empty list. A display name beside it is unread."""
+    seq = open_sequence()
+    first = _authorless_ready(seq, "family")
+    digest = _record(seq, "family")["file_sha256"]
+    before = _path(seq).read_text(encoding="utf-8")
+
+    _gathered_gains(
+        seq,
+        "family",
+        authors=[{"family": "Lovelace", "display_name": "Mary Jackson"}],
+    )
+    locator = _opened_file(seq, "family.md", "A newer file with a family name only.\n")
+    _presented(seq, "family")
+
+    assert _record(seq, "family")["file_sha256"] == file_sha256(workspace_root() / locator)
+    assert _record(seq, "family")["file_sha256"] != digest
+    assert _path(seq).read_text(encoding="utf-8") != before
+
+    after = _entry(seq, "family")
+    assert after["short_id"] == first["short_id"] == "S1"
+    assert after["author"] == ""
+    assert after["authors"] == [{"family": "Lovelace"}]
+    assert after["in_text"] == ""
+    assert "Jackson" not in after["reference"]
+    assert _stored(seq)["short_ids_issued"] == 1
+    assert workspace is not None
+
+
+def test_a_newer_file_fills_an_empty_author_list_from_a_name_inside_blank_fields(
+    workspace,
+) -> None:
+    """Blank family and given are not names. The display name inside those fields is the author."""
+    seq = open_sequence()
+    first = _authorless_ready(seq, "blanked")
+    digest = _record(seq, "blanked")["file_sha256"]
+    before = _path(seq).read_text(encoding="utf-8")
+
+    _gathered_gains(
+        seq,
+        "blanked",
+        authors=[{"family": " ", "given": "", "display_name": "Grace Hopper"}],
+    )
+    locator = _opened_file(seq, "blanked.md", "A newer file whose structured fields are blank.\n")
+    _presented(seq, "blanked")
+
+    assert _record(seq, "blanked")["file_sha256"] == file_sha256(workspace_root() / locator)
+    assert _record(seq, "blanked")["file_sha256"] != digest
+    assert _record(seq, "blanked")["author"] == ""
+    assert _path(seq).read_text(encoding="utf-8") != before
+
+    after = _entry(seq, "blanked")
+    assert after["short_id"] == first["short_id"] == "S1"
+    assert after["author"] == ""
+    assert after["authors"] == [{"family": "Hopper", "given": "Grace"}]
+    assert after["in_text"] == ""
+    assert "Hopper" not in after["reference"]
+    assert _stored(seq)["short_ids_issued"] == 1
+    assert workspace is not None
+
+
+def test_a_newer_file_replaces_the_author_list_from_structured_names_with_no_display_author(
+    workspace,
+) -> None:
+    """Structured names replace a stored list. With no display author, the official author clears."""
+    seq = open_sequence()
+    first = _refresh_ready(seq)
+    digest = _record(seq, "keith")["file_sha256"]
+    state = load_state(seq)
+    state["research"]["summary"]["sources"][0].pop("author")
+    save_state(seq, state)
+    _gathered_gains(
+        seq,
+        "keith",
+        authors=[{"family": "Jackson", "given": "Mary", "display_name": "Ada Lovelace"}],
+    )
+    locator = _opened_file(seq, "keith.md", "A newer file whose names are structured.\n")
+    shown = _presented(seq, "keith")
+
+    assert _record(seq, "keith")["file_sha256"] == file_sha256(workspace_root() / locator)
+    assert _record(seq, "keith")["file_sha256"] != digest
+    assert _record(seq, "keith")["author"] == ""
+
+    after = _entry(seq, "keith")
+    assert after["short_id"] == first["short_id"] == "S1"
+    assert after["author"] == ""
+    assert after["authors"] == [{"family": "Jackson", "given": "Mary"}]
+    assert after["in_text"] == ""
+    assert after["reference"].startswith("(2026)")
+    assert "Jackson" not in after["reference"]
+    assert "Lovelace" not in after["reference"]
+    assert shown["usable"] is True
+    assert _stored(seq)["short_ids_issued"] == 1
+    assert workspace is not None
+
+
+def test_a_newer_file_keeps_the_official_author_when_structured_names_replace_the_list(
+    workspace,
+) -> None:
+    """Structured names replace the list. The display author still refreshes the official author."""
+    seq = open_sequence()
+    first = _refresh_ready(seq)
+    digest = _record(seq, "keith")["file_sha256"]
+    _gathered_gains(
+        seq,
+        "keith",
+        author="Ada Lovelace",
+        authors=[{"family": "Jackson", "given": "Mary", "display_name": "Ada Lovelace"}],
+    )
+    locator = _opened_file(
+        seq, "keith.md", "A newer file with a display author and structured names.\n"
+    )
+    shown = _presented(seq, "keith")
+
+    assert _record(seq, "keith")["file_sha256"] == file_sha256(workspace_root() / locator)
+    assert _record(seq, "keith")["file_sha256"] != digest
+    assert _record(seq, "keith")["author"] == "Ada Lovelace"
+
+    after = _entry(seq, "keith")
+    assert after["short_id"] == first["short_id"] == "S1"
+    assert after["author"] == "Ada Lovelace"
+    assert after["authors"] == [{"family": "Jackson", "given": "Mary"}]
+    assert after["in_text"] == "(Ada Lovelace, 2026)"
+    assert after["reference"].startswith("Ada Lovelace (2026)")
+    assert "Jackson" not in after["reference"]
+    assert shown["usable"] is True
+    assert shown["conflict"] == ""
+    assert _stored(seq)["short_ids_issued"] == 1
+    assert workspace is not None
+
+
+def test_a_newer_file_fills_from_an_authors_list_ahead_of_the_display_author(workspace) -> None:
+    """An authors list is the look-up. The display author still refreshes the official author."""
+    seq = open_sequence()
+    first = _authorless_ready(seq)
+    digest = _record(seq, "plain")["file_sha256"]
+    before = _path(seq).read_text(encoding="utf-8")
+    _gathered_gains(
+        seq,
+        "plain",
+        author="Mary Jackson",
+        authors=["Grace Hopper", "Ada Lovelace"],
+    )
+    locator = _opened_file(seq, "plain.md", "A newer file with a list and a display author.\n")
+    shown = _presented(seq, "plain")
+
+    assert _record(seq, "plain")["file_sha256"] == file_sha256(workspace_root() / locator)
+    assert _record(seq, "plain")["file_sha256"] != digest
+    assert _record(seq, "plain")["author"] == "Mary Jackson"
+    assert _path(seq).read_text(encoding="utf-8") != before
+
+    after = _entry(seq, "plain")
+    assert after["short_id"] == first["short_id"] == "S1"
+    assert after["author"] == "Mary Jackson"
+    assert after["authors"] == [
+        {"family": "Hopper", "given": "Grace"},
+        {"family": "Lovelace", "given": "Ada"},
+    ]
+    assert after["in_text"] == "(Mary Jackson, 2019)"
+    assert after["reference"].startswith("Mary Jackson (2019)")
+    assert "Hopper" not in after["reference"]
+    assert shown["usable"] is True
+    assert _stored(seq)["short_ids_issued"] == 1
+    assert workspace is not None
+
+
+def test_a_newer_file_keeps_a_stored_author_list_when_the_source_brings_only_name_strings(
+    workspace,
+) -> None:
+    """A list of name strings is not structured, so a stored list stays. No display author clears it."""
+    seq = open_sequence()
+    first = _refresh_ready(seq)
+    digest = _record(seq, "keith")["file_sha256"]
+    state = load_state(seq)
+    state["research"]["summary"]["sources"][0].pop("author")
+    save_state(seq, state)
+    _gathered_gains(seq, "keith", authors=["Mary Jackson"])
+    locator = _opened_file(seq, "keith.md", "A newer file whose names are a list of strings.\n")
+    _presented(seq, "keith")
+
+    assert _record(seq, "keith")["file_sha256"] == file_sha256(workspace_root() / locator)
+    assert _record(seq, "keith")["file_sha256"] != digest
+    assert _record(seq, "keith")["author"] == ""
+
+    after = _entry(seq, "keith")
+    assert after["short_id"] == first["short_id"] == "S1"
+    assert after["author"] == ""
+    assert after["authors"] == first["authors"]
+    assert after["in_text"] == ""
+    assert after["reference"].startswith("(2026)")
+    assert "Jackson" not in after["reference"]
+    assert _stored(seq)["short_ids_issued"] == 1
+    assert workspace is not None
+
+
+def test_structured_names_without_a_newer_file_leave_the_empty_author_list_alone(
+    workspace,
+) -> None:
+    """The fill rides on the refresh write. Names with no newer file write nothing."""
+    seq = open_sequence()
+    _authorless_ready(seq, "roster")
+    structured = _source(
+        "named",
+        locator=_opened_file(seq, "named.md", "The first file for structured names.\n"),
+        year="2018",
+        title="A paper whose names arrive structured",
+    )
+    receive_sources(seq, [structured], {"named": _note(seq, "named-note", "The second note.\n")})
+    _gathered(seq, [*_gathered_rows(seq), structured])
+    load_citation_list(seq)
+    roster_digest = _record(seq, "roster")["file_sha256"]
+    named_digest = _record(seq, "named")["file_sha256"]
+    before = _path(seq).read_text(encoding="utf-8")
+
+    _gathered_gains(seq, "roster", authors=["Grace Hopper", "Ada Lovelace"])
+    _gathered_gains(
+        seq,
+        "named",
+        authors=[{"family": "Bengtsson", "given": "Malin"}],
+    )
+    shown_roster = _presented(seq, "roster")
+    shown_named = _presented(seq, "named")
+
+    assert _record(seq, "roster")["file_sha256"] == roster_digest
+    assert _record(seq, "named")["file_sha256"] == named_digest
+    assert _record(seq, "roster")["author"] == ""
+    assert _record(seq, "named")["author"] == ""
+    assert _path(seq).read_text(encoding="utf-8") == before
+
+    after = {item["source_id"]: item for item in _stored(seq)["entries"]}
+    assert after["roster"]["authors"] == []
+    assert after["roster"]["author"] == ""
+    assert after["named"]["authors"] == []
+    assert after["named"]["author"] == ""
+    assert shown_roster["usable"] is True
+    assert shown_named["usable"] is True
+    assert workspace is not None
+
+
+def test_a_second_newer_file_keeps_the_author_list_filled_from_structured_names(
+    workspace,
+) -> None:
+    """A list filled from structured names is stored, so the next newer file keeps it."""
+    seq = open_sequence()
+    first = _authorless_ready(seq)
+    _gathered_gains(
+        seq,
+        "plain",
+        authors=[{"family": "Bengtsson", "given": "Malin"}],
+    )
+    _opened_file(seq, "plain.md", "The file that first carried structured names.\n")
+    _presented(seq, "plain")
+    filled = _entry(seq, "plain")
+    assert filled["authors"] == [{"family": "Bengtsson", "given": "Malin"}]
+    assert filled["author"] == ""
+    filled_digest = _record(seq, "plain")["file_sha256"]
+
+    locator = _opened_file(seq, "plain.md", "One more file, and the names are still structured.\n")
+    _presented(seq, "plain")
+
+    again = _record(seq, "plain")["file_sha256"]
+    assert again == file_sha256(workspace_root() / locator)
+    assert again != filled_digest
+
+    after = _entry(seq, "plain")
+    assert after["short_id"] == first["short_id"] == "S1"
+    assert after["author"] == ""
+    assert after["authors"] == filled["authors"]
+    assert after["in_text"] == ""
+    assert _stored(seq)["short_ids_issued"] == 1
+    assert workspace is not None
+
+
+def test_a_later_file_keeps_the_author_list_after_the_structured_names_are_gone(
+    workspace,
+) -> None:
+    """Once the list is filled, a newer file whose source no longer has names keeps it."""
+    seq = open_sequence()
+    first = _authorless_ready(seq)
+    _gathered_gains(seq, "plain", authors=["Grace Hopper"])
+    _opened_file(seq, "plain.md", "The file that first carried a name.\n")
+    _presented(seq, "plain")
+    filled = _entry(seq, "plain")
+    assert filled["authors"] == [{"family": "Hopper", "given": "Grace"}]
+    filled_digest = _record(seq, "plain")["file_sha256"]
+
+    state = load_state(seq)
+    state["research"]["summary"]["sources"][0].pop("authors")
+    save_state(seq, state)
+    locator = _opened_file(seq, "plain.md", "A later file whose source has no names.\n")
+    _presented(seq, "plain")
+
+    assert _record(seq, "plain")["file_sha256"] == file_sha256(workspace_root() / locator)
+    assert _record(seq, "plain")["file_sha256"] != filled_digest
+    assert _record(seq, "plain")["author"] == ""
+
+    after = _entry(seq, "plain")
+    assert after["short_id"] == first["short_id"] == "S1"
+    assert after["author"] == ""
+    assert after["authors"] == filled["authors"]
+    assert after["in_text"] == ""
+    assert _stored(seq)["short_ids_issued"] == 1
+    assert workspace is not None
+
+
+def test_a_newer_file_under_a_new_source_id_fills_from_an_authors_list(workspace) -> None:
+    """A refresh linked by locator takes the newer source id and fills from the authors list."""
+    seq = open_sequence()
+    first = _authorless_ready(seq)
+    state = load_state(seq)
+    state["research"]["summary"]["sources"][0]["id"] = "plain-renamed"
+    save_state(seq, state)
+    _gathered_gains(seq, "plain-renamed", authors=["Grace Hopper", "Ada Lovelace"])
+    locator = _opened_file(seq, "plain.md", "A newer file under a renamed gathered source.\n")
+    shown = _presented(seq, "plain-renamed")
+
+    assert _record(seq, "plain-renamed")["file_sha256"] == file_sha256(workspace_root() / locator)
+    assert _record(seq, "plain-renamed")["author"] == ""
+    assert [item["source_id"] for item in _stored(seq)["entries"]] == ["plain-renamed"]
+
+    after = _entry(seq, "plain-renamed")
+    assert after["short_id"] == first["short_id"] == "S1"
+    assert after["author"] == ""
+    assert after["authors"] == [
+        {"family": "Hopper", "given": "Grace"},
+        {"family": "Lovelace", "given": "Ada"},
+    ]
+    assert after["in_text"] == ""
+    assert shown["usable"] is True
+    assert _stored(seq)["short_ids_issued"] == 1
+    assert workspace is not None
+
+
+def test_a_newer_file_fills_only_the_entry_whose_source_carries_names(workspace) -> None:
+    """Two empty lists: the newer files fill only the entry whose source carries names."""
+    seq = open_sequence()
+    first = _authorless_ready(seq)
+    second = _source(
+        "other",
+        locator=_opened_file(seq, "other.md", "The first file for a second authorless paper.\n"),
+        year="2021",
+        title="A second paper with no named author",
+    )
+    receive_sources(seq, [second], {"other": _note(seq, "other-note", "The second note.\n")})
+    _gathered(seq, [*_gathered_rows(seq), second])
+    load_citation_list(seq)
+    assert [item["authors"] for item in _stored(seq)["entries"]] == [[], []]
+    other_digest = _record(seq, "other")["file_sha256"]
+
+    _gathered_gains(
+        seq,
+        "plain",
+        authors=[{"family": "Bengtsson", "given": "Malin"}],
+    )
+    plain_locator = _opened_file(seq, "plain.md", "A newer file with structured names now.\n")
+    other_locator = _opened_file(seq, "other.md", "A newer file that still has no names.\n")
+    _presented(seq, "plain")
+    _presented(seq, "other")
+
+    assert _record(seq, "plain")["file_sha256"] == file_sha256(workspace_root() / plain_locator)
+    assert _record(seq, "other")["file_sha256"] == file_sha256(workspace_root() / other_locator)
+    assert _record(seq, "other")["file_sha256"] != other_digest
+    assert _record(seq, "other")["author"] == ""
+
+    after = {item["source_id"]: item for item in _stored(seq)["entries"]}
+    assert after["plain"]["short_id"] == first["short_id"] == "S1"
+    assert after["plain"]["authors"] == [{"family": "Bengtsson", "given": "Malin"}]
+    assert after["plain"]["author"] == ""
+    assert after["other"]["short_id"] == "S2"
+    assert after["other"]["authors"] == []
+    assert after["other"]["author"] == ""
+    assert _stored(seq)["short_ids_issued"] == 2
+    assert workspace is not None
+
+
+def test_a_newer_file_fills_structured_names_when_the_source_has_no_year(workspace) -> None:
+    """The author list fills from the structured names alone. A missing year leaves the short form empty."""
+    seq = open_sequence()
+    first = _authorless_ready(seq)
+    state = load_state(seq)
+    state["research"]["summary"]["sources"][0].pop("year")
+    save_state(seq, state)
+    _gathered_gains(seq, "plain", authors=[{"family": "Bengtsson", "given": "Malin"}])
+    locator = _opened_file(seq, "plain.md", "A newer file with structured names and no year.\n")
+    _presented(seq, "plain")
+
+    assert _record(seq, "plain")["file_sha256"] == file_sha256(workspace_root() / locator)
+
+    after = _entry(seq, "plain")
+    assert after["short_id"] == first["short_id"] == "S1"
+    assert after["authors"] == [{"family": "Bengtsson", "given": "Malin"}]
+    assert after["author"] == ""
+    assert after["year"] == ""
+    assert after["in_text"] == ""
+    assert _stored(seq)["short_ids_issued"] == 1
+    assert workspace is not None
+
+
+def test_a_newer_file_whose_authors_are_blank_keeps_the_empty_author_list(workspace) -> None:
+    """A blank authors list is not names. The empty list stays empty and nothing is invented."""
+    seq = open_sequence()
+    _authorless_ready(seq, "empty")
+    spaces = _source(
+        "spaces",
+        locator=_opened_file(seq, "spaces.md", "The first file for a blank name string.\n"),
+        year="2018",
+        title="A paper whose name string is blank",
+    )
+    fields = _source(
+        "fields",
+        locator=_opened_file(seq, "fields.md", "The first file for blank structured fields.\n"),
+        year="2017",
+        title="A paper whose structured fields are blank",
+    )
+    receive_sources(
+        seq,
+        [spaces, fields],
+        {
+            "spaces": _note(seq, "spaces-note", "The second note.\n"),
+            "fields": _note(seq, "fields-note", "The third note.\n"),
+        },
+    )
+    _gathered(seq, [*_gathered_rows(seq), spaces, fields])
+    load_citation_list(seq)
+    assert [item["authors"] for item in _stored(seq)["entries"]] == [[], [], []]
+    before = _path(seq).read_text(encoding="utf-8")
+    digests = {ident: _record(seq, ident)["file_sha256"] for ident in ("empty", "spaces", "fields")}
+
+    _gathered_gains(seq, "empty", authors=[])
+    _gathered_gains(seq, "spaces", authors=["   "])
+    _gathered_gains(seq, "fields", authors=[{"family": " ", "given": ""}])
+    locators = {
+        "empty": _opened_file(seq, "empty.md", "A newer file whose authors list is empty.\n"),
+        "spaces": _opened_file(seq, "spaces.md", "A newer file whose name string is blank.\n"),
+        "fields": _opened_file(
+            seq, "fields.md", "A newer file whose structured fields are blank.\n"
+        ),
+    }
+    for ident in ("empty", "spaces", "fields"):
+        _presented(seq, ident)
+
+    for ident, locator in locators.items():
+        assert _record(seq, ident)["file_sha256"] == file_sha256(workspace_root() / locator)
+        assert _record(seq, ident)["file_sha256"] != digests[ident]
+        assert _record(seq, ident)["author"] == ""
+    assert _path(seq).read_text(encoding="utf-8") == before
+
+    after = {item["source_id"]: item for item in _stored(seq)["entries"]}
+    assert after["empty"]["short_id"] == "S1"
+    assert after["spaces"]["short_id"] == "S2"
+    assert after["fields"]["short_id"] == "S3"
+    assert [after[ident]["authors"] for ident in ("empty", "spaces", "fields")] == [[], [], []]
+    assert [after[ident]["author"] for ident in ("empty", "spaces", "fields")] == ["", "", ""]
+    assert [after[ident]["in_text"] for ident in ("empty", "spaces", "fields")] == ["", "", ""]
+    assert _stored(seq)["short_ids_issued"] == 3
+    assert workspace is not None
+
+
+def test_a_missing_research_note_leaves_structured_names_off_the_empty_author_list(
+    workspace,
+) -> None:
+    """The refresh reads an entry whose note is on disk. No note, no refresh write, no fill."""
+    seq = open_sequence()
+    _authorless_ready(seq)
+    digest = _record(seq, "plain")["file_sha256"]
+    before = _path(seq).read_text(encoding="utf-8")
+    (work_dir(seq) / "output" / "reviews" / "plain-note.md").unlink()
+
+    _gathered_gains(
+        seq,
+        "plain",
+        authors=[{"family": "Bengtsson", "given": "Malin"}],
+    )
     _opened_file(seq, "plain.md", "A newer file for a paper whose note has gone.\n")
     shown = _presented(seq, "plain")
 

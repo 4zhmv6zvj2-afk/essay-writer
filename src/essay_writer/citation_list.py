@@ -128,10 +128,12 @@ def _save(essay_id: str, record: dict[str, Any]) -> None:
     """Store the entries as given. An id already on an entry is kept, and a new one takes the next.
 
     Each shipped caller carries a stored short id and a stored author list into
-    this save: ``receive_sources`` through ``_freeze``, and ``_store_list_official``
-    and ``attach_note`` with the entries already on disk. So this writes what it
-    is handed. An entry's authors come from its own look-up fields, and the
-    issue count never goes backwards.
+    this save: ``receive_sources`` through ``_freeze``, and ``attach_note`` with
+    the entries already on disk. ``_store_list_official`` puts the opened
+    source's names on that entry first, the same look-up a later supply uses,
+    then hands the entry here. So this writes what it is handed. An entry's
+    authors come from its own look-up fields, and the issue count never goes
+    backwards.
     """
     previous = _raw(essay_id)
     issued = _issued_count(previous.get("short_ids_issued"))
@@ -381,7 +383,14 @@ def _store_list_official(
     opened: dict[str, Any],
     locator: str,
 ) -> dict[str, str] | None:
-    """Write the list's own copy, including the short form taken from the refresh."""
+    """Write the list's own copy, including the short form taken from the refresh.
+
+    The save reads authors from the entry it is handed. The opened source is
+    the look-up, the same one a later supply uses, so an authors list or
+    structured names fill an empty list even when the display author is absent.
+    A stored list is kept when that look-up has no structured names, and
+    structured names replace it.
+    """
     record = _raw(essay_id)
     entries = [dict(item) for item in record.get("entries") or []]
     source_id = _text(entry.get("source_id"))
@@ -411,6 +420,7 @@ def _store_list_official(
     found["reference"] = full_reference(basis)
     for key in _PRINT_FIELDS:
         found[key] = _text(opened.get(key))
+    found["authors"] = stored_authors(found, _source_lookup(opened))
     record["entries"] = entries
     _save(essay_id, record)
     stored = {key: _text(found.get(key)) for key in _OFFICIAL}
