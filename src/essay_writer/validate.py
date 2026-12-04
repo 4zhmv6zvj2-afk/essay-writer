@@ -1015,6 +1015,9 @@ def essay_pack_validate(
         "same_arguments_required": True,
     }
     if hard:
+        # The host's pack is kept as this door's draft. It is not stored, and
+        # the accepted-length field is not written onto the sequence.
+        save_draft(essay_id, TOOL, payload, fingerprint)
         body["refused"] = hard[0]["code"]
         body["reason"] = hard[0]["reason"]
         body["invent_forbid"] = (

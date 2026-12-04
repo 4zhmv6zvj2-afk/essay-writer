@@ -1164,6 +1164,14 @@ _BIBLIO_FILL = (
     "article_number",
 )
 _REF_HEADINGS = frozenset({"references", "reference list", "bibliography"})
+
+
+def is_reference_heading(line: str) -> bool:
+    """True when this line is a References, Reference list, or Bibliography heading."""
+    name = line.strip().strip("#").strip().strip("*").strip().casefold()
+    return name in _REF_HEADINGS
+
+
 _BARE_PAREN = re.compile(r"\(([^()\d]{1,80})\)")
 _NAME_ONLY = re.compile(
     r"[A-Z][A-Za-z'’\-]+(?:\s+(?:and|&)\s+[A-Z][A-Za-z'’\-]+|\s+[A-Z][A-Za-z'’\-]+)*"

@@ -53,6 +53,7 @@ essay_writer = [
   "FIRST-RUN.txt",
   "_vendor/*.json",
   "runtime/*.md",
+  "runtime/*.json",
   "prompts/*.toml",
   "prompts/stages/*.md",
   "prompts/genres/*.md",
