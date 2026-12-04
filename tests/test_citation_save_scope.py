@@ -53,7 +53,7 @@ def _canonical(record: dict) -> str:
 
 
 def _path(seq: str) -> Path:
-    return work_dir(seq) / "citation-list.json"
+    return work_dir(seq) / "sources.json"
 
 
 def _stored(seq: str) -> dict:

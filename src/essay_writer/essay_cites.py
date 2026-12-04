@@ -229,10 +229,13 @@ def fit_essay_cites(essay_id: str, text: Any) -> Any:
     from essay_writer.citation_list import list_written, usable_sources
     from essay_writer.cite_fit import carry_subject_gap
     from essay_writer.source_floor import confirmed_question
+    from essay_writer.writer_markers import has_markers
 
     def finish(value: str) -> Any:
         return carry_subject_gap(value, gap)
 
+    if has_markers(text):
+        return finish(text)
     if not list_written(essay_id):
         return finish(text)
     sources = [row for row in (usable_sources(essay_id) or []) if isinstance(row, dict)]

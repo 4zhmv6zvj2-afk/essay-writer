@@ -61,6 +61,39 @@ def essay_revise(
             "revise",
             "Nothing is confirmed yet. Confirm research, or Word, before revise.",
         )
+    from essay_writer.citation_list import (
+        list_written,
+        load_citation_list,
+        writer_sources_lines,
+    )
+    from essay_writer.writer_markers import check_writer_pack, check_writer_text
+
+    written = list_written(essay_id)
+    listed_entries = load_citation_list(essay_id)["entries"] if written else []
+    saved_sources = writer_sources_lines(essay_id) if written else []
+    msg_issue = check_writer_text(
+        message,
+        listed_entries,
+        require_known_ids=written,
+        forbid_author_year=written,
+    )
+    if msg_issue is not None:
+        extra: dict[str, object] = {"wrote": False, "stored": False, "found": list(msg_issue.found)}
+        if saved_sources:
+            extra["saved_sources"] = saved_sources
+        return refuse(msg_issue.code, msg_issue.reason, **extra)
+    if isinstance(pack, dict):
+        pack_issue = check_writer_pack(
+            pack,
+            listed_entries,
+            require_known_ids=written,
+            forbid_author_year=written,
+        )
+        if pack_issue is not None:
+            extra = {"wrote": False, "stored": False, "found": list(pack_issue.found)}
+            if saved_sources:
+                extra["saved_sources"] = saved_sources
+            return refuse(pack_issue.code, pack_issue.reason, **extra)
     forms = _forms(state)
     invented = [token for token in citation_tokens(message) if not token_allowed(token, forms)]
     if invented:

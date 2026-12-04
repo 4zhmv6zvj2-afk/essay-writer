@@ -8,7 +8,7 @@ MODULE = "MOD1004AA"
 AUTHOR = "Smith, J."
 YEAR = "2020"
 TITLE = "Chokepoints and crude"
-SHORT = "(Smith, 2020)"
+SHORT = "[@S1]"
 DRAFT = (
     "This essay says ports shape coastal trade when a narrow passage sets the route. "
     f"The gathered note supports that claim {SHORT}."

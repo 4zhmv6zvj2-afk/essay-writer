@@ -101,6 +101,7 @@ def cursor_stage_launch(
     reopens: list[dict[str, Any]] | None = None,
     budget: int | None = None,
     version_line: str | None = None,
+    essay_id: str | None = None,
 ) -> dict[str, Any]:
     """Agent command for one stage. Settings come from stage_settings.
 
@@ -109,10 +110,15 @@ def cursor_stage_launch(
     A unified 2.x version line adds --no-memory.
     """
     item = stage_settings(stage)
+    saved_sources: list[str] = []
+    if essay_id and stage in {"5", "6", "7", "8", "9"}:
+        from essay_writer.citation_list import writer_sources_lines
+
+        saved_sources = writer_sources_lines(essay_id)
     if version_line is None:
         version_line = _cursor_version_line()
     command = command_for_version(["agent", MODEL_FLAG, cursor_model_id(item)], version_line)
-    launch = {
+    launch: dict[str, Any] = {
         "ok": True,
         "stage": stage,
         "shell": "cursor",
@@ -123,6 +129,8 @@ def cursor_stage_launch(
         "context_residual_id": "cursor-context-flag",
         "context_residual": RESIDUALS["cursor-context-flag"],
     }
+    if saved_sources:
+        launch["saved_sources"] = saved_sources
     if stage == "5":
         from essay_writer.context_fit import fit_critical_reviews
 
@@ -451,6 +459,7 @@ def stage_host_launch(
     reviews: list[dict[str, Any]] | None = None,
     reopens: list[dict[str, Any]] | None = None,
     budget: int | None = None,
+    essay_id: str | None = None,
 ) -> dict[str, Any]:
     """Launch for the stored mid-office. Cursor and Grok Build share stage_settings."""
     from essay_writer.setup import (
@@ -462,11 +471,15 @@ def stage_host_launch(
 
     shell = persisted_shell()
     if shell == SHELL_CURSOR:
-        return cursor_stage_launch(stage, reviews=reviews, reopens=reopens, budget=budget)
+        return cursor_stage_launch(
+            stage, reviews=reviews, reopens=reopens, budget=budget, essay_id=essay_id
+        )
     if shell == SHELL_GROK_BUILD:
         from essay_writer.build_office import stage_launch
 
-        return stage_launch(stage, reviews=reviews, reopens=reopens, budget=budget)
+        return stage_launch(
+            stage, reviews=reviews, reopens=reopens, budget=budget, essay_id=essay_id
+        )
     raise UnknownMidOfficeShell(
         "The stored file-work choice is not one of the two setup choices: Cursor or Grok Build."
     )

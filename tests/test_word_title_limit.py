@@ -447,7 +447,7 @@ def test_an_off_list_cite_and_a_missing_line_are_still_refused(workspace):
 
     note = "The opened file states the limit, and the year is the one stored on the list."
     ship_4b(other, rows, {row["id"]: note for row in rows})
-    path = work_dir(other) / "citation-list.json"
+    path = work_dir(other) / "sources.json"
     saved = json.loads(path.read_text(encoding="utf-8"))
     target = next(entry for entry in saved["entries"] if entry.get("year") == "2026")
     target["reference"] = ""

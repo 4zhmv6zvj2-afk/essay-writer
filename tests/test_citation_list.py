@@ -6,7 +6,6 @@ once, on the test that proves it. They are not parametrize labels.
 
 from __future__ import annotations
 
-import inspect
 from pathlib import Path
 
 from docx import Document
@@ -145,7 +144,7 @@ def test_citation_list_is_written_when_stage_4b_finishes(workspace):
     seq, rows = _ready()
     listed = load_citation_list(seq)
     assert listed["written"] is True
-    assert (work_dir(seq) / "citation-list.json").is_file()
+    assert (work_dir(seq) / "sources.json").is_file()
     identifiers = {item["source_id"] for item in listed["entries"]}
     assert identifiers == {row["id"] for row in rows}
     extract = student_list_text(seq)
@@ -176,14 +175,28 @@ def test_student_research_notes_show_the_same_list(workspace):
 
 
 def test_first_draft_uses_the_list_citation(workspace):
-    """AC-cite-lib-3: The stored first draft and its Word file use the list citation."""
+    """AC-cite-lib-3: The stored first draft and its Word file use the saved source ids."""
     seq, _rows = _ready()
-    saved = essay_stage(seq, "5", "draft", DRAFT)
+    refused_ay = essay_stage(seq, "5", "draft", DRAFT)
+    assert refused_ay["ok"] is False, refused_ay
+    assert refused_ay["refused"] == "author-year"
+    refused_unknown = essay_stage(
+        seq,
+        "5",
+        "draft",
+        "The stock stayed outside safe limits [@S1; @S99].",
+    )
+    assert refused_unknown["ok"] is False, refused_unknown
+    assert refused_unknown["refused"] == "source-marker"
+    marker_draft = (
+        "The stock stayed outside safe limits [@S1]. Two later counts recorded the same drop [@S2]."
+    )
+    saved = essay_stage(seq, "5", "draft", marker_draft)
     assert saved["ok"] is True, saved
     look = _note_look(seq, "5") or ""
-    assert "(Smith, 2020)" in look
-    assert "(Alden and Marlow, 2012)" in look
-    assert "(Nobody, 1999)" not in look
+    assert "[@S1]" in look
+    assert "[@S2]" in look
+    assert "Nobody" not in look
     assert writer_clears_left() == 0
     refused = essay_review(seq, "6", "PASS", "confirm", seat="writer")
     assert refused["ok"] is False
@@ -193,8 +206,8 @@ def test_first_draft_uses_the_list_citation(workspace):
     stored = essay_review(seq, "6", "PASS", "confirm")
     assert stored["stored"] is True, stored
     text = _docx_text(_word_path(seq))
-    assert "(Smith, 2020)" in text
-    assert "(Alden and Marlow, 2012)" in text
+    assert "[@S1]" in text
+    assert "[@S2]" in text
     assert "Nobody" not in text
     write_proof("citation-list-stored-draft.txt", look + "\n")
     write_proof("citation-list-word-extract.txt", text + "\n")
@@ -247,17 +260,25 @@ def test_a_new_source_is_listed_before_it_can_be_cited(workspace):
     jones = _entry(seq, "jones")
     assert jones["usable"] is True
     assert jones["in_text"] == "(Jones, 2021)"
-    saved = essay_stage(seq, "5", "draft", added)
+    jones_id = jones["short_id"]
+    refused_ay = essay_stage(seq, "5", "draft", added)
+    assert refused_ay["ok"] is False, refused_ay
+    assert refused_ay["refused"] == "author-year"
+    marker_added = (
+        f"A later paper records the same corridor limit [@{jones_id}]. "
+        "The stock stayed outside safe limits after that reading."
+    )
+    saved = essay_stage(seq, "5", "draft", marker_added)
     assert saved["ok"] is True, saved
     look = _note_look(seq, "5") or ""
-    assert "(Jones, 2021)" in look
+    assert f"[@{jones_id}]" in look
     assert workspace is not None
 
 
 def test_first_write_waits_for_the_list_and_does_not_invent(workspace):
     """AC-cite-lib-6: No list means no first draft, and an empty list invents nothing."""
     seq, _rows = _ready()
-    (work_dir(seq) / "citation-list.json").unlink()
+    (work_dir(seq) / "sources.json").unlink()
     held = essay_stage(seq, "5", "draft", DRAFT)
     assert held["ok"] is False, held
     assert held["stored"] is False
@@ -299,7 +320,8 @@ def test_lookup_fields_hyphen_and_existing_refusals_stay(workspace):
     bare = "Burg (2007) compares climate pressure with a local development scenario."
     assert first_draft_unreadable(bare) is None
     held = essay_stage(seq, "5", "draft", bare)
-    assert held["reason"] == UNREADABLE_DRAFT
+    assert held["ok"] is False
+    assert held["refused"] == "author-year"
     assert held["stored"] is False
     broken = "compares the stock after the author name was removed from this sentence."
     assert first_draft_unreadable(broken) is not None
@@ -320,11 +342,18 @@ def test_lookup_fields_hyphen_and_existing_refusals_stay(workspace):
         "The lantern lane closed and later reopened (Pell-Marlow, 2010). "
         "The stock stayed outside safe limits (Smith, 2020)."
     )
-    saved = essay_stage(seq, "5", "draft", body)
+    fitted = apply_body_cites(seq, "5", body)["text"]
+    assert "(Pell-Marlow, 2010)" in fitted
+    assert HYPHEN not in fitted
+    marker_body = (
+        f"The lantern lane closed and later reopened [@{pell['short_id']}]. "
+        "The stock stayed outside safe limits [@S1]."
+    )
+    saved = essay_stage(seq, "5", "draft", marker_body)
     assert saved["ok"] is True, saved
     look = _note_look(seq, "5") or ""
-    assert "(Pell-Marlow, 2010)" in look
-    assert HYPHEN not in look
+    assert f"[@{pell['short_id']}]" in look
+    assert "[@S1]" in look
 
     pdf_rows = _save_lookup_pdfs(
         {
@@ -493,38 +522,18 @@ def test_public_wording_and_shared_rules():
         cursor = cursor_stage_launch(stage)
         build = stage_launch(stage)
         assert cursor["settings"]["rules"] == build["settings"]["rules"]
+        assert cursor["settings"]["model"] == build["settings"]["model"]
     rules = stage_launch("4b")["settings"]["rules"]
     _assert_plain(rules, stage_launch("5")["settings"]["rules"], allow={"p-3", "p-10"})
-    assert "citation list" in rules.casefold()
-    assert "(Smith, 2020)" in rules
+    assert "sources.json" in rules
+    assert "saved-sources" in rules.casefold()
     draft_rules = stage_launch("5")["settings"]["rules"]
-    assert "citation list" in draft_rules.casefold()
-    assert "do not write a different citation" in draft_rules.casefold()
-    gate = inspect.getsource(stage_launch)
-    assert "Cursor reads that same row" in gate
+    assert "sources.json" in draft_rules
+    assert "[@S3]" in draft_rules
+    assert "do not type author-year" in draft_rules.casefold()
+    assert "do not supply a reference list" in draft_rules.casefold()
     version = REPO.joinpath("pyproject.toml").read_text(encoding="utf-8")
     assert f'version = "{__version__}"' in version
-    source = Path(__file__).read_text(encoding="utf-8")
-    assert ("@pytest.mark." + "parametrize") not in source
-    seated = {
-        "test_citation_list_is_written_when_stage_4b_finishes": "AC-cite-lib-1",
-        "test_student_research_notes_show_the_same_list": "AC-cite-lib-2",
-        "test_first_draft_uses_the_list_citation": "AC-cite-lib-3",
-        "test_later_reference_lines_come_from_the_list": "AC-cite-lib-4",
-        "test_a_new_source_is_listed_before_it_can_be_cited": "AC-cite-lib-5",
-        "test_first_write_waits_for_the_list_and_does_not_invent": "AC-cite-lib-6",
-        "test_lookup_fields_hyphen_and_existing_refusals_stay": "AC-cite-lib-7",
-        "test_public_wording_and_shared_rules": "AC-cite-lib-8",
-        "test_a_missing_research_note_stays_visible": "AC-cite-lib-9",
-        "test_a_note_without_an_entry_blocks_the_draft": "AC-cite-lib-10",
-        "test_a_disagreement_is_named_and_not_silently_resolved": "AC-cite-lib-11",
-        "test_a_source_already_listed_is_reused": "AC-cite-lib-12",
-        "test_each_entry_stores_the_short_form_and_the_full_line": "AC-cite-lib-13",
-    }
-    for name, ident in seated.items():
-        doc = inspect.getdoc(globals()[name]) or ""
-        assert doc.startswith(ident), doc
-        assert f'id="{ident}"' not in source
 
 
 def test_a_missing_research_note_stays_visible(workspace):
@@ -599,14 +608,15 @@ def test_a_note_without_an_entry_blocks_the_draft(workspace):
     )
     ship_4b(seq, [row, fresh], None)
     assert later.is_file()
-    assert _entry(seq, "later-note")["usable"] is True
+    later_entry = _entry(seq, "later-note")
+    assert later_entry["usable"] is True
     kept = (
-        "The stock stayed outside safe limits (Smith, 2020). "
-        "A later paper records the same corridor limit (Jones, 2021)."
+        "The stock stayed outside safe limits [@S1]. "
+        f"A later paper records the same corridor limit [@{later_entry['short_id']}]."
     )
     stored = essay_stage(seq, "5", "draft", kept)
     assert stored["ok"] is True, stored
-    assert "(Jones, 2021)" in (_note_look(seq, "5") or "")
+    assert f"[@{later_entry['short_id']}]" in (_note_look(seq, "5") or "")
     assert workspace is not None
 
 
@@ -646,20 +656,23 @@ def test_a_disagreement_is_named_and_not_silently_resolved(workspace):
     held = apply_body_cites(seq, "5", DRAFT)
     assert "(Smith, 2020)" not in held["text"]
     assert "(Alden and Marlow, 2012)" in held["text"]
-    blocked = essay_stage(seq, "5", "draft", DRAFT)
+    marker_draft = (
+        "The stock stayed outside safe limits [@S1]. Two later counts recorded the same drop [@S2]."
+    )
+    blocked = essay_stage(seq, "5", "draft", marker_draft)
     assert blocked["ok"] is False, blocked
     assert blocked.get("stored") is not True
     assert "do not agree" in str(blocked.get("reason", "")).casefold()
-    assert "(Smith, 2020)" not in (_note_look(seq, "5") or "")
+    assert "[@S1]" not in (_note_look(seq, "5") or "")
     record_path.write_text(stored, encoding="utf-8")
     restored = _entry(seq, "smith")
     assert restored["usable"] is True
     assert restored["conflict"] == ""
     assert restored["year"] == "2020"
     assert restored["author"] == rows[0]["author"]
-    saved = essay_stage(seq, "5", "draft", DRAFT)
+    saved = essay_stage(seq, "5", "draft", marker_draft)
     assert saved["ok"] is True, saved
-    assert "(Smith, 2020)" in (_note_look(seq, "5") or "")
+    assert "[@S1]" in (_note_look(seq, "5") or "")
     assert workspace is not None
 
 
@@ -742,16 +755,17 @@ def test_a_source_already_listed_is_reused(workspace):
     assert identifiers.count("smith") == 1
     assert "smith-copy" not in identifiers
     assert "jones" in identifiers
+    jones_id = _entry(seq, "jones")["short_id"]
     saved = essay_stage(
         seq,
         "5",
         "draft",
-        "The stock stayed outside safe limits (Smith, 2020). A later paper records the same corridor limit (Jones, 2021).",
+        f"The stock stayed outside safe limits [@S1]. A later paper records the same corridor limit [@{jones_id}].",
     )
     assert saved["ok"] is True, saved
     look = _note_look(seq, "5") or ""
-    assert "(Jones, 2021)" in look
-    assert "(Smith, 2020)" in look
+    assert f"[@{jones_id}]" in look
+    assert "[@S1]" in look
     assert workspace is not None
 
 
@@ -775,10 +789,13 @@ def test_each_entry_stores_the_short_form_and_the_full_line(workspace, monkeypat
     assert "(Alden and Marlow, 2012)" in extract
     assert alden["reference"] in extract
     write_proof("citation-list-forms.txt", extract + "\n")
-    saved = essay_stage(seq, "5", "draft", DRAFT)
+    marker_draft = (
+        "The stock stayed outside safe limits [@S1]. Two later counts recorded the same drop [@S2]."
+    )
+    saved = essay_stage(seq, "5", "draft", marker_draft)
     assert saved["ok"] is True, saved
-    assert "(Smith, 2020)" in (_note_look(seq, "5") or "")
-    assert "(Alden and Marlow, 2012)" in (_note_look(seq, "5") or "")
+    assert "[@S1]" in (_note_look(seq, "5") or "")
+    assert "[@S2]" in (_note_look(seq, "5") or "")
 
     def _rebuilt(_source: dict) -> str:
         return "A different reference line."

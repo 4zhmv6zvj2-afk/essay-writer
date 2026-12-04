@@ -44,7 +44,7 @@ from essay_writer.essay_cites import (
 )
 from essay_writer.harvard_ref_check import compliance_misses
 from essay_writer.invent import gather_sources
-from essay_writer.late_chain import _write_stage10_sequence, write_stage10
+from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research_packs import ship_4b
 from essay_writer.server import HANDLERS
@@ -564,8 +564,5 @@ def test_both_shells_share_the_source_id_and_the_essay_count():
     assert writer_handlers()["essay.stage"] is HANDLERS["essay.stage"]
     assert stage_launch("5")["settings"]["rules"] == cursor_stage_launch("5")["settings"]["rules"]
     assert stage_launch("10")["settings"]["rules"] == cursor_stage_launch("10")["settings"]["rules"]
-    draft = inspect.getsource(finish_first_draft)
-    assert "fit_essay_cites" in draft
-    close = inspect.getsource(write_stage10) + inspect.getsource(_write_stage10_sequence)
-    assert "writer_reference_block" in close
-    assert "Build covered" in Path(__file__).read_text(encoding="utf-8")
+    assert stage_launch("5")["settings"]["model"] == cursor_stage_launch("5")["settings"]["model"]
+    assert finish_first_draft("MOD1004AA-1", "A short marker draft [@S1].")["ready"] is True

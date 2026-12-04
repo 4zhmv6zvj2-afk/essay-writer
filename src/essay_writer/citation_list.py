@@ -19,7 +19,7 @@ keeps no authors list.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +35,7 @@ from essay_writer.sources import (
     short_form,
     stored_authors,
     stored_for_part,
+    structured_authors,
     token_matches,
 )
 from essay_writer.textutil import (
@@ -88,7 +89,7 @@ ALREADY = "This source was already on the citation list: {label}."
 
 
 def _path(essay_id: str) -> Path:
-    return work_dir(essay_id) / "citation-list.json"
+    return work_dir(essay_id) / "sources.json"
 
 
 def _blank() -> dict[str, Any]:
@@ -516,6 +517,15 @@ def _part_names(source_id: str) -> dict[str, str]:
 def _present_entry(essay_id: str, entry: dict[str, Any]) -> dict[str, Any]:
     shown = {key: entry.get(key, "") for key in _FROZEN}
     shown["note"] = _text(entry.get("note"))
+    short_id = _text(entry.get("short_id"))
+    if short_id:
+        shown["short_id"] = short_id
+    raw_authors = entry.get("authors")
+    shown["authors"] = (
+        [dict(item) for item in raw_authors if isinstance(item, dict)]
+        if isinstance(raw_authors, list)
+        else []
+    )
     source_id = _text(shown.get("source_id"))
     if source_id:
         shown.update(_part_names(source_id))
@@ -752,6 +762,8 @@ def usable_sources(essay_id: str) -> list[dict[str, Any]] | None:
     for entry in rows:
         row = {
             "id": entry.get("source_id"),
+            "short_id": entry.get("short_id", ""),
+            "authors": entry.get("authors", []),
             "author": entry.get("author"),
             "year": entry.get("year"),
             "title": entry.get("title"),
@@ -1016,3 +1028,211 @@ def student_list_text(essay_id: str) -> str:
         if _text(entry.get("conflict")):
             lines.append(_text(entry.get("conflict")))
     return "\n".join(lines)
+
+
+_SUPPORT_FIT = re.compile(r"^\s*(?:[-*#]+\s*)?(?:fit|supports)\s*[.:]\s*(.+)$", re.IGNORECASE)
+_SUPPORT_SECONDARY = re.compile(
+    r"^\s*(?:[-*#]+\s*)?(?:what it adds|aim|aims|findings)\s*[.:]\s*(.+)$", re.IGNORECASE
+)
+_NOTE_META = re.compile(
+    r"^\s*(?:source id|doi|author|year|title|short citation|critical note)\s*[:.]",
+    re.IGNORECASE,
+)
+
+
+def _clean_slot(value: str) -> str:
+    return re.sub(r"\s+", " ", value.replace("·", "-")).strip()
+
+
+def _first_sentence(value: str) -> str:
+    cleaned = _clean_slot(value)
+    if not cleaned:
+        return ""
+    match = re.search(r"(?<=[.!?])\s+", cleaned)
+    return cleaned[: match.start()].strip() if match else cleaned
+
+
+def _entry_authors(entry: Mapping[str, Any]) -> list[dict[str, str]]:
+    raw = entry.get("authors")
+    if isinstance(raw, list):
+        kept = [
+            {
+                k: str(v).strip()
+                for k, v in item.items()
+                if isinstance(k, str) and isinstance(v, str)
+            }
+            for item in raw
+            if isinstance(item, Mapping)
+        ]
+        kept = [
+            item
+            for item in kept
+            if item.get("family") or item.get("organisation") or item.get("given")
+        ]
+        if kept:
+            return kept
+    author = _text(entry.get("author"))
+    if author:
+        return structured_authors(author)
+    return []
+
+
+def _writer_label(entry: Mapping[str, Any], authors: list[dict[str, str]]) -> str:
+    names = [
+        item.get("family") or item.get("organisation") or item.get("given") or ""
+        for item in authors
+    ]
+    names = [name for name in names if name]
+    year = _text(entry.get("year"))
+    year_part = f"({year})" if year else "(no date)"
+    if names:
+        if len(names) == 1:
+            lead = names[0]
+        elif len(names) == 2:
+            lead = f"{names[0]} and {names[1]}"
+        elif len(names) == 3:
+            lead = f"{names[0]}, {names[1]} and {names[2]}"
+        else:
+            lead = f"{names[0]} et al."
+        return _clean_slot(f"{lead} {year_part}")
+    title = _text(entry.get("title")) or _text(entry.get("source_id")) or "untitled source"
+    return _clean_slot(f"{title} {year_part}")
+
+
+def _author_count_label(authors: list[dict[str, str]]) -> str:
+    count = len(authors)
+    if count == 0:
+        return "0 authors"
+    if count == 1:
+        if authors[0].get("organisation") and not authors[0].get("family"):
+            return "1 organisation"
+        return "1 author"
+    return f"{count} authors"
+
+
+def _note_support(note_raw: str) -> str:
+    if not note_raw:
+        return ""
+    body = _read_note(_resolve_note(note_raw))
+    if not body.strip():
+        return ""
+    lines = [line.strip() for line in body.splitlines() if line.strip()]
+    for line in lines:
+        fit = _SUPPORT_FIT.match(line)
+        if fit:
+            return _clean_slot(fit.group(1))
+    for line in lines:
+        sec = _SUPPORT_SECONDARY.match(line)
+        if sec:
+            return _first_sentence(sec.group(1))
+    for index, line in enumerate(lines):
+        if line.startswith("#") or _NOTE_META.match(line):
+            continue
+        if index == 0 and ("Available at:" in line or "doi:" in line.casefold()):
+            continue
+        return _first_sentence(line)
+    return ""
+
+
+def _support_label(
+    essay_id: str,
+    entry: Mapping[str, Any],
+    authors: list[dict[str, str]],
+    gathered: Sequence[Mapping[str, Any]] | None,
+) -> str:
+    direct = _text(entry.get("supports"))
+    if direct:
+        return _clean_slot(direct)
+    from_note = _note_support(_text(entry.get("note")))
+    if from_note:
+        return from_note
+    pool = all_gathered(essay_id) if gathered is None else list(gathered)
+    for source in pool:
+        if not isinstance(source, Mapping):
+            continue
+        if not same_source(entry, source):
+            continue
+        for field in ("supports", "annotation", "tied_to"):
+            value = _text(source.get(field))
+            if value:
+                return _first_sentence(value) if field == "annotation" else _clean_slot(value)
+    if authors:
+        title = _text(entry.get("title"))
+        if title:
+            return _clean_slot(title)
+    return "support not noted"
+
+
+def _format_printed_pages(pages: Sequence[object]) -> str:
+    tokens: list[str] = []
+    seen: set[str] = set()
+    for page in pages:
+        token = _text(page)
+        if token and token not in seen:
+            seen.add(token)
+            tokens.append(token)
+    if not tokens:
+        return "no printed pages"
+    if len(tokens) == 1:
+        return f"p. {tokens[0]}"
+    if all(token.isdigit() for token in tokens):
+        numbers = sorted({int(token) for token in tokens})
+        if len(numbers) == 1:
+            return f"p. {numbers[0]}"
+        ranges: list[str] = []
+        start = end = numbers[0]
+        for number in numbers[1:]:
+            if number == end + 1:
+                end = number
+            else:
+                ranges.append(f"{start}-{end}" if start != end else str(start))
+                start = end = number
+        ranges.append(f"{start}-{end}" if start != end else str(start))
+        return "pp. " + ", ".join(ranges)
+    return "pp. " + ", ".join(tokens)
+
+
+def _printed_pages_label(essay_id: str, entry: Mapping[str, Any]) -> str:
+    stored = entry.get("printed_pages")
+    if isinstance(stored, (list, tuple)) and stored:
+        return _format_printed_pages(stored)
+    from essay_writer.cite_open import printed_pages_for
+
+    opened = printed_pages_for(dict(entry), essay_id)
+    if opened:
+        return _format_printed_pages(opened)
+    return "no printed pages"
+
+
+def writer_source_line(
+    essay_id: str,
+    entry: Mapping[str, Any],
+    *,
+    gathered: Sequence[Mapping[str, Any]] | None = None,
+) -> str:
+    """One saved source in the named-id form shown to the writing model."""
+    short_id = _text(entry.get("short_id")) or _text(entry.get("source_id"))
+    authors = _entry_authors(entry)
+    label = _writer_label(entry, authors)
+    count = _author_count_label(authors)
+    supports = _support_label(essay_id, entry, authors, gathered)
+    printed = _printed_pages_label(essay_id, entry)
+    return f"{short_id} · {label} · {count} · {supports} · {printed}"
+
+
+def writer_sources_lines(essay_id: str) -> list[str]:
+    """Saved sources for this sequence in named-id form for the writing model."""
+    if not list_written(essay_id):
+        return []
+    entries = _raw(essay_id).get("entries") or []
+    gathered = all_gathered(essay_id)
+    return [
+        writer_source_line(essay_id, entry, gathered=gathered)
+        for entry in entries
+        if isinstance(entry, dict) and _text(entry.get("short_id"))
+    ]
+
+
+def writer_sources_text(essay_id: str) -> str:
+    """Multiline saved-sources block for the writing model, or empty when none exist."""
+    return "\n".join(writer_sources_lines(essay_id))

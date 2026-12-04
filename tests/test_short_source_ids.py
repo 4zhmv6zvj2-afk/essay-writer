@@ -116,7 +116,7 @@ def _token_sources(payload: dict) -> list[dict]:
 
 def _saved(seq: str, sources: list[dict]) -> dict:
     receive_sources(seq, sources, {})
-    return _load(work_dir(seq) / "citation-list.json")
+    return _load(work_dir(seq) / "sources.json")
 
 
 def _module(brief: str) -> str:
@@ -199,7 +199,7 @@ def test_lookup_records_keep_ids_and_copy_authors(workspace) -> None:
             for name, author in zip(authors, entry["authors"], strict=True):
                 if " " in name and "," not in name:
                     assert f"{author['given']} {author['family']}" == name
-    path = work_dir(seq) / "citation-list.json"
+    path = work_dir(seq) / "sources.json"
     first = path.read_text(encoding="utf-8")
     again = _saved(seq, list(reversed(sources)))
     assert path.read_text(encoding="utf-8") == first
@@ -224,7 +224,7 @@ def test_a_removed_short_id_is_not_reused(workspace) -> None:
     listed = _saved(seq, sources[:3])
     assert [entry["short_id"] for entry in listed["entries"]] == ["S1", "S2", "S3"]
     listed["entries"] = [listed["entries"][0], listed["entries"][2]]
-    path = work_dir(seq) / "citation-list.json"
+    path = work_dir(seq) / "sources.json"
     path.write_text(_canonical(listed), encoding="utf-8")
     again = _saved(seq, [sources[1], sources[3]])
     by_title = {entry["title"]: entry["short_id"] for entry in again["entries"]}
@@ -341,7 +341,7 @@ def test_cite_samples_keep_ids_and_authors(workspace) -> None:
     assert [entry["short_id"] for entry in listed["entries"]] == ["S1", "S2", "S3", "S4"]
     for entry in listed["entries"]:
         assert entry["authors"] == _TOKENS[entry["author"]]
-    path = work_dir(seq) / "citation-list.json"
+    path = work_dir(seq) / "sources.json"
     first = path.read_text(encoding="utf-8")
     _saved(seq, sources)
     assert path.read_text(encoding="utf-8") == first
@@ -481,7 +481,7 @@ def test_a_later_save_fills_an_empty_author_list(workspace) -> None:
     assert parsed["entries"][5]["authors"] == [{"family": "Hopper", "given": "Grace"}]
     assert parsed["entries"][5]["short_id"] == "S6"
 
-    path = work_dir(seq) / "citation-list.json"
+    path = work_dir(seq) / "sources.json"
     snapshot = path.read_text(encoding="utf-8")
     _saved(seq, [blank, listed_names, named, organisation, family_only, blank_fields])
     assert path.read_text(encoding="utf-8") == snapshot
@@ -492,7 +492,7 @@ def test_recorded_lists_gain_the_fields_once(workspace) -> None:
     """Both recorded lists gain the fields through the save, and a second save matches."""
     for brief in BRIEFS:
         seq = _mount_run(workspace, brief)
-        path = work_dir(seq) / "citation-list.json"
+        path = work_dir(seq) / "sources.json"
         committed_path = next((RUNS / brief).rglob("sequences/1/citation-list.json"))
         committed = committed_path.read_text(encoding="utf-8")
         original = json.loads(committed)
@@ -524,8 +524,10 @@ def test_recorded_lists_gain_the_fields_once(workspace) -> None:
 def test_the_okavango_list_stays_without_authors(workspace) -> None:
     """Sources saved with no author keep an empty list. No look-up author is invented for them."""
     seq = _mount_run(workspace, "okavango-brief-v1")
-    path = work_dir(seq) / "citation-list.json"
-    stripped = _strip_saved_fields(json.loads(path.read_text(encoding="utf-8")))
+    recorded = work_dir(seq) / "citation-list.json"
+    path = work_dir(seq) / "sources.json"
+    stripped = _strip_saved_fields(json.loads(recorded.read_text(encoding="utf-8")))
+    path.write_text(_canonical(stripped), encoding="utf-8")
     sources = _sources_being_saved(seq, stripped["entries"])
     assert all(not source.get("author") for source in sources)
     receive_sources(seq, sources, {})

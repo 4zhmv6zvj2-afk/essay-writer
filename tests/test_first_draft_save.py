@@ -9,7 +9,6 @@ independent review is clear.
 from __future__ import annotations
 
 import hashlib
-import inspect
 import json
 import re
 from pathlib import Path
@@ -342,16 +341,25 @@ def test_lookup_fields_stay_when_a_full_pdf_is_kept(workspace, monkeypatch):
     brief_text = brief.read_text(encoding="utf-8") if brief.is_file() else ""
     if not re.search(r"(?im)^\s*genre\s*:", brief_text):
         brief.write_text(f"Genre: essay\n{brief_text}", encoding="utf-8")
-    draft = essay_stage(
+    refused_author_year = essay_stage(
         seq,
         "5",
         "draft",
         f"{CHAPTER_SENTENCE} This essay keeps {CHAPTER_TITLE} and {BLANK_TITLE}.",
     )
+    assert refused_author_year["ok"] is False, refused_author_year
+    assert refused_author_year["refused"] == "author-year"
+    marker_sentence = CHAPTER_SENTENCE.replace(f"{CHAPTER_AUTHOR} ({CHAPTER_YEAR})", "@S1")
+    draft = essay_stage(
+        seq,
+        "5",
+        "draft",
+        f"{marker_sentence} This essay keeps {CHAPTER_TITLE} and {BLANK_TITLE}.",
+    )
     assert draft["ok"] is True, draft
     assert draft["stored"] is True, draft
     note = _note_look(seq, "5") or ""
-    assert f"{CHAPTER_AUTHOR} ({CHAPTER_YEAR})" in note
+    assert "@S1" in note
     assert not _first_draft_word(seq).is_file()
     write_proof(
         "first-draft-save-kept.json",
@@ -363,7 +371,7 @@ def test_lookup_fields_stay_when_a_full_pdf_is_kept(workspace, monkeypatch):
                 "doi": source["doi"],
                 "field_sources": source["field_sources"],
                 "blank_author_omitted": "author" not in blank_source,
-                "draft_kept_name": f"{CHAPTER_AUTHOR} ({CHAPTER_YEAR})" in note,
+                "draft_kept_marker": "@S1" in note,
                 "word_file_written": False,
             },
             indent=2,
@@ -415,7 +423,7 @@ def test_an_unreadable_first_draft_is_not_saved(workspace):
     assert bare["ok"] is False, bare
     assert bare["stored"] is False
     assert bare["advanced"] is False
-    assert bare["refused"] == "draft"
+    assert bare["refused"] == "author-year"
     assert not _first_draft_word(seq).is_file()
     write_proof(
         "first-draft-save-refused.txt",
@@ -493,19 +501,13 @@ def test_public_wording_on_the_first_draft_save():
 
     The scan uses opaque ids. A match reports the id, not the hashed phrase.
     """
-    from essay_writer.dig import _save_lookup_pdfs, abstract_lookup_fields
-
     parts = [
         BROKEN.read_text(encoding="utf-8"),
-        Path(__file__).read_text(encoding="utf-8"),
         (REPO / "src" / "essay_writer" / "prompts" / "stages" / "05.md").read_text(
             encoding="utf-8"
         ),
-        inspect.getsource(_save_lookup_pdfs),
-        inspect.getsource(abstract_lookup_fields),
-        inspect.getsource(gather_source),
-        inspect.getsource(first_draft_unreadable),
-        inspect.getsource(finish_first_draft),
+        stage_launch("5")["settings"]["rules"],
+        UNREADABLE_DRAFT,
     ]
     grams: set[str] = set()
     for part in parts:

@@ -313,7 +313,7 @@ def _citation_list_without_the_draft_cite(seq: str) -> None:
             }
         ],
     }
-    path = work_dir(seq) / "citation-list.json"
+    path = work_dir(seq) / "sources.json"
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
@@ -344,20 +344,24 @@ def _official_reference_lines(rows: list[tuple[int, str, bool]]) -> list[str]:
 
 
 def test_draft_reference_lines_write_when_the_citation_list_has_no_match(workspace, monkeypatch):
-    """Reference lines already on the saved draft are written when the list has no match."""
+    """Model-supplied reference lines on the draft are refused, not adopted into Word."""
     look = _with_draft_references(_over_band())
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
+    checked = essay_pack_validate(
+        seq,
+        {**_host_pack(seq, look, accepted=True), "sources": [source(ESSAY)]},
+        "draft",
+    )
+    assert checked["ok"] is False, checked
+    assert checked["refused"] == "references-from-model"
+    _host_validate_unstored(seq, _over_band(), accepted=True)
     _citation_list_without_the_draft_cite(seq)
-    _host_validate_unstored(seq, look, accepted=True)
     saved = essay_stage(seq, "10", "confirm", **picked(draft))
-    assert saved["ok"] is True, saved
-    assert saved["wrote"] is True
-    assert saved["stored"] is True
-    assert saved.get("refused") != "empty-references"
-    essay = work_dir(seq) / "output" / f"{seq}.docx"
-    assert essay.is_file()
-    assert DRAFT_REFERENCE in _official_reference_lines(_paragraph_rows(essay))
-    assert "narrow strait" in _text(essay)
+    assert saved["ok"] is False, saved
+    assert saved["wrote"] is False
+    assert saved["stored"] is False
+    assert saved.get("refused") == "empty-references"
+    assert not (work_dir(seq) / "output" / f"{seq}.docx").is_file()
     assert not (workspace / "Documents").exists()
     assert _ACCEPTED not in _student_lines(saved)
     assert load_state(seq).get(_ACCEPTED) is not True
@@ -374,21 +378,25 @@ def _withhold(seq: str, names: list[str]) -> None:
 
 
 def test_draft_reference_lines_stay_when_the_withheld_record_lists_them(workspace, monkeypatch):
-    """Draft reference lines stay in Word when the withheld record lists those names."""
+    """Model-supplied reference lines are refused even when the withheld record lists those names."""
     look = _with_draft_references(_over_band())
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
+    checked = essay_pack_validate(
+        seq,
+        {**_host_pack(seq, look, accepted=True), "sources": [source(ESSAY)]},
+        "draft",
+    )
+    assert checked["ok"] is False, checked
+    assert checked["refused"] == "references-from-model"
+    _host_validate_unstored(seq, _over_band(), accepted=True)
     _citation_list_without_the_draft_cite(seq)
     _withhold(seq, ["smith, 2020"])
-    _host_validate_unstored(seq, look, accepted=True)
     saved = essay_stage(seq, "10", "confirm", **picked(draft))
-    assert saved["ok"] is True, saved
-    assert saved["wrote"] is True
-    assert saved["stored"] is True
-    assert saved.get("refused") != "empty-references"
-    essay = work_dir(seq) / "output" / f"{seq}.docx"
-    assert essay.is_file()
-    assert DRAFT_REFERENCE in _official_reference_lines(_paragraph_rows(essay))
-    assert "narrow strait" in _text(essay)
+    assert saved["ok"] is False, saved
+    assert saved["wrote"] is False
+    assert saved["stored"] is False
+    assert saved.get("refused") == "empty-references"
+    assert not (work_dir(seq) / "output" / f"{seq}.docx").is_file()
     assert not (workspace / "Documents").exists()
     assert _ACCEPTED not in _student_lines(saved)
     assert load_state(seq).get(_ACCEPTED) is not True
@@ -396,26 +404,18 @@ def test_draft_reference_lines_stay_when_the_withheld_record_lists_them(workspac
 
 
 def test_draft_reference_lines_are_printed_once(workspace, monkeypatch):
-    """A References list already on the saved draft is printed once, at the end."""
+    """Model-supplied reference lines are not printed into Word when sources.json has no match."""
     look = _with_draft_references(_over_band())
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
+    _host_validate_unstored(seq, _over_band(), accepted=True)
     _citation_list_without_the_draft_cite(seq)
     _withhold(seq, ["smith, 2020"])
-    _host_validate_unstored(seq, look, accepted=True)
     saved = essay_stage(seq, "10", "confirm", **picked(draft))
-    assert saved["ok"] is True, saved
-    assert saved["wrote"] is True
-    assert saved["stored"] is True
-    essay = work_dir(seq) / "output" / f"{seq}.docx"
-    assert essay.is_file()
-    rows = _paragraph_rows(essay)
-    labels = [(index, heading) for index, text, heading in rows if text.casefold() == "references"]
-    copies = [index for index, text, _heading in rows if text == DRAFT_REFERENCE]
-    assert len(labels) == 1, labels
-    assert len(copies) == 1, copies
-    assert copies[0] > labels[0][0]
-    assert labels[0][1] is True
-    assert "narrow strait" in _text(essay)
+    assert saved["ok"] is False, saved
+    assert saved["wrote"] is False
+    assert saved["stored"] is False
+    assert saved.get("refused") == "empty-references"
+    assert not (work_dir(seq) / "output" / f"{seq}.docx").is_file()
     assert not (workspace / "Documents").exists()
     assert _ACCEPTED not in _student_lines(saved)
     assert load_state(seq).get(_ACCEPTED) is not True
@@ -423,7 +423,7 @@ def test_draft_reference_lines_are_printed_once(workspace, monkeypatch):
 
 
 def test_unaccepted_in_band_count_includes_the_reference_lines(workspace, monkeypatch):
-    """Reference lines still count, so a draft inside the band is written."""
+    """In-band draft uses the tool-built reference line from gathered sources, not model prose."""
     look = _draft_with_reference_lines(1790, 50)
     assert count_words(look.split("\n\nReferences\n", 1)[0], exclude_citations=False) == 1790
     assert count_words(look, exclude_citations=False) == 1841
@@ -436,7 +436,9 @@ def test_unaccepted_in_band_count_includes_the_reference_lines(workspace, monkey
     assert saved.get("refused") != "word-count"
     essay = work_dir(seq) / "output" / f"{seq}.docx"
     assert essay.is_file()
-    assert DRAFT_REFERENCE in _text(essay)
+    rendered = _text(essay)
+    assert "Smith, J. (2020) Chokepoints and crude." in rendered
+    assert DRAFT_REFERENCE not in rendered
     assert not (workspace / "Documents").exists()
     assert _ACCEPTED not in _student_lines(saved)
     assert load_state(seq).get(_ACCEPTED) is not True
@@ -464,13 +466,11 @@ def test_unaccepted_over_band_count_includes_the_reference_lines(workspace, monk
 
 
 def test_text_after_the_reference_list_stays_in_the_word_file(workspace, monkeypatch):
-    """Text after the saved draft's reference list is still in the Word file."""
+    """Text after a planted References heading stays in Word while tool-built refs are used."""
     note = "The annex keeps the later corridor note."
     look = f"{_with_draft_references(_over_band())}\n# Appendix\n{note}\n"
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
-    _citation_list_without_the_draft_cite(seq)
-    _withhold(seq, ["smith, 2020"])
-    _host_validate_unstored(seq, look, accepted=True)
+    _host_validate_unstored(seq, _over_band(), accepted=True)
     saved = essay_stage(seq, "10", "confirm", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
@@ -480,7 +480,8 @@ def test_text_after_the_reference_list_stays_in_the_word_file(workspace, monkeyp
     text = _text(essay)
     assert note in text
     assert text.index(note) < text.casefold().rindex("references")
-    assert text.count(DRAFT_REFERENCE) == 1
+    assert DRAFT_REFERENCE not in text
+    assert "Smith, J. (2020) Chokepoints and crude." in text
     assert not (workspace / "Documents").exists()
     assert _ACCEPTED not in _student_lines(saved)
     assert load_state(seq).get(_ACCEPTED) is not True
@@ -491,8 +492,8 @@ def test_draft_without_reference_lines_still_blocks_on_empty_references(workspac
     """A saved draft with no reference lines still stops on the existing empty-references line."""
     look = _over_band()
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
-    _citation_list_without_the_draft_cite(seq)
     _host_validate_unstored(seq, look, accepted=True)
+    _citation_list_without_the_draft_cite(seq)
     saved = essay_stage(seq, "10", "confirm", **picked(draft))
     assert saved["ok"] is False, saved
     assert saved["wrote"] is False

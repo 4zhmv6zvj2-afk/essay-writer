@@ -801,7 +801,13 @@ def _attach_stage_reports(
             body["assignment_gaps"] = gaps
     from essay_writer.cursor_office import stage_host_launch
 
-    body["mid_office_launch"] = stage_host_launch(stage)
+    if stage in {"4b", "5", "6", "7", "8", "9"}:
+        from essay_writer.citation_list import writer_sources_lines
+
+        saved_sources = writer_sources_lines(essay_id)
+        if saved_sources:
+            body["saved_sources"] = saved_sources
+    body["mid_office_launch"] = stage_host_launch(stage, essay_id=essay_id)
 
 
 def _attach_stage_databases(args: StageArgs, body: dict[str, Any]) -> None:
@@ -959,6 +965,7 @@ def _build_stage_body(
 
     if stage == "5" and not minting:
         from essay_writer.citation_list import first_write_block
+        from essay_writer.specialists.writer import first_draft_unreadable
 
         blocked = first_write_block(essay_id)
         if blocked is not None:
@@ -969,6 +976,49 @@ def _build_stage_body(
 
             reason = blocked.get("reason")
             return write_stage_next(blocked, reason if isinstance(reason, str) else "")
+        unreadable_raw = first_draft_unreadable(text)
+        if unreadable_raw is not None:
+            unreadable_raw["stage"] = stage
+            unreadable_raw["current"] = pointer.get("current")
+            unreadable_raw["advanced"] = False
+            from essay_writer.stage_next import write_stage_next
+
+            reason = unreadable_raw.get("reason")
+            return write_stage_next(unreadable_raw, reason if isinstance(reason, str) else "")
+    if not minting and stage in {"5", "6", "7", "8", "9"}:
+        from essay_writer.citation_list import (
+            list_written,
+            load_citation_list,
+            writer_sources_lines,
+        )
+        from essay_writer.writer_markers import check_writer_text
+
+        sources_written = list_written(essay_id)
+        entries = load_citation_list(essay_id)["entries"] if sources_written else []
+        for candidate in (text, edited if isinstance(edited, str) else ""):
+            if not candidate.strip():
+                continue
+            issue = check_writer_text(
+                candidate,
+                entries,
+                require_known_ids=sources_written,
+                forbid_author_year=sources_written,
+            )
+            if issue is not None:
+                from essay_writer.stage_next import write_stage_next
+
+                extra: dict[str, Any] = {
+                    "stage": stage,
+                    "current": pointer.get("current"),
+                    "stored": False,
+                    "advanced": False,
+                    "found": list(issue.found),
+                }
+                saved_sources = writer_sources_lines(essay_id) if sources_written else []
+                if saved_sources:
+                    extra["saved_sources"] = saved_sources
+                blocked_marker = refuse(issue.code, issue.reason, **extra)
+                return write_stage_next(blocked_marker, issue.reason)
     text, basics_seeded, edited, short_report, cite_report, opening = _prepare_stage_text(
         args,
         text,

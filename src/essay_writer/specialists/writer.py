@@ -857,9 +857,16 @@ def land_body_cites(
     Body stages are ``BODY_CITE_STAGES`` (5, 6, 7, and 8). A revision note uses
     the same checks. This is not a stage-6 branch.
     """
+    from essay_writer.citation_list import list_written
     from essay_writer.cite_fit import apply_body_cites
+    from essay_writer.writer_markers import has_markers
 
-    if stage not in BODY_CITE_STAGES and stage != "revise":
+    if (
+        (stage not in BODY_CITE_STAGES and stage != "revise")
+        or (isinstance(text, str) and has_markers(text))
+        or (isinstance(edited, str) and has_markers(edited))
+        or (essay_id and list_written(essay_id))
+    ):
         return {
             "text": text if isinstance(text, str) else "",
             "edited": edited,

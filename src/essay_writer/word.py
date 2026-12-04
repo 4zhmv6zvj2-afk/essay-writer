@@ -808,6 +808,38 @@ def essay_pack_render_word(
             "The draft was not sent in a form I can read.",
             next="Send the draft again.",
         )
+    if pack.get("format", "docx") != "docx":
+        return refuse(
+            "word-only",
+            "Word .docx is the only output. PDF is refused.",
+            wrote=False,
+            next="Send a Word .docx file.",
+        )
+    from essay_writer.citation_list import (
+        list_written,
+        load_citation_list,
+        writer_sources_lines,
+    )
+    from essay_writer.writer_markers import check_writer_pack
+
+    written = list_written(essay_id)
+    listed_entries = load_citation_list(essay_id)["entries"] if written else []
+    saved_sources = writer_sources_lines(essay_id) if written else []
+    marker_issue = check_writer_pack(
+        pack,
+        listed_entries,
+        require_known_ids=written,
+        forbid_author_year=written,
+    )
+    if marker_issue is not None:
+        extra: dict[str, Any] = {
+            "wrote": False,
+            "stored": False,
+            "found": list(marker_issue.found),
+        }
+        if saved_sources:
+            extra["saved_sources"] = saved_sources
+        return refuse(marker_issue.code, marker_issue.reason, **extra)
     from essay_writer.brief_contract import student_fields_label, word_contract_refusal
     from essay_writer.validate import _pack_assignment_text
 
@@ -821,13 +853,6 @@ def essay_pack_render_word(
     blocked_gate = accept_draft(essay_id, _pack_assignment_text(pack))
     if blocked_gate:
         return blocked_gate
-    if pack.get("format", "docx") != "docx":
-        return refuse(
-            "word-only",
-            "Word .docx is the only output. PDF is refused.",
-            wrote=False,
-            next="Send a Word .docx file.",
-        )
     if stage is not None and stage not in {"6", "7", "9"}:
         return refuse(
             "stage",

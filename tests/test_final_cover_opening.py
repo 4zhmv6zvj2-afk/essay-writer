@@ -407,7 +407,7 @@ def test_an_off_list_cite_and_a_missing_line_are_still_refused(workspace):
     write_proof("final-cover-unlisted-refusal.txt", str(refused.get("reason") or "") + "\n")
 
     other, _other_paragraphs, other_first = _synthetic_fixture(title=STORED_TITLE)
-    path = work_dir(other) / "citation-list.json"
+    path = work_dir(other) / "sources.json"
     saved = json.loads(path.read_text(encoding="utf-8"))
     target = next(entry for entry in saved["entries"] if entry.get("year") == "2026")
     target["reference"] = ""

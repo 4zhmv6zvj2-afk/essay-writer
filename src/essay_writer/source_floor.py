@@ -753,7 +753,7 @@ def _upload_header(text: str) -> dict[str, str] | None:
 def _citation_path(essay_id: str):
     from essay_writer.paths import work_dir
 
-    return work_dir(essay_id) / "citation-list.json"
+    return work_dir(essay_id) / "sources.json"
 
 
 def _read_json(path) -> dict[str, Any] | None:

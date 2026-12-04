@@ -417,7 +417,7 @@ def test_an_off_list_cite_still_refuses_and_keeps_the_first_draft(workspace):
     from essay_writer.state import save_state
 
     save_state(other, state)
-    copied_list = work_dir(other) / "citation-list.json"
+    copied_list = work_dir(other) / "sources.json"
     if copied_list.is_file():
         copied_list.unlink()
     kept = _sequence_docx(other)

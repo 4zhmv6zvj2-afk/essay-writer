@@ -976,10 +976,37 @@ def essay_pack_validate(
             "The draft was not sent in a form I can read.",
             next="Send the draft again.",
         )
+    from essay_writer.citation_list import (
+        list_written,
+        load_citation_list,
+        writer_sources_lines,
+    )
+    from essay_writer.writer_markers import check_writer_pack
+
+    written = list_written(essay_id)
+    listed_entries = load_citation_list(essay_id)["entries"] if written else []
+    saved_sources = writer_sources_lines(essay_id) if written else []
+    marker_issue = check_writer_pack(
+        pack,
+        listed_entries,
+        require_known_ids=written,
+        forbid_author_year=written,
+    )
+    if marker_issue is not None:
+        extra: dict[str, Any] = {
+            "wrote": False,
+            "stored": False,
+            "found": list(marker_issue.found),
+        }
+        if saved_sources:
+            extra["saved_sources"] = saved_sources
+        return speak(refuse(marker_issue.code, marker_issue.reason, **extra))
     from essay_writer.specialists.writer import accept_draft
 
     blocked_gate = accept_draft(essay_id, _pack_assignment_text(pack))
     if blocked_gate:
+        if saved_sources:
+            blocked_gate["saved_sources"] = saved_sources
         return blocked_gate
     report = inspect_pack(essay_id, pack)
     hard = [
@@ -1014,6 +1041,8 @@ def essay_pack_validate(
         "referencing": STYLE_ID,
         "same_arguments_required": True,
     }
+    if saved_sources:
+        body["saved_sources"] = saved_sources
     if hard:
         # The host's pack is kept as this door's draft. It is not stored, and
         # the accepted-length field is not written onto the sequence.
