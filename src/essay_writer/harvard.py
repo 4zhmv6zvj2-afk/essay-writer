@@ -266,28 +266,31 @@ def _family_names(author: str) -> list[str]:
             for part in [piece.strip() for piece in chunk.split(",") if piece.strip()]:
                 if not _initials_only(part):
                     names.append(_natural_family(part))
-        return names
+        return [name for name in names if name]
     names = []
     for chunk in chunks:
         if "," in chunk:
             names.extend(_inverted_families(chunk))
-        else:
+        elif not _initials_only(chunk):
             names.append(_natural_family(chunk))
-    return names
+    return [name for name in names if name]
 
 
 def _surname_list(chunks: list[str]) -> bool:
     """Commas separate surnames when one of the names is only a family name."""
-    if not any("," in chunk for chunk in chunks):
-        return False
     return any("," not in chunk and " " not in chunk for chunk in chunks)
 
 
 def _inverted_families(chunk: str) -> list[str]:
-    """One inverted author, or several surnames when the chunk is a list."""
+    """Family names from one comma-separated chunk.
+
+    An even number of names, with no initials, is a run of inverted pairs.
+    The first part of each pair is the family name. Initials stay with the
+    surname before them. Any other list is one family name per part.
+    """
     parts = [piece.strip() for piece in chunk.split(",") if piece.strip()]
-    if len(parts) == 2 and not _initials_only(parts[0]) and not _initials_only(parts[1]):
-        return [parts[0]]
+    if parts and not any(_initials_only(part) for part in parts) and len(parts) % 2 == 0:
+        return [parts[index] for index in range(0, len(parts), 2)]
     names: list[str] = []
     index = 0
     while index < len(parts):

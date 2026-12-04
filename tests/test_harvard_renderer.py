@@ -343,6 +343,87 @@ def test_two_inverted_authors_stay_two_authors() -> None:
     assert in_text([{"source_id": "berg"}], [berg]) == "(van der Berg and Smith, 2018)"
 
 
+def test_an_initials_only_name_stays_in_the_citation() -> None:
+    alone = {"source_id": "initials", "author": "J.C.", "year": "2018", "title": "Initials"}
+    spaced = {"source_id": "spaced", "author": "J. C.", "year": "2018", "title": "Spaced"}
+    assert in_text([{"source_id": "initials"}], [alone]) == "(J.C., 2018)"
+    assert in_text([{"source_id": "spaced"}], [spaced]) == "(J. C., 2018)"
+
+
+def test_an_initials_only_coauthor_does_not_leave_a_blank() -> None:
+    second = {
+        "source_id": "pair",
+        "author": "Smith and J.C.",
+        "year": "2018",
+        "title": "Initials second",
+    }
+    first = {
+        "source_id": "first",
+        "author": "J.C. and Smith",
+        "year": "2018",
+        "title": "Initials first",
+    }
+    middle = {
+        "source_id": "middle",
+        "author": "Smith and J.C. and Jones",
+        "year": "2018",
+        "title": "Initials in the middle",
+    }
+    both = {
+        "source_id": "both",
+        "author": "J.C. and A.B.",
+        "year": "2018",
+        "title": "Two initials",
+    }
+    spaced = {
+        "source_id": "spaced",
+        "author": "Smith and J. C.",
+        "year": "2018",
+        "title": "Spaced initials",
+    }
+    expected = "(Smith, 2018)"
+    assert in_text([{"source_id": "pair"}], [second]) == expected
+    field = word_field_document({"source_id": "pair"}, [second])
+    control = word_control_document({"source_id": "pair"}, [second])
+    assert _visible(field.element.xml) == expected
+    assert _visible(control.element.xml) == expected
+    assert in_text([{"source_id": "first"}], [first]) == expected
+    assert in_text([{"source_id": "middle"}], [middle]) == "(Smith and Jones, 2018)"
+    assert in_text([{"source_id": "both"}], [both]) == "(J.C. and A.B., 2018)"
+    assert in_text([{"source_id": "spaced"}], [spaced]) == expected
+
+
+def test_inverted_authors_in_a_comma_list_stay_authors() -> None:
+    two = {
+        "source_id": "two",
+        "author": "Smith, Ada, Jones, Bea",
+        "year": "2018",
+        "title": "Two inverted authors",
+    }
+    three = {
+        "source_id": "three",
+        "author": "Smith, Ada, Jones, Bea, Brown, Bob",
+        "year": "2018",
+        "title": "Three inverted authors",
+    }
+    particles = {
+        "source_id": "particles",
+        "author": "van der Berg, Ann, Smith, Ada",
+        "year": "2018",
+        "title": "Particle in a comma list",
+    }
+    capital = {
+        "source_id": "capital",
+        "author": "Van der Berg, Ann, De la Cruz, Juan",
+        "year": "2018",
+        "title": "Capital particles in a comma list",
+    }
+    assert in_text([{"source_id": "two"}], [two]) == "(Smith and Jones, 2018)"
+    assert in_text([{"source_id": "three"}], [three]) == "(Smith, Jones and Brown, 2018)"
+    assert in_text([{"source_id": "particles"}], [particles]) == "(van der Berg and Smith, 2018)"
+    assert in_text([{"source_id": "capital"}], [capital]) == "(Van der Berg and De la Cruz, 2018)"
+
+
 def test_an_inverted_name_and_a_natural_name_stay_two_authors() -> None:
     source = {
         "source_id": "mixed",
@@ -544,7 +625,7 @@ def test_word_forms_show_the_recorded_introduction_citation() -> None:
     assert RECORDED_SOURCE in _document_xml(CONTROL_DOC)
 
 
-def test_word_doors_keep_the_year_letter() -> None:
+def _ada_smith_same_year() -> tuple[dict[str, str], dict[str, str]]:
     first = {
         "source_id": "smith-apples",
         "author": "Ada Smith",
@@ -557,6 +638,11 @@ def test_word_doors_keep_the_year_letter() -> None:
         "year": "2018",
         "title": "Bananas",
     }
+    return first, second
+
+
+def test_word_doors_keep_the_year_letter() -> None:
+    first, second = _ada_smith_same_year()
     sources = [first, second]
     cited = ["smith-apples", "smith-bananas"]
     marker = {"source_id": "smith-bananas"}
@@ -575,18 +661,7 @@ def test_word_doors_keep_the_year_letter() -> None:
 
 
 def test_word_doors_leave_an_uncited_work_unlettered() -> None:
-    first = {
-        "source_id": "smith-apples",
-        "author": "Ada Smith",
-        "year": "2018",
-        "title": "Apples",
-    }
-    second = {
-        "source_id": "smith-bananas",
-        "author": "Ada Smith",
-        "year": "2018",
-        "title": "Bananas",
-    }
+    first, second = _ada_smith_same_year()
     sources = [first, second]
     cited = ["smith-apples"]
     marker = {"source_id": "smith-apples"}
@@ -600,18 +675,7 @@ def test_word_doors_leave_an_uncited_work_unlettered() -> None:
 
 
 def test_word_doors_without_a_cited_set_match_the_text() -> None:
-    first = {
-        "source_id": "smith-apples",
-        "author": "Ada Smith",
-        "year": "2018",
-        "title": "Apples",
-    }
-    second = {
-        "source_id": "smith-bananas",
-        "author": "Ada Smith",
-        "year": "2018",
-        "title": "Bananas",
-    }
+    first, second = _ada_smith_same_year()
     sources = [first, second]
     marker = {"source_id": "smith-apples"}
     expected = "(Smith, 2018)"
