@@ -361,6 +361,46 @@ def test_draft_reference_lines_stay_when_the_withheld_record_lists_them(workspac
     assert load_state(seq).get("saved_pack") is None
 
 
+def _reference_appearances(path: Path) -> tuple[list[int], list[int]]:
+    """Every References label and every copy of the draft line, in order."""
+    document = Document(str(path))
+    labels: list[int] = []
+    lines: list[int] = []
+    for index, paragraph in enumerate(document.paragraphs):
+        text = paragraph.text.strip()
+        if text.casefold() == "references":
+            labels.append(index)
+        if text == DRAFT_REFERENCE:
+            lines.append(index)
+    return labels, lines
+
+
+def test_draft_reference_lines_are_printed_once(workspace, monkeypatch):
+    """A References list already on the saved draft is printed once, at the end."""
+    look = _with_draft_references(_over_band())
+    seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
+    _citation_list_without_the_draft_cite(seq)
+    _withhold(seq, ["smith, 2020"])
+    _host_validate_unstored(seq, look, accepted=True)
+    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    assert saved["ok"] is True, saved
+    assert saved["wrote"] is True
+    assert saved["stored"] is True
+    essay = work_dir(seq) / "output" / f"{seq}.docx"
+    assert essay.is_file()
+    labels, lines = _reference_appearances(essay)
+    assert len(labels) == 1, labels
+    assert len(lines) == 1, lines
+    assert lines[0] > labels[0]
+    style = Document(str(essay)).paragraphs[labels[0]].style
+    assert style is not None and style.name.startswith("Heading")
+    assert "narrow strait" in _text(essay)
+    assert not (workspace / "Documents").exists()
+    assert _ACCEPTED not in _student_lines(saved)
+    assert load_state(seq).get(_ACCEPTED) is not True
+    assert load_state(seq).get("saved_pack") is None
+
+
 def test_draft_without_reference_lines_still_blocks_on_empty_references(workspace, monkeypatch):
     """A saved draft with no reference lines still stops on the existing empty-references line."""
     look = _over_band()

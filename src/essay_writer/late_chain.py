@@ -994,6 +994,22 @@ def _load_stage10_pack(
     return pack, pack_path, saved_pack_state, existing_ref_lines
 
 
+def _essay_body_without_references(text: str) -> str:
+    """The saved draft with its References section left out of the essay body.
+
+    Those lines are printed once, under the Word References heading.
+    Nothing is added.
+    """
+    kept: list[str] = []
+    for raw in text.splitlines():
+        cleaned = raw.strip()
+        name = cleaned.strip("#").strip().strip("*").strip().casefold()
+        if name in {"references", "reference list"}:
+            break
+        kept.append(raw)
+    return "\n".join(kept).strip()
+
+
 def _reference_lines_in_text(text: str) -> list[str]:
     """Lines under a References heading in saved draft text. Nothing is added."""
     lines: list[str] = []
@@ -1096,7 +1112,7 @@ def _pack_from_saved_draft(essay_id: str) -> dict[str, Any] | None:
         "essay_id": essay_id,
         "referencing": "harvard",
         "conclusion": "noted",
-        "sections": [{"heading": "Draft", "body": text.strip()}],
+        "sections": [{"heading": "Draft", "body": _essay_body_without_references(text)}],
     }
     lines = _draft_reference_lines(essay_id, text)
     if lines:
