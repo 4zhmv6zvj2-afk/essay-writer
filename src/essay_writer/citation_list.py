@@ -7,11 +7,16 @@ stored when the entry is written. Later steps copy them. They do not compose
 a second wording. A newer uploaded file is the exception: the opened source,
 the research note, and the citation list all take the new source id, DOI,
 author, year, and title, and the stored short form is taken from that refresh.
+
+A saved entry also keeps a short id and structured authors. The short id
+is assigned once and is not changed or reused. Authors are copied from the
+look-up fields.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -19,10 +24,13 @@ from essay_writer.durable import replace_text
 from essay_writer.paths import work_dir, workspace_root
 from essay_writer.records import read_json, write_json
 from essay_writer.sources import (
+    assign_short_ids,
     identifier_keys,
     part_names,
     same_source,
     short_form,
+    short_id_number,
+    stored_authors,
     stored_for_part,
     token_matches,
 )
@@ -84,6 +92,18 @@ def _blank() -> dict[str, Any]:
     return {"written": False, "entries": []}
 
 
+def _issued(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return 0
+    return value
+
+
+def _authors_ready(value: object) -> bool:
+    if not isinstance(value, list):
+        return False
+    return stored_authors({"authors": value}, None) == value
+
+
 def _raw(essay_id: str) -> dict[str, Any]:
     data = read_json(_path(essay_id))
     if not isinstance(data, dict):
@@ -96,17 +116,67 @@ def _raw(essay_id: str) -> dict[str, Any]:
     gap = data.get("gap")
     if isinstance(gap, str):
         record["gap"] = gap
+    record["short_ids_issued"] = _issued(data.get("short_ids_issued"))
     return record
 
 
+def _source_lookup(source: Mapping[str, Any] | None) -> object:
+    """Look-up authors on a source. A list or a structured name wins over one display string."""
+    if not isinstance(source, Mapping):
+        return None
+    authors = source.get("authors")
+    if isinstance(authors, list) and authors:
+        return authors
+    if isinstance(authors, dict):
+        return authors
+    author = source.get("author")
+    if isinstance(author, str) and author.strip():
+        return author
+    return None
+
+
+def _previous_entry(
+    entry: Mapping[str, Any], previous: list[dict[str, Any]], used: set[int]
+) -> dict[str, Any] | None:
+    for index, item in enumerate(previous):
+        if index in used:
+            continue
+        if same_source(item, entry):
+            used.add(index)
+            return item
+    return None
+
+
 def _save(essay_id: str, record: dict[str, Any]) -> None:
-    stored = {
+    previous = _raw(essay_id)
+    issued = _issued(previous.get("short_ids_issued"))
+    issued = max(issued, _issued(record.get("short_ids_issued")))
+    used: set[int] = set()
+    prepared: list[dict[str, Any]] = []
+    for item in record.get("entries") or []:
+        if not isinstance(item, dict):
+            continue
+        entry = dict(item)
+        earlier = _previous_entry(entry, list(previous.get("entries") or []), used)
+        if short_id_number(entry.get("short_id")) is None and earlier is not None:
+            kept_id = earlier.get("short_id")
+            if short_id_number(kept_id) is not None:
+                entry["short_id"] = kept_id
+        if not _authors_ready(entry.get("authors")):
+            if earlier is not None and _authors_ready(earlier.get("authors")):
+                entry["authors"] = [dict(author) for author in earlier["authors"]]
+            else:
+                entry["authors"] = stored_authors(entry, _source_lookup(entry))
+        prepared.append(entry)
+    entries, issued = assign_short_ids(prepared, issued)
+    stored: dict[str, Any] = {
         "written": record.get("written") is True,
-        "entries": [dict(item) for item in record.get("entries") or [] if isinstance(item, dict)],
+        "entries": entries,
     }
     gap = record.get("gap")
     if isinstance(gap, str) and gap.strip():
         stored["gap"] = gap.strip()
+    stored["short_ids_issued"] = issued
     write_json(_path(essay_id), stored, mkdir=True)
 
 
@@ -525,7 +595,9 @@ def _entry_from_source(source: dict[str, Any], note: str) -> dict[str, Any]:
 
 def _freeze(previous: dict[str, Any], note: str) -> dict[str, Any]:
     """Keep the stored citation. A later supply does not rewrite author, year, or wording."""
-    kept = {key: previous.get(key, "") for key in _FROZEN}
+    kept = dict(previous)
+    for key in _FROZEN:
+        kept[key] = previous.get(key, "")
     kept["note"] = note or _text(previous.get("note"))
     return kept
 
@@ -595,16 +667,21 @@ def receive_sources(
         if previous is not None:
             kept_note = _text(previous.get("note")) or note
             replacement = _freeze(previous, kept_note)
+            replacement["authors"] = stored_authors(previous, _source_lookup(source))
             index = entries.index(previous)
             entries[index] = replacement
             already.append(ALREADY.format(label=_label(replacement)))
             continue
         ident = _text(source.get("id"))
-        entries.append(_entry_from_source(source, notes.get(ident, "")))
+        added = _entry_from_source(source, notes.get(ident, ""))
+        added["authors"] = stored_authors(added, _source_lookup(source))
+        entries.append(added)
     for source in all_gathered(essay_id):
         if _match(entries, source) is None:
             ident = _text(source.get("id"))
-            entries.append(_entry_from_source(source, notes.get(ident, "")))
+            added = _entry_from_source(source, notes.get(ident, ""))
+            added["authors"] = stored_authors(added, _source_lookup(source))
+            entries.append(added)
     remembered: list[dict[str, Any]] = [
         item for item in list(sources) + list(all_gathered(essay_id)) if isinstance(item, dict)
     ]

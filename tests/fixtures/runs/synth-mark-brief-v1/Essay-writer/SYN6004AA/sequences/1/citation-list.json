@@ -20,7 +20,18 @@
       "accessed": "",
       "edition": "",
       "article_number": "",
-      "note": "Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.3390-su11041137.md"
+      "note": "Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.3390-su11041137.md",
+      "authors": [
+        {
+          "family": "Saeed",
+          "given": "Muhammad Amad"
+        },
+        {
+          "family": "Kersten",
+          "given": "Wolfgang"
+        }
+      ],
+      "short_id": "S1"
     },
     {
       "source_id": "doi:10.1007/s11573-022-01117-5",
@@ -41,7 +52,22 @@
       "accessed": "",
       "edition": "",
       "article_number": "",
-      "note": "Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s11573-022-01117-5.md"
+      "note": "Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s11573-022-01117-5.md",
+      "authors": [
+        {
+          "family": "Siems",
+          "given": "Erik"
+        },
+        {
+          "family": "Seuring",
+          "given": "Stefan A."
+        },
+        {
+          "family": "Schilling",
+          "given": "Lara"
+        }
+      ],
+      "short_id": "S2"
     },
     {
       "source_id": "doi:10.1371/journal.pone.0147502",
@@ -62,7 +88,22 @@
       "accessed": "",
       "edition": "",
       "article_number": "",
-      "note": "Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1371-journal.pone.0147502.md"
+      "note": "Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1371-journal.pone.0147502.md",
+      "authors": [
+        {
+          "family": "Türkay",
+          "given": "Metin"
+        },
+        {
+          "family": "Saraçoğlu",
+          "given": "Öztürk"
+        },
+        {
+          "family": "Arslan",
+          "given": "Mehmet Can"
+        }
+      ],
+      "short_id": "S3"
     },
     {
       "source_id": "doi:10.3390/su14020818",
@@ -83,7 +124,18 @@
       "accessed": "",
       "edition": "",
       "article_number": "",
-      "note": "Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.3390-su14020818.md"
+      "note": "Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.3390-su14020818.md",
+      "authors": [
+        {
+          "family": "Mukhsin",
+          "given": "Moh."
+        },
+        {
+          "family": "Suryanto",
+          "given": "Tulus"
+        }
+      ],
+      "short_id": "S4"
     },
     {
       "source_id": "doi:10.55094/hoec.1.1.05",
@@ -104,7 +156,18 @@
       "accessed": "",
       "edition": "",
       "article_number": "",
-      "note": "Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.55094-hoec.1.1.05.md"
+      "note": "Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.55094-hoec.1.1.05.md",
+      "authors": [
+        {
+          "family": "Karcıoğlu",
+          "given": "Reşat"
+        },
+        {
+          "family": "ÖZTÜRK",
+          "given": "Seyhan"
+        }
+      ],
+      "short_id": "S5"
     },
     {
       "source_id": "doi:10.1007/s10479-020-03640-6",
@@ -125,7 +188,14 @@
       "accessed": "",
       "edition": "",
       "article_number": "",
-      "note": "Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s10479-020-03640-6.md"
+      "note": "Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s10479-020-03640-6.md",
+      "authors": [
+        {
+          "family": "Ivanov",
+          "given": "Dmitry"
+        }
+      ],
+      "short_id": "S6"
     },
     {
       "source_id": "doi:10.1007/s12063-026-00596-x",
@@ -146,7 +216,19 @@
       "accessed": "",
       "edition": "",
       "article_number": "",
-      "note": "Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s12063-026-00596-x.md"
+      "note": "Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s12063-026-00596-x.md",
+      "authors": [
+        {
+          "family": "Ruiz‐Benítez",
+          "given": "Rocío"
+        },
+        {
+          "family": "López",
+          "given": "Cristina"
+        }
+      ],
+      "short_id": "S7"
     }
-  ]
+  ],
+  "short_ids_issued": 7
 }

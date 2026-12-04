@@ -39,7 +39,7 @@ validation, and Word output.
     address checked, redirects re-validated, and a hard byte cap per caller.
   - `spine.py` — stage definitions. Prompt text is assembled in `stage_llm.py`.
   - `validate.py`, `gates.py`, `invent.py` — pack checks, citation integrity, and invent-forbid.
-  - `citation_list.py` — the citation list for one sequence, written when stage 4b finishes.
+  - `citation_list.py` — the citation list for one sequence, written when stage 4b finishes. A saved entry keeps a short id and structured authors.
   - `sources.py` — the one source record, the one minted id, and the one same-work check.
   - `source_ids.py` — reads the id already stored for a file. Minting stays in `sources.py`. A later DOI, author, or title keeps that stored id.
   - `source_floor.py` — the gather floor. A stated count is that floor. A silent brief uses eight works per 1,000 words, rounded up. Distinct works use the identity in `sources.py`.
