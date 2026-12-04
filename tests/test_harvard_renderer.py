@@ -435,10 +435,17 @@ def test_an_inverted_name_and_a_natural_name_stay_two_authors() -> None:
 
 
 def _forms(source: dict) -> tuple[str, str, str]:
-    marker = {"source_id": source["source_id"]}
-    text = in_text([marker], [source])
-    field = _visible(word_field_document(marker, [source]).element.xml)
-    control = _visible(word_control_document(marker, [source]).element.xml)
+    return _shown({"source_id": source["source_id"]}, [source])
+
+
+def _shown(
+    marker: dict[str, str],
+    sources: list,
+    cited: list[str] | None = None,
+) -> tuple[str, str, str]:
+    text = in_text([marker], sources, cited)
+    field = _visible(word_field_document(marker, sources, cited).element.xml)
+    control = _visible(word_control_document(marker, sources, cited).element.xml)
     return text, field, control
 
 
@@ -544,6 +551,269 @@ def test_inverted_authors_use_a_delimiter_initials_or_structured_names() -> None
     assert _forms(records) == ("(Smith and Jones, 2018)",) * 3
     assert _forms(strings) == ("(Smith and Jones, 2018)",) * 3
     assert _forms(organisation) == ("(United Nations, 2018)",) * 3
+
+
+def test_structured_entries_are_read_one_by_one() -> None:
+    """Each structured entry is one author. Joining them and parsing again is not."""
+    inverted_then_surname = {
+        "source_id": "strings",
+        "authors": ["Smith, Ada", "Jones"],
+        "year": "2018",
+        "title": "Strings",
+    }
+    initials_then_surname = {
+        "source_id": "initialled",
+        "authors": ["Smith, A.", "Jones"],
+        "year": "2018",
+        "title": "Initials then a surname",
+    }
+    inverted_then_natural = {
+        "source_id": "natural",
+        "authors": ["Smith, Ada", "Bea Jones"],
+        "year": "2018",
+        "title": "Inverted then natural",
+    }
+    initials_author = {
+        "source_id": "initials",
+        "authors": ["J.C.", "Smith"],
+        "year": "2018",
+        "title": "Initials",
+    }
+    family_then_surname = {
+        "source_id": "records",
+        "authors": [{"family": "Smith", "given": "Ada"}, {"family": "Jones"}],
+        "year": "2018",
+        "title": "Records",
+    }
+    family_then_organisation = {
+        "source_id": "mixed",
+        "authors": [
+            {"family": "Smith", "given": "Ada"},
+            {"organisation": "World Bank"},
+        ],
+        "year": "2018",
+        "title": "Person and organisation",
+    }
+    four = {
+        "source_id": "four",
+        "authors": ["Smith", "Jones", "Brown", "Davis"],
+        "year": "2018",
+        "title": "Four names",
+    }
+    six = {
+        "source_id": "six",
+        "authors": ["Ng", "Ortiz", "Patel", "Quinn", "Rossi", "Silva"],
+        "year": "2018",
+        "title": "Six names",
+    }
+    joined = {
+        "source_id": "joined",
+        "author": "Smith, Ada and Jones",
+        "year": "2018",
+        "title": "Joined",
+    }
+    joined_initials = {
+        "source_id": "joined-initials",
+        "author": "Smith, A. and Jones",
+        "year": "2018",
+        "title": "Joined initials",
+    }
+    joined_natural = {
+        "source_id": "joined-natural",
+        "author": "Smith, Ada and Bea Jones",
+        "year": "2018",
+        "title": "Joined natural",
+    }
+    joined_organisation = {
+        "source_id": "joined-organisation",
+        "author": "Smith, Ada and World Bank",
+        "year": "2018",
+        "title": "Joined organisation",
+    }
+    assert _forms(inverted_then_surname) == ("(Smith and Jones, 2018)",) * 3
+    assert in_text([{"source_id": "joined"}], [joined]) == "(Smith, Ada and Jones, 2018)"
+    assert _forms(initials_then_surname) == ("(Smith and Jones, 2018)",) * 3
+    assert in_text([{"source_id": "joined-initials"}], [joined_initials]) == (
+        "(Smith, A. and Jones, 2018)"
+    )
+    assert _forms(inverted_then_natural) == ("(Smith and Jones, 2018)",) * 3
+    assert in_text([{"source_id": "joined-natural"}], [joined_natural]) == (
+        "(Smith, Ada and Jones, 2018)"
+    )
+    assert _forms(initials_author) == ("(J.C. and Smith, 2018)",) * 3
+    assert _forms(family_then_surname) == ("(Smith and Jones, 2018)",) * 3
+    assert _forms(family_then_organisation) == ("(Smith and World Bank, 2018)",) * 3
+    assert in_text([{"source_id": "joined-organisation"}], [joined_organisation]) == (
+        "(Smith, Ada and Bank, 2018)"
+    )
+    assert _forms(four) == ("(Smith et al., 2018)",) * 3
+    assert _forms(six) == ("(Ng et al., 2018)",) * 3
+
+
+def test_structured_authors_letter_and_list_like_an_author_string() -> None:
+    apples = {
+        "source_id": "apples",
+        "authors": [{"family": "Smith", "given": "Ada"}],
+        "year": "2018",
+        "title": "Apples",
+    }
+    bananas = {
+        "source_id": "bananas",
+        "authors": [{"family": "Smith", "given": "Ada"}],
+        "year": "2018",
+        "title": "Bananas",
+    }
+    sources = [bananas, apples]
+    cited = ["apples", "bananas"]
+    assert _shown({"source_id": "apples"}, sources, cited) == ("(Smith, 2018a)",) * 3
+    assert _shown({"source_id": "bananas"}, sources, cited) == ("(Smith, 2018b)",) * 3
+    assert reference_list(cited, sources) == [
+        harvard_4a_line({"author": "Ada Smith", "year": "2018a", "title": "Apples"}),
+        harvard_4a_line({"author": "Ada Smith", "year": "2018b", "title": "Bananas"}),
+    ]
+    string_work = {
+        "source_id": "bananas",
+        "author": "Ada Smith",
+        "year": "2018",
+        "title": "Bananas",
+    }
+    mixed = [apples, string_work]
+    assert _shown({"source_id": "bananas"}, mixed, cited) == ("(Smith, 2018b)",) * 3
+    assert _shown({"source_id": "apples"}, sources) == ("(Smith, 2018)",) * 3
+    one = ["apples"]
+    assert _shown({"source_id": "apples"}, sources, one) == ("(Smith, 2018)",) * 3
+    assert reference_list(one, sources) == [
+        harvard_4a_line({"author": "Ada Smith", "year": "2018", "title": "Apples"})
+    ]
+    pair = {
+        "source_id": "pair",
+        "authors": [
+            {"family": "Smith", "given": "Ada"},
+            {"family": "Jones", "given": "Bea"},
+        ],
+        "year": "2018",
+        "title": "Pair",
+    }
+    assert in_text([{"source_id": "pair"}], [pair]) == "(Smith and Jones, 2018)"
+    assert reference_list(["pair"], [pair]) == [
+        harvard_4a_line({"author": "Ada Smith and Bea Jones", "year": "2018", "title": "Pair"})
+    ]
+
+
+def test_a_structured_string_list_letters_and_keeps_each_entry() -> None:
+    apples = {
+        "source_id": "apples",
+        "authors": ["Ada Smith"],
+        "year": "2018",
+        "title": "Apples",
+    }
+    bananas = {
+        "source_id": "bananas",
+        "authors": ["Ada Smith"],
+        "year": "2018",
+        "title": "Bananas",
+    }
+    cited = ["apples", "bananas"]
+    sources = [bananas, apples]
+    assert _shown({"source_id": "bananas"}, sources, cited) == ("(Smith, 2018b)",) * 3
+    assert reference_list(cited, sources) == [
+        harvard_4a_line({"author": "Ada Smith", "year": "2018a", "title": "Apples"}),
+        harvard_4a_line({"author": "Ada Smith", "year": "2018b", "title": "Bananas"}),
+    ]
+    inverted = [
+        {
+            "source_id": "apples",
+            "authors": ["Smith, Ada"],
+            "year": "2018",
+            "title": "Apples",
+        },
+        {
+            "source_id": "bananas",
+            "authors": ["Smith, Ada"],
+            "year": "2018",
+            "title": "Bananas",
+        },
+    ]
+    assert _shown({"source_id": "apples"}, inverted, cited) == ("(Smith, 2018a)",) * 3
+    assert reference_list(cited, inverted) == [
+        harvard_4a_line({"author": "Smith, Ada", "year": "2018a", "title": "Apples"}),
+        harvard_4a_line({"author": "Smith, Ada", "year": "2018b", "title": "Bananas"}),
+    ]
+
+
+def test_a_structured_organisation_letters_like_its_name() -> None:
+    apples = {
+        "source_id": "apples",
+        "authors": [{"organisation": "United Nations"}],
+        "year": "2018",
+        "title": "Apples",
+    }
+    bananas = {
+        "source_id": "bananas",
+        "authors": [{"organisation": "United Nations"}],
+        "year": "2018",
+        "title": "Bananas",
+    }
+    sources = [bananas, apples]
+    cited = ["apples", "bananas"]
+    assert _shown({"source_id": "bananas"}, sources, cited) == ("(United Nations, 2018b)",) * 3
+    assert reference_list(cited, sources) == [
+        harvard_4a_line({"author": "United Nations", "year": "2018a", "title": "Apples"}),
+        harvard_4a_line({"author": "United Nations", "year": "2018b", "title": "Bananas"}),
+    ]
+
+
+def test_a_structured_particle_name_lists_like_the_author_string() -> None:
+    source = {
+        "source_id": "berg",
+        "authors": [{"family": "van der Berg", "given": "Ann"}],
+        "year": "2018",
+        "title": "Particles",
+    }
+    assert in_text([{"source_id": "berg"}], [source]) == "(van der Berg, 2018)"
+    assert reference_list(["berg"], [source]) == [
+        harvard_4a_line({"author": "Ann van der Berg", "year": "2018", "title": "Particles"})
+    ]
+
+
+def test_structured_authors_with_no_year_use_a_spaced_letter() -> None:
+    first = {
+        "source_id": "first",
+        "authors": [{"family": "Smith", "given": "Ada"}],
+        "title": "Apples",
+    }
+    second = {
+        "source_id": "second",
+        "authors": [{"family": "Smith", "given": "Ada"}],
+        "title": "Bananas",
+    }
+    sources = [first, second]
+    assert in_text([{"source_id": "first"}, {"source_id": "second"}], sources) == (
+        "(Smith, no date a; Smith, no date b)"
+    )
+    assert reference_list(["first", "second"], sources) == [
+        harvard_4a_line({"author": "Ada Smith", "year": "no date a", "title": "Apples"}),
+        harvard_4a_line({"author": "Ada Smith", "year": "no date b", "title": "Bananas"}),
+    ]
+
+
+def test_different_given_names_do_not_share_a_year_letter() -> None:
+    ada = {
+        "source_id": "ada",
+        "authors": [{"family": "Smith", "given": "Ada"}],
+        "year": "2018",
+        "title": "Apples",
+    }
+    bea = {
+        "source_id": "bea",
+        "authors": [{"family": "Smith", "given": "Bea"}],
+        "year": "2018",
+        "title": "Bananas",
+    }
+    sources = [ada, bea]
+    assert in_text([{"source_id": "ada"}, {"source_id": "bea"}], sources) == (
+        "(Smith, 2018; Smith, 2018)"
+    )
 
 
 def test_a_capitalised_particle_stays_on_an_inverted_surname() -> None:

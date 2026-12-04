@@ -103,6 +103,10 @@ def reference_list(cited_ids: Sequence[str], sources: Sequence[Mapping[str, Any]
         prepared["year"] = _with_letter(
             _base_year(source, style), letters.get(_record_id(source), "")
         )
+        if not _clean(prepared.get("author")):
+            author = _list_author(source)
+            if author:
+                prepared["author"] = author
         lines.append(harvard_4a_line(prepared))
     return lines
 
@@ -286,12 +290,36 @@ def _structured_name(record: Mapping[str, Any]) -> str:
     organisation = record.get("organisation")
     if isinstance(organisation, str) and organisation.strip():
         return organisation.strip()
+    return _clean(record.get("family")) or ""
+
+
+def _list_author(source: Mapping[str, Any]) -> str:
+    """Author text for the list and the lettering key when no author string is stored."""
+    records = source.get("authors")
+    if not isinstance(records, (list, tuple)) or not records:
+        return ""
+    parts: list[str] = []
+    for record in records:
+        if isinstance(record, str):
+            piece = record.strip()
+        elif isinstance(record, Mapping):
+            piece = _record_text(record)
+        else:
+            continue
+        if piece:
+            parts.append(piece)
+    return " and ".join(parts)
+
+
+def _record_text(record: Mapping[str, Any]) -> str:
+    organisation = record.get("organisation")
+    if isinstance(organisation, str) and organisation.strip():
+        return organisation.strip()
     family = _clean(record.get("family"))
-    if family:
-        return family
-    if organisation is True:
-        return _clean(record.get("name")) or _clean(record.get("author")) or ""
-    return ""
+    given = _clean(record.get("given"))
+    if given and family:
+        return f"{given} {family}"
+    return family or ""
 
 
 def _parse_authors(text: str) -> list[str]:
@@ -319,7 +347,7 @@ def _final_conjunction(text: str) -> tuple[str, str] | None:
 def _authors_before_plain_final(left: str) -> list[str]:
     if not left:
         return []
-    if ";" in left or _final_conjunction(left) is not None:
+    if _final_conjunction(left) is not None:
         return _parse_authors(left)
     return [_one_author(part) for part in _comma_parts(left)]
 
@@ -342,8 +370,6 @@ def _inverted_family(text: str) -> str:
     parts = _comma_parts(text)
     if not parts:
         return ""
-    if len(parts) == 1 and _initials_only(parts[0]):
-        return parts[0]
     return parts[0]
 
 
@@ -442,7 +468,7 @@ def _letter(index: int) -> str:
 def _author_key(source: Mapping[str, Any]) -> str:
     if source.get("organisation") is True:
         return "org:" + (_clean(source.get("author")) or "").casefold()
-    author = _clean(source.get("author")) or ""
+    author = _clean(source.get("author")) or _list_author(source)
     if author:
         return "person:" + author.casefold()
     return "title:" + (_clean(source.get("title")) or "").casefold()
