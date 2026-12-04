@@ -730,7 +730,6 @@ def stored_for_part(
 
 _SHORT_ID = re.compile(r"^S([1-9][0-9]*)$")
 _JOINED_NAMES = re.compile(r"\s+(?:and|&)\s+", re.IGNORECASE)
-_LOOKUP_ROW_KEYS = ("doi", "title", "locator", "authors", "author")
 
 
 def _clean(value: object) -> str:
@@ -838,24 +837,31 @@ def _lookup_has_structured(value: object) -> bool:
 
 
 def _authors_ready(value: object) -> bool:
-    """True when ``value`` is already a stored author list, including an empty list."""
-    if not isinstance(value, list):
+    """True when ``value`` is a non-empty stored author list.
+
+    An empty list is not finished. A later save can still copy an author.
+    """
+    if not isinstance(value, list) or not value:
         return False
     for item in value:
-        if not isinstance(item, dict) or set(item) == set():
-            return False
-        if _structured_name(item) != dict(item):
+        if not isinstance(item, dict) or _structured_name(item) != dict(item):
             return False
     return True
 
 
 def stored_authors(existing: Mapping[str, Any] | None, lookup: object) -> list[dict[str, str]]:
-    """Authors to store. Structured look-up fields win. A saved list is kept on a later save."""
+    """Authors to store.
+
+    Structured look-up fields win, and a display string is not parsed when
+    those fields are present. A non-empty saved list is kept when the later
+    look-up has no structured names. An empty list is not finished: a later
+    author or structured name fills it.
+    """
     if _lookup_has_structured(lookup):
         return structured_authors(lookup)
     current = existing.get("authors") if isinstance(existing, Mapping) else None
     if isinstance(current, list) and _authors_ready(current):
-        return [dict(item) for item in current if isinstance(item, dict)]
+        return [dict(item) for item in current]
     if lookup not in (None, "", []):
         return structured_authors(lookup)
     if isinstance(existing, Mapping):
@@ -900,94 +906,3 @@ def assign_short_ids(
             continue
         entry["short_id"] = f"S{number}"
     return kept, high
-
-
-def lookup_rows_in(card: object) -> list[dict[str, Any]]:
-    """Look-up rows in a dig card, in the order the card stores them."""
-    found: list[dict[str, Any]] = []
-
-    def walk(node: object) -> None:
-        if isinstance(node, dict):
-            if any(key in node for key in _LOOKUP_ROW_KEYS):
-                found.append(node)
-            for value in node.values():
-                walk(value)
-            return
-        if isinstance(node, list):
-            for item in node:
-                walk(item)
-
-    walk(card)
-    return found
-
-
-def _row_matches(entry: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
-    entry_doi = canonical_doi(entry.get("doi"))
-    row_doi = canonical_doi(row.get("doi"))
-    if entry_doi and row_doi:
-        return entry_doi == row_doi
-    entry_loc = text(entry.get("locator")).replace("\\", "/")
-    row_loc = text(row.get("locator")).replace("\\", "/")
-    if entry_loc and row_loc and entry_loc == row_loc:
-        return True
-    if entry_doi or row_doi:
-        return False
-    entry_title = text(entry.get("title"))
-    row_title = text(row.get("title"))
-    return bool(entry_title and row_title and entry_title == row_title)
-
-
-def _row_authors(row: Mapping[str, Any]) -> object | None:
-    authors = row.get("authors")
-    if isinstance(authors, list) and authors:
-        return authors
-    if isinstance(authors, dict):
-        return authors
-    author = row.get("author")
-    if isinstance(author, str) and author.strip():
-        return author.strip()
-    return None
-
-
-def lookup_author_for(entry: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> object | None:
-    """The look-up author field for this entry. A list of names wins over one display string."""
-    listed: list[object] = []
-    joined: list[str] = []
-    for row in rows:
-        if not _row_matches(entry, row):
-            continue
-        found = _row_authors(row)
-        if isinstance(found, list):
-            listed.append(found)
-        elif isinstance(found, dict):
-            listed.append(found)
-        elif isinstance(found, str):
-            joined.append(found)
-    if listed:
-        return listed[0]
-    if joined:
-        return joined[0]
-    return None
-
-
-def cite_list_with_saved_fields(
-    record: Mapping[str, Any], lookup_rows: Sequence[Mapping[str, Any]] = ()
-) -> dict[str, Any]:
-    """The same citation list, with a short id and structured authors on each entry.
-
-    Every other field is left as it was. Running this again returns the same list.
-    """
-    raw_entries = record.get("entries")
-    entries: list[dict[str, Any]] = []
-    if isinstance(raw_entries, list):
-        for item in raw_entries:
-            if not isinstance(item, dict):
-                continue
-            entry = dict(item)
-            entry["authors"] = stored_authors(entry, lookup_author_for(entry, lookup_rows))
-            entries.append(entry)
-    stamped, issued = assign_short_ids(entries, _issued_count(record.get("short_ids_issued")))
-    saved = dict(record)
-    saved["entries"] = stamped
-    saved["short_ids_issued"] = issued
-    return saved

@@ -10,7 +10,8 @@ author, year, and title, and the stored short form is taken from that refresh.
 
 A saved entry also keeps a short id and structured authors. The short id
 is assigned once and is not changed or reused. Authors are copied from the
-look-up fields.
+look-up fields. An empty author list is filled when a later save brings
+an author or structured names.
 """
 
 from __future__ import annotations
@@ -98,12 +99,6 @@ def _issued(value: object) -> int:
     return value
 
 
-def _authors_ready(value: object) -> bool:
-    if not isinstance(value, list):
-        return False
-    return stored_authors({"authors": value}, None) == value
-
-
 def _raw(essay_id: str) -> dict[str, Any]:
     data = read_json(_path(essay_id))
     if not isinstance(data, dict):
@@ -162,11 +157,10 @@ def _save(essay_id: str, record: dict[str, Any]) -> None:
             kept_id = earlier.get("short_id")
             if short_id_number(kept_id) is not None:
                 entry["short_id"] = kept_id
-        if not _authors_ready(entry.get("authors")):
-            if earlier is not None and _authors_ready(earlier.get("authors")):
-                entry["authors"] = [dict(author) for author in earlier["authors"]]
-            else:
-                entry["authors"] = stored_authors(entry, _source_lookup(entry))
+        authors = stored_authors(entry, _source_lookup(entry))
+        if not authors and earlier is not None:
+            authors = stored_authors(earlier, _source_lookup(earlier))
+        entry["authors"] = authors
         prepared.append(entry)
     entries, issued = assign_short_ids(prepared, issued)
     stored: dict[str, Any] = {

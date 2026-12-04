@@ -21,12 +21,7 @@
       "accessed": "",
       "edition": "",
       "article_number": "",
-      "authors": [
-        {
-          "family": "Bengtsson",
-          "given": "Malin"
-        }
-      ],
+      "authors": [],
       "short_id": "S1"
     },
     {
@@ -49,28 +44,7 @@
       "accessed": "",
       "edition": "",
       "article_number": "",
-      "authors": [
-        {
-          "family": "Xu",
-          "given": "Xia"
-        },
-        {
-          "family": "Wu",
-          "given": "Fengping"
-        },
-        {
-          "family": "Yu",
-          "given": "Qianwen"
-        },
-        {
-          "family": "Chen",
-          "given": "Xiangnan"
-        },
-        {
-          "family": "Zhao",
-          "given": "Yue"
-        }
-      ],
+      "authors": [],
       "short_id": "S2"
     },
     {
@@ -93,36 +67,7 @@
       "accessed": "",
       "edition": "",
       "article_number": "",
-      "authors": [
-        {
-          "family": "Lopez",
-          "given": "Samuel F."
-        },
-        {
-          "family": "Knight",
-          "given": "Jacob E."
-        },
-        {
-          "family": "Tillman",
-          "given": "Fred D."
-        },
-        {
-          "family": "Masbruch",
-          "given": "Melissa D."
-        },
-        {
-          "family": "Wise",
-          "given": "Daniel R."
-        },
-        {
-          "family": "Jones",
-          "given": "Casey J. R."
-        },
-        {
-          "family": "Miller",
-          "given": "Matthew P."
-        }
-      ],
+      "authors": [],
       "short_id": "S3"
     },
     {
@@ -145,12 +90,7 @@
       "accessed": "",
       "edition": "",
       "article_number": "",
-      "authors": [
-        {
-          "family": "Wescoat",
-          "given": "James L."
-        }
-      ],
+      "authors": [],
       "short_id": "S4"
     },
     {
@@ -173,16 +113,7 @@
       "accessed": "",
       "edition": "",
       "article_number": "",
-      "authors": [
-        {
-          "family": "Olson",
-          "given": "Kenneth R."
-        },
-        {
-          "family": "Lang",
-          "given": "James"
-        }
-      ],
+      "authors": [],
       "short_id": "S5"
     },
     {
@@ -205,24 +136,7 @@
       "accessed": "",
       "edition": "",
       "article_number": "",
-      "authors": [
-        {
-          "family": "Womble",
-          "given": "Philip"
-        },
-        {
-          "family": "Gorelick",
-          "given": "Steven M."
-        },
-        {
-          "family": "Thompson",
-          "given": "Barton H."
-        },
-        {
-          "family": "Hernandez‐Suarez",
-          "given": "J. Sebastian"
-        }
-      ],
+      "authors": [],
       "short_id": "S6"
     },
     {
@@ -245,12 +159,7 @@
       "accessed": "",
       "edition": "",
       "article_number": "",
-      "authors": [
-        {
-          "family": "Kempers",
-          "given": "Eva Bernet"
-        }
-      ],
+      "authors": [],
       "short_id": "S7"
     },
     {
@@ -273,12 +182,7 @@
       "accessed": "",
       "edition": "",
       "article_number": "",
-      "authors": [
-        {
-          "family": "Rozzi",
-          "given": "Ricardo"
-        }
-      ],
+      "authors": [],
       "short_id": "S8"
     },
     {
@@ -301,16 +205,7 @@
       "accessed": "",
       "edition": "",
       "article_number": "",
-      "authors": [
-        {
-          "family": "Martínez",
-          "given": "Ricardo"
-        },
-        {
-          "family": "Moreno‐Ternero",
-          "given": "Juan D."
-        }
-      ],
+      "authors": [],
       "short_id": "S9"
     },
     {
@@ -333,20 +228,7 @@
       "accessed": "",
       "edition": "",
       "article_number": "",
-      "authors": [
-        {
-          "family": "Kosovac",
-          "given": "Anna"
-        },
-        {
-          "family": "Horne",
-          "given": "Avril"
-        },
-        {
-          "family": "O’Donnell",
-          "given": "Erin L."
-        }
-      ],
+      "authors": [],
       "short_id": "S10"
     },
     {
@@ -369,28 +251,7 @@
       "accessed": "",
       "edition": "",
       "article_number": "",
-      "authors": [
-        {
-          "family": "Crespo",
-          "given": "Daniel"
-        },
-        {
-          "family": "Albiac",
-          "given": "José"
-        },
-        {
-          "family": "Kahil",
-          "given": "Taher"
-        },
-        {
-          "family": "Esteban",
-          "given": "Encarna"
-        },
-        {
-          "family": "Baccour",
-          "given": "Safa"
-        }
-      ],
+      "authors": [],
       "short_id": "S11"
     },
     {
@@ -413,20 +274,7 @@
       "accessed": "",
       "edition": "",
       "article_number": "",
-      "authors": [
-        {
-          "family": "Wickramage",
-          "given": "Heshani Manaweera"
-        },
-        {
-          "family": "Roberts",
-          "given": "David C."
-        },
-        {
-          "family": "Hearne",
-          "given": "Robert R."
-        }
-      ],
+      "authors": [],
       "short_id": "S12"
     }
   ],
