@@ -20,7 +20,7 @@ from essay_writer.harvard_4a import harvard_4a_line
 
 Form = Literal["parenthetical", "narrative"]
 _STYLE = files("essay_writer.runtime").joinpath("cite-them-right.json")
-_AND = re.compile(r"\s+and\s+", re.IGNORECASE)
+_CONJUNCTION = re.compile(r"\s+(?:and|&)\s+", re.IGNORECASE)
 _ET_AL = re.compile(r"\s+et al\.?\s*$", re.IGNORECASE)
 _PAGE_LABEL = re.compile(r"^pp?\.\s*", re.IGNORECASE)
 _YEAR_NUMBER = re.compile(r"(\d{4})")
@@ -230,15 +230,14 @@ def _cite_name(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
         if author:
             return author
     author = _clean(source.get("author")) or ""
-    if not author:
-        return _clean(source.get("title")) or ""
-    if _ET_AL.search(author):
+    structured = _structured_families(source)
+    if structured is None and author and _ET_AL.search(author):
         names = _family_names(_ET_AL.sub("", author))
         first = names[0] if names else author
         return f"{first} {style['et_al_label']}"
-    names = _family_names(author)
+    names = structured if structured is not None else _family_names(author)
     if not names:
-        return author
+        return author or _clean(source.get("title")) or ""
     if len(names) >= int(style["et_al_from"]):
         return f"{names[0]} {style['et_al_label']}"
     if len(names) == 1:
@@ -252,57 +251,137 @@ def _cite_name(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
 def _sort_name(source: Mapping[str, Any]) -> str:
     if source.get("organisation") is True:
         return _clean(source.get("author")) or _clean(source.get("title")) or ""
-    names = _family_names(_clean(source.get("author")) or "")
+    structured = _structured_families(source)
+    names = (
+        structured if structured is not None else _family_names(_clean(source.get("author")) or "")
+    )
     if names:
         return names[0]
     return _clean(source.get("title")) or ""
 
 
 def _family_names(author: str) -> list[str]:
-    chunks = [piece.strip() for piece in _AND.split(author.strip()) if piece.strip()]
-    if _surname_list(chunks):
-        names: list[str] = []
-        for chunk in chunks:
-            for part in [piece.strip() for piece in chunk.split(",") if piece.strip()]:
-                if not _initials_only(part):
-                    names.append(_natural_family(part))
-        return [name for name in names if name]
-    names = []
-    for chunk in chunks:
-        if "," in chunk:
-            names.extend(_inverted_families(chunk))
-        elif not _initials_only(chunk):
-            names.append(_natural_family(chunk))
-    return [name for name in names if name]
+    return _parse_authors(author.strip())
 
 
-def _surname_list(chunks: list[str]) -> bool:
-    """Commas separate surnames when one of the names is only a family name."""
-    return any("," not in chunk and " " not in chunk for chunk in chunks)
-
-
-def _inverted_families(chunk: str) -> list[str]:
-    """Family names from one comma-separated chunk.
-
-    An even number of names, with no initials, is a run of inverted pairs.
-    The first part of each pair is the family name. Initials stay with the
-    surname before them. Any other list is one family name per part.
-    """
-    parts = [piece.strip() for piece in chunk.split(",") if piece.strip()]
-    if parts and not any(_initials_only(part) for part in parts) and len(parts) % 2 == 0:
-        return [parts[index] for index in range(0, len(parts), 2)]
+def _structured_families(source: Mapping[str, Any]) -> list[str] | None:
+    """One family name per structured author, when a list is provided."""
+    records = source.get("authors")
+    if not isinstance(records, (list, tuple)) or not records:
+        return None
     names: list[str] = []
-    index = 0
-    while index < len(parts):
-        if _initials_only(parts[index]):
-            index += 1
+    for record in records:
+        if isinstance(record, str):
+            name = _one_author(record)
+        elif isinstance(record, Mapping):
+            name = _structured_name(record)
+        else:
             continue
-        family = parts[index]
-        index += 1
-        while index < len(parts) and _initials_only(parts[index]):
-            index += 1
-        names.append(family)
+        if name:
+            names.append(name)
     return names
+
+
+def _structured_name(record: Mapping[str, Any]) -> str:
+    organisation = record.get("organisation")
+    if isinstance(organisation, str) and organisation.strip():
+        return organisation.strip()
+    family = _clean(record.get("family"))
+    if family:
+        return family
+    if organisation is True:
+        return _clean(record.get("name")) or _clean(record.get("author")) or ""
+    return ""
+
+
+def _parse_authors(text: str) -> list[str]:
+    if not text:
+        return []
+    if ";" in text:
+        return [_one_author(part) for part in text.split(";") if part.strip()]
+    split = _final_conjunction(text)
+    if split is not None:
+        left, right = split
+        if "," in right:
+            return _inverted_pairs(left) + [_inverted_family(right)]
+        return _authors_before_plain_final(left) + [_one_author(right)]
+    return _comma_only(text)
+
+
+def _final_conjunction(text: str) -> tuple[str, str] | None:
+    found = list(_CONJUNCTION.finditer(text))
+    if not found:
+        return None
+    last = found[-1]
+    return text[: last.start()].strip(), text[last.end() :].strip()
+
+
+def _authors_before_plain_final(left: str) -> list[str]:
+    if not left:
+        return []
+    if ";" in left or _final_conjunction(left) is not None:
+        return _parse_authors(left)
+    return [_one_author(part) for part in _comma_parts(left)]
+
+
+def _inverted_pairs(text: str) -> list[str]:
+    """Family names from inverted authors written before the final conjunction."""
+    parts = _comma_parts(text)
+    if not parts:
+        return []
+    if len(parts) == 1:
+        return [_one_author(parts[0])]
+    paired = len(parts) - (len(parts) % 2)
+    names = [parts[index] for index in range(0, paired, 2)]
+    if len(parts) % 2 == 1:
+        names.append(_one_author(parts[-1]))
+    return names
+
+
+def _inverted_family(text: str) -> str:
+    parts = _comma_parts(text)
+    if not parts:
+        return ""
+    if len(parts) == 1 and _initials_only(parts[0]):
+        return parts[0]
+    return parts[0]
+
+
+def _comma_only(text: str) -> list[str]:
+    parts = _comma_parts(text)
+    if not parts:
+        return []
+    if len(parts) == 1:
+        return [_one_author(parts[0])]
+    if len(parts) == 2:
+        if _multi_word(parts[0]) and _multi_word(parts[1]):
+            return [_natural_family(parts[0]), _natural_family(parts[1])]
+        return [parts[0]]
+    if (
+        len(parts) >= 4
+        and len(parts) % 2 == 0
+        and all(_initials_only(parts[index]) for index in range(1, len(parts), 2))
+    ):
+        return [parts[index] for index in range(0, len(parts), 2)]
+    return [_one_author(part) for part in parts]
+
+
+def _comma_parts(text: str) -> list[str]:
+    return [part.strip() for part in text.split(",") if part.strip()]
+
+
+def _one_author(text: str) -> str:
+    """Family name of one author. An initials-only author stays as written."""
+    text = text.strip()
+    if _initials_only(text):
+        return text
+    if "," in text:
+        return _comma_parts(text)[0]
+    return _natural_family(text)
+
+
+def _multi_word(part: str) -> bool:
+    return len(part.split()) >= 2 and not _initials_only(part)
 
 
 def _natural_family(part: str) -> str:

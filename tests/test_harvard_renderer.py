@@ -311,7 +311,7 @@ def test_comma_separated_family_names_without_and_keep_every_name() -> None:
         "title": "Initials between surnames",
     }
     assert in_text([{"source_id": "three"}], [three]) == "(Smith, Jones and Brown, 2018)"
-    assert in_text([{"source_id": "initials"}], [initials]) == "(Jones and Smith, 2018)"
+    assert in_text([{"source_id": "initials"}], [initials]) == "(Jones, J.C. and Smith, 2018)"
 
 
 def test_a_capitalised_van_stays_a_given_name() -> None:
@@ -350,7 +350,7 @@ def test_an_initials_only_name_stays_in_the_citation() -> None:
     assert in_text([{"source_id": "spaced"}], [spaced]) == "(J. C., 2018)"
 
 
-def test_an_initials_only_coauthor_does_not_leave_a_blank() -> None:
+def test_an_initials_only_coauthor_stays_in_the_citation() -> None:
     second = {
         "source_id": "pair",
         "author": "Smith and J.C.",
@@ -381,16 +381,16 @@ def test_an_initials_only_coauthor_does_not_leave_a_blank() -> None:
         "year": "2018",
         "title": "Spaced initials",
     }
-    expected = "(Smith, 2018)"
+    expected = "(Smith and J.C., 2018)"
     assert in_text([{"source_id": "pair"}], [second]) == expected
     field = word_field_document({"source_id": "pair"}, [second])
     control = word_control_document({"source_id": "pair"}, [second])
     assert _visible(field.element.xml) == expected
     assert _visible(control.element.xml) == expected
-    assert in_text([{"source_id": "first"}], [first]) == expected
-    assert in_text([{"source_id": "middle"}], [middle]) == "(Smith and Jones, 2018)"
+    assert in_text([{"source_id": "first"}], [first]) == "(J.C. and Smith, 2018)"
+    assert in_text([{"source_id": "middle"}], [middle]) == "(Smith, J.C. and Jones, 2018)"
     assert in_text([{"source_id": "both"}], [both]) == "(J.C. and A.B., 2018)"
-    assert in_text([{"source_id": "spaced"}], [spaced]) == expected
+    assert in_text([{"source_id": "spaced"}], [spaced]) == "(Smith and J. C., 2018)"
 
 
 def test_inverted_authors_in_a_comma_list_stay_authors() -> None:
@@ -418,10 +418,10 @@ def test_inverted_authors_in_a_comma_list_stay_authors() -> None:
         "year": "2018",
         "title": "Capital particles in a comma list",
     }
-    assert in_text([{"source_id": "two"}], [two]) == "(Smith and Jones, 2018)"
-    assert in_text([{"source_id": "three"}], [three]) == "(Smith, Jones and Brown, 2018)"
-    assert in_text([{"source_id": "particles"}], [particles]) == "(van der Berg and Smith, 2018)"
-    assert in_text([{"source_id": "capital"}], [capital]) == "(Van der Berg and De la Cruz, 2018)"
+    assert in_text([{"source_id": "two"}], [two]) == "(Smith et al., 2018)"
+    assert in_text([{"source_id": "three"}], [three]) == "(Smith et al., 2018)"
+    assert in_text([{"source_id": "particles"}], [particles]) == "(van der Berg et al., 2018)"
+    assert in_text([{"source_id": "capital"}], [capital]) == "(der Berg et al., 2018)"
 
 
 def test_an_inverted_name_and_a_natural_name_stay_two_authors() -> None:
@@ -431,7 +431,119 @@ def test_an_inverted_name_and_a_natural_name_stay_two_authors() -> None:
         "year": "2018",
         "title": "Mixed order",
     }
-    assert in_text([{"source_id": "mixed"}], [source]) == "(van der Berg and Smith, 2018)"
+    assert in_text([{"source_id": "mixed"}], [source]) == "(van der Berg, Ann and Smith, 2018)"
+
+
+def _forms(source: dict) -> tuple[str, str, str]:
+    marker = {"source_id": source["source_id"]}
+    text = in_text([marker], [source])
+    field = _visible(word_field_document(marker, [source]).element.xml)
+    control = _visible(word_control_document(marker, [source]).element.xml)
+    return text, field, control
+
+
+def test_comma_separated_family_names_without_and_reach_et_al() -> None:
+    four = {
+        "source_id": "four",
+        "author": "Smith, Jones, Brown, Davis",
+        "year": "2018",
+        "title": "Four family names",
+    }
+    six = {
+        "source_id": "six",
+        "author": "Smith, Jones, Brown, Davis, Clark, Evans",
+        "year": "2018",
+        "title": "Six family names",
+    }
+    three = {
+        "source_id": "three",
+        "author": "Smith, Jones, Brown",
+        "year": "2018",
+        "title": "Three family names",
+    }
+    assert _forms(four) == ("(Smith et al., 2018)",) * 3
+    assert _forms(six) == ("(Smith et al., 2018)",) * 3
+    assert _forms(three) == ("(Smith, Jones and Brown, 2018)",) * 3
+    assert reference_list(["four"], [four]) == [harvard_4a_line(four)]
+    assert "et al." not in reference_list(["four"], [four])[0]
+    assert reference_list(["six"], [six]) == [harvard_4a_line(six)]
+    assert "et al." not in reference_list(["six"], [six])[0]
+
+
+def test_inverted_authors_use_a_delimiter_initials_or_structured_names() -> None:
+    joined = {
+        "source_id": "joined",
+        "author": "Smith, Ada and Jones, Bea",
+        "year": "2018",
+        "title": "Joined",
+    }
+    ampersand = {
+        "source_id": "ampersand",
+        "author": "Smith, Ada & Jones, Bea",
+        "year": "2018",
+        "title": "Ampersand",
+    }
+    semicolon = {
+        "source_id": "semicolon",
+        "author": "Smith, Ada; Jones, Bea",
+        "year": "2018",
+        "title": "Semicolon",
+    }
+    three = {
+        "source_id": "three",
+        "author": "Smith, Ada, Brown, Cal and Jones, Bea",
+        "year": "2018",
+        "title": "Three inverted",
+    }
+    initials = {
+        "source_id": "initials",
+        "author": "Smith, A., Jones, B.",
+        "year": "2018",
+        "title": "Initials",
+    }
+    given = {
+        "source_id": "given",
+        "author": "Smith, A.",
+        "year": "2018",
+        "title": "One inverted",
+    }
+    natural = {
+        "source_id": "natural",
+        "author": "Ada Smith, Bea Jones",
+        "year": "2018",
+        "title": "Two natural names",
+    }
+    records = {
+        "source_id": "records",
+        "authors": [
+            {"family": "Smith", "given": "Ada"},
+            {"family": "Jones", "given": "Bea"},
+        ],
+        "year": "2018",
+        "title": "Records",
+    }
+    strings = {
+        "source_id": "strings",
+        "authors": ["Smith, Ada", "Jones, Bea"],
+        "year": "2018",
+        "title": "Strings",
+    }
+    organisation = {
+        "source_id": "organisation",
+        "authors": [{"organisation": "United Nations"}],
+        "year": "2018",
+        "title": "Organisation",
+    }
+    assert _forms(joined) == ("(Smith and Jones, 2018)",) * 3
+    assert _forms(ampersand) == ("(Smith and Jones, 2018)",) * 3
+    assert _forms(semicolon) == ("(Smith and Jones, 2018)",) * 3
+    assert _forms(three) == ("(Smith, Brown and Jones, 2018)",) * 3
+    assert _forms(initials) == ("(Smith and Jones, 2018)",) * 3
+    assert _forms(given) == ("(Smith, 2018)",) * 3
+    assert _forms(natural) == ("(Smith and Jones, 2018)",) * 3
+    assert _forms(records) == ("(Smith and Jones, 2018)",) * 3
+    assert _forms(strings) == ("(Smith and Jones, 2018)",) * 3
+    assert _forms(organisation) == ("(United Nations, 2018)",) * 3
 
 
 def test_a_capitalised_particle_stays_on_an_inverted_surname() -> None:
