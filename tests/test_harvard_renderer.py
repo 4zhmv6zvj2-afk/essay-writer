@@ -280,6 +280,35 @@ def test_initialled_names_stay_three_family_names() -> None:
     assert "et al." not in shown
 
 
+def test_comma_separated_family_names_are_kept() -> None:
+    three = {
+        "source_id": "three",
+        "author": "Smith, Jones and Brown",
+        "year": "2018",
+        "title": "Three family names",
+    }
+    four = {
+        "source_id": "four",
+        "author": "Smith, Jones, Brown and Davis",
+        "year": "2018",
+        "title": "Four family names",
+    }
+    assert in_text([{"source_id": "three"}], [three]) == "(Smith, Jones and Brown, 2018)"
+    assert in_text([{"source_id": "four"}], [four]) == "(Smith et al., 2018)"
+
+
+def test_a_capitalised_van_stays_a_given_name() -> None:
+    morrison = {
+        "source_id": "morrison",
+        "author": "Van Morrison",
+        "year": "2018",
+        "title": "Morrison",
+    }
+    jones = {"source_id": "jones", "author": "Van Jones", "year": "2018", "title": "Jones"}
+    assert in_text([{"source_id": "morrison"}], [morrison]) == "(Morrison, 2018)"
+    assert in_text([{"source_id": "jones"}], [jones]) == "(Jones, 2018)"
+
+
 def test_labels_are_read_from_the_style_file(monkeypatch) -> None:
     style = load_style()
     style["page_single"] = "pg"
@@ -445,3 +474,33 @@ def test_word_forms_show_the_recorded_introduction_citation() -> None:
     assert _visible(_document_xml(CONTROL_DOC)) == RECORDED_CITE
     assert RECORDED_SOURCE in _document_xml(FIELD_DOC)
     assert RECORDED_SOURCE in _document_xml(CONTROL_DOC)
+
+
+def test_word_doors_keep_the_year_letter() -> None:
+    first = {
+        "source_id": "smith-apples",
+        "author": "Ada Smith",
+        "year": "2018",
+        "title": "Apples",
+    }
+    second = {
+        "source_id": "smith-bananas",
+        "author": "Ada Smith",
+        "year": "2018",
+        "title": "Bananas",
+    }
+    sources = [first, second]
+    cited = ["smith-apples", "smith-bananas"]
+    marker = {"source_id": "smith-bananas"}
+    expected = "(Smith, 2018b)"
+    assert in_text([marker], sources, cited) == expected
+    assert reference_list(cited, sources) == [
+        harvard_4a_line({**first, "year": "2018a"}),
+        harvard_4a_line({**second, "year": "2018b"}),
+    ]
+    field = word_field_document(marker, sources)
+    control = word_control_document(marker, sources)
+    assert _visible(field.element.xml) == expected
+    assert _visible(control.element.xml) == expected
+    assert "smith-bananas" in field.element.xml
+    assert "smith-bananas" in control.element.xml

@@ -112,7 +112,7 @@ def word_field_document(
     marker: Mapping[str, Any], sources: Sequence[Mapping[str, Any]]
 ) -> DocumentType:
     """One citation as a Word field. The shown text matches the citation."""
-    shown = in_text([marker], sources)
+    shown = in_text([marker], sources, _source_ids(sources))
     source_id, page = _record_id(marker), _clean(marker.get("page")) or ""
     document = make_document()
     paragraph = document.add_paragraph()
@@ -124,7 +124,7 @@ def word_control_document(
     marker: Mapping[str, Any], sources: Sequence[Mapping[str, Any]]
 ) -> DocumentType:
     """One citation as a content control carrying the source id and page."""
-    shown = in_text([marker], sources)
+    shown = in_text([marker], sources, _source_ids(sources))
     source_id, page = _record_id(marker), _clean(marker.get("page")) or ""
     document = make_document()
     body = document.element.body
@@ -257,28 +257,25 @@ def _sort_name(source: Mapping[str, Any]) -> str:
 
 def _family_names(author: str) -> list[str]:
     names: list[str] = []
+    one_author = _AND.search(author) is None
     for chunk in _AND.split(author.strip()):
         parts = [piece.strip() for piece in chunk.split(",") if piece.strip()]
+        if one_author and len(parts) == 2 and not _initials_only(parts[0]):
+            return [_family_from_words(parts[0].split())]
         index = 0
         while index < len(parts):
             if _initials_only(parts[index]):
                 index += 1
                 continue
-            family = _family_from_words(parts[index].split())
+            names.append(_family_from_words(parts[index].split()))
             index += 1
             while index < len(parts) and _initials_only(parts[index]):
                 index += 1
-            followed_by_initials = index + 1 < len(parts) and _initials_only(parts[index + 1])
-            if index < len(parts) and not _initials_only(parts[index]) and not followed_by_initials:
-                index += 1
-            names.append(family)
     return names
 
 
 def _family_from_words(words: list[str]) -> str:
     kept = [word for word in words if not _initial_token(word)]
-    if not kept:
-        return " ".join(words)
     start = len(kept) - 1
     while start > 0 and _is_particle(kept[start - 1]):
         start -= 1
@@ -286,7 +283,8 @@ def _family_from_words(words: list[str]) -> str:
 
 
 def _is_particle(word: str) -> bool:
-    return word.casefold().rstrip(".") in _PARTICLES
+    bare = word.rstrip(".")
+    return bare == bare.casefold() and bare.casefold() in _PARTICLES
 
 
 def _initials_only(part: str) -> bool:
@@ -389,6 +387,10 @@ def _index(sources: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]
         if ident and ident not in found:
             found[ident] = source
     return found
+
+
+def _source_ids(sources: Sequence[Mapping[str, Any]]) -> list[str]:
+    return [ident for source in sources if (ident := _record_id(source))]
 
 
 def _record_id(record: Mapping[str, Any]) -> str:
