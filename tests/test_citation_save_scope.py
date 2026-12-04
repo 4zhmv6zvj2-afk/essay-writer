@@ -16,6 +16,12 @@ authors are carried into it.
 These tests drive that whole scope from the outside, through
 ``receive_sources``, ``load_citation_list``, and the record on disk, so a later
 change to the save is checked against what a student's run actually stores.
+
+An empty author list is filled on the refresh save when the opened source
+later carries an author, the same fill ``receive_sources`` already does. That
+fill is checked for a first newer file, a second one, a source that gains an
+author but no newer file, one entry beside another, a source with no year, a
+source under a new id, a blank author, a different author, and a missing note.
 """
 
 from __future__ import annotations
@@ -25,6 +31,7 @@ from pathlib import Path
 
 from helpers import open_sequence
 
+from essay_writer.canon import file_sha256
 from essay_writer.citation_list import attach_note, load_citation_list, receive_sources
 from essay_writer.paths import relative, work_dir, workspace_root
 from essay_writer.sources import stored_authors
@@ -297,6 +304,11 @@ def _record(seq: str, ident: str) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _note_record(seq: str, name: str) -> dict:
+    path = work_dir(seq) / "output" / "reviews" / f"{name}.record.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def _refresh_ready(seq: str) -> dict:
     """One listed paper, its opened file, its note, and the stored copies the refresh reads.
 
@@ -325,6 +337,41 @@ def _refresh_ready(seq: str) -> dict:
     ]
     assert _record(seq, "keith")["file_sha256"]
     return saved
+
+
+def _authorless_ready(seq: str, ident: str = "plain") -> dict:
+    """One listed paper with no author at all, opened, noted, and stored.
+
+    The source that is saved carries no author, so the list stores an empty
+    author list and an empty short form. A later file and a later author are
+    added by each caller.
+    """
+    locator = _opened_file(seq, f"{ident}.md", "The first file for a paper with no named author.\n")
+    source = _source(
+        ident,
+        locator=locator,
+        year="2019",
+        title="A paper with no named author",
+    )
+    receive_sources(seq, [source], {ident: _note(seq, f"{ident}-note", "The gathered note.\n")})
+    _gathered(seq, [source])
+    load_citation_list(seq)
+    saved = _entry(seq, ident)
+    assert saved["short_id"] == "S1"
+    assert saved["author"] == ""
+    assert saved["authors"] == []
+    assert saved["in_text"] == ""
+    assert _record(seq, ident)["file_sha256"]
+    return saved
+
+
+def _gathered_gains(seq: str, ident: str, **fields: object) -> None:
+    """Give the gathered source the look-up fields a later gather carries."""
+    state = load_state(seq)
+    for row in state["research"]["summary"]["sources"]:
+        if isinstance(row, dict) and row.get("id") == ident:
+            row.update(fields)
+    save_state(seq, state)
 
 
 def test_a_newer_opened_file_keeps_the_stored_id_and_authors(workspace) -> None:
@@ -389,9 +436,17 @@ def test_a_newer_file_keeps_a_later_entry_id_and_the_other_entries_intact(worksp
     before = {item["source_id"]: item for item in _stored(seq)["entries"]}
     assert [before[ident]["short_id"] for ident in ("keith", "later")] == ["S1", "S2"]
     assert before["later"]["authors"] == [{"family": "Jackson", "given": "Mary"}]
+    keith_digest = _record(seq, "keith")["file_sha256"]
+    later_digest = _record(seq, "later")["file_sha256"]
 
-    _opened_file(seq, "later.md", "A newer file for the second paper.\n")
+    newer = "A newer file for the second paper.\n"
+    locator = _opened_file(seq, "later.md", newer)
     _presented(seq, "later")
+
+    refreshed = _record(seq, "later")["file_sha256"]
+    assert refreshed == file_sha256(workspace_root() / locator)
+    assert refreshed != later_digest
+    assert _record(seq, "keith")["file_sha256"] == keith_digest
 
     after = {item["source_id"]: item for item in _stored(seq)["entries"]}
     assert after["keith"]["short_id"] == first["short_id"] == "S1"
@@ -454,12 +509,21 @@ def test_a_second_newer_file_keeps_the_same_id_and_authors(workspace) -> None:
     """Each newer file refreshes once. The id and authors are the same after the second."""
     seq = open_sequence()
     first = _refresh_ready(seq)
-    _opened_file(seq, "keith.md", "The second file for this paper.\n")
+    first_digest = _record(seq, "keith")["file_sha256"]
+    second_text = "The second file for this paper.\n"
+    second_locator = _opened_file(seq, "keith.md", second_text)
     _presented(seq, "keith")
+    second_digest = _record(seq, "keith")["file_sha256"]
+    assert second_digest == file_sha256(workspace_root() / second_locator)
+    assert second_digest != first_digest
     second = _entry(seq, "keith")
 
-    _opened_file(seq, "keith.md", "The third file for this paper.\n")
+    third_text = "The third file for this paper.\n"
+    third_locator = _opened_file(seq, "keith.md", third_text)
     _presented(seq, "keith")
+    third_digest = _record(seq, "keith")["file_sha256"]
+    assert third_digest == file_sha256(workspace_root() / third_locator)
+    assert third_digest not in {first_digest, second_digest}
     third = _entry(seq, "keith")
 
     assert second["short_id"] == first["short_id"]
@@ -515,9 +579,15 @@ def test_a_newer_file_whose_source_has_no_author_keeps_the_stored_author_list(wo
     state = load_state(seq)
     state["research"]["summary"]["sources"][0].pop("author")
     save_state(seq, state)
-    _opened_file(seq, "keith.md", "A newer file whose gathered source has no author.\n")
+    digest = _record(seq, "keith")["file_sha256"]
+    locator = _opened_file(seq, "keith.md", "A newer file whose gathered source has no author.\n")
 
     _presented(seq, "keith")
+
+    refreshed = _record(seq, "keith")["file_sha256"]
+    assert refreshed == file_sha256(workspace_root() / locator)
+    assert refreshed != digest
+    assert _record(seq, "keith")["author"] == ""
 
     after = _entry(seq, "keith")
     assert after["short_id"] == first["short_id"] == "S1"
@@ -527,4 +597,243 @@ def test_a_newer_file_whose_source_has_no_author_keeps_the_stored_author_list(wo
         {"family": "Jones", "given": "B."},
     ]
     assert _stored(seq)["short_ids_issued"] == 1
+    assert workspace is not None
+
+
+def test_a_newer_file_fills_an_empty_author_list_from_the_opened_source(workspace) -> None:
+    """A paper listed with no author fills its empty list when its opened source later has one."""
+    seq = open_sequence()
+    first = _authorless_ready(seq)
+    digest = _record(seq, "plain")["file_sha256"]
+
+    _gathered_gains(seq, "plain", author="Bengtsson, M.")
+    locator = _opened_file(seq, "plain.md", "A newer file for a paper whose author is now known.\n")
+    shown = _presented(seq, "plain")
+
+    refreshed = _record(seq, "plain")["file_sha256"]
+    assert refreshed == file_sha256(workspace_root() / locator)
+    assert refreshed != digest
+    assert _record(seq, "plain")["author"] == "Bengtsson, M."
+    assert _note_record(seq, "plain-note")["author"] == "Bengtsson, M."
+
+    after = _entry(seq, "plain")
+    assert after["short_id"] == first["short_id"] == "S1"
+    assert after["author"] == "Bengtsson, M."
+    assert after["authors"] == [{"family": "Bengtsson", "given": "M."}]
+    assert after["in_text"] == "(Bengtsson, 2019)"
+    assert after["reference"].startswith("Bengtsson, M. (2019)")
+    assert _stored(seq)["short_ids_issued"] == 1
+    assert shown["usable"] is True
+    assert shown["conflict"] == ""
+    assert workspace is not None
+
+
+def test_a_second_newer_file_keeps_the_author_list_a_refresh_filled(workspace) -> None:
+    """A filled author list is stored, so the next newer file keeps the list it finds."""
+    seq = open_sequence()
+    first = _authorless_ready(seq)
+    _gathered_gains(seq, "plain", author="Bengtsson, M.")
+    _opened_file(seq, "plain.md", "The file that first carried an author.\n")
+    _presented(seq, "plain")
+    filled = _entry(seq, "plain")
+    assert filled["authors"] == [{"family": "Bengtsson", "given": "M."}]
+    filled_digest = _record(seq, "plain")["file_sha256"]
+
+    locator = _opened_file(
+        seq, "plain.md", "One more file, and the author is still on the source.\n"
+    )
+    _presented(seq, "plain")
+
+    again = _record(seq, "plain")["file_sha256"]
+    assert again == file_sha256(workspace_root() / locator)
+    assert again != filled_digest
+
+    after = _entry(seq, "plain")
+    assert after["short_id"] == first["short_id"] == "S1"
+    assert after["author"] == filled["author"] == "Bengtsson, M."
+    assert after["authors"] == filled["authors"]
+    assert after["in_text"] == filled["in_text"] == "(Bengtsson, 2019)"
+    assert _stored(seq)["short_ids_issued"] == 1
+    assert workspace is not None
+
+
+def test_an_author_on_the_source_without_a_newer_file_leaves_the_empty_list_alone(
+    workspace,
+) -> None:
+    """The fill rides on the refresh write. A source that gains an author but no newer file writes nothing."""
+    seq = open_sequence()
+    _authorless_ready(seq)
+    digest = _record(seq, "plain")["file_sha256"]
+    before = _path(seq).read_text(encoding="utf-8")
+
+    _gathered_gains(seq, "plain", author="Bengtsson, M.")
+    shown = _presented(seq, "plain")
+
+    assert _record(seq, "plain")["file_sha256"] == digest
+    assert _record(seq, "plain")["author"] == ""
+    assert _path(seq).read_text(encoding="utf-8") == before
+
+    after = _entry(seq, "plain")
+    assert after["short_id"] == "S1"
+    assert after["author"] == ""
+    assert after["authors"] == []
+    assert after["in_text"] == ""
+    assert shown["usable"] is True
+    assert workspace is not None
+
+
+def test_a_newer_file_fills_only_the_entry_whose_source_carries_an_author(workspace) -> None:
+    """Two papers listed with no author: the newer file fills the one whose source has an author."""
+    seq = open_sequence()
+    first = _authorless_ready(seq)
+    second = _source(
+        "other",
+        locator=_opened_file(seq, "other.md", "The first file for a second authorless paper.\n"),
+        year="2021",
+        title="A second paper with no named author",
+    )
+    receive_sources(seq, [second], {"other": _note(seq, "other-note", "The second note.\n")})
+    _gathered(seq, [*_gathered_rows(seq), second])
+    load_citation_list(seq)
+    assert [item["short_id"] for item in _stored(seq)["entries"]] == ["S1", "S2"]
+    assert [item["authors"] for item in _stored(seq)["entries"]] == [[], []]
+    other_digest = _record(seq, "other")["file_sha256"]
+
+    _gathered_gains(seq, "plain", author="Bengtsson, M.")
+    plain_locator = _opened_file(seq, "plain.md", "A newer file with an author now.\n")
+    other_locator = _opened_file(seq, "other.md", "A newer file that still has no author.\n")
+    _presented(seq, "plain")
+    _presented(seq, "other")
+
+    assert _record(seq, "plain")["file_sha256"] == file_sha256(workspace_root() / plain_locator)
+    assert _record(seq, "other")["file_sha256"] == file_sha256(workspace_root() / other_locator)
+    assert _record(seq, "other")["file_sha256"] != other_digest
+    assert _record(seq, "other")["author"] == ""
+
+    after = {item["source_id"]: item for item in _stored(seq)["entries"]}
+    assert after["plain"]["short_id"] == first["short_id"] == "S1"
+    assert after["plain"]["authors"] == [{"family": "Bengtsson", "given": "M."}]
+    assert after["other"]["short_id"] == "S2"
+    assert after["other"]["authors"] == []
+    assert after["other"]["author"] == ""
+    assert _stored(seq)["short_ids_issued"] == 2
+    assert workspace is not None
+
+
+def test_a_newer_file_fills_the_author_list_when_the_source_has_no_year(workspace) -> None:
+    """The author list fills from the author alone. A missing year leaves the short form empty."""
+    seq = open_sequence()
+    first = _authorless_ready(seq)
+    state = load_state(seq)
+    state["research"]["summary"]["sources"][0].pop("year")
+    save_state(seq, state)
+    _gathered_gains(seq, "plain", author="Bengtsson, M.")
+    locator = _opened_file(seq, "plain.md", "A newer file with an author and no year.\n")
+
+    _presented(seq, "plain")
+
+    assert _record(seq, "plain")["file_sha256"] == file_sha256(workspace_root() / locator)
+
+    after = _entry(seq, "plain")
+    assert after["short_id"] == first["short_id"] == "S1"
+    assert after["authors"] == [{"family": "Bengtsson", "given": "M."}]
+    assert after["author"] == "Bengtsson, M."
+    assert after["year"] == ""
+    assert after["in_text"] == ""
+    assert _stored(seq)["short_ids_issued"] == 1
+    assert workspace is not None
+
+
+def test_a_newer_file_under_a_new_source_id_fills_the_empty_author_list(workspace) -> None:
+    """A refresh linked by locator takes the newer source id and fills the empty author list."""
+    seq = open_sequence()
+    first = _authorless_ready(seq)
+    state = load_state(seq)
+    state["research"]["summary"]["sources"][0]["id"] = "plain-renamed"
+    save_state(seq, state)
+    _gathered_gains(seq, "plain-renamed", author="Bengtsson, M.")
+    locator = _opened_file(seq, "plain.md", "A newer file under a renamed gathered source.\n")
+
+    shown = _presented(seq, "plain-renamed")
+
+    assert _record(seq, "plain-renamed")["file_sha256"] == file_sha256(workspace_root() / locator)
+    assert [item["source_id"] for item in _stored(seq)["entries"]] == ["plain-renamed"]
+
+    after = _entry(seq, "plain-renamed")
+    assert after["short_id"] == first["short_id"] == "S1"
+    assert after["authors"] == [{"family": "Bengtsson", "given": "M."}]
+    assert after["author"] == "Bengtsson, M."
+    assert after["in_text"] == "(Bengtsson, 2019)"
+    assert shown["usable"] is True
+    assert _stored(seq)["short_ids_issued"] == 1
+    assert workspace is not None
+
+
+def test_a_newer_file_whose_author_is_blank_keeps_the_empty_author_list(workspace) -> None:
+    """A blank author is not an author. The empty list stays empty and nothing is invented."""
+    seq = open_sequence()
+    first = _authorless_ready(seq)
+    _gathered_gains(seq, "plain", author="   ")
+    locator = _opened_file(seq, "plain.md", "A newer file whose author field is blank.\n")
+
+    _presented(seq, "plain")
+
+    assert _record(seq, "plain")["file_sha256"] == file_sha256(workspace_root() / locator)
+
+    after = _entry(seq, "plain")
+    assert after["short_id"] == first["short_id"] == "S1"
+    assert after["author"] == ""
+    assert after["authors"] == []
+    assert after["in_text"] == ""
+    assert _stored(seq)["short_ids_issued"] == 1
+    assert workspace is not None
+
+
+def test_a_newer_file_that_names_another_author_keeps_the_stored_author_list(workspace) -> None:
+    """A filled list is kept when a later file names a different author, the same keep rule a supply has."""
+    seq = open_sequence()
+    first = _refresh_ready(seq)
+    digest = _record(seq, "keith")["file_sha256"]
+
+    _gathered_gains(seq, "keith", author="Keith, A. and Smith, C.")
+    locator = _opened_file(seq, "keith.md", "A newer file that names a second author.\n")
+    shown = _presented(seq, "keith")
+
+    assert _record(seq, "keith")["file_sha256"] == file_sha256(workspace_root() / locator)
+    assert _record(seq, "keith")["file_sha256"] != digest
+    assert _record(seq, "keith")["author"] == "Keith, A. and Smith, C."
+
+    after = _entry(seq, "keith")
+    assert after["short_id"] == first["short_id"] == "S1"
+    assert after["author"] == "Keith, A. and Smith, C."
+    assert after["in_text"] == "(Keith and Smith, 2026)"
+    assert after["reference"].startswith("Keith, A. and Smith, C. (2026)")
+    assert after["authors"] == first["authors"]
+    assert shown["usable"] is True
+    assert shown["conflict"] == ""
+    assert _stored(seq)["short_ids_issued"] == 1
+    assert workspace is not None
+
+
+def test_a_missing_research_note_leaves_the_empty_author_list_alone(workspace) -> None:
+    """The refresh reads an entry whose note is on disk. No note, no refresh write, no fill."""
+    seq = open_sequence()
+    _authorless_ready(seq)
+    digest = _record(seq, "plain")["file_sha256"]
+    before = _path(seq).read_text(encoding="utf-8")
+    (work_dir(seq) / "output" / "reviews" / "plain-note.md").unlink()
+
+    _gathered_gains(seq, "plain", author="Bengtsson, M.")
+    _opened_file(seq, "plain.md", "A newer file for a paper whose note has gone.\n")
+    shown = _presented(seq, "plain")
+
+    assert _record(seq, "plain")["file_sha256"] == digest
+    assert _path(seq).read_text(encoding="utf-8") == before
+    assert shown["gap"]
+    assert shown["usable"] is False
+
+    after = _entry(seq, "plain")
+    assert after["short_id"] == "S1"
+    assert after["author"] == ""
+    assert after["authors"] == []
     assert workspace is not None
