@@ -232,13 +232,17 @@ def test_ac4_only_short_claim_fit_cites_and_no_outline_keeps_the_old_path(worksp
     seq = open_sequence()
     _plant(seq)
     _walk(seq, "5", stage3=f"Use Beldad. {STUDENT}")
-    landed = essay_stage(seq, "5", "draft", _cited("Beldad", "2019"))
+    refused = essay_stage(seq, "5", "draft", _cited("Beldad", "2019"))
+    assert refused["ok"] is False, refused
+    assert refused["refused"] == "author-year"
+
+    landed = essay_stage(seq, "5", "draft", f"{STUDENT.rstrip('.')} [@S1].")
     assert landed["stored"] is True, landed
     mini_review = (
-        f"{_cited('Beldad', '2019')} "
+        f"{STUDENT.rstrip('.')} [@S1]. "
         "Privacy risk also reduces willingness to disclose personal data on a public site "
-        "(Beldad, 2019). "
-        "Willingness to disclose personal data falls when privacy risk is high (Beldad, 2019)."
+        "[@S1]. "
+        "Willingness to disclose personal data falls when privacy risk is high [@S1]."
     )
 
     # No student outline yet: the earlier path, and no cite length is forced.

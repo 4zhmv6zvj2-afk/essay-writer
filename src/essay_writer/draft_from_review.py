@@ -33,6 +33,7 @@ _PAPER_HEAD = re.compile(r"(?im)^\s*(?:#{1,3}\s*)?(?:paper\s+\d+\b|critical revi
 _CITE_HEAD = re.compile(
     r"(?m)^\s*(?:#{1,3}\s*)?[A-Z][A-Za-z'’-]+(?:\s+[A-Z][A-Za-z'’-]+)?\s+\(\d{4}\)\s*$"
 )
+_MARKER_HEAD = re.compile(r"(?m)^\s*(?:#{1,3}\s*)?(?:\[@S[1-9]\d*\]|@S[1-9]\d*)\s*$")
 
 
 def _text(value: object) -> str | None:
@@ -289,7 +290,10 @@ def scheme_section_titles(text: str) -> list[str]:
 
 
 def _plain_prose(text: str) -> str:
-    stripped = _CITE.sub(" ", text)
+    from essay_writer.textutil import without_narrative_citations
+    from essay_writer.writer_markers import mask_markers
+
+    stripped = _CITE.sub(" ", without_narrative_citations(mask_markers(text)))
     return re.sub(r"\s+", " ", stripped).strip().casefold()
 
 
@@ -297,7 +301,7 @@ def notes_shaped(text: str) -> bool:
     """True when the text is critical-review notes or a stack of paper digests.
 
     A short quotation inside an argument is not this shape. Labeled note
-    fields, repeated paper heads, or bare author-year heads are.
+    fields, repeated paper heads, or bare author-year/marker heads are.
     """
     if not isinstance(text, str) or not text.strip():
         return False
@@ -309,7 +313,7 @@ def notes_shaped(text: str) -> bool:
         return True
     if len(_PAPER_HEAD.findall(text)) >= 2:
         return True
-    return len(_CITE_HEAD.findall(text)) >= 2
+    return len(_CITE_HEAD.findall(text)) >= 2 or len(_MARKER_HEAD.findall(text)) >= 2
 
 
 _TOKEN = re.compile(r"[a-z0-9']+")

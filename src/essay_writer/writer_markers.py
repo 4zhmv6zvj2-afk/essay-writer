@@ -179,6 +179,21 @@ def _mask_spans(text: str, spans: Sequence[tuple[int, int, tuple[str, ...]]]) ->
     return "".join(chars)
 
 
+def marker_ids(text: str) -> list[str]:
+    """Ordered unique short ids (`S1`, ...) from valid source markers in text."""
+    if not isinstance(text, str) or "@S" not in text:
+        return []
+    spans, _broken = extract_markers(text)
+    return list(dict.fromkeys(ident for _start, _end, ids in spans for ident in ids))
+
+
+def mask_markers(text: str) -> str:
+    """Replace valid source markers in text with spaces for prose checks."""
+    if not isinstance(text, str) or "@S" not in text:
+        return text if isinstance(text, str) else ""
+    return _mask_spans(text, extract_markers(text)[0])
+
+
 def _reference_hits(text: str) -> list[str]:
     hits: list[str] = []
     for raw in text.splitlines():

@@ -587,7 +587,7 @@ def test_writer_instructions_and_tool_descriptions_ask_for_markers_only() -> Non
         assert "reference" in desc, tool_name
 
     assert "[@S3]" in INSTRUCTIONS
-    assert __version__ == "0.9.25"
+    assert f'version = "{__version__}"' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
 
     # Scan src/ for any strings from either repository brief.
     src_root = ROOT / "src" / "essay_writer"

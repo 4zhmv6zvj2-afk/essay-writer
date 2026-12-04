@@ -111,11 +111,45 @@ def _body_text(sections: list[dict[str, str]]) -> str:
 
 
 def _strip_citations(sentence: str) -> str:
-    cleaned = re.sub(r"\([^)]*\)", " ", sentence)
-    for token in citation_tokens(sentence):
+    from essay_writer.writer_markers import mask_markers
+
+    cleaned = re.sub(r"\([^)]*\)", " ", mask_markers(sentence))
+    for token in citation_tokens(cleaned):
         cleaned = cleaned.replace(token, " ")
         cleaned = cleaned.replace(f"({token})", " ")
     return cleaned
+
+
+def _short_id_source_map(essay_id: str, sources: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Map saved short ids in sources.json to matching gathered pack sources."""
+    if not essay_id:
+        return {}
+    from essay_writer.citation_list import list_written, load_citation_list
+    from essay_writer.sources import same_source
+
+    if not list_written(essay_id):
+        return {}
+    mapping: dict[str, dict[str, Any]] = {}
+    for entry in load_citation_list(essay_id).get("entries") or []:
+        if not isinstance(entry, dict):
+            continue
+        short_id = entry.get("short_id")
+        if not isinstance(short_id, str) or not short_id.strip():
+            continue
+        key = short_id.strip()
+        for source in sources:
+            entry_id = str(entry.get("source_id") or "").strip()
+            src_id = str(source.get("id") or "").strip()
+            entry_loc = str(entry.get("locator") or "").strip()
+            src_loc = str(source.get("locator") or "").strip()
+            if (
+                (entry_id and src_id and entry_id == src_id)
+                or (entry_loc and src_loc and entry_loc == src_loc)
+                or same_source(entry, source)
+            ):
+                mapping[key] = source
+                break
+    return mapping
 
 
 def _important_tokens(text: str) -> list[str]:
@@ -193,12 +227,21 @@ def _research_has_opened_files(state: dict[str, Any]) -> bool:
     return False
 
 
-def _cited_sentences(body: str, forms: set[str]) -> list[str]:
-    sentences: list[str] = []
-    for chunk in re.split(r"(?<=[.!?])\s+", body):
-        if any(token_allowed(token, forms) for token in citation_tokens(chunk)):
-            sentences.append(chunk.strip())
-    return sentences
+def _cited_sentences(
+    body: str,
+    forms: set[str],
+    by_short_id: dict[str, dict[str, Any]] | None = None,
+) -> list[str]:
+    from essay_writer.textutil import sentences
+    from essay_writer.writer_markers import marker_ids
+
+    found: list[str] = []
+    for chunk in sentences(body):
+        has_ay = any(token_allowed(token, forms) for token in citation_tokens(chunk))
+        has_id = bool(by_short_id and any(ident in by_short_id for ident in marker_ids(chunk)))
+        if has_ay or has_id:
+            found.append(chunk.strip())
+    return found
 
 
 def _stand_back_noted(
@@ -211,8 +254,11 @@ def _stand_back_noted(
     state: dict[str, Any],
     blockers: list[dict[str, str]],
     notes: list[dict[str, str]],
+    *,
+    used_markers: set[str] | None = None,
+    by_short_id: dict[str, dict[str, Any]] | None = None,
 ) -> None:
-    if not used:
+    if not used and not used_markers:
         blockers.append(
             {
                 "code": "invent-forbid",
@@ -263,6 +309,13 @@ def _stand_back_noted(
         claim = pack.get("conclusion_claim")
         if isinstance(claim, dict) and isinstance(claim.get("source_id"), str):
             linked = by_id.get(claim["source_id"])
+        if linked is None and by_short_id:
+            from essay_writer.writer_markers import marker_ids
+
+            for ident in marker_ids(asked):
+                linked = by_short_id.get(ident)
+                if linked is not None:
+                    break
         if linked is None:
             for source in sources:
                 own = in_text_forms(str(source.get("author") or ""), str(source.get("year") or ""))
@@ -292,16 +345,22 @@ def _stand_back_noted(
                 }
             )
         return
+    from essay_writer.writer_markers import marker_ids
+
     supported = False
-    for sentence in _cited_sentences(body, forms):
+    for sentence in _cited_sentences(body, forms, by_short_id):
+        candidates: list[dict[str, Any]] = []
+        if by_short_id:
+            for ident in marker_ids(sentence):
+                linked_source = by_short_id.get(ident)
+                if linked_source is not None:
+                    candidates.append(linked_source)
         for source in sources:
             own = in_text_forms(str(source.get("author") or ""), str(source.get("year") or ""))
-            if not any(token_allowed(token, own) for token in citation_tokens(sentence)):
-                continue
-            if _claim_supported(sentence, source, texts):
-                supported = True
-                break
-        if supported:
+            if any(token_allowed(token, own) for token in citation_tokens(sentence)):
+                candidates.append(source)
+        if any(_claim_supported(sentence, source, texts) for source in candidates):
+            supported = True
             break
     if not supported:
         blockers.append(
@@ -519,11 +578,17 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
                     "reason": f"{source['locator']} changed after research was confirmed. Research again.",
                 }
             )
+    from essay_writer.citation_list import list_written
+    from essay_writer.writer_markers import marker_ids
+
+    written_sources = bool(essay_id) and list_written(essay_id)
+    by_short_id = _short_id_source_map(essay_id, sources) if written_sources else {}
     forms: set[str] = set()
     for source in sources:
         if source.get("author") and source.get("year"):
             forms |= in_text_forms(str(source["author"]), str(source["year"]))
     used: set[str] = set()
+    used_markers: set[str] = set()
     for section in clean_sections:
         for record in citation_records(section["body"]):
             if token_allowed(record.token, forms):
@@ -538,8 +603,24 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
                         ),
                     }
                 )
+        for ident in marker_ids(section["body"]):
+            if ident in by_short_id:
+                used_markers.add(ident)
+            elif written_sources:
+                blockers.append(
+                    {
+                        "code": "invent-forbid",
+                        "reason": (
+                            f"Source marker @{ident} is not one of the gathered sources. "
+                            "Omit it, or gather the source first."
+                        ),
+                    }
+                )
     blockers.extend(in_text_page_issues(clean_sections, sources))
+    used_sources = {id(by_short_id[ident]) for ident in used_markers if ident in by_short_id}
     for source in sources:
+        if id(source) in used_sources:
+            continue
         if source.get("author") and source.get("year"):
             own = in_text_forms(str(source["author"]), str(source["year"]))
             if not any(token_allowed(token, own) for token in used):
@@ -572,6 +653,8 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
             state,
             blockers,
             notes,
+            used_markers=used_markers,
+            by_short_id=by_short_id,
         )
     elif conclusion == "open":
         notes.append(

@@ -184,8 +184,9 @@ def essay_review(
                 top_band=top_band,
             )
         from essay_writer.textutil import citation_tokens
+        from essay_writer.writer_markers import has_markers
 
-        if not citation_tokens(opened_text):
+        if not citation_tokens(opened_text) and not has_markers(opened_text):
             return refuse(
                 "review",
                 "The opened Word file has no citations. Nothing was recorded.",

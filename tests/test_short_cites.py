@@ -39,6 +39,14 @@ MINI_REVIEW = (
     "(Beldad, 2019). "
     "People disclose less personal data when the public site feels unsafe (Beldad, 2019)."
 )
+MARKER_MINI_REVIEW = (
+    "Privacy risk reduces willingness to disclose personal data [@S1]. "
+    "Privacy risk also reduces willingness to disclose personal data on a public site "
+    "[@S1]. "
+    "Willingness to disclose personal data falls when privacy risk is high "
+    "[@S1]. "
+    "People disclose less personal data when the public site feels unsafe [@S1]."
+)
 
 
 def _source(seq: str, ident: str, author: str, year: str, quote: str) -> dict:
@@ -136,9 +144,14 @@ def test_ac2_a_long_cited_stretch_is_cut_at_the_stage_door(workspace):
     seq = open_sequence()
     _plant(seq)
     _walk(seq, "5", stage3=f"Use Beldad. {STUDENT}")
-    landed = essay_stage(seq, "5", "draft", MINI_REVIEW)
+    refused = essay_stage(seq, "5", "draft", MINI_REVIEW)
+    assert refused["ok"] is False, refused
+    assert refused["refused"] == "author-year"
+    assert refused["stored"] is False
+
+    landed = essay_stage(seq, "5", "draft", MARKER_MINI_REVIEW)
     assert landed["stored"] is True, landed
-    assert len(_cited_sentences(_note_look(seq, "5") or "", "Beldad")) == 4
+    assert len(_cited_sentences(_note_look(seq, "5") or "", "@S1")) == 4
 
     cut = front_office_call(
         "essay.stage",
@@ -146,15 +159,15 @@ def test_ac2_a_long_cited_stretch_is_cut_at_the_stage_door(workspace):
             "essay_id": seq,
             "stage": "6",
             "confirmPhase": "draft",
-            "look": MINI_REVIEW,
+            "look": MARKER_MINI_REVIEW,
             "answers": "Please shorten the cites to 1-2 sentences.",
         },
     )
     assert cut["ok"] is True, cut
     look = _note_look(seq, "6") or ""
-    cited = _cited_sentences(look, "Beldad")
+    cited = _cited_sentences(look, "@S1")
     assert len(cited) <= 2
-    assert "(Beldad, 2019)" in look
+    assert "[@S1]" in look
     assert "cite_short" in cut
     assert cut["cite_short"] == {"limit": 2, "cut": 2}
     assert "cite_short_line" in cut
@@ -165,16 +178,30 @@ def test_ac2_a_long_cited_stretch_is_cut_at_the_stage_door(workspace):
         seq,
         "6",
         "confirm",
-        MINI_REVIEW,
+        MARKER_MINI_REVIEW,
         answers="Please shorten the cites to 1-2 sentences.",
         **picked(cut),
     )
     assert saved["stored"] is True, saved
 
     # The next stage keeps the same length without the ask being repeated.
-    again = essay_stage(seq, "7", "draft", MINI_REVIEW + " This sentence belongs to stage 7.")
+    again = essay_stage(
+        seq, "7", "draft", MARKER_MINI_REVIEW + " This sentence belongs to stage 7."
+    )
     assert again["ok"] is True, again
-    assert len(_cited_sentences(_note_look(seq, "7") or "", "Beldad")) <= 2
+    assert len(_cited_sentences(_note_look(seq, "7") or "", "@S1")) <= 2
+
+    edited_reply = essay_stage(
+        seq,
+        "7",
+        "draft",
+        "This sentence belongs to stage 7 [@S1].",
+        answers="Keep the opening clear.",
+        edited=MARKER_MINI_REVIEW,
+        webCheck={"currency": True, "tone": True, "clarity": True},
+    )
+    assert edited_reply["ok"] is True, edited_reply
+    assert len(_cited_sentences(edited_reply.get("edited") or "", "@S1")) <= 2
 
 
 def test_ac3_one_cite_per_paper_is_left_alone_and_the_cut_is_said(workspace):
@@ -188,6 +215,15 @@ def test_ac3_one_cite_per_paper_is_left_alone_and_the_cut_is_said(workspace):
     assert report["applied"] is False
     assert report["cut"] == []
 
+    one_each_markers = (
+        "Privacy risk reduces willingness to disclose personal data [@S1]. "
+        "Public websites survey trust in personal data [@S2]."
+    )
+    text, report = shorten(one_each_markers, 2)
+    assert text == one_each_markers
+    assert report["applied"] is False
+    assert report["cut"] == []
+
     quoted = (
         "Privacy risk reduces willingness to disclose personal data (Beldad, 2019). "
         'The student notes "I would not enter my address" on the same form (Beldad, 2019). '
@@ -198,21 +234,44 @@ def test_ac3_one_cite_per_paper_is_left_alone_and_the_cut_is_said(workspace):
     assert "I would not enter my address" in text
     assert report["cut"]
 
+    quoted_markers = (
+        "Privacy risk reduces willingness to disclose personal data [@S1, p. 12]. "
+        'The student notes "I would not enter my address" on the same form [@S1]. '
+        "@S1 shows privacy risk also reduces willingness to disclose personal data. "
+        "Willingness to disclose personal data falls when privacy risk is high [@S1, pp. 12-14]."
+    )
+    text, report = shorten(quoted_markers, 2)
+    assert "I would not enter my address" in text
+    assert "[@S1, p. 12]" in text
+    assert len(report["cut"]) == 2
+
+    combined_markers = (
+        "Privacy risk reduces willingness to disclose personal data [@S1]. "
+        "Privacy risk also reduces willingness to disclose personal data [@S1]. "
+        "Public websites survey trust in personal data [@S1; @S2]."
+    )
+    text, report = shorten(combined_markers, 2)
+    assert text == combined_markers
+    assert report["applied"] is False
+    assert report["cut"] == []
+
     seq = open_sequence()
     _plant(seq)
     _walk(seq, "5", stage3=f"Use Beldad. {STUDENT}")
-    essay_stage(seq, "5", "draft", MINI_REVIEW)
+    landed = essay_stage(seq, "5", "draft", MARKER_MINI_REVIEW)
+    assert landed["stored"] is True, landed
     cut = front_office_call(
         "essay.stage",
         {
             "essay_id": seq,
             "stage": "6",
             "confirmPhase": "draft",
-            "look": MINI_REVIEW,
+            "look": MARKER_MINI_REVIEW,
             "answers": "Please shorten the cites to 1-2 sentences.",
         },
     )
     # The reply says how many long stretches were cut. Nothing is silently dropped.
+    assert cut["ok"] is True, cut
     assert cut["cite_short"]["cut"] == 2
     assert cut["cite_short_line"] in cut["next"]
     assert "two sentences" in cut["cite_short_line"]
@@ -223,8 +282,25 @@ def test_ac4_the_revision_door_reads_the_same_ask(workspace):
     seq = open_sequence()
     _plant(seq)
     _walk(seq, "5", stage3=f"Use Beldad. {STUDENT}")
-    essay_stage(seq, "5", "draft", MINI_REVIEW)
+    landed = essay_stage(seq, "5", "draft", MARKER_MINI_REVIEW)
+    assert landed["stored"] is True, landed
     _write_paper(seq, _source(seq, "beldad", "Beldad, A.", "2019", FITS))
+
+    refused = essay_revise(
+        seq,
+        "Please shorten the cites to 1-2 sentences.",
+        "draft",
+        pack={
+            "essay_id": seq,
+            "title": "Privacy risk",
+            "referencing": "harvard",
+            "conclusion": "noted",
+            "sections": [{"heading": "Findings", "body": MINI_REVIEW}],
+            "sources": [_source(seq, "beldad", "Beldad, A.", "2019", FITS)],
+        },
+    )
+    assert refused["ok"] is False, refused
+    assert refused["refused"] == "author-year"
 
     draft = essay_revise(
         seq,
@@ -235,7 +311,7 @@ def test_ac4_the_revision_door_reads_the_same_ask(workspace):
             "title": "Privacy risk",
             "referencing": "harvard",
             "conclusion": "noted",
-            "sections": [{"heading": "Findings", "body": MINI_REVIEW}],
+            "sections": [{"heading": "Findings", "body": MARKER_MINI_REVIEW}],
             "sources": [_source(seq, "beldad", "Beldad, A.", "2019", FITS)],
         },
     )
@@ -249,4 +325,4 @@ def test_ac4_the_revision_door_reads_the_same_ask(workspace):
         state_body = load_state(seq)
         assert state_body  # the note was recorded on the sequence
     else:
-        assert len(_cited_sentences(sections[0]["body"], "Beldad")) <= 2
+        assert len(_cited_sentences(sections[0]["body"], "@S1")) <= 2

@@ -16,7 +16,7 @@ from test_word_references_4a import JONES_LINE, MODULE, QIN_LINE, _plant_stage10
 
 from essay_writer import __version__
 from essay_writer.build_office import stage_launch
-from essay_writer.cite_fit import load_record
+from essay_writer.cite_fit import apply_body_cites, carry_subject_gap, load_record
 from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.dig import _save_lookup_abstracts, _save_lookup_pdfs
 from essay_writer.gates import essay_gates
@@ -27,8 +27,9 @@ from essay_writer.specialists.writer import UNREADABLE_DRAFT, first_draft_unread
 from essay_writer.stage_note import _note_look
 from essay_writer.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
-from essay_writer.textutil import citation_tokens, in_text_forms, token_allowed
+from essay_writer.textutil import in_text_forms, token_allowed
 from essay_writer.word_references import stage10_reference_block
+from essay_writer.writer_markers import extract_markers, has_markers
 from essay_writer.writing_basics import STAGE_ORDER
 
 REPO = Path(__file__).resolve().parents[1]
@@ -53,6 +54,14 @@ KEPT = (
     "(Lumen et al., 2021)",
     f"(Pell{HYPHEN}Marlow and Quinn, 2010)",
 )
+MARKER_DRAFT = (
+    "Closure advice for Glasswater night traffic was not taken, and the lane stayed outside the marked limit "
+    "[@S1]. Passage limits had cut night traffic by the middle of the decade "
+    "[@S2]. Large barge effort inside the Lantern Lane fell sharply "
+    "[@S3]. A lower passage can resemble a closed lane over the medium term "
+    "[@S4]. The lantern lane closed and later reopened [@S5]."
+)
+MARKER_KEPT = ("[@S1]", "[@S2]", "[@S3]", "[@S4]", "[@S5]")
 
 
 def _docx_text(path: Path) -> str:
@@ -111,7 +120,12 @@ def _save_draft() -> tuple[str, str, dict]:
     seq = open_sequence()
     _plant(seq)
     _walk(seq)
-    saved = essay_stage(seq, "5", "draft", DRAFT)
+    refused = essay_stage(seq, "5", "draft", DRAFT)
+    assert refused["ok"] is False, refused
+    assert refused["refused"] == "author-year"
+    assert refused["stored"] is False
+
+    saved = essay_stage(seq, "5", "draft", MARKER_DRAFT)
     assert saved["ok"] is True, saved
     assert saved["stored"] is True, saved
     look = _note_look(seq, "5") or ""
@@ -158,8 +172,8 @@ def _citation_gate(seq: str, body: str, sources: list[dict[str, str]]) -> dict:
 def test_gathered_citations_remain_in_the_stored_draft(workspace):
     """AC-cite-keep-1: Stage 5 keeps gathered in-text citations in the stored draft."""
     seq, look, saved = _save_draft()
-    assert "(Alden and Marlow, 2012)" in look
-    assert "(Pell, O'Keefe and Marlow, 2006)" in look
+    assert "[@S1]" in look
+    assert "[@S2]" in look
     assert "closure advice for glasswater night traffic" in look.casefold()
     withheld = set(load_record(seq)["withheld"])
     assert "alden and marlow, 2012" not in withheld
@@ -167,6 +181,9 @@ def test_gathered_citations_remain_in_the_stored_draft(workspace):
     held = {item["token"] for item in saved.get("cite_held") or []}
     assert "alden and marlow, 2012" not in held
     assert "pell, o'keefe and marlow, 2006" not in held
+    fitted = apply_body_cites(seq, "5", DRAFT)
+    assert "(Alden and Marlow, 2012)" in fitted["text"]
+    assert "(Pell, O'Keefe and Marlow, 2006)" in fitted["text"]
     write_proof("cite-keep-stored-draft.txt", look + "\n")
     assert workspace is not None
 
@@ -187,8 +204,11 @@ def test_multi_author_and_lists_remain_after_the_save(workspace):
     assert token_allowed("smith and jones, 2020", in_text_forms("Smith, J.", "2020")) is False
 
     seq, look, _saved = _save_draft()
-    for citation in KEPT:
+    for citation in MARKER_KEPT:
         assert citation in look
+    fitted = apply_body_cites(seq, "5", DRAFT)
+    for citation in KEPT:
+        assert citation in fitted["text"]
     withheld = set(load_record(seq)["withheld"])
     for token in (
         "alden and marlow, 2012",
@@ -207,7 +227,7 @@ def test_reviewer_pass_writes_the_first_draft_word_with_citations(workspace):
     seq, look, _saved = _save_draft()
     stored = _pass_writes_word(seq)
     text = _docx_text(_word_path(seq))
-    for citation in KEPT:
+    for citation in MARKER_KEPT:
         assert citation in look
         assert citation in text
     assert "Nobody" not in text
@@ -224,7 +244,7 @@ def test_stage9_does_not_refuse_a_file_that_kept_its_citations(workspace):
     seq, _look, _saved = _save_draft()
     _pass_writes_word(seq)
     opened = _docx_text(_word_path(seq))
-    assert citation_tokens(opened)
+    assert has_markers(opened)
     review = essay_review(seq, "9", "PASS", "draft")
     assert review.get("reason") != NO_CITATIONS
     assert review["ok"] is True, review
@@ -232,13 +252,14 @@ def test_stage9_does_not_refuse_a_file_that_kept_its_citations(workspace):
     assert stored.get("reason") != NO_CITATIONS
     assert stored["ok"] is True, stored
     assert stored["stored"] is True, stored
+    marker_ids = [ident for _s, _e, ids in extract_markers(opened)[0] for ident in ids]
     payload = (
         f"ok: {review['ok']}\n"
         f"stored_draft: {review.get('stored')}\n"
         f"confirm_ok: {stored['ok']}\n"
         f"confirm_stored: {stored.get('stored')}\n"
         f"reason: {review.get('reason')}\n"
-        f"citations: {', '.join(citation_tokens(opened))}\n"
+        f"citations: {', '.join(marker_ids)}\n"
     )
     write_proof("cite-keep-review.txt", payload)
     assert workspace is not None
@@ -246,13 +267,25 @@ def test_stage9_does_not_refuse_a_file_that_kept_its_citations(workspace):
 
 def test_ungathered_hyphen_and_missing_references_still_hold(workspace):
     """AC-cite-keep-5: An ungathered citation is refused, a missing reference line is refused, and a hyphen still matches."""
-    seq, look, saved = _save_draft()
+    seq, look, _saved = _save_draft()
     assert "Nobody" not in look
-    assert f"(Pell{HYPHEN}Marlow and Quinn, 2010)" in look
-    assert "(Pell-Marlow and others, 2010)" not in look
-    assert HYPHEN in look
+    assert "[@S5]" in look
+    fresh = open_sequence("MOD1005AA")
+    _plant(fresh)
+    _walk(fresh)
+    unknown = essay_stage(
+        fresh, "5", "draft", MARKER_DRAFT + " A paper outside the gathered set is not used [@S99]."
+    )
+    assert unknown["ok"] is False, unknown
+    assert unknown["refused"] == "source-marker"
+
+    fitted = apply_body_cites(seq, "5", DRAFT)
+    assert "Nobody" not in fitted["text"]
+    assert f"(Pell{HYPHEN}Marlow and Quinn, 2010)" in fitted["text"]
+    assert "(Pell-Marlow and others, 2010)" not in fitted["text"]
+    assert HYPHEN in fitted["text"]
     assert HYPHEN in _authors()["pellmarlow"][0]
-    held = {item["token"]: item["reason"] for item in saved["cite_held"]}
+    held = {item["token"]: item["reason"] for item in fitted["held"]}
     assert held["nobody, 1999"] == "claim-fit"
     assert "nobody, 1999" in load_record(seq)["withheld"]
     rows = [_source(seq, ident, author, year) for ident, (author, year) in _authors().items()]
@@ -322,10 +355,15 @@ def test_an_unreadable_draft_still_does_not_write_a_word_file(workspace):
     _walk(seq)
     held = essay_stage(seq, "5", "draft", bare)
     assert held["ok"] is False, held
+    assert held["refused"] == "author-year"
     assert held["stored"] is False
     assert held["advanced"] is False
-    assert held["reason"] == UNREADABLE_DRAFT
     assert not _word_path(seq).is_file()
+    fitted = apply_body_cites(seq, "5", bare)
+    assert fitted["subject_gap"] is True
+    gap_check = first_draft_unreadable(carry_subject_gap(fitted["text"], True))
+    assert gap_check is not None
+    assert gap_check["reason"] == UNREADABLE_DRAFT
     broken = "compares the stock after the author name was removed from this sentence."
     assert first_draft_unreadable(broken) is not None
     again = essay_stage(seq, "5", "draft", broken)
@@ -345,7 +383,7 @@ def test_student_files_stay_plain_and_lookup_fields_stay(workspace):
     _assert_plain(text, str(stored.get("next") or ""), str(stored.get("findings") or ""))
     first = text.splitlines()[0]
     assert first.startswith("Closure advice for Glasswater night traffic")
-    assert "(Alden and Marlow, 2012)" in first
+    assert "[@S1]" in first
     write_proof("cite-keep-word-first-line.txt", first + "\n")
 
     pdf_rows = _save_lookup_pdfs(

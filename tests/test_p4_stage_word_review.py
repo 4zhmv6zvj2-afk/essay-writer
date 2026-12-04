@@ -140,6 +140,7 @@ def test_stage_5_refuses_a_draft_that_loses_its_subject(workspace):
     """Stage 5 strips a narrative cite that was the subject and does not store the draft."""
     from test_citation_list import _plant, _source, _walk, _word_path
 
+    from essay_writer.cite_fit import apply_body_cites, carry_subject_gap
     from essay_writer.stage_note import _note_look
     from essay_writer.stage_run import essay_stage
 
@@ -162,8 +163,22 @@ def test_stage_5_refuses_a_draft_that_loses_its_subject(workspace):
     assert first_draft_unreadable(draft) is None
     held = essay_stage(seq, "5", "draft", draft)
     assert held["ok"] is False, held
+    assert held["refused"] == "author-year"
     assert held["stored"] is False
-    assert held["reason"] == UNREADABLE_DRAFT
+    assert _note_look(seq, "5") in (None, "")
+    assert not _word_path(seq).is_file()
+
+    fitted = apply_body_cites(seq, "5", draft)
+    assert fitted["subject_gap"] is True
+    gap_check = first_draft_unreadable(carry_subject_gap(fitted["text"], True))
+    assert gap_check is not None
+    assert gap_check["reason"] == UNREADABLE_DRAFT
+
+    unreadable_marker = "compares the same pattern [@S1]."
+    blocked = essay_stage(seq, "5", "draft", unreadable_marker)
+    assert blocked["ok"] is False, blocked
+    assert blocked["stored"] is False
+    assert blocked["reason"] == UNREADABLE_DRAFT
     assert _note_look(seq, "5") in (None, "")
     assert not _word_path(seq).is_file()
     assert workspace is not None

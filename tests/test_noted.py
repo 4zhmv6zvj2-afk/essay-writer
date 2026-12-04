@@ -72,11 +72,73 @@ def test_same_pack_with_open_is_allowed(workspace):
     assert any(item["code"] == "conclusion" for item in result["notes"])
 
 
+def _marker_pack(**overrides):
+    cite = "[@S1]"
+    defaults = {
+        "sections": report_sections(
+            f"The corridor depends on a narrow strait {cite}.",
+            f"One named supply chain on the corridor is in scope for this report {cite}.",
+            f"The Strait handles a large share of flows through that chain {cite}.",
+            f"The Strait handles a large share of flows {cite}.",
+        ),
+    }
+    defaults.update(overrides)
+    return pack(**defaults)
+
+
 def test_guidance_left_open_blocks_noted(workspace):
     seq = _confirm_full(workspace)
-    result = essay_pack_validate(seq, pack(), "draft")
+    refused = essay_pack_validate(seq, pack(), "draft")
+    assert refused["ok"] is False, refused
+    assert refused["refused"] == "author-year"
+
+    result = essay_pack_validate(seq, _marker_pack(), "draft")
+    assert result["ok"] is True, result
     assert result["passed"] is False
     assert any("left open" in item["reason"] for item in result["blockers"])
+
+
+def test_marker_pack_noted_conclusion_checks_excerpt_support(workspace):
+    clarify = {
+        "objective": "Measure corridor constraint.",
+        "background": "Flows pass through a narrow strait.",
+        "issues": "Chokepoint capacity.",
+        "guidance": "Compare flows carefully.",
+    }
+    seq = _confirm_full(workspace, clarify=clarify)
+    supported = essay_pack_validate(
+        seq,
+        _marker_pack(
+            sections=report_sections(
+                "The corridor depends on a narrow strait [@S1, p. 2].",
+                "One named supply chain on the corridor is in scope for this report [@S1].",
+                "The Strait handles a large share of flows through that chain [@S1].",
+                "The Strait handles a large share of flows [@S1].",
+            ),
+            conclusion="noted",
+        ),
+        "draft",
+    )
+    assert supported["ok"] is True, supported
+    assert supported["passed"] is True, supported
+    assert not any(item["code"] == "unused-source" for item in supported["notes"])
+    assert not any(item["code"] == "invent-forbid" for item in supported["blockers"])
+
+    unsupported = essay_pack_validate(
+        seq,
+        _marker_pack(
+            sections=report_sections(
+                "Flows will keep rising [@S1].",
+                "The named supply chain is in scope [@S1].",
+                "Flows will keep rising through the chain [@S1].",
+                "I am 95% sure flows will keep rising [@S1].",
+            ),
+            conclusion="noted",
+        ),
+        "draft",
+    )
+    assert unsupported["passed"] is False
+    assert any(item["code"] == "conclusion" for item in unsupported["blockers"])
 
 
 def test_formed_view_must_be_in_body(workspace):
