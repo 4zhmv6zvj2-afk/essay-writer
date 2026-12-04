@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeGuard
 
 from essay_writer.cite_open import page_span_printed
 
@@ -83,7 +83,7 @@ def draft_refusals(
     opened_pages: Mapping[str, Sequence[object]] | None = None,
 ) -> list[str]:
     """Refusals for a draft record. An empty list means the markers are usable."""
-    if _unreadable(record):
+    if not _readable(record):
         return ["The draft record is not readable."]
     counts = _short_counts(sources)
     refusals: list[str] = []
@@ -155,20 +155,20 @@ def _items(inside: str) -> tuple[Marker, ...] | None:
     return tuple(items)
 
 
-def _unreadable(record: object) -> bool:
+def _readable(record: object) -> TypeGuard[dict[str, Any]]:
     if not isinstance(record, dict):
-        return True
+        return False
     if not isinstance(record.get("title"), str) or not isinstance(record.get("sections"), list):
-        return True
+        return False
     for section in record["sections"]:
         if not isinstance(section, dict):
-            return True
+            return False
         paragraphs = section.get("paragraphs")
         if not isinstance(section.get("heading"), str) or not isinstance(paragraphs, list):
-            return True
+            return False
         if any(not isinstance(paragraph, str) for paragraph in paragraphs):
-            return True
-    return False
+            return False
+    return True
 
 
 def _short_counts(sources: Sequence[Mapping[str, Any]]) -> dict[str, int]:
