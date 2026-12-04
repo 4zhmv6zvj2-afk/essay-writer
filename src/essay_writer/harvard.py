@@ -25,6 +25,34 @@ _AND = re.compile(r"\s+and\s+", re.IGNORECASE)
 _ET_AL = re.compile(r"\s+et al\.?\s*$", re.IGNORECASE)
 _PAGE_LABEL = re.compile(r"^pp?\.\s*", re.IGNORECASE)
 _YEAR_NUMBER = re.compile(r"(\d{4})")
+_PARTICLES = frozenset(
+    {
+        "af",
+        "av",
+        "bin",
+        "da",
+        "das",
+        "de",
+        "del",
+        "della",
+        "den",
+        "der",
+        "di",
+        "dos",
+        "du",
+        "ibn",
+        "la",
+        "le",
+        "te",
+        "ten",
+        "ter",
+        "van",
+        "vom",
+        "von",
+        "zu",
+        "zur",
+    }
+)
 
 
 def load_style() -> dict[str, Any]:
@@ -35,13 +63,25 @@ def load_style() -> dict[str, Any]:
     return loaded
 
 
-def in_text(markers: Sequence[Mapping[str, Any]], sources: Sequence[Mapping[str, Any]]) -> str:
-    """One citation. Several markers share one bracket, oldest first."""
+def in_text(
+    markers: Sequence[Mapping[str, Any]],
+    sources: Sequence[Mapping[str, Any]],
+    cited_ids: Sequence[str] | None = None,
+) -> str:
+    """One citation. Several markers share one bracket, oldest first.
+
+    Year letters come from the cited works. Pass those ids when the markers
+    name only some of them. With no ids, the markers are the cited works.
+    """
     if not markers:
         return ""
     style = load_style()
     pool = _index(sources)
-    letters = _letters(list(sources), style)
+    if cited_ids is None:
+        cited = _selected([_record_id(marker) for marker in markers], pool, required=False)
+    else:
+        cited = _selected(cited_ids, pool, required=True)
+    letters = _letters(cited, style)
     items = [_item(index, marker, pool, letters, style) for index, marker in enumerate(markers)]
     items.sort(key=lambda item: (_year_key(item.year), item.sort_name.casefold(), item.index))
     if len(items) == 1:
@@ -55,23 +95,14 @@ def reference_list(cited_ids: Sequence[str], sources: Sequence[Mapping[str, Any]
     """Cited works, A–Z, each line from the Harvard reference builder."""
     style = load_style()
     pool = _index(sources)
-    chosen: list[Mapping[str, Any]] = []
-    seen: set[str] = set()
-    for ident in cited_ids:
-        if ident in seen:
-            continue
-        source = pool.get(ident)
-        if source is None:
-            raise ValueError(f"{ident} is not in the list.")
-        seen.add(ident)
-        chosen.append(source)
+    chosen = _selected(cited_ids, pool, required=True)
     letters = _letters(chosen, style)
     ordered = sorted(chosen, key=lambda source: _list_key(source, style))
     lines: list[str] = []
     for source in ordered:
         prepared = dict(source)
         prepared["year"] = _with_letter(
-            _base_year(source, style), letters.get(_source_id(source), "")
+            _base_year(source, style), letters.get(_record_id(source), "")
         )
         lines.append(harvard_4a_line(prepared))
     return lines
@@ -82,7 +113,7 @@ def word_field_document(
 ) -> DocumentType:
     """One citation as a Word field. The shown text matches the citation."""
     shown = in_text([marker], sources)
-    source_id, page = _marker_id(marker), _clean(marker.get("page")) or ""
+    source_id, page = _record_id(marker), _clean(marker.get("page")) or ""
     document = make_document()
     paragraph = document.add_paragraph()
     _field(paragraph, f' CITATION "{source_id}" \\p "{page}" ', shown)
@@ -94,7 +125,7 @@ def word_control_document(
 ) -> DocumentType:
     """One citation as a content control carrying the source id and page."""
     shown = in_text([marker], sources)
-    source_id, page = _marker_id(marker), _clean(marker.get("page")) or ""
+    source_id, page = _record_id(marker), _clean(marker.get("page")) or ""
     document = make_document()
     body = document.element.body
     for child in list(body):
@@ -147,7 +178,7 @@ def _item(
     letters: dict[str, str],
     style: Mapping[str, Any],
 ) -> _Item:
-    ident = _marker_id(marker)
+    ident = _record_id(marker)
     source = pool.get(ident)
     if source is None:
         raise ValueError(f"{ident} is not in the list.")
@@ -227,18 +258,40 @@ def _sort_name(source: Mapping[str, Any]) -> str:
 def _family_names(author: str) -> list[str]:
     names: list[str] = []
     for chunk in _AND.split(author.strip()):
-        current = ""
-        for part in [piece.strip() for piece in chunk.split(",") if piece.strip()]:
-            words = part.split()
-            if words and all(_initial_token(word) for word in words):
+        parts = [piece.strip() for piece in chunk.split(",") if piece.strip()]
+        index = 0
+        while index < len(parts):
+            if _initials_only(parts[index]):
+                index += 1
                 continue
-            if current:
-                names.append(current)
-            kept = [word for word in words if not _initial_token(word)]
-            current = kept[-1] if kept else part
-        if current:
-            names.append(current)
+            family = _family_from_words(parts[index].split())
+            index += 1
+            while index < len(parts) and _initials_only(parts[index]):
+                index += 1
+            followed_by_initials = index + 1 < len(parts) and _initials_only(parts[index + 1])
+            if index < len(parts) and not _initials_only(parts[index]) and not followed_by_initials:
+                index += 1
+            names.append(family)
     return names
+
+
+def _family_from_words(words: list[str]) -> str:
+    kept = [word for word in words if not _initial_token(word)]
+    if not kept:
+        return " ".join(words)
+    start = len(kept) - 1
+    while start > 0 and _is_particle(kept[start - 1]):
+        start -= 1
+    return " ".join(kept[start:])
+
+
+def _is_particle(word: str) -> bool:
+    return word.casefold().rstrip(".") in _PARTICLES
+
+
+def _initials_only(part: str) -> bool:
+    words = part.split()
+    return bool(words) and all(_initial_token(word) for word in words)
 
 
 def _initial_token(token: str) -> bool:
@@ -253,7 +306,7 @@ def _initial_token(token: str) -> bool:
 def _letters(sources: Sequence[Mapping[str, Any]], style: Mapping[str, Any]) -> dict[str, str]:
     groups: dict[tuple[str, str], list[tuple[str, str]]] = {}
     for source in sources:
-        ident = _source_id(source)
+        ident = _record_id(source)
         if not ident:
             continue
         title = (_clean(source.get("title")) or "").casefold()
@@ -296,7 +349,7 @@ def _with_letter(year: str, letter: str) -> str:
         return year
     if re.fullmatch(r"\d{4}", year):
         return f"{year}{letter}"
-    return f"{year}-{letter}"
+    return f"{year} {letter}"
 
 
 def _year_key(year: str) -> tuple[int, str]:
@@ -313,7 +366,7 @@ def _list_key(
         _sort_name(source).casefold(),
         _year_key(_base_year(source, style)),
         (_clean(source.get("title")) or "").casefold(),
-        _source_id(source),
+        _record_id(source),
     )
 
 
@@ -332,26 +385,39 @@ def _page_bit(page: str, style: Mapping[str, Any]) -> str:
 def _index(sources: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
     found: dict[str, Mapping[str, Any]] = {}
     for source in sources:
-        ident = _source_id(source)
+        ident = _record_id(source)
         if ident and ident not in found:
             found[ident] = source
     return found
 
 
-def _source_id(source: Mapping[str, Any]) -> str:
+def _record_id(record: Mapping[str, Any]) -> str:
     for key in ("source_id", "id"):
-        ident = _clean(source.get(key))
+        ident = _clean(record.get(key))
         if ident:
             return ident
     return ""
 
 
-def _marker_id(marker: Mapping[str, Any]) -> str:
-    for key in ("source_id", "id"):
-        ident = _clean(marker.get(key))
-        if ident:
-            return ident
-    return ""
+def _selected(
+    ids: Sequence[str],
+    pool: dict[str, Mapping[str, Any]],
+    *,
+    required: bool,
+) -> list[Mapping[str, Any]]:
+    chosen: list[Mapping[str, Any]] = []
+    seen: set[str] = set()
+    for ident in ids:
+        if not ident or ident in seen:
+            continue
+        source = pool.get(ident)
+        if source is None:
+            if required:
+                raise ValueError(f"{ident} is not in the list.")
+            continue
+        seen.add(ident)
+        chosen.append(source)
+    return chosen
 
 
 def _clean(value: object) -> str | None:

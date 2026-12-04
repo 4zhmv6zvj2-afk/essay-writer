@@ -205,14 +205,79 @@ def test_same_author_and_year_are_lettered_in_the_list_and_the_text() -> None:
     bananas = {"source_id": "bananas", "author": "Ada Smith", "year": "2018", "title": "Bananas"}
     other = {"source_id": "other", "author": "Bea Jones", "year": "2018", "title": "Other"}
     sources = [bananas, other, apples]
-    assert reference_list(["bananas", "other", "apples"], sources) == [
+    cited = ["bananas", "other", "apples"]
+    assert reference_list(cited, sources) == [
         harvard_4a_line({**other, "year": "2018"}),
         harvard_4a_line({**apples, "year": "2018a"}),
         harvard_4a_line({**bananas, "year": "2018b"}),
     ]
-    assert in_text([{"source_id": "apples"}], sources) == "(Smith, 2018a)"
-    assert in_text([{"source_id": "bananas", "page": "4"}], sources) == "(Smith, 2018b, p. 4)"
-    assert in_text([{"source_id": "other"}], sources) == "(Jones, 2018)"
+    assert in_text([{"source_id": "apples"}], sources, cited) == "(Smith, 2018a)"
+    assert (
+        in_text([{"source_id": "bananas", "page": "4"}], sources, cited) == "(Smith, 2018b, p. 4)"
+    )
+    assert in_text([{"source_id": "other"}], sources, cited) == "(Jones, 2018)"
+
+
+def test_a_partial_citation_letters_the_cited_works_on_both_sides() -> None:
+    first = {"source_id": "first", "author": "Ada Smith", "year": "2018", "title": "Apples"}
+    second = {"source_id": "second", "author": "Ada Smith", "year": "2018", "title": "Bananas"}
+    third = {"source_id": "third", "author": "Ada Smith", "year": "2018", "title": "Cherries"}
+    sources = [first, second, third]
+    cited = ["second", "third"]
+    assert in_text([{"source_id": "second"}, {"source_id": "third"}], sources) == (
+        "(Smith, 2018a; Smith, 2018b)"
+    )
+    assert in_text([{"source_id": "second"}], sources, cited) == "(Smith, 2018a)"
+    assert in_text([{"source_id": "third"}], sources, cited) == "(Smith, 2018b)"
+    assert reference_list(cited, sources) == [
+        harvard_4a_line({**second, "year": "2018a"}),
+        harvard_4a_line({**third, "year": "2018b"}),
+    ]
+
+
+def test_a_missing_year_letter_uses_a_space() -> None:
+    first = {"source_id": "first", "author": "Ada Smith", "title": "Apples"}
+    second = {"source_id": "second", "author": "Ada Smith", "title": "Bananas"}
+    sources = [first, second]
+    assert in_text([{"source_id": "first"}, {"source_id": "second"}], sources) == (
+        "(Smith, no date a; Smith, no date b)"
+    )
+    assert reference_list(["first", "second"], sources) == [
+        harvard_4a_line({**first, "year": "no date a"}),
+        harvard_4a_line({**second, "year": "no date b"}),
+    ]
+
+
+def test_an_inverted_personal_name_is_one_author() -> None:
+    source = {"source_id": "ada", "author": "Smith, Ada", "year": "2018", "title": "Inverted"}
+    assert in_text([{"source_id": "ada"}], [source]) == "(Smith, 2018)"
+
+
+def test_a_particle_surname_is_one_author() -> None:
+    source = {
+        "source_id": "berg",
+        "author": "van der Berg, Ann",
+        "year": "2018",
+        "title": "Particles",
+    }
+    assert in_text([{"source_id": "berg"}], [source]) == "(van der Berg, 2018)"
+
+
+def test_a_given_name_before_the_family_name_stays_the_family_name() -> None:
+    source = {"source_id": "ada", "author": "Ada Smith", "year": "2018", "title": "Given first"}
+    assert in_text([{"source_id": "ada"}], [source]) == "(Smith, 2018)"
+
+
+def test_initialled_names_stay_three_family_names() -> None:
+    source = {
+        "source_id": "initials",
+        "author": "Schmidt, J.C., Yackulic, C.B. and Kuhn, E.",
+        "year": "2023",
+        "title": "Initials",
+    }
+    shown = in_text([{"source_id": "initials"}], [source])
+    assert shown == "(Schmidt, Yackulic and Kuhn, 2023)"
+    assert "et al." not in shown
 
 
 def test_labels_are_read_from_the_style_file(monkeypatch) -> None:
@@ -327,7 +392,7 @@ def test_recorded_same_author_same_year_list_is_lettered() -> None:
             matches = [line for line in lines if str(source["title"]) in line]
             assert matches == [harvard_4a_line({**source, "year": f"{year}{letter}"})]
             indexes.append(lines.index(matches[0]))
-            texts.append(in_text([{"source_id": source["source_id"]}], prepared))
+            texts.append(in_text([{"source_id": source["source_id"]}], prepared, ids))
             assert texts[-1].endswith(f", {year}{letter})")
         assert indexes == sorted(indexes)
         assert texts[0][: texts[0].rfind(",")] == texts[1][: texts[1].rfind(",")]
