@@ -977,7 +977,8 @@ def _load_stage10_pack(
     """Finish reads the saved draft when it is present, otherwise the working Word file.
 
     The saved draft is the stored pack. The working Word file is the sequence
-    document. Both are input to the same one build.
+    document. Both are input to the same one build. A missing pair is filled
+    later from the saved final first draft.
     """
     saved_pack = _saved_pack(essay_id)
     pack_path = "saved_pack" if saved_pack is not None else "missing"
@@ -993,14 +994,140 @@ def _load_stage10_pack(
     return pack, pack_path, saved_pack_state, existing_ref_lines
 
 
+def _saved_draft_parts(text: str) -> tuple[str, list[str]]:
+    """Printed essay body, and the lines under a reference heading.
+
+    The heading and those lines are left out of the body. Text after the list
+    stays. The word count still uses the whole saved draft.
+    """
+    body: list[str] = []
+    lines: list[str] = []
+    in_list = False
+    for raw in text.splitlines():
+        cleaned = raw.strip()
+        if essay_textutil.is_reference_heading(cleaned):
+            in_list = True
+            lines = []
+            continue
+        if in_list:
+            if not cleaned:
+                continue
+            if cleaned.startswith("#"):
+                in_list = False
+                body.append(raw)
+                continue
+            lines.append(cleaned)
+            continue
+        body.append(raw)
+    return "\n".join(body).strip(), lines
+
+
+def _reference_lines_in_text(text: str) -> list[str]:
+    """Lines under a reference heading in saved draft text."""
+    return _saved_draft_parts(text)[1]
+
+
+def _draft_reference_lines(essay_id: str, text: str) -> list[str]:
+    """Reference lines for a saved draft that has no Word pack yet.
+
+    A written citation list supplies the lines when it has one for each
+    in-text citation. Otherwise the lines already under References in the
+    saved draft are used. Gathered sources are the fallback only when the
+    draft has no reference lines and the list has not been written.
+    Nothing is invented.
+    """
+    from essay_writer.citation_list import list_written, reference_entries_for_token
+    from essay_writer.textutil import citation_tokens, reference_line
+
+    lines: list[str] = []
+    seen: set[str] = set()
+
+    def keep(line: object) -> None:
+        if not isinstance(line, str):
+            return
+        cleaned = line.strip()
+        if not cleaned or cleaned in seen:
+            return
+        seen.add(cleaned)
+        lines.append(cleaned)
+
+    written = list_written(essay_id)
+    if written:
+        for token in citation_tokens(text):
+            for entry in reference_entries_for_token(essay_id, token):
+                keep(entry.get("reference"))
+        if lines:
+            return lines
+    drafted = _reference_lines_in_text(text)
+    if drafted:
+        return drafted
+    if written:
+        return []
+    for source in _pack_sources(essay_id, {"essay_id": essay_id}):
+        keep(reference_line(source))
+    return lines
+
+
+def _pack_accepts_length(pack: object) -> bool:
+    return isinstance(pack, dict) and pack.get("word_count_acknowledged") is True
+
+
+def _host_accepted_length(essay_id: str) -> bool:
+    """Whether the host already accepted this length on a pack sent to validate.
+
+    A stored pack carries that field on the pack. A pack built from the saved
+    final draft reads the same field from the latest pack the host sent through
+    essay.pack.validate, including a call that did not store. This door does
+    not set the field and does not store it.
+    """
+    from essay_writer.confirm import latest_draft
+    from essay_writer.pack_backup import _durable_pack
+    from essay_writer.validate import TOOL as VALIDATE_TOOL
+
+    record = latest_draft(essay_id, VALIDATE_TOOL)
+    if isinstance(record, dict):
+        payload = record.get("payload")
+        pack = payload.get("pack") if isinstance(payload, dict) else None
+        return _pack_accepts_length(pack)
+    return _pack_accepts_length(_durable_pack(essay_id))
+
+
+def _pack_from_saved_draft(essay_id: str) -> dict[str, Any] | None:
+    """The saved final first draft, when no pack and no essay Word file exist yet.
+
+    The last step writes that draft into the sequence. A missing Documents
+    folder is not a reason to skip it. word.py calls back into this module,
+    so the draft reader stays local to this function.
+    """
+    from essay_writer.word import saved_first_draft_text
+
+    text = saved_first_draft_text(essay_id)
+    if not isinstance(text, str) or not text.strip():
+        return None
+    pack: dict[str, Any] = {
+        "essay_id": essay_id,
+        "referencing": "harvard",
+        "conclusion": "noted",
+        "sections": [{"heading": "Draft", "body": text.strip()}],
+    }
+    lines = _draft_reference_lines(essay_id, text)
+    if lines:
+        pack["references_markdown"] = "\n".join(lines)
+    if _host_accepted_length(essay_id):
+        pack["word_count_acknowledged"] = True
+    return pack
+
+
 def _missing_stage10_pack(
     essay_id: str,
     body: dict[str, Any],
     *,
-    root: Path | None,
     saved_pack_state: str,
 ) -> dict[str, Any]:
-    """The saved draft Word file and a usable pack are both absent."""
+    """The saved draft and a usable pack are both absent.
+
+    A missing Documents folder does not replace this reason.
+    """
     body["ok"] = False
     body["reason"] = "The saved draft Word file is not there yet."
     from essay_writer.debug_log import log_word_step
@@ -1013,9 +1140,6 @@ def _missing_stage10_pack(
         refused="missing-pack",
         reason=body["reason"],
     )
-    if root is None:
-        _unmounted_documents(body)
-        body["ok"] = False
     return body
 
 
@@ -1055,10 +1179,19 @@ def _stage10_manifest(
     existing_ref_lines: int,
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """Manifest the pack and refuse a recovery that would drop references."""
-    from essay_writer.word import word_manifest
+    from essay_writer.word import saved_first_draft_text, word_manifest
 
+    draft_lines: list[str] = []
+    if pack_path == "saved_draft":
+        draft_lines = _reference_lines_in_text(saved_first_draft_text(essay_id) or "")
     pack, report = word_manifest(essay_id, pack, product_log=False)
     refs_count = len(report.get("references") or [])
+    if draft_lines and refs_count == 0:
+        pack = dict(pack)
+        pack["references_markdown"] = "\n".join(draft_lines)
+        report = dict(report)
+        report["references"] = list(draft_lines)
+        refs_count = len(draft_lines)
     sources_count = len(report.get("sources") or [])
     cover = report.get("cover") if isinstance(report.get("cover"), list) else []
     if pack_path == "pack_from_docx" and existing_ref_lines > 0 and refs_count == 0:
@@ -1189,11 +1322,57 @@ def _stage10_gate(
     return prepared, None
 
 
+def _report_for_saved_draft_write(report: dict[str, Any]) -> dict[str, Any]:
+    """Print the saved draft without a second copy of its reference list."""
+    sections = report.get("sections")
+    if not isinstance(sections, list):
+        return report
+    printed: list[object] = []
+    for section in sections:
+        if not isinstance(section, dict):
+            printed.append(section)
+            continue
+        body = section.get("body")
+        if not isinstance(body, str):
+            printed.append(section)
+            continue
+        row = dict(section)
+        row["body"] = _saved_draft_parts(body)[0]
+        printed.append(row)
+    updated = dict(report)
+    updated["sections"] = printed
+    return updated
+
+
+def _saved_draft_lines_for_write(
+    essay_id: str,
+    prepared: dict[str, Any],
+) -> list[str] | None:
+    """Lines already on the saved draft, when this write is using those lines.
+
+    A record that names those authors does not remove them.
+    """
+    if prepared.get("pack_path") != "saved_draft":
+        return None
+    from essay_writer.word import saved_first_draft_text
+    from essay_writer.word_references import references_markdown_lines
+
+    draft_lines = _reference_lines_in_text(saved_first_draft_text(essay_id) or "")
+    pack = prepared.get("pack")
+    if not draft_lines or not isinstance(pack, dict):
+        return None
+    if references_markdown_lines(pack) != draft_lines:
+        return None
+    return draft_lines
+
+
 def build_finished_word(
     essay_id: str,
     pack: dict[str, Any],
     report: dict[str, Any],
     path: Path,
+    *,
+    saved_draft_lines: list[str] | None = None,
 ) -> Path:
     """Build the finished Word document once and return that file.
 
@@ -1204,7 +1383,14 @@ def build_finished_word(
     """
     from essay_writer.word import write_docx
 
-    write_docx(essay_id, pack, report, path, product_log=False)
+    write_docx(
+        essay_id,
+        pack,
+        report,
+        path,
+        product_log=False,
+        saved_draft_lines=saved_draft_lines,
+    )
     return path
 
 
@@ -1231,13 +1417,21 @@ def _write_stage10_sequence(
 
     pack = prepared["pack"]
     report = prepared["report"]
+    if prepared.get("pack_path") == "saved_draft":
+        report = _report_for_saved_draft_write(report)
     saved_pack_state = prepared["saved_pack_state"]
     refs_count = prepared["refs_count"]
     sources_count = prepared["sources_count"]
     cover = prepared["cover"]
     pending = docx_temp(source)
     try:
-        build_finished_word(essay_id, pack, report, pending)
+        build_finished_word(
+            essay_id,
+            pack,
+            report,
+            pending,
+            saved_draft_lines=_saved_draft_lines_for_write(essay_id, prepared),
+        )
     except EmptyFooter:
         pending.unlink(missing_ok=True)
         return None, _footer_stop(
@@ -1418,6 +1612,9 @@ def write_stage10(essay_id: str, *, documents: Path | None = None) -> dict[str, 
     Page-number and reference checks run on that one file. The same bytes are
     saved as the working sequence file, copied to output/<module>-10/<module>-final.docx,
     and copied to the student's folder when that folder is on this computer.
+    A saved final first draft is written the same way when no pack and no
+    essay Word file are already there. A missing Documents folder does not
+    skip that sequence file.
     A failed check leaves the previous files in place. A successful build is
     remembered whether or not that folder is here. The same draft later returns
     the remembered result and does not build again. A missing registration
@@ -1444,10 +1641,15 @@ def write_stage10(essay_id: str, *, documents: Path | None = None) -> dict[str, 
         body,
     )
     if pack is None:
+        drafted = _pack_from_saved_draft(essay_id)
+        if drafted is not None:
+            pack = drafted
+            pack_path = "saved_draft"
+            body["pack_path"] = pack_path
+    if pack is None:
         return _missing_stage10_pack(
             essay_id,
             body,
-            root=root,
             saved_pack_state=saved_pack_state,
         )
     prepared, stopped = _stage10_manifest(

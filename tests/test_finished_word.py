@@ -87,9 +87,9 @@ def _spy_build(monkeypatch):
     seen: list[dict] = []
     real = build_finished_word
 
-    def spy(essay_id, draft, report, path):
+    def spy(essay_id, draft, report, path, **kwargs):
         seen.append(draft)
-        return real(essay_id, draft, report, path)
+        return real(essay_id, draft, report, path, **kwargs)
 
     monkeypatch.setattr(late_chain, "build_finished_word", spy)
     return seen

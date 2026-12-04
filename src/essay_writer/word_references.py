@@ -507,6 +507,10 @@ def stage10_reference_block(
             ident = raw
     lines = usable_word_reference_lines(sources, pack, ident or None)
     if not lines:
+        # A written list with no line for these citations leaves the lines
+        # already on the saved draft. Those lines are not invented.
+        lines = references_markdown_lines(pack)
+    if not lines:
         return empty_references_refusal(sources, pack)
     gaps = cite_reference_gaps(lines, sections, ident or None)
     if not gaps:
