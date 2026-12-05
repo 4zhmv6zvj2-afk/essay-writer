@@ -35,6 +35,7 @@ from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
+from essay_writer.writer_markers import check_writer_pack, check_writer_text
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -613,3 +614,221 @@ def test_record_run_stage5_command_carries_marker_instructions(
     joined = " ".join(argv)
     assert "[@S3]" in joined
     assert "sources.json" in joined
+
+
+@pytest.mark.parametrize("brief", BRIEFS)
+def test_live_writing_doors_refuse_missed_reference_and_initialed_author_year_cases(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, brief: str
+) -> None:
+    for key in _KEYS:
+        monkeypatch.delenv(key, raising=False)
+    seq = _mount_run(workspace, brief)
+    entries = _ensure_notes_and_stage5_ready(workspace, brief, seq)
+    marker_draft = _marker_draft_from_recorded(brief)
+    clean_body = f"@{entries[0]['short_id']} supports this point [@{entries[0]['short_id']}]."
+
+    cases = (
+        ("Ngugi, T. (2014) Decolonising the mind. Oxford: James Currey.", "references-from-model"),
+        (
+            "World Health Organization (2019) Global water report. Geneva: World Health Organization.",
+            "references-from-model",
+        ),
+        (
+            "1. Ngugi, T. (2014) Decolonising the mind. Oxford: James Currey.",
+            "references-from-model",
+        ),
+        ("Ngugi, T. (2014) argues that the route stayed open.", "author-year"),
+        ("Ngugi (2014) argues that the route stayed open.", "author-year"),
+        (
+            "The route stayed open (Mosepele, Moyle and Merron, 2009).",
+            "author-year",
+        ),
+    )
+
+    for snippet, expected_code in cases:
+        stage5_reply = essay_stage(seq, "5", "draft", f"{marker_draft}\n\n{snippet}")
+        assert stage5_reply.get("ok") is False, (snippet, stage5_reply)
+        assert stage5_reply.get("stored") is False, (snippet, stage5_reply)
+        assert stage5_reply.get("advanced") is False, (snippet, stage5_reply)
+        assert stage5_reply.get("refused") == expected_code, (snippet, stage5_reply)
+        assert stage5_reply.get("saved_sources"), (snippet, stage5_reply)
+        assert load_pointer(seq).get("current") == "5"
+
+        pack = _base_pack(seq, brief, f"{clean_body}\n\n{snippet}")
+        val_reply = essay_pack_validate(seq, pack, "draft")
+        assert val_reply.get("ok") is False, (snippet, val_reply)
+        assert val_reply.get("refused") == expected_code, (snippet, val_reply)
+
+        word_reply = essay_pack_render_word(seq, pack, "draft")
+        assert word_reply.get("ok") is False, (snippet, word_reply)
+        assert word_reply.get("refused") == expected_code, (snippet, word_reply)
+
+        rev_pack = essay_revise(seq, "Keep the argument.", "draft", pack=pack)
+        assert rev_pack.get("ok") is False, (snippet, rev_pack)
+        assert rev_pack.get("refused") == expected_code, (snippet, rev_pack)
+
+        rev_msg = essay_revise(seq, snippet, "draft")
+        assert rev_msg.get("ok") is False, (snippet, rev_msg)
+        assert rev_msg.get("refused") == expected_code, (snippet, rev_msg)
+
+    # Stage 8 must also refuse the same snippets.
+    pointer = load_pointer(seq)
+    pointer["current"] = "8"
+    pointer["saved"] = ["1", "2", "3", "4a", "4b", "5", "6", "7"]
+    pointer_path = work_dir(seq) / "tracking" / "stage.json"
+    pointer_path.parent.mkdir(parents=True, exist_ok=True)
+    pointer_path.write_text(json.dumps(pointer, indent=2) + "\n", encoding="utf-8")
+    for snippet, expected_code in cases[:4]:
+        stage8_reply = essay_stage(seq, "8", "draft", f"{marker_draft}\n\n{snippet}")
+        assert stage8_reply.get("ok") is False, (snippet, stage8_reply)
+        assert stage8_reply.get("refused") == expected_code, (snippet, stage8_reply)
+
+
+@pytest.mark.parametrize("brief", BRIEFS)
+def test_live_stage5_refuses_reachable_shapes_and_stores_valid_numbered_prose(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, brief: str
+) -> None:
+    for key in _KEYS:
+        monkeypatch.delenv(key, raising=False)
+    seq = _mount_run(workspace, brief)
+    entries = _ensure_notes_and_stage5_ready(workspace, brief, seq)
+    marker_draft = _marker_draft_from_recorded(brief)
+
+    for snippet, expected_code in (
+        (
+            "2. **World Health Organization** (2019). *Global water report*. Geneva: World Health Organization.",
+            "references-from-model",
+        ),
+        (
+            "- Department for Environment, Food and Rural Affairs (2020) Water strategy. London: DEFRA.",
+            "references-from-model",
+        ),
+        ("Ngugi, T.W. (2014, p. 12) argues that the route stayed open.", "author-year"),
+        ("World Health Organization (2019) reports that access fell.", "author-year"),
+    ):
+        refused = essay_stage(seq, "5", "draft", f"{marker_draft}\n\n{snippet}")
+        assert refused.get("ok") is False, (snippet, refused)
+        assert refused.get("stored") is False, (snippet, refused)
+        assert refused.get("refused") == expected_code, (snippet, refused)
+
+    valid_prose = (
+        f"{marker_draft}\n\n"
+        f"1. The agreement (1922) stayed in force [@{entries[0]['short_id']}].\n"
+        f"- The treaty (1922) set two aims: equity and sustainability [@{entries[1]['short_id']}].\n"
+        "Since the founding of the World Health Organization (1948), cooperation expanded."
+    )
+    saved = essay_stage(seq, "5", "draft", valid_prose)
+    assert saved.get("ok") is True, saved
+    assert saved.get("stored") is True, saved
+
+
+def test_writer_markers_cover_reachable_reference_and_author_year_shapes() -> None:
+    sources = [{"short_id": "S1", "author": "Example, A.", "year": "2020"}]
+
+    ref_shapes = (
+        "Ngugi, T. (2014) Decolonising the mind. Oxford: James Currey.",
+        "Ngugi, T. (2014). Decolonising the mind. Oxford: James Currey.",
+        "Ngugi, T. (2014), Decolonising the mind. Oxford: James Currey.",
+        "Ngugi, T (2014) Decolonising the mind. Oxford: James Currey.",
+        "Ngugi, T.W. (2014) Decolonising the mind. Oxford: James Currey.",
+        "Ngugi, T.-W. (2014) Decolonising the mind. Oxford: James Currey.",
+        "**Ngugi, T.** (2014) *Decolonising the mind*. Oxford: James Currey.",
+        "Ngugi, T. (2014) Decolonising the mind: the politics of language. Oxford: James Currey.",
+        "Ngugi, T. (2014) Decolonising the mind. 2nd edn. Oxford: James Currey.",
+        "Ngugi, T. (2014) Decolonising the mind. Oxford: James Currey, pp. 10-20.",
+        "Ngugi, T. (2014) Decolonising the mind. Oxford: James Currey. Available at: https://example.org",
+        "Ngugi, T. and Ogot, B. (2014) African thought. Oxford: James Currey.",
+        "Ngugi, T., & Ogot, B. (2014). African thought. Oxford: James Currey.",
+        "Ngugi, T. (ed.) (2014) African thought. Oxford: James Currey.",
+        "Ngugi, T., 2014. Decolonising the mind. Oxford: James Currey.",
+        "de la Cruz, M. (2018) Water law. Madrid: Alianza.",
+        "Sullivan, Charles (2009) River governance. Oxford: Oxford University Press.",
+        "World Health Organization (2019) Global water report. Geneva: World Health Organization.",
+        "World Health Organization (WHO) (2019) Global water report. Geneva: WHO.",
+        "WHO (2019) Global water report. Geneva: World Health Organization.",
+        "World Bank (2020) Water security report. Washington, DC: World Bank.",
+        "Smith, J. (2018) River basins. London and New York: Routledge.",
+        "Department for Environment, Food and Rural Affairs (2020) Water strategy. London: DEFRA.",
+        "United Nations Environment Programme (2021) Making peace with nature. Nairobi: UNEP.",
+        "World Health Organization (2019). Global water report. World Health Organization.",
+        "World Health Organization (2019) 'Global water update', WHO Bulletin, 97(2), pp. 80-85.",
+        "World Health Organization (2019) Global water report. Retrieved from https://example.org",
+        "1. Ngugi, T. (2014) Decolonising the mind. Oxford: James Currey.",
+        "1) Ngugi, T. (2014) Decolonising the mind. Oxford: James Currey.",
+        "[1] Ngugi, T. (2014) Decolonising the mind. Oxford: James Currey.",
+        "(1) Ngugi, T. (2014) Decolonising the mind. Oxford: James Currey.",
+        "- Ngugi, T. (2014) Decolonising the mind. Oxford: James Currey.",
+        "* Ngugi, T. (2014) Decolonising the mind. Oxford: James Currey.",
+        "• Ngugi, T. (2014) Decolonising the mind. Oxford: James Currey.",
+        "2. World Health Organization (2019) Global water report. Geneva: World Health Organization.",
+        "1. Mosepele, K., Moyle, P.B. and Merron, G.S. (2009) 'Fish, floods, and ecosystem engineers', BioScience, 59(1), pp. 53-64.",
+        "References",
+        "Works Cited",
+        "- References",
+        "References: Ngugi, T. (2014) Decolonising the mind. Oxford: James Currey.",
+    )
+    for line in ref_shapes:
+        issue = check_writer_text(line, sources)
+        assert issue is not None and issue.code == "references-from-model", (line, issue)
+
+    pack_issue = check_writer_pack(
+        {"works_cited": ["Ngugi, T. (2014) Decolonising the mind. Oxford: James Currey."]},
+        sources,
+    )
+    assert pack_issue is not None and pack_issue.code == "references-from-model"
+
+    author_year_shapes = (
+        "Ngugi, T. (2014) argues that the route stayed open.",
+        "Ngugi, T.W. (2014) argues that the route stayed open.",
+        "Ngugi, T. W. (2014) argues that the route stayed open.",
+        "Ngugi, T.-W. (2014) argues that the route stayed open.",
+        "Ngugi, T (2014) argues that the route stayed open.",
+        "Ngugi, T. (2014, p. 12) argues that the route stayed open.",
+        "Ngugi, T. (2014: 12) argues that the route stayed open.",
+        "Ngugi, T. (2014a) argues that the route stayed open.",
+        "Ngugi, T. (n.d.) argues that the route stayed open.",
+        "Ngugi, T.'s (2014) account shows the route stayed open.",
+        "T. Ngugi (2014) argues that the route stayed open.",
+        "T. W. Ngugi (2014) argues that the route stayed open.",
+        "Smith et al. (2020) argue that the route stayed open.",
+        "Ngugi, T. et al. (2014) argue that the route stayed open.",
+        "Smith, J. and Jones, K. (2020) argue that the route stayed open.",
+        "Smith, J., & Jones, K. (2020) argue that the route stayed open.",
+        "Dr. Ngugi (2014) argues that the route stayed open.",
+        "Prof. J. Smith (2020) argues that the route stayed open.",
+        "Earlier studies differed. Ngugi, T. (2014) argues that the route stayed open.",
+        "1. Ngugi, T. (2014) argues that the route stayed open.",
+        "As Ngugi, T. (2014) argues, the route stayed open.",
+        "van der Berg, J. (2019) argues that water declined.",
+        "World Health Organization (2019) reports that global water access remains uneven.",
+        "According to the World Health Organization (2019), water access remains uneven.",
+        "Department for Environment, Food and Rural Affairs (2020) notes that flows declined.",
+        "World Health Organization (WHO) (2019) reports that global water access remains uneven.",
+        "Ngugi (2014) argues that the route stayed open.",
+        "The route stayed open (Mosepele, Moyle and Merron, 2009).",
+        "The route stayed open (Ngugi, T., 2014).",
+        "Access remained uneven (World Health Organization, 2019).",
+        "The point is clear (Ngugi, 2014: 12).",
+    )
+    for text in author_year_shapes:
+        issue = check_writer_text(text, sources)
+        assert issue is not None and issue.code == "author-year", (text, issue)
+
+    allowed_shapes = (
+        "The agreement (1922) and later review (April 2023) covered (2000-2020) and measures (in 1922).",
+        "The basin shifted (2014) [@S1].",
+        "The Marshall Plan (1948) rebuilt trade [@S1].",
+        "World War II (1939) reshaped trade [@S1].",
+        "The Great Depression (1929) reshaped fiscal policy [@S1].",
+        "Since the founding of the World Health Organization (1948), cooperation expanded [@S1].",
+        "World Health Organization (WHO) (1948) was founded in Geneva [@S1].",
+        "The conflict ended in Berlin. (1945) marked a shift [@S1].",
+        "Policies in the U.S. (1922) shifted toward basin compacts [@S1].",
+        "1. The agreement (1922) stayed in force [@S1].",
+        "- The treaty (1922) set two aims: equity and sustainability [@S1].",
+        "A Brief (2020) summarizes the plan [@S1].",
+        "Treaty and Agreement (1922) stayed in force [@S1].",
+    )
+    for text in allowed_shapes:
+        issue = check_writer_text(text, sources)
+        assert issue is None, (text, issue)

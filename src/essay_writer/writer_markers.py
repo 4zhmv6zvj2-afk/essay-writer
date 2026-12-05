@@ -12,28 +12,131 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 _ITEM = re.compile(r"@S([1-9]\d*)(?:,\s*(p|pp)\.\s+(\d+(?:\s*[-–—]\s*\d+)?))?\Z")
 _NARRATIVE_MARKER = re.compile(r"@S([1-9]\d*)")
-_MODEL_REF_KEYS = ("references_markdown", "references", "bibliography", "reference_list")
+_MODEL_REF_KEYS = (
+    "references_markdown",
+    "references",
+    "bibliography",
+    "reference_list",
+    "works_cited",
+)
 _REF_HEADING = re.compile(
-    r"^\s*(?:#{1,6}\s*)?(?:\*\*|__)?(?:\d+(?:\.\d+)*[.)]?\s*)?"
+    r"^\s*(?:#{1,6}\s*|[-*+•]\s*)?(?:\*\*|__)?(?:\d+(?:\.\d+)*[.)]?\s*)?"
     r"(?:references|reference\s+list|bibliography|works\s+cited)(?:\*\*|__)?\s*:?\s*$",
+    re.IGNORECASE,
+)
+_INLINE_REF_LABEL = re.compile(
+    r"^(?:references|reference\s+list|bibliography|works\s+cited)\s*:\s+(.+)$",
     re.IGNORECASE,
 )
 _YEAR_CORE = r"(?:1[6-9]|20)\d{2}[a-z]?"
 _YEAR_OR_ND = rf"(?:{_YEAR_CORE}|no\s+date|n\.d\.)"
-_REF_ENTRY_INITIALS = re.compile(
-    rf"^\s*[^\W\d_][^\n()]{{0,120}},\s*[A-Z]\.(?:[A-Z]\.|[\s\-]*[A-Z]\.)*"
-    rf"[^\n()]{{0,200}}\(\s*{_YEAR_OR_ND}\s*\)\s+"
-    r"(?:['\"\u2018\u2019\u201c\u201d]|[^\n]*(?:,\s*\d+\s*\(|,\s*pp?\.\s*\d|\bAvailable\s+at:|\bdoi:|\bhttps?://))",
-    re.UNICODE | re.IGNORECASE,
+_PAGE_LOCATOR = r"(?:,\s*pp?\.\s*\d+(?:\s*[-–—]\s*\d+)?|:\s*\d+(?:\s*[-–—]\s*\d+)?)"
+
+_NAME_WORD = (
+    r"[A-Z\u00C0-\u00D6\u00D8-\u00DE\u0100-\u017E][^\W\d_]*(?:[-'\u2010\u2011\u2019][^\W\d_]+)*"
+)
+_NAME_PARTICLE = (
+    r"(?:van\s+der|van\s+den|von\s+der|de\s+la|van|von|de|del|della|da|di|du|la|le|wa|bin|al-|el-)"
+)
+_SURNAME_EXPR = (
+    rf"(?:{_NAME_PARTICLE}\s+)?{_NAME_WORD}(?:\s+(?:{_NAME_PARTICLE}\s+)?{_NAME_WORD}){{0,2}}"
+)
+# Case-sensitive initial patterns: must never use re.IGNORECASE so two-letter codes (DC, UK) do not match.
+_DOTTED_INITIALS = r"[A-Z]\.(?:[\s\-]*[A-Z]\.?)*"
+_BARE_INITIALS = r"[A-Z](?:[\s\-]+[A-Z])*(?![^\W\d_])"
+_POSSESSIVE = r"(?:['\u2019]s|['\u2019])?"
+
+_REF_LIST_NUM_PREFIX = re.compile(r"^\s*(?:\(\d{1,3}\)|\[\d{1,3}\]|\d{1,3}[.)])\s+")
+_REF_LIST_BULLET_PREFIX = re.compile(r"^\s*[-*+•–—]\s+")
+_REF_EMPHASIS_PATTERNS = (
+    (re.compile(r"\*\*([^*\n]+)\*\*"), r"\1"),
+    (re.compile(r"__([^_\n]+)__"), r"\1"),
+    (re.compile(r"(?<!\*)\*([^*\n]+)\*(?!\*)"), r"\1"),
+    (re.compile(r"(?<!\w)_([^_\n]+)_(?!\w)"), r"\1"),
+)
+_REF_YEAR_BRACKETED = re.compile(rf"\(\s*{_YEAR_OR_ND}\s*\)[.,]?", re.IGNORECASE)
+_REF_YEAR_UNBRACKETED = re.compile(rf",\s*{_YEAR_OR_ND}\.", re.IGNORECASE)
+_REF_ALLOWED_AUTHOR_PAREN = re.compile(
+    r"\(\s*(?:eds?|comp|trans)\.?\s*\)|\(\s*[A-Z][A-Z0-9&.\-]{1,15}\s*\)"
+)
+_REF_TRAILING_AUTHOR_PAREN = re.compile(
+    r"(?:\s*(?:\(\s*(?:eds?|comp|trans)\.?\s*\)|\(\s*[A-Z][A-Z0-9&.\-]{1,15}\s*\)))+\s*$"
+)
+_REF_INITIALS_AUTHOR = re.compile(
+    rf"^{_SURNAME_EXPR},\s*(?:{_DOTTED_INITIALS}|{_BARE_INITIALS})"
+    rf"(?:\s*(?:,|&|\band\b|et\s+al\.?).*)?\Z",
+    re.UNICODE,
 )
 _REF_ENTRY_AVAILABLE = re.compile(
-    rf"\(\s*{_YEAR_OR_ND}\s*\)[^\n]*\bAvailable\s+at:\s*(?:doi:|https?://)",
+    rf"\(\s*{_YEAR_OR_ND}\s*\)[^\n]*(?:\bAvailable\s+at:\s*(?:doi:|https?://)|"
+    rf"\bRetrieved\s+from\s+https?://|"
+    rf"\(\s*(?:Accessed|Viewed):?\s*[^)\n]+\)[^\n]*(?:\bdoi:|\bhttps?://)|"
+    rf"(?:\bdoi:|\bhttps?://)[^\n]*\(\s*(?:Accessed|Viewed):?\s*[^)\n]+\))",
     re.IGNORECASE,
 )
+_REF_PROSE_OPENERS = frozenset(
+    (
+        "in on at by from since during after before until between for with as although "
+        "however while when where because despite whereas following according see note "
+        "example figure table section chapter"
+    ).split()
+)
+_ORG_CONNECTOR_WORDS = frozenset(
+    (
+        "of the for and & in on to at by with de del la le les des du van von der den "
+        "da di wa et al ed eds"
+    ).split()
+)
+_PUBLISHER_CONNECTORS = frozenset(
+    "and & of for the in on de la van von et al by at to du des".split()
+)
+_PLACE_CONNECTORS = frozenset("and & of on upon de la del am im the".split())
+_PROSE_COLON_LABELS = frozenset(
+    (
+        "note source sources example examples summary conclusion warning question answer "
+        "result results reason method step case section table figure box tip update focus "
+        "context scope aim goal issue point factor lesson finding theme claim view evidence "
+        "outcome impact limit risk gap rule law act bill plan draft phase stage part "
+        "chapter available accessed viewed retrieved doi http https"
+    ).split()
+)
+_INSTITUTION_PUBLISHER_WORDS = frozenset(
+    (
+        "press publishing publishers publications university books organization organisation "
+        "institute association commission agency department ministry council authority "
+        "programme program foundation society bank fund limited ltd inc"
+    ).split()
+)
+_REF_TRAILING_LOCATOR_OR_URL = re.compile(
+    r"(?:\s*,\s*pp?\.\s*\d+(?:\s*[-–—]\s*\d+)?|"
+    r"\s*\.\s*(?:Available\s+at:|Retrieved\s+from|doi:|https?://|\(\s*(?:Accessed|Viewed))[^\n]*)?\.?\s*$",
+    re.IGNORECASE,
+)
+_REF_TAIL_STRONG_MARKERS = (
+    re.compile(r",\s*\d+\s*\(\s*\d+[^)\n]*\)"),
+    re.compile(r",\s*pp?\.\s*\d+", re.IGNORECASE),
+    re.compile(r"\(\s*pp?\.\s*\d+(?:\s*[-–—]\s*\d+)?\s*\)", re.IGNORECASE),
+    re.compile(r",\s*\d+\s*,\s*\d+\s*[-–—]\s*\d+\.?\s*$"),
+    re.compile(r"\bvol\.\s*\d+", re.IGNORECASE),
+    re.compile(r"\bno\.\s*\d+", re.IGNORECASE),
+    re.compile(r"\bAvailable\s+at:\s*\S+", re.IGNORECASE),
+    re.compile(r"\bRetrieved\s+from\s+\S+", re.IGNORECASE),
+    re.compile(r"\bdoi:\s*\S+", re.IGNORECASE),
+    re.compile(r"\bhttps?://\S+", re.IGNORECASE),
+    re.compile(r"\(\s*(?:Accessed|Viewed):?\s*[^)\n]+\)", re.IGNORECASE),
+    re.compile(r"\[\s*(?:Online|e-?book|PDF)\s*\]", re.IGNORECASE),
+    re.compile(r"\b(?:\d+(?:st|nd|rd|th)|rev\.?|revised)\s+edn?\.?\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:PhD|DPhil|Master'?s|Doctoral|MA|MSc)\s+(?:thesis|dissertation)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"(?:[.,]\s+)in\s+[^\n]{2,80}\(\s*eds?\.?\s*\)", re.IGNORECASE),
+)
+
 _PAREN_SPAN = re.compile(r"\(([^()\n]+)\)")
 _MONTHS = (
     r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|"
@@ -48,26 +151,79 @@ _PURE_DATE_PART = re.compile(
     re.IGNORECASE,
 )
 _PAREN_AUTHOR_YEAR = re.compile(
-    rf"^(?:(?:see|e\.g\.|cf\.|citing|quoted\s+in|cited\s+in)\s+)?"
+    rf"^(?:(?:see|e\.g\.|cf\.|citing|quoted\s+in|cited\s+in),?\s+)?"
     rf"(?P<author>[^\W\d_][^\n();]*?)(?:,\s*|\s+)(?P<year>{_YEAR_OR_ND})"
-    rf"(?:\s*,\s*pp?\.\s*\d+(?:\s*[-–—]\s*\d+)?)?$",
+    rf"(?:\s*{_PAGE_LOCATOR})?$",
     re.UNICODE | re.IGNORECASE,
 )
 _NARRATIVE_YEAR_BRACKET = re.compile(
-    rf"\(\s*(?P<year>{_YEAR_OR_ND})(?P<page>\s*,\s*pp?\.\s*\d+(?:\s*[-–—]\s*\d+)?)?\s*\)",
+    rf"\(\s*(?P<year>{_YEAR_OR_ND})(?P<page>\s*{_PAGE_LOCATOR})?\s*\)",
     re.IGNORECASE,
 )
-_NAME_WORD = (
-    r"[A-Z\u00C0-\u00D6\u00D8-\u00DE\u0100-\u017E][^\W\d_]*(?:[-'\u2010\u2011\u2019][^\W\d_]+)*"
+_CLAUSE_SEP = re.compile(r"([.?!;:])\s+")
+_INITIAL_BEFORE_DOT = re.compile(r"(?:^|[\s.,\-(\[/])[A-Z]\Z")
+_ABBR_BEFORE_DOT = re.compile(
+    r"(?:\bet\s+al|\b(?:Dr|Prof|Mr|Mrs|Ms|St|Jr|Sr|eds?))\Z",
+    re.IGNORECASE,
 )
-_EXPLICIT_NARRATIVE_BEFORE = re.compile(
-    rf"(?:{_NAME_WORD}\s+et\s+al\.?|"
-    rf"{_NAME_WORD}(?:\s*,\s*{_NAME_WORD})*\s+(?:and|&)\s+{_NAME_WORD}|"
-    rf"{_NAME_WORD},\s*[A-Z]\.(?:\s*[A-Z]\.)*)\s*$",
+
+_AUTHOR_WITH_INITIALS_AFTER = rf"{_SURNAME_EXPR},\s*(?:{_DOTTED_INITIALS}|{_BARE_INITIALS})"
+_AUTHOR_WITH_INITIALS_BEFORE = rf"{_DOTTED_INITIALS}\s+{_SURNAME_EXPR}"
+_AUTHOR_UNIT = rf"(?:{_AUTHOR_WITH_INITIALS_AFTER}|{_AUTHOR_WITH_INITIALS_BEFORE}|{_SURNAME_EXPR})"
+
+_EXPLICIT_ET_AL = re.compile(
+    rf"(?P<who>{_AUTHOR_UNIT},?\s+et\s+al\.?{_POSSESSIVE}),?\s*$",
     re.UNICODE,
 )
-_TITLE_PREFIX = re.compile(rf"\b(?:Dr|Prof|Mr|Mrs|Ms)\.?\s+{_NAME_WORD}\s*$", re.UNICODE)
-_CAP_TAIL = re.compile(rf"(?:{_NAME_WORD}(?:\s+{_NAME_WORD}){{0,4}})\s*$", re.UNICODE)
+_EXPLICIT_JOINT = re.compile(
+    rf"(?P<who>{_AUTHOR_UNIT}(?:\s*,\s*{_AUTHOR_UNIT})*\s*,?\s*(?:and|&)\s+{_AUTHOR_UNIT}{_POSSESSIVE})\s*$",
+    re.UNICODE,
+)
+_EXPLICIT_INITIALS_AFTER = re.compile(
+    rf"(?P<who>{_AUTHOR_WITH_INITIALS_AFTER}{_POSSESSIVE})(?:\s*\(\s*eds?\.?\s*\))?,?\s*$",
+    re.UNICODE,
+)
+_EXPLICIT_INITIALS_BEFORE = re.compile(
+    rf"(?P<who>{_AUTHOR_WITH_INITIALS_BEFORE}{_POSSESSIVE})\s*$",
+    re.UNICODE,
+)
+_TITLE_PREFIX = re.compile(
+    rf"\b(?:Dr|Prof|Mr|Mrs|Ms)\.?\s+(?:{_DOTTED_INITIALS}\s+)?{_SURNAME_EXPR}{_POSSESSIVE}\s*$",
+    re.UNICODE,
+)
+_CAP_TAIL = re.compile(
+    rf"(?:{_NAME_WORD}(?:\s+{_NAME_WORD}){{0,4}}){_POSSESSIVE}\s*$",
+    re.UNICODE,
+)
+_ORG_CONNECTOR_RE = r"(?:of|for|the|and|&|in|on|to|at|by|with|de|del|la|le|les|des|du)"
+_ORG_WORD_RE = rf"(?:{_NAME_WORD}|[A-Z]{{2,}}(?:[-/][A-Z]{{2,}})*)"
+_ORG_TAIL = re.compile(
+    rf"(?P<org>{_ORG_WORD_RE}(?:(?:,?\s+(?:{_ORG_CONNECTOR_RE}\s+)*|\s+){_ORG_WORD_RE}){{1,12}})"
+    rf"(?:\s*\([A-Z][A-Z0-9&.\-]{{1,15}}\))?{_POSSESSIVE}\s*$",
+    re.UNICODE,
+)
+_REPORTING_VERB_AFTER = re.compile(
+    r"^\s*(?:,\s*)?(?:(?:has|have|had)\s+)?(?:"
+    r"argu(?:e|es|ed)|assert(?:s|ed)?|caution(?:s|ed)?|claim(?:s|ed)?|"
+    r"conclud(?:e|es|ed)|contend(?:s|ed)?|demonstrat(?:e|es|ed)|"
+    r"describ(?:e|es|ed)|discuss(?:es|ed)?|document(?:s|ed)?|"
+    r"emphasi[sz](?:e|es|ed)|estimat(?:e|es|ed)|examin(?:e|es|ed)|"
+    r"explain(?:s|ed)?|find(?:s)?|found|highlight(?:s|ed)?|"
+    r"identif(?:y|ies|ied)|indicat(?:e|es|ed)|maintain(?:s|ed)?|"
+    r"not(?:e|es|ed)|observ(?:e|es|ed)|point(?:s|ed)?\s+out|"
+    r"propos(?:e|es|ed)|recommend(?:s|ed)?|report(?:s|ed)?|"
+    r"reveal(?:s|ed)?|review(?:s|ed)?|show(?:s|n|ed)?|"
+    r"stat(?:e|es|ed)|suggest(?:s|ed)?|warn(?:s|ed)?|writ(?:e|es)|wrote|"
+    r"analys(?:e|es|ed)|analyz(?:e|es|ed)"
+    r")\b",
+    re.IGNORECASE,
+)
+_CITING_INTRO_BEFORE = re.compile(
+    r"(?:\baccording\s+to|\bcited\s+(?:by|in)|\bciting|"
+    r"\bas\s+(?:argued|noted|reported|shown|stated|observed|described|explained|suggested|found|highlighted)\s+by)"
+    r"(?:\s+the)?\s*$",
+    re.IGNORECASE,
+)
 _NON_AUTHOR_WORDS = frozenset(
     (
         "act agreement april august autumn bank basin bill brief budget census chapter charter "
@@ -194,6 +350,185 @@ def mask_markers(text: str) -> str:
     return _mask_spans(text, extract_markers(text)[0])
 
 
+def _normalize_ref_line(line: str) -> str:
+    """Strip list markers and markdown emphasis from a candidate reference line."""
+    text = re.sub(r"^\s*>\s*", "", line.strip())
+    for _ in range(2):
+        text = _REF_LIST_NUM_PREFIX.sub("", text)
+        text = _REF_LIST_BULLET_PREFIX.sub("", text)
+        for pattern, repl in _REF_EMPHASIS_PATTERNS:
+            text = pattern.sub(repl, text)
+        text = text.strip()
+    return text
+
+
+def _classify_ref_author(author_lead: str) -> Literal["initials", "org"] | None:
+    lead = author_lead.strip()
+    if not lead or len(lead) > 260 or any(ch in lead for ch in "?;:!"):
+        return None
+    for paren in _PAREN_SPAN.finditer(lead):
+        if _REF_ALLOWED_AUTHOR_PAREN.fullmatch(paren.group(0).strip()) is None:
+            return None
+    stripped = _REF_TRAILING_AUTHOR_PAREN.sub("", lead).strip().rstrip(",").strip()
+    if not stripped:
+        return None
+    if _REF_INITIALS_AUTHOR.fullmatch(stripped) is not None:
+        return "initials"
+    tokens = stripped.split()
+    if not (1 <= len(tokens) <= 14):
+        return None
+    first_clean = tokens[0].strip(".,&()'’\"")
+    if not first_clean or first_clean.casefold() in _REF_PROSE_OPENERS:
+        return None
+    if not first_clean[0].isupper():
+        if first_clean.casefold() not in _ORG_CONNECTOR_WORDS or len(tokens) < 2:
+            return None
+        second_clean = tokens[1].strip(".,&()'’\"")
+        if not second_clean or not second_clean[0].isupper():
+            return None
+    content_words: list[str] = []
+    for token in tokens:
+        cleaned = token.strip(".,&()'’\"")
+        if not cleaned:
+            continue
+        folded = cleaned.casefold()
+        if folded in _ORG_CONNECTOR_WORDS:
+            continue
+        if not cleaned[0].isupper():
+            return None
+        content_words.append(folded)
+    if not content_words or all(word in _NON_AUTHOR_WORDS for word in content_words):
+        return None
+    return "org"
+
+
+def _is_place_phrase(place: str) -> bool:
+    main, sep, region = place.strip().partition(",")
+    place_tokens = main.strip().split()
+    if not (1 <= len(place_tokens) <= 4):
+        return False
+    first_clean = place_tokens[0].strip(".,()'")
+    if not first_clean or not first_clean[0].isupper():
+        return False
+    if first_clean.casefold() in _PROSE_COLON_LABELS:
+        return False
+    for token in place_tokens:
+        cleaned = token.strip(".,()'")
+        if not cleaned:
+            continue
+        if not cleaned[0].isupper() and cleaned.casefold() not in _PLACE_CONNECTORS:
+            return False
+    if sep:
+        region_tokens = region.strip().split()
+        if not (1 <= len(region_tokens) <= 3):
+            return False
+        for token in region_tokens:
+            cleaned = token.strip(".,()'")
+            if not cleaned or not cleaned[0].isupper():
+                return False
+    return True
+
+
+def _is_publisher_phrase(publisher: str) -> bool:
+    tokens = publisher.strip().rstrip(".,").split()
+    if not (1 <= len(tokens) <= 10):
+        return False
+    first_clean = tokens[0].strip(".,()'")
+    if not first_clean:
+        return False
+    if not (first_clean[0].isupper() or first_clean[0].isdigit()):
+        return False
+    has_letter = False
+    for token in tokens:
+        cleaned = token.strip(".,()'’\"")
+        if not cleaned:
+            continue
+        if any(ch.isalpha() for ch in cleaned):
+            has_letter = True
+        if cleaned[0].isupper() or cleaned[0].isdigit():
+            continue
+        if cleaned.casefold() not in _PUBLISHER_CONNECTORS:
+            return False
+    return has_letter
+
+
+def _has_place_publisher_tail(rest: str) -> bool:
+    trimmed = _REF_TRAILING_LOCATOR_OR_URL.sub("", rest).strip().rstrip(".")
+    if not trimmed:
+        return False
+    for sep_match in re.finditer(r"(?:[.,?]|\]\.?)\s+", trimmed):
+        tail = trimmed[sep_match.end() :].strip()
+        if ":" not in tail:
+            continue
+        place, _, publisher = tail.partition(":")
+        if _is_place_phrase(place) and _is_publisher_phrase(publisher):
+            return True
+    return False
+
+
+def _has_publisher_only_tail(rest: str, author_kind: str, author_lead: str) -> bool:
+    stripped_rest = rest.strip().rstrip(".")
+    dot_pos = stripped_rest.rfind(". ")
+    if dot_pos <= 0:
+        return False
+    title_part = stripped_rest[:dot_pos].strip()
+    publisher = stripped_rest[dot_pos + 2 :].strip()
+    if len(title_part.split()) < 2 or not _is_publisher_phrase(publisher):
+        return False
+    if author_kind == "initials":
+        return True
+    clean_author = _REF_TRAILING_AUTHOR_PAREN.sub("", author_lead).strip().rstrip(",").strip()
+    if publisher.casefold() == clean_author.casefold():
+        return True
+    pub_words = {w.strip(".,()'’\"").casefold() for w in publisher.split()}
+    return bool(pub_words & _INSTITUTION_PUBLISHER_WORDS)
+
+
+def _has_reference_tail(
+    rest: str,
+    author_kind: str,
+    author_lead: str,
+    *,
+    unbracketed_year: bool = False,
+) -> bool:
+    tail = rest.strip()
+    if not tail:
+        return False
+    first = tail[0]
+    if not (first.isupper() or first.isdigit() or first in "[`'\"\u2018\u201c"):
+        return False
+    if first in "'\"\u2018\u201c":
+        close_quote = re.match(
+            r"^['\"\u2018\u201c][^'\"\u2019\u201d\n]{2,}['\"\u2019\u201d](.*)$", tail
+        )
+        if close_quote is not None:
+            after_quote = close_quote.group(1).strip()
+            if author_kind == "initials":
+                return True
+            if re.match(r"^[.,]\s+\S", after_quote):
+                return True
+    if _has_place_publisher_tail(tail):
+        return True
+    if any(pattern.search(tail) for pattern in _REF_TAIL_STRONG_MARKERS):
+        return True
+    return not unbracketed_year and _has_publisher_only_tail(tail, author_kind, author_lead)
+
+
+def _is_reference_entry(normalized: str) -> bool:
+    if _REF_ENTRY_AVAILABLE.search(normalized):
+        return True
+    for year_pattern, unbracketed in ((_REF_YEAR_BRACKETED, False), (_REF_YEAR_UNBRACKETED, True)):
+        for match in year_pattern.finditer(normalized):
+            author_lead = normalized[: match.start()].strip()
+            rest = normalized[match.end() :].strip()
+            author_kind = _classify_ref_author(author_lead)
+            if author_kind is None:
+                continue
+            if _has_reference_tail(rest, author_kind, author_lead, unbracketed_year=unbracketed):
+                return True
+    return False
+
+
 def _reference_hits(text: str) -> list[str]:
     hits: list[str] = []
     for raw in text.splitlines():
@@ -202,7 +537,18 @@ def _reference_hits(text: str) -> list[str]:
             continue
         if _REF_HEADING.fullmatch(line):
             hits.append(line)
-        elif _REF_ENTRY_INITIALS.match(line) or _REF_ENTRY_AVAILABLE.search(line):
+            continue
+        normalized = _normalize_ref_line(line)
+        if not normalized:
+            continue
+        if _REF_HEADING.fullmatch(normalized):
+            hits.append(line[:120])
+            continue
+        inline_match = _INLINE_REF_LABEL.match(normalized)
+        candidates = [normalized]
+        if inline_match is not None:
+            candidates.append(_normalize_ref_line(inline_match.group(1)))
+        if any(_is_reference_entry(candidate) for candidate in candidates if candidate):
             hits.append(line[:120])
     return hits
 
@@ -241,6 +587,43 @@ def _is_paren_author_year(part: str) -> bool:
     return not all(word.casefold() in _NON_AUTHOR_WORDS for word in words)
 
 
+def _clause_before_year(line_prefix: str) -> str:
+    """Return the current clause immediately before a bracketed year.
+
+    Sentence-ending punctuation splits clauses, while initials (`T.`, `T.W.`,
+    `T.-W.`) and citation/title abbreviations (`et al.`, `Dr.`) stay intact.
+    """
+    start = 0
+    for sep in _CLAUSE_SEP.finditer(line_prefix):
+        if sep.group(1) != ".":
+            start = sep.end()
+            continue
+        before_dot = line_prefix[start : sep.start()]
+        if _INITIAL_BEFORE_DOT.search(before_dot) or _ABBR_BEFORE_DOT.search(before_dot):
+            continue
+        start = sep.end()
+    return line_prefix[start:]
+
+
+def _strip_possessive(text: str) -> str:
+    return re.sub(r"(?:['\u2019]s|['\u2019])\Z", "", text.strip())
+
+
+def _joint_authors_are_non_author(who: str) -> bool:
+    if "," in who and re.search(rf",\s*(?:{_DOTTED_INITIALS}|{_BARE_INITIALS})\b", who):
+        return False
+    if re.search(rf"\b{_DOTTED_INITIALS}\s+{_NAME_WORD}", who):
+        return False
+    words = [
+        _strip_possessive(w).strip(".,&")
+        for w in re.split(r"\s*(?:,|&|\band\b)\s*", who)
+        if _strip_possessive(w).strip(".,&")
+    ]
+    return bool(words) and all(
+        part.casefold() in _NON_AUTHOR_WORDS for chunk in words for part in chunk.split() if part
+    )
+
+
 def _author_year_hits(masked_text: str, sources: Sequence[Mapping[str, Any]]) -> list[str]:
     hits: list[str] = []
     seen: set[str] = set()
@@ -259,22 +642,36 @@ def _author_year_hits(masked_text: str, sources: Sequence[Mapping[str, Any]]) ->
     known_authors = _known_author_keys(sources)
     for match in _NARRATIVE_YEAR_BRACKET.finditer(masked_text):
         line_start = masked_text.rfind("\n", 0, match.start()) + 1
-        clause = re.split(r"[.?!;:]\s+", masked_text[line_start : match.start()])[-1]
+        clause = _clause_before_year(masked_text[line_start : match.start()])
         if not clause.strip():
             continue
-        for pattern in (_EXPLICIT_NARRATIVE_BEFORE, _TITLE_PREFIX):
+        matched_explicit = False
+        for pattern in (
+            _EXPLICIT_ET_AL,
+            _EXPLICIT_JOINT,
+            _EXPLICIT_INITIALS_AFTER,
+            _EXPLICIT_INITIALS_BEFORE,
+            _TITLE_PREFIX,
+        ):
             found = pattern.search(clause)
             if found is not None:
-                record(f"{found.group(0).strip()} {match.group(0)}")
+                surface = found.group(0).strip()
+                if pattern is _EXPLICIT_JOINT and _joint_authors_are_non_author(found.group("who")):
+                    continue
+                record(f"{surface} {match.group(0)}")
+                matched_explicit = True
                 break
-        else:
-            tail = _CAP_TAIL.search(clause)
-            if tail is None:
-                continue
-            phrase = tail.group(0).strip()
+        if matched_explicit:
+            continue
+
+        year_text = match.group("year").strip()
+        after_year = masked_text[match.end() :]
+        tail = _CAP_TAIL.search(clause)
+        if tail is not None:
+            raw_phrase = tail.group(0).strip()
+            phrase = _strip_possessive(raw_phrase)
             words = phrase.split()
             folded = [w.casefold() for w in words]
-            year_text = match.group("year").strip()
             if (
                 match.group("page")
                 or re.fullmatch(r"\d{4}[a-z]", year_text)
@@ -282,8 +679,45 @@ def _author_year_hits(masked_text: str, sources: Sequence[Mapping[str, Any]]) ->
                 or phrase.casefold() in known_authors
                 or (len(words) <= 2 and folded[-1] in known_authors)
                 or (len(words) == 1 and folded[0] not in _NON_AUTHOR_WORDS)
+                or (
+                    len(words) >= 2
+                    and folded[-1] not in _NON_AUTHOR_WORDS
+                    and not all(w in _NON_AUTHOR_WORDS for w in folded)
+                    and (
+                        _REPORTING_VERB_AFTER.match(after_year) is not None
+                        or _CITING_INTRO_BEFORE.search(clause[: tail.start()]) is not None
+                    )
+                )
             ):
-                record(f"{phrase} {match.group(0)}")
+                record(f"{raw_phrase} {match.group(0)}")
+                continue
+
+        org_match = _ORG_TAIL.search(clause)
+        if org_match is None:
+            continue
+        raw_org = org_match.group("org").strip()
+        prefix_before_org = clause[: org_match.start()]
+        if raw_org.startswith("The "):
+            raw_org = raw_org[4:]
+            prefix_before_org = f"{prefix_before_org}the "
+        org_tokens = [
+            _strip_possessive(w).strip(".,&")
+            for w in raw_org.split()
+            if _strip_possessive(w).strip(".,&")
+        ]
+        content_folded = [
+            w.casefold() for w in org_tokens if w.casefold() not in _ORG_CONNECTOR_WORDS
+        ]
+        if not content_folded or content_folded[-1] in _NON_AUTHOR_WORDS:
+            continue
+        if all(w in _NON_AUTHOR_WORDS for w in content_folded):
+            continue
+        if (
+            raw_org.casefold() in known_authors
+            or _REPORTING_VERB_AFTER.match(after_year) is not None
+            or _CITING_INTRO_BEFORE.search(prefix_before_org) is not None
+        ):
+            record(f"{org_match.group(0).strip()} {match.group(0)}")
     return hits
 
 
