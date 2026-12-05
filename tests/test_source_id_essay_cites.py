@@ -304,7 +304,7 @@ def test_a_shared_short_form_stays_two_works(tmp_path):
 
 
 def test_a_silent_brief_cites_the_essay_not_only_the_list(workspace):
-    """AC-cite-1: Silence uses ceil(words / 1000 * 8) on the essay. A stated count wins."""
+    """AC-cite-1: Silence uses ceil(words / 1000 * 8) on the essay. A stated count wins; fit_essay_cites leaves draft text unchanged."""
     seq = open_sequence()
     _brief_text(seq, "The assignment is 2,000 words.\n")
     _plan(seq)
@@ -352,7 +352,7 @@ def test_a_silent_brief_cites_the_essay_not_only_the_list(workspace):
 
 
 def test_the_essay_stops_at_twelve_works_per_thousand_words(workspace):
-    """AC-cite-2: The essay cites at most 12 distinct works per 1,000 words."""
+    """AC-cite-2: The essay cap is at most 12 distinct works per 1,000 words; fit_essay_cites leaves draft text unchanged."""
     seq = open_sequence()
     _brief_text(seq, "The assignment is 2,000 words.\n")
     _plan(seq)
@@ -383,7 +383,7 @@ def test_the_essay_stops_at_twelve_works_per_thousand_words(workspace):
 
 
 def test_a_work_is_cited_only_when_it_bears_on_the_question_and_plan(workspace):
-    """AC-cite-3: A work is not cited only because it is on the citation list."""
+    """AC-cite-3: A work is not cited only because it is on the citation list; fit_essay_cites leaves draft text unchanged."""
     seq = open_sequence()
     _brief_text(seq, "The assignment is 2,000 words.\n")
     _plan(seq)

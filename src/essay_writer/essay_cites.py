@@ -54,7 +54,6 @@ _STOP = frozenset(
         "with",
     }
 )
-_SENTENCE = re.compile(r"(?<=[.!?])\s+")
 
 
 def essay_cite_bounds(essay_id: str) -> dict[str, Any]:
@@ -79,13 +78,6 @@ def essay_cite_bounds(essay_id: str) -> dict[str, Any]:
         "words": counted,
         "from": floor.get("floor_from") or "",
     }
-
-
-def _plan(essay_id: str) -> str:
-    from essay_writer.stage_note import _note_look
-
-    look = _note_look(essay_id, "3")
-    return look.strip() if isinstance(look, str) else ""
 
 
 def _stem(word: str) -> str:
@@ -180,34 +172,6 @@ def cited_source_ids(text: str, sources: list[dict[str, Any]]) -> list[str]:
         seen.add(ident)
         found.append(ident)
     return found
-
-
-def _attach(text: str, citation: str) -> str:
-    shown = citation.strip()
-    if not shown:
-        return text
-    if not (shown.startswith("(") and shown.endswith(")")):
-        shown = f"({shown})"
-    if shown.casefold() in text.casefold():
-        return text
-    parts = _SENTENCE.split(text.strip())
-    if not parts:
-        return text
-    sentence = parts[0]
-    stripped = sentence.rstrip()
-    if stripped.endswith((".", "!", "?")):
-        parts[0] = f"{stripped[:-1].rstrip()} {shown}{stripped[-1]}"
-    else:
-        parts[0] = f"{stripped} {shown}."
-    return " ".join(parts)
-
-
-def _shared_short_form(source: dict[str, Any], sources: list[dict[str, Any]]) -> bool:
-    inner = _inner(source)
-    if not inner:
-        return False
-    matches = [item for item in sources if _short_match(inner, item)]
-    return len(matches) != 1
 
 
 def fit_essay_cites(essay_id: str, text: Any) -> Any:

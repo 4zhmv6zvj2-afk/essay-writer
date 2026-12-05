@@ -332,27 +332,17 @@ def resolve_saved_sources(
     return [dict(source) for source in (pack_sources or ()) if isinstance(source, Mapping)]
 
 
-def _prepared_short_pool(
-    sources: Sequence[Mapping[str, Any]],
-) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+def _unique_short_sources(sources: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
     counts = _short_counts(sources)
-    by_short: dict[str, dict[str, Any]] = {}
-    pool: list[dict[str, Any]] = []
+    by_short: dict[str, Mapping[str, Any]] = {}
     for source in sources:
         ident = source.get("short_id")
         if not isinstance(ident, str) or not ident.strip():
             continue
         key = ident.strip()
-        if counts.get(key) != 1:
-            continue
-        prepared = dict(source)
-        if not (
-            str(prepared.get("source_id") or "").strip() or str(prepared.get("id") or "").strip()
-        ):
-            prepared["source_id"] = key
-        by_short[key] = prepared
-        pool.append(prepared)
-    return by_short, pool
+        if counts.get(key) == 1:
+            by_short[key] = source
+    return by_short
 
 
 def _format_marker_item(source: Mapping[str, Any], short_id: str, page: str, form: str) -> str:
@@ -377,16 +367,14 @@ def _format_marker_item(source: Mapping[str, Any], short_id: str, page: str, for
 def render_marker_text(
     text: str,
     sources: Sequence[Mapping[str, Any]],
-    cited_ids: Sequence[str] | None = None,
 ) -> str:
     """Replace valid source markers with short Harvard citations for exact word counting."""
-    del cited_ids
     if not isinstance(text, str) or "@S" not in text:
         return text if isinstance(text, str) else ""
     spans, _broken = read_markers(text)
     if not spans:
         return text
-    by_short, _pool = _prepared_short_pool(sources)
+    by_short = _unique_short_sources(sources)
     if not by_short:
         return text
     out = text
@@ -414,17 +402,6 @@ def count_record_words(
     """Count words on a draft record, either excluding markers or rendering them first."""
     if not _readable(record):
         return 0
-    all_cited_ids: list[str] = []
-    if not exclude_citations:
-        seen_ids: set[str] = set()
-        for section in record["sections"]:
-            for paragraph in section["paragraphs"]:
-                spans, _broken = read_markers(paragraph)
-                for span in spans:
-                    for item in span.items:
-                        if item.source_id not in seen_ids:
-                            seen_ids.add(item.source_id)
-                            all_cited_ids.append(item.source_id)
     total = 0
     for section in record["sections"]:
         for paragraph in section["paragraphs"]:
@@ -435,7 +412,7 @@ def count_record_words(
                     cleaned = cleaned[: span.start] + " " + cleaned[span.end :]
                 total += len(_WORD.findall(cleaned))
             else:
-                rendered = render_marker_text(paragraph, sources, all_cited_ids or None)
+                rendered = render_marker_text(paragraph, sources)
                 total += len(_WORD.findall(rendered))
     return total
 

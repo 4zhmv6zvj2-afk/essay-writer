@@ -179,6 +179,7 @@ def test_same_idea_needs_most_claim_words_not_half():
 
 
 def test_withheld_page_cite_is_removed_from_the_returned_text(workspace):
+    """strip_token and withhold_body_cites leave draft prose untouched."""
     from essay_writer.cite_fit import _write_record
 
     page_text = "The claim (Peng, 2018, p. 12) stands."

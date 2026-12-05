@@ -771,3 +771,260 @@ def test_version_unchanged_from_base() -> None:
     if proc.returncode == 0 and proc.stdout.strip():
         base = tomllib.loads(proc.stdout)
         assert pyproject["project"]["version"] == base["project"]["version"]
+
+
+def test_word_band_follows_requirements_record_across_all_gates(workspace: Path) -> None:
+    """Gate 8, pack validation, document_word_band, and first-draft checks follow requirements."""
+    from essay_writer.specialists.writer import (
+        document_word_band,
+        draft_word_count,
+        first_draft_below_minimum,
+    )
+    from essay_writer.textutil import word_rules_for
+
+    src_spec = [
+        {
+            "id": "src-1",
+            "short_id": "S1",
+            "origin": "upload",
+            "locator": "uploads/MOD1004AA/smith.pdf",
+            "author": "Smith, J.",
+            "year": "2020",
+            "title": "Chokepoints",
+            "quote": "The Strait handles flows.",
+            "pdf_pages": ["12"],
+        }
+    ]
+    seq, research_srcs = _setup_pack_seq(
+        workspace,
+        sources_spec=src_spec,
+        brief_text="Write 20 words.\nIn-text citations do not count.\n",
+        dig_gather={"exhausted": True, "count": 1},
+    )
+    scheme_path = essay_dir("MOD1004AA") / "mark-scheme.md"
+    brief_path = essay_dir("MOD1004AA") / "brief.md"
+
+    def _pack(body_text: str, word_rules: dict | None = None) -> dict:
+        pack = {
+            "essay_id": seq,
+            "title": "Requirements rule check",
+            "referencing": "harvard",
+            "assessment": "Individual report",
+            "conclusion": "open",
+            "sections": [{"heading": "Introduction", "paragraphs": [body_text]}],
+            "sources": research_srcs,
+        }
+        if word_rules is not None:
+            pack["word_rules"] = word_rules
+        return pack
+
+    sixteen = (
+        "one two three four five six seven eight nine ten eleven twelve "
+        "thirteen fourteen fifteen sixteen"
+    )
+    twenty_with_date = (
+        "one two three four five six seven eight nine (1922) eleven twelve "
+        "thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
+    )
+    body_16_plus_cite = f"{sixteen} [@S1, p. 12]."
+    body_20_plus_cite = f"{twenty_with_date} [@S1, p. 12]."
+
+    # Case A: Scheme states citations count (no word band); brief has band 18-22 + do not count.
+    scheme_path.write_text("In-text citations count.\n", encoding="utf-8")
+    assert assignment_requirements(seq)["exclude_in_text_citations"] is False
+    assert document_word_band(seq)["exclude_in_text_citations"] is False
+    assert word_rules_for(seq, {})["exclude_in_text_citations"] is False
+
+    # 16 prose + [@S1, p. 12] ("Smith, 2020, p. 12" = 4 words) = 20 words -> inside 18-22.
+    assert draft_word_count(seq, body_16_plus_cite) == 20
+    assert first_draft_below_minimum(seq, body_16_plus_cite) is None
+    assert _gate_map(evaluate_gates(seq, _pack(body_16_plus_cite)))["word-band"]["passed"] is True
+    val_a_ok = inspect_pack(seq, _pack(body_16_plus_cite))
+    assert val_a_ok["word_count"]["counted"] == 20
+    assert val_a_ok["word_count"]["inside"] is True
+
+    # 20 prose + [@S1, p. 12] = 24 words -> outside 18-22.
+    assert draft_word_count(seq, body_20_plus_cite) == 24
+    g_a_over = _gate_map(evaluate_gates(seq, _pack(body_20_plus_cite)))["word-band"]
+    assert g_a_over["passed"] is False
+    assert "24 counted, 18–22" in g_a_over["reason"]
+    val_a_over = inspect_pack(seq, _pack(body_20_plus_cite))
+    assert val_a_over["word_count"]["counted"] == 24
+    assert val_a_over["word_count"]["inside"] is False
+
+    # Pack word_rules with min/max only (no explicit exclude_in_text_citations) still follows scheme.
+    g_pack_no_flag = _gate_map(
+        evaluate_gates(seq, _pack(body_20_plus_cite, {"min": 18, "max": 22}))
+    )["word-band"]
+    assert g_pack_no_flag["passed"] is False
+    assert "24 counted, 18–22" in g_pack_no_flag["reason"]
+
+    # Case B: Scheme states citations do NOT count (no band); brief states band 18-22 + count.
+    brief_path.write_text("Write 20 words.\nIn-text citations count.\n", encoding="utf-8")
+    scheme_path.write_text("In-text citations do not count.\n", encoding="utf-8")
+    assert assignment_requirements(seq)["exclude_in_text_citations"] is True
+    assert document_word_band(seq)["exclude_in_text_citations"] is True
+    assert word_rules_for(seq, {})["exclude_in_text_citations"] is True
+
+    assert draft_word_count(seq, body_20_plus_cite) == 20
+    assert _gate_map(evaluate_gates(seq, _pack(body_20_plus_cite)))["word-band"]["passed"] is True
+    val_b_ok = inspect_pack(seq, _pack(body_20_plus_cite))
+    assert val_b_ok["word_count"]["counted"] == 20
+    assert val_b_ok["word_count"]["inside"] is True
+
+    assert draft_word_count(seq, body_16_plus_cite) == 16
+    below_b = first_draft_below_minimum(seq, body_16_plus_cite)
+    assert below_b is not None and below_b["counted"] == 16
+    g_b_short = _gate_map(evaluate_gates(seq, _pack(body_16_plus_cite)))["word-band"]
+    assert g_b_short["passed"] is False
+    assert "16 counted, 18–22" in g_b_short["reason"]
+    val_b_short = inspect_pack(seq, _pack(body_16_plus_cite))
+    assert val_b_short["word_count"]["counted"] == 16
+    assert val_b_short["word_count"]["inside"] is False
+
+    # Case C: Scheme states word band ONLY; brief states different band + exclude rule.
+    scheme_path.write_text("Word count: 20 words.\n", encoding="utf-8")
+    brief_path.write_text("Word count: 50 words.\nIn-text citations do not count.\n", encoding="utf-8")
+    assert assignment_requirements(seq)["exclude_in_text_citations"] is True
+    band_c = document_word_band(seq)
+    assert (band_c["min"], band_c["max"]) == (18, 22)
+    assert band_c["exclude_in_text_citations"] is True
+    assert _gate_map(evaluate_gates(seq, _pack(body_20_plus_cite)))["word-band"]["passed"] is True
+    val_c = inspect_pack(seq, _pack(body_20_plus_cite))
+    assert (val_c["word_count"]["low"], val_c["word_count"]["high"]) == (18, 22)
+    assert val_c["word_count"]["counted"] == 20
+    assert val_c["word_count"]["inside"] is True
+
+    # Case D: Inline Mark scheme block inside brief.md overrides brief body citation rule.
+    scheme_path.unlink()
+    brief_path.write_text(
+        "Write 20 words.\nIn-text citations do not count.\n"
+        "Topic: Maritime chokepoints and port bottlenecks across winter corridors.\n\n"
+        "## Mark scheme\n"
+        "70-100: First. In-text citations count.\n",
+        encoding="utf-8",
+    )
+    assert assignment_requirements(seq)["exclude_in_text_citations"] is False
+    assert document_word_band(seq)["exclude_in_text_citations"] is False
+    assert word_rules_for(seq, {})["exclude_in_text_citations"] is False
+    assert draft_word_count(seq, body_16_plus_cite) == 20
+    assert _gate_map(evaluate_gates(seq, _pack(body_16_plus_cite)))["word-band"]["passed"] is True
+    assert _gate_map(evaluate_gates(seq, _pack(body_20_plus_cite)))["word-band"]["passed"] is False
+    val_d = inspect_pack(seq, _pack(body_20_plus_cite))
+    assert val_d["word_count"]["counted"] == 24
+    assert val_d["word_count"]["inside"] is False
+
+
+def test_first_draft_word_count_is_exact_for_markers_without_editing(workspace: Path) -> None:
+    """First-draft word counts render source markers accurately without mutating prose."""
+    from essay_writer.specialists.writer import (
+        draft_word_count,
+        first_draft_below_minimum,
+    )
+    from essay_writer.stage_state import _note_path, _pointer_path, blank_pointer
+    from essay_writer.word import write_first_draft_word
+
+    seq, _srcs = _setup_pack_seq(
+        workspace,
+        sources_spec=[
+            {
+                "id": "src-1",
+                "short_id": "S1",
+                "origin": "upload",
+                "locator": "uploads/MOD1004AA/smith.pdf",
+                "author": "Smith, J.",
+                "year": "2020",
+                "title": "Chokepoints",
+                "quote": "The Strait handles flows.",
+                "pdf_pages": ["12"],
+            },
+            {
+                "id": "src-2",
+                "short_id": "S2",
+                "origin": "upload",
+                "locator": "uploads/MOD1004AA/alden.md",
+                "author": "Alden, A. and Marlow, B.",
+                "year": "2012",
+                "title": "Corridors",
+                "quote": "Corridors adapt slowly.",
+            },
+        ],
+        brief_text="Write 20 words.\nIn-text citations count.\n",
+        dig_gather={"exhausted": True, "count": 2},
+    )
+    entries_path = work_dir(seq) / "sources.json"
+    entries_data = json.loads(entries_path.read_text(encoding="utf-8"))
+    entries_data["entries"][1]["in_text"] = "(Alden and Marlow, 2012)"
+    entries_path.write_text(json.dumps(entries_data, indent=2), encoding="utf-8")
+
+    thirteen = "one two three four five six seven eight nine ten eleven twelve thirteen"
+    fourteen = f"{thirteen} fourteen"
+    twelve = "one two three four five six seven eight nine ten eleven twelve"
+
+    # 14 prose + [@S1, p. 12] ("Smith, 2020, p. 12" = 4 words) -> 18 exact words (raw is 17).
+    bracket_draft = f"{fourteen} [@S1, p. 12]."
+    assert draft_word_count(seq, bracket_draft) == 18
+    assert first_draft_below_minimum(seq, bracket_draft) is None
+    finished_bracket = finish_first_draft(seq, bracket_draft)
+    assert finished_bracket["ready"] is True
+    assert finished_bracket["text"] == bracket_draft
+
+    # Narrative multi-author @S2 ("Alden and Marlow (2012)" = 4 words) + 14 prose -> 18 exact words.
+    narrative_draft = f"@S2 show {thirteen}."
+    assert draft_word_count(seq, narrative_draft) == 18
+    assert first_draft_below_minimum(seq, narrative_draft) is None
+    finished_narrative = finish_first_draft(seq, narrative_draft)
+    assert finished_narrative["ready"] is True
+    assert finished_narrative["text"] == narrative_draft
+
+    # Multi-source bracket [@S1; @S2] ("Smith, 2020; Alden and Marlow, 2012" = 6 words) + 12 -> 18.
+    multi_draft = f"{twelve} [@S1; @S2]."
+    assert draft_word_count(seq, multi_draft) == 18
+    assert first_draft_below_minimum(seq, multi_draft) is None
+
+    # Markdown headings are excluded like record_from_pack / Gate 8.
+    headed_draft = f"# Introduction\n\n{fourteen} [@S1, p. 12]."
+    assert draft_word_count(seq, headed_draft) == 18
+
+    # When citations do not count: markers count 0, while ordinary (1922) stays counted.
+    brief_path = essay_dir("MOD1004AA") / "brief.md"
+    brief_path.write_text("Write 20 words.\nIn-text citations do not count.\n", encoding="utf-8")
+    seventeen = f"{fourteen} fifteen sixteen seventeen"
+    short_exc = f"{seventeen} [@S1, p. 12]."
+    assert draft_word_count(seq, short_exc) == 17
+    below_exc = first_draft_below_minimum(seq, short_exc)
+    assert below_exc is not None and below_exc["counted"] == 17
+    finished_short = finish_first_draft(seq, short_exc)
+    assert finished_short["ready"] is False
+    assert finished_short["text"] == short_exc
+
+    eighteen_with_date = f"{fourteen} (1922) sixteen seventeen eighteen [@S1]."
+    assert draft_word_count(seq, eighteen_with_date) == 18
+    assert first_draft_below_minimum(seq, eighteen_with_date) is None
+
+    # No word band: write_first_draft_word still computes exact marker word count without editing text.
+    brief_path.unlink()
+    note = _note_path(seq, "5")
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_text(f"# Stage 5\nStatus: final\n\n## Final look\n\n{bracket_draft}\n", encoding="utf-8")
+    pointer = blank_pointer()
+    pointer["saved"] = ["5"]
+    _pointer_path(seq).write_text(json.dumps(pointer), encoding="utf-8")
+    written = write_first_draft_word(seq)
+    assert written["wrote"] is True, written
+    assert written["counted_words"] == 18
+
+
+def test_leftover_helpers_and_duplicate_citation_patterns_removed() -> None:
+    import inspect
+
+    from essay_writer import assignment_gate, cite_fit, draft_record, essay_cites
+
+    for name in ("_CITATIONS_COUNT", "_CITATIONS_EXCLUDE", "_exclude_citations_from_text"):
+        assert not hasattr(assignment_gate, name), name
+    for name in ("_attach", "_shared_short_form", "_plan", "_SENTENCE"):
+        assert not hasattr(essay_cites, name), name
+    for name in ("_subject_hole", "_PREP_BEFORE_NAME", "strip_withheld"):
+        assert not hasattr(cite_fit, name), name
+    assert not hasattr(draft_record, "_prepared_short_pool")
+    assert list(inspect.signature(draft_record.render_marker_text).parameters) == ["text", "sources"]

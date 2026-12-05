@@ -695,8 +695,7 @@ def write_first_draft_word(essay_id: str) -> dict[str, object]:
     A missing, broken, or short draft writes nothing. An existing file is left as it is.
     """
     from essay_writer.paths import work_dir
-    from essay_writer.specialists.writer import draft_word_count
-    from essay_writer.textutil import count_words
+    from essay_writer.specialists.writer import draft_word_count, exact_draft_word_count
 
     text = intact_saved_first_draft(essay_id)
     target = work_dir(essay_id) / "output" / f"{essay_id}.docx"
@@ -737,7 +736,7 @@ def write_first_draft_word(essay_id: str) -> dict[str, object]:
     save_docx(target, document)
     counted = draft_word_count(essay_id, text)
     if counted is None:
-        counted = count_words(text, exclude_citations=False)
+        counted = exact_draft_word_count(essay_id, text)
     return {"wrote": True, "path": relative(target), "counted_words": counted}
 
 

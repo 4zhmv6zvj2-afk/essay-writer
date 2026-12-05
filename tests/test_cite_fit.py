@@ -1,7 +1,7 @@
 """Body-cite gate. Stable ids: AC1–AC5.
 
-AC1: a gathered citation stays in the stored draft. A citation that names no
-gathered source is left out of the body and the reference list.
+AC1: a gathered citation stays on the record. A citation that names no
+gathered source is held for a student ask without editing the draft text.
 AC2: a gathered citation stays without waiting for a yes.
 AC3: after the student rejects a cite, that cite stays out. A gathered
 replacement stays.
@@ -107,7 +107,7 @@ def _refs(sources: list) -> str:
 
 
 def test_ac1_a_gathered_cite_stays_and_an_ungathered_cite_stays_out(workspace):
-    """AC1. Peng is gathered, so the save keeps it. Nobody is not gathered, so it stays out."""
+    """AC1. Peng is gathered, so it is kept. Nobody is not gathered, so it is held without editing text."""
     seq = open_sequence()
     _plant(seq)
     _walk(seq, "5", stage3=STUDENT)

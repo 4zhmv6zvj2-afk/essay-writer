@@ -15,7 +15,11 @@ import re
 from typing import Any
 
 from essay_writer import textutil as essay_textutil
-from essay_writer.assignment_gate import assignment_gate, mark_scheme_text
+from essay_writer.assignment_gate import (
+    assignment_gate,
+    assignment_requirements,
+    mark_scheme_text,
+)
 from essay_writer.cite_fit import BODY_CITE_STAGES
 from essay_writer.confirm import refuse
 from essay_writer.diary import layout_for
@@ -64,9 +68,19 @@ def document_word_band(essay_id: str) -> dict[str, Any]:
     """Word band the documents state. The mark scheme wins. Nothing is invented."""
 
     scheme = word_band_from_brief_text(mark_scheme_text(essay_id))
-    if scheme:
-        return scheme
-    return word_band_from_brief_text(essay_textutil.module_brief_text(essay_id))
+    band = (
+        dict(scheme)
+        if scheme
+        else word_band_from_brief_text(essay_textutil.module_brief_text(essay_id))
+    )
+    if not band:
+        return band
+    req_exclude = assignment_requirements(essay_id).get("exclude_in_text_citations")
+    if isinstance(req_exclude, bool):
+        band["exclude_in_text_citations"] = req_exclude
+    else:
+        band.pop("exclude_in_text_citations", None)
+    return band
 
 
 _SENT_SPLIT = re.compile(r"(?<=[.!?])\s+")
@@ -412,6 +426,34 @@ def recover_short_word_band(essay_id: str, pack: dict[str, Any]) -> dict[str, An
     return _shortfall(filled if added else pack, low, min(split_now, token_now))
 
 
+def _draft_exclude_citations(essay_id: str) -> bool:
+    req_exclude = assignment_requirements(essay_id).get("exclude_in_text_citations")
+    if isinstance(req_exclude, bool):
+        return req_exclude
+    band = document_word_band(essay_id)
+    if isinstance(band, dict) and "exclude_in_text_citations" in band:
+        return bool(band["exclude_in_text_citations"])
+    return False
+
+
+def exact_draft_word_count(essay_id: str, text: str) -> int:
+    """Exact word count for a draft, counting markers as their rendered citations."""
+    from essay_writer.draft_record import (
+        count_record_words,
+        record_from_pack,
+        resolve_saved_sources,
+    )
+    from essay_writer.writer_markers import has_markers
+
+    body = text or ""
+    exclude = _draft_exclude_citations(essay_id)
+    if has_markers(body):
+        saved_sources = resolve_saved_sources(essay_id, None)
+        record = record_from_pack(None, body)
+        return count_record_words(record, saved_sources, exclude_citations=exclude)
+    return count_words(body, exclude_citations=exclude)
+
+
 def draft_word_count(essay_id: str, text: str) -> int | None:
     """Counted words of a first draft when the brief states a word band."""
     from essay_writer.rewrite_baseline import band_edges
@@ -420,7 +462,7 @@ def draft_word_count(essay_id: str, text: str) -> int | None:
     low, high = band_edges(band)
     if low is None or high is None:
         return None
-    return count_words(text or "", exclude_citations=bool(band.get("exclude_in_text_citations")))
+    return exact_draft_word_count(essay_id, text)
 
 
 def first_draft_below_minimum(essay_id: str, text: str) -> dict[str, Any] | None:
@@ -434,7 +476,7 @@ def first_draft_below_minimum(essay_id: str, text: str) -> dict[str, Any] | None
     low, high = band_edges(band)
     if low is None or high is None:
         return None
-    counted = count_words(text or "", exclude_citations=bool(band.get("exclude_in_text_citations")))
+    counted = exact_draft_word_count(essay_id, text)
     if counted >= low:
         return None
     return refuse(
@@ -519,10 +561,7 @@ def _write_up_to_band(essay_id: str, text: str) -> str:
     written = _sections_to_look(written_sections)
     if not written:
         return prepared
-    counted = count_words(
-        written,
-        exclude_citations=bool(document_word_band(essay_id).get("exclude_in_text_citations")),
-    )
+    counted = exact_draft_word_count(essay_id, written)
     if low <= counted <= high:
         return written
     return prepared
@@ -694,14 +733,7 @@ def finish_first_draft(essay_id: str, text: Any) -> dict[str, Any]:
             resolve_saved_sources,
         )
 
-        band = document_word_band(essay_id)
-        exclude_cites = bool(band.get("exclude_in_text_citations"))
-        if "exclude_in_text_citations" not in band:
-            from essay_writer.assignment_gate import assignment_requirements
-
-            req_exclude = assignment_requirements(essay_id).get("exclude_in_text_citations")
-            if isinstance(req_exclude, bool):
-                exclude_cites = req_exclude
+        exclude_cites = _draft_exclude_citations(essay_id)
         saved_sources = resolve_saved_sources(essay_id, None)
         record = record_from_pack(None, prose)
         cite_check = check_record_citations(

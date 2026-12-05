@@ -4,8 +4,8 @@ AC1: a failed swap leaves a gap and asks the student; the rejected cite is not
      put back by a pack snapshot restore.
 AC2: a body that still carries a withheld cite (an earlier note, or a restored
      snapshot) does not clear the withhold, so the next stage does not re-land it.
-AC3: the Word door drops a rejected paper from the body and the reference list
-     even when the exact token was never recorded as withheld.
+AC3: the Word door drops a rejected paper from the reference list without
+     editing the body text, even when the exact token was never recorded as withheld.
 
 These extend ``tests/test_cite_fit.py`` AC1–AC5, which stay green.
 """

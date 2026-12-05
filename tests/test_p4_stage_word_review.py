@@ -129,7 +129,7 @@ def test_a_stripped_name_reports_the_gap_and_a_can_do_phrase_stays(workspace):
 
 
 def test_stage_5_refuses_a_draft_that_loses_its_subject(workspace):
-    """Stage 5 strips a narrative cite that was the subject and does not store the draft."""
+    """Stage 5 leaves author-year drafts unedited, refuses author-year text, and refuses unreadable fragments."""
     from test_citation_list import _plant, _source, _walk, _word_path
 
     from essay_writer.cite_fit import apply_body_cites, carry_subject_gap

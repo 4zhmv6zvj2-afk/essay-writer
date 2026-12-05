@@ -199,7 +199,7 @@ def test_an_in_text_citation_uses_the_stored_short_form(workspace):
 
 
 def test_an_unlisted_citation_is_left_out(workspace):
-    """AC-cite-id-5: An off-list citation is removed and is not saved as a used citation."""
+    """AC-cite-id-5: An off-list citation is held without editing prose and is not saved as used."""
     seq = _plant_keith()
     text = (
         f"Closure advice was not taken {KEITH_SHORT}. "

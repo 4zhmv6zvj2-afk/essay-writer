@@ -423,15 +423,15 @@ def evaluate_gates(
         resolve_saved_sources,
     )
 
-    rules = pack_data.get("word_rules") if isinstance(pack_data.get("word_rules"), dict) else {}
+    raw_pack_rules = pack_data.get("word_rules")
+    pack_rules: dict[str, Any] = raw_pack_rules if isinstance(raw_pack_rules, dict) else {}
+    rules = pack_rules
     if not rules and module:
-        from essay_writer.textutil import brief_file_word_rules
+        from essay_writer.specialists.writer import document_word_band
 
-        rules = brief_file_word_rules(essay_id)
+        rules = document_word_band(essay_id)
     low, high = _band_edges(rules) if isinstance(rules, dict) and rules else (None, None)
-    exclude_cites = (
-        _exclude_in_text_citations(essay_id, rules) if isinstance(rules, dict) else False
-    )
+    exclude_cites = _exclude_in_text_citations(essay_id, pack_rules)
     record = record_from_pack(pack_data if pack_sent else None, body)
     saved_sources = resolve_saved_sources(
         essay_id,

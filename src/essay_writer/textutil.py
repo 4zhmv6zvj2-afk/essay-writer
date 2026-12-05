@@ -75,6 +75,17 @@ _CITATIONS_EXCLUDE = re.compile(
 )
 
 
+def citations_excluded_from_text(text: str) -> bool | None:
+    """Whether text states that in-text citations are excluded (True) or counted (False)."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    if _CITATIONS_COUNT.search(text):
+        return False
+    if _CITATIONS_EXCLUDE.search(text):
+        return True
+    return None
+
+
 def _count_token(token: str) -> int:
     return int(token.replace(",", ""))
 
@@ -271,10 +282,9 @@ def word_band_from_brief_text(text: str) -> dict[str, Any]:
     )
     if not rules:
         return rules
-    if _CITATIONS_COUNT.search(text):
-        rules["exclude_in_text_citations"] = False
-    elif _CITATIONS_EXCLUDE.search(text):
-        rules["exclude_in_text_citations"] = True
+    exclude = citations_excluded_from_text(text)
+    if exclude is not None:
+        rules["exclude_in_text_citations"] = exclude
     return rules
 
 
@@ -372,7 +382,7 @@ def word_rules_for(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
     stated = document_word_band(essay_id)
     if stated:
         rules = dict(stated)
-        if "exclude_in_text_citations" not in rules and isinstance(req_exclude, bool):
+        if isinstance(req_exclude, bool):
             rules["exclude_in_text_citations"] = req_exclude
         override = pack.get("word_rules")
         if (
@@ -388,7 +398,7 @@ def word_rules_for(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
         module in MODULE_EXAMPLES or module in BRIEF_WORD_RULES
     ):
         base.update(BRIEF_WORD_RULES.get(module, {}))
-    if isinstance(req_exclude, bool) and "exclude_in_text_citations" not in base:
+    if isinstance(req_exclude, bool):
         base["exclude_in_text_citations"] = req_exclude
     override = pack.get("word_rules")
     if isinstance(override, dict):

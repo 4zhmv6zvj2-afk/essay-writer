@@ -94,7 +94,7 @@ def test_word_count_outside_the_brief_band_is_not_written(workspace):
 
 
 def test_withheld_cite_leaves_the_body_and_the_reference_list(workspace):
-    """A cite the gate already withheld is not printed in Word."""
+    """A cite the gate already withheld leaves the reference list while section prose stays untouched."""
     _brief(
         "Genre: report\n"
         "Assignment title: Individual report\n"
