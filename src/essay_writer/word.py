@@ -697,14 +697,24 @@ def intact_saved_first_draft(essay_id: str) -> str | None:
     return look
 
 
-def write_first_draft_word(essay_id: str) -> dict[str, object]:
-    """Write the first-draft Word file from the intact saved draft.
+def _cover_counted_words(docx_bytes: bytes) -> int:
+    """Read the Counted words cover line written by render_word."""
+    for paragraph in Document(io.BytesIO(docx_bytes)).paragraphs:
+        text = paragraph.text.strip()
+        if text.startswith("Counted words:"):
+            tail = text.split(":", 1)[1].strip()
+            if tail.isdigit():
+                return int(tail)
+    return 0
 
-    The paragraphs are that saved text. A later rewrite is not read.
-    A missing, broken, or short draft writes nothing. An existing file is left as it is.
+
+def write_first_draft_word(essay_id: str) -> dict[str, object]:
+    """Write the first-draft Word file and draft record from the intact saved draft.
+
+    A later rewrite is not read. A missing, broken, or short draft writes nothing.
+    An existing file is left as it is.
     """
-    from essay_writer.paths import work_dir
-    from essay_writer.specialists.writer import draft_word_count, exact_draft_word_count
+    from essay_writer.draft_record import record_from_pack, resolve_saved_sources
 
     text = intact_saved_first_draft(essay_id)
     target = work_dir(essay_id) / "output" / f"{essay_id}.docx"
@@ -712,41 +722,25 @@ def write_first_draft_word(essay_id: str) -> dict[str, object]:
         return {"wrote": False, "path": "", "reason": "not-intact"}
     if target.is_file():
         return {"wrote": False, "path": relative(target), "reason": "already-saved"}
-    refuse_repo_write(target)
-    document = Document()
-    _style_document(document, essay_id)
-    if not _footer_has_page(document):
-        raise EmptyFooter()
-    opening = ""
-    for line in text.splitlines():
-        flat = _flat_title(line)
-        if flat:
-            opening = flat
-            break
-    document.core_properties.title = document_title(
-        "",
-        str(essay_id),
-        target.stem,
-        opening=opening,
-        fallback=str(essay_id) or target.stem,
-    )
-    document.core_properties.author = ""
-    document.core_properties.last_modified_by = ""
-    for line in text.splitlines():
-        cleaned = line.strip()
-        if not cleaned:
-            continue
-        match = _HASH_HEADING.match(cleaned)
-        if match:
-            level = min(len(match.group(1)), 3)
-            _add_heading(document, match.group(2).strip(), level=level, clean=False)
-            continue
-        _paragraph(document, cleaned, clean=False)
-    save_docx(target, document)
-    counted = draft_word_count(essay_id, text)
-    if counted is None:
-        counted = exact_draft_word_count(essay_id, text)
-    return {"wrote": True, "path": relative(target), "counted_words": counted}
+    draft = record_from_pack(None, text)
+    sources = resolve_saved_sources(essay_id, None)
+    requirements = assignment_requirements(essay_id)
+    try:
+        docx_bytes = save_draft_word_pair(essay_id, draft, sources, requirements)
+    except ValueError as exc:
+        reason = str(exc).strip() or "invalid-draft"
+        return {"wrote": False, "path": "", "reason": reason}
+    except EmptyFooter:
+        return {
+            "wrote": False,
+            "path": "",
+            "reason": "The page number is missing. An empty footer is refused.",
+        }
+    return {
+        "wrote": True,
+        "path": relative(target),
+        "counted_words": _cover_counted_words(docx_bytes),
+    }
 
 
 def _reviewer_holds_word(
