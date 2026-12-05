@@ -18,7 +18,6 @@ from essay_writer import safe_url
 from essay_writer.cite_fit import (
     apply_body_cites,
     same_idea,
-    strip_token,
     withhold_body_cites,
 )
 from essay_writer.cite_open import cite_look, page_span_printed
@@ -178,19 +177,23 @@ def test_same_idea_needs_most_claim_words_not_half():
     assert same_idea(sentence, supported) is True
 
 
-def test_withheld_page_cite_is_removed_from_the_returned_text(workspace):
-    """strip_token and withhold_body_cites leave draft prose untouched."""
+def test_withheld_page_cite_stays_unchanged_in_the_returned_text(workspace):
+    """apply_body_cites and withhold_body_cites leave draft prose untouched."""
     from essay_writer.cite_fit import _write_record
 
     page_text = "The claim (Peng, 2018, p. 12) stands."
-    assert strip_token(page_text, "peng, 2018") == page_text
     et_al_text = "Peng et al. (2018) found the same."
-    assert strip_token(et_al_text, "peng, 2018") == et_al_text
     seq = open_sequence()
     _write_record(seq, {"ok": [], "rejected": [], "withheld": ["peng, 2018"]})
     applied = apply_body_cites(seq, "5", page_text)
     assert applied["text"] == page_text
     assert applied["applied"] is False
+    applied_et_al = apply_body_cites(seq, "5", et_al_text)
+    assert applied_et_al["text"] == et_al_text
+    assert applied_et_al["applied"] is True
+    assert applied_et_al["held"] == [
+        {"token": "peng et al., 2018", "reason": "claim-fit", "label": "peng et al. (2018)"}
+    ]
     _kept, sections = withhold_body_cites(
         seq,
         [],

@@ -31,7 +31,7 @@ from test_word_references_4a import (
 
 import essay_writer.shells as shells
 from essay_writer.build_office import stage_launch
-from essay_writer.cite_fit import strip_token
+from essay_writer.cite_fit import apply_body_cites
 from essay_writer.context_fit import MODEL_LINE, student_review_text
 from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.dig import _save_lookup_abstracts, _save_lookup_pdfs
@@ -206,17 +206,16 @@ def test_student_files_from_the_same_path_stay_plain(workspace):
 
 
 def test_a_draft_missing_an_author_name_is_not_finished(workspace):
-    """AC-draft-1: strip_token stops editing text, while unreadable fragments remain refused."""
-    stripped = strip_token("Burg (2007) is different in kind.", "burg, 2007")
-    counted = strip_token(
-        "For the allocation question, Burg (2007) counts the wetland's future water interest as a claim.",
-        "burg, 2007",
+    """AC-draft-1: apply_body_cites leaves draft text unchanged, while unreadable fragments remain refused."""
+    seq = open_sequence()
+    _walk(seq, "4b")
+    _plant_brief(seq)
+    first = "Burg (2007) is different in kind."
+    second = (
+        "For the allocation question, Burg (2007) counts the wetland's future water interest as a claim."
     )
-    assert stripped == "Burg (2007) is different in kind."
-    assert (
-        counted
-        == "For the allocation question, Burg (2007) counts the wetland's future water interest as a claim."
-    )
+    assert apply_body_cites(seq, "5", first)["text"] == first
+    assert apply_body_cites(seq, "5", second)["text"] == second
     assert first_draft_unreadable(BROKEN) is not None
     assert (
         first_draft_unreadable("Privacy risk reduces willingness to disclose personal data.")
@@ -233,9 +232,6 @@ def test_a_draft_missing_an_author_name_is_not_finished(workspace):
         is None
     )
 
-    seq = open_sequence()
-    _walk(seq, "4b")
-    _plant_brief(seq)
     held = essay_stage(seq, "5", "draft", BROKEN)
     assert held["ok"] is False, held
     assert held["stored"] is False

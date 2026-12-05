@@ -13,7 +13,7 @@ from helpers import TOPIC, card_digest_for, open_sequence, write_upload
 
 import essay_writer
 from essay_writer.assignment_gate import assignment_requirements
-from essay_writer.cite_fit import strip_token
+from essay_writer.cite_fit import apply_body_cites
 from essay_writer.cite_open import page_printed_for_id
 from essay_writer.draft_record import (
     check_record_citations,
@@ -21,7 +21,6 @@ from essay_writer.draft_record import (
     draft_refusals,
     record_from_pack,
 )
-from essay_writer.essay_cites import fit_essay_cites
 from essay_writer.gates import evaluate_gates
 from essay_writer.invent import file_sha256
 from essay_writer.model_contract import StripReport
@@ -29,7 +28,7 @@ from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.specialists.writer import finish_first_draft
 from essay_writer.state import load_state, save_state
-from essay_writer.validate import inspect_pack
+from essay_writer.validate import essay_pack_validate, inspect_pack
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "tests" / "fixtures" / "runs"
@@ -748,13 +747,12 @@ def test_exact_word_band_follows_requirements_record_and_stop_editing(workspace:
     g_inc = _gate_map(evaluate_gates(seq_exc, pack_inc))
     assert g_inc["word-band"]["passed"] is True, g_inc["word-band"]
 
-    # fit_essay_cites and strip_token never edit text.
+    # finish_first_draft and apply_body_cites never edit draft text.
     sample = "Trade shifted after (Smith, 2020) and nobody changed (Nobody, 1999)."
-    assert fit_essay_cites(seq_exc, sample) == sample
-    assert strip_token(sample, "nobody, 1999") == sample
+    assert apply_body_cites(seq_exc, "5", sample)["text"] == sample
+    assert finish_first_draft(seq_exc, sample)["text"] == sample
     wrapped = StripReport(sample, (), False)
-    assert fit_essay_cites(seq_exc, wrapped) == sample
-    assert strip_token(wrapped, "smith, 2020") is wrapped
+    assert finish_first_draft(seq_exc, wrapped)["text"] == sample
 
 
 def test_version_unchanged_from_base() -> None:
@@ -1018,14 +1016,15 @@ def test_first_draft_word_count_is_exact_for_markers_without_editing(workspace: 
 def test_leftover_helpers_and_duplicate_citation_patterns_removed() -> None:
     import inspect
 
-    from essay_writer import assignment_gate, cite_fit, draft_record, essay_cites
+    from essay_writer import assignment_gate, cite_fit, draft_record, essay_cites, textutil
 
     for name in ("_CITATIONS_COUNT", "_CITATIONS_EXCLUDE", "_exclude_citations_from_text"):
         assert not hasattr(assignment_gate, name), name
-    for name in ("_attach", "_shared_short_form", "_plan", "_SENTENCE"):
+    for name in ("_attach", "_shared_short_form", "_plan", "_SENTENCE", "fit_essay_cites"):
         assert not hasattr(essay_cites, name), name
-    for name in ("_subject_hole", "_PREP_BEFORE_NAME", "strip_withheld"):
+    for name in ("_subject_hole", "_PREP_BEFORE_NAME", "strip_withheld", "strip_token"):
         assert not hasattr(cite_fit, name), name
+    assert not hasattr(textutil, "brief_file_word_rules")
     assert not hasattr(draft_record, "_prepared_short_pool")
     assert list(inspect.signature(draft_record.render_marker_text).parameters) == ["text", "sources"]
 
@@ -1371,3 +1370,201 @@ def test_scheme_with_both_band_and_citation_rule_overrides_brief_and_pack(
     assert v_c_over["word_count"]["counted"] == 24
     assert (v_c_over["word_count"]["low"], v_c_over["word_count"]["high"]) == (18, 22)
     assert v_c_over["word_count"]["inside"] is False
+
+
+def test_document_band_with_silent_citation_flag_and_pack_rules(workspace: Path) -> None:
+    """When documents state a band without a citation-count flag, document band stays and only boolean pack flag applies."""
+    from essay_writer.specialists.writer import (
+        document_word_band,
+        draft_word_count,
+        first_draft_below_minimum,
+    )
+    from essay_writer.textutil import word_rules_for
+
+    src_spec = [
+        {
+            "id": "src-1",
+            "short_id": "S1",
+            "origin": "upload",
+            "locator": "uploads/MOD1004AA/smith.pdf",
+            "author": "Smith, J.",
+            "year": "2020",
+            "title": "Chokepoints",
+            "quote": "The Strait handles flows.",
+            "pdf_pages": ["12"],
+        }
+    ]
+    seq, research_srcs = _setup_pack_seq(
+        workspace,
+        sources_spec=src_spec,
+        brief_text="Write 20 words.\n",
+        dig_gather={"exhausted": True, "count": 1},
+    )
+
+    def _pack(body_text: str, word_rules: dict | None = None) -> dict:
+        pack = {
+            "essay_id": seq,
+            "title": "Silent citation flag",
+            "referencing": "harvard",
+            "assessment": "Individual report",
+            "conclusion": "open",
+            "sections": [{"heading": "Introduction", "paragraphs": [body_text]}],
+            "sources": research_srcs,
+        }
+        if word_rules is not None:
+            pack["word_rules"] = word_rules
+        return pack
+
+    sixteen = (
+        "one two three four five six seven eight nine ten eleven twelve "
+        "thirteen fourteen fifteen sixteen"
+    )
+    twenty_with_date = (
+        "one two three four five six seven eight nine (1922) eleven twelve "
+        "thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
+    )
+    body_16_plus_cite = f"{sixteen} [@S1, p. 12]."
+    body_20_plus_cite = f"{twenty_with_date} [@S1, p. 12]."
+
+    req = assignment_requirements(seq)
+    assert req["exclude_in_text_citations"] is None
+    assert req["word_band"]["min"] == 18
+    assert req["word_band"]["max"] == 22
+    assert "exclude_in_text_citations" not in req["word_band"]
+    assert document_word_band(seq) == req["word_band"]
+
+    # First-draft count defaults to including citations when no flag is stated.
+    assert draft_word_count(seq, body_16_plus_cite) == 20
+    assert first_draft_below_minimum(seq, body_16_plus_cite) is None
+
+    # Pack sets exclude=True and disagrees on min/max: document band 18-22 stays, pack True applies.
+    pack_exc_rules = {"min": 10, "max": 10, "exclude_in_text_citations": True}
+    assert word_rules_for(seq, {"word_rules": pack_exc_rules})["exclude_in_text_citations"] is True
+    g_exc_pass = _gate_map(evaluate_gates(seq, _pack(body_20_plus_cite, pack_exc_rules)))["word-band"]
+    assert g_exc_pass["passed"] is True, g_exc_pass
+    assert "18–22" in g_exc_pass["reason"]
+    v_exc_pass = inspect_pack(seq, _pack(body_20_plus_cite, pack_exc_rules))
+    assert v_exc_pass["word_count"]["counted"] == 20
+    assert (v_exc_pass["word_count"]["low"], v_exc_pass["word_count"]["high"]) == (18, 22)
+    assert v_exc_pass["word_count"]["inside"] is True
+    ev_exc_pass = essay_pack_validate(seq, _pack(body_20_plus_cite, pack_exc_rules), "draft")
+    assert ev_exc_pass["word_count"]["counted"] == 20
+    assert ev_exc_pass["word_count"]["inside"] is True
+
+    g_exc_fail = _gate_map(evaluate_gates(seq, _pack(body_16_plus_cite, pack_exc_rules)))["word-band"]
+    assert g_exc_fail["passed"] is False
+    assert "16 counted, 18–22" in g_exc_fail["reason"]
+    v_exc_fail = inspect_pack(seq, _pack(body_16_plus_cite, pack_exc_rules))
+    assert v_exc_fail["word_count"]["counted"] == 16
+    assert (v_exc_fail["word_count"]["low"], v_exc_fail["word_count"]["high"]) == (18, 22)
+    assert v_exc_fail["word_count"]["inside"] is False
+
+    # Pack sets exclude=False and disagrees on min/max: document band 18-22 stays, pack False applies.
+    pack_inc_rules = {"min": 10, "max": 10, "exclude_in_text_citations": False}
+    assert word_rules_for(seq, {"word_rules": pack_inc_rules})["exclude_in_text_citations"] is False
+    g_inc_pass = _gate_map(evaluate_gates(seq, _pack(body_16_plus_cite, pack_inc_rules)))["word-band"]
+    assert g_inc_pass["passed"] is True, g_inc_pass
+    assert "18–22" in g_inc_pass["reason"]
+    v_inc_pass = inspect_pack(seq, _pack(body_16_plus_cite, pack_inc_rules))
+    assert v_inc_pass["word_count"]["counted"] == 20
+    assert (v_inc_pass["word_count"]["low"], v_inc_pass["word_count"]["high"]) == (18, 22)
+    assert v_inc_pass["word_count"]["inside"] is True
+
+    g_inc_fail = _gate_map(evaluate_gates(seq, _pack(body_20_plus_cite, pack_inc_rules)))["word-band"]
+    assert g_inc_fail["passed"] is False
+    assert "24 counted, 18–22" in g_inc_fail["reason"]
+    v_inc_fail = inspect_pack(seq, _pack(body_20_plus_cite, pack_inc_rules))
+    assert v_inc_fail["word_count"]["counted"] == 24
+    assert (v_inc_fail["word_count"]["low"], v_inc_fail["word_count"]["high"]) == (18, 22)
+    assert v_inc_fail["word_count"]["inside"] is False
+
+    # Pack omits flag OR sends non-bool ("false"): neither applies; document band stays and citations count.
+    for silent_rules in (
+        {"min": 10, "max": 10},
+        {"min": 10, "max": 10, "exclude_in_text_citations": "false"},
+    ):
+        resolved = word_rules_for(seq, {"word_rules": silent_rules})
+        assert not resolved.get("exclude_in_text_citations"), (silent_rules, resolved)
+        g_def_pass = _gate_map(evaluate_gates(seq, _pack(body_16_plus_cite, silent_rules)))["word-band"]
+        assert g_def_pass["passed"] is True, (silent_rules, g_def_pass)
+        assert "18–22" in g_def_pass["reason"]
+        v_def_pass = inspect_pack(seq, _pack(body_16_plus_cite, silent_rules))
+        assert v_def_pass["word_count"]["counted"] == 20, silent_rules
+        assert (v_def_pass["word_count"]["low"], v_def_pass["word_count"]["high"]) == (18, 22)
+        assert v_def_pass["word_count"]["inside"] is True
+
+        g_def_fail = _gate_map(evaluate_gates(seq, _pack(body_20_plus_cite, silent_rules)))["word-band"]
+        assert g_def_fail["passed"] is False, (silent_rules, g_def_fail)
+        assert "24 counted, 18–22" in g_def_fail["reason"]
+        v_def_fail = inspect_pack(seq, _pack(body_20_plus_cite, silent_rules))
+        assert v_def_fail["word_count"]["counted"] == 24, silent_rules
+        assert v_def_fail["word_count"]["inside"] is False
+
+
+def test_pack_validate_refuses_ungathered_hard_author_year_without_citation_list(
+    workspace: Path,
+) -> None:
+    """Shipped essay_pack_validate refuses hard ungathered author-year cites when no citation list is written."""
+    write_upload(workspace)
+    seq = open_sequence()
+    src = {
+        "id": "src-1",
+        "origin": "upload",
+        "locator": "uploads/MOD1004AA/smith.md",
+        "author": "Smith, J.",
+        "year": "2020",
+        "title": "Chokepoints and crude",
+        "quote": "The Strait handles a large share of flows.",
+    }
+    draft_res = essay_research_summary(seq, TOPIC, "draft", [src])
+    assert draft_res.get("ok") is True, draft_res
+    confirm_res = essay_research_summary(
+        seq,
+        TOPIC,
+        "confirm",
+        [src],
+        cardDigest=card_digest_for(seq, "essay.research.summary"),
+    )
+    assert confirm_res.get("stored") is True, confirm_res
+
+    def _pack(body_text: str) -> dict:
+        return {
+            "essay_id": seq,
+            "title": "Chokepoints",
+            "referencing": "harvard",
+            "assessment": "Individual report",
+            "conclusion": "open",
+            "sections": [{"heading": "Introduction", "paragraphs": [body_text]}],
+            "sources": [src],
+        }
+
+    # Hard ungathered author-year forms must be refused via both inspect_pack and essay_pack_validate.
+    for body_text, expected_token in (
+        ("The Strait handles a large share of flows (Patel, 2019).", "patel, 2019"),
+        ("Patel et al. (2019) report steady flows through the strait.", "patel et al., 2019"),
+        ("Dr Patel (2019) describes steady flows through the strait.", "dr patel, 2019"),
+    ):
+        inspected = inspect_pack(seq, _pack(body_text))
+        assert inspected["passed"] is False, (body_text, inspected)
+        invent_blockers = [b for b in inspected["blockers"] if b["code"] == "invent-forbid"]
+        assert invent_blockers, (body_text, inspected["blockers"])
+        assert expected_token in invent_blockers[0]["reason"]
+
+        validated = essay_pack_validate(seq, _pack(body_text), "draft")
+        assert validated["ok"] is False, (body_text, validated)
+        assert validated["passed"] is False, (body_text, validated)
+        assert validated["refused"] == "invent-forbid", (body_text, validated)
+        assert validated["invent_forbid"] == "refuse", (body_text, validated)
+        assert expected_token in validated["reason"], (body_text, validated)
+
+    # Soft lone-name narrative mention is not hard-refused, and gathered Smith (2020) passes and counts as used.
+    soft_and_gathered = (
+        "The Strait handles a large share of flows (Smith, 2020). "
+        "Patel (2019) notes one corridor."
+    )
+    inspected_ok = inspect_pack(seq, _pack(soft_and_gathered))
+    assert inspected_ok["passed"] is True, inspected_ok
+    assert not any(n["code"] == "unused-source" for n in inspected_ok["notes"]), inspected_ok["notes"]
+    validated_ok = essay_pack_validate(seq, _pack(soft_and_gathered), "draft")
+    assert validated_ok["ok"] is True, validated_ok
+    assert validated_ok["passed"] is True, validated_ok

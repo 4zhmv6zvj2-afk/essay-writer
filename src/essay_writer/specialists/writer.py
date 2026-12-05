@@ -651,16 +651,14 @@ def _bare_verb_line(text: str) -> bool:
 
 
 def first_draft_unreadable(text: Any) -> dict[str, Any] | None:
-    """Refuse a first draft a citation removal left unreadable.
+    """Refuse an unreadable first draft.
 
     A doubled comma, a full stop glued to a comma, a sentence or line that
-    starts with the verb the author name used to govern, a verb left after a
-    prepositional opening, a modal left after a preposition, or a verb left
-    after a conjunction with no subject are not readable English. A cite
-    removal that leaves a subject gap is not readable either. That gap is
-    carried on the text from the strip, through the essay-cite fit and any
-    later plain-string rewrite, and this check reads it. The verb list is
-    not the only gate. A readable sentence is left alone.
+    starts with a bare verb with no subject, a verb left after a prepositional
+    opening, a modal left after a preposition, or a verb left after a
+    conjunction with no subject are not readable English. A carried
+    ``subject_gap`` flag is not readable either. A readable sentence is left
+    alone.
     """
     from essay_writer.model_contract import StripReport
 
@@ -694,19 +692,15 @@ def finish_first_draft(essay_id: str, text: Any) -> dict[str, Any]:
 
     A draft already at or above the minimum is left as written. When gathered
     claims can carry the length, the returned text is inside the band. A draft
-    that is still short is not the finished first draft. A draft a citation
-    removal left unreadable is not saved and is not treated as inside the band.
-    The essay cites relevant works up to its own count, which is not the
-    length of the citation list.
+    that is still short is not the finished first draft. An unreadable draft is
+    not saved and is not treated as inside the band. The essay cites relevant
+    works up to its own count, which is not the length of the citation list.
     """
     from essay_writer.cite_fit import carry_subject_gap
-    from essay_writer.essay_cites import fit_essay_cites
     from essay_writer.model_contract import StripReport, prose_of
     from essay_writer.rewrite_baseline import band_edges
 
     gap = isinstance(text, StripReport) and text.subject_gap
-    if isinstance(text, (str, StripReport)) and prose_of(text).strip():
-        text = fit_essay_cites(essay_id, text)
     text = carry_subject_gap(text, gap)
     broken = first_draft_unreadable(text)
     prose = prose_of(text)

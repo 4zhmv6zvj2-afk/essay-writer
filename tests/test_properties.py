@@ -15,8 +15,8 @@ Invariant map:
 - a repeated record does not add a work, and order does not change the count
 - a Harvard line keeps author, year, title quotes, and italics
 - et al. starts at the fourth author
-- a parenthetical cite is removed and the sentence stays
-- a narrative cite that was the subject is an unreadable draft
+- a parenthetical cite stays intact and readable in the body-cite gate
+- a narrative cite stays intact in the body-cite gate, and a carried subject gap is unreadable
 - a doubled comma is an unreadable draft, and a plain sentence is not
 - a Word title is at most 255 characters and is never the opening paragraph
 """
@@ -31,7 +31,7 @@ from typing import Any
 import pytest
 from helpers import open_sequence
 
-from essay_writer.cite_fit import strip_token
+from essay_writer.cite_fit import apply_body_cites, carry_subject_gap
 from essay_writer.essay_cites import essay_cite_bounds
 from essay_writer.harvard_4a import harvard_4a_line, harvard_4a_parts, in_text_uses_et_al
 from essay_writer.paths import essay_dir
@@ -496,8 +496,10 @@ def test_et_al_starts_at_the_fourth_author() -> None:
     check(draw, holds)
 
 
-def test_a_parenthetical_cite_is_removed_and_the_sentence_stays() -> None:
-    """strip_token stops editing text and returns every input sentence unchanged."""
+def test_a_parenthetical_cite_stays_intact_in_the_body_gate(workspace) -> None:
+    """apply_body_cites stops editing text and returns every input sentence unchanged."""
+    del workspace
+    seq = open_sequence()
 
     def draw(rng: Draw) -> list[str]:
         return [
@@ -510,13 +512,15 @@ def test_a_parenthetical_cite_is_removed_and_the_sentence_stays() -> None:
     def holds(parts: list[str]) -> bool:
         name, year, lead, tail = parts
         original = f"{lead} ({name}, {year}) {tail}."
-        return strip_token(original, f"{name}, {year}") == original
+        return apply_body_cites(seq, "5", original)["text"] == original
 
     check(draw, holds)
 
 
-def test_a_narrative_cite_that_was_the_subject_is_unreadable() -> None:
-    """strip_token returns the narrative cite unchanged and does not mark a subject gap."""
+def test_a_narrative_cite_stays_intact_and_carried_gap_is_unreadable(workspace) -> None:
+    """apply_body_cites returns the narrative cite unchanged and a carried gap is unreadable."""
+    del workspace
+    seq = open_sequence()
 
     def draw(rng: Draw) -> list[str]:
         return [
@@ -527,7 +531,11 @@ def test_a_narrative_cite_that_was_the_subject_is_unreadable() -> None:
     def holds(parts: list[str]) -> bool:
         name, year = parts
         original = f"{name} ({year}) shows the port."
-        return strip_token(original, f"{name}, {year}") == original and first_draft_unreadable(original) is None
+        return (
+            apply_body_cites(seq, "5", original)["text"] == original
+            and first_draft_unreadable(original) is None
+            and first_draft_unreadable(carry_subject_gap(original, True)) is not None
+        )
 
     check(draw, holds)
 

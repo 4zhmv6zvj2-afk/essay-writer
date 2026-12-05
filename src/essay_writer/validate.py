@@ -32,6 +32,7 @@ from essay_writer.student_voice import speak
 from essay_writer.textutil import (
     align_in_text_cites,
     check_genre,
+    citation_records,
     citation_tokens,
     complete_citation_sources,
     figure_source_line,
@@ -618,9 +619,19 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
     used_sources = {id(by_short_id[ident]) for ident in used_markers if ident in by_short_id}
     if not written_sources and not cite_check["has_markers"]:
         for section in clean_sections:
-            for token in citation_tokens(section["body"]):
-                if token_allowed(token, forms):
-                    used.add(token)
+            for cite_record in citation_records(section["body"]):
+                if token_allowed(cite_record.token, forms):
+                    used.add(cite_record.token)
+                elif cite_record.hard:
+                    blockers.append(
+                        {
+                            "code": "invent-forbid",
+                            "reason": (
+                                f"In-text citation {cite_record.token!r} is not one of the gathered sources. "
+                                "Omit it, or gather the source first."
+                            ),
+                        }
+                    )
     for source in sources:
         if id(source) in used_sources:
             continue

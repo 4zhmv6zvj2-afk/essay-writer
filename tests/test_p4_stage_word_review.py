@@ -8,7 +8,7 @@ from docx import Document
 from helpers import open_sequence
 from test_first_draft_word import _first_draft_word, _note_path, _save_intact
 
-from essay_writer.cite_fit import strip_token
+from essay_writer.cite_fit import apply_body_cites
 from essay_writer.context_fit import MODEL_LINE, student_review_text
 from essay_writer.harvard_ref_check import compliance_misses
 from essay_writer.late_chain import _write_comments
@@ -112,20 +112,21 @@ def test_a_name_only_markdown_is_not_a_critical_note(workspace):
     assert workspace is not None
 
 
-def test_a_stripped_name_reports_the_gap_and_a_can_do_phrase_stays(workspace):
-    """strip_token stops editing text and returns drafts untouched."""
-    del workspace
+def test_body_cite_gate_leaves_draft_intact_and_readable(workspace):
+    """apply_body_cites leaves draft text untouched and readable."""
+    seq = open_sequence()
     samples = (
-        ("Earlier work by Ada (2020) found the same pattern.", "ada, 2020"),
-        ("The count from Ada (2020) stays in the table.", "ada, 2020"),
-        ("Ada (2020) and Jones (2021) argue for the same limit.", "ada, 2020"),
-        ("A can-do attitude (Ada, 2020) keeps the work moving.", "ada, 2020"),
+        "Earlier work by Ada (2020) found the same pattern.",
+        "The count from Ada (2020) stays in the table.",
+        "Ada (2020) and Jones (2021) argue for the same limit.",
+        "A can-do attitude (Ada, 2020) keeps the work moving.",
     )
-    for raw, token in samples:
-        kept = strip_token(raw, token)
+    for raw in samples:
+        kept = apply_body_cites(seq, "5", raw)["text"]
         assert kept == raw
         assert first_draft_unreadable(kept) is None
     assert first_draft_unreadable("A can-do attitude keeps the work moving.") is None
+    assert workspace is not None
 
 
 def test_stage_5_refuses_a_draft_that_loses_its_subject(workspace):

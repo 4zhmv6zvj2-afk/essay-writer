@@ -172,14 +172,3 @@ def cited_source_ids(text: str, sources: list[dict[str, Any]]) -> list[str]:
         seen.add(ident)
         found.append(ident)
     return found
-
-
-def fit_essay_cites(essay_id: str, text: Any) -> Any:
-    """Return the draft text unchanged without adding or removing citations."""
-    del essay_id
-    from essay_writer.cite_fit import carry_subject_gap
-    from essay_writer.model_contract import StripReport
-
-    if isinstance(text, StripReport):
-        return carry_subject_gap(text.text, text.subject_gap)
-    return text if isinstance(text, str) else ""

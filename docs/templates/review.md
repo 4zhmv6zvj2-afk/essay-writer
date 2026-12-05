@@ -22,7 +22,7 @@ For editing habits when the brief does not name a module writing guide, use `doc
 
 ## Word count
 
-- [ ] Body word count sits in the **band** named in the brief for this module (and any `word_rules` on the pack).
+- [ ] Body word count sits in the **band** named in the brief for this module (or any `word_rules` on the pack when the documents state no band).
 - [ ] If the brief says whether in-text Harvard citations count toward the band, the count follows that rule.
 - [ ] If count is outside the band, a person has acknowledged it on the pack before Word confirm — the door does not waive the band by itself (`docs/workflow.md`).
 

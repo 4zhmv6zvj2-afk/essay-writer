@@ -76,11 +76,11 @@ class StageDraft:
 
 @dataclass(frozen=True)
 class StripReport:
-    """Cleaned sentence, the spans removed, and whether the sentence still reads.
+    """Draft text wrapper carrying ``removed`` spans and ``subject_gap`` across checks.
 
     This is not a ``str``. Callers that store or join the sentence use
-    ``text``. ``subject_gap`` is true when a removed narrative cite was the
-    subject or the name.
+    ``text``. ``subject_gap`` is true when an upstream check flagged a missing
+    subject.
     """
 
     text: str

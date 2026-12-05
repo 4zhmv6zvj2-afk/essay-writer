@@ -312,12 +312,6 @@ def _subject_gap_of(*values: object) -> bool:
     return any(bool(getattr(value, "subject_gap", False)) for value in values)
 
 
-def strip_token(text: str | StripReport, token: str) -> str | StripReport:
-    """Return the draft text unchanged without stripping citations."""
-    del token
-    return text
-
-
 def _ask_sentence(labels: list[str]) -> str | None:
     if not labels:
         return None
