@@ -196,6 +196,7 @@ The where column is a file name. The test owns the codes.
 | stage | Ask, then edit from the answers, before this Word save. | refuse | The reason sentence names the next step. | word.py |
 | footer | The page number is missing. An empty footer is refused. | refuse | Add the page number, then save the Word file again. | word.py |
 | eqr | (built at the door) | refuse | The reason sentence names the next step. | word.py |
+| render-word | (built at the door) | refuse | The reason sentence names the next step. | word.py |
 | empty-references | The References section has no entries. Add reference lines before this step can close. | refuse | The reason sentence names the next step. | word_references.py |
 | references-cites | (built at the door) | refuse | The reason sentence names the next step. | word_references.py |
 | smaller-questions | A missing or refused smaller-question list leaves the confirmed question. | fallback | The gather continues with the confirmed question. | tests/test_source_floor.py |
