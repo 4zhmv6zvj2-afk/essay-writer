@@ -211,6 +211,23 @@ def test_render_word_refuses_unknown_sources_and_unreadable_markers() -> None:
         render_word(bad_head, sources, req)
 
 
+def test_render_word_refuses_two_rows_sharing_one_canonical_source_id() -> None:
+    sources = _synth_sources()
+    req = {"module": "SYN6004AA"}
+    both = {"title": "D", "sections": [{"heading": "B", "paragraphs": ["[@S1] and [@S2]."]}]}
+    shared = [sources[0], {**sources[1], "source_id": sources[0]["source_id"]}]
+    with pytest.raises(ValueError):
+        render_word(both, shared, req)
+    one = {"title": "D", "sections": [{"heading": "B", "paragraphs": ["[@S1]."]}]}
+    with pytest.raises(ValueError):
+        render_word(one, shared, req)  # refused even when only one of the pair is cited
+    same_short = [sources[0], {**sources[1], "short_id": "S1"}]
+    with pytest.raises(ValueError):
+        render_word(one, same_short, req)  # existing same-short_id refusal still holds
+    self_named = [{**sources[0], "short_id": "S1", "source_id": "S1"}, sources[1]]
+    assert render_word(one, self_named, req)[:2] == b"PK"
+
+
 @pytest.mark.parametrize("brief", ("okavango-brief-v1", "synth-mark-brief-v1"))
 def test_render_word_on_recorded_briefs_and_step1_comparison(
     tmp_path: Path, workspace: Path, brief: str

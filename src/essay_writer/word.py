@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -1133,6 +1134,7 @@ def _prepare_render_sources(
     prepared: list[dict[str, Any]] = []
     by_lookup: dict[str, dict[str, Any]] = {}
     dups: set[str] = set()
+    canons: set[str] = set()
     for src in sources:
         if not isinstance(src, Mapping):
             raise ValueError("Each source must be an object.")
@@ -1140,6 +1142,9 @@ def _prepare_render_sources(
         short_id = _clean_text(row.get("short_id"))
         canon = _clean_text(row.get("source_id")) or _clean_text(row.get("id")) or short_id
         if canon:
+            if canon in canons:
+                raise ValueError(f"{canon}: two sources share one source id.")
+            canons.add(canon)
             row["source_id"] = canon
         prepared.append(row)
         key = short_id or canon
@@ -1332,3 +1337,48 @@ def render_word(
     buffer = io.BytesIO()
     document.save(buffer)
     return buffer.getvalue()
+
+
+def commit_draft_word_pair(
+    draft_path: Path,
+    word_path: Path,
+    draft: Mapping[str, Any],
+    sources: Sequence[Mapping[str, Any]],
+    requirements: Mapping[str, Any],
+) -> bytes:
+    """Publish draft.json and its .docx together. A failed save restores the first file."""
+    draft_path, word_path = Path(draft_path), Path(word_path)
+    refuse_repo_write(draft_path)
+    refuse_repo_write(word_path)
+    docx_bytes = render_word(draft, sources, requirements)
+    draft_bytes = (json.dumps(dict(draft), ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    for parent in (draft_path.parent, word_path.parent):
+        if not parent.is_dir():
+            raise FileNotFoundError(parent)
+    previous = draft_path.read_bytes() if draft_path.is_file() else None
+    replace_bytes(draft_path, draft_bytes)
+    try:
+        replace_bytes(word_path, docx_bytes)
+    except BaseException:
+        if previous is None:
+            draft_path.unlink(missing_ok=True)
+        else:
+            replace_bytes(draft_path, previous)
+        raise
+    return docx_bytes
+
+
+def save_draft_word_pair(
+    essay_id: str,
+    draft: Mapping[str, Any],
+    sources: Sequence[Mapping[str, Any]],
+    requirements: Mapping[str, Any],
+) -> bytes:
+    """Save draft.json and output/<essay_id>.docx in the work folder as one pair."""
+    folder = work_dir(essay_id)
+    draft_path = folder / "draft.json"
+    word_path = folder / "output" / f"{essay_id}.docx"
+    refuse_repo_write(draft_path)
+    refuse_repo_write(word_path)
+    word_path.parent.mkdir(exist_ok=True)
+    return commit_draft_word_pair(draft_path, word_path, draft, sources, requirements)
