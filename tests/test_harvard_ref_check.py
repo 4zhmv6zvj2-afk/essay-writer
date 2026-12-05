@@ -910,3 +910,38 @@ def test_harvard_check_refuses_a_plain_book_title(tmp_path):
     misses = compliance_misses(path, [book])
     assert [item["code"] for item in misses] == ["title-italic"]
     assert "Port economics" in misses[0]["detail"]
+
+
+def test_harvard_check_accepts_structured_author_order_and_refuses_surname_stub(tmp_path):
+    """Structured author order passes; a surname-only line for the same source fails."""
+    source = {
+        "id": "alden",
+        "author": "Alden, R. and Marlow, M.",
+        "authors": [
+            {"family": "Alden", "given": "R."},
+            {"family": "Marlow", "given": "M."},
+        ],
+        "year": "2012",
+        "title": "alden",
+    }
+    body = "Night traffic stayed outside the marked limit (Alden and Marlow, 2012)."
+    structured_line = "R. Alden and M. Marlow (2012) alden."
+    ok_path = tmp_path / "structured-authors.docx"
+    _save(
+        ok_path,
+        body,
+        structured_line,
+        parts=[("R. Alden and M. Marlow (2012) ", False), ("alden", True), (".", False)],
+    )
+    assert compliance_misses(ok_path, [source]) == []
+
+    stub_line = "Alden (2012) alden."
+    stub_path = tmp_path / "structured-stub.docx"
+    _save(
+        stub_path,
+        body,
+        stub_line,
+        parts=[("Alden (2012) ", False), ("alden", True), (".", False)],
+    )
+    misses = compliance_misses(stub_path, [source])
+    assert [item["code"] for item in misses] == ["author"]
