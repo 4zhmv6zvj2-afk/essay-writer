@@ -227,22 +227,21 @@ def record_from_pack(
         if isinstance(raw_title, str):
             title = raw_title.strip()
     if isinstance(body, str) and body.strip():
-        blocks = [block.strip() for block in re.split(r"\n\s*\n", body.strip()) if block.strip()]
+        lines = [line.strip() for line in body.splitlines() if line.strip()]
         sections: list[dict[str, Any]] = []
         heading = ""
         paragraphs: list[str] = []
         started = False
-        for block in blocks:
-            if "\n" not in block:
-                match = _HEADING_LINE.fullmatch(block)
-                if match is not None:
-                    if started:
-                        sections.append({"heading": heading, "paragraphs": paragraphs})
-                    heading = match.group(1).strip()
-                    paragraphs = []
-                    started = True
-                    continue
-            paragraphs.append(block)
+        for line in lines:
+            match = _HEADING_LINE.fullmatch(line)
+            if match is not None:
+                if started:
+                    sections.append({"heading": heading, "paragraphs": paragraphs})
+                heading = match.group(1).strip()
+                paragraphs = []
+                started = True
+                continue
+            paragraphs.append(line)
             started = True
         if started:
             sections.append({"heading": heading, "paragraphs": paragraphs})

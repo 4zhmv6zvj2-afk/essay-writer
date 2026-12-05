@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from docx import Document
-from helpers import open_sequence, picked, write_proof
+from helpers import docx_citation_fields, open_sequence, picked, write_proof
 from test_student_plain_close import _assert_plain, _close_pack, _final_file
 from test_word_references_4a import JONES_LINE, MODULE, QIN_LINE, _plant_stage10_pack
 
@@ -206,9 +206,14 @@ def test_first_draft_uses_the_list_citation(workspace):
     stored = essay_review(seq, "6", "PASS", "confirm")
     assert stored["stored"] is True, stored
     text = _docx_text(_word_path(seq))
-    assert "[@S1]" in text
-    assert "[@S2]" in text
+    assert "(Smith, 2020)" in text
+    assert "(Alden and Marlow, 2012)" in text
+    assert "[@S1]" not in text
+    assert "[@S2]" not in text
     assert "Nobody" not in text
+    fields = docx_citation_fields(_word_path(seq))
+    assert [sid for field in fields for sid, _page in field["items"]] == ["smith", "alden"]
+    assert [field["visible"] for field in fields] == ["(Smith, 2020)", "(Alden and Marlow, 2012)"]
     write_proof("citation-list-stored-draft.txt", look + "\n")
     write_proof("citation-list-word-extract.txt", text + "\n")
     assert workspace is not None

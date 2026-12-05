@@ -436,8 +436,14 @@ def _source_misses(paragraph, source: dict[str, object]) -> list[dict[str, str]]
     label = surname(author) or "this source"
     if year:
         label = f"{label} ({year})"
+    from essay_writer.harvard import _list_author
+
     text = paragraph.text or ""
-    if author and _norm_name(author) not in _norm_name(text):
+    listed_author = _list_author(source)
+    accepted_authors = tuple(item for item in (author, listed_author) if item)
+    if accepted_authors and not any(
+        _norm_name(item) in _norm_name(text) for item in accepted_authors
+    ):
         misses.append(
             {
                 "code": "author",

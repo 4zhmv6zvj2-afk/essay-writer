@@ -186,7 +186,11 @@ def essay_review(
         from essay_writer.textutil import citation_tokens
         from essay_writer.writer_markers import has_markers
 
-        if not citation_tokens(opened_text) and not has_markers(opened_text):
+        if (
+            not citation_tokens(opened_text)
+            and not has_markers(opened_text)
+            and not opened.get("has_citation_fields")
+        ):
             return refuse(
                 "review",
                 "The opened Word file has no citations. Nothing was recorded.",

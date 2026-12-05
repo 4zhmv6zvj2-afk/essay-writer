@@ -398,3 +398,40 @@ def recorded_marker_draft(brief: str) -> dict[str, object]:
     if heading or paragraphs:
         sections.append({"heading": heading, "paragraphs": paragraphs})
     return {"title": "Recorded draft", "sections": sections}
+
+
+def docx_citation_fields(path) -> list[dict]:
+    """Extract Word CITATION fields (items and visible text) from a .docx file."""
+    import re
+
+    from docx import Document
+    from docx.oxml.ns import qn
+
+    arg_re = re.compile(r'"((?:[^"\\]|\\.)*)"')
+    out: list[dict] = []
+    for para in Document(str(path)).paragraphs:
+        instr: list[str] = []
+        vis: list[str] = []
+        state = 0
+        for run in para._p.findall(qn("w:r")):
+            fc = run.find(qn("w:fldChar"))
+            if fc is not None:
+                kind = fc.get(qn("w:fldCharType"))
+                if kind == "begin":
+                    instr, vis, state = [], [], 1
+                elif kind == "separate" and state == 1:
+                    state = 2
+                elif kind == "end" and state:
+                    txt = "".join(instr)
+                    if "CITATION" in txt:
+                        args = [m.group(1).replace('\\"', '"') for m in arg_re.finditer(txt)]
+                        items = [(args[k], args[k + 1]) for k in range(0, len(args), 2)]
+                        out.append({"instruction": txt, "items": items, "visible": "".join(vis)})
+                    state = 0
+            elif state == 1:
+                el = run.find(qn("w:instrText"))
+                if el is not None and el.text:
+                    instr.append(el.text)
+            elif state == 2:
+                vis.extend(t.text for t in run.findall(qn("w:t")) if t.text)
+    return out

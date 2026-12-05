@@ -10,7 +10,7 @@ import inspect
 from pathlib import Path
 
 from docx import Document
-from helpers import open_sequence, picked, write_proof
+from helpers import docx_citation_fields, open_sequence, picked, write_proof
 from test_student_plain_close import _assert_plain, _close_pack, _final_file
 from test_word_references_4a import JONES_LINE, MODULE, QIN_LINE, _plant_stage10_pack
 
@@ -29,7 +29,7 @@ from essay_writer.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
 from essay_writer.textutil import in_text_forms, token_allowed
 from essay_writer.word_references import stage10_reference_block
-from essay_writer.writer_markers import extract_markers, has_markers
+from essay_writer.writer_markers import has_markers
 from essay_writer.writing_basics import STAGE_ORDER
 
 REPO = Path(__file__).resolve().parents[1]
@@ -229,7 +229,18 @@ def test_reviewer_pass_writes_the_first_draft_word_with_citations(workspace):
     text = _docx_text(_word_path(seq))
     for citation in MARKER_KEPT:
         assert citation in look
-        assert citation in text
+        assert citation not in text
+    for rendered in KEPT:
+        assert rendered in text
+    fields = docx_citation_fields(_word_path(seq))
+    assert [sid for field in fields for sid, _page in field["items"]] == [
+        "alden",
+        "pell",
+        "keel",
+        "lumen",
+        "pellmarlow",
+    ]
+    assert [field["visible"] for field in fields] == list(KEPT)
     assert "Nobody" not in text
     assert (
         stored.get("next") == "The first-draft Word file is saved from the draft that was reviewed."
@@ -244,7 +255,12 @@ def test_stage9_does_not_refuse_a_file_that_kept_its_citations(workspace):
     seq, _look, _saved = _save_draft()
     _pass_writes_word(seq)
     opened = _docx_text(_word_path(seq))
-    assert has_markers(opened)
+    assert not has_markers(opened)
+    for rendered in KEPT:
+        assert rendered in opened
+    fields = docx_citation_fields(_word_path(seq))
+    marker_ids = [sid for field in fields for sid, _page in field["items"]]
+    assert marker_ids == ["alden", "pell", "keel", "lumen", "pellmarlow"]
     review = essay_review(seq, "9", "PASS", "draft")
     assert review.get("reason") != NO_CITATIONS
     assert review["ok"] is True, review
@@ -252,7 +268,6 @@ def test_stage9_does_not_refuse_a_file_that_kept_its_citations(workspace):
     assert stored.get("reason") != NO_CITATIONS
     assert stored["ok"] is True, stored
     assert stored["stored"] is True, stored
-    marker_ids = [ident for _s, _e, ids in extract_markers(opened)[0] for ident in ids]
     payload = (
         f"ok: {review['ok']}\n"
         f"stored_draft: {review.get('stored')}\n"
@@ -384,9 +399,16 @@ def test_student_files_stay_plain_and_lookup_fields_stay(workspace):
     assert "Critical note" not in text
     assert "Critical note" not in str(stored.get("next") or "")
     _assert_plain(text, str(stored.get("next") or ""), str(stored.get("findings") or ""))
-    first = text.splitlines()[0]
-    assert first.startswith("Closure advice for Glasswater night traffic")
-    assert "[@S1]" in first
+    lines = [line for line in text.splitlines() if line.strip()]
+    assert lines[0].startswith("Counted words:")
+    first = next(
+        line for line in lines if line.startswith("Closure advice for Glasswater night traffic")
+    )
+    assert "(Alden and Marlow, 2012)" in first
+    assert "[@S1]" not in first
+    fields = docx_citation_fields(_word_path(seq))
+    assert fields[0]["items"] == [("alden", "")]
+    assert fields[0]["visible"] == "(Alden and Marlow, 2012)"
     write_proof("cite-keep-word-first-line.txt", first + "\n")
 
     pdf_rows = _save_lookup_pdfs(

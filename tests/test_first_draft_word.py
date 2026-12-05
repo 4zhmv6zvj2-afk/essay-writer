@@ -600,3 +600,46 @@ def test_write_first_draft_word_render_failures_write_neither_file(workspace, mo
     assert not (work_dir(no_footer) / "draft.json").exists()
     assert not (work_dir(no_footer) / "output" / f"{no_footer}.docx").exists()
     assert workspace is not None
+
+
+def test_single_newline_lines_stay_separate_and_stage9_sees_citation_fields(workspace):
+    """Single newlines stay separate paragraphs and stage 9 accepts Word CITATION fields."""
+    seq = open_sequence()
+    _plant_saved_look(
+        seq,
+        "First line stays on its own.\nSecond line cites an undated source [@S1].\nThird line closes.",
+    )
+    entries = [
+        {
+            "source_id": "khan-nd",
+            "short_id": "S1",
+            "locator": f"uploads/{module_code(seq)}/khan.md",
+            "author": "Khan, A.",
+            "year": "",
+            "title": "Undated river study",
+            "in_text": "(Khan, n.d.)",
+            "reference": "Khan, A. (no date) Undated river study.",
+            "authors": [{"family": "Khan", "given": "A."}],
+        }
+    ]
+    sources_path = work_dir(seq) / "sources.json"
+    sources_path.parent.mkdir(parents=True, exist_ok=True)
+    sources_path.write_text(json.dumps({"written": True, "entries": entries}, indent=2), "utf-8")
+
+    written = write_first_draft_word(seq)
+    assert written["wrote"] is True, written
+    word_path = work_dir(seq) / "output" / f"{seq}.docx"
+    lines = _lines(word_path)
+    cover_idx = next(i for i, line in enumerate(lines) if line.startswith("Counted words:"))
+    assert lines[cover_idx + 1 : cover_idx + 4] == [
+        "First line stays on its own.",
+        "Second line cites an undated source (Khan, no date).",
+        "Third line closes.",
+    ]
+
+    draft = essay_review(seq, "9", "PASS", "draft")
+    assert draft["ok"] is True, draft
+    stored = essay_review(seq, "9", "PASS", "confirm")
+    assert stored["ok"] is True, stored
+    assert stored["stored"] is True, stored
+    assert workspace is not None

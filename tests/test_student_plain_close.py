@@ -390,7 +390,10 @@ def test_a_pass_still_writes_the_saved_draft(workspace):
     assert stored["stored"] is True, stored
     path = work_dir(seq) / "output" / f"{seq}.docx"
     assert path.is_file()
-    assert _lines(path) == [line.strip() for line in look.splitlines() if line.strip()]
+    lines = _lines(path)
+    expected = [line.strip() for line in look.splitlines() if line.strip()]
+    cover_idx = next(i for i, line in enumerate(lines) if line.startswith("Counted words:"))
+    assert lines[cover_idx + 1 :] == expected
     _assert_plain(_docx_text(path), str(stored.get("next") or ""))
     assert workspace is not None
 
