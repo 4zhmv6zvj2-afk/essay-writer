@@ -266,11 +266,7 @@ def record_from_pack(
         else:
             raw_body = section.get("body")
             sec_paragraphs = (
-                [
-                    block.strip()
-                    for block in re.split(r"\n\s*\n", raw_body.strip())
-                    if block.strip()
-                ]
+                [block.strip() for block in re.split(r"\n\s*\n", raw_body.strip()) if block.strip()]
                 if isinstance(raw_body, str) and raw_body.strip()
                 else []
             )

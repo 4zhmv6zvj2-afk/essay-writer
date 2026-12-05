@@ -421,7 +421,9 @@ def test_single_change_copies_fail_and_name_exact_paragraph(workspace: Path) -> 
         encoding="utf-8",
     )
     valid_page_record = copy.deepcopy(record)
-    target_heading, target_para_no, target_para = _find_paragraph_with_marker(valid_page_record, "S1")
+    target_heading, target_para_no, target_para = _find_paragraph_with_marker(
+        valid_page_record, "S1"
+    )
     for sec in valid_page_record["sections"]:
         if sec["heading"] == target_heading and "S1" in sec["paragraphs"][target_para_no - 1]:
             old = sec["paragraphs"][target_para_no - 1]
@@ -432,9 +434,7 @@ def test_single_change_copies_fail_and_name_exact_paragraph(workspace: Path) -> 
     p_snippet = _extract_snippet(target_para)
     pack_p23 = _make_marker_pack(valid_page_record, eid, research_sources)
     assert _gate_map(evaluate_gates(eid, pack_p23))["citations"]["passed"] is True
-    assert not any(
-        b["code"] == "invent-forbid" for b in inspect_pack(eid, pack_p23)["blockers"]
-    )
+    assert not any(b["code"] == "invent-forbid" for b in inspect_pack(eid, pack_p23)["blockers"])
 
     bad_page_record = copy.deepcopy(valid_page_record)
     for sec in bad_page_record["sections"]:
@@ -584,7 +584,10 @@ def test_unknown_duplicate_and_broken_markers_refused() -> None:
     assert any(i["kind"] == "unknown-source" and "[@S9]" in i["reason"] for i in unk["issues"])
 
     for broken in ("[@S2", "@S2a", "[see @S2]", "[@S2, chap. 1]", "[@S2;]"):
-        rec_broken = {"title": "T", "sections": [{"heading": "Intro", "paragraphs": [f"A {broken} B"]}]}
+        rec_broken = {
+            "title": "T",
+            "sections": [{"heading": "Intro", "paragraphs": [f"A {broken} B"]}],
+        }
         res = check_record_citations(rec_broken, sources, check_floor=False, check_cap=False)
         assert res["ok"] is False
         assert any(i["kind"] == "broken" and broken in i["reason"] for i in res["issues"])
@@ -719,7 +722,9 @@ def test_exact_word_band_follows_requirements_record_and_stop_editing(workspace:
     srcs_pdf = [
         dict(srcs_exc[0], locator="uploads/MOD1004AA/smith.pdf", short_id="S1"),
     ]
-    entries = json.loads((work_dir(seq_exc) / "sources.json").read_text(encoding="utf-8"))["entries"]
+    entries = json.loads((work_dir(seq_exc) / "sources.json").read_text(encoding="utf-8"))[
+        "entries"
+    ]
     entries[0]["locator"] = "uploads/MOD1004AA/smith.pdf"
     (work_dir(seq_exc) / "sources.json").write_text(
         json.dumps({"written": True, "entries": entries}, indent=2),
@@ -731,7 +736,9 @@ def test_exact_word_band_follows_requirements_record_and_stop_editing(workspace:
 
     sixteen = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen"
     body_inc_20 = f"{sixteen} [@S1, p. 12]."
-    rec_inc = record_from_pack({"title": "T", "sections": [{"heading": "Intro", "paragraphs": [body_inc_20]}]})
+    rec_inc = record_from_pack(
+        {"title": "T", "sections": [{"heading": "Intro", "paragraphs": [body_inc_20]}]}
+    )
     assert count_record_words(rec_inc, entries, exclude_citations=False) == 20
     assert count_record_words(rec_inc, entries, exclude_citations=True) == 16
 
@@ -882,7 +889,9 @@ def test_word_band_follows_requirements_record_across_all_gates(workspace: Path)
 
     # Case C: Scheme states word band ONLY; brief states different band + exclude rule.
     scheme_path.write_text("Word count: 20 words.\n", encoding="utf-8")
-    brief_path.write_text("Word count: 50 words.\nIn-text citations do not count.\n", encoding="utf-8")
+    brief_path.write_text(
+        "Word count: 50 words.\nIn-text citations do not count.\n", encoding="utf-8"
+    )
     assert assignment_requirements(seq)["exclude_in_text_citations"] is True
     band_c = document_word_band(seq)
     assert (band_c["min"], band_c["max"]) == (18, 22)
@@ -1004,7 +1013,9 @@ def test_first_draft_word_count_is_exact_for_markers_without_editing(workspace: 
     brief_path.unlink()
     note = _note_path(seq, "5")
     note.parent.mkdir(parents=True, exist_ok=True)
-    note.write_text(f"# Stage 5\nStatus: final\n\n## Final look\n\n{bracket_draft}\n", encoding="utf-8")
+    note.write_text(
+        f"# Stage 5\nStatus: final\n\n## Final look\n\n{bracket_draft}\n", encoding="utf-8"
+    )
     pointer = blank_pointer()
     pointer["saved"] = ["5"]
     _pointer_path(seq).write_text(json.dumps(pointer), encoding="utf-8")
@@ -1026,7 +1037,10 @@ def test_leftover_helpers_and_duplicate_citation_patterns_removed() -> None:
         assert not hasattr(cite_fit, name), name
     assert not hasattr(textutil, "brief_file_word_rules")
     assert not hasattr(draft_record, "_prepared_short_pool")
-    assert list(inspect.signature(draft_record.render_marker_text).parameters) == ["text", "sources"]
+    assert list(inspect.signature(draft_record.render_marker_text).parameters) == [
+        "text",
+        "sources",
+    ]
 
 
 def test_pack_word_rules_follow_requirements_record_and_fallback_when_silent(
@@ -1440,7 +1454,9 @@ def test_document_band_with_silent_citation_flag_and_pack_rules(workspace: Path)
     # Pack sets exclude=True and disagrees on min/max: document band 18-22 stays, pack True applies.
     pack_exc_rules = {"min": 10, "max": 10, "exclude_in_text_citations": True}
     assert word_rules_for(seq, {"word_rules": pack_exc_rules})["exclude_in_text_citations"] is True
-    g_exc_pass = _gate_map(evaluate_gates(seq, _pack(body_20_plus_cite, pack_exc_rules)))["word-band"]
+    g_exc_pass = _gate_map(evaluate_gates(seq, _pack(body_20_plus_cite, pack_exc_rules)))[
+        "word-band"
+    ]
     assert g_exc_pass["passed"] is True, g_exc_pass
     assert "18–22" in g_exc_pass["reason"]
     v_exc_pass = inspect_pack(seq, _pack(body_20_plus_cite, pack_exc_rules))
@@ -1451,7 +1467,9 @@ def test_document_band_with_silent_citation_flag_and_pack_rules(workspace: Path)
     assert ev_exc_pass["word_count"]["counted"] == 20
     assert ev_exc_pass["word_count"]["inside"] is True
 
-    g_exc_fail = _gate_map(evaluate_gates(seq, _pack(body_16_plus_cite, pack_exc_rules)))["word-band"]
+    g_exc_fail = _gate_map(evaluate_gates(seq, _pack(body_16_plus_cite, pack_exc_rules)))[
+        "word-band"
+    ]
     assert g_exc_fail["passed"] is False
     assert "16 counted, 18–22" in g_exc_fail["reason"]
     v_exc_fail = inspect_pack(seq, _pack(body_16_plus_cite, pack_exc_rules))
@@ -1462,7 +1480,9 @@ def test_document_band_with_silent_citation_flag_and_pack_rules(workspace: Path)
     # Pack sets exclude=False and disagrees on min/max: document band 18-22 stays, pack False applies.
     pack_inc_rules = {"min": 10, "max": 10, "exclude_in_text_citations": False}
     assert word_rules_for(seq, {"word_rules": pack_inc_rules})["exclude_in_text_citations"] is False
-    g_inc_pass = _gate_map(evaluate_gates(seq, _pack(body_16_plus_cite, pack_inc_rules)))["word-band"]
+    g_inc_pass = _gate_map(evaluate_gates(seq, _pack(body_16_plus_cite, pack_inc_rules)))[
+        "word-band"
+    ]
     assert g_inc_pass["passed"] is True, g_inc_pass
     assert "18–22" in g_inc_pass["reason"]
     v_inc_pass = inspect_pack(seq, _pack(body_16_plus_cite, pack_inc_rules))
@@ -1470,7 +1490,9 @@ def test_document_band_with_silent_citation_flag_and_pack_rules(workspace: Path)
     assert (v_inc_pass["word_count"]["low"], v_inc_pass["word_count"]["high"]) == (18, 22)
     assert v_inc_pass["word_count"]["inside"] is True
 
-    g_inc_fail = _gate_map(evaluate_gates(seq, _pack(body_20_plus_cite, pack_inc_rules)))["word-band"]
+    g_inc_fail = _gate_map(evaluate_gates(seq, _pack(body_20_plus_cite, pack_inc_rules)))[
+        "word-band"
+    ]
     assert g_inc_fail["passed"] is False
     assert "24 counted, 18–22" in g_inc_fail["reason"]
     v_inc_fail = inspect_pack(seq, _pack(body_20_plus_cite, pack_inc_rules))
@@ -1485,7 +1507,9 @@ def test_document_band_with_silent_citation_flag_and_pack_rules(workspace: Path)
     ):
         resolved = word_rules_for(seq, {"word_rules": silent_rules})
         assert not resolved.get("exclude_in_text_citations"), (silent_rules, resolved)
-        g_def_pass = _gate_map(evaluate_gates(seq, _pack(body_16_plus_cite, silent_rules)))["word-band"]
+        g_def_pass = _gate_map(evaluate_gates(seq, _pack(body_16_plus_cite, silent_rules)))[
+            "word-band"
+        ]
         assert g_def_pass["passed"] is True, (silent_rules, g_def_pass)
         assert "18–22" in g_def_pass["reason"]
         v_def_pass = inspect_pack(seq, _pack(body_16_plus_cite, silent_rules))
@@ -1493,7 +1517,9 @@ def test_document_band_with_silent_citation_flag_and_pack_rules(workspace: Path)
         assert (v_def_pass["word_count"]["low"], v_def_pass["word_count"]["high"]) == (18, 22)
         assert v_def_pass["word_count"]["inside"] is True
 
-        g_def_fail = _gate_map(evaluate_gates(seq, _pack(body_20_plus_cite, silent_rules)))["word-band"]
+        g_def_fail = _gate_map(evaluate_gates(seq, _pack(body_20_plus_cite, silent_rules)))[
+            "word-band"
+        ]
         assert g_def_fail["passed"] is False, (silent_rules, g_def_fail)
         assert "24 counted, 18–22" in g_def_fail["reason"]
         v_def_fail = inspect_pack(seq, _pack(body_20_plus_cite, silent_rules))
@@ -1559,12 +1585,13 @@ def test_pack_validate_refuses_ungathered_hard_author_year_without_citation_list
 
     # Soft lone-name narrative mention is not hard-refused, and gathered Smith (2020) passes and counts as used.
     soft_and_gathered = (
-        "The Strait handles a large share of flows (Smith, 2020). "
-        "Patel (2019) notes one corridor."
+        "The Strait handles a large share of flows (Smith, 2020). Patel (2019) notes one corridor."
     )
     inspected_ok = inspect_pack(seq, _pack(soft_and_gathered))
     assert inspected_ok["passed"] is True, inspected_ok
-    assert not any(n["code"] == "unused-source" for n in inspected_ok["notes"]), inspected_ok["notes"]
+    assert not any(n["code"] == "unused-source" for n in inspected_ok["notes"]), inspected_ok[
+        "notes"
+    ]
     validated_ok = essay_pack_validate(seq, _pack(soft_and_gathered), "draft")
     assert validated_ok["ok"] is True, validated_ok
     assert validated_ok["passed"] is True, validated_ok

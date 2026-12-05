@@ -292,9 +292,7 @@ def test_ungathered_hyphen_and_missing_references_still_hold(workspace):
         dict(_source(seq, ident, author, year), short_id=f"S{index}")
         for index, (ident, (author, year)) in enumerate(_authors().items(), start=1)
     ]
-    missing = _citation_gate(
-        seq, "A paper outside the gathered set is not used [@S99].", rows
-    )
+    missing = _citation_gate(seq, "A paper outside the gathered set is not used [@S99].", rows)
     assert missing["passed"] is False
     assert "@S99" in missing["reason"]
     kept = _citation_gate(seq, MARKER_DRAFT, rows)
@@ -365,7 +363,10 @@ def test_an_unreadable_draft_still_does_not_write_a_word_file(workspace):
     fitted = apply_body_cites(seq, "5", bare)
     assert fitted["text"] == bare
     assert fitted["subject_gap"] is False
-    assert first_draft_unreadable(carry_subject_gap(fitted["text"], True))["reason"] == UNREADABLE_DRAFT
+    assert (
+        first_draft_unreadable(carry_subject_gap(fitted["text"], True))["reason"]
+        == UNREADABLE_DRAFT
+    )
     broken = "compares the stock after the author name was removed from this sentence."
     assert first_draft_unreadable(broken) is not None
     again = essay_stage(seq, "5", "draft", broken)

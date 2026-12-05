@@ -211,9 +211,7 @@ def test_a_draft_missing_an_author_name_is_not_finished(workspace):
     _walk(seq, "4b")
     _plant_brief(seq)
     first = "Burg (2007) is different in kind."
-    second = (
-        "For the allocation question, Burg (2007) counts the wetland's future water interest as a claim."
-    )
+    second = "For the allocation question, Burg (2007) counts the wetland's future water interest as a claim."
     assert apply_body_cites(seq, "5", first)["text"] == first
     assert apply_body_cites(seq, "5", second)["text"] == second
     assert first_draft_unreadable(BROKEN) is not None

@@ -725,9 +725,7 @@ def finish_first_draft(essay_id: str, text: Any) -> dict[str, Any]:
             check_cap=True,
         )
         if cite_check["cap_exceeded"]:
-            cap_issue = next(
-                issue for issue in cite_check["issues"] if issue["kind"] == "over-cap"
-            )
+            cap_issue = next(issue for issue in cite_check["issues"] if issue["kind"] == "over-cap")
             return {
                 "ready": False,
                 "text": prose,

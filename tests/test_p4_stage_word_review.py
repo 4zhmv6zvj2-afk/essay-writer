@@ -164,7 +164,10 @@ def test_stage_5_refuses_a_draft_that_loses_its_subject(workspace):
     fitted = apply_body_cites(seq, "5", draft)
     assert fitted["text"] == draft
     assert fitted["subject_gap"] is False
-    assert first_draft_unreadable(carry_subject_gap(fitted["text"], True))["reason"] == UNREADABLE_DRAFT
+    assert (
+        first_draft_unreadable(carry_subject_gap(fitted["text"], True))["reason"]
+        == UNREADABLE_DRAFT
+    )
 
     unreadable_marker = "compares the same pattern [@S1]."
     blocked = essay_stage(seq, "5", "draft", unreadable_marker)
