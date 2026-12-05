@@ -787,6 +787,22 @@ def _reviewer_holds_word(
     return None
 
 
+def _draft_has_markers(draft: Mapping[str, Any]) -> bool:
+    """True when any section heading or paragraph carries a source marker."""
+    from essay_writer.draft_record import read_markers
+
+    for section in draft.get("sections") or ():
+        if not isinstance(section, Mapping):
+            continue
+        head = section.get("heading")
+        if isinstance(head, str) and "@S" in head and read_markers(head)[0]:
+            return True
+        for para in section.get("paragraphs") or ():
+            if isinstance(para, str) and "@S" in para and read_markers(para)[0]:
+                return True
+    return False
+
+
 @guard_damaged_records
 def essay_pack_render_word(
     essay_id: str,
@@ -1029,16 +1045,42 @@ def essay_pack_render_word(
                 {"code": "mark-fit-source", "reason": str(attempt.get("note") or "")}
             ]
     target = work_dir(essay_id) / "output" / f"{essay_id}.docx"
+    from essay_writer.draft_record import record_from_pack, resolve_saved_sources
+
+    draft_record = record_from_pack(pack)
+    use_render_word = _draft_has_markers(draft_record)
     try:
-        write_docx(essay_id, pack, report, target)
+        if use_render_word:
+            render_sources = resolve_saved_sources(
+                essay_id,
+                None if written else list(report.get("sources") or []),
+            )
+            save_draft_word_pair(
+                essay_id,
+                draft_record,
+                render_sources,
+                assignment_requirements(essay_id),
+            )
+        else:
+            write_docx(essay_id, pack, report, target)
+    except ValueError as exc:
+        reason = str(exc).strip() or "The draft record could not be rendered."
+        return refuse(
+            "render-word",
+            reason,
+            path=planned,
+            wrote=False,
+            stored=False,
+        )
     except EmptyFooter:
-        if target.is_file():
+        if not use_render_word and target.is_file():
             target.unlink()
         return refuse(
             "footer",
             "The page number is missing. An empty footer is refused.",
             path=planned,
             wrote=False,
+            stored=False,
             next="Add the page number, then save the Word file again.",
         )
     if stage in {"7", "9"}:
