@@ -369,7 +369,7 @@ def test_the_live_modules_do_not_read_the_draft_record() -> None:
         for path in root.rglob("*.py")
         if path.name != "draft_record.py" and pattern.search(path.read_text(encoding="utf-8"))
     }
-    assert hits == {"gates.py", "specialists/writer.py", "validate.py"}
+    assert hits == {"gates.py", "specialists/writer.py", "validate.py", "word.py"}
     assert "draft_record" not in (root / "harvard.py").read_text(encoding="utf-8")
 
 

@@ -1,0 +1,315 @@
+"""Tests for `essay_writer.word.render_word` against contract rules and recorded runs."""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import re
+import shutil
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import pytest
+from docx import Document
+from docx.oxml.ns import qn
+from helpers import recorded_marker_draft
+
+from essay_writer.assignment_gate import assignment_requirements
+from essay_writer.draft_record import read_markers
+from essay_writer.harvard import in_text, reference_list
+from essay_writer.word import empty_footer_refusal, render_word
+from essay_writer.word_references import styled_reference_runs
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNS = ROOT / "tests" / "fixtures" / "runs"
+FIELD_DOC = ROOT / "tests" / "fixtures" / "citation-forms" / "citation-field.docx"
+
+_SPEC = importlib.util.spec_from_file_location("rw_report", ROOT / "tools" / "citation_report.py")
+assert _SPEC is not None and _SPEC.loader is not None
+citation_report = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(citation_report)
+
+_WORD_RE = re.compile(r"[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*")
+_CITATION_ARG = re.compile(r'"((?:[^"\\]|\\.)*)"')
+_OK_REF = re.compile(r"^(.+) \((\d{4})\) '([^']+)'(.*)$")
+
+
+def _module_name(brief: str) -> str:
+    base = RUNS / brief / "Essay-writer"
+    names = sorted(p.name for p in base.iterdir() if (p / "brief.md").is_file())
+    assert len(names) == 1
+    return names[0]
+
+
+def _doc_xml(data: bytes) -> str:
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        return zf.read("word/document.xml").decode("utf-8")
+
+
+def _extract_fields(doc: Document) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for para in doc.paragraphs:
+        instr, vis, state = [], [], 0
+        for r in para._p.findall(qn("w:r")):
+            if (fc := r.find(qn("w:fldChar"))) is not None:
+                kind = fc.get(qn("w:fldCharType"))
+                if kind == "begin":
+                    instr, vis, state = [], [], 1
+                elif kind == "separate" and state == 1:
+                    state = 2
+                elif kind == "end" and state:
+                    if "CITATION" in (txt := "".join(instr)):
+                        args = [m.group(1).replace('\\"', '"') for m in _CITATION_ARG.finditer(txt)]
+                        items = [(args[k], args[k + 1]) for k in range(0, len(args), 2)]
+                        out.append({"instruction": txt, "items": items, "visible": "".join(vis)})
+                    state = 0
+            elif state == 1 and (el := r.find(qn("w:instrText"))) is not None and el.text:
+                instr.append(el.text)
+            elif state == 2:
+                vis.extend(t.text for t in r.findall(qn("w:t")) if t.text)
+    return out
+
+
+def _split_refs(doc: Document) -> tuple[list[Any], list[Any]]:
+    paras = list(doc.paragraphs)
+    idx = next(i for i, p in enumerate(paras) if p.text.strip().casefold() == "references")
+    return paras[:idx], paras[idx + 1 :]
+
+
+def _parse_ok_sources() -> list[dict[str, Any]]:
+    path = RUNS / "okavango-brief-v1/Essay-writer/PHIL5001HK/sequences/1/tracking/9.md"
+    ref_text = (
+        path.read_text("utf-8").rsplit("## Final look\n\n", 1)[1].split("\nReferences\n", 1)[1]
+    )
+    sources: list[dict[str, Any]] = []
+    for idx, raw in enumerate(ln.strip() for ln in ref_text.splitlines() if ln.strip()):
+        m = _OK_REF.match(raw)
+        assert m is not None, raw
+        author, year, title, tail = m.groups()
+        row: Any = {
+            "short_id": f"S{idx + 1}",
+            "author": author.strip(),
+            "year": year,
+            "title": title,
+        }
+        if doi := re.search(r"Available at:\s*doi:(\S+?)\.?\s*$", tail):
+            row["doi"] = doi.group(1).rstrip(".")
+        row["source_id"] = f"doi:{row['doi']}" if row.get("doi") else title
+        pre = tail.split("Available at:", 1)[0].strip().strip(",. ")
+        if italic := re.search(r"\*([^*]+)\*", pre):
+            row["container"] = italic.group(1).strip()
+            tail_str = pre[italic.end() :].strip(",. ")
+            if vol := re.match(r"^(\d+)(?:\(([^)]+)\))?(?:,\s*(.*))?$", tail_str):
+                row["volume"] = vol.group(1)
+                if vol.group(2):
+                    row["issue"] = vol.group(2)
+                rest = (vol.group(3) or "").strip()
+                if rest.startswith(("pp.", "p.")):
+                    row["pages"] = re.sub(r"^pp?\.\s*", "", rest)
+                elif rest:
+                    row["article_number"] = rest
+        sources.append(row)
+    return sources
+
+
+def _synth_sources() -> list[dict[str, Any]]:
+    path = RUNS / "synth-mark-brief-v1/Essay-writer/SYN6004AA/sequences/1/citation-list.json"
+    return [dict(e) for e in json.loads(path.read_text("utf-8"))["entries"]]
+
+
+def _recorded_inputs(
+    workspace: Path, brief: str
+) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
+    for name in ("Essay-writer", "uploads"):
+        shutil.copytree(RUNS / brief / name, workspace / name, dirs_exist_ok=True)
+    mod = _module_name(brief)
+    req = dict(assignment_requirements(f"{mod}-1"))
+    lines = (RUNS / brief / "Essay-writer" / mod / "brief.md").read_text("utf-8").splitlines()
+    mod_line = next((ln.split(":", 1)[1].strip() for ln in lines if ln.startswith("Module:")), mod)
+    req["module"] = mod_line
+    draft = dict(recorded_marker_draft(brief))
+    if brief == "okavango-brief-v1":
+        return draft, _parse_ok_sources(), req
+    draft["title"] = str(req.get("question") or mod)
+    return draft, _synth_sources(), req
+
+
+def test_render_word_single_narrative_matches_citation_field_fixture(tmp_path: Path) -> None:
+    draft = {
+        "title": "Sample Draft",
+        "sections": [{"heading": "Intro", "paragraphs": ["See @S1."]}],
+    }
+    data = render_word(draft, _synth_sources(), {"module": "SYN6004AA", "question": "Sample Draft"})
+    out = tmp_path / "out.docx"
+    out.write_bytes(data)
+    assert empty_footer_refusal(out) is None
+    assert "<w:sdt" not in _doc_xml(data)
+    assert _extract_fields(Document(io.BytesIO(data))) == _extract_fields(Document(FIELD_DOC))
+
+
+def test_render_word_page_and_multi_source_fields_and_optional_visuals() -> None:
+    sources = _synth_sources()
+    paras = ["Drivers [@S1, p. 23].", "Both [@S1, p. 5; @S2, pp. 10-12]."]
+    draft = {
+        "title": "Supply Chain Analysis",
+        "sections": [{"heading": "## Drivers", "paragraphs": paras}],
+        "figures": [{"label": "Figure 1: Driver share", "source_line": "Source: Saeed (2019)."}],
+        "tables": [{"label": "Table 1: Summary"}],
+    }
+    req = {
+        "module": "SYN6004AA",
+        "question": "Supply Chain Analysis",
+        "student_name": "Alex Example",
+        "title_page": {"name": "required"},
+        "page_layout": {"body_pt": 12, "heading_pt": 14, "justify": True},
+    }
+    data = render_word(draft, sources, req)
+    xml = _doc_xml(data)
+    assert "<w:sdt" not in xml and "Alex Example" not in xml
+    doc = Document(io.BytesIO(data))
+    assert doc.core_properties.author == doc.core_properties.last_modified_by == ""
+    assert doc.core_properties.comments == doc.core_properties.category == ""
+    assert "Alex Example" not in "\n".join(p.text for p in doc.paragraphs)
+
+    cited = ["doi:10.3390/su11041137", "doi:10.1007/s11573-022-01117-5"]
+    fields = _extract_fields(doc)
+    assert fields[0]["items"] == [(cited[0], "23")]
+    m0 = [{"source_id": cited[0], "form": "parenthetical", "page": "23"}]
+    assert fields[0]["visible"] == in_text(m0, sources, cited)
+    assert fields[1]["items"] == [(cited[0], "5"), (cited[1], "10-12")]
+    m1 = [
+        {"source_id": cited[0], "form": "parenthetical", "page": "5"},
+        {"source_id": cited[1], "form": "parenthetical", "page": "10-12"},
+    ]
+    assert fields[1]["visible"] == in_text(m1, sources, cited)
+    body_paras, ref_paras = _split_refs(doc)
+    visuals = {"Figure 1: Driver share", "Source: Saeed (2019).", "Table 1: Summary"}
+    assert visuals <= {p.text for p in body_paras}
+    assert next(p for p in body_paras if p.text == "Drivers").style.name == "Heading 2"
+    assert [p.text for p in ref_paras] == reference_list(cited, sources)
+
+
+def test_render_word_refuses_unknown_sources_and_unreadable_markers() -> None:
+    sources = _synth_sources()
+    bad_inputs = (
+        "Unknown [@S99].|Unknown @S99.|Mixed [@S1; @S99].|Unclosed [@S1|Trailing @S1a.|"
+        "Prefix [see @S1].|Missing [@S1, p.].|Wrong label [@S1, pp. 12].|"
+        "Bad locator [@S1, chap. 1].|Dangling [@S1;]."
+    ).split("|")
+    req = {"module": "SYN6004AA"}
+    for bad in bad_inputs:
+        with pytest.raises(ValueError):
+            bad_draft = {"title": "R", "sections": [{"heading": "B", "paragraphs": [bad]}]}
+            render_word(bad_draft, sources, req)
+    with pytest.raises(ValueError):
+        dup_draft = {"title": "D", "sections": [{"heading": "B", "paragraphs": ["[@S1]."]}]}
+        render_word(dup_draft, [sources[0], dict(sources[0])], req)
+    with pytest.raises(ValueError):
+        bad_head = {"title": "B", "sections": [{"heading": "Sec [@S99]", "paragraphs": ["Ok."]}]}
+        render_word(bad_head, sources, req)
+
+
+@pytest.mark.parametrize("brief", ("okavango-brief-v1", "synth-mark-brief-v1"))
+def test_render_word_on_recorded_briefs_and_step1_comparison(
+    tmp_path: Path, workspace: Path, brief: str
+) -> None:
+    draft, sources, req = _recorded_inputs(workspace, brief)
+    sentinel = "Sentinel Student Name"
+    tp = {**(req.get("title_page") or {}), "name": "required"}
+    data = render_word(draft, sources, {**req, "student_name": sentinel, "title_page": tp})
+    out = tmp_path / f"{brief}.docx"
+    out.write_bytes(data)
+    assert empty_footer_refusal(out) is None
+    assert "<w:sdt" not in _doc_xml(data) and sentinel not in _doc_xml(data)
+    doc = Document(io.BytesIO(data))
+    assert doc.core_properties.author == doc.core_properties.last_modified_by == ""
+    assert sentinel not in doc.core_properties.title
+    assert sentinel not in "\n".join(p.text for p in doc.paragraphs)
+
+    by_short = {s["short_id"]: s for s in sources}
+    expected_spans, cited_ids = [], []
+    for sec in draft["sections"]:
+        for para in sec["paragraphs"]:
+            spans, broken = read_markers(para)
+            assert broken == []
+            for span in spans:
+                expected_spans.append(span)
+                for item in span.items:
+                    if (sid := by_short[item.source_id]["source_id"]) not in cited_ids:
+                        cited_ids.append(sid)
+
+    fields = _extract_fields(doc)
+    assert len(fields) == len(expected_spans)
+    for field, span in zip(fields, expected_spans, strict=True):
+        items = [(by_short[i.source_id]["source_id"], i.page) for i in span.items]
+        assert field["items"] == items
+        mk = [{"source_id": s, "form": span.form, "page": p} for s, p in items]
+        assert field["visible"] == in_text(mk, sources, cited_ids)
+
+    body_paras, ref_paras = _split_refs(doc)
+    expected_refs = reference_list(cited_ids, sources)
+    actual_refs = [p for p in ref_paras if p.text.strip()]
+    assert [p.text for p in actual_refs] == expected_refs
+    for para, line in zip(actual_refs, expected_refs, strict=True):
+        assert para.paragraph_format.left_indent.inches == pytest.approx(0.5)
+        assert para.paragraph_format.first_line_indent.inches == pytest.approx(-0.5)
+        runs = [(r.text, bool(r.italic)) for r in para.runs if r.text]
+        assert runs == styled_reference_runs(line, sources)
+
+    rev_secs = [
+        {**s, "paragraphs": list(reversed(s["paragraphs"]))} for s in reversed(draft["sections"])
+    ]
+    _sb, swapped_refs = _split_refs(
+        Document(io.BytesIO(render_word({**draft, "sections": rev_secs}, sources, req)))
+    )
+    assert [p.text for p in swapped_refs if p.text.strip()] == expected_refs
+
+    m = re.search(r"Counted words:\s*(\d+)", "\n".join(p.text for p in body_paras))
+    assert m is not None
+    counted = int(m.group(1))
+    assert req["word_band"]["min"] <= counted <= req["word_band"]["max"]
+    skip = {"", str(draft["title"]), str(req.get("module"))}
+    keep = [p.text for p in body_paras if p.style.name == "Normal" and p.text.strip() not in skip]
+    body_words = sum(len(_WORD_RE.findall(t)) for t in keep if not t.startswith("Counted words:"))
+    assert body_words == counted
+
+    report = citation_report.render(out)
+    assert "opened\tyes" in report and not any(
+        ln.startswith("misses\t") for ln in report.splitlines()
+    )
+    keys = (
+        "references-alphabetical\tyes|same-author-same-year-lacks-letter\tno|"
+        "citation-without-entry\tnone|entry-without-citation\tnone"
+    ).split("|")
+    for key in keys:
+        assert key in report, report
+
+    step1 = Document(
+        RUNS / brief / "Essay-writer" / _module_name(brief) / "sequences/1/output/annotation.docx"
+    )
+    assert doc.styles["Normal"].font.name == step1.styles["Normal"].font.name == "Arial"
+    assert doc.styles["Normal"].font.size == step1.styles["Normal"].font.size
+    for attr in ("page_width", "page_height", "left_margin", "right_margin"):
+        assert getattr(doc.sections[0], attr) == getattr(step1.sections[0], attr)
+    assert "PAGE" in doc.sections[0].footer._element.xml
+    assert step1.core_properties.author == step1.core_properties.last_modified_by == ""
+    s1_heads = [p for p in step1.paragraphs if p.style.name.startswith("Heading")]
+    rw_heads = [p for p in doc.paragraphs if p.style.name.startswith("Heading")]
+    assert s1_heads[0].style.name == rw_heads[0].style.name == "Heading 1"
+    assert s1_heads[0].runs[0].font.name == rw_heads[0].runs[0].font.name == "Arial"
+    assert s1_heads[0].runs[0].font.size == rw_heads[0].runs[0].font.size
+    assert bool(s1_heads[0].runs[0].bold) and bool(rw_heads[0].runs[0].bold)
+    accepted = {
+        "core_title": (step1.core_properties.title, doc.core_properties.title),
+        "cover_page": "Step 1 annotation.docx has no cover page; rendered essay adds cover + page break.",
+        "heading_titles": ([p.text for p in s1_heads], [p.text for p in rw_heads]),
+        "citation_fields": "Step 1 annotation.docx has no Word CITATION fields; rendered essay carries them.",
+        "reference_list_hanging_indent": "Step 1 uses left-aligned Normal references; rendered essay uses hanging indent.",
+    }
+    s1_t, rw_t = accepted["core_title"]
+    s1_h, rw_h = accepted["heading_titles"]
+    assert s1_t == "Annotated bibliography" and rw_t != "Annotated bibliography"
+    assert len(_extract_fields(step1)) == 0 and len(fields) > 0
+    assert s1_h == ["Annotated bibliography"] and rw_h[-1] == "References"

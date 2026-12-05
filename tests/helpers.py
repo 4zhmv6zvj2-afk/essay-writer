@@ -317,3 +317,84 @@ def write_proof(name: str, payload: str | bytes, directory=None) -> None:
         target.write_bytes(payload)
         return
     target.write_text(payload, encoding="utf-8")
+
+
+def recorded_marker_draft(brief: str) -> dict[str, object]:
+    """Build a marker draft record strictly from the recorded draft fixture."""
+    import re
+    from pathlib import Path
+
+    from essay_writer.textutil import cite_sightings
+
+    runs = Path(__file__).resolve().parent / "fixtures" / "runs"
+
+    def swap(text: str, pairs: list[tuple[str, str]]) -> str:
+        for old, new in pairs:
+            text = text.replace(old, new)
+        assert cite_sightings(text) == []
+        return text
+
+    if brief == "okavango-brief-v1":
+        ok_items = (
+            ("Schmidt, Yackulic and Kuhn, 2023", "S1"),
+            ("Grigg, 2023", "S2"),
+            ("Lawless, Garcia and White, 2024", "S3"),
+            ("Debaere et al., 2024", "S4"),
+            ("Colby, Hansen and Sorensen, 2025", "S5"),
+            ("Truong, 2019", "S6"),
+            ("Sullivan, 2009", "S7"),
+            ("Rodogno, 2010", "S8"),
+            ("Edirisinghe and Suchet-Pearson, 2024", "S9"),
+        )
+        long = "(Truong, 2019; Grigg, 2023; Lawless, Garcia and White, 2024; "
+        long += "Debaere et al., 2024; Colby, Hansen and Sorensen, 2025)"
+        ok_pairs = [
+            (long, "[@S6; @S2; @S3; @S4; @S5]"),
+            *[(f"({c})", f"[@{s}]") for c, s in ok_items],
+        ]
+        path = runs / brief / "Essay-writer/PHIL5001HK/sequences/1/tracking/9.md"
+        body = (
+            path.read_text("utf-8").rsplit("## Final look\n\n", 1)[1].split("\nReferences\n", 1)[0]
+        )
+        blocks = [b.strip() for b in re.split(r"\n\s*\n", body.strip()) if b.strip()]
+        return {
+            "title": blocks[6],
+            "sections": [
+                {"heading": blocks[6], "paragraphs": [swap(p, ok_pairs) for p in blocks[7:]]}
+            ],
+        }
+
+    sy_heads = {
+        "Introduction",
+        "Drivers of sustainability-centric SCM",
+        "Benefits of integrating sustainability",
+        "Integration to competitive advantage",
+        "Recession relevance",
+        "Conclusion",
+    }
+    sy_items = (
+        ("Saeed and Kersten", "2019", "S1"),
+        ("Siems, Seuring and Schilling", "2022", "S2"),
+        ("Türkay, Saraçoğlu and Arslan", "2016", "S3"),
+        ("Mukhsin and Suryanto", "2022", "S4"),
+        ("Karcıoğlu and Öztürk", "2022", "S5"),
+        ("Ivanov", "2020", "S6"),
+        ("Ruiz-Benítez and López", "2026", "S7"),
+    )
+    sy_pairs = [("(Dmitry Ivanov, 2020)", "[@S6]")]
+    for n, y, s in sy_items:
+        sy_pairs.extend([(f"({n}, {y})", f"[@{s}]"), (f"{n} ({y})", f"@{s}")])
+    path = runs / brief / "Essay-writer/SYN6004AA/sequences/1/tracking/5.md"
+    body = path.read_text("utf-8").rsplit("## Final look\n\n", 1)[1].split("\nReferences\n", 1)[0]
+    blocks = [b.strip() for b in re.split(r"\n\s*\n", body.strip()) if b.strip()]
+    sections, heading, paragraphs = [], "", []
+    for block in blocks[3:]:
+        if block in sy_heads:
+            if heading or paragraphs:
+                sections.append({"heading": heading, "paragraphs": paragraphs})
+            heading, paragraphs = block, []
+        else:
+            paragraphs.append(swap(block, sy_pairs))
+    if heading or paragraphs:
+        sections.append({"heading": heading, "paragraphs": paragraphs})
+    return {"title": "Recorded draft", "sections": sections}

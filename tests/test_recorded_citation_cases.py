@@ -10,6 +10,7 @@ report is part of those behaviour checks so the current result is visible.
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import re
 import shutil
@@ -17,6 +18,7 @@ from pathlib import Path
 
 import pytest
 from docx import Document
+from helpers import recorded_marker_draft
 
 from essay_writer.citation_list import _source_lookup, stored_authors
 from essay_writer.gates import evaluate_gates
@@ -24,11 +26,11 @@ from essay_writer.harvard import _author_key
 from essay_writer.source_floor import cap_for_words
 from essay_writer.specialists.writer import finish_first_draft
 from essay_writer.textutil import (
-    align_in_text_cites,
     citation_tokens,
     count_words,
 )
-from essay_writer.word_references import readable_cite_text, source_reference_lines
+from essay_writer.word import render_word
+from essay_writer.word_references import readable_cite_text
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "tests" / "fixtures" / "runs"
@@ -505,21 +507,53 @@ def test_a_place_name_with_a_year_is_not_refused(tmp_path, workspace, brief: str
     assert gates["citations"]["passed"] is True, detail
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Two works by the same author in the same year are not listed with a and b, "
-        "and the in-text citations do not carry the letter."
-    ),
-)
 @pytest.mark.parametrize("brief", BRIEFS)
 def test_same_author_same_year_sources_are_lettered(tmp_path, brief: str) -> None:
-    _before, sources, body = _same_year_sources(brief)
-    lines = source_reference_lines(sources)
-    prepared = align_in_text_cites(body, sources)
-    report = _word_report(tmp_path, prepared, lines)
+    _before, sources, _body = _same_year_sources(brief)
+    prepared_sources = []
+    for index, source in enumerate(sources, start=1):
+        row = dict(source)
+        if not row.get("short_id"):
+            row["short_id"] = f"S{index}"
+        if not row.get("source_id"):
+            row["source_id"] = str(row.get("title") or f"{brief}-{index}")
+        prepared_sources.append(row)
+
+    draft = recorded_marker_draft(brief)
+    data = render_word(draft, prepared_sources, {"module": _module(brief)})
+    docx_path = tmp_path / f"{brief}-same-year.docx"
+    docx_path.write_bytes(data)
+
+    doc = Document(io.BytesIO(data))
+    paragraphs = list(doc.paragraphs)
+    ref_index = next(i for i, p in enumerate(paragraphs) if p.text.strip() == "References")
+    lines = [p.text.strip() for p in paragraphs[ref_index + 1 :] if p.text.strip()]
+
+    swapped_sections = [
+        {**sec, "paragraphs": list(reversed(sec["paragraphs"]))}
+        for sec in reversed(draft["sections"])
+    ]
+    swapped_doc = Document(
+        io.BytesIO(
+            render_word(
+                {**draft, "sections": swapped_sections},
+                prepared_sources,
+                {"module": _module(brief)},
+            )
+        )
+    )
+    swapped_paras = list(swapped_doc.paragraphs)
+    swapped_ref_index = next(
+        i for i, p in enumerate(swapped_paras) if p.text.strip() == "References"
+    )
+    swapped_lines = [
+        p.text.strip() for p in swapped_paras[swapped_ref_index + 1 :] if p.text.strip()
+    ]
+    assert swapped_lines == lines
+
+    report = citation_report.render(docx_path)
     note = _note(brief, "same-year-change.txt")
-    paired = [source for source in sources if source.get("author") == note["new"]]
+    paired = [source for source in prepared_sources if source.get("author") == note["new"]]
     assert len(paired) == 2
     year = str(paired[0]["year"])
     ordered = sorted(paired, key=lambda source: str(source["title"]).casefold())
@@ -536,6 +570,8 @@ def test_same_author_same_year_sources_are_lettered(tmp_path, brief: str) -> Non
     assert any(f"{year}b" in line for line in reads), report
     assert "references-alphabetical\tyes" in report
     assert "same-author-same-year-lacks-letter\tno" in report
+    assert "citation-without-entry\tnone" in report
+    assert "entry-without-citation\tnone" in report
 
 
 @pytest.mark.parametrize("brief", BRIEFS)

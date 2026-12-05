@@ -395,12 +395,16 @@ def _line_names_surname(line: str, surname: str) -> bool:
     return re.search(rf"\b{re.escape(needle)}\b", author_zone) is not None
 
 
+_SENTENCE_BREAK = re.compile(r"^.*\b(?!(?:Dr|Mr|Mrs|Ms|Prof|St)\b)[A-Za-zÀ-ÖØ-öø-ÿ]{2,}\.\s+")
+
+
 def _line_covers_cite(line: str, token: str) -> bool:
     shown = _cite_display(token)
     if shown is None:
         return True
     inner = shown[1:-1]
     name, _, year = inner.rpartition(", ")
+    name = _SENTENCE_BREAK.sub("", name).strip() or name
     # The entry has to carry the family name that comes first in the text.
     # A joint cite names more than one author, so the first name is the one
     # before the first comma, not the last word of the whole label.

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import re
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -243,9 +245,15 @@ def _validation_stamp(record: object) -> dict[str, object] | None:
     }
 
 
-def _style_document(document: DocumentType, essay_id: str | None = None) -> None:
-
-    layout = layout_for(essay_id) if essay_id else {}
+def _style_document(
+    document: DocumentType,
+    essay_id: str | None = None,
+    *,
+    page_layout: Mapping[str, Any] | None = None,
+) -> None:
+    layout = (
+        dict(page_layout) if page_layout is not None else (layout_for(essay_id) if essay_id else {})
+    )
     normal = document.styles["Normal"]
     normal.font.name = "Arial"
     normal.font.size = Pt(int(layout.get("body_pt") or 12))
@@ -1070,3 +1078,257 @@ def essay_pack_render_word(
 
         body = quiet_word_step(body, pack)
     return attach_conclusion_chat(body, pack)
+
+
+def _clean_text(v: object) -> str:
+    return str(v).strip() if isinstance(v, (int, str)) and not isinstance(v, bool) else ""
+
+
+def _is_seq(v: object) -> TypeGuard[Sequence[Any]]:
+    return isinstance(v, Sequence) and not isinstance(v, (str, bytes))
+
+
+def _validate_draft(draft: object) -> tuple[str, list[dict[str, Any]], list[dict[str, str]]]:
+    if not isinstance(draft, Mapping):
+        raise ValueError("The draft record is not readable.")
+    title, raw_sec = draft.get("title"), draft.get("sections")
+    if not isinstance(title, str) or not _is_seq(raw_sec):
+        raise ValueError("The draft record is not readable.")
+    sections: list[dict[str, Any]] = []
+    for sec in raw_sec:
+        if not isinstance(sec, Mapping) or not isinstance(sec.get("heading"), str):
+            raise ValueError("The draft record is not readable.")
+        paras = sec.get("paragraphs")
+        if not _is_seq(paras) or any(not isinstance(p, str) for p in paras):
+            raise ValueError("The draft record is not readable.")
+        sections.append({"heading": sec["heading"], "paragraphs": list(paras)})
+    visuals: list[dict[str, str]] = []
+    for kind in ("figures", "tables"):
+        raw = draft.get(kind)
+        if raw is None:
+            continue
+        if not _is_seq(raw):
+            raise ValueError(f"Draft {kind} must be a sequence.")
+        for item in raw:
+            if not isinstance(item, Mapping):
+                raise ValueError(f"Draft {kind} entries must be objects.")
+            label = _clean_text(item.get("label"))
+            if not label or not isinstance(item.get("label"), str):
+                raise ValueError(f"Draft {kind} entry is invalid.")
+            entry = {"label": label}
+            src_line = item.get("source_line")
+            if isinstance(src_line, str) and src_line.strip():
+                entry["source_line"] = src_line.strip()
+            visuals.append(entry)
+    return title.strip(), sections, visuals
+
+
+def _prepare_render_sources(
+    sources: object, sections: Sequence[Mapping[str, Any]]
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], list[str]]:
+    from essay_writer.draft_record import read_markers
+
+    if not _is_seq(sources):
+        raise ValueError("Sources must be a sequence.")
+    prepared: list[dict[str, Any]] = []
+    by_lookup: dict[str, dict[str, Any]] = {}
+    dups: set[str] = set()
+    for src in sources:
+        if not isinstance(src, Mapping):
+            raise ValueError("Each source must be an object.")
+        row = dict(src)
+        short_id = _clean_text(row.get("short_id"))
+        canon = _clean_text(row.get("source_id")) or _clean_text(row.get("id")) or short_id
+        if canon:
+            row["source_id"] = canon
+        prepared.append(row)
+        key = short_id or canon
+        if key in by_lookup:
+            dups.add(key)
+        elif key:
+            by_lookup[key] = row
+    cited: list[str] = []
+    seen: set[str] = set()
+    for sec in sections:
+        head = str(sec.get("heading") or "")
+        for text in ([head] if head.strip() else []) + list(sec.get("paragraphs") or ()):
+            spans, broken = read_markers(text)
+            if broken:
+                raise ValueError(f"Unreadable citation marker: {broken[0]}")
+            for span in spans:
+                for item in span.items:
+                    if item.source_id in dups:
+                        raise ValueError(f"{item.source_id}: duplicate source id.")
+                    src = by_lookup.get(item.source_id)
+                    if src is None:
+                        raise ValueError(f"{item.source_id}: that source is not on the list.")
+                    canon = _clean_text(src.get("source_id"))
+                    if not canon:
+                        raise ValueError(f"{item.source_id}: missing source id.")
+                    if canon not in seen:
+                        seen.add(canon)
+                        cited.append(canon)
+    return prepared, by_lookup, cited
+
+
+def _span_in_text(span: Any, by_id: Mapping[str, Any], sources: Any, cited: Sequence[str]) -> str:
+    from essay_writer.harvard import in_text
+
+    mk = [
+        {"source_id": str(by_id[i.source_id]["source_id"]), "form": span.form, "page": i.page}
+        for i in span.items
+    ]
+    return in_text(mk, sources, cited)
+
+
+def _render_span_text(
+    para: Any,
+    text: str,
+    by_id: Mapping[str, Any],
+    sources: Any,
+    cited: Sequence[str],
+    size: int,
+    bold: bool = False,
+) -> None:
+    from essay_writer.draft_record import read_markers
+
+    spans, broken = read_markers(text)
+    if broken:
+        raise ValueError(f"Unreadable citation marker: {broken[0]}")
+    q = lambda s: s.replace('"', '\\"')  # noqa: E731
+    cursor = 0
+    for span in spans:
+        if span.start > cursor:
+            _font(para.add_run(text[cursor : span.start]), size, bold=bold)
+        shown = _span_in_text(span, by_id, sources, cited)
+        items = [(str(by_id[i.source_id]["source_id"]), i.page) for i in span.items]
+        parts = [f'CITATION "{q(items[0][0])}" \\p "{q(items[0][1])}"']
+        parts.extend(f'\\m "{q(sid)}" \\p "{q(pg)}"' for sid, pg in items[1:])
+        for kind, node in (
+            ("begin", None),
+            (None, " " + " ".join(parts) + " "),
+            ("separate", None),
+        ):
+            el = OxmlElement("w:fldChar" if kind else "w:instrText")
+            el.set(qn("w:fldCharType" if kind else "xml:space"), kind or "preserve")
+            if node is not None:
+                el.text = node
+            para.add_run()._r.append(el)
+        _font(para.add_run(shown), size, bold=bold)
+        end_el = OxmlElement("w:fldChar")
+        end_el.set(qn("w:fldCharType"), "end")
+        para.add_run()._r.append(end_el)
+        cursor = span.end
+    if cursor < len(text):
+        _font(para.add_run(text[cursor:]), size, bold=bold)
+
+
+def _render_cover_lines(
+    title: str, sections: Sequence[Mapping[str, Any]], req: Mapping[str, Any], counted: int
+) -> list[str]:
+    """Cover lines from requirements: title, module, and counted words (never a student name)."""
+    alts = (_clean_text(req.get(k)) for k in ("title", "assignment_title", "question"))
+    resolved = title or next((v for v in alts if v), "")
+    mod = _clean_text(req.get("module")) or " ".join(
+        p for p in (_clean_text(req.get("module_code")), _clean_text(req.get("module_title"))) if p
+    )
+    candidates = [item for item in dict.fromkeys((resolved, mod)) if item]
+    tp = req.get("title_page")
+    if isinstance(tp, Mapping) and tp.get("registration"):
+        reg = _clean_text(req.get("registration_number")) or _clean_text(req.get("student_number"))
+        if reg:
+            candidates.append(f"Registration number: {reg}")
+    candidates.append(f"Counted words: {counted}")
+    sec_dicts = [
+        {"heading": str(s.get("heading") or ""), "body": "\n".join(s.get("paragraphs") or ())}
+        for s in sections
+    ]
+    return _cover_without_opening(candidates, sec_dicts)
+
+
+def render_word(
+    draft: Mapping[str, Any], sources: Sequence[Mapping[str, Any]], requirements: Mapping[str, Any]
+) -> bytes:
+    """Render an essay .docx from a marker draft record, sources, and requirements."""
+    from essay_writer.draft_record import _WORD, read_markers
+
+    if not isinstance(requirements, Mapping):
+        raise ValueError("Requirements must be an object.")
+    title, sections, visuals = _validate_draft(draft)
+    prepared, by_lookup, cited_ids = _prepare_render_sources(sources, sections)
+
+    excl = requirements.get("exclude_in_text_citations")
+    if not isinstance(excl, bool):
+        band = requirements.get("word_band")
+        excl = band.get("exclude_in_text_citations") if isinstance(band, Mapping) else False
+    counted = 0
+    for sec in sections:
+        for para in sec["paragraphs"]:
+            spans, _ = read_markers(para)
+            rendered = para
+            for span in reversed(spans):
+                rep = " " if excl is True else _span_in_text(span, by_lookup, prepared, cited_ids)
+                rendered = rendered[: span.start] + rep + rendered[span.end :]
+            counted += len(_WORD.findall(rendered))
+
+    raw_layout = requirements.get("page_layout")
+    layout = dict(raw_layout) if isinstance(raw_layout, Mapping) else {}
+    body_pt, head_pt = int(layout.get("body_pt") or 12), int(layout.get("heading_pt") or 14)
+    justify = layout.get("justify") is True
+
+    document = Document()
+    _style_document(document, page_layout=layout)
+    if not _footer_has_page(document):
+        raise EmptyFooter()
+
+    cover = _render_cover_lines(title, sections, requirements, counted)
+    first = next((p for s in sections for p in s["paragraphs"] if p.strip()), "")
+    q_txt = _clean_text(requirements.get("question"))
+    mod_fb = _clean_text(requirements.get("module_code")) or _clean_text(requirements.get("module"))
+    doc_t = document_title(title, q_txt, mod_fb, opening=first, fallback=WORD_TITLE_SPARE)
+    document.core_properties.title = doc_t
+    for idx, line in enumerate(cover):
+        _paragraph(document, line, center=True, size=16 if idx == 0 else 14, bold=True)
+    if cover:
+        document.add_page_break()
+
+    for sec in sections:
+        if sec["heading"].strip():
+            level, htext = _heading_parts(sec["heading"])
+            hpara = document.add_heading("", level=level)
+            hpara.alignment, hpara.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
+            _render_span_text(hpara, htext, by_lookup, prepared, cited_ids, head_pt, bold=True)
+        for ptext in sec["paragraphs"]:
+            if not ptext.strip():
+                continue
+            para = document.add_paragraph()
+            para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY if justify else WD_ALIGN_PARAGRAPH.LEFT
+            para.paragraph_format.line_spacing = 1.5
+            _render_span_text(para, ptext, by_lookup, prepared, cited_ids, body_pt)
+
+    for visual in visuals:
+        _paragraph(document, visual["label"], size=body_pt, bold=True)
+        if visual.get("source_line"):
+            _paragraph(document, visual["source_line"], size=body_pt)
+
+    if cited_ids:
+        from essay_writer.harvard import reference_list
+        from essay_writer.word_references import styled_reference_runs
+
+        ref_h = document.add_heading("References", level=1)
+        ref_h.alignment, ref_h.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
+        for run in ref_h.runs:
+            _font(run, head_pt, bold=True)
+        for line in reference_list(cited_ids, prepared):
+            cleaned = strip_word_labels(line)
+            if not cleaned.strip():
+                continue
+            para = _hanging_paragraph(document)
+            for piece_text, italic in styled_reference_runs(cleaned, list(prepared)):
+                piece = strip_word_labels(piece_text)
+                if piece:
+                    _font(para.add_run(piece), body_pt, italic=italic)
+
+    buffer = io.BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
