@@ -34,7 +34,6 @@ from helpers import open_sequence
 from essay_writer.cite_fit import strip_token
 from essay_writer.essay_cites import essay_cite_bounds
 from essay_writer.harvard_4a import harvard_4a_line, harvard_4a_parts, in_text_uses_et_al
-from essay_writer.model_contract import StripReport
 from essay_writer.paths import essay_dir
 from essay_writer.source_floor import cap_for_words, rate_for_words
 from essay_writer.sources import (
