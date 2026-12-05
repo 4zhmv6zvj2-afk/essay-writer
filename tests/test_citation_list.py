@@ -244,7 +244,8 @@ def test_a_new_source_is_listed_before_it_can_be_cited(workspace):
         "The stock stayed outside safe limits after that reading."
     )
     early = apply_body_cites(seq, "5", added)
-    assert "(Jones, 2021)" not in early["text"]
+    assert early["text"] == added
+    assert any(item["token"] == "jones, 2021" for item in early["held"])
     fresh = _source(
         seq,
         "jones",
@@ -299,8 +300,8 @@ def test_first_write_waits_for_the_list_and_does_not_invent(workspace):
         "5",
         "The stock stayed outside safe limits (Nobody, 1999).",
     )
-    assert "(Nobody, 1999)" not in cleaned["text"]
-    assert "Nobody" not in cleaned["text"]
+    assert cleaned["text"] == "The stock stayed outside safe limits (Nobody, 1999)."
+    assert any(item["token"] == "nobody, 1999" for item in cleaned["held"])
     write_proof("citation-list-empty-gap.txt", student_list_text(seq) + "\n")
     assert workspace is not None
 
@@ -654,8 +655,8 @@ def test_a_disagreement_is_named_and_not_silently_resolved(workspace):
     sources = state["research"]["summary"]["sources"]
     assert sources[0]["year"] == "2020"
     held = apply_body_cites(seq, "5", DRAFT)
-    assert "(Smith, 2020)" not in held["text"]
-    assert "(Alden and Marlow, 2012)" in held["text"]
+    assert held["text"] == DRAFT
+    assert any(item["token"] == "smith, 2020" for item in held["held"])
     marker_draft = (
         "The stock stayed outside safe limits [@S1]. Two later counts recorded the same drop [@S2]."
     )
@@ -741,7 +742,11 @@ def test_a_source_already_listed_is_reused(workspace):
         "5",
         "A later paper records the same corridor limit (Jones, 2021). The stock stayed outside safe limits.",
     )
-    assert "(Jones, 2021)" not in early["text"]
+    assert (
+        early["text"]
+        == "A later paper records the same corridor limit (Jones, 2021). The stock stayed outside safe limits."
+    )
+    assert any(item["token"] == "jones, 2021" for item in early["held"])
     delivered = ship_4b(
         seq, [copy, fresh], {"jones": "The second paper is a new gathered source.\n"}
     )

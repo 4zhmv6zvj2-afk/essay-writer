@@ -1056,10 +1056,11 @@ def _build_stage_body(
             ]
             block = finished_draft.get("block")
             unreadable = isinstance(block, dict) and block.get("readable") is False
+            cap_refused = isinstance(block, dict) and block.get("refused") == "citation-cap"
             # The named-parts check already passed. That note stays. A brief
             # with no named parts is still refused when it is short of the band.
             # A draft a citation removal left unreadable is refused either way.
-            if unreadable or not named:
+            if unreadable or cap_refused or not named:
                 if not isinstance(block, dict):
                     block = refuse(
                         "word-band",

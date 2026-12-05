@@ -19,7 +19,7 @@ from essay_writer.paths import essay_dir, module_code
 SENTENCE = "The café keeps a written record of every winter closure."
 NOTE = f"Smith, J. (2020) Harbour notes.\n{SENTENCE}\n"
 TEN = "one two three four five six seven eight nine ten"
-CITED = f"{TEN} (Smith, 2020)"
+CITED = f"{TEN} [@S1]"
 ELEVEN = f"{TEN} eleven"
 
 EXCLUDE_BRIEF = (
@@ -39,6 +39,7 @@ def _plant(workspace: Path, seq: str, name: str, raw: bytes) -> Path:
 def _source(seq: str, name: str) -> dict[str, str]:
     return {
         "id": "src-1",
+        "short_id": "S1",
         "origin": "upload",
         "locator": f"uploads/{module_code(seq)}/{name}",
         "author": "Smith, J.",
@@ -86,7 +87,7 @@ def _word_report(seq: str, rules: dict, body: str, *, acknowledge: bool = False)
         "conclusion": "open",
         "word_rules": rules,
         "sections": [{"heading": "Harbour", "body": body}],
-        "sources": [{"author": "Smith, J.", "year": "2020"}],
+        "sources": [{"id": "src-1", "short_id": "S1", "author": "Smith, J.", "year": "2020"}],
     }
     if acknowledge:
         pack["section_words_acknowledged"] = True

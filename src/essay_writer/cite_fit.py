@@ -336,62 +336,9 @@ def _subject_hole(text: str, start: int, end: int) -> bool:
 
 
 def strip_token(text: str | StripReport, token: str) -> str | StripReport:
-    """Remove one author-year cite. The student's sentence stays.
-
-    The result reports every span removed on ``removed``. A narrative cite
-    that was the subject or the name sets ``subject_gap``.
-    """
-
-    if isinstance(text, StripReport):
-        raw = text.text
-        prior = text.removed
-        gap = text.subject_gap
-    elif not isinstance(text, str):
-        return text
-    else:
-        raw = text
-        prior = ()
-        gap = False
-    if not raw or "," not in token:
-        return text
-    name, year = [part.strip() for part in token.split(",", 1)]
-    if not name or not year:
-        return text
-    name_re = re.escape(name)
-    year_re = re.escape(year)
-    et_al = r"(?:\s+et\s+al\.?)?"
-    page = r"(?:\s*,\s*(?:pp?\.\s*)?\d+(?:\s*[-–—]\s*\d+)?)?"
-    piece_re = rf"{name_re}{et_al}\s*,\s*{year_re}{page}"
-    removed: list[str] = []
-
-    def repl_paren(match: re.Match[str]) -> str:
-        kept: list[str] = []
-        for part in match.group(1).split(";"):
-            piece = norm_space(part)
-            if re.fullmatch(piece_re, piece, flags=re.IGNORECASE):
-                removed.append(piece)
-                continue
-            kept.append(piece)
-        if not kept:
-            return ""
-        return "(" + "; ".join(kept) + ")"
-
-    cleaned = re.sub(r"\(([^)]*\d{4}[^)]*)\)", repl_paren, raw)
-    narrative = rf"\b{name_re}{et_al}\s*\(\s*{year_re}{page}\s*\)"
-
-    def repl_narrative(match: re.Match[str]) -> str:
-        nonlocal gap
-        removed.append(norm_space(match.group(0)))
-        if _subject_hole(cleaned, match.start(), match.end()):
-            gap = True
-        return ""
-
-    cleaned = re.sub(narrative, repl_narrative, cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
-    cleaned = re.sub(r" +([,.;:!?])", r"\1", cleaned)
-    if not removed and not prior and not gap and not isinstance(text, StripReport):
-        return cleaned
-    return StripReport(cleaned, prior + tuple(removed), gap)
+    """Return the draft text unchanged without stripping citations."""
+    del token
+    return text
 
 
 def _ask_sentence(labels: list[str]) -> str | None:

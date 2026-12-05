@@ -113,26 +113,18 @@ def test_a_name_only_markdown_is_not_a_critical_note(workspace):
 
 
 def test_a_stripped_name_reports_the_gap_and_a_can_do_phrase_stays(workspace):
-    """Narrative cites that were the subject leave a gap. A can-do attitude stays readable."""
+    """strip_token stops editing text and returns drafts untouched."""
     del workspace
-    earlier = strip_token("Earlier work by Ada (2020) found the same pattern.", "ada, 2020")
-    counted = strip_token("The count from Ada (2020) stays in the table.", "ada, 2020")
-    joint = strip_token("Ada (2020) and Jones (2021) argue for the same limit.", "ada, 2020")
-    for report, leftover in (
-        (earlier, "Earlier work by found"),
-        (counted, "The count from stays"),
-        (joint, "and Jones (2021) argue"),
-    ):
-        assert leftover in report.text
-        assert report.removed
-        assert any("2020" in span for span in report.removed)
-        assert report.subject_gap is True
-        assert first_draft_unreadable(report) is not None
-    kept = strip_token("A can-do attitude (Ada, 2020) keeps the work moving.", "ada, 2020")
-    assert "can-do attitude" in kept.text
-    assert kept.removed
-    assert kept.subject_gap is False
-    assert first_draft_unreadable(kept) is None
+    samples = (
+        ("Earlier work by Ada (2020) found the same pattern.", "ada, 2020"),
+        ("The count from Ada (2020) stays in the table.", "ada, 2020"),
+        ("Ada (2020) and Jones (2021) argue for the same limit.", "ada, 2020"),
+        ("A can-do attitude (Ada, 2020) keeps the work moving.", "ada, 2020"),
+    )
+    for raw, token in samples:
+        kept = strip_token(raw, token)
+        assert kept == raw
+        assert first_draft_unreadable(kept) is None
     assert first_draft_unreadable("A can-do attitude keeps the work moving.") is None
 
 
@@ -169,10 +161,9 @@ def test_stage_5_refuses_a_draft_that_loses_its_subject(workspace):
     assert not _word_path(seq).is_file()
 
     fitted = apply_body_cites(seq, "5", draft)
-    assert fitted["subject_gap"] is True
-    gap_check = first_draft_unreadable(carry_subject_gap(fitted["text"], True))
-    assert gap_check is not None
-    assert gap_check["reason"] == UNREADABLE_DRAFT
+    assert fitted["text"] == draft
+    assert fitted["subject_gap"] is False
+    assert first_draft_unreadable(carry_subject_gap(fitted["text"], True))["reason"] == UNREADABLE_DRAFT
 
     unreadable_marker = "compares the same pattern [@S1]."
     blocked = essay_stage(seq, "5", "draft", unreadable_marker)

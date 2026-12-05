@@ -280,7 +280,7 @@ def test_ungathered_hyphen_and_missing_references_still_hold(workspace):
     assert unknown["refused"] == "source-marker"
 
     fitted = apply_body_cites(seq, "5", DRAFT)
-    assert "Nobody" not in fitted["text"]
+    assert "(Nobody, 1999)" in fitted["text"]
     assert f"(Pell{HYPHEN}Marlow and Quinn, 2010)" in fitted["text"]
     assert "(Pell-Marlow and others, 2010)" not in fitted["text"]
     assert HYPHEN in fitted["text"]
@@ -288,13 +288,16 @@ def test_ungathered_hyphen_and_missing_references_still_hold(workspace):
     held = {item["token"]: item["reason"] for item in fitted["held"]}
     assert held["nobody, 1999"] == "claim-fit"
     assert "nobody, 1999" in load_record(seq)["withheld"]
-    rows = [_source(seq, ident, author, year) for ident, (author, year) in _authors().items()]
+    rows = [
+        dict(_source(seq, ident, author, year), short_id=f"S{index}")
+        for index, (ident, (author, year)) in enumerate(_authors().items(), start=1)
+    ]
     missing = _citation_gate(
-        seq, "A paper outside the gathered set is not used (Nobody, 1999).", rows
+        seq, "A paper outside the gathered set is not used [@S99].", rows
     )
     assert missing["passed"] is False
-    assert "nobody, 1999" in missing["reason"]
-    kept = _citation_gate(seq, DRAFT.replace(" (Nobody, 1999)", ""), rows)
+    assert "@S99" in missing["reason"]
+    kept = _citation_gate(seq, MARKER_DRAFT, rows)
     assert kept["passed"] is True, kept
     hyphen_name = f"Pell{HYPHEN}Marlow"
     reference = (
@@ -360,10 +363,9 @@ def test_an_unreadable_draft_still_does_not_write_a_word_file(workspace):
     assert held["advanced"] is False
     assert not _word_path(seq).is_file()
     fitted = apply_body_cites(seq, "5", bare)
-    assert fitted["subject_gap"] is True
-    gap_check = first_draft_unreadable(carry_subject_gap(fitted["text"], True))
-    assert gap_check is not None
-    assert gap_check["reason"] == UNREADABLE_DRAFT
+    assert fitted["text"] == bare
+    assert fitted["subject_gap"] is False
+    assert first_draft_unreadable(carry_subject_gap(fitted["text"], True))["reason"] == UNREADABLE_DRAFT
     broken = "compares the stock after the author name was removed from this sentence."
     assert first_draft_unreadable(broken) is not None
     again = essay_stage(seq, "5", "draft", broken)

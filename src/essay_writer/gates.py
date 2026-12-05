@@ -50,6 +50,18 @@ def _genre(pack: dict[str, Any]) -> str | None:
     return None
 
 
+def _section_body_text(section: dict[str, Any]) -> str:
+    body = section.get("body")
+    if isinstance(body, str) and body.strip():
+        return body
+    paragraphs = section.get("paragraphs")
+    if isinstance(paragraphs, list):
+        return "\n\n".join(
+            item.strip() for item in paragraphs if isinstance(item, str) and item.strip()
+        )
+    return ""
+
+
 def _sections_text(pack: dict[str, Any]) -> str:
     sections = pack.get("sections")
     if not isinstance(sections, list):
@@ -57,10 +69,10 @@ def _sections_text(pack: dict[str, Any]) -> str:
     parts: list[str] = []
     for section in sections:
         if isinstance(section, dict):
-            body = section.get("body")
-            if isinstance(body, str):
+            body = _section_body_text(section)
+            if body:
                 parts.append(body)
-    return "\n".join(parts)
+    return "\n\n".join(parts)
 
 
 def _read_utf8(path: Path, blocked: list[str], unreadable: list[str]) -> str | None:
@@ -144,15 +156,18 @@ def _gathered_texts(essay_id: str, pack: dict[str, Any] | None) -> list[str]:
 def _exclude_in_text_citations(essay_id: str, rules: dict[str, Any]) -> bool:
     """Whether in-text citations count. A pack band keeps its own min and max.
 
-    An explicit pack flag wins. Otherwise the mark scheme or brief flag is
-    copied, and only then the studied module default in daily use.
+    An explicit pack flag wins. Otherwise the requirements record, mark scheme,
+    or brief flag is copied, and only then the studied module default in daily use.
     """
     if "exclude_in_text_citations" in rules:
         return bool(rules.get("exclude_in_text_citations"))
-    from essay_writer.assignment_gate import study_defaults_allowed
+    from essay_writer.assignment_gate import assignment_requirements, study_defaults_allowed
     from essay_writer.specialists.writer import document_word_band
     from essay_writer.textutil import BRIEF_WORD_RULES
 
+    req_exclude = assignment_requirements(essay_id).get("exclude_in_text_citations")
+    if isinstance(req_exclude, bool):
+        return req_exclude
     stated = document_word_band(essay_id)
     if isinstance(stated, dict) and "exclude_in_text_citations" in stated:
         return bool(stated["exclude_in_text_citations"])
@@ -401,46 +416,12 @@ def evaluate_gates(
     )
 
     from essay_writer.brief_checks import before_word, decorative_citations
-    from essay_writer.textutil import citation_records, count_words, in_text_forms, token_allowed
-
-    forms: set[str] = set()
-    for source in sources:
-        year = source.get("year")
-        if year is None or not str(year).strip():
-            continue
-        authors = source.get("authors") or source.get("author")
-        names = authors if isinstance(authors, list) else [authors]
-        for name in names:
-            if isinstance(name, str) and name.strip():
-                forms |= in_text_forms(name, str(year))
-    records = citation_records(text)
-    parked = decorative_citations(text)
-    hard_missing = [
-        record.token for record in records if record.hard and not token_allowed(record.token, forms)
-    ]
-    questionable = [
-        record.token
-        for record in records
-        if not record.hard and not token_allowed(record.token, forms)
-    ]
-    cite_ok = not hard_missing and not parked
-    if hard_missing:
-        cite_reason = "These citations are not in the gathered sources: " + ", ".join(hard_missing)
-    elif parked:
-        cite_reason = (
-            "A citation is parked on a general sentence. "
-            "Tie it to a specific result from a gathered source, or remove it. " + parked[0]
-        )
-    else:
-        cite_reason = "In-text citations match a gathered author and year."
-        if questionable:
-            label = (
-                "A possible citation was" if len(questionable) == 1 else "Possible citations were"
-            )
-            cite_reason += f" {label} not confirmed: " + ", ".join(questionable) + "."
-    cite_gate = _gate(7, "citations", cite_ok, cite_reason)
-    cite_gate["questionable"] = questionable
-    gates.append(cite_gate)
+    from essay_writer.draft_record import (
+        check_record_citations,
+        record_from_pack,
+        render_marker_text,
+        resolve_saved_sources,
+    )
 
     rules = pack_data.get("word_rules") if isinstance(pack_data.get("word_rules"), dict) else {}
     if not rules and module:
@@ -451,7 +432,36 @@ def evaluate_gates(
     exclude_cites = (
         _exclude_in_text_citations(essay_id, rules) if isinstance(rules, dict) else False
     )
-    count = count_words(text, exclude_citations=exclude_cites)
+    record = record_from_pack(pack_data if pack_sent else None, body)
+    saved_sources = resolve_saved_sources(
+        essay_id,
+        pack_data.get("sources") if pack_sent and "sources" in pack_data else None,
+    )
+    cite_check = check_record_citations(
+        record,
+        saved_sources,
+        essay_id=essay_id,
+        exclude_citations=exclude_cites,
+    )
+    parked = decorative_citations(text)
+    questionable: list[str] = []
+    cite_ok = cite_check["ok"] and not parked
+    if not cite_check["ok"]:
+        cite_reason = " ".join(cite_check["refusals"])
+    elif parked:
+        cite_reason = (
+            "A citation is parked on a general sentence. "
+            "Tie it to a specific result from a gathered source, or remove it. " + parked[0]
+        )
+    elif cite_check["has_markers"]:
+        cite_reason = "Source markers match saved sources."
+    else:
+        cite_reason = "No source markers in the body."
+    cite_gate = _gate(7, "citations", cite_ok, cite_reason)
+    cite_gate["questionable"] = questionable
+    gates.append(cite_gate)
+
+    count = cite_check["word_count"]
     if pack_data.get("word_count_acknowledged") is True and rules:
         band_ok, band_reason = True, "A person acknowledged the word count."
     elif low is None or high is None:
@@ -469,17 +479,22 @@ def evaluate_gates(
     simulation: dict[str, Any] = {"noticed": False}
     safe_default = None
     extra_blockers: list[dict[str, str]] = []
+    draft_sections = [
+        {
+            "heading": str(section.get("heading") or ""),
+            "body": (
+                render_marker_text(_section_body_text(section), saved_sources)
+                if "@S" in _section_body_text(section)
+                else _section_body_text(section)
+            ),
+        }
+        for section in (pack_data.get("sections") or [])
+        if isinstance(section, dict)
+    ]
     if pack_sent:
         checked = before_word(
             essay_id,
-            [
-                {
-                    "heading": str(section.get("heading") or ""),
-                    "body": str(section.get("body") or ""),
-                }
-                for section in (pack_data.get("sections") or [])
-                if isinstance(section, dict)
-            ],
+            draft_sections,
             acknowledged_sections=pack_data.get("section_words_acknowledged") is True,
             acknowledged_contradiction=pack_data.get("contradiction_acknowledged") is True,
             acknowledged_simulation=pack_data.get("simulation_acknowledged") is True,
@@ -501,14 +516,6 @@ def evaluate_gates(
         from essay_writer.rewrite_baseline import rewrite_vs_opened_word, stricter_invented_max
 
         if stricter_invented_max(essay_id, rules, high=high) is not None:
-            draft_sections = [
-                {
-                    "heading": str(section.get("heading") or ""),
-                    "body": str(section.get("body") or ""),
-                }
-                for section in (pack_data.get("sections") or [])
-                if isinstance(section, dict)
-            ]
             decision = rewrite_vs_opened_word(
                 essay_id,
                 text,
@@ -526,16 +533,32 @@ def evaluate_gates(
                 band_reason = decision["document_reason"]
     gates.append(_gate(8, "word-band", band_ok, band_reason))
 
-    if records:
-        refs_ok = all(
-            isinstance(source.get("author") or source.get("authors"), (str, list))
-            and source.get("year")
-            for source in sources
-        )
+    if cite_check["has_markers"]:
+        marker_errors = [
+            issue
+            for issue in cite_check["issues"]
+            if issue["kind"] in {"broken", "unknown-source", "duplicate-source"}
+        ]
+        if marker_errors:
+            refs_ok = False
+            refs_reason = marker_errors[0]["reason"]
+        elif cite_check["below_minimum"]:
+            refs_ok = False
+            refs_reason = (
+                f"Too few distinct sources cited ({len(cite_check['distinct_ids'])} cited; "
+                f"minimum is {cite_check['minimum']})."
+            )
+        else:
+            refs_ok = bool(cite_check["has_valid_cited_authors"])
+            refs_reason = (
+                "Cited sources have an author and a year."
+                if refs_ok
+                else "A cited source is missing an author or a year."
+            )
+    elif cite_check["below_minimum"]:
+        refs_ok = False
         refs_reason = (
-            "Cited sources have an author and a year."
-            if refs_ok
-            else "A cited source is missing an author or a year."
+            f"Too few distinct sources cited (0 cited; minimum is {cite_check['minimum']})."
         )
     else:
         refs_ok, refs_reason = (

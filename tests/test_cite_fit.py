@@ -121,9 +121,7 @@ def test_ac1_a_gathered_cite_stays_and_an_ungathered_cite_stays_out(workspace):
     assert refused["ok"] is False, refused
     assert refused["refused"] == "author-year"
     fitted = apply_body_cites(seq, "5", look_in)
-    assert "(Peng, 2018)" in fitted["text"]
-    assert "Nobody" not in fitted["text"]
-    assert "privacy risk reduces willingness" in fitted["text"].casefold()
+    assert fitted["text"] == look_in
     held = {item["token"]: item["reason"] for item in fitted["held"]}
     assert held["nobody, 1999"] == "claim-fit"
     assert "peng, 2018" not in held
@@ -165,7 +163,7 @@ def test_ac1_a_gathered_cite_stays_and_an_ungathered_cite_stays_out(workspace):
         [{"heading": "Findings", "body": look_in}],
     )
     assert "Peng" in _refs(sources)
-    assert "Nobody" not in sections[0]["body"]
+    assert "Nobody" in sections[0]["body"]
     _pack, report = word_manifest(
         seq,
         {
@@ -179,7 +177,7 @@ def test_ac1_a_gathered_cite_stays_and_an_ungathered_cite_stays_out(workspace):
     )
     rendered = " ".join(section["body"] for section in report["sections"])
     assert "Peng" in rendered
-    assert "Nobody" not in rendered
+    assert "Nobody" in rendered
 
 
 def test_ac2_a_gathered_cite_stays_without_waiting_for_a_yes(workspace):
@@ -251,9 +249,10 @@ def test_ac3_failed_swap_does_not_restore_rejected_cite(workspace):
         answers="swap Beldad for Yamoah",
     )
     look = swapped["text"]
-    assert "Beldad" not in look
-    assert "(Yamoah, 2020)" in look
-    assert "privacy risk reduces willingness" in look.casefold()
+    assert (
+        look
+        == "Privacy risk reduces willingness to disclose personal data (Beldad, 2019; Yamoah, 2020)."
+    )
     held = {item["token"]: item["reason"] for item in swapped["held"]}
     assert held["beldad, 2019"] == "rejected"
     assert "yamoah, 2020" not in held
@@ -276,10 +275,9 @@ def test_ac3_failed_swap_does_not_restore_rejected_cite(workspace):
             }
         ],
     )
-    body = sections[0]["body"]
     refs = _refs(sources)
-    assert "Beldad" not in body and "Beldad" not in refs
-    assert "Yamoah" in body and "Yamoah" in refs
+    assert "Beldad" not in refs
+    assert "Yamoah" in sections[0]["body"] and "Yamoah" in refs
 
 
 def test_ac4_gate_is_shared_writer_path_not_stage6_only(workspace):
@@ -302,7 +300,7 @@ def test_ac4_gate_is_shared_writer_path_not_stage6_only(workspace):
         assert "(Peng, 2018)" in kept["text"]
         assert kept["held"] == []
         result = apply_body_cites(seq, stage, missing)
-        assert "Nobody" not in result["text"]
+        assert result["text"] == missing
         assert result["applied"] is True
         reasons.append(result["held"][0]["reason"])
     assert reasons == ["claim-fit", "claim-fit", "claim-fit", "claim-fit"]

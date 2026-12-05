@@ -110,7 +110,7 @@ def test_marker_pack_noted_conclusion_checks_excerpt_support(workspace):
         seq,
         _marker_pack(
             sections=report_sections(
-                "The corridor depends on a narrow strait [@S1, p. 2].",
+                "The corridor depends on a narrow strait [@S1].",
                 "One named supply chain on the corridor is in scope for this report [@S1].",
                 "The Strait handles a large share of flows through that chain [@S1].",
                 "The Strait handles a large share of flows [@S1].",
@@ -123,6 +123,23 @@ def test_marker_pack_noted_conclusion_checks_excerpt_support(workspace):
     assert supported["passed"] is True, supported
     assert not any(item["code"] == "unused-source" for item in supported["notes"])
     assert not any(item["code"] == "invent-forbid" for item in supported["blockers"])
+
+    unprinted_page = essay_pack_validate(
+        seq,
+        _marker_pack(
+            sections=report_sections(
+                "The corridor depends on a narrow strait [@S1, p. 2].",
+                "One named supply chain on the corridor is in scope for this report [@S1].",
+                "The Strait handles a large share of flows through that chain [@S1].",
+                "The Strait handles a large share of flows [@S1].",
+            ),
+            conclusion="noted",
+        ),
+        "draft",
+    )
+    assert unprinted_page["ok"] is False
+    assert unprinted_page["refused"] == "invent-forbid"
+    assert "not printed in the opened file" in unprinted_page["reason"]
 
     unsupported = essay_pack_validate(
         seq,

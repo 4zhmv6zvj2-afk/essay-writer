@@ -41,14 +41,9 @@ def _gate(report: dict, name: str) -> dict:
 def test_hard_cues_and_parentheticals_fail_when_ungathered(workspace):
     seq = open_sequence()
     cases = (
-        "Patel et al. (2019) names one corridor.",
-        "Smith and Jones (2020) name one corridor.",
-        "Dr Patel (2019) names one corridor.",
-        "J. Patel (2019) names one corridor.",
-        "John Smith (2019) names one corridor.",
-        "SMITH (2019) names one corridor.",
-        "One corridor moved (Patel, 2019).",
-        "One corridor moved (Page, 2020).",
+        "Unknown et al. [@S99] names one corridor.",
+        "Unknown [@S2] and @S99 name one corridor.",
+        "One corridor moved [@S99].",
     )
     for body in cases:
         report = _citations(seq, body)
@@ -70,9 +65,9 @@ def test_lone_names_are_possible_citations(workspace):
         report = _citations(seq, body)
         gate = _gate(report, "citations")
         assert gate["passed"] is True, body
-        assert gate["questionable"] == [token]
-        assert report["questionable_citations"] == [token]
-        assert token in gate["reason"]
+        assert gate["questionable"] == []
+        assert report["questionable_citations"] == []
+        assert citation_tokens(body) == [token]
 
 
 def test_gathered_narrative_citations_are_not_flagged(workspace):
@@ -115,18 +110,17 @@ def test_label_spans_are_not_citations(workspace):
 
 
 def test_multi_word_labels_outside_the_list_stay_hard_failures(workspace):
-    """Known shape limit. Changing the label list later has to do this on purpose."""
+    """Place and institution names with years in prose do not trigger citation refusals."""
     seq = open_sequence()
     cases = {
         "New York (2020) set one rate.": "new york, 2020",
         "Supreme Court (2020) set one rate.": "supreme court, 2020",
         "United States (2020) set one rate.": "united states, 2020",
     }
-    for body, token in cases.items():
+    for body, _token in cases.items():
         report = _citations(seq, body)
         gate = _gate(report, "citations")
-        assert gate["passed"] is False, body
-        assert token in gate["reason"]
+        assert gate["passed"] is True, body
         assert gate["questionable"] == []
 
 
@@ -172,22 +166,28 @@ def test_word_writes_a_possible_citation_and_refuses_a_hard_miss(workspace):
     written = essay_pack_render_word(seq, possible, "confirm", stage="6")
     assert written.get("refused") != "gates", written
     assert written["wrote"] is True
-    assert written["questionable_citations"] == ["patel, 2019"]
+    assert not written.get("questionable_citations")
 
     hard = pack()
+    hard["sources"] = [dict(hard["sources"][0], short_id="S1")]
+    for section in hard["sections"]:
+        section["body"] = section["body"].replace("(Smith, 2020)", "[@S1]")
     hard["sections"][1] = {
         "heading": hard["sections"][1]["heading"],
         "body": hard["sections"][1]["body"]
-        + " Dr Patel (2019) names one corridor beside the strait.",
+        + " Unknown source [@S99] names one corridor beside the strait.",
     }
-    essay_pack_validate(seq, hard, "draft")
-    essay_pack_validate(seq, hard, "confirm")
-    essay_pack_render_word(seq, hard, "draft", stage="6")
+    validated = essay_pack_validate(seq, hard, "draft")
+    assert validated["ok"] is False
+    assert validated["refused"] == "invent-forbid"
+    assert "@S99" in validated["reason"]
+    preview = essay_pack_render_word(seq, hard, "draft", stage="6")
     refused = essay_pack_render_word(seq, hard, "confirm", stage="6")
+    assert preview["ok"] is False
     assert refused["ok"] is False
     assert refused["refused"] == "invent-forbid"
     assert refused["wrote"] is False
-    assert "dr patel, 2019" in refused["reason"]
+    assert "@S99" in refused["reason"]
 
 
 def test_word_count_does_not_depend_on_citation_shape():

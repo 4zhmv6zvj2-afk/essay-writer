@@ -181,23 +181,22 @@ def test_same_idea_needs_most_claim_words_not_half():
 def test_withheld_page_cite_is_removed_from_the_returned_text(workspace):
     from essay_writer.cite_fit import _write_record
 
-    page = strip_token("The claim (Peng, 2018, p. 12) stands.", "peng, 2018")
-    assert "Peng" not in page.text
-    assert "stands" in page.text
-    et_al = strip_token("Peng et al. (2018) found the same.", "peng, 2018")
-    assert "Peng" not in et_al.text
+    page_text = "The claim (Peng, 2018, p. 12) stands."
+    assert strip_token(page_text, "peng, 2018") == page_text
+    et_al_text = "Peng et al. (2018) found the same."
+    assert strip_token(et_al_text, "peng, 2018") == et_al_text
     seq = open_sequence()
     _write_record(seq, {"ok": [], "rejected": [], "withheld": ["peng, 2018"]})
-    applied = apply_body_cites(seq, "5", "The claim (Peng, 2018, p. 12) stands.")
-    assert "Peng" not in applied["text"]
-    assert "stands" in applied["text"]
+    applied = apply_body_cites(seq, "5", page_text)
+    assert applied["text"] == page_text
+    assert applied["applied"] is False
     _kept, sections = withhold_body_cites(
         seq,
         [],
         [{"body": "The claim (Peng, 2018, p. 4; Yamoah, 2020) stands."}],
     )
     body = sections[0]["body"]
-    assert "Peng" not in body
+    assert body == "The claim (Peng, 2018, p. 4; Yamoah, 2020) stands."
     assert "Yamoah" in body
     idle = apply_body_cites(seq, "4a", "The claim (Peng, 2018, p. 12) stands.")
     assert "Peng" in idle["text"]

@@ -398,39 +398,103 @@ def test_product_code_does_not_repeat_the_briefs() -> None:
         assert phrase not in source
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="A page citation is not read, so the reference list is not required.",
-)
+def _escape_pdf_text(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _minimal_pdf(pages: list[str]) -> bytes:
+    objects: dict[int, bytes] = {}
+    kids: list[str] = []
+    next_id = 3
+    for text in pages:
+        page_id = next_id
+        content_id = next_id + 1
+        next_id += 2
+        stream = f"BT /F1 12 Tf 72 720 Td ({_escape_pdf_text(text)}) Tj ET".encode()
+        objects[content_id] = (
+            b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream"
+        )
+        objects[page_id] = f"<< /Type /Page /Parent 2 0 R /Contents {content_id} 0 R >>".encode()
+        kids.append(f"{page_id} 0 R")
+    objects[1] = b"<< /Type /Catalog /Pages 2 0 R >>"
+    objects[2] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(pages)} >>".encode()
+    chunks = [b"%PDF-1.4\n"]
+    for number in sorted(objects):
+        chunks.append(f"{number} 0 obj\n".encode() + objects[number] + b"\nendobj\n")
+    chunks.append(b"%%EOF\n")
+    return b"".join(chunks)
+
+
+def _plant_saeed_pdf(workspace: Path, printed_pages: list[str]) -> Path:
+    entry = _saeed_source(_PAGE_BRIEF)
+    target = workspace / str(entry["locator"])
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(_minimal_pdf(printed_pages))
+    return target
+
+
+def _marker_over_cap_text(brief: str) -> str:
+    text = (CASES / brief / "over-cap.txt").read_text(encoding="utf-8").strip()
+    if brief == "okavango-brief-v1":
+        return text.replace(
+            "(Truong, 2019; Grigg, 2023; Lawless, Garcia and White, 2024; Debaere et al., 2024; Colby, Hansen and Sorensen, 2025)",
+            "[@S1; @S2; @S3; @S4; @S5]",
+        )
+    replacements = (
+        ("Saeed and Kersten (2019)", "@S1"),
+        ("Siems, Seuring and Schilling (2022)", "@S2"),
+        ("Türkay, Saraçoğlu and Arslan (2016)", "@S3"),
+        ("Karcıoğlu and Öztürk (2022)", "@S4"),
+        ("Ivanov (2020)", "@S5"),
+        ("Ruiz-Benítez and López (2026)", "@S6"),
+    )
+    for old, new in replacements:
+        text = text.replace(old, new)
+    return text
+
+
 def test_a_page_citation_is_read_and_the_reference_list_is_required(tmp_path, workspace) -> None:
     _mount(workspace, _PAGE_BRIEF)
-    text = _changed_paragraph(_PAGE_BRIEF, "page-form")
-    report = _text_report(tmp_path, "page-form.md", text)
-    gates = _gates(_essay_id(_PAGE_BRIEF), text, [_saeed_source(_PAGE_BRIEF)])
-    tokens = citation_tokens(text)
-    detail = report + "\n" + gates["references"]["reason"]
-    assert "saeed and kersten, 2019" in tokens, detail
+    sidecar = json.loads(
+        _recorded(_PAGE_BRIEF, "papers/10.3390_su11041137.pdf.json").read_text(encoding="utf-8")
+    )
+    _plant_saeed_pdf(workspace, [str(p) for p in sidecar["printed_pages"]])
+    raw = _changed_paragraph(_PAGE_BRIEF, "page-form")
+    marker_text = raw.replace("(Saeed and Kersten, 2019, p. 23)", "[@S1, p. 23]")
+    report = _text_report(tmp_path, "page-form.md", marker_text)
+    gates = _gates(_essay_id(_PAGE_BRIEF), marker_text, [_saeed_source(_PAGE_BRIEF)])
+    detail = report + "\n" + gates["references"]["reason"] + "\n" + gates["citations"]["reason"]
+    assert "No source markers in the body." not in gates["references"]["reason"], detail
     assert gates["references"]["reason"] != _NOT_REQUIRED, detail
     assert gates["references"]["passed"] is True, detail
     assert gates["citations"]["passed"] is True, detail
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="An invented page citation is not refused, and the paragraph is not named.",
-)
 def test_an_invented_page_citation_is_refused(tmp_path, workspace) -> None:
     _mount(workspace, _PAGE_BRIEF)
-    text = _changed_paragraph(_PAGE_BRIEF, "invented-page")
-    report = _text_report(tmp_path, "invented-page.md", text)
-    gates = _gates(_essay_id(_PAGE_BRIEF), text, [_saeed_source(_PAGE_BRIEF)])
-    reason = gates["citations"]["reason"]
-    detail = report + "\n" + reason
-    assert gates["citations"]["passed"] is False, detail
-    assert "Country and industry change which drivers matter" in reason, detail
+    sidecar = json.loads(
+        _recorded(_PAGE_BRIEF, "papers/10.3390_su11041137.pdf.json").read_text(encoding="utf-8")
+    )
+    _plant_saeed_pdf(workspace, [str(p) for p in sidecar["printed_pages"]])
+    raw = _changed_paragraph(_PAGE_BRIEF, "invented-page")
+    unknown_marker = raw.replace("(Quill, 2019, p. 23)", "[@S99, p. 23]")
+    report_unknown = _text_report(tmp_path, "invented-page-unknown.md", unknown_marker)
+    gates_unknown = _gates(_essay_id(_PAGE_BRIEF), unknown_marker, [_saeed_source(_PAGE_BRIEF)])
+    reason_unknown = gates_unknown["citations"]["reason"]
+    detail_unknown = report_unknown + "\n" + reason_unknown
+    assert gates_unknown["citations"]["passed"] is False, detail_unknown
+    assert "Country and industry change which drivers matter" in reason_unknown, detail_unknown
+
+    unprinted_marker = raw.replace("(Quill, 2019, p. 23)", "[@S1, p. 999]")
+    report_unprinted = _text_report(tmp_path, "invented-page-unprinted.md", unprinted_marker)
+    gates_unprinted = _gates(_essay_id(_PAGE_BRIEF), unprinted_marker, [_saeed_source(_PAGE_BRIEF)])
+    reason_unprinted = gates_unprinted["citations"]["reason"]
+    detail_unprinted = report_unprinted + "\n" + reason_unprinted
+    assert gates_unprinted["citations"]["passed"] is False, detail_unprinted
+    assert "Country and industry change which drivers matter" in reason_unprinted, detail_unprinted
+    assert "not printed in the opened file" in reason_unprinted, detail_unprinted
 
 
-@pytest.mark.xfail(strict=True, reason="A place name with a year is refused.")
 @pytest.mark.parametrize("brief", BRIEFS)
 def test_a_place_name_with_a_year_is_not_refused(tmp_path, workspace, brief: str) -> None:
     _mount(workspace, brief)
@@ -474,27 +538,25 @@ def test_same_author_same_year_sources_are_lettered(tmp_path, brief: str) -> Non
     assert "same-author-same-year-lacks-letter\tno" in report
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="A draft over the citation cap is not refused with the paragraph named.",
-)
 @pytest.mark.parametrize("brief", BRIEFS)
 def test_the_draft_is_not_edited_to_meet_the_cap(tmp_path, workspace, brief: str) -> None:
     _mount(workspace, brief)
-    text = (CASES / brief / "over-cap.txt").read_text(encoding="utf-8").strip()
+    raw = (CASES / brief / "over-cap.txt").read_text(encoding="utf-8").strip()
+    marker_text = _marker_over_cap_text(brief)
     opening = _note(brief, "over-cap-change.txt")["start"]
-    result = finish_first_draft(_essay_id(brief), text)
+    result = finish_first_draft(_essay_id(brief), marker_text)
     returned = result.get("text")
     block = result.get("block")
     reason = block.get("reason") if isinstance(block, dict) else ""
     reason = reason if isinstance(reason, str) else ""
     detail = (
-        _text_report(tmp_path, "over-cap-in.md", text)
+        _text_report(tmp_path, "over-cap-in.md", raw)
         + "\n--- returned ---\n"
         + _text_report(tmp_path, "over-cap-out.md", returned if isinstance(returned, str) else "")
         + "\n--- refusal ---\n"
         + reason
     )
-    assert returned == text, detail
+    assert returned == marker_text, detail
     assert result.get("ready") is False, detail
+    assert isinstance(block, dict) and block.get("refused") == "citation-cap", detail
     assert opening in reason, detail

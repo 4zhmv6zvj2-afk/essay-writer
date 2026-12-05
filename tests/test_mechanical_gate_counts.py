@@ -22,15 +22,15 @@ def _gate(report: dict, name: str) -> dict:
 
 
 def test_word_band_ignores_citations_when_the_rule_says_so(workspace):
-    """Ten body words plus one parenthetical cite stay inside a 10-word band."""
+    """Ten body words plus one marker cite stay inside a 10-word band."""
     seq = open_sequence()
-    body = "one two three four five six seven eight nine ten (Smith, 2020)"
+    body = "one two three four five six seven eight nine ten [@S1]"
     pack = {
         "essay_id": seq,
         "genre": "essay",
         "conclusion": "open",
         "word_rules": {"min": 10, "max": 10, "exclude_in_text_citations": True},
-        "sources": [{"author": "Smith, J.", "year": "2020"}],
+        "sources": [{"id": "src-1", "short_id": "S1", "author": "Smith, J.", "year": "2020"}],
     }
     report = essay_gates(seq, pack, body=body)
     band = _gate(report, "word-band")
@@ -40,7 +40,7 @@ def test_word_band_ignores_citations_when_the_rule_says_so(workspace):
 
 
 def test_narrative_citations_ignore_events_and_accept_joint_authors(workspace):
-    """Events and acronyms are not citations. Joint authors and et al. are."""
+    """Events and acronyms are not citations. Markers name saved sources."""
     from essay_writer.textutil import citation_tokens, count_words, token_allowed
 
     seq = open_sequence()
@@ -49,14 +49,13 @@ def test_narrative_citations_ignore_events_and_accept_joint_authors(workspace):
         "genre": "essay",
         "conclusion": "open",
         "sources": [
-            {"author": "Smith, J.", "year": "2020"},
-            {"author": "Jones, A.", "year": "2020"},
+            {"id": "src-1", "short_id": "S1", "author": "Smith, J.", "year": "2020"},
+            {"id": "src-2", "short_id": "S2", "author": "Jones, A.", "year": "2020"},
         ],
     }
     prose = (
         "World War II (1939) and The Great Depression (1929) sit beside GDP (2020), "
-        "OECD (2021), and Chapter Four (2020). Smith and Jones (2020) name the corridor. "
-        "Smith & Jones (2020) agree. Smith et al. (2020) add a line. Patel et al. (2019) does not."
+        "OECD (2021), and Chapter Four (2020). [@S1; @S2] name the corridor. @S99 does not."
     )
     assert citation_tokens("World War II (1939) changed the route.") == []
     assert citation_tokens("GDP (2020) fell.") == []
@@ -68,10 +67,7 @@ def test_narrative_citations_ignore_events_and_accept_joint_authors(workspace):
     assert "gdp" not in reason
     assert "oecd" not in reason
     assert "chapter four" not in reason
-    assert "smith and jones" not in reason
-    assert "smith & jones" not in reason
-    assert "patel et al., 2019" in reason
-    assert "smith et al" not in reason
+    assert "@S99" in reason
     forms = {"smith, 2020", "jones, 2020"}
     assert token_allowed("smith et al., 2020", forms)
     assert token_allowed("smith and jones, 2020", forms)
@@ -79,7 +75,7 @@ def test_narrative_citations_ignore_events_and_accept_joint_authors(workspace):
     assert token_allowed("(smith & jones, 2020)".strip("()"), forms) or token_allowed(
         "smith & jones, 2020", forms
     )
-    parenthetical = essay_gates(seq, pack, body="The corridor stays narrow (Smith & Jones, 2020).")
+    parenthetical = essay_gates(seq, pack, body="The corridor stays narrow [@S1; @S2].")
     assert _gate(parenthetical, "citations")["passed"] is True
     narrative = "one two three four five six seven eight nine Smith (2020)"
     paren = "one two three four five six seven eight nine (Smith, 2020)"
@@ -155,20 +151,13 @@ def test_narrative_citations_cover_names_and_skip_periods(workspace):
     invented_joint = essay_gates(
         seq,
         partial,
-        body="Smith, Jones, and Brown (2020) name the corridor.",
+        body="Unknown source [@S99] names the corridor.",
     )
     joint_reason = _gate(invented_joint, "citations")["reason"]
     assert _gate(invented_joint, "citations")["passed"] is False
-    assert "smith, jones, and brown, 2020" in joint_reason
-    for body in (
-        "PATEL (2019) names a corridor that was not gathered.",
-        "John Smith (2019) names a corridor that was not gathered.",
-    ):
-        report = essay_gates(seq, pack, body=body)
-        assert _gate(report, "citations")["passed"] is False, body
-    possible = essay_gates(seq, pack, body="Pérez (2019) names a corridor that was not gathered.")
-    assert _gate(possible, "citations")["passed"] is True
-    assert "pérez, 2019" in _gate(possible, "citations")["questionable"]
+    assert "@S99" in joint_reason
+    unknown = essay_gates(seq, pack, body="[@S99] names a corridor that was not gathered.")
+    assert _gate(unknown, "citations")["passed"] is False
 
 
 def test_common_labels_with_a_year_are_not_citations(workspace):
@@ -210,24 +199,23 @@ def test_narrative_and_parenthetical_cites_use_the_gathered_source(workspace):
         "essay_id": seq,
         "genre": "essay",
         "conclusion": "open",
-        "sources": [{"author": "Smith, J.", "year": "2020"}],
+        "sources": [{"id": "src-1", "short_id": "S1", "author": "Smith, J.", "year": "2020"}],
     }
-    matched = essay_gates(seq, pack, body="Smith (2020) reports one corridor.")
+    matched = essay_gates(seq, pack, body="@S1 reports one corridor.")
     assert _gate(matched, "citations")["passed"] is True
     assert _gate(matched, "references")["passed"] is True
-    parenthetical = essay_gates(seq, pack, body="One corridor is named (Smith, 2020).")
+    parenthetical = essay_gates(seq, pack, body="One corridor is named [@S1].")
     assert _gate(parenthetical, "citations")["passed"] is True
-    missing = essay_gates(seq, pack, body="Patel (2019) reports one corridor.")
-    assert _gate(missing, "citations")["passed"] is True
-    assert _gate(missing, "citations")["questionable"] == ["patel, 2019"]
-    assert "patel, 2019" in _gate(missing, "citations")["reason"]
+    missing = essay_gates(seq, pack, body="[@S99] reports one corridor.")
+    assert _gate(missing, "citations")["passed"] is False
+    assert "@S99" in _gate(missing, "citations")["reason"]
     bare = {
         "essay_id": seq,
         "genre": "essay",
         "conclusion": "open",
-        "sources": [{"author": "Smith, J."}],
+        "sources": [{"id": "src-1", "short_id": "S1", "author": "Smith, J."}],
     }
-    unnamed_year = essay_gates(seq, bare, body="Smith (2020) reports one corridor.")
+    unnamed_year = essay_gates(seq, bare, body="@S1 reports one corridor.")
     assert _gate(unnamed_year, "references")["passed"] is False
 
 
@@ -235,12 +223,12 @@ def test_pack_band_keeps_its_max_and_copies_only_the_citation_flag(workspace):
     """A tighter pack maximum stays. The missing citation flag is copied onto it."""
     from essay_writer.paths import essay_dir
 
-    body = "one two three four five six seven eight nine ten (Smith, 2020)"
+    body = "one two three four five six seven eight nine ten [@S1]"
     pack = {
         "genre": "essay",
         "conclusion": "open",
         "word_rules": {"min": 10, "max": 10},
-        "sources": [{"author": "Smith, J.", "year": "2020"}],
+        "sources": [{"id": "src-1", "short_id": "S1", "author": "Smith, J.", "year": "2020"}],
     }
     studied = open_sequence("MOD1011AA")
     pack["essay_id"] = studied
@@ -386,14 +374,14 @@ def test_mark_scheme_citation_flag_is_the_band_and_the_section_budget(workspace,
         return real(*args, **kwargs)
 
     monkeypatch.setattr("essay_writer.brief_checks.before_word", capture)
-    body = "one two three four five six seven eight nine ten (Smith, 2020)"
+    body = "one two three four five six seven eight nine ten [@S1]"
     pack = {
         "essay_id": seq,
         "genre": "essay",
         "conclusion": "open",
         "word_rules": {"min": 10, "max": 10},
         "sections": [{"heading": "Body", "body": body}],
-        "sources": [{"author": "Smith, J.", "year": "2020"}],
+        "sources": [{"id": "src-1", "short_id": "S1", "author": "Smith, J.", "year": "2020"}],
     }
     report = essay_gates(seq, pack, body=body)
     assert seen["exclude"] is True

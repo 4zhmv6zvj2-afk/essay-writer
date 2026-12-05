@@ -6,7 +6,6 @@ import re
 from typing import Any
 
 from essay_writer.canon import digest
-from essay_writer.cite_open import in_text_page_issues
 from essay_writer.confirm import (
     CONFIRM,
     DRAFT,
@@ -33,10 +32,8 @@ from essay_writer.student_voice import speak
 from essay_writer.textutil import (
     align_in_text_cites,
     check_genre,
-    citation_records,
     citation_tokens,
     complete_citation_sources,
-    count_words,
     figure_source_line,
     genre_for,
     in_text_forms,
@@ -517,13 +514,18 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
             continue
         heading = section.get("heading")
         body = section.get("body")
+        paragraphs = section.get("paragraphs")
         if not isinstance(heading, str) or not heading.strip():
             blockers.append({"code": "pack", "reason": f"sections[{index}].heading is required"})
             heading = ""
-        if not isinstance(body, str):
+        if isinstance(body, str):
+            section_body = body
+        elif isinstance(paragraphs, list) and all(isinstance(item, str) for item in paragraphs):
+            section_body = "\n\n".join(item.strip() for item in paragraphs if item.strip())
+        else:
             blockers.append({"code": "pack", "reason": f"sections[{index}].body must be text"})
-            body = ""
-        clean_sections.append({"heading": heading.strip(), "body": body})
+            section_body = ""
+        clean_sections.append({"heading": heading.strip(), "body": section_body})
     from essay_writer.brief_contract import named_heading_issues
 
     for reason in named_heading_issues(
@@ -579,57 +581,63 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
                 }
             )
     from essay_writer.citation_list import list_written
-    from essay_writer.writer_markers import marker_ids
+    from essay_writer.draft_record import (
+        check_record_citations,
+        record_from_pack,
+        render_marker_text,
+        resolve_saved_sources,
+    )
 
+    rules = word_rules_for(essay_id, pack)
+    exclude_cites = bool(rules.get("exclude_in_text_citations"))
     written_sources = bool(essay_id) and list_written(essay_id)
     by_short_id = _short_id_source_map(essay_id, sources) if written_sources else {}
+    if not written_sources:
+        for source in sources:
+            ident = source.get("short_id")
+            if isinstance(ident, str) and ident.strip():
+                by_short_id.setdefault(ident.strip(), source)
+    saved_sources = resolve_saved_sources(essay_id, sources)
+    record = record_from_pack(
+        {"title": title if isinstance(title, str) else "", "sections": clean_sections}
+    )
+    cite_check = check_record_citations(
+        record,
+        saved_sources,
+        essay_id=essay_id,
+        exclude_citations=exclude_cites,
+    )
+    for issue in cite_check["issues"]:
+        blockers.append({"code": issue["code"], "reason": issue["reason"]})
     forms: set[str] = set()
     for source in sources:
         if source.get("author") and source.get("year"):
             forms |= in_text_forms(str(source["author"]), str(source["year"]))
     used: set[str] = set()
-    used_markers: set[str] = set()
-    for section in clean_sections:
-        for record in citation_records(section["body"]):
-            if token_allowed(record.token, forms):
-                used.add(record.token)
-            elif record.hard:
-                blockers.append(
-                    {
-                        "code": "invent-forbid",
-                        "reason": (
-                            f"In-text citation {record.token!r} is not one of the gathered sources. "
-                            "Omit it, or gather the source first."
-                        ),
-                    }
-                )
-        for ident in marker_ids(section["body"]):
-            if ident in by_short_id:
-                used_markers.add(ident)
-            elif written_sources:
-                blockers.append(
-                    {
-                        "code": "invent-forbid",
-                        "reason": (
-                            f"Source marker @{ident} is not one of the gathered sources. "
-                            "Omit it, or gather the source first."
-                        ),
-                    }
-                )
-    blockers.extend(in_text_page_issues(clean_sections, sources))
+    used_markers = set(cite_check["distinct_ids"])
     used_sources = {id(by_short_id[ident]) for ident in used_markers if ident in by_short_id}
+    if not written_sources and not cite_check["has_markers"]:
+        for section in clean_sections:
+            for token in citation_tokens(section["body"]):
+                if token_allowed(token, forms):
+                    used.add(token)
     for source in sources:
         if id(source) in used_sources:
             continue
+        short_id = str(source.get("short_id") or "").strip()
+        if short_id and short_id in used_markers:
+            continue
         if source.get("author") and source.get("year"):
             own = in_text_forms(str(source["author"]), str(source["year"]))
-            if not any(token_allowed(token, own) for token in used):
-                notes.append(
-                    {
-                        "code": "unused-source",
-                        "reason": f"{source['id']} is gathered but not used in the body.",
-                    }
-                )
+            if any(token_allowed(token, own) for token in used):
+                continue
+        if (source.get("author") and source.get("year")) or short_id:
+            notes.append(
+                {
+                    "code": "unused-source",
+                    "reason": f"{source['id']} is gathered but not used in the body.",
+                }
+            )
     source_texts = {source["locator"]: load_text_for(source) for source in sources}
     conclusion = pack.get("conclusion")
     if conclusion not in {"noted", "open"}:
@@ -669,14 +677,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
     tables, table_blockers = _visuals(pack.get("tables"), sources, "Table")
     blockers.extend(figure_blockers)
     blockers.extend(table_blockers)
-    rules = word_rules_for(essay_id, pack)
-    counted = sum(
-        count_words(
-            section["body"],
-            exclude_citations=bool(rules.get("exclude_in_text_citations")),
-        )
-        for section in clean_sections
-    )
+    counted = cite_check["word_count"]
     word_count = _word_gate(pack, counted, blockers, notes, rules, essay_id)
     from essay_writer.brief_contract import missing_title_fields
 
@@ -696,9 +697,20 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
         )
     from essay_writer.brief_checks import before_word, decorative_citations
 
+    brief_sections = [
+        {
+            "heading": section["heading"],
+            "body": (
+                render_marker_text(section["body"], saved_sources)
+                if "@S" in section["body"]
+                else section["body"]
+            ),
+        }
+        for section in clean_sections
+    ]
     brief_view = before_word(
         essay_id,
-        clean_sections,
+        brief_sections,
         acknowledged_sections=pack.get("section_words_acknowledged") is True,
         acknowledged_contradiction=pack.get("contradiction_acknowledged") is True,
         acknowledged_simulation=pack.get("simulation_acknowledged") is True,

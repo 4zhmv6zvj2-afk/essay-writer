@@ -151,12 +151,11 @@ def test_withheld_cite_leaves_the_body_and_the_reference_list(workspace):
         ],
     }
     _prepared, report = word_manifest(seq, pack)
-    assert "Smith, 2020" not in " ".join(section["body"] for section in report["sections"])
+    assert "(Smith, 2020)" in " ".join(section["body"] for section in report["sections"])
     assert all("Smith" not in line for line in report["references"])
     path = work_dir(seq) / "output" / f"{seq}.docx"
     write_docx(seq, _prepared, report, path)
     body = "\n".join(_paragraphs(path))
-    assert "(Smith, 2020)" not in body
     assert "Smith, J. (2020)" not in body
     assert "(Jones, 2021)" in body
     refs = _references(path)

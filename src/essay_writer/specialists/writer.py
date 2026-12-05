@@ -687,6 +687,44 @@ def finish_first_draft(essay_id: str, text: Any) -> dict[str, Any]:
     prose = prose_of(text)
     if broken is not None:
         return {"ready": False, "text": prose, "block": broken}
+    if prose.strip():
+        from essay_writer.draft_record import (
+            check_record_citations,
+            record_from_pack,
+            resolve_saved_sources,
+        )
+
+        band = document_word_band(essay_id)
+        exclude_cites = bool(band.get("exclude_in_text_citations"))
+        if "exclude_in_text_citations" not in band:
+            from essay_writer.assignment_gate import assignment_requirements
+
+            req_exclude = assignment_requirements(essay_id).get("exclude_in_text_citations")
+            if isinstance(req_exclude, bool):
+                exclude_cites = req_exclude
+        saved_sources = resolve_saved_sources(essay_id, None)
+        record = record_from_pack(None, prose)
+        cite_check = check_record_citations(
+            record,
+            saved_sources,
+            essay_id=essay_id,
+            exclude_citations=exclude_cites,
+            check_floor=False,
+            check_cap=True,
+        )
+        if cite_check["cap_exceeded"]:
+            cap_issue = next(
+                issue for issue in cite_check["issues"] if issue["kind"] == "over-cap"
+            )
+            return {
+                "ready": False,
+                "text": prose,
+                "block": refuse(
+                    "citation-cap",
+                    cap_issue["reason"],
+                    paragraphs=cite_check["cited_paragraphs"],
+                ),
+            }
     low, high = band_edges(document_word_band(essay_id))
     if low is None or high is None:
         return {"ready": True, "text": prose}

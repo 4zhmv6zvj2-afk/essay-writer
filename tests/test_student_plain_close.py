@@ -206,14 +206,17 @@ def test_student_files_from_the_same_path_stay_plain(workspace):
 
 
 def test_a_draft_missing_an_author_name_is_not_finished(workspace):
-    """AC-draft-1: Stage 5 does not finish a draft whose citation handling left the author out."""
+    """AC-draft-1: strip_token stops editing text, while unreadable fragments remain refused."""
     stripped = strip_token("Burg (2007) is different in kind.", "burg, 2007")
     counted = strip_token(
         "For the allocation question, Burg (2007) counts the wetland's future water interest as a claim.",
         "burg, 2007",
     )
-    assert first_draft_unreadable(stripped) is not None
-    assert first_draft_unreadable(counted) is not None
+    assert stripped == "Burg (2007) is different in kind."
+    assert (
+        counted
+        == "For the allocation question, Burg (2007) counts the wetland's future water interest as a claim."
+    )
     assert first_draft_unreadable(BROKEN) is not None
     assert (
         first_draft_unreadable("Privacy risk reduces willingness to disclose personal data.")

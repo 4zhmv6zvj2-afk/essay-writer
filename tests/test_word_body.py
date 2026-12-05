@@ -141,21 +141,21 @@ def test_word_count_uses_brief_citation_rule(workspace):
         "sections": [
             {
                 "heading": "Introduction",
-                "body": "Flows matter (Smith, 2020) and trade shifts (Smith, 2020).",
+                "body": "Flows matter [@S1] and trade shifts [@S1].",
             },
             {
                 "heading": "Conclusion",
-                "body": "The Strait handles a large share of flows (Smith, 2020).",
+                "body": "The Strait handles a large share of flows [@S1].",
             },
         ],
     }
     report_sections = {
         "sections": [
-            {"heading": "Introduction", "body": "Flows matter (Smith, 2020)."},
-            {"heading": "Market analysis", "body": "Trade shifts matter (Smith, 2020)."},
+            {"heading": "Introduction", "body": "Flows matter [@S1]."},
+            {"heading": "Market analysis", "body": "Trade shifts matter [@S1]."},
             {
                 "heading": "Conclusion",
-                "body": "The Strait handles a large share of flows (Smith, 2020).",
+                "body": "The Strait handles a large share of flows [@S1].",
             },
         ],
     }
@@ -172,7 +172,8 @@ def test_word_count_uses_brief_citation_rule(workspace):
             [source(essay_id)],
             cardDigest=card_digest_for(seq, "essay.research.summary"),
         )
-        payload = pack(essay_id, conclusion="open", **sections)
+        src = dict(source(essay_id), short_id="S1")
+        payload = pack(essay_id, conclusion="open", sources=[src], **sections)
         report = essay_pack_validate(seq, payload, "draft")
         assert report["word_count"]["counted"] == expected
 

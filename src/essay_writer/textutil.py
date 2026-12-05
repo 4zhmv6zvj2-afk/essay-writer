@@ -365,19 +365,31 @@ def word_rules_for(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
 
     When neither document states a band, studied defaults and the pack still apply.
     """
+    from essay_writer.assignment_gate import assignment_requirements, study_defaults_allowed
     from essay_writer.specialists.writer import document_word_band
 
+    req_exclude = assignment_requirements(essay_id).get("exclude_in_text_citations")
     stated = document_word_band(essay_id)
     if stated:
-        return dict(stated)
-    from essay_writer.assignment_gate import study_defaults_allowed
-
+        rules = dict(stated)
+        if "exclude_in_text_citations" not in rules and isinstance(req_exclude, bool):
+            rules["exclude_in_text_citations"] = req_exclude
+        override = pack.get("word_rules")
+        if (
+            "exclude_in_text_citations" not in rules
+            and isinstance(override, dict)
+            and "exclude_in_text_citations" in override
+        ):
+            rules["exclude_in_text_citations"] = bool(override["exclude_in_text_citations"])
+        return rules
     module = module_code(essay_id)
     base: dict[str, Any] = {}
     if study_defaults_allowed(essay_id) and (
         module in MODULE_EXAMPLES or module in BRIEF_WORD_RULES
     ):
         base.update(BRIEF_WORD_RULES.get(module, {}))
+    if isinstance(req_exclude, bool) and "exclude_in_text_citations" not in base:
+        base["exclude_in_text_citations"] = req_exclude
     override = pack.get("word_rules")
     if isinstance(override, dict):
         base.update(override)
@@ -1459,6 +1471,10 @@ def without_narrative_citations(text: str) -> str:
 
 def _strip_counted_citations(text: str) -> str:
     """Drop citation spans so a narrative cite and a parenthetical cite count alike."""
+    from essay_writer.writer_markers import has_markers, mask_markers
+
+    if has_markers(text):
+        return mask_markers(text)
     return PAREN.sub(" ", without_narrative_citations(text))
 
 

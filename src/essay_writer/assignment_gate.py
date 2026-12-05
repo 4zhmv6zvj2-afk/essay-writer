@@ -67,6 +67,21 @@ _QUESTION_LABELS = (
     "title",
 )
 _FIELD_LINE = re.compile(r"(?i)^[A-Za-z][A-Za-z ]{0,40}:\s*\S")
+_CITATIONS_COUNT = re.compile(r"(?i)in-text citations?\s+count")
+_CITATIONS_EXCLUDE = re.compile(
+    r"(?i)(?:exclud\w+|not count|do not count).{0,48}in-text citations?"
+    r"|in-text citations?.{0,48}(?:exclud|not count|do not count)"
+)
+
+
+def _exclude_citations_from_text(text: str) -> bool | None:
+    if not isinstance(text, str) or not text.strip():
+        return None
+    if _CITATIONS_COUNT.search(text):
+        return False
+    if _CITATIONS_EXCLUDE.search(text):
+        return True
+    return None
 _STOP = frozenset(
     {
         "this",
@@ -1014,6 +1029,7 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
             },
             "page_layout": {},
             "findings_opening": "none",
+            "exclude_in_text_citations": None,
         }
     brief_body = _brief_without_scheme(brief)
     scheme_format = _format_of(scheme)
@@ -1059,6 +1075,9 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
         scheme=scheme,
     )
     mapped = contract.get("mapped") is not False
+    exclude_cites = _exclude_citations_from_text(scheme)
+    if exclude_cites is None:
+        exclude_cites = _exclude_citations_from_text(brief_body or brief)
     record: dict[str, Any] = {
         "ok": mapped,
         "active": True,
@@ -1081,6 +1100,7 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
         else {},
         "findings_opening": contract.get("findings_opening"),
         "writing_type": contract.get("writing_type"),
+        "exclude_in_text_citations": exclude_cites,
     }
     if not mapped:
         record["reason"] = str(contract.get("reason") or "")
