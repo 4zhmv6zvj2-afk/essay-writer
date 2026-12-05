@@ -398,11 +398,11 @@ def word_rules_for(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
         module in MODULE_EXAMPLES or module in BRIEF_WORD_RULES
     ):
         base.update(BRIEF_WORD_RULES.get(module, {}))
-    if isinstance(req_exclude, bool):
-        base["exclude_in_text_citations"] = req_exclude
     override = pack.get("word_rules")
     if isinstance(override, dict):
         base.update(override)
+    if isinstance(req_exclude, bool):
+        base["exclude_in_text_citations"] = req_exclude
     return base
 
 

@@ -20,7 +20,7 @@ from essay_writer.paths import (
     sequence_write_error,
     target_error,
 )
-from essay_writer.textutil import sentences
+from essay_writer.textutil import sentences, word_rules_for
 
 
 def _gate(number: int, name: str, passed: bool, reason: str) -> dict[str, Any]:
@@ -151,31 +151,6 @@ def _gathered_scan(
 def _gathered_texts(essay_id: str, pack: dict[str, Any] | None) -> list[str]:
     texts, _blocked, _unreadable = _gathered_scan(essay_id, pack)
     return texts
-
-
-def _exclude_in_text_citations(essay_id: str, rules: dict[str, Any]) -> bool:
-    """Whether in-text citations count. A pack band keeps its own min and max.
-
-    An explicit pack flag wins. Otherwise the requirements record, mark scheme,
-    or brief flag is copied, and only then the studied module default in daily use.
-    """
-    if "exclude_in_text_citations" in rules:
-        return bool(rules.get("exclude_in_text_citations"))
-    from essay_writer.assignment_gate import assignment_requirements, study_defaults_allowed
-    from essay_writer.specialists.writer import document_word_band
-    from essay_writer.textutil import BRIEF_WORD_RULES
-
-    req_exclude = assignment_requirements(essay_id).get("exclude_in_text_citations")
-    if isinstance(req_exclude, bool):
-        return req_exclude
-    stated = document_word_band(essay_id)
-    if isinstance(stated, dict) and "exclude_in_text_citations" in stated:
-        return bool(stated["exclude_in_text_citations"])
-    if study_defaults_allowed(essay_id):
-        studied = BRIEF_WORD_RULES.get(module_code(essay_id), {})
-        if isinstance(studied, dict) and "exclude_in_text_citations" in studied:
-            return bool(studied["exclude_in_text_citations"])
-    return False
 
 
 def _quote_spans(body: str) -> list[tuple[int, int]]:
@@ -425,13 +400,9 @@ def evaluate_gates(
 
     raw_pack_rules = pack_data.get("word_rules")
     pack_rules: dict[str, Any] = raw_pack_rules if isinstance(raw_pack_rules, dict) else {}
-    rules = pack_rules
-    if not rules and module:
-        from essay_writer.specialists.writer import document_word_band
-
-        rules = document_word_band(essay_id)
+    rules = word_rules_for(essay_id, pack_data) if module else pack_rules
     low, high = _band_edges(rules) if isinstance(rules, dict) and rules else (None, None)
-    exclude_cites = _exclude_in_text_citations(essay_id, pack_rules)
+    exclude_cites = bool(rules.get("exclude_in_text_citations"))
     record = record_from_pack(pack_data if pack_sent else None, body)
     saved_sources = resolve_saved_sources(
         essay_id,
@@ -462,7 +433,7 @@ def evaluate_gates(
     gates.append(cite_gate)
 
     count = cite_check["word_count"]
-    if pack_data.get("word_count_acknowledged") is True and rules:
+    if pack_data.get("word_count_acknowledged") is True and low is not None and high is not None:
         band_ok, band_reason = True, "A person acknowledged the word count."
     elif low is None or high is None:
         band_ok, band_reason = True, "No word band is set on this pack."

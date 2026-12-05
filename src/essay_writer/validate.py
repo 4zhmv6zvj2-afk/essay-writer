@@ -800,17 +800,20 @@ def _word_gate(
     rules: dict[str, Any],
     essay_id: str = "",
 ) -> dict[str, Any]:
+    from essay_writer.rewrite_baseline import band_edges
+
     stated = pack.get("stated_word_count")
     stated_value = stated if isinstance(stated, int) else None
     limit = rules.get("limit") if isinstance(rules.get("limit"), int) else None
     tolerance = rules.get("tolerance", 0.10)
     if not isinstance(tolerance, (int, float)) or isinstance(tolerance, bool):
         tolerance = 0.10
-    low = high = None
-    inside = None
-    if limit is not None:
+    low, high = band_edges(rules)
+    if (low is None or high is None) and limit is not None:
         low = int(limit * (1 - float(tolerance)))
         high = int(limit * (1 + float(tolerance)))
+    inside = None
+    if low is not None and high is not None:
         inside = low <= counted <= high
         if not inside:
             waived = False

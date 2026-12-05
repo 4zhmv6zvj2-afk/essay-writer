@@ -28,7 +28,6 @@ from essay_writer.paths import locator_target
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.textutil import (
     count_words,
-    word_band_from_brief_text,
     word_rules_for,
 )
 
@@ -66,21 +65,8 @@ def body_is_justified(essay_id: str) -> bool:
 
 def document_word_band(essay_id: str) -> dict[str, Any]:
     """Word band the documents state. The mark scheme wins. Nothing is invented."""
-
-    scheme = word_band_from_brief_text(mark_scheme_text(essay_id))
-    band = (
-        dict(scheme)
-        if scheme
-        else word_band_from_brief_text(essay_textutil.module_brief_text(essay_id))
-    )
-    if not band:
-        return band
-    req_exclude = assignment_requirements(essay_id).get("exclude_in_text_citations")
-    if isinstance(req_exclude, bool):
-        band["exclude_in_text_citations"] = req_exclude
-    else:
-        band.pop("exclude_in_text_citations", None)
-    return band
+    band = assignment_requirements(essay_id).get("word_band")
+    return dict(band) if isinstance(band, dict) else {}
 
 
 _SENT_SPLIT = re.compile(r"(?<=[.!?])\s+")

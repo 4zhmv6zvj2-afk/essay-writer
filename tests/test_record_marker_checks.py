@@ -1028,3 +1028,346 @@ def test_leftover_helpers_and_duplicate_citation_patterns_removed() -> None:
         assert not hasattr(cite_fit, name), name
     assert not hasattr(draft_record, "_prepared_short_pool")
     assert list(inspect.signature(draft_record.render_marker_text).parameters) == ["text", "sources"]
+
+
+def test_pack_word_rules_follow_requirements_record_and_fallback_when_silent(
+    workspace: Path,
+) -> None:
+    """Word-band gate and pack validation follow the record even when pack word_rules disagree."""
+    src_spec = [
+        {
+            "id": "src-1",
+            "short_id": "S1",
+            "origin": "upload",
+            "locator": "uploads/MOD1004AA/smith.pdf",
+            "author": "Smith, J.",
+            "year": "2020",
+            "title": "Chokepoints",
+            "quote": "The Strait handles flows.",
+            "pdf_pages": ["12"],
+        }
+    ]
+    seq, research_srcs = _setup_pack_seq(
+        workspace,
+        sources_spec=src_spec,
+        brief_text="Write 20 words.\nIn-text citations do not count.\n",
+        dig_gather={"exhausted": True, "count": 1},
+    )
+    brief_path = essay_dir("MOD1004AA") / "brief.md"
+
+    def _pack(body_text: str, word_rules: dict | None = None) -> dict:
+        pack = {
+            "essay_id": seq,
+            "title": "Pack rule precedence",
+            "referencing": "harvard",
+            "assessment": "Individual report",
+            "conclusion": "open",
+            "sections": [{"heading": "Introduction", "paragraphs": [body_text]}],
+            "sources": research_srcs,
+        }
+        if word_rules is not None:
+            pack["word_rules"] = word_rules
+        return pack
+
+    sixteen = (
+        "one two three four five six seven eight nine ten eleven twelve "
+        "thirteen fourteen fifteen sixteen"
+    )
+    twenty_with_date = (
+        "one two three four five six seven eight nine (1922) eleven twelve "
+        "thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
+    )
+    ten = "one two three four five six seven eight nine ten"
+    body_16_plus_cite = f"{sixteen} [@S1, p. 12]."
+    body_20_plus_cite = f"{twenty_with_date} [@S1, p. 12]."
+    ten_plus_cite = f"{ten} [@S1]."
+
+    # Case 1: Brief states 20-word band (18-22) and citations do NOT count; pack disagrees on both.
+    req1 = assignment_requirements(seq)
+    assert req1["exclude_in_text_citations"] is True
+    assert req1["word_band"]["min"] == 18
+    assert req1["word_band"]["max"] == 22
+    assert req1["word_band"]["exclude_in_text_citations"] is True
+
+    pack_1_pass = _pack(
+        body_20_plus_cite,
+        {"min": 10, "max": 10, "exclude_in_text_citations": False},
+    )
+    g1_pass = _gate_map(evaluate_gates(seq, pack_1_pass))["word-band"]
+    assert g1_pass["passed"] is True, g1_pass
+    assert "18–22" in g1_pass["reason"]
+    v1_pass = inspect_pack(seq, pack_1_pass)
+    assert v1_pass["word_count"]["counted"] == 20
+    assert (v1_pass["word_count"]["low"], v1_pass["word_count"]["high"]) == (18, 22)
+    assert v1_pass["word_count"]["inside"] is True
+
+    pack_1_fail = _pack(
+        body_16_plus_cite,
+        {"min": 10, "max": 100, "exclude_in_text_citations": False},
+    )
+    g1_fail = _gate_map(evaluate_gates(seq, pack_1_fail))["word-band"]
+    assert g1_fail["passed"] is False
+    assert "16 counted, 18–22" in g1_fail["reason"]
+    v1_fail = inspect_pack(seq, pack_1_fail)
+    assert v1_fail["word_count"]["counted"] == 16
+    assert (v1_fail["word_count"]["low"], v1_fail["word_count"]["high"]) == (18, 22)
+    assert v1_fail["word_count"]["inside"] is False
+
+    # Case 2: Brief states 20-word band (18-22) and citations count; pack disagrees on both.
+    brief_path.write_text("Write 20 words.\nIn-text citations count.\n", encoding="utf-8")
+    req2 = assignment_requirements(seq)
+    assert req2["exclude_in_text_citations"] is False
+    assert req2["word_band"]["min"] == 18
+    assert req2["word_band"]["max"] == 22
+    assert req2["word_band"]["exclude_in_text_citations"] is False
+
+    pack_2_pass = _pack(
+        body_16_plus_cite,
+        {"min": 10, "max": 10, "exclude_in_text_citations": True},
+    )
+    g2_pass = _gate_map(evaluate_gates(seq, pack_2_pass))["word-band"]
+    assert g2_pass["passed"] is True, g2_pass
+    assert "18–22" in g2_pass["reason"]
+    v2_pass = inspect_pack(seq, pack_2_pass)
+    assert v2_pass["word_count"]["counted"] == 20
+    assert (v2_pass["word_count"]["low"], v2_pass["word_count"]["high"]) == (18, 22)
+    assert v2_pass["word_count"]["inside"] is True
+
+    pack_2_fail = _pack(
+        body_20_plus_cite,
+        {"min": 10, "max": 100, "exclude_in_text_citations": True},
+    )
+    g2_fail = _gate_map(evaluate_gates(seq, pack_2_fail))["word-band"]
+    assert g2_fail["passed"] is False
+    assert "24 counted, 18–22" in g2_fail["reason"]
+    v2_fail = inspect_pack(seq, pack_2_fail)
+    assert v2_fail["word_count"]["counted"] == 24
+    assert (v2_fail["word_count"]["low"], v2_fail["word_count"]["high"]) == (18, 22)
+    assert v2_fail["word_count"]["inside"] is False
+
+    # Case 3: Document states citation rule only (no band); pack supplies min/max + disagreeing flag.
+    brief_path.write_text("In-text citations do not count.\n", encoding="utf-8")
+    req3 = assignment_requirements(seq)
+    assert req3["word_band"] == {}
+    assert req3["exclude_in_text_citations"] is True
+
+    pack_3 = _pack(
+        ten_plus_cite,
+        {"min": 10, "max": 10, "exclude_in_text_citations": False},
+    )
+    g3 = _gate_map(evaluate_gates(seq, pack_3))["word-band"]
+    assert g3["passed"] is True, g3
+    assert "10–10" in g3["reason"]
+    v3 = inspect_pack(seq, pack_3)
+    assert v3["word_count"]["counted"] == 10
+    assert (v3["word_count"]["low"], v3["word_count"]["high"]) == (10, 10)
+    assert v3["word_count"]["inside"] is True
+
+    # Case 4: Documents and record state no band and no citation rule -> pack rules apply.
+    brief_path.write_text("Topic: Maritime chokepoints.\n", encoding="utf-8")
+    for silent_step in ("silent-brief", "no-documents"):
+        if silent_step == "no-documents":
+            brief_path.unlink()
+        req4 = assignment_requirements(seq)
+        assert req4["word_band"] == {}
+        assert req4["exclude_in_text_citations"] is None
+
+        pack_4_exc = _pack(
+            ten_plus_cite,
+            {"min": 10, "max": 10, "exclude_in_text_citations": True},
+        )
+        g4_exc = _gate_map(evaluate_gates(seq, pack_4_exc))["word-band"]
+        assert g4_exc["passed"] is True, (silent_step, g4_exc)
+        assert "10–10" in g4_exc["reason"]
+        v4_exc = inspect_pack(seq, pack_4_exc)
+        assert v4_exc["word_count"]["counted"] == 10
+        assert (v4_exc["word_count"]["low"], v4_exc["word_count"]["high"]) == (10, 10)
+        assert v4_exc["word_count"]["inside"] is True
+
+        pack_4_inc = _pack(
+            ten_plus_cite,
+            {"min": 10, "max": 10, "exclude_in_text_citations": False},
+        )
+        g4_inc = _gate_map(evaluate_gates(seq, pack_4_inc))["word-band"]
+        assert g4_inc["passed"] is False, (silent_step, g4_inc)
+        assert "12 counted, 10–10" in g4_inc["reason"]
+        v4_inc = inspect_pack(seq, pack_4_inc)
+        assert v4_inc["word_count"]["counted"] == 12
+        assert (v4_inc["word_count"]["low"], v4_inc["word_count"]["high"]) == (10, 10)
+        assert v4_inc["word_count"]["inside"] is False
+
+
+def test_scheme_with_both_band_and_citation_rule_overrides_brief_and_pack(
+    workspace: Path,
+) -> None:
+    """Scheme stating both a band and a citation rule overrides brief and pack across all doors."""
+    from essay_writer.specialists.writer import (
+        document_word_band,
+        draft_word_count,
+        first_draft_below_minimum,
+    )
+    from essay_writer.textutil import word_rules_for
+
+    src_spec = [
+        {
+            "id": "src-1",
+            "short_id": "S1",
+            "origin": "upload",
+            "locator": "uploads/MOD1004AA/smith.pdf",
+            "author": "Smith, J.",
+            "year": "2020",
+            "title": "Chokepoints",
+            "quote": "The Strait handles flows.",
+            "pdf_pages": ["12"],
+        }
+    ]
+    seq, research_srcs = _setup_pack_seq(
+        workspace,
+        sources_spec=src_spec,
+        brief_text="Write 50 words.\nIn-text citations do not count.\n",
+        dig_gather={"exhausted": True, "count": 1},
+    )
+    brief_path = essay_dir("MOD1004AA") / "brief.md"
+    scheme_path = essay_dir("MOD1004AA") / "mark-scheme.md"
+
+    def _pack(body_text: str, word_rules: dict) -> dict:
+        return {
+            "essay_id": seq,
+            "title": "Scheme both rules",
+            "referencing": "harvard",
+            "assessment": "Individual report",
+            "conclusion": "open",
+            "word_rules": word_rules,
+            "sections": [{"heading": "Introduction", "paragraphs": [body_text]}],
+            "sources": research_srcs,
+        }
+
+    sixteen = (
+        "one two three four five six seven eight nine ten eleven twelve "
+        "thirteen fourteen fifteen sixteen"
+    )
+    twenty_with_date = (
+        "one two three four five six seven eight nine (1922) eleven twelve "
+        "thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
+    )
+    body_16_plus_cite = f"{sixteen} [@S1, p. 12]."
+    body_20_plus_cite = f"{twenty_with_date} [@S1, p. 12]."
+
+    # Subcase A: Separate mark-scheme.md states 20 words + citations count;
+    # brief states 50 words + citations do not count; pack disagrees on both.
+    scheme_path.write_text("Word count: 20 words.\nIn-text citations count.\n", encoding="utf-8")
+    disagree_a = {"min": 45, "max": 55, "exclude_in_text_citations": True}
+
+    req_a = assignment_requirements(seq)
+    assert req_a["exclude_in_text_citations"] is False
+    assert req_a["word_band"]["min"] == 18
+    assert req_a["word_band"]["max"] == 22
+    assert req_a["word_band"]["exclude_in_text_citations"] is False
+    assert document_word_band(seq) == req_a["word_band"]
+    assert word_rules_for(seq, {"word_rules": disagree_a}) == req_a["word_band"]
+
+    assert draft_word_count(seq, body_16_plus_cite) == 20
+    assert first_draft_below_minimum(seq, body_16_plus_cite) is None
+    fin_a_ok = finish_first_draft(seq, body_16_plus_cite)
+    assert fin_a_ok["ready"] is True
+    assert fin_a_ok["text"] == body_16_plus_cite
+
+    g_a_ok = _gate_map(evaluate_gates(seq, _pack(body_16_plus_cite, disagree_a)))["word-band"]
+    assert g_a_ok["passed"] is True, g_a_ok
+    assert "18–22" in g_a_ok["reason"]
+    v_a_ok = inspect_pack(seq, _pack(body_16_plus_cite, disagree_a))
+    assert v_a_ok["word_count"]["counted"] == 20
+    assert (v_a_ok["word_count"]["low"], v_a_ok["word_count"]["high"]) == (18, 22)
+    assert v_a_ok["word_count"]["inside"] is True
+
+    assert draft_word_count(seq, body_20_plus_cite) == 24
+    g_a_over = _gate_map(evaluate_gates(seq, _pack(body_20_plus_cite, disagree_a)))["word-band"]
+    assert g_a_over["passed"] is False
+    assert "24 counted, 18–22" in g_a_over["reason"]
+    v_a_over = inspect_pack(seq, _pack(body_20_plus_cite, disagree_a))
+    assert v_a_over["word_count"]["counted"] == 24
+    assert (v_a_over["word_count"]["low"], v_a_over["word_count"]["high"]) == (18, 22)
+    assert v_a_over["word_count"]["inside"] is False
+
+    # Subcase B: Reverse — mark-scheme.md states 20 words + citations do NOT count;
+    # brief states 50 words + citations count; pack disagrees on both.
+    brief_path.write_text("Write 50 words.\nIn-text citations count.\n", encoding="utf-8")
+    scheme_path.write_text(
+        "Word count: 20 words.\nIn-text citations do not count.\n", encoding="utf-8"
+    )
+    disagree_b = {"min": 45, "max": 55, "exclude_in_text_citations": False}
+
+    req_b = assignment_requirements(seq)
+    assert req_b["exclude_in_text_citations"] is True
+    assert req_b["word_band"]["min"] == 18
+    assert req_b["word_band"]["max"] == 22
+    assert req_b["word_band"]["exclude_in_text_citations"] is True
+    assert document_word_band(seq) == req_b["word_band"]
+    assert word_rules_for(seq, {"word_rules": disagree_b}) == req_b["word_band"]
+
+    assert draft_word_count(seq, body_20_plus_cite) == 20
+    assert first_draft_below_minimum(seq, body_20_plus_cite) is None
+    fin_b_ok = finish_first_draft(seq, body_20_plus_cite)
+    assert fin_b_ok["ready"] is True
+    assert fin_b_ok["text"] == body_20_plus_cite
+
+    g_b_ok = _gate_map(evaluate_gates(seq, _pack(body_20_plus_cite, disagree_b)))["word-band"]
+    assert g_b_ok["passed"] is True, g_b_ok
+    assert "18–22" in g_b_ok["reason"]
+    v_b_ok = inspect_pack(seq, _pack(body_20_plus_cite, disagree_b))
+    assert v_b_ok["word_count"]["counted"] == 20
+    assert (v_b_ok["word_count"]["low"], v_b_ok["word_count"]["high"]) == (18, 22)
+    assert v_b_ok["word_count"]["inside"] is True
+
+    below_b = first_draft_below_minimum(seq, body_16_plus_cite)
+    assert below_b is not None and below_b["counted"] == 16
+    fin_b_short = finish_first_draft(seq, body_16_plus_cite)
+    assert fin_b_short["ready"] is False
+    assert fin_b_short["text"] == body_16_plus_cite
+
+    g_b_short = _gate_map(evaluate_gates(seq, _pack(body_16_plus_cite, disagree_b)))["word-band"]
+    assert g_b_short["passed"] is False
+    assert "16 counted, 18–22" in g_b_short["reason"]
+    v_b_short = inspect_pack(seq, _pack(body_16_plus_cite, disagree_b))
+    assert v_b_short["word_count"]["counted"] == 16
+    assert (v_b_short["word_count"]["low"], v_b_short["word_count"]["high"]) == (18, 22)
+    assert v_b_short["word_count"]["inside"] is False
+
+    # Subcase C: Inline Mark scheme block inside brief.md stating 20 words + citations count,
+    # conflicting with brief body's 50 words + citations do not count, plus disagreeing pack.
+    scheme_path.unlink()
+    brief_path.write_text(
+        "Write 50 words.\nIn-text citations do not count.\n"
+        "Topic: Maritime chokepoints and port bottlenecks across winter corridors.\n\n"
+        "## Mark scheme\n"
+        "Word count: 20 words.\n"
+        "In-text citations count.\n"
+        "Criteria reward clear synthesis, evidence, and balanced reasoning across the submission.\n"
+        "70-100: First.\n",
+        encoding="utf-8",
+    )
+    req_c = assignment_requirements(seq)
+    assert req_c["exclude_in_text_citations"] is False
+    assert req_c["word_band"]["min"] == 18
+    assert req_c["word_band"]["max"] == 22
+    assert req_c["word_band"]["exclude_in_text_citations"] is False
+
+    assert draft_word_count(seq, body_16_plus_cite) == 20
+    fin_c_ok = finish_first_draft(seq, body_16_plus_cite)
+    assert fin_c_ok["ready"] is True
+    assert fin_c_ok["text"] == body_16_plus_cite
+
+    g_c_ok = _gate_map(evaluate_gates(seq, _pack(body_16_plus_cite, disagree_a)))["word-band"]
+    assert g_c_ok["passed"] is True, g_c_ok
+    v_c_ok = inspect_pack(seq, _pack(body_16_plus_cite, disagree_a))
+    assert v_c_ok["word_count"]["counted"] == 20
+    assert (v_c_ok["word_count"]["low"], v_c_ok["word_count"]["high"]) == (18, 22)
+    assert v_c_ok["word_count"]["inside"] is True
+
+    g_c_over = _gate_map(evaluate_gates(seq, _pack(body_20_plus_cite, disagree_a)))["word-band"]
+    assert g_c_over["passed"] is False
+    assert "24 counted, 18–22" in g_c_over["reason"]
+    v_c_over = inspect_pack(seq, _pack(body_20_plus_cite, disagree_a))
+    assert v_c_over["word_count"]["counted"] == 24
+    assert (v_c_over["word_count"]["low"], v_c_over["word_count"]["high"]) == (18, 22)
+    assert v_c_over["word_count"]["inside"] is False

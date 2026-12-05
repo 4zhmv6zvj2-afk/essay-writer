@@ -247,9 +247,8 @@ def test_pack_band_keeps_its_max_and_copies_only_the_citation_flag(workspace):
     pack["essay_id"] = briefed
     brief_report = essay_gates(briefed, pack, body=body)
     brief_band = _gate(brief_report, "word-band")
-    assert brief_band["passed"] is True
-    assert "10–10" in brief_band["reason"]
-    assert "720" not in brief_band["reason"]
+    assert brief_band["passed"] is False
+    assert "10 counted, 720–880" in brief_band["reason"]
 
     counted = dict(pack)
     counted["word_rules"] = {"min": 10, "max": 10, "exclude_in_text_citations": False}
@@ -385,10 +384,14 @@ def test_mark_scheme_citation_flag_is_the_band_and_the_section_budget(workspace,
     }
     report = essay_gates(seq, pack, body=body)
     assert seen["exclude"] is True
-    assert _gate(report, "word-band")["passed"] is True
-    assert "10–10" in _gate(report, "word-band")["reason"]
+    assert _gate(report, "word-band")["passed"] is False
+    assert "10 counted, 720–880" in _gate(report, "word-band")["reason"]
     forced = dict(pack)
     forced["word_rules"] = {"min": 10, "max": 10, "exclude_in_text_citations": False}
+    forced_scheme = essay_gates(seq, forced, body=body)
+    assert seen["exclude"] is True
+    assert "10 counted, 720–880" in _gate(forced_scheme, "word-band")["reason"]
+    scheme.unlink()
     essay_gates(seq, forced, body=body)
     assert seen["exclude"] is False
 
