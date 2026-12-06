@@ -24,14 +24,12 @@ from essay_writer.sources import family_token
 from essay_writer.state import load_state
 from essay_writer.textutil import (
     PAREN,
-    citation_tokens,
     content_words,
     family_name,
     fold_name,
     in_text_forms,
     norm_space,
     token_allowed,
-    without_narrative_citations,
 )
 
 BODY_CITE_STAGES = frozenset({"5", "6", "7", "8"})
@@ -159,8 +157,9 @@ def _added_names(text: str) -> set[str]:
 
 
 def _bare(text: str) -> str:
+    from essay_writer.writer_markers import mask_markers
 
-    cleaned = without_narrative_citations(text)
+    cleaned = mask_markers(text)
     cleaned = PAREN.sub(" ", cleaned)
     return norm_space(cleaned)
 
@@ -329,35 +328,36 @@ def _gate_text(
     rejected: set[str],
     withheld: set[str],
 ) -> tuple[str | StripReport, list[dict[str, str]], set[str]]:
+    from essay_writer.cite_open import source_by_short_id
+    from essay_writer.writer_markers import marker_ids
 
-    prior_tokens = set(citation_tokens(prior))
+    prior_ids = set(marker_ids(prior))
     held: list[dict[str, str]] = []
     seen: set[str] = set()
-    for token in citation_tokens(text):
-        if token in seen:
+    for short_id in marker_ids(text):
+        key = short_id.casefold()
+        if key in seen:
             continue
-        seen.add(token)
-        surname = _surname(token)
-        if surname in rejected:
-            withheld.add(token)
-            held.append({"token": token, "reason": "rejected", "label": _label(token, text)})
-            continue
-        # A cite already in an earlier body is not a new insert, so it is not
-        # asked about twice. A cite this gate withheld is not in that body for
-        # that reason: a snapshot restore can still carry it, and that restored
-        # copy does not clear the withhold.
-        if token in prior_tokens and token not in withheld:
-            continue
-        source = _source_for(token, sources)
+        seen.add(key)
+        source = source_by_short_id(short_id, sources)
         if source is not None:
-            # A citation that names a gathered source stays. Topic overlap
-            # and an ask for a name do not remove it.
-            withheld.discard(token)
+            author = source.get("author")
+            surname = (
+                family_name(str(author)).casefold()
+                if isinstance(author, str) and author.strip()
+                else ""
+            )
+            if surname and surname in rejected:
+                withheld.add(key)
+                held.append({"token": key, "reason": "rejected", "label": f"[@{short_id}]"})
+                continue
+        if short_id in prior_ids and key not in withheld:
             continue
-        # A citation that names no gathered source is held without editing prose.
-        # An ask does not keep a paper that was never gathered.
-        withheld.add(token)
-        held.append({"token": token, "reason": "claim-fit", "label": _label(token, text)})
+        if source is not None:
+            withheld.discard(key)
+            continue
+        withheld.add(key)
+        held.append({"token": key, "reason": "claim-fit", "label": f"[@{short_id}]"})
     return text, held, withheld
 
 
@@ -396,7 +396,9 @@ def apply_body_cites(
     edited_text = edited if isinstance(edited, str) else None
     if edited_text is not None:
         edited_text = use_stored_short_form(essay_id, edited_text)
-    cites = bool(citation_tokens(incoming)) or bool(edited_text and citation_tokens(edited_text))
+    from essay_writer.writer_markers import marker_ids
+
+    cites = bool(marker_ids(incoming)) or bool(edited_text and marker_ids(edited_text))
     intent = bool(
         _added_names(answers_text)
         or _names(_DROP, answers_text)
@@ -468,10 +470,10 @@ def apply_body_cites(
 
 
 def cited_pairs(text: str) -> list[str]:
-    """Author-year pairs in the body, page locator and narrative et al. included."""
-    from essay_writer.word_references import readable_cite_text
+    """Source marker ids in the body (`@S1`, ...)."""
+    from essay_writer.writer_markers import marker_ids
 
-    return citation_tokens(readable_cite_text(text))
+    return [f"@{ident}" for ident in marker_ids(text)]
 
 
 def withhold_body_cites(
@@ -498,14 +500,13 @@ def withhold_body_cites(
         if not isinstance(source, dict):
             kept.append(source)
             continue
+        short_id = source.get("short_id")
+        if isinstance(short_id, str) and short_id.strip():
+            if short_id.strip().casefold() in withheld:
+                continue
         author = source.get("author")
-        year = source.get("year")
-        if author and year is not None and year != "":
-            forms = in_text_forms(str(author), str(year))
-            if any(token_allowed(token, forms) for token in withheld):
-                continue
-            if family_name(str(author)).casefold() in rejected:
-                continue
+        if author and family_name(str(author)).casefold() in rejected:
+            continue
         kept.append(source)
     return kept, cleaned_sections
 
