@@ -361,13 +361,13 @@ def test_a_missing_reference_does_not_replace_the_final_file(workspace):
     before = path.read_bytes()
     working = work_dir(seq) / "output" / f"{seq}.docx"
     working_before = working.read_bytes()
-    pack["sections"][0]["body"] = "One decision used (Patel, 2014) and the list has no such line."
+    pack["sections"][0]["body"] = "One decision used [@S99] and the list has no such line."
     pack["references_markdown"] = JONES_LINE
     _plant_stage10_pack(seq, pack)
     refused = write_stage10(seq)
     assert refused["ok"] is False, refused
     assert refused["refused"] == "references-cites"
-    assert "patel" in str(refused.get("reason") or "").casefold()
+    assert "s99" in str(refused.get("reason") or "").casefold()
     assert path.read_bytes() == before
     assert working.read_bytes() == working_before
     _assert_plain(str(refused.get("reason") or ""))

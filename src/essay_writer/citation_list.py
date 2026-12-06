@@ -926,7 +926,7 @@ def stored_reference_lines(
             if line and line not in seen:
                 seen.add(line)
                 lines.append(line)
-        return lines
+        return lines if lines else None
     for source in sources:
         if not isinstance(source, dict):
             continue

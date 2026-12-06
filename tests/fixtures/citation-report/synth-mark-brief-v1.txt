@@ -230,20 +230,7 @@ reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
 reads	narrative	hard	Benítez and Cristina López (2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
-citation-without-entry	(ivanov, 2020)
-citation-without-entry	(saeed and kersten, 2019)
-citation-without-entry	(siems, seuring and schilling, 2022)
-citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
-citation-without-entry	(mukhsin and suryanto, 2022)
-citation-without-entry	(karcıoğlu and öztürk, 2022)
-citation-without-entry	(dmitry ivanov, 2020)
-citation-without-entry	(ruiz‐benítez and lópez, 2026)
-citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
-citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
-citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
-citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
-citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
-citation-without-entry	(benítez and cristina lópez, 2026)
+citation-without-entry	none
 entry-without-citation	absent
 file-fingerprint	0a283a9046c65d82f56a387159f06cf5860a5d8e38344eaf687b546f890c882e
 stored-review-fingerprint	absent
@@ -268,20 +255,7 @@ reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
 reads	narrative	hard	Benítez and Cristina López (2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
-citation-without-entry	(ivanov, 2020)
-citation-without-entry	(saeed and kersten, 2019)
-citation-without-entry	(siems, seuring and schilling, 2022)
-citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
-citation-without-entry	(mukhsin and suryanto, 2022)
-citation-without-entry	(karcıoğlu and öztürk, 2022)
-citation-without-entry	(dmitry ivanov, 2020)
-citation-without-entry	(ruiz‐benítez and lópez, 2026)
-citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
-citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
-citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
-citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
-citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
-citation-without-entry	(benítez and cristina lópez, 2026)
+citation-without-entry	none
 entry-without-citation	absent
 file-fingerprint	f9acdb6e8156049837e857d87289a2f6d01350ee1552552452e854a7415cb1cb
 stored-review-fingerprint	absent
@@ -310,19 +284,7 @@ reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
 reads	narrative	hard	Benítez and Cristina López (2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
-citation-without-entry	(siems, seuring and schilling, 2022)
-citation-without-entry	(saeed and kersten, 2019)
-citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
-citation-without-entry	(mukhsin and suryanto, 2022)
-citation-without-entry	(karcıoğlu and öztürk, 2022)
-citation-without-entry	(dmitry ivanov, 2020)
-citation-without-entry	(ruiz‐benítez and lópez, 2026)
-citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
-citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
-citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
-citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
-citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
-citation-without-entry	(benítez and cristina lópez, 2026)
+citation-without-entry	none
 entry-without-citation	absent
 file-fingerprint	e5dc4e2b36d25bd6ac09646409dcd3cdc9549db188de3f10455443654664d2b5
 stored-review-fingerprint	absent
@@ -347,19 +309,7 @@ reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
 reads	narrative	hard	Benítez and Cristina López (2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
-citation-without-entry	(siems, seuring and schilling, 2022)
-citation-without-entry	(saeed and kersten, 2019)
-citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
-citation-without-entry	(mukhsin and suryanto, 2022)
-citation-without-entry	(karcıoğlu and öztürk, 2022)
-citation-without-entry	(dmitry ivanov, 2020)
-citation-without-entry	(ruiz‐benítez and lópez, 2026)
-citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
-citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
-citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
-citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
-citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
-citation-without-entry	(benítez and cristina lópez, 2026)
+citation-without-entry	none
 entry-without-citation	absent
 file-fingerprint	e5dc4e2b36d25bd6ac09646409dcd3cdc9549db188de3f10455443654664d2b5
 stored-review-fingerprint	absent
@@ -388,20 +338,7 @@ reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
 reads	narrative	hard	Benítez and Cristina López (2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
-citation-without-entry	(ruiz-benítez and lópez, 2026)
-citation-without-entry	(saeed and kersten, 2019)
-citation-without-entry	(siems, seuring and schilling, 2022)
-citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
-citation-without-entry	(mukhsin and suryanto, 2022)
-citation-without-entry	(karcıoğlu and öztürk, 2022)
-citation-without-entry	(dmitry ivanov, 2020)
-citation-without-entry	(ruiz‐benítez and lópez, 2026)
-citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
-citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
-citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
-citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
-citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
-citation-without-entry	(benítez and cristina lópez, 2026)
+citation-without-entry	none
 entry-without-citation	absent
 file-fingerprint	18b758e405655784ce3e5dec51a53f530bf81561ce973093d0b4ead105767a5a
 stored-review-fingerprint	absent
@@ -426,20 +363,7 @@ reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
 reads	narrative	hard	Benítez and Cristina López (2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
-citation-without-entry	(ruiz-benítez and lópez, 2026)
-citation-without-entry	(saeed and kersten, 2019)
-citation-without-entry	(siems, seuring and schilling, 2022)
-citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
-citation-without-entry	(mukhsin and suryanto, 2022)
-citation-without-entry	(karcıoğlu and öztürk, 2022)
-citation-without-entry	(dmitry ivanov, 2020)
-citation-without-entry	(ruiz‐benítez and lópez, 2026)
-citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
-citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
-citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
-citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
-citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
-citation-without-entry	(benítez and cristina lópez, 2026)
+citation-without-entry	none
 entry-without-citation	absent
 file-fingerprint	4d07c04b4794ae5916afaf23832df39bd0d6ad9eaf72669070e1c1e3b05cb6c1
 stored-review-fingerprint	absent
@@ -468,19 +392,7 @@ reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
 reads	narrative	hard	Benítez and Cristina López (2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
-citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
-citation-without-entry	(saeed and kersten, 2019)
-citation-without-entry	(siems, seuring and schilling, 2022)
-citation-without-entry	(mukhsin and suryanto, 2022)
-citation-without-entry	(karcıoğlu and öztürk, 2022)
-citation-without-entry	(dmitry ivanov, 2020)
-citation-without-entry	(ruiz‐benítez and lópez, 2026)
-citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
-citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
-citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
-citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
-citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
-citation-without-entry	(benítez and cristina lópez, 2026)
+citation-without-entry	none
 entry-without-citation	absent
 file-fingerprint	8cfd26d346b8af74f34c8f3923067749cec32a87f0005a26b539301e7c9ed6c8
 stored-review-fingerprint	absent
@@ -505,19 +417,7 @@ reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
 reads	narrative	hard	Benítez and Cristina López (2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
-citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
-citation-without-entry	(saeed and kersten, 2019)
-citation-without-entry	(siems, seuring and schilling, 2022)
-citation-without-entry	(mukhsin and suryanto, 2022)
-citation-without-entry	(karcıoğlu and öztürk, 2022)
-citation-without-entry	(dmitry ivanov, 2020)
-citation-without-entry	(ruiz‐benítez and lópez, 2026)
-citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
-citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
-citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
-citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
-citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
-citation-without-entry	(benítez and cristina lópez, 2026)
+citation-without-entry	none
 entry-without-citation	absent
 file-fingerprint	8cfd26d346b8af74f34c8f3923067749cec32a87f0005a26b539301e7c9ed6c8
 stored-review-fingerprint	absent
@@ -546,19 +446,7 @@ reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
 reads	narrative	hard	Benítez and Cristina López (2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
-citation-without-entry	(saeed and kersten, 2019)
-citation-without-entry	(siems, seuring and schilling, 2022)
-citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
-citation-without-entry	(mukhsin and suryanto, 2022)
-citation-without-entry	(karcıoğlu and öztürk, 2022)
-citation-without-entry	(dmitry ivanov, 2020)
-citation-without-entry	(ruiz‐benítez and lópez, 2026)
-citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
-citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
-citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
-citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
-citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
-citation-without-entry	(benítez and cristina lópez, 2026)
+citation-without-entry	none
 entry-without-citation	absent
 file-fingerprint	5a9d9c6819ebd74f78d144396955e518fc569cee6f1d1546a61fc52709c8b80f
 stored-review-fingerprint	absent
@@ -583,19 +471,7 @@ reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
 reads	narrative	hard	Benítez and Cristina López (2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
-citation-without-entry	(saeed and kersten, 2019)
-citation-without-entry	(siems, seuring and schilling, 2022)
-citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
-citation-without-entry	(mukhsin and suryanto, 2022)
-citation-without-entry	(karcıoğlu and öztürk, 2022)
-citation-without-entry	(dmitry ivanov, 2020)
-citation-without-entry	(ruiz‐benítez and lópez, 2026)
-citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
-citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
-citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
-citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
-citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
-citation-without-entry	(benítez and cristina lópez, 2026)
+citation-without-entry	none
 entry-without-citation	absent
 file-fingerprint	5a9d9c6819ebd74f78d144396955e518fc569cee6f1d1546a61fc52709c8b80f
 stored-review-fingerprint	absent
@@ -624,19 +500,7 @@ reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
 reads	narrative	hard	Benítez and Cristina López (2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
-citation-without-entry	(mukhsin and suryanto, 2022)
-citation-without-entry	(saeed and kersten, 2019)
-citation-without-entry	(siems, seuring and schilling, 2022)
-citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
-citation-without-entry	(karcıoğlu and öztürk, 2022)
-citation-without-entry	(dmitry ivanov, 2020)
-citation-without-entry	(ruiz‐benítez and lópez, 2026)
-citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
-citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
-citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
-citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
-citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
-citation-without-entry	(benítez and cristina lópez, 2026)
+citation-without-entry	none
 entry-without-citation	absent
 file-fingerprint	9e0e2f5c978aaf01d64fad32f884da7b157ca9b3492577cd7bb950257da72a26
 stored-review-fingerprint	absent
@@ -661,19 +525,7 @@ reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
 reads	narrative	hard	Benítez and Cristina López (2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
-citation-without-entry	(mukhsin and suryanto, 2022)
-citation-without-entry	(saeed and kersten, 2019)
-citation-without-entry	(siems, seuring and schilling, 2022)
-citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
-citation-without-entry	(karcıoğlu and öztürk, 2022)
-citation-without-entry	(dmitry ivanov, 2020)
-citation-without-entry	(ruiz‐benítez and lópez, 2026)
-citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
-citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
-citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
-citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
-citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
-citation-without-entry	(benítez and cristina lópez, 2026)
+citation-without-entry	none
 entry-without-citation	absent
 file-fingerprint	9e0e2f5c978aaf01d64fad32f884da7b157ca9b3492577cd7bb950257da72a26
 stored-review-fingerprint	absent
@@ -702,19 +554,7 @@ reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
 reads	narrative	hard	Benítez and Cristina López (2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
-citation-without-entry	(karcıoğlu and öztürk, 2022)
-citation-without-entry	(saeed and kersten, 2019)
-citation-without-entry	(siems, seuring and schilling, 2022)
-citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
-citation-without-entry	(mukhsin and suryanto, 2022)
-citation-without-entry	(dmitry ivanov, 2020)
-citation-without-entry	(ruiz‐benítez and lópez, 2026)
-citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
-citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
-citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
-citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
-citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
-citation-without-entry	(benítez and cristina lópez, 2026)
+citation-without-entry	none
 entry-without-citation	absent
 file-fingerprint	465b7c888c1af2199fd28c3362031b53b11fa2aee0d7d77cd1ac16d338936a5d
 stored-review-fingerprint	absent
@@ -739,19 +579,7 @@ reads	bracket	hard	(Ruiz‐Benítez and López, 2026)
 reads	narrative	hard	Benítez and Cristina López (2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
-citation-without-entry	(karcıoğlu and öztürk, 2022)
-citation-without-entry	(saeed and kersten, 2019)
-citation-without-entry	(siems, seuring and schilling, 2022)
-citation-without-entry	(türkay, saraçoğlu and arslan, 2016)
-citation-without-entry	(mukhsin and suryanto, 2022)
-citation-without-entry	(dmitry ivanov, 2020)
-citation-without-entry	(ruiz‐benítez and lópez, 2026)
-citation-without-entry	(muhammad amad saeed and wolfgang kersten, 2019)
-citation-without-entry	(erik siems and stefan a. seuring and lara schilling, 2022)
-citation-without-entry	(metin türkay and öztürk saraçoğlu and mehmet can arslan, 2016)
-citation-without-entry	(moh. mukhsin and tulus suryanto, 2022)
-citation-without-entry	(reşat karcıoğlu and seyhan öztürk, 2022)
-citation-without-entry	(benítez and cristina lópez, 2026)
+citation-without-entry	none
 entry-without-citation	absent
 file-fingerprint	9272498388d2c734c57832bf1268f21b38261406913b8b64470e996406053ab0
 stored-review-fingerprint	absent

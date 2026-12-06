@@ -475,7 +475,23 @@ def _short_id_source(
         from essay_writer.citation_list import entry_for_short_id, list_written
 
         if list_written(ident):
-            return entry_for_short_id(ident, short_id)
+            hit = entry_for_short_id(ident, short_id)
+            if hit is not None:
+                return hit
+            if sources:
+                dicts = [item for item in sources if isinstance(item, dict)]
+                found = source_by_short_id(short_id, dicts)
+                if found is not None:
+                    return dict(found)
+            from essay_writer.citation_list import load_citation_list
+
+            entries = [
+                item
+                for item in (load_citation_list(ident).get("entries") or [])
+                if isinstance(item, dict) and not item.get("conflict")
+            ]
+            found = source_by_short_id(short_id, entries)
+            return dict(found) if found is not None else None
         if sources:
             dicts = [item for item in sources if isinstance(item, dict)]
             found = source_by_short_id(short_id, dicts)

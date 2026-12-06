@@ -7,7 +7,6 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-import essay_writer
 import essay_writer.citation_list as citation_list
 import essay_writer.essay_cites as essay_cites
 import essay_writer.late_chain as late_chain
@@ -91,8 +90,6 @@ def test_reference_line_matchers_do_not_call_prose_citation_reader():
         "_strip_counted_citations",
     ):
         assert hasattr(textutil, name), name
-
-    assert essay_writer.__version__ == "0.9.25"
 
 
 def test_prose_only_selects_no_line_gap_or_source_id(workspace, monkeypatch):

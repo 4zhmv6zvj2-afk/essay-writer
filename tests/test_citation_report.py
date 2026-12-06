@@ -122,7 +122,8 @@ def test_a_word_file_reports_the_reference_list_and_the_stored_fingerprint(tmp_p
     report = citation_report.render(tmp_path)
     assert "references-alphabetical\tno" in report
     assert "same-author-same-year-lacks-letter\tyes" in report
-    assert "citation-without-entry\t(nobody, 2001)" in report
+    assert "citation-without-entry\tnone" in report
+    assert "citation-without-entry\t(nobody, 2001)" not in report
     entry_lines = [
         line for line in report.splitlines() if line.startswith("entry-without-citation\t")
     ]

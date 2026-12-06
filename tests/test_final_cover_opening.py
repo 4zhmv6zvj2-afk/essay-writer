@@ -421,16 +421,20 @@ def test_sibling_word_files_do_not_repeat_the_opening(workspace, tmp_path):
 
 
 def test_an_off_list_cite_and_a_missing_line_are_still_refused(workspace):
-    """AC-cover-6: A citation in the text that is not on the list, such as (Nobody, 1999), and a genuinely missing reference line, are still refused. The step is not stored, no final Word file is written from that refusal, and a good first-draft Word file is not overwritten."""
-    seq, paragraphs, first = _synthetic_fixture(title=STORED_TITLE)
-    extra = paragraphs + ["An unlisted paper is not added (Nobody, 1999)."]
+    """AC-cover-6: A marker that is not on the list, such as [@S99], and a genuinely missing reference line, are still refused. The step is not stored, no final Word file is written from that refusal, and a good first-draft Word file is not overwritten."""
+    seq, _paragraphs, first = _synthetic_fixture(title=STORED_TITLE)
+    extra = [
+        OPENING,
+        "The brief asks for an essay of about 2,000 words [@S1].",
+        "An unlisted paper is not added [@S99].",
+    ]
     _write_synthetic_draft(seq, extra, title=STORED_TITLE)
     before = first.read_bytes()
     refused = write_stage10(seq)
     assert refused["ok"] is False, refused
     assert refused.get("stored") is not True
     assert refused["refused"] == "references-cites"
-    assert "nobody, 1999" in str(refused.get("reason") or "").casefold()
+    assert "s99" in str(refused.get("reason") or "").casefold()
     assert first.read_bytes() == before
     assert not list((work_dir(seq) / "output").rglob("*-final.docx"))
     pointer = load_pointer(seq)
@@ -444,12 +448,21 @@ def test_an_off_list_cite_and_a_missing_line_are_still_refused(workspace):
     target = next(entry for entry in saved["entries"] if entry.get("year") == "2026")
     target["reference"] = ""
     path.write_text(json.dumps(saved), encoding="utf-8")
+    _write_synthetic_draft(
+        other,
+        [
+            OPENING,
+            "The brief asks for an essay of about 2,000 words [@S1].",
+            f"The opened file states the limit [@{target['short_id']}].",
+        ],
+        title=STORED_TITLE,
+    )
     other_before = other_first.read_bytes()
     missing = write_stage10(other)
     assert missing["ok"] is False, missing
     assert missing["refused"] == "references-cites"
     assert missing.get("stored") is not True
-    assert "quinn, 2026" in str(missing.get("reason") or "").casefold()
+    assert str(target["short_id"]).casefold() in str(missing.get("reason") or "").casefold()
     assert other_first.read_bytes() == other_before
     assert not list((work_dir(other) / "output").rglob("*-final.docx"))
     assert first.read_bytes() == before
