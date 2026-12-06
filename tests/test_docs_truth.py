@@ -206,3 +206,82 @@ def test_the_docs_cover_a_checksum_file_that_omits_the_zip() -> None:
         assert "unverified" in paragraph, name
         # A missing entry is not the same as a missing file.
         assert "rather than" in paragraph or "not the same as no" in paragraph, name
+
+
+def test_one_host_words_describe_grok_build_only() -> None:
+    """Setup and workflow prose describe Grok Build only and stop offering Cursor."""
+    targets = (
+        "FIRST-RUN.txt",
+        "src/essay_writer/FIRST-RUN.txt",
+        "README.md",
+        "tools/doc_templates/workflow.md",
+        "docs/workflow.md",
+        "tools/doc_templates/bot.md",
+        "docs/templates/bot.md",
+        "docs/templates/mid-status.md",
+        "src/essay_writer/runtime/mid-status.md",
+        "src/essay_writer/prompts/status/mid.md",
+        "src/essay_writer/prompts/install/operator.md",
+        "src/essay_writer/prompts/front_office/briefing.md",
+        "SECURITY.md",
+        ".cursor/skills/verify-essay-writer/SKILL.md",
+    )
+    for rel in targets:
+        text = _read(rel)
+        assert "https://cursor.com/install" not in text, rel
+        assert "agent login" not in text, rel
+        assert "mid_office_shell" not in text, rel
+
+    first_run = _read("FIRST-RUN.txt")
+    assert first_run == _read("src/essay_writer/FIRST-RUN.txt")
+    for required in (
+        "grok --version",
+        "grok 2.",
+        "[unified]",
+        "https://x.ai/cli/unified/install.sh",
+        "cursor-agent update --channel grok",
+        "grok login",
+        "grok whoami",
+        "grok mcp enable essay-writer",
+        "grok mcp enable essay-reviewer",
+        "Never install grok on the Mac.",
+        "Do not put a login URL in chat.",
+        "Open computer → Take over → I'm done",
+    ):
+        assert required in first_run, required
+
+    readme = " ".join(_read("README.md").split())
+    for required in (
+        "https://x.ai/cli/unified/install.sh",
+        "cursor-agent update --channel grok",
+        "grok login",
+        "grok --version",
+        "Never install grok on the Mac.",
+    ):
+        assert required in readme, required
+
+    workflow = _read("docs/workflow.md")
+    assert "grok --model" in workflow
+    assert "--effort" in workflow
+    assert "cursor_stage_launch" not in workflow
+    assert "agent --model" not in workflow
+
+    architecture = _read("ARCHITECTURE.md")
+    assert "- `cursor_office.py`" in architecture
+    collapsed_arch = " ".join(architecture.split())
+    assert "Grok Build installer" in collapsed_arch
+    assert "Grok Build config attach" in collapsed_arch
+    assert "Cursor installer" not in collapsed_arch
+    assert "Cursor/Grok config attach" not in collapsed_arch
+
+    mid_status = _read("docs/templates/mid-status.md")
+    assert mid_status == _read("src/essay_writer/runtime/mid-status.md")
+    assert "Cursor CLI or Grok Build" not in mid_status
+
+    skill = _read(".cursor/skills/verify-essay-writer/SKILL.md")
+    assert "The Build shell mounts" in skill
+    assert "Cursor and the Build shell" not in skill
+    assert ".cursor/mcp.json" not in skill
+
+    assert not (ROOT / "features" / "README.md").exists()
+    assert not (ROOT / "features" / "stage-10-word.md").exists()

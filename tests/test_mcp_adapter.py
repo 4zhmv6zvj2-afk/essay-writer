@@ -62,16 +62,16 @@ def test_private_sdk_call_path_is_pinned():
 
 
 def test_active_host_lines_are_present_and_replace():
-    """A prose edit that removes a line must fail here, not silently no-op."""
-    seen = 0
-    for text in (INSTRUCTIONS, REVIEW_INSTRUCTIONS):
-        for line in _ACTIVE_HOST_LINES:
-            if line not in text:
-                continue
-            seen += 1
-            replaced = house_instructions(text)
-            assert line not in replaced
-    assert seen == len(_ACTIVE_HOST_LINES), "a host line vanished from the prompts"
+    """A prose edit that removes an active host line must fail here, not silently no-op."""
+    expected_in_prompts = (
+        "Grok Build does the file work and does not own the chat.",
+        "Grok Build does not own this chat.",
+    )
+    for line in expected_in_prompts:
+        assert line in INSTRUCTIONS or line in REVIEW_INSTRUCTIONS, line
+    for line in _ACTIVE_HOST_LINES:
+        replaced = house_instructions(f"Prefix. {line}")
+        assert line not in replaced
 
 
 def test_house_instructions_switches_the_active_host(monkeypatch):

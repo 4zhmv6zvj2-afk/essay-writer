@@ -186,8 +186,8 @@ page. Start there before reading the modules.
   `essay_writer.first_run`. The package also has a `first_run.py`; that one is
   the installed setup logic that runs after the package is importable. Two
   files, two jobs, by design. The package's `first_run.py` is a thin facade over
-  `first_run_common.py`, `first_run_install.py` (install/update + Cursor
-  installer), `first_run_host.py` (Cursor/Grok config attach), `first_run_mac.py`
+  `first_run_common.py`, `first_run_install.py` (install/update + Grok Build
+  installer), `first_run_host.py` (Grok Build config attach), `first_run_mac.py`
   (Mac handoff), and `first_run_cli.py` (argument parsing and `main`).
 - `uv.lock` is the developer lockfile used by `uv sync`.
   `requirements-ci.txt` is the hash-pinned environment CI installs.

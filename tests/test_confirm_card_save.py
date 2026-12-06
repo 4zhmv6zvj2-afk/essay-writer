@@ -45,8 +45,8 @@ from essay_writer.writing_basics import STAGE_ORDER
 REPO = Path(__file__).resolve().parents[1]
 LOOK = "Kept."
 DRAFT_SENTENCE = "The firm cut emissions in 2024."
-MID_BUILD_STATUS_SHA = "1176fc960d1a0c53dc2e52cb64ffd28aa3cdd1a6897a31eea65a9cf3c4a9b6b7"
-TIP_SHEET_SHA = "d953b3ed6aa766fb92bc893746368d03b90f38a80213715f31359f0160a4160d"
+MID_BUILD_STATUS_SHA = "dd4b112127ae5d1327eba39826d169612bd8523355df5c7308ccc1a255c0da47"
+TIP_SHEET_SHA = "a078f0c2f582fa100b79f1ac91fca1782cbcdd4dec4c1e21f4c8536ee8195dba"
 
 
 def _through(seq: str, stop: str) -> None:

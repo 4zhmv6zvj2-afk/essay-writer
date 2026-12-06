@@ -84,9 +84,10 @@ def test_prompt_text_ships_with_the_copy():
         assert url in text
         leftover = leftover.replace(url, "")
     assert "github.com" not in leftover.casefold()
-    assert "defaults to Cursor" in text
     assert "Grok Build" in text
-    assert "from a subscription" in text.casefold()
+    assert "grok --version" in text
+    assert "defaults to Cursor" not in text
+    assert "mid_office_shell" not in text
     bootstrap = (package_root() / "first_run.py").read_text(encoding="utf-8")
     assert "python_bootstrap.bootstrap" in bootstrap
 

@@ -24,7 +24,7 @@ exploit details in a public issue.
 
 ## Threat model
 
-This is a local MCP server. The host model (Cursor or Grok Build) drives it and
+This is a local MCP server. The host model (Grok Build) drives it and
 relays the person's words. The server does not prove that a human clicked
 Confirm. The Confirm gate binds the arguments and file fingerprints that the
 host sent; it cannot bind a human identity. A host model that lies, or that a
@@ -77,7 +77,7 @@ are not mistaken for protection.
   setup secrets file and `incident.jsonl` are created 0600. On a machine with
   other local accounts, those accounts can read draft text but not the secrets
   file.
-- **The file-work child is not sandboxed.** The local Cursor CLI (or Grok Build)
+- **The file-work child is not sandboxed.** The local Grok Build CLI
   is started from the server with your account, a pseudo-terminal, and its own
   session, and remote or cloud agents are refused. It has the same filesystem
   and network access as that account while it reads uploaded briefs, downloaded
@@ -128,8 +128,8 @@ are not mistaken for protection.
   connection is opened to an address from that check, while TLS SNI and the
   HTTP Host header stay the original hostname, including for a trusted
   fake-IP address in `198.18.0.0/15`. Two fetches are outside that opener, both in the setup CLI and
-  not reachable from the MCP tools: the Cursor installer is downloaded with
-  `curl` from the fixed vendor URL `https://cursor.com/install` and is
+  not reachable from the MCP tools: the Grok Build installer is downloaded with
+  `curl` from the fixed vendor URL `https://x.ai/cli/unified/install.sh` and is
   hash-gated before execution, and `pip`/`uv` fetch the pinned packages at
   install time.
 - `safe_url` also accepts an operator-trusted egress range through
@@ -181,10 +181,11 @@ are not mistaken for protection.
   reports `upload_verified: false` and says the file does not list the zip. The
   zip's own build backend still executes, so pass only a zip you produced or
   trust.
-- Setup does not install the Cursor CLI silently. Consent (`--install-cursor`
+- Setup does not install Grok Build silently. Consent (`--install-cursor`
   or `ESSAY_WRITER_ALLOW_CURSOR_INSTALL=1`) authorises the **download** only:
-  setup downloads the installer to a file and reports its SHA-256, byte count,
-  and path, then stops with `cursor-install-needs-hash`. Execution additionally
+  setup downloads the installer from `https://x.ai/cli/unified/install.sh` to a
+  file and reports its SHA-256, byte count, and path, then stops with
+  `cursor-install-needs-hash`. Execution additionally
   requires the expected SHA-256 (`--cursor-sha256` or
   `ESSAY_WRITER_CURSOR_INSTALL_SHA256`). A mismatch stops with
   `cursor-install-hash-mismatch` and runs nothing; a match runs the downloaded

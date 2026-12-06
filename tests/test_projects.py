@@ -64,11 +64,11 @@ def test_setup_prompt_does_not_clone_and_names_the_cloud_folders():
     text = SETUP_PROMPT.casefold()
     assert "nothing is cloned" in text
     assert "git clone" not in text
-    assert "grok build" not in text
-    assert "cursor" not in text
+    assert "grok build" in text
+    assert "agent login" not in text
     assert "/workspace/essay-writer/app" in text
     assert "/workspace/essay-writer/kb1" in text
-    assert "grok version" in text
+    assert "grok --version" in text
     assert "install_grokbuild true" not in text
 
 
