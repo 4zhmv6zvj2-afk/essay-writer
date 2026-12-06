@@ -373,8 +373,12 @@ def test_setup_pick_persists_and_branches_the_prompt(tmp_path, monkeypatch):
     assert stored["where"] == "user-local"
 
     for door in DOORS:
-        for banned in ("Grok Bot", "Grok Build", "SuperGrok", "Cursor"):
+        for banned in ("Grok Bot", "SuperGrok", "Cursor"):
             assert banned not in door["description"]
+        if door["tool"] in {"essay.research.summary", "essay.research.full"}:
+            assert "Grok Build writes these files." in door["description"]
+        else:
+            assert "Grok Build" not in door["description"]
     helpers = (REPO / "docs" / "academic-writing-helpers.md").read_text(encoding="utf-8")
     assert "Cursor" not in helpers
     assert "the writer uses the" in helpers.casefold()

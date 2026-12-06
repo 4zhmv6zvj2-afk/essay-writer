@@ -59,8 +59,6 @@ contract pins, and the snapshot.
 ## Where things live
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — module layout and stage flow.
-- [docs/GLOSSARY.md](docs/GLOSSARY.md) — the private vocabulary (doors, seats,
-  spine, shelf, dig, canon, mid-office).
 - [HISTORY.md](HISTORY.md) — why the public history starts with an import.
 - [docs/runbook.md](docs/runbook.md) — the five-minute release check, a student
   report, and what to do with a bad immutable release.

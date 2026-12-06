@@ -95,9 +95,7 @@ def test_the_note_stays_internal_and_is_not_student_documentation(case_id: str) 
     assert case_id == "ctr-note-a4"
     note = _section(HANDBOOK.read_text(encoding="utf-8"))
     assert "The Word file does not print it" in note
-    glossary = (REPO / "docs" / "GLOSSARY.md").read_text(encoding="utf-8")
-    student_terms = glossary.split("## Student-facing terms", 1)[1]
-    assert "Cite Them Right" not in student_terms
+    assert not (REPO / "docs" / "GLOSSARY.md").exists()
     readme = (REPO / "README.md").read_text(encoding="utf-8")
     assert "Cite Them Right" not in readme
 

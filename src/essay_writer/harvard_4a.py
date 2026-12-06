@@ -43,14 +43,10 @@ FOUR_A_PARTS = (
 )
 FOUR_A_FORMAT = " ".join(FOUR_A_PARTS)
 
-_DIG = re.compile(r"\bdig\b", re.IGNORECASE)
 _NOTE_BAN_WORDS = (
-    (_DIG, "dig"),
     (re.compile(r"invent-forbid", re.IGNORECASE), "invent-forbid"),
     (re.compile(r"\bEQR\b"), "EQR"),
     (re.compile(r"Grok Build", re.IGNORECASE), "Grok Build"),
-    (re.compile(r"\bConfirm\b"), "Confirm"),
-    (re.compile(r"\b(?:mid|front)[-\s]office\b", re.IGNORECASE), "office"),
 )
 _NOTE_BANS = tuple(pattern for pattern, _name in _NOTE_BAN_WORDS)
 _QUOTED = re.compile(r'"([^"]+)"|“([^”]+)”')

@@ -172,12 +172,9 @@ They are not product modules. `specialists/` is a package of helpers, already na
 
 ## Words used here
 
-The module names use a small private vocabulary — doors, seats, spine, shelf,
-dig, canon, mid-office. The names are stable and are not being renamed; the
-mapping to plain terms is in [docs/GLOSSARY.md](docs/GLOSSARY.md). Words the
-chat uses with a student are in the
-[Student-facing terms](docs/GLOSSARY.md#student-facing-terms) section of that
-page. Start there before reading the modules.
+Some existing module names still use older shorthand terms (`doors`, `seats`,
+`spine`, `shelf`, `dig`, `canon`, `mid-office`) while student-facing wording
+uses plain English.
 
 ## Entry points and lockfiles
 
@@ -269,7 +266,6 @@ sentinel any more.
 - Install and run: `README.md`.
 - Operator setup for Essay Bot: `FIRST-RUN.txt`.
 - Tool contracts: `doors.py` and `docs/workflow.md`.
-- Vocabulary: `docs/GLOSSARY.md`.
 - How the public history came to be: `HISTORY.md`.
 
 The stage runner and the pointer file were split into further modules, then

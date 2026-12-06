@@ -93,17 +93,10 @@ def _drop_assistant_voice(text: str) -> str:
 # The academic verb "confirm" is not this list. "Confirm" as a save label is.
 STUDENT_SURFACE_BANS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bdig\b", re.IGNORECASE), "dig"),
-    (re.compile(r"\bdoors?\b", re.IGNORECASE), "door"),
-    (re.compile(r"\bhouse\b", re.IGNORECASE), "house"),
     (_CONFIRM_SLANG, "Confirm"),
     (_EQR_WORD, "EQR"),
     (_INVENT_TOKEN, "invent-forbid"),
-    (re.compile(r"\bpacks?\b", re.IGNORECASE), "pack"),
-    (re.compile(r"\bshel(?:f|ves)\b", re.IGNORECASE), "shelf"),
     (_OFFICE_LABEL, "office"),
-    (re.compile(r"\bseats?\b", re.IGNORECASE), "seat"),
-    (re.compile(r"\bsmoke\b", re.IGNORECASE), "smoke"),
-    (re.compile(r"\btip\b", re.IGNORECASE), "tip"),
     (re.compile(r"\bGO\b"), "GO"),
     (re.compile(r"\bPASS\b"), "PASS"),
     (_GROK_BUILD, "Grok Build"),

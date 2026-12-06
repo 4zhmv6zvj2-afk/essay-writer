@@ -27,7 +27,7 @@ from essay_writer.diary import diary_cover_lines
 from essay_writer.dig import essay_dig
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.shells import front_office_call
-from essay_writer.stage_run import essay_stage
+from essay_writer.stage_run import _collect_stage_misses, essay_stage
 from essay_writer.stage_state import load_pointer
 from essay_writer.word import cover_lines
 
@@ -209,7 +209,7 @@ def test_ac5_diary_cover_prints_the_sequence_id(workspace):
 
 
 def test_ac6_multi_miss_refuse_lists_every_current_miss(workspace):
-    """AC6. One reply names every current miss, including the house word."""
+    """AC6. Ordinary stage notes pass without house-jargon; multi-miss lists every current miss."""
     folder = essay_dir(ESSAY)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "brief.md").write_text(
@@ -217,7 +217,7 @@ def test_ac6_multi_miss_refuse_lists_every_current_miss(workspace):
         encoding="utf-8",
     )
     seq = open_sequence()
-    reply = front_office_call(
+    allowed = front_office_call(
         "essay.stage",
         {
             "essay_id": seq,
@@ -226,13 +226,21 @@ def test_ac6_multi_miss_refuse_lists_every_current_miss(workspace):
             "look": "Confirm the pack before EQR.",
         },
     )
+    assert allowed["ok"] is True
+    assert allowed.get("refused") != "house-jargon"
+    assert allowed.get("basics_seeded") is True
+    assert allowed["wrote"] is True
+    assert allowed.get("advanced") is not True
+
+    reply, _gate = _collect_stage_misses(
+        seq, "1", "draft", "annotation.docx", {"current": "1"}, minting=False
+    )
+    assert reply is not None
     assert reply["ok"] is False
-    assert reply["refused"] == "house-jargon"
-    assert reply.get("basics_seeded") is True
+    assert reply["refused"] == "misses"
     assert reply["wrote"] is False
     assert reply.get("advanced") is not True
-    assert reply["words"] == ["Confirm", "EQR", "pack"]
-    assert "invent-forbid" not in reply["reason"].casefold()
+    assert [item["code"] for item in reply["misses"]] == ["basics-pass", "assignment-gate"]
 
 
 def test_ac7_confirm_with_nothing_waiting_is_a_noop(workspace, monkeypatch):

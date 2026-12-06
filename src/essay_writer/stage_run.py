@@ -71,7 +71,6 @@ from essay_writer.stage_state import (
     _waiting_digest,
     load_pointer,
 )
-from essay_writer.student_voice import student_surface_hits
 
 
 def _continues_inherited_lock(
@@ -1855,14 +1854,6 @@ def _collect_stage_misses(
             return
         found.append(body)
 
-    if not minting and student_surface_hits(text):
-        add(
-            refuse(
-                "house-jargon",
-                "That note uses an internal label. Say it in plain words.",
-                words=student_surface_hits(text),
-            )
-        )
     if not minting:
         from essay_writer.brief_contract import stage_contract_refusal
 

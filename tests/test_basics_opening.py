@@ -313,9 +313,10 @@ def test_miss_collector_refuses_once_on_its_own_ask(case_id: str, workspace, mon
     misses = stage_three.get("misses")
     assert isinstance(misses, list)
     reasons = [str(item.get("reason")) for item in misses if isinstance(item, dict)]
-    assert reasons[0].startswith("That note uses an internal label")
-    assert reasons[1].startswith("The brief names these parts")
+    assert reasons[0].startswith("The brief names these parts")
     codes = _miss_codes(stage_three)
+    assert "house-jargon" not in codes
+    assert codes == ["named-parts", "assignment-gate", "basics-pass"]
     assert codes.index("assignment-gate") < codes.index("basics-pass")
     assert codes.index("basics-pass") > 1
 
