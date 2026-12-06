@@ -796,6 +796,75 @@ def _refresh_sequence_final(source: Path, project: str) -> Path:
     return final
 
 
+def _student_final_destination(essay_id: str, *, documents: Path | None = None) -> Path | None:
+    """The student's <module>-final.docx path when a student folder is mounted."""
+    root = documents_root(documents)
+    if root is None:
+        return None
+    project = module_code(essay_id)
+    leaf = f"{project}-final.docx"
+    from essay_writer.first_run import sequence_mac_deliverables_dir
+
+    seq_mac = sequence_mac_deliverables_dir(essay_id)
+    if seq_mac is not None:
+        return seq_mac / leaf
+    if root.is_dir():
+        return root / f"{project}-10" / leaf
+    return None
+
+
+def copy_final_word(
+    essay_id: str,
+    source: Path | str,
+    *,
+    documents: Path | None = None,
+) -> dict[str, Any]:
+    """Copy a reviewed Word file byte-for-byte only when its hash matches stored review."""
+    from essay_writer.canon import file_sha256
+    from essay_writer.review import stored_review_word_hashes
+
+    source_path = Path(source)
+    if not source_path.is_file():
+        return {
+            "ok": False,
+            "copied": False,
+            "sequence_written": False,
+            "reason": "missing-source",
+        }
+    digest = file_sha256(source_path)
+    if digest not in stored_review_word_hashes(work_dir(essay_id)):
+        return {
+            "ok": False,
+            "copied": False,
+            "sequence_written": False,
+            "reason": "hash-mismatch",
+        }
+    project = module_code(essay_id)
+    sequence_final = work_dir(essay_id) / "output" / f"{project}-10" / f"{project}-final.docx"
+    student_final = _student_final_destination(essay_id, documents=documents)
+    destinations = [sequence_final]
+    if student_final is not None:
+        destinations.append(student_final)
+    for dest in destinations:
+        refuse_repo_write(dest)
+    data = source_path.read_bytes()
+    for dest in destinations:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        replace_bytes(dest, data)
+    if student_final is not None:
+        from essay_writer.quarantine import clear_mac_quarantine
+
+        clear_mac_quarantine(student_final)
+    return {
+        "ok": True,
+        "sequence_written": True,
+        "copied": student_final is not None,
+        "sequence_final": str(sequence_final),
+        "student_final": str(student_final) if student_final is not None else "",
+        "sha256": digest,
+    }
+
+
 def _unmounted_documents(body: dict[str, Any]) -> None:
     body["reason"] = "mac-not-mounted"
     body["copied"] = False
