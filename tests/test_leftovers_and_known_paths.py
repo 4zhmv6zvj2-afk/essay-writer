@@ -17,7 +17,7 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.brief_checks import SAFE_DEFAULT, section_budgets
+from essay_writer.brief_checks import SAFE_DEFAULT, decorative_citations, section_budgets
 from essay_writer.cite_open import open_for_citation, pdf_from_source
 from essay_writer.dig import consensus_search, essay_dig, unpaywall_lookup
 from essay_writer.doors import DOORS
@@ -342,16 +342,44 @@ def test_decorative_citation_fails_validate_and_gate_7(workspace):
     }
     draft = essay_pack_validate(seq, body, "draft")
     assert draft["ok"] is True
-    assert draft["passed"] is False
-    parked = [item for item in draft["blockers"] if item["code"] == "decorative-citation"]
-    assert parked
-    assert parked[0]["reason"].startswith("A citation is parked on a general sentence.")
+    assert [item for item in draft["blockers"] if item["code"] == "decorative-citation"] == []
     report = essay_gates(seq, body)
     assert [item["gate"] for item in report["gates"]] == list(range(1, 12))
     gate = next(item for item in report["gates"] if item["gate"] == 7)
-    assert gate["passed"] is False
-    assert gate["reason"].startswith("A citation is parked on a general sentence.")
-    assert report["passed"] is False
+    assert not gate["reason"].startswith("A citation is parked")
+
+    marker_pack = pack()
+    marker_pack["sources"] = [dict(marker_pack["sources"][0], short_id="S1")]
+    marker_pack["sections"] = [
+        {
+            "heading": section["heading"],
+            "body": section["body"].replace("(Smith, 2020)", "[@S1]"),
+        }
+        for section in marker_pack["sections"]
+    ]
+    marker_pack["sections"][0] = {
+        "heading": "Introduction",
+        "body": "It is widely known that corridors matter [@S1].",
+    }
+    marker_draft = essay_pack_validate(seq, marker_pack, "draft")
+    assert marker_draft["ok"] is True
+    assert marker_draft["passed"] is False
+    parked = [item for item in marker_draft["blockers"] if item["code"] == "decorative-citation"]
+    assert parked
+    assert parked[0]["reason"].startswith("A citation is parked on a general sentence.")
+    marker_report = essay_gates(seq, marker_pack)
+    assert [item["gate"] for item in marker_report["gates"]] == list(range(1, 12))
+    marker_gate = next(item for item in marker_report["gates"] if item["gate"] == 7)
+    assert marker_gate["passed"] is False
+    assert marker_gate["reason"].startswith("A citation is parked on a general sentence.")
+    assert marker_report["passed"] is False
+
+
+def test_decorative_citations_do_not_read_prose():
+    assert decorative_citations("It is widely known that corridors matter (Smith, 2020).") == []
+    assert decorative_citations("It is widely known that corridors matter [@S3].") == [
+        "It is widely known that corridors matter [@S3]."
+    ]
 
 
 def test_endnote_and_csl_come_from_the_handbook_file(tmp_path, monkeypatch):

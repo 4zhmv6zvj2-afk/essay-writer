@@ -397,17 +397,9 @@ def decorative_citations(text: str) -> list[str]:
 
     parked: list[str] = []
     for sentence in sentences(text):
-        has_marker = has_markers(sentence)
-        has_ay = False
-        if not has_marker and ("(" in sentence or re.search(r"\(\d{4}\)", sentence)):
-            from essay_writer.textutil import citation_tokens
-
-            has_ay = bool(citation_tokens(sentence))
-        if not has_marker and not has_ay:
+        if not has_markers(sentence):
             continue
-        stripped = (
-            mask_markers(sentence) if has_marker else re.sub(r"\([^)]*\d{4}[^)]*\)", " ", sentence)
-        )
+        stripped = mask_markers(sentence)
         words = WORD.findall(stripped)
         general = _GENERAL.search(sentence) is not None
         if general or len(words) < 3:
