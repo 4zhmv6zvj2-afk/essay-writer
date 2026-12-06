@@ -12,9 +12,7 @@ from helpers import ESSAY, open_sequence, plant_review_word_hash
 from essay_writer.brief_contract import remember_registration
 from essay_writer.late_chain import (
     _load_stage10_pack,
-    _pack_from_docx,
     _reference_lines_from_docx,
-    _source_for_reference_line,
     copy_final_word,
     write_stage10,
 )
@@ -198,10 +196,8 @@ def test_load_stage10_pack_lists_plain_citations_and_unmatched_fields_without_ma
 def test_word_file_without_citation_fields_still_uses_pack_from_docx_and_copy_delivery(
     workspace: Path, monkeypatch, tmp_path: Path
 ) -> None:
-    """Files with no citation fields keep pack_from_docx, old helpers, and hash-matched copy."""
-    assert callable(_pack_from_docx)
+    """Files with no citation fields use read_paragraphs, keep _reference_lines_from_docx, and copy when hash matches."""
     assert callable(_reference_lines_from_docx)
-    assert callable(_source_for_reference_line)
 
     _write_brief()
     seq = open_sequence(ESSAY)

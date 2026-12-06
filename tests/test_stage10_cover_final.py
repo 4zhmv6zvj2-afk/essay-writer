@@ -1,7 +1,7 @@
 """Stage 10 rewrite: one cover, no mark-scheme crumbs, fresh sequence -10 final.
 
 AC1: a polluted sequence Word file is rewritten to exactly one cover block.
-AC2: _pack_from_docx does not wrap the file under Draft, so covers do not stack.
+AC2: _load_stage10_pack does not wrap the file under Draft, so covers do not stack.
 AC3: brief instructions and mark-scheme lines are not cover labels, including
 labels already stored on the assignment record.
 AC4: registration, module, assignment, word count, NAME_OFF, and invent-forbid hold.
@@ -24,7 +24,7 @@ from essay_writer import late_chain
 from essay_writer.assignment_gate import read_assignment
 from essay_writer.brief_contract import pack_with_registration, remember_registration
 from essay_writer.diary import blank_field_labels, diary_cover_lines, title_page_spec
-from essay_writer.late_chain import _pack_from_docx, write_stage10
+from essay_writer.late_chain import _load_stage10_pack, write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
 from essay_writer.shells import front_office_call
@@ -295,7 +295,8 @@ def test_ac1_ac2_ac4_polluted_rewrite_has_one_cover(workspace):
     assert remember_registration(seq, NUMBER) == NUMBER
     stage = work_dir(seq) / "output" / f"{seq}.docx"
     _polluted(stage)
-    recovered = _pack_from_docx(seq, stage)
+    recovered, pack_path, _saved_state, _ref_count = _load_stage10_pack(seq, stage, {})
+    assert pack_path == "read_paragraphs"
     assert recovered is not None
     assert [item["heading"] for item in recovered["sections"]] == list(ENTRIES)
     assert [item["body"] for item in recovered["sections"]] == [BODY] * len(ENTRIES)
@@ -332,7 +333,8 @@ def test_ac2_clean_docx_is_not_wrapped_under_draft(workspace):
     pack = _pack(seq)
     stage = work_dir(seq) / "output" / f"{seq}.docx"
     write_docx(seq, pack_with_registration(seq, pack), _report(pack), stage)
-    recovered = _pack_from_docx(seq, stage)
+    recovered, pack_path, _saved_state, _ref_count = _load_stage10_pack(seq, stage, {})
+    assert pack_path == "read_paragraphs"
     assert recovered is not None
     assert [item["heading"] for item in recovered["sections"]] == list(ENTRIES)
     assert all(item["heading"] != "Draft" for item in recovered["sections"])

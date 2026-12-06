@@ -11,9 +11,7 @@ from helpers import ESSAY, open_sequence
 
 from essay_writer.late_chain import (
     _load_stage10_pack,
-    _pack_from_docx,
     _reference_lines_from_docx,
-    _source_for_reference_line,
 )
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.records import write_json
@@ -227,10 +225,8 @@ def test_edited_word_unlinked_citation_text_is_listed_not_marked(workspace: Path
 def test_edited_word_with_all_fields_removed_recovers_via_pack_from_docx(
     workspace: Path,
 ) -> None:
-    """When all citation fields are removed, recovery uses _pack_from_docx and keeps old helpers."""
-    assert callable(_pack_from_docx)
+    """When all citation fields are removed, recovery uses read_paragraphs and keeps reference reader."""
     assert callable(_reference_lines_from_docx)
-    assert callable(_source_for_reference_line)
 
     _write_brief()
     seq = open_sequence(ESSAY)

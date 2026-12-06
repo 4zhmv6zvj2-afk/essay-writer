@@ -600,65 +600,6 @@ def _reference_lines_from_docx(document) -> list[str]:
     return lines
 
 
-def _source_for_reference_line(essay_id: str, line: str) -> dict[str, Any] | None:
-    """Match a printed Harvard line to a written citation-list entry by exact line."""
-    from essay_writer.citation_list import list_written, load_citation_list
-
-    cleaned = line.strip()
-    if list_written(essay_id):
-        for entry in load_citation_list(essay_id)["entries"]:
-            reference = entry.get("reference")
-            if isinstance(reference, str) and reference.strip() == cleaned:
-                return {
-                    "id": entry.get("source_id"),
-                    "author": entry.get("author"),
-                    "year": entry.get("year"),
-                    "title": entry.get("title"),
-                    "doi": entry.get("doi"),
-                    "locator": entry.get("locator"),
-                    "origin": "upload",
-                }
-    return None
-
-
-def _finish_recovered_pack(
-    essay_id: str,
-    pack: dict[str, Any],
-    reference_lines: list[str],
-) -> dict[str, Any]:
-    """Keep the reference lines printed in the Word file.
-
-    When the file lists references, those lines are the reference list.
-    Research that is not one of those lines is not added.
-    """
-    filled = dict(pack)
-    filled["recovered_from_docx"] = True
-    filled = _word_pack(essay_id, filled)
-    if _host_accepted_length(essay_id):
-        filled["word_count_acknowledged"] = True
-    if reference_lines:
-        filled["references_markdown"] = "\n".join(reference_lines)
-    if filled.get("sources") and not reference_lines:
-        return filled
-    matched: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for line in reference_lines:
-        source = _source_for_reference_line(essay_id, line)
-        if source is None:
-            continue
-        ident = str(source.get("id") or "")
-        if not ident or ident in seen:
-            continue
-        seen.add(ident)
-        matched.append(source)
-    if reference_lines:
-        filled["sources"] = matched
-        return filled
-    if matched:
-        filled["sources"] = matched
-    return filled
-
-
 def _reference_lines_in_docx(path: Path) -> int:
     from docx import Document
 
@@ -788,33 +729,6 @@ def _pack_from_citation_fields(
     pack["plain_citations"] = plain_citations
     pack["unmatched_fields"] = unmatched_fields
     return pack, plain_citations, unmatched_fields, recovered_path
-
-
-def _pack_from_docx(essay_id: str, source: Path) -> dict[str, Any] | None:
-    """Essay sections from an earlier Word file.
-
-    The cover that write_docx prepends is not part of the essay. A previous
-    rewrite that wrapped every paragraph under Draft is unwrapped, so the next
-    write does not stack another cover or another Draft heading.
-    """
-    from docx import Document
-
-    try:
-        document = Document(str(source))
-    except Exception:
-        return None
-    reference_lines = _reference_lines_from_docx(document)
-    paragraphs = [
-        (
-            paragraph.text.strip(),
-            (paragraph.style.name or "") if paragraph.style is not None else "",
-        )
-        for paragraph in document.paragraphs
-    ]
-    pack = _build_pack_from_paragraphs(essay_id, paragraphs)
-    if pack is None:
-        return None
-    return _finish_recovered_pack(essay_id, pack, reference_lines)
 
 
 def _student_final_destination(essay_id: str, *, documents: Path | None = None) -> Path | None:

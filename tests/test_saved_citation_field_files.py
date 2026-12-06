@@ -8,11 +8,7 @@ from pathlib import Path
 import pytest
 from docx import Document
 
-from essay_writer.late_chain import (
-    _pack_from_docx,
-    _reference_lines_from_docx,
-    _source_for_reference_line,
-)
+from essay_writer.late_chain import _reference_lines_from_docx
 from essay_writer.word import read_citation_fields
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "citation-forms"
@@ -70,9 +66,7 @@ def test_saved_citation_field_files_do_not_match_by_visible_name_alone(
     docx_path: Path,
 ) -> None:
     """A saved source matching only the visible name stays unmatched and produces no marker."""
-    assert callable(_pack_from_docx)
     assert callable(_reference_lines_from_docx)
-    assert callable(_source_for_reference_line)
 
     wrong_id_sources = [
         {
