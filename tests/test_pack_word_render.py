@@ -497,3 +497,122 @@ def test_marker_render_value_error_and_empty_footer_write_neither_file(
     assert refused_footer2["refused"] == "footer"
     assert footer_draft_path.read_bytes() == b'{"prior": "footer"}'
     assert footer_word_path.read_bytes() == b"prior-footer-docx"
+
+
+def test_confirmed_marker_pack_includes_validated_figures_and_tables(workspace: Path) -> None:
+    """Validated figures and tables appear in draft.json and the rendered .docx."""
+    _setup_brief(ESSAY)
+    seq = open_sequence(ESSAY)
+    sources = _plant_marker_sources(workspace, seq)
+    pack = _marker_pack(seq, sources[:2])
+    pack["figures"] = [{"title": "Corridor share", "source_id": "doi:10.1000/strait"}]
+    pack["tables"] = [{"title": "Delay summary", "source_id": "doi:10.1000/delays"}]
+    _validate_pack(seq, pack)
+
+    preview = essay_pack_render_word(seq, pack, "draft")
+    assert preview["ok"] is True, preview
+    confirmed = essay_pack_render_word(seq, pack, "confirm")
+    assert confirmed["ok"] is True, confirmed
+    assert confirmed["wrote"] is True
+
+    draft_data = json.loads((work_dir(seq) / "draft.json").read_text(encoding="utf-8"))
+    expected_figures = [
+        {"label": "Figure 1. Corridor share", "source_line": "Source: Smith (2020)"}
+    ]
+    expected_tables = [{"label": "Table 1. Delay summary", "source_line": "Source: Jones (2021)"}]
+    assert draft_data["figures"] == expected_figures
+    assert draft_data["tables"] == expected_tables
+
+    word_path = work_dir(seq) / "output" / f"{seq}.docx"
+    paragraphs = [p.text.strip() for p in Document(str(word_path)).paragraphs if p.text.strip()]
+    for expected in (
+        "Figure 1. Corridor share",
+        "Source: Smith (2020)",
+        "Table 1. Delay summary",
+        "Source: Jones (2021)",
+    ):
+        assert expected in paragraphs
+
+
+def test_withheld_or_rejected_source_keeps_citation_field_and_omits_reference(
+    workspace: Path,
+) -> None:
+    """Withheld or rejected sources keep their in-text CITATION fields and leave References."""
+    _setup_brief(ESSAY)
+    seq = open_sequence(ESSAY)
+    sources = _plant_marker_sources(workspace, seq)
+    sources_path = work_dir(seq) / "sources.json"
+    sources_before = sources_path.read_bytes()
+    (work_dir(seq) / "cite-fit.json").write_text(
+        json.dumps({"ok": [], "rejected": [], "withheld": ["smith, 2020"]}) + "\n",
+        encoding="utf-8",
+    )
+
+    pack = _marker_pack(seq, sources[:2])
+    _validate_pack(seq, pack)
+    preview = essay_pack_render_word(seq, pack, "draft")
+    assert preview["ok"] is True, preview
+    confirmed = essay_pack_render_word(seq, pack, "confirm")
+    assert confirmed["ok"] is True, confirmed
+    assert confirmed["wrote"] is True
+    assert sources_path.read_bytes() == sources_before
+
+    draft_data = json.loads((work_dir(seq) / "draft.json").read_text(encoding="utf-8"))
+    assert draft_data["sections"][0]["paragraphs"] == [
+        "This essay examines how chokepoints constrain the corridor.",
+        "First line stays separate.",
+        "Second line cites [@S1, p. 12] and @S2 shows port delays.",
+    ]
+
+    word_path = work_dir(seq) / "output" / f"{seq}.docx"
+    paragraphs = [p.text.strip() for p in Document(str(word_path)).paragraphs if p.text.strip()]
+    assert any(
+        "Second line cites (Smith, 2020, p. 12) and Jones (2021) shows port delays." == p
+        for p in paragraphs
+    )
+    assert any(
+        "Corridor throughput remains exposed to narrow straits (Smith, 2020)." == p
+        for p in paragraphs
+    )
+
+    fields = docx_citation_fields(word_path)
+    assert [field["items"] for field in fields] == [
+        [("doi:10.1000/strait", "12")],
+        [("doi:10.1000/delays", "")],
+        [("doi:10.1000/strait", "")],
+    ]
+    assert [field["visible"] for field in fields] == [
+        "(Smith, 2020, p. 12)",
+        "Jones (2021)",
+        "(Smith, 2020)",
+    ]
+
+    ref_idx = paragraphs.index("References")
+    refs = paragraphs[ref_idx + 1 :]
+    assert any("Jones (2021)" in line and "Maritime delays" in line for line in refs)
+    assert all("Smith" not in line for line in refs)
+    assert all("Chokepoints and crude" not in line for line in refs)
+
+    _setup_brief("MOD1011AA")
+    rej_seq = open_sequence("MOD1011AA")
+    rej_sources = _plant_marker_sources(workspace, rej_seq)
+    (work_dir(rej_seq) / "cite-fit.json").write_text(
+        json.dumps({"ok": [], "rejected": ["jones"], "withheld": []}) + "\n",
+        encoding="utf-8",
+    )
+    rej_pack = _marker_pack(rej_seq, rej_sources[:2])
+    _validate_pack(rej_seq, rej_pack)
+    assert essay_pack_render_word(rej_seq, rej_pack, "draft")["ok"] is True
+    rej_confirmed = essay_pack_render_word(rej_seq, rej_pack, "confirm")
+    assert rej_confirmed["wrote"] is True, rej_confirmed
+
+    rej_word = work_dir(rej_seq) / "output" / f"{rej_seq}.docx"
+    rej_paras = [p.text.strip() for p in Document(str(rej_word)).paragraphs if p.text.strip()]
+    rej_refs = rej_paras[rej_paras.index("References") + 1 :]
+    assert any("Smith (2020)" in line and "Chokepoints and crude" in line for line in rej_refs)
+    assert all("Jones" not in line for line in rej_refs)
+    assert [field["items"] for field in docx_citation_fields(rej_word)] == [
+        [("doi:10.1000/strait", "12")],
+        [("doi:10.1000/delays", "")],
+        [("doi:10.1000/strait", "")],
+    ]

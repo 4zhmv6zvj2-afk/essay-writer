@@ -787,6 +787,25 @@ def _reviewer_holds_word(
     return None
 
 
+def _visual_entries(items: object) -> list[dict[str, str]]:
+    """Copy validated figure or table entries as label/source_line dicts."""
+    if not _is_seq(items):
+        return []
+    entries: list[dict[str, str]] = []
+    for item in items:
+        if not isinstance(item, Mapping):
+            continue
+        label = item.get("label")
+        if not isinstance(label, str) or not label.strip():
+            continue
+        entry: dict[str, str] = {"label": label.strip()}
+        source_line = item.get("source_line")
+        if isinstance(source_line, str) and source_line.strip():
+            entry["source_line"] = source_line.strip()
+        entries.append(entry)
+    return entries
+
+
 def _draft_has_markers(draft: Mapping[str, Any]) -> bool:
     """True when any section heading or paragraph carries a source marker."""
     from essay_writer.draft_record import read_markers
@@ -1051,10 +1070,36 @@ def essay_pack_render_word(
     use_render_word = _draft_has_markers(draft_record)
     try:
         if use_render_word:
-            render_sources = resolve_saved_sources(
-                essay_id,
-                None if written else list(report.get("sources") or []),
-            )
+            from essay_writer.cite_fit import withhold_body_cites
+
+            figures = _visual_entries(report.get("figures"))
+            if figures:
+                draft_record["figures"] = figures
+            tables = _visual_entries(report.get("tables"))
+            if tables:
+                draft_record["tables"] = tables
+            if written:
+                base_sources = resolve_saved_sources(essay_id, None)
+            else:
+                kept_map = {
+                    str(item.get("locator") or item.get("id") or ""): dict(item)
+                    for item in (report.get("sources") or ())
+                    if isinstance(item, Mapping)
+                }
+                raw_sources: list[dict[str, Any]] = []
+                for item in pack.get("sources") or ():
+                    if not isinstance(item, Mapping):
+                        continue
+                    key = str(item.get("locator") or item.get("id") or "")
+                    raw_sources.append(kept_map.get(key, dict(item)))
+                base_sources = resolve_saved_sources(essay_id, raw_sources)
+            sources_arg: list[object] = list(base_sources)
+            kept_for_refs, _ = withhold_body_cites(essay_id, sources_arg, [])
+            kept_ids = {id(item) for item in kept_for_refs}
+            render_sources = [
+                {**source, "omit_reference": True} if id(source) not in kept_ids else dict(source)
+                for source in base_sources
+            ]
             save_draft_word_pair(
                 essay_id,
                 draft_record,
@@ -1352,7 +1397,11 @@ def render_word(
         if visual.get("source_line"):
             _paragraph(document, visual["source_line"], size=body_pt)
 
-    if cited_ids:
+    omitted_ids = {
+        str(row.get("source_id") or "") for row in prepared if row.get("omit_reference") is True
+    }
+    listed_ids = [cid for cid in cited_ids if cid not in omitted_ids]
+    if listed_ids:
         from essay_writer.harvard import reference_list
         from essay_writer.word_references import styled_reference_runs
 
@@ -1360,7 +1409,7 @@ def render_word(
         ref_h.alignment, ref_h.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
         for run in ref_h.runs:
             _font(run, head_pt, bold=True)
-        for line in reference_list(cited_ids, prepared):
+        for line in reference_list(listed_ids, prepared):
             cleaned = strip_word_labels(line)
             if not cleaned.strip():
                 continue

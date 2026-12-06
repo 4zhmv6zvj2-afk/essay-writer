@@ -330,3 +330,46 @@ def test_render_word_on_recorded_briefs_and_step1_comparison(
     assert s1_t == "Annotated bibliography" and rw_t != "Annotated bibliography"
     assert len(_extract_fields(step1)) == 0 and len(fields) > 0
     assert s1_h == ["Annotated bibliography"] and rw_h[-1] == "References"
+
+
+def test_render_word_skips_omit_reference_in_reference_list_only() -> None:
+    sources = _synth_sources()
+    flagged = [{**sources[0], "omit_reference": True}, dict(sources[1]), *sources[2:]]
+    draft = {
+        "title": "Sample Draft",
+        "sections": [{"heading": "Intro", "paragraphs": ["See [@S1, p. 4] and [@S2]."]}],
+    }
+    req = {"module": "SYN6004AA", "question": "Sample Draft"}
+    doc = Document(io.BytesIO(render_word(draft, flagged, req)))
+    fields = _extract_fields(doc)
+    assert [f["items"] for f in fields] == [
+        [(sources[0]["source_id"], "4")],
+        [(sources[1]["source_id"], "")],
+    ]
+    assert [f["visible"] for f in fields] == [
+        in_text(
+            [{"source_id": sources[0]["source_id"], "form": "parenthetical", "page": "4"}], flagged
+        ),
+        in_text(
+            [{"source_id": sources[1]["source_id"], "form": "parenthetical", "page": ""}], flagged
+        ),
+    ]
+    _body, refs = _split_refs(doc)
+    assert [p.text for p in refs if p.text.strip()] == reference_list(
+        [sources[1]["source_id"]], flagged
+    )
+
+    only_omitted = Document(
+        io.BytesIO(
+            render_word(
+                {
+                    "title": "Sample Draft",
+                    "sections": [{"heading": "Intro", "paragraphs": ["See @S1."]}],
+                },
+                flagged,
+                req,
+            )
+        )
+    )
+    assert len(_extract_fields(only_omitted)) == 1
+    assert not any(p.text.strip().casefold() == "references" for p in only_omitted.paragraphs)
