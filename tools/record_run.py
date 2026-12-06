@@ -315,11 +315,21 @@ def write_log(dest: Path, facts: Mapping[str, object], env: Mapping[str, str]) -
     return path
 
 
-def scrub(text: str, student: Path) -> str:
+def _scrub_roots(student: Path) -> tuple[str, ...]:
+    return tuple(sorted({str(student), str(student.resolve())}, key=len, reverse=True))
+
+
+def _scrub_with_roots(text: str, roots: tuple[str, ...]) -> str:
+    if not text:
+        return text
     cleaned = text
-    for old in sorted({str(student), str(student.resolve())}, key=len, reverse=True):
+    for old in roots:
         cleaned = cleaned.replace(old, "/student")
     return cleaned
+
+
+def scrub(text: str, student: Path) -> str:
+    return _scrub_with_roots(text, _scrub_roots(student))
 
 
 def _write_text(dest: Path, name: str, body: str) -> Path:
@@ -1013,12 +1023,18 @@ def _cut_needles(pieces: list[str], needles: list[str]) -> list[str]:
 
 
 def _rewrite_word_part(
-    data: bytes, needles: list[str], student: Path, encoding: str
+    data: bytes,
+    needles: list[str],
+    student: Path,
+    encoding: str,
+    *,
+    roots: tuple[str, ...] | None = None,
 ) -> bytes | None:
     root = etree.fromstring(data, _word_parser())
     slots = _word_slots(root)
     original = [_slot_text(el, kind) for el, kind in slots]
-    cut = _cut_needles([scrub(piece, student) for piece in original], needles)
+    resolved_roots = _scrub_roots(student) if roots is None else roots
+    cut = _cut_needles([_scrub_with_roots(piece, resolved_roots) for piece in original], needles)
     if cut == original:
         return None
     for (el, kind), value in zip(slots, cut, strict=True):
@@ -1149,7 +1165,14 @@ def _docx_plain(path: Path) -> str | None:
         return None
 
 
-def _strip_part(name: str, data: bytes, needles: list[str], student: Path) -> bytes:
+def _strip_part(
+    name: str,
+    data: bytes,
+    needles: list[str],
+    student: Path,
+    *,
+    roots: tuple[str, ...] | None = None,
+) -> bytes:
     opened = _open_text(data)
     if opened is None:
         if _text_part(name) and data:
@@ -1159,7 +1182,7 @@ def _strip_part(name: str, data: bytes, needles: list[str], student: Path) -> by
         return data
     text, encoding = opened
     if _text_part(name):
-        updated = _rewrite_word_part(data, needles, student, encoding)
+        updated = _rewrite_word_part(data, needles, student, encoding, roots=roots)
         if updated is not None:
             return updated
     return _encode_text(_drop_stored_text(text, needles), encoding)
@@ -1167,11 +1190,14 @@ def _strip_part(name: str, data: bytes, needles: list[str], student: Path) -> by
 
 def _write_redacted_docx(source: Path, target: Path, env: Mapping[str, str], student: Path) -> None:
     needles = [value for _name, value in _search_needles(env)]
+    roots = _scrub_roots(student)
     with zipfile.ZipFile(source) as archive, zipfile.ZipFile(target, "w") as copied:
         for info in archive.infolist():
             if info.is_dir():
                 continue
-            data = _strip_part(info.filename, archive.read(info.filename), needles, student)
+            data = _strip_part(
+                info.filename, archive.read(info.filename), needles, student, roots=roots
+            )
             copied.writestr(info, data)
 
 
