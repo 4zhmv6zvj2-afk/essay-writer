@@ -774,12 +774,9 @@ def _build_pack_from_paragraphs(
 
 def _saved_sources_for_citation_fields(essay_id: str) -> list[dict[str, Any]]:
     from essay_writer.citation_list import all_gathered, list_written, load_citation_list
-    from essay_writer.draft_record import resolve_saved_sources
 
-    if list_written(essay_id):
-        return resolve_saved_sources(essay_id, None)
     listed = load_citation_list(essay_id).get("entries") or []
-    if listed:
+    if list_written(essay_id) or listed:
         return [dict(item) for item in listed if isinstance(item, dict)]
     return all_gathered(essay_id)
 
