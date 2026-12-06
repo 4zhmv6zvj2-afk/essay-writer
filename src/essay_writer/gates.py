@@ -455,7 +455,7 @@ def evaluate_gates(
             "heading": str(section.get("heading") or ""),
             "body": (
                 render_marker_text(_section_body_text(section), saved_sources)
-                if "@S" in _section_body_text(section)
+                if not exclude_cites and "@S" in _section_body_text(section)
                 else _section_body_text(section)
             ),
         }

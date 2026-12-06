@@ -248,9 +248,16 @@ def test_a_new_source_is_listed_before_it_can_be_cited(workspace):
         "A later paper records the same corridor limit (Jones, 2021). "
         "The stock stayed outside safe limits after that reading."
     )
-    early = apply_body_cites(seq, "5", added)
-    assert early["text"] == added
-    assert any(item["token"] == "jones, 2021" for item in early["held"])
+    prose_early = apply_body_cites(seq, "5", added)
+    assert prose_early["text"] == added
+    assert prose_early["held"] == []
+    early_marker = (
+        "A later paper records the same corridor limit [@S99]. "
+        "The stock stayed outside safe limits after that reading."
+    )
+    early = apply_body_cites(seq, "5", early_marker)
+    assert early["text"] == early_marker
+    assert any(item["token"] == "s99" for item in early["held"])
     fresh = _source(
         seq,
         "jones",
@@ -300,13 +307,20 @@ def test_first_write_waits_for_the_list_and_does_not_invent(workspace):
     assert listed["entries"] == []
     assert listed["gap"] == "No gathered source was saved."
     assert "No gathered source was saved." in delivered["student_note"]
-    cleaned = apply_body_cites(
+    prose_cleaned = apply_body_cites(
         seq,
         "5",
         "The stock stayed outside safe limits (Nobody, 1999).",
     )
-    assert cleaned["text"] == "The stock stayed outside safe limits (Nobody, 1999)."
-    assert any(item["token"] == "nobody, 1999" for item in cleaned["held"])
+    assert prose_cleaned["text"] == "The stock stayed outside safe limits (Nobody, 1999)."
+    assert prose_cleaned["held"] == []
+    cleaned = apply_body_cites(
+        seq,
+        "5",
+        "The stock stayed outside safe limits [@S99].",
+    )
+    assert cleaned["text"] == "The stock stayed outside safe limits [@S99]."
+    assert any(item["token"] == "s99" for item in cleaned["held"])
     write_proof("citation-list-empty-gap.txt", student_list_text(seq) + "\n")
     assert workspace is not None
 
@@ -660,9 +674,13 @@ def test_a_disagreement_is_named_and_not_silently_resolved(workspace):
     state = load_state(seq)
     sources = state["research"]["summary"]["sources"]
     assert sources[0]["year"] == "2020"
-    held = apply_body_cites(seq, "5", DRAFT)
-    assert held["text"] == DRAFT
-    assert any(item["token"] == "smith, 2020" for item in held["held"])
+    prose_held = apply_body_cites(seq, "5", DRAFT)
+    assert prose_held["text"] == DRAFT
+    assert prose_held["held"] == []
+    marker_only = "The stock stayed outside safe limits [@S1]."
+    held = apply_body_cites(seq, "5", marker_only)
+    assert held["text"] == marker_only
+    assert any(item["token"] == "s1" for item in held["held"])
     marker_draft = (
         "The stock stayed outside safe limits [@S1]. Two later counts recorded the same drop [@S2]."
     )
@@ -743,16 +761,20 @@ def test_a_source_already_listed_is_reused(workspace):
     fresh = _source(
         seq, "jones", "Jones, A.", "2021", title="A second corridor paper", doi="10.1000/second"
     )
-    early = apply_body_cites(
+    prose_early = apply_body_cites(
         seq,
         "5",
         "A later paper records the same corridor limit (Jones, 2021). The stock stayed outside safe limits.",
     )
     assert (
-        early["text"]
+        prose_early["text"]
         == "A later paper records the same corridor limit (Jones, 2021). The stock stayed outside safe limits."
     )
-    assert any(item["token"] == "jones, 2021" for item in early["held"])
+    assert prose_early["held"] == []
+    marker_early_text = "A later paper records the same corridor limit [@S99]. The stock stayed outside safe limits."
+    early = apply_body_cites(seq, "5", marker_early_text)
+    assert early["text"] == marker_early_text
+    assert any(item["token"] == "s99" for item in early["held"])
     delivered = ship_4b(
         seq, [copy, fresh], {"jones": "The second paper is a new gathered source.\n"}
     )
