@@ -15,6 +15,7 @@ from helpers import (
     open_sequence,
     picked,
     plant_gathered_source,
+    plant_review_word_hash,
     plant_saved_draft,
     source,
     write_upload,
@@ -29,8 +30,8 @@ from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import load_pointer
-from essay_writer.state import load_state
-from essay_writer.textutil import count_words
+from essay_writer.state import load_state, save_state
+from essay_writer.textutil import count_words, reference_line
 from essay_writer.validate import essay_pack_validate
 
 DRAFT = "The corridor depends on a narrow strait (Smith, 2020)."
@@ -198,9 +199,25 @@ def _ready(
     return seq, draft
 
 
+def _plant_draft_word(seq: str) -> Path:
+    """Render the saved first draft into output/<seq>.docx and store its review hash."""
+    from essay_writer.late_chain import _pack_from_saved_draft, _report_for_saved_draft_write
+    from essay_writer.word import word_manifest, write_docx
+
+    pack = _pack_from_saved_draft(seq)
+    assert pack is not None
+    prepared, report = word_manifest(seq, pack, product_log=False)
+    report = _report_for_saved_draft_write(report)
+    essay = work_dir(seq) / "output" / f"{seq}.docx"
+    write_docx(seq, prepared, report, essay)
+    plant_review_word_hash(seq, essay)
+    return essay
+
+
 def test_ac1_unmounted_confirm_writes_the_essay_into_the_sequence(workspace, monkeypatch):
-    """No Documents folder: Confirm still writes the essay Word file into the sequence."""
+    """No Documents folder: Confirm still delivers the sequence Word file without Mac mount."""
     seq, draft = _ready(monkeypatch, None)
+    _plant_draft_word(seq)
     saved = essay_stage(seq, "10", "confirm", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
@@ -237,6 +254,7 @@ def test_host_accepted_length_writes_the_unmounted_draft(workspace, monkeypatch)
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
     _host_validate(seq, look, accepted=False)
     _host_validate(seq, look, accepted=True)
+    _plant_draft_word(seq)
     saved = essay_stage(seq, "10", "confirm", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
@@ -259,6 +277,7 @@ def test_unstored_host_validate_still_writes_the_unmounted_draft(workspace, monk
     look = _over_band()
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
     _host_validate_unstored(seq, look, accepted=True)
+    _plant_draft_word(seq)
     saved = essay_stage(seq, "10", "confirm", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
@@ -428,6 +447,28 @@ def test_unaccepted_in_band_count_includes_the_reference_lines(workspace, monkey
     assert count_words(look.split("\n\nReferences\n", 1)[0], exclude_citations=False) == 1790
     assert count_words(look, exclude_citations=False) == 1841
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
+    state = load_state(seq)
+    gathered = state["research"]["summary"]["sources"][0]
+    gathered["edition"] = "2nd"
+    gathered["place"] = "London"
+    gathered["publisher"] = "International Maritime Corridor Energy Policy Research Press"
+    save_state(seq, state)
+    printed_words = count_words(reference_line(gathered), exclude_citations=False)
+    assert printed_words >= 15
+    planted = _plant_draft_word(seq)
+    ref_started = False
+    planted_refs: list[str] = []
+    for paragraph in Document(str(planted)).paragraphs:
+        text = paragraph.text.strip()
+        style = paragraph.style.name if paragraph.style is not None else ""
+        if style.startswith("Heading") and text.casefold() == "references":
+            ref_started = True
+            continue
+        if ref_started and text:
+            planted_refs.append(text)
+    assert count_words("\n".join(planted_refs), exclude_citations=False) == printed_words
+    assert count_words("\n".join(planted_refs), exclude_citations=False) >= 15
+    assert 1800 <= 1790 + printed_words <= 2200
     saved = essay_stage(seq, "10", "confirm", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
@@ -471,6 +512,7 @@ def test_text_after_the_reference_list_stays_in_the_word_file(workspace, monkeyp
     look = f"{_with_draft_references(_over_band())}\n# Appendix\n{note}\n"
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
     _host_validate_unstored(seq, _over_band(), accepted=True)
+    _plant_draft_word(seq)
     saved = essay_stage(seq, "10", "confirm", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
@@ -532,6 +574,7 @@ def test_ac2_mounted_documents_still_copies_the_final(workspace, monkeypatch, tm
     """A Documents folder that is already here still receives the Mac copy."""
     documents = tmp_path / "Documents"
     seq, draft = _ready(monkeypatch, documents)
+    _plant_draft_word(seq)
     saved = essay_stage(seq, "10", "confirm", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True

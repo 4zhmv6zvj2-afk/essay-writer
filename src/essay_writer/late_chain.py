@@ -678,6 +678,8 @@ def _finish_recovered_pack(
     if reference_lines:
         filled["references_markdown"] = "\n".join(reference_lines)
     filled = _word_pack(essay_id, filled)
+    if _host_accepted_length(essay_id):
+        filled["word_count_acknowledged"] = True
     if reference_lines:
         filled["references_markdown"] = "\n".join(reference_lines)
     if filled.get("sources") and not reference_lines:
@@ -1297,6 +1299,67 @@ def _stage10_manifest(
     )
 
 
+def _docx_reference_words(source: Path, *, exclude_citations: bool) -> int:
+    """Count words printed in the existing sequence Word file's References section."""
+    from docx import Document
+
+    try:
+        document = Document(str(source))
+    except Exception:
+        return 0
+    lines = _reference_lines_from_docx(document)
+    if not lines:
+        return 0
+    return essay_textutil.count_words("\n".join(lines), exclude_citations=exclude_citations)
+
+
+def _recovered_word_count_reason(
+    essay_id: str,
+    source: Path,
+    pack: dict[str, Any],
+    report: dict[str, Any],
+) -> str | None:
+    """Word-count stop for a pack recovered from source, including its reference-line words."""
+    raw_count = report.get("word_count")
+    if not isinstance(raw_count, dict):
+        return None
+    counted = raw_count.get("counted")
+    low = raw_count.get("low")
+    high = raw_count.get("high")
+    if not isinstance(counted, int) or not isinstance(low, int) or not isinstance(high, int):
+        return None
+    rules = essay_textutil.word_rules_for(essay_id, pack)
+    exclude_cites = bool(rules.get("exclude_in_text_citations"))
+    total = counted + _docx_reference_words(source, exclude_citations=exclude_cites)
+    if low <= total <= high:
+        return None
+    if total < low and pack.get("word_band_shortfall"):
+        return (
+            f"The draft is short: {total} words against {low}–{high}. "
+            "The gathered files do not hold another claim to add without repeating one. "
+            "Ask the student for another source."
+        )
+    if total > high:
+        from essay_writer.rewrite_baseline import rewrite_vs_opened_word, stricter_invented_max
+
+        if stricter_invented_max(essay_id, rules, high=high) is not None:
+            decision = rewrite_vs_opened_word(
+                essay_id,
+                "",
+                rules,
+                counted=total,
+                high=high,
+                counter="words",
+                exclude_citations=exclude_cites,
+            )
+            if decision["waive_word"] and not decision["document_still_fails"]:
+                return None
+    return (
+        f"This draft is {total} words. The brief allows {low}–{high}. "
+        "Shorten it, or tell me you accept this length."
+    )
+
+
 def _stage10_gate(
     essay_id: str,
     *,
@@ -1332,28 +1395,34 @@ def _stage10_gate(
         )
         return None, body
     if pack.get("word_count_acknowledged") is not True:
-        blockers = report.get("blockers")
-        if isinstance(blockers, list):
-            for item in blockers:
-                if not isinstance(item, dict) or item.get("code") != "word-count":
-                    continue
-                reason = str(item.get("reason") or "")
-                _log_stage10_word(
-                    essay_id,
-                    pack,
-                    saved_pack_state=saved_pack_state,
-                    cover=cover,
-                    sources_count=sources_count,
-                    refs_count=refs_count,
-                    refused="word-count",
-                    reason=reason,
-                )
-                body["ok"] = False
-                body["copied"] = False
-                body["sequence_written"] = False
-                body["refused"] = "word-count"
-                body["reason"] = reason
-                return None, body
+        reason: str | None = None
+        if prepared.get("pack_path") == "pack_from_docx":
+            reason = _recovered_word_count_reason(essay_id, source, pack, report)
+        else:
+            blockers = report.get("blockers")
+            if isinstance(blockers, list):
+                for item in blockers:
+                    if not isinstance(item, dict) or item.get("code") != "word-count":
+                        continue
+                    reason = str(item.get("reason") or "")
+                    break
+        if reason is not None:
+            _log_stage10_word(
+                essay_id,
+                pack,
+                saved_pack_state=saved_pack_state,
+                cover=cover,
+                sources_count=sources_count,
+                refs_count=refs_count,
+                refused="word-count",
+                reason=reason,
+            )
+            body["ok"] = False
+            body["copied"] = False
+            body["sequence_written"] = False
+            body["refused"] = "word-count"
+            body["reason"] = reason
+            return None, body
     from essay_writer.word_references import stage10_reference_block
 
     checked_pack = dict(pack)

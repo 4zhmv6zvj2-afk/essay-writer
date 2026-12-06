@@ -7,6 +7,7 @@ from docx import Document
 from helpers import (
     ESSAY,
     TOPIC,
+    add_page_number_footer,
     card_digest_for,
     mac_handoff_sequence_dir,
     open_sequence,
@@ -266,6 +267,14 @@ def test_split_chain_shows_blocked_review_then_final_word(workspace, monkeypatch
     assert "next_run" not in stage6
     output = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output" / f"{seq}.docx"
     _write_docx(output, BEFORE + " Smith (2020) supports the corridor.")
+    doc = Document(str(output))
+    doc.add_heading("References", level=1)
+    ref = doc.add_paragraph()
+    ref.add_run("Smith, J. (2020) ")
+    ref.add_run("Chokepoints and crude").italic = True
+    ref.add_run(", Maritime Policy, 12(3), pp. 4-9.")
+    add_page_number_footer(doc)
+    doc.save(str(output))
     essay_stage(seq, "7", "draft", "Kept.")
     web = {"currency": True, "clarity": True}
     edited = essay_stage(
@@ -311,9 +320,20 @@ def test_split_chain_shows_blocked_review_then_final_word(workspace, monkeypatch
     assert not (mac_handoff_sequence_dir(documents, seq) / f"{ESSAY}-final.docx").exists()
     essay_review(seq, "9", "PASS", "draft")
     essay_review(seq, "9", "PASS", "confirm")
-    from helpers import ensure_word_refs
+    from helpers import with_word_references
 
-    ensure_word_refs(seq)
+    from essay_writer.state import load_state, save_state
+
+    state = load_state(seq)
+    state["saved_pack"] = with_word_references(
+        {
+            "essay_id": seq,
+            "referencing": "harvard",
+            "conclusion": "noted",
+            "sections": [{"heading": "Draft", "body": "Draft text for Word."}],
+        }
+    )
+    save_state(seq, state)
     final = essay_stage(seq, "10", "confirm", "Kept.", **picked(drafted10))
     assert final["ok"] is True, final
     assert final["stored"] is True

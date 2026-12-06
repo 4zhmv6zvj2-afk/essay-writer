@@ -11,7 +11,15 @@ counted words) and the Reference List when cites exist.
 from pathlib import Path
 
 from docx import Document
-from helpers import ESSAY, card_digest_for, open_sequence, pack, report_sections, write_upload
+from helpers import (
+    ESSAY,
+    card_digest_for,
+    open_sequence,
+    pack,
+    plant_reviewed_word,
+    report_sections,
+    write_upload,
+)
 
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
@@ -185,6 +193,7 @@ def test_ac3_body_only_pack_keeps_house_cover_and_refs(workspace, monkeypatch, t
     state = load_state(seq)
     state["saved_pack"] = body_only
     save_state(seq, state)
+    plant_reviewed_word(seq, body_only)
 
     seen = _spy(monkeypatch)
     final = write_stage10(seq)

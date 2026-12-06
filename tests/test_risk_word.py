@@ -5,7 +5,12 @@ from __future__ import annotations
 import json
 
 from docx import Document
-from helpers import open_sequence
+from helpers import (
+    add_page_number_footer,
+    open_sequence,
+    plant_review_word_hash,
+    plant_reviewed_word,
+)
 
 from essay_writer.diary import top_column_quote
 from essay_writer.late_chain import write_stage10
@@ -85,6 +90,7 @@ def test_word_count_outside_the_brief_band_is_not_written(workspace):
 
     saved["word_count_acknowledged"] = True
     _save(seq, saved)
+    plant_reviewed_word(seq, saved)
     allowed = write_stage10(seq)
     assert allowed["sequence_written"] is True, allowed
     assert source.is_file()
@@ -199,17 +205,25 @@ def test_recovery_keeps_file_lines_and_does_not_invent(workspace):
     document.add_paragraph(BERRY_LINE)
     table = document.add_table(rows=1, cols=1)
     table.cell(0, 0).text = ALDEN_LINE
+    add_page_number_footer(document)
     document.save(str(source))
     before = source.read_bytes()
+    plant_review_word_hash(seq, source)
 
     final = write_stage10(seq)
     assert final["sequence_written"] is True, final
-    refs = _references(source)
+    final_docx = (
+        work_dir(seq) / "output" / f"{module_code(seq)}-10" / f"{module_code(seq)}-final.docx"
+    )
+    from essay_writer.late_chain import _reference_lines_from_docx
+
+    refs = _reference_lines_from_docx(Document(str(final_docx)))
     joined = "\n".join(refs)
     assert BERRY_LINE in joined
     assert ALDEN_LINE in joined
     assert "Smith" not in joined
-    assert source.read_bytes() != before
+    assert source.read_bytes() == before
+    assert final_docx.read_bytes() == before
 
 
 def test_blank_registration_does_not_record_the_final(workspace):
@@ -262,6 +276,7 @@ def test_unmounted_documents_is_not_created(workspace):
         "sections": [{"heading": "Notes", "body": "The corridor depends on a narrow strait."}],
     }
     _save(seq, pack)
+    plant_reviewed_word(seq, pack)
     missing = workspace / "Documents"
     result = write_stage10(seq, documents=missing)
     assert result["copied"] is False
@@ -289,6 +304,7 @@ def test_confirm_retry_keeps_the_unmounted_reason(workspace):
         "sections": [{"heading": "Notes", "body": "The corridor depends on a narrow strait."}],
     }
     _save(seq, pack)
+    plant_reviewed_word(seq, pack)
     missing = workspace / "Documents"
     built = write_stage10(seq, documents=missing)
     assert built.get("reason") == "mac-not-mounted"
@@ -340,7 +356,7 @@ def test_rewritten_sequence_file_refreshes_the_final(workspace):
         "sections": [{"heading": "Notes", "body": "The corridor depends on a narrow strait."}],
     }
     _save(seq, pack)
-    source = work_dir(seq) / "output" / f"{seq}.docx"
+    source = plant_reviewed_word(seq, pack)
     final = work_dir(seq) / "output" / f"{MODULE}-10" / f"{MODULE}-final.docx"
     final.parent.mkdir(parents=True, exist_ok=True)
     stale = Document()
@@ -372,7 +388,7 @@ def test_empty_footer_does_not_record_the_sequence_final(workspace, monkeypatch)
         "sections": [{"heading": "Notes", "body": "The corridor depends on a narrow strait."}],
     }
     _save(seq, pack)
-    source = work_dir(seq) / "output" / f"{seq}.docx"
+    source = plant_reviewed_word(seq, pack)
     final = work_dir(seq) / "output" / f"{MODULE}-10" / f"{MODULE}-final.docx"
     source.parent.mkdir(parents=True, exist_ok=True)
     planted = Document()

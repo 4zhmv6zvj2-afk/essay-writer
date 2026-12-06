@@ -16,6 +16,7 @@ from helpers import (
     open_sequence,
     picked,
     plant_gathered_source,
+    plant_reviewed_word,
     write_upload,
 )
 
@@ -179,6 +180,7 @@ def test_ac2_stage10_word_uses_references_markdown(workspace, monkeypatch, tmp_p
         [SAMPLE_REFERENCE_LINE, "Jones, A. (2019) 'Second line', Practice, 1(1), pp. 1-2."]
     )
     _plant_stage10_pack(seq, _diary_pack(seq, references_markdown=lines))
+    plant_reviewed_word(seq)
 
     final = write_stage10(seq)
     assert final["ok"] is True, final
@@ -217,6 +219,7 @@ def test_ac3_stage10_word_keeps_source_ctr_lines(workspace, monkeypatch, tmp_pat
     pack = _diary_pack(seq)
     pack["sources"] = [source]
     _plant_stage10_pack(seq, pack)
+    plant_reviewed_word(seq, pack)
 
     final = write_stage10(seq)
     assert final["ok"] is True, final
@@ -341,6 +344,7 @@ def test_ac6_stage10_and_4a_surface_word_in_chat(workspace, monkeypatch, tmp_pat
     _park_stage10(seq)
     lines = SAMPLE_REFERENCE_LINE
     _plant_stage10_pack(seq, _diary_pack(seq, references_markdown=lines))
+    plant_reviewed_word(seq)
     final = write_stage10(seq)
     assert final["ok"] is True, final
     chat = final["delivery"]["word"]
@@ -358,6 +362,7 @@ def test_ac7_unmounted_mac_still_delivers_word_in_chat(workspace, monkeypatch):
     remember_registration(seq, NUMBER)
     _park_stage10(seq)
     _plant_stage10_pack(seq, _diary_pack(seq, references_markdown=SAMPLE_REFERENCE_LINE))
+    plant_reviewed_word(seq)
     final = write_stage10(seq)
     assert final["ok"] is True, final
     assert final.get("copied") is False

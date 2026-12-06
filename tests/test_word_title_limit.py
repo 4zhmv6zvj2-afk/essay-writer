@@ -27,7 +27,14 @@ import zipfile
 from pathlib import Path
 
 from docx import Document
-from helpers import open_sequence, picked, write_proof
+from helpers import (
+    add_page_number_footer,
+    open_sequence,
+    picked,
+    plant_review_word_hash,
+    plant_reviewed_word,
+    write_proof,
+)
 from test_stage10_close_and_findings import _leaked
 from test_word_references_4a import (
     NUMBER,
@@ -168,7 +175,14 @@ def _draft_file(seq: str, title: str, paragraphs: list[str]) -> Path:
     document.core_properties.title = title
     for line in paragraphs:
         document.add_paragraph(line)
+    refs = _stored_markdown(seq)
+    if refs:
+        document.add_heading("References", level=1)
+        for line in refs.splitlines():
+            document.add_paragraph(line)
+    add_page_number_footer(document)
     document.save(str(path))
+    plant_review_word_hash(seq, path)
     return path
 
 
@@ -287,11 +301,12 @@ def test_the_final_document_title_is_the_short_title_already_stored(
     other = open_sequence(MODULE)
     other_body = _listed(other)
     _plant(other, other_body, title=OPENING)
-    _draft_file(other, "", [OPENING])
-    assert _title_of(work_dir(other) / "output" / f"{other}.docx") == ""
+    (work_dir(other) / "output" / f"{other}.docx").unlink(missing_ok=True)
+    other_draft = plant_reviewed_word(other, load_state(other)["saved_pack"])
     again = write_stage10(other)
     assert again["ok"] is True, again
     other_final = _final_file(other)
+    assert other_final.read_bytes() == other_draft.read_bytes()
     fallback = _assert_short_title(other_final, banned=OPENING)
     assert fallback in {other, other_final.stem, Path(f"{other}.docx").stem}
     assert fallback == other

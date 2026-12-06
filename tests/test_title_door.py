@@ -12,7 +12,11 @@ import json
 import zipfile
 from pathlib import Path
 
-from helpers import mac_handoff_sequence_dir, with_word_references
+from helpers import (
+    mac_handoff_sequence_dir,
+    plant_review_word_hash,
+    with_word_references,
+)
 
 from essay_writer.brief_contract import remember_registration
 from essay_writer.build_office import stage_launch
@@ -149,20 +153,17 @@ def test_ac1_ac2_ac5_registration_on_the_title_page_without_the_name(
             }
         ],
     }
-    report = {
-        "title": "Individual reflective diary",
-        "word_count": {"counted": 40, "stated": 2000},
-        "sections": pack["sections"],
-        "figures": [],
-        "tables": [],
-        "sources": [],
-    }
+    from essay_writer.word import word_manifest
+
     stage6 = work_dir(seq) / "output" / f"{seq}.docx"
-    write_docx(seq, pack, report, stage6)
+    bare_refs = with_word_references(dict(pack))
+    prepared, built_report = word_manifest(seq, bare_refs, product_log=False)
+    write_docx(seq, prepared, built_report, stage6)
+    plant_review_word_hash(seq, stage6)
     state = load_state(seq)
     bare = dict(pack)
     assert "registration_number" not in bare
-    state["saved_pack"] = with_word_references(bare)
+    state["saved_pack"] = bare_refs
     save_state(seq, state)
     final = write_stage10(seq)
     assert final["copied"] is True, final

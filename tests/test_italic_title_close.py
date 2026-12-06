@@ -16,7 +16,7 @@ from pathlib import Path
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
-from helpers import open_sequence, picked, write_proof
+from helpers import add_page_number_footer, open_sequence, picked, write_proof
 from test_stage10_close_and_findings import _leaked
 from test_word_references_4a import NUMBER, _park_stage10
 
@@ -237,13 +237,14 @@ def _write_word(
     document.core_properties.author = ""
     paragraph = document.add_paragraph(body)
     paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    document.add_paragraph("References")
+    document.add_heading("References", level=1)
     for line in lines:
         written = document.add_paragraph()
         runs = styled_reference_runs(line, sources) if italic else [(line, False)]
         for text, flag in runs:
             run = written.add_run(text)
             run.italic = flag
+    add_page_number_footer(document)
     document.save(str(path))
 
 

@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 from docx import Document
-from helpers import open_sequence, picked, write_proof
+from helpers import open_sequence, picked, plant_reviewed_word, write_proof
 from test_word_references_4a import (
     MODULE,
     NUMBER,
@@ -178,6 +178,7 @@ def test_stage10_stores_the_close_and_writes_the_final_file(workspace, monkeypat
             assert distances[entry["year"]] > 250
     assert distances["2010"] >= 273 or distances["2010"] > 250
     _plant(seq, body)
+    plant_reviewed_word(seq)
     draft = essay_stage(seq, "10", "draft", "The final file is ready.")
     assert draft["ok"] is True, draft
     stored = essay_stage(seq, "10", "confirm", "The final file is ready.", **picked(draft))
@@ -269,6 +270,7 @@ def test_a_missing_reference_line_is_refused_and_a_hyphen_still_writes(workspace
     assert HYPHEN not in cite
     assert HYPHEN in short_in_text(author, "2010")
     _plant(seq, f"The opened file states the limit {cite}.")
+    plant_reviewed_word(seq)
     written = write_stage10(seq)
     assert written["ok"] is True, (written.get("refused"), written.get("reason"))
     final = _final_file(seq)
@@ -415,6 +417,7 @@ def test_other_student_word_files_stay_plain(workspace, monkeypatch, tmp_path):
     diary = open_sequence(MODULE)
     body = _listed(diary)
     _plant(diary, body)
+    plant_reviewed_word(diary)
     written = write_stage10(diary)
     assert written["ok"] is True, written
     final = _final_file(diary)

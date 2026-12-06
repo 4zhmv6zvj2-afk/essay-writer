@@ -24,7 +24,14 @@ import json
 from pathlib import Path
 
 from docx import Document
-from helpers import open_sequence, picked, write_proof
+from helpers import (
+    add_page_number_footer,
+    open_sequence,
+    picked,
+    plant_review_word_hash,
+    plant_reviewed_word,
+    write_proof,
+)
 from test_stage10_close_and_findings import _leaked
 from test_word_references_4a import NUMBER, _park_stage10
 from test_word_title_limit import (
@@ -106,17 +113,20 @@ def _clear_saved_pack(seq: str) -> None:
 
 
 def _write_synthetic_draft(seq: str, paragraphs: list[str], *, title: str) -> Path:
-    """First-draft file: essay paragraphs, a short document title, no cover line."""
+    """First-draft file: short cover line, essay paragraphs, References, and PAGE footer."""
     path = work_dir(seq) / "output" / f"{seq}.docx"
     path.parent.mkdir(parents=True, exist_ok=True)
     document = Document()
     document.core_properties.title = title
+    document.add_paragraph(seq)
     for line in paragraphs:
         document.add_paragraph(line)
     document.add_heading("References", level=1)
     for line in _reference_lines(seq):
         document.add_paragraph(line)
+    add_page_number_footer(document)
     document.save(str(path))
+    plant_review_word_hash(seq, path)
     return path
 
 
@@ -268,11 +278,25 @@ def test_the_final_document_title_stays_the_short_title(workspace, monkeypatch, 
     assert not title.startswith(OPENING[:48])
     write_proof("final-cover-title.txt", title + "\n")
 
-    other, _other_paragraphs, _other_draft = _synthetic_fixture(title="")
-    assert _title_of(work_dir(other) / "output" / f"{other}.docx") == ""
+    other, _other_paragraphs, _ = _synthetic_fixture(title="")
+    other_draft = plant_reviewed_word(
+        other,
+        {
+            "essay_id": other,
+            "title": "",
+            "assessment": "",
+            "referencing": "harvard",
+            "conclusion": "noted",
+            "references_markdown": "\n".join(_reference_lines(other)),
+            "sections": [
+                {"heading": "Draft", "body": "\n".join(_other_paragraphs)},
+            ],
+        },
+    )
     again = write_stage10(other)
     assert again["ok"] is True, again
     other_final = _final_file(other)
+    assert other_final.read_bytes() == other_draft.read_bytes()
     fallback = _title_of(other_final)
     assert len(fallback) <= LIMIT
     assert fallback != OPENING
@@ -473,9 +497,11 @@ def test_the_final_write_does_not_prepend_the_opening(workspace, monkeypatch, tm
         ],
     }
     save_state(seq, state)
+    planted = plant_reviewed_word(seq, state["saved_pack"])
     written = write_stage10(seq)
     assert written["ok"] is True, written
     final = _final_file(seq)
+    assert final.read_bytes() == planted.read_bytes()
     _assert_opening_once(final, paragraphs, short=STORED_TITLE)
     flats = [_flat(text) for text in _paragraphs(final)]
     assert "references" in [text.casefold() for text in flats]

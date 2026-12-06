@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path
 
 from docx import Document
-from helpers import ESSAY, open_sequence, write_proof
+from helpers import ESSAY, open_sequence, plant_reviewed_word, write_proof
 from test_first_draft_save import _plant_brief, _walk
 from test_first_draft_word import _lines, _save_intact
 from test_word_references_4a import (
@@ -148,6 +148,7 @@ def _close_pack(seq: str, *, references: str, body: str) -> dict:
     _park_stage10(seq)
     pack = _diary_pack(seq, references_markdown=references, body=body)
     _plant_stage10_pack(seq, pack)
+    plant_reviewed_word(seq, pack)
     return pack
 
 
