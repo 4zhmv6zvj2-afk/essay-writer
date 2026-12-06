@@ -675,8 +675,6 @@ def _finish_recovered_pack(
     """
     filled = dict(pack)
     filled["recovered_from_docx"] = True
-    if reference_lines:
-        filled["references_markdown"] = "\n".join(reference_lines)
     filled = _word_pack(essay_id, filled)
     if _host_accepted_length(essay_id):
         filled["word_count_acknowledged"] = True
@@ -782,20 +780,6 @@ def _pack_from_docx(essay_id: str, source: Path) -> dict[str, Any] | None:
     if pack.get("conclusion") not in {"noted", "open"}:
         pack["conclusion"] = "noted"
     return _finish_recovered_pack(essay_id, pack, reference_lines)
-
-
-def _copy_word_bytes(source: Path, dest: Path) -> None:
-    """Copy one built Word file byte-for-byte. This does not build the document again."""
-    refuse_repo_write(dest)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    replace_bytes(dest, source.read_bytes())
-
-
-def _refresh_sequence_final(source: Path, project: str) -> Path:
-    """Write output/<module>-10/<module>-final.docx from the one build just saved."""
-    final = source.parent / f"{project}-10" / f"{project}-final.docx"
-    _copy_word_bytes(source, final)
-    return final
 
 
 def _student_final_destination(essay_id: str, *, documents: Path | None = None) -> Path | None:

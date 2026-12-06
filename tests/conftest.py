@@ -11,6 +11,8 @@ def workspace(tmp_path, monkeypatch):
     with workspace_root_lock():
         monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path))
         monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "off")
+        monkeypatch.setattr("essay_writer.setup.cursor_cli_binary", lambda: None)
+        monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: None)
         reset_status()
     (tmp_path / "uploads").mkdir()
     (tmp_path / "Essay-writer").mkdir()
