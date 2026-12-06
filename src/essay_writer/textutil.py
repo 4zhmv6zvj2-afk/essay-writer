@@ -1199,7 +1199,6 @@ def is_reference_heading(line: str) -> bool:
     return name in _REF_HEADINGS
 
 
-_BARE_PAREN = re.compile(r"\(([^()\d]{1,80})\)")
 _NAME_ONLY = re.compile(
     r"[A-Z][A-Za-z'’\-]+(?:\s+(?:and|&)\s+[A-Z][A-Za-z'’\-]+|\s+[A-Z][A-Za-z'’\-]+)*"
 )
@@ -1335,30 +1334,8 @@ def complete_citation_sources(
 
 
 def align_in_text_cites(text: str, sources: list[Any]) -> str:
-    """Bare `(Surname)` becomes `(Surname, Year)` when one gathered source owns that name."""
-    if not isinstance(text, str) or not text:
-        return text
-
-    def replace(match: re.Match[str]) -> str:
-        inner = norm_space(match.group(1))
-        if not inner or _NAME_ONLY.fullmatch(inner) is None:
-            return match.group(0)
-        hits: list[tuple[str, str]] = []
-        for source in sources:
-            if not isinstance(source, dict):
-                continue
-            author = _field_text(source.get("author"))
-            year = _field_text(source.get("year"))
-            if not author or not year or not same_author(inner, author):
-                continue
-            hits.append((family_name(author), year))
-        unique = list(dict.fromkeys(hits))
-        if len(unique) != 1:
-            return match.group(0)
-        family, year = unique[0]
-        return f"({family}, {year})"
-
-    return _BARE_PAREN.sub(replace, text)
+    """Keep bare `(Surname)` as written instead of rewriting it from saved sources."""
+    return text
 
 
 def _surname_stub_line(line: str, families: set[str]) -> bool:
