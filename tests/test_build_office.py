@@ -179,7 +179,7 @@ def test_install_uses_the_cloud_folder_and_names_the_install_residual(tmp_path, 
         path_exposer=lambda: None,
         include_user=False,
         enable=lambda name: {"identifier": name, "enabled": False},
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert len(calls) == 2
     assert calls[0][1:] == [

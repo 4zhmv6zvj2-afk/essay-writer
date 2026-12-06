@@ -137,7 +137,7 @@ def test_install_update_and_attach_share_the_short_health_read(
         pip_runner=lambda _command, _cwd: {"returncode": 0, "stdout": "", "stderr": ""},
         attach=False,
         path_exposer=lambda: None,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert result["ok"] is True, result
     assert result["health_check"]["tool"] == "essay.health"

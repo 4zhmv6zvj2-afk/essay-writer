@@ -123,7 +123,7 @@ def test_ac5_install_self_checks_essay_health(tmp_path):
         pip_runner=pip_ok,
         attach=False,
         path_exposer=lambda: None,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert installed["ok"] is True
     check = installed["health_check"]
@@ -173,7 +173,7 @@ def test_ac7_attach_mcp_upgrade_path_self_checks_and_fo_card(tmp_path, monkeypat
     assert not marker.exists()
     monkeypatch.setattr("essay_writer.first_run_common.package_root", lambda: tmp_path)
     monkeypatch.setattr(
-        "essay_writer.first_run_install.ensure_cursor_agent",
+        "essay_writer.first_run_install.ensure_grok",
         lambda **kwargs: {"ok": True, "installed": False},
     )
     monkeypatch.setattr(

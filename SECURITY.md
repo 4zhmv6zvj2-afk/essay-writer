@@ -181,14 +181,14 @@ are not mistaken for protection.
   reports `upload_verified: false` and says the file does not list the zip. The
   zip's own build backend still executes, so pass only a zip you produced or
   trust.
-- Setup does not install Grok Build silently. Consent (`--install-cursor`
-  or `ESSAY_WRITER_ALLOW_CURSOR_INSTALL=1`) authorises the **download** only:
+- Setup does not install Grok Build silently. Consent (`--install-grok`
+  or `ESSAY_WRITER_ALLOW_GROK_INSTALL=1`) authorises the **download** only:
   setup downloads the installer from `https://x.ai/cli/unified/install.sh` to a
   file and reports its SHA-256, byte count, and path, then stops with
-  `cursor-install-needs-hash`. Execution additionally
-  requires the expected SHA-256 (`--cursor-sha256` or
-  `ESSAY_WRITER_CURSOR_INSTALL_SHA256`). A mismatch stops with
-  `cursor-install-hash-mismatch` and runs nothing; a match runs the downloaded
+  `grok-install-needs-hash`. Execution additionally
+  requires the expected SHA-256 (`--grok-sha256` or
+  `ESSAY_WRITER_GROK_INSTALL_SHA256`). A mismatch stops with
+  `grok-install-hash-mismatch` and runs nothing; a match runs the downloaded
   file with a fixed argv and no shell. The installer is an unsigned remote
   script from the vendor, and the hash confirms which bytes were downloaded,
   not that the vendor is trustworthy. For a trust-sensitive install, skip the

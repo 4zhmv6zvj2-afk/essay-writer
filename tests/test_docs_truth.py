@@ -247,6 +247,13 @@ def test_one_host_words_describe_grok_build_only() -> None:
         "Never install grok on the Mac.",
         "Do not put a login URL in chat.",
         "Open computer → Take over → I'm done",
+        "--install-grok",
+        "--grok-sha256",
+        "ESSAY_WRITER_ALLOW_GROK_INSTALL=1",
+        "ESSAY_WRITER_GROK_INSTALL_SHA256",
+        "grok-install-needs-consent",
+        "grok-install-needs-hash",
+        "grok-install-hash-mismatch",
     ):
         assert required in first_run, required
 
@@ -257,8 +264,37 @@ def test_one_host_words_describe_grok_build_only() -> None:
         "grok login",
         "grok --version",
         "Never install grok on the Mac.",
+        "--install-grok",
+        "--grok-sha256",
+        "ESSAY_WRITER_GROK_INSTALL_SHA256",
+        "grok-install-needs-hash",
+        "grok-install-hash-mismatch",
     ):
         assert required in readme, required
+
+    security = " ".join(_read("SECURITY.md").split())
+    for required in (
+        "https://x.ai/cli/unified/install.sh",
+        "--install-grok",
+        "--grok-sha256",
+        "ESSAY_WRITER_ALLOW_GROK_INSTALL=1",
+        "ESSAY_WRITER_GROK_INSTALL_SHA256",
+        "grok-install-needs-hash",
+        "grok-install-hash-mismatch",
+    ):
+        assert required in security, required
+
+    for rel in ("FIRST-RUN.txt", "src/essay_writer/FIRST-RUN.txt", "README.md", "SECURITY.md"):
+        doc = _read(rel)
+        for old in (
+            "--install-cursor",
+            "--no-install-cursor",
+            "--cursor-sha256",
+            "ESSAY_WRITER_ALLOW_CURSOR_INSTALL",
+            "ESSAY_WRITER_CURSOR_INSTALL_SHA256",
+            "cursor-install-",
+        ):
+            assert old not in doc, (rel, old)
 
     workflow = _read("docs/workflow.md")
     assert "grok --model" in workflow

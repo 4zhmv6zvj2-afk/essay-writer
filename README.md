@@ -227,12 +227,12 @@ On the Grok Bot computer, setup will:
 - Install Grok Build (`grok --version` showing `grok 2.` and `[unified]`) only
   if you say yes and it is missing, in two steps. If an old Cursor CLI is
   already on the computer, move it over with `cursor-agent update --channel grok`.
-  Consent (`--install-cursor`) authorises the download only: setup fetches the
+  Consent (`--install-grok`) authorises the download only: setup fetches the
   installer from `https://x.ai/cli/unified/install.sh` to a file and reports
-  its SHA-256, byte count, and path, then stops (`cursor-install-needs-hash`).
-  Running it needs that expected hash (`--cursor-sha256 <hash>` or
-  `ESSAY_WRITER_CURSOR_INSTALL_SHA256`); a mismatch stops with
-  `cursor-install-hash-mismatch` and runs nothing. Setup never pipes a remote
+  its SHA-256, byte count, and path, then stops (`grok-install-needs-hash`).
+  Running it needs that expected hash (`--grok-sha256 <hash>` or
+  `ESSAY_WRITER_GROK_INSTALL_SHA256`); a mismatch stops with
+  `grok-install-hash-mismatch` and runs nothing. Setup never pipes a remote
   script into a shell. Without your yes it downloads nothing. Never install
   grok on the Mac. The hash binds the bytes, not the vendor's identity: if
   vendor trust matters to you, install Grok Build yourself with the command
