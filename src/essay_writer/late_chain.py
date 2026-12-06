@@ -711,26 +711,16 @@ def _reference_lines_in_docx(path: Path) -> int:
     return len(_reference_lines_from_docx(document))
 
 
-def _pack_from_docx(essay_id: str, source: Path) -> dict[str, Any] | None:
-    """Essay sections from an earlier Word file.
-
-    The cover that write_docx prepends is not part of the essay. A previous
-    rewrite that wrapped every paragraph under Draft is unwrapped, so the next
-    write does not stack another cover or another Draft heading.
-    """
-    from docx import Document
-
-    try:
-        document = Document(str(source))
-    except Exception:
-        return None
-    reference_lines = _reference_lines_from_docx(document)
+def _build_pack_from_paragraphs(
+    essay_id: str,
+    paragraphs: list[tuple[str, str]],
+) -> dict[str, Any] | None:
+    """Build an essay pack from ``(text, style_name)`` paragraph pairs."""
     cover: list[str] = []
     sections: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
-    for paragraph in document.paragraphs:
-        text = paragraph.text.strip()
-        style = paragraph.style.name if paragraph.style is not None else ""
+    for raw_text, style in paragraphs:
+        text = raw_text.strip()
         if style.startswith("Heading") and text:
             current = {"heading": text, "lines": []}
             sections.append(current)
@@ -770,7 +760,7 @@ def _pack_from_docx(essay_id: str, source: Path) -> dict[str, Any] | None:
         packed.append({"heading": heading, "body": body})
     if not packed:
         return None
-    pack = {
+    pack: dict[str, Any] = {
         "essay_id": essay_id,
         "title": "Draft",
         "sections": packed,
@@ -779,6 +769,96 @@ def _pack_from_docx(essay_id: str, source: Path) -> dict[str, Any] | None:
     pack = _hydrate_pack_from_docx_cover(essay_id, cover, pack)
     if pack.get("conclusion") not in {"noted", "open"}:
         pack["conclusion"] = "noted"
+    return pack
+
+
+def _saved_sources_for_citation_fields(essay_id: str) -> list[dict[str, Any]]:
+    from essay_writer.citation_list import all_gathered, list_written, load_citation_list
+    from essay_writer.draft_record import resolve_saved_sources
+
+    if list_written(essay_id):
+        return resolve_saved_sources(essay_id, None)
+    listed = load_citation_list(essay_id).get("entries") or []
+    if listed:
+        return [dict(item) for item in listed if isinstance(item, dict)]
+    return all_gathered(essay_id)
+
+
+def _pack_from_citation_fields(
+    essay_id: str,
+    source: Path,
+) -> tuple[dict[str, Any], list[str], list[str]] | None:
+    """Recover an essay pack through ``read_citation_fields`` when CITATION fields exist."""
+    from docx import Document
+
+    from essay_writer.word import read_citation_fields
+
+    try:
+        document = Document(str(source))
+    except Exception:
+        return None
+    saved_sources = _saved_sources_for_citation_fields(essay_id)
+    field_read = read_citation_fields(document, saved_sources)
+    if not field_read.matched and not field_read.unmatched:
+        return None
+    paragraphs = [
+        (
+            text,
+            (paragraph.style.name or "") if paragraph.style is not None else "",
+        )
+        for paragraph, text in zip(document.paragraphs, field_read.paragraphs, strict=False)
+    ]
+    pack = _build_pack_from_paragraphs(essay_id, paragraphs)
+    if pack is None:
+        return None
+    plain_citations = [item.text for item in field_read.plain_citations]
+    unmatched_fields = [item.source_id for item in field_read.unmatched]
+    matched_ids = {sid for item in field_read.matched for sid in item.source_ids}
+    matched_sources: list[dict[str, Any]] = []
+    for row in saved_sources:
+        canon = str(row.get("source_id") or row.get("id") or row.get("short_id") or "").strip()
+        if canon and canon in matched_ids:
+            copied = dict(row)
+            if not copied.get("id"):
+                copied["id"] = canon
+            matched_sources.append(copied)
+    reference_lines = _reference_lines_from_docx(document)
+    pack["recovered_from_docx"] = True
+    pack["sources"] = matched_sources
+    if reference_lines:
+        pack["references_markdown"] = "\n".join(reference_lines)
+    pack = _word_pack(essay_id, pack)
+    if _host_accepted_length(essay_id):
+        pack["word_count_acknowledged"] = True
+    pack["plain_citations"] = plain_citations
+    pack["unmatched_fields"] = unmatched_fields
+    return pack, plain_citations, unmatched_fields
+
+
+def _pack_from_docx(essay_id: str, source: Path) -> dict[str, Any] | None:
+    """Essay sections from an earlier Word file.
+
+    The cover that write_docx prepends is not part of the essay. A previous
+    rewrite that wrapped every paragraph under Draft is unwrapped, so the next
+    write does not stack another cover or another Draft heading.
+    """
+    from docx import Document
+
+    try:
+        document = Document(str(source))
+    except Exception:
+        return None
+    reference_lines = _reference_lines_from_docx(document)
+    paragraphs = [
+        (
+            paragraph.text.strip(),
+            (paragraph.style.name or "") if paragraph.style is not None else "",
+        )
+        for paragraph in document.paragraphs
+    ]
+    pack = _build_pack_from_paragraphs(essay_id, paragraphs)
+    if pack is None:
+        return None
     return _finish_recovered_pack(essay_id, pack, reference_lines)
 
 
@@ -1049,9 +1129,16 @@ def _load_stage10_pack(
     pack = saved_pack
     existing_ref_lines = _reference_lines_in_docx(source) if source.is_file() else 0
     if pack is None and source.is_file():
-        pack = _pack_from_docx(essay_id, source)
-        if pack is not None:
-            pack_path = "pack_from_docx"
+        field_recovery = _pack_from_citation_fields(essay_id, source)
+        if field_recovery is not None:
+            pack, plain_citations, unmatched_fields = field_recovery
+            pack_path = "read_citation_fields"
+            body["plain_citations"] = plain_citations
+            body["unmatched_fields"] = unmatched_fields
+        else:
+            pack = _pack_from_docx(essay_id, source)
+            if pack is not None:
+                pack_path = "pack_from_docx"
     saved_pack_state = "present" if saved_pack is not None else "null"
     body["pack_path"] = pack_path
     body["saved_pack_state"] = saved_pack_state
@@ -1245,7 +1332,11 @@ def _stage10_manifest(
     refs_count = len(report.get("references") or [])
     sources_count = len(report.get("sources") or [])
     cover = report.get("cover") if isinstance(report.get("cover"), list) else []
-    if pack_path == "pack_from_docx" and existing_ref_lines > 0 and refs_count == 0:
+    if (
+        pack_path in {"pack_from_docx", "read_citation_fields"}
+        and existing_ref_lines > 0
+        and refs_count == 0
+    ):
         reason = (
             "The sequence Word file already lists references, but recovery from that file "
             "would write an empty References section. Restore saved_pack or confirm research first."
@@ -1380,7 +1471,7 @@ def _stage10_gate(
         return None, body
     if pack.get("word_count_acknowledged") is not True:
         reason: str | None = None
-        if prepared.get("pack_path") == "pack_from_docx":
+        if prepared.get("pack_path") in {"pack_from_docx", "read_citation_fields"}:
             reason = _recovered_word_count_reason(essay_id, source, pack, report)
         else:
             blockers = report.get("blockers")
