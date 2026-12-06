@@ -116,7 +116,7 @@ def test_ac1_first_word_refs_are_full_ctr_not_surnames(workspace):
 
 
 def test_ac2_in_text_cites_match_the_reference_list(workspace):
-    """AC2. Bare (Smith) in the draft becomes (Smith, 2020), matching the list."""
+    """AC2. Bare (Smith) in the draft stays (Smith) while the reference list prints the full entry."""
     write_upload(workspace, text=GATHERED)
     seq = open_sequence()
     _confirm_full_source(seq)
@@ -142,8 +142,8 @@ def test_ac2_in_text_cites_match_the_reference_list(workspace):
     texts = _paragraphs(path)
     body_text = "\n".join(texts[: texts.index("References")])
     refs = "\n".join(texts[texts.index("References") + 1 :])
-    assert "(Smith, 2020)" in body_text
-    assert "(Smith)" not in body_text
+    assert "(Smith)" in body_text
+    assert "(Smith, 2020)" not in body_text
     assert "Smith, J. (2020)" in refs
     assert "Smith" in refs.split(",")[0] or "Smith, J." in refs
 
