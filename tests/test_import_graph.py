@@ -82,7 +82,6 @@ MUTUAL_PAIRS: frozenset[tuple[str, str]] = frozenset(
         ("build_office", "cursor_office"),
         ("build_status", "specialists.grok_bot"),
         ("cite_fit", "textutil"),
-        ("cite_fit", "word_references"),
         ("cite_open", "pdf_year"),
         ("cite_open", "research_packs"),
         ("debug_log", "health"),

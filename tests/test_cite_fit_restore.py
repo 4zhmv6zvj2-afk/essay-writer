@@ -29,9 +29,9 @@ TOPIC_ONLY = "Surveys of privacy and personal data on government websites discus
 FITS = "Privacy risk reduces willingness to disclose personal data when people use a public site."
 
 
-def _source(seq: str, ident: str, author: str, year: str, quote: str) -> dict:
+def _source(seq: str, ident: str, author: str, year: str, quote: str, short_id: str = "") -> dict:
     module = module_code(seq)
-    return {
+    row = {
         "id": ident,
         "author": author,
         "year": year,
@@ -40,6 +40,9 @@ def _source(seq: str, ident: str, author: str, year: str, quote: str) -> dict:
         "quote": quote,
         "origin": "upload",
     }
+    if short_id:
+        row["short_id"] = short_id
+    return row
 
 
 def _plant(seq: str) -> None:
@@ -47,8 +50,8 @@ def _plant(seq: str) -> None:
     state["research"] = {
         "summary": {
             "sources": [
-                _source(seq, "beldad", "Beldad, A.", "2019", FITS),
-                _source(seq, "yamoah", "Yamoah, F.", "2020", TOPIC_ONLY),
+                _source(seq, "beldad", "Beldad, A.", "2019", FITS, short_id="S1"),
+                _source(seq, "yamoah", "Yamoah, F.", "2020", TOPIC_ONLY, short_id="S2"),
             ]
         },
         "full": None,
@@ -135,13 +138,13 @@ def test_ac1_failed_swap_leaves_a_gap_and_snapshot_restore_does_not_put_it_back(
     swapped = apply_body_cites(
         seq,
         "6",
-        _cited("Beldad", "2019").replace("(Beldad, 2019)", "(Beldad, 2019; Yamoah, 2020)"),
+        f"{STUDENT.rstrip('.')} [@S1; @S2].",
         answers="swap Beldad for Yamoah",
     )
-    assert "(Beldad, 2019; Yamoah, 2020)" in swapped["text"]
+    assert "[@S1; @S2]" in swapped["text"]
     reasons = {item["token"]: item["reason"] for item in swapped["held"]}
-    assert reasons["beldad, 2019"] == "rejected"
-    assert "yamoah, 2020" not in reasons
+    assert reasons["s1"] == "rejected"
+    assert "s2" not in reasons
     assert swapped.get("gap") is None
     assert swapped.get("ask") is None
     assert "beldad" in load_record(seq)["rejected"]
@@ -149,10 +152,10 @@ def test_ac1_failed_swap_leaves_a_gap_and_snapshot_restore_does_not_put_it_back(
     gapped = apply_body_cites(
         seq,
         "6",
-        _cited("Beldad", "2019").replace("(Beldad, 2019)", "(Beldad, 2019; Nobody, 1999)"),
+        f"{STUDENT.rstrip('.')} [@S1; @S99].",
         answers="swap Beldad for Nobody",
     )
-    assert "(Beldad, 2019; Nobody, 1999)" in gapped["text"]
+    assert "[@S1; @S99]" in gapped["text"]
     gap = gapped["gap"]
     assert "stays out because you rejected it" in gap
     assert "left open" in gap
@@ -203,22 +206,23 @@ def test_ac2_a_still_carried_cite_does_not_clear_the_withhold(workspace):
     assert refused6["ok"] is False, refused6
     assert refused6["refused"] == "author-year"
 
+    marker_beldad = f"{STUDENT.rstrip('.')} [@S1]."
     rejected = apply_body_cites(
         seq,
         "6",
-        _cited("Beldad", "2019"),
+        marker_beldad,
         answers="Do not use Beldad.",
     )
-    assert rejected["text"] == _cited("Beldad", "2019")
+    assert rejected["text"] == marker_beldad
     record = load_record(seq)
     assert "beldad" in record["rejected"]
-    assert "beldad, 2019" in record["withheld"]
+    assert "s1" in record["withheld"]
 
     # Stage 6 now sends the same sentence again. The earlier note still has the
     # paper, and that earlier copy is not a student yes.
-    again = apply_body_cites(seq, "6", _cited("Beldad", "2019"))
-    assert again["text"] == _cited("Beldad", "2019")
-    assert "beldad, 2019" in load_record(seq)["withheld"]
+    again = apply_body_cites(seq, "6", marker_beldad)
+    assert again["text"] == marker_beldad
+    assert "s1" in load_record(seq)["withheld"]
 
     # A negated ask is a drop, not a yes. "Do not add" carries the same verb as "add".
     from essay_writer.cite_fit import _added_names
@@ -232,11 +236,11 @@ def test_ac2_a_still_carried_cite_does_not_clear_the_withhold(workspace):
     allowed = apply_body_cites(
         seq,
         "6",
-        _cited("Beldad", "2019"),
+        marker_beldad,
         answers="Yes, add Beldad.",
     )
-    assert "(Beldad, 2019)" in allowed["text"]
-    assert "beldad, 2019" not in load_record(seq)["withheld"]
+    assert "[@S1]" in allowed["text"]
+    assert "s1" not in load_record(seq)["withheld"]
     assert "beldad" not in load_record(seq)["rejected"]
 
 

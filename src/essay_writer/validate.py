@@ -676,12 +676,13 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
         )
     from essay_writer.brief_checks import before_word, decorative_citations
 
+    exclude_citations = bool(rules.get("exclude_in_text_citations"))
     brief_sections = [
         {
             "heading": section["heading"],
             "body": (
                 render_marker_text(section["body"], saved_sources)
-                if "@S" in section["body"]
+                if not exclude_citations and "@S" in section["body"]
                 else section["body"]
             ),
         }
@@ -693,7 +694,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
         acknowledged_sections=pack.get("section_words_acknowledged") is True,
         acknowledged_contradiction=pack.get("contradiction_acknowledged") is True,
         acknowledged_simulation=pack.get("simulation_acknowledged") is True,
-        exclude_citations=bool(rules.get("exclude_in_text_citations")),
+        exclude_citations=exclude_citations,
         gathered=list(source_texts.values()),
     )
     blockers.extend(brief_view["blockers"])

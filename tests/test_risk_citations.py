@@ -190,10 +190,13 @@ def test_withheld_page_cite_stays_unchanged_in_the_returned_text(workspace):
     assert applied["applied"] is False
     applied_et_al = apply_body_cites(seq, "5", et_al_text)
     assert applied_et_al["text"] == et_al_text
-    assert applied_et_al["applied"] is True
-    assert applied_et_al["held"] == [
-        {"token": "peng et al., 2018", "reason": "claim-fit", "label": "peng et al. (2018)"}
-    ]
+    assert applied_et_al["applied"] is False
+    assert applied_et_al["held"] == []
+    marker_text = "The claim [@S9, p. 12] stands."
+    applied_marker = apply_body_cites(seq, "5", marker_text)
+    assert applied_marker["text"] == marker_text
+    assert applied_marker["applied"] is True
+    assert applied_marker["held"] == [{"token": "s9", "reason": "claim-fit", "label": "[@S9]"}]
     _kept, sections = withhold_body_cites(
         seq,
         [],

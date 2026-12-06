@@ -36,9 +36,9 @@ TOPIC_ONLY = "Surveys of privacy and personal data on government websites discus
 FITS = "Privacy risk reduces willingness to disclose personal data when people use a public site."
 
 
-def _source(seq: str, ident: str, author: str, year: str, quote: str) -> dict:
+def _source(seq: str, ident: str, author: str, year: str, quote: str, short_id: str = "") -> dict:
     module = module_code(seq)
-    return {
+    row = {
         "id": ident,
         "author": author,
         "year": year,
@@ -47,6 +47,9 @@ def _source(seq: str, ident: str, author: str, year: str, quote: str) -> dict:
         "quote": quote,
         "origin": "upload",
     }
+    if short_id:
+        row["short_id"] = short_id
+    return row
 
 
 def _plant(seq: str) -> None:
@@ -54,10 +57,10 @@ def _plant(seq: str) -> None:
     state["research"] = {
         "summary": {
             "sources": [
-                _source(seq, "peng", "Peng, W.", "2018", TOPIC_ONLY),
-                _source(seq, "oconnor", "O'Connor, C.", "2021", FITS),
-                _source(seq, "beldad", "Beldad, A.", "2019", FITS),
-                _source(seq, "yamoah", "Yamoah, F.", "2020", TOPIC_ONLY),
+                _source(seq, "peng", "Peng, W.", "2018", TOPIC_ONLY, short_id="S1"),
+                _source(seq, "oconnor", "O'Connor, C.", "2021", FITS, short_id="S2"),
+                _source(seq, "beldad", "Beldad, A.", "2019", FITS, short_id="S3"),
+                _source(seq, "yamoah", "Yamoah, F.", "2020", TOPIC_ONLY, short_id="S4"),
             ]
         },
         "full": None,
@@ -120,12 +123,16 @@ def test_ac1_a_gathered_cite_stays_and_an_ungathered_cite_stays_out(workspace):
     )
     assert refused["ok"] is False, refused
     assert refused["refused"] == "author-year"
-    fitted = apply_body_cites(seq, "5", look_in)
-    assert fitted["text"] == look_in
+    prose_fitted = apply_body_cites(seq, "5", look_in)
+    assert prose_fitted["applied"] is False
+    assert prose_fitted["held"] == []
+    marker_in = "Privacy risk reduces willingness to disclose personal data [@S1; @S99]."
+    fitted = apply_body_cites(seq, "5", marker_in)
+    assert fitted["text"] == marker_in
     held = {item["token"]: item["reason"] for item in fitted["held"]}
-    assert held["nobody, 1999"] == "claim-fit"
-    assert "peng, 2018" not in held
-    assert load_record(seq)["withheld"] == ["nobody, 1999"]
+    assert held["s99"] == "claim-fit"
+    assert "s1" not in held
+    assert load_record(seq)["withheld"] == ["s99"]
     unknown = front_office_call(
         "essay.stage",
         {
@@ -245,39 +252,33 @@ def test_ac3_failed_swap_does_not_restore_rejected_cite(workspace):
     swapped = apply_body_cites(
         seq,
         "6",
-        "Privacy risk reduces willingness to disclose personal data (Beldad, 2019; Yamoah, 2020).",
+        "Privacy risk reduces willingness to disclose personal data [@S3; @S4].",
         answers="swap Beldad for Yamoah",
     )
     look = swapped["text"]
-    assert (
-        look
-        == "Privacy risk reduces willingness to disclose personal data (Beldad, 2019; Yamoah, 2020)."
-    )
+    assert look == "Privacy risk reduces willingness to disclose personal data [@S3; @S4]."
     held = {item["token"]: item["reason"] for item in swapped["held"]}
-    assert held["beldad, 2019"] == "rejected"
-    assert "yamoah, 2020" not in held
+    assert held["s3"] == "rejected"
+    assert "s4" not in held
     withheld = set(load_record(seq)["withheld"])
-    assert "beldad, 2019" in withheld
-    assert "yamoah, 2020" not in withheld
+    assert "s3" in withheld
+    assert "s4" not in withheld
     sources, sections = prepare_word_citations(
         seq,
         [
-            _source(seq, "beldad", "Beldad, A.", "2019", FITS),
-            _source(seq, "yamoah", "Yamoah, F.", "2020", TOPIC_ONLY),
+            _source(seq, "beldad", "Beldad, A.", "2019", FITS, short_id="S3"),
+            _source(seq, "yamoah", "Yamoah, F.", "2020", TOPIC_ONLY, short_id="S4"),
         ],
         [
             {
                 "heading": "Findings",
-                "body": (
-                    "Privacy risk reduces willingness to disclose personal data "
-                    "(Beldad, 2019; Yamoah, 2020)."
-                ),
+                "body": "Privacy risk reduces willingness to disclose personal data [@S3; @S4].",
             }
         ],
     )
     refs = _refs(sources)
     assert "Beldad" not in refs
-    assert "Yamoah" in sections[0]["body"] and "Yamoah" in refs
+    assert "@S4" in sections[0]["body"] and "Yamoah" in refs
 
 
 def test_ac4_gate_is_shared_writer_path_not_stage6_only(workspace):
@@ -292,12 +293,12 @@ def test_ac4_gate_is_shared_writer_path_not_stage6_only(workspace):
     seq = open_sequence()
     _plant(seq)
     _walk(seq, "5", stage3=STUDENT)
-    gathered = _cited("Peng", "2018")
-    missing = _cited("Nobody", "1999")
+    gathered = f"{STUDENT.rstrip('.')} [@S1]."
+    missing = f"{STUDENT.rstrip('.')} [@S99]."
     reasons = []
     for stage in ("5", "6", "7", "8"):
         kept = apply_body_cites(seq, stage, gathered)
-        assert "(Peng, 2018)" in kept["text"]
+        assert "[@S1]" in kept["text"]
         assert kept["held"] == []
         result = apply_body_cites(seq, stage, missing)
         assert result["text"] == missing

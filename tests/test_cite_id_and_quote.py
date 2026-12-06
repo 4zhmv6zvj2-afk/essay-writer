@@ -191,7 +191,10 @@ def test_an_in_text_citation_uses_the_stored_short_form(workspace):
     assert "10.1371_journal.pone.0340369" not in fitted["text"]
     assert "Keith and others" not in fitted["text"]
     assert "(Keith, 1999)" in fitted["text"]
-    assert any(item["token"] == "keith, 1999" for item in fitted["held"])
+    assert fitted["held"] == []
+    marker_miss = apply_body_cites(seq, "5", "A made-up marker [@S99] is not this paper.")
+    assert marker_miss["text"] == "A made-up marker [@S99] is not this paper."
+    assert any(item["token"] == "s99" for item in marker_miss["held"])
     look = _save_draft(seq, "The count used the stored paper [@S1].")
     assert "[@S1]" in look
     write_proof("saved-draft-stored-short-form.txt", look + "\n")
@@ -214,7 +217,13 @@ def test_an_unlisted_citation_is_left_out(workspace):
     fitted = apply_body_cites(seq, "5", text)
     assert KEITH_SHORT in fitted["text"]
     assert "(Nobody, 1999)" in fitted["text"]
-    assert any(item["token"] == "nobody, 1999" for item in fitted["held"])
+    assert fitted["held"] == []
+    marker_text = "Closure advice was not taken [@S1; @S99]."
+    marker_fitted = apply_body_cites(seq, "5", marker_text)
+    assert marker_fitted["text"] == marker_text
+    assert any(
+        item["token"] == "s99" and item["reason"] == "claim-fit" for item in marker_fitted["held"]
+    )
     record = load_record(seq)
     assert not any("nobody" in item.casefold() for item in record["ok"])
     look = _save_draft(seq, "Closure advice was not taken [@S1].")
@@ -259,8 +268,11 @@ def test_stored_details_must_match_across_the_three_records(workspace):
     assert missing["usable"] is False
     assert missing["conflict"] == ""
     assert "missing a stored detail" in missing["gap"].casefold()
-    dropped = apply_body_cites(seq, "5", f"The count stands {KEITH_SHORT}.")
-    assert dropped["text"] == f"The count stands {KEITH_SHORT}."
+    prose_kept = apply_body_cites(seq, "5", f"The count stands {KEITH_SHORT}.")
+    assert prose_kept["text"] == f"The count stands {KEITH_SHORT}."
+    assert prose_kept["held"] == []
+    dropped = apply_body_cites(seq, "5", "The count stands [@S1].")
+    assert dropped["text"] == "The count stands [@S1]."
     assert any(item["reason"] == "claim-fit" for item in dropped["held"])
 
     note_record.write_text(original_note, encoding="utf-8")
@@ -276,8 +288,11 @@ def test_stored_details_must_match_across_the_three_records(workspace):
     assert conflicted["year"] == "2026"
     assert json.loads(source_record.read_text(encoding="utf-8"))["year"] == "2026"
     assert '"year": "1999"' in note_record.read_text(encoding="utf-8")
-    blocked = apply_body_cites(seq, "5", f"The count stands {KEITH_SHORT}.")
-    assert blocked["text"] == f"The count stands {KEITH_SHORT}."
+    prose_blocked = apply_body_cites(seq, "5", f"The count stands {KEITH_SHORT}.")
+    assert prose_blocked["text"] == f"The count stands {KEITH_SHORT}."
+    assert prose_blocked["held"] == []
+    blocked = apply_body_cites(seq, "5", "The count stands [@S1].")
+    assert blocked["text"] == "The count stands [@S1]."
     assert any(item["reason"] == "claim-fit" for item in blocked["held"])
 
     note_record.write_text(original_note, encoding="utf-8")

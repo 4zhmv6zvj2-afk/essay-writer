@@ -231,8 +231,8 @@ def test_ac3_one_cite_per_paper_is_left_alone_and_the_cut_is_said(workspace):
         "Willingness to disclose personal data falls when privacy risk is high (Beldad, 2019)."
     )
     text, report = shorten(quoted, 2)
-    assert "I would not enter my address" in text
-    assert report["cut"]
+    assert text == quoted
+    assert report["cut"] == []
 
     quoted_markers = (
         "Privacy risk reduces willingness to disclose personal data [@S1, p. 12]. "

@@ -138,6 +138,7 @@ def test_withheld_cite_leaves_the_body_and_the_reference_list(workspace):
         "sources": [
             {
                 "id": "src-smith",
+                "short_id": "S1",
                 "origin": "upload",
                 "locator": f"uploads/{MODULE}/smith.md",
                 "author": "Smith, J.",
@@ -147,6 +148,7 @@ def test_withheld_cite_leaves_the_body_and_the_reference_list(workspace):
             },
             {
                 "id": "src-jones",
+                "short_id": "S2",
                 "origin": "upload",
                 "locator": f"uploads/{MODULE}/jones.md",
                 "author": "Jones, A.",
@@ -156,6 +158,13 @@ def test_withheld_cite_leaves_the_body_and_the_reference_list(workspace):
             },
         ],
     }
+    _prose_prepared, prose_report = word_manifest(seq, pack)
+    assert any("Smith" in line for line in prose_report["references"])
+
+    record.write_text(
+        json.dumps({"ok": [], "rejected": [], "withheld": ["s1"]}) + "\n",
+        encoding="utf-8",
+    )
     _prepared, report = word_manifest(seq, pack)
     assert "(Smith, 2020)" in " ".join(section["body"] for section in report["sections"])
     assert all("Smith" not in line for line in report["references"])

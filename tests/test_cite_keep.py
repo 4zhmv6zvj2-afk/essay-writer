@@ -301,8 +301,14 @@ def test_ungathered_hyphen_and_missing_references_still_hold(workspace):
     assert HYPHEN in fitted["text"]
     assert HYPHEN in _authors()["pellmarlow"][0]
     held = {item["token"]: item["reason"] for item in fitted["held"]}
-    assert held["nobody, 1999"] == "claim-fit"
-    assert "nobody, 1999" in load_record(seq)["withheld"]
+    assert held == {}
+    assert "nobody, 1999" not in load_record(seq)["withheld"]
+    marker_miss = apply_body_cites(
+        seq, "5", MARKER_DRAFT + " A paper outside the gathered set is not used [@S99]."
+    )
+    marker_held = {item["token"]: item["reason"] for item in marker_miss["held"]}
+    assert marker_held["s99"] == "claim-fit"
+    assert "s99" in load_record(seq)["withheld"]
     rows = [
         dict(_source(seq, ident, author, year), short_id=f"S{index}")
         for index, (ident, (author, year)) in enumerate(_authors().items(), start=1)

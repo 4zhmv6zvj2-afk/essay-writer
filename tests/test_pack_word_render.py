@@ -548,6 +548,22 @@ def test_withheld_or_rejected_source_keeps_citation_field_and_omits_reference(
         json.dumps({"ok": [], "rejected": [], "withheld": ["smith, 2020"]}) + "\n",
         encoding="utf-8",
     )
+    prose_pack = _marker_pack(seq, sources[:2])
+    _validate_pack(seq, prose_pack)
+    assert essay_pack_render_word(seq, prose_pack, "draft")["ok"] is True
+    assert essay_pack_render_word(seq, prose_pack, "confirm")["ok"] is True
+    prose_word = [
+        p.text.strip()
+        for p in Document(str(work_dir(seq) / "output" / f"{seq}.docx")).paragraphs
+        if p.text.strip()
+    ]
+    prose_refs = prose_word[prose_word.index("References") + 1 :]
+    assert any("Smith" in line for line in prose_refs)
+
+    (work_dir(seq) / "cite-fit.json").write_text(
+        json.dumps({"ok": [], "rejected": [], "withheld": ["s1"]}) + "\n",
+        encoding="utf-8",
+    )
 
     pack = _marker_pack(seq, sources[:2])
     _validate_pack(seq, pack)

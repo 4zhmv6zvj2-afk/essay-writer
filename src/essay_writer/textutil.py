@@ -1457,12 +1457,10 @@ def without_narrative_citations(text: str) -> str:
 
 
 def _strip_counted_citations(text: str) -> str:
-    """Drop citation spans so a narrative cite and a parenthetical cite count alike."""
-    from essay_writer.writer_markers import has_markers, mask_markers
+    """Mask source-marker citation spans when excluding in-text citations from word counts."""
+    from essay_writer.writer_markers import mask_markers
 
-    if has_markers(text):
-        return mask_markers(text)
-    return PAREN.sub(" ", without_narrative_citations(text))
+    return mask_markers(text)
 
 
 def count_words(text: str, *, exclude_citations: bool) -> int:
