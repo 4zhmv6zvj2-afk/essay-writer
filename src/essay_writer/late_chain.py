@@ -24,7 +24,7 @@ from essay_writer.diary import (
 )
 from essay_writer.durable import replace_bytes, replace_text
 from essay_writer.known_paths import refuse_repo_write
-from essay_writer.paths import module_code, work_dir, workspace_root
+from essay_writer.paths import module_code, work_dir
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.stage7 import comment_text, load_stage7
 from essay_writer.state import load_state
@@ -467,7 +467,6 @@ def _unwrap_draft(essay_id: str, lines: list[str], cover: list[str]) -> list[dic
 
 _COUNTED_COVER = re.compile(r"(?i)^counted words:\s*(\d+)\s*$")
 _REGISTRATION_COVER = re.compile(r"(?i)^registration number:\s*(.+)\s*$")
-_REFERENCE_AUTHOR_YEAR = re.compile(r"^(.+?)\s*\((\d{4})")
 
 
 def _programme_cover_lines() -> set[str]:
@@ -602,9 +601,8 @@ def _reference_lines_from_docx(document) -> list[str]:
 
 
 def _source_for_reference_line(essay_id: str, line: str) -> dict[str, Any] | None:
-    """Match a printed Harvard line to a gathered upload. Nothing is invented."""
+    """Match a printed Harvard line to a written citation-list entry by exact line."""
     from essay_writer.citation_list import list_written, load_citation_list
-    from essay_writer.invent import read_gathered_text
 
     cleaned = line.strip()
     if list_written(essay_id):
@@ -620,46 +618,6 @@ def _source_for_reference_line(essay_id: str, line: str) -> dict[str, Any] | Non
                     "locator": entry.get("locator"),
                     "origin": "upload",
                 }
-    match = _REFERENCE_AUTHOR_YEAR.match(cleaned)
-    if match is None:
-        return None
-    author = match.group(1).strip().rstrip(",")
-    year = match.group(2)
-    surname = author.split(",", 1)[0].strip().split()[-1].casefold()
-    if not surname:
-        return None
-    module = module_code(essay_id)
-    upload_dir = workspace_root() / "uploads" / module
-    if not upload_dir.is_dir():
-        return None
-    for path in sorted(upload_dir.iterdir()):
-        if not path.is_file():
-            continue
-        try:
-            text = read_gathered_text(path, essay_id)
-        except (OSError, ValueError):
-            continue
-        folded = text.casefold()
-        if surname not in folded or year not in text:
-            continue
-        quote = ""
-        for sentence in re.split(r"(?<=[.!?])\s+", text):
-            piece = sentence.strip()
-            if surname in piece.casefold() and year in piece:
-                quote = piece
-                break
-        if not quote:
-            quote = text.strip()[:500]
-        # The printed line is matched to the upload. Its title is not parsed
-        # here, and the line itself is not a gathered title, so none is stored.
-        return {
-            "id": f"src-{path.stem}",
-            "origin": "upload",
-            "locator": f"uploads/{module}/{path.name}",
-            "author": author,
-            "year": year,
-            "quote": quote[:500],
-        }
     return None
 
 
