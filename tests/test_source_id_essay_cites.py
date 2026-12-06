@@ -17,7 +17,7 @@ import re
 from pathlib import Path
 
 from docx import Document
-from helpers import open_sequence, write_proof, write_upload
+from helpers import open_sequence, plant_reviewed_word, write_proof, write_upload
 from test_stage10_close_and_findings import _docx_text, _final_file, _seed_first_draft
 from test_word_references_4a import (
     MODULE,
@@ -460,6 +460,7 @@ def test_stage10_writes_the_final_file_when_the_close_passes(workspace, monkeypa
     rows = _shared_rows()
     shared = short_in_text(rows[0]["author"], rows[0]["year"])
     _plant_close(seq, f"The closure is discussed {shared}.", rows)
+    plant_reviewed_word(seq)
     written = write_stage10(seq)
     assert written["ok"] is True, written
     final = _final_file(seq)

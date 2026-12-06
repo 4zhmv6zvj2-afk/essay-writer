@@ -23,6 +23,7 @@ from helpers import (
     card_digest_for,
     open_sequence,
     pack,
+    plant_reviewed_word,
     report_sections,
     write_upload,
 )
@@ -38,7 +39,7 @@ from essay_writer.first_run import main as first_run_main
 from essay_writer.gates import essay_gates
 from essay_writer.late_chain import write_stage10
 from essay_writer.ml_events import handoff_outcome, handoff_refuse_reason
-from essay_writer.paths import essay_dir, work_dir
+from essay_writer.paths import essay_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.server import HANDLERS
 from essay_writer.specialists.eqr import opened_word_gate, read_submit_word
@@ -333,11 +334,7 @@ def test_ac4_stage6_to_stage10_word_journey_smoke(workspace, monkeypatch):
     state["saved_pack"] = saved
     save_state(seq, state)
 
-    out_docx = work_dir(seq) / "output" / f"{seq}.docx"
-    out_docx.parent.mkdir(parents=True, exist_ok=True)
-    document = Document()
-    document.add_paragraph(yulius_sentence)
-    document.save(str(out_docx))
+    out_docx = plant_reviewed_word(seq, saved)
     read = read_submit_word(seq)
     assert read["citations"] is True
 

@@ -9,7 +9,12 @@ Build covered: Cursor and Grok Build share the stage door and write_docx.
 import zipfile
 from pathlib import Path
 
-from helpers import mac_handoff_sequence_dir, with_word_references
+from helpers import (
+    mac_handoff_sequence_dir,
+    plant_review_word_hash,
+    plant_reviewed_word,
+    with_word_references,
+)
 
 from essay_writer.brief_contract import (
     pack_with_registration,
@@ -116,16 +121,8 @@ def test_ac1_ac2_ac5_registration_on_the_title_page_without_the_name(
             }
         ],
     }
-    report = {
-        "title": "Individual reflective diary",
-        "word_count": {"counted": 40, "stated": 2000},
-        "sections": pack["sections"],
-        "figures": [],
-        "tables": [],
-        "sources": [],
-    }
     stage6 = work_dir(seq) / "output" / f"{seq}.docx"
-    from essay_writer.word import cover_lines
+    from essay_writer.word import cover_lines, word_manifest
 
     seen_cover: list[str] = []
     real_cover = cover_lines
@@ -135,12 +132,15 @@ def test_ac1_ac2_ac5_registration_on_the_title_page_without_the_name(
         return real_cover(essay_id, *args, **kwargs)
 
     monkeypatch.setattr("essay_writer.word.cover_lines", cover_spy)
-    write_docx(seq, pack, report, stage6)
+    bare_refs = with_word_references(dict(pack))
+    prepared, built_report = word_manifest(seq, bare_refs, product_log=False)
+    write_docx(seq, prepared, built_report, stage6)
+    plant_review_word_hash(seq, stage6)
     assert seq in seen_cover
     state = load_state(seq)
     bare = dict(pack)
     assert "registration_number" not in bare
-    state["saved_pack"] = with_word_references(bare)
+    state["saved_pack"] = bare_refs
     save_state(seq, state)
     final = write_stage10(seq)
     assert final["copied"] is True, final
@@ -281,6 +281,7 @@ def test_ac1_do_not_include_your_name_is_forbidden(workspace, monkeypatch, tmp_p
     state = load_state(seq)
     state["saved_pack"] = with_word_references(dict(pack))
     save_state(seq, state)
+    plant_reviewed_word(seq, state["saved_pack"])
     final = write_stage10(seq)
     assert final.get("refused") != "title-page"
     assert "name" not in (final.get("missing_fields") or [])
@@ -426,6 +427,7 @@ def test_ac4_pbs_title_page_accepts_without_a_name(workspace, monkeypatch, tmp_p
     state = load_state(seq)
     state["saved_pack"] = with_word_references(dict(pack))
     save_state(seq, state)
+    plant_reviewed_word(seq, state["saved_pack"])
     final = write_stage10(seq)
     assert final.get("refused") != "title-page", final
     assert "missing the name" not in (final.get("reason") or "").casefold()

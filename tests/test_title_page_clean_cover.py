@@ -10,7 +10,7 @@ import hashlib
 from pathlib import Path
 
 from docx import Document
-from helpers import mac_handoff_sequence_dir, with_word_references
+from helpers import mac_handoff_sequence_dir, plant_reviewed_word, with_word_references
 
 from essay_writer.brief_contract import pack_with_registration, remember_registration
 from essay_writer.diary import diary_cover_lines, named_entries, title_page_spec
@@ -224,6 +224,7 @@ def test_ac1_stage10_word_has_one_cover_block(workspace, monkeypatch, tmp_path):
     complete["word_count_acknowledged"] = True
     state["saved_pack"] = with_word_references(complete)
     save_state(seq, state)
+    plant_reviewed_word(seq, state["saved_pack"])
     final = write_stage10(seq)
     assert final["copied"] is True, final
     final_path = mac_handoff_sequence_dir(documents, seq) / f"{MODULE}-final.docx"

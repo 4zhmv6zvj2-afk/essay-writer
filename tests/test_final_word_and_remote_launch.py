@@ -7,7 +7,7 @@ A command that is itself a remote or cloud launch is still refused.
 import copy
 
 from docx import Document
-from helpers import mac_handoff_sequence_dir, open_sequence, picked
+from helpers import mac_handoff_sequence_dir, open_sequence, picked, plant_reviewed_word
 from test_stage10_sequence_write import MODULE, NUMBER, _brief, _kick, _output, _pack, _park
 
 from essay_writer.brief_contract import remember_registration
@@ -72,6 +72,7 @@ def _confirm(monkeypatch, documents, *, mounted: bool) -> tuple[str, dict]:
     state = load_state(seq)
     state["saved_pack"] = _pack(seq)
     save_state(seq, state)
+    plant_reviewed_word(seq, state["saved_pack"])
     _park(seq)
     seen = {"before_close": False}
     real = _commit_pointer

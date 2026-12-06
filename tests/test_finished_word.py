@@ -19,6 +19,7 @@ from helpers import (
     open_sequence,
     pack,
     picked,
+    plant_review_word_hash,
     source,
     with_word_references,
     write_upload,
@@ -95,6 +96,26 @@ def _spy_build(monkeypatch):
     return seen
 
 
+def _spy_copy(monkeypatch):
+    seen: list[tuple[str, Path]] = []
+    real = late_chain.copy_final_word
+
+    def spy(essay_id, src, **kwargs):
+        seen.append((essay_id, Path(src)))
+        return real(essay_id, src, **kwargs)
+
+    monkeypatch.setattr(late_chain, "copy_final_word", spy)
+    return seen
+
+
+def _plant_reviewed_word(seq: str, draft_pack: dict) -> bytes:
+    prepared, report = word_manifest(seq, draft_pack, product_log=False)
+    target = _working(seq)
+    write_docx(seq, prepared, report, target)
+    plant_review_word_hash(seq, target)
+    return target.read_bytes()
+
+
 def _store(seq: str, sentence: str) -> dict:
     body = with_word_references(
         {
@@ -117,21 +138,22 @@ def _store(seq: str, sentence: str) -> dict:
     [pytest.param("AC-ew-word-1", id="AC-ew-word-1")],
 )
 def test_one_build_is_checked_then_copied(case_id: str, workspace, monkeypatch, tmp_path) -> None:
-    """AC-ew-word-1: one build only at stage 10 save, before saved, checks then byte-for-byte copy."""
+    """AC-ew-word-1: stage 10 checks the existing sequence Word file, then copies byte-for-byte."""
     assert case_id == "AC-ew-word-1"
     _brief()
     saved_seq = open_sequence()
-    _store(saved_seq, SAVED_SENTENCE)
-    other = _working(saved_seq)
-    other.parent.mkdir(parents=True, exist_ok=True)
-    other.write_bytes(b"working-file-not-the-input")
+    saved_pack = _store(saved_seq, SAVED_SENTENCE)
+    saved_bytes = _plant_reviewed_word(saved_seq, saved_pack)
     saved_seen = _spy_build(monkeypatch)
+    saved_copied = _spy_copy(monkeypatch)
     saved_result = write_stage10(saved_seq)
     assert saved_result["ok"] is True, saved_result
-    assert len(saved_seen) == 1
-    assert SAVED_SENTENCE in json.dumps(saved_seen[0])
-    assert b"working-file-not-the-input" not in _working(saved_seq).read_bytes()
+    assert saved_seen == []
+    assert len(saved_copied) == 1
+    assert _working(saved_seq).read_bytes() == saved_bytes
+    assert _sequence_final(saved_seq).read_bytes() == saved_bytes
     monkeypatch.setattr(late_chain, "build_finished_word", build_finished_word)
+    monkeypatch.setattr(late_chain, "copy_final_word", late_chain.copy_final_word)
 
     _brief()
     working_seq = open_sequence()
@@ -147,36 +169,43 @@ def test_one_build_is_checked_then_copied(case_id: str, workspace, monkeypatch, 
     )
     prepared, report = word_manifest(working_seq, drafted, product_log=False)
     write_docx(working_seq, prepared, report, _working(working_seq))
+    working_bytes = _working(working_seq).read_bytes()
+    plant_review_word_hash(working_seq, _working(working_seq))
     state = load_state(working_seq)
     state["saved_pack"] = None
     save_state(working_seq, state)
     working_seen = _spy_build(monkeypatch)
+    working_copied = _spy_copy(monkeypatch)
     working_result = write_stage10(working_seq)
     assert working_result["ok"] is True, working_result
     assert working_result.get("pack_path") == "pack_from_docx"
-    assert len(working_seen) == 1
-    assert WORKING_SENTENCE in json.dumps(working_seen[0])
+    assert working_seen == []
+    assert len(working_copied) == 1
+    assert _working(working_seq).read_bytes() == working_bytes
+    assert _sequence_final(working_seq).read_bytes() == working_bytes
     monkeypatch.setattr(late_chain, "build_finished_word", build_finished_word)
+    monkeypatch.setattr(late_chain, "copy_final_word", late_chain.copy_final_word)
 
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
     _brief()
     seq = open_sequence()
-    _store(seq, "The finished file names one corridor.")
+    final_pack = _store(seq, "The finished file names one corridor.")
+    final_bytes = _plant_reviewed_word(seq, final_pack)
     _park(seq)
     seen = _spy_build(monkeypatch)
-    before_save = {"built": 0, "saved": True}
+    copied_calls = _spy_copy(monkeypatch)
+    before_save = {"copied": 0, "saved": True}
 
     def watching(essay_id, base, proposed, *, note=None, note_text=None):
         if proposed.get("closed") is True:
-            before_save["built"] = len(seen)
+            before_save["copied"] = len(copied_calls)
             before_save["saved"] = "10" in (base.get("saved") or [])
             assert _sequence_final(essay_id).is_file()
             assert _student_final(documents, essay_id).is_file()
-            assert _working(essay_id).read_bytes() == _sequence_final(essay_id).read_bytes()
-            assert (
-                _working(essay_id).read_bytes() == _student_final(documents, essay_id).read_bytes()
-            )
+            assert _working(essay_id).read_bytes() == final_bytes
+            assert _sequence_final(essay_id).read_bytes() == final_bytes
+            assert _student_final(documents, essay_id).read_bytes() == final_bytes
         return _commit_pointer(essay_id, base, proposed, note=note, note_text=note_text)
 
     monkeypatch.setattr("essay_writer.stage_run._commit_pointer", watching)
@@ -184,12 +213,14 @@ def test_one_build_is_checked_then_copied(case_id: str, workspace, monkeypatch, 
     draft = essay_stage(seq, "10", "draft", look)
     assert draft["ok"] is True, draft
     assert seen == []
+    assert copied_calls == []
     saved = essay_stage(seq, "10", "confirm", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["stored"] is True
     assert "10" in load_pointer(seq)["saved"]
-    assert before_save == {"built": 1, "saved": False}
-    assert len(seen) == 1
+    assert before_save == {"copied": 1, "saved": False}
+    assert seen == []
+    assert len(copied_calls) == 1
     chat = saved["final_word"]["chat_docx"]
     assert chat["name"] == f"{ESSAY}-final.docx"
     assert chat["docx_base64"]
@@ -222,6 +253,7 @@ def test_a_failed_check_leaves_files_and_the_step_unsaved(
     student.parent.mkdir(parents=True, exist_ok=True)
     student.write_bytes(b"previous-student-final")
     seen = _spy_build(monkeypatch)
+    copied_calls = _spy_copy(monkeypatch)
 
     def refuse_page(_path):
         return {
@@ -241,7 +273,8 @@ def test_a_failed_check_leaves_files_and_the_step_unsaved(
     assert refused.get("closed") is not True
     assert "10" not in load_pointer(seq)["saved"]
     assert load_pointer(seq)["closed"] is False
-    assert len(seen) == 1
+    assert seen == []
+    assert copied_calls == []
     assert working.read_bytes() == b"previous-working"
     assert sequence_final.read_bytes() == b"previous-sequence-final"
     assert student.read_bytes() == b"previous-student-final"
@@ -333,6 +366,7 @@ def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monk
     assert not _sequence_final(seq).exists()
     assert lookups
     held_at = len(lookups)
+    plant_review_word_hash(seq, _working(seq))
     finished = write_stage10(seq)
     assert finished["ok"] is True, finished
     assert len(lookups) == held_at
@@ -357,7 +391,8 @@ def test_a_remembered_file_is_reused_by_both_hosts(
 
     _brief()
     seq = open_sequence()
-    _store(seq, "The remembered file stays in this chat.")
+    remembered_pack = _store(seq, "The remembered file stays in this chat.")
+    _plant_reviewed_word(seq, remembered_pack)
     first = write_stage10(seq)
     assert first["ok"] is True, first
     assert first["copied"] is False
@@ -369,19 +404,23 @@ def test_a_remembered_file_is_reused_by_both_hosts(
     assert record["sequence_written"] is True
     remembered = _sequence_final(seq).read_bytes()
     seen = _spy_build(monkeypatch)
+    reused_copied = _spy_copy(monkeypatch)
     again = write_stage10(seq)
     assert again["ok"] is True, again
     assert again.get("reused") is True
     assert again["chat_docx"]["name"] == f"{ESSAY}-final.docx"
     assert seen == []
+    assert reused_copied == []
     assert _sequence_final(seq).read_bytes() == remembered
     monkeypatch.setattr(late_chain, "build_finished_word", build_finished_word)
+    monkeypatch.setattr(late_chain, "copy_final_word", late_chain.copy_final_word)
 
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
     _brief()
     mounted = open_sequence()
-    _store(mounted, "The folder copy stays beside the notes.")
+    mounted_pack = _store(mounted, "The folder copy stays beside the notes.")
+    _plant_reviewed_word(mounted, mounted_pack)
     copied = write_stage10(mounted)
     assert copied["copied"] is True, copied
     student = _student_final(documents, mounted)

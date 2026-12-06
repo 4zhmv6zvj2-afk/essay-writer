@@ -15,9 +15,9 @@ import json
 from pathlib import Path
 
 from docx import Document
-from helpers import open_sequence, picked, write_upload
+from helpers import open_sequence, picked, plant_review_word_hash, write_upload
 
-from essay_writer import harvard_ref_check
+from essay_writer import harvard_ref_check, late_chain
 from essay_writer.brief_contract import remember_registration
 from essay_writer.harvard_ref_check import (
     HANDBOOK_NAME,
@@ -26,12 +26,7 @@ from essay_writer.harvard_ref_check import (
     compliance_misses,
     writer_reference_block,
 )
-from essay_writer.late_chain import (
-    _deliver_stage10,
-    _write_stage10_sequence,
-    build_finished_word,
-    write_stage10,
-)
+from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.review import PERSON_BLOCK, eqr_verdict, essay_review, writer_clears_left
 from essay_writer.shells import cursor_shell, front_office
@@ -39,6 +34,7 @@ from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 from essay_writer.textutil import reference_line, reference_parts
+from essay_writer.word import word_manifest, write_docx
 
 MODULE = "RPT5001AA"
 NUMBER = "445566"
@@ -154,6 +150,15 @@ def _plant(seq: str, pack: dict) -> None:
     save_state(seq, state)
 
 
+def _plant_word(seq: str, pack: dict) -> Path:
+    _plant(seq, pack)
+    prepared, report = word_manifest(seq, pack, product_log=False)
+    path = work_dir(seq) / "output" / f"{seq}.docx"
+    write_docx(seq, prepared, report, path)
+    plant_review_word_hash(seq, path)
+    return path
+
+
 def _open(workspace, monkeypatch, tmp_path) -> str:
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
     _brief()
@@ -177,7 +182,8 @@ def _italic_journals(path: Path) -> list[str]:
 def test_essay_ref_ctl_a1_writer_checks_before_stage10_done(workspace, monkeypatch, tmp_path):
     """essay-ref-ctl-a1. Stage 10 stays open until the writer check is green."""
     seq = _open(workspace, monkeypatch, tmp_path)
-    _plant(seq, _pack(seq, references_markdown=BAD_LINE))
+    bad_word = _plant_word(seq, _pack(seq, references_markdown=BAD_LINE))
+    before_bad = bad_word.read_bytes()
     draft = essay_stage(seq, "10", "draft", LOOK)
     assert draft["ok"] is True, draft
     refused = essay_stage(seq, "10", "confirm", LOOK, **picked(draft))
@@ -186,9 +192,11 @@ def test_essay_ref_ctl_a1_writer_checks_before_stage10_done(workspace, monkeypat
     assert refused.get("closed") is not True
     assert load_pointer(seq)["closed"] is False
     assert "10" not in load_pointer(seq)["saved"]
+    assert bad_word.read_bytes() == before_bad
     direct = write_stage10(seq)
     assert direct["ok"] is False, direct
     assert direct.get("sequence_written") is not True
+    assert bad_word.read_bytes() == before_bad
     assert direct["checked"] is True
     assert direct["handbook"] == HANDBOOK_NAME
     reason = str(direct.get("reason") or "")
@@ -209,10 +217,19 @@ def test_essay_ref_ctl_a1_writer_checks_before_stage10_done(workspace, monkeypat
     unmatched_codes = {item["code"] for item in compliance_misses(unmatched, [_source()])}
     assert "author-date" in unmatched_codes
 
-    _plant(seq, _pack(seq, references_markdown=None))
+    good_word = _plant_word(seq, _pack(seq, references_markdown=None))
+    good_before = good_word.read_bytes()
+    build_calls: list[str] = []
+    monkeypatch.setattr(
+        late_chain,
+        "build_finished_word",
+        lambda *_args, **_kwargs: build_calls.append("called"),
+    )
     final = write_stage10(seq)
     assert final["ok"] is True, final
     assert final.get("sequence_written") is True
+    assert build_calls == []
+    assert good_word.read_bytes() == good_before
     assert final["harvard_references"]["checked"] is True
     assert final["harvard_references"]["ok"] is True
     assert final["harvard_references"]["handbook"] == HANDBOOK_NAME
@@ -229,16 +246,7 @@ def test_essay_ref_ctl_a1_writer_checks_before_stage10_done(workspace, monkeypat
     assert saved["ok"] is True, saved
     assert saved.get("closed") is True
     assert load_pointer(seq)["closed"] is True
-    stage_source = (
-        inspect.getsource(_write_stage10_sequence)
-        + inspect.getsource(_deliver_stage10)
-        + inspect.getsource(build_finished_word)
-    )
-    assert stage_source.index("writer_reference_block(") < stage_source.index(
-        '["sequence_written"] = True'
-    )
     assert cursor_shell()["handlers"]["essay.stage"] is front_office()["handlers"]["essay.stage"]
-    assert "write_docx(" in stage_source
     assert "compliance_misses(" in inspect.getsource(writer_reference_block)
 
 
@@ -247,7 +255,8 @@ def test_essay_ref_ctl_a2_misses_block_and_writer_cannot_mark_pass(
 ):
     """essay-ref-ctl-a2. Misses name the gap. A marked pass does not skip the check."""
     seq = _open(workspace, monkeypatch, tmp_path)
-    _plant(seq, _pack(seq, references_markdown=BAD_LINE))
+    bad_word = _plant_word(seq, _pack(seq, references_markdown=BAD_LINE))
+    before = bad_word.read_bytes()
     state = load_state(seq)
     state["harvard_reference_pass"] = {"ok": True, "checked": True}
     save_state(seq, state)
@@ -261,6 +270,7 @@ def test_essay_ref_ctl_a2_misses_block_and_writer_cannot_mark_pass(
     assert refused["ok"] is False, refused
     assert refused.get("sequence_written") is not True
     assert refused["refused"] == "harvard-references"
+    assert bad_word.read_bytes() == before
     codes = {item["code"] for item in refused["misses"]}
     assert "journal-italic" in codes
     assert "pages" in codes

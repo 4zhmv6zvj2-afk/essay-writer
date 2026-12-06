@@ -7,7 +7,14 @@ from pathlib import Path
 
 import pytest
 from docx import Document
-from helpers import ESSAY, mac_handoff_sequence_dir, open_sequence, with_word_references
+from helpers import (
+    ESSAY,
+    mac_handoff_sequence_dir,
+    open_sequence,
+    plant_review_word_hash,
+    with_word_references,
+    write_upload,
+)
 
 from essay_writer import late_chain
 from essay_writer.canon import file_sha256
@@ -15,7 +22,7 @@ from essay_writer.known_paths import RepoSaveRefused
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.review import essay_review, stored_review_word_hashes
 from essay_writer.state import load_state, save_state
-from essay_writer.word import word_manifest
+from essay_writer.word import word_manifest, write_docx
 
 REPO = Path(__file__).resolve().parents[1]
 CONSTITUTION = "This is a report. How do chokepoints constrain the corridor?"
@@ -209,7 +216,26 @@ def test_destination_inside_code_checkout_raises_repo_save_refused_and_writes_no
     assert not repo_work.exists()
 
 
-def test_build_finished_word_calls_write_docx_and_stage10_does_not_call_copy_final_word(
+def _base_pack(seq: str, body: str = "One corridor moved.") -> dict:
+    return {
+        "essay_id": seq,
+        "title": "Chokepoints on the corridor",
+        "referencing": "harvard",
+        "assessment": "Individual report",
+        "conclusion": "noted",
+        "sections": [{"heading": "Notes", "body": body}],
+    }
+
+
+def _store_pack(seq: str, body: dict, *, research_sources: list | None = None) -> None:
+    state = load_state(seq)
+    if research_sources is not None:
+        state["research"] = {"summary": {"sources": research_sources}, "full": None}
+    state["saved_pack"] = body
+    save_state(seq, state)
+
+
+def test_build_finished_word_stays_intact_and_stage10_delivers_via_copy_final_word(
     workspace, monkeypatch, tmp_path
 ) -> None:
     from essay_writer import word
@@ -217,39 +243,53 @@ def test_build_finished_word_calls_write_docx_and_stage10_does_not_call_copy_fin
     seen: list[Path] = []
     real_write_docx = word.write_docx
 
-    def spy_write_docx(essay_id, pack, report, path, **kwargs):
+    def spy_write_docx(essay_id, draft, report, path, **kwargs):
         seen.append(path)
-        return real_write_docx(essay_id, pack, report, path, **kwargs)
+        return real_write_docx(essay_id, draft, report, path, **kwargs)
 
     monkeypatch.setattr(word, "write_docx", spy_write_docx)
     _brief()
     seq = open_sequence()
-    pack = with_word_references(
-        {
-            "essay_id": seq,
-            "title": "Chokepoints on the corridor",
-            "referencing": "harvard",
-            "assessment": "Individual report",
-            "conclusion": "noted",
-            "sections": [{"heading": "Notes", "body": "One corridor moved."}],
-        }
+    draft_pack = with_word_references(
+        _base_pack(seq, f"{CONSTITUTION} One corridor moved (Smith, 2020).")
     )
-    prepared, report = word_manifest(seq, pack, product_log=False)
+    prepared, report = word_manifest(seq, draft_pack, product_log=False)
     built_path = tmp_path / "built.docx"
     late_chain.build_finished_word(seq, prepared, report, built_path)
     assert seen == [built_path]
 
-    def forbid_copy(*_args, **_kwargs):
-        raise AssertionError("copy_final_word must not be called by stage 10 write or reply")
-
-    monkeypatch.setattr(late_chain, "copy_final_word", forbid_copy)
-    state = load_state(seq)
-    state["saved_pack"] = pack
-    save_state(seq, state)
+    source = work_dir(seq) / "output" / f"{seq}.docx"
+    real_write_docx(seq, prepared, report, source)
+    original_bytes = source.read_bytes()
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
+    _review_word(seq, source)
+
+    copied_calls: list[tuple[str, Path]] = []
+    real_copy = late_chain.copy_final_word
+
+    def spy_copy(essay_id, src, **kwargs):
+        copied_calls.append((essay_id, Path(src)))
+        return real_copy(essay_id, src, **kwargs)
+
+    monkeypatch.setattr(
+        late_chain,
+        "build_finished_word",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("build_finished_word called")),
+    )
+    monkeypatch.setattr(late_chain, "copy_final_word", spy_copy)
+    _store_pack(seq, draft_pack)
     result = late_chain.write_stage10(seq)
     assert result["ok"] is True, result
+    assert result["sequence_written"] is True
+    assert result["copied"] is True
+    assert copied_calls == [(seq, source)]
+    assert source.read_bytes() == original_bytes
+    assert _sequence_final(seq).read_bytes() == original_bytes
+    mac_dir = mac_handoff_sequence_dir(documents, seq)
+    assert (mac_dir / f"{module_code(seq)}-final.docx").read_bytes() == original_bytes
+    assert (mac_dir / f"{module_code(seq)}-comments.docx").is_file()
+    assert result["findings_file"]["wrote"] is True
 
     reply = late_chain.finish_stage_reply(
         {"ok": True, "stored": True, "final_word": copy.deepcopy(result)},
@@ -258,3 +298,137 @@ def test_build_finished_word_calls_write_docx_and_stage10_does_not_call_copy_fin
         armed=False,
     )
     assert reply["ok"] is True, reply
+    assert copied_calls == [(seq, source)]
+
+
+def test_stage10_failed_checks_leave_existing_word_unchanged_and_skip_copy(
+    workspace, monkeypatch, tmp_path
+) -> None:
+    documents = tmp_path / "Documents"
+    monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
+    _brief()
+    monkeypatch.setattr(
+        late_chain,
+        "build_finished_word",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("build_finished_word called")),
+    )
+    monkeypatch.setattr(
+        late_chain,
+        "copy_final_word",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("copy_final_word called")),
+    )
+
+    # 1. Missing footer
+    seq_footer = open_sequence()
+    source_footer = work_dir(seq_footer) / "output" / f"{seq_footer}.docx"
+    before_footer = _save_docx(source_footer, f"{CONSTITUTION} (Smith, 2020).")
+    plant_review_word_hash(seq_footer, source_footer)
+    _store_pack(seq_footer, with_word_references(_base_pack(seq_footer)))
+    res_footer = late_chain.write_stage10(seq_footer)
+    assert (res_footer["ok"], res_footer["sequence_written"], res_footer["refused"]) == (
+        False,
+        False,
+        "footer",
+    )
+    assert source_footer.read_bytes() == before_footer
+    assert not _sequence_final(seq_footer).exists()
+
+    # 2. Empty references
+    seq_refs = open_sequence()
+    source_refs = work_dir(seq_refs) / "output" / f"{seq_refs}.docx"
+    no_ref_pack = _base_pack(seq_refs)
+    prepared_refs, report_refs = word_manifest(seq_refs, no_ref_pack, product_log=False)
+    write_docx(seq_refs, prepared_refs, report_refs, source_refs)
+    before_refs = source_refs.read_bytes()
+    plant_review_word_hash(seq_refs, source_refs)
+    _store_pack(seq_refs, with_word_references(no_ref_pack))
+    res_refs = late_chain.write_stage10(seq_refs)
+    assert (res_refs["ok"], res_refs["sequence_written"], res_refs["refused"]) == (
+        False,
+        False,
+        "empty-references",
+    )
+    assert source_refs.read_bytes() == before_refs
+    assert not _sequence_final(seq_refs).exists()
+
+    # 3. Harvard reference check failure
+    write_upload(
+        workspace,
+        ESSAY,
+        "qin.md",
+        "Qin, Y.\n2021\nStakeholder mapping\nJournal of Practice\n8\n1\n2-9\n10.1000/stake\n"
+        "The Strait handles a large share of flows.\n",
+    )
+    seq_harvard = open_sequence()
+    source_harvard = work_dir(seq_harvard) / "output" / f"{seq_harvard}.docx"
+    qin_source = {
+        "id": "src-1",
+        "origin": "upload",
+        "locator": f"uploads/{ESSAY}/qin.md",
+        "author": "Qin, Y.",
+        "year": "2021",
+        "title": "Stakeholder mapping",
+        "container": "Journal of Practice",
+        "volume": "8",
+        "issue": "1",
+        "pages": "2-9",
+        "doi": "10.1000/stake",
+        "quote": "The Strait handles a large share of flows.",
+    }
+    bad_line = (
+        "Qin, Y. (2021) 'Stakeholder mapping', Practice Notes, 8(1), pp. 99-100. "
+        "Available at: doi:10.9999/made."
+    )
+    harvard_pack = {
+        **_base_pack(seq_harvard, "The Strait flows (Qin, 2021)."),
+        "sources": [qin_source],
+        "references_markdown": bad_line,
+    }
+    _store_pack(seq_harvard, harvard_pack, research_sources=[qin_source])
+    prepared_h, report_h = word_manifest(seq_harvard, harvard_pack, product_log=False)
+    write_docx(seq_harvard, prepared_h, report_h, source_harvard)
+    before_harvard = source_harvard.read_bytes()
+    plant_review_word_hash(seq_harvard, source_harvard)
+    res_harvard = late_chain.write_stage10(seq_harvard)
+    assert (res_harvard["ok"], res_harvard["sequence_written"], res_harvard["refused"]) == (
+        False,
+        False,
+        "harvard-references",
+    )
+    assert source_harvard.read_bytes() == before_harvard
+    assert not _sequence_final(seq_harvard).exists()
+
+
+def test_stage10_hash_mismatch_writes_no_final_files_and_keeps_source(
+    workspace, monkeypatch, tmp_path
+) -> None:
+    documents = tmp_path / "Documents"
+    monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
+    _brief()
+    seq = open_sequence()
+    source = work_dir(seq) / "output" / f"{seq}.docx"
+    draft_pack = with_word_references(_base_pack(seq))
+    prepared, report = word_manifest(seq, draft_pack, product_log=False)
+    write_docx(seq, prepared, report, source)
+    source_bytes = source.read_bytes()
+
+    seq_final = _sequence_final(seq)
+    seq_final.parent.mkdir(parents=True, exist_ok=True)
+    seq_final.write_bytes(b"kept-sequence-final")
+    mac_dir = mac_handoff_sequence_dir(documents, seq)
+    mac_final = mac_dir / f"{module_code(seq)}-final.docx"
+    mac_final.parent.mkdir(parents=True, exist_ok=True)
+    mac_final.write_bytes(b"kept-student-final")
+    _store_pack(seq, draft_pack)
+
+    result = late_chain.write_stage10(seq)
+    assert (result["ok"], result["sequence_written"], result["copied"], result["refused"]) == (
+        False,
+        False,
+        False,
+        "hash-mismatch",
+    )
+    assert source.read_bytes() == source_bytes
+    assert seq_final.read_bytes() == b"kept-sequence-final"
+    assert mac_final.read_bytes() == b"kept-student-final"
+    assert not (mac_dir / f"{module_code(seq)}-comments.docx").exists()

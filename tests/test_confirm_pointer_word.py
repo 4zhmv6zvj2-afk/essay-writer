@@ -4,13 +4,19 @@ AC1–AC4 are the door and the pointer. AC5–AC6 are the docx. AC7 is the brief
 Essay Bot may only show the Confirm card the door returned.
 """
 
-import inspect
 import zipfile
 from pathlib import Path
 
 from docx import Document
-from helpers import mac_handoff_sequence_dir, picked, plant_gathered_source, with_word_references
+from helpers import (
+    mac_handoff_sequence_dir,
+    picked,
+    plant_gathered_source,
+    plant_review_word_hash,
+    with_word_references,
+)
 
+from essay_writer import late_chain
 from essay_writer.assignment_gate import read_assignment
 from essay_writer.brief_contract import (
     MAPPED_TYPE_OVERLAY,
@@ -20,14 +26,7 @@ from essay_writer.brief_contract import (
 )
 from essay_writer.build_office import stage_launch
 from essay_writer.cursor_office import cursor_stage_launch, stage_host_launch
-from essay_writer.late_chain import (
-    _deliver_stage10,
-    _stage10_gate,
-    _stage10_manifest,
-    _write_stage10_sequence,
-    build_finished_word,
-    write_stage10,
-)
+from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
 from essay_writer.server import INSTRUCTIONS
@@ -272,16 +271,21 @@ def test_ac5_ac6_registration_once_and_page_field(workspace, monkeypatch, tmp_pa
 
     bare = _pack(seq, number=None)
     assert "registration_number" not in bare
-    report = _report(bare)
+    bare_refs = with_word_references(bare)
+    report = _report(bare_refs)
     stage6 = work_dir(seq) / "output" / f"{seq}.docx"
-    write_docx(seq, bare, report, stage6)
+    write_docx(seq, bare_refs, report, stage6)
+    stage6_before = stage6.read_bytes()
+    plant_review_word_hash(seq, stage6)
     state = load_state(seq)
-    state["saved_pack"] = with_word_references(bare)
+    state["saved_pack"] = bare_refs
     save_state(seq, state)
     final = write_stage10(seq)
     assert final["copied"] is True, final
+    assert stage6.read_bytes() == stage6_before
     final_path = mac_handoff_sequence_dir(documents, seq) / f"{MODULE}-final.docx"
     assert final_path.is_file()
+    assert final_path.read_bytes() == stage6_before
     stage6_text = "\n".join(paragraph.text for paragraph in Document(str(stage6)).paragraphs)
     final_text = "\n".join(paragraph.text for paragraph in Document(str(final_path)).paragraphs)
     for text in (stage6_text, final_text):
@@ -320,8 +324,8 @@ def test_ac7_briefing_follows_the_pointer_and_the_record():
         assert "lower right" in lowered or "where the assignment record says" in lowered
 
 
-def test_build_covered_cursor_and_grok_share_the_word_path(monkeypatch):
-    """Both mid-office shells use one stage record and one write_docx final."""
+def test_build_covered_cursor_and_grok_share_the_word_path(workspace, monkeypatch):
+    """Both mid-office shells use one stage record and deliver the existing Word file."""
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_CURSOR)
     cursor = stage_host_launch("10")
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
@@ -336,17 +340,27 @@ def test_build_covered_cursor_and_grok_share_the_word_path(monkeypatch):
     assert overlay == MAPPED_TYPE_OVERLAY
     assert "page layout" in overlay
     assert "registration number" in overlay
-    source = "".join(
-        inspect.getsource(fn)
-        for fn in (
-            _stage10_manifest,
-            _stage10_gate,
-            _write_stage10_sequence,
-            _deliver_stage10,
-            build_finished_word,
-        )
-    )
-    assert "write_docx(" in source
-    assert "copy2" not in source
+    folder = essay_dir(MODULE)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "brief.md").write_text(BRIEF, encoding="utf-8")
+    seq = _open(MODULE)
+    monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", "open")
+    word_path = work_dir(seq) / "output" / f"{seq}.docx"
+    seq_pack = with_word_references(_pack(seq, number=NUMBER))
+    write_docx(seq, seq_pack, _report(seq_pack), word_path)
+    before = word_path.read_bytes()
+    plant_review_word_hash(seq, word_path)
+    state = load_state(seq)
+    state["saved_pack"] = seq_pack
+    save_state(seq, state)
+
+    def forbid(*_args, **_kwargs):
+        raise AssertionError("stage 10 must neither call build_finished_word nor shutil.copy2")
+
+    monkeypatch.setattr(late_chain, "build_finished_word", forbid)
+    monkeypatch.setattr("shutil.copy2", forbid)
+    written = write_stage10(seq)
+    assert written["ok"] is True, written
+    assert word_path.read_bytes() == before
     assert cursor_shell()["handlers"]["essay.stage"] is front_office()["handlers"]["essay.stage"]
     assert "diary-only" not in stage_settings("10")["rules"]

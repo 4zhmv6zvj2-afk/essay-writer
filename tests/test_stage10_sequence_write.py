@@ -14,7 +14,7 @@ import json
 import zipfile
 from pathlib import Path
 
-from helpers import mac_handoff_sequence_dir, with_word_references
+from helpers import mac_handoff_sequence_dir, plant_review_word_hash, with_word_references
 
 from essay_writer.brief_contract import remember_registration
 from essay_writer.build_office import stage_launch
@@ -205,18 +205,25 @@ def test_ac1_ac2_ac3_clone_then_stage10_confirm_writes_the_child_and_documents(
     assert child_path.is_file()
     assert f"Registration number: {NUMBER}" not in _title(child_path)
     assert remember_registration(child, NUMBER) == NUMBER
+    child_pack = _pack(child)
+    write_docx(child, child_pack, _report(child_pack), child_path)
+    plant_review_word_hash(child, child_path)
     _park(child)
     look = "\n".join(basics_pass_lines(child)) + "\nThe final file is ready."
     draft = essay_stage(child, "10", "draft", look)
     assert draft["ok"] is True, draft
     parent_before = parent_path.read_bytes()
     child_before = child_path.read_bytes()
+    assert child_before != parent_before
+    final_path = mac_handoff_sequence_dir(documents, child) / f"{MODULE}-final.docx"
     wrote_before_commit = {"ok": False}
 
     def _commit_after_word(essay_id, base, proposed, **kwargs):
         if essay_id == child and isinstance(proposed, dict) and proposed.get("closed") is True:
             assert child_path.is_file()
-            assert child_path.read_bytes() != child_before
+            assert child_path.read_bytes() == child_before
+            assert final_path.is_file()
+            assert final_path.read_bytes() == child_before
             wrote_before_commit["ok"] = True
         return hold_commit(essay_id, base, proposed, **kwargs)
 
@@ -240,11 +247,11 @@ def test_ac1_ac2_ac3_clone_then_stage10_confirm_writes_the_child_and_documents(
     assert load_pointer(child)["closed"] is True
     assert "10" in load_pointer(child)["saved"]
     assert child_path.read_bytes() != parent_before
-    assert child_path.read_bytes() != child_before
+    assert child_path.read_bytes() == child_before
     assert parent_path.read_bytes() == parent_before
     _assert_cover(child_path)
-    final_path = mac_handoff_sequence_dir(documents, child) / f"{MODULE}-final.docx"
     assert final_path.is_file()
+    assert final_path.read_bytes() == child_before
     _assert_cover(final_path)
 
     log = _all_debug_log_text(workspace)
@@ -340,7 +347,7 @@ def test_ac4_missing_registration_does_not_close_or_record_the_sequence_final(
     assert f"/{child}.docx" not in stage_line
 
 
-def test_build_covered_both_shells_share_the_write_and_the_log(monkeypatch):
+def test_build_covered_both_shells_share_the_write_and_the_log(workspace, monkeypatch):
     """Build covered. Cursor and Grok Build share the stage door, write_docx, and the log."""
     assert cursor_shell()["handlers"]["essay.stage"] is front_office()["handlers"]["essay.stage"]
     assert (
@@ -348,26 +355,30 @@ def test_build_covered_both_shells_share_the_write_and_the_log(monkeypatch):
         is front_office()["handlers"]["essay.sequence.new"]
     )
     assert cursor_shell()["handlers"]["essay.health"] is front_office()["handlers"]["essay.health"]
-    from essay_writer.late_chain import (
-        _deliver_stage10,
-        _stage10_gate,
-        _stage10_manifest,
-        _write_stage10_sequence,
-        build_finished_word,
-    )
+    from essay_writer import late_chain
 
-    stage10_source = "".join(
-        inspect.getsource(fn)
-        for fn in (
-            _stage10_manifest,
-            _stage10_gate,
-            _write_stage10_sequence,
-            _deliver_stage10,
-            build_finished_word,
-        )
-    )
-    assert "write_docx(" in stage10_source
-    assert "copy2" not in stage10_source
+    _brief()
+    seq = _kick()["sequence_id"]
+    assert remember_registration(seq, NUMBER) == NUMBER
+    seq_pack = _pack(seq)
+    seq_path = _output(seq)
+    write_docx(seq, seq_pack, _report(seq_pack), seq_path)
+    before = seq_path.read_bytes()
+    plant_review_word_hash(seq, seq_path)
+    state = load_state(seq)
+    state["saved_pack"] = seq_pack
+    save_state(seq, state)
+
+    def forbid(*_args, **_kwargs):
+        raise AssertionError("stage 10 must neither call build_finished_word nor shutil.copy2")
+
+    monkeypatch.setattr(late_chain, "build_finished_word", forbid)
+    monkeypatch.setattr("shutil.copy2", forbid)
+    result = late_chain.write_stage10(seq)
+    assert result["ok"] is True, result
+    assert seq_path.read_bytes() == before
+    seq_final = seq_path.parent / f"{MODULE}-10" / f"{MODULE}-final.docx"
+    assert seq_final.read_bytes() == before
     assert "note_call" in inspect.getsource(front_office_call)
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_CURSOR)
     cursor = cursor_stage_launch("10")

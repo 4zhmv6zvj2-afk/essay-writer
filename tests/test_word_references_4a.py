@@ -10,7 +10,14 @@ import json
 from pathlib import Path
 
 from docx import Document
-from helpers import ESSAY, card_digest_for, open_sequence, picked, write_upload
+from helpers import (
+    ESSAY,
+    card_digest_for,
+    open_sequence,
+    picked,
+    plant_reviewed_word,
+    write_upload,
+)
 
 from essay_writer.brief_contract import remember_registration
 from essay_writer.build_office import stage_launch
@@ -173,6 +180,7 @@ def test_ac1_stage10_word_references_match_markdown(workspace, monkeypatch, tmp_
     pack = _diary_pack(seq, references_markdown=MARKDOWN)
     pack["sources"] = [source]
     _plant_stage10_pack(seq, pack)
+    plant_reviewed_word(seq, pack)
 
     final = write_stage10(seq)
     assert final["ok"] is True, final
@@ -304,6 +312,7 @@ def test_ac4_basics_4a_confirm_stage10_word_journey(workspace, monkeypatch, tmp_
 
     _park_stage10(seq)
     _plant_stage10_pack(seq, _diary_pack(seq, references_markdown=MARKDOWN))
+    plant_reviewed_word(seq)
     draft = essay_stage(seq, "10", "draft", f"{LOOK} The final file is ready.")
     assert draft["ok"] is True, draft
     saved = essay_stage(seq, "10", "confirm", LOOK, **picked(draft))

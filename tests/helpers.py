@@ -145,10 +145,11 @@ def ensure_word_refs(seq: str) -> None:
         }
     state["saved_pack"] = with_word_references(pack)
     save_state(seq, state)
+    plant_reviewed_word(seq, state["saved_pack"])
 
 
 def plant_renderable_pack(seq: str) -> None:
-    """A small saved pack so stage 10 can write the sequence Word file."""
+    """A small saved pack so stage 10 can deliver the reviewed sequence Word file."""
     from essay_writer.state import load_state, save_state
 
     state = load_state(seq)
@@ -162,6 +163,80 @@ def plant_renderable_pack(seq: str) -> None:
         }
     )
     save_state(seq, state)
+    plant_reviewed_word(seq, state["saved_pack"])
+
+
+def add_page_number_footer(document) -> None:
+    """Attach a lower-right PAGE field footer to a python-docx Document."""
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+
+    from essay_writer.word import _page_number
+
+    footer = document.sections[0].footer
+    paragraph = footer.paragraphs[0] if footer.paragraphs else footer.add_paragraph()
+    paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    _page_number(paragraph)
+
+
+def plant_reviewed_word(
+    seq: str,
+    pack: dict | None = None,
+    *,
+    report: dict | None = None,
+    overwrite: bool = True,
+):
+    """Write output/<seq>.docx with footer and references, then store its review hash."""
+    from essay_writer.paths import work_dir
+    from essay_writer.state import load_state
+    from essay_writer.word import word_manifest, write_docx
+
+    path = work_dir(seq) / "output" / f"{seq}.docx"
+    if overwrite or not path.is_file():
+        body = pack if pack is not None else load_state(seq).get("saved_pack")
+        if not isinstance(body, dict):
+            body = with_word_references(
+                {
+                    "essay_id": seq,
+                    "title": "Kept draft",
+                    "referencing": "harvard",
+                    "conclusion": "noted",
+                    "sections": [
+                        {"heading": "Draft", "body": "A short draft stays on this sequence."}
+                    ],
+                }
+            )
+        if report is None:
+            prepared, built_report = word_manifest(seq, dict(body), product_log=False)
+        else:
+            prepared, built_report = dict(body), report
+        write_docx(seq, prepared, built_report, path)
+    plant_review_word_hash(seq, path)
+    return path
+
+
+def plant_review_word_hash(seq: str, source_path=None) -> str:
+    """Store a reviewer draft fingerprint for the existing sequence Word file."""
+    from pathlib import Path
+
+    from essay_writer.canon import file_sha256
+    from essay_writer.confirm import save_draft
+    from essay_writer.paths import work_dir
+    from essay_writer.review import TOOL as REVIEW_TOOL
+
+    path = (
+        Path(source_path) if source_path is not None else (work_dir(seq) / "output" / f"{seq}.docx")
+    )
+    digest = file_sha256(path)
+    payload = {"essay_id": seq, "stage": "9", "verdict": "PASS", "seat": "reviewer"}
+    fingerprint = {
+        "stage": "9",
+        "verdict": "PASS",
+        "seat": "reviewer",
+        "word": digest,
+        "places": [str(path)],
+    }
+    save_draft(seq, REVIEW_TOOL, payload, fingerprint)
+    return digest
 
 
 def plant_saved_draft(seq: str, look: str) -> None:

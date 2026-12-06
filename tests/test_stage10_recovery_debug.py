@@ -15,7 +15,15 @@ from pathlib import Path
 
 import pytest
 from docx import Document
-from helpers import ESSAY, card_digest_for, open_sequence, pack, report_sections, write_upload
+from helpers import (
+    ESSAY,
+    card_digest_for,
+    open_sequence,
+    pack,
+    plant_review_word_hash,
+    report_sections,
+    write_upload,
+)
 
 from essay_writer.debug_log import debug_log_path, log_word_step, ml_events_path
 from essay_writer.late_chain import (
@@ -130,6 +138,7 @@ def _write_good_word(seq: str, body: dict) -> Path:
     report = inspect_pack(seq, body)
     stage = work_dir(seq) / "output" / f"{seq}.docx"
     write_docx(seq, body, report, stage)
+    plant_review_word_hash(seq, stage)
     return stage
 
 
