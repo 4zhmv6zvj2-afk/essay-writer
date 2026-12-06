@@ -54,6 +54,8 @@ The cover prints a programme row only when the brief asks for it. It prints the 
 
 Word count follows that module’s assignment: the band and whether in-text Harvard citations count come from the assignment documents and requirements record for this essay id. When those documents state a band without a citation-count rule, a boolean `exclude_in_text_citations` flag on pack `word_rules` may apply; when neither document states a band, studied defaults and pack `word_rules` apply while still respecting any boolean citation-count flag on the record. A count outside the band blocks Word until the host sets `word_count_acknowledged` on the pack, and the host sets `word_count_acknowledged` only after the student accepts the stated length. The door never sets that flag itself.
 
+A Word file that was opened in Google Docs and downloaded again keeps the visible citation and drops the hidden id. That citation is listed and is not guessed.
+
 Referencing: `docs/referencing-harvard.md`.
 
 ## Research packs (4a and 4b)
