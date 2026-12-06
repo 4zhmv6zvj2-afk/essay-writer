@@ -1,3 +1,6 @@
+import shutil
+from pathlib import Path
+
 import pytest
 from pty_support import pty_reason, pty_required
 
@@ -8,11 +11,23 @@ def workspace(tmp_path, monkeypatch):
     from essay_writer.build_status import reset_status
     from essay_writer.paths import workspace_root_lock
 
+    real_which = shutil.which
+
+    class _WorkspacePath(type(Path())):
+        @classmethod
+        def home(cls) -> Path:
+            return tmp_path
+
     with workspace_root_lock():
         monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path))
         monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "off")
-        monkeypatch.setattr("essay_writer.setup.cursor_cli_binary", lambda: None)
-        monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: None)
+        monkeypatch.setattr(
+            "essay_writer.setup.shutil.which",
+            lambda name, *args, **kwargs: (
+                None if name in {"agent", "grok"} else real_which(name, *args, **kwargs)
+            ),
+        )
+        monkeypatch.setattr("essay_writer.setup.Path", _WorkspacePath)
         reset_status()
     (tmp_path / "uploads").mkdir()
     (tmp_path / "Essay-writer").mkdir()
