@@ -47,6 +47,19 @@ CONSTITUTION = "This is a report. How do chokepoints constrain the corridor?"
 QUESTION = "Chokepoints constrain the corridor."
 
 
+def _pack() -> dict:
+    body = pack()
+    body["sources"] = [dict(body["sources"][0], short_id="S1")]
+    body["sections"] = [
+        {
+            "heading": section["heading"],
+            "body": section["body"].replace("(Smith, 2020)", "[@S1]"),
+        }
+        for section in body["sections"]
+    ]
+    return body
+
+
 def _ready(workspace) -> str:
     write_upload(workspace)
     brief = workspace / "Essay-writer" / ESSAY / "brief.md"
@@ -56,12 +69,13 @@ def _ready(workspace) -> str:
         encoding="utf-8",
     )
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    row = dict(source(), short_id="S1")
+    essay_research_summary(seq, TOPIC, "draft", [row])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "confirm", [row], cardDigest=card_digest_for(seq, "essay.research.summary")
     )
-    essay_pack_validate(seq, pack(), "draft")
-    essay_pack_validate(seq, pack(), "confirm")
+    essay_pack_validate(seq, _pack(), "draft")
+    essay_pack_validate(seq, _pack(), "confirm")
     return seq
 
 
@@ -86,7 +100,7 @@ def _review(seq: str, stage: str, verdict: str = "PASS") -> dict:
 
 
 def _word(seq: str, phase: str) -> dict:
-    return essay_pack_render_word(seq, pack(), phase, stage="9")
+    return essay_pack_render_word(seq, _pack(), phase, stage="9")
 
 
 def test_false_and_stale_pass_cannot_unlock_the_submit_file(workspace):
@@ -118,7 +132,7 @@ def test_false_and_stale_pass_cannot_unlock_the_submit_file(workspace):
 
     _docx(
         path,
-        ["This is a report. How do chokepoints constrain the corridor? (Smith, 2020)."],
+        ["This is a report. How do chokepoints constrain the corridor? [@S1]."],
     )
     _review(seq, "9")
     fresh = submit_pass_unlocked(seq)
@@ -203,7 +217,7 @@ def test_front_office_stage9_does_not_remark(workspace, monkeypatch):
     """AC5. Stage 9 stops. It does not mark, rewrite, or fill gaps."""
     seq = _ready(workspace)
     path = _submit(seq)
-    _docx(path, [f"This is a report. {QUESTION} (Smith, 2020)."])
+    _docx(path, [f"This is a report. {QUESTION} [@S1]."])
     _review(seq, "9")
     state = load_state(seq)
     state["eqr"]["9"]["submit_sha256"] = "0" * 64

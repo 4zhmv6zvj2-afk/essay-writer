@@ -307,15 +307,24 @@ def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monk
         [source()],
         cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, pack(), "draft")
-    essay_pack_validate(seq, pack(), "confirm")
+    body = pack()
+    body["sources"] = [dict(body["sources"][0], short_id="S1")]
+    body["sections"] = [
+        {
+            "heading": section["heading"],
+            "body": section["body"].replace("(Smith, 2020)", "[@S1]"),
+        }
+        for section in body["sections"]
+    ]
+    essay_pack_validate(seq, body, "draft")
+    essay_pack_validate(seq, body, "confirm")
     for stage in ("6", "7", "9"):
-        held = essay_pack_render_word(seq, pack(), "confirm", stage=stage)
+        held = essay_pack_render_word(seq, body, "confirm", stage=stage)
         assert held.get("wrote") is not True
         assert "final Word file" not in json.dumps(held)
         assert not _sequence_final(seq).exists()
-    preview = essay_pack_render_word(seq, pack(), "draft")
-    written = essay_pack_render_word(seq, pack(), "confirm")
+    preview = essay_pack_render_word(seq, body, "draft")
+    written = essay_pack_render_word(seq, body, "confirm")
     assert preview["wrote"] is False
     assert written["wrote"] is True, written
     assert _working(seq).is_file()
@@ -326,7 +335,7 @@ def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monk
     submit = submit_word_path(seq)
     submit.parent.mkdir(parents=True, exist_ok=True)
     document = Document()
-    document.add_paragraph(f"This is a report. {QUESTION} (Smith, 2020).")
+    document.add_paragraph(f"This is a report. {QUESTION} [@S1].")
     document.save(str(submit))
     drafted = essay_review(
         seq,
@@ -355,11 +364,11 @@ def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monk
         return {"called": False, "hits": [], "skipped": "test"}
 
     monkeypatch.setattr("essay_writer.mark_fit._default_specialist_search", search)
-    preview = essay_pack_render_word(seq, pack(), "draft", stage="9")
+    preview = essay_pack_render_word(seq, body, "draft", stage="9")
     assert preview["ok"] is True, preview
     assert "final Word file" not in json.dumps(preview)
     before = _working(seq).read_bytes()
-    confirmed = essay_pack_render_word(seq, pack(), "confirm", stage="9")
+    confirmed = essay_pack_render_word(seq, body, "confirm", stage="9")
     assert confirmed["wrote"] is True, confirmed
     assert "final Word file" not in json.dumps(confirmed)
     assert _working(seq).read_bytes() != before

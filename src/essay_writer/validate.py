@@ -31,8 +31,6 @@ from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import speak
 from essay_writer.textutil import (
     check_genre,
-    citation_records,
-    citation_tokens,
     complete_citation_sources,
     figure_source_line,
     genre_for,
@@ -222,17 +220,17 @@ def _research_has_opened_files(state: dict[str, Any]) -> bool:
 
 def _cited_sentences(
     body: str,
-    forms: set[str],
+    forms: set[str] | None = None,
     by_short_id: dict[str, dict[str, Any]] | None = None,
 ) -> list[str]:
     from essay_writer.textutil import sentences
     from essay_writer.writer_markers import marker_ids
 
+    if not by_short_id:
+        return []
     found: list[str] = []
     for chunk in sentences(body):
-        has_ay = any(token_allowed(token, forms) for token in citation_tokens(chunk))
-        has_id = bool(by_short_id and any(ident in by_short_id for ident in marker_ids(chunk)))
-        if has_ay or has_id:
+        if any(ident in by_short_id for ident in marker_ids(chunk)):
             found.append(chunk.strip())
     return found
 
@@ -310,12 +308,6 @@ def _stand_back_noted(
                 if linked is not None:
                     break
         if linked is None:
-            for source in sources:
-                own = in_text_forms(str(source.get("author") or ""), str(source.get("year") or ""))
-                if any(token_allowed(token, own) for token in citation_tokens(asked)):
-                    linked = source
-                    break
-        if linked is None:
             blockers.append(
                 {
                     "code": "conclusion",
@@ -348,10 +340,6 @@ def _stand_back_noted(
                 linked_source = by_short_id.get(ident)
                 if linked_source is not None:
                     candidates.append(linked_source)
-        for source in sources:
-            own = in_text_forms(str(source.get("author") or ""), str(source.get("year") or ""))
-            if any(token_allowed(token, own) for token in citation_tokens(sentence)):
-                candidates.append(source)
         if any(_claim_supported(sentence, source, texts) for source in candidates):
             supported = True
             break
@@ -612,21 +600,6 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
     used: set[str] = set()
     used_markers = set(cite_check["distinct_ids"])
     used_sources = {id(by_short_id[ident]) for ident in used_markers if ident in by_short_id}
-    if not written_sources and not cite_check["has_markers"]:
-        for section in clean_sections:
-            for cite_record in citation_records(section["body"]):
-                if token_allowed(cite_record.token, forms):
-                    used.add(cite_record.token)
-                elif cite_record.hard:
-                    blockers.append(
-                        {
-                            "code": "invent-forbid",
-                            "reason": (
-                                f"In-text citation {cite_record.token!r} is not one of the gathered sources. "
-                                "Omit it, or gather the source first."
-                            ),
-                        }
-                    )
     for source in sources:
         if id(source) in used_sources:
             continue

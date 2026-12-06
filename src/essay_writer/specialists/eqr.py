@@ -34,7 +34,7 @@ from essay_writer.known_paths import research_file
 from essay_writer.paths import module_code, work_dir
 from essay_writer.prompt_loader import text
 from essay_writer.state import load_state
-from essay_writer.textutil import citation_tokens, count_words
+from essay_writer.textutil import count_words
 
 HIGHEST_BAND = text("review/eqr.md", "highest_band")
 
@@ -542,11 +542,12 @@ def submit_word_path(essay_id: str):
 
 def read_submit_word(essay_id: str) -> dict[str, Any]:
     """Open the submit Word file and say whether it already has citations."""
+    from essay_writer.writer_markers import has_markers
 
     read = _read_docx(submit_word_path(essay_id))
     text_raw = read.get("text")
     text = text_raw if isinstance(text_raw, str) else ""
-    read["citations"] = bool(citation_tokens(text))
+    read["citations"] = bool(has_markers(text) or read.get("has_citation_fields"))
     return read
 
 

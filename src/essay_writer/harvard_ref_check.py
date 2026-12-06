@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.confirm import refuse
-from essay_writer.sources import TOKEN_MIN, author_year_present, family_name, surname
+from essay_writer.sources import TOKEN_MIN, author_year_present, surname
 from essay_writer.state import load_state
 
 HANDBOOK_NAME = "docs/referencing-harvard.md"
@@ -66,30 +66,15 @@ def sources_the_file_accounts_for(
     document = _open(path)
     if document is None:
         return [source for source in sources if isinstance(source, dict)]
-    body, references = _split(document)
+    _body, references = _split(document)
     if not references:
         return [source for source in sources if isinstance(source, dict)]
-    from essay_writer.textutil import citation_tokens
-    from essay_writer.word_references import readable_cite_text
-
-    body_text = readable_cite_text("\n".join(paragraph.text for paragraph in body))
-    tokens = {token.casefold() for token in citation_tokens(body_text)}
     accounted: list[Any] = []
     for source in sources:
         if not isinstance(source, dict):
             continue
         prepared = _normalized(source, essay_id)
         if _match_paragraph(references, prepared) is not None:
-            accounted.append(source)
-            continue
-        author = _text(prepared.get("author"))
-        year = _text(prepared.get("year"))
-        family = surname(author)
-        label = f"{family_name(author)}, {year}".casefold() if author and year else ""
-        cited = bool(label and label in tokens) or bool(
-            family and year and author_year_present(body_text, family, year)
-        )
-        if cited:
             accounted.append(source)
     return accounted
 
@@ -195,27 +180,9 @@ def compliance_misses(
             }
         )
         return misses
-    body, references = _split(document)
+    _body, references = _split(document)
     prepared = [_normalized(source, essay_id) for source in sources if isinstance(source, dict)]
     if references:
-        from essay_writer.textutil import citation_tokens
-        from essay_writer.word_references import readable_cite_text
-
-        body_text = readable_cite_text("\n".join(paragraph.text for paragraph in body))
-        seen: set[str] = set()
-        for token in citation_tokens(body_text):
-            if token in seen:
-                continue
-            seen.add(token)
-            if _cite_covered(token, references, essay_id):
-                continue
-            shown = token.strip()
-            misses.append(
-                {
-                    "code": "author-date",
-                    "detail": f"In-text citation ({shown}) has no matching reference list entry.",
-                }
-            )
         for source in prepared:
             paragraph = _match_paragraph(references, source)
             if paragraph is None:
