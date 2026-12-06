@@ -90,6 +90,39 @@ def test_source_for_reference_line_matches_only_exact_written_citation_list_entr
     )
     assert _source_for_reference_line(seq, LINE) is None
 
+    # Prefix-matching reference string with extra trailing text does not match.
+    _write_citation_list(
+        seq,
+        [
+            {
+                "source_id": "S3",
+                "author": "Smith, A.",
+                "year": "2020",
+                "title": "Corridor evidence",
+                "reference": "Smith, A. (2020) Corridor evidence. Extra sentence follows.",
+                "locator": f"uploads/{ESSAY}/smith.md",
+            }
+        ],
+    )
+    assert _source_for_reference_line(seq, LINE) is None
+
+    # Exact reference string in an unwritten citation list (written=False) does not match.
+    _write_citation_list(
+        seq,
+        [
+            {
+                "source_id": "S3",
+                "author": "Smith, A.",
+                "year": "2020",
+                "title": "Corridor evidence",
+                "reference": LINE,
+                "locator": f"uploads/{ESSAY}/smith.md",
+            }
+        ],
+        written=False,
+    )
+    assert _source_for_reference_line(seq, LINE) is None
+
     # Exact written reference line matches and returns that entry's source_id.
     _write_citation_list(
         seq,
