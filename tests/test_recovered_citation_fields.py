@@ -121,7 +121,7 @@ def test_load_stage10_pack_recovers_render_word_fields_by_saved_id_not_visible_n
     assert saved_pack_state == "null"
     assert pack_path != "pack_from_docx"
     assert body["pack_path"] == pack_path
-    assert pack.get("conclusion") == "noted"
+    assert "conclusion" not in pack
     headings = [section["heading"] for section in pack["sections"]]
     assert headings == ["Analysis", "Conclusion"]
     assert pack["sections"][0]["body"] == "Visible prose stays intact [@S3, p. 12]."

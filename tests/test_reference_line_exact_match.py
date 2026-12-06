@@ -104,6 +104,6 @@ def test_no_field_recovery_keeps_empty_sources_and_drops_old_reference_matchers(
     pack, pack_path, _saved_state, _ref_count = _load_stage10_pack(seq, source_path, body)
     assert pack is not None
     assert pack_path == "read_paragraphs"
-    assert pack["conclusion"] == "noted"
+    assert "conclusion" not in pack
     assert pack["references_markdown"] == LINE
     assert pack["sources"] == []
