@@ -86,8 +86,9 @@ def test_setup_does_not_clone_or_store_open(tmp_path, monkeypatch):
     monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
     assert "git clone" not in SETUP_PROMPT.casefold()
     assert "nothing is cloned" in SETUP_PROMPT.casefold()
-    assert "Grok Build" not in SETUP_PROMPT
-    assert "Cursor" not in SETUP_PROMPT
+    assert "Grok Build" in SETUP_PROMPT
+    assert "agent login" not in SETUP_PROMPT
+    assert "https://cursor.com/install" not in SETUP_PROMPT
     opened = tmp_path / "open"
     vault = tmp_path / "KB1"
     refused = essay_setup(app_path=str(opened), kb1_path=str(vault), confirmPhase="draft")
@@ -190,14 +191,14 @@ def test_mid_office_shell_is_persisted_and_not_an_env_flag(tmp_path, monkeypatch
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
     assert mid_office() == "Cursor"
-    assert "Cursor is the mid office by default" in INSTRUCTIONS
-    assert "subscription" in INSTRUCTIONS.casefold()
-    assert "Cursor" not in SETUP_PROMPT
-    assert "Grok Build" not in SETUP_PROMPT
+    assert "Grok Build is the file-work host." in INSTRUCTIONS
+    assert "mid_office_shell" not in INSTRUCTIONS
+    assert "Grok Build" in SETUP_PROMPT
+    assert "agent login" not in SETUP_PROMPT
     assert "Cursor" not in HONESTY
     monkeypatch.setenv("ESSAY_WRITER_CURSOR", "1")
     assert mid_office() == "Cursor"
-    assert "agent --version" in setup_prompt(None).casefold()
+    assert "grok --version" in setup_prompt(None).casefold()
 
     record_dir = cloud / "Essay-writer"
     record_dir.mkdir()
@@ -205,8 +206,8 @@ def test_mid_office_shell_is_persisted_and_not_an_env_flag(tmp_path, monkeypatch
     record.write_text(json.dumps({"app_path": str(tmp_path / "app")}), encoding="utf-8")
     assert mid_office() == "Cursor"
     assert "Cursor does not own this chat" in house_instructions(REVIEW_INSTRUCTIONS)
-    assert "agent --version" in house_instructions().casefold()
-    assert "grok version" not in house_instructions().casefold()
+    assert "grok --version" in house_instructions().casefold()
+    assert "agent --version" not in house_instructions().casefold()
 
     record.write_text(
         json.dumps({"app_path": str(tmp_path / "app"), "mid_office_shell": "cursor"}),
@@ -216,20 +217,17 @@ def test_mid_office_shell_is_persisted_and_not_an_env_flag(tmp_path, monkeypatch
     assert mid_office() == "Cursor"
     writer = house_instructions()
     reviewer = house_instructions(REVIEW_INSTRUCTIONS)
-    assert "Cursor is the mid office" in writer
-    assert "Grok Build is an alternate file-work host" in writer
-    assert "only when the user wants Grok Build" in writer
-    assert "Cursor is an alternate" not in writer
-    assert "only when the user wants Cursor" not in writer
-    assert "Cursor CLI or Cursor" not in writer
-    assert "Cursor writes these files for either file-work host" in writer
+    assert "Grok Build is the file-work host." in writer
+    assert "mid_office_shell" not in writer
+    assert "Cursor writes these files" not in writer
+    assert "Grok Build writes these files." in writer
     assert "Cursor does the file work and does not own the chat." in writer
-    assert "agent --version" in writer
-    assert "do not install grok" in writer.casefold()
+    assert "grok --version" in writer
+    assert "agent login" not in writer
     assert "Cursor does not own this chat" in reviewer
     assert "Grok Build" not in reviewer
     assert "Grok Bot" in reviewer
-    assert "agent --version" not in reviewer
+    assert "grok --version" not in reviewer
 
     record.write_text(
         json.dumps({"app_path": str(tmp_path / "app"), "mid_office_shell": "grokbuild"}),
@@ -248,9 +246,9 @@ def test_mid_office_shell_is_persisted_and_not_an_env_flag(tmp_path, monkeypatch
     )
     assert mid_office() == "Grok Build"
     grok_writer = house_instructions()
-    assert "Grok Build writes these files for either file-work host" in grok_writer
+    assert "Grok Build writes these files." in grok_writer
     assert "Grok Build does the file work and does not own the chat." in grok_writer
-    assert "only when the user wants Grok Build" in grok_writer
+    assert "mid_office_shell" not in grok_writer
     assert "Cursor writes these files" not in grok_writer
 
 
@@ -263,13 +261,14 @@ def test_setup_pick_persists_and_branches_the_prompt(tmp_path, monkeypatch):
     assert setup_prompt("Cursor") == CURSOR_SETUP_PROMPT
     assert setup_prompt("SuperGrok") == SETUP_PROMPT
     assert setup_prompt("grok_build") == SETUP_PROMPT
-    assert "grok version" in SETUP_PROMPT.casefold()
-    assert "Cursor" not in SETUP_PROMPT
+    assert "grok --version" in SETUP_PROMPT.casefold()
+    assert "grok login" in SETUP_PROMPT.casefold()
+    assert "agent login" not in SETUP_PROMPT.casefold()
     cursor_prompt = setup_prompt(None)
     assert cursor_prompt == CURSOR_SETUP_PROMPT
-    assert "agent --version" in cursor_prompt
-    assert "do not install grok" in cursor_prompt.casefold()
-    assert "grok version" not in cursor_prompt.casefold()
+    assert "grok --version" in cursor_prompt
+    assert "never install grok on the mac" in cursor_prompt.casefold()
+    assert "agent --version" not in cursor_prompt.casefold()
     assert "worker host is not a save folder" in cursor_prompt.casefold()
 
     spoken = say("Save on the Grok Bot cloud computer with SuperGrok, Grok Build, or Cursor.")

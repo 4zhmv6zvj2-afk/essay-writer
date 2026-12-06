@@ -9,7 +9,7 @@ description: >-
 
 # Verify Essay Writer
 
-Drive the student path on the writer doors. Cursor and the Build shell both mount `essay_writer.server.HANDLERS`. The command both shells run is `essay-writer` with no arguments, from `placeholders/mcp.config.json` and `.cursor/mcp.json`. This harness starts that same server with `python -m essay_writer`.
+Drive the student path on the writer doors. The Build shell mounts `essay_writer.server.HANDLERS`. The command it runs is `essay-writer` with no arguments, from `placeholders/mcp.config.json`. This harness starts that same server with `python -m essay_writer`.
 
 Keep one run on its own student folder. Set `ESSAY_WRITER_ROOT` to that folder. It must sit outside this checkout. On a machine where `/workspace` is the checkout, omitting `app_path` and `kb1_path` would write into the checkout. Always name both paths, and keep them outside the checkout.
 

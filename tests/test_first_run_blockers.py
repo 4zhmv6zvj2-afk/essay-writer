@@ -371,8 +371,9 @@ def test_secret_card_speech_cites_the_provider_pages():
     assert "secret card" in SETUP_PROMPT
     assert "Grok Bot secret card" not in prompt
     assert "Grok Bot secret card" not in SETUP_PROMPT
-    assert "Cursor" not in SETUP_PROMPT
-    assert "Grok Build" not in SETUP_PROMPT
+    assert "Grok Build" in SETUP_PROMPT
+    assert "agent login" not in SETUP_PROMPT
+    assert "https://cursor.com/install" not in SETUP_PROMPT
     setup = next(door["description"] for door in DOORS if door["tool"] == "essay.setup")
     assert "https://help.consensus.app/en/articles/16516328-the-consensus-api" not in setup
     assert "secret card" in setup

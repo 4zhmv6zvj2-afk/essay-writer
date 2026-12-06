@@ -100,7 +100,7 @@ def test_stage_prompt_bakes_the_harvard_line():
     assert "either mid-office pick" in full
     assert "Grok Build" not in full and "Cursor" not in full
     workflow = (REPO / "docs" / "workflow.md").read_text(encoding="utf-8")
-    assert "Cursor" in workflow and "Grok Build" in workflow
+    assert "Grok Build" in workflow and "Cursor" not in workflow
     assert "real PDFs only" in workflow or "real PDFs only" in workflow.casefold()
     helpers = (REPO / "docs" / "academic-writing-helpers.md").read_text(encoding="utf-8")
     for part in FOUR_A_PARTS:
@@ -113,7 +113,8 @@ def test_harvard_journal_line_omits_nothing_it_was_given():
 
 def test_delivery_briefing_covers_both_workplaces(monkeypatch):
     cursor = house_instructions()
-    assert "writes these files for either file-work host" in cursor
+    assert "Grok Build writes these files." in cursor
+    assert "either file-work host" not in cursor
     assert "either mid-office pick" not in cursor
     assert "annotation.docx" in cursor
     assert "real PDFs only" in cursor
@@ -121,7 +122,8 @@ def test_delivery_briefing_covers_both_workplaces(monkeypatch):
     assert "word file per paper" in cursor.casefold()
     monkeypatch.setattr("essay_writer.server.mid_office", lambda: "Grok Build")
     grok = house_instructions()
-    assert "Grok Build writes these files for either file-work host" in grok
+    assert "Grok Build writes these files." in grok
+    assert "either file-work host" not in grok
     assert "either mid-office pick" not in grok
     assert "real PDFs only" in grok
     assert "critical-reviews.zip" in grok.casefold()

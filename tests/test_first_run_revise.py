@@ -24,14 +24,14 @@ from essay_writer.setup import (
 )
 
 LOGIN_CARD = (
-    "I'll sign in to Cursor on my computer. Open my computer and take over. "
-    "On that screen, choose Allow or Continue. If Google appears, pick the Google account "
-    "for this Cursor account. Tell me when you're signed in."
+    "I'll sign in to Grok Build on my computer. Open my computer and take over. "
+    "On that screen, choose Allow or Continue. Tell me when you're signed in."
 )
 HOST_HANDOFF = "Open computer → Take over → I'm done"
-GROK_BUILD_SKIP = (
-    "When they explicitly choose Grok Build and grok version works, skip Cursor login. "
-    "If grok is missing, stay on Cursor"
+GROK_BUILD_MANUAL_INSTALL = (
+    "curl -fsS https://x.ai/cli/unified/install.sh -o grok-install.sh\n"
+    "shasum -a 256 grok-install.sh  # Linux: sha256sum grok-install.sh\n"
+    "bash grok-install.sh"
 )
 OLD_LOGIN_WINDOW = "A window will ask you to sign in to Cursor"
 MAC_CARD = "Word copies go to Documents/Essay Bot — OK, another folder, later, or skip."
@@ -50,10 +50,11 @@ def _both(name: str) -> tuple[str, str]:
 
 
 def test_ac1_first_run_installs_agent_on_grok_bot_computer_only():
-    """AC1. Both FIRST-RUN copies gate agent install on consent. Mac and grok stay uninstalled."""
+    """AC1. Both FIRST-RUN copies gate Grok Build install on consent. Mac stays uninstalled."""
     text, _copy = _both("FIRST-RUN.txt")
     assert text == first_run_prompt()
-    assert CURSOR_AGENT_MANUAL_INSTALL in text
+    assert GROK_BUILD_MANUAL_INSTALL in text
+    assert "https://cursor.com/install" not in text
     assert "| bash" not in text
     assert CURSOR_INSTALL_NEEDS_CONSENT in text
     assert CURSOR_INSTALL_NEEDS_HASH in text
@@ -63,13 +64,17 @@ def test_ac1_first_run_installs_agent_on_grok_bot_computer_only():
     assert "--cursor-sha256" in text
     assert "ESSAY_WRITER_ALLOW_CURSOR_INSTALL=1" in text
     assert "authorises the download only" in text
-    assert "agent --version" in text
-    assert "agent mcp enable essay-writer" in text
-    assert "agent mcp enable essay-reviewer" in text
-    assert "Never install the Cursor CLI on the Mac." in text
-    assert "Never install grok." in text
-    assert "If grok is missing, stay on Cursor." in text
-    assert "Do not install the Cursor CLI" not in text
+    assert "https://x.ai/cli/unified/install.sh" in text
+    assert "grok --version" in text
+    assert "grok 2." in text
+    assert "[unified]" in text
+    assert "cursor-agent update --channel grok" in text
+    assert "grok mcp enable essay-writer" in text
+    assert "grok mcp enable essay-reviewer" in text
+    assert "Never install grok on the Mac." in text
+    assert "agent login" not in text
+    assert "agent --version" not in text
+    assert "mid_office_shell" not in text
     assert "On this computer" in text
     assert "require-hashes" in text
     assert "pip install -e ." in text
@@ -150,9 +155,11 @@ def test_ac3_installer_runs_only_when_agent_is_absent(monkeypatch):
     report = _file_work_report(SHELL_CURSOR, "cloud")
     assert report["cursor_cli"]["ran_install"] is False
     assert report["grokbuild"]["ran_install"] is False
-    assert "Do not install the Cursor CLI" not in CURSOR_SETUP_PROMPT
-    assert "Do not install grok." in CURSOR_SETUP_PROMPT
-    assert "never installs on the Mac" in CURSOR_SETUP_PROMPT
+    assert "https://x.ai/cli/unified/install.sh" in CURSOR_SETUP_PROMPT
+    assert "cursor-agent update --channel grok" in CURSOR_SETUP_PROMPT
+    assert "Never install grok on the Mac." in CURSOR_SETUP_PROMPT
+    assert "agent login" not in CURSOR_SETUP_PROMPT
+    assert "agent --version" not in CURSOR_SETUP_PROMPT
     assert LOGIN_CARD in CURSOR_SETUP_PROMPT
     assert HOST_HANDOFF in CURSOR_SETUP_PROMPT
     assert "Wait for that yes before essay.setup confirm" in CURSOR_SETUP_PROMPT
@@ -295,24 +302,27 @@ def test_ac6_reviewer_mac_four_way_and_secret_skip_stay():
 
 
 def test_login_consensus_and_mac_cards_are_in_first_run():
-    """Takeover login card, host handoff, skip, Grok Build skip, Consensus, Mac."""
+    """Takeover login card, host handoff, Grok Build login, Consensus, Mac."""
     first, _packaged = _both("FIRST-RUN.txt")
     assert LOGIN_CARD in first
     assert HOST_HANDOFF in first
     assert OLD_LOGIN_WINDOW not in first
     assert "Wait for that yes before" in first
     assert "setup confirm" in first
-    assert "agent status" in first
-    assert "CURSOR_API_KEY is already on the machine" in first
+    assert "grok whoami" in first
+    assert "grok login" in first
+    assert "agent login" not in first
+    assert "agent status" not in first
+    assert "CURSOR_API_KEY" not in first
+    assert "mid_office_shell" not in first
+    assert "https://cursor.com/install" not in first
     assert "Do not put a key in chat." in first
     assert "Do not put a login URL in chat." in first
-    assert GROK_BUILD_SKIP in first
     assert MAC_CARD in first
     assert CONSENSUS_CARD in first
     assert "before essay.setup confirm" in first
-    assert "run agent login while the person holds that desktop" in first
-    assert "run agent status before essay.setup confirm" in first
-    assert "use the same cursor account as essay bot" in first.casefold()
+    assert "run grok login while the person holds that desktop" in first
+    assert "run grok whoami before essay.setup confirm" in first
 
 
 def test_enable_mcp_server_runs_the_real_branch_with_a_fake_runner():

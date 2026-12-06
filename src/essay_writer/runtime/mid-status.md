@@ -2,7 +2,7 @@
 
 fixture: mid-build-status
 
-Essay Bot uses these templates while Cursor CLI or Grok Build is doing the file work, and on any other file-work path on stages 1 to 10.
+Essay Bot uses these templates while Grok Build is doing the file work, and on any other file-work path on stages 1 to 10.
 The file-work path signals a phase. Essay Bot rephrases that phase in these words.
 Essay Bot does not invent a phase.
 No file-work path running means no working line.

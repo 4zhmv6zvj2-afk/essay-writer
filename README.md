@@ -159,8 +159,9 @@ Set up grokbot-essay-writer.
 Essay Bot will ask, in the chat, for:
 
 1. Where Word files should be saved on your Mac (or skip for chat-only).
-2. Whether setup may install the Cursor CLI, then sign-in on the Grok Bot
-   computer when setup asks for it.
+2. Whether setup may install Grok Build (or move an old Cursor CLI over with
+   `cursor-agent update --channel grok`), then sign in with `grok login` on the
+   Grok Bot computer when setup asks for it.
 3. Your Consensus key and plan, an email for free paper lookup, and a free OpenAlex key.
 
 Paste keys only when the chat asks for a secret — not into ordinary messages.
@@ -223,21 +224,24 @@ On the Grok Bot computer, setup will:
   installed on the computer.
 - Save Word files to `Documents/Essay Bot`, or to a folder you name. If you
   choose neither, the essay stays in the chat.
-- Install the Cursor CLI only if you say yes and it is missing, in two steps.
+- Install Grok Build (`grok --version` showing `grok 2.` and `[unified]`) only
+  if you say yes and it is missing, in two steps. If an old Cursor CLI is
+  already on the computer, move it over with `cursor-agent update --channel grok`.
   Consent (`--install-cursor`) authorises the download only: setup fetches the
-  installer to a file and reports its SHA-256, byte count, and path, then stops
-  (`cursor-install-needs-hash`). Running it needs that expected hash
-  (`--cursor-sha256 <hash>` or `ESSAY_WRITER_CURSOR_INSTALL_SHA256`); a mismatch
-  stops with `cursor-install-hash-mismatch` and runs nothing. Setup never pipes
-  a remote script into a shell. Without your yes it downloads nothing. The hash
-  binds the bytes, not the vendor's identity: if vendor trust matters to you,
-  install the CLI yourself with the command below and skip setup's automated
-  path. To install it yourself:
+  installer from `https://x.ai/cli/unified/install.sh` to a file and reports
+  its SHA-256, byte count, and path, then stops (`cursor-install-needs-hash`).
+  Running it needs that expected hash (`--cursor-sha256 <hash>` or
+  `ESSAY_WRITER_CURSOR_INSTALL_SHA256`); a mismatch stops with
+  `cursor-install-hash-mismatch` and runs nothing. Setup never pipes a remote
+  script into a shell. Without your yes it downloads nothing. Never install
+  grok on the Mac. The hash binds the bytes, not the vendor's identity: if
+  vendor trust matters to you, install Grok Build yourself with the command
+  below and skip setup's automated path. To install it yourself:
 
   ```bash
-  curl -fsS https://cursor.com/install -o cursor-agent-install.sh
-  shasum -a 256 cursor-agent-install.sh   # Linux: sha256sum cursor-agent-install.sh
-  bash cursor-agent-install.sh
+  curl -fsS https://x.ai/cli/unified/install.sh -o grok-install.sh
+  shasum -a 256 grok-install.sh   # Linux: sha256sum grok-install.sh
+  bash grok-install.sh
   ```
 
 ## For developers
