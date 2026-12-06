@@ -8,11 +8,7 @@ from pathlib import Path
 
 from docx import Document
 
-from essay_writer.late_chain import (
-    _pack_from_docx,
-    _reference_lines_from_docx,
-    _source_for_reference_line,
-)
+from essay_writer.late_chain import _reference_lines_from_docx
 from essay_writer.word import read_citation_fields
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,9 +33,7 @@ def _word_section(markdown: str) -> str:
 
 def test_google_docs_saved_fixture_drops_field_and_lists_plain_citation() -> None:
     """Google Docs download drops the hidden field and lists the visible citation without guessing."""
-    assert callable(_pack_from_docx)
     assert callable(_reference_lines_from_docx)
-    assert callable(_source_for_reference_line)
 
     digest = hashlib.sha256(GDOCS_SAVED.read_bytes()).hexdigest()
     assert digest == EXPECTED_SHA256

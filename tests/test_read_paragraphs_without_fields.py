@@ -11,9 +11,7 @@ from helpers import ESSAY, open_sequence
 from essay_writer import late_chain
 from essay_writer.late_chain import (
     _load_stage10_pack,
-    _pack_from_docx,
     _reference_lines_from_docx,
-    _source_for_reference_line,
 )
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.records import write_json
@@ -47,7 +45,7 @@ def _stage_docx_path(seq: str) -> Path:
 
 
 def test_load_stage10_pack_reads_no_field_docx_as_paragraphs_without_pack_from_docx(
-    workspace: Path, monkeypatch
+    workspace: Path,
 ) -> None:
     """A Word file with no citation fields recovers via read_paragraphs without _pack_from_docx."""
     _write_brief()
@@ -82,11 +80,6 @@ def test_load_stage10_pack_reads_no_field_docx_as_paragraphs_without_pack_from_d
     source_path = _stage_docx_path(seq)
     doc.save(str(source_path))
 
-    def _forbid_old_reader(*_args: object, **_kwargs: object) -> None:
-        raise AssertionError("_load_stage10_pack must not call _pack_from_docx")
-
-    monkeypatch.setattr(late_chain, "_pack_from_docx", _forbid_old_reader)
-
     body: dict[str, Any] = {}
     pack, pack_path, saved_pack_state, _ref_count = _load_stage10_pack(seq, source_path, body)
 
@@ -109,13 +102,11 @@ def test_load_stage10_pack_reads_no_field_docx_as_paragraphs_without_pack_from_d
     assert "(Smith, 2020)" in body["plain_citations"]
 
 
-def test_load_stage10_pack_keeps_open_conclusion_and_direct_pack_from_docx(
+def test_load_stage10_pack_keeps_open_conclusion(
     workspace: Path,
 ) -> None:
-    """An open conclusion cover sentence stays open, and direct _pack_from_docx still works."""
-    assert callable(_pack_from_docx)
+    """An open conclusion cover sentence stays open when recovered via read_paragraphs."""
     assert callable(_reference_lines_from_docx)
-    assert callable(_source_for_reference_line)
 
     _write_brief()
     seq = open_sequence(ESSAY)
@@ -154,10 +145,6 @@ def test_load_stage10_pack_keeps_open_conclusion_and_direct_pack_from_docx(
     assert pack is not None
     assert pack_path == "read_paragraphs"
     assert pack["conclusion"] == "open"
-
-    direct = _pack_from_docx(seq, source_path)
-    assert direct is not None
-    assert direct["conclusion"] == "open"
 
 
 def test_load_stage10_pack_still_uses_read_citation_fields_when_fields_exist(
@@ -243,3 +230,11 @@ def test_read_paragraphs_word_count_recovery_includes_reference_words(workspace:
     )
     assert gate_stopped is None
     assert gated is not None
+
+
+def test_dead_docx_pack_recovery_functions_are_removed() -> None:
+    """_pack_from_docx, _finish_recovered_pack, and _source_for_reference_line are gone."""
+    assert not hasattr(late_chain, "_pack_from_docx")
+    assert not hasattr(late_chain, "_finish_recovered_pack")
+    assert not hasattr(late_chain, "_source_for_reference_line")
+    assert callable(_reference_lines_from_docx)
