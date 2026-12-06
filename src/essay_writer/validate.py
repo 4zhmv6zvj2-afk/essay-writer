@@ -30,7 +30,6 @@ from essay_writer.programme import STYLE_ID
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import speak
 from essay_writer.textutil import (
-    align_in_text_cites,
     check_genre,
     citation_records,
     citation_tokens,
@@ -550,7 +549,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
     clean_sections = [
         {
             "heading": section["heading"],
-            "body": align_in_text_cites(section["body"], sources),
+            "body": section["body"],
         }
         for section in clean_sections
     ]

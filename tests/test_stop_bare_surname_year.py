@@ -12,20 +12,24 @@ from helpers import (
     write_upload,
 )
 
+import essay_writer.textutil as textutil
 from essay_writer.research import essay_research_summary
-from essay_writer.textutil import align_in_text_cites, prepare_word_citations
+from essay_writer.textutil import prepare_word_citations
 from essay_writer.validate import inspect_pack
 
 
-def test_align_in_text_cites_leaves_bare_surname_and_existing_forms_unchanged():
-    sources = [{"author": "Smith, A.", "year": "2020", "short_id": "S3"}]
-
-    assert (
-        align_in_text_cites("See (Smith).", [{"author": "Smith, A.", "year": "2020"}])
-        == "See (Smith)."
-    )
-    assert align_in_text_cites("See (Smith, 2020).", sources) == "See (Smith, 2020)."
-    assert align_in_text_cites("See [@S3].", sources) == "See [@S3]."
+def test_unused_align_in_text_cites_is_removed_and_prose_reader_remains():
+    assert not hasattr(textutil, "align_in_text_cites")
+    for name in (
+        "citation_records",
+        "citation_tokens",
+        "in_text_forms",
+        "token_allowed",
+        "prepare_word_citations",
+        "without_narrative_citations",
+        "_strip_counted_citations",
+    ):
+        assert hasattr(textutil, name), name
 
 
 def test_prepare_word_citations_and_validate_keep_bare_surname_unchanged(workspace):
