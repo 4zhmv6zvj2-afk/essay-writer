@@ -7,6 +7,8 @@ from helpers import (
     REPORT_HEADINGS,
     TOPIC,
     card_digest_for,
+    marker_pack,
+    marker_source,
     open_sequence,
     pack,
     source,
@@ -18,23 +20,25 @@ from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
 
 
-def _confirm_pipeline(workspace, essay_id=ESSAY, body=None):
+def _confirm_pipeline(workspace, essay_id=ESSAY, body=None, *, src=None):
     write_upload(workspace, essay_id=essay_id)
     seq = open_sequence(essay_id)
-    essay_research_summary(seq, TOPIC, "draft", [source(essay_id)])
+    chosen = src or marker_source(essay_id)
+    essay_research_summary(seq, TOPIC, "draft", [chosen])
     essay_research_summary(
         seq,
         TOPIC,
         "confirm",
-        [source(essay_id)],
+        [chosen],
         cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
-    payload = body or pack(essay_id)
+    payload = body or marker_pack(essay_id)
     essay_pack_validate(seq, payload, "draft")
     essay_pack_validate(seq, payload, "confirm")
     preview = essay_pack_render_word(seq, payload, "draft")
     written = essay_pack_render_word(seq, payload, "confirm")
-    path = workspace / "Essay-writer" / essay_id / "sequences" / "1" / "output" / f"{seq}.docx"
+    number = seq.rsplit("-", 1)[-1]
+    path = workspace / "Essay-writer" / essay_id / "sequences" / number / "output" / f"{seq}.docx"
     xml = zipfile.ZipFile(path).read("word/document.xml").decode("utf-8")
     return preview, written, xml, path
 
@@ -44,7 +48,9 @@ def _plain_text(xml: str) -> str:
 
 
 def test_docx_layout_preview_matches_file(workspace):
-    preview, written, xml, _path = _confirm_pipeline(workspace)
+    preview, written, xml, _path = _confirm_pipeline(
+        workspace, body=pack(conclusion="open"), src=source()
+    )
     assert written["wrote"] is True
     assert preview["wrote"] is False
     assert preview["headings"] == list(REPORT_HEADINGS)
@@ -60,7 +66,8 @@ def test_docx_layout_preview_matches_file(workspace):
     assert "Conclusion: noted" not in xml
     assert "Conclusion: open — not a settled finding" not in xml
     assert written["wrote"] is True
-    assert "The conclusion is noted." in written["next"]
+    _noted_prev, noted_written, _noted_xml, _ = _confirm_pipeline(workspace)
+    assert "The conclusion is noted." in noted_written["next"]
     assert "Student" not in xml
     assert "doi:" not in xml
     assert 'w:ascii="Arial"' in xml or "Arial" in xml
@@ -72,7 +79,7 @@ def test_docx_layout_preview_matches_file(workspace):
 
 
 def test_open_conclusion_cover_line(workspace):
-    open_pack = pack(conclusion="open")
+    open_pack = marker_pack(conclusion="open")
     preview, written, xml, _ = _confirm_pipeline(workspace, body=open_pack)
     assert open_pack["conclusion"] == "open"
     assert "Conclusion: open — not a settled finding" not in preview["cover"]

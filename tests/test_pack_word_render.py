@@ -388,6 +388,7 @@ def test_legacy_non_marker_pack_keeps_write_docx_and_omits_draft_json(
     pack = legacy_pack(
         seq,
         assessment="Individual essay",
+        conclusion="open",
         sources=[src],
         sections=[
             {

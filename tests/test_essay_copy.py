@@ -10,6 +10,7 @@ from helpers import (
     ESSAY,
     OTHER,
     TOPIC,
+    marker_pack,
     open_sequence,
     pack,
     plant_gathered_source,
@@ -232,19 +233,19 @@ def test_essay_copy_b1_student_lines_name_the_save(workspace, monkeypatch):
     assert revised["ok"] is True, revised
     assert SAY_YES in revised["next"]
     _clean(revised["next"])
-    checked = essay_pack_validate(seq, pack(), "draft")
+    checked = essay_pack_validate(seq, marker_pack(), "draft")
     assert checked["ok"] is True, checked
     assert SAY_YES in checked["next"]
     _clean(checked["next"])
-    validated = essay_pack_validate(seq, pack(), "confirm")
+    validated = essay_pack_validate(seq, marker_pack(), "confirm")
     assert validated["ok"] is True, validated
-    preview = essay_pack_render_word(seq, pack(), "draft")
+    preview = essay_pack_render_word(seq, marker_pack(), "draft")
     assert preview["ok"] is True, preview
     assert "No file has been written yet. Say yes to keep this step." in preview["next"]
     _clean(preview["next"])
-    written = essay_pack_render_word(seq, pack(), "confirm")
+    written = essay_pack_render_word(seq, marker_pack(), "confirm")
     assert written["ok"] is True, written
-    stored = essay_shelf_put(seq, pack(), "draft")
+    stored = essay_shelf_put(seq, marker_pack(), "draft")
     assert stored["ok"] is True, stored
     assert SAY_YES in stored["next"]
     _clean(stored["next"])
@@ -460,7 +461,7 @@ def test_essay_copy_r2_b2_host_sheet_names_the_flag(workspace):
         cardDigest=draft["cardDigest"],
     )
     assert saved["ok"] is True, saved
-    checked = essay_pack_validate(seq, pack(), "draft")
+    checked = essay_pack_validate(seq, marker_pack(), "draft")
     assert checked["ok"] is True, checked
     text = _flat(str(checked.get("next") or "") + " " + str(checked.get("reason") or ""))
     assert "word_count_acknowledged" not in text.casefold()

@@ -4,10 +4,10 @@ from helpers import (
     ESSAY,
     TOPIC,
     card_digest_for,
+    marker_source,
     open_sequence,
     pack,
     plant_saved_draft,
-    source,
     write_upload,
 )
 
@@ -143,9 +143,13 @@ def test_word_writes_a_possible_citation_and_refuses_a_hard_miss(workspace):
     brief.parent.mkdir(parents=True, exist_ok=True)
     brief.write_text(f"Genre: report\nQuestion: {QUESTION}\n", encoding="utf-8")
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "draft", [marker_source()])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "confirm",
+        [marker_source()],
+        cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
     constitution = f"This is a report. {QUESTION}"
     plant_saved_draft(seq, constitution)
@@ -153,7 +157,8 @@ def test_word_writes_a_possible_citation_and_refuses_a_hard_miss(workspace):
     confirmed = essay_review(seq, "6", "PASS", "confirm", constitution=constitution)
     assert confirmed["stored"] is True, confirmed
 
-    possible = pack()
+    possible = pack(conclusion="open")
+    possible["sources"] = [marker_source()]
     possible["sections"][1] = {
         "heading": possible["sections"][1]["heading"],
         "body": possible["sections"][1]["body"]

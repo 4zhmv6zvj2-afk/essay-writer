@@ -4,6 +4,7 @@ from helpers import (
     CLARIFY_OPEN,
     TOPIC,
     card_digest_for,
+    marker_pack,
     open_sequence,
     pack,
     report_sections,
@@ -42,12 +43,12 @@ def _confirm_full(workspace, clarify=CLARIFY_OPEN):
 
 def test_noted_without_supporting_excerpt_is_refused(workspace):
     seq = _confirm_summary(workspace)
-    unsupported = pack(
+    unsupported = marker_pack(
         sections=report_sections(
-            "Flows will keep rising (Smith, 2020).",
-            "The named supply chain is in scope (Smith, 2020).",
-            "Flows will keep rising through the chain (Smith, 2020).",
-            "I am 95% sure flows will keep rising (Smith, 2020).",
+            "Flows will keep rising [@S1].",
+            "The named supply chain is in scope [@S1].",
+            "Flows will keep rising through the chain [@S1].",
+            "I am 95% sure flows will keep rising [@S1].",
         ),
         conclusion="noted",
     )

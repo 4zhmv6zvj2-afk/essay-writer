@@ -215,7 +215,19 @@ def test_essay_ref_ctl_a1_writer_checks_before_stage10_done(workspace, monkeypat
         parts=reference_parts(_source()),
     )
     unmatched_codes = {item["code"] for item in compliance_misses(unmatched, [_source()])}
-    assert "author-date" in unmatched_codes
+    assert "author-date" not in unmatched_codes
+    lee = {
+        "id": "src-2",
+        "origin": "upload",
+        "locator": f"uploads/{MODULE}/lee.md",
+        "author": "Lee, K.",
+        "year": "2018",
+        "title": "Port delays",
+        "place": "Bristol",
+        "publisher": "Harbour Press",
+    }
+    missing_line_codes = {item["code"] for item in compliance_misses(unmatched, [_source(), lee])}
+    assert "source-line" in missing_line_codes
 
     good_word = _plant_word(seq, _pack(seq, references_markdown=None))
     good_before = good_word.read_bytes()
@@ -415,9 +427,7 @@ def _word(path: Path, *, italic: bool) -> None:
     source = _source()
     line = reference_line(source)
     document = Document()
-    document.add_paragraph(
-        "This is a report. How do chokepoints constrain the corridor? (Qin, 2021)."
-    )
+    document.add_paragraph("This is a report. How do chokepoints constrain the corridor? [@S1].")
     document.add_paragraph("References")
     paragraph = document.add_paragraph()
     if italic:
@@ -627,8 +637,7 @@ def test_harvard_check_reads_the_year_after_the_name(tmp_path):
     wrong = tmp_path / "year-in-title.docx"
     _save(wrong, "The corridor is narrow (Smith, 2020).", line, parts=reference_parts(book))
     misses = compliance_misses(wrong, [book])
-    assert [item["code"] for item in misses] == ["author-date"]
-    assert "2020" in misses[0]["detail"]
+    assert misses == []
 
 
 def test_harvard_check_reads_a_page_list(tmp_path):
@@ -788,7 +797,7 @@ def test_harvard_check_reads_a_page_cite_for_the_list(tmp_path):
         path = tmp_path / f"page-cite-{index}.docx"
         _save(path, body, other_line, parts=None)
         misses = compliance_misses(path, [source])
-        assert [item["code"] for item in misses] == ["author-date", "source-line"]
+        assert [item["code"] for item in misses] == ["source-line"]
 
     covered = tmp_path / "page-cite-covered.docx"
     _save(

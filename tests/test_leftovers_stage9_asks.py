@@ -11,7 +11,15 @@ Build covered: shared function + thin wrappers.
 import json
 
 from docx import Document
-from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, pack, source, write_upload
+from helpers import (
+    ESSAY,
+    TOPIC,
+    card_digest_for,
+    marker_pack,
+    marker_source,
+    open_sequence,
+    write_upload,
+)
 
 from essay_writer.build_office import opened_word_gate as build_gate
 from essay_writer.build_office import stage_launch
@@ -71,12 +79,16 @@ def _ready(workspace) -> str:
     )
     (folder / "mark-scheme.md").write_text(TABLE, encoding="utf-8")
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "draft", [marker_source()])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "confirm",
+        [marker_source()],
+        cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, pack(), "draft")
-    essay_pack_validate(seq, pack(), "confirm")
+    essay_pack_validate(seq, marker_pack(), "draft")
+    essay_pack_validate(seq, marker_pack(), "confirm")
     return seq
 
 
@@ -109,7 +121,7 @@ def test_ac1_stage9_checks_opened_word_not_constitution(workspace):
     assert constitution_only["stored"] is not True
     assert "eqr" not in load_state(seq)
 
-    _docx(path, [TOP + " (Smith, 2020)."])
+    _docx(path, [TOP + " [@S1]."])
     drafted = essay_review(seq, "9", "PASS", "draft", constitution="Pass.")
     assert drafted["ok"] is True, drafted
     assert WORD_SENTENCE in REVIEW_PROMPT
@@ -132,7 +144,7 @@ def test_ac2_top_band_rows_still_mark_format_and_citations_skip(workspace):
     assert "format" not in refused["reason"].casefold()
     assert "citation" not in refused["reason"].casefold()
 
-    _docx(path, [TOP + " (Smith, 2020)."])
+    _docx(path, [TOP + " [@S1]."])
     drafted = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
     assert drafted["ok"] is True, drafted
     stored = essay_review(seq, "9", "PASS", "confirm", constitution=CONSTITUTION)
@@ -159,7 +171,7 @@ def test_ac4_writer_fo_and_unlock_unchanged(workspace, monkeypatch):
     assert writer_clears_left() == 0
     seq = _ready(workspace)
     path = _submit(seq)
-    _docx(path, [TOP + " (Smith, 2020)."])
+    _docx(path, [TOP + " [@S1]."])
     before = json.dumps(load_state(seq).get("eqr"))
     refused = essay_review(seq, "9", "PASS", "confirm", seat="writer", constitution=CONSTITUTION)
     assert refused["ok"] is False

@@ -1530,11 +1530,12 @@ def test_document_band_with_silent_citation_flag_and_pack_rules(workspace: Path)
 def test_pack_validate_refuses_ungathered_hard_author_year_without_citation_list(
     workspace: Path,
 ) -> None:
-    """Shipped essay_pack_validate refuses hard ungathered author-year cites when no citation list is written."""
+    """Prose author-year text is ignored without a citation list, while ungathered markers still refuse."""
     write_upload(workspace)
     seq = open_sequence()
     src = {
         "id": "src-1",
+        "short_id": "S1",
         "origin": "upload",
         "locator": "uploads/MOD1004AA/smith.md",
         "author": "Smith, J.",
@@ -1564,34 +1565,38 @@ def test_pack_validate_refuses_ungathered_hard_author_year_without_citation_list
             "sources": [src],
         }
 
-    # Hard ungathered author-year forms must be refused via both inspect_pack and essay_pack_validate.
-    for body_text, expected_token in (
-        ("The Strait handles a large share of flows (Patel, 2019).", "patel, 2019"),
-        ("Patel et al. (2019) report steady flows through the strait.", "patel et al., 2019"),
-        ("Dr Patel (2019) describes steady flows through the strait.", "dr patel, 2019"),
+    # Prose author-year spans are not treated as citations by inspect_pack or essay_pack_validate.
+    for body_text in (
+        "The Strait handles a large share of flows (Patel, 2019).",
+        "Patel et al. (2019) report steady flows through the strait.",
+        "Dr Patel (2019) describes steady flows through the strait.",
     ):
         inspected = inspect_pack(seq, _pack(body_text))
-        assert inspected["passed"] is False, (body_text, inspected)
-        invent_blockers = [b for b in inspected["blockers"] if b["code"] == "invent-forbid"]
-        assert invent_blockers, (body_text, inspected["blockers"])
-        assert expected_token in invent_blockers[0]["reason"]
+        assert inspected["passed"] is True, (body_text, inspected)
+        assert not [b for b in inspected["blockers"] if b["code"] == "invent-forbid"]
 
         validated = essay_pack_validate(seq, _pack(body_text), "draft")
-        assert validated["ok"] is False, (body_text, validated)
-        assert validated["passed"] is False, (body_text, validated)
-        assert validated["refused"] == "invent-forbid", (body_text, validated)
-        assert validated["invent_forbid"] == "refuse", (body_text, validated)
-        assert expected_token in validated["reason"], (body_text, validated)
+        assert validated["ok"] is True, (body_text, validated)
+        assert validated["passed"] is True, (body_text, validated)
 
-    # Soft lone-name narrative mention is not hard-refused, and gathered Smith (2020) passes and counts as used.
-    soft_and_gathered = (
-        "The Strait handles a large share of flows (Smith, 2020). Patel (2019) notes one corridor."
+    # An ungathered marker is still refused, and a gathered marker passes without unused-source.
+    bad_marker = inspect_pack(seq, _pack("The Strait handles a large share of flows [@S99]."))
+    assert bad_marker["passed"] is False, bad_marker
+    assert any(b["code"] == "invent-forbid" for b in bad_marker["blockers"])
+    bad_validated = essay_pack_validate(
+        seq, _pack("The Strait handles a large share of flows [@S99]."), "draft"
     )
-    inspected_ok = inspect_pack(seq, _pack(soft_and_gathered))
+    assert bad_validated["ok"] is False
+    assert bad_validated["refused"] == "invent-forbid"
+
+    gathered_marker = (
+        "The Strait handles a large share of flows [@S1]. Patel (2019) notes one corridor."
+    )
+    inspected_ok = inspect_pack(seq, _pack(gathered_marker))
     assert inspected_ok["passed"] is True, inspected_ok
     assert not any(n["code"] == "unused-source" for n in inspected_ok["notes"]), inspected_ok[
         "notes"
     ]
-    validated_ok = essay_pack_validate(seq, _pack(soft_and_gathered), "draft")
+    validated_ok = essay_pack_validate(seq, _pack(gathered_marker), "draft")
     assert validated_ok["ok"] is True, validated_ok
     assert validated_ok["passed"] is True, validated_ok

@@ -287,7 +287,7 @@ def test_annotation_page_range_with_an_em_dash_is_checked():
 
 
 def test_annotation_reads_a_page_cite():
-    """A page-bearing cite for another author is not gathered for this source."""
+    """Prose author-year citations do not fail prose_issues while printed pages still check."""
     source = {"author": "Qin, Y.", "year": "2021"}
     gathered = "The paper maps stakeholders for one corridor decision on page 4."
     prose = (
@@ -295,7 +295,7 @@ def test_annotation_reads_a_page_cite():
         "The paper explains the strait and the corridor decision."
     )
     issues = prose_issues("src-1 annotation", source, gathered, prose, annotation=True)
-    assert any("jones, 2021" in item["reason"].casefold() for item in issues)
+    assert issues == []
 
 
 def test_ac5_stage4a_confirm_ships_annotation_docx(workspace, monkeypatch, tmp_path):

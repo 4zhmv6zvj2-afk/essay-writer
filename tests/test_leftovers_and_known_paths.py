@@ -10,6 +10,7 @@ from helpers import (
     TOPIC,
     card_digest_for,
     confirm_download_words,
+    marker_pack,
     open_sequence,
     pack,
     plant_gathered_source,
@@ -175,7 +176,7 @@ def test_leftover_door_fetches_stored_addresses_only(workspace, monkeypatch):
 def test_section_budgets_block_before_word_and_are_not_invented(workspace):
     assert section_budgets("Write about corridors.\n") == []
     seq = _ready(workspace, BUDGETS)
-    body = pack()
+    body = marker_pack()
     draft = essay_pack_validate(seq, body, "draft")
     assert "section-budget" in _codes(draft["blockers"])
     assert draft["passed"] is False
@@ -191,7 +192,7 @@ def test_section_budgets_block_before_word_and_are_not_invented(workspace):
     target = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output" / f"{seq}.docx"
     assert not target.exists()
 
-    acked = pack(section_words_acknowledged=True)
+    acked = marker_pack(section_words_acknowledged=True)
     noted = essay_pack_validate(seq, acked, "draft")
     assert "section-budget" not in _codes(noted["blockers"])
     assert "section-budget" in _codes(noted["notes"])
@@ -217,7 +218,7 @@ def test_brief_contradiction_is_shown_before_word(workspace):
 
 def test_simulation_events_are_noticed_and_not_invented(workspace):
     seq = _ready(workspace, SIMULATION)
-    noticed = pack()
+    noticed = marker_pack()
     draft = essay_pack_validate(seq, noticed, "draft")
     assert draft["simulation_events"]["noticed"] is True
     assert "simulation-events" in _codes(draft["blockers"])
@@ -226,18 +227,18 @@ def test_simulation_events_are_noticed_and_not_invented(workspace):
     assert preview["wrote"] is False
     assert preview["simulation_events"]["noticed"] is True
 
-    copied = pack()
+    copied = marker_pack()
     copied["sections"] = list(copied["sections"])
     copied["sections"][0] = {
         "heading": "Introduction",
-        "body": "The module names simulation events. The corridor depends on a narrow strait (Smith, 2020).",
+        "body": "The module names simulation events. The corridor depends on a narrow strait [@S1].",
     }
     copied["simulation_acknowledged"] = True
     allowed = essay_pack_validate(seq, copied, "draft")
     assert "invent-forbid" not in _codes(allowed["blockers"])
     assert "simulation-events" in _codes(allowed["notes"])
 
-    invented = pack(simulation_acknowledged=True)
+    invented = marker_pack(simulation_acknowledged=True)
     invented["sections"] = list(invented["sections"])
     invented["sections"][0] = {
         "heading": "Introduction",
@@ -334,7 +335,7 @@ def test_repo_save_is_refused_on_write_doors(workspace, monkeypatch):
 
 def test_decorative_citation_fails_validate_and_gate_7(workspace):
     seq = _ready(workspace)
-    body = pack()
+    body = pack(conclusion="open")
     body["sections"] = list(body["sections"])
     body["sections"][0] = {
         "heading": "Introduction",

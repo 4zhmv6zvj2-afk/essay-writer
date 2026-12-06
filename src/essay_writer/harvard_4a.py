@@ -14,10 +14,7 @@ from typing import Any
 from essay_writer.cite_open import page_span_printed, page_value_kind, printed_pages_for
 from essay_writer.textutil import (
     bare_surname,
-    citation_tokens,
     family_name,
-    in_text_forms,
-    token_allowed,
 )
 
 JOURNAL_SHAPE = (
@@ -460,22 +457,6 @@ def prose_issues(
                     "reason": (
                         f"{label} quotes text that is not an exact span of the gathered file. "
                         "Leave the quotation out."
-                    ),
-                }
-            )
-    author = _clean(source.get("author"))
-    year = _clean(source.get("year"))
-    forms = in_text_forms(author, year) if author and year else set()
-    from essay_writer.word_references import readable_cite_text
-
-    for token in citation_tokens(readable_cite_text(prose)):
-        if not token_allowed(token, forms):
-            issues.append(
-                {
-                    "code": "invent-forbid",
-                    "reason": (
-                        f"{label} cites {token}, which was not gathered for this source. "
-                        "Do not invent the citation."
                     ),
                 }
             )

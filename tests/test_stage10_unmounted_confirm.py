@@ -12,6 +12,7 @@ from docx import Document
 from helpers import (
     ESSAY,
     mac_handoff_sequence_dir,
+    marker_source,
     open_sequence,
     picked,
     plant_gathered_source,
@@ -34,7 +35,7 @@ from essay_writer.state import load_state, save_state
 from essay_writer.textutil import count_words, reference_line
 from essay_writer.validate import essay_pack_validate
 
-DRAFT = "The corridor depends on a narrow strait (Smith, 2020)."
+DRAFT = "The corridor depends on a narrow strait [@S1]."
 DRAFT_REFERENCE = "Smith, J. (2020) 'Chokepoints and crude'."
 # The host sets this field on a pack. Student next and reason never name it.
 _ACCEPTED = "word_count_acknowledged"
@@ -109,7 +110,7 @@ def _host_validate(seq: str, body: str, *, accepted: bool) -> None:
     """The host sends the pack through essay.pack.validate. The door does not set the flag."""
     write_upload(workspace_root(), ESSAY)
     pack = _host_pack(seq, body, accepted=accepted)
-    pack["sources"] = [source(ESSAY)]
+    pack["sources"] = [marker_source(ESSAY)]
     drafted = essay_pack_validate(seq, pack, "draft")
     assert drafted.get("ok") is True, drafted
     stored = essay_pack_validate(seq, pack, "confirm")
@@ -121,7 +122,7 @@ def _host_validate(seq: str, body: str, *, accepted: bool) -> None:
 def _host_validate_unstored(seq: str, body: str, *, accepted: bool) -> None:
     """The host sends the pack, and another gate keeps that validate from storing."""
     pack = _host_pack(seq, body, accepted=accepted)
-    pack["sources"] = [source(ESSAY)]
+    pack["sources"] = [marker_source(ESSAY)]
     checked = essay_pack_validate(seq, pack, "draft")
     assert checked.get("ok") is False, checked
     assert checked.get("stored") is not True, checked

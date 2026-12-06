@@ -77,8 +77,8 @@ def _references_body(path: Path) -> list[str]:
 
 
 def _report_pack(seq: str) -> dict:
-    cite_hasan = "(Hasan and Sarker, 2023)"
-    cite_imma = "(Immadisetty, 2022)"
+    cite_hasan = "[@S1]"
+    cite_imma = "[@S2]"
     body = pack(seq)
     body["assessment"] = ASSIGNMENT
     body["sections"] = report_sections(
@@ -90,6 +90,7 @@ def _report_pack(seq: str) -> dict:
     body["sources"] = [
         {
             "id": "src-hasan",
+            "short_id": "S1",
             "origin": "upload",
             "locator": f"uploads/{MODULE}/hasan.md",
             "author": "Hasan and Sarker",
@@ -99,6 +100,7 @@ def _report_pack(seq: str) -> dict:
         },
         {
             "id": "src-imma",
+            "short_id": "S2",
             "origin": "upload",
             "locator": f"uploads/{MODULE}/immadisetty.md",
             "author": "Immadisetty",

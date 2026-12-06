@@ -5,9 +5,9 @@ from helpers import (
     ESSAY,
     TOPIC,
     card_digest_for,
+    marker_pack,
+    marker_source,
     open_sequence,
-    pack,
-    source,
     write_upload,
 )
 
@@ -18,9 +18,13 @@ from essay_writer.word import essay_pack_render_word
 
 
 def _research(seq):
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "draft", [marker_source()])
     confirmed = essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "confirm",
+        [marker_source()],
+        cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
     assert confirmed["stored"] is True
     return confirmed
@@ -31,12 +35,12 @@ def test_render_without_confirm_writes_nothing(workspace):
     seq = open_sequence()
     _research(seq)
     target = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output" / f"{seq}.docx"
-    missing = essay_pack_render_word(seq, pack(), None)
+    missing = essay_pack_render_word(seq, marker_pack(), None)
     assert missing["refused"] == "confirm"
     assert missing["wrote"] is False
-    draft = essay_pack_render_word(seq, pack(), "draft")
+    draft = essay_pack_render_word(seq, marker_pack(), "draft")
     assert draft["wrote"] is False
-    silent = essay_pack_render_word(seq, pack(), "confirm")
+    silent = essay_pack_render_word(seq, marker_pack(), "confirm")
     # draft then confirm of a pack that was not validate-confirmed must not write
     assert silent["wrote"] is False
     assert not target.exists()
@@ -46,9 +50,9 @@ def test_confirm_without_draft_is_refused(workspace):
     write_upload(workspace)
     seq = open_sequence()
     _research(seq)
-    essay_pack_validate(seq, pack(), "draft")
-    essay_pack_validate(seq, pack(), "confirm")
-    result = essay_pack_render_word(seq, pack(), "confirm")
+    essay_pack_validate(seq, marker_pack(), "draft")
+    essay_pack_validate(seq, marker_pack(), "confirm")
+    result = essay_pack_render_word(seq, marker_pack(), "confirm")
     assert result["refused"] == "confirm"
     assert result["wrote"] is False
 
@@ -57,8 +61,8 @@ def test_changed_pack_needs_a_fresh_draft(workspace):
     write_upload(workspace)
     seq = open_sequence()
     _research(seq)
-    original = pack()
-    changed = pack(title="A different title")
+    original = marker_pack()
+    changed = marker_pack(title="A different title")
     essay_pack_validate(seq, original, "draft")
     moved = essay_pack_validate(seq, changed, "confirm")
     assert moved["refused"] == "confirm"
@@ -93,10 +97,14 @@ def test_full_research_does_not_assume_leave_open(workspace):
 def test_file_change_after_draft_blocks_confirm(workspace):
     path = write_upload(workspace)
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "draft", [marker_source()])
     path.write_text(path.read_text(encoding="utf-8") + "\nA later sentence.\n", encoding="utf-8")
     result = essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "confirm",
+        [marker_source()],
+        cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
     assert result["ok"] is False
     assert result["refused"] == "confirm"
@@ -107,7 +115,7 @@ def test_noted_conclusion_without_evidence_is_refused(workspace):
     write_upload(workspace)
     seq = open_sequence()
     _research(seq)
-    bare = pack(sections=[{"heading": "Introduction", "body": "The corridor is exposed."}])
+    bare = marker_pack(sections=[{"heading": "Introduction", "body": "The corridor is exposed."}])
     result = essay_pack_validate(seq, bare, "draft")
     assert result["passed"] is False
     assert any(item["code"] == "invent-forbid" for item in result["blockers"])
@@ -118,7 +126,7 @@ def test_open_conclusion_can_stand_without_a_citation(workspace):
     seq = open_sequence()
     _research(seq)
     # Research confirmed the source, but the pack does not cite it and stays open.
-    open_pack = pack(
+    open_pack = marker_pack(
         conclusion="open",
         sections=[{"heading": "Introduction", "body": "The corridor is exposed."}],
         sources=[],
@@ -132,7 +140,7 @@ def test_missing_conclusion_is_not_chosen_by_the_door(workspace):
     write_upload(workspace)
     seq = open_sequence()
     _research(seq)
-    body = pack()
+    body = marker_pack()
     del body["conclusion"]
     result = essay_pack_validate(seq, body, "draft")
     assert result["passed"] is False
@@ -149,7 +157,15 @@ def test_revise_does_not_write_word(workspace):
     done = essay_revise(seq, "Tighten the opening. Do not add sources.", "confirm")
     assert done["stored"] is True
     assert done["wrote"] is False
-    invented = essay_revise(seq, "Cite (Patel, 2019) as well.", "draft")
+    invented = essay_revise(
+        seq,
+        "Cite [@S99] as well.",
+        "draft",
+        pack=marker_pack(
+            conclusion="open",
+            sections=[{"heading": "Introduction", "body": "The corridor is exposed [@S99]."}],
+        ),
+    )
     assert invented["refused"] == "invent-forbid"
     assert not list((workspace / "Essay-writer" / ESSAY).glob("output/*.docx"))
 

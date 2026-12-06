@@ -29,7 +29,6 @@ from helpers import (
 )
 
 from essay_writer import build_office, cursor_office
-from essay_writer import validate as validate_mod
 from essay_writer.build_office import opened_word_gate as build_opened
 from essay_writer.build_office import stage_launch
 from essay_writer.cursor_office import cursor_stage_launch
@@ -206,8 +205,7 @@ def test_ac1_leading_transition_is_not_the_author(workspace):
 
 
 def test_ac2_sibling_cite_sites_share_citation_tokens(workspace):
-    """AC2. Pack validate and Word cite gaps call the same citation_tokens."""
-    assert validate_mod.citation_tokens is citation_tokens
+    """AC2. Word cite gaps still read citation_tokens (no drift)."""
     gaps_src = inspect.getsource(cite_reference_gaps)
     assert "citation_tokens(" in gaps_src
     assert "def citation_tokens" not in gaps_src
@@ -320,6 +318,7 @@ def test_ac4_stage6_to_stage10_word_journey_smoke(workspace, monkeypatch):
     validated = essay_pack_validate(seq, gathered, "draft")
     assert validated["ok"] is True, validated
 
+    saved_yulius = dict(yulius, short_id="S1")
     saved = {
         "essay_id": seq,
         "title": "Corridor flows",
@@ -327,8 +326,14 @@ def test_ac4_stage6_to_stage10_word_journey_smoke(workspace, monkeypatch):
         "referencing": "harvard",
         "conclusion": "open",
         "references_markdown": SAVED_LINE,
-        "sections": gathered["sections"],
-        "sources": [yulius],
+        "sections": [
+            {
+                "heading": section["heading"],
+                "body": section["body"].replace("Similarly, Yulius (2024)", "[@S1]"),
+            }
+            for section in gathered["sections"]
+        ],
+        "sources": [saved_yulius],
     }
     state = load_state(seq)
     state["saved_pack"] = saved

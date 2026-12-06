@@ -15,19 +15,9 @@ from essay_writer.known_paths import guard_write_door
 from essay_writer.paths import sequence_write_error, work_dir
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import say
-from essay_writer.textutil import citation_tokens, in_text_forms, token_allowed
-from essay_writer.validate import inspect_pack, research_index
+from essay_writer.validate import inspect_pack
 
 TOOL = "essay.revise"
-
-
-def _forms(state: dict[str, object]) -> set[str]:
-    allowed, _digests = research_index(state)
-    forms: set[str] = set()
-    for source in allowed.values():
-        if source.get("author") and source.get("year"):
-            forms |= in_text_forms(str(source["author"]), str(source["year"]))
-    return forms
 
 
 @guard_damaged_records
@@ -94,14 +84,6 @@ def essay_revise(
             if saved_sources:
                 extra["saved_sources"] = saved_sources
             return refuse(pack_issue.code, pack_issue.reason, **extra)
-    forms = _forms(state)
-    invented = [token for token in citation_tokens(message) if not token_allowed(token, forms)]
-    if invented:
-        return refuse(
-            "invent-forbid",
-            f"The revision cites {invented[0]!r}, which was not gathered. Omit it.",
-            invent_forbid="refuse",
-        )
     note = message.strip()
     # A revision note can carry the ask for shorter citations. The limit is
     # kept on the sequence, and a proposed draft is cut to it here.
@@ -119,19 +101,6 @@ def essay_revise(
                 short_report["cut"] = list(short_report.get("cut") or []) + cut
                 short_report["applied"] = True
     cite_report = None
-    if citation_tokens(note):
-        from essay_writer.specialists.writer import land_body_cites
-
-        cite_report = land_body_cites(essay_id, "revise", note)
-        note = cite_report["text"]
-        if not note.strip():
-            reason = cite_report.get("ask") or "That paper was not added."
-            return refuse(
-                "citation",
-                str(reason),
-                cite_held=cite_report.get("held") or [],
-                cite_ask=cite_report.get("ask"),
-            )
     report = None
     if pack is not None:
         report = inspect_pack(essay_id, pack)

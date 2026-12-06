@@ -2,7 +2,14 @@
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
-from helpers import ESSAY, card_digest_for, open_sequence, pack, source, write_upload
+from helpers import (
+    ESSAY,
+    card_digest_for,
+    open_sequence,
+    pack,
+    source,
+    write_upload,
+)
 
 from essay_writer.paths import essay_dir
 from essay_writer.research import essay_research_summary
@@ -27,7 +34,7 @@ def _write(workspace, body=None, essay_id=ESSAY):
         [source(essay_id)],
         cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
-    payload = body or pack(essay_id)
+    payload = body or pack(essay_id, conclusion="open")
     essay_pack_validate(seq, payload, "draft")
     essay_pack_validate(seq, payload, "confirm")
     essay_pack_render_word(seq, payload, "draft")
@@ -37,7 +44,7 @@ def _write(workspace, body=None, essay_id=ESSAY):
 
 
 def test_body_is_left_aligned_and_hashes_become_headings(workspace):
-    payload = pack()
+    payload = pack(conclusion="open")
     payload["sections"][1]["heading"] = "## Supply chain context"
     payload["sections"][1]["body"] = (
         "One named supply chain on the corridor is in scope for this report (Smith, 2020).\n"

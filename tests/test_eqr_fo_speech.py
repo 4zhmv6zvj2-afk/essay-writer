@@ -9,7 +9,15 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, pack, source, write_upload
+from helpers import (
+    ESSAY,
+    TOPIC,
+    card_digest_for,
+    marker_pack,
+    marker_source,
+    open_sequence,
+    write_upload,
+)
 
 from essay_writer.research import essay_research_summary
 from essay_writer.shells import front_office_call
@@ -40,12 +48,16 @@ def _ready(workspace) -> str:
         encoding="utf-8",
     )
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "draft", [marker_source()])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "confirm",
+        [marker_source()],
+        cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, pack(), "draft")
-    essay_pack_validate(seq, pack(), "confirm")
+    essay_pack_validate(seq, marker_pack(), "draft")
+    essay_pack_validate(seq, marker_pack(), "confirm")
     return seq
 
 
@@ -57,7 +69,7 @@ def test_ac1_first_eqr_fo_speech_names_separate_specialist_review(workspace):
         "essay.pack.render_word",
         {
             "essay_id": seq,
-            "pack": pack(),
+            "pack": marker_pack(),
             "confirmPhase": "draft",
             "stage": "6",
         },
@@ -76,7 +88,7 @@ def test_ac2_first_eqr_fo_speech_has_no_phantom_stage_confirm(workspace):
         "essay.pack.render_word",
         {
             "essay_id": seq,
-            "pack": pack(),
+            "pack": marker_pack(),
             "confirmPhase": "draft",
             "stage": "6",
         },
@@ -114,7 +126,7 @@ def test_first_eqr_intro_is_spoken_only_once_per_workspace(workspace):
     seq = _ready(workspace)
     args = {
         "essay_id": seq,
-        "pack": pack(),
+        "pack": marker_pack(),
         "confirmPhase": "draft",
         "stage": "6",
     }

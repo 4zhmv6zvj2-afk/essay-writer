@@ -67,6 +67,19 @@ ROW_SENTENCE = (
 )
 
 
+def _pack() -> dict:
+    body = pack()
+    body["sources"] = [dict(body["sources"][0], short_id="S1")]
+    body["sections"] = [
+        {
+            "heading": section["heading"],
+            "body": section["body"].replace("(Smith, 2020)", "[@S1]"),
+        }
+        for section in body["sections"]
+    ]
+    return body
+
+
 def _ready(workspace) -> str:
     write_upload(workspace)
     folder = workspace / "Essay-writer" / ESSAY
@@ -77,12 +90,13 @@ def _ready(workspace) -> str:
     )
     (folder / "mark-scheme.md").write_text(TABLE, encoding="utf-8")
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    row = dict(source(), short_id="S1")
+    essay_research_summary(seq, TOPIC, "draft", [row])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "confirm", [row], cardDigest=card_digest_for(seq, "essay.research.summary")
     )
-    essay_pack_validate(seq, pack(), "draft")
-    essay_pack_validate(seq, pack(), "confirm")
+    essay_pack_validate(seq, _pack(), "draft")
+    essay_pack_validate(seq, _pack(), "confirm")
     return seq
 
 
@@ -224,7 +238,7 @@ def test_stage9_pass_needs_the_top_band_and_citations_still_unlock(workspace, mo
     held = submit_pass_unlocked(seq)
     assert held["unlocked"] is False
     assert held["reason"] == "missing"
-    word_pack = pack()
+    word_pack = _pack()
     word_pack["assessment"] = "Individual report. Band 70-100."
     essay_pack_validate(seq, word_pack, "draft")
     essay_pack_validate(seq, word_pack, "confirm")
@@ -237,7 +251,7 @@ def test_stage9_pass_needs_the_top_band_and_citations_still_unlock(workspace, mo
     assert blocked["refused"] == "eqr"
     assert blocked["submit_pass"] == "missing"
 
-    _docx(path, [TOP + " (Smith, 2020)."])
+    _docx(path, [TOP + " [@S1]."])
     drafted = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
     assert drafted["ok"] is True, drafted
     stored = essay_review(seq, "9", "PASS", "confirm", constitution=CONSTITUTION)
@@ -257,7 +271,7 @@ def test_stage9_pass_needs_the_top_band_and_citations_still_unlock(workspace, mo
     assert "Not met." not in stored["findings"]
     assert submit_pass_unlocked(seq)["unlocked"] is True
 
-    _docx(path, [TOP + " (Smith, 2020). Revised."])
+    _docx(path, [TOP + " [@S1]. Revised."])
     stale = submit_pass_unlocked(seq)
     assert stale["unlocked"] is False
     assert stale["reason"] == "stale"
@@ -274,7 +288,7 @@ def test_stage9_pass_needs_the_top_band_and_citations_still_unlock(workspace, mo
     assert stop["reason"] == "stale"
     monkeypatch.setattr("essay_writer.specialists.eqr.mark_top_band_rows", real_mark)
 
-    _docx(path, [TOP + " (Smith, 2020)."])
+    _docx(path, [TOP + " [@S1]."])
     stored_again = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
     assert stored_again["ok"] is True, stored_again
     saved = essay_review(seq, "9", "PASS", "confirm", constitution=CONSTITUTION)
@@ -336,7 +350,7 @@ def test_writer_and_front_office_do_not_mark(workspace, monkeypatch):
     assert writer_clears_left() == 0
     seq = _ready(workspace)
     path = _submit(seq)
-    _docx(path, [TOP + " (Smith, 2020)."])
+    _docx(path, [TOP + " [@S1]."])
     before = json.dumps(load_state(seq).get("eqr"))
     refused = essay_review(seq, "9", "PASS", "confirm", seat="writer", constitution=CONSTITUTION)
     assert refused["ok"] is False
