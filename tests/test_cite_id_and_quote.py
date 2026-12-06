@@ -189,7 +189,7 @@ def test_an_in_text_citation_uses_the_stored_short_form(workspace):
     fitted = apply_body_cites(seq, "5", text)
     assert KEITH_SHORT in fitted["text"]
     assert "10.1371_journal.pone.0340369" not in fitted["text"]
-    assert "Keith and others" not in fitted["text"]
+    assert "(Keith and others, 2026)" in fitted["text"]
     assert "(Keith, 1999)" in fitted["text"]
     assert fitted["held"] == []
     marker_miss = apply_body_cites(seq, "5", "A made-up marker [@S99] is not this paper.")

@@ -353,7 +353,7 @@ def _retells_one_paper(body: str, by_paper: dict[str, str]) -> str | None:
         note = _plain_prose(markdown)
         if len(note) < 80:
             continue
-        if note in prose:
+        if note in prose or _copy_overlap(note, prose) >= 0.8:
             return paper_id
         if prose in note and len(prose) >= int(len(note) * 0.8):
             return paper_id
