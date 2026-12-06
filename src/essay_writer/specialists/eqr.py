@@ -48,6 +48,31 @@ def finished_word_path(essay_id: str):
     return work_dir(essay_id) / "output" / f"{essay_id}.docx"
 
 
+def _has_citation_fields(document) -> bool:
+    """True when any paragraph carries a Word CITATION field."""
+    from docx.oxml.ns import qn
+
+    for paragraph in document.paragraphs:
+        in_field = False
+        instr: list[str] = []
+        for run in paragraph._p.findall(qn("w:r")):
+            fc = run.find(qn("w:fldChar"))
+            if fc is not None:
+                kind = fc.get(qn("w:fldCharType"))
+                if kind == "begin":
+                    in_field = True
+                    instr = []
+                elif kind in {"separate", "end"}:
+                    if in_field and "CITATION" in "".join(instr):
+                        return True
+                    in_field = False
+            elif in_field:
+                el = run.find(qn("w:instrText"))
+                if el is not None and el.text:
+                    instr.append(el.text)
+    return False
+
+
 def _read_docx(path) -> dict[str, Any]:
     """Open one Word file. A missing file is not invented."""
     import hashlib
@@ -64,6 +89,7 @@ def _read_docx(path) -> dict[str, Any]:
             "sha256": None,
             "excerpt": "",
             "unreadable": False,
+            "has_citation_fields": False,
         }
     try:
         from docx import Document
@@ -72,6 +98,7 @@ def _read_docx(path) -> dict[str, Any]:
         texts = [
             paragraph.text.strip() for paragraph in document.paragraphs if paragraph.text.strip()
         ]
+        has_fields = _has_citation_fields(document)
     except (OSError, ValueError, KeyError, BadZipFile, PackageNotFoundError):
         return {
             "exists": True,
@@ -81,6 +108,7 @@ def _read_docx(path) -> dict[str, Any]:
             "sha256": None,
             "excerpt": "",
             "unreadable": True,
+            "has_citation_fields": False,
         }
     return {
         "exists": True,
@@ -90,6 +118,7 @@ def _read_docx(path) -> dict[str, Any]:
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
         "excerpt": texts[0][:240] if texts else "",
         "unreadable": False,
+        "has_citation_fields": has_fields,
     }
 
 
@@ -106,6 +135,7 @@ def open_finished_word(essay_id: str, *, documents=None) -> dict[str, Any]:
         "excerpt": "",
         "places": [],
         "copies": [],
+        "has_citation_fields": False,
     }
     copies = finished_word_copies(essay_id, documents=documents)
     if not copies:
@@ -124,6 +154,7 @@ def open_finished_word(essay_id: str, *, documents=None) -> dict[str, Any]:
                 "unreadable": True,
                 "places": [],
                 "copies": [],
+                "has_citation_fields": False,
             }
         if not read.get("opened"):
             continue
@@ -135,6 +166,7 @@ def open_finished_word(essay_id: str, *, documents=None) -> dict[str, Any]:
                 "paragraphs": read["paragraphs"],
                 "sha256": read["sha256"],
                 "excerpt": read["excerpt"],
+                "has_citation_fields": bool(read.get("has_citation_fields")),
             }
         )
     if not opened_copies:
@@ -150,6 +182,7 @@ def open_finished_word(essay_id: str, *, documents=None) -> dict[str, Any]:
         "unreadable": False,
         "places": [item["place"] for item in opened_copies],
         "copies": opened_copies,
+        "has_citation_fields": any(bool(item.get("has_citation_fields")) for item in opened_copies),
     }
 
 

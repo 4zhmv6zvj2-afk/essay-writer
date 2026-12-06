@@ -35,7 +35,6 @@ _LIMIT = re.compile(
 )
 _ONE = re.compile(r"(?i)\b(?:1|one|single)\b")
 _TWO = re.compile(r"(?i)\b(?:2|two)\b")
-_SENTENCE = re.compile(r"(?<=[.!?])\s+")
 _QUOTED = re.compile(r"[\"“”]")
 _HEADING = re.compile(r"^\s*#{1,6}\s")
 DEFAULT_LIMIT = 2
@@ -95,7 +94,11 @@ def parse_limit(text: str | None) -> int | None:
 
 def _pairs(sentence: str) -> list[str]:
     from essay_writer.cite_fit import cited_pairs
+    from essay_writer.writer_markers import marker_ids
 
+    ids = marker_ids(sentence)
+    if ids:
+        return [f"@{ident}" for ident in ids]
     return cited_pairs(sentence)
 
 
@@ -125,11 +128,13 @@ def shorten(text: str, limit: int = DEFAULT_LIMIT) -> tuple[str, dict[str, Any]]
     written = 0
     kept_count = 0
     paragraphs: list[str] = []
+    from essay_writer.textutil import sentences as split_sentences
+
     for paragraph in text.split("\n"):
         if not paragraph.strip() or _HEADING.match(paragraph):
             paragraphs.append(paragraph)
             continue
-        sentences = [part for part in _SENTENCE.split(paragraph) if part.strip()]
+        sentences = [part for part in split_sentences(paragraph) if part.strip()]
         written += len(sentences)
         seen: dict[str, int] = {}
         kept: list[str] = []

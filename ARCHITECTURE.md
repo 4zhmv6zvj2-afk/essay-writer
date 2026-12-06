@@ -163,6 +163,7 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `vision.py`
 - `word.py`
 - `word_references.py`
+- `writer_markers.py`
 - `writing_basics.py`
 
 ## Sources

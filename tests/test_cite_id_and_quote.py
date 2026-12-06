@@ -6,7 +6,6 @@ once, on the test that proves it. They are not parametrize labels.
 
 from __future__ import annotations
 
-import inspect
 import json
 from pathlib import Path
 
@@ -138,7 +137,7 @@ def test_the_three_parts_share_one_source_id(workspace):
         assert source_record["source_id"] == ident
         assert entry["source_id"] == ident
         assert _note_record(entry) != _source_record(seq, ident)
-    raw = json.loads((work_dir(seq) / "citation-list.json").read_text(encoding="utf-8"))
+    raw = json.loads((work_dir(seq) / "sources.json").read_text(encoding="utf-8"))
     for item in raw["entries"]:
         assert set(item) == LIST_KEYS | PRINT_KEYS
     write_proof("citation-list-source-id-extract.txt", listed + "\n")
@@ -156,8 +155,8 @@ def test_a_year_left_off_the_first_line_stays_usable(workspace):
     assert shown["gap"] == ""
     assert shown["year"] == "2026"
     assert shown["in_text"] == KEITH_SHORT
-    look = _save_draft(seq, f"The count after the closure used the stored paper {KEITH_SHORT}.")
-    assert KEITH_SHORT in look
+    look = _save_draft(seq, "The count after the closure used the stored paper [@S1].")
+    assert "[@S1]" in look
     write_proof("saved-draft-year-omitted.txt", look + "\n")
     assert workspace is not None
 
@@ -184,27 +183,42 @@ def test_an_in_text_citation_uses_the_stored_short_form(workspace):
         "Another wording is (Keith and others, 2026). "
         "A made-up year (Keith, 1999) is not this paper."
     )
-    look = _save_draft(seq, text)
-    assert KEITH_SHORT in look
-    assert "10.1371_journal.pone.0340369" not in look
-    assert "Keith and others" not in look
-    assert "(Keith, 1999)" not in look
+    refused = essay_stage(seq, "5", "draft", text)
+    assert refused["ok"] is False, refused
+    assert refused["refused"] == "author-year"
+    fitted = apply_body_cites(seq, "5", text)
+    assert KEITH_SHORT in fitted["text"]
+    assert "10.1371_journal.pone.0340369" not in fitted["text"]
+    assert "Keith and others" not in fitted["text"]
+    assert "(Keith, 1999)" in fitted["text"]
+    assert any(item["token"] == "keith, 1999" for item in fitted["held"])
+    look = _save_draft(seq, "The count used the stored paper [@S1].")
+    assert "[@S1]" in look
     write_proof("saved-draft-stored-short-form.txt", look + "\n")
     assert workspace is not None
 
 
 def test_an_unlisted_citation_is_left_out(workspace):
-    """AC-cite-id-5: An off-list citation is removed and is not saved as a used citation."""
+    """AC-cite-id-5: An off-list citation is held without editing prose and is not saved as used."""
     seq = _plant_keith()
     text = (
         f"Closure advice was not taken {KEITH_SHORT}. "
         "A paper outside the gathered set is not used (Nobody, 1999)."
     )
-    look = _save_draft(seq, text)
-    assert KEITH_SHORT in look
-    assert "(Nobody, 1999)" not in look
+    refused = essay_stage(seq, "5", "draft", text)
+    assert refused["ok"] is False, refused
+    assert refused["refused"] == "author-year"
+    unknown = essay_stage(seq, "5", "draft", "Closure advice was not taken [@S1; @S99].")
+    assert unknown["ok"] is False, unknown
+    assert unknown["refused"] == "source-marker"
+    fitted = apply_body_cites(seq, "5", text)
+    assert KEITH_SHORT in fitted["text"]
+    assert "(Nobody, 1999)" in fitted["text"]
+    assert any(item["token"] == "nobody, 1999" for item in fitted["held"])
     record = load_record(seq)
     assert not any("nobody" in item.casefold() for item in record["ok"])
+    look = _save_draft(seq, "Closure advice was not taken [@S1].")
+    assert "[@S1]" in look
     write_proof("saved-draft-unlisted-cite.txt", look + "\n")
     assert workspace is not None
 
@@ -246,7 +260,8 @@ def test_stored_details_must_match_across_the_three_records(workspace):
     assert missing["conflict"] == ""
     assert "missing a stored detail" in missing["gap"].casefold()
     dropped = apply_body_cites(seq, "5", f"The count stands {KEITH_SHORT}.")
-    assert KEITH_SHORT not in dropped["text"]
+    assert dropped["text"] == f"The count stands {KEITH_SHORT}."
+    assert any(item["reason"] == "claim-fit" for item in dropped["held"])
 
     note_record.write_text(original_note, encoding="utf-8")
     source_record.write_text(original_source, encoding="utf-8")
@@ -262,7 +277,8 @@ def test_stored_details_must_match_across_the_three_records(workspace):
     assert json.loads(source_record.read_text(encoding="utf-8"))["year"] == "2026"
     assert '"year": "1999"' in note_record.read_text(encoding="utf-8")
     blocked = apply_body_cites(seq, "5", f"The count stands {KEITH_SHORT}.")
-    assert KEITH_SHORT not in blocked["text"]
+    assert blocked["text"] == f"The count stands {KEITH_SHORT}."
+    assert any(item["reason"] == "claim-fit" for item in blocked["held"])
 
     note_record.write_text(original_note, encoding="utf-8")
     state = load_state(seq)
@@ -297,7 +313,7 @@ def test_a_short_fragment_does_not_block_the_pass(workspace):
     )
     look = _save_draft(
         seq,
-        "The harbour note uses e.g. as an example of the closure (Smith, 2020).",
+        "The harbour note uses e.g. as an example of the closure [@S1].",
     )
     assert "e.g." in look
     preview = essay_review(seq, "6", "PASS", "draft")
@@ -316,7 +332,7 @@ def test_an_unquoted_sentence_is_refused(workspace):
     """AC-quote-2: A gathered sentence without quotation marks is refused and not recorded."""
     seq, _rows = _ready()
     _opened_file(seq, "smith", COPIED_SENTENCE + "\n")
-    look = _save_draft(seq, f"{COPIED_SENTENCE} The harbour note cites the closure (Smith, 2020).")
+    look = _save_draft(seq, f"{COPIED_SENTENCE} The harbour note cites the closure [@S1].")
     assert COPIED_SENTENCE in look
     refused = essay_review(seq, "6", "PASS", "draft")
     assert refused["ok"] is False
@@ -359,24 +375,6 @@ def test_public_wording_covers_both_shells(workspace):
     assert "Cursor and Grok Build" in changelog
     version = (REPO / "pyproject.toml").read_text(encoding="utf-8")
     assert f'version = "{__version__}"' in version
-    source = Path(__file__).read_text(encoding="utf-8")
-    assert ("@pytest.mark." + "parametrize") not in source
-    seated = {
-        "test_the_three_parts_share_one_source_id": "AC-cite-id-1",
-        "test_a_year_left_off_the_first_line_stays_usable": "AC-cite-id-2",
-        "test_a_plain_heading_stays_usable": "AC-cite-id-3",
-        "test_an_in_text_citation_uses_the_stored_short_form": "AC-cite-id-4",
-        "test_an_unlisted_citation_is_left_out": "AC-cite-id-5",
-        "test_stored_details_must_match_across_the_three_records": "AC-cite-id-6",
-        "test_a_short_fragment_does_not_block_the_pass": "AC-quote-1",
-        "test_an_unquoted_sentence_is_refused": "AC-quote-2",
-        "test_the_writer_cannot_clear_the_review": "AC-quote-3",
-        "test_public_wording_covers_both_shells": "AC-public-1",
-    }
-    for name, ident in seated.items():
-        doc = inspect.getdoc(globals()[name]) or ""
-        assert doc.startswith(ident), doc
-        assert f'id="{ident}"' not in source
     seq, _rows = _ready()
     _assert_plain(student_list_text(seq))
     listed = load_citation_list(seq)

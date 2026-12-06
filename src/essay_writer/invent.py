@@ -255,6 +255,9 @@ def gather_source(
         "gathered": True,
         "sha256": sha,
     }
+    raw_short_id = _as_text(raw.get("short_id"))
+    if raw_short_id:
+        kept["short_id"] = raw_short_id
     folded = text.casefold()
     field_sources: dict[str, str] = {}
     locator_key = locator.strip().replace("\\", "/")

@@ -1058,10 +1058,6 @@ def _draft_reference_lines(essay_id: str, text: str) -> list[str]:
                 keep(entry.get("reference"))
         if lines:
             return lines
-    drafted = _reference_lines_in_text(text)
-    if drafted:
-        return drafted
-    if written:
         return []
     for source in _pack_sources(essay_id, {"essay_id": essay_id}):
         keep(reference_line(source))
@@ -1179,19 +1175,10 @@ def _stage10_manifest(
     existing_ref_lines: int,
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """Manifest the pack and refuse a recovery that would drop references."""
-    from essay_writer.word import saved_first_draft_text, word_manifest
+    from essay_writer.word import word_manifest
 
-    draft_lines: list[str] = []
-    if pack_path == "saved_draft":
-        draft_lines = _reference_lines_in_text(saved_first_draft_text(essay_id) or "")
     pack, report = word_manifest(essay_id, pack, product_log=False)
     refs_count = len(report.get("references") or [])
-    if draft_lines and refs_count == 0:
-        pack = dict(pack)
-        pack["references_markdown"] = "\n".join(draft_lines)
-        report = dict(report)
-        report["references"] = list(draft_lines)
-        refs_count = len(draft_lines)
     sources_count = len(report.get("sources") or [])
     cover = report.get("cover") if isinstance(report.get("cover"), list) else []
     if pack_path == "pack_from_docx" and existing_ref_lines > 0 and refs_count == 0:
@@ -1348,22 +1335,8 @@ def _saved_draft_lines_for_write(
     essay_id: str,
     prepared: dict[str, Any],
 ) -> list[str] | None:
-    """Lines already on the saved draft, when this write is using those lines.
-
-    A record that names those authors does not remove them.
-    """
-    if prepared.get("pack_path") != "saved_draft":
-        return None
-    from essay_writer.word import saved_first_draft_text
-    from essay_writer.word_references import references_markdown_lines
-
-    draft_lines = _reference_lines_in_text(saved_first_draft_text(essay_id) or "")
-    pack = prepared.get("pack")
-    if not draft_lines or not isinstance(pack, dict):
-        return None
-    if references_markdown_lines(pack) != draft_lines:
-        return None
-    return draft_lines
+    """Model-supplied draft reference lines are never adopted into Word."""
+    return None
 
 
 def build_finished_word(

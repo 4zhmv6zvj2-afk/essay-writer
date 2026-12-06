@@ -61,15 +61,23 @@ def _refuse_fast(item: dict[str, Any]) -> None:
         raise RuntimeError("stage settings name a fast model")
 
 
-def _rules(item: dict[str, Any]) -> str:
+def _rules(item: dict[str, Any], saved_sources: list[str] | None = None) -> str:
     tracking = item["tracking_file"] if item.get("tracking_file") else "none"
     following = item["next_stage"] if item.get("next_stage") else "none"
     pointer = item["pointer_file"] if item.get("pointer_file") else "none"
+    sources_block = ""
+    if saved_sources:
+        sources_block = (
+            "\nSaved sources (cite by source marker only; never type author-year text or reference lines):\n"
+            + "\n".join(saved_sources)
+            + "\n"
+        )
     return (
         f"Stage {item['stage']}. Model {item['model']}. "
         f"Reasoning {item['reasoning']}. Fast is off. "
         f"Context window {item['context_window']}. "
         f"Apply the stage guidance as rules:\n{item['rules']}\n"
+        f"{sources_block}"
         f"Tracking file: {tracking}. Pointer: {pointer}. Next stage: {following}. "
         "When a phase on the mid-status tip sheet finishes, print one line: mid-phase: <name>."
     )
@@ -91,6 +99,7 @@ def stage_launch(
     reopens: list[dict[str, Any]] | None = None,
     budget: int | None = None,
     version_line: str | None = None,
+    essay_id: str | None = None,
 ) -> dict[str, Any]:
     """Grok command for one stage. Settings come from stage_settings.
 
@@ -101,6 +110,11 @@ def stage_launch(
     """
     item = stage_settings(stage)
     _refuse_fast(item)
+    saved_sources: list[str] = []
+    if essay_id and stage in {"5", "6", "7", "8", "9"}:
+        from essay_writer.citation_list import writer_sources_lines
+
+        saved_sources = writer_sources_lines(essay_id)
     if version_line is None:
         version_line = _grok_version_line()
     # Deferred: build_office and cursor_office import each other.
@@ -114,11 +128,11 @@ def stage_launch(
             "--effort",
             item["reasoning"],
             "--rules",
-            _rules(item),
+            _rules(item, saved_sources or None),
         ],
         version_line,
     )
-    launch = {
+    launch: dict[str, Any] = {
         "ok": True,
         "stage": stage,
         "source": SOURCE,
@@ -127,6 +141,8 @@ def stage_launch(
         "context_residual_id": "context-flag",
         "context_residual": RESIDUALS["context-flag"],
     }
+    if saved_sources:
+        launch["saved_sources"] = saved_sources
     if stage == "5":
         from essay_writer.context_fit import fit_critical_reviews
 

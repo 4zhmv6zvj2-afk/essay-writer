@@ -37,7 +37,7 @@ def saved_source_id(essay_id: str, locator: str) -> str:
     from essay_writer.records import read_json
 
     root = work_dir(essay_id)
-    listed = read_json(root / "citation-list.json")
+    listed = read_json(root / "sources.json")
     if isinstance(listed, dict):
         for entry in listed.get("entries") or []:
             if not isinstance(entry, dict):

@@ -280,7 +280,7 @@ def test_a_missing_reference_line_is_refused_and_a_hyphen_still_writes(workspace
     other = open_sequence(MODULE)
     rows = _rows()[:2]
     ship_4b(other, rows, {row["id"]: NOTE for row in rows})
-    path = work_dir(other) / "citation-list.json"
+    path = work_dir(other) / "sources.json"
     saved = json.loads(path.read_text(encoding="utf-8"))
     target = next(entry for entry in saved["entries"] if entry.get("year") == "2013")
     target["reference"] = ""

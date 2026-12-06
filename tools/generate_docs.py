@@ -108,15 +108,36 @@ def render(text: str) -> str:
     return "".join(out)
 
 
+_WRITER_MARKERS_NOTE = """\
+## Source markers for writing
+
+Saved sources live in `sources.json` and are shown to the writer in this form:
+`S3 · Author (Year) · N authors · what it supports · printed pages`.
+
+- Write source markers only: `[@S3]`, `[@S3, p. 12]`, `[@S3, pp. 12-14]`, `[@S3; @S7]`, and `@S3` when the author is the subject.
+- Add a page only when the opened file prints that page.
+- Do not type author-year citations in the draft. If author-year text is typed, the tool refuses the draft and you must retry with markers only; the tool does not fall back to reading prose.
+- Do not supply a reference list or reference lines. The tool builds the References section from `sources.json`.
+- Ordinary dates such as `(1922)` are normal and never block.
+"""
+
+
 def render_seats() -> dict[str, str]:
     harvard = HARVARD.read_text(encoding="utf-8")
+    head = harvard.split("\n## What the tutorial requires\n", 1)[0].rstrip()
+    tail = "## Local subject notes\n" + harvard.split("\n## Local subject notes\n", 1)[1]
     return {
         "write.md": (
             UNTRUSTED_FENCE
             + "\n\n"
             + "When the brief does not name a module-specific writing guide, "
             "use the stage rules and the genre section. The full helper remains at "
-            "docs/academic-writing-helpers.md.\n\n" + harvard
+            "docs/academic-writing-helpers.md.\n\n"
+            + head
+            + "\n\n"
+            + _WRITER_MARKERS_NOTE
+            + "\n"
+            + tail
         ),
     }
 

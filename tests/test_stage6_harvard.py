@@ -121,7 +121,16 @@ def test_ac2_in_text_cites_match_the_reference_list(workspace):
     seq = open_sequence()
     _confirm_full_source(seq)
     body = _stub_pack(seq)
-    preview = essay_pack_render_word(seq, body, "draft", stage="6")
+    refused = essay_pack_render_word(seq, body, "draft", stage="6")
+    assert refused["ok"] is False, refused
+    assert refused["refused"] == "references-from-model"
+    assert refused["wrote"] is False
+
+    clean = dict(body)
+    clean["sections"] = [
+        section for section in body["sections"] if section["heading"] != "References"
+    ]
+    preview = essay_pack_render_word(seq, clean, "draft", stage="6")
     assert preview.get("references"), preview
     listed = " ".join(preview["references"])
     assert "Smith, J. (2020)" in listed

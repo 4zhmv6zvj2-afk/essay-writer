@@ -616,6 +616,7 @@ def ship_4b(
         note_file,
         receive_sources,
         student_list_text,
+        writer_sources_lines,
     )
     from essay_writer.known_paths import research_file
     from essay_writer.source_floor import (
@@ -697,6 +698,7 @@ def ship_4b(
     presented = receive_sources(
         essay_id, [item for item in sources if isinstance(item, dict)], notes
     )
+    presented["writer_sources"] = writer_sources_lines(essay_id)
     list_text = student_list_text(essay_id) if presented.get("written") is True else ""
     members: list[tuple[str, bytes]] = []
     files: list[dict[str, object]] = []

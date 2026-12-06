@@ -17,6 +17,7 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from essay_writer.canon import file_sha256  # noqa: E402
+from essay_writer.harvard import _sort_name  # noqa: E402
 from essay_writer.harvard_ref_check import _open, _split  # noqa: E402
 from essay_writer.review import stored_review_word_hashes  # noqa: E402
 from essay_writer.textutil import (  # noqa: E402
@@ -106,11 +107,16 @@ def _author_zone(line: str) -> str:
     return norm_space(fold_name(line).split("(", 1)[0])
 
 
-def _order_key(line: str) -> tuple[str, str]:
-    author = _author_zone(line).casefold()
+def _order_key(line: str) -> tuple[str, str, str]:
+    author = _author_zone(line)
+    lead = (
+        _sort_name({"author": author}).casefold()
+        if author
+        else _YEAR_IN_BRACKETS.sub("", fold_name(line)).strip().casefold()
+    )
     match = _YEAR_IN_BRACKETS.search(line)
     year = match.group(1).casefold() if match else ""
-    return author, year
+    return lead, year, norm_space(fold_name(line)).casefold()
 
 
 def _alphabetical(lines: list[str]) -> str:

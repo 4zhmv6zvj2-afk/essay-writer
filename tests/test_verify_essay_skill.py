@@ -693,7 +693,7 @@ def test_saved_sources_keep_the_product_id(tmp_path: Path):
 
         root = work_dir("MOD1004AA-1")
         root.mkdir(parents=True, exist_ok=True)
-        (root / "citation-list.json").write_text(
+        (root / "sources.json").write_text(
             json.dumps(
                 {"entries": [{"locator": "uploads/two.txt", "source_id": "doi:10.1000/kept"}]}
             ),

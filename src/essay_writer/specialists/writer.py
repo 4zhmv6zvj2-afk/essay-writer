@@ -15,7 +15,11 @@ import re
 from typing import Any
 
 from essay_writer import textutil as essay_textutil
-from essay_writer.assignment_gate import assignment_gate, mark_scheme_text
+from essay_writer.assignment_gate import (
+    assignment_gate,
+    assignment_requirements,
+    mark_scheme_text,
+)
 from essay_writer.cite_fit import BODY_CITE_STAGES
 from essay_writer.confirm import refuse
 from essay_writer.diary import layout_for
@@ -24,7 +28,6 @@ from essay_writer.paths import locator_target
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.textutil import (
     count_words,
-    word_band_from_brief_text,
     word_rules_for,
 )
 
@@ -62,11 +65,8 @@ def body_is_justified(essay_id: str) -> bool:
 
 def document_word_band(essay_id: str) -> dict[str, Any]:
     """Word band the documents state. The mark scheme wins. Nothing is invented."""
-
-    scheme = word_band_from_brief_text(mark_scheme_text(essay_id))
-    if scheme:
-        return scheme
-    return word_band_from_brief_text(essay_textutil.module_brief_text(essay_id))
+    band = assignment_requirements(essay_id).get("word_band")
+    return dict(band) if isinstance(band, dict) else {}
 
 
 _SENT_SPLIT = re.compile(r"(?<=[.!?])\s+")
@@ -412,6 +412,34 @@ def recover_short_word_band(essay_id: str, pack: dict[str, Any]) -> dict[str, An
     return _shortfall(filled if added else pack, low, min(split_now, token_now))
 
 
+def _draft_exclude_citations(essay_id: str) -> bool:
+    req_exclude = assignment_requirements(essay_id).get("exclude_in_text_citations")
+    if isinstance(req_exclude, bool):
+        return req_exclude
+    band = document_word_band(essay_id)
+    if isinstance(band, dict) and "exclude_in_text_citations" in band:
+        return bool(band["exclude_in_text_citations"])
+    return False
+
+
+def exact_draft_word_count(essay_id: str, text: str) -> int:
+    """Exact word count for a draft, counting markers as their rendered citations."""
+    from essay_writer.draft_record import (
+        count_record_words,
+        record_from_pack,
+        resolve_saved_sources,
+    )
+    from essay_writer.writer_markers import has_markers
+
+    body = text or ""
+    exclude = _draft_exclude_citations(essay_id)
+    if has_markers(body):
+        saved_sources = resolve_saved_sources(essay_id, None)
+        record = record_from_pack(None, body)
+        return count_record_words(record, saved_sources, exclude_citations=exclude)
+    return count_words(body, exclude_citations=exclude)
+
+
 def draft_word_count(essay_id: str, text: str) -> int | None:
     """Counted words of a first draft when the brief states a word band."""
     from essay_writer.rewrite_baseline import band_edges
@@ -420,7 +448,7 @@ def draft_word_count(essay_id: str, text: str) -> int | None:
     low, high = band_edges(band)
     if low is None or high is None:
         return None
-    return count_words(text or "", exclude_citations=bool(band.get("exclude_in_text_citations")))
+    return exact_draft_word_count(essay_id, text)
 
 
 def first_draft_below_minimum(essay_id: str, text: str) -> dict[str, Any] | None:
@@ -434,7 +462,7 @@ def first_draft_below_minimum(essay_id: str, text: str) -> dict[str, Any] | None
     low, high = band_edges(band)
     if low is None or high is None:
         return None
-    counted = count_words(text or "", exclude_citations=bool(band.get("exclude_in_text_citations")))
+    counted = exact_draft_word_count(essay_id, text)
     if counted >= low:
         return None
     return refuse(
@@ -519,10 +547,7 @@ def _write_up_to_band(essay_id: str, text: str) -> str:
     written = _sections_to_look(written_sections)
     if not written:
         return prepared
-    counted = count_words(
-        written,
-        exclude_citations=bool(document_word_band(essay_id).get("exclude_in_text_citations")),
-    )
+    counted = exact_draft_word_count(essay_id, written)
     if low <= counted <= high:
         return written
     return prepared
@@ -626,16 +651,14 @@ def _bare_verb_line(text: str) -> bool:
 
 
 def first_draft_unreadable(text: Any) -> dict[str, Any] | None:
-    """Refuse a first draft a citation removal left unreadable.
+    """Refuse an unreadable first draft.
 
     A doubled comma, a full stop glued to a comma, a sentence or line that
-    starts with the verb the author name used to govern, a verb left after a
-    prepositional opening, a modal left after a preposition, or a verb left
-    after a conjunction with no subject are not readable English. A cite
-    removal that leaves a subject gap is not readable either. That gap is
-    carried on the text from the strip, through the essay-cite fit and any
-    later plain-string rewrite, and this check reads it. The verb list is
-    not the only gate. A readable sentence is left alone.
+    starts with a bare verb with no subject, a verb left after a prepositional
+    opening, a modal left after a preposition, or a verb left after a
+    conjunction with no subject are not readable English. A carried
+    ``subject_gap`` flag is not readable either. A readable sentence is left
+    alone.
     """
     from essay_writer.model_contract import StripReport
 
@@ -669,24 +692,49 @@ def finish_first_draft(essay_id: str, text: Any) -> dict[str, Any]:
 
     A draft already at or above the minimum is left as written. When gathered
     claims can carry the length, the returned text is inside the band. A draft
-    that is still short is not the finished first draft. A draft a citation
-    removal left unreadable is not saved and is not treated as inside the band.
-    The essay cites relevant works up to its own count, which is not the
-    length of the citation list.
+    that is still short is not the finished first draft. An unreadable draft is
+    not saved and is not treated as inside the band. The essay cites relevant
+    works up to its own count, which is not the length of the citation list.
     """
     from essay_writer.cite_fit import carry_subject_gap
-    from essay_writer.essay_cites import fit_essay_cites
     from essay_writer.model_contract import StripReport, prose_of
     from essay_writer.rewrite_baseline import band_edges
 
     gap = isinstance(text, StripReport) and text.subject_gap
-    if isinstance(text, (str, StripReport)) and prose_of(text).strip():
-        text = fit_essay_cites(essay_id, text)
     text = carry_subject_gap(text, gap)
     broken = first_draft_unreadable(text)
     prose = prose_of(text)
     if broken is not None:
         return {"ready": False, "text": prose, "block": broken}
+    if prose.strip():
+        from essay_writer.draft_record import (
+            check_record_citations,
+            record_from_pack,
+            resolve_saved_sources,
+        )
+
+        exclude_cites = _draft_exclude_citations(essay_id)
+        saved_sources = resolve_saved_sources(essay_id, None)
+        record = record_from_pack(None, prose)
+        cite_check = check_record_citations(
+            record,
+            saved_sources,
+            essay_id=essay_id,
+            exclude_citations=exclude_cites,
+            check_floor=False,
+            check_cap=True,
+        )
+        if cite_check["cap_exceeded"]:
+            cap_issue = next(issue for issue in cite_check["issues"] if issue["kind"] == "over-cap")
+            return {
+                "ready": False,
+                "text": prose,
+                "block": refuse(
+                    "citation-cap",
+                    cap_issue["reason"],
+                    paragraphs=cite_check["cited_paragraphs"],
+                ),
+            }
     low, high = band_edges(document_word_band(essay_id))
     if low is None or high is None:
         return {"ready": True, "text": prose}
@@ -857,9 +905,16 @@ def land_body_cites(
     Body stages are ``BODY_CITE_STAGES`` (5, 6, 7, and 8). A revision note uses
     the same checks. This is not a stage-6 branch.
     """
+    from essay_writer.citation_list import list_written
     from essay_writer.cite_fit import apply_body_cites
+    from essay_writer.writer_markers import has_markers
 
-    if stage not in BODY_CITE_STAGES and stage != "revise":
+    if (
+        (stage not in BODY_CITE_STAGES and stage != "revise")
+        or (isinstance(text, str) and has_markers(text))
+        or (isinstance(edited, str) and has_markers(edited))
+        or (essay_id and list_written(essay_id))
+    ):
         return {
             "text": text if isinstance(text, str) else "",
             "edited": edited,

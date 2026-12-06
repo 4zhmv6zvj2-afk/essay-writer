@@ -3,17 +3,13 @@
 A citation that names a gathered source stays in the body. That includes a
 multi-author "and" list and a lead author with "and others" when the family
 names and the year match the gathered source. A citation that names no
-gathered source is left out. A cite the student rejected stays out when a
-swap does not succeed, and it stays out for every later save too: a snapshot
-restore, a draft overwrite, or a Word re-land does not put that paper back.
-The student is offered the gap when the replacement also names no gathered source.
+gathered source is held for a student ask without editing the draft prose. A cite
+the student rejected stays withheld on the record across later saves until
+accepted. Word still omits withheld or rejected papers from the reference list.
 
 Stages 5, 6, 7, and 8, and a revision note, use this one function.
 The decision does not branch on stage 6. Stage 4a, stage 4b, and stage 9
-do not gain a new door here. Word still omits a cite this gate withheld,
-so a later file cannot put that cite back into the body or the reference list.
-The first-draft Word file is the stored draft, so a citation kept here is
-the citation in that file.
+do not gain a new door here.
 """
 
 from __future__ import annotations
@@ -316,84 +312,6 @@ def _subject_gap_of(*values: object) -> bool:
     return any(bool(getattr(value, "subject_gap", False)) for value in values)
 
 
-_PREP_BEFORE_NAME = frozenset({"by", "from", "of", "with", "for"})
-
-
-def _subject_hole(text: str, start: int, end: int) -> bool:
-    """True when the cite at this span was the subject or the name."""
-    before = text[:start].rstrip()
-    after = text[end:].lstrip()
-    if not after:
-        return False
-    words = re.findall(r"[A-Za-z']+", before)
-    last = words[-1].casefold() if words else ""
-    if last in _PREP_BEFORE_NAME and after[0].islower():
-        return True
-    boundary = (not before) or before[-1] in ".!?\n,"
-    if boundary and (after[0].islower() or re.match(r"and\b", after, flags=re.IGNORECASE)):
-        return True
-    return False
-
-
-def strip_token(text: str | StripReport, token: str) -> str | StripReport:
-    """Remove one author-year cite. The student's sentence stays.
-
-    The result reports every span removed on ``removed``. A narrative cite
-    that was the subject or the name sets ``subject_gap``.
-    """
-
-    if isinstance(text, StripReport):
-        raw = text.text
-        prior = text.removed
-        gap = text.subject_gap
-    elif not isinstance(text, str):
-        return text
-    else:
-        raw = text
-        prior = ()
-        gap = False
-    if not raw or "," not in token:
-        return text
-    name, year = [part.strip() for part in token.split(",", 1)]
-    if not name or not year:
-        return text
-    name_re = re.escape(name)
-    year_re = re.escape(year)
-    et_al = r"(?:\s+et\s+al\.?)?"
-    page = r"(?:\s*,\s*(?:pp?\.\s*)?\d+(?:\s*[-–—]\s*\d+)?)?"
-    piece_re = rf"{name_re}{et_al}\s*,\s*{year_re}{page}"
-    removed: list[str] = []
-
-    def repl_paren(match: re.Match[str]) -> str:
-        kept: list[str] = []
-        for part in match.group(1).split(";"):
-            piece = norm_space(part)
-            if re.fullmatch(piece_re, piece, flags=re.IGNORECASE):
-                removed.append(piece)
-                continue
-            kept.append(piece)
-        if not kept:
-            return ""
-        return "(" + "; ".join(kept) + ")"
-
-    cleaned = re.sub(r"\(([^)]*\d{4}[^)]*)\)", repl_paren, raw)
-    narrative = rf"\b{name_re}{et_al}\s*\(\s*{year_re}{page}\s*\)"
-
-    def repl_narrative(match: re.Match[str]) -> str:
-        nonlocal gap
-        removed.append(norm_space(match.group(0)))
-        if _subject_hole(cleaned, match.start(), match.end()):
-            gap = True
-        return ""
-
-    cleaned = re.sub(narrative, repl_narrative, cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
-    cleaned = re.sub(r" +([,.;:!?])", r"\1", cleaned)
-    if not removed and not prior and not gap and not isinstance(text, StripReport):
-        return cleaned
-    return StripReport(cleaned, prior + tuple(removed), gap)
-
-
 def _ask_sentence(labels: list[str]) -> str | None:
     if not labels:
         return None
@@ -436,16 +354,11 @@ def _gate_text(
             # and an ask for a name do not remove it.
             withheld.discard(token)
             continue
-        # A citation that names no gathered source is left out. An ask does
-        # not keep a paper that was never gathered.
+        # A citation that names no gathered source is held without editing prose.
+        # An ask does not keep a paper that was never gathered.
         withheld.add(token)
         held.append({"token": token, "reason": "claim-fit", "label": _label(token, text)})
-    cleaned: str | StripReport = text
-    for item in held:
-        cleaned = strip_token(cleaned, item["token"])
-    for token in withheld:
-        cleaned = strip_token(cleaned, token)
-    return cleaned, held, withheld
+    return text, held, withheld
 
 
 def _passthrough(text: str, edited: str | None) -> dict[str, Any]:
@@ -493,23 +406,6 @@ def apply_body_cites(
         or (edited_text and (_names(_DROP, edited_text) or _swap_old(edited_text)))
     )
     if not cites and not intent:
-        record = load_record(essay_id)
-        cleaned: str | StripReport = incoming
-        gated_edited: str | StripReport | None = edited_text
-        for token in record.get("withheld") or []:
-            cleaned = strip_token(cleaned, token)
-            if isinstance(gated_edited, str):
-                gated_edited = strip_token(gated_edited, token)
-        if cleaned != incoming or gated_edited != edited_text:
-            kept_edited = gated_edited if edited_text is not None else edited
-            return {
-                "text": prose_of(cleaned),
-                "edited": prose_of(kept_edited) if edited_text is not None else edited,
-                "ask": None,
-                "held": [],
-                "applied": True,
-                "subject_gap": _subject_gap_of(cleaned, kept_edited),
-            }
         return _passthrough(incoming, edited)
 
     record = load_record(essay_id)
@@ -534,7 +430,7 @@ def apply_body_cites(
         rejected=rejected,
         withheld=withheld,
     )
-    gated_edited = edited_text
+    gated_edited: str | StripReport | None = edited_text
     if edited_text is not None:
         gated_edited, edited_held, withheld = _gate_text(
             edited_text,
@@ -578,30 +474,12 @@ def cited_pairs(text: str) -> list[str]:
     return citation_tokens(readable_cite_text(text))
 
 
-def strip_withheld(text: str, withheld: set[str], rejected: set[str]) -> str:
-    """Remove every cite this essay withholds or whose author the student rejected."""
-    cleaned: str | StripReport = text
-    for token in sorted(withheld):
-        cleaned = strip_token(cleaned, token)
-    if not rejected:
-        return prose_of(cleaned)
-    for token in cited_pairs(prose_of(cleaned)):
-        if _surname(token) in rejected:
-            cleaned = strip_token(cleaned, token)
-    return prose_of(cleaned)
-
-
 def withhold_body_cites(
     essay_id: str,
     sources: list[object],
     sections: list[object],
 ) -> tuple[list[object], list[object]]:
-    """Drop cites the gate withheld from the Word body and the reference list.
-
-    A withheld token and a rejected surname both count. Word is the last door
-    before the file, so a body that a snapshot restore or a draft overwrite
-    put back does not print a paper the student rejected.
-    """
+    """Drop cites the gate withheld from the reference list; section prose stays unchanged."""
 
     record = load_record(essay_id)
     withheld = {
@@ -612,17 +490,9 @@ def withhold_body_cites(
     rejected = rejected_names(record)
     if not withheld and not rejected:
         return sources, sections
-    cleaned_sections: list[object] = []
-    for section in sections:
-        if not isinstance(section, dict):
-            cleaned_sections.append(section)
-            continue
-        row = dict(section)
-        body = row.get("body")
-        if isinstance(body, str):
-            body = strip_withheld(body, withheld, rejected)
-            row["body"] = body
-        cleaned_sections.append(row)
+    cleaned_sections: list[object] = [
+        dict(section) if isinstance(section, dict) else section for section in sections
+    ]
     kept: list[object] = []
     for source in sources:
         if not isinstance(source, dict):

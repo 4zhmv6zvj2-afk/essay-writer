@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 import zlib
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -388,6 +389,71 @@ def printed_pages_for(
     if path is None:
         return None
     return open_for_citation(path, essay_id or _essay_from_source(source)).printed_pages
+
+
+def source_by_short_id(
+    short_id: str, sources: Sequence[Mapping[str, Any]]
+) -> Mapping[str, Any] | None:
+    """Return the unique source matching ``short_id``, or None if missing or duplicated."""
+    if not isinstance(short_id, str) or not short_id.strip():
+        return None
+    target = short_id.strip()
+    matches = [
+        source
+        for source in sources
+        if isinstance(source.get("short_id"), str) and source["short_id"].strip() == target
+    ]
+    if len(matches) != 1:
+        return None
+    return matches[0]
+
+
+def printed_pages_by_id(
+    short_id: str,
+    sources: Sequence[Mapping[str, Any]],
+    essay_id: str | None = None,
+    *,
+    opened_pages: Mapping[str, Sequence[object]] | None = None,
+) -> tuple[str, ...] | None:
+    """Printed pages for ``short_id``, checking explicit opened pages then the opened file."""
+    key = short_id.strip() if isinstance(short_id, str) else ""
+    if not key:
+        return None
+    if opened_pages is not None and key in opened_pages:
+        return tuple(str(page).strip() for page in opened_pages[key] if str(page).strip())
+    source = source_by_short_id(key, sources)
+    if source is None:
+        return None
+    opened = printed_pages_for(dict(source), essay_id)
+    if opened is not None:
+        return opened
+    stored = source.get("printed_pages")
+    if isinstance(stored, (list, tuple)):
+        return tuple(str(page).strip() for page in stored if str(page).strip())
+    return ()
+
+
+def page_printed_for_id(
+    short_id: str,
+    page: str,
+    sources: Sequence[Mapping[str, Any]],
+    essay_id: str | None = None,
+    *,
+    opened_pages: Mapping[str, Sequence[object]] | None = None,
+) -> bool:
+    """True when ``page`` is printed in the opened file for ``short_id``."""
+    if not isinstance(page, str) or not page.strip():
+        return False
+    token = re.sub(r"\s+", "", page)
+    source = source_by_short_id(short_id, sources)
+    printed = printed_pages_by_id(short_id, sources, essay_id, opened_pages=opened_pages)
+    if printed is None:
+        return False
+    if printed and page_span_printed(token, printed):
+        return True
+    if not printed and source is not None and lookup_page_covers(dict(source), token):
+        return True
+    return False
 
 
 _PAGE_RANGE = re.compile(r"^\d+\s*[-–—]\s*\d+$")

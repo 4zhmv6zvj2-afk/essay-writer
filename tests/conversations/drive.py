@@ -150,7 +150,7 @@ def gather_and_list(shell: FakeShell, seq: str) -> dict[str, Any]:
 
 
 def citation_list_path(seq: str) -> Path:
-    return work_dir(seq) / "citation-list.json"
+    return work_dir(seq) / "sources.json"
 
 
 def output_dir(seq: str) -> Path:

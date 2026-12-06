@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import io
+import json
 import re
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -243,9 +246,15 @@ def _validation_stamp(record: object) -> dict[str, object] | None:
     }
 
 
-def _style_document(document: DocumentType, essay_id: str | None = None) -> None:
-
-    layout = layout_for(essay_id) if essay_id else {}
+def _style_document(
+    document: DocumentType,
+    essay_id: str | None = None,
+    *,
+    page_layout: Mapping[str, Any] | None = None,
+) -> None:
+    layout = (
+        dict(page_layout) if page_layout is not None else (layout_for(essay_id) if essay_id else {})
+    )
     normal = document.styles["Normal"]
     normal.font.name = "Arial"
     normal.font.size = Pt(int(layout.get("body_pt") or 12))
@@ -688,15 +697,24 @@ def intact_saved_first_draft(essay_id: str) -> str | None:
     return look
 
 
-def write_first_draft_word(essay_id: str) -> dict[str, object]:
-    """Write the first-draft Word file from the intact saved draft.
+def _cover_counted_words(docx_bytes: bytes) -> int:
+    """Read the Counted words cover line written by render_word."""
+    for paragraph in Document(io.BytesIO(docx_bytes)).paragraphs:
+        text = paragraph.text.strip()
+        if text.startswith("Counted words:"):
+            tail = text.split(":", 1)[1].strip()
+            if tail.isdigit():
+                return int(tail)
+    return 0
 
-    The paragraphs are that saved text. A later rewrite is not read.
-    A missing, broken, or short draft writes nothing. An existing file is left as it is.
+
+def write_first_draft_word(essay_id: str) -> dict[str, object]:
+    """Write the first-draft Word file and draft record from the intact saved draft.
+
+    A later rewrite is not read. A missing, broken, or short draft writes nothing.
+    An existing file is left as it is.
     """
-    from essay_writer.paths import work_dir
-    from essay_writer.specialists.writer import draft_word_count
-    from essay_writer.textutil import count_words
+    from essay_writer.draft_record import record_from_pack, resolve_saved_sources
 
     text = intact_saved_first_draft(essay_id)
     target = work_dir(essay_id) / "output" / f"{essay_id}.docx"
@@ -704,41 +722,25 @@ def write_first_draft_word(essay_id: str) -> dict[str, object]:
         return {"wrote": False, "path": "", "reason": "not-intact"}
     if target.is_file():
         return {"wrote": False, "path": relative(target), "reason": "already-saved"}
-    refuse_repo_write(target)
-    document = Document()
-    _style_document(document, essay_id)
-    if not _footer_has_page(document):
-        raise EmptyFooter()
-    opening = ""
-    for line in text.splitlines():
-        flat = _flat_title(line)
-        if flat:
-            opening = flat
-            break
-    document.core_properties.title = document_title(
-        "",
-        str(essay_id),
-        target.stem,
-        opening=opening,
-        fallback=str(essay_id) or target.stem,
-    )
-    document.core_properties.author = ""
-    document.core_properties.last_modified_by = ""
-    for line in text.splitlines():
-        cleaned = line.strip()
-        if not cleaned:
-            continue
-        match = _HASH_HEADING.match(cleaned)
-        if match:
-            level = min(len(match.group(1)), 3)
-            _add_heading(document, match.group(2).strip(), level=level, clean=False)
-            continue
-        _paragraph(document, cleaned, clean=False)
-    save_docx(target, document)
-    counted = draft_word_count(essay_id, text)
-    if counted is None:
-        counted = count_words(text, exclude_citations=False)
-    return {"wrote": True, "path": relative(target), "counted_words": counted}
+    draft = record_from_pack(None, text)
+    sources = resolve_saved_sources(essay_id, None)
+    requirements = assignment_requirements(essay_id)
+    try:
+        docx_bytes = save_draft_word_pair(essay_id, draft, sources, requirements)
+    except ValueError as exc:
+        reason = str(exc).strip() or "invalid-draft"
+        return {"wrote": False, "path": "", "reason": reason}
+    except EmptyFooter:
+        return {
+            "wrote": False,
+            "path": "",
+            "reason": "The page number is missing. An empty footer is refused.",
+        }
+    return {
+        "wrote": True,
+        "path": relative(target),
+        "counted_words": _cover_counted_words(docx_bytes),
+    }
 
 
 def _reviewer_holds_word(
@@ -785,6 +787,41 @@ def _reviewer_holds_word(
     return None
 
 
+def _visual_entries(items: object) -> list[dict[str, str]]:
+    """Copy validated figure or table entries as label/source_line dicts."""
+    if not _is_seq(items):
+        return []
+    entries: list[dict[str, str]] = []
+    for item in items:
+        if not isinstance(item, Mapping):
+            continue
+        label = item.get("label")
+        if not isinstance(label, str) or not label.strip():
+            continue
+        entry: dict[str, str] = {"label": label.strip()}
+        source_line = item.get("source_line")
+        if isinstance(source_line, str) and source_line.strip():
+            entry["source_line"] = source_line.strip()
+        entries.append(entry)
+    return entries
+
+
+def _draft_has_markers(draft: Mapping[str, Any]) -> bool:
+    """True when any section heading or paragraph carries a source marker."""
+    from essay_writer.draft_record import read_markers
+
+    for section in draft.get("sections") or ():
+        if not isinstance(section, Mapping):
+            continue
+        head = section.get("heading")
+        if isinstance(head, str) and "@S" in head and read_markers(head)[0]:
+            return True
+        for para in section.get("paragraphs") or ():
+            if isinstance(para, str) and "@S" in para and read_markers(para)[0]:
+                return True
+    return False
+
+
 @guard_damaged_records
 def essay_pack_render_word(
     essay_id: str,
@@ -808,6 +845,38 @@ def essay_pack_render_word(
             "The draft was not sent in a form I can read.",
             next="Send the draft again.",
         )
+    if pack.get("format", "docx") != "docx":
+        return refuse(
+            "word-only",
+            "Word .docx is the only output. PDF is refused.",
+            wrote=False,
+            next="Send a Word .docx file.",
+        )
+    from essay_writer.citation_list import (
+        list_written,
+        load_citation_list,
+        writer_sources_lines,
+    )
+    from essay_writer.writer_markers import check_writer_pack
+
+    written = list_written(essay_id)
+    listed_entries = load_citation_list(essay_id)["entries"] if written else []
+    saved_sources = writer_sources_lines(essay_id) if written else []
+    marker_issue = check_writer_pack(
+        pack,
+        listed_entries,
+        require_known_ids=written,
+        forbid_author_year=written,
+    )
+    if marker_issue is not None:
+        extra: dict[str, Any] = {
+            "wrote": False,
+            "stored": False,
+            "found": list(marker_issue.found),
+        }
+        if saved_sources:
+            extra["saved_sources"] = saved_sources
+        return refuse(marker_issue.code, marker_issue.reason, **extra)
     from essay_writer.brief_contract import student_fields_label, word_contract_refusal
     from essay_writer.validate import _pack_assignment_text
 
@@ -821,13 +890,6 @@ def essay_pack_render_word(
     blocked_gate = accept_draft(essay_id, _pack_assignment_text(pack))
     if blocked_gate:
         return blocked_gate
-    if pack.get("format", "docx") != "docx":
-        return refuse(
-            "word-only",
-            "Word .docx is the only output. PDF is refused.",
-            wrote=False,
-            next="Send a Word .docx file.",
-        )
     if stage is not None and stage not in {"6", "7", "9"}:
         return refuse(
             "stage",
@@ -1002,16 +1064,68 @@ def essay_pack_render_word(
                 {"code": "mark-fit-source", "reason": str(attempt.get("note") or "")}
             ]
     target = work_dir(essay_id) / "output" / f"{essay_id}.docx"
+    from essay_writer.draft_record import record_from_pack, resolve_saved_sources
+
+    draft_record = record_from_pack(pack)
+    use_render_word = _draft_has_markers(draft_record)
     try:
-        write_docx(essay_id, pack, report, target)
+        if use_render_word:
+            from essay_writer.cite_fit import withhold_body_cites
+
+            figures = _visual_entries(report.get("figures"))
+            if figures:
+                draft_record["figures"] = figures
+            tables = _visual_entries(report.get("tables"))
+            if tables:
+                draft_record["tables"] = tables
+            if written:
+                base_sources = resolve_saved_sources(essay_id, None)
+            else:
+                kept_map = {
+                    str(item.get("locator") or item.get("id") or ""): dict(item)
+                    for item in (report.get("sources") or ())
+                    if isinstance(item, Mapping)
+                }
+                raw_sources: list[dict[str, Any]] = []
+                for item in pack.get("sources") or ():
+                    if not isinstance(item, Mapping):
+                        continue
+                    key = str(item.get("locator") or item.get("id") or "")
+                    raw_sources.append(kept_map.get(key, dict(item)))
+                base_sources = resolve_saved_sources(essay_id, raw_sources)
+            sources_arg: list[object] = list(base_sources)
+            kept_for_refs, _ = withhold_body_cites(essay_id, sources_arg, [])
+            kept_ids = {id(item) for item in kept_for_refs}
+            render_sources = [
+                {**source, "omit_reference": True} if id(source) not in kept_ids else dict(source)
+                for source in base_sources
+            ]
+            save_draft_word_pair(
+                essay_id,
+                draft_record,
+                render_sources,
+                assignment_requirements(essay_id),
+            )
+        else:
+            write_docx(essay_id, pack, report, target)
+    except ValueError as exc:
+        reason = str(exc).strip() or "The draft record could not be rendered."
+        return refuse(
+            "render-word",
+            reason,
+            path=planned,
+            wrote=False,
+            stored=False,
+        )
     except EmptyFooter:
-        if target.is_file():
+        if not use_render_word and target.is_file():
             target.unlink()
         return refuse(
             "footer",
             "The page number is missing. An empty footer is refused.",
             path=planned,
             wrote=False,
+            stored=False,
             next="Add the page number, then save the Word file again.",
         )
     if stage in {"7", "9"}:
@@ -1046,3 +1160,310 @@ def essay_pack_render_word(
 
         body = quiet_word_step(body, pack)
     return attach_conclusion_chat(body, pack)
+
+
+def _clean_text(v: object) -> str:
+    return str(v).strip() if isinstance(v, (int, str)) and not isinstance(v, bool) else ""
+
+
+def _is_seq(v: object) -> TypeGuard[Sequence[Any]]:
+    return isinstance(v, Sequence) and not isinstance(v, (str, bytes))
+
+
+def _validate_draft(draft: object) -> tuple[str, list[dict[str, Any]], list[dict[str, str]]]:
+    if not isinstance(draft, Mapping):
+        raise ValueError("The draft record is not readable.")
+    title, raw_sec = draft.get("title"), draft.get("sections")
+    if not isinstance(title, str) or not _is_seq(raw_sec):
+        raise ValueError("The draft record is not readable.")
+    sections: list[dict[str, Any]] = []
+    for sec in raw_sec:
+        if not isinstance(sec, Mapping) or not isinstance(sec.get("heading"), str):
+            raise ValueError("The draft record is not readable.")
+        paras = sec.get("paragraphs")
+        if not _is_seq(paras) or any(not isinstance(p, str) for p in paras):
+            raise ValueError("The draft record is not readable.")
+        sections.append({"heading": sec["heading"], "paragraphs": list(paras)})
+    visuals: list[dict[str, str]] = []
+    for kind in ("figures", "tables"):
+        raw = draft.get(kind)
+        if raw is None:
+            continue
+        if not _is_seq(raw):
+            raise ValueError(f"Draft {kind} must be a sequence.")
+        for item in raw:
+            if not isinstance(item, Mapping):
+                raise ValueError(f"Draft {kind} entries must be objects.")
+            label = _clean_text(item.get("label"))
+            if not label or not isinstance(item.get("label"), str):
+                raise ValueError(f"Draft {kind} entry is invalid.")
+            entry = {"label": label}
+            src_line = item.get("source_line")
+            if isinstance(src_line, str) and src_line.strip():
+                entry["source_line"] = src_line.strip()
+            visuals.append(entry)
+    return title.strip(), sections, visuals
+
+
+def _prepare_render_sources(
+    sources: object, sections: Sequence[Mapping[str, Any]]
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], list[str]]:
+    from essay_writer.draft_record import read_markers
+
+    if not _is_seq(sources):
+        raise ValueError("Sources must be a sequence.")
+    prepared: list[dict[str, Any]] = []
+    by_lookup: dict[str, dict[str, Any]] = {}
+    dups: set[str] = set()
+    canons: set[str] = set()
+    for src in sources:
+        if not isinstance(src, Mapping):
+            raise ValueError("Each source must be an object.")
+        row = dict(src)
+        short_id = _clean_text(row.get("short_id"))
+        canon = _clean_text(row.get("source_id")) or _clean_text(row.get("id")) or short_id
+        if canon:
+            if canon in canons:
+                raise ValueError(f"{canon}: two sources share one source id.")
+            canons.add(canon)
+            row["source_id"] = canon
+        prepared.append(row)
+        key = short_id or canon
+        if key in by_lookup:
+            dups.add(key)
+        elif key:
+            by_lookup[key] = row
+    cited: list[str] = []
+    seen: set[str] = set()
+    for sec in sections:
+        head = str(sec.get("heading") or "")
+        for text in ([head] if head.strip() else []) + list(sec.get("paragraphs") or ()):
+            spans, broken = read_markers(text)
+            if broken:
+                raise ValueError(f"Unreadable citation marker: {broken[0]}")
+            for span in spans:
+                for item in span.items:
+                    if item.source_id in dups:
+                        raise ValueError(f"{item.source_id}: duplicate source id.")
+                    src = by_lookup.get(item.source_id)
+                    if src is None:
+                        raise ValueError(f"{item.source_id}: that source is not on the list.")
+                    canon = _clean_text(src.get("source_id"))
+                    if not canon:
+                        raise ValueError(f"{item.source_id}: missing source id.")
+                    if canon not in seen:
+                        seen.add(canon)
+                        cited.append(canon)
+    return prepared, by_lookup, cited
+
+
+def _span_in_text(span: Any, by_id: Mapping[str, Any], sources: Any, cited: Sequence[str]) -> str:
+    from essay_writer.harvard import in_text
+
+    mk = [
+        {"source_id": str(by_id[i.source_id]["source_id"]), "form": span.form, "page": i.page}
+        for i in span.items
+    ]
+    return in_text(mk, sources, cited)
+
+
+def _render_span_text(
+    para: Any,
+    text: str,
+    by_id: Mapping[str, Any],
+    sources: Any,
+    cited: Sequence[str],
+    size: int,
+    bold: bool = False,
+) -> None:
+    from essay_writer.draft_record import read_markers
+
+    spans, broken = read_markers(text)
+    if broken:
+        raise ValueError(f"Unreadable citation marker: {broken[0]}")
+    q = lambda s: s.replace('"', '\\"')  # noqa: E731
+    cursor = 0
+    for span in spans:
+        if span.start > cursor:
+            _font(para.add_run(text[cursor : span.start]), size, bold=bold)
+        shown = _span_in_text(span, by_id, sources, cited)
+        items = [(str(by_id[i.source_id]["source_id"]), i.page) for i in span.items]
+        parts = [f'CITATION "{q(items[0][0])}" \\p "{q(items[0][1])}"']
+        parts.extend(f'\\m "{q(sid)}" \\p "{q(pg)}"' for sid, pg in items[1:])
+        for kind, node in (
+            ("begin", None),
+            (None, " " + " ".join(parts) + " "),
+            ("separate", None),
+        ):
+            el = OxmlElement("w:fldChar" if kind else "w:instrText")
+            el.set(qn("w:fldCharType" if kind else "xml:space"), kind or "preserve")
+            if node is not None:
+                el.text = node
+            para.add_run()._r.append(el)
+        _font(para.add_run(shown), size, bold=bold)
+        end_el = OxmlElement("w:fldChar")
+        end_el.set(qn("w:fldCharType"), "end")
+        para.add_run()._r.append(end_el)
+        cursor = span.end
+    if cursor < len(text):
+        _font(para.add_run(text[cursor:]), size, bold=bold)
+
+
+def _render_cover_lines(
+    title: str, sections: Sequence[Mapping[str, Any]], req: Mapping[str, Any], counted: int
+) -> list[str]:
+    """Cover lines from requirements: title, module, and counted words (never a student name)."""
+    alts = (_clean_text(req.get(k)) for k in ("title", "assignment_title", "question"))
+    resolved = title or next((v for v in alts if v), "")
+    mod = _clean_text(req.get("module")) or " ".join(
+        p for p in (_clean_text(req.get("module_code")), _clean_text(req.get("module_title"))) if p
+    )
+    candidates = [item for item in dict.fromkeys((resolved, mod)) if item]
+    tp = req.get("title_page")
+    if isinstance(tp, Mapping) and tp.get("registration"):
+        reg = _clean_text(req.get("registration_number")) or _clean_text(req.get("student_number"))
+        if reg:
+            candidates.append(f"Registration number: {reg}")
+    candidates.append(f"Counted words: {counted}")
+    sec_dicts = [
+        {"heading": str(s.get("heading") or ""), "body": "\n".join(s.get("paragraphs") or ())}
+        for s in sections
+    ]
+    return _cover_without_opening(candidates, sec_dicts)
+
+
+def render_word(
+    draft: Mapping[str, Any], sources: Sequence[Mapping[str, Any]], requirements: Mapping[str, Any]
+) -> bytes:
+    """Render an essay .docx from a marker draft record, sources, and requirements."""
+    from essay_writer.draft_record import _WORD, read_markers
+
+    if not isinstance(requirements, Mapping):
+        raise ValueError("Requirements must be an object.")
+    title, sections, visuals = _validate_draft(draft)
+    prepared, by_lookup, cited_ids = _prepare_render_sources(sources, sections)
+
+    excl = requirements.get("exclude_in_text_citations")
+    if not isinstance(excl, bool):
+        band = requirements.get("word_band")
+        excl = band.get("exclude_in_text_citations") if isinstance(band, Mapping) else False
+    counted = 0
+    for sec in sections:
+        for para in sec["paragraphs"]:
+            spans, _ = read_markers(para)
+            rendered = para
+            for span in reversed(spans):
+                rep = " " if excl is True else _span_in_text(span, by_lookup, prepared, cited_ids)
+                rendered = rendered[: span.start] + rep + rendered[span.end :]
+            counted += len(_WORD.findall(rendered))
+
+    raw_layout = requirements.get("page_layout")
+    layout = dict(raw_layout) if isinstance(raw_layout, Mapping) else {}
+    body_pt, head_pt = int(layout.get("body_pt") or 12), int(layout.get("heading_pt") or 14)
+    justify = layout.get("justify") is True
+
+    document = Document()
+    _style_document(document, page_layout=layout)
+    if not _footer_has_page(document):
+        raise EmptyFooter()
+
+    cover = _render_cover_lines(title, sections, requirements, counted)
+    first = next((p for s in sections for p in s["paragraphs"] if p.strip()), "")
+    q_txt = _clean_text(requirements.get("question"))
+    mod_fb = _clean_text(requirements.get("module_code")) or _clean_text(requirements.get("module"))
+    doc_t = document_title(title, q_txt, mod_fb, opening=first, fallback=WORD_TITLE_SPARE)
+    document.core_properties.title = doc_t
+    for idx, line in enumerate(cover):
+        _paragraph(document, line, center=True, size=16 if idx == 0 else 14, bold=True)
+    if cover:
+        document.add_page_break()
+
+    for sec in sections:
+        if sec["heading"].strip():
+            level, htext = _heading_parts(sec["heading"])
+            hpara = document.add_heading("", level=level)
+            hpara.alignment, hpara.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
+            _render_span_text(hpara, htext, by_lookup, prepared, cited_ids, head_pt, bold=True)
+        for ptext in sec["paragraphs"]:
+            if not ptext.strip():
+                continue
+            para = document.add_paragraph()
+            para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY if justify else WD_ALIGN_PARAGRAPH.LEFT
+            para.paragraph_format.line_spacing = 1.5
+            _render_span_text(para, ptext, by_lookup, prepared, cited_ids, body_pt)
+
+    for visual in visuals:
+        _paragraph(document, visual["label"], size=body_pt, bold=True)
+        if visual.get("source_line"):
+            _paragraph(document, visual["source_line"], size=body_pt)
+
+    omitted_ids = {
+        str(row.get("source_id") or "") for row in prepared if row.get("omit_reference") is True
+    }
+    listed_ids = [cid for cid in cited_ids if cid not in omitted_ids]
+    if listed_ids:
+        from essay_writer.harvard import reference_list
+        from essay_writer.word_references import styled_reference_runs
+
+        ref_h = document.add_heading("References", level=1)
+        ref_h.alignment, ref_h.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
+        for run in ref_h.runs:
+            _font(run, head_pt, bold=True)
+        for line in reference_list(listed_ids, prepared):
+            cleaned = strip_word_labels(line)
+            if not cleaned.strip():
+                continue
+            para = _hanging_paragraph(document)
+            for piece_text, italic in styled_reference_runs(cleaned, list(prepared)):
+                piece = strip_word_labels(piece_text)
+                if piece:
+                    _font(para.add_run(piece), body_pt, italic=italic)
+
+    buffer = io.BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
+
+
+def commit_draft_word_pair(
+    draft_path: Path,
+    word_path: Path,
+    draft: Mapping[str, Any],
+    sources: Sequence[Mapping[str, Any]],
+    requirements: Mapping[str, Any],
+) -> bytes:
+    """Publish draft.json and its .docx together. A failed save restores the first file."""
+    draft_path, word_path = Path(draft_path), Path(word_path)
+    refuse_repo_write(draft_path)
+    refuse_repo_write(word_path)
+    docx_bytes = render_word(draft, sources, requirements)
+    draft_bytes = (json.dumps(dict(draft), ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    for parent in (draft_path.parent, word_path.parent):
+        if not parent.is_dir():
+            raise FileNotFoundError(parent)
+    previous = draft_path.read_bytes() if draft_path.is_file() else None
+    replace_bytes(draft_path, draft_bytes)
+    try:
+        replace_bytes(word_path, docx_bytes)
+    except BaseException:
+        if previous is None:
+            draft_path.unlink(missing_ok=True)
+        else:
+            replace_bytes(draft_path, previous)
+        raise
+    return docx_bytes
+
+
+def save_draft_word_pair(
+    essay_id: str,
+    draft: Mapping[str, Any],
+    sources: Sequence[Mapping[str, Any]],
+    requirements: Mapping[str, Any],
+) -> bytes:
+    """Save draft.json and output/<essay_id>.docx in the work folder as one pair."""
+    folder = work_dir(essay_id)
+    draft_path = folder / "draft.json"
+    word_path = folder / "output" / f"{essay_id}.docx"
+    refuse_repo_write(draft_path)
+    refuse_repo_write(word_path)
+    word_path.parent.mkdir(exist_ok=True)
+    return commit_draft_word_pair(draft_path, word_path, draft, sources, requirements)

@@ -179,8 +179,8 @@ Read the helper the brief picked. An essay plan is introduction, body, and concl
 - Evidence vs claim. Bias, validity, and reliability only from the gathered text. Opposing views only if a gathered source states them. Do not invent them.
 - Fit to the argument on the papers you will use.
 - When the assignment is itself a critical review: introduction with author, title, topic, aim, findings, and your overall judgement; a summary of about a quarter to a third; a critique ordered by importance or by criterion; a conclusion that restates the judgement. The brief wins on structure.
-- This step ends with one citation list in the research notes. Each entry has the short citation, such as (Smith, 2020), and the full Harvard reference line. A source already listed keeps that entry and that note, and the student is told it was already there.
-- A research note may use a plain heading. It does not have to be a Harvard line. The opened file, the research note, and the citation-list entry share one source id. Each one keeps its own copy of the source id, DOI, author, year, and title. A heading that leaves the year out does not change those stored details. A missing detail on the note is filled from the opened source. A newer uploaded file refreshes the opened source, the research note, and the citation list together.
+- This step ends with one saved-sources record (`sources.json`) in the research notes. Each entry keeps its short id (`S1`, `S2`, …) and stored details, shown to the writer as `S3 · Author (Year) · N authors · what it supports · printed pages`. A source already listed keeps that entry and that note, and the student is told it was already there.
+- A research note may use a plain heading. It does not have to be a Harvard line. The opened file, the research note, and the `sources.json` entry share one source id. Each one keeps its own copy of the source id, DOI, author, year, and title. A heading that leaves the year out does not change those stored details. A missing detail on the note is filled from the opened source. A newer uploaded file refreshes the opened source, the research note, and the saved-sources record together.
 
 **Shared rules:**
 - Research file work on this computer opens only a path already allowed for this sequence.
@@ -210,9 +210,9 @@ The name is the same for both genres. Essay shape is in `docs/essay-writing-help
 - If the question has more than one part, give each part its own stretch of the body.
 - Each body paragraph is one idea: a topic sentence, supporting sentences, evidence or an example, and analysis of why that evidence matters.
 - Paraphrase, summary, and quotation follow the source-use note in docs/academic-writing-helpers.md.
-- In-text citations are Harvard Referencing: family name and year. The first Word reference list uses each gathered source in full (author, year, title, and publisher or URL when that source has them). Do not leave a surname alone as the entry.
-- Use the short citation and the full reference line from the citation list written with the research notes. Do not write a different citation or a different reference line. Do not cite a source that is not on that list.
-- Find an in-text citation on the citation list by its source id and use the short form stored on that entry. Do not invent a different wording and do not take the wording from the note heading. A note whose first line leaves out the year stays usable when the stored source id, DOI, author, year, and title already match.
+- Cite saved sources with source markers only, using the short ids from `sources.json` shown as `S3 · Author (Year) · N authors · what it supports · printed pages`. Write `[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or `@S3` when the author is the subject.
+- Do not type author-year citations in the draft and do not supply a reference list or reference lines. If author-year text or a reference line is typed, the tool refuses the draft and you must retry with markers only; the tool does not fall back to reading prose.
+- Cite only a saved source id on `sources.json`, and cite a page only when the opened file prints that page. Dates such as `(1922)` are normal and never block. A note whose first line leaves out the year stays usable when the stored source id, DOI, author, year, and title already match.
 - Opposing views only from gathered material. Do not invent sources. Approve the draft before treating it as locked for Word.
 - Do not set the conclusion label to noted or open on the Word cover. The person chooses that on validate before Word.
 - Do not write an independent re-review or mark your own essay passed. Only the separate reviewer records a pass.
@@ -266,7 +266,7 @@ The tool drafts. The student directs and confirms. Stage 6 is the student's read
 - The structure is clear: introduction, body, and conclusion, or the report’s sections. Ideas move in stages, and the link between major points is explicit.
 - Each paragraph is one idea that supports the thesis or the report’s purpose, with a topic sentence. Transitions are varied.
 - The question is still fully answered. Every major point relates to the question. Cut repetition and unrelated material.
-- Evidence is relevant and tied to the argument. Quotes and paraphrases use Harvard Referencing in the text: family name and year, matching the reference list. The first Word file prints each gathered source as a full reference entry (author, year, title, and publisher or URL when that source has them). A surname alone is not an entry. Stage 9 still checks pages and the final list.
+- Evidence is relevant and tied to the argument. Draft citations use saved source markers only (`[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or `@S3`), never typed author-year text or a model-written reference list. The tool builds the reference list from `sources.json`, printing each gathered source as a full reference entry (author, year, title, and publisher or URL when that source has them); a surname alone is not an entry. Stage 9 still checks pages and the final list.
 - Local Word edit. A changed Word upload leaves the parent sequence in place and rolls forward onto the next sequence.
 - When the student supplied an outline or base prose, the structure stays theirs. A cited point stays to one or two sentences, and an ask to shorten the cites is answered on this save, not left for the reader to trim.
 - At the start of the first read, show the short read list once, then stop. The student edits. Do not rewrite the draft for them. Do not add a gate, a score, or a blocker. The next step asks questions and edits from the answers.
@@ -321,6 +321,7 @@ Read the helper the brief picked. An essay conclusion adds nothing new, and each
 - Do not invent a word budget.
 - Word count: if under the band, the answer is complete and the evidence is enough. If over the band, cut repetition and detail that does not answer the question.
 - Structure still matches the genre. Approve the save before the tool writes .docx when it does.
+- Keep saved source markers only (`[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or `@S3`). Do not type author-year citations and do not supply a reference list or reference lines.
 - This step is only the edit. It does not also write the references or the final Word. The next step is separate.
 
 **Shared rules:**
@@ -355,8 +356,8 @@ Final in-text citations and reference list — **Harvard Referencing** only. If 
 **Basics checklist:**
 - Final citations and the reference list follow Harvard Referencing in docs/referencing-harvard.md. Not APA and not another Harvard style.
 - The EndNote style name and any CSL file are read from the checked handbook file docs/referencing-harvard.md. Do not take that name from memory, and do not invent a CSL file.
-- In text: author and year. Add the page for a point or a quote only when the opened file prints that page. Four or more authors use et al. in the text. Several sources in one citation run from oldest to newest.
-- The list includes every source you cited, with every author, in file order. The tool does not sort the list and does not add 2018a or 2018b. Do not invent a missing field.
+- In text: write saved source markers only (`[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or `@S3`). Do not type author-year citations and do not supply a reference list or reference lines. Add a page (`p. N` or `pp. start-end`) only when the opened file prints that page.
+- The tool builds the reference list from `sources.json` with every author in stored order. Do not invent a missing field and do not supply reference lines from the model.
 - Open the gathered PDF, including a file larger than 2MB. Do not reject a .pdf or a file over 2MB. Verify the author, the year, and the page against the opened paper. A page with no extractable text is recorded and is not quoted. When pdf-read-gaps.json is present, use that record and do not quote the missing part.
 - Keep the surname from the article's own author line when a download cover or a please-cite token inverts a compound surname. Fosso Wamba stays Fosso Wamba and must not become Wamba, S.F.
 - Cite a printed page in the text only.
@@ -369,6 +370,7 @@ Final in-text citations and reference list — **Harvard Referencing** only. If 
 - Do not cite the PDF viewer index as a page.
 - The reference list heading is References. A journal title and a report title are italic. A gathered DOI is printed as Available at: doi:. A missing page, DOI, or other locator stays blank.
 - Do not invent sources on every citation line.
+- Never type reference list lines into the draft; the tool builds the list from `sources.json`.
 - If the list is wrong, fix it before approving. If it is right and unchanged, say so and approve.
 - When this save is done, the next step is the final Word, as its own step. A blocked independent review is shown before that Word is written.
 

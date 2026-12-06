@@ -51,6 +51,30 @@ NOTES = (
     f"Question: {QUESTION}\n"
     "High Distinction.\n"
 )
+MARKER_NOTES = (
+    "@S1\n"
+    "Zara proximity is described as a case, not as a decision.\n"
+    "\n"
+    "@S1\n"
+    "Inditex factories are described. The note does not decide the chain.\n"
+    "\n"
+    "Aim: describe Zara.\n"
+    "Method: one case.\n"
+    "Scope: Inditex stores.\n"
+    "Limitations: the note does not say how Inditex should manage its supply chain.\n"
+    "\n"
+    "Format: report.\n"
+    f"Question: {QUESTION}\n"
+    "High Distinction.\n"
+)
+BARE_MARKER_NOTES = (
+    "@S1\n"
+    "Zara proximity is described as a case, not as a decision.\n"
+    "\n"
+    "@S2\n"
+    "Inditex factories are described. The note does not decide the chain.\n"
+)
+MARKER_PASTED = NOTE.replace("Smith, J. (2020)", "@S1")
 ARGUMENT = (
     "Inditex should manage its supply chain by keeping Zara's proximity sourcing "
     "and dropping suppliers that miss the lead time. This report argues that the "
@@ -104,6 +128,8 @@ def _quiet_chat(body: dict) -> None:
 def test_ac1_digest_does_not_auto_advance(workspace):
     """Inditex/Zara bar: paper notes are not the stage 5 argument."""
     assert notes_shaped(NOTES) is True
+    assert notes_shaped(MARKER_NOTES) is True
+    assert notes_shaped(BARE_MARKER_NOTES) is True
     assert notes_shaped(ARGUMENT) is False
     _brief()
     seq = open_sequence()
@@ -130,7 +156,11 @@ def test_ac1_digest_does_not_auto_advance(workspace):
     assert "pastes the note" in soft[0]["reason"]
     assert "source material" in soft[0]["reason"]
 
-    digest = essay_stage(seq, "5", "draft", _opening(seq) + "\n" + NOTES)
+    refused_ay = essay_stage(seq, "5", "draft", _opening(seq) + "\n" + NOTES)
+    assert refused_ay["ok"] is False, refused_ay
+    assert refused_ay["refused"] == "author-year"
+
+    digest = essay_stage(seq, "5", "draft", _opening(seq) + "\n" + MARKER_NOTES)
     assert digest["ok"] is False, digest
     assert digest["refused"] == "argument"
     assert digest["stored"] is False
@@ -143,7 +173,7 @@ def test_ac1_digest_does_not_auto_advance(workspace):
     assert not (work_dir(seq) / "tracking" / "5.md").is_file()
     _quiet_chat(digest)
 
-    pasted_look = essay_stage(seq, "5", "draft", _opening(seq) + "\n" + pasted)
+    pasted_look = essay_stage(seq, "5", "draft", _opening(seq) + "\n" + MARKER_PASTED)
     assert pasted_look["ok"] is False, pasted_look
     assert pasted_look["refused"] == "argument"
     assert pasted_look["stored"] is False

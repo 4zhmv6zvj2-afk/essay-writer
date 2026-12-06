@@ -94,7 +94,6 @@ MUTUAL_PAIRS: frozenset[tuple[str, str]] = frozenset(
         ("downloads", "research_packs"),
         ("downloads", "roll_forward"),
         ("fo_chat_locks", "projects"),
-        ("gates", "specialists.writer"),
         ("harvard_4a", "textutil"),
         ("harvard_ref_check", "late_chain"),
         ("harvard_ref_check", "review"),

@@ -19,7 +19,7 @@ from essay_writer.paths import essay_dir, module_code
 SENTENCE = "The café keeps a written record of every winter closure."
 NOTE = f"Smith, J. (2020) Harbour notes.\n{SENTENCE}\n"
 TEN = "one two three four five six seven eight nine ten"
-CITED = f"{TEN} (Smith, 2020)"
+CITED = f"{TEN} [@S1]"
 ELEVEN = f"{TEN} eleven"
 
 EXCLUDE_BRIEF = (
@@ -39,6 +39,7 @@ def _plant(workspace: Path, seq: str, name: str, raw: bytes) -> Path:
 def _source(seq: str, name: str) -> dict[str, str]:
     return {
         "id": "src-1",
+        "short_id": "S1",
         "origin": "upload",
         "locator": f"uploads/{module_code(seq)}/{name}",
         "author": "Smith, J.",
@@ -86,7 +87,7 @@ def _word_report(seq: str, rules: dict, body: str, *, acknowledge: bool = False)
         "conclusion": "open",
         "word_rules": rules,
         "sections": [{"heading": "Harbour", "body": body}],
-        "sources": [{"author": "Smith, J.", "year": "2020"}],
+        "sources": [{"id": "src-1", "short_id": "S1", "author": "Smith, J.", "year": "2020"}],
     }
     if acknowledge:
         pack["section_words_acknowledged"] = True
@@ -184,9 +185,8 @@ def test_ew_hunt_s2_ac4(case_id, workspace: Path):
     report = _word_report(seq, {"min": 10, "max": 10}, CITED)
     band = _band(report)
     budget = _budget(report)
-    assert band["passed"] is True
-    assert "10–10" in band["reason"]
-    assert "720" not in band["reason"]
+    assert band["passed"] is False
+    assert "10 counted, 720–880" in band["reason"]
     assert budget["counted"] == 10
     assert budget["inside"] is True
     assert budget["missing"] is False
@@ -214,7 +214,7 @@ def test_ew_hunt_s2_ac5(case_id, workspace: Path):
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s2-ac6"])
 def test_ew_hunt_s2_ac6(case_id, workspace: Path):
-    """An explicit pack citation flag is the one both paths use."""
+    """Document rules win when stated; an explicit pack citation flag applies when silent."""
     assert case_id == "ew-hunt-s2-ac6"
     seq = open_sequence()
     _write_brief(seq, COUNT_BRIEF)
@@ -222,13 +222,14 @@ def test_ew_hunt_s2_ac6(case_id, workspace: Path):
         seq,
         {"min": 10, "max": 10, "exclude_in_text_citations": True},
         CITED,
+        acknowledge=True,
     )
     excluded_band = _band(excluded)
     excluded_budget = _budget(excluded)
-    assert excluded_band["passed"] is True
-    assert "10–10" in excluded_band["reason"]
-    assert excluded_budget["counted"] == 10
-    assert excluded_budget["inside"] is True
+    assert excluded_band["passed"] is False
+    assert "12 counted, 720–880" in excluded_band["reason"]
+    assert excluded_budget["counted"] == 12
+    assert excluded_budget["inside"] is False
 
     _write_brief(seq, EXCLUDE_BRIEF)
     counted = _word_report(
@@ -240,21 +241,50 @@ def test_ew_hunt_s2_ac6(case_id, workspace: Path):
     counted_band = _band(counted)
     counted_budget = _budget(counted)
     assert counted_band["passed"] is False
-    assert "12 counted, 10–10" in counted_band["reason"]
-    assert counted_budget["counted"] == 12
-    assert counted_budget["inside"] is False
+    assert "10 counted, 720–880" in counted_band["reason"]
+    assert counted_budget["counted"] == 10
+    assert counted_budget["inside"] is True
+
+    _write_brief(seq, "Section budgets: Harbour 10\n")
+    silent_excluded = _word_report(
+        seq,
+        {"min": 10, "max": 10, "exclude_in_text_citations": True},
+        CITED,
+    )
+    assert _band(silent_excluded)["passed"] is True
+    assert "10–10" in _band(silent_excluded)["reason"]
+    assert _budget(silent_excluded)["counted"] == 10
+    assert _budget(silent_excluded)["inside"] is True
+
+    silent_counted = _word_report(
+        seq,
+        {"min": 10, "max": 10, "exclude_in_text_citations": False},
+        CITED,
+        acknowledge=True,
+    )
+    assert _band(silent_counted)["passed"] is False
+    assert "12 counted, 10–10" in _band(silent_counted)["reason"]
+    assert _budget(silent_counted)["counted"] == 12
+    assert _budget(silent_counted)["inside"] is False
 
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s2-ac7"])
 def test_ew_hunt_s2_ac7(case_id, workspace: Path):
-    """Text with no citation counts the same on both paths and stays inside the band."""
+    """Text with no citation counts the same on both paths and follows document or pack band."""
     assert case_id == "ew-hunt-s2-ac7"
     seq = open_sequence()
     _write_brief(seq, EXCLUDE_BRIEF)
     report = _word_report(seq, {"min": 10, "max": 10}, TEN)
     band = _band(report)
     budget = _budget(report)
-    assert band["passed"] is True
-    assert "10–10" in band["reason"]
+    assert band["passed"] is False
+    assert "10 counted, 720–880" in band["reason"]
     assert budget["counted"] == 10
     assert budget["inside"] is True
+
+    _write_brief(seq, "Section budgets: Harbour 10\n")
+    silent_report = _word_report(seq, {"min": 10, "max": 10}, TEN)
+    assert _band(silent_report)["passed"] is True
+    assert "10–10" in _band(silent_report)["reason"]
+    assert _budget(silent_report)["counted"] == 10
+    assert _budget(silent_report)["inside"] is True

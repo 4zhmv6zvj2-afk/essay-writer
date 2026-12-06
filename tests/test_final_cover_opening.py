@@ -8,7 +8,7 @@ Sibling Word writes, mapped before the cover change:
 
 - write_docx: stages 6, 7, 9, and the stage 10 final. The cover is written
   before the essay. This is the write that repeated the opening above the cover.
-- write_first_draft_word: the first-draft file. Essay paragraphs only, no cover.
+- write_first_draft_word: the first-draft file, rendered through render_word with a short cover.
 - write_findings_note: the findings file a student opens.
 - write_annotation_docx: the annotated bibliography.
 - write_critical_review_docx: a source review.
@@ -281,7 +281,7 @@ def test_the_final_document_title_stays_the_short_title(workspace, monkeypatch, 
 
 
 def test_sibling_word_files_do_not_repeat_the_opening(workspace, tmp_path):
-    """AC-cover-5: Sibling Word writes are mapped before the first patch. First-draft, findings, annotation, and any other student-facing Word file this product writes must not gain this duplicated-opening leftover. The first-draft Word file stays the essay paragraphs only, with no opening copied above a cover."""
+    """AC-cover-5: Sibling Word writes are mapped before the first patch. First-draft, findings, annotation, and any other student-facing Word file this product writes must not gain this duplicated-opening leftover. The first-draft Word file may include a short cover without repeating the opening."""
     seq = open_sequence(MODULE)
     _brief()
     remember_registration(seq, NUMBER)
@@ -307,8 +307,16 @@ def test_sibling_word_files_do_not_repeat_the_opening(workspace, tmp_path):
     assert first.get("wrote") is True, first
     first_path = work_dir(seq) / "output" / f"{seq}.docx"
     first_lines = [text for text in _paragraphs(first_path) if text.strip()]
-    assert first_lines == [OPENING]
     assert first_lines.count(OPENING) == 1
+    opening_at = first_lines.index(OPENING)
+    assert opening_at > 0
+    assert OPENING not in "\n".join(first_lines[:opening_at])
+    assert any(line.startswith("Counted words:") for line in first_lines[:opening_at])
+    first_title = _title_of(first_path)
+    assert first_title
+    assert len(first_title) <= LIMIT
+    assert first_title != OPENING
+    assert not first_title.startswith(OPENING[:48])
 
     findings = "\n".join([NORTH_STAR, OPENING, "The draft does the assignment."])
     written = write_findings_note(seq, findings, documents=tmp_path)
@@ -407,7 +415,7 @@ def test_an_off_list_cite_and_a_missing_line_are_still_refused(workspace):
     write_proof("final-cover-unlisted-refusal.txt", str(refused.get("reason") or "") + "\n")
 
     other, _other_paragraphs, other_first = _synthetic_fixture(title=STORED_TITLE)
-    path = work_dir(other) / "citation-list.json"
+    path = work_dir(other) / "sources.json"
     saved = json.loads(path.read_text(encoding="utf-8"))
     target = next(entry for entry in saved["entries"] if entry.get("year") == "2026")
     target["reference"] = ""

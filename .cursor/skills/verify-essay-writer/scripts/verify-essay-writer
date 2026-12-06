@@ -693,7 +693,7 @@ def citation_on_disk(sequence_id: str) -> dict[str, Any]:
         / MODULE
         / "sequences"
         / sequence_id.split("-")[-1]
-        / "citation-list.json"
+        / "sources.json"
     )
     if not path.is_file():
         return {"written": False, "entries": 0, "path": str(path)}

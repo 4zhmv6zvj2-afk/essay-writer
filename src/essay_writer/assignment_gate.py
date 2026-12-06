@@ -27,10 +27,12 @@ from typing import Any
 from essay_writer.diary import extract_marking_table
 from essay_writer.paths import essay_dir, module_code
 from essay_writer.textutil import (
+    citations_excluded_from_text,
     content_words,
     genre_from_brief_text,
     module_brief_text,
     unmarked_labels,
+    word_band_from_brief_text,
 )
 
 _SCHEME_NAMES = (
@@ -1014,6 +1016,8 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
             },
             "page_layout": {},
             "findings_opening": "none",
+            "exclude_in_text_citations": None,
+            "word_band": {},
         }
     brief_body = _brief_without_scheme(brief)
     scheme_format = _format_of(scheme)
@@ -1059,6 +1063,16 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
         scheme=scheme,
     )
     mapped = contract.get("mapped") is not False
+    exclude_cites = citations_excluded_from_text(scheme)
+    if exclude_cites is None:
+        exclude_cites = citations_excluded_from_text(brief_body or brief)
+    scheme_band = word_band_from_brief_text(scheme)
+    word_band = dict(scheme_band) if scheme_band else word_band_from_brief_text(brief_body or brief)
+    if word_band:
+        if isinstance(exclude_cites, bool):
+            word_band["exclude_in_text_citations"] = exclude_cites
+        else:
+            word_band.pop("exclude_in_text_citations", None)
     record: dict[str, Any] = {
         "ok": mapped,
         "active": True,
@@ -1081,6 +1095,8 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
         else {},
         "findings_opening": contract.get("findings_opening"),
         "writing_type": contract.get("writing_type"),
+        "exclude_in_text_citations": exclude_cites,
+        "word_band": word_band,
     }
     if not mapped:
         record["reason"] = str(contract.get("reason") or "")

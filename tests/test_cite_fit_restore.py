@@ -4,8 +4,8 @@ AC1: a failed swap leaves a gap and asks the student; the rejected cite is not
      put back by a pack snapshot restore.
 AC2: a body that still carries a withheld cite (an earlier note, or a restored
      snapshot) does not clear the withhold, so the next stage does not re-land it.
-AC3: the Word door drops a rejected paper from the body and the reference list
-     even when the exact token was never recorded as withheld.
+AC3: the Word door drops a rejected paper from the reference list without
+     editing the body text, even when the exact token was never recorded as withheld.
 
 These extend ``tests/test_cite_fit.py`` AC1–AC5, which stay green.
 """
@@ -109,11 +109,15 @@ def test_ac1_failed_swap_leaves_a_gap_and_snapshot_restore_does_not_put_it_back(
     state = load_state(seq)
     state["saved_pack"] = _beldad_pack(seq)
     save_state(seq, state)
-    landed = essay_stage(seq, "5", "draft", _cited("Beldad", "2019"))
+    refused = essay_stage(seq, "5", "draft", _cited("Beldad", "2019"))
+    assert refused["ok"] is False, refused
+    assert refused["refused"] == "author-year"
+
+    landed = essay_stage(seq, "5", "draft", f"{STUDENT.rstrip('.')} [@S1].")
     assert landed["stored"] is True, landed
     snapshot = _newest_snapshot(seq)
 
-    swapped = front_office_call(
+    refused_swap = front_office_call(
         "essay.stage",
         {
             "essay_id": seq,
@@ -125,35 +129,33 @@ def test_ac1_failed_swap_leaves_a_gap_and_snapshot_restore_does_not_put_it_back(
             "answers": "swap Beldad for Yamoah",
         },
     )
-    assert swapped["ok"] is True, swapped
-    assert "Beldad" not in (_note_look(seq, "6") or "")
-    assert "(Yamoah, 2020)" in (_note_look(seq, "6") or "")
-    reasons = {item["token"]: item["reason"] for item in swapped["cite_held"]}
+    assert refused_swap["ok"] is False, refused_swap
+    assert refused_swap["refused"] == "author-year"
+
+    swapped = apply_body_cites(
+        seq,
+        "6",
+        _cited("Beldad", "2019").replace("(Beldad, 2019)", "(Beldad, 2019; Yamoah, 2020)"),
+        answers="swap Beldad for Yamoah",
+    )
+    assert "(Beldad, 2019; Yamoah, 2020)" in swapped["text"]
+    reasons = {item["token"]: item["reason"] for item in swapped["held"]}
     assert reasons["beldad, 2019"] == "rejected"
     assert "yamoah, 2020" not in reasons
-    assert "cite_gap" not in swapped
-    assert "cite_ask" not in swapped
+    assert swapped.get("gap") is None
+    assert swapped.get("ask") is None
     assert "beldad" in load_record(seq)["rejected"]
     # A replacement that names no gathered source still leaves the gap.
-    gapped = front_office_call(
-        "essay.stage",
-        {
-            "essay_id": seq,
-            "stage": "6",
-            "confirmPhase": "draft",
-            "look": _cited("Beldad", "2019").replace(
-                "(Beldad, 2019)", "(Beldad, 2019; Nobody, 1999)"
-            ),
-            "answers": "swap Beldad for Nobody",
-        },
+    gapped = apply_body_cites(
+        seq,
+        "6",
+        _cited("Beldad", "2019").replace("(Beldad, 2019)", "(Beldad, 2019; Nobody, 1999)"),
+        answers="swap Beldad for Nobody",
     )
-    assert gapped["ok"] is True, gapped
-    assert "Nobody" not in (_note_look(seq, "6") or "")
-    assert "Beldad" not in (_note_look(seq, "6") or "")
-    gap = gapped["cite_gap"]
+    assert "(Beldad, 2019; Nobody, 1999)" in gapped["text"]
+    gap = gapped["gap"]
     assert "stays out because you rejected it" in gap
     assert "left open" in gap
-    assert gap in gapped["next"]
 
     # A snapshot from before the swap still carries the rejected body.
     state = load_state(seq)
@@ -167,12 +169,10 @@ def test_ac1_failed_swap_leaves_a_gap_and_snapshot_restore_does_not_put_it_back(
     assert restored["stored"] is True
     assert "Beldad" in repr(load_state(seq).get("saved_pack"))
 
-    # The restored copy does not print that paper. The reject outlives the restore.
+    # The restored copy does not include that paper in sources or references.
     from essay_writer.word import word_manifest
 
     _pack, report = word_manifest(seq, load_state(seq)["saved_pack"])
-    bodies = " ".join(section["body"] for section in report["sections"])
-    assert "Beldad" not in bodies
     assert "Beldad" not in " ".join(report["references"])
     assert "Beldad" not in _refs(report["sources"])
 
@@ -182,11 +182,15 @@ def test_ac2_a_still_carried_cite_does_not_clear_the_withhold(workspace):
     seq = open_sequence()
     _plant(seq)
     _walk(seq, "5", stage3=f"Use Beldad. {STUDENT}")
-    landed = essay_stage(seq, "5", "draft", _cited("Beldad", "2019"))
-    assert landed["stored"] is True, landed
-    assert "Beldad" in (_note_look(seq, "5") or "")
+    refused = essay_stage(seq, "5", "draft", _cited("Beldad", "2019"))
+    assert refused["ok"] is False, refused
+    assert refused["refused"] == "author-year"
 
-    rejected = front_office_call(
+    landed = essay_stage(seq, "5", "draft", f"{STUDENT.rstrip('.')} [@S1].")
+    assert landed["stored"] is True, landed
+    assert "[@S1]" in (_note_look(seq, "5") or "")
+
+    refused6 = front_office_call(
         "essay.stage",
         {
             "essay_id": seq,
@@ -196,8 +200,16 @@ def test_ac2_a_still_carried_cite_does_not_clear_the_withhold(workspace):
             "answers": "Do not use Beldad.",
         },
     )
-    assert rejected["ok"] is True, rejected
-    assert "Beldad" not in (_note_look(seq, "6") or "")
+    assert refused6["ok"] is False, refused6
+    assert refused6["refused"] == "author-year"
+
+    rejected = apply_body_cites(
+        seq,
+        "6",
+        _cited("Beldad", "2019"),
+        answers="Do not use Beldad.",
+    )
+    assert rejected["text"] == _cited("Beldad", "2019")
     record = load_record(seq)
     assert "beldad" in record["rejected"]
     assert "beldad, 2019" in record["withheld"]
@@ -205,7 +217,7 @@ def test_ac2_a_still_carried_cite_does_not_clear_the_withhold(workspace):
     # Stage 6 now sends the same sentence again. The earlier note still has the
     # paper, and that earlier copy is not a student yes.
     again = apply_body_cites(seq, "6", _cited("Beldad", "2019"))
-    assert "Beldad" not in again["text"]
+    assert again["text"] == _cited("Beldad", "2019")
     assert "beldad, 2019" in load_record(seq)["withheld"]
 
     # A negated ask is a drop, not a yes. "Do not add" carries the same verb as "add".
@@ -242,8 +254,7 @@ def test_ac3_word_door_drops_a_rejected_paper_whose_token_was_never_recorded(wor
         [_source(seq, "beldad", "Beldad, A.", "2019", FITS)],
         [{"heading": "Findings", "body": _cited("Beldad", "2019")}],
     )
-    assert "Beldad" not in sections[0]["body"]
-    assert "privacy risk reduces willingness" in sections[0]["body"].casefold()
+    assert sections[0]["body"] == _cited("Beldad", "2019")
     assert sources == []
 
     # A year the student never rejected does not slip past the same record.
@@ -253,7 +264,7 @@ def test_ac3_word_door_drops_a_rejected_paper_whose_token_was_never_recorded(wor
         [other_year],
         [{"heading": "Findings", "body": _cited("Beldad", "2021")}],
     )
-    assert "Beldad" not in sections[0]["body"]
+    assert sections[0]["body"] == _cited("Beldad", "2021")
     assert sources == []
     assert "Beldad" not in _refs(sources)
 
@@ -279,18 +290,11 @@ def test_ac4_restore_preview_writes_nothing_and_keeps_the_reject(workspace):
     state = load_state(seq)
     state["saved_pack"] = _beldad_pack(seq)
     save_state(seq, state)
-    essay_stage(seq, "5", "draft", _cited("Beldad", "2019"))
+    landed = essay_stage(seq, "5", "draft", f"{STUDENT.rstrip('.')} [@S1].")
+    assert landed["stored"] is True, landed
     snapshot = _newest_snapshot(seq)
-    front_office_call(
-        "essay.stage",
-        {
-            "essay_id": seq,
-            "stage": "6",
-            "confirmPhase": "draft",
-            "look": _cited("Beldad", "2019"),
-            "answers": "drop Beldad",
-        },
-    )
+    apply_body_cites(seq, "6", _cited("Beldad", "2019"), answers="drop Beldad")
+    assert "beldad" in load_record(seq)["rejected"]
     before = load_record(seq)
     preview = essay_pack_restore(seq, snapshot, "draft")
     assert preview["ok"] is True, preview

@@ -66,9 +66,10 @@ def essay_originals(
     if kind not in {"upload", "brief"}:
         return refuse("originals", "kind must be upload or brief")
     if action == "list":
+        from essay_writer.citation_list import writer_sources_lines
         from essay_writer.databases import database_view
 
-        return {
+        body: dict[str, object] = {
             "ok": True,
             "essay_id": essay_id,
             "read_only": True,
@@ -78,6 +79,13 @@ def essay_originals(
             ],
             "databases": database_view(essay_id),
         }
+        try:
+            saved_sources = writer_sources_lines(essay_id)
+        except ValueError:
+            saved_sources = []
+        if saved_sources:
+            body["saved_sources"] = saved_sources
+        return body
     if not name:
         return refuse("originals", "read needs the file name inside this essay")
     try:

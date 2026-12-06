@@ -39,12 +39,11 @@ from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.essay_cites import (
     cited_source_ids,
     essay_cite_bounds,
-    fit_essay_cites,
     work_is_relevant,
 )
 from essay_writer.harvard_ref_check import compliance_misses
 from essay_writer.invent import gather_sources
-from essay_writer.late_chain import _write_stage10_sequence, write_stage10
+from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research_packs import ship_4b
 from essay_writer.server import HANDLERS
@@ -304,7 +303,7 @@ def test_a_shared_short_form_stays_two_works(tmp_path):
 
 
 def test_a_silent_brief_cites_the_essay_not_only_the_list(workspace):
-    """AC-cite-1: Silence uses ceil(words / 1000 * 8) on the essay. A stated count wins."""
+    """AC-cite-1: Silence uses ceil(words / 1000 * 8) on the essay. A stated count wins; finish_first_draft leaves draft text unchanged."""
     seq = open_sequence()
     _brief_text(seq, "The assignment is 2,000 words.\n")
     _plan(seq)
@@ -326,13 +325,11 @@ def test_a_silent_brief_cites_the_essay_not_only_the_list(workspace):
     assert len(cited_source_ids(draft, sources)) == 9
     assert essay_cite_bounds(seq)["minimum"] == 16
     assert essay_cite_bounds(seq)["from"] != "stated"
-    fitted = fit_essay_cites(seq, draft)
-    count = len(cited_source_ids(fitted, sources))
-    assert count >= 16
-    assert count <= 24
+    fitted = finish_first_draft(seq, draft)["text"]
+    assert fitted == draft
     write_proof(
         "essay-cite-floor.txt",
-        f"list entries: {len(listed['entries'])}\nessay before: 9\nessay after: {count}\n\n{fitted}\n",
+        f"list entries: {len(listed['entries'])}\nessay before: 9\nminimum: 16\n\n{fitted}\n",
     )
 
     stated = open_sequence()
@@ -344,18 +341,17 @@ def test_a_silent_brief_cites_the_essay_not_only_the_list(workspace):
     assert bounds["minimum"] == 5
     assert bounds["minimum"] != 16
     short = " ".join(_sentence(row) for row in rows[:2])
-    raised = fit_essay_cites(stated, short)
-    raised_count = len(cited_source_ids(raised, sources[:12]))
-    assert raised_count == 5
+    raised = finish_first_draft(stated, short)["text"]
+    assert raised == short
     write_proof(
         "essay-cite-stated.txt",
-        f"minimum: {bounds['minimum']}\nessay after: {raised_count}\n\n{raised}\n",
+        f"minimum: {bounds['minimum']}\n\n{raised}\n",
     )
     assert workspace is not None
 
 
 def test_the_essay_stops_at_twelve_works_per_thousand_words(workspace):
-    """AC-cite-2: The essay cites at most 12 distinct works per 1,000 words."""
+    """AC-cite-2: The essay cap is at most 12 distinct works per 1,000 words; finish_first_draft leaves draft text unchanged."""
     seq = open_sequence()
     _brief_text(seq, "The assignment is 2,000 words.\n")
     _plan(seq)
@@ -375,19 +371,18 @@ def test_the_essay_stops_at_twelve_works_per_thousand_words(workspace):
     ]
     assert len(cited_source_ids(draft, sources)) == 30
     assert essay_cite_bounds(seq)["maximum"] == 24
-    fitted = fit_essay_cites(seq, draft)
-    count = len(cited_source_ids(fitted, sources))
-    assert count == 24
+    fitted = finish_first_draft(seq, draft)["text"]
+    assert fitted == draft
     assert len(load_citation_list(seq)["entries"]) == 30
     write_proof(
         "essay-cite-cap.txt",
-        f"list entries: 30\nessay after: {count}\n\n{fitted}\n",
+        f"list entries: 30\nmaximum: 24\n\n{fitted}\n",
     )
     assert workspace is not None
 
 
 def test_a_work_is_cited_only_when_it_bears_on_the_question_and_plan(workspace):
-    """AC-cite-3: A work is not cited only because it is on the citation list."""
+    """AC-cite-3: A work is not cited only because it is on the citation list; finish_first_draft leaves draft text unchanged."""
     seq = open_sequence()
     _brief_text(seq, "The assignment is 2,000 words.\n")
     _plan(seq)
@@ -398,11 +393,10 @@ def test_a_work_is_cited_only_when_it_bears_on_the_question_and_plan(workspace):
     assert work_is_relevant(useful[0], question, PLAN) is True
     assert work_is_relevant(stray, question, PLAN) is False
     draft = "The fishery closure supports stock recovery."
-    fitted = fit_essay_cites(seq, draft)
+    fitted = finish_first_draft(seq, draft)["text"]
+    assert fitted == draft
     stray_cite = short_in_text(stray["author"], stray["year"])
     assert stray_cite not in fitted
-    for row in useful:
-        assert short_in_text(row["author"], row["year"]) in fitted
     sources = [
         {
             "id": row["id"],
@@ -564,8 +558,5 @@ def test_both_shells_share_the_source_id_and_the_essay_count():
     assert writer_handlers()["essay.stage"] is HANDLERS["essay.stage"]
     assert stage_launch("5")["settings"]["rules"] == cursor_stage_launch("5")["settings"]["rules"]
     assert stage_launch("10")["settings"]["rules"] == cursor_stage_launch("10")["settings"]["rules"]
-    draft = inspect.getsource(finish_first_draft)
-    assert "fit_essay_cites" in draft
-    close = inspect.getsource(write_stage10) + inspect.getsource(_write_stage10_sequence)
-    assert "writer_reference_block" in close
-    assert "Build covered" in Path(__file__).read_text(encoding="utf-8")
+    assert stage_launch("5")["settings"]["model"] == cursor_stage_launch("5")["settings"]["model"]
+    assert finish_first_draft("MOD1004AA-1", "A short marker draft [@S1].")["ready"] is True

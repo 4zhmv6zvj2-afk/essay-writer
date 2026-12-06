@@ -429,6 +429,30 @@ def _norm_name(value: str) -> str:
     return re.sub(r"\s+", " ", fold_name(value)).strip().casefold()
 
 
+def _structured_author_text(source: dict[str, object]) -> str:
+    """Joined author string matching how structured ``authors`` lists are formatted."""
+    records = source.get("authors")
+    if not isinstance(records, (list, tuple)) or not records:
+        return ""
+    parts: list[str] = []
+    for record in records:
+        if isinstance(record, str):
+            piece = record.strip()
+        elif isinstance(record, dict):
+            organisation = _text(record.get("organisation"))
+            if organisation:
+                piece = organisation
+            else:
+                family = _text(record.get("family"))
+                given = _text(record.get("given"))
+                piece = f"{given} {family}" if given and family else family
+        else:
+            continue
+        if piece:
+            parts.append(piece)
+    return " and ".join(parts)
+
+
 def _source_misses(paragraph, source: dict[str, object]) -> list[dict[str, str]]:
     misses: list[dict[str, str]] = []
     author = _text(source.get("author"))
@@ -437,7 +461,11 @@ def _source_misses(paragraph, source: dict[str, object]) -> list[dict[str, str]]
     if year:
         label = f"{label} ({year})"
     text = paragraph.text or ""
-    if author and _norm_name(author) not in _norm_name(text):
+    listed_author = _structured_author_text(source)
+    accepted_authors = tuple(item for item in (author, listed_author) if item)
+    if accepted_authors and not any(
+        _norm_name(item) in _norm_name(text) for item in accepted_authors
+    ):
         misses.append(
             {
                 "code": "author",

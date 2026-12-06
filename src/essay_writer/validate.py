@@ -6,7 +6,6 @@ import re
 from typing import Any
 
 from essay_writer.canon import digest
-from essay_writer.cite_open import in_text_page_issues
 from essay_writer.confirm import (
     CONFIRM,
     DRAFT,
@@ -36,7 +35,6 @@ from essay_writer.textutil import (
     citation_records,
     citation_tokens,
     complete_citation_sources,
-    count_words,
     figure_source_line,
     genre_for,
     in_text_forms,
@@ -111,11 +109,45 @@ def _body_text(sections: list[dict[str, str]]) -> str:
 
 
 def _strip_citations(sentence: str) -> str:
-    cleaned = re.sub(r"\([^)]*\)", " ", sentence)
-    for token in citation_tokens(sentence):
+    from essay_writer.writer_markers import mask_markers
+
+    cleaned = re.sub(r"\([^)]*\)", " ", mask_markers(sentence))
+    for token in citation_tokens(cleaned):
         cleaned = cleaned.replace(token, " ")
         cleaned = cleaned.replace(f"({token})", " ")
     return cleaned
+
+
+def _short_id_source_map(essay_id: str, sources: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Map saved short ids in sources.json to matching gathered pack sources."""
+    if not essay_id:
+        return {}
+    from essay_writer.citation_list import list_written, load_citation_list
+    from essay_writer.sources import same_source
+
+    if not list_written(essay_id):
+        return {}
+    mapping: dict[str, dict[str, Any]] = {}
+    for entry in load_citation_list(essay_id).get("entries") or []:
+        if not isinstance(entry, dict):
+            continue
+        short_id = entry.get("short_id")
+        if not isinstance(short_id, str) or not short_id.strip():
+            continue
+        key = short_id.strip()
+        for source in sources:
+            entry_id = str(entry.get("source_id") or "").strip()
+            src_id = str(source.get("id") or "").strip()
+            entry_loc = str(entry.get("locator") or "").strip()
+            src_loc = str(source.get("locator") or "").strip()
+            if (
+                (entry_id and src_id and entry_id == src_id)
+                or (entry_loc and src_loc and entry_loc == src_loc)
+                or same_source(entry, source)
+            ):
+                mapping[key] = source
+                break
+    return mapping
 
 
 def _important_tokens(text: str) -> list[str]:
@@ -193,12 +225,21 @@ def _research_has_opened_files(state: dict[str, Any]) -> bool:
     return False
 
 
-def _cited_sentences(body: str, forms: set[str]) -> list[str]:
-    sentences: list[str] = []
-    for chunk in re.split(r"(?<=[.!?])\s+", body):
-        if any(token_allowed(token, forms) for token in citation_tokens(chunk)):
-            sentences.append(chunk.strip())
-    return sentences
+def _cited_sentences(
+    body: str,
+    forms: set[str],
+    by_short_id: dict[str, dict[str, Any]] | None = None,
+) -> list[str]:
+    from essay_writer.textutil import sentences
+    from essay_writer.writer_markers import marker_ids
+
+    found: list[str] = []
+    for chunk in sentences(body):
+        has_ay = any(token_allowed(token, forms) for token in citation_tokens(chunk))
+        has_id = bool(by_short_id and any(ident in by_short_id for ident in marker_ids(chunk)))
+        if has_ay or has_id:
+            found.append(chunk.strip())
+    return found
 
 
 def _stand_back_noted(
@@ -211,8 +252,11 @@ def _stand_back_noted(
     state: dict[str, Any],
     blockers: list[dict[str, str]],
     notes: list[dict[str, str]],
+    *,
+    used_markers: set[str] | None = None,
+    by_short_id: dict[str, dict[str, Any]] | None = None,
 ) -> None:
-    if not used:
+    if not used and not used_markers:
         blockers.append(
             {
                 "code": "invent-forbid",
@@ -263,6 +307,13 @@ def _stand_back_noted(
         claim = pack.get("conclusion_claim")
         if isinstance(claim, dict) and isinstance(claim.get("source_id"), str):
             linked = by_id.get(claim["source_id"])
+        if linked is None and by_short_id:
+            from essay_writer.writer_markers import marker_ids
+
+            for ident in marker_ids(asked):
+                linked = by_short_id.get(ident)
+                if linked is not None:
+                    break
         if linked is None:
             for source in sources:
                 own = in_text_forms(str(source.get("author") or ""), str(source.get("year") or ""))
@@ -292,16 +343,22 @@ def _stand_back_noted(
                 }
             )
         return
+    from essay_writer.writer_markers import marker_ids
+
     supported = False
-    for sentence in _cited_sentences(body, forms):
+    for sentence in _cited_sentences(body, forms, by_short_id):
+        candidates: list[dict[str, Any]] = []
+        if by_short_id:
+            for ident in marker_ids(sentence):
+                linked_source = by_short_id.get(ident)
+                if linked_source is not None:
+                    candidates.append(linked_source)
         for source in sources:
             own = in_text_forms(str(source.get("author") or ""), str(source.get("year") or ""))
-            if not any(token_allowed(token, own) for token in citation_tokens(sentence)):
-                continue
-            if _claim_supported(sentence, source, texts):
-                supported = True
-                break
-        if supported:
+            if any(token_allowed(token, own) for token in citation_tokens(sentence)):
+                candidates.append(source)
+        if any(_claim_supported(sentence, source, texts) for source in candidates):
+            supported = True
             break
     if not supported:
         blockers.append(
@@ -458,13 +515,18 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
             continue
         heading = section.get("heading")
         body = section.get("body")
+        paragraphs = section.get("paragraphs")
         if not isinstance(heading, str) or not heading.strip():
             blockers.append({"code": "pack", "reason": f"sections[{index}].heading is required"})
             heading = ""
-        if not isinstance(body, str):
+        if isinstance(body, str):
+            section_body = body
+        elif isinstance(paragraphs, list) and all(isinstance(item, str) for item in paragraphs):
+            section_body = "\n\n".join(item.strip() for item in paragraphs if item.strip())
+        else:
             blockers.append({"code": "pack", "reason": f"sections[{index}].body must be text"})
-            body = ""
-        clean_sections.append({"heading": heading.strip(), "body": body})
+            section_body = ""
+        clean_sections.append({"heading": heading.strip(), "body": section_body})
     from essay_writer.brief_contract import named_heading_issues
 
     for reason in named_heading_issues(
@@ -519,36 +581,74 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
                     "reason": f"{source['locator']} changed after research was confirmed. Research again.",
                 }
             )
+    from essay_writer.citation_list import list_written
+    from essay_writer.draft_record import (
+        check_record_citations,
+        record_from_pack,
+        render_marker_text,
+        resolve_saved_sources,
+    )
+
+    rules = word_rules_for(essay_id, pack)
+    exclude_cites = bool(rules.get("exclude_in_text_citations"))
+    written_sources = bool(essay_id) and list_written(essay_id)
+    by_short_id = _short_id_source_map(essay_id, sources) if written_sources else {}
+    if not written_sources:
+        for source in sources:
+            ident = source.get("short_id")
+            if isinstance(ident, str) and ident.strip():
+                by_short_id.setdefault(ident.strip(), source)
+    saved_sources = resolve_saved_sources(essay_id, sources)
+    record = record_from_pack(
+        {"title": title if isinstance(title, str) else "", "sections": clean_sections}
+    )
+    cite_check = check_record_citations(
+        record,
+        saved_sources,
+        essay_id=essay_id,
+        exclude_citations=exclude_cites,
+    )
+    for issue in cite_check["issues"]:
+        blockers.append({"code": issue["code"], "reason": issue["reason"]})
     forms: set[str] = set()
     for source in sources:
         if source.get("author") and source.get("year"):
             forms |= in_text_forms(str(source["author"]), str(source["year"]))
     used: set[str] = set()
-    for section in clean_sections:
-        for record in citation_records(section["body"]):
-            if token_allowed(record.token, forms):
-                used.add(record.token)
-            elif record.hard:
-                blockers.append(
-                    {
-                        "code": "invent-forbid",
-                        "reason": (
-                            f"In-text citation {record.token!r} is not one of the gathered sources. "
-                            "Omit it, or gather the source first."
-                        ),
-                    }
-                )
-    blockers.extend(in_text_page_issues(clean_sections, sources))
+    used_markers = set(cite_check["distinct_ids"])
+    used_sources = {id(by_short_id[ident]) for ident in used_markers if ident in by_short_id}
+    if not written_sources and not cite_check["has_markers"]:
+        for section in clean_sections:
+            for cite_record in citation_records(section["body"]):
+                if token_allowed(cite_record.token, forms):
+                    used.add(cite_record.token)
+                elif cite_record.hard:
+                    blockers.append(
+                        {
+                            "code": "invent-forbid",
+                            "reason": (
+                                f"In-text citation {cite_record.token!r} is not one of the gathered sources. "
+                                "Omit it, or gather the source first."
+                            ),
+                        }
+                    )
     for source in sources:
+        if id(source) in used_sources:
+            continue
+        short_id = str(source.get("short_id") or "").strip()
+        if short_id and short_id in used_markers:
+            continue
         if source.get("author") and source.get("year"):
             own = in_text_forms(str(source["author"]), str(source["year"]))
-            if not any(token_allowed(token, own) for token in used):
-                notes.append(
-                    {
-                        "code": "unused-source",
-                        "reason": f"{source['id']} is gathered but not used in the body.",
-                    }
-                )
+            if any(token_allowed(token, own) for token in used):
+                continue
+        if (source.get("author") and source.get("year")) or short_id:
+            notes.append(
+                {
+                    "code": "unused-source",
+                    "reason": f"{source['id']} is gathered but not used in the body.",
+                }
+            )
     source_texts = {source["locator"]: load_text_for(source) for source in sources}
     conclusion = pack.get("conclusion")
     if conclusion not in {"noted", "open"}:
@@ -572,6 +672,8 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
             state,
             blockers,
             notes,
+            used_markers=used_markers,
+            by_short_id=by_short_id,
         )
     elif conclusion == "open":
         notes.append(
@@ -586,14 +688,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
     tables, table_blockers = _visuals(pack.get("tables"), sources, "Table")
     blockers.extend(figure_blockers)
     blockers.extend(table_blockers)
-    rules = word_rules_for(essay_id, pack)
-    counted = sum(
-        count_words(
-            section["body"],
-            exclude_citations=bool(rules.get("exclude_in_text_citations")),
-        )
-        for section in clean_sections
-    )
+    counted = cite_check["word_count"]
     word_count = _word_gate(pack, counted, blockers, notes, rules, essay_id)
     from essay_writer.brief_contract import missing_title_fields
 
@@ -613,9 +708,20 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
         )
     from essay_writer.brief_checks import before_word, decorative_citations
 
+    brief_sections = [
+        {
+            "heading": section["heading"],
+            "body": (
+                render_marker_text(section["body"], saved_sources)
+                if "@S" in section["body"]
+                else section["body"]
+            ),
+        }
+        for section in clean_sections
+    ]
     brief_view = before_word(
         essay_id,
-        clean_sections,
+        brief_sections,
         acknowledged_sections=pack.get("section_words_acknowledged") is True,
         acknowledged_contradiction=pack.get("contradiction_acknowledged") is True,
         acknowledged_simulation=pack.get("simulation_acknowledged") is True,
@@ -705,17 +811,20 @@ def _word_gate(
     rules: dict[str, Any],
     essay_id: str = "",
 ) -> dict[str, Any]:
+    from essay_writer.rewrite_baseline import band_edges
+
     stated = pack.get("stated_word_count")
     stated_value = stated if isinstance(stated, int) else None
     limit = rules.get("limit") if isinstance(rules.get("limit"), int) else None
     tolerance = rules.get("tolerance", 0.10)
     if not isinstance(tolerance, (int, float)) or isinstance(tolerance, bool):
         tolerance = 0.10
-    low = high = None
-    inside = None
-    if limit is not None:
+    low, high = band_edges(rules)
+    if (low is None or high is None) and limit is not None:
         low = int(limit * (1 - float(tolerance)))
         high = int(limit * (1 + float(tolerance)))
+    inside = None
+    if low is not None and high is not None:
         inside = low <= counted <= high
         if not inside:
             waived = False
@@ -976,10 +1085,37 @@ def essay_pack_validate(
             "The draft was not sent in a form I can read.",
             next="Send the draft again.",
         )
+    from essay_writer.citation_list import (
+        list_written,
+        load_citation_list,
+        writer_sources_lines,
+    )
+    from essay_writer.writer_markers import check_writer_pack
+
+    written = list_written(essay_id)
+    listed_entries = load_citation_list(essay_id)["entries"] if written else []
+    saved_sources = writer_sources_lines(essay_id) if written else []
+    marker_issue = check_writer_pack(
+        pack,
+        listed_entries,
+        require_known_ids=written,
+        forbid_author_year=written,
+    )
+    if marker_issue is not None:
+        extra: dict[str, Any] = {
+            "wrote": False,
+            "stored": False,
+            "found": list(marker_issue.found),
+        }
+        if saved_sources:
+            extra["saved_sources"] = saved_sources
+        return speak(refuse(marker_issue.code, marker_issue.reason, **extra))
     from essay_writer.specialists.writer import accept_draft
 
     blocked_gate = accept_draft(essay_id, _pack_assignment_text(pack))
     if blocked_gate:
+        if saved_sources:
+            blocked_gate["saved_sources"] = saved_sources
         return blocked_gate
     report = inspect_pack(essay_id, pack)
     hard = [
@@ -1014,6 +1150,8 @@ def essay_pack_validate(
         "referencing": STYLE_ID,
         "same_arguments_required": True,
     }
+    if saved_sources:
+        body["saved_sources"] = saved_sources
     if hard:
         # The host's pack is kept as this door's draft. It is not stored, and
         # the accepted-length field is not written onto the sequence.

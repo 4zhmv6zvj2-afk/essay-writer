@@ -393,15 +393,21 @@ def decorative_citations(text: str) -> list[str]:
     """Marker-style parked citations: a citation on a general sentence, or a citation alone."""
     if not isinstance(text, str) or not text.strip():
         return []
+    from essay_writer.writer_markers import has_markers, mask_markers
+
     parked: list[str] = []
     for sentence in sentences(text):
-        if "(" not in sentence and not re.search(r"\(\d{4}\)", sentence):
-            continue
-        from essay_writer.textutil import citation_tokens
+        has_marker = has_markers(sentence)
+        has_ay = False
+        if not has_marker and ("(" in sentence or re.search(r"\(\d{4}\)", sentence)):
+            from essay_writer.textutil import citation_tokens
 
-        if not citation_tokens(sentence):
+            has_ay = bool(citation_tokens(sentence))
+        if not has_marker and not has_ay:
             continue
-        stripped = re.sub(r"\([^)]*\d{4}[^)]*\)", " ", sentence)
+        stripped = (
+            mask_markers(sentence) if has_marker else re.sub(r"\([^)]*\d{4}[^)]*\)", " ", sentence)
+        )
         words = WORD.findall(stripped)
         general = _GENERAL.search(sentence) is not None
         if general or len(words) < 3:

@@ -8,7 +8,7 @@ Sibling Word writes, mapped before the title change:
 
 - write_docx: stages 6, 7, 9, and the stage 10 final. This is the write that
   used the opening paragraph as the document title.
-- write_first_draft_word: the first-draft file. The title is the assessment id.
+- write_first_draft_word: the first-draft file, rendered through render_word with a short title.
 - write_findings_note: the findings file a student opens.
 - write_annotation_docx: the annotated bibliography.
 - write_critical_review_docx: a source review.
@@ -343,7 +343,7 @@ def test_sibling_word_writes_survive_a_long_opening(workspace, tmp_path):
     first = write_first_draft_word(seq)
     assert first.get("wrote") is True, first
     first_path = work_dir(seq) / "output" / f"{seq}.docx"
-    assert _assert_short_title(first_path, banned=OPENING) == seq
+    assert _assert_short_title(first_path, banned=OPENING)
     assert OPENING in _docx_text(first_path)
 
     findings = "\n".join([NORTH_STAR, OPENING, "The draft does the assignment."])
@@ -405,7 +405,7 @@ def test_sibling_word_writes_survive_a_long_opening(workspace, tmp_path):
     }
     final_like = work_dir(seq) / "output" / "sibling-final.docx"
     write_docx(seq, pack, report, final_like)
-    assert _assert_short_title(final_like, banned=OPENING) == seq
+    assert _assert_short_title(final_like, banned=OPENING) == _title_of(first_path)
     assert OPENING in _docx_text(final_like)
 
     copied = work_dir(seq) / "output" / "copied.docx"
@@ -447,7 +447,7 @@ def test_an_off_list_cite_and_a_missing_line_are_still_refused(workspace):
 
     note = "The opened file states the limit, and the year is the one stored on the list."
     ship_4b(other, rows, {row["id"]: note for row in rows})
-    path = work_dir(other) / "citation-list.json"
+    path = work_dir(other) / "sources.json"
     saved = json.loads(path.read_text(encoding="utf-8"))
     target = next(entry for entry in saved["entries"] if entry.get("year") == "2026")
     target["reference"] = ""
@@ -513,7 +513,7 @@ def test_the_word_write_sets_a_short_title_after_the_citation_check(
 
 def test_public_wording_covers_cursor_and_grok_build(workspace):
     """AC-public-1: Public wording only in the repo, commits, and pull request. Cursor and Grok Build share the same title rule, or a residual is named. Opaque deny-list test ids. Build covered."""
-    from essay_writer.word import _word_document_title, document_title
+    from essay_writer.word import _word_document_title, document_title, render_word
 
     for stage in ("6", "9", "10"):
         cursor = cursor_stage_launch(stage)
@@ -523,7 +523,16 @@ def test_public_wording_covers_cursor_and_grok_build(workspace):
     assert "core_properties.title" not in inspect.getsource(stage_launch)
     assert "document_title(" in inspect.getsource(_word_document_title)
     assert "_word_document_title(" in inspect.getsource(write_docx)
-    assert "document_title(" in inspect.getsource(write_first_draft_word)
+    rendered_bytes = render_word(
+        {"title": "", "sections": [{"heading": "", "paragraphs": [OPENING]}]},
+        [],
+        {"module": MODULE, "question": OPENING},
+    )
+    rendered_title = Document(io.BytesIO(rendered_bytes)).core_properties.title or ""
+    assert rendered_title
+    assert len(rendered_title) <= LIMIT
+    assert rendered_title != OPENING
+    assert not rendered_title.startswith(OPENING[:48])
     version = REPO.joinpath("pyproject.toml").read_text(encoding="utf-8")
     assert f'version = "{__version__}"' in version
     init = REPO.joinpath("src/essay_writer/__init__.py").read_text(encoding="utf-8")

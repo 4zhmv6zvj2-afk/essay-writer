@@ -286,7 +286,7 @@ def test_ac3_invent_forbid_and_confirm_hard_gates_stay(workspace):
     cited = essay_gates(
         study,
         {"essay_id": study, "genre": "report", "conclusion": "open", "word_rules": dict(INVENTED)},
-        body="A later source says otherwise (Patel, 2019). " + _words(2500),
+        body="A later source says otherwise [@S99]. " + _words(2500),
     )
     assert _gate(cited, "citations")["passed"] is False
     assert _gate(cited, "word-band")["passed"] is True

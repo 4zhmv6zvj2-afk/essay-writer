@@ -7,7 +7,6 @@ essay.stage Stage 4b Confirm, and essay.review for stages 6 and 9.
 from __future__ import annotations
 
 import base64
-import inspect
 from pathlib import Path
 
 from docx import Document
@@ -202,17 +201,24 @@ def test_ac8_fo_speech_names_stage_9_findings_in_chat(workspace, monkeypatch, tm
     assert "attached" in (spoken.get("next") or "").casefold()
 
 
-def test_build_covered_shared_delivery_helpers():
+def test_build_covered_shared_delivery_helpers(workspace, monkeypatch, tmp_path):
     """Build covered: one ship_4b and one write_findings_note path for Cursor and Build."""
-    from essay_writer import research_packs
-    from essay_writer.specialists import eqr, researcher
+    from essay_writer.specialists import researcher
 
-    ship_src = inspect.getsource(research_packs.ship_4b)
-    assert "chat_zip" in ship_src
-    assert "copy_deliverable_to_mac" in ship_src
-    findings_src = inspect.getsource(eqr.write_findings_note)
-    assert "chat_docx" in findings_src
-    assert "copy_deliverable_to_mac" in findings_src
-    assert "ship_4b(essay_id, sources, None)" in inspect.getsource(
-        researcher.deliver_critical_reviews
-    )
+    bot = _essay_bot(tmp_path)
+    bot.mkdir(parents=True)
+    monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(bot))
+    _brief()
+    seq = open_sequence()
+    plant_gathered_source(seq)
+    delivered = researcher.deliver_critical_reviews(seq)
+    assert delivered["reviews_zip"]["chat"]["deliver"] == "chat"
+    assert delivered["reviews_zip"]["chat"]["name"] == "critical-reviews.zip"
+    assert (mac_handoff_sequence_dir(bot, seq) / "critical-reviews.zip").is_file()
+    assert delivered["citation_list"]["writer_sources"]
+    _student_word(seq)
+    draft = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
+    findings = write_findings_note(seq, draft["findings"])
+    assert findings["chat_docx"]["name"] == f"{ESSAY}-findings.docx"
+    assert findings["chat_docx"]["deliver"] == "chat"
+    assert (mac_handoff_sequence_dir(bot, seq) / f"{ESSAY}-findings.docx").is_file()

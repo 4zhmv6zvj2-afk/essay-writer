@@ -120,10 +120,17 @@ def test_revise_during_the_first_draft_is_quiet_unless_blocked(workspace):
     note = essay_revise(seq, "Tighten the opening. Do not add sources.", "draft")
     _quiet(note)
     assert note["step"] == "revise"
+    marked = essay_revise(seq, "Tighten the point from [@S1].", "draft")
+    _quiet(marked)
+    assert marked["step"] == "revise"
     blocked = essay_revise(seq, "Cite (Patel, 2019) as well.", "draft")
     assert blocked["ok"] is False
-    assert blocked["refused"] == "invent-forbid"
+    assert blocked["refused"] == "author-year"
     assert blocked.get("quiet") is not True
+    unknown = essay_revise(seq, "Cite [@S99] as well.", "draft")
+    assert unknown["ok"] is False
+    assert unknown["refused"] == "source-marker"
+    assert unknown.get("quiet") is not True
 
 
 def test_context_exhaust_trims_splits_and_reopens_without_a_silent_cut():

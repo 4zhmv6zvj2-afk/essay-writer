@@ -18,7 +18,7 @@ from essay_writer.programme import MODULE_EXAMPLES
 from essay_writer.state import load_state
 
 # Word-count bands and citation counting from synthetic module briefs (`docs/samples-study.md`).
-# Pack `word_rules` may override; unknown essay ids rely on the pack alone.
+# Document and record rules win when stated; pack `word_rules` fill in only what the documents leave silent.
 # Genre and default section shape from module briefs (`docs/academic-writing-helpers.md`).
 BRIEF_GENRE: dict[str, dict[str, Any]] = {
     "MOD1004AA": {
@@ -73,6 +73,17 @@ _CITATIONS_EXCLUDE = re.compile(
     r"(?i)(?:exclud\w+|not count|do not count).{0,48}in-text citations?"
     r"|in-text citations?.{0,48}(?:exclud|not count|do not count)"
 )
+
+
+def citations_excluded_from_text(text: str) -> bool | None:
+    """Whether text states that in-text citations are excluded (True) or counted (False)."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    if _CITATIONS_COUNT.search(text):
+        return False
+    if _CITATIONS_EXCLUDE.search(text):
+        return True
+    return None
 
 
 def _count_token(token: str) -> int:
@@ -271,10 +282,9 @@ def word_band_from_brief_text(text: str) -> dict[str, Any]:
     )
     if not rules:
         return rules
-    if _CITATIONS_COUNT.search(text):
-        rules["exclude_in_text_citations"] = False
-    elif _CITATIONS_EXCLUDE.search(text):
-        rules["exclude_in_text_citations"] = True
+    exclude = citations_excluded_from_text(text)
+    if exclude is not None:
+        rules["exclude_in_text_citations"] = exclude
     return rules
 
 
@@ -291,10 +301,6 @@ def section_word_band(text: str) -> dict[str, Any]:
 
 def brief_file_genre(essay_id: str) -> str | None:
     return genre_from_brief_text(module_brief_text(essay_id))
-
-
-def brief_file_word_rules(essay_id: str) -> dict[str, Any]:
-    return word_band_from_brief_text(module_brief_text(essay_id))
 
 
 def genre_for(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
@@ -361,26 +367,47 @@ def check_genre(essay_id: str, pack: dict[str, Any], headings: list[str]) -> dic
 
 
 def word_rules_for(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
-    """Word-count rules. A mark scheme or brief band wins over a pack or studied default.
+    """Word-count rules: document and record rules win over pack and studied defaults.
 
-    When neither document states a band, studied defaults and the pack still apply.
+    When documents state a word band and the requirements record has no boolean
+    ``exclude_in_text_citations`` flag, an explicit boolean
+    ``exclude_in_text_citations`` on pack ``word_rules`` applies while keeping
+    the document band. When neither document states a band, studied defaults
+    and pack ``word_rules`` apply while still respecting any boolean flag on
+    the requirements record.
     """
+    from essay_writer.assignment_gate import assignment_requirements, study_defaults_allowed
     from essay_writer.specialists.writer import document_word_band
 
+    req_exclude = assignment_requirements(essay_id).get("exclude_in_text_citations")
     stated = document_word_band(essay_id)
+    override = pack.get("word_rules")
     if stated:
-        return dict(stated)
-    from essay_writer.assignment_gate import study_defaults_allowed
-
+        rules = dict(stated)
+        if isinstance(req_exclude, bool):
+            rules["exclude_in_text_citations"] = req_exclude
+        elif (
+            "exclude_in_text_citations" not in rules
+            and isinstance(override, dict)
+            and isinstance(override.get("exclude_in_text_citations"), bool)
+        ):
+            rules["exclude_in_text_citations"] = override["exclude_in_text_citations"]
+        return rules
     module = module_code(essay_id)
     base: dict[str, Any] = {}
     if study_defaults_allowed(essay_id) and (
         module in MODULE_EXAMPLES or module in BRIEF_WORD_RULES
     ):
         base.update(BRIEF_WORD_RULES.get(module, {}))
-    override = pack.get("word_rules")
     if isinstance(override, dict):
-        base.update(override)
+        clean_override = {
+            key: value
+            for key, value in override.items()
+            if key != "exclude_in_text_citations" or isinstance(value, bool)
+        }
+        base.update(clean_override)
+    if isinstance(req_exclude, bool):
+        base["exclude_in_text_citations"] = req_exclude
     return base
 
 
@@ -1459,6 +1486,10 @@ def without_narrative_citations(text: str) -> str:
 
 def _strip_counted_citations(text: str) -> str:
     """Drop citation spans so a narrative cite and a parenthetical cite count alike."""
+    from essay_writer.writer_markers import has_markers, mask_markers
+
+    if has_markers(text):
+        return mask_markers(text)
     return PAREN.sub(" ", without_narrative_citations(text))
 
 
