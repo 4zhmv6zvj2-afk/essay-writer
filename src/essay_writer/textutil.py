@@ -1333,11 +1333,6 @@ def complete_citation_sources(
     return completed
 
 
-def align_in_text_cites(text: str, sources: list[Any]) -> str:
-    """Keep bare `(Surname)` as written instead of rewriting it from saved sources."""
-    return text
-
-
 def _surname_stub_line(line: str, families: set[str]) -> bool:
     token = line.strip().rstrip(".").strip()
     if not token:
@@ -1390,7 +1385,7 @@ def prepare_word_citations(
         body = section.get("body")
         row = dict(section)
         if isinstance(body, str):
-            row["body"] = align_in_text_cites(body, completed)
+            row["body"] = body
         aligned.append(row)
     from essay_writer.cite_fit import withhold_body_cites
 
