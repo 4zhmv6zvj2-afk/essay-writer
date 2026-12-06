@@ -164,6 +164,31 @@ def plant_renderable_pack(seq: str) -> None:
     save_state(seq, state)
 
 
+def plant_review_word_hash(seq: str, source_path=None) -> str:
+    """Store a reviewer draft fingerprint for the existing sequence Word file."""
+    from pathlib import Path
+
+    from essay_writer.canon import file_sha256
+    from essay_writer.confirm import save_draft
+    from essay_writer.paths import work_dir
+    from essay_writer.review import TOOL as REVIEW_TOOL
+
+    path = (
+        Path(source_path) if source_path is not None else (work_dir(seq) / "output" / f"{seq}.docx")
+    )
+    digest = file_sha256(path)
+    payload = {"essay_id": seq, "stage": "9", "verdict": "PASS", "seat": "reviewer"}
+    fingerprint = {
+        "stage": "9",
+        "verdict": "PASS",
+        "seat": "reviewer",
+        "word": digest,
+        "places": [str(path)],
+    }
+    save_draft(seq, REVIEW_TOOL, payload, fingerprint)
+    return digest
+
+
 def plant_saved_draft(seq: str, look: str) -> None:
     """Store a final stage 5 look so a stage 6 pass has a saved draft."""
     import json

@@ -13,25 +13,18 @@ blank_field_labels, and write_docx.
 """
 
 import hashlib
-import inspect
 import json
 import os
 from pathlib import Path
 
 from docx import Document
-from helpers import with_word_references
+from helpers import plant_review_word_hash, with_word_references
 
+from essay_writer import late_chain
 from essay_writer.assignment_gate import read_assignment
 from essay_writer.brief_contract import pack_with_registration, remember_registration
 from essay_writer.diary import blank_field_labels, diary_cover_lines, title_page_spec
-from essay_writer.late_chain import (
-    _deliver_stage10,
-    _pack_from_docx,
-    _stage10_gate,
-    _stage10_manifest,
-    _write_stage10_sequence,
-    write_stage10,
-)
+from essay_writer.late_chain import _pack_from_docx, write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
 from essay_writer.shells import front_office_call
@@ -39,7 +32,7 @@ from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
-from essay_writer.word import cover_lines, write_docx
+from essay_writer.word import cover_lines, word_manifest, write_docx
 
 MODULE = "RPT5001AA"
 NUMBER = "445566"
@@ -308,10 +301,16 @@ def test_ac1_ac2_ac4_polluted_rewrite_has_one_cover(workspace):
     assert [item["body"] for item in recovered["sections"]] == [BODY] * len(ENTRIES)
     assert "Draft" not in json.dumps(recovered["sections"])
     recovered["title_page_fields"] = {"Student address": ADDRESS}
+    stage_pack = with_word_references(dict(recovered))
+    prepared, report = word_manifest(seq, stage_pack, product_log=False)
+    write_docx(seq, prepared, report, stage)
+    before = stage.read_bytes()
+    plant_review_word_hash(seq, stage)
     _store_pack(seq, recovered)
     final = write_stage10(seq)
     assert final["ok"] is True, final
     assert final["sequence_written"] is True
+    assert stage.read_bytes() == before
     digest = _assert_clean(stage, title_first=True)
     sequence_final = stage.parent / f"{MODULE}-10" / f"{MODULE}-final.docx"
     assert sequence_final.is_file()
@@ -340,6 +339,10 @@ def test_ac2_clean_docx_is_not_wrapped_under_draft(workspace):
     assert "Registration number" not in json.dumps(recovered["sections"])
     complete = dict(pack)
     complete["title_page_fields"] = {"Student address": ADDRESS}
+    complete_pack = with_word_references(dict(complete))
+    prepared, report = word_manifest(seq, complete_pack, product_log=False)
+    write_docx(seq, prepared, report, stage)
+    plant_review_word_hash(seq, stage)
     _store_pack(seq, complete)
     final = write_stage10(seq)
     assert final["ok"] is True, final
@@ -441,7 +444,7 @@ def _park(seq: str) -> None:
     path.write_text(json.dumps(pointer, indent=2) + "\n", encoding="utf-8")
 
 
-def test_ac5_stage10_confirm_refreshes_the_sequence_final(workspace):
+def test_ac5_stage10_confirm_refreshes_the_sequence_final(workspace, monkeypatch):
     """AC5. Confirm rewrites the sequence -10 final. The parent copy stays stale."""
     _write(CONFIRM_BRIEF)
     parent = _kick()
@@ -474,6 +477,11 @@ def test_ac5_stage10_confirm_refreshes_the_sequence_final(workspace):
 
     child = _kick(parent)
     assert remember_registration(child, NUMBER) == NUMBER
+    live = work_dir(child) / "output" / f"{child}.docx"
+    child_pack = with_word_references(_confirm_pack(child))
+    prepared, report = word_manifest(child, child_pack, product_log=False)
+    write_docx(child, prepared, report, live)
+    plant_review_word_hash(child, live)
     child_final = work_dir(child) / "output" / f"{MODULE}-10" / f"{MODULE}-final.docx"
     parked = work_dir(child) / "reference" / f"{MODULE}-final.docx"
     assert parked.read_bytes() == parent_bytes
@@ -482,6 +490,12 @@ def test_ac5_stage10_confirm_refreshes_the_sequence_final(workspace):
     look = "\n".join(basics_pass_lines(child)) + "\nThe final file is ready."
     draft = essay_stage(child, "10", "draft", look)
     assert draft["ok"] is True, draft
+
+    def forbid(*_args, **_kwargs):
+        raise AssertionError("stage 10 must neither call build_finished_word nor shutil.copy2")
+
+    monkeypatch.setattr(late_chain, "build_finished_word", forbid)
+    monkeypatch.setattr("shutil.copy2", forbid)
     saved = front_office_call(
         "essay.stage",
         {
@@ -495,7 +509,6 @@ def test_ac5_stage10_confirm_refreshes_the_sequence_final(workspace):
     assert saved["ok"] is True, saved
     assert saved["stored"] is True
     assert saved["closed"] is True
-    live = work_dir(child) / "output" / f"{child}.docx"
     live_sha = hashlib.sha256(live.read_bytes()).hexdigest()
     final_sha = hashlib.sha256(child_final.read_bytes()).hexdigest()
     assert final_sha == live_sha
@@ -506,13 +519,3 @@ def test_ac5_stage10_confirm_refreshes_the_sequence_final(workspace):
     assert stale.stat().st_mtime_ns == parent_mtime
     assert f"Registration number: {NUMBER}" in "\n".join(_texts(child_final))
     assert NAME not in "\n".join(_texts(child_final))
-    stage10_source = "".join(
-        inspect.getsource(fn)
-        for fn in (
-            _stage10_manifest,
-            _stage10_gate,
-            _write_stage10_sequence,
-            _deliver_stage10,
-        )
-    )
-    assert "copy2" not in stage10_source

@@ -10,19 +10,32 @@ essay-ref-a7: gather keeps a DOI only from a matching look-up.
 essay-ref-a8: a web page with a publisher or place still prints its access date.
 """
 
-import inspect
-
 from docx import Document
-from helpers import ESSAY, open_sequence
+from helpers import (
+    ESSAY,
+    TOPIC,
+    card_digest_for,
+    open_sequence,
+    pack,
+    plant_review_word_hash,
+    write_upload,
+)
+from helpers import (
+    source as sample_source,
+)
 
+from essay_writer import late_chain, word
 from essay_writer.build_office import stage_launch
 from essay_writer.cite_open import apply_opened_citation
 from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.invent import gather_source
-from essay_writer.late_chain import _write_stage10_sequence, build_finished_word
+from essay_writer.late_chain import write_stage10
+from essay_writer.paths import essay_dir, module_code, work_dir
+from essay_writer.research import essay_research_summary
 from essay_writer.resolvers import crossref_lookup
 from essay_writer.state import load_state, save_state
 from essay_writer.textutil import reference_line
+from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word, write_docx
 
 JOURNAL = "Journal of Practice"
@@ -386,12 +399,57 @@ def test_essay_ref_a8_a_web_page_keeps_its_access_date_with_a_publisher():
     assert "(Accessed:" not in reference_line(journal)
 
 
-def test_build_covered_cursor_and_build_share_write_docx():
+def test_build_covered_cursor_and_build_share_write_docx(workspace, monkeypatch):
     """Build covered. Cursor and Build both print the essay through write_docx."""
     assert write_docx.__module__ == "essay_writer.word"
-    assert "write_docx(" in inspect.getsource(essay_pack_render_word)
-    assert "build_finished_word(" in inspect.getsource(_write_stage10_sequence)
-    assert "write_docx(" in inspect.getsource(build_finished_word)
+    seen: list[object] = []
+    real_write_docx = word.write_docx
+
+    def spy_write_docx(essay_id, draft, report, path, **kwargs):
+        seen.append(path)
+        return real_write_docx(essay_id, draft, report, path, **kwargs)
+
+    monkeypatch.setattr(word, "write_docx", spy_write_docx)
+    write_upload(workspace)
+    folder = essay_dir(ESSAY)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "brief.md").write_text(
+        f"Genre: report\nQuestion: {TOPIC}\n",
+        encoding="utf-8",
+    )
+    seq = open_sequence()
+    essay_research_summary(seq, TOPIC, "draft", [sample_source()])
+    essay_research_summary(
+        seq,
+        TOPIC,
+        "confirm",
+        [sample_source()],
+        cardDigest=card_digest_for(seq, "essay.research.summary"),
+    )
+    body = pack()
+    essay_pack_validate(seq, body, "draft")
+    essay_pack_validate(seq, body, "confirm")
+    essay_pack_render_word(seq, body, "draft")
+    written = essay_pack_render_word(seq, body, "confirm")
+    assert written["wrote"] is True, written
+    seq_path = work_dir(seq) / "output" / f"{seq}.docx"
+    assert seen == [seq_path]
+
+    before = seq_path.read_bytes()
+    plant_review_word_hash(seq, seq_path)
+    monkeypatch.setattr(
+        late_chain,
+        "build_finished_word",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("stage 10 must not call build_finished_word")
+        ),
+    )
+    delivered = write_stage10(seq)
+    assert delivered["ok"] is True, delivered
+    assert seq_path.read_bytes() == before
+    project = module_code(seq)
+    seq_final = seq_path.parent / f"{project}-10" / f"{project}-final.docx"
+    assert seq_final.read_bytes() == before
     for stage in ("6", "9"):
         cursor = cursor_stage_launch(stage)
         build = stage_launch(stage)

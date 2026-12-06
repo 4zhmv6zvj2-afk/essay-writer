@@ -957,8 +957,11 @@ def _stage10_pack_sha(pack: dict[str, Any]) -> str:
 def _remember_stage10(source: Path, pack: dict[str, Any], body: dict[str, Any]) -> None:
     import json
 
+    from essay_writer.canon import file_sha256
+
     record = {
         "pack_sha256": _stage10_pack_sha(pack),
+        "source_sha256": file_sha256(source) if source.is_file() else "",
         "copied": body.get("copied") is True,
         "place": body.get("place") or "",
         "comments_place": body.get("comments_place") or "",
@@ -988,6 +991,12 @@ def _reuse_stage10(
         return None
     if not isinstance(record, dict) or record.get("pack_sha256") != _stage10_pack_sha(pack):
         return None
+    recorded_source = record.get("source_sha256")
+    if isinstance(recorded_source, str) and recorded_source:
+        from essay_writer.canon import file_sha256
+
+        if file_sha256(source) != recorded_source:
+            return None
     if record.get("sequence_written") is not True:
         return None
     if record.get("copied") is True and not _recorded_copy_present(source, record):
@@ -1443,54 +1452,44 @@ def _write_stage10_sequence(
     body: dict[str, Any],
     prepared: dict[str, Any],
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """Build once, check that file, then save it.
+    """Check the existing sequence Word file without rebuilding or replacing it.
 
-    A failed check deletes the pending build and leaves every previous file in
-    place. A written file leaves the facts the delivery step needs in the first
-    slot.
+    A failed check leaves the existing file byte-for-byte unchanged.
     """
-    import os
-
-    from essay_writer.word import (
-        EmptyFooter,
-        docx_temp,
-        empty_footer_refusal,
-    )
+    from essay_writer.word import empty_footer_refusal
 
     pack = prepared["pack"]
     report = prepared["report"]
-    if prepared.get("pack_path") == "saved_draft":
-        report = _report_for_saved_draft_write(report)
     saved_pack_state = prepared["saved_pack_state"]
     refs_count = prepared["refs_count"]
     sources_count = prepared["sources_count"]
     cover = prepared["cover"]
-    pending = docx_temp(source)
-    try:
-        build_finished_word(
+    if not source.is_file():
+        reason = "The saved draft Word file is not there yet."
+        _log_stage10_word(
             essay_id,
             pack,
-            report,
-            pending,
-            saved_draft_lines=_saved_draft_lines_for_write(essay_id, prepared),
+            saved_pack_state=saved_pack_state,
+            cover=cover,
+            sources_count=sources_count,
+            refs_count=refs_count,
+            refused="missing-source",
+            reason=reason,
         )
-    except EmptyFooter:
-        pending.unlink(missing_ok=True)
-        return None, _footer_stop(
-            body,
-            refused="footer",
-            reason="The page number is missing. An empty footer is refused.",
-        )
-    empty = empty_footer_refusal(pending)
+        body["ok"] = False
+        body["copied"] = False
+        body["sequence_written"] = False
+        body["refused"] = "missing-source"
+        body["reason"] = reason
+        return None, body
+    empty = empty_footer_refusal(source)
     if empty:
-        pending.unlink(missing_ok=True)
         return None, _footer_stop(
             body,
             refused=str(empty.get("refused") or "footer"),
             reason=str(empty.get("reason") or ""),
         )
-    if _reference_lines_in_docx(pending) == 0:
-        pending.unlink(missing_ok=True)
+    if _reference_lines_in_docx(source) == 0:
         reason = (
             "The References section has no entries. Add reference lines before this step can close."
         )
@@ -1517,15 +1516,14 @@ def _write_stage10_sequence(
 
     blocked_harvard = writer_reference_block(
         essay_id,
-        pending,
+        source,
         sources_the_file_accounts_for(
-            pending,
+            source,
             list(report.get("sources") or []),
             essay_id,
         ),
     )
     if blocked_harvard:
-        pending.unlink(missing_ok=True)
         reason = str(blocked_harvard.get("reason") or "")
         _log_stage10_word(
             essay_id,
@@ -1551,8 +1549,6 @@ def _write_stage10_sequence(
         "ok": True,
         "handbook": "docs/referencing-harvard.md",
     }
-    source.parent.mkdir(parents=True, exist_ok=True)
-    os.replace(pending, source)
     return prepared, None
 
 
@@ -1564,15 +1560,50 @@ def _deliver_stage10(
     source: Path,
     written: dict[str, Any],
     body: dict[str, Any],
+    documents: Path | None = None,
 ) -> dict[str, Any]:
-    """Copy the one build to the final-named file, then to the student's folder."""
+    """Deliver the reviewed sequence Word file via copy_final_word, then place notes."""
     pack = written["pack"]
     report = written["report"]
     saved_pack_state = written["saved_pack_state"]
     refs_count = written["refs_count"]
     sources_count = written["sources_count"]
     cover = written["cover"]
-    sequence_final = _refresh_sequence_final(source, project)
+    copied = (
+        copy_final_word(essay_id, source)
+        if documents is None
+        else copy_final_word(essay_id, source, documents=documents)
+    )
+    if copied.get("ok") is not True:
+        reason_code = str(copied.get("reason") or "hash-mismatch")
+        if reason_code == "hash-mismatch":
+            reason = "The sequence Word file does not match the reviewed Word hash."
+        elif reason_code == "missing-source":
+            reason = "The saved draft Word file is not there yet."
+        else:
+            reason = reason_code
+        _log_stage10_word(
+            essay_id,
+            pack,
+            saved_pack_state=saved_pack_state,
+            cover=cover,
+            sources_count=sources_count,
+            refs_count=refs_count,
+            refused=reason_code,
+            reason=reason,
+        )
+        body["ok"] = False
+        body["copied"] = False
+        body["sequence_written"] = False
+        body["refused"] = reason_code
+        body["reason"] = reason
+        return body
+    sequence_final = Path(
+        str(
+            copied.get("sequence_final")
+            or (source.parent / f"{project}-10" / f"{project}-final.docx")
+        )
+    )
     from essay_writer.assignment_handoff import attach_word_chat
 
     attach_word_chat(body, sequence_final)
@@ -1611,9 +1642,7 @@ def _deliver_stage10(
     else:
         folder = root / f"{project}-10"
     folder.mkdir(parents=True, exist_ok=True)
-    final = folder / f"{project}-final.docx"
     comments = folder / f"{project}-comments.docx"
-    _copy_word_bytes(source, final)
     from essay_writer.review import place_findings_note
 
     note = place_findings_note(essay_id, documents=root)
@@ -1623,7 +1652,6 @@ def _deliver_stage10(
     _write_comments(essay_id, comments)
     from essay_writer.quarantine import clear_mac_quarantine
 
-    clear_mac_quarantine(final)
     clear_mac_quarantine(comments)
     if note.get("wrote"):
         clear_mac_quarantine(root / project / f"{project}-findings.docx")
@@ -1648,19 +1676,15 @@ def _remember_stage10_result(
 
 
 def write_stage10(essay_id: str, *, documents: Path | None = None) -> dict[str, Any]:
-    """Build the finished Word file once, check it, then copy those bytes.
+    """Check the existing sequence Word file, then deliver it through copy_final_word.
 
-    The build runs on the stage 10 save, before that step is marked saved.
-    Page-number and reference checks run on that one file. The same bytes are
-    saved as the working sequence file, copied to output/<module>-10/<module>-final.docx,
-    and copied to the student's folder when that folder is on this computer.
-    A saved final first draft is written the same way when no pack and no
-    essay Word file are already there. A missing Documents folder does not
-    skip that sequence file.
-    A failed check leaves the previous files in place. A successful build is
-    remembered whether or not that folder is here. The same draft later returns
-    the remembered result and does not build again. A missing registration
-    number or an empty footer does not record the file as final.
+    Page-number and reference checks run on the existing sequence Word file
+    without rebuilding or replacing it. On a passing check, copy_final_word
+    copies those bytes to output/<module>-10/<module>-final.docx and to the
+    student's folder when the stored review hash matches and that folder is on
+    this computer.
+    A failed check or hash mismatch leaves the existing files unchanged. A
+    successful delivery is remembered whether or not the student folder is here.
     """
     project = module_code(essay_id)
     place = final_place(essay_id)
@@ -1733,6 +1757,7 @@ def write_stage10(essay_id: str, *, documents: Path | None = None) -> dict[str, 
         source=source,
         written=written,
         body=body,
+        documents=documents,
     )
     if body.get("ok") is True and body.get("sequence_written") is True:
         return _remember_stage10_result(essay_id, source, written["pack"], body)
