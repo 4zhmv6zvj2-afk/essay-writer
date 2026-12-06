@@ -14,6 +14,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from helpers import recorded_marker_draft
 
 from essay_writer import __version__
 from essay_writer.build_office import stage_launch
@@ -60,7 +61,6 @@ def _load_tool(name: str):
 
 
 citation_report = _load_tool("citation_report")
-convert_old_draft = _load_tool("convert_old_draft")
 record_run = _load_tool("record_run")
 
 
@@ -187,27 +187,19 @@ def _recorded_author_year_prose(brief: str) -> str:
 
 
 def _marker_draft_from_recorded(brief: str) -> str:
-    """Recorded stage 5 draft converted to source markers only, with a date in brackets."""
+    """Recorded stage 5 draft in marker form, with a date in brackets."""
     entries = _recorded_entries(brief)
-    body, _refs = _recorded_draft_body_and_refs(brief)
-    record, _listed = convert_old_draft.convert_text(body, entries)
-    paragraphs: list[str] = []
-    for section in record["sections"]:
-        if section["heading"]:
-            paragraphs.append(f"## {section['heading']}")
-        paragraphs.extend(section["paragraphs"])
-    text = "\n\n".join(paragraphs)
-    # Replace any remaining citations that convert_old_draft listed rather than guessed
-    # using their real short ids from the recorded sources.json.
-    for old_form, marker_form in (
-        ("(Dmitry Ivanov, 2020)", "[@S6]"),
-        ("Ivanov (2020)", "@S6"),
-        ("(Ruiz-Benítez and López, 2026)", "[@S7]"),
-        ("Ruiz-Benítez and López (2026)", "@S7"),
-        ("(Karcıoğlu and Öztürk, 2022)", "[@S5]"),
-        ("Karcıoğlu and Öztürk (2022)", "@S5"),
-    ):
-        text = text.replace(old_form, marker_form)
+    if brief == "okavango-brief-v1":
+        text, _refs = _recorded_draft_body_and_refs(brief)
+    else:
+        record = recorded_marker_draft(brief)
+        sections = list(record["sections"])  # type: ignore[arg-type]
+        paragraphs: list[str] = []
+        for section in sections:
+            if section["heading"]:
+                paragraphs.append(f"## {section['heading']}")
+            paragraphs.extend(section["paragraphs"])
+        text = "\n\n".join(paragraphs)
     # Exercise all defined marker forms plus a normal bracketed date.
     first_id = entries[0]["short_id"]
     second_id = entries[1]["short_id"]
@@ -407,7 +399,7 @@ def test_live_writing_doors_accept_marker_only_draft_and_keep_dates(
     note_path = work_dir(seq) / "tracking" / "5.md"
     report = citation_report.render(note_path)
     assert "opened\tyes" in report
-    assert "misses\tbracket\t-\t(1922)" in report
+    assert "sightings\tnone" in report
 
     # Every marker in the saved look resolves to sources.json.
     known_ids = {entry["short_id"] for entry in entries}

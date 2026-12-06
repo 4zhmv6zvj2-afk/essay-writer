@@ -290,10 +290,9 @@ def scheme_section_titles(text: str) -> list[str]:
 
 
 def _plain_prose(text: str) -> str:
-    from essay_writer.textutil import without_narrative_citations
     from essay_writer.writer_markers import mask_markers
 
-    stripped = _CITE.sub(" ", without_narrative_citations(mask_markers(text)))
+    stripped = _CITE.sub(" ", mask_markers(text))
     return re.sub(r"\s+", " ", stripped).strip().casefold()
 
 

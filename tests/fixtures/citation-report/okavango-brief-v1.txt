@@ -124,108 +124,7 @@ sightings	none
 
 file	Essay-writer/PHIL5001HK/sequences/1/dig-card.md
 opened	yes
-blocks	narrative	-	Colorado River Restoration (2001)
-misses	bracket	-	(2001)
-misses	bracket	-	(2023)
-reads	narrative	hard	Future Colorado River Streamflow (2013)
-reads	narrative	hard	Colorado River Basin (2021)
-blocks	narrative	-	TRANSBOUNDARY WATER JUSTICE IN THE COLORADO RIVER (2019)
-misses	bracket	-	(2009)
-reads	narrative	hard	Sentientism, Wellbeing, and Environmentalism (2010)
-misses	bracket	-	(2024)
-reads	narrative	hard	Animal and Environmental Ethics (2026)
-reads	narrative	hard	Environmental Ethics (2016)
-reads	narrative	hard	Water Right Abduction (1969)
-reads	narrative	hard	Senegal River (2015)
-misses	bracket	-	(2021)
-misses	bracket	-	(2003)
-reads	narrative	possible	Water (2019)
-misses	bracket	-	(2009)
-misses	bracket	-	(2004)
-reads	narrative	possible	Case (2022)
-blocks	narrative	-	TRANSBOUNDARY WATER JUSTICE IN THE COLORADO RIVER (2019)
-misses	bracket	-	(2000)
-misses	bracket	-	(2024)
-reads	narrative	hard	Shared River Basin (2022)
-reads	narrative	hard	Colorado River Basin (2026)
-misses	bracket	-	(2024)
-reads	narrative	hard	Colorado River Basin (2026)
-reads	narrative	hard	Colorado River (2021)
-misses	bracket	-	(2023)
-reads	narrative	hard	United States Southwest (2021)
-misses	bracket	-	(2023)
-reads	narrative	hard	Colorado River Basin (2023)
-blocks	narrative	-	DOWNSTREAM IMPACTS OF DAMMING THE COLORADO RIVER (2015)
-blocks	narrative	-	The Colorado River Basin (2024)
-misses	bracket	-	(2024)
-reads	narrative	hard	Colorado River Basin (2021)
-misses	bracket	-	(2025)
-misses	bracket	-	(1995)
-reads	narrative	hard	Institutionally Complex River Basins (2020)
-reads	narrative	hard	Colorado River System (2022)
-reads	narrative	hard	Colorado River Basin (2025)
-reads	narrative	hard	Colorado River (1985)
-misses	bracket	-	(2009)
-reads	narrative	hard	Animal and Environmental Ethics (2026)
-misses	bracket	-	(2026)
-reads	narrative	possible	Environment (2011)
-misses	bracket	-	(2018)
-reads	narrative	hard	Bad Marriage, Quick Divorce (2017)
-reads	narrative	hard	Nature and Animal Rights (2026)
-misses	bracket	-	(2021)
-misses	bracket	-	(2023)
-misses	bracket	-	(2024)
-reads	narrative	possible	Animals (2025)
-misses	bracket	-	(2023)
-reads	narrative	hard	Sentience and Why It Matters (2025)
-misses	bracket	-	(2024)
-reads	narrative	hard	Sentientism, Wellbeing, and Environmentalism (2010)
-misses	bracket	-	(2023)
-reads	narrative	hard	Biosphere Co-Inhabitation (2026)
-reads	narrative	hard	Why Animal Ethics and Environmental Ethics Are Incompatible (2019)
-misses	bracket	-	(2024)
-reads	narrative	hard	Aesthetic Animism (2022)
-misses	bracket	-	(2026)
-misses	bracket	-	(2020)
-reads	narrative	possible	Colombia (2024)
-reads	narrative	hard	Pathways To Restoring Riverine Ecosystems (2025)
-reads	narrative	possible	Colorado (2019)
-reads	narrative	possible	Anthropocene (2022)
-misses	bracket	-	(2025)
-blocks	narrative	-	THE PROBLEM OF INSTREAM FLOWS (1986)
-misses	bracket	-	(2019)
-reads	narrative	hard	Riparian Water Rights (2025)
-reads	narrative	hard	Wind River (2018)
-misses	bracket	-	(2019)
-blocks	narrative	-	Environmental Flows And Federal Dams In The Supreme Court (2019)
-misses	bracket	-	(2021)
-blocks	narrative	-	The Colorado River Basin (2024)
-reads	narrative	hard	Australia, New Zealand, and India (2018)
-reads	narrative	hard	Contested Waters (2025)
-reads	narrative	hard	Ecosystem Health and Indigenous Rights (2020)
-misses	bracket	-	(2019)
-reads	narrative	hard	Water Market (2021)
-reads	narrative	hard	Riparian Water Rights (2025)
-misses	bracket	-	(2026)
-misses	bracket	-	(2023)
-misses	bracket	-	(2022)
-reads	narrative	hard	Research, Policy and Planning (2017)
-misses	bracket	-	(2023)
-misses	bracket	-	(2022)
-reads	narrative	hard	Contested Waters (2025)
-blocks	narrative	-	Annual Review (2026)
-misses	bracket	-	(2016)
-reads	narrative	hard	Enable More Integrated and Inclusive Water Allocation Planning (2019)
-reads	narrative	hard	Agricultural Water Use Under Unequal Withdrawal Condition (2026)
-reads	narrative	hard	South Africa (2007)
-reads	narrative	hard	Ebro Basin (2019)
-misses	bracket	-	(2016)
-misses	bracket	-	(2013)
-reads	narrative	hard	Transboundary Rivers (2019)
-reads	narrative	possible	Iran (2023)
-reads	narrative	hard	Dolores River Watershed (2023)
-reads	narrative	hard	Missouri River (2020)
-misses	bracket	-	(2001)
+sightings	none
 
 file	Essay-writer/PHIL5001HK/sequences/1/output/annotation.docx
 opened	yes
@@ -251,7 +150,7 @@ fingerprint-match	no
 
 file	Essay-writer/PHIL5001HK/sequences/1/tracking/1.md
 opened	yes
-misses	bracket	-	(MOD1004AA = report)
+sightings	none
 
 file	Essay-writer/PHIL5001HK/sequences/1/tracking/10.md
 opened	yes
@@ -271,46 +170,11 @@ sightings	none
 
 file	Essay-writer/PHIL5001HK/sequences/1/tracking/4b.md
 opened	yes
-reads	bracket	hard	(Smith, 2020)
-reads	narrative	hard	Schmidt, Yackulic and Kuhn (2023)
-reads	narrative	possible	Grigg (2023)
-reads	narrative	hard	Lawless, Garcia and White (2024)
-misses	bracket	-	(2024)
-reads	narrative	hard	Colby, Hansen and Sorensen (2025)
-reads	narrative	possible	Truong (2019)
-reads	narrative	possible	Sullivan (2009)
-reads	narrative	possible	Rodogno (2010)
-reads	narrative	hard	Edirisinghe and Suchet-Pearson (2024)
-reads	bracket	hard	(Schmidt, Yackulic and Kuhn, 2023)
-blocks	narrative	-	Schmidt, J.C., Yackulic, C.B. and Kuhn, E. (2023)
-reads	bracket	hard	(Grigg, 2023)
-blocks	narrative	-	Grigg, N.S. (2023)
-reads	bracket	hard	(Lawless, Garcia and White, 2024)
-blocks	narrative	-	Lawless, K.L., Garcia, M. and White, D.D. (2024)
-reads	bracket	hard	(Debaere et al., 2024)
-blocks	narrative	-	Debaere, P., Li, T., Fox, S., Bennett, K.F., Block, P., Hietpas, K.R., Mekonnen, M.M., Quinn, J.D., Richter, B.D., Sharma, S.K. and Singh, S. (2024)
-reads	bracket	hard	(Colby, Hansen and Sorensen, 2025)
-blocks	narrative	-	Colby, B.G., Hansen, K. and Sorensen, K. (2025)
-reads	bracket	hard	(Truong, 2019)
-blocks	narrative	-	Truong, U.H. (2019)
-reads	bracket	hard	(Sullivan, 2009)
-reads	narrative	hard	Sullivan, C. (2009)
-reads	bracket	hard	(Rodogno, 2010)
-reads	narrative	hard	Rodogno, R. (2010)
-reads	bracket	hard	(Edirisinghe and Suchet-Pearson, 2024)
-reads	narrative	hard	Edirisinghe, A. and Suchet-Pearson, S. (2024)
+sightings	none
 
 file	Essay-writer/PHIL5001HK/sequences/1/tracking/5.md
 opened	yes
-blocks	narrative	-	Schmidt, J.C., Yackulic, C.B. and Kuhn, E. (2023)
-blocks	narrative	-	Grigg, N.S. (2023)
-blocks	narrative	-	Lawless, K.L., Garcia, M. and White, D.D. (2024)
-blocks	narrative	-	Debaere, P., Li, T., Fox, S., Bennett, K.F., Block, P., Hietpas, K.R., Mekonnen, M.M., Quinn, J.D., Richter, B.D., Sharma, S.K. and Singh, S. (2024)
-blocks	narrative	-	Colby, B.G., Hansen, K. and Sorensen, K. (2025)
-blocks	narrative	-	Truong, U.H. (2019)
-reads	narrative	hard	Sullivan, C. (2009)
-reads	narrative	hard	Rodogno, R. (2010)
-reads	narrative	hard	Edirisinghe, A. and Suchet-Pearson, S. (2024)
+sightings	none
 
 file	Essay-writer/PHIL5001HK/sequences/1/tracking/6.md
 opened	yes
@@ -326,38 +190,7 @@ sightings	none
 
 file	Essay-writer/PHIL5001HK/sequences/1/tracking/9.md
 opened	yes
-reads	bracket	hard	(Sullivan, 2009)
-reads	bracket	hard	(Grigg, 2023)
-reads	bracket	hard	(Lawless, Garcia and White, 2024)
-reads	bracket	hard	(Debaere et al., 2024)
-reads	bracket	hard	(Colby, Hansen and Sorensen, 2025)
-reads	bracket	hard	(Truong, 2019)
-reads	bracket	hard	(Truong, 2019)
-reads	bracket	hard	(Grigg, 2023)
-reads	bracket	hard	(Lawless, Garcia and White, 2024)
-reads	bracket	hard	(Debaere et al., 2024)
-reads	bracket	hard	(Colby, Hansen and Sorensen, 2025)
-reads	bracket	hard	(Sullivan, 2009)
-reads	bracket	hard	(Sullivan, 2009)
-reads	bracket	hard	(Edirisinghe and Suchet-Pearson, 2024)
-reads	bracket	hard	(Rodogno, 2010)
-reads	bracket	hard	(Schmidt, Yackulic and Kuhn, 2023)
-reads	bracket	hard	(Grigg, 2023)
-reads	bracket	hard	(Sullivan, 2009)
-reads	bracket	hard	(Colby, Hansen and Sorensen, 2025)
-reads	bracket	hard	(Schmidt, Yackulic and Kuhn, 2023)
-reads	bracket	hard	(Debaere et al., 2024)
-reads	bracket	hard	(Truong, 2019)
-reads	bracket	hard	(Schmidt, Yackulic and Kuhn, 2023)
-blocks	narrative	-	Schmidt, J.C., Yackulic, C.B. and Kuhn, E. (2023)
-blocks	narrative	-	Grigg, N.S. (2023)
-blocks	narrative	-	Lawless, K.L., Garcia, M. and White, D.D. (2024)
-blocks	narrative	-	Debaere, P., Li, T., Fox, S., Bennett, K.F., Block, P., Hietpas, K.R., Mekonnen, M.M., Quinn, J.D., Richter, B.D., Sharma, S.K. and Singh, S. (2024)
-blocks	narrative	-	Colby, B.G., Hansen, K. and Sorensen, K. (2025)
-blocks	narrative	-	Truong, U.H. (2019)
-reads	narrative	hard	Sullivan, C. (2009)
-reads	narrative	hard	Rodogno, R. (2010)
-reads	narrative	hard	Edirisinghe, A. and Suchet-Pearson, S. (2024)
+sightings	none
 
 file	error.txt
 opened	yes
@@ -377,328 +210,316 @@ sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1002-9781119531241-ch18.md
 opened	yes
-reads	narrative	hard	Alan Butler and Terrance J. Fulp and James R. Prairie and Amy J. Witherall (2021)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1002-rvr2-100.md
 opened	yes
-reads	narrative	hard	Guoying Li (2024)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1002-wat2-1672.md
 opened	yes
-reads	narrative	hard	John C. Schmidt and Charles Brandon Yackulic and Eric Kuhn (2023)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1007-s11098-022-01830-5.md
 opened	yes
-reads	narrative	hard	Ryan P. Doran (2022)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1007-s44204-026-00426-8.md
 opened	yes
-reads	narrative	hard	Paolo Pecere (2026)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1016-j-ecolecon-2019-06-007.md
 opened	yes
-reads	narrative	hard	Julia Talbot-Jones and Jeff Bennett (2019)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1016-j-geb-2026-104067.md
 opened	yes
-reads	narrative	possible	Ternero (2026)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1016-j-jclepro-2023-136339.md
 opened	yes
-reads	narrative	hard	Elnaz Zehtabian and Reyhaneh Masoudi and Farhad Yazdandoost and Mohammad Sedghi-Asl and Hugo A. Loáiciga (2023)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1016-j-jhydrol-2016-02-045.md
 opened	yes
-reads	narrative	hard	Anna Lukasiewicz and Melanie Dare (2016)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1016-j-oneear-2019-10-021.md
 opened	yes
-reads	narrative	hard	Michael M. Douglas and Sue Jackson and Caroline A. Canham and Sarah Laborde and Leah Beesley and Mark J. Kennard and Bradley James Pusey and Robyn C. Loomes and Samantha A. Setterfield (2019)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1017-s0963180126100085.md
 opened	yes
-reads	narrative	hard	David Benatar (2025)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1017-s2047102520000254.md
 opened	yes
-reads	narrative	hard	Elizabeth Macpherson and Pía Weber Salazar (2020)
-misses	bracket	-	(1973–90)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1029-2020ef001503.md
 opened	yes
-reads	narrative	hard	Antonia Hadjimichael and Julianne D. Quinn and Erin Wilson and Patrick M. Reed and Leon Basdekas and David N Yates and Michelle Garrison (2020)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1029-2023wr036667.md
 opened	yes
-reads	narrative	hard	Peter Debaere and Tianshu Li and S. Fox and K F Bennett and Paul Block and Kaitlynn R. Hietpas and Mesfin Mergia Mekonnen and Julianne D. Quinn and Brian D. Richter and Swatantra Kumar Sharma and Sarmistha Singh (2024)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1029-2025wr042236.md
 opened	yes
-reads	narrative	hard	Jiheun Kim and Jeongwoo Hwang and Seung Beom Seo (2026)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1038-s41598-021-04734-2.md
 opened	yes
-reads	narrative	hard	Lele Deng and Shenglian Guo and Jiabo Yin and Yujie Zeng and Kebing Chen (2022)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1038-s41598-022-07971-1.md
 opened	yes
-reads	narrative	hard	Fahimeh Mirzaei-Nodoushan and Omid Bozorg Haddad and Hugo A. Loáiciga (2022)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1038-s43247-024-01291-0.md
 opened	yes
-reads	narrative	hard	Brian D. Richter and Gambhir Lamsal and Landon T. Marston and Sameer Dhakal and Laljeet Sangha and Richard R. Rushforth and Dongyang Wei and Benjamin L. Ruddell and Kyle Frankel Davis and Astrid Hernández-Cruz and Samuel Sandoval-Solís and John C. Schmidt (2024)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1080-02508060-2019-1615773.md
 opened	yes
-blocks	narrative	-	Susanne Wuijts and Jappe Beekman and Bas van der Wal and Cathy Suykens and Peter Driessen and H.F.M.W. van Rijswick (2019)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1080-02508060-2019-1643523.md
 opened	yes
-reads	narrative	hard	Kenneth Kang (2019)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1080-02508060802677846.md
 opened	yes
-reads	narrative	hard	François Molle (2009)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1080-03066150-2024-2349228.md
 opened	yes
-reads	narrative	hard	María Ximena González-Serrano (2024)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1080-07011784-2013-773767.md
 opened	yes
-reads	narrative	hard	Keith William Hipel and Liping Fang and Lizhong Wang (2013)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1080-10383441-2020-1881304.md
 opened	yes
-reads	narrative	hard	Erin L. O’Donnell (2020)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1080-14616688-2023-2183249.md
 opened	yes
-reads	narrative	hard	Caleb J. Scruggs and Jeff Rose and Michala Hendrick and Chris A. B. Zajchowski (2023)
-reads	bracket	hard	(JSTOR, 1971)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1080-15715124-2023-2229802.md
 opened	yes
-reads	narrative	hard	Neil S. Grigg (2023)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1111-1752-1688-12997.md
 opened	yes
-reads	narrative	hard	Richard R. Rushforth and Nicolas Zégre and Benjamin L. Ruddell (2022)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1111-geoj-12442.md
 opened	yes
-blocks	narrative	-	John Page and Alessandro Pelizzon (2022)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1111-j-1465-7295-1986-tb01832-x.md
 opened	yes
-reads	narrative	hard	Terry L. Anderson and Ronald N. Johnson (1986)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1111-j-1468-5930-2009-00475-x.md
 opened	yes
-reads	narrative	hard	Raffaele Rodogno (2010)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1111-j-1752-1688-1995-tb03404-x.md
 opened	yes
-reads	narrative	hard	Lawrence John MacDonnell and David H. Getches and William C. Hugenberg (1995)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1111-rec3-12483.md
 opened	yes
-reads	narrative	hard	Daniel Capper (2024)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1111-reel-12529.md
 opened	yes
-reads	narrative	possible	Pearson (2024)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1142-s2382624x24710024.md
 opened	yes
-reads	narrative	hard	Bonnie G. Colby and Kristiana Hansen and Kathryn Sorensen (2025)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1163-24685542-20250009.md
 opened	yes
-reads	narrative	hard	Nabil Yasien Mohamed (2025)
-misses	bracket	-	(b. 1946)
-misses	bracket	-	(d. 2017)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1175-bams-d-12-00228-1.md
 opened	yes
-reads	narrative	hard	Julie A. Vano and Bradley Udall and Daniel R. Cayan and Jonathan T. Overpeck and Levi D. Brekke and Tapash Das and Holly C. Hartmann and Hugo G. Hidalgo and Martin P. Hoerling and Gregory J. McCabe and Kiyomi A. Morino and Robert S. Webb and Kevin Werner and Dennis P. Lettenmaier (2013)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1177-0002764219830467.md
 opened	yes
-reads	narrative	hard	Cátia Faria and Eze Paez (2019)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1371-journal-pone-0280393.md
 opened	yes
-reads	narrative	hard	Brock B. Bastian and Charlie R. Crimston and Christoph Klebl and Paul A. M. Van Lange (2023)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-14288-1-0099166.md
 opened	yes
-reads	narrative	hard	Sullivan, Charles (2009)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-15760-etd-5454.md
 opened	yes
-reads	narrative	hard	James Hillegas (2000)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1641-0006-3568-2001-051-0998-rtdala-2-0-co-2.md
 opened	yes
-reads	narrative	hard	Jeffrey P. Cohn (2001)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-18848-1832-2077-cgp.md
 opened	yes
-misses	bracket	-	(2026)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-22146-pcd-v12i2-16675.md
 opened	yes
-reads	narrative	hard	Andika Widiyanto (2025)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-2298-fid2102282t.md
 opened	yes
-reads	narrative	hard	Zorana S. Todorović (2021)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-2305-iucn-ch-2004-wani-3-en.md
 opened	yes
-reads	narrative	hard	L. Emerton and Elroy Bos (2004)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-2307-jj-33506921.md
 opened	yes
-reads	narrative	hard	Andrea Ballestero (2019)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-32469-10355-96968.md
 opened	yes
-reads	narrative	hard	Selwyn C Griffith (2023)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-3389-fenvs-2017-00004.md
 opened	yes
-reads	narrative	hard	David Tickner and Helen Parker and Catherine Moncrieff and Naomi Oates and Eva Ludi and Mike Acreman (2017)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-3389-frwa-2024-1451854.md
 opened	yes
-reads	narrative	hard	Krista L. Lawless and Margaret Garcia and Dave D. White (2024)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-3390-ani13071220.md
 opened	yes
-reads	narrative	hard	Bernd Ladwig (2023)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-3390-hydrology11010005.md
 opened	yes
-reads	narrative	hard	George B. Frisvold and Dari Duval (2023)
-misses	bracket	-	(1480 m3/USD1K)
-misses	bracket	-	(9374 m3/USD1K)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-3390-ijerph16101733.md
 opened	yes
-reads	narrative	hard	Jianan Qin and Xiang Fu and Shaoming Peng and Yuni Xu and Jie Huang and Sha Huang (2019)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-3390-w13101336.md
 opened	yes
-reads	narrative	hard	Andrea Nardini and Giulio Conte (2021)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-3390-w14010002.md
 opened	yes
-reads	narrative	hard	John R. Fleck and Anne J. Castle (2021)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-36640-mjeal-8-2-can.md
 opened	yes
-reads	narrative	hard	Reed D. Benson (2019)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-4314-wsa-v32i3-5266.md
 opened	yes
-blocks	narrative	-	Ernita van Wyk and C. M. Breen and Dirk J. Roux and K.E. Rogers and Tamsyn Sherwill and BW Van Wilgen (2007)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-4324-9780367479589-4.md
 opened	yes
-reads	narrative	hard	Francine Rochford (2021)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-4324-9781315262529-15.md
 opened	yes
-reads	narrative	hard	Mark Sagoff (2017)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-4337-9781783477005-x-15.md
 opened	yes
-reads	narrative	hard	Julia Talbot-Jones (2021)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-5194-hess-20-2135-2016.md
 opened	yes
-reads	narrative	hard	Diane Arjoon and Amaury Tilmant and Markus Herrmann (2016)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-5281-zenodo-19369804.md
 opened	yes
-reads	narrative	hard	Tsunami Sharmba and Antonia Hadjimichael (2026)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-5281-zenodo-21459771.md
 opened	yes
-reads	narrative	hard	Tsunami Sharmba and Antonia Hadjimichael (2026)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-54097-hset-v4i-915.md
 opened	yes
-reads	narrative	hard	Ziyang Zhang and Kaisheng Wang and Ruifeng Zeng (2022)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-5751-es-09854-230107.md
 opened	yes
-reads	narrative	hard	Erin L. O’Donnell and Julia Talbot-Jones (2018)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-59236-emro-v3i1a1175.md
 opened	yes
-reads	narrative	hard	Barbara Butler (2018)
-blocks	narrative	-	FROG (3764)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-64252-c9zygp70.md
 opened	yes
-reads	narrative	hard	Anil Garg and Ashok Kumar Singh and Venkatesh Dutta (2025)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-7202-1055125ar.md
 opened	yes
-reads	narrative	hard	Angie Pepper (2018)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-7358-rela-2025-01-mard.md
 opened	yes
-reads	narrative	hard	Dayton Martindale (2026)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-hit-10.md
 opened	yes
-reads	narrative	hard	Albert W. Stone (1969)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-hit-11.md
 opened	yes
-reads	narrative	hard	Malin Bengtsson (2015)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-hit-13.md
 opened	yes
-reads	narrative	hard	Marcel Marchand (2003)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-hit-18.md
 opened	yes
-reads	narrative	hard	Uyen H Truong (2019)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-hit-30.md
 opened	yes
-reads	narrative	hard	Aregai Tecle (2015)
-misses	bracket	-	(Colorado River Research Group 2014)
-misses	bracket	-	(U.S. Bureau of Reclamation, Lower Colorado Region 2015)
-misses	bracket	-	(Colorado River Commission of Nevada 2006, Colorado River Research Group 2014)
-misses	bracket	-	(Glenn et al. 1996)
-misses	bracket	-	(Glenn et al. 1992, Zielinski 2010)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-hit-39.md
 opened	yes
-reads	narrative	hard	David H. Getches (1985)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-hit-4.md
 opened	yes
-reads	narrative	hard	Uyen H Truong (2019)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-hit-43.md
 opened	yes
-reads	narrative	possible	Santos (2011)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-hit-64.md
 opened	yes
-reads	narrative	hard	Steven M. Smith (2019)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-hit-85.md
 opened	yes
-reads	narrative	possible	Wostl (2023)
+sightings	none
 
 file	uploads/PHIL5001HK/abstract-hit-9.md
 opened	yes
-reads	narrative	hard	Gary Lynn Comstock (2016)
+sightings	none

@@ -185,8 +185,8 @@ def test_load_stage10_pack_lists_plain_citations_and_unmatched_fields_without_ma
     assert "@S4" not in recovered_text
     assert "[@Smith" not in recovered_text
 
-    assert "(Smith, 2020)" in pack["plain_citations"]
-    assert "(Smith, 2020)" in body["plain_citations"]
+    assert pack["plain_citations"] == []
+    assert body["plain_citations"] == []
     assert "S8" in pack["unmatched_fields"]
     assert "S4" in pack["unmatched_fields"]
     assert "S8" in body["unmatched_fields"]

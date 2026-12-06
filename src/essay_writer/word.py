@@ -52,7 +52,7 @@ from essay_writer.student_voice import (
     say,
     strip_word_labels,
 )
-from essay_writer.textutil import cite_sightings, prepare_word_citations, reference_parts
+from essay_writer.textutil import prepare_word_citations, reference_parts
 from essay_writer.validate import inspect_pack, pack_identity
 
 if TYPE_CHECKING:
@@ -1473,11 +1473,6 @@ def save_draft_word_pair(
 _INSTR_TOKEN = re.compile(r'"((?:[^"\\]|\\.)*)"|(\S+)')
 _PAGE_PREFIX = re.compile(r"^pp?\.\s*", re.IGNORECASE)
 _PAGE_RANGE_SEP = re.compile(r"[-–—]|,")
-_PAREN_CITE_FALLBACK = re.compile(r"^\(.+,\s*\d{4}[a-z]?(?:,\s*pp?\.\s*[^)]+)?\)$")
-_NARRATIVE_PAGE_RE = re.compile(
-    r"\b[A-Z][A-Za-z'’\-]+(?:\s+(?:and|&)\s+[A-Z][A-Za-z'’\-]+)?"
-    r"(?:\s+et\s+al\.?)?\s+\(\s*\d{4}[a-z]?,\s*pp?\.\s*[0-9]+(?:\s*[-–—]\s*[0-9]+)?\s*\)"
-)
 
 
 @dataclass(frozen=True)
@@ -1699,21 +1694,8 @@ def _paragraph_segments(para: Any) -> list[tuple[str, Any]]:
 
 
 def _find_plain_citations(chunk: str) -> list[str]:
-    found: list[str] = []
-    for row in cite_sightings(chunk):
-        if row.status == "reads":
-            found.append(row.surface)
-        elif (
-            row.status == "misses"
-            and row.kind == "bracket"
-            and _PAREN_CITE_FALLBACK.fullmatch(row.surface)
-        ):
-            found.append(row.surface)
-    for match in _NARRATIVE_PAGE_RE.finditer(chunk):
-        hit = match.group(0)
-        if hit not in found:
-            found.append(hit)
-    return found
+    del chunk
+    return []
 
 
 def read_citation_fields(

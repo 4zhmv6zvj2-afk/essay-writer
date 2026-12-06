@@ -141,26 +141,7 @@ the answer is stored beside the brief rather than written into it.
 
 When the assignment states no source count, the essay cites at most 12 distinct works per 1,000 words. A stated count above that cap raises the cap. The rate is not added to the stated count.
 
-A parenthetical citation, or a narrative citation with a person cue (`et al.`,
-a title, an initial, a joint list, a multi-word personal name, or a shouted
-surname of five or more letters), must match a gathered source or Word is not
-written. A lone ordinary name plus a year is a possible citation: gate 7
-passes, the token is named, and Word is still written. An invented lone name
-is flagged, not blocked.
-
-Accepted limits of that rule:
-
-- A multi-word label with no word on the non-person list can still be treated
-  as a personal name and hard-fail, including `New York (2020)`, `Supreme Court
-  (2020)`, and `United States (2020)`. Adding words to the label list is a
-  separate change.
-- `Page`, `May`, and `June` stay silent label matches. A parenthetical
-  `(Page, 2020)` is still a hard failure.
-- All-caps labels of two to four letters stay acronyms (`GDP`, `OECD`, `BUSH`,
-  `KIM`).
-- The author/year metadata check looks at sources already on the pack. With no
-  pack sources, that check has nothing to reject.
-- Cite-fit still reports an ungathered lone name as a gap.
+A citation is a source marker (`[@S1]`, `@S1`) or a Word citation field. A surname and year written in the essay is not a citation.
 
 ## Setting it up (operators)
 

@@ -23,7 +23,7 @@ from essay_writer.research import essay_research_summary
 from essay_writer.review import essay_review
 from essay_writer.revise import essay_revise
 from essay_writer.specialists.eqr import read_submit_word
-from essay_writer.textutil import in_text_forms, reference_line, reference_parts
+from essay_writer.textutil import reference_line, reference_parts
 from essay_writer.validate import _cited_sentences
 
 
@@ -75,12 +75,16 @@ def test_decide_and_refuse_callers_do_not_call_prose_citation_reader():
         assert "citation_records" not in called, f"{mod.__name__}.{func_name}"
 
     for name in (
+        "cite_sightings",
         "citation_records",
         "citation_tokens",
         "in_text_forms",
         "token_allowed",
-        "prepare_word_citations",
         "without_narrative_citations",
+    ):
+        assert not hasattr(textutil, name), name
+    for name in (
+        "prepare_word_citations",
         "_strip_counted_citations",
     ):
         assert hasattr(textutil, name), name
@@ -108,8 +112,7 @@ def test_read_submit_word_and_review_require_marker_or_citation_field(workspace)
 
 
 def test_cited_sentences_reads_markers_and_ignores_prose():
-    forms = in_text_forms("Smith, A.", "2020")
-    assert _cited_sentences("Smith (2020) says the corridor held.", forms) == []
+    assert _cited_sentences("Smith (2020) says the corridor held.", set()) == []
     assert _cited_sentences(
         "The corridor held [@S1].",
         set(),

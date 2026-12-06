@@ -81,28 +81,29 @@ def test_reference_line_matchers_do_not_call_prose_citation_reader():
         assert "citation_records" not in called, f"{mod.__name__}.{func_name}"
 
     for name in (
+        "cite_sightings",
         "citation_records",
         "citation_tokens",
         "in_text_forms",
         "token_allowed",
-        "prepare_word_citations",
         "without_narrative_citations",
+    ):
+        assert not hasattr(textutil, name), name
+    for name in (
+        "prepare_word_citations",
         "_strip_counted_citations",
     ):
         assert hasattr(textutil, name), name
 
 
-def test_prose_only_selects_no_line_gap_or_source_id(workspace, monkeypatch):
+def test_prose_only_selects_no_line_gap_or_source_id(workspace):
     del workspace
     seq = open_sequence()
     by_short = _ship_rows(seq, [_patel_source()])
     patel_ref = str(by_short["S1"]["reference"])
 
-    def fail_if_called(*_args, **_kwargs):
-        raise AssertionError("prose citation reader must not be called")
-
-    monkeypatch.setattr(textutil, "citation_tokens", fail_if_called)
-    monkeypatch.setattr(textutil, "citation_records", fail_if_called)
+    assert not hasattr(textutil, "citation_tokens")
+    assert not hasattr(textutil, "citation_records")
 
     prose = "Similarly, Patel (2019) shows a gap in the corridor."
     assert (

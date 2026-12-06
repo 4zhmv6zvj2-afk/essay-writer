@@ -27,9 +27,7 @@ from essay_writer.textutil import (
     content_words,
     family_name,
     fold_name,
-    in_text_forms,
     norm_space,
-    token_allowed,
 )
 
 BODY_CITE_STAGES = frozenset({"5", "6", "7", "8"})
@@ -247,12 +245,6 @@ def _source_for(token: str, sources: list[dict[str, Any]]) -> dict[str, Any] | N
                 inner = inner[1:-1]
             if inner and fold_name(inner).casefold() == fold_name(token).casefold():
                 matched = True
-        if not matched:
-            author = source.get("author")
-            year = source.get("year")
-            if author and year is not None and year != "":
-                forms = in_text_forms(str(author), str(year))
-                matched = token_allowed(token, forms)
         if matched:
             short.append(source)
     if len(by_id) == 1:

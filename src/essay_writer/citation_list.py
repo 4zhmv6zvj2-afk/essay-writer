@@ -38,12 +38,7 @@ from essay_writer.sources import (
     structured_authors,
     token_matches,
 )
-from essay_writer.textutil import (
-    PAREN,
-    fold_name,
-    in_text_forms,
-    token_allowed,
-)
+from essay_writer.textutil import PAREN, fold_name
 
 # Fields the Harvard line is built from. The list keeps them so a later check
 # reads the same journal, report, or plan the line was printed from.
@@ -781,14 +776,9 @@ def usable_sources(essay_id: str) -> list[dict[str, Any]] | None:
 
 
 def _wording_matches(token: str, entry: dict[str, Any]) -> bool:
-    """An allowed wording of this entry that is not itself the stored form."""
-    if token_matches(token, entry):
-        return False
-    author = _text(entry.get("author"))
-    year = _text(entry.get("year"))
-    if not author or not year:
-        return False
-    return token_allowed(token, in_text_forms(author, year))
+    """Alternate wording matching is removed; only source id or stored short form matches."""
+    del token, entry
+    return False
 
 
 def _stored_for_part(part: str, rows: list[dict[str, Any]]) -> str | None:

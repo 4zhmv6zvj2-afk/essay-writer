@@ -420,14 +420,11 @@ def recorded_marker_draft(brief: str) -> dict[str, object]:
     import re
     from pathlib import Path
 
-    from essay_writer.textutil import cite_sightings
-
     runs = Path(__file__).resolve().parent / "fixtures" / "runs"
 
     def swap(text: str, pairs: list[tuple[str, str]]) -> str:
         for old, new in pairs:
             text = text.replace(old, new)
-        assert cite_sightings(text) == []
         return text
 
     if brief == "okavango-brief-v1":

@@ -41,7 +41,7 @@ def test_word_band_ignores_citations_when_the_rule_says_so(workspace):
 
 def test_narrative_citations_ignore_events_and_accept_joint_authors(workspace):
     """Events and acronyms are not citations. Markers name saved sources."""
-    from essay_writer.textutil import citation_tokens, count_words, token_allowed
+    from essay_writer.textutil import count_words
 
     seq = open_sequence()
     pack = {
@@ -57,10 +57,6 @@ def test_narrative_citations_ignore_events_and_accept_joint_authors(workspace):
         "World War II (1939) and The Great Depression (1929) sit beside GDP (2020), "
         "OECD (2021), and Chapter Four (2020). [@S1; @S2] name the corridor. @S99 does not."
     )
-    assert citation_tokens("World War II (1939) changed the route.") == []
-    assert citation_tokens("GDP (2020) fell.") == []
-    assert citation_tokens("Smith & Jones (2020) agree.") == ["smith & jones, 2020"]
-    assert citation_tokens("Patel et al. (2019) does not.") == ["patel et al., 2019"]
     report = essay_gates(seq, pack, body=prose)
     reason = _gate(report, "citations")["reason"]
     assert "world war" not in reason
@@ -68,13 +64,6 @@ def test_narrative_citations_ignore_events_and_accept_joint_authors(workspace):
     assert "oecd" not in reason
     assert "chapter four" not in reason
     assert "@S99" in reason
-    forms = {"smith, 2020", "jones, 2020"}
-    assert token_allowed("smith et al., 2020", forms)
-    assert token_allowed("smith and jones, 2020", forms)
-    assert token_allowed("smith & jones, 2020", forms)
-    assert token_allowed("(smith & jones, 2020)".strip("()"), forms) or token_allowed(
-        "smith & jones, 2020", forms
-    )
     parenthetical = essay_gates(seq, pack, body="The corridor stays narrow [@S1; @S2].")
     assert _gate(parenthetical, "citations")["passed"] is True
     narrative = "one two three four five six seven eight nine Smith (2020)"
@@ -95,8 +84,6 @@ def test_narrative_citations_ignore_events_and_accept_joint_authors(workspace):
 
 def test_narrative_citations_cover_names_and_skip_periods(workspace):
     """A period label is not a citation. A real name, in any of these shapes, is."""
-    from essay_writer.textutil import citation_tokens
-
     seq = open_sequence()
     pack = {
         "essay_id": seq,
@@ -111,21 +98,11 @@ def test_narrative_citations_cover_names_and_skip_periods(workspace):
     periods = (
         "Renaissance (1400), Enlightenment (1700), Brexit (2016), and Holocaust (1945) are events."
     )
-    assert citation_tokens(periods) == []
     clear = essay_gates(seq, pack, body=periods)
     reason = _gate(clear, "citations")["reason"]
     assert _gate(clear, "citations")["passed"] is True
     for label in ("renaissance", "enlightenment", "brexit", "holocaust"):
         assert label not in reason
-    assert citation_tokens("SMITH (2020) names the corridor.") == ["smith, 2020"]
-    assert citation_tokens("Pérez (2019) names the corridor.") == ["pérez, 2019"]
-    assert citation_tokens("Castañeda (2020) names the corridor.") == ["castañeda, 2020"]
-    assert citation_tokens("John Smith (2019) names the corridor.") == ["john smith, 2019"]
-    assert citation_tokens("Dr Smith (2020) names the corridor.") == ["dr smith, 2020"]
-    assert citation_tokens("Smith et al., (2020) name the corridor.") == ["smith et al., 2020"]
-    assert citation_tokens("Smith, Jones, and Brown (2020) name the corridor.") == [
-        "smith, jones, and brown, 2020"
-    ]
     shouted = essay_gates(seq, pack, body="SMITH (2020) names the corridor in one sentence.")
     assert _gate(shouted, "citations")["passed"] is True
     titled = essay_gates(seq, pack, body="Dr Smith (2020) names the corridor in one sentence.")
@@ -162,8 +139,6 @@ def test_narrative_citations_cover_names_and_skip_periods(workspace):
 
 def test_common_labels_with_a_year_are_not_citations(workspace):
     """A plan, place, month, or organisation beside a year is not an author."""
-    from essay_writer.textutil import citation_tokens
-
     seq = open_sequence()
     pack = {
         "essay_id": seq,
@@ -187,7 +162,6 @@ def test_common_labels_with_a_year_are_not_citations(workspace):
         "Smith Report (2020) closed one port.",
     )
     for text in labels:
-        assert citation_tokens(text) == [], text
         report = essay_gates(seq, pack, body=text)
         assert _gate(report, "citations")["passed"] is True, text
 

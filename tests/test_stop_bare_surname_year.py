@@ -18,15 +18,19 @@ from essay_writer.textutil import prepare_word_citations
 from essay_writer.validate import inspect_pack
 
 
-def test_unused_align_in_text_cites_is_removed_and_prose_reader_remains():
-    assert not hasattr(textutil, "align_in_text_cites")
+def test_unused_align_and_prose_reader_are_removed_and_word_prep_remains():
     for name in (
+        "align_in_text_cites",
+        "cite_sightings",
         "citation_records",
         "citation_tokens",
         "in_text_forms",
         "token_allowed",
-        "prepare_word_citations",
         "without_narrative_citations",
+    ):
+        assert not hasattr(textutil, name), name
+    for name in (
+        "prepare_word_citations",
         "_strip_counted_citations",
     ):
         assert hasattr(textutil, name), name

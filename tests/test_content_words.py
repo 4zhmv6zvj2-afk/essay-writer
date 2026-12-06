@@ -1,7 +1,7 @@
 """One content-word extractor for the assignment gate and the body-cite gate.
 
 The shared function is explicit about order, length, and the caller's stop
-words. The title/particle helper in textutil keeps its own meaning.
+words.
 """
 
 from __future__ import annotations
@@ -52,9 +52,8 @@ def test_the_cite_gate_ignores_the_assignment_topic_words():
     assert claim == ["reduces", "willingness", "disclose"]
 
 
-def test_the_name_helper_in_textutil_is_left_alone():
-    assert textutil._content_words(["Dr.", "Smith"]) == ["Smith"]
-    assert textutil._content_words(["van", "Dijk"]) == ["Dijk"]
+def test_the_name_helper_in_textutil_is_removed():
+    assert not hasattr(textutil, "_content_words")
 
 
 def test_the_two_gates_no_longer_own_a_tokenizer():

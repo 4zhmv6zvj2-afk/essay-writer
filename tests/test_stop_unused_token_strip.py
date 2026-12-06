@@ -24,22 +24,23 @@ def test_strip_citations_does_not_call_citation_tokens_in_source():
     ]
     assert "citation_tokens" not in called_names
     for name in (
+        "cite_sightings",
         "citation_records",
         "citation_tokens",
         "in_text_forms",
         "token_allowed",
-        "prepare_word_citations",
         "without_narrative_citations",
+    ):
+        assert not hasattr(textutil, name), name
+    for name in (
+        "prepare_word_citations",
         "_strip_counted_citations",
     ):
         assert hasattr(textutil, name), name
 
 
-def test_strip_citations_removes_parentheses_and_markers_without_reading_prose(monkeypatch):
-    def fail_if_called(_text: str) -> list[str]:
-        raise AssertionError("citation_tokens should not be called by _strip_citations")
-
-    monkeypatch.setattr(textutil, "citation_tokens", fail_if_called)
+def test_strip_citations_removes_parentheses_and_markers_without_reading_prose():
+    assert not hasattr(textutil, "citation_tokens")
 
     assert _strip_citations("See (Smith, 2020).") == "See  ."
     assert (

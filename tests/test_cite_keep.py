@@ -27,7 +27,7 @@ from essay_writer.specialists.writer import UNREADABLE_DRAFT, first_draft_unread
 from essay_writer.stage_note import _note_look
 from essay_writer.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
-from essay_writer.textutil import in_text_forms, token_allowed
+from essay_writer.textutil import family_name
 from essay_writer.word_references import stage10_reference_block
 from essay_writer.writer_markers import has_markers
 from essay_writer.writing_basics import STAGE_ORDER
@@ -190,25 +190,16 @@ def test_gathered_citations_remain_in_the_stored_draft(workspace):
 
 def test_multi_author_and_lists_remain_after_the_save(workspace):
     """AC-cite-keep-2: Multi-author and lists, including and others, remain after the save."""
-    alden_forms = in_text_forms("Alden, R. and Marlow, M.", "2012")
-    display_forms = in_text_forms("Rainer Alden and Martin Marlow", "2012")
-    keel_forms = in_text_forms(
-        "Douglas Keel and Tobias Binder and Florian Ash and Alex Quinn",
-        "2013",
-    )
-    assert token_allowed("alden and marlow, 2012", alden_forms)
-    assert token_allowed("alden and marlow, 2012", display_forms)
-    assert token_allowed("keel and others, 2013", keel_forms)
-    assert token_allowed("keel et al., 2013", keel_forms)
-    assert token_allowed("smith and jones, 2020", {"smith, 2020", "jones, 2020"})
-    assert token_allowed("smith and jones, 2020", in_text_forms("Smith, J.", "2020")) is False
-
+    assert family_name("Alden, R. and Marlow, M.") == "Alden"
     seq, look, _saved = _save_draft()
     for citation in MARKER_KEPT:
         assert citation in look
     fitted = apply_body_cites(seq, "5", DRAFT)
-    for citation in KEPT:
-        assert citation in fitted["text"]
+    assert fitted["text"] == DRAFT
+    assert fitted["held"] == []
+    marker_fitted = apply_body_cites(seq, "5", MARKER_DRAFT)
+    for citation in MARKER_KEPT:
+        assert citation in marker_fitted["text"]
     withheld = set(load_record(seq)["withheld"])
     for token in (
         "alden and marlow, 2012",
@@ -295,10 +286,9 @@ def test_ungathered_hyphen_and_missing_references_still_hold(workspace):
     assert unknown["refused"] == "source-marker"
 
     fitted = apply_body_cites(seq, "5", DRAFT)
+    assert fitted["text"] == DRAFT
     assert "(Nobody, 1999)" in fitted["text"]
-    assert f"(Pell{HYPHEN}Marlow and Quinn, 2010)" in fitted["text"]
-    assert "(Pell-Marlow and others, 2010)" not in fitted["text"]
-    assert HYPHEN in fitted["text"]
+    assert "(Pell-Marlow and others, 2010)" in fitted["text"]
     assert HYPHEN in _authors()["pellmarlow"][0]
     held = {item["token"]: item["reason"] for item in fitted["held"]}
     assert held == {}
