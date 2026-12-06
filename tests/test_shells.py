@@ -146,7 +146,7 @@ def test_install_writes_both_configs_from_that_template(tmp_path):
         path_exposer=lambda: None,
         include_user=False,
         enable=lambda name: {"identifier": name, "enabled": False},
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert result["ok"] is True
     from essay_writer.first_run import mcp_launch_command

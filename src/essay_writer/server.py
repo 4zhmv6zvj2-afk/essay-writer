@@ -281,9 +281,9 @@ _FIRST_RUN_FLAGS = frozenset(
         "--remember-mac-dir",
         "--upload",
         "--dest",
-        "--install-cursor",
-        "--no-install-cursor",
-        "--cursor-sha256",
+        "--install-grok",
+        "--no-install-grok",
+        "--grok-sha256",
         "--upload-sha256",
     }
 )
@@ -391,8 +391,8 @@ def main(argv: list[str] | None = None) -> None:
             "--reviewer | --stage-launch STAGE | "
             "--cursor-stage-launch STAGE | "
             "--read-photo PATH | --install-upload ZIP [--upload-sha256 SHA256] [--no-reviewer] "
-            "[--install-cursor] [--cursor-sha256 SHA256] | "
-            "--attach-mcp [--no-reviewer] [--install-cursor] [--cursor-sha256 SHA256] | "
+            "[--install-grok] [--grok-sha256 SHA256] | "
+            "--attach-mcp [--no-reviewer] [--install-grok] [--grok-sha256 SHA256] | "
             "--copy-to-mac PATH | --remember-mac-dir FOLDER]"
         )
     build_server().run(transport="stdio")

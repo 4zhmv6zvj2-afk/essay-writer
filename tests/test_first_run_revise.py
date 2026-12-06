@@ -4,13 +4,13 @@ import ast
 
 from essay_writer.doors import DOORS
 from essay_writer.first_run import (
-    CURSOR_AGENT_MANUAL_INSTALL,
-    CURSOR_INSTALL_HASH_MISMATCH,
-    CURSOR_INSTALL_NEEDS_CONSENT,
-    CURSOR_INSTALL_NEEDS_HASH,
-    CURSOR_INSTALL_SHA256_ENV,
+    GROK_INSTALL_HASH_MISMATCH,
+    GROK_INSTALL_NEEDS_CONSENT,
+    GROK_INSTALL_NEEDS_HASH,
+    GROK_INSTALL_SHA256_ENV,
+    GROK_MANUAL_INSTALL,
     enable_mcp_server,
-    ensure_cursor_agent,
+    ensure_grok,
     first_run_prompt,
     install_uploaded_copy,
     package_root,
@@ -56,13 +56,13 @@ def test_ac1_first_run_installs_agent_on_grok_bot_computer_only():
     assert GROK_BUILD_MANUAL_INSTALL in text
     assert "https://cursor.com/install" not in text
     assert "| bash" not in text
-    assert CURSOR_INSTALL_NEEDS_CONSENT in text
-    assert CURSOR_INSTALL_NEEDS_HASH in text
-    assert CURSOR_INSTALL_HASH_MISMATCH in text
-    assert CURSOR_INSTALL_SHA256_ENV in text
-    assert "--install-cursor" in text
-    assert "--cursor-sha256" in text
-    assert "ESSAY_WRITER_ALLOW_CURSOR_INSTALL=1" in text
+    assert GROK_INSTALL_NEEDS_CONSENT in text
+    assert GROK_INSTALL_NEEDS_HASH in text
+    assert GROK_INSTALL_HASH_MISMATCH in text
+    assert GROK_INSTALL_SHA256_ENV in text
+    assert "--install-grok" in text
+    assert "--grok-sha256" in text
+    assert "ESSAY_WRITER_ALLOW_GROK_INSTALL=1" in text
     assert "authorises the download only" in text
     assert "https://x.ai/cli/unified/install.sh" in text
     assert "grok --version" in text
@@ -93,9 +93,9 @@ def test_ac2_the_public_package_does_not_ship_a_friend_prompt():
 
 
 def test_ac3_installer_runs_only_when_agent_is_absent(monkeypatch):
-    """AC3. Consent gates a fake installer. Version is required before enable. Never grok."""
+    """AC3. Consent gates a fake installer. Version is required before enable."""
     monkeypatch.setattr("essay_writer.first_run_mac._on_mac", lambda: False)
-    monkeypatch.delenv("ESSAY_WRITER_ALLOW_CURSOR_INSTALL", raising=False)
+    monkeypatch.delenv("ESSAY_WRITER_ALLOW_GROK_INSTALL", raising=False)
     calls: list[str] = []
     state = {"binary": None, "version": None}
 
@@ -107,12 +107,12 @@ def test_ac3_installer_runs_only_when_agent_is_absent(monkeypatch):
 
     def fake():
         calls.append("installer")
-        state["binary"] = "/opt/agent"
-        state["version"] = "agent 1.2.3"
+        state["binary"] = "/opt/grok"
+        state["version"] = "grok 2.0.0 [unified]"
         return {"returncode": 0, "stdout": "", "stderr": ""}
 
-    monkeypatch.setattr("essay_writer.setup.cursor_cli_binary", binary)
-    monkeypatch.setattr("essay_writer.setup.cursor_cli_version", version)
+    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", binary)
+    monkeypatch.setattr("essay_writer.setup.grokbuild_version", version)
     monkeypatch.setattr(
         "essay_writer.first_run_install.subprocess.run",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(
@@ -120,34 +120,34 @@ def test_ac3_installer_runs_only_when_agent_is_absent(monkeypatch):
         ),
     )
 
-    needs_consent = ensure_cursor_agent(installer=fake)
+    needs_consent = ensure_grok(installer=fake)
     assert calls == []
     assert needs_consent["ran_install"] is False
-    assert needs_consent["reason"] == CURSOR_INSTALL_NEEDS_CONSENT
+    assert needs_consent["reason"] == GROK_INSTALL_NEEDS_CONSENT
     assert needs_consent["consent_required"] is True
-    assert needs_consent["manual_install"] == CURSOR_AGENT_MANUAL_INSTALL
+    assert needs_consent["manual_install"] == GROK_MANUAL_INSTALL
 
-    missing = ensure_cursor_agent(installer=fake, allow_install=True)
+    missing = ensure_grok(installer=fake, allow_install=True)
     assert calls == ["installer"]
     assert missing["ran_install"] is True
     assert missing["ok"] is True
-    assert missing["version"] == "agent 1.2.3"
+    assert missing["version"] == "grok 2.0.0 [unified]"
 
     calls.clear()
-    present = ensure_cursor_agent(installer=fake, allow_install=True)
+    present = ensure_grok(installer=fake, allow_install=True)
     assert calls == []
     assert present["ran_install"] is False
 
     state["binary"] = None
     state["version"] = None
     monkeypatch.setattr("essay_writer.first_run_mac._on_mac", lambda: True)
-    mac = ensure_cursor_agent(installer=fake, allow_install=True)
+    mac = ensure_grok(installer=fake, allow_install=True)
     assert calls == []
     assert mac["ran_install"] is False
     assert mac["reason"] == "mac-no-install"
 
-    state["binary"] = "/opt/agent"
-    state["version"] = None
+    monkeypatch.setattr("essay_writer.setup.cursor_cli_binary", lambda: "/opt/agent")
+    monkeypatch.setattr("essay_writer.setup.cursor_cli_version", lambda _path: None)
     blocked = enable_mcp_server("essay-writer")
     assert blocked["enabled"] is False
     assert blocked["reason"] == "agent-version-missing"
@@ -171,7 +171,7 @@ def test_ac3_installer_runs_only_when_agent_is_absent(monkeypatch):
 
 
 def test_ac3_install_uploaded_copy_uses_the_same_installer(tmp_path, monkeypatch):
-    """The first-run install path calls the installer only when agent is absent and consent is given."""
+    """The first-run install path calls the installer only when grok is absent and consent is given."""
     monkeypatch.setattr("essay_writer.first_run_mac._on_mac", lambda: False)
     calls: list[int] = []
     state = {"binary": None}
@@ -181,11 +181,13 @@ def test_ac3_install_uploaded_copy_uses_the_same_installer(tmp_path, monkeypatch
 
     def fake():
         calls.append(1)
-        state["binary"] = "/opt/agent"
+        state["binary"] = "/opt/grok"
         return {"returncode": 0}
 
-    monkeypatch.setattr("essay_writer.setup.cursor_cli_binary", binary)
-    monkeypatch.setattr("essay_writer.setup.cursor_cli_version", lambda _path: "agent 1.2.3")
+    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", binary)
+    monkeypatch.setattr(
+        "essay_writer.setup.grokbuild_version", lambda _path: "grok 2.0.0 [unified]"
+    )
     source = tmp_path / "tree"
     source.mkdir()
     (source / "pyproject.toml").write_text(
@@ -202,25 +204,25 @@ def test_ac3_install_uploaded_copy_uses_the_same_installer(tmp_path, monkeypatch
         source,
         pip_runner=runner,
         attach=False,
-        cursor_installer=fake,
-        allow_cursor_install=True,
+        grok_installer=fake,
+        allow_grok_install=True,
         path_exposer=lambda: None,
     )
     assert installed["ok"] is True
     assert calls == [1]
-    assert installed["cursor_cli"]["ran_install"] is True
+    assert installed["grok_cli"]["ran_install"] is True
 
     calls.clear()
     again = install_uploaded_copy(
         source,
         pip_runner=runner,
         attach=False,
-        cursor_installer=fake,
-        allow_cursor_install=True,
+        grok_installer=fake,
+        allow_grok_install=True,
         path_exposer=lambda: None,
     )
     assert calls == []
-    assert again["cursor_cli"]["ran_install"] is False
+    assert again["grok_cli"]["ran_install"] is False
 
 
 def test_ac4_enable_uses_home_agent_off_path(monkeypatch, tmp_path):

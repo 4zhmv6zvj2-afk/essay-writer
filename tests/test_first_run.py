@@ -129,7 +129,7 @@ def test_unpack_then_pip_install_on_the_cloud_computer(tmp_path, monkeypatch):
         attach=False,
         upload_sha256=_sha(upload),
         path_exposer=fake_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert exposed == ["essay-writer"]
     assert result["ok"] is True
@@ -180,7 +180,7 @@ def test_upload_into_a_folder_with_an_older_copy_installs_the_new_tree(tmp_path,
         attach=False,
         upload_sha256=_sha(upload),
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
 
     assert result["ok"] is True, result
@@ -224,7 +224,7 @@ def test_upload_reports_when_health_still_names_the_old_version(tmp_path, monkey
         attach=False,
         upload_sha256=_sha(upload),
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert result["ok"] is False
     assert result["installed"] is False
@@ -241,7 +241,7 @@ def test_upload_reports_when_health_still_names_the_old_version(tmp_path, monkey
         attach=False,
         upload_sha256=_sha(upload),
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert accepted["ok"] is True, accepted
     assert accepted["health_check"]["version"] == "1.2.6"
@@ -356,7 +356,7 @@ def test_upload_zip_verifies_a_checksum_only_when_one_is_available(tmp_path):
         pip_runner=_runner(calls),
         attach=False,
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert no_pin["ok"] is True, no_pin
     assert no_pin["upload_verified"] is False
@@ -372,7 +372,7 @@ def test_upload_zip_verifies_a_checksum_only_when_one_is_available(tmp_path):
         attach=False,
         upload_sha256="0" * 64,
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert wrong["ok"] is False
     assert "did not match" in wrong["reason"]
@@ -388,7 +388,7 @@ def test_upload_zip_verifies_a_checksum_only_when_one_is_available(tmp_path):
         attach=False,
         upload_sha256=_sha(upload),
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert accepted["ok"] is True
     assert accepted["upload_verified"] is True
@@ -418,7 +418,7 @@ def test_upload_zip_reads_a_sidecar_checksum(tmp_path):
         pip_runner=_runner(calls),
         attach=False,
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert verified["ok"] is True, verified
     assert verified["upload_verified"] is True
@@ -439,7 +439,7 @@ def test_upload_zip_reads_a_sidecar_checksum(tmp_path):
         pip_runner=_runner(calls),
         attach=False,
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert verified_sums["ok"] is True, verified_sums
     assert verified_sums["upload_verified"] is True
@@ -456,7 +456,7 @@ def test_install_refuses_a_copy_without_runtime_requirements(tmp_path):
         pip_runner=_runner(calls),
         attach=False,
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert result["ok"] is False
     assert "requirements-runtime.txt" in result["reason"]
@@ -510,7 +510,7 @@ def test_failed_pip_does_not_attach(tmp_path):
         pip_runner=fail,
         enable=enable,
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert result["ok"] is False
     assert result["installed"] is False
@@ -669,7 +669,7 @@ def test_upload_with_runtime_requirements_installs_hashes_first(tmp_path, monkey
         attach=False,
         upload_sha256=_sha(upload),
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert result["ok"] is True
     assert result["requirements_verified"] is True
@@ -700,7 +700,7 @@ def test_upload_stops_when_the_hash_pinned_install_fails(tmp_path, monkeypatch):
         attach=False,
         upload_sha256=_sha(upload),
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert result["ok"] is False
     assert "hash-pinned" in result["reason"]
@@ -726,7 +726,7 @@ def test_upload_says_when_the_package_install_fails_after_requirements(tmp_path,
         attach=False,
         upload_sha256=_sha(upload),
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert result["ok"] is False
     assert result["installed"] is False

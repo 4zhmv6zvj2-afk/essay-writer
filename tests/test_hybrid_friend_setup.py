@@ -57,7 +57,7 @@ def test_ac1_default_install_attach_includes_essay_reviewer(tmp_path, monkeypatc
         enable=enable,
         include_user=False,
         path_exposer=lambda: None,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert installed["ok"] is True
     assert installed["mcp"]["servers"] == ["essay-writer", "essay-reviewer"]

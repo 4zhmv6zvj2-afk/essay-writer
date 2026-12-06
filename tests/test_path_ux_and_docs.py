@@ -94,7 +94,7 @@ def test_install_json_separates_code_folder_from_grok_home(tmp_path, monkeypatch
         attach=False,
         upload_sha256=hashlib.sha256(upload.read_bytes()).hexdigest(),
         path_exposer=lambda: None,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert result["grok_config_home"] == grok_config_home()
     assert result["code_install_folder"] == result["root"]

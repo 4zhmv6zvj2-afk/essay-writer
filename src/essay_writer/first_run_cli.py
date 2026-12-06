@@ -21,8 +21,8 @@ def _parse(args: list[str]) -> dict[str, Any]:
     action = "install"
     copy_path: str | None = None
     mac_handoff: str | None = None
-    allow_cursor_install: bool | None = None
-    cursor_sha256: str | None = None
+    allow_grok_install: bool | None = None
+    grok_sha256: str | None = None
     upload_sha256: str | None = None
     index = 0
     while index < len(args):
@@ -31,18 +31,18 @@ def _parse(args: list[str]) -> dict[str, Any]:
             reviewer = True
         elif token == "--no-reviewer":
             reviewer = False
-        elif token == "--install-cursor":
-            allow_cursor_install = True
-        elif token == "--no-install-cursor":
-            allow_cursor_install = False
-        elif token == "--cursor-sha256":
+        elif token == "--install-grok":
+            allow_grok_install = True
+        elif token == "--no-install-grok":
+            allow_grok_install = False
+        elif token == "--grok-sha256":
             index += 1
             if index >= len(args):
-                raise ValueError("--cursor-sha256 needs a 64-character hex SHA-256")
+                raise ValueError("--grok-sha256 needs a 64-character hex SHA-256")
             value = args[index].strip().casefold()
             if first_run_install._SHA256_HEX.fullmatch(value) is None:
-                raise ValueError("--cursor-sha256 needs a 64-character hex SHA-256")
-            cursor_sha256 = value
+                raise ValueError("--grok-sha256 needs a 64-character hex SHA-256")
+            grok_sha256 = value
         elif token == "--upload-sha256":
             index += 1
             if index >= len(args):
@@ -85,10 +85,10 @@ def _parse(args: list[str]) -> dict[str, Any]:
         raise ValueError("--attach-mcp does not take a zip")
     if action == "remember_mac" and (upload or dest or copy_path):
         raise ValueError("--remember-mac-dir does not unpack, install, or copy")
-    if action in {"copy", "remember_mac"} and allow_cursor_install is not None:
-        raise ValueError("--install-cursor does not copy or remember")
-    if action in {"copy", "remember_mac"} and cursor_sha256 is not None:
-        raise ValueError("--cursor-sha256 does not copy or remember")
+    if action in {"copy", "remember_mac"} and allow_grok_install is not None:
+        raise ValueError("--install-grok does not copy or remember")
+    if action in {"copy", "remember_mac"} and grok_sha256 is not None:
+        raise ValueError("--grok-sha256 does not copy or remember")
     if upload_sha256 is not None and not upload:
         raise ValueError("--upload-sha256 needs --upload ZIP")
     return {
@@ -98,8 +98,8 @@ def _parse(args: list[str]) -> dict[str, Any]:
         "dest": dest,
         "copy_path": copy_path,
         "mac_handoff": mac_handoff,
-        "allow_cursor_install": allow_cursor_install,
-        "cursor_sha256": cursor_sha256,
+        "allow_grok_install": allow_grok_install,
+        "grok_sha256": grok_sha256,
         "upload_sha256": upload_sha256,
     }
 
@@ -130,11 +130,11 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         sys.stderr.write(
             "usage: first_run.py [--upload ZIP --upload-sha256 SHA256] [--dest FOLDER]\n"
-            "       [--no-reviewer] [--install-cursor | --no-install-cursor]\n"
-            "       [--cursor-sha256 SHA256]\n"
+            "       [--no-reviewer] [--install-grok | --no-install-grok]\n"
+            "       [--grok-sha256 SHA256]\n"
             "       essay-writer [--install-upload ZIP --upload-sha256 SHA256] [--attach-mcp]\n"
             "       [--copy-to-mac PATH] [--remember-mac-dir FOLDER] [--no-reviewer]\n"
-            "       [--install-cursor] [--cursor-sha256 SHA256]\n"
+            "       [--install-grok] [--grok-sha256 SHA256]\n"
             f"{exc}\n"
         )
         return 2
@@ -147,14 +147,14 @@ def main(argv: list[str] | None = None) -> int:
         _record_copy_handoff(parsed["copy_path"], result)
     elif parsed["action"] == "attach":
         root = first_run_common.package_root()
-        cursor_cli = first_run_install.ensure_cursor_agent(
-            allow_install=parsed["allow_cursor_install"],
-            expected_sha256=parsed["cursor_sha256"],
+        grok_cli = first_run_install.ensure_grok(
+            allow_install=parsed["allow_grok_install"],
+            expected_sha256=parsed["grok_sha256"],
         )
         cursor = first_run_host.attach_custom_mcp(root, reviewer=parsed["reviewer"])
         build = first_run_host.attach_build_mcp(root, reviewer=parsed["reviewer"])
         result = dict(cursor)
-        result["cursor_cli"] = cursor_cli
+        result["grok_cli"] = grok_cli
         result["build"] = build
         result["ok"] = bool(cursor.get("ok") and build.get("ok"))
         if result["ok"]:
@@ -176,8 +176,8 @@ def main(argv: list[str] | None = None) -> int:
                 upload,
                 dest=dest,
                 reviewer=parsed["reviewer"],
-                allow_cursor_install=parsed["allow_cursor_install"],
-                cursor_sha256=parsed["cursor_sha256"],
+                allow_grok_install=parsed["allow_grok_install"],
+                grok_sha256=parsed["grok_sha256"],
                 upload_sha256=parsed["upload_sha256"],
             )
     json.dump(result, sys.stdout, indent=2)
