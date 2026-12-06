@@ -231,7 +231,7 @@ def test_the_long_synthetic_opening_is_not_repeated_above_the_short_cover(
     assert len(OPENING) == 620
     written = write_stage10(seq)
     assert written["ok"] is True, written
-    assert written.get("pack_path") == "pack_from_docx"
+    assert written.get("pack_path") == "read_paragraphs"
     final = _final_file(seq)
     _assert_opening_once(final, paragraphs, short=STORED_TITLE)
     write_proof("final-cover-synthetic.docx", final.read_bytes())

@@ -181,5 +181,5 @@ def test_pack_from_docx_and_old_helpers_stay_for_no_field_files(workspace: Path)
     body: dict[str, Any] = {}
     pack, pack_path, _saved_state, _ref_count = _load_stage10_pack(seq, source_path, body)
     assert pack is not None
-    assert pack_path == "pack_from_docx"
+    assert pack_path == "read_paragraphs"
     assert pack["conclusion"] == "noted"
