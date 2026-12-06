@@ -6,7 +6,16 @@ import json
 import shutil
 from pathlib import Path
 
-from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, pack, picked, source, write_upload
+from helpers import (
+    ESSAY,
+    TOPIC,
+    card_digest_for,
+    marker_pack,
+    marker_source,
+    open_sequence,
+    picked,
+    write_upload,
+)
 
 from essay_writer import build_office, cursor_office
 from essay_writer.build_office import _STAGE_DELIVERABLES
@@ -118,16 +127,20 @@ def test_ac2_pack_validate_snapshots_same_shape(workspace):
     """AC2. A successful pack validate writes the same snapshot shape."""
     write_upload(workspace)
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "draft", [marker_source()])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "confirm",
+        [marker_source()],
+        cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
     _plant_reports(seq)
     refused = essay_pack_validate(seq, "nope", "draft")
     assert refused["ok"] is False
     assert refused.get("stored") is not True
     assert _snapshots(seq) == []
-    body = pack()
+    body = marker_pack()
     draft = essay_pack_validate(seq, body, "draft")
     assert draft["ok"] is True, draft
     assert draft.get("stored") is not True

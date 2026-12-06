@@ -122,8 +122,6 @@ The where column is a file name. The test owns the codes.
 | essay-id | (built at the door) | refuse | The reason sentence names the next step. | revise.py |
 | revise | message says what to change. The door does not invent the revision. | refuse | The reason sentence names the next step. | revise.py |
 | revise | Nothing is confirmed yet. Confirm research, or Word, before revise. | refuse | The reason sentence names the next step. | revise.py |
-| invent-forbid | (built at the door) | refuse | The reason sentence names the next step. | revise.py |
-| citation | (built at the door) | refuse | The reason sentence names the next step. | revise.py |
 | essay-id | (built at the door) | refuse | The reason sentence names the next step. | roll_forward.py |
 | papers | Name the paper and whether to keep, drop, or replace it. | refuse | The reason sentence names the next step. | roll_forward.py |
 | papers | choice must be keep, drop, or replace. | refuse | Send keep, drop, or replace. | roll_forward.py |

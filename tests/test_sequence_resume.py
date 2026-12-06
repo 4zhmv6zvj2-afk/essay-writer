@@ -5,7 +5,17 @@ from pathlib import Path
 
 from docx import Document
 from docx.oxml import parse_xml
-from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, pack, source, write_upload
+from helpers import (
+    ESSAY,
+    TOPIC,
+    card_digest_for,
+    marker_pack,
+    marker_source,
+    open_sequence,
+    pack,
+    source,
+    write_upload,
+)
 
 from essay_writer.health import essay_health
 from essay_writer.intake import essay_intake
@@ -319,17 +329,21 @@ def test_archived_module_kb1_notes_are_not_live_resume_targets(workspace):
 def test_shelf_draft_names_the_sequence_shelf(workspace):
     write_upload(workspace, ESSAY)
     seq = open_sequence(ESSAY)
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "draft", [marker_source()])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "confirm",
+        [marker_source()],
+        cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, pack(), "draft")
-    essay_pack_validate(seq, pack(), "confirm")
-    essay_pack_render_word(seq, pack(), "draft")
-    written = essay_pack_render_word(seq, pack(), "confirm")
+    essay_pack_validate(seq, marker_pack(), "draft")
+    essay_pack_validate(seq, marker_pack(), "confirm")
+    essay_pack_render_word(seq, marker_pack(), "draft")
+    written = essay_pack_render_word(seq, marker_pack(), "confirm")
     assert written["path"] == f"Essay-writer/{ESSAY}/sequences/1/output/{seq}.docx"
     assert not (essay_dir(ESSAY) / "output" / f"{ESSAY}.docx").exists()
-    draft = essay_shelf_put(seq, pack(), "draft")
+    draft = essay_shelf_put(seq, marker_pack(), "draft")
     assert draft["wrote"] is False
     assert draft["path"] == f"Essay-writer/{ESSAY}/sequences/1/shelf/{draft['pack_id']}.json"
     assert not (essay_dir(ESSAY) / "shelf").exists()

@@ -10,6 +10,8 @@ from helpers import (
     ESSAY,
     TOPIC,
     card_digest_for,
+    marker_pack,
+    marker_source,
     open_sequence,
     pack,
     plant_saved_draft,
@@ -425,12 +427,16 @@ def test_fail_demo_writer_cannot_clear_a_review(workspace):
         encoding="utf-8",
     )
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "draft", [marker_source()])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "confirm",
+        [marker_source()],
+        cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, pack(), "draft")
-    essay_pack_validate(seq, pack(), "confirm")
+    essay_pack_validate(seq, marker_pack(), "draft")
+    essay_pack_validate(seq, marker_pack(), "confirm")
 
     failed = essay_review(seq, "6", "FAIL", "draft")
     assert failed["wrote"] is False
@@ -440,11 +446,11 @@ def test_fail_demo_writer_cannot_clear_a_review(workspace):
     assert stored["stored"] is True
     assert PERSON_BLOCK not in json.dumps(stored)
 
-    preview = essay_pack_render_word(seq, pack(), "draft", stage="6")
+    preview = essay_pack_render_word(seq, marker_pack(), "draft", stage="6")
     assert preview["wrote"] is False
     assert preview["writer_clears_left"] == 0
     assert PERSON_BLOCK in preview["next"]
-    blocked = essay_pack_render_word(seq, pack(), "confirm", stage="6")
+    blocked = essay_pack_render_word(seq, marker_pack(), "confirm", stage="6")
     assert blocked["ok"] is False
     assert blocked["refused"] == "eqr"
     assert blocked["wrote"] is False
@@ -469,7 +475,7 @@ def test_fail_demo_writer_cannot_clear_a_review(workspace):
     confirmed = essay_review(seq, "6", "PASS", "confirm", constitution=constitution)
     assert confirmed["stored"] is True
     assert PERSON_BLOCK not in json.dumps(confirmed)
-    written = essay_pack_render_word(seq, pack(), "confirm", stage="6")
+    written = essay_pack_render_word(seq, marker_pack(), "confirm", stage="6")
     assert written["wrote"] is True
 
 
@@ -504,13 +510,13 @@ def test_write_seat_reads_the_notes_and_reviewer_does_not():
 def test_missing_excerpt_list_is_measurement_not_invent_forbid(workspace):
     write_upload(workspace)
     seq = open_sequence()
-    bare = source()
+    bare = marker_source()
     bare.pop("quote")
     essay_research_summary(seq, TOPIC, "draft", [bare])
     essay_research_summary(
         seq, TOPIC, "confirm", [bare], cardDigest=card_digest_for(seq, "essay.research.summary")
     )
-    payload = pack()
+    payload = marker_pack()
     payload["sources"] = [bare]
     result = essay_pack_validate(seq, payload, "draft")
     assert result["ok"] is False
@@ -524,17 +530,21 @@ def test_missing_excerpt_list_is_measurement_not_invent_forbid(workspace):
 def test_excerpt_not_in_the_file_is_invent_forbid(workspace):
     write_upload(workspace)
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "draft", [marker_source()])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "confirm",
+        [marker_source()],
+        cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
-    payload = pack()
+    payload = marker_pack()
     payload["excerpts"] = ["This excerpt was never in the gathered file."]
     result = essay_pack_validate(seq, payload, "draft")
     assert result["refused"] == "invent-forbid"
     assert result["invent_forbid"] == "refuse"
     assert result["stored"] is False
-    locked = pack()
+    locked = marker_pack()
     locked["excerpts"] = ["The Strait handles a large share of flows."]
     ok = essay_pack_validate(seq, locked, "draft")
     assert ok["passed"] is True

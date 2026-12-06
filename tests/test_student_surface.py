@@ -4,7 +4,17 @@ import re
 import zipfile
 from pathlib import Path
 
-from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, pack, source, write_upload
+from helpers import (
+    ESSAY,
+    TOPIC,
+    card_digest_for,
+    marker_pack,
+    marker_source,
+    open_sequence,
+    pack,
+    source,
+    write_upload,
+)
 
 from essay_writer.harvard_4a import FOUR_A_PARTS
 from essay_writer.invent import check_claims
@@ -100,15 +110,19 @@ def test_word_bytes_omit_house_labels(workspace):
 
     write_upload(workspace)
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "draft", [marker_source()])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "confirm",
+        [marker_source()],
+        cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, pack(), "draft")
-    essay_pack_validate(seq, pack(), "confirm")
-    preview = essay_pack_render_word(seq, pack(), "draft")
+    essay_pack_validate(seq, marker_pack(), "draft")
+    essay_pack_validate(seq, marker_pack(), "confirm")
+    preview = essay_pack_render_word(seq, marker_pack(), "draft")
     assert preview["wrote"] is False
-    written = essay_pack_render_word(seq, pack(), "confirm")
+    written = essay_pack_render_word(seq, marker_pack(), "confirm")
     assert written["wrote"] is True, written.get("reason")
     folder = workspace / "Essay-writer" / ESSAY / "sequences" / "2" / "output"
     essay_xml = _zip_text(folder / f"{seq}.docx")

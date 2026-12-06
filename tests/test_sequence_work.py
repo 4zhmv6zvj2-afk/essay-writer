@@ -1,6 +1,6 @@
 import json
 
-from helpers import ESSAY, TOPIC, card_digest_for, pack, source, write_upload
+from helpers import ESSAY, TOPIC, card_digest_for, marker_pack, marker_source, write_upload
 
 from essay_writer.originals import essay_originals
 from essay_writer.projects import essay_project_archive, essay_sequence_new
@@ -17,16 +17,16 @@ def test_work_follows_the_sequence_and_uploads_stay_shared(workspace):
     write_upload(workspace)
     listed = essay_originals(sequence_id, "list")
     assert listed["uploads"][0]["locator"] == f"uploads/{ESSAY}/smith.md"
-    missing = essay_research_summary(f"{ESSAY}-9", TOPIC, "draft", [source()])
+    missing = essay_research_summary(f"{ESSAY}-9", TOPIC, "draft", [marker_source()])
     assert missing["ok"] is False
 
-    assert essay_research_summary(sequence_id, TOPIC, "draft", [source()])["ok"] is True
+    assert essay_research_summary(sequence_id, TOPIC, "draft", [marker_source()])["ok"] is True
     assert (
         essay_research_summary(
             sequence_id,
             TOPIC,
             "confirm",
-            [source()],
+            [marker_source()],
             cardDigest=card_digest_for(sequence_id, "essay.research.summary"),
         )["stored"]
         is True
@@ -37,10 +37,10 @@ def test_work_follows_the_sequence_and_uploads_stay_shared(workspace):
     assert state["research"]["summary"]["topic"] == TOPIC
     assert not (workspace / "Essay-writer" / ESSAY / "state.json").exists()
 
-    assert essay_pack_validate(sequence_id, pack(), "draft")["passed"] is True
-    assert essay_pack_validate(sequence_id, pack(), "confirm")["recorded_pass"] is True
-    assert essay_pack_render_word(sequence_id, pack(), "draft")["wrote"] is False
-    written = essay_pack_render_word(sequence_id, pack(), "confirm")
+    assert essay_pack_validate(sequence_id, marker_pack(), "draft")["passed"] is True
+    assert essay_pack_validate(sequence_id, marker_pack(), "confirm")["recorded_pass"] is True
+    assert essay_pack_render_word(sequence_id, marker_pack(), "draft")["wrote"] is False
+    written = essay_pack_render_word(sequence_id, marker_pack(), "confirm")
     assert written["wrote"] is True
     assert written["path"] == f"Essay-writer/{ESSAY}/sequences/1/output/{sequence_id}.docx"
     assert (workspace / written["path"]).is_file()
@@ -49,13 +49,13 @@ def test_work_follows_the_sequence_and_uploads_stay_shared(workspace):
     assert essay_sequence_new(ESSAY, "draft")["ok"] is True
     child_id = essay_sequence_new(ESSAY, "confirm")["sequence_id"]
     child_topic = TOPIC + " for the next sequence"
-    assert essay_research_summary(child_id, child_topic, "draft", [source()])["ok"] is True
+    assert essay_research_summary(child_id, child_topic, "draft", [marker_source()])["ok"] is True
     assert (
         essay_research_summary(
             child_id,
             child_topic,
             "confirm",
-            [source()],
+            [marker_source()],
             cardDigest=card_digest_for(child_id, "essay.research.summary"),
         )["stored"]
         is True

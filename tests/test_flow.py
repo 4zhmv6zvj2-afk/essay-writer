@@ -1,6 +1,17 @@
 import zipfile
 
-from helpers import ESSAY, OTHER, TOPIC, card_digest_for, open_sequence, pack, source, write_upload
+from helpers import (
+    ESSAY,
+    OTHER,
+    TOPIC,
+    card_digest_for,
+    marker_pack,
+    marker_source,
+    open_sequence,
+    pack,
+    source,
+    write_upload,
+)
 
 from essay_writer.originals import essay_originals
 from essay_writer.research import essay_research_summary
@@ -16,7 +27,7 @@ def test_research_validate_word_and_local_shelf(workspace):
     listed = essay_originals(ESSAY, "list")
     assert {item["name"] for item in listed["uploads"]} == {"smith.md", "unread.md"}
 
-    draft = essay_research_summary(seq, TOPIC, "draft", [source()])
+    draft = essay_research_summary(seq, TOPIC, "draft", [marker_source()])
     assert draft["ok"] is True
     assert draft["stored"] is False
     assert any(item.endswith("unread.md") for item in draft["not_opened"])
@@ -24,26 +35,30 @@ def test_research_validate_word_and_local_shelf(workspace):
     assert all("doi" in gap or "pages" in gap or "accessed" in gap for gap in draft["gaps"])
 
     confirmed = essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "confirm",
+        [marker_source()],
+        cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
     assert confirmed["stored"] is True
 
-    checked = essay_pack_validate(seq, pack(), "draft")
+    checked = essay_pack_validate(seq, marker_pack(), "draft")
     assert checked["passed"] is True
     assert checked["stored"] is False
-    recorded = essay_pack_validate(seq, pack(), "confirm")
+    recorded = essay_pack_validate(seq, marker_pack(), "confirm")
     assert recorded["recorded_pass"] is True
 
-    preview = essay_pack_render_word(seq, pack(), "draft")
+    preview = essay_pack_render_word(seq, marker_pack(), "draft")
     assert preview["wrote"] is False
     assert "Conclusion: noted" not in preview["cover"]
     assert "Conclusion: open — not a settled finding" not in preview["cover"]
-    assert pack()["conclusion"] == "noted"
+    assert marker_pack()["conclusion"] == "noted"
     target = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output" / f"{seq}.docx"
     assert not target.exists()
     assert not (workspace / "Essay-writer" / ESSAY / "output" / f"{ESSAY}.docx").exists()
 
-    written = essay_pack_render_word(seq, pack(), "confirm")
+    written = essay_pack_render_word(seq, marker_pack(), "confirm")
     assert written["wrote"] is True
     assert target.is_file()
     xml = zipfile.ZipFile(target).read("word/document.xml").decode("utf-8")
@@ -55,14 +70,14 @@ def test_research_validate_word_and_local_shelf(workspace):
     assert "Student" not in xml
     assert "doi:" not in xml
 
-    shelf_draft = essay_shelf_put(seq, pack(), "draft")
+    shelf_draft = essay_shelf_put(seq, marker_pack(), "draft")
     assert shelf_draft["wrote"] is False
     assert (
         shelf_draft["path"]
         == f"Essay-writer/{ESSAY}/sequences/1/shelf/{shelf_draft['pack_id']}.json"
     )
     assert not (workspace / "Essay-writer" / ESSAY / "shelf").exists()
-    shelf_done = essay_shelf_put(seq, pack(), "confirm")
+    shelf_done = essay_shelf_put(seq, marker_pack(), "confirm")
     assert shelf_done["stored"] is True
     assert shelf_done["path"] == shelf_draft["path"]
     other = essay_shelf_get(OTHER, shelf_done["pack_id"], "draft")

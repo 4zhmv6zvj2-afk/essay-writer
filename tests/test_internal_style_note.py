@@ -153,7 +153,7 @@ def test_the_word_file_does_not_announce_the_method(case_id: str, workspace) -> 
         cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
     assert stored["stored"] is True
-    body = pack()
+    body = pack(conclusion="open")
     assert essay_pack_validate(seq, body, "draft").get("ok") is True
     assert essay_pack_validate(seq, body, "confirm").get("stored") is True
     prepared, report = word_manifest(seq, with_word_references(body), product_log=False)

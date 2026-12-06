@@ -150,7 +150,7 @@ def test_review_opens_the_sequence_word_and_unmounted_findings_stay_in_chat(work
     path = work_dir(seq) / "output" / f"{seq}.docx"
     path.parent.mkdir(parents=True)
     document = Document()
-    document.add_paragraph(LOOK + " (Smith, 2020).")
+    document.add_paragraph(LOOK + " [@S1].")
     document.save(str(path))
     draft = essay_review(seq, "9", "PASS", "draft", constitution=LOOK)
     assert draft["word_opened"] is True

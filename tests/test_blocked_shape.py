@@ -10,11 +10,11 @@ from helpers import (
     add_page_number_footer,
     card_digest_for,
     mac_handoff_sequence_dir,
+    marker_pack,
+    marker_source,
     open_sequence,
-    pack,
     picked,
     plant_gathered_source,
-    source,
     write_upload,
 )
 
@@ -266,7 +266,7 @@ def test_split_chain_shows_blocked_review_then_final_word(workspace, monkeypatch
     assert stage6["chain_started"] is False
     assert "next_run" not in stage6
     output = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output" / f"{seq}.docx"
-    _write_docx(output, BEFORE + " Smith (2020) supports the corridor.")
+    _write_docx(output, BEFORE + " [@S1] supports the corridor.")
     doc = Document(str(output))
     doc.add_heading("References", level=1)
     ref = doc.add_paragraph()
@@ -364,11 +364,15 @@ def test_word_save_rewrites_sequence_draft_note(workspace):
         text="Smith, J. (2020) 'Chokepoints and crude'. The Strait handles a large share of flows.\n",
     )
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "draft", [marker_source()])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "confirm",
+        [marker_source()],
+        cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
-    payload = pack()
+    payload = marker_pack()
     essay_pack_validate(seq, payload, "draft")
     essay_pack_validate(seq, payload, "confirm")
     note = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "first-draft.md"

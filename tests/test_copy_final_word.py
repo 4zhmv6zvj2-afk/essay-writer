@@ -68,7 +68,7 @@ def test_matching_review_hash_copies_exact_bytes_to_sequence_and_mac_handoff(
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
     seq = open_sequence()
     source = work_dir(seq) / "output" / f"{seq}.docx"
-    expected_bytes = _save_docx(source, f"{CONSTITUTION} (Smith, 2020).")
+    expected_bytes = _save_docx(source, f"{CONSTITUTION} [@S1].")
     _review_word(seq, source)
 
     late_chain.copy_final_word(seq, source)
@@ -90,7 +90,7 @@ def test_matching_review_hash_copies_to_existing_documents_root_without_mac_hand
     monkeypatch.setattr(late_chain, "documents_root", lambda override=None: documents)
     seq = open_sequence()
     source = work_dir(seq) / "output" / f"{seq}.docx"
-    expected_bytes = _save_docx(source, f"{CONSTITUTION} (Smith, 2020).")
+    expected_bytes = _save_docx(source, f"{CONSTITUTION} [@S1].")
     _review_word(seq, source)
 
     late_chain.copy_final_word(seq, source)
@@ -109,7 +109,7 @@ def test_unmounted_student_folder_writes_only_sequence_final(
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", "open")
     seq = open_sequence()
     source = work_dir(seq) / "output" / f"{seq}.docx"
-    expected_bytes = _save_docx(source, f"{CONSTITUTION} (Smith, 2020).")
+    expected_bytes = _save_docx(source, f"{CONSTITUTION} [@S1].")
     _review_word(seq, source)
 
     missing_docs = tmp_path / "MissingDocuments"
@@ -136,7 +136,7 @@ def test_changed_source_writes_neither_destination_and_preserves_existing(
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
     seq = open_sequence()
     source = work_dir(seq) / "output" / f"{seq}.docx"
-    _save_docx(source, f"{CONSTITUTION} (Smith, 2020).")
+    _save_docx(source, f"{CONSTITUTION} [@S1].")
     _review_word(seq, source)
 
     seq_final = _sequence_final(seq)
@@ -146,7 +146,7 @@ def test_changed_source_writes_neither_destination_and_preserves_existing(
     mac_final.parent.mkdir(parents=True, exist_ok=True)
     mac_final.write_bytes(b"existing-student-final")
 
-    _save_docx(source, f"{CONSTITUTION} Edited after review (Smith, 2020).")
+    _save_docx(source, f"{CONSTITUTION} Edited after review [@S1].")
     assert file_sha256(source) not in stored_review_word_hashes(work_dir(seq))
 
     late_chain.copy_final_word(seq, source)
@@ -160,7 +160,7 @@ def test_absent_review_hash_writes_neither_destination(workspace, monkeypatch, t
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
     seq = open_sequence()
     source = work_dir(seq) / "output" / f"{seq}.docx"
-    _save_docx(source, f"{CONSTITUTION} (Smith, 2020).")
+    _save_docx(source, f"{CONSTITUTION} [@S1].")
     assert stored_review_word_hashes(work_dir(seq)) == set()
 
     late_chain.copy_final_word(seq, source)
@@ -185,7 +185,7 @@ def test_destination_inside_code_checkout_raises_repo_save_refused_and_writes_no
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", "open")
     seq = open_sequence()
     source = work_dir(seq) / "output" / f"{seq}.docx"
-    _save_docx(source, f"{CONSTITUTION} (Smith, 2020).")
+    _save_docx(source, f"{CONSTITUTION} [@S1].")
     _review_word(seq, source)
 
     repo_dest = REPO / "src" / "essay_writer" / "_refused_copy_final_word_test"
@@ -250,9 +250,7 @@ def test_build_finished_word_stays_intact_and_stage10_delivers_via_copy_final_wo
     monkeypatch.setattr(word, "write_docx", spy_write_docx)
     _brief()
     seq = open_sequence()
-    draft_pack = with_word_references(
-        _base_pack(seq, f"{CONSTITUTION} One corridor moved (Smith, 2020).")
-    )
+    draft_pack = with_word_references(_base_pack(seq, f"{CONSTITUTION} One corridor moved [@S1]."))
     prepared, report = word_manifest(seq, draft_pack, product_log=False)
     built_path = tmp_path / "built.docx"
     late_chain.build_finished_word(seq, prepared, report, built_path)

@@ -418,15 +418,16 @@ def test_build_covered_cursor_and_build_share_write_docx(workspace, monkeypatch)
         encoding="utf-8",
     )
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [sample_source()])
+    body = pack(conclusion="open")
+    body["sources"] = [sample_source()]
+    essay_research_summary(seq, TOPIC, "draft", body["sources"])
     essay_research_summary(
         seq,
         TOPIC,
         "confirm",
-        [sample_source()],
+        body["sources"],
         cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
-    body = pack()
     essay_pack_validate(seq, body, "draft")
     essay_pack_validate(seq, body, "confirm")
     essay_pack_render_word(seq, body, "draft")

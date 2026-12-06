@@ -1,6 +1,13 @@
 """First draft is authored from 4b markdowns. One markdown per paper."""
 
-from helpers import TOPIC, card_digest_for, open_sequence, pack, source, write_upload
+from helpers import (
+    TOPIC,
+    card_digest_for,
+    marker_pack,
+    marker_source,
+    open_sequence,
+    write_upload,
+)
 
 from essay_writer.draft_from_review import author_from_reviews
 from essay_writer.research import essay_research_summary
@@ -26,7 +33,7 @@ def _review(markdown: str, paper_id: str = "src-1") -> dict:
 
 
 def _with_reviews(markdown: str = COVERS, **extra):
-    body = pack()
+    body = marker_pack()
     body["critical_reviews"] = [_review(markdown)]
     body.update(extra)
     return body
@@ -35,10 +42,14 @@ def _with_reviews(markdown: str = COVERS, **extra):
 def _confirmed(workspace):
     write_upload(workspace)
     seq = open_sequence()
-    draft = essay_research_summary(seq, TOPIC, "draft", [source()])
+    draft = essay_research_summary(seq, TOPIC, "draft", [marker_source()])
     assert draft["ok"] is True
     confirmed = essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "confirm",
+        [marker_source()],
+        cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
     assert confirmed["stored"] is True
     return seq
@@ -122,7 +133,7 @@ def test_a_quote_in_neither_text_is_invent_forbid():
 def test_validate_accepts_a_draft_from_the_markdown_and_still_requires_confirm(workspace):
     seq = _confirmed(workspace)
     body = _with_reviews()
-    bare = pack()
+    bare = marker_pack()
     untouched = essay_pack_validate(seq, bare, "draft")
     assert untouched["passed"] is True
 
@@ -146,7 +157,7 @@ def test_validate_accepts_a_draft_from_the_markdown_and_still_requires_confirm(w
 
 def test_author_from_without_markdowns_is_refused(workspace):
     seq = _confirmed(workspace)
-    body = pack()
+    body = marker_pack()
     body["author_from"] = "critical-review"
     refused = essay_pack_validate(seq, body, "draft")
     assert refused["ok"] is False
@@ -157,7 +168,7 @@ def test_author_from_without_markdowns_is_refused(workspace):
 
 def test_validate_refuses_two_markdowns_and_an_uncovered_quote(workspace):
     seq = _confirmed(workspace)
-    doubled = pack()
+    doubled = marker_pack()
     doubled["critical_reviews"] = [_review(COVERS), _review(COVERS + "Again.\n")]
     refused = essay_pack_validate(seq, doubled, "draft")
     assert refused["ok"] is False
@@ -170,8 +181,8 @@ def test_validate_refuses_two_markdowns_and_an_uncovered_quote(workspace):
     assert blocked["refused"] == "critical-review"
     assert blocked["wrote"] is False
 
-    invented = pack()
-    invented["sources"] = [source()]
+    invented = marker_pack()
+    invented["sources"] = [marker_source()]
     invented["sources"][0]["quote"] = "This sentence was never gathered."
     invented["critical_reviews"] = [_review(COVERS)]
     fake = essay_pack_validate(seq, invented, "draft")

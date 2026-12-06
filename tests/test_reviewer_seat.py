@@ -12,9 +12,9 @@ from helpers import (
     card_digest_for,
     ensure_word_refs,
     mac_handoff_sequence_dir,
+    marker_pack,
+    marker_source,
     open_sequence,
-    pack,
-    source,
     write_upload,
 )
 
@@ -104,7 +104,7 @@ def test_ac1_findings_docx_under_project_folder_not_stage10(workspace, monkeypat
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
     _brief()
     seq = open_sequence()
-    _student_word(seq, [CONSTITUTION + " (Smith, 2020).", "Student copy of the finished draft."])
+    _student_word(seq, [CONSTITUTION + " [@S1].", "Student copy of the finished draft."])
     draft = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
     assert draft["ok"] is True, draft
     stored = essay_review(seq, "9", "PASS", "confirm", constitution=CONSTITUTION)
@@ -150,7 +150,7 @@ def test_ac2_review_opens_student_word_documents_copy_and_pdfs(workspace, monkey
     assert copied["stored"] is not True
     assert STOLEN in " ".join(copied.get("matches") or [])
 
-    _student_word(seq, ["Student copy of the finished draft.", CONSTITUTION + " (Smith, 2020)."])
+    _student_word(seq, ["Student copy of the finished draft.", CONSTITUTION + " [@S1]."])
     _docx(
         mac_handoff_sequence_dir(documents, seq) / f"{ESSAY}-final.docx",
         ["Harbour copy of the finished draft.", CONSTITUTION],
@@ -200,15 +200,15 @@ def test_ac3_verdict_only_pass_does_not_clear(workspace):
     seq = open_sequence()
     from essay_writer.research import essay_research_summary
 
-    essay_research_summary(seq, "chokepoints", "draft", [source()])
+    essay_research_summary(seq, "chokepoints", "draft", [marker_source()])
     essay_research_summary(
         seq,
         "chokepoints",
         "confirm",
-        [source()],
+        [marker_source()],
         cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
-    body = pack()
+    body = marker_pack()
     assert essay_pack_validate(seq, body, "draft")["ok"] is True
     assert essay_pack_validate(seq, body, "confirm")["stored"] is True
     state = load_state(seq)
@@ -239,7 +239,7 @@ def test_ac4_documents_unmounted_refuses_without_inventing_a_file(workspace, mon
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     _brief()
     seq = open_sequence()
-    _student_word(seq, [CONSTITUTION + " (Smith, 2020)."])
+    _student_word(seq, [CONSTITUTION + " [@S1]."])
     drafted = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
     assert drafted["ok"] is True, drafted
     assert drafted["word_opened"] is True

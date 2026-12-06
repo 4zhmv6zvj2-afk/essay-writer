@@ -5,7 +5,14 @@ import zipfile
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
-from helpers import ESSAY, card_digest_for, open_sequence, pack, source, write_upload
+from helpers import (
+    ESSAY,
+    card_digest_for,
+    open_sequence,
+    pack,
+    source,
+    write_upload,
+)
 
 from essay_writer.paths import essay_dir, sequence_number
 from essay_writer.research import essay_research_summary
@@ -42,7 +49,7 @@ def _write_essay_docx(workspace, payload=None, essay_id=ESSAY, *, seq=None, setu
         )
     if seq is None:
         raise ValueError("seq is required when setup is false")
-    body = payload or pack(essay_id)
+    body = payload or pack(essay_id, conclusion="open")
     essay_pack_validate(seq, body, "draft")
     essay_pack_validate(seq, body, "confirm")
     essay_pack_render_word(seq, body, "draft")
@@ -52,7 +59,7 @@ def _write_essay_docx(workspace, payload=None, essay_id=ESSAY, *, seq=None, setu
 
 
 def test_ac1_word_deliverables_use_heading_styles_not_markdown_hashes(workspace, tmp_path):
-    payload = pack()
+    payload = pack(conclusion="open")
     payload["sections"][1]["heading"] = "## Supply chain context"
     payload["sections"][1]["body"] = (
         "One named supply chain on the corridor is in scope for this report (Smith, 2020).\n"

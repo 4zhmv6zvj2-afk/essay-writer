@@ -1,7 +1,7 @@
 """Layer 3. One EQR door opens the saved Word file when it exists."""
 
 from docx import Document
-from helpers import ESSAY, card_digest_for, pack, source, write_upload
+from helpers import ESSAY, card_digest_for, marker_pack, marker_source, write_upload
 
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
@@ -64,25 +64,25 @@ def test_review_opens_the_saved_word_and_can_write_findings(workspace, monkeypat
     seq = _open()
     from essay_writer.research import essay_research_summary
 
-    essay_research_summary(seq, "chokepoints", "draft", [source()])
+    essay_research_summary(seq, "chokepoints", "draft", [marker_source()])
     essay_research_summary(
         seq,
         "chokepoints",
         "confirm",
-        [source()],
+        [marker_source()],
         cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
     from essay_writer.validate import essay_pack_validate
 
-    essay_pack_validate(seq, pack(), "draft")
-    essay_pack_validate(seq, pack(), "confirm")
+    essay_pack_validate(seq, marker_pack(), "draft")
+    essay_pack_validate(seq, marker_pack(), "confirm")
     constitution = "This is a report. How do chokepoints constrain the corridor?"
     _plant_saved_draft(seq, constitution)
     essay_review(seq, "6", "PASS", "draft", constitution=constitution)
     recorded = essay_review(seq, "6", "PASS", "confirm", constitution=constitution)
     assert recorded["stored"] is True, recorded
-    essay_pack_render_word(seq, pack(), "draft", stage="6")
-    written = essay_pack_render_word(seq, pack(), "confirm", stage="6")
+    essay_pack_render_word(seq, marker_pack(), "draft", stage="6")
+    written = essay_pack_render_word(seq, marker_pack(), "confirm", stage="6")
     assert written["wrote"] is True, written.get("reason")
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))

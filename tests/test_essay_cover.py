@@ -17,11 +17,12 @@ import pytest
 from docx import Document
 from helpers import (
     card_digest_for,
+    marker_pack,
+    marker_source,
     open_sequence,
     pack,
     picked,
     plant_gathered_source,
-    source,
     write_upload,
 )
 
@@ -317,15 +318,15 @@ def test_the_conclusion_stays_on_the_pack_and_in_chat(case_id, workspace):
     assert case_id == "essay-cover-b1"
     write_upload(workspace)
     seq = open_sequence()
-    essay_research_summary(seq, QUESTION, "draft", [source()])
+    essay_research_summary(seq, QUESTION, "draft", [marker_source()])
     essay_research_summary(
         seq,
         QUESTION,
         "confirm",
-        [source()],
+        [marker_source()],
         cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
-    noted = pack()
+    noted = marker_pack()
     essay_pack_validate(seq, noted, "draft")
     essay_pack_validate(seq, noted, "confirm")
     preview = essay_pack_render_word(seq, noted, "draft")

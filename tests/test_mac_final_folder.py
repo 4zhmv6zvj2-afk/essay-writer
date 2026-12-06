@@ -32,7 +32,7 @@ def _student_word(seq: str) -> None:
     path = work_dir(seq) / "output" / f"{seq}.docx"
     path.parent.mkdir(parents=True, exist_ok=True)
     document = Document()
-    document.add_paragraph(CONSTITUTION + " (Smith, 2020).")
+    document.add_paragraph(CONSTITUTION + " [@S1].")
     document.add_paragraph("Student copy of the finished draft.")
     document.save(str(path))
 

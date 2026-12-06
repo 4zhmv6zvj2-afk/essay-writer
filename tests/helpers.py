@@ -329,6 +329,26 @@ def source(essay_id=ESSAY, name="smith.md"):
     }
 
 
+def marker_source(essay_id=ESSAY, name="smith.md", short_id="S1"):
+    row = source(essay_id=essay_id, name=name)
+    row["short_id"] = short_id
+    return row
+
+
+def marker_pack(essay_id=ESSAY, **overrides):
+    body = pack(essay_id=essay_id)
+    body["sources"] = [marker_source(essay_id)]
+    body["sections"] = [
+        {
+            "heading": section["heading"],
+            "body": section["body"].replace("(Smith, 2020)", "[@S1]"),
+        }
+        for section in body["sections"]
+    ]
+    body.update(overrides)
+    return body
+
+
 def pack(essay_id=ESSAY, **overrides):
     cite = "(Smith, 2020)"
     body = {

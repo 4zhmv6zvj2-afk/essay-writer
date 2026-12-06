@@ -6,11 +6,11 @@ from docx import Document
 from helpers import (
     ESSAY,
     card_digest_for,
+    marker_pack,
+    marker_source,
     open_sequence,
-    pack,
     picked,
     plant_gathered_source,
-    source,
     write_upload,
 )
 
@@ -131,15 +131,15 @@ def test_ac2_findings_first_section_is_north_star(workspace, monkeypatch, tmp_pa
     seq = open_sequence()
     from essay_writer.research import essay_research_summary
 
-    essay_research_summary(seq, "chokepoints", "draft", [source()])
+    essay_research_summary(seq, "chokepoints", "draft", [marker_source()])
     essay_research_summary(
         seq,
         "chokepoints",
         "confirm",
-        [source()],
+        [marker_source()],
         cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
-    body = pack()
+    body = marker_pack()
     assert essay_pack_validate(seq, body, "draft")["ok"] is True
     assert essay_pack_validate(seq, body, "confirm")["stored"] is True
 
@@ -163,9 +163,7 @@ def test_ac2_findings_first_section_is_north_star(workspace, monkeypatch, tmp_pa
     path = work_dir(seq) / "output" / f"{seq}.docx"
     path.parent.mkdir(parents=True, exist_ok=True)
     document = Document()
-    document.add_paragraph(
-        "This is a report. How do chokepoints constrain the corridor? (Smith, 2020)."
-    )
+    document.add_paragraph("This is a report. How do chokepoints constrain the corridor? [@S1].")
     document.save(str(path))
     constitution = "This is a report. How do chokepoints constrain the corridor?"
     draft = essay_review(seq, "9", "PASS", "draft", constitution=constitution)
@@ -238,17 +236,17 @@ def test_ac3_stage5_argument_not_paper_digest(workspace):
     seq = open_sequence(OTHER)
     from essay_writer.research import essay_research_summary
 
-    essay_research_summary(seq, "recycling", "draft", [source(OTHER)])
+    essay_research_summary(seq, "recycling", "draft", [marker_source(OTHER)])
     essay_research_summary(
         seq,
         "recycling",
         "confirm",
-        [source(OTHER)],
+        [marker_source(OTHER)],
         cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
 
     def reviewed(**extra):
-        body = pack(OTHER)
+        body = marker_pack(OTHER)
         body["genre"] = "report"
         body["assessment"] = "Individual report"
         body["critical_reviews"] = [{"paper_id": "src-1", "markdown": COVERS}]
@@ -272,7 +270,7 @@ def test_ac3_stage5_argument_not_paper_digest(workspace):
     assert "does not answer the assignment question" in refused["reason"]
     assert "MOD1004AA" not in refused["reason"]
 
-    cite = "(Smith, 2020)"
+    cite = "[@S1]"
     argument = reviewed(
         conclusion="open",
         sections=[
@@ -312,7 +310,7 @@ def test_ac3_stage5_argument_not_paper_digest(workspace):
     assert "MOD1004AA" not in headings["reason"]
 
     invented = reviewed(sections=argument["sections"])
-    invented["sources"] = [source(OTHER)]
+    invented["sources"] = [marker_source(OTHER)]
     invented["sources"][0]["quote"] = "A sentence nobody gathered."
     fake = essay_pack_validate(seq, invented, "draft")
     assert fake["ok"] is False

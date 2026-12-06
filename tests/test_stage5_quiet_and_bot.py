@@ -8,11 +8,11 @@ from helpers import (
     ESSAY,
     TOPIC,
     card_digest_for,
+    marker_pack,
+    marker_source,
     open_sequence,
-    pack,
     picked,
     plant_gathered_source,
-    source,
     write_upload,
 )
 
@@ -84,13 +84,17 @@ def test_stage5_stays_quiet_until_the_word_file_exists(workspace):
 def test_word_preview_is_quiet_and_confirm_shows_the_draft(workspace):
     write_upload(workspace)
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "draft", [marker_source()])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "confirm",
+        [marker_source()],
+        cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, pack(), "draft")
-    essay_pack_validate(seq, pack(), "confirm")
-    preview = essay_pack_render_word(seq, pack(), "draft")
+    essay_pack_validate(seq, marker_pack(), "draft")
+    essay_pack_validate(seq, marker_pack(), "confirm")
+    preview = essay_pack_render_word(seq, marker_pack(), "draft")
     _quiet(preview)
     assert preview["step"] == "5b"
     assert preview["wrote"] is False
@@ -98,7 +102,7 @@ def test_word_preview_is_quiet_and_confirm_shows_the_draft(workspace):
     assert preview.get("path") not in ("", None)
     assert preview["path"] not in preview["next"]
 
-    written = essay_pack_render_word(seq, pack(), "confirm")
+    written = essay_pack_render_word(seq, marker_pack(), "confirm")
     _quiet(written)
     assert written["wrote"] is True
     assert "narrow strait" in written["next"]
@@ -240,7 +244,7 @@ def _confirm_stage_deliverables(workspace, seq: str) -> None:
         'The paper says "The Strait handles a large share of flows."'
     )
     write_upload(workspace, text=journal)
-    row = source()
+    row = marker_source()
     row["annotation"] = annotation
     draft = essay_research_summary(seq, TOPIC, "draft", [row])
     assert draft["ok"] is True, draft
@@ -250,14 +254,14 @@ def _confirm_stage_deliverables(workspace, seq: str) -> None:
     assert saved["stored"] is True, saved
     reviews = [{"paper_id": "src-1", "markdown": review}]
     full_draft = essay_research_full(
-        seq, TOPIC, "draft", [source()], clarify_context=CLARIFY_OPEN, reviews=reviews
+        seq, TOPIC, "draft", [marker_source()], clarify_context=CLARIFY_OPEN, reviews=reviews
     )
     assert full_draft["ok"] is True, full_draft
     full = essay_research_full(
         seq,
         TOPIC,
         "confirm",
-        [source()],
+        [marker_source()],
         clarify_context=CLARIFY_OPEN,
         reviews=reviews,
         cardDigest=card_digest_for(seq, "essay.research.full"),

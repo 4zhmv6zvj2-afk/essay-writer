@@ -237,6 +237,10 @@ def _write_word(
     document.core_properties.author = ""
     paragraph = document.add_paragraph(body)
     paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    if sources:
+        from essay_writer.harvard import _field
+
+        _field(paragraph, f' CITATION "{sources[0]["id"]}" ', "")
     document.add_heading("References", level=1)
     for line in lines:
         written = document.add_paragraph()
@@ -663,30 +667,30 @@ def test_each_review_gate_allows_a_second_review(workspace):
     missed = _gate(bare, "9")
     assert missed.get("stored") is not True
     assert "no citations" in str(missed.get("reason") or "").casefold()
-    _plain_word(bare, [f"This report answers the assignment. {QUESTION} (Ada, 2020)."])
+    _plain_word(bare, [f"This report answers the assignment. {QUESTION} [@S1]."])
     assert _review(bare).get("stored") is True
     checked.append("no-citations")
 
     asked = _open()
-    _plain_word(asked, ["This report names a different topic (Ada, 2020)."])
+    _plain_word(asked, ["This report names a different topic [@S1]."])
     question_miss = _gate(asked, "9")
     assert question_miss.get("stored") is not True
     assert question_miss.get("refused") == "assignment-gate"
-    _plain_word(asked, [f"This report answers the assignment. {QUESTION} (Ada, 2020)."])
+    _plain_word(asked, [f"This report answers the assignment. {QUESTION} [@S1]."])
     assert _review(asked).get("stored") is True
     checked.append("assignment-question")
 
     band = _open()
     folder = essay_dir(MODULE)
     (folder / "mark-scheme.md").write_text(TOP_TABLE, encoding="utf-8")
-    _plain_word(band, [f"This report answers the assignment. {QUESTION} (Ada, 2020)."])
+    _plain_word(band, [f"This report answers the assignment. {QUESTION} [@S1]."])
     low = _gate(band, "9")
     assert low.get("stored") is not True
     assert "top band" in str(low.get("reason") or "").casefold()
     _plain_word(
         band,
         [
-            f"This report answers the assignment. {QUESTION} (Ada, 2020). "
+            f"This report answers the assignment. {QUESTION} [@S1]. "
             "It sustains an original thesis with specific gathered sources and judges the alternatives."
         ],
     )
@@ -718,13 +722,13 @@ def test_each_review_gate_allows_a_second_review(workspace):
     from essay_writer.state import save_state
 
     save_state(copied, state)
-    _plain_word(copied, [f"This report answers the assignment. {QUESTION} {COPIED} (Ada, 2020)."])
+    _plain_word(copied, [f"This report answers the assignment. {QUESTION} {COPIED} [@S1]."])
     unquoted = _gate(copied, "9")
     assert unquoted.get("stored") is not True
     assert "quotation marks" in str(unquoted.get("reason") or "").casefold()
     _plain_word(
         copied,
-        [f'This report answers the assignment. {QUESTION} "{COPIED}" (Ada, 2020).'],
+        [f'This report answers the assignment. {QUESTION} "{COPIED}" [@S1].'],
     )
     quoted = _review(copied)
     assert quoted.get("stored") is True, quoted
@@ -737,7 +741,7 @@ def test_each_review_gate_allows_a_second_review(workspace):
     unreadable = _gate(broken, "9")
     assert unreadable.get("stored") is not True
     assert "could not be opened" in str(unreadable.get("reason") or "").casefold()
-    _plain_word(broken, [f"This report answers the assignment. {QUESTION} (Ada, 2020)."])
+    _plain_word(broken, [f"This report answers the assignment. {QUESTION} [@S1]."])
     assert _review(broken).get("stored") is True
     checked.append("unreadable-word")
 
@@ -797,7 +801,7 @@ def test_each_review_gate_allows_a_second_review(workspace):
     blocked = essay_review(writer, "9", "PASS", "confirm", seat="writer", constitution=LOOK)
     assert blocked.get("stored") is not True
     assert blocked.get("refused") == "seat"
-    _plain_word(writer, [f"This report answers the assignment. {QUESTION} (Ada, 2020)."])
+    _plain_word(writer, [f"This report answers the assignment. {QUESTION} [@S1]."])
     assert _review(writer).get("stored") is True
     checked.append("writer-seat")
 

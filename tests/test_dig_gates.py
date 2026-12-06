@@ -10,10 +10,10 @@ from helpers import (
     ESSAY,
     TOPIC,
     card_digest_for,
+    marker_pack,
+    marker_source,
     open_sequence,
-    pack,
     plant_saved_draft,
-    source,
     store_confirmed_question,
     write_upload,
 )
@@ -66,12 +66,16 @@ def _ready(workspace):
         encoding="utf-8",
     )
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "draft", [marker_source()])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "confirm",
+        [marker_source()],
+        cardDigest=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, pack(), "draft")
-    essay_pack_validate(seq, pack(), "confirm")
+    essay_pack_validate(seq, marker_pack(), "draft")
+    essay_pack_validate(seq, marker_pack(), "confirm")
     return seq
 
 
@@ -529,18 +533,18 @@ def test_gates_block_an_unquoted_exact_sentence(workspace):
     brief.parent.mkdir(parents=True, exist_ok=True)
     brief.write_text("Discuss the corridor.\n", encoding="utf-8")
     seq = open_sequence()
-    copied = pack()
+    copied = marker_pack()
     copied["sections"] = [
         {"heading": "Introduction", "body": LONG},
         {
             "heading": "Supply chain context",
-            "body": "One named supply chain on the corridor is in scope (Smith, 2020).",
+            "body": "One named supply chain on the corridor is in scope [@S1].",
         },
         {
             "heading": "Analysis and findings",
-            "body": "The evidence is the gathered line (Smith, 2020).",
+            "body": "The evidence is the gathered line [@S1].",
         },
-        {"heading": "Conclusion", "body": "The corridor stays narrow (Smith, 2020)."},
+        {"heading": "Conclusion", "body": "The corridor stays narrow [@S1]."},
     ]
     report = essay_gates(seq, copied)
     assert report["read_only"] is True
@@ -549,18 +553,18 @@ def test_gates_block_an_unquoted_exact_sentence(workspace):
     assert report["plagiarism"]["code"] == "unquoted-exact"
     assert report["plagiarism"]["passed"] is False
     assert LONG in report["plagiarism"]["matches"]
-    quoted = pack()
+    quoted = marker_pack()
     quoted["sections"] = [
-        {"heading": "Introduction", "body": f'A gathered line says "{LONG}" (Smith, 2020).'},
+        {"heading": "Introduction", "body": f'A gathered line says "{LONG}" [@S1].'},
         {
             "heading": "Supply chain context",
-            "body": "One named supply chain on the corridor is in scope (Smith, 2020).",
+            "body": "One named supply chain on the corridor is in scope [@S1].",
         },
         {
             "heading": "Analysis and findings",
-            "body": "The evidence is tied to that line (Smith, 2020).",
+            "body": "The evidence is tied to that line [@S1].",
         },
-        {"heading": "Conclusion", "body": "The corridor stays narrow (Smith, 2020)."},
+        {"heading": "Conclusion", "body": "The corridor stays narrow [@S1]."},
     ]
     clean = essay_gates(seq, quoted)
     assert clean["plagiarism"]["passed"] is True
@@ -583,10 +587,10 @@ def test_writer_server_has_no_review_tool_and_stage_word_needs_eqr(workspace):
     assert blocked["refused"] == "seat"
     assert "eqr" not in load_state(seq)
 
-    preview = essay_pack_render_word(seq, pack(), "draft", stage="6")
+    preview = essay_pack_render_word(seq, marker_pack(), "draft", stage="6")
     assert preview["wrote"] is False
     assert preview["eqr"] == "missing"
-    silent = essay_pack_render_word(seq, pack(), "confirm", stage="6")
+    silent = essay_pack_render_word(seq, marker_pack(), "confirm", stage="6")
     assert silent["ok"] is False
     assert silent["refused"] == "eqr"
     target = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output" / f"{seq}.docx"
@@ -600,15 +604,15 @@ def test_writer_server_has_no_review_tool_and_stage_word_needs_eqr(workspace):
     stored = essay_review(seq, "6", "PASS", "confirm", constitution=constitution)
     assert stored["stored"] is True
     assert load_state(seq)["eqr"]["6"]["verdict"] == "PASS"
-    written = essay_pack_render_word(seq, pack(), "confirm", stage="6")
+    written = essay_pack_render_word(seq, marker_pack(), "confirm", stage="6")
     assert written["wrote"] is True
     assert target.is_file()
 
-    final_draft = essay_pack_render_word(seq, pack(), "draft", stage="9")
+    final_draft = essay_pack_render_word(seq, marker_pack(), "draft", stage="9")
     assert final_draft["eqr"] == "missing"
-    final_block = essay_pack_render_word(seq, pack(), "confirm", stage="9")
+    final_block = essay_pack_render_word(seq, marker_pack(), "confirm", stage="9")
     assert final_block["refused"] == "eqr"
     essay_review(seq, "9", "PASS", "draft", constitution=constitution)
     essay_review(seq, "9", "PASS", "confirm", constitution=constitution)
-    final = essay_pack_render_word(seq, pack(), "confirm", stage="9")
+    final = essay_pack_render_word(seq, marker_pack(), "confirm", stage="9")
     assert final["wrote"] is True

@@ -99,7 +99,7 @@ def test_ac1_opened_word_does_not_fail_a_looser_invented_band(workspace):
     """AC1. An opened Word file caps invented word-band and section pressure."""
     seq = open_sequence(STUDY)
     pack = _study_pack(seq)
-    _docx(seq, [_words(2500), "(Smith, 2020)."])
+    _docx(seq, [_words(2500), "[@S1]."])
     held = essay_gates(seq, pack, body=_words(2500))
     assert _gate(held, "word-band")["passed"] is True
     assert "already exceeds this invented band" in _gate(held, "word-band")["reason"]

@@ -23,7 +23,6 @@ def test_strip_citations_does_not_call_citation_tokens_in_source():
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
     ]
     assert "citation_tokens" not in called_names
-    assert hasattr(validate, "citation_tokens")
     for name in (
         "citation_records",
         "citation_tokens",
@@ -40,7 +39,7 @@ def test_strip_citations_removes_parentheses_and_markers_without_reading_prose(m
     def fail_if_called(_text: str) -> list[str]:
         raise AssertionError("citation_tokens should not be called by _strip_citations")
 
-    monkeypatch.setattr(validate, "citation_tokens", fail_if_called)
+    monkeypatch.setattr(textutil, "citation_tokens", fail_if_called)
 
     assert _strip_citations("See (Smith, 2020).") == "See  ."
     assert (
