@@ -246,7 +246,7 @@ def test_edited_word_with_all_fields_removed_recovers_via_pack_from_docx(
     pack, pack_path, _saved_state, _ref_count = _load_stage10_pack(seq, source_path, body)
 
     assert pack is not None
-    assert pack_path == "pack_from_docx"
-    assert body["pack_path"] == "pack_from_docx"
+    assert pack_path == "read_paragraphs"
+    assert body["pack_path"] == "read_paragraphs"
     assert "[@S3" not in _section_by_heading(pack, "Kept")["body"]
     assert "[@S4]" not in _section_by_heading(pack, "Moved")["body"]

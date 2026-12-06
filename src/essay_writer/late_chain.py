@@ -742,8 +742,8 @@ def _saved_sources_for_citation_fields(essay_id: str) -> list[dict[str, Any]]:
 def _pack_from_citation_fields(
     essay_id: str,
     source: Path,
-) -> tuple[dict[str, Any], list[str], list[str]] | None:
-    """Recover an essay pack through ``read_citation_fields`` when CITATION fields exist."""
+) -> tuple[dict[str, Any], list[str], list[str], str] | None:
+    """Recover an essay pack through ``read_citation_fields``."""
     from docx import Document
 
     from essay_writer.word import read_citation_fields
@@ -754,8 +754,8 @@ def _pack_from_citation_fields(
         return None
     saved_sources = _saved_sources_for_citation_fields(essay_id)
     field_read = read_citation_fields(document, saved_sources)
-    if not field_read.matched and not field_read.unmatched:
-        return None
+    has_fields = bool(field_read.matched or field_read.unmatched)
+    recovered_path = "read_citation_fields" if has_fields else "read_paragraphs"
     paragraphs = [
         (
             text,
@@ -787,7 +787,7 @@ def _pack_from_citation_fields(
         pack["word_count_acknowledged"] = True
     pack["plain_citations"] = plain_citations
     pack["unmatched_fields"] = unmatched_fields
-    return pack, plain_citations, unmatched_fields
+    return pack, plain_citations, unmatched_fields, recovered_path
 
 
 def _pack_from_docx(essay_id: str, source: Path) -> dict[str, Any] | None:
@@ -1086,14 +1086,9 @@ def _load_stage10_pack(
     if pack is None and source.is_file():
         field_recovery = _pack_from_citation_fields(essay_id, source)
         if field_recovery is not None:
-            pack, plain_citations, unmatched_fields = field_recovery
-            pack_path = "read_citation_fields"
+            pack, plain_citations, unmatched_fields, pack_path = field_recovery
             body["plain_citations"] = plain_citations
             body["unmatched_fields"] = unmatched_fields
-        else:
-            pack = _pack_from_docx(essay_id, source)
-            if pack is not None:
-                pack_path = "pack_from_docx"
     saved_pack_state = "present" if saved_pack is not None else "null"
     body["pack_path"] = pack_path
     body["saved_pack_state"] = saved_pack_state
@@ -1288,7 +1283,7 @@ def _stage10_manifest(
     sources_count = len(report.get("sources") or [])
     cover = report.get("cover") if isinstance(report.get("cover"), list) else []
     if (
-        pack_path in {"pack_from_docx", "read_citation_fields"}
+        pack_path in {"pack_from_docx", "read_citation_fields", "read_paragraphs"}
         and existing_ref_lines > 0
         and refs_count == 0
     ):
@@ -1426,7 +1421,11 @@ def _stage10_gate(
         return None, body
     if pack.get("word_count_acknowledged") is not True:
         reason: str | None = None
-        if prepared.get("pack_path") in {"pack_from_docx", "read_citation_fields"}:
+        if prepared.get("pack_path") in {
+            "pack_from_docx",
+            "read_citation_fields",
+            "read_paragraphs",
+        }:
             reason = _recovered_word_count_reason(essay_id, source, pack, report)
         else:
             blockers = report.get("blockers")

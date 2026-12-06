@@ -178,7 +178,7 @@ def test_one_build_is_checked_then_copied(case_id: str, workspace, monkeypatch, 
     working_copied = _spy_copy(monkeypatch)
     working_result = write_stage10(working_seq)
     assert working_result["ok"] is True, working_result
-    assert working_result.get("pack_path") == "pack_from_docx"
+    assert working_result.get("pack_path") == "read_paragraphs"
     assert working_seen == []
     assert len(working_copied) == 1
     assert _working(working_seq).read_bytes() == working_bytes

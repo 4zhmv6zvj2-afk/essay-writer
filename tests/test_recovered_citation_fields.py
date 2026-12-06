@@ -241,8 +241,8 @@ def test_word_file_without_citation_fields_still_uses_pack_from_docx_and_copy_de
     body: dict[str, Any] = {}
     pack, pack_path, _saved_state, _ref_count = _load_stage10_pack(seq, source_path, body)
     assert pack is not None
-    assert pack_path == "pack_from_docx"
-    assert body["pack_path"] == "pack_from_docx"
+    assert pack_path == "read_paragraphs"
+    assert body["pack_path"] == "read_paragraphs"
     assert pack["sections"][0]["body"] == "Legacy prose with plain citation (Smith, 2020)."
 
     # copy_final_word and write_stage10 still copy reviewed files byte-for-byte when hash matches.
@@ -255,7 +255,7 @@ def test_word_file_without_citation_fields_still_uses_pack_from_docx_and_copy_de
 
     result = write_stage10(seq)
     assert result["ok"] is True, result
-    assert result["pack_path"] == "pack_from_docx"
+    assert result["pack_path"] == "read_paragraphs"
     assert hashlib.sha256(source_path.read_bytes()).hexdigest() == (
         hashlib.sha256(before_bytes).hexdigest()
     )

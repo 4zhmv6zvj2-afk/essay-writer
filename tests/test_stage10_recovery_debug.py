@@ -213,7 +213,7 @@ def test_ac4_operator_log_names_pack_from_docx_path_and_cover_audit(
 
     final = write_stage10(seq)
     assert final["sequence_written"] is True, final
-    assert final.get("pack_path") == "pack_from_docx"
+    assert final.get("pack_path") == "read_paragraphs"
     assert final.get("saved_pack_state") == "null"
 
     log_text = log_path.read_text(encoding="utf-8")
