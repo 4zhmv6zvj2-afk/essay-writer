@@ -440,12 +440,13 @@ def test_lookup_fields_hyphen_and_existing_refusals_stay(workspace):
     before = path.read_bytes()
     working = work_dir(diary) / "output" / f"{diary}.docx"
     working_before = working.read_bytes()
-    pack["sections"][0]["body"] = "One decision used (Patel, 2014) and the list has no such line."
+    pack["sections"][0]["body"] = "One decision used [@S99] and the list has no such line."
     pack["references_markdown"] = JONES_LINE
     _plant_stage10_pack(diary, pack)
     refused_final = write_stage10(diary)
     assert refused_final["ok"] is False, refused_final
     assert refused_final["refused"] == "references-cites"
+    assert "s99" in str(refused_final.get("reason") or "").casefold()
     assert path.read_bytes() == before
     assert working.read_bytes() == working_before
     assert workspace is not None

@@ -311,17 +311,21 @@ def test_a_silent_brief_cites_the_essay_not_only_the_list(workspace):
     _library(seq, rows)
     listed = load_citation_list(seq)
     assert len(listed["entries"]) >= 16
-    draft = " ".join(_sentence(row) for row in rows[:9])
     sources = [
         {
-            "id": row["id"],
-            "author": row["author"],
-            "year": row["year"],
-            "title": row["title"],
-            "in_text": short_in_text(row["author"], row["year"]),
+            "id": entry.get("source_id"),
+            "short_id": entry.get("short_id"),
+            "author": entry.get("author"),
+            "year": entry.get("year"),
+            "title": entry.get("title"),
+            "in_text": entry.get("in_text"),
         }
-        for row in rows
+        for entry in listed["entries"]
     ]
+    draft = " ".join(
+        f"The fishery closure supports stock recovery [@{entry['short_id']}]."
+        for entry in listed["entries"][:9]
+    )
     assert len(cited_source_ids(draft, sources)) == 9
     assert essay_cite_bounds(seq)["minimum"] == 16
     assert essay_cite_bounds(seq)["from"] != "stated"
@@ -357,17 +361,22 @@ def test_the_essay_stops_at_twelve_works_per_thousand_words(workspace):
     _plan(seq)
     rows = [_row(number) for number in range(1, 31)]
     _library(seq, rows)
-    assert len(load_citation_list(seq)["entries"]) == 30
-    draft = " ".join(_sentence(row) for row in rows)
+    listed_entries = load_citation_list(seq)["entries"]
+    assert len(listed_entries) == 30
+    draft = " ".join(
+        f"The fishery closure supports stock recovery [@{entry['short_id']}]."
+        for entry in listed_entries
+    )
     sources = [
         {
-            "id": row["id"],
-            "author": row["author"],
-            "year": row["year"],
-            "title": row["title"],
-            "in_text": short_in_text(row["author"], row["year"]),
+            "id": entry.get("source_id"),
+            "short_id": entry.get("short_id"),
+            "author": entry.get("author"),
+            "year": entry.get("year"),
+            "title": entry.get("title"),
+            "in_text": entry.get("in_text"),
         }
-        for row in rows
+        for entry in listed_entries
     ]
     assert len(cited_source_ids(draft, sources)) == 30
     assert essay_cite_bounds(seq)["maximum"] == 24
@@ -481,13 +490,12 @@ def test_stage10_writes_the_final_file_when_the_close_passes(workspace, monkeypa
 
 
 def test_an_off_list_citation_does_not_write_the_final_file(workspace):
-    """AC-close-2: An off-list citation such as (Nobody, 1999) is refused."""
+    """AC-close-2: An off-list citation such as [@S99] is refused."""
     seq = open_sequence(MODULE)
     rows = _shared_rows()
-    shared = short_in_text(rows[0]["author"], rows[0]["year"])
     _plant_close(
         seq,
-        f"The closure is discussed {shared}. An unlisted paper is not added (Nobody, 1999).",
+        "The closure is discussed [@S1]. An unlisted paper is not added [@S99].",
         rows,
     )
     first = _seed_first_draft(seq)
@@ -496,7 +504,7 @@ def test_an_off_list_citation_does_not_write_the_final_file(workspace):
     assert refused["ok"] is False, refused
     assert refused.get("stored") is not True
     assert refused["refused"] == "references-cites"
-    assert "nobody, 1999" in str(refused.get("reason") or "").casefold()
+    assert "s99" in str(refused.get("reason") or "").casefold()
     assert first.read_bytes() == before
     assert not list((work_dir(seq) / "output").rglob("*-final.docx"))
     pointer = load_pointer(seq)

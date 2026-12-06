@@ -351,12 +351,13 @@ def test_ungathered_hyphen_and_missing_references_still_hold(workspace):
     before = path.read_bytes()
     working = work_dir(diary) / "output" / f"{diary}.docx"
     working_before = working.read_bytes()
-    pack["sections"][0]["body"] = "One decision used (Patel, 2014) and the list has no such line."
+    pack["sections"][0]["body"] = "One decision used [@S99] and the list has no such line."
     pack["references_markdown"] = JONES_LINE
     _plant_stage10_pack(diary, pack)
     refused = write_stage10(diary)
     assert refused["ok"] is False, refused
     assert refused["refused"] == "references-cites"
+    assert "s99" in str(refused.get("reason") or "").casefold()
     assert path.read_bytes() == before
     assert working.read_bytes() == working_before
     assert workspace is not None

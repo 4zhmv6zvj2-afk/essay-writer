@@ -1048,8 +1048,9 @@ def _draft_reference_lines(essay_id: str, text: str) -> list[str]:
     draft has no reference lines and the list has not been written.
     Nothing is invented.
     """
-    from essay_writer.citation_list import list_written, reference_entries_for_token
-    from essay_writer.textutil import citation_tokens, reference_line
+    from essay_writer.citation_list import entry_for_short_id, list_written
+    from essay_writer.textutil import reference_line
+    from essay_writer.writer_markers import marker_ids
 
     lines: list[str] = []
     seen: set[str] = set()
@@ -1065,8 +1066,9 @@ def _draft_reference_lines(essay_id: str, text: str) -> list[str]:
 
     written = list_written(essay_id)
     if written:
-        for token in citation_tokens(text):
-            for entry in reference_entries_for_token(essay_id, token):
+        for short_id in marker_ids(text):
+            entry = entry_for_short_id(essay_id, short_id)
+            if entry is not None:
                 keep(entry.get("reference"))
         if lines:
             return lines

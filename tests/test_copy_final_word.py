@@ -10,6 +10,7 @@ from docx import Document
 from helpers import (
     ESSAY,
     mac_handoff_sequence_dir,
+    marker_source,
     open_sequence,
     plant_review_word_hash,
     with_word_references,
@@ -276,7 +277,7 @@ def test_build_finished_word_stays_intact_and_stage10_delivers_via_copy_final_wo
         lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("build_finished_word called")),
     )
     monkeypatch.setattr(late_chain, "copy_final_word", spy_copy)
-    _store_pack(seq, draft_pack)
+    _store_pack(seq, draft_pack, research_sources=[marker_source()])
     result = late_chain.write_stage10(seq)
     assert result["ok"] is True, result
     assert result["sequence_written"] is True
@@ -417,7 +418,7 @@ def test_stage10_hash_mismatch_writes_no_final_files_and_keeps_source(
     mac_final = mac_dir / f"{module_code(seq)}-final.docx"
     mac_final.parent.mkdir(parents=True, exist_ok=True)
     mac_final.write_bytes(b"kept-student-final")
-    _store_pack(seq, draft_pack)
+    _store_pack(seq, draft_pack, research_sources=[marker_source()])
 
     result = late_chain.write_stage10(seq)
     assert (result["ok"], result["sequence_written"], result["copied"], result["refused"]) == (

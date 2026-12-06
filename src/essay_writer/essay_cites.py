@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from essay_writer.textutil import citation_tokens, fold_name
+from essay_writer.textutil import fold_name
 
 _STOP = frozenset(
     {
@@ -159,14 +159,17 @@ def works_for_token(token: str, sources: list[dict[str, Any]]) -> list[dict[str,
 
 
 def cited_source_ids(text: str, sources: list[dict[str, Any]]) -> list[str]:
-    """Distinct source ids the essay text cites. The list length is not a count."""
+    """Distinct source ids the essay text cites via source markers."""
+    from essay_writer.cite_open import source_by_short_id
+    from essay_writer.writer_markers import marker_ids
+
     found: list[str] = []
     seen: set[str] = set()
-    for token in citation_tokens(text):
-        hits = works_for_token(token, sources)
-        if len(hits) != 1:
+    for short_id in marker_ids(text):
+        hit = source_by_short_id(short_id, sources)
+        if hit is None:
             continue
-        ident = hits[0].get("id")
+        ident = hit.get("id") or hit.get("source_id")
         if not isinstance(ident, str) or not ident.strip() or ident in seen:
             continue
         seen.add(ident)
