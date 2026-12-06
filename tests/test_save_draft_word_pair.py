@@ -296,9 +296,13 @@ def test_save_needs_work_dir_but_creates_output(
 ) -> None:
     draft, sources, req = _small()
     work = workspace / "w"
-    work.mkdir()
     monkeypatch.setattr(word, "work_dir", lambda essay_id: work)
 
+    with pytest.raises(FileNotFoundError):
+        save_draft_word_pair("SYN6004AA-1", draft, sources, req)
+    assert not work.exists()
+
+    work.mkdir()
     data = save_draft_word_pair("SYN6004AA-1", draft, sources, req)
 
     tree = _tree(work)
