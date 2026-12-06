@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import copy
-import importlib.util
 import json
 import shutil
 import tomllib
 from pathlib import Path
 
-from helpers import TOPIC, card_digest_for, open_sequence, write_upload
+from helpers import TOPIC, card_digest_for, open_sequence, recorded_marker_draft, write_upload
 
 import essay_writer
 from essay_writer.assignment_gate import assignment_requirements
@@ -33,13 +32,6 @@ from essay_writer.validate import essay_pack_validate, inspect_pack
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "tests" / "fixtures" / "runs"
 BRIEFS = ("okavango-brief-v1", "synth-mark-brief-v1")
-
-_SPEC = importlib.util.spec_from_file_location(
-    "convert_old_draft_for_checks", ROOT / "tools" / "convert_old_draft.py"
-)
-convert_old_draft = importlib.util.module_from_spec(_SPEC)
-assert _SPEC.loader is not None
-_SPEC.loader.exec_module(convert_old_draft)
 
 
 def _escape_pdf(text: str) -> str:
@@ -95,9 +87,7 @@ def _opened_pages_for(brief: str, entries: list[dict]) -> dict[str, tuple[str, .
 
 def _converted_step1(brief: str) -> tuple[dict, list[dict]]:
     entries = _entries_for(brief)
-    draft_path = next((RUNS / brief).rglob("sequences/1/tracking/5.md"))
-    body = convert_old_draft.draft_body(draft_path.read_text(encoding="utf-8"))
-    record, _leftover = convert_old_draft.convert_text(body, entries)
+    record = copy.deepcopy(recorded_marker_draft(brief))
     record["title"] = f"Converted {brief}"
     return record, entries
 
@@ -284,10 +274,10 @@ def test_converted_step1_records_pass_marker_checks(workspace: Path) -> None:
     u_val = inspect_pack(eid, pack)
     assert any(b["code"] == "source-floor" for b in u_val["blockers"])
 
-    # Exhausted gather at 4 matches the 4 converted sources, so Gates 7, 9, and validate.py pass.
+    # Exhausted gather matches the converted sources, so Gates 7, 9, and validate.py pass.
     dig_path = work_dir(eid) / "dig-card.json"
     dig_data = json.loads(dig_path.read_text(encoding="utf-8"))
-    dig_data["gather"] = {"exhausted": True, "count": 4}
+    dig_data["gather"] = {"exhausted": True, "count": 7}
     dig_path.write_text(json.dumps(dig_data, indent=2), encoding="utf-8")
 
     gates = _gate_map(evaluate_gates(eid, pack))
@@ -386,7 +376,7 @@ def test_single_change_copies_fail_and_name_exact_paragraph(workspace: Path) -> 
     eid, record, research_sources = _mount_synth(workspace)
     dig_path = work_dir(eid) / "dig-card.json"
     dig_data = json.loads(dig_path.read_text(encoding="utf-8"))
-    dig_data["gather"] = {"exhausted": True, "count": 4}
+    dig_data["gather"] = {"exhausted": True, "count": 7}
     dig_path.write_text(json.dumps(dig_data, indent=2), encoding="utf-8")
 
     # Case A: Copy with saved source S1 removed -> fails Gate 7, Gate 9, and validate.py naming paragraph.

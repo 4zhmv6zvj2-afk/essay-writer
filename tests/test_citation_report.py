@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import dataclasses
 import hashlib
 import importlib.util
 import json
@@ -16,7 +15,6 @@ from test_source_floor import _DENY, _grams
 
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.review import essay_review, stored_review_word_hashes
-from essay_writer.textutil import CitationRecord, CiteSighting, citation_records, cite_sightings
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -27,15 +25,6 @@ _SPEC = importlib.util.spec_from_file_location(
 )
 citation_report = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(citation_report)
-
-_SAMPLE = (
-    "Patel (2019) names one corridor. "
-    "Dr Patel (2019) names another. "
-    "One corridor moved (Smith, 2020). "
-    "The Marshall Plan (1948) rebuilt trade. "
-    "A note (see Smith 2020) stays in the file. "
-    "A bare year (2020) stays too."
-)
 
 
 def _snapshot(root: Path) -> list[tuple[str, int, int]]:
@@ -50,38 +39,6 @@ def _snapshot(root: Path) -> list[tuple[str, int, int]]:
             stat = path.stat()
             rows.append((path.relative_to(root).as_posix(), stat.st_mtime_ns, stat.st_size))
     return rows
-
-
-def test_sightings_use_the_reader_records():
-    """A recorded citation is a sighting the reader reads, and the other way round."""
-    reads = [row for row in cite_sightings(_SAMPLE) if row.status == "reads"]
-    parenthetical = [
-        CitationRecord(row.token, True, "parenthetical") for row in reads if row.kind == "bracket"
-    ]
-    narrative = [
-        CitationRecord(row.token, row.hard is True, "narrative")
-        for row in reads
-        if row.kind == "narrative"
-    ]
-    assert citation_records(_SAMPLE) == parenthetical + narrative
-
-
-def test_the_reader_reads_blocks_or_misses_each_year_shape():
-    rows = list(cite_sightings(_SAMPLE))
-    assert any(
-        row.status == "reads" and row.token == "patel, 2019" and row.hard is False for row in rows
-    )
-    assert any(
-        row.status == "reads" and row.token == "dr patel, 2019" and row.hard is True for row in rows
-    )
-    assert any(
-        row.status == "reads" and row.token == "smith, 2020" and row.kind == "bracket"
-        for row in rows
-    )
-    assert any(row.status == "blocks" and "Marshall Plan" in row.surface for row in rows)
-    assert any(row.status == "misses" and row.surface == "(see Smith 2020)" for row in rows)
-    assert any(row.status == "misses" and row.surface == "(2020)" for row in rows)
-    assert not any(row.surface == "(1948)" for row in rows)
 
 
 def _save_docx(path: Path, paragraphs: list[str]) -> None:
@@ -120,21 +77,18 @@ def test_a_word_file_reports_the_reference_list_and_the_stored_fingerprint(tmp_p
     path = _word(tmp_path)
     digest = citation_report.file_sha256(path)
     report = citation_report.render(tmp_path)
+    assert "sightings\tnone" in report
     assert "references-alphabetical\tno" in report
     assert "same-author-same-year-lacks-letter\tyes" in report
     assert "citation-without-entry\tnone" in report
-    assert "citation-without-entry\t(nobody, 2001)" not in report
     entry_lines = [
         line for line in report.splitlines() if line.startswith("entry-without-citation\t")
     ]
-    assert "entry-without-citation\tZed, A. (2018) 'Later title'." in entry_lines
-    assert "entry-without-citation\tJones, A. (2019) 'Other'." in entry_lines
-    assert not any("Smith, J." in line for line in entry_lines)
+    assert entry_lines == ["entry-without-citation\tnone"]
     assert f"file-fingerprint\t{digest}" in report
     assert "stored-review-fingerprint\tthis path cannot see a stored review" in report
     assert "stored-review-fingerprint\tabsent" not in report
     assert "fingerprint-match\tno" in report
-    assert "blocks\tnarrative\t-\tThe Marshall Plan (1948)" in report
 
     _, copied = _reviewed_copy(
         [
@@ -225,32 +179,13 @@ def test_a_different_stored_fingerprint_is_shown(workspace):
     assert "fingerprint-match\tno" in report
 
 
-def test_a_page_locator_is_read_the_same_way_as_the_reference_check(tmp_path):
-    """A page locator the reference check reads is not reported as a miss."""
-    path = tmp_path / "essay.docx"
-    _save_docx(
-        path,
-        [
-            "The corridor moved (Smith, 2020, pp. 3-4).",
-            "A later note (Smith, 2020, p. 3).",
-            "References",
-            "Smith, J. (2020) 'First title'.",
-        ],
-    )
-    report = citation_report.render(path)
-    assert "reads\tbracket\thard\t(Smith, 2020)" in report
-    assert "misses\tbracket\t-\t(Smith, 2020, pp. 3-4)" not in report
-    assert "misses\tbracket\t-\t(Smith, 2020, p. 3)" not in report
-    assert "entry-without-citation\tnone" in report
-
-
 def test_reference_entries_are_not_reported_as_body_citations(tmp_path):
-    """A reference line is not also an in-text citation."""
+    """Prose text and reference lines produce sightings none, and marker gaps still report."""
     path = tmp_path / "essay.docx"
     _save_docx(
         path,
         [
-            "The corridor moved (Smith, 2020).",
+            "The corridor moved (Smith, 2020) and cited [@S99].",
             "References",
             "Jones, A. (2019) 'Other'.",
             "Smith, J. (2020) 'First title'.",
@@ -258,11 +193,18 @@ def test_reference_entries_are_not_reported_as_body_citations(tmp_path):
         ],
     )
     report = citation_report.render(path)
-    read_lines = [line for line in report.splitlines() if line.startswith("reads\t")]
-    assert read_lines == ["reads\tbracket\thard\t(Smith, 2020)"]
-    assert "entry-without-citation\tJones, A. (2019) 'Other'." in report
-    assert "entry-without-citation\tZed, A. (2018) 'Later title'." in report
-    assert "entry-without-citation\tSmith, J. (2020) 'First title'." not in report
+    assert "sightings\tnone" in report
+    assert not any(line.startswith("reads\t") for line in report.splitlines())
+    assert "citation-without-entry\t[@S99]" in report
+    assert "entry-without-citation\tnone" in report
+
+    no_refs = tmp_path / "no-refs.docx"
+    _save_docx(no_refs, ["The corridor moved (Smith, 2020)."])
+    no_refs_report = citation_report.render(no_refs)
+    assert "sightings\tnone" in no_refs_report
+    assert "references-alphabetical\tabsent" in no_refs_report
+    assert "same-author-same-year-lacks-letter\tabsent" in no_refs_report
+    assert "entry-without-citation\tabsent" in no_refs_report
 
 
 def test_same_author_later_year_first_is_not_alphabetical(tmp_path):
@@ -298,16 +240,6 @@ def test_an_unsupported_file_is_skipped(tmp_path):
     assert report == "file\tnotes.pdf\nskipped\tthis file was skipped\n"
     assert citation_report.main([str(path)]) == 0
     assert path.read_bytes() == before
-
-
-def test_sighting_fields_are_the_ones_the_report_reads():
-    assert [field.name for field in dataclasses.fields(CiteSighting)] == [
-        "surface",
-        "status",
-        "kind",
-        "hard",
-        "token",
-    ]
 
 
 def _folded_text(node: ast.AST) -> str | None:

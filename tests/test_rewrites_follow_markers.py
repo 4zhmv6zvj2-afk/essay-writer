@@ -53,26 +53,27 @@ def test_rewrite_and_word_count_functions_do_not_call_prose_citation_reader():
     assert "without_narrative_citations" not in _called_names(textutil, "_strip_counted_citations")
 
     for name in (
+        "cite_sightings",
         "citation_records",
         "citation_tokens",
         "in_text_forms",
         "token_allowed",
-        "prepare_word_citations",
         "without_narrative_citations",
+    ):
+        assert not hasattr(textutil, name), name
+    for name in (
+        "prepare_word_citations",
         "_strip_counted_citations",
     ):
         assert hasattr(textutil, name), name
 
 
-def test_prose_citations_are_ignored_by_apply_cited_pairs_and_shorten(workspace, monkeypatch):
+def test_prose_citations_are_ignored_by_apply_cited_pairs_and_shorten(workspace):
     del workspace
 
-    def fail_if_called(*_args, **_kwargs):
-        raise AssertionError("prose citation reader must not be called")
-
-    monkeypatch.setattr(textutil, "citation_tokens", fail_if_called)
-    monkeypatch.setattr(textutil, "citation_records", fail_if_called)
-    monkeypatch.setattr(textutil, "without_narrative_citations", fail_if_called)
+    assert not hasattr(textutil, "citation_tokens")
+    assert not hasattr(textutil, "citation_records")
+    assert not hasattr(textutil, "without_narrative_citations")
 
     seq = open_sequence()
     res = apply_body_cites(seq, "5", "The corridor held (Smith, 2020).")

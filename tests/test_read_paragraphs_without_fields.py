@@ -98,10 +98,8 @@ def test_load_stage10_pack_reads_no_field_docx_as_paragraphs_without_pack_from_d
     assert "conclusion" not in pack
     assert pack["references_markdown"] == ref_line
     assert pack["sources"] == []
-    assert "Smith (2020)" in pack["plain_citations"]
-    assert "(Smith, 2020)" in pack["plain_citations"]
-    assert "Smith (2020)" in body["plain_citations"]
-    assert "(Smith, 2020)" in body["plain_citations"]
+    assert pack["plain_citations"] == []
+    assert body["plain_citations"] == []
 
 
 def test_load_stage10_pack_keeps_open_and_noted_cover_conclusions(

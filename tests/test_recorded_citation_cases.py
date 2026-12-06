@@ -18,19 +18,16 @@ from pathlib import Path
 
 import pytest
 from docx import Document
-from helpers import recorded_marker_draft
+from helpers import docx_citation_fields, recorded_marker_draft
 
 from essay_writer.citation_list import _source_lookup, stored_authors
 from essay_writer.gates import evaluate_gates
 from essay_writer.harvard import _author_key
 from essay_writer.source_floor import cap_for_words
 from essay_writer.specialists.writer import finish_first_draft
-from essay_writer.textutil import (
-    citation_tokens,
-    count_words,
-)
+from essay_writer.textutil import count_words
 from essay_writer.word import render_word
-from essay_writer.word_references import readable_cite_text
+from essay_writer.writer_markers import marker_ids
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "tests" / "fixtures" / "runs"
@@ -241,8 +238,8 @@ def _same_year_sources(brief: str) -> tuple[list[dict[str, object]], list[dict[s
     return before, after, draft.split("\nReferences\n", 1)[0]
 
 
-def _over(text: str) -> bool:
-    distinct = len(set(citation_tokens(readable_cite_text(text))))
+def _over(brief: str, text: str) -> bool:
+    distinct = len(set(marker_ids(_replace_over_cap_cites(brief, text))))
     cap = cap_for_words(count_words(text, exclude_citations=False))
     return cap is not None and distinct > cap
 
@@ -253,14 +250,14 @@ def _cap_paragraph(brief: str) -> str:
     return _one_paragraph(recorded, note["start"])
 
 
-def _repeated(paragraph: str) -> str:
+def _repeated(brief: str, paragraph: str) -> str:
     count = 1
-    while _over("\n\n".join([paragraph] * (count + 1))):
+    while _over(brief, "\n\n".join([paragraph] * (count + 1))):
         count += 1
         assert count < 20
     text = "\n\n".join([paragraph] * count)
-    assert _over(text)
-    assert not _over("\n\n".join([paragraph] * (count + 1)))
+    assert _over(brief, text)
+    assert not _over(brief, "\n\n".join([paragraph] * (count + 1)))
     return text
 
 
@@ -357,7 +354,7 @@ def test_shared_authors_survive_the_list_save_door() -> None:
 @pytest.mark.parametrize("brief", BRIEFS)
 def test_over_cap_copy_repeats_one_recorded_paragraph(brief: str) -> None:
     paragraph = _cap_paragraph(brief)
-    expected = _repeated(paragraph)
+    expected = _repeated(brief, paragraph)
     copy = (CASES / brief / "over-cap.txt").read_text(encoding="utf-8").strip()
     assert copy == expected
     assert copy.split("\n\n")[0] == paragraph
@@ -435,8 +432,7 @@ def _plant_saeed_pdf(workspace: Path, printed_pages: list[str]) -> Path:
     return target
 
 
-def _marker_over_cap_text(brief: str) -> str:
-    text = (CASES / brief / "over-cap.txt").read_text(encoding="utf-8").strip()
+def _replace_over_cap_cites(brief: str, text: str) -> str:
     if brief == "okavango-brief-v1":
         return text.replace(
             "(Truong, 2019; Grigg, 2023; Lawless, Garcia and White, 2024; Debaere et al., 2024; Colby, Hansen and Sorensen, 2025)",
@@ -453,6 +449,11 @@ def _marker_over_cap_text(brief: str) -> str:
     for old, new in replacements:
         text = text.replace(old, new)
     return text
+
+
+def _marker_over_cap_text(brief: str) -> str:
+    text = (CASES / brief / "over-cap.txt").read_text(encoding="utf-8").strip()
+    return _replace_over_cap_cites(brief, text)
 
 
 def test_a_page_citation_is_read_and_the_reference_list_is_required(tmp_path, workspace) -> None:
@@ -565,9 +566,10 @@ def test_same_author_same_year_sources_are_lettered(tmp_path, brief: str) -> Non
         assert f"({year}{letter})" in matches[0], report
         indexes.append(next(index for index, line in enumerate(lines) if title in line))
     assert indexes == sorted(indexes), report
-    reads = [line for line in report.splitlines() if line.startswith("reads\t")]
-    assert any(f"{year}a" in line for line in reads), report
-    assert any(f"{year}b" in line for line in reads), report
+    visibles = [field["visible"] for field in docx_citation_fields(docx_path)]
+    assert any(f"{year}a" in visible for visible in visibles), visibles
+    assert any(f"{year}b" in visible for visible in visibles), visibles
+    assert "sightings\tnone" in report
     assert "references-alphabetical\tyes" in report
     assert "same-author-same-year-lacks-letter\tno" in report
     assert "citation-without-entry\tnone" in report

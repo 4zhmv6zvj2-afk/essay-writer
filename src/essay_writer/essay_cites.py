@@ -131,16 +131,8 @@ def _id_match(token: str, source: dict[str, Any]) -> bool:
 
 
 def _short_match(token: str, source: dict[str, Any]) -> bool:
-    from essay_writer.textutil import in_text_forms, token_allowed
-
     inner = _inner(source)
-    if inner and fold_name(inner).casefold() == fold_name(token).casefold():
-        return True
-    author = source.get("author")
-    year = source.get("year")
-    if not isinstance(author, str) or not author.strip() or year is None or year == "":
-        return False
-    return token_allowed(token, in_text_forms(author, str(year)))
+    return bool(inner and fold_name(inner).casefold() == fold_name(token).casefold())
 
 
 def works_for_token(token: str, sources: list[dict[str, Any]]) -> list[dict[str, Any]]:

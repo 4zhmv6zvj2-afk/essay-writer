@@ -40,48 +40,12 @@ from essay_writer.setup import (
     mid_office,
     setup_prompt,
 )
-from essay_writer.textutil import citation_tokens
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
 
 REPO = Path(__file__).resolve().parents[1]
 HELPERS_MARK = "When the brief does not name a module-specific writing guide"
 HARVARD_MARK = "EndNote style to select"
-
-
-def test_narrative_three_author_cite_is_one_citation():
-    tokens = citation_tokens("A, B and C (2024) studied the corridor.")
-    assert tokens == ["a, b and c, 2024"]
-    assert "c, 2024" not in tokens
-
-    both = citation_tokens("Both Smith (2024) agrees.")
-    assert both == ["smith, 2024"]
-    assert all(not token.startswith("both") for token in both)
-
-    leading = citation_tokens("In Jones (2024) the point is narrow.")
-    assert leading == ["jones, 2024"]
-    assert all(not token.startswith("in ") for token in leading)
-
-    wrapped = citation_tokens("Both A, B and C (2024) agree.")
-    assert wrapped == ["a, b and c, 2024"]
-    assert "c, 2024" not in wrapped
-    pair = citation_tokens("Smith and Jones (2020) argue.")
-    assert pair == ["smith and jones, 2020"]
-    assert "jones, 2020" not in pair
-    assert citation_tokens("Smith & Jones (2020) argue.") == ["smith & jones, 2020"]
-    assert citation_tokens("Smith et al. (2020) argue.") == ["smith et al., 2020"]
-    assert citation_tokens("Smith et al., (2020) argue.") == ["smith et al., 2020"]
-    assert citation_tokens("Smith, Jones, and Brown (2020) argue.") == [
-        "smith, jones, and brown, 2020"
-    ]
-    assert citation_tokens("John Smith (2019) writes.") == ["john smith, 2019"]
-    assert citation_tokens("Dr Smith (2020) writes.") == ["dr smith, 2020"]
-    assert citation_tokens("SMITH (2020) writes.") == ["smith, 2020"]
-    assert citation_tokens("Pérez (2019) writes.") == ["pérez, 2019"]
-    assert citation_tokens("World War II (1939) changed trade.") == []
-    assert citation_tokens("GDP (2020) fell.") == []
-    assert citation_tokens("Renaissance (1400) changed Europe.") == []
-    assert citation_tokens("Brexit (2016) followed.") == []
 
 
 def test_later_tools_load_app_path_not_recommended_base(tmp_path, monkeypatch):

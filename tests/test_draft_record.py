@@ -9,19 +9,9 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
-from collections import Counter
 from pathlib import Path
 
-from test_recorded_citation_cases import (
-    _changed_paragraph,
-    _first_family,
-    _note,
-    _same_year_sources,
-)
-
 from essay_writer.draft_record import draft_refusals, read_markers
-from essay_writer.harvard import in_text
-from essay_writer.textutil import cite_sightings
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "tests" / "fixtures" / "runs"
@@ -80,48 +70,36 @@ def _empty_pages() -> tuple[str, tuple[str, ...]]:
     raise AssertionError("no opened file with an empty printed-page list")
 
 
-def _cited_ids(sources: list[dict]) -> list[str]:
-    return [
-        item["source_id"]
-        for item in sources
-        if isinstance(item.get("source_id"), str) and item["source_id"].strip()
-    ]
+def _record(heading: str, paragraph: str) -> dict:
+    return {"title": "", "sections": [{"heading": heading, "paragraphs": [paragraph]}]}
 
 
-def _by_short(sources: list[dict]) -> dict[str, dict]:
-    return {
-        item["short_id"]: item
-        for item in sources
-        if isinstance(item.get("short_id"), str) and item["short_id"]
-    }
+def test_recorded_drafts_leave_prose_as_written_and_list_nothing() -> None:
+    sentence_record, sentence_listed = convert_old_draft.convert_text(
+        "Smith (2020) argued.",
+        [{"short_id": "S1", "source_id": "src-1", "in_text": "(Smith, 2020)"}],
+    )
+    assert sentence_listed == []
+    assert sentence_record["sections"] == [{"heading": "", "paragraphs": ["Smith (2020) argued."]}]
 
+    for brief in BRIEFS:
+        sources = _entries(brief)
+        body = _normalize(_look(brief))
+        draft, listed = convert_old_draft.convert_text(body, sources)
+        joined = _join(draft)
+        assert listed == []
+        assert _marker_items(draft) == 0
+        assert joined == body
+        assert "Rules for stage 5" not in joined
+        assert convert_old_draft.convert_text(body, sources) == convert_old_draft.convert_text(
+            body, []
+        )
 
-def _render_span(span, sources: list[dict]) -> str:
-    found = _by_short(sources)
-    markers = [
-        {"source_id": found[item.source_id]["source_id"], "form": span.form, "page": item.page}
-        for item in span.items
-    ]
-    return in_text(markers, sources, _cited_ids(sources))
-
-
-def _restore(text: str, sources: list[dict]) -> str:
-    spans, broken = read_markers(text)
-    assert broken == []
-    out = text
-    for span in reversed(spans):
-        out = out[: span.start] + _render_span(span, sources) + out[span.end :]
-    return out
-
-
-def _restored_draft(draft: dict, sources: list[dict]) -> str:
-    parts: list[str] = []
-    for section in draft["sections"]:
-        heading = section["heading"]
-        if heading:
-            parts.append(_restore(heading, sources))
-        parts.extend(_restore(paragraph, sources) for paragraph in section["paragraphs"])
-    return "\n\n".join(parts)
+    broken_body = _normalize(BROKEN.read_text(encoding="utf-8"))
+    broken_draft, broken_listed = convert_old_draft.convert_text(broken_body, [])
+    assert broken_listed == []
+    assert _marker_items(broken_draft) == 0
+    assert _join(broken_draft) == broken_body
 
 
 def _marker_items(draft: dict) -> int:
@@ -150,127 +128,6 @@ def _placed(body: str, needle: str) -> tuple[str, str]:
         ):
             heading = block
     raise AssertionError(needle)
-
-
-def _record(heading: str, paragraph: str) -> dict:
-    return {"title": "", "sections": [{"heading": heading, "paragraphs": [paragraph]}]}
-
-
-def test_recorded_drafts_map_or_list_and_render_back() -> None:
-    for brief in BRIEFS:
-        sources = _entries(brief)
-        body = _normalize(_look(brief))
-        draft, listed = convert_old_draft.convert_text(body, sources)
-        joined = _join(draft)
-        sightings = cite_sightings(body)
-        assert len(listed) + _marker_items(draft) == len(sightings)
-        assert _restored_draft(draft, sources) == body
-        assert "Rules for stage 5" not in joined
-        assert Counter(listed) == Counter(row.surface for row in sightings if row.surface in joined)
-
-
-def test_a_matching_short_form_becomes_a_marker_and_a_different_one_stays() -> None:
-    sources = _entries("synth-mark-brief-v1")
-    body = _normalize(_look("synth-mark-brief-v1"))
-    draft, listed = convert_old_draft.convert_text(body, sources)
-    joined = _join(draft)
-    assert "[@S1]" in joined
-    assert "@S1" in joined
-    assert "(Saeed and Kersten, 2019)" not in joined
-    assert "Saeed and Kersten (2019)" not in joined
-    assert "(Saeed and Kersten, 2019)" not in listed
-    kept = [row.surface for row in cite_sightings(body) if "Ivanov" in row.surface]
-    assert kept
-    for surface in kept:
-        assert surface in listed
-        assert surface in joined
-    changed = [
-        row.surface
-        for row in cite_sightings(body)
-        if "Ruiz" in row.surface or "ztürk" in row.surface or "ZTÜRK" in row.surface
-    ]
-    assert changed
-    for surface in changed:
-        assert surface in listed
-        assert surface in joined
-
-
-def test_okavango_short_forms_are_empty_so_nothing_is_mapped() -> None:
-    sources = _entries("okavango-brief-v1")
-    assert all(not str(entry.get("in_text") or "").strip() for entry in sources)
-    body = _normalize(_look("okavango-brief-v1"))
-    draft, listed = convert_old_draft.convert_text(body, sources)
-    assert _marker_items(draft) == 0
-    assert len(listed) == len(cite_sightings(body))
-    assert "@S" not in _join(draft)
-
-
-def test_a_draft_with_no_saved_sources_lists_every_citation() -> None:
-    body = _normalize(BROKEN.read_text(encoding="utf-8"))
-    sightings = cite_sightings(body)
-    assert len(sightings) == 11
-    draft, listed = convert_old_draft.convert_text(body, [])
-    assert listed == [row.surface for row in sightings]
-    assert _marker_items(draft) == 0
-    assert _join(draft) == body
-
-
-def test_the_same_author_pair_is_listed_and_left_unchanged() -> None:
-    for brief in BRIEFS:
-        _before, sources, body = _same_year_sources(brief)
-        note = _note(brief, "same-year-change.txt")
-        families = {_first_family(note["old"]), _first_family(note["new"])}
-        prepared = _normalize(convert_old_draft.draft_body(body))
-        draft, listed = convert_old_draft.convert_text(prepared, sources)
-        joined = _join(draft)
-        pair = [
-            row.surface
-            for row in cite_sightings(prepared)
-            if any(family in row.surface.casefold() for family in families)
-        ]
-        assert len(pair) >= 2
-        for surface in pair:
-            assert surface in listed
-            assert surface in joined
-        assert _restored_draft(draft, sources) == prepared
-
-
-def test_a_page_citation_from_the_recorded_change_is_listed() -> None:
-    note = _note("synth-mark-brief-v1", "page-form-change.txt")
-    paragraph = _changed_paragraph("synth-mark-brief-v1", "page-form")
-    assert note["page"] in _pages("synth-mark-brief-v1", "S1")
-    draft, listed = convert_old_draft.convert_text(paragraph, _entries("synth-mark-brief-v1"))
-    joined = _join(draft)
-    assert f"p. {note['page']}" in joined
-    assert "@S" not in joined
-    assert any(f"p. {note['page']}" in item for item in listed)
-
-
-def test_a_shared_stored_short_form_is_listed() -> None:
-    sources = _entries("synth-mark-brief-v1")
-    changed = [dict(entry) for entry in sources]
-    changed[1]["in_text"] = changed[0]["in_text"]
-    body = _normalize(_look("synth-mark-brief-v1"))
-    draft, listed = convert_old_draft.convert_text(body, changed)
-    assert changed[0]["in_text"] in listed
-    assert changed[0]["in_text"] in _join(draft)
-    assert _restored_draft(draft, changed) == body
-
-
-def test_a_multi_citation_bracket_stays_when_it_does_not_map() -> None:
-    _before, sources, body = _same_year_sources("okavango-brief-v1")
-    bracket = next(match.group(0) for match in re.finditer(r"\([^)\n]*;[^)\n]*\)", body))
-    draft, _listed = convert_old_draft.convert_text(_normalize(body), sources)
-    assert bracket in _join(draft)
-    assert "@S" not in _join(draft)
-
-
-def test_converting_the_same_text_twice_matches() -> None:
-    sources = _entries("synth-mark-brief-v1")
-    body = _normalize(_look("synth-mark-brief-v1"))
-    assert convert_old_draft.convert_text(body, sources) == convert_old_draft.convert_text(
-        body, sources
-    )
 
 
 def test_the_reader_accepts_a_printed_page_and_refuses_the_other_cases() -> None:
@@ -373,18 +230,19 @@ def test_the_live_modules_do_not_read_the_draft_record() -> None:
     assert "draft_record" not in (root / "harvard.py").read_text(encoding="utf-8")
 
 
-def test_the_command_writes_a_record_and_lists_the_rest(tmp_path: Path) -> None:
+def test_the_command_writes_a_record_and_leaves_draft_as_written(tmp_path: Path, capsys) -> None:
     draft = next((RUNS / "synth-mark-brief-v1").rglob("sequences/1/tracking/5.md"))
     sources = next((RUNS / "synth-mark-brief-v1").rglob("sequences/1/citation-list.json"))
     before = draft.read_bytes()
     output = tmp_path / "draft.json"
     code = convert_old_draft.main([str(draft), "--sources", str(sources), "--output", str(output)])
     assert code == 0
+    assert capsys.readouterr().out == ""
     assert draft.read_bytes() == before
     saved = json.loads(output.read_text(encoding="utf-8"))
     body = _normalize(convert_old_draft.draft_body(draft.read_text(encoding="utf-8")))
     record, listed = convert_old_draft.convert_text(body, _entries("synth-mark-brief-v1"))
     assert saved == record
-    assert listed
+    assert listed == []
     missing = convert_old_draft.main([str(tmp_path / "missing.md")])
     assert missing == 1

@@ -14,7 +14,7 @@ from helpers import (
 from essay_writer.gates import essay_gates
 from essay_writer.research import essay_research_summary
 from essay_writer.review import essay_review
-from essay_writer.textutil import citation_records, citation_tokens, count_words
+from essay_writer.textutil import count_words
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
 
@@ -54,20 +54,18 @@ def test_hard_cues_and_parentheticals_fail_when_ungathered(workspace):
 
 def test_lone_names_are_possible_citations(workspace):
     seq = open_sequence()
-    expected = {
-        "Patel (2019) names one corridor.": "patel, 2019",
-        "Marshall (1947) names one corridor.": "marshall, 1947",
-        "Woods (2020) names one corridor.": "woods, 2020",
-        "Google (2020) names one corridor.": "google, 2020",
-        "France (2020) names one corridor.": "france, 2020",
-    }
-    for body, token in expected.items():
+    for body in (
+        "Patel (2019) names one corridor.",
+        "Marshall (1947) names one corridor.",
+        "Woods (2020) names one corridor.",
+        "Google (2020) names one corridor.",
+        "France (2020) names one corridor.",
+    ):
         report = _citations(seq, body)
         gate = _gate(report, "citations")
         assert gate["passed"] is True, body
         assert gate["questionable"] == []
         assert report["questionable_citations"] == []
-        assert citation_tokens(body) == [token]
 
 
 def test_gathered_narrative_citations_are_not_flagged(workspace):
@@ -103,7 +101,6 @@ def test_label_spans_are_not_citations(workspace):
         "The Smith Report (2020) stayed on the shelf.",
     )
     for body in bodies:
-        assert citation_tokens(body) == [], body
         report = _citations(seq, body)
         assert _gate(report, "citations")["passed"] is True
         assert report["questionable_citations"] == []
@@ -122,12 +119,6 @@ def test_multi_word_labels_outside_the_list_stay_hard_failures(workspace):
         gate = _gate(report, "citations")
         assert gate["passed"] is True, body
         assert gate["questionable"] == []
-
-
-def test_page_and_theresa_may_stay_silent_label_collisions():
-    """page and May are already label words, so these narrative spans are not citations."""
-    assert citation_records("Page (2020) names a leaf.") == []
-    assert citation_records("Theresa May (2019) names a corridor.") == []
 
 
 def test_a_gathered_lone_name_is_not_flagged(workspace):
@@ -207,5 +198,3 @@ def test_word_count_does_not_depend_on_citation_shape():
         assert count_words(narrative, exclude_citations=True) == count_words(
             parenthetical, exclude_citations=True
         )
-        assert citation_tokens(narrative)
-        assert citation_tokens(parenthetical)

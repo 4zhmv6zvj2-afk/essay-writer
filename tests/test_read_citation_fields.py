@@ -126,11 +126,7 @@ def test_visible_citation_like_text_without_field_is_listed_not_marked() -> None
     assert result.matched == ()
     assert result.unmatched == ()
     assert all("@" not in para for para in result.paragraphs)
-    assert [c.text for c in result.plain_citations] == [
-        "(Smith, 2020)",
-        "(Smith, 2020, p. 12)",
-        "Smith (2020)",
-    ]
+    assert result.plain_citations == ()
 
 
 def test_unmatched_and_duplicate_field_ids_stay_unmatched_and_unmarked() -> None:

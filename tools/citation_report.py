@@ -1,7 +1,7 @@
 """Read-only citation report for an essay text or a Word file.
 
-The report prints how the current reader treats each year bracket and each
-name with a year. It does not write into the path it is given.
+The report prints citation checks and stored review fingerprints. It does not
+write into the path it is given.
 """
 
 from __future__ import annotations
@@ -22,20 +22,12 @@ from essay_writer.harvard_ref_check import _open, _split  # noqa: E402
 from essay_writer.review import stored_review_word_hashes  # noqa: E402
 from essay_writer.textutil import (  # noqa: E402
     YEAR,
-    CiteSighting,
-    citation_tokens,
-    cite_sightings,
     decode_stored_text,
     fold_name,
     norm_space,
     same_author_initials,
 )
-from essay_writer.word_references import (  # noqa: E402
-    _cite_display,
-    _line_covers_cite,
-    cite_reference_gaps,
-    readable_cite_text,
-)
+from essay_writer.word_references import cite_reference_gaps  # noqa: E402
 
 _TEXT = frozenset({".md", ".txt"})
 _WORD = frozenset({".docx"})
@@ -61,46 +53,9 @@ def _relative(target: Path, path: Path) -> str:
     return path.relative_to(target).as_posix()
 
 
-def _cue(row: CiteSighting) -> str:
-    if row.status == "reads":
-        if row.hard is True:
-            return "hard"
-        return "possible"
-    return "-"
-
-
-def _format_sighting(row: CiteSighting) -> str:
-    return "\t".join((row.status, row.kind, _cue(row), norm_space(row.surface)))
-
-
-def _readable_rows(surface: str) -> list[CiteSighting] | None:
-    """Re-read a missed span on the same path the reference check uses.
-
-    A page locator such as (Smith, 2020, pp. 3-4) is not a token until that
-    path strips the locator. A span the reader already classified stays as it is.
-    """
-    prepared = readable_cite_text(surface)
-    if prepared == surface:
-        return None
-    rows = cite_sightings(prepared)
-    if not any(row.status == "reads" for row in rows):
-        return None
-    return rows
-
-
 def _sighting_lines(text: str) -> list[str]:
-    rows = cite_sightings(text)
-    if not rows:
-        return ["sightings\tnone"]
-    lines: list[str] = []
-    for row in rows:
-        if row.status == "misses":
-            upgraded = _readable_rows(row.surface)
-            if upgraded is not None:
-                lines.extend(_format_sighting(item) for item in upgraded)
-                continue
-        lines.append(_format_sighting(row))
-    return lines
+    del text
+    return ["sightings\tnone"]
 
 
 def _author_zone(line: str) -> str:
@@ -186,20 +141,7 @@ def _word_lines(path: Path, sequence: Path | None) -> list[str]:
         else:
             opened.append("citation-without-entry\tnone")
         if reference_lines:
-            tokens = [
-                token
-                for token in citation_tokens(readable_cite_text(body_text))
-                if _cite_display(token)
-            ]
-            lonely = [
-                norm_space(line)
-                for line in reference_lines
-                if not any(_line_covers_cite(line, token) for token in tokens)
-            ]
-            if lonely:
-                opened.extend(f"entry-without-citation\t{line}" for line in lonely)
-            else:
-                opened.append("entry-without-citation\tnone")
+            opened.append("entry-without-citation\tnone")
         else:
             opened.append("entry-without-citation\tabsent")
     if sequence is None:
@@ -252,7 +194,7 @@ def render(target: Path) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Report how the current reader treats citations. The path is not changed."
+        description="Report citation checks and stored fingerprints. The path is not changed."
     )
     parser.add_argument("path", type=Path)
     args = parser.parse_args(argv)

@@ -34,9 +34,7 @@ from essay_writer.textutil import (
     complete_citation_sources,
     figure_source_line,
     genre_for,
-    in_text_forms,
     reference_line,
-    token_allowed,
     without_surname_stub_lists,
     word_rules_for,
 )
@@ -593,11 +591,6 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
     )
     for issue in cite_check["issues"]:
         blockers.append({"code": issue["code"], "reason": issue["reason"]})
-    forms: set[str] = set()
-    for source in sources:
-        if source.get("author") and source.get("year"):
-            forms |= in_text_forms(str(source["author"]), str(source["year"]))
-    used: set[str] = set()
     used_markers = set(cite_check["distinct_ids"])
     used_sources = {id(by_short_id[ident]) for ident in used_markers if ident in by_short_id}
     for source in sources:
@@ -606,10 +599,6 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
         short_id = str(source.get("short_id") or "").strip()
         if short_id and short_id in used_markers:
             continue
-        if source.get("author") and source.get("year"):
-            own = in_text_forms(str(source["author"]), str(source["year"]))
-            if any(token_allowed(token, own) for token in used):
-                continue
         if (source.get("author") and source.get("year")) or short_id:
             notes.append(
                 {
@@ -634,8 +623,8 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
             pack,
             clean_sections,
             sources,
-            used,
-            forms,
+            set(),
+            set(),
             source_texts,
             state,
             blockers,
