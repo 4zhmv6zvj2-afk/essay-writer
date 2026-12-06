@@ -110,11 +110,7 @@ def _body_text(sections: list[dict[str, str]]) -> str:
 def _strip_citations(sentence: str) -> str:
     from essay_writer.writer_markers import mask_markers
 
-    cleaned = re.sub(r"\([^)]*\)", " ", mask_markers(sentence))
-    for token in citation_tokens(cleaned):
-        cleaned = cleaned.replace(token, " ")
-        cleaned = cleaned.replace(f"({token})", " ")
-    return cleaned
+    return re.sub(r"\([^)]*\)", " ", mask_markers(sentence))
 
 
 def _short_id_source_map(essay_id: str, sources: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
