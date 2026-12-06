@@ -382,11 +382,11 @@ def test_a_fair_review_then_writes_the_final_word_file(workspace, monkeypatch, t
 
 
 def test_an_off_list_cite_still_refuses_and_keeps_the_first_draft(workspace):
-    """AC-close-3: An off-list cite such as (Nobody, 1999), and a genuinely missing reference line, are still refused. A failed last step is not stored, writes no final Word file, and does not overwrite a good first-draft Word file."""
+    """AC-close-3: An off-list cite such as [@S99], and a genuinely missing reference line, are still refused. A failed last step is not stored, writes no final Word file, and does not overwrite a good first-draft Word file."""
     seq = _open()
     rows = [_plan_source()]
     body = _ready(seq, rows)
-    body = f"{body} An unlisted paper is not added (Nobody, 1999)."
+    body = f"{body} The closure uses [@S1]. An unlisted paper is not added [@S99]."
     _plant(seq, body, rows)
     draft = _sequence_docx(seq)
     _write_word(draft, body, _stored_lines(seq), rows, italic=True, title=seq)
@@ -394,7 +394,7 @@ def test_an_off_list_cite_still_refuses_and_keeps_the_first_draft(workspace):
     refused = write_stage10(seq)
     assert refused.get("ok") is False, refused
     assert refused.get("refused") == "references-cites"
-    assert "nobody, 1999" in str(refused.get("reason") or "").casefold()
+    assert "s99" in str(refused.get("reason") or "").casefold()
     assert _sha(draft) == before
     assert not list((work_dir(seq) / "output").rglob("*-final.docx"))
     assert "10" not in (load_pointer(seq).get("saved") or [])
@@ -410,12 +410,12 @@ def test_an_off_list_cite_still_refuses_and_keeps_the_first_draft(workspace):
         "referencing": "harvard",
         "assessment": other,
         "conclusion": "noted",
-        "sources": [_review_source()],
+        "sources": [dict(_review_source(), short_id="S1")],
         "references_markdown": lone,
         "sections": [
             {
                 "heading": "Fishery closure",
-                "body": f"This report answers the assignment. {QUESTION} (North, 2011; Nobody, 1999).",
+                "body": f"This report answers the assignment. {QUESTION} [@S1; @S99].",
             }
         ],
     }
@@ -481,13 +481,20 @@ def test_the_finished_essay_cites_within_the_locked_floor_and_cap(workspace, mon
     rows = _specials() + [_filler(index) for index in range(1, 17)]
     assert len(rows) == 19
     body = _ready(seq, rows, words=1900)
+    listed = load_citation_list(seq)["entries"]
+    body = (
+        body
+        + " "
+        + " ".join(f"The opened file states the limit [@{entry['short_id']}]." for entry in listed)
+    )
+    _plant(seq, body, rows)
     bounds = essay_cite_bounds(seq)
     assert bounds["minimum"] == 16
     assert bounds["maximum"] == 24
-    listed = load_citation_list(seq)["entries"]
     sources = [
         {
             "id": entry.get("source_id"),
+            "short_id": entry.get("short_id"),
             "title": entry.get("title"),
             "in_text": entry.get("in_text"),
             "author": entry.get("author"),

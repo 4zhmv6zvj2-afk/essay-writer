@@ -864,6 +864,18 @@ def match_token(essay_id: str, token: str) -> dict[str, Any] | None:
     return None
 
 
+def entry_for_short_id(essay_id: str, short_id: str) -> dict[str, Any] | None:
+    """The one usable list entry matching this short id (e.g. 'S1'), or None."""
+    target = short_id.strip() if isinstance(short_id, str) else ""
+    if not target:
+        return None
+    rows = _usable(essay_id)
+    if not rows:
+        return None
+    hits = [entry for entry in rows if _text(entry.get("short_id")) == target]
+    return hits[0] if len(hits) == 1 else None
+
+
 def match_source(essay_id: str, source: dict[str, Any]) -> dict[str, Any] | None:
     if not list_written(essay_id):
         return None
@@ -894,9 +906,9 @@ def stored_reference_lines(
     """
     if not list_written(essay_id):
         return None
-    from essay_writer.textutil import citation_tokens
+    from essay_writer.writer_markers import marker_ids
 
-    tokens: list[str] = []
+    ids: list[str] = []
     sections = pack.get("sections") if isinstance(pack, dict) else None
     if isinstance(sections, list):
         for section in sections:
@@ -904,18 +916,16 @@ def stored_reference_lines(
                 continue
             body = section.get("body")
             if isinstance(body, str):
-                tokens.extend(citation_tokens(body))
+                ids.extend(marker_ids(body))
     lines: list[str] = []
     seen: set[str] = set()
-    if tokens:
-        for token in tokens:
-            # One work: its own line. A shared short form: each work's own
-            # line. The first work is not used for the others.
-            for entry in reference_entries_for_token(essay_id, token):
-                line = _text(entry.get("reference")) if entry else ""
-                if line and line not in seen:
-                    seen.add(line)
-                    lines.append(line)
+    if ids:
+        for short_id in ids:
+            entry = entry_for_short_id(essay_id, short_id)
+            line = _text(entry.get("reference")) if entry else ""
+            if line and line not in seen:
+                seen.add(line)
+                lines.append(line)
         return lines
     for source in sources:
         if not isinstance(source, dict):

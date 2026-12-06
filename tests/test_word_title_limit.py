@@ -438,17 +438,21 @@ def test_sibling_word_writes_survive_a_long_opening(workspace, tmp_path):
 
 
 def test_an_off_list_cite_and_a_missing_line_are_still_refused(workspace):
-    """AC-title-6: A citation in the text that is not on the list, such as (Nobody, 1999), and a genuinely missing reference line, are still refused. The step is not stored, no final Word file is written from that refusal, and a good first-draft Word file is not overwritten."""
+    """AC-title-6: An unlisted marker such as [@S99], and a genuinely missing reference line, are still refused. The step is not stored, no final Word file is written from that refusal, and a good first-draft Word file is not overwritten."""
     seq = open_sequence(MODULE)
     body = _listed(seq)
-    _plant(seq, body + " An unlisted paper is not added (Nobody, 1999).", title=OPENING)
+    _plant(
+        seq,
+        body + " The closure uses [@S1]. An unlisted paper is not added [@S99].",
+        title=OPENING,
+    )
     first = _draft_file(seq, STORED_TITLE, [OPENING])
     before = first.read_bytes()
     refused = write_stage10(seq)
     assert refused["ok"] is False, refused
     assert refused.get("stored") is not True
     assert refused["refused"] == "references-cites"
-    assert "nobody, 1999" in str(refused.get("reason") or "").casefold()
+    assert "s99" in str(refused.get("reason") or "").casefold()
     assert first.read_bytes() == before
     assert not list((work_dir(seq) / "output").rglob("*-final.docx"))
     pointer = load_pointer(seq)
@@ -467,7 +471,14 @@ def test_an_off_list_cite_and_a_missing_line_are_still_refused(workspace):
     target = next(entry for entry in saved["entries"] if entry.get("year") == "2026")
     target["reference"] = ""
     path.write_text(json.dumps(saved), encoding="utf-8")
-    missing_body = _cited_body()
+    missing_body = (
+        OPENING
+        + " "
+        + " ".join(
+            f"The opened file states the limit [@{entry['short_id']}]."
+            for entry in saved["entries"]
+        )
+    )
     _plant(other, missing_body, title=OPENING)
     other_first = _draft_file(other, STORED_TITLE, [OPENING])
     other_before = other_first.read_bytes()
@@ -475,7 +486,7 @@ def test_an_off_list_cite_and_a_missing_line_are_still_refused(workspace):
     assert missing["ok"] is False, missing
     assert missing["refused"] == "references-cites"
     assert missing.get("stored") is not True
-    assert "quinn, 2026" in str(missing.get("reason") or "").casefold()
+    assert str(target["short_id"]).casefold() in str(missing.get("reason") or "").casefold()
     assert other_first.read_bytes() == other_before
     assert not list((work_dir(other) / "output").rglob("*-final.docx"))
     assert first.read_bytes() == before

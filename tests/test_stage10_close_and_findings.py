@@ -240,14 +240,14 @@ def test_an_unlisted_citation_does_not_write_the_final_file(workspace):
     """AC-close-3: A citation that is not on the list is refused and does not replace the first draft."""
     seq = open_sequence(MODULE)
     body = _listed(seq)
-    _plant(seq, body + " An unlisted paper is not added (Nobody, 1999).")
+    _plant(seq, body + " The closure uses [@S1]. An unlisted paper is not added [@S99].")
     first = _seed_first_draft(seq)
     before = first.read_bytes()
     refused = write_stage10(seq)
     assert refused["ok"] is False, refused
     assert refused.get("stored") is not True
     assert refused["refused"] == "references-cites"
-    assert "nobody, 1999" in str(refused.get("reason") or "")
+    assert "S99" in str(refused.get("reason") or "")
     assert first.read_bytes() == before
     assert not list((work_dir(seq) / "output").rglob("*-final.docx"))
     pointer = load_pointer(seq)
@@ -290,7 +290,9 @@ def test_a_missing_reference_line_is_refused_and_a_hyphen_still_writes(workspace
     shown = load_citation_list(other)
     blank = next(entry for entry in shown["entries"] if entry.get("year") == "2013")
     assert not str(blank.get("reference") or "").strip()
-    body = _body(rows)
+    body = " ".join(
+        f"The opened file states the limit [@{entry['short_id']}]." for entry in shown["entries"]
+    )
     _plant(other, body)
     first = _seed_first_draft(other)
     first_before = first.read_bytes()

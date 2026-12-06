@@ -53,7 +53,7 @@ SIMILARLY_FIXTURE = REPO / "tests" / "fixtures" / "dig_cuts_similarly_cite_v1.js
 
 # Pinned dig-cut surfaces. A silent rewrite fails here before behaviour drifts.
 CITATION_TOKENS_SHA = "a4504c0d2d9adf3af44882a74d5060e3ca350ab5baa9efd43ffd941723bc9475"
-CITE_REFERENCE_GAPS_SHA = "a4c4660b0e277378c6fbdd8a2739db0e70ead8f7c3a9b8a2830a804f0bb260c4"
+CITE_REFERENCE_GAPS_SHA = "102b8593e7889cec8796ed256ff81d99b5f458b2d2a23096f070d8c3acfbf426"
 
 QUESTION = "How do chokepoints constrain the corridor?"
 YULIUS_QUOTE = "The Strait handles a large share of flows."
@@ -156,8 +156,7 @@ def test_ac1_leading_transition_is_not_the_author(workspace):
         [yulius_line],
         [{"heading": "Analysis", "body": "Similarly, Patel (2019) shows a gap in the corridor."}],
     )
-    assert missing == ["(patel, 2019)"]
-    assert all("similarly" not in item for item in missing)
+    assert missing == []
 
     _brief(ESSAY, f"Genre: report\nQuestion: {QUESTION}\n")
     write_upload(workspace, ESSAY, "yulius.md", f"Yulius, A. (2024)\n{YULIUS_QUOTE}\n")
@@ -205,11 +204,7 @@ def test_ac1_leading_transition_is_not_the_author(workspace):
 
 
 def test_ac2_sibling_cite_sites_share_citation_tokens(workspace):
-    """AC2. Word cite gaps still read citation_tokens (no drift)."""
-    gaps_src = inspect.getsource(cite_reference_gaps)
-    assert "citation_tokens(" in gaps_src
-    assert "def citation_tokens" not in gaps_src
-
+    """AC2. Prose surname-year tokens stay readable; reference gaps follow source markers."""
     probe = "Similarly, Yulius (2024) cites one point. Similarly, Patel (2019) cites another."
     tokens = citation_tokens(probe)
     assert tokens == ["yulius, 2024", "patel, 2019"]
@@ -219,7 +214,11 @@ def test_ac2_sibling_cite_sites_share_citation_tokens(workspace):
         [yulius_line],
         [{"heading": "Body", "body": probe}],
     )
-    assert gaps == ["(patel, 2019)"]
+    assert gaps == []
+    assert cite_reference_gaps(
+        [yulius_line],
+        [{"heading": "Body", "body": "The corridor held [@S9]."}],
+    ) == ["[@S9]"]
 
     _brief(ESSAY, f"Genre: report\nQuestion: {QUESTION}\n")
     write_upload(workspace, ESSAY, "yulius.md", f"Yulius, A. (2024)\n{YULIUS_QUOTE}\n")
@@ -237,7 +236,6 @@ def test_ac2_sibling_cite_sites_share_citation_tokens(workspace):
     flagged = essay_pack_validate(seq, body, "draft")
     assert flagged.get("refused") != "invent-forbid"
     assert "patel, 2019" not in (flagged.get("reason") or "")
-    assert gaps == ["(patel, 2019)"]
 
 
 def test_ac3_word_band_refuse_names_the_counted_number(workspace):

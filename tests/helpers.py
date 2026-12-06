@@ -87,6 +87,7 @@ def plant_gathered_source(seq: str) -> None:
         "sources": [
             {
                 "id": "src-1",
+                "short_id": "S1",
                 "author": "Smith, J.",
                 "year": "2020",
                 "title": "Chokepoints and crude",

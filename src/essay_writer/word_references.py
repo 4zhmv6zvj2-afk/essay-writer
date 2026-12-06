@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from essay_writer.confirm import refuse
-from essay_writer.textutil import citation_tokens, fold_name, reference_line, reference_parts
+from essay_writer.textutil import fold_name, reference_line, reference_parts
 
 PACK_REFERENCES_MARKDOWN = "references_markdown"
 _CITE_TOKEN = re.compile(r"(.+),\s*(\d{4}[a-z]?)\Z", re.IGNORECASE)
@@ -463,25 +463,120 @@ def _plain_quotes(text: str) -> str:
     return fold_name(text)
 
 
+def _short_id_source(
+    short_id: str,
+    essay_id: str | None,
+    sources: list[object] | None = None,
+) -> dict[str, object] | None:
+    from essay_writer.cite_open import source_by_short_id
+
+    ident = essay_id.strip() if isinstance(essay_id, str) else ""
+    if ident:
+        from essay_writer.citation_list import entry_for_short_id, list_written
+
+        if list_written(ident):
+            return entry_for_short_id(ident, short_id)
+        if sources:
+            dicts = [item for item in sources if isinstance(item, dict)]
+            found = source_by_short_id(short_id, dicts)
+            if found is not None:
+                return dict(found)
+        from essay_writer.state import load_state
+
+        state = load_state(ident)
+        pools: list[object] = []
+        saved_pack = state.get("saved_pack")
+        if isinstance(saved_pack, dict):
+            pools.append(saved_pack.get("sources"))
+        research = state.get("research")
+        if isinstance(research, dict):
+            for depth in ("full", "summary"):
+                rec = research.get(depth)
+                if isinstance(rec, dict):
+                    pools.append(rec.get("sources"))
+        for pool in pools:
+            if not isinstance(pool, list):
+                continue
+            dicts = [item for item in pool if isinstance(item, dict)]
+            found = source_by_short_id(short_id, dicts)
+            if found is not None:
+                return dict(found)
+        return None
+    if sources:
+        dicts = [item for item in sources if isinstance(item, dict)]
+        found = source_by_short_id(short_id, dicts)
+        if found is not None:
+            return dict(found)
+    return None
+
+
+def _entry_cite_token(entry: dict[str, object]) -> str:
+    from essay_writer.sources import short_form
+
+    for raw in (entry.get("in_text"), short_form(dict(entry))):
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        inner = raw.strip()
+        if inner.startswith("(") and inner.endswith(")"):
+            inner = inner[1:-1].strip()
+        if inner and _cite_display(inner) is not None:
+            return inner
+    return ""
+
+
+def _short_id_is_covered(
+    short_id: str,
+    lines: list[str],
+    essay_id: str | None,
+    sources: list[object] | None = None,
+) -> bool:
+    entry = _short_id_source(short_id, essay_id, sources)
+    if entry is None:
+        return False
+    stored_ref = str(entry.get("reference") or "").strip()
+    cleaned_lines = [line.strip() for line in lines if isinstance(line, str) and line.strip()]
+    if not cleaned_lines:
+        if isinstance(essay_id, str) and essay_id.strip():
+            from essay_writer.citation_list import list_written
+
+            return list_written(essay_id) and bool(stored_ref)
+        return False
+    if stored_ref and any(line == stored_ref for line in cleaned_lines):
+        return True
+    candidate = _entry_cite_token(entry)
+    if candidate and any(_line_covers_cite(line, candidate) for line in cleaned_lines):
+        return True
+    generated = reference_line(dict(entry)).strip()
+    if generated and any(line == generated for line in cleaned_lines):
+        return True
+    return False
+
+
 def cite_reference_gaps(
     lines: list[str],
     sections: list[object],
     essay_id: str | None = None,
+    *,
+    sources: list[object] | None = None,
 ) -> list[str]:
-    """In-text citations that the citation list and the reference lines do not cover."""
+    """In-text source markers that the citation list and the reference lines do not cover."""
+    from essay_writer.writer_markers import marker_ids
 
     missing: list[str] = []
     seen: set[str] = set()
-    for body in _section_bodies(sections):
-        for token in citation_tokens(body):
-            if token in seen:
+    for section in sections:
+        if not isinstance(section, dict):
+            continue
+        body = section.get("body")
+        if not isinstance(body, str) or not body.strip():
+            continue
+        for short_id in marker_ids(body):
+            if short_id in seen:
                 continue
-            seen.add(token)
-            if token_is_covered(token, lines, essay_id):
+            seen.add(short_id)
+            if _short_id_is_covered(short_id, lines, essay_id, sources):
                 continue
-            shown = _cite_display(token)
-            if shown:
-                missing.append(shown)
+            missing.append(f"[@{short_id}]")
     return missing
 
 
@@ -516,7 +611,7 @@ def stage10_reference_block(
         lines = references_markdown_lines(pack)
     if not lines:
         return empty_references_refusal(sources, pack)
-    gaps = cite_reference_gaps(lines, sections, ident or None)
+    gaps = cite_reference_gaps(lines, sections, ident or None, sources=sources)
     if not gaps:
         return None
 
