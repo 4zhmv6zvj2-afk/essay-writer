@@ -6,12 +6,14 @@ from pathlib import Path
 from typing import Any
 
 from docx import Document
-from helpers import ESSAY, open_sequence
+from helpers import ESSAY, open_sequence, plant_review_word_hash
 
 from essay_writer import late_chain
 from essay_writer.late_chain import (
     _load_stage10_pack,
+    _pack_from_saved_draft,
     _reference_lines_from_docx,
+    write_stage10,
 )
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.records import write_json
@@ -93,7 +95,7 @@ def test_load_stage10_pack_reads_no_field_docx_as_paragraphs_without_pack_from_d
             "body": "Visible prose cites Smith (2020) and (Smith, 2020).",
         }
     ]
-    assert pack["conclusion"] == "noted"
+    assert "conclusion" not in pack
     assert pack["references_markdown"] == ref_line
     assert pack["sources"] == []
     assert "Smith (2020)" in pack["plain_citations"]
@@ -102,10 +104,10 @@ def test_load_stage10_pack_reads_no_field_docx_as_paragraphs_without_pack_from_d
     assert "(Smith, 2020)" in body["plain_citations"]
 
 
-def test_load_stage10_pack_keeps_open_conclusion(
+def test_load_stage10_pack_keeps_open_and_noted_cover_conclusions(
     workspace: Path,
 ) -> None:
-    """An open conclusion cover sentence stays open when recovered via read_paragraphs."""
+    """Cover sentences for open and noted conclusions stay, while absent stays absent."""
     assert callable(_reference_lines_from_docx)
 
     _write_brief()
@@ -145,6 +147,17 @@ def test_load_stage10_pack_keeps_open_conclusion(
     assert pack is not None
     assert pack_path == "read_paragraphs"
     assert pack["conclusion"] == "open"
+
+    open_para.text = "Conclusion: noted"
+    doc.save(str(source_path))
+
+    noted_body: dict[str, Any] = {}
+    noted_pack, noted_path, _saved_state, _ref_count = _load_stage10_pack(
+        seq, source_path, noted_body
+    )
+    assert noted_pack is not None
+    assert noted_path == "read_paragraphs"
+    assert noted_pack["conclusion"] == "noted"
 
 
 def test_load_stage10_pack_still_uses_read_citation_fields_when_fields_exist(
@@ -238,3 +251,60 @@ def test_dead_docx_pack_recovery_functions_are_removed() -> None:
     assert not hasattr(late_chain, "_finish_recovered_pack")
     assert not hasattr(late_chain, "_source_for_reference_line")
     assert callable(_reference_lines_from_docx)
+
+
+def test_reviewed_word_file_with_no_conclusion_still_delivers_and_saved_draft_keeps_noted(
+    workspace: Path, monkeypatch, tmp_path: Path
+) -> None:
+    """Stage 10 delivers a reviewed file with no cover conclusion, and saved draft keeps noted."""
+    monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
+    _write_brief()
+    seq = open_sequence(ESSAY)
+    _clear_saved_pack(seq)
+
+    from essay_writer.brief_contract import remember_registration
+
+    remember_registration(seq, "123456")
+
+    source_path = _stage_docx_path(seq)
+    legacy_pack = {
+        "essay_id": seq,
+        "title": "Supply chain report",
+        "assessment": "Supply chain report",
+        "referencing": "harvard",
+        "sections": [{"heading": "Body", "body": "Plain text without fields (Smith, 2020)."}],
+        "sources": [
+            {"id": "src-smith", "author": "Smith, A.", "year": "2020", "title": "Corridor study"}
+        ],
+        "references_markdown": "Smith, A. (2020) Corridor study.",
+    }
+    report = {
+        "title": "Supply chain report",
+        "word_count": {"counted": 12, "stated": 200},
+        "sections": legacy_pack["sections"],
+        "figures": [],
+        "tables": [],
+        "sources": legacy_pack["sources"],
+    }
+    write_docx(seq, legacy_pack, report, source_path)
+    before = source_path.read_bytes()
+    plant_review_word_hash(seq, source_path)
+
+    body: dict[str, Any] = {}
+    pack, pack_path, _saved_state, _ref_count = _load_stage10_pack(seq, source_path, body)
+    assert pack is not None
+    assert pack_path == "read_paragraphs"
+    assert "conclusion" not in pack
+
+    result = write_stage10(seq)
+    assert result["ok"] is True, result
+    assert result["pack_path"] == "read_paragraphs"
+    assert result["sequence_written"] is True
+    assert source_path.read_bytes() == before
+
+    monkeypatch.setattr(
+        "essay_writer.word.saved_first_draft_text", lambda _eid: "First draft body."
+    )
+    saved_draft_pack = _pack_from_saved_draft(seq)
+    assert saved_draft_pack is not None
+    assert saved_draft_pack["conclusion"] == "noted"

@@ -665,10 +665,7 @@ def _build_pack_from_paragraphs(
         "sections": packed,
         "referencing": "harvard",
     }
-    pack = _hydrate_pack_from_docx_cover(essay_id, cover, pack)
-    if pack.get("conclusion") not in {"noted", "open"}:
-        pack["conclusion"] = "noted"
-    return pack
+    return _hydrate_pack_from_docx_cover(essay_id, cover, pack)
 
 
 def _saved_sources_for_citation_fields(essay_id: str) -> list[dict[str, Any]]:
