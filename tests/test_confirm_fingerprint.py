@@ -245,15 +245,15 @@ def test_ac4_essay_and_diary_use_the_same_essay_dig_handler(workspace, monkeypat
     assert researcher_dig is essay_dig
     assert cursor_shell()["handlers"] is HANDLERS
     assert front_office()["handlers"] is HANDLERS
-    assert [name for name in HANDLERS if name.endswith("dig")] == ["essay.search"]
+    assert [name for name in HANDLERS if name.endswith("search")] == ["essay.search"]
 
     seen = []
     real = essay_dig
 
-    def wrapped(essay_id, query, confirmPhase=None):
+    def wrapped(essay_id, query, step=None):
         assert "stage" not in inspect.signature(wrapped).parameters
-        seen.append((essay_id, query, confirmPhase))
-        return real(essay_id, query, confirmPhase)
+        seen.append((essay_id, query, step))
+        return real(essay_id, query, step)
 
     monkeypatch.setitem(HANDLERS, "essay.search", wrapped)
     assert cursor_shell()["handlers"]["essay.search"] is wrapped
@@ -269,11 +269,11 @@ def test_ac4_essay_and_diary_use_the_same_essay_dig_handler(workspace, monkeypat
     assert genre_from_brief_text(ESSAY_BRIEF) == "essay"
     assert genre_from_brief_text(DIARY_BRIEF) == "diary"
 
-    cursor_shell()["handlers"]["essay.search"](essay_seq, "harbour lock", "draft")
-    front_office()["handlers"]["essay.search"](diary_seq, "harbour lock", "draft")
+    cursor_shell()["handlers"]["essay.search"](essay_seq, "harbour lock", "preview")
+    front_office()["handlers"]["essay.search"](diary_seq, "harbour lock", "preview")
     assert seen == [
-        (essay_seq, "harbour lock", "draft"),
-        (diary_seq, "harbour lock", "draft"),
+        (essay_seq, "harbour lock", "preview"),
+        (diary_seq, "harbour lock", "preview"),
     ]
     assert all(len(call) == 3 for call in seen)
 

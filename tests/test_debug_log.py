@@ -98,7 +98,7 @@ def test_debug_log_on_writes_lines_for_delete_dig_and_setup(workspace, monkeypat
     )
     text = f"{global_text}\n{seq_text}"
     assert "essay.project.delete" in text
-    assert "phase=draft" in text
+    assert "phase=preview" in text
     assert "MOD1004AA" in text
     assert "wrote=false" in text
     assert "essay.search" in text
@@ -394,7 +394,7 @@ def test_health_and_confirm_lines_name_the_card_and_the_land(workspace, monkeypa
     assert "essay-writer.land" in land_line
     assert f"land={land}" in land_line
     assert f"essay_id={sequence}" in land_line
-    confirm_lines = [line for line in seq_text.splitlines() if "phase=confirm" in line]
+    confirm_lines = [line for line in seq_text.splitlines() if "phase=save" in line]
     assert confirm_lines
     confirm = confirm_lines[-1]
     assert "stored=true" in confirm

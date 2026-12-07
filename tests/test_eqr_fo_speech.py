@@ -69,7 +69,7 @@ def test_ac1_first_eqr_fo_speech_names_separate_specialist_review(workspace):
         "essay.draft.render_word",
         {
             "essay_id": seq,
-            "pack": marker_pack(),
+            "draft": marker_pack(),
             "step": "preview",
             "stage": "6",
         },
@@ -88,7 +88,7 @@ def test_ac2_first_eqr_fo_speech_has_no_phantom_stage_confirm(workspace):
         "essay.draft.render_word",
         {
             "essay_id": seq,
-            "pack": marker_pack(),
+            "draft": marker_pack(),
             "step": "preview",
             "stage": "6",
         },
@@ -126,7 +126,7 @@ def test_first_eqr_intro_is_spoken_only_once_per_workspace(workspace):
     seq = _ready(workspace)
     args = {
         "essay_id": seq,
-        "pack": marker_pack(),
+        "draft": marker_pack(),
         "step": "preview",
         "stage": "6",
     }

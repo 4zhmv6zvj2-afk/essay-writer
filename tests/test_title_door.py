@@ -43,7 +43,7 @@ NUMBER = "445566"
 NAME = "Ada Example"
 MODULE = "RPT5001AA"
 OPEN_SEQUENCE = (
-    "When a sequence opens, post only the Confirm card in that door result. "
+    "When a sequence opens, post only the Confirm card in that tool result. "
     "That card's sequence id is the sequence that opened. "
     "Do not post a Confirm from another sequence."
 )
@@ -86,7 +86,7 @@ def _kick(module: str, parent: str | None = None) -> dict:
     draft = front_office_call("essay.version.new", args)
     assert draft["ok"] is True, draft
     assert "card" not in draft
-    args["step"] = "confirm"
+    args["step"] = "save"
     return front_office_call("essay.version.new", args)
 
 
@@ -136,7 +136,7 @@ def test_ac1_ac2_ac5_registration_on_the_title_page_without_the_name(
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
     _brief(MODULE)
     opened = _kick(MODULE)
-    seq = opened["sequence_id"]
+    seq = opened["essay_id"]
     assert remember_registration(seq, NUMBER) == NUMBER
     pack = {
         "essay_id": seq,
@@ -190,13 +190,13 @@ def test_ac3_fresh_kick_shows_only_this_sequence_door_card(workspace):
     module = "RPT5001AA"
     _brief(module)
     first = _kick(module)
-    parent = first["sequence_id"]
+    parent = first["essay_id"]
     assert first.get("card") is None
     assert first.get("previewFingerprint") is None
     parked = _park(parent, stage="2", closed=True)
     before = (work_dir(parent) / "tracking" / "stage.json").read_bytes()
     opened = _kick(module)
-    child = opened["sequence_id"]
+    child = opened["essay_id"]
     assert child != parent
     assert opened.get("card") is None
     assert opened.get("cardAction") is None
@@ -221,11 +221,11 @@ def test_ac3_open_roll_forward_returns_the_child_card(workspace):
     module = "MOD1011AA"
     _brief(module)
     first = _kick(module)
-    parent = first["sequence_id"]
+    parent = first["essay_id"]
     parked = _park(parent, stage="2", closed=False)
     before = (work_dir(parent) / "tracking" / "stage.json").read_bytes()
     opened = _kick(module, parent=parent)
-    child = opened["sequence_id"]
+    child = opened["essay_id"]
     assert opened.get("card") is None
     assert opened.get("previewFingerprint") is None
     assert opened.get("previewFingerprint") != parked

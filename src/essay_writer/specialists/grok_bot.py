@@ -28,7 +28,7 @@ from essay_writer.student_voice import say, speak
 LANGUAGE = (
     "Default to English in student chat. Match the language of the student's current "
     "message: reply in the same language family they used. Word files, stages, "
-    "helpers, Harvard Referencing, invent-forbid, and door/tool names stay English "
+    "helpers, Harvard Referencing, not-in-sources, and tool names stay English "
     "unless the brief requires otherwise. Do not translate authors, journals, paper "
     "titles, DOIs/URLs, Harvard cites, module ids, tool names, or file names."
 )

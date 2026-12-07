@@ -131,12 +131,12 @@ def _install(monkeypatch, calls: list[str]) -> None:
 
 
 def _confirm(seq: str, door) -> dict:
-    draft = door(seq, "fishery closure", "draft")
+    draft = door(seq, "fishery closure", "preview")
     assert draft["ok"] is True, draft
     saved = door(
         seq,
         "fishery closure",
-        "confirm",
+        "save",
         previewFingerprint=card_digest_for(seq, "essay.search"),
     )
     assert saved["ok"] is True, saved

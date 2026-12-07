@@ -159,7 +159,7 @@ def test_delete_uses_a_confirm_card_and_a_typed_yes_does_not_remove(workspace):
     assert draft["wrote"] is False
     assert draft["card"]["kind"] == "confirm"
     assert draft["card"]["actions"] == [
-        {"id": "confirm", "label": "Confirm"},
+        {"id": "save", "label": "Confirm"},
         {"id": "not_yet", "label": "Not yet"},
     ]
     assert "Confirm card" in draft["next"]
@@ -186,7 +186,8 @@ def test_wrong_stage_refuse_stays_a_gate_in_student_english(workspace):
     assert refused["stored"] is not True
     assert "current stage is 1" in refused["reason"]
     assert "Send that stage" not in refused["reason"]
-    assert "step" not in refused["reason"]
+    assert "confirmPhase" not in refused["reason"]
+    assert "phase" not in refused["reason"]
     assert "before stage 7" in refused["reason"]
 
 
@@ -198,11 +199,11 @@ def test_roll_forward_speech_has_no_tool_id(workspace):
     speech = row["roll_forward_next"]
     assert "essay." not in speech
     assert "roll_forward_next" not in speech
-    assert "step" not in speech
+    assert "confirmPhase" not in speech
     assert ESSAY in speech
     view = essay_projects("roll-forward", ESSAY)
     assert "essay." not in view["next"]
-    assert "step" not in view["next"]
+    assert "confirmPhase" not in view["next"]
     assert "yes" not in view["next"].casefold()
 
 
@@ -227,7 +228,7 @@ def test_stage7_draft_leads_with_questions(workspace):
     assert "Please answer these questions" in asked["next"]
     assert "Confirm card" in asked["next"]
     assert asked["card"]["actions"] == [
-        {"id": "confirm", "label": "Confirm"},
+        {"id": "save", "label": "Confirm"},
         {"id": "not_yet", "label": "Not yet"},
     ]
     refused = essay_stage(

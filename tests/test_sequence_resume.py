@@ -345,5 +345,5 @@ def test_shelf_draft_names_the_sequence_shelf(workspace):
     assert not (essay_dir(ESSAY) / "output" / f"{ESSAY}.docx").exists()
     draft = essay_shelf_put(seq, marker_pack(), "preview")
     assert draft["wrote"] is False
-    assert draft["path"] == f"Essay-writer/{ESSAY}/versions/1/copy/{draft['pack_id']}.json"
+    assert draft["path"] == f"Essay-writer/{ESSAY}/versions/1/copy/{draft['copy_id']}.json"
     assert not (essay_dir(ESSAY) / "copy").exists()

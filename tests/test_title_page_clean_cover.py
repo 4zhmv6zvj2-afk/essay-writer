@@ -97,7 +97,7 @@ def _kick() -> str:
     args = {"module": MODULE, "step": "preview"}
     draft = front_office_call("essay.version.new", args)
     assert draft["ok"] is True, draft
-    args["step"] = "confirm"
+    args["step"] = "save"
     opened = front_office_call("essay.version.new", args)
     assert opened["ok"] is True, opened
     return opened["sequence_id"]

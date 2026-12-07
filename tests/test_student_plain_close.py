@@ -108,7 +108,6 @@ def _assert_plain(*parts: str, allow: set[str] | None = None) -> None:
     skipped = allow or set()
     leaked: list[str] = []
     for part in parts:
-        assert "invent-forbid" not in (part).casefold()
         leaked.extend(item for item in _leaked(part) if item not in skipped)
     assert leaked == []
 

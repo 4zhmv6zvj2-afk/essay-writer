@@ -26,13 +26,13 @@ _SPEC.loader.exec_module(convert_old_draft)
 
 
 def _entries(brief: str) -> list[dict]:
-    path = next((RUNS / brief).rglob("sequences/1/citation-list.json"))
+    path = next((RUNS / brief).rglob("versions/1/citation-list.json"))
     data = json.loads(path.read_text(encoding="utf-8"))
     return [dict(entry) for entry in data["entries"]]
 
 
 def _look(brief: str) -> str:
-    path = next((RUNS / brief).rglob("sequences/1/tracking/5.md"))
+    path = next((RUNS / brief).rglob("versions/1/tracking/5.md"))
     return convert_old_draft.draft_body(path.read_text(encoding="utf-8"))
 
 
@@ -231,8 +231,8 @@ def test_the_live_modules_do_not_read_the_draft_record() -> None:
 
 
 def test_the_command_writes_a_record_and_leaves_draft_as_written(tmp_path: Path, capsys) -> None:
-    draft = next((RUNS / "synth-mark-brief-v1").rglob("sequences/1/tracking/5.md"))
-    sources = next((RUNS / "synth-mark-brief-v1").rglob("sequences/1/citation-list.json"))
+    draft = next((RUNS / "synth-mark-brief-v1").rglob("versions/1/tracking/5.md"))
+    sources = next((RUNS / "synth-mark-brief-v1").rglob("versions/1/citation-list.json"))
     before = draft.read_bytes()
     output = tmp_path / "draft.json"
     code = convert_old_draft.main([str(draft), "--sources", str(sources), "--output", str(output)])

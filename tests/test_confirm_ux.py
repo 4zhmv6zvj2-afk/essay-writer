@@ -96,7 +96,7 @@ def test_server_instructions_offer_the_typed_fallback():
     )
     assert "Not yet does not save." in stage
     assert "Stage 5 stores on the draft" in stage
-    assert "cardAction confirm and cardDigest from that card" in stage
+    assert "cardAction save and previewFingerprint from that card" in stage
     assert "If the stage is in saved, or current is a later stage, do not show that card." in stage
     import json
 

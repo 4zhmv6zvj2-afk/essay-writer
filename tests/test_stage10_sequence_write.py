@@ -75,7 +75,7 @@ def _kick(parent: str | None = None) -> dict:
         },
     )
     assert opened["ok"] is True, opened
-    assert isinstance(opened.get("sequence_id"), str) and opened["sequence_id"]
+    assert isinstance(opened.get("essay_id"), str) and opened["essay_id"]
     return opened
 
 
@@ -264,7 +264,7 @@ def test_ac1_ac2_ac3_clone_then_stage10_confirm_writes_the_child_and_documents(
         candidates = [
             line
             for line in log.splitlines()
-            if "essay.version.new" in line and "phase=confirm" in line
+            if "essay.version.new" in line and "phase=save" in line
         ]
         matches = (
             [line for line in candidates if isinstance(digest, str) and digest in line]
@@ -272,16 +272,16 @@ def test_ac1_ac2_ac3_clone_then_stage10_confirm_writes_the_child_and_documents(
             else []
         )
         if not matches:
-            sid = opened["sequence_id"]
+            sid = opened["essay_id"]
             matches = [line for line in candidates if sid in line]
         if not matches and opened.get("card") is None:
             matches = [line for line in candidates if "card_present=false" in line]
-        assert matches, f"missing sequence.new confirm log for {opened.get('sequence_id')}"
+        assert matches, f"missing version.new save log for {opened.get('essay_id')}"
         _assert_sequence_log(opened, matches[-1])
     stage_line = next(
         line
         for line in log.splitlines()
-        if "essay.stage" in line and "phase=confirm" in line and f"essay_id={child}" in line
+        if "essay.stage" in line and "phase=save" in line and f"essay_id={child}" in line
     )
     assert "stored=true" in stage_line
     assert "card_present=false" in stage_line
@@ -340,7 +340,7 @@ def test_ac4_missing_registration_does_not_close_or_record_the_sequence_final(
     stage_line = next(
         line
         for line in log.splitlines()
-        if "essay.stage" in line and "phase=confirm" in line and f"essay_id={child}" in line
+        if "essay.stage" in line and "phase=save" in line and f"essay_id={child}" in line
     )
     assert "stored=true" not in stage_line
     assert "sha256=" in stage_line

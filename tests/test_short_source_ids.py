@@ -498,7 +498,7 @@ def test_recorded_lists_gain_the_fields_once(workspace) -> None:
     for brief in BRIEFS:
         seq = _mount_run(workspace, brief)
         path = work_dir(seq) / "sources.json"
-        committed_path = next((RUNS / brief).rglob("sequences/1/citation-list.json"))
+        committed_path = next((RUNS / brief).rglob("versions/1/citation-list.json"))
         committed = committed_path.read_text(encoding="utf-8")
         original = json.loads(committed)
         stripped = _strip_saved_fields(original)

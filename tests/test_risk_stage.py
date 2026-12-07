@@ -130,7 +130,7 @@ def test_stage7_no_change_with_the_waiting_card_does_not_save(workspace):
         )
         assert reply["stored"] is not True, reply
         assert reply["advanced"] is not True
-        assert reply.get("step") == "draft", reply
+        assert reply.get("step") == "preview", reply
         assert reply.get("card", {}).get("kind") == "confirm"
         assert reply.get("card", {}).get("stage") == "7"
         assert load_pointer(seq)["current"] == "7"
@@ -190,7 +190,7 @@ def test_copied_stage2_names_the_parent_look_before_confirm(workspace):
     )
     assert revised.get("stored") is not True, revised
     assert revised.get("card", {}).get("kind") == "confirm"
-    assert revised.get("step") == "draft"
+    assert revised.get("step") == "preview"
     assert PARENT_SENTENCE in _note(child, "2")
     assert "2" not in load_pointer(child)["saved"]
     saved_revise = essay_stage(child, "2", "save", **picked(revised))

@@ -45,7 +45,7 @@ def _module_name(brief: str) -> str:
 
 
 def _parse_ok_sources() -> list[dict[str, Any]]:
-    path = RUNS / "okavango-brief-v1/Essay-writer/PHIL5001HK/sequences/1/tracking/9.md"
+    path = RUNS / "okavango-brief-v1/Essay-writer/PHIL5001HK/versions/1/tracking/9.md"
     ref_text = (
         path.read_text("utf-8").rsplit("## Final look\n\n", 1)[1].split("\nReferences\n", 1)[1]
     )
@@ -81,7 +81,7 @@ def _parse_ok_sources() -> list[dict[str, Any]]:
 
 
 def _synth_sources() -> list[dict[str, Any]]:
-    path = RUNS / "synth-mark-brief-v1/Essay-writer/SYN6004AA/sequences/1/citation-list.json"
+    path = RUNS / "synth-mark-brief-v1/Essay-writer/SYN6004AA/versions/1/citation-list.json"
     return [dict(e) for e in json.loads(path.read_text("utf-8"))["entries"]]
 
 

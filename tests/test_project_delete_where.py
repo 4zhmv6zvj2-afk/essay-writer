@@ -115,7 +115,7 @@ def test_workspace_only_refuses_computer_paths(workspace):
 
 def test_local_and_both_need_named_paths(workspace):
     _seed()
-    for phase in ("draft", "confirm"):
+    for phase in ("preview", "save"):
         for choice in ("local", "both"):
             refused = essay_project_delete(MODULE, phase, where=choice)
             assert refused["ok"] is False

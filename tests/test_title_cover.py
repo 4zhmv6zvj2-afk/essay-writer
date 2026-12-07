@@ -71,7 +71,7 @@ def _kick(module: str) -> dict:
     draft = front_office_call("essay.version.new", args)
     assert draft["ok"] is True, draft
     assert "card" not in draft
-    args["step"] = "confirm"
+    args["step"] = "save"
     opened = front_office_call("essay.version.new", args)
     assert opened["ok"] is True, opened
     return opened

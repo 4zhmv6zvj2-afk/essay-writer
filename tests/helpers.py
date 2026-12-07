@@ -445,7 +445,7 @@ def recorded_marker_draft(brief: str) -> dict[str, object]:
             (long, "[@S6; @S2; @S3; @S4; @S5]"),
             *[(f"({c})", f"[@{s}]") for c, s in ok_items],
         ]
-        path = runs / brief / "Essay-writer/PHIL5001HK/sequences/1/tracking/9.md"
+        path = runs / brief / "Essay-writer/PHIL5001HK/versions/1/tracking/9.md"
         body = (
             path.read_text("utf-8").rsplit("## Final look\n\n", 1)[1].split("\nReferences\n", 1)[0]
         )
@@ -477,7 +477,7 @@ def recorded_marker_draft(brief: str) -> dict[str, object]:
     sy_pairs = [("(Dmitry Ivanov, 2020)", "[@S6]")]
     for n, y, s in sy_items:
         sy_pairs.extend([(f"({n}, {y})", f"[@{s}]"), (f"{n} ({y})", f"@{s}")])
-    path = runs / brief / "Essay-writer/SYN6004AA/sequences/1/tracking/5.md"
+    path = runs / brief / "Essay-writer/SYN6004AA/versions/1/tracking/5.md"
     body = path.read_text("utf-8").rsplit("## Final look\n\n", 1)[1].split("\nReferences\n", 1)[0]
     blocks = [b.strip() for b in re.split(r"\n\s*\n", body.strip()) if b.strip()]
     sections, heading, paragraphs = [], "", []

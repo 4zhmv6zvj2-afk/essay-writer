@@ -81,4 +81,4 @@ def test_host_catalog_keeps_stage_and_leftovers():
     files = [_HOST_FILE.sub("_", name) for name in names]
     assert len(files) == len(set(files))
     assert "essay_stage" in files
-    assert "essay_download_leftovers" in files
+    assert "essay_download_remaining" in files

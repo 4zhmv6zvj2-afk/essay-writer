@@ -191,7 +191,7 @@ def test_stage_confirm_digest_are_structured_and_leave_out_chat(workspace, monke
     rows = _events(workspace, sequence)
     door = [row for row in rows if row["tool"] == "essay.stage"]
     assert len(door) == 2
-    confirm = [row for row in door if row.get("phase") == "confirm"]
+    confirm = [row for row in door if row.get("phase") == "save"]
     assert len(confirm) == 1
     assert confirm[0].get("card_present") is False
     assert saved.get("card") is None

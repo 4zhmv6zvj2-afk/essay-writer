@@ -74,7 +74,7 @@ def _module(brief: str) -> str:
 
 
 def _recorded_list_path(brief: str) -> Path:
-    return RUNS / brief / "Essay-writer" / _module(brief) / "sequences" / "1" / "citation-list.json"
+    return RUNS / brief / "Essay-writer" / _module(brief) / "versions" / "1" / "citation-list.json"
 
 
 def _recorded_entries(brief: str) -> list[dict]:
@@ -165,7 +165,7 @@ def _ensure_notes_and_stage5_ready(workspace: Path, brief: str, seq: str) -> lis
 
 
 def _recorded_draft_body_and_refs(brief: str) -> tuple[str, list[str]]:
-    path = RUNS / brief / "Essay-writer" / _module(brief) / "sequences" / "1" / "tracking" / "5.md"
+    path = RUNS / brief / "Essay-writer" / _module(brief) / "versions" / "1" / "tracking" / "5.md"
     raw = path.read_text(encoding="utf-8")
     look = raw.split("## Final look\n\n", 1)[1]
     if "\nReferences\n" in look:
@@ -181,7 +181,7 @@ def _recorded_author_year_prose(brief: str) -> str:
     if brief == "synth-mark-brief-v1":
         body, _refs = _recorded_draft_body_and_refs(brief)
         return body
-    state_path = RUNS / brief / "Essay-writer" / _module(brief) / "sequences" / "1" / "state.json"
+    state_path = RUNS / brief / "Essay-writer" / _module(brief) / "versions" / "1" / "state.json"
     approved = json.loads(state_path.read_text(encoding="utf-8"))["approved_look"]
     return approved.split("\nReferences\n", 1)[0].strip()
 

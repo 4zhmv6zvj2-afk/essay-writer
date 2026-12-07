@@ -146,11 +146,11 @@ def _install_lookup(monkeypatch) -> None:
 def _confirm(seq: str, door, monkeypatch) -> dict:
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     store_confirmed_question(seq, "corridor capacity")
-    draft = door(seq, "corridor capacity", "draft")
+    draft = door(seq, "corridor capacity", "preview")
     assert draft["ok"] is True, draft
     assert draft["wrote"] is False
     saved = door(
-        seq, "corridor capacity", "confirm", previewFingerprint=card_digest_for(seq, "essay.search")
+        seq, "corridor capacity", "save", previewFingerprint=card_digest_for(seq, "essay.search")
     )
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True

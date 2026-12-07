@@ -73,18 +73,18 @@ def test_research_validate_word_and_local_shelf(workspace):
     shelf_draft = essay_shelf_put(seq, marker_pack(), "preview")
     assert shelf_draft["wrote"] is False
     assert (
-        shelf_draft["path"] == f"Essay-writer/{ESSAY}/versions/1/copy/{shelf_draft['pack_id']}.json"
+        shelf_draft["path"] == f"Essay-writer/{ESSAY}/versions/1/copy/{shelf_draft['copy_id']}.json"
     )
     assert not (workspace / "Essay-writer" / ESSAY / "copy").exists()
     shelf_done = essay_shelf_put(seq, marker_pack(), "save")
     assert shelf_done["stored"] is True
     assert shelf_done["path"] == shelf_draft["path"]
-    other = essay_shelf_get(OTHER, shelf_done["pack_id"], "preview")
+    other = essay_shelf_get(OTHER, shelf_done["copy_id"], "preview")
     assert other["ok"] is False
-    label = essay_shelf_get(seq, shelf_done["pack_id"], "preview")
-    assert "pack" not in label
-    full = essay_shelf_get(seq, shelf_done["pack_id"], "save")
-    assert full["pack"]["title"] == pack()["title"]
+    label = essay_shelf_get(seq, shelf_done["copy_id"], "preview")
+    assert "draft" not in label
+    full = essay_shelf_get(seq, shelf_done["copy_id"], "save")
+    assert full["draft"]["title"] == pack()["title"]
 
 
 def test_research_pack_on_confirm_with_fixture_lookup(workspace, monkeypatch):

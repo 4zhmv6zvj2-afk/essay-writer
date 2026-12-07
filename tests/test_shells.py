@@ -45,7 +45,7 @@ def test_both_shells_hold_the_writer_handlers():
     assert grok_bot["entry"]["command"] == "essay-writer"
     assert grok_bot["entry"]["args"] == []
     assert grok_bot["entry"]["source"] == "placeholders/mcp.config.json"
-    assert "Do not keep a second copy of a door." in grok_bot["briefing"]
+    assert "Do not keep a second copy of a tool." in grok_bot["briefing"]
     assert grok_bot["briefing"] is INSTRUCTIONS
     assert "You are Grok Bot, the front office." in INSTRUCTIONS
 

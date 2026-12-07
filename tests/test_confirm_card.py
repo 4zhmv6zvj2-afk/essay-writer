@@ -41,7 +41,7 @@ def test_a_stage_draft_is_a_card_and_typed_words_do_not_save(workspace):
     assert card["digest"] == draft["digest"]
     assert card["text"]
     assert card["actions"] == [
-        {"id": "confirm", "label": "Confirm"},
+        {"id": "save", "label": "Confirm"},
         {"id": "not_yet", "label": "Not yet"},
     ]
     assert "Say yes" not in draft["next"]

@@ -140,16 +140,16 @@ def test_ac1_room_agent_confirms_with_draft_fields(workspace):
     assert "1" in load_pointer(seq)["saved"]
 
     assert ROOM_CONFIRM_PATH in INSTRUCTIONS
-    assert "Do not invent a digest." in ROOM_CONFIRM_PATH
+    assert "Do not invent a fingerprint." in ROOM_CONFIRM_PATH
     assert STAGE7_AFTER_ANSWERS in INSTRUCTIONS
     assert ROOM_CONFIRM_PATH not in stage_tool_description()
     assert STAGE7_AFTER_ANSWERS not in stage_tool_description()
     door = next(item["description"] for item in DOORS if item["tool"] == "essay.stage")
     assert "previewFingerprint" in door
-    assert "Do not invent a digest." not in door
+    assert "Do not invent a fingerprint." not in door
     sheet = (REPO / "docs" / "templates" / "bot.md").read_text(encoding="utf-8")
     assert "unable to tap the Confirm card" in sheet
-    assert "Do not invent a digest." in sheet
+    assert "Do not invent a fingerprint." in sheet
     assert "Press Confirm for Stage N" in sheet
 
 

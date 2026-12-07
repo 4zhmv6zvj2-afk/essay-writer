@@ -67,7 +67,7 @@ def _confirm(monkeypatch, documents, *, mounted: bool) -> tuple[str, dict]:
     else:
         monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", "open")
     _brief()
-    seq = _kick()["sequence_id"]
+    seq = _kick()["essay_id"]
     assert remember_registration(seq, NUMBER) == NUMBER
     state = load_state(seq)
     state["saved_pack"] = _pack(seq)
@@ -167,7 +167,7 @@ def test_a_missing_copied_final_is_not_written_again(workspace, monkeypatch, tmp
     final = _stamp(_sequence_final(seq))
     copied.unlink()
     _forbid_rewrite(monkeypatch)
-    for phase in ("draft", "confirm"):
+    for phase in ("preview", "save"):
         visit = essay_stage(seq, "10", phase, "A later visit.")
         _says_missing(visit)
         assert not copied.exists()

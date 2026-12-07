@@ -317,7 +317,7 @@ def test_ac7_briefing_follows_the_pointer_and_the_record():
     bot = (REPO / "docs" / "templates" / "bot.md").read_text(encoding="utf-8")
     workflow = (REPO / "docs" / "workflow.md").read_text(encoding="utf-8")
     for text in (INSTRUCTIONS, bot, workflow):
-        assert "Essay Bot may only show the Confirm card the door returned" in text
+        assert "Essay Bot may only show the Confirm card the tool returned" in text
         assert "does not pick the next stage itself" in text
         assert "latest tool result" in text or "card the tool returned" in text
         assert "registration number" in text

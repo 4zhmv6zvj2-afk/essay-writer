@@ -51,9 +51,9 @@ STORED_NEXT = (
     "I have stored that answer beside the brief. This stage still needs one sentence of your own."
 )
 HOST_ASK = (
-    "When the student answers a format or question gap, call the current stage draft "
+    "When the student answers a format or question gap, call the current stage preview "
     "with formatAnswer or questionAnswer and omit look. That call stores the answer, "
-    "returns no card, and does not advance. Do not send confirm for that reply."
+    "returns no card, and does not advance. Do not send save for that reply."
 )
 CLAUSE = " formatAnswer or questionAnswer stores the answer and does not advance."
 SECTIONS = [
@@ -527,7 +527,7 @@ def test_the_stage_description_names_the_stored_answer(case_id):
     assert "The file stays." in description
     assert "A kept paper with a critical note is not gathered again." in description
     assert "from the stage rules" in description
-    assert "A changed look needs a fresh draft." in description
+    assert "A changed look needs a fresh preview." in description
     assert FO_STAGES_ROLL_FORWARD in description
     assert len(description) < 1200
     assert stage_tool_description() == description

@@ -71,7 +71,7 @@ def test_ac1_confirm_is_a_clickable_card_and_typed_yes_saves(workspace):
     assert card["stage"] == "1"
     assert card["digest"] == draft["digest"]
     assert card["actions"] == [
-        {"id": "confirm", "label": "Confirm"},
+        {"id": "save", "label": "Confirm"},
         {"id": "not_yet", "label": "Not yet"},
     ]
     assert draft["stored"] is False
@@ -236,10 +236,10 @@ def test_ac3_build_covered_shared_confirm_handlers(workspace):
         "look": look,
     }
     spoken = front_office_call("essay.stage", arguments)
-    direct = HANDLERS["essay.stage"](seq, "1", "draft", look)
+    direct = HANDLERS["essay.stage"](seq, "1", "preview", look)
     assert spoken["card"]["kind"] == "confirm"
     assert spoken["card"]["digest"] == direct["digest"]
-    assert spoken["card"]["actions"][0]["id"] == "confirm"
+    assert spoken["card"]["actions"][0]["id"] == "save"
     refused = front_office_call(
         "essay.stage",
         {

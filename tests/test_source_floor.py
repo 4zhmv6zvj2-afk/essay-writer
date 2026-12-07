@@ -498,7 +498,7 @@ def test_the_live_ask_uses_the_shell_field(workspace, monkeypatch):
     draft = cursor_shell()["handlers"]["essay.search"](
         seq,
         "unrelated caller topic",
-        "draft",
+        "preview",
         smallerQuestions=smaller,
     )
     assert draft["ok"] is True, draft
@@ -512,7 +512,7 @@ def test_the_live_ask_uses_the_shell_field(workspace, monkeypatch):
     saved = shared()["handlers"]["essay.search"](
         seq,
         "unrelated caller topic",
-        "confirm",
+        "save",
         previewFingerprint=draft["previewFingerprint"],
     )
     assert saved["ok"] is True, saved

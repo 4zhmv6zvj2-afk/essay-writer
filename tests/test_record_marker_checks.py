@@ -66,7 +66,7 @@ def _gate_map(report: dict) -> dict[str, dict]:
 
 
 def _entries_for(brief: str) -> list[dict]:
-    path = next((RUNS / brief).rglob("sequences/1/citation-list.json"))
+    path = next((RUNS / brief).rglob("versions/1/citation-list.json"))
     return [dict(entry) for entry in json.loads(path.read_text(encoding="utf-8"))["entries"]]
 
 

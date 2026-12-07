@@ -4427,10 +4427,10 @@
     ],
     "stopped": false,
     "stop_reason": null,
-    "download_list": "Essay-writer/PHIL5001HK/sequences/1/output/download-list.docx",
+    "download_list": "Essay-writer/PHIL5001HK/versions/1/output/download-list.docx",
     "annotation": null,
     "annotation_chat": null,
-    "papers_zip": "Essay-writer/PHIL5001HK/sequences/1/output/papers.zip"
+    "papers_zip": "Essay-writer/PHIL5001HK/versions/1/output/papers.zip"
   },
   "abstract_files": [
     {

@@ -117,10 +117,10 @@ def test_false_and_stale_pass_cannot_unlock_the_submit_file(workspace):
     assert bare["unlocked"] is False
     assert bare["reason"] == "missing"
     assert eqr_verdict(seq, "9") is None
-    preview = _word(seq, "draft")
+    preview = _word(seq, "preview")
     assert preview["wrote"] is False
     assert preview["eqr"] != "PASS"
-    blocked = _word(seq, "confirm")
+    blocked = _word(seq, "save")
     assert blocked["ok"] is False
     assert blocked["wrote"] is False
     assert blocked["refused"] == "eqr"
@@ -139,12 +139,12 @@ def test_false_and_stale_pass_cannot_unlock_the_submit_file(workspace):
     assert fresh["reason"] == "pass"
     assert eqr_verdict(seq, "9") == "PASS"
     assert final_review(seq) == (None, "PASS")
-    written = _word(seq, "confirm")
+    written = _word(seq, "save")
     assert written["wrote"] is True, written
     after_write = submit_pass_unlocked(seq)
     assert after_write["unlocked"] is False
     assert after_write["reason"] == "stale"
-    assert _word(seq, "confirm")["wrote"] is False
+    assert _word(seq, "save")["wrote"] is False
 
     state = load_state(seq)
     state["eqr"]["9"]["submit_sha256"] = ""
@@ -154,7 +154,7 @@ def test_false_and_stale_pass_cannot_unlock_the_submit_file(workspace):
     assert false_pass["unlocked"] is False
     assert false_pass["reason"] == "false"
     assert eqr_verdict(seq, "9") is None
-    assert _word(seq, "confirm")["submit_pass"] == "false"
+    assert _word(seq, "save")["submit_pass"] == "false"
     assert final_review(seq)[1] != "PASS"
 
 

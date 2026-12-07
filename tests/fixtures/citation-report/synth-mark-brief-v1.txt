@@ -86,11 +86,7 @@ file	Essay-writer/SYN6004AA/brief.md
 opened	yes
 sightings	none
 
-file	Essay-writer/SYN6004AA/sequences/1/dig-card.md
-opened	yes
-sightings	none
-
-file	Essay-writer/SYN6004AA/sequences/1/output/annotation.docx
+file	Essay-writer/SYN6004AA/versions/1/output/annotation.docx
 opened	yes
 sightings	none
 references-alphabetical	absent
@@ -101,7 +97,7 @@ file-fingerprint	53cd1685641641afcf6ecd8dbed826cc9dc83bc7cbf5d684c7fe932fd02f8b5
 stored-review-fingerprint	absent
 fingerprint-match	no
 
-file	Essay-writer/SYN6004AA/sequences/1/output/download-list.docx
+file	Essay-writer/SYN6004AA/versions/1/output/download-list.docx
 opened	yes
 sightings	none
 references-alphabetical	absent
@@ -112,7 +108,7 @@ file-fingerprint	495e99a266afe124bcf6e7c1271db048f69a37ad2a39a1c10870bdbd6114bb5
 stored-review-fingerprint	absent
 fingerprint-match	no
 
-file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s10479-020-03640-6-2.docx
+file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1007-s10479-020-03640-6-2.docx
 opened	yes
 sightings	none
 references-alphabetical	absent
@@ -123,7 +119,7 @@ file-fingerprint	0a283a9046c65d82f56a387159f06cf5860a5d8e38344eaf687b546f890c882
 stored-review-fingerprint	absent
 fingerprint-match	no
 
-file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s10479-020-03640-6.docx
+file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1007-s10479-020-03640-6.docx
 opened	yes
 sightings	none
 references-alphabetical	absent
@@ -134,22 +130,11 @@ file-fingerprint	f9acdb6e8156049837e857d87289a2f6d01350ee1552552452e854a7415cb1c
 stored-review-fingerprint	absent
 fingerprint-match	no
 
-file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s10479-020-03640-6.md
+file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1007-s10479-020-03640-6.md
 opened	yes
 sightings	none
 
-file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s11573-022-01117-5-2.docx
-opened	yes
-sightings	none
-references-alphabetical	absent
-same-author-same-year-lacks-letter	absent
-citation-without-entry	none
-entry-without-citation	absent
-file-fingerprint	e5dc4e2b36d25bd6ac09646409dcd3cdc9549db188de3f10455443654664d2b5
-stored-review-fingerprint	absent
-fingerprint-match	no
-
-file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s11573-022-01117-5.docx
+file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1007-s11573-022-01117-5-2.docx
 opened	yes
 sightings	none
 references-alphabetical	absent
@@ -160,11 +145,22 @@ file-fingerprint	e5dc4e2b36d25bd6ac09646409dcd3cdc9549db188de3f10455443654664d2b
 stored-review-fingerprint	absent
 fingerprint-match	no
 
-file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s11573-022-01117-5.md
+file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1007-s11573-022-01117-5.docx
+opened	yes
+sightings	none
+references-alphabetical	absent
+same-author-same-year-lacks-letter	absent
+citation-without-entry	none
+entry-without-citation	absent
+file-fingerprint	e5dc4e2b36d25bd6ac09646409dcd3cdc9549db188de3f10455443654664d2b5
+stored-review-fingerprint	absent
+fingerprint-match	no
+
+file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1007-s11573-022-01117-5.md
 opened	yes
 sightings	none
 
-file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s12063-026-00596-x-2.docx
+file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1007-s12063-026-00596-x-2.docx
 opened	yes
 sightings	none
 references-alphabetical	absent
@@ -175,7 +171,7 @@ file-fingerprint	18b758e405655784ce3e5dec51a53f530bf81561ce973093d0b4ead105767a5
 stored-review-fingerprint	absent
 fingerprint-match	no
 
-file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s12063-026-00596-x.docx
+file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1007-s12063-026-00596-x.docx
 opened	yes
 sightings	none
 references-alphabetical	absent
@@ -186,22 +182,11 @@ file-fingerprint	4d07c04b4794ae5916afaf23832df39bd0d6ad9eaf72669070e1c1e3b05cb6c
 stored-review-fingerprint	absent
 fingerprint-match	no
 
-file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1007-s12063-026-00596-x.md
+file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1007-s12063-026-00596-x.md
 opened	yes
 sightings	none
 
-file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1371-journal.pone.0147502-2.docx
-opened	yes
-sightings	none
-references-alphabetical	absent
-same-author-same-year-lacks-letter	absent
-citation-without-entry	none
-entry-without-citation	absent
-file-fingerprint	8cfd26d346b8af74f34c8f3923067749cec32a87f0005a26b539301e7c9ed6c8
-stored-review-fingerprint	absent
-fingerprint-match	no
-
-file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1371-journal.pone.0147502.docx
+file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1371-journal.pone.0147502-2.docx
 opened	yes
 sightings	none
 references-alphabetical	absent
@@ -212,11 +197,22 @@ file-fingerprint	8cfd26d346b8af74f34c8f3923067749cec32a87f0005a26b539301e7c9ed6c
 stored-review-fingerprint	absent
 fingerprint-match	no
 
-file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.1371-journal.pone.0147502.md
+file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1371-journal.pone.0147502.docx
+opened	yes
+sightings	none
+references-alphabetical	absent
+same-author-same-year-lacks-letter	absent
+citation-without-entry	none
+entry-without-citation	absent
+file-fingerprint	8cfd26d346b8af74f34c8f3923067749cec32a87f0005a26b539301e7c9ed6c8
+stored-review-fingerprint	absent
+fingerprint-match	no
+
+file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1371-journal.pone.0147502.md
 opened	yes
 sightings	none
 
-file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.3390-su11041137-2.docx
+file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.3390-su11041137-2.docx
 opened	yes
 sightings	none
 references-alphabetical	absent
@@ -227,7 +223,7 @@ file-fingerprint	5a9d9c6819ebd74f78d144396955e518fc569cee6f1d1546a61fc52709c8b80
 stored-review-fingerprint	absent
 fingerprint-match	no
 
-file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.3390-su11041137.docx
+file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.3390-su11041137.docx
 opened	yes
 sightings	none
 references-alphabetical	absent
@@ -238,22 +234,11 @@ file-fingerprint	5a9d9c6819ebd74f78d144396955e518fc569cee6f1d1546a61fc52709c8b80
 stored-review-fingerprint	absent
 fingerprint-match	no
 
-file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.3390-su11041137.md
+file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.3390-su11041137.md
 opened	yes
 sightings	none
 
-file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.3390-su14020818-2.docx
-opened	yes
-sightings	none
-references-alphabetical	absent
-same-author-same-year-lacks-letter	absent
-citation-without-entry	none
-entry-without-citation	absent
-file-fingerprint	9e0e2f5c978aaf01d64fad32f884da7b157ca9b3492577cd7bb950257da72a26
-stored-review-fingerprint	absent
-fingerprint-match	no
-
-file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.3390-su14020818.docx
+file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.3390-su14020818-2.docx
 opened	yes
 sightings	none
 references-alphabetical	absent
@@ -264,11 +249,22 @@ file-fingerprint	9e0e2f5c978aaf01d64fad32f884da7b157ca9b3492577cd7bb950257da72a2
 stored-review-fingerprint	absent
 fingerprint-match	no
 
-file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.3390-su14020818.md
+file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.3390-su14020818.docx
+opened	yes
+sightings	none
+references-alphabetical	absent
+same-author-same-year-lacks-letter	absent
+citation-without-entry	none
+entry-without-citation	absent
+file-fingerprint	9e0e2f5c978aaf01d64fad32f884da7b157ca9b3492577cd7bb950257da72a26
+stored-review-fingerprint	absent
+fingerprint-match	no
+
+file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.3390-su14020818.md
 opened	yes
 sightings	none
 
-file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.55094-hoec.1.1.05-2.docx
+file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.55094-hoec.1.1.05-2.docx
 opened	yes
 sightings	none
 references-alphabetical	absent
@@ -279,7 +275,7 @@ file-fingerprint	465b7c888c1af2199fd28c3362031b53b11fa2aee0d7d77cd1ac16d338936a5
 stored-review-fingerprint	absent
 fingerprint-match	no
 
-file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.55094-hoec.1.1.05.docx
+file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.55094-hoec.1.1.05.docx
 opened	yes
 sightings	none
 references-alphabetical	absent
@@ -290,39 +286,43 @@ file-fingerprint	9272498388d2c734c57832bf1268f21b38261406913b8b64470e996406053ab
 stored-review-fingerprint	absent
 fingerprint-match	no
 
-file	Essay-writer/SYN6004AA/sequences/1/output/reviews/doi-10.55094-hoec.1.1.05.md
+file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.55094-hoec.1.1.05.md
 opened	yes
 sightings	none
 
-file	Essay-writer/SYN6004AA/sequences/1/tracking/1.md
+file	Essay-writer/SYN6004AA/versions/1/search-results.md
 opened	yes
 sightings	none
 
-file	Essay-writer/SYN6004AA/sequences/1/tracking/2.md
+file	Essay-writer/SYN6004AA/versions/1/tracking/1.md
 opened	yes
 sightings	none
 
-file	Essay-writer/SYN6004AA/sequences/1/tracking/3.md
+file	Essay-writer/SYN6004AA/versions/1/tracking/2.md
 opened	yes
 sightings	none
 
-file	Essay-writer/SYN6004AA/sequences/1/tracking/4a.md
+file	Essay-writer/SYN6004AA/versions/1/tracking/3.md
 opened	yes
 sightings	none
 
-file	Essay-writer/SYN6004AA/sequences/1/tracking/4b.md
+file	Essay-writer/SYN6004AA/versions/1/tracking/4a.md
 opened	yes
 sightings	none
 
-file	Essay-writer/SYN6004AA/sequences/1/tracking/5.md
+file	Essay-writer/SYN6004AA/versions/1/tracking/4b.md
 opened	yes
 sightings	none
 
-file	Essay-writer/SYN6004AA/sequences/1/tracking/6.md
+file	Essay-writer/SYN6004AA/versions/1/tracking/5.md
 opened	yes
 sightings	none
 
-file	Essay-writer/SYN6004AA/sequences/1/tracking/7.md
+file	Essay-writer/SYN6004AA/versions/1/tracking/6.md
+opened	yes
+sightings	none
+
+file	Essay-writer/SYN6004AA/versions/1/tracking/7.md
 opened	yes
 sightings	none
 
@@ -330,11 +330,11 @@ file	error.txt
 opened	yes
 sightings	none
 
-file	run-log.txt
+file	loose/brief.md
 opened	yes
 sightings	none
 
-file	unassigned/brief.md
+file	run-log.txt
 opened	yes
 sightings	none
 
