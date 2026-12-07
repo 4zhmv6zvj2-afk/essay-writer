@@ -1,4 +1,4 @@
-"""One core. Cursor and Grok Bot call the same doors. No second catalogue."""
+"""One core. Cursor and Essay Bot call the same doors. No second catalogue."""
 
 import ast
 import json
@@ -47,7 +47,8 @@ def test_both_shells_hold_the_writer_handlers():
     assert grok_bot["entry"]["source"] == "placeholders/mcp.config.json"
     assert "Do not keep a second copy of a tool." in grok_bot["briefing"]
     assert grok_bot["briefing"] is INSTRUCTIONS
-    assert "You are Grok Bot, the front office." in INSTRUCTIONS
+    assert "You are Essay Bot." in INSTRUCTIONS
+    assert "When you speak to the student, say the chat." in INSTRUCTIONS
 
 
 def test_writer_doors_match_the_handler_map_and_exclude_the_reviewer():

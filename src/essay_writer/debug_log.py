@@ -1,6 +1,6 @@
 """Opt-in run log for the shells.
 
-Grok Bot, Cursor, and Grok Build read this file when they diagnose a run.
+Essay Bot, Cursor, and Grok Build read this file when they diagnose a run.
 Students do not. The door reply does not mention it, and Word does not
 contain it. It stays off until ESSAY_WRITER_DEBUG is set or the setup
 record has debug true. A cloud-computer where does not turn it on.

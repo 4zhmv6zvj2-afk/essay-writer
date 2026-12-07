@@ -124,7 +124,7 @@ def answers_mean_skip(answers: str | None) -> bool:
 
 
 def note_questions(essay_id: str) -> dict[str, Any]:
-    """Grok Bot has read the stage 6 draft and asked. No edit yet."""
+    """Essay Bot has read the stage 6 draft and asked. No edit yet."""
     record = load_stage7(essay_id)
     record["asked"] = True
     record["questions"] = questions_for(essay_id)

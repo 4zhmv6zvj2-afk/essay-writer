@@ -1,6 +1,6 @@
 """Words a student may hear or read in Word.
 
-Chat keeps ordinary English, including Confirm, Cursor, Grok Build, and
+Chat keeps ordinary English, including Confirm, Cursor, Grok Build, Essay Bot, and
 Grok Bot. It still drops internal labels. Word drops builder labels and
 invent guidance. Ordinary English such as pack, house, and door stays.
 A lenient note keeps ordinary English and the academic verb confirm.
@@ -19,7 +19,7 @@ _KEEP = re.compile(
 )
 
 # Chat only. Ordinary English stays, including confirm, dig as a verb,
-# Cursor, Grok Build, and Grok Bot. Capital pass/go tokens stay capitals-only.
+# Cursor, Grok Build, Essay Bot, and Grok Bot. Capital pass/go tokens stay capitals-only.
 _CHAT_SWAPS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bdig card\b", re.IGNORECASE), "source card"),
     (re.compile(r"SuperGrok", re.IGNORECASE), ""),
@@ -38,6 +38,7 @@ _WORD_SWAPS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"SuperGrok", re.IGNORECASE), ""),
     (re.compile(r"Grok Build", re.IGNORECASE), ""),
     (re.compile(r"Grok Bot", re.IGNORECASE), ""),
+    (re.compile(r"(?<!Documents[/\\])\bEssay Bot\b", re.IGNORECASE), ""),
     (re.compile(r"\bfront office\b", re.IGNORECASE), ""),
     (re.compile(r"\bmid office\b", re.IGNORECASE), ""),
     (re.compile(r"\bfront-office\b", re.IGNORECASE), ""),
@@ -59,6 +60,7 @@ _INVENT_TOKEN = re.compile(r"invent-forbid", re.IGNORECASE)
 _EQR_WORD = re.compile(r"\bEQR\b")
 _GROK_BUILD = re.compile(r"Grok Build", re.IGNORECASE)
 _GROK_BOT = re.compile(r"Grok Bot", re.IGNORECASE)
+_ESSAY_BOT = re.compile(r"(?<!Documents[/\\])\bEssay Bot\b", re.IGNORECASE)
 _SUPER = re.compile(r"SuperGrok", re.IGNORECASE)
 _CONFIRM_SLANG = re.compile(r"\bConfirm\b")
 _OFFICE_LABEL = re.compile(r"\b(?:mid|front)[-\s]office\b", re.IGNORECASE)
@@ -139,6 +141,7 @@ def strip_word_labels(text: str) -> str:
     text = _EQR_WORD.sub("independent review", text)
     text = _GROK_BUILD.sub("", text)
     text = _GROK_BOT.sub("", text)
+    text = _ESSAY_BOT.sub("", text)
     text = _SUPER.sub("", text)
     text = _CONFIRM_SLANG.sub("approve", text)
     text = _OFFICE_LABEL.sub("", text)
@@ -152,7 +155,7 @@ def _tidy(text: str) -> str:
     return text.strip()
 
 
-_CHAT_PLACE = "Grok Bot chat delivery"
+_CHAT_PLACE = "the chat"
 _CHAT_PLACE_TOKEN = "\x01chatplace\x01"
 _CONFIRM_CARD = "Confirm card"
 _CONFIRM_CARD_TOKEN = "\x01confirmcard\x01"
@@ -261,7 +264,7 @@ def for_word(text: str) -> str:
 
     Ordinary English such as pack, house, and door stays. This does not
     call say(). Tool ids and search-results file names are dropped here, outside
-    a quotation. Grok Build and Grok Bot are dropped here.
+    a quotation. Grok Build, Grok Bot, and bare Essay Bot are dropped here.
     """
     if not isinstance(text, str) or not text:
         return text

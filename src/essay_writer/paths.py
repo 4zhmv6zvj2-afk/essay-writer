@@ -450,7 +450,7 @@ def write_last_saved(module: str, number: int) -> None:
 def sequence_write_error(value: object) -> str | None:
     """Research, validation, revise, Word, and the shelf write only on a real sequence.
 
-    The reply is for Grok Bot to say to the user. A bare module code writes nothing.
+    The reply is for Essay Bot to say to the user. A bare module code writes nothing.
     """
     if not isinstance(value, str):
         return "I can't find that sequence. Start a new one with essay.version.new?"

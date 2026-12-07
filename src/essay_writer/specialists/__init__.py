@@ -1,6 +1,6 @@
 """Four specialists. A stage calls one of these. It does not keep a second copy.
 
-Grok Bot speaks to the client. Writer drafts and writes Word. Researcher
+Essay Bot speaks to the client. Writer drafts and writes Word. Researcher
 gathers and annotates. Independent review reviews. The spine decides which one a stage calls.
 """
 

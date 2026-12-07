@@ -422,5 +422,5 @@ def stored_review_word_hashes(folder: Path) -> set[str]:
 # Operator briefing. The stage prompt is REVIEW_PROMPT. This tail is not that prompt.
 REVIEW_INSTRUCTIONS = (
     REVIEW_PROMPT
-    + "\nGrok Bot may relay your verdict to the user. Grok Build does not own this chat."
+    + "\nEssay Bot may relay your verdict to the user. Grok Build does not own this chat."
 )
