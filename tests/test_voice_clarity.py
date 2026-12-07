@@ -48,7 +48,7 @@ def test_ac1_plain_words_bullet_on_stages_5_to_8_and_the_diary():
     assert PLAIN_WORDS in stage_settings("5", "diary")["rules"]
     assert PLAIN_WORDS in stage_settings("8", "diary")["rules"]
     # Stages that are not draft or edit paths keep their own row.
-    for stage in ("1", "2", "3", "4a", "4b", "9", "10"):
+    for stage in ("1", "2", "3", "annotated-bibliography", "critical-review", "9", "10"):
         assert PLAIN_WORDS not in stage_settings(stage)["rules"]
 
 

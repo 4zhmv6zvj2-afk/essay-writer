@@ -72,7 +72,7 @@ def test_ac1_start_tip_on_cursor_cli_kickoff(workspace, monkeypatch):
         },
     )
     seq = open_sequence()
-    run = start_stage_mid(seq, "4a")
+    run = start_stage_mid(seq, "annotated-bibliography")
     assert run["started"] is True
     assert run["status"] == [start_sentence("gathering", seq)]
     assert QUESTION.casefold() in run["status"][0].casefold() or seq in run["status"][0]
@@ -85,20 +85,20 @@ def test_ac2_mid_tips_only_when_mid_path_signals(workspace):
     seq = open_sequence()
     tipped = reply_status(
         "essay.stage",
-        {"essay_id": seq, "stage": "4b", "step": "preview", "look": LOOK},
+        {"essay_id": seq, "stage": "critical-review", "step": "preview", "look": LOOK},
         {"ok": True, "essay_id": seq, "mid_phases": ["open_full"]},
     )
     assert any("opens in full" in line for line in tipped)
     invented = reply_status(
         "essay.stage",
-        {"essay_id": seq, "stage": "4a", "step": "preview", "look": LOOK},
+        {"essay_id": seq, "stage": "annotated-bibliography", "step": "preview", "look": LOOK},
         {"ok": True, "essay_id": seq},
     )
     assert invented == []
     reset_status()
     quiet = reply_status(
         "essay.stage",
-        {"essay_id": seq, "stage": "4b", "step": "save", "look": LOOK},
+        {"essay_id": seq, "stage": "critical-review", "step": "save", "look": LOOK},
         {"ok": True, "stored": True, "essay_id": seq},
     )
     assert not any("written a note" in line for line in quiet)
@@ -130,7 +130,7 @@ def test_ac4_early_exit_surfaces_exit_reason_to_fo_and_logs(workspace, monkeypat
         "essay_writer.stage_start.spawn_agent",
         lambda command: {"started": False, "reason": "agent-cli-missing", "command": list(command)},
     )
-    missed = start_stage_mid(seq, "4a")
+    missed = start_stage_mid(seq, "annotated-bibliography")
     assert missed["started"] is False
     assert missed["status"]
     assert "Cursor" in missed["status"][0]
@@ -166,7 +166,7 @@ def test_ac4_early_exit_surfaces_exit_reason_to_fo_and_logs(workspace, monkeypat
     plant_gathered_source(seq)
     door = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "4a", "step": "preview", "look": LOOK},
+        {"essay_id": seq, "stage": "annotated-bibliography", "step": "preview", "look": LOOK},
     )
     assert door["ok"] is True
     assert door.get("status")
@@ -187,7 +187,7 @@ def test_ac4_early_exit_surfaces_exit_reason_to_fo_and_logs(workspace, monkeypat
             "proc": type("P", (), {"wait": lambda self: 2})(),
         },
     )
-    failed = start_stage_mid(seq, "4b")
+    failed = start_stage_mid(seq, "critical-review")
     assert failed["started"] is True
     join_mid_readers()
     inbox = student_inbox(seq)
@@ -206,7 +206,7 @@ def test_ac4_early_exit_surfaces_exit_reason_to_fo_and_logs(workspace, monkeypat
             "proc": type("P", (), {"wait": lambda self: 1})(),
         },
     )
-    grok_run = start_stage_mid(seq, "4b")
+    grok_run = start_stage_mid(seq, "critical-review")
     assert grok_run["shell"] == "grok"
     join_mid_readers()
     assert any("stopped before it finished" in line.casefold() for line in student_inbox(seq))

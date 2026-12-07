@@ -109,7 +109,18 @@ def _brief() -> None:
 def _park_stage10(seq: str) -> None:
     pointer = load_pointer(seq)
     pointer["current"] = "10"
-    pointer["saved"] = ["1", "2", "3", "4a", "4b", "5", "6", "7", "8", "9"]
+    pointer["saved"] = [
+        "1",
+        "2",
+        "3",
+        "annotated-bibliography",
+        "critical-review",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+    ]
     pointer["closed"] = False
     pointer["chain_armed"] = False
     pointer["waiting_stage"] = None
@@ -129,7 +140,18 @@ def _plant_stage10_pack(seq: str, pack: dict) -> None:
 
 def _advance_to_stage10(seq: str) -> None:
     plant_gathered_source(seq)
-    for stage in ("1", "2", "3", "4a", "4b", "5", "6", "7", "8", "9"):
+    for stage in (
+        "1",
+        "2",
+        "3",
+        "annotated-bibliography",
+        "critical-review",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+    ):
         # Stage 7 "all fine" opens Confirm. The confirm call must not send it again.
         sentence = f"{LOOK} This sentence belongs to stage {stage}."
         if stage == "7":
@@ -269,12 +291,12 @@ def test_ac4_stage4a_confirm_refuses_surname_stub(workspace, monkeypatch, tmp_pa
         saved = essay_stage(seq, stage, "save", LOOK, **picked(draft))
         assert saved["stored"] is True, saved
 
-    draft4a = essay_stage(seq, "4a", "preview", LOOK)
+    draft4a = essay_stage(seq, "annotated-bibliography", "preview", LOOK)
     assert draft4a["ok"] is True, draft4a
-    refused = essay_stage(seq, "4a", "save", LOOK, **picked(draft4a))
+    refused = essay_stage(seq, "annotated-bibliography", "save", LOOK, **picked(draft4a))
     assert refused["ok"] is False, refused
     assert refused["refused"] == "annotation-prose"
-    assert load_pointer(seq)["current"] == "4a"
+    assert load_pointer(seq)["current"] == "annotated-bibliography"
     assert not _annotation_path(workspace, seq).exists()
 
 
@@ -322,8 +344,8 @@ def test_ac5_stage4a_confirm_ships_annotation_docx(workspace, monkeypatch, tmp_p
         saved = essay_stage(seq, stage, "save", LOOK, **picked(draft))
         assert saved["stored"] is True, saved
 
-    draft4a = essay_stage(seq, "4a", "preview", LOOK)
-    saved4a = essay_stage(seq, "4a", "save", LOOK, **picked(draft4a))
+    draft4a = essay_stage(seq, "annotated-bibliography", "preview", LOOK)
+    saved4a = essay_stage(seq, "annotated-bibliography", "save", LOOK, **picked(draft4a))
     assert saved4a["ok"] is True, saved4a
     assert saved4a["stored"] is True, saved4a
     path = _annotation_path(workspace, seq)

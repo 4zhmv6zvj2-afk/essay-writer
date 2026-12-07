@@ -177,7 +177,7 @@ def _watch(monkeypatch):
     monkeypatch.setattr("essay_writer.stage_start.start_stage_mid", fake)
     monkeypatch.setattr(
         "essay_writer.stage_start.start_4a_research",
-        lambda essay_id, launch=None: fake(essay_id, "4a", launch),
+        lambda essay_id, launch=None: fake(essay_id, "annotated-bibliography", launch),
     )
     return calls
 
@@ -248,7 +248,12 @@ def test_ac2_stages_1_to_3_rerun_from_the_first_card(workspace):
     _write_pointer(
         MODULE,
         1,
-        {"current": "4a", "saved": ["1", "2", "3"], "files": {}, "closed": False},
+        {
+            "current": "annotated-bibliography",
+            "saved": ["1", "2", "3"],
+            "files": {},
+            "closed": False,
+        },
     )
     for stage in ("1", "2", "3"):
         note = sequence_dir(MODULE, 1) / "tracking" / f"{stage}.md"
@@ -284,7 +289,9 @@ def test_ac3_drop_unlists_the_pdf_and_keeps_the_file(workspace, monkeypatch, tmp
     parent_list = (sequence_dir(MODULE, 1) / "download-run.json").read_bytes()
     opened = _open(MODULE, parent)
     child = opened["version_id"]
-    dropped = essay_stage(child, "4a", paperChoice={"paper": KEEPER_DOI, "choice": "drop"})
+    dropped = essay_stage(
+        child, "annotated-bibliography", paperChoice={"paper": KEEPER_DOI, "choice": "drop"}
+    )
     assert dropped["ok"] is True, dropped
     assert dropped["unlisted"] is True
     assert dropped["file_kept"] is True
@@ -327,23 +334,32 @@ def test_ac5_stage_4a_researches_before_keep_drop_replace(workspace, monkeypatch
     _state(MODULE, 1)
     _plant_paper(MODULE, 1)
     _write_pointer(
-        MODULE, 1, {"current": "4a", "saved": ["1", "2", "3"], "files": {}, "closed": False}
+        MODULE,
+        1,
+        {
+            "current": "annotated-bibliography",
+            "saved": ["1", "2", "3"],
+            "files": {},
+            "closed": False,
+        },
     )
     opened = _open(MODULE, sequence_id(MODULE, 1))
     child = opened["version_id"]
-    _set_stage(child, "4a", ["1", "2", "3"])
-    draft = essay_stage(child, "4a", "preview", LOOK)
+    _set_stage(child, "annotated-bibliography", ["1", "2", "3"])
+    draft = essay_stage(child, "annotated-bibliography", "preview", LOOK)
     assert draft["ok"] is True, draft
-    assert calls[0] == "4a"
+    assert calls[0] == "annotated-bibliography"
     order = draft["roll_forward"]["order"]
     assert order == ["research", "keep-drop-replace"]
     assert draft["roll_forward"]["research_first"] is True
     assert draft["roll_forward"]["reuse_ok"] is True
     assert draft["roll_forward"]["papers"][0]["doi"] == KEEPER_DOI
-    blocked = essay_stage(child, "4a", "save", LOOK, **picked(draft))
+    blocked = essay_stage(child, "annotated-bibliography", "save", LOOK, **picked(draft))
     assert blocked["ok"] is False, blocked
     assert blocked["refused"] == "papers"
-    kept = essay_stage(child, "4a", paperChoice={"paper": KEEPER_URL, "choice": "keep"})
+    kept = essay_stage(
+        child, "annotated-bibliography", paperChoice={"paper": KEEPER_URL, "choice": "keep"}
+    )
     assert kept["ok"] is True, kept
     assert kept["unlisted"] is False
     assert kept["paper"]["path"] == f"uploads/{MODULE}/keeper.pdf"
@@ -360,23 +376,27 @@ def test_ac6_4b_skips_only_when_every_keeper_has_notes(workspace, monkeypatch):
     _plant_paper(MODULE, 1)
     _write_pointer(MODULE, 1, {"current": "1", "saved": [], "files": {}, "closed": False})
     child = _open(MODULE, sequence_id(MODULE, 1))["version_id"]
-    essay_stage(child, "4a", paperChoice={"paper": KEEPER_DOI, "choice": "keep"})
-    _set_stage(child, "4b", ["1", "2", "3", "4a"])
-    missing = essay_stage(child, "4b", "preview", LOOK)
+    essay_stage(
+        child, "annotated-bibliography", paperChoice={"paper": KEEPER_DOI, "choice": "keep"}
+    )
+    _set_stage(child, "critical-review", ["1", "2", "3", "annotated-bibliography"])
+    missing = essay_stage(child, "critical-review", "preview", LOOK)
     assert missing["ok"] is True, missing
     assert missing["roll_forward_4b"] == "research"
-    assert calls == ["4b"]
+    assert calls == ["critical-review"]
 
     noted = "MOD2001AA"
     _state(noted, 1)
     _plant_paper(noted, 1)
     _write_pointer(noted, 1, {"current": "1", "saved": [], "files": {}, "closed": False})
     ready = _open(noted, sequence_id(noted, 1))["version_id"]
-    essay_stage(ready, "4a", paperChoice={"paper": KEEPER_DOI, "choice": "keep"})
+    essay_stage(
+        ready, "annotated-bibliography", paperChoice={"paper": KEEPER_DOI, "choice": "keep"}
+    )
     _note(ready, "keeper", f"Critical note: grok-4.7\n\n{KEEPER_TITLE}\n{KEEPER_DOI}\n")
-    _set_stage(ready, "4b", ["1", "2", "3", "4a"])
+    _set_stage(ready, "critical-review", ["1", "2", "3", "annotated-bibliography"])
     calls.clear()
-    skipped = essay_stage(ready, "4b", "preview", LOOK)
+    skipped = essay_stage(ready, "critical-review", "preview", LOOK)
     assert skipped["ok"] is True, skipped
     assert skipped["roll_forward_4b"] == "skip"
     assert calls == []
@@ -386,14 +406,16 @@ def test_ac6_4b_skips_only_when_every_keeper_has_notes(workspace, monkeypatch):
     _plant_paper(replaced, 1)
     _write_pointer(replaced, 1, {"current": "1", "saved": [], "files": {}, "closed": False})
     other = _open(replaced, sequence_id(replaced, 1))["version_id"]
-    essay_stage(other, "4a", paperChoice={"paper": KEEPER_DOI, "choice": "replace"})
+    essay_stage(
+        other, "annotated-bibliography", paperChoice={"paper": KEEPER_DOI, "choice": "replace"}
+    )
     _note(other, "keeper", f"Critical note: grok-4.7\n\n{KEEPER_TITLE}\n{KEEPER_DOI}\n")
-    _set_stage(other, "4b", ["1", "2", "3", "4a"])
+    _set_stage(other, "critical-review", ["1", "2", "3", "annotated-bibliography"])
     calls.clear()
-    again = essay_stage(other, "4b", "preview", LOOK)
+    again = essay_stage(other, "critical-review", "preview", LOOK)
     assert again["ok"] is True, again
     assert again["roll_forward_4b"] == "research"
-    assert calls == ["4b"]
+    assert calls == ["critical-review"]
 
 
 def test_ac7_keepers_are_not_redug_or_relisted(workspace, monkeypatch):
@@ -414,7 +436,9 @@ def test_ac7_keepers_are_not_redug_or_relisted(workspace, monkeypatch):
     _write_pointer(MODULE, 1, {"current": "1", "saved": [], "files": {}, "closed": False})
     child = _open(MODULE, sequence_id(MODULE, 1))["version_id"]
     before = json.loads((work_dir(child) / "roll-forward.json").read_text(encoding="utf-8"))
-    essay_stage(child, "4a", paperChoice={"paper": KEEPER_DOI, "choice": "keep"})
+    essay_stage(
+        child, "annotated-bibliography", paperChoice={"paper": KEEPER_DOI, "choice": "keep"}
+    )
     kept = json.loads((work_dir(child) / "roll-forward.json").read_text(encoding="utf-8"))[
         "papers"
     ][0]

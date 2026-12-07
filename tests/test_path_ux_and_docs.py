@@ -58,7 +58,7 @@ def test_front_office_call_scrubs_delete_chat(workspace):
 
 
 def test_stage_launch_documents_context_window_on_rules():
-    launch = stage_launch("4b")
+    launch = stage_launch("critical-review")
     command = launch["command"]
     rules = command[command.index("--rules") + 1]
     assert "Context window 256000" in rules

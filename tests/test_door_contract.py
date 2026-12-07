@@ -39,7 +39,7 @@ def test_case_1():
     still returns flat checklist bullets.
     """
     research_path = SHARED_STAGE_SECTIONS["research_path"]
-    for stage in ("4a", "4b"):
+    for stage in ("annotated-bibliography", "critical-review"):
         rules = stage_settings(stage)["rules"]
         assert research_path in rules
         assert CHECKLISTS[stage][0] in rules
@@ -47,14 +47,17 @@ def test_case_1():
         assert cursor_stage_launch(stage)["settings"]["rules"] == rules
         for line in CHECKLISTS[stage]:
             assert line in rules
-    assert bullets("stages/04a.md", "shared") == CHECKLISTS["4a"]
-    assert all("\n" not in line for line in CHECKLISTS["4a"])
+    assert (
+        bullets("stages/annotated-bibliography.md", "shared")
+        == CHECKLISTS["annotated-bibliography"]
+    )
+    assert all("\n" not in line for line in CHECKLISTS["annotated-bibliography"])
     for door in DOORS:
         description = door["description"]
         assert research_path not in description
         for marker in WRITING_MARKERS:
             assert marker not in description, door["tool"]
-        for stage in ("4a", "4b"):
+        for stage in ("annotated-bibliography", "critical-review"):
             assert CHECKLISTS[stage][0] not in description
     stage = next(door["description"] for door in DOORS if door["tool"] == "essay.stage")
     assert stage_tool_description() == stage

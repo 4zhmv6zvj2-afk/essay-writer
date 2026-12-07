@@ -105,7 +105,7 @@ def stage_launch(
 
     Cursor reads that same row through cursor_office.cursor_stage_launch.
     The rules on grok --rules are the Basics checklist walk, and for stages
-    2, 3, 4a, 4b, and 5 the plan revisit. There is no second copy for Grok Build.
+    2, 3, annotated bibliography, critical review, and 5 the plan revisit. There is no second copy for Grok Build.
     A unified 2.x version line adds --no-memory.
     """
     item = stage_settings(stage)
@@ -267,7 +267,7 @@ def essay_id_from_deliverable_path(source: Path) -> str | None:
 
 
 def write_stage_deliverables(essay_id: str) -> list[str]:
-    """Write the 4a and 4b files from sources already stored. Nothing is invented."""
+    """Write the annotated bibliography and critical review files from sources already stored. Nothing is invented."""
     from essay_writer.specialists.researcher import deliver_saved_sources
 
     if not deliver_saved_sources(essay_id):
@@ -295,7 +295,7 @@ def _copy_many(paths: list[Path], *, mac_dir: Path | None) -> dict[str, Any]:
 
 
 def build_deliverable_handoff(source: Path, *, mac_dir: Path | None = None) -> dict[str, Any]:
-    """Copy existing 4a/4b files for a sequence. Otherwise copy one docx or zip.
+    """Copy existing annotated bibliography and critical review files for a sequence. Otherwise copy one docx or zip.
 
     A sequence path does not call write_stage_deliverables. annotation.docx,
     download-list.docx, papers.zip, and critical-reviews.zip are copied only

@@ -71,10 +71,10 @@ def test_checklist_walk_and_instructions_carry_path_speech():
     assert MCP_DOWN_SPEECH in INSTRUCTIONS
     assert "hand-write annotation.docx" in INSTRUCTIONS
     assert "option C: Download leftovers first" in INSTRUCTIONS
-    overlay_4a = stage_settings("4a")["prompt_overlay"]
+    overlay_4a = stage_settings("annotated-bibliography")["prompt_overlay"]
     assert "leftovers only" in overlay_4a.casefold()
     assert "speech only" in overlay_4a
-    overlay_4b = stage_settings("4b")["prompt_overlay"]
+    overlay_4b = stage_settings("critical-review")["prompt_overlay"]
     assert "option C: Download leftovers first" in overlay_4b
     overlay_5 = stage_settings("5")["prompt_overlay"]
     assert "Do not set the conclusion label" in overlay_5

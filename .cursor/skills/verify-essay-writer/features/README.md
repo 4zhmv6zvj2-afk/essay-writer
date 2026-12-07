@@ -39,6 +39,6 @@ Each feature file has an H1, one opening paragraph, and these H2 sections in ord
 
 ## Features
 
-- [Research gather and citation list](./research-gather.md) covers the assignment file, `essay.dig`, and the citation list written at stage 4b.
+- [Research gather and citation list](./research-gather.md) covers the assignment file, `essay.dig`, and the citation list written at critical review.
 - [First-draft Word after review](./first-draft-word.md) covers the stage 5 draft, the stage 6 review, and the first Word file.
 - [Stage 10 final Word](./stage-10-word.md) covers the stage 9 review and the final Word file.

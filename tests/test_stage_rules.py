@@ -20,7 +20,13 @@ from essay_writer.server import INSTRUCTIONS, build_review_server, build_server
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK, cached_approved_look
 from essay_writer.stage_command import stage_launch
-from essay_writer.stage_llm import STAGE_ORDER, brief_genre, stage_settings, stage_title
+from essay_writer.stage_llm import (
+    STAGE_ORDER,
+    brief_genre,
+    stage_settings,
+    stage_title,
+    stage_words,
+)
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import _commit_pointer, load_pointer
 from essay_writer.tools import DOORS
@@ -46,7 +52,7 @@ def test_every_stage_loads_its_guidance_as_rules():
         bullets = "\n".join(f"- {line}" for line in lines)
         assert item["prompt_overlay"].startswith(CHECKLIST_WALK)
         assert bullets in item["prompt_overlay"]
-        assert item["rules"].startswith(f"Rules for stage {stage} — ")
+        assert item["rules"].startswith(f"Rules for stage {stage_words(stage)} — ")
         assert "Apply every line." in item["rules"]
         assert item["prompt_overlay"] in item["rules"]
         assert CHECKLIST_WALK in item["rules"]
@@ -62,7 +68,7 @@ def test_every_stage_loads_its_guidance_as_rules():
     assert review["next_stage"] is None
     assert stage_settings("10")["next_stage"] is None
     assert stage_settings("1")["next_stage"] == "2"
-    assert stage_settings("4a")["next_stage"] == "4b"
+    assert stage_settings("annotated-bibliography")["next_stage"] == "critical-review"
     assert stage_settings("9")["next_stage"] == "10"
 
 
@@ -83,9 +89,12 @@ def test_cursor_briefing_and_tools_load_the_same_rules():
     assert "A report has no thesis." in stage_settings("2")["rules"]
     summary = _door("essay.research.summary")
     assert "Basics checklist" not in summary
-    assert "tracking/4a.md" not in summary
-    assert stage_settings("4a")["tracking_file"] == "tracking/4a.md"
-    assert "Critical review" in stage_settings("4b")["rules"]
+    assert "tracking/annotated-bibliography.md" not in summary
+    assert (
+        stage_settings("annotated-bibliography")["tracking_file"]
+        == "tracking/annotated-bibliography.md"
+    )
+    assert "Critical review" in stage_settings("critical-review")["rules"]
     stage = _door("essay.stage")
     assert DOOR_WALK not in stage
     assert "The tool does not submit." in stage
@@ -103,7 +112,7 @@ def test_cursor_briefing_and_tools_load_the_same_rules():
 
 
 def test_build_launch_puts_the_same_rules_and_path_on_the_command():
-    for stage in ("2", "7", "4b", "10", "eqr"):
+    for stage in ("2", "7", "critical-review", "10", "eqr"):
         item = stage_settings(stage)
         rules = _rules(stage_launch(stage)["command"])
         assert item["rules"] in rules
@@ -130,7 +139,7 @@ def test_build_launch_carries_the_checklist_walk_and_the_plan_revisit():
         assert item["rules"] in rules
         assert CHECKLIST_WALK in rules
         assert "Walk this Basics checklist internally before the save." in rules
-    for stage in ("2", "3", "4a", "4b", "5"):
+    for stage in ("2", "3", "annotated-bibliography", "critical-review", "5"):
         rules = _rules(stage_launch(stage)["command"])
         assert "revisit the stage 3 plan" in rules or "reopen" in rules
         assert "Do not silently rewrite the plan into the draft." in rules
@@ -281,7 +290,7 @@ def test_each_stage_confirm_saves_the_final_look_then_the_next_stage(workspace):
             assert draft["stage_title"] == "Write a report plan"
             assert "central theme" in item["prompt_overlay"]
             assert "holds the thesis" not in item["prompt_overlay"]
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             saved = draft
@@ -373,7 +382,7 @@ def _save_through(seq: str, stop: str) -> None:
         look = f"Saved from the brief. This sentence belongs to stage {stage}."
         draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["stored"] is True, draft
@@ -387,7 +396,7 @@ def _save_through(seq: str, stop: str) -> None:
 
 
 def test_post_research_revisit_is_on_the_overlay_and_the_door():
-    for stage in ("4a", "4b", "5"):
+    for stage in ("annotated-bibliography", "critical-review", "5"):
         shared = stage_settings(stage)["prompt_overlay"]
         assert "revisit the stage 3 plan" in shared
         assert "Do not silently rewrite the plan into the draft." in shared
@@ -411,7 +420,7 @@ def test_post_research_revisit_is_on_the_overlay_and_the_door():
     ):
         assert REVISIT_DOOR not in _door(tool)
         assert "Do not silently rewrite the plan into the draft." not in _door(tool)
-    assert "After 4a and 4b Confirm" in INSTRUCTIONS
+    assert "After annotated bibliography and critical review Confirm" in INSTRUCTIONS
     router = (REPO_DOCS / "docs" / "academic-writing-helpers.md").read_text(encoding="utf-8")
     essay_help = (REPO_DOCS / "docs" / "essay-writing-helpers.md").read_text(encoding="utf-8")
     report_help = (REPO_DOCS / "docs" / "report-writing-helpers.md").read_text(encoding="utf-8")
@@ -428,7 +437,7 @@ def test_post_research_revisit_is_on_the_overlay_and_the_door():
 
 def test_plan_revisit_updates_tracking_and_blocks_a_silent_draft(workspace):
     seq = open_sequence()
-    _save_through(seq, "4b")
+    _save_through(seq, "critical-review")
     folder = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "tracking"
     empty = essay_stage(seq, "3", "preview", "   ")
     assert empty["ok"] is False
@@ -464,7 +473,7 @@ def test_plan_revisit_updates_tracking_and_blocks_a_silent_draft(workspace):
 
 def test_a_broken_lock_confirms_stage_2_before_the_plan(workspace):
     seq = open_sequence()
-    _save_through(seq, "4b")
+    _save_through(seq, "critical-review")
     lock = "Purpose and scope now name one chain because Smith 2020 shows it."
     opened = essay_stage(seq, "2", "preview", lock)
     assert opened["revisit"] is True
@@ -505,7 +514,7 @@ def test_a_broken_lock_confirms_stage_2_before_the_plan(workspace):
 
 def test_a_lost_pointer_does_not_save_the_revisit(workspace, monkeypatch):
     seq = open_sequence()
-    _save_through(seq, "4b")
+    _save_through(seq, "critical-review")
     delta = "The analysis now follows Smith 2020. The central theme still holds."
     opened = essay_stage(seq, "3", "preview", delta)
     assert opened["revisit"] is True

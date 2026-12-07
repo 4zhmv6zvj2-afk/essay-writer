@@ -85,11 +85,11 @@ def test_ac2_cursor_and_grok_build_launches_carry_the_same_rules():
 
 def test_ac3_stage5_quiet_chat_does_not_speak_the_glue_bullet(workspace):
     seq = open_sequence()
-    for stage in ("1", "2", "3", "4a", "4b"):
+    for stage in ("1", "2", "3", "annotated-bibliography", "critical-review"):
         look = f"Saved from the brief. This sentence belongs to stage {stage}."
         draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, saved
@@ -138,11 +138,11 @@ def test_ac5_craft_source_is_the_only_inlined_copy():
 
 def test_ac6_stage9_save_names_title_opening_and_one_body_paragraph(workspace):
     seq = open_sequence()
-    for stage in ("1", "2", "3", "4a", "4b", "5", "6"):
+    for stage in ("1", "2", "3", "annotated-bibliography", "critical-review", "5", "6"):
         look = f"Kept. This sentence belongs to stage {stage}."
         draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             continue

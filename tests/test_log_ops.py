@@ -174,7 +174,7 @@ def test_ac9_mid_office_start_logs_stage_settings(workspace, monkeypatch):
         monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
         sequence = open_sequence()
         assert debug_enabled() is False
-        cursor_off = start_stage_mid(sequence, "4b", launch=_CURSOR)
+        cursor_off = start_stage_mid(sequence, "critical-review", launch=_CURSOR)
         finish_mid_process(sequence)
         build_off = start_stage_mid(sequence, "6", launch=_GROK)
         finish_mid_process(sequence)
@@ -185,22 +185,22 @@ def test_ac9_mid_office_start_logs_stage_settings(workspace, monkeypatch):
 
         monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
         assert debug_enabled() is True
-        cursor_on = start_stage_mid(sequence, "4b", launch=_CURSOR)
+        cursor_on = start_stage_mid(sequence, "critical-review", launch=_CURSOR)
         reset_status()
         build_on = start_stage_mid(sequence, "6", launch=_GROK)
         assert cursor_on["started"] is True and cursor_on["shell"] == "cursor"
         assert build_on["started"] is True and build_on["shell"] == "grok"
         starts = [row for row in _rows(sequence) if row.get("shell_event") == "start"]
         assert [(row["shell"], row["stage"]) for row in starts] == [
-            ("Cursor", "4b"),
+            ("Cursor", "critical-review"),
             ("Build", "6"),
         ]
-        _assert_launch_fields(starts[0], "4b", sequence)
+        _assert_launch_fields(starts[0], "critical-review", sequence)
         _assert_launch_fields(starts[1], "6", sequence)
 
         raw = ml_events_path(sequence).read_text(encoding="utf-8")
         log = debug_log_path(sequence).read_text(encoding="utf-8")
-        for stage in ("4b", "6"):
+        for stage in ("critical-review", "6"):
             item = stage_settings(stage)
             overlay = " ".join(item["prompt_overlay"].split())
             rules = " ".join(item["rules"].split())

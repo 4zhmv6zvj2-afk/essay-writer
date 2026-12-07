@@ -1,6 +1,6 @@
 """Fetch leftover free alternatives already stored. No new look-up.
 
-This door runs after stage 4a confirm. It fetches addresses already on the
+This door runs after annotated bibliography confirm. It fetches addresses already on the
 dig card or the download run. It does not call Consensus or Unpaywall, and
 it does not invent an address.
 """
@@ -108,7 +108,7 @@ def essay_download_leftovers(essay_id: str, step: str | None = None) -> dict[str
         return blocked
     if not real_4a_bibliography(essay_id):
         return refuse(
-            "4a",
+            "annotated-bibliography",
             "Confirm the annotated bibliography before fetching leftovers.",
             wrote=False,
         )

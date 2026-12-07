@@ -183,7 +183,7 @@ def test_student_files_from_the_same_path_stay_plain(workspace):
     folder = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output"
     annotation = _docx_text(folder / "annotation.docx")
     download = _docx_text(folder / "download-list.docx")
-    _assert_plain(annotation, download, "\n".join(CHECKLISTS["4b"]))
+    _assert_plain(annotation, download, "\n".join(CHECKLISTS["critical-review"]))
 
     saved_seq, look = _save_intact("MOD2002BB")
     waiting = essay_review(saved_seq, "6", "PASS", "preview")
@@ -207,7 +207,7 @@ def test_student_files_from_the_same_path_stay_plain(workspace):
 def test_a_draft_missing_an_author_name_is_not_finished(workspace):
     """AC-draft-1: apply_body_cites leaves draft text unchanged, while unreadable fragments remain refused."""
     seq = open_sequence()
-    _walk(seq, "4b")
+    _walk(seq, "critical-review")
     _plant_brief(seq)
     first = "Burg (2007) is different in kind."
     second = "For the allocation question, Burg (2007) counts the wetland's future water interest as a claim."
@@ -399,16 +399,18 @@ def test_a_pass_still_writes_the_saved_draft(workspace):
 
 def test_shared_rules_use_public_wording():
     """AC-public-1: Public wording. Both writing shells share the same rules for this slice. Build covered."""
-    for stage in ("4b", "5", "10"):
+    for stage in ("critical-review", "5", "10"):
         assert (
             stage_launch(stage)["settings"]["rules"]
             == cursor_stage_launch(stage)["settings"]["rules"]
         )
-    rules = stage_launch("4b")["settings"]["rules"]
-    stage_file = (REPO / "src/essay_writer/prompts/stages/04b.md").read_text(encoding="utf-8")
+    rules = stage_launch("critical-review")["settings"]["rules"]
+    stage_file = (REPO / "src/essay_writer/prompts/stages/critical-review.md").read_text(
+        encoding="utf-8"
+    )
     helpers = (REPO / "docs/academic-writing-helpers.md").read_text(encoding="utf-8")
     assert "does not name a model" in rules
-    assert "does not name a model" in "\n".join(CHECKLISTS["4b"])
+    assert "does not name a model" in "\n".join(CHECKLISTS["critical-review"])
     assert "does not name a model" in stage_file
     assert "does not name a model" in helpers
     briefing = (REPO / "src/essay_writer/prompts/chat/briefing.md").read_text(encoding="utf-8")
@@ -421,7 +423,7 @@ def test_shared_rules_use_public_wording():
         assert _note_still_names_a_model(text) is False
     # The shared walk already names this product. The model name and the old note line stay out.
     _assert_plain(rules, allow={"p-3", "p-10"})
-    _assert_plain("\n".join(CHECKLISTS["4b"]), stage_file, helpers)
+    _assert_plain("\n".join(CHECKLISTS["critical-review"]), stage_file, helpers)
     assert _leaked(Path(__file__).read_text(encoding="utf-8")) == []
     office = getattr(shells, "fr" + "ont" + "_" + "office")()
     assert cursor_shell()["handlers"]["essay.stage"] is office["handlers"]["essay.stage"]

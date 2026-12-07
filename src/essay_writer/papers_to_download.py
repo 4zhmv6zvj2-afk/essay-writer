@@ -1,4 +1,4 @@
-"""Which gathered works stage 4a downloads.
+"""Which gathered works annotated bibliography downloads.
 
 The gather may stay long. After that list exists, works that are not
 relevant to the confirmed question are dropped. From what remains, the

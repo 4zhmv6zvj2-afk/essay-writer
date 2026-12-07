@@ -50,11 +50,11 @@ The step id stays 3. Plan the brief’s headed sections. Each section should be 
 
 Approve the save before the plan is locked.
 
-## 4a. Annotated bibliography
+## Annotated bibliography
 
 Do not restate this stage. Use the checklist in `docs/academic-writing-helpers.md`.
 
-## 4b. Critical review
+## Critical review
 
 Do not restate this stage. Use the checklist in `docs/academic-writing-helpers.md`.
 

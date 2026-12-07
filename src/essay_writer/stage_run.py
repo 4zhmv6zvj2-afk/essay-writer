@@ -8,7 +8,7 @@ draft and starts stage 6 when the north-star gate passes and the look
 is the report or essay argument. A failed gate does not store. Stage 10
 does not submit.
 
-After stage 4b is saved and before stage 5 is saved, stages 2 and 3
+After critical review is saved and before stage 5 is saved, stages 2 and 3
 may be saved again. Stage 2 is only for a broken lock. A plan change
 stays on stage 3. The first draft waits until that save. A broken
 lock is saved on stage 2, then the plan is saved again on stage 3.
@@ -53,6 +53,7 @@ from essay_writer.stage_llm import (
     next_stage,
     stage_settings,
     stage_title,
+    stage_words,
 )
 from essay_writer.stage_notes import _note_look, render_tracking
 from essay_writer.stage_state import (
@@ -297,7 +298,7 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
     if stage not in STAGE_ORDER:
         return refuse(
             "stage",
-            "Send a stage from 1 to 10, including 4a and 4b.",
+            "Send a stage from 1 to 10, including annotated-bibliography and critical-review.",
         )
     if look is None:
         text = ""
@@ -794,7 +795,7 @@ def _attach_stage_reports(
             body["assignment_gaps"] = gaps
     from essay_writer.stage_start import stage_host_launch
 
-    if stage in {"4b", "5", "6", "7", "8", "9"}:
+    if stage in {"critical-review", "5", "6", "7", "8", "9"}:
         from essay_writer.saved_sources import writer_sources_lines
 
         saved_sources = writer_sources_lines(essay_id)
@@ -805,7 +806,7 @@ def _attach_stage_reports(
 
 def _attach_stage_databases(args: StageArgs, body: dict[str, Any]) -> None:
     """Attach the database view for the stages that hold a file."""
-    if args.stage not in {"1", "4a"} and args.heldFile is None:
+    if args.stage not in {"1", "annotated-bibliography"} and args.heldFile is None:
         return
     from essay_writer.databases import database_view, remember_databases
 
@@ -1162,7 +1163,7 @@ def _build_stage_body(
                 chain_started=False,
             )
     real_bib = True
-    if stage == "4b":
+    if stage == "critical-review":
         from essay_writer.stage_list import stage_reconcile
 
         real_bib, check = stage_reconcile(essay_id)
@@ -1291,14 +1292,14 @@ def _draft_reply(context: StageContext) -> dict[str, Any]:
         body["wrote"] = not minting
         if not minting:
             body["tracking_path"] = relative(note)
-        if stage == "4b" and not real_bib:
+        if stage == "critical-review" and not real_bib:
             line = (
-                "Stage 4a has no bibliography yet. "
+                "Stage annotated bibliography has no bibliography yet. "
                 "Stay on the annotated list. Do not go on to the next stage."
             )
         else:
             line = _confirm_line(stage, genre, revisit=revisit)
-            if stage == "4b":
+            if stage == "critical-review":
                 line += " Option C: Download leftovers first."
         body["confirm_line"] = line
         if not card_only:
@@ -1388,7 +1389,7 @@ def _save_confirm(
         essay_id, stage, pointer, ready.get("digest"), text
     ):
         return _older_card(essay_id, stage, genre, pointer)
-    if stage == "4a":
+    if stage == "annotated-bibliography":
         from essay_writer.new_version import pending_choice_reason
 
         pending = pending_choice_reason(essay_id)
@@ -1414,7 +1415,7 @@ def _save_confirm(
                 previewFingerprint,
                 code="stage",
                 reason=(
-                    "Stage 4a stays here until a gathered source is on the list. "
+                    "Stage annotated bibliography stays here until a gathered source is on the list. "
                     "Nothing was saved and the stage did not advance."
                 ),
                 lead=_MISSING_SOURCE_NEXT,
@@ -1430,7 +1431,7 @@ def _save_confirm(
                 reason=str(delivery.get("reason") or "The annotation needs full sentences."),
             )
         body["delivery"] = delivery
-    if stage == "4b" and not real_bib:
+    if stage == "critical-review" and not real_bib:
         return _reoffer_confirm(
             essay_id,
             stage,
@@ -1439,12 +1440,12 @@ def _save_confirm(
             previewFingerprint,
             code="stage",
             reason=(
-                "Stage 4b stays here until stage 4a has a bibliography. "
+                "Stage critical review stays here until stage annotated bibliography has a bibliography. "
                 "Nothing was saved and the stage did not advance."
             ),
             lead=_MISSING_BIBLIOGRAPHY_NEXT,
         )
-    if stage == "4b":
+    if stage == "critical-review":
         from essay_writer.stage_list import stage_critical_reviews
 
         delivery = stage_critical_reviews(essay_id)
@@ -1457,13 +1458,13 @@ def _save_confirm(
                 previewFingerprint,
                 code="stage",
                 reason=(
-                    "Stage 4b stays here until stage 4a has a bibliography. "
+                    "Stage critical review stays here until stage annotated bibliography has a bibliography. "
                     "Nothing was saved and the stage did not advance."
                 ),
                 lead=_MISSING_BIBLIOGRAPHY_NEXT,
             )
         body["delivery"] = delivery
-        body["delivery_speech"] = "4b"
+        body["delivery_speech"] = "critical-review"
         from essay_writer.saved_sources import unfinished_stage_reason
 
         pending = unfinished_stage_reason(essay_id)
@@ -1596,7 +1597,7 @@ def _open_stage6(
 
 def _attach_outline_report(body: dict[str, object], essay_id: str, stage: str) -> None:
     """Name the student outline the draft follows. Stages 3 to 6 only."""
-    if stage not in {"3", "4a", "4b", "5", "6"}:
+    if stage not in {"3", "annotated-bibliography", "critical-review", "5", "6"}:
         return
     from essay_writer.outline_primary import outline_speech, read_outline
 
@@ -1760,13 +1761,15 @@ def _store_stage(
     return finished
 
 
-_MID_RUN_STAGES = frozenset({"4a", "4b", "5", "6", "7", "8", "9", "10"})
+_MID_RUN_STAGES = frozenset(
+    {"annotated-bibliography", "critical-review", "5", "6", "7", "8", "9", "10"}
+)
 
 
 def _attach_mid_run(body: dict[str, Any], essay_id: str, stage: str) -> None:
     """Arm a mid session only when Cursor CLI or Grok Build actually starts.
 
-    Stage 4b research is skipped only when every kept paper already has a
+    Critical review research is skipped only when every kept paper already has a
     critical note. Cursor and Grok Build share this decision.
     """
     if stage not in _MID_RUN_STAGES:
@@ -1774,18 +1777,18 @@ def _attach_mid_run(body: dict[str, Any], essay_id: str, stage: str) -> None:
     from essay_writer.new_version import four_b_action
     from essay_writer.stage_start import start_4a_research, start_stage_mid
 
-    if stage == "4b":
+    if stage == "critical-review":
         action = four_b_action(essay_id)
         if action == "skip":
             body["roll_forward_4b"] = "skip"
             return
         if action == "research":
             body["roll_forward_4b"] = "research"
-    if stage == "4a":
+    if stage == "annotated-bibliography":
         started = start_4a_research(essay_id, launch=body.get("mid_office_launch"))
     else:
         started = start_stage_mid(essay_id, stage, launch=body.get("mid_office_launch"))
-    if stage == "4a":
+    if stage == "annotated-bibliography":
         host = body.get("mid_office_launch")
         if isinstance(host, dict):
             host["research"] = {
@@ -2043,9 +2046,9 @@ def _confirm_path(
                     pointer,
                     previewFingerprint,
                     reason=(
-                        f"That press is for Stage {press_target} only. "
-                        f"It does not save Stage {stage}. "
-                        f"Open the Confirm card for Stage {stage}."
+                        f"That press is for Stage {stage_words(press_target)} only. "
+                        f"It does not save Stage {stage_words(stage)}. "
+                        f"Open the Confirm card for Stage {stage_words(stage)}."
                     ),
                 )
             granted_here = False
@@ -2094,7 +2097,7 @@ def _confirm_path(
                         pointer,
                         previewFingerprint,
                         reason=(
-                            f"Stage {stage} needs its own Confirm card. "
+                            f"Stage {stage_words(stage)} needs its own Confirm card. "
                             "The earlier card does not save this stage."
                         ),
                     )
@@ -2611,7 +2614,9 @@ def _commit_with_next_card(
         stage,
         armed=updated.get("chain_armed") is True,
     )
-    if finished.get("delivery_speech") == "4b" and isinstance(finished.get("next"), str):
+    if finished.get("delivery_speech") == "critical-review" and isinstance(
+        finished.get("next"), str
+    ):
         write_critical_reviews_next(finished)
     if pending_next is not None and following:
         finished = _name_inherited_lock(finished, essay_id, following, pending_next)
@@ -2914,12 +2919,15 @@ def _stage_refusal(
     if stage in pointer["saved"]:
         return refuse(
             "stage",
-            f"Stage {stage} is already saved. The current stage is {current}.",
+            f"Stage {stage_words(stage)} is already saved. The current stage is {stage_words(current)}.",
         )
     if stage != current:
         return refuse(
             "stage",
-            f"The current stage is {current}. Finish that step in this chat before stage {stage}.",
+            (
+                f"The current stage is {stage_words(current)}. "
+                f"Finish that step in this chat before stage {stage_words(stage)}."
+            ),
         )
     return None
 

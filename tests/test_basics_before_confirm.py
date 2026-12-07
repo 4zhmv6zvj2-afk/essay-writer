@@ -57,8 +57,8 @@ def _brief(module: str, text: str) -> None:
 
 
 def test_ac1_basics_first_lines_before_confirm(workspace):
-    overlay = stage_settings("4a")["prompt_overlay"]
-    rules = stage_settings("4a")["rules"]
+    overlay = stage_settings("annotated-bibliography")["prompt_overlay"]
+    rules = stage_settings("annotated-bibliography")["rules"]
     assert overlay.startswith("Before the save, the chat opens with a short Basics pass.")
     assert overlay.startswith(BASICS_FIRST_LINES)
     walk_at = overlay.index("Walk this Basics checklist internally before the save.")
@@ -105,13 +105,13 @@ def test_ac1_basics_first_lines_before_confirm(workspace):
     saved = essay_stage(seq, "1", "save", opened, **picked(draft))
     assert saved["stored"] is True, saved
 
-    for stage in ("2", "3", "4a", "4b"):
+    for stage in ("2", "3", "annotated-bibliography", "critical-review"):
         drafted = essay_stage(
             seq, stage, "preview", opened + f"\nThis sentence belongs to stage {stage}."
         )
         assert drafted["ok"] is True, drafted
         assert drafted["basics_pass"] == list(lines)
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         kept = essay_stage(seq, stage, "save", opened, **picked(drafted))
         assert kept["stored"] is True, kept

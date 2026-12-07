@@ -1,14 +1,14 @@
 """Per-stage LLM settings for the essay door.
 
 Fast is off on every stage. Context is 256000 on every stage, including
-stage 4b and EQR. Reasoning is xhigh for EQR, the first draft (stage 5),
-and stage 4b, and high for feedback and edit (stages 6, 7, and 8).
+critical review and EQR. Reasoning is xhigh for EQR, the first draft (stage 5),
+and critical review, and high for feedback and edit (stages 6, 7, and 8).
 
 Other stages:
 - 1, 2, 3 are high. The brief, the essay thesis or the report purpose
   and scope, and the plan set the later locks. They are not the deep-read tier.
   A report has no thesis. A report plan holds the central theme.
-- 4a is high. Annotations stay on gathered sources. The deep read is 4b.
+- annotated bibliography is high. Annotations stay on gathered sources. The deep read is critical review.
 - 9 is high. Harvard Referencing and invent-forbid apply on
   each citation line.
 - 10 is medium. Submit is out of MCP. The door does not submit.
@@ -60,8 +60,8 @@ STAGE_TITLES: dict[str, str] = {
     "1": "Analyse the task",
     "2": "Establish the focus",
     "3": "Write the plan",
-    "4a": "Annotated bibliography",
-    "4b": "Critical review",
+    "annotated-bibliography": "Annotated bibliography",
+    "critical-review": "Critical review",
     "5": "Write your first draft",
     "6": "Re-read and make changes",
     "7": "Ask for feedback",
@@ -70,6 +70,17 @@ STAGE_TITLES: dict[str, str] = {
     "10": "Finish the Word file",
     "eqr": "Independent review",
 }
+
+_STAGE_WORDS: dict[str, str] = {
+    "annotated-bibliography": "annotated bibliography",
+    "critical-review": "critical review",
+}
+
+
+def stage_words(stage: str) -> str:
+    """Plain words for a stage id in text a person reads."""
+    return _STAGE_WORDS.get(stage, stage)
+
 
 # One label once the brief’s genre is known. Chat shows that label.
 ESSAY_STAGE_TITLES: dict[str, str] = {
@@ -103,8 +114,8 @@ REASONING: dict[str, str] = {
     "1": "high",
     "2": "high",
     "3": "high",
-    "4a": "high",
-    "4b": "xhigh",
+    "annotated-bibliography": "high",
+    "critical-review": "xhigh",
     "5": "xhigh",
     "6": "high",
     "7": "high",
@@ -267,7 +278,10 @@ def stage_rules(stage: str, genre: str | None = None) -> str:
     if stage not in REASONING:
         raise KeyError(stage)
     title = stage_title(stage, genre)
-    text = f"Rules for stage {stage} — {title}. Apply every line.\n{prompt_overlay(stage, genre)}"
+    text = (
+        f"Rules for stage {stage_words(stage)} — {title}. Apply every line.\n"
+        f"{prompt_overlay(stage, genre)}"
+    )
     if stage == "7":
         text += "\n" + STAGE7_AGENT
     text += _student_line_rule(stage)
@@ -328,7 +342,7 @@ def _stage_briefing_body(stage: str) -> str:
     body = prompt_overlay(stage)
     body = body.removeprefix(CHECKLIST_WALK + "\n")
     body = body.removeprefix(PRECEDENCE + "\n")
-    if stage in {"3", "4a", "4b", "5"}:
+    if stage in {"3", "annotated-bibliography", "critical-review", "5"}:
         body = body.removesuffix("\n" + SHARED_REVISIT)
     if stage == "7":
         body += "\n" + STAGE7_AGENT
@@ -342,19 +356,23 @@ def stage_rules_briefing() -> str:
         text("chat/briefing.md", "stage_rules_header"),
         CHECKLIST_WALK,
         PRECEDENCE,
-        "Shared revisit for stages 3, 4a, 4b, and 5:\n" + SHARED_REVISIT,
+        "Shared revisit for stages 3, annotated bibliography, critical review, and 5:\n"
+        + SHARED_REVISIT,
     ]
     for stage in STAGE_ORDER:
         item = stage_settings(stage)
         following = item["next_stage"]
         if following:
-            hop = f"Next stage after the approved save: {following} — {item['next_stage_title']}."
+            hop = (
+                f"Next stage after the approved save: "
+                f"{stage_words(following)} — {item['next_stage_title']}."
+            )
         else:
             hop = "No next stage. The tool does not submit."
         chunks.append(
-            f"Stage {stage} — {stage_title(stage)}. "
+            f"Stage {stage_words(stage)} — {stage_title(stage)}. "
             f"Tracking file: {item['tracking_file']}. {hop}\n"
-            f"Rules for stage {stage} — {stage_title(stage)}. Apply every line.\n"
+            f"Rules for stage {stage_words(stage)} — {stage_title(stage)}. Apply every line.\n"
             f"{_stage_briefing_body(stage)}"
         )
     review = stage_settings("eqr")

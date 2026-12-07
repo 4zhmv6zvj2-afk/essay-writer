@@ -91,8 +91,10 @@ OLD_STAGE9 = "Do not approve a save if references are unchanged from the last sa
 NEW_STAGE9 = "If the list is wrong, fix it before approving. If it is right and unchanged, say so and approve."
 SOURCE_NEXT = "Add a gathered source, then press Confirm."
 BIBLIOGRAPHY_NEXT = "Add a bibliography, then press Confirm."
-SOURCE_REASON = "Stage 4a stays here until a gathered source is on the list."
-BIBLIOGRAPHY_REASON = "Stage 4b stays here until stage 4a has a bibliography."
+SOURCE_REASON = "Stage annotated bibliography stays here until a gathered source is on the list."
+BIBLIOGRAPHY_REASON = (
+    "Stage critical review stays here until stage annotated bibliography has a bibliography."
+)
 WHOLE = (
     "We work on the essay in stages: what the assignment asks, the plan, the sources, "
     "then the draft. If you already have the assignment, send it over and we will start "
@@ -309,7 +311,7 @@ def _through(seq: str, stop: str) -> None:
             return
         draft = essay_stage(seq, stage, "preview", _look(stage))
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["stored"] is True, draft
@@ -368,7 +370,7 @@ def _stage5_autosave(module: str) -> None:
     seq = open_sequence(module)
     planted = {
         "current": "5",
-        "saved": ["1", "2", "3", "4a", "4b"],
+        "saved": ["1", "2", "3", "annotated-bibliography", "critical-review"],
         "files": {},
         "closed": False,
         "revisit_open": None,
@@ -414,32 +416,38 @@ def _seat_once(path: Path, name: str) -> None:
 
 def _assert_refusals(tag: str) -> None:
     source = open_sequence(_module(tag, 1))
-    _through(source, "4a")
-    draft = essay_stage(source, "4a", "preview", _look("4a"))
+    _through(source, "annotated-bibliography")
+    draft = essay_stage(
+        source, "annotated-bibliography", "preview", _look("annotated-bibliography")
+    )
     assert draft["ok"] is True, draft
     assert draft["card"]["kind"] == "confirm"
-    refused = essay_stage(source, "4a", "save", _look("4a"), **picked(draft))
+    refused = essay_stage(
+        source, "annotated-bibliography", "save", _look("annotated-bibliography"), **picked(draft)
+    )
     assert refused["next"] == SOURCE_NEXT
     assert not refused["next"].startswith("Open the Confirm card")
     assert SOURCE_REASON in refused["reason"]
     assert refused["card"]["kind"] == "confirm"
-    assert refused["card"]["stage"] == "4a"
+    assert refused["card"]["stage"] == "annotated-bibliography"
     assert refused["stored"] is False
-    assert "4a" not in load_pointer(source)["saved"]
+    assert "annotated-bibliography" not in load_pointer(source)["saved"]
 
     bibliography = open_sequence(_module(tag, 2))
-    _through(bibliography, "4b")
-    drafted = essay_stage(bibliography, "4b", "preview", _look("4b"))
-    assert drafted["card"]["stage"] == "4b"
+    _through(bibliography, "critical-review")
+    drafted = essay_stage(bibliography, "critical-review", "preview", _look("critical-review"))
+    assert drafted["card"]["stage"] == "critical-review"
     _clear_sources(bibliography)
-    blocked = essay_stage(bibliography, "4b", "save", _look("4b"), **picked(drafted))
+    blocked = essay_stage(
+        bibliography, "critical-review", "save", _look("critical-review"), **picked(drafted)
+    )
     assert blocked["next"] == BIBLIOGRAPHY_NEXT
     assert not blocked["next"].startswith("Open the Confirm card")
     assert BIBLIOGRAPHY_REASON in blocked["reason"]
     assert blocked["card"]["kind"] == "confirm"
-    assert blocked["card"]["stage"] == "4b"
+    assert blocked["card"]["stage"] == "critical-review"
     assert blocked["stored"] is False
-    assert "4b" not in load_pointer(bibliography)["saved"]
+    assert "critical-review" not in load_pointer(bibliography)["saved"]
 
 
 def _assert_asks(tag: str) -> None:

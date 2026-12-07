@@ -85,8 +85,8 @@ _STAGE_FILES = {
     "1": "01.md",
     "2": "02.md",
     "3": "03.md",
-    "4a": "04a.md",
-    "4b": "04b.md",
+    "annotated-bibliography": "annotated-bibliography.md",
+    "critical-review": "critical-review.md",
     "5": "05.md",
     "6": "06.md",
     "7": "07.md",
@@ -94,7 +94,21 @@ _STAGE_FILES = {
     "9": "09.md",
     "10": "10.md",
 }
-SHARED_STAGES = frozenset({"1", "2", "3", "4a", "4b", "5", "6", "7", "8", "9", "10"})
+SHARED_STAGES = frozenset(
+    {
+        "1",
+        "2",
+        "3",
+        "annotated-bibliography",
+        "critical-review",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+    }
+)
 
 
 CHECKLISTS = {stage: bullets(f"stages/{name}", "shared") for stage, name in _STAGE_FILES.items()}
@@ -132,8 +146,8 @@ SHARED_STAGE_SECTIONS: dict[str, str] = {
 # Each stage renders one definition of every rule it needs. A stage can render
 # more than one shared section; precedence renders on every checklist stage.
 SHARED_STAGE_RULES: dict[str, tuple[str, ...]] = {
-    "4a": ("research_path",),
-    "4b": ("research_path",),
+    "annotated-bibliography": ("research_path",),
+    "critical-review": ("research_path",),
     "6": ("word_safety",),
     "7": ("first_draft_rewrite",),
     "8": ("word_safety",),

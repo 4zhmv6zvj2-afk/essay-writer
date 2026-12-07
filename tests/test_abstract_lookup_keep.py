@@ -371,7 +371,7 @@ def test_a_later_first_draft_uses_the_kept_name_and_year(workspace, monkeypatch)
     assert source["year"] == KEPT_YEAR
     assert source["title"] == KEPT_TITLE
     assert source["doi"] == KEPT_DOI
-    _walk(seq, "4b")
+    _walk(seq, "critical-review")
     draft = essay_stage(seq, "5", "preview", OPENER)
     assert draft["ok"] is True, draft
     assert draft["stored"] is True, draft
@@ -393,7 +393,7 @@ def test_a_later_first_draft_uses_the_kept_name_and_year(workspace, monkeypatch)
     blank = short_research["sources"][0]
     assert "author" not in blank
     assert "year" not in blank
-    _walk(short, "4b")
+    _walk(short, "critical-review")
     refused = essay_stage(short, "5", "preview", OPENER)
     assert refused["ok"] is False, refused
     assert refused["stored"] is False

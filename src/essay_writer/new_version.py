@@ -3,9 +3,9 @@
 A copied sequence starts open on stage 1. The writing pointer and the
 stage notes are not inherited, open parent or closed. Research and the
 papers already on disk stay. The previous final Word file is parked
-under reference/. Stage 4a researches first, then each saved paper is
+under reference/. Annotated bibliography researches first, then each saved paper is
 kept, dropped, or replaced. A drop removes the list row only. The PDF
-stays in uploads and on the Mac. Stage 4b is skipped only when every
+stays in uploads and on the Mac. Critical review is skipped only when every
 keeper already has a critical note. A keeper is not dug again and is
 not put back on the leftovers list. Cursor and Grok Build both use
 these functions through essay.version.new and essay.stage.
@@ -214,7 +214,7 @@ def public_papers(record: dict[str, Any] | None) -> list[dict[str, Any]]:
 
 
 def pending_choice_reason(essay_id: str) -> str | None:
-    """Stage 4a cannot be saved until each inherited paper has a choice."""
+    """Annotated bibliography cannot be saved until each inherited paper has a choice."""
     record = load_record(essay_id)
     if record is None:
         return None
@@ -230,9 +230,9 @@ def pending_choice_reason(essay_id: str) -> str | None:
 
 
 def attach_stage_roll(body: dict[str, Any], essay_id: str, stage: str) -> None:
-    """Name the 4a order on a sequence that inherited papers."""
+    """Name the annotated bibliography order on a sequence that inherited papers."""
     record = load_record(essay_id)
-    if record is None or stage != "4a":
+    if record is None or stage != "annotated-bibliography":
         return
     papers = public_papers(record)
     if not papers:
@@ -374,7 +374,7 @@ def has_critical_note(essay_id: str, paper: dict[str, Any]) -> bool:
 def four_b_action(essay_id: str) -> str | None:
     """skip only when every keeper already has a critical note.
 
-    A keeper or a replacement without a note still runs 4b research.
+    A keeper or a replacement without a note still runs critical review research.
     A sequence with no inherited papers is unchanged.
     """
     record = load_record(essay_id)

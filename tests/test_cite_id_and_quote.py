@@ -373,12 +373,14 @@ def test_the_writer_cannot_clear_the_review(workspace):
 
 def test_public_wording_covers_both_shells(workspace):
     """AC-public-1: Public wording, one rule list, and the package version in the repository files."""
-    stages = ("4b", "5", "6", "eqr")
+    stages = ("critical-review", "5", "6", "eqr")
     for stage in stages:
         cursor = cursor_stage_launch(stage)
         build = stage_launch(stage)
         assert cursor["settings"]["rules"] == build["settings"]["rules"]
-    shared = "\n".join(stage_launch(stage)["settings"]["rules"] for stage in ("4b", "5", "6"))
+    shared = "\n".join(
+        stage_launch(stage)["settings"]["rules"] for stage in ("critical-review", "5", "6")
+    )
     review_rules = stage_launch("eqr")["settings"]["rules"]
     changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
     _assert_plain(shared, allow={"p-3", "p-10"})

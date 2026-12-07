@@ -131,7 +131,18 @@ def _pack(seq: str, *, references_markdown: str | None) -> dict:
 def _park(seq: str) -> None:
     pointer = load_pointer(seq)
     pointer["current"] = "10"
-    pointer["saved"] = ["1", "2", "3", "4a", "4b", "5", "6", "7", "8", "9"]
+    pointer["saved"] = [
+        "1",
+        "2",
+        "3",
+        "annotated-bibliography",
+        "critical-review",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+    ]
     pointer["closed"] = False
     pointer["chain_armed"] = False
     pointer["waiting_stage"] = None

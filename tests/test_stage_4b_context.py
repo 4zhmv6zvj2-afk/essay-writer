@@ -20,7 +20,7 @@ REPO = Path(__file__).resolve().parents[1]
 
 def test_ac10a_stage_4b_context_window_is_256000():
     """AC10a. Stage 4b context is 256000. Model, reasoning, and fast stay."""
-    item = stage_settings("4b")
+    item = stage_settings("critical-review")
     assert item["context_window"] == 256_000
     assert item["model"] == "grok-4.7"
     assert item["reasoning"] == "xhigh"
@@ -45,7 +45,7 @@ def test_ac10c_docs_say_every_stage_context_is_256000():
     readme = (REPO / "README.md").read_text(encoding="utf-8")
     section = workflow.split("## Stage LLM", 1)[1].split("\n## ", 1)[0]
     assert "256000 on every stage" in section
-    assert "stage 4b" in section
+    assert "critical review" in section
     assert "the independent review" in section
     for text in (workflow, section):
         assert "256000" in text
@@ -57,9 +57,9 @@ def test_ac10c_docs_say_every_stage_context_is_256000():
 
 def test_ac10d_build_covered_cursor_and_grok_show_256000_for_4b():
     """AC10d. Build covered. Cursor and Grok Build read the same 4b row."""
-    item = stage_settings("4b")
-    cursor = cursor_stage_launch("4b")
-    built = stage_launch("4b")
+    item = stage_settings("critical-review")
+    cursor = cursor_stage_launch("critical-review")
+    built = stage_launch("critical-review")
     assert cursor["settings"] == item
     assert built["settings"] == item
     assert cursor["source"] == built["source"] == "essay_writer.stage_llm.stage_settings"

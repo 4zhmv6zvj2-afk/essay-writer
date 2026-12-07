@@ -1,5 +1,5 @@
 ## shared
-- When you offer the step into critical review after 4a, include option C: Download leftovers first. The library guide is for after the person fetches those files; do not fetch those files for them during file work.
+- When you offer the step into critical review after annotated bibliography, include option C: Download leftovers first. The library guide is for after the person fetches those files; do not fetch those files for them during file work.
 - Before the step into the critical review is saved, compare download-list.docx with PDF files already on disk and in Documents only when that path is already named.
 - Do not search the home folder, whole Documents, or whole Volumes.
 - Do not treat the papers zip as the only copy.

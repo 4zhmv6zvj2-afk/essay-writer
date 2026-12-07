@@ -780,7 +780,7 @@ def test_each_review_gate_allows_a_second_review(workspace):
     if inherited.is_file():
         inherited.unlink()
     pointer = load_pointer(intact)
-    pointer["saved"] = ["1", "2", "3", "4a", "4b", "5"]
+    pointer["saved"] = ["1", "2", "3", "annotated-bibliography", "critical-review", "5"]
     path = work_dir(intact) / "tracking" / "stage.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(__import__("json").dumps(pointer, indent=2) + "\n", encoding="utf-8")

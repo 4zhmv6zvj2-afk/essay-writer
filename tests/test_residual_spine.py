@@ -92,7 +92,7 @@ def test_card_only_confirm_hydrates_every_card_stage_and_typed_confirm_stays_ref
             seq, stage, "preview", f"{look}\nThis sentence belongs to stage {stage}."
         )
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["stored"] is True, draft
@@ -129,7 +129,7 @@ def test_card_only_confirm_restores_stage7_fields(workspace):
             seq, stage, "preview", f"{look}\nThis sentence belongs to stage {stage}."
         )
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             continue

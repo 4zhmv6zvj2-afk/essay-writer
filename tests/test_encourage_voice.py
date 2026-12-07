@@ -150,7 +150,7 @@ def test_ac1_one_encourage_ask_after_plan_confirm(workspace):
     assert _prompts(speech) == [DEPTH_PROMPT]
     assert _prompts(json.dumps(encourage)) == [DEPTH_PROMPT]
     assert student_facts(seq) == {}
-    assert load_pointer(seq)["current"] == "4a"
+    assert load_pointer(seq)["current"] == "annotated-bibliography"
     assert "3" in load_pointer(seq)["saved"]
 
 
@@ -169,7 +169,7 @@ def test_ac2_second_ask_only_after_answer_or_skip(workspace):
     assert silent["encourage"]["ask"]["id"] == "depth"
     assert _prompts(silent["next"]) == [DEPTH_PROMPT]
     assert student_facts(seq) == {}
-    assert load_pointer(seq)["current"] == "4a"
+    assert load_pointer(seq)["current"] == "annotated-bibliography"
     skipped = front_office_call(
         "essay.stage",
         {"essay_id": seq, "stage": "3", "encourageChoice": "skip"},
@@ -180,7 +180,7 @@ def test_ac2_second_ask_only_after_answer_or_skip(workspace):
     assert skipped["encourage"]["ask"]["id"] == "example"
     assert _prompts(skipped["next"]) == [EXAMPLE_PROMPT]
     assert "Strait of Hormuz" in _labels(skipped["encourage"]["ask"])
-    assert load_pointer(seq)["current"] == "4a"
+    assert load_pointer(seq)["current"] == "annotated-bibliography"
     again = essay_stage(seq, "3", encourageChoice="skip")
     assert again["encourage"]["ask"]["id"] == "surprised"
     assert _prompts(again["next"]) == [SURPRISED_PROMPT]
@@ -195,7 +195,7 @@ def test_ac3_skip_and_silence_do_not_block_or_invent(workspace):
     """AC3. Skip and silence leave the stage saved. Later stages gain no invented detail."""
     seq = open_sequence()
     answered = open_sequence()
-    for stage in ("1", "2", "3", "4a", "4b", "5"):
+    for stage in ("1", "2", "3", "annotated-bibliography", "critical-review", "5"):
         text = (
             PLAN
             if stage == "3"
@@ -203,7 +203,7 @@ def test_ac3_skip_and_silence_do_not_block_or_invent(workspace):
         )
         draft = essay_stage(seq, stage, "preview", text)
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["student_detail"] == {}
@@ -221,7 +221,7 @@ def test_ac3_skip_and_silence_do_not_block_or_invent(workspace):
             assert silent["blocked"] is False
             assert silent["invented"] is False
             assert student_facts(seq) == {}
-            assert load_pointer(seq)["current"] == "4a"
+            assert load_pointer(seq)["current"] == "annotated-bibliography"
 
     for stage in ("1", "2"):
         text = f"Saved from the brief. This sentence belongs to stage {stage}."
@@ -244,10 +244,10 @@ def test_ac3_skip_and_silence_do_not_block_or_invent(workspace):
     assert skipped["invented"] is False
     assert "example" not in student_facts(answered)
     assert INVENTED not in student_facts(answered).values()
-    for stage in ("4a", "4b"):
+    for stage in ("annotated-bibliography", "critical-review"):
         text = f"Saved from the brief. This sentence belongs to stage {stage}."
         draft = essay_stage(answered, stage, "preview", text)
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(answered)
         saved = essay_stage(answered, stage, "save", text, **picked(draft))
         assert saved["stored"] is True, saved

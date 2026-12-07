@@ -343,7 +343,7 @@ def test_stage5_stores_on_its_draft_and_advances_with_no_card(workspace):
     }
 
     seq = open_sequence(ESSAY)
-    _plant(seq, "5", ["1", "2", "3", "4a", "4b"])
+    _plant(seq, "5", ["1", "2", "3", "annotated-bibliography", "critical-review"])
     done = essay_stage(seq, "5", "preview", "The task is a short report on the corridor.")
     assert done["ok"] is True, done
     assert done["stored"] is True

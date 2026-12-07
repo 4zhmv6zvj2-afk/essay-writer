@@ -233,7 +233,7 @@ def _walk(seq: str, stop: str, looks: dict[str, str] | None = None) -> None:
         look = chosen.get(stage) or f"Saved from the brief. This sentence belongs to stage {stage}."
         draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, saved
@@ -336,7 +336,7 @@ def test_lookup_fields_stay_when_a_full_pdf_is_kept(workspace, monkeypatch):
     )
     source = research["sources"][0]
     _lookup_row(source)
-    _walk(seq, "4b", {"3": CHAPTER_SENTENCE})
+    _walk(seq, "critical-review", {"3": CHAPTER_SENTENCE})
     brief = essay_dir(seq) / "brief.md"
     brief_text = brief.read_text(encoding="utf-8") if brief.is_file() else ""
     if not re.search(r"(?im)^\s*genre\s*:", brief_text):
@@ -403,7 +403,7 @@ def test_an_unreadable_first_draft_is_not_saved(workspace):
     assert first_draft_unreadable(stripped) is None
 
     seq = open_sequence()
-    _walk(seq, "4b")
+    _walk(seq, "critical-review")
     _plant_brief(seq)
     held = essay_stage(seq, "5", "preview", broken)
     assert held["ok"] is False, held
@@ -449,7 +449,7 @@ def test_a_first_draft_word_file_follows_the_saved_text(workspace):
     assert refused["wrote"] is False
     assert refused["writer_clears_left"] == 0
     assert writer_clears_left() == 0
-    _walk(seq, "4b")
+    _walk(seq, "critical-review")
     _plant_brief(seq)
     broken = BROKEN.read_text(encoding="utf-8")
     held = essay_stage(seq, "5", "preview", broken)

@@ -72,10 +72,10 @@ def _journal(**extra):
 
 
 def test_stage_prompt_bakes_the_harvard_line():
-    lines = basics_lines("4a")
+    lines = basics_lines("annotated-bibliography")
     for part in ANNOTATION_PARTS:
         assert part in lines
-    overlay = stage_settings("4a")["prompt_overlay"]
+    overlay = stage_settings("annotated-bibliography")["prompt_overlay"]
     assert JOURNAL_SHAPE in overlay
     assert BOOK_SHAPE in overlay
     assert WEB_SHAPE in overlay
@@ -87,7 +87,7 @@ def test_stage_prompt_bakes_the_harvard_line():
         door["description"] for door in DOORS if door["tool"] == "essay.research.summary"
     )
     full = next(door["description"] for door in DOORS if door["tool"] == "essay.research.full")
-    assert JOURNAL_SHAPE in stage_settings("4a")["prompt_overlay"]
+    assert JOURNAL_SHAPE in stage_settings("annotated-bibliography")["prompt_overlay"]
     assert JOURNAL_SHAPE not in summary
     assert JOURNAL_SHAPE not in full
     assert "annotation.docx" in summary
@@ -304,7 +304,7 @@ def test_full_confirm_zips_one_word_file_per_paper(workspace):
     )
     assert confirmed["stored"] is True
     delivery = confirmed["delivery"]
-    assert delivery["stage"] == "4b"
+    assert delivery["stage"] == "critical-review"
     assert [item["paper_id"] for item in delivery["reviews"]] == ["src-1", "src-2"]
     review_folder = _output(workspace) / "reviews"
     assert (review_folder / "src-1.md").is_file()

@@ -31,7 +31,7 @@ The where column is a file name. The test owns the codes.
 | lock-choice | lockChoice must be revise, keep, or relock. | refuse | The reason sentence names the next step. | chat_rules.py |
 | delete | Ask whether to delete the cloud workspace only, Mac-local copies only, or both. Say grokbot, local, or both. Nothing was removed. | refuse | The reason sentence names the next step. | chat_rules.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | free_copies.py |
-| 4a | Confirm the annotated bibliography before fetching leftovers. | refuse | The reason sentence names the next step. | free_copies.py |
+| annotated-bibliography | Confirm the annotated bibliography before fetching leftovers. | refuse | The reason sentence names the next step. | free_copies.py |
 | harvard-references | The independent reviewer cannot clear without running the Harvard reference check. | refuse | Run the Harvard reference check, then clear the review. | harvard_ref_check.py |
 | harvard-references | (built at the tool) | refuse | The reason sentence names the next step. | harvard_ref_check.py |
 | seat | (built at the tool) | refuse | The reason sentence names the next step. | harvard_ref_check.py |
@@ -173,7 +173,7 @@ The where column is a file name. The test owns the codes.
 | misses | (built at the tool) | refuse | The reason sentence names the next step. | stage_run.py |
 | lock-choice | The inherited lock is empty. Revise instead. | refuse | The reason sentence names the next step. | stage_run.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | stage_run.py |
-| stage | Send a stage from 1 to 10, including 4a and 4b. | refuse | The reason sentence names the next step. | stage_run.py |
+| stage | Send a stage from 1 to 10, including annotated-bibliography and critical-review. | refuse | The reason sentence names the next step. | stage_run.py |
 | confirm-card | This step moves on when the draft is stored. There is no save-card between this step and the next. | refuse | The reason sentence names the next step. | stage_run.py |
 | stage | (built at the tool) | refuse | The reason sentence names the next step. | stage_run.py |
 | turn | (built at the tool) | refuse | The reason sentence names the next step. | stage_run.py |

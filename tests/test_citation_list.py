@@ -415,7 +415,7 @@ def test_lookup_fields_hyphen_and_existing_refusals_stay(workspace):
     assert lovelace["year"] == "2019"
     assert lovelace["title"] == "Corridor capacity under a named constraint"
     assert lovelace["doi"] == "10.1000/kept-pdf"
-    assert listed["stage"] == "4b"
+    assert listed["stage"] == "critical-review"
 
     reference = f"Pell{HYPHEN}Marlow, M. (2010) 'Lane recovery', Harbour Journal, 1(1), pp. 1-9."
     assert (
@@ -539,12 +539,12 @@ def test_a_kept_pdf_without_a_doi_keeps_the_lookup_fields():
 
 def test_public_wording_and_shared_rules():
     """AC-cite-lib-8: Public wording. Cursor and Grok Build share the student-facing rules."""
-    for stage in ("4b", "5", "6", "9"):
+    for stage in ("critical-review", "5", "6", "9"):
         cursor = cursor_stage_launch(stage)
         build = stage_launch(stage)
         assert cursor["settings"]["rules"] == build["settings"]["rules"]
         assert cursor["settings"]["model"] == build["settings"]["model"]
-    rules = stage_launch("4b")["settings"]["rules"]
+    rules = stage_launch("critical-review")["settings"]["rules"]
     _assert_plain(rules, stage_launch("5")["settings"]["rules"], allow={"p-3", "p-10"})
     assert "sources.json" in rules
     assert "saved-sources" in rules.casefold()
@@ -604,20 +604,20 @@ def test_a_note_without_an_entry_blocks_the_draft(workspace):
         seq, "smith", "Smith, J.", "2020", title="Chokepoints and crude", doi="10.1000/strait"
     )
     _plant(seq, [row])
-    _walk(seq, stop_before="4b")
+    _walk(seq, stop_before="critical-review")
     folder = _reviews(seq)
     folder.mkdir(parents=True, exist_ok=True)
     extra = folder / "extra-note.md"
     extra.write_text("A gathered note that has not been listed.\n", encoding="utf-8")
-    look = "Saved from the brief. This sentence belongs to stage 4b."
-    draft = essay_stage(seq, "4b", "preview", look)
+    look = "Saved from the brief. This sentence belongs to stage critical-review."
+    draft = essay_stage(seq, "critical-review", "preview", look)
     assert draft["ok"] is True, draft
-    refused = essay_stage(seq, "4b", "save", look, **picked(draft))
+    refused = essay_stage(seq, "critical-review", "save", look, **picked(draft))
     assert refused["stored"] is not True
     assert refused["reason"] == UNFINISHED
     extra.unlink()
-    draft = essay_stage(seq, "4b", "preview", look)
-    saved = essay_stage(seq, "4b", "save", look, **picked(draft))
+    draft = essay_stage(seq, "critical-review", "preview", look)
+    saved = essay_stage(seq, "critical-review", "save", look, **picked(draft))
     assert saved["stored"] is True, saved
     later = _reviews(seq) / "later-note.md"
     later.write_text("A note added after the list was written.\n", encoding="utf-8")

@@ -98,7 +98,7 @@ def test_stage_5_to_8_render_each_craft_rule_exactly_once():
             for section in CRAFT_BY_STAGE[stage]:
                 assert overlay.count(section) == 1, (stage, genre, section[:40])
             assert overlay in rules
-    for stage in ("1", "2", "3", "4a", "4b", "9", "10"):
+    for stage in ("1", "2", "3", "annotated-bibliography", "critical-review", "9", "10"):
         assert "Craft rules:" not in stage_settings(stage)["prompt_overlay"]
 
 

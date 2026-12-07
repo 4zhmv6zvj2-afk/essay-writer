@@ -116,16 +116,18 @@ def test_jargon_in_the_subject_stays_off_the_sentence():
 
 
 def test_cursor_and_build_share_the_same_sentences(workspace):
-    launch = stage_launch("4a")
-    cursor = cursor_stage_launch("4a")
+    launch = stage_launch("annotated-bibliography")
+    cursor = cursor_stage_launch("annotated-bibliography")
     assert launch["command"][0] == "grok"
     assert "--rules" in launch["command"]
     assert cursor["command"] == stage_command(["agent", "--model", "grok-4.7-high"], "cursor")
-    assert launch["status"] == launch_status("4a")
+    assert launch["status"] == launch_status("annotated-bibliography")
     assert cursor["status"] == launch["status"]
     assert "status" not in cursor_stage_launch("6")
-    assert launch_status("4a") == [start_sentence("gathering", "your assignment")]
-    assert launch_status("4b") == [start_sentence("notes", "your assignment")]
+    assert launch_status("annotated-bibliography") == [
+        start_sentence("gathering", "your assignment")
+    ]
+    assert launch_status("critical-review") == [start_sentence("notes", "your assignment")]
     assert launch_status("5") == [start_sentence("drafting", "your assignment")]
     assert launch_status("1") == []
     assert "status" not in stage_launch("6")
@@ -145,7 +147,7 @@ def test_cursor_and_build_share_the_same_sentences(workspace):
     reset_status()
     spoken = reply_status(
         "essay.stage",
-        {"essay_id": "MOD1004AA-2", "stage": "4a", "step": "preview"},
+        {"essay_id": "MOD1004AA-2", "stage": "annotated-bibliography", "step": "preview"},
         {"ok": True, "essay_id": "MOD1004AA-2", "mid_started": True},
     )
     assert spoken == [start_sentence("gathering", "MOD1004AA-2")]
@@ -225,7 +227,7 @@ def test_front_office_posts_start_milestone_and_five_minute_line(workspace, monk
 
     started = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "4a", "step": "preview", "look": LOOK},
+        {"essay_id": seq, "stage": "annotated-bibliography", "step": "preview", "look": LOOK},
     )
     assert started["ok"] is True, started
     assert started["status"] == [start_sentence("gathering", "your report")]
@@ -240,7 +242,7 @@ def test_front_office_posts_start_milestone_and_five_minute_line(workspace, monk
         "essay.stage",
         {
             "essay_id": seq,
-            "stage": "4a",
+            "stage": "annotated-bibliography",
             "step": "save",
             "look": LOOK,
             "cardAction": "save",
@@ -273,7 +275,7 @@ def test_stage5_draft_that_stores_says_the_first_draft_is_ready(workspace, monke
     seq = open_sequence()
     brief = workspace / "Essay-writer" / ESSAY / "brief.md"
     brief.write_text(f"Format: report\nQuestion: {QUESTION}\n", encoding="utf-8")
-    for stage in ("1", "2", "3", "4a", "4b"):
+    for stage in ("1", "2", "3", "annotated-bibliography", "critical-review"):
         draft = front_office_call(
             "essay.stage",
             {
@@ -285,7 +287,7 @@ def test_stage5_draft_that_stores_says_the_first_draft_is_ready(workspace, monke
         )
         assert draft["ok"] is True, draft
         assert "card" in draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         saved = front_office_call(
             "essay.stage",

@@ -39,8 +39,8 @@ Same ids for essay, report, and reflective diary. Chat and status use the genre 
 | 1 | Analyse the task | Analyse the task | Analyse the task | Yes |
 | 2 | Establish a thesis | Establish purpose and scope | Establish the entries | No |
 | 3 | Write an essay plan | Write a report plan | Write a diary plan | No |
-| 4a | Annotated bibliography | Annotated bibliography | Annotated bibliography | Yes |
-| 4b | Critical review | Critical review | Critical review | Yes |
+| annotated-bibliography | Annotated bibliography | Annotated bibliography | Annotated bibliography | Yes |
+| critical-review | Critical review | Critical review | Critical review | Yes |
 | 5 | Write your first draft | Write your first draft | Write your first draft | Yes |
 | 6 | Re-read and make changes | Re-read and make changes | Re-read and make changes | Yes |
 | 7 | Ask for feedback | Ask for feedback | Ask for feedback | Yes |
@@ -48,11 +48,11 @@ Same ids for essay, report, and reflective diary. Chat and status use the genre 
 | 9 | Complete your references and citations | Complete your references and citations | Complete your references and citations | Yes |
 | 10 | Finish the Word file | Finish the Word file | Finish the Word file | Yes |
 
-Labels differ on stages 2, 3, and 8. Stages 1, 4a, 4b, 5, 6, 7, 9, and 10 use one label. Chat titles come from `essay_writer.stage_llm.stage_title` (`src/essay_writer/stage_llm.py`).
+Labels differ on stages 2, 3, and 8. Stages 1, annotated bibliography, critical review, 5, 6, 7, 9, and 10 use one label. Chat titles come from `essay_writer.stage_llm.stage_title` (`src/essay_writer/stage_llm.py`).
 
 ## Stages with one checklist
 
-Stages **1, 4a, 4b, 6, 7, 9, and 10** are written out below. Both helpers point here and do not copy those stages. Living product behaviour for workflow paths and draft bundles is in `docs/workflow.md` (Essay Bot: `docs/templates/bot.md`). **Approve the save** and **do not invent sources** apply throughout.
+Stages **1, annotated bibliography, critical review, 6, 7, 9, and 10** are written out below. Both helpers point here and do not copy those stages. Living product behaviour for workflow paths and draft bundles is in `docs/workflow.md` (Essay Bot: `docs/templates/bot.md`). **Approve the save** and **do not invent sources** apply throughout.
 
 ## Stages whose text follows the helper
 
@@ -128,15 +128,15 @@ Read the helper the brief picked. An essay plan is introduction, body, and concl
 
 ### 4. Research the topic
 
-**4a — Annotated bibliography.** First pass: gathered sources only. Each note is a few full sentences: what the paper did, what it found, and how it helps this assignment. **Approve the save** when the bibliography is ready to lock.
+**Annotated bibliography.** First pass: gathered sources only. Each note is a few full sentences: what the paper did, what it found, and how it helps this assignment. **Approve the save** when the bibliography is ready to lock.
 
 **Guideline:** Academic skills, Annotated bibliography. When written up, citations use **Harvard Referencing**, not APA.
 
-**Basics checklist (4a):**
+**Basics checklist (annotated-bibliography):**
 - Gathered sources only (do not invent sources). Choose sources that answer the question, cover more than one view, and include the key works.
 - Each annotation is a few full sentences after the citation, written so a student can read them aloud: what the paper did, what it found, and how it helps this assignment. Keep mark-scheme words the brief uses, and gloss each one in plain English the first time. Do not delete those words.
 - Evidence vs claim: what the source shows versus what you will argue.
-- Harvard Referencing 4a format: the citation line stays exact, then the annotation sentences (what the paper did, what it found, and how it helps this assignment).
+- Harvard Referencing annotated bibliography format: the citation line stays exact, then the annotation sentences (what the paper did, what it found, and how it helps this assignment).
 - Do not delete those words.
 - Do not replace that paragraph with a shortened bibliography or a citation line that has no sentences.
 - Journal: Surname, Initial. (Year) 'Article title', Journal Title, volume(issue), pp. start-end. Available at: doi:10.xxxx/xxxxx. Book: Surname, Initial. (Year) Title. Place: Publisher. Web page: Organisation (Year) Title. Available at: URL (Accessed: date).
@@ -163,12 +163,12 @@ Read the helper the brief picked. An essay plan is introduction, body, and concl
 - Do not invent a student folder path.
 - Do not save student work in the code checkout.
 
-**4b — Critical review.** Deep read of selected papers (aim, methods, scope, evaluation, fit to the argument). Output is one Word file per paper in `critical-reviews.zip`. **Approve the save** when that review is ready to lock.
+**Critical review.** Deep read of selected papers (aim, methods, scope, evaluation, fit to the argument). Output is one Word file per paper in `critical-reviews.zip`. **Approve the save** when that review is ready to lock.
 
 **Guideline:** Academic skills, Critical review.
 
-**Basics checklist (4b):**
-- When you offer the step into critical review after 4a, include option C: Download leftovers first. The library guide is for after the person fetches those files; do not fetch those files for them during file work.
+**Basics checklist (critical-review):**
+- When you offer the step into critical review after annotated bibliography, include option C: Download leftovers first. The library guide is for after the person fetches those files; do not fetch those files for them during file work.
 - Before the step into the critical review is saved, compare download-list.docx with PDF files already on disk and in Documents only when that path is already named.
 - Do not search the home folder, whole Documents, or whole Volumes.
 - Do not treat the papers zip as the only copy.
@@ -193,7 +193,7 @@ Read the helper the brief picked. An essay plan is introduction, body, and concl
 - Do not invent a student folder path.
 - Do not save student work in the code checkout.
 
-Steps **4a–4b** feed the saved research files (`docs/workflow.md`, research steps).
+The annotated bibliography and critical review steps feed the saved research files (`docs/workflow.md`, research steps).
 
 ### 5. Write your first draft
 
@@ -494,4 +494,4 @@ The writing base is the pages named in this note and in the two helpers. The tit
 - It does not switch referencing to Academic skills or APA. Citation rules are `docs/referencing-harvard.md`.
 - It does not invent brief requirements, section lists, or marks.
 - It does not add tools, resolvers, Slack, or Word layout code.
-- Slice **1** research files (steps 4a–4b) are already product behaviour on `main`; see `docs/workflow.md`. Merging this router note alone does not deliver or start that work. Earlier slice notes do not gate it.
+- Slice **1** research files (annotated bibliography and critical review) are already product behaviour on `main`; see `docs/workflow.md`. Merging this router note alone does not deliver or start that work. Earlier slice notes do not gate it.

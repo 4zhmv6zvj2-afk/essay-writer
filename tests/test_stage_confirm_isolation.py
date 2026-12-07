@@ -36,7 +36,7 @@ def _through(seq: str, stop: str) -> None:
             seq, stage, "preview", f"{LOOK} This sentence belongs to stage {stage}."
         )
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["stored"] is True, draft
@@ -130,7 +130,18 @@ def test_ac1_stage_confirm_saves_only_that_stage(workspace):
     assert "6" not in load_pointer(chain)["saved"]
     assert AUTO_START == {"5": "6"}
     assert advances_without_confirm("5") == "6"
-    for stage in ("1", "2", "3", "4a", "4b", "6", "7", "8", "9", "10"):
+    for stage in (
+        "1",
+        "2",
+        "3",
+        "annotated-bibliography",
+        "critical-review",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+    ):
         assert advances_without_confirm(stage) is None
 
     assert STAGE_CONFIRM_EACH in INSTRUCTIONS
@@ -146,20 +157,22 @@ def test_ac2_stage_4a_needs_its_own_confirm(case_id, workspace, monkeypatch):
     assert case_id == "essay-left-b1"
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     seq = open_sequence()
-    _through(seq, "4a")
-    assert load_pointer(seq)["current"] == "4a"
+    _through(seq, "annotated-bibliography")
+    assert load_pointer(seq)["current"] == "annotated-bibliography"
     assert load_pointer(seq)["saved"] == ["1", "2", "3"]
-    assert "4a" not in load_pointer(seq)["saved"]
+    assert "annotated-bibliography" not in load_pointer(seq)["saved"]
 
-    drafted = essay_stage(seq, "4a", "preview", "The annotated list is still empty.")
+    drafted = essay_stage(
+        seq, "annotated-bibliography", "preview", "The annotated list is still empty."
+    )
     assert drafted["ok"] is True, drafted
     assert drafted["stored"] is False
-    assert "4a" not in load_pointer(seq)["saved"]
-    assert load_pointer(seq)["current"] == "4a"
+    assert "annotated-bibliography" not in load_pointer(seq)["saved"]
+    assert load_pointer(seq)["current"] == "annotated-bibliography"
 
     typed = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "4a", "step": "save", "look": "Confirm"},
+        {"essay_id": seq, "stage": "annotated-bibliography", "step": "save", "look": "Confirm"},
     )
     assert typed["ok"] is False
     assert typed["stored"] is not True
@@ -167,30 +180,32 @@ def test_ac2_stage_4a_needs_its_own_confirm(case_id, workspace, monkeypatch):
     # Refused for the missing source, not for the card. The card still waits.
     assert typed["next"] == "Add a gathered source, then press Confirm."
     assert typed["card"]["kind"] == "confirm"
-    assert "4a" not in load_pointer(seq)["saved"]
-    assert load_pointer(seq)["current"] == "4a"
+    assert "annotated-bibliography" not in load_pointer(seq)["saved"]
+    assert load_pointer(seq)["current"] == "annotated-bibliography"
 
-    other_press = essay_stage(seq, "4a", "save", look="Press Confirm for Stage 1")
+    other_press = essay_stage(
+        seq, "annotated-bibliography", "save", look="Press Confirm for Stage 1"
+    )
     assert other_press["stored"] is not True
     assert other_press["advanced"] is not True
-    assert "4a" not in load_pointer(seq)["saved"]
-    assert load_pointer(seq)["current"] == "4a"
-    assert load_pointer(seq)["current"] != "4b"
+    assert "annotated-bibliography" not in load_pointer(seq)["saved"]
+    assert load_pointer(seq)["current"] == "annotated-bibliography"
+    assert load_pointer(seq)["current"] != "critical-review"
 
     plant_gathered_source(seq)
-    saved = essay_stage(seq, "4a", "save", **picked(drafted))
+    saved = essay_stage(seq, "annotated-bibliography", "save", **picked(drafted))
     assert saved["ok"] is True, saved
     assert saved["stored"] is True
-    assert "4a" in load_pointer(seq)["saved"]
-    assert load_pointer(seq)["current"] == "4b"
-    assert "4b" not in load_pointer(seq)["saved"]
+    assert "annotated-bibliography" in load_pointer(seq)["saved"]
+    assert load_pointer(seq)["current"] == "critical-review"
+    assert "critical-review" not in load_pointer(seq)["saved"]
     assert saved.get("card") is None
     assert saved["repost"] is False
     assert load_pointer(seq)["waiting_stage"] is None
 
-    cursor_rules = cursor_stage_launch("4a")["settings"]["rules"]
-    build_rules = stage_launch("4a")["settings"]["rules"]
-    assert cursor_rules == build_rules == stage_settings("4a")["rules"]
+    cursor_rules = cursor_stage_launch("annotated-bibliography")["settings"]["rules"]
+    build_rules = stage_launch("annotated-bibliography")["settings"]["rules"]
+    assert cursor_rules == build_rules == stage_settings("annotated-bibliography")["rules"]
     build_source = Path(stage_launch.__code__.co_filename).read_text(encoding="utf-8")
     cursor_source = Path(cursor_stage_launch.__code__.co_filename).read_text(encoding="utf-8")
     assert "def essay_stage" not in build_source

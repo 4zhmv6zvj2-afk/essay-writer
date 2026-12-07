@@ -77,7 +77,7 @@ def test_ac2_approved_look_cached_and_reused(workspace):
         essay_stage(seq, stage, "save", stage_look, **picked(kept))
 
     plant_gathered_source(seq)
-    for stage in ("4a", "4b"):
+    for stage in ("annotated-bibliography", "critical-review"):
         stage_look = look + f"\nThis sentence belongs to stage {stage}."
         kept = essay_stage(seq, stage, "preview", stage_look)
         assert kept["ok"] is True, kept
@@ -89,7 +89,7 @@ def test_ac2_approved_look_cached_and_reused(workspace):
     empty_tail = essay_stage(seq, "6", "preview", DUMP)
     assert empty_tail["ok"] is True, empty_tail
     assert empty_tail.get("basics_seeded") is True
-    assert _opening_look(seq) == look + "\nThis sentence belongs to stage 4b."
+    assert _opening_look(seq) == look + "\nThis sentence belongs to stage critical-review."
 
 
 def test_ac3_wrong_basics_still_refuses(workspace):
@@ -111,7 +111,7 @@ def test_ac3_wrong_basics_still_refuses(workspace):
             "Question: invented?",
         )
     )
-    blocked = essay_stage(seq, "4a", "preview", wrong)
+    blocked = essay_stage(seq, "annotated-bibliography", "preview", wrong)
     assert blocked["ok"] is False
     assert blocked["refused"] in {"basics-pass", "misses"}
     if blocked["refused"] == "misses":
@@ -130,7 +130,7 @@ def test_ac4_stage5_skips_basics_gate(workspace):
         d = essay_stage(seq, stage, "preview", stage_look)
         essay_stage(seq, stage, "save", stage_look, **picked(d))
     plant_gathered_source(seq)
-    for stage in ("4a", "4b"):
+    for stage in ("annotated-bibliography", "critical-review"):
         stage_look = look + f"\nThis sentence belongs to stage {stage}."
         d = essay_stage(seq, stage, "preview", stage_look)
         essay_stage(seq, stage, "save", stage_look, **picked(d))
@@ -138,7 +138,10 @@ def test_ac4_stage5_skips_basics_gate(workspace):
     assert quiet["ok"] is True, quiet
     assert quiet["stored"] is True
     assert "basics_pass" not in quiet
-    assert load_state(seq).get("approved_look") == look + "\nThis sentence belongs to stage 4b."
+    assert (
+        load_state(seq).get("approved_look")
+        == look + "\nThis sentence belongs to stage critical-review."
+    )
 
 
 def test_ac5_daily_use_without_brief_unchanged(workspace):
@@ -154,9 +157,9 @@ def test_ac5_daily_use_without_brief_unchanged(workspace):
 def test_ac6_build_covered_shared_essay_stage():
     """AC6. Cursor and Grok Build share essay.stage and stage settings."""
     assert HANDLERS["essay.stage"] is essay_stage
-    item = stage_settings("4a")
-    build = stage_launch("4a")
-    cursor = cursor_stage_launch("4a")
+    item = stage_settings("annotated-bibliography")
+    build = stage_launch("annotated-bibliography")
+    cursor = cursor_stage_launch("annotated-bibliography")
     assert build["source"] == "essay_writer.stage_llm.stage_settings"
     assert cursor["source"] == "essay_writer.stage_llm.stage_settings"
     assert build["settings"]["rules"] == item["rules"]

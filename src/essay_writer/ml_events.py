@@ -13,7 +13,22 @@ from essay_writer.debug_log import (
 from essay_writer.operator_event import OperatorEvent, emit
 from essay_writer.paths import ESSAY_ID, SEQUENCE_ID, work_dir
 
-_STAGE_IDS = frozenset({"1", "2", "3", "4a", "4b", "5", "6", "7", "8", "9", "10", "eqr"})
+_STAGE_IDS = frozenset(
+    {
+        "1",
+        "2",
+        "3",
+        "annotated-bibliography",
+        "critical-review",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "eqr",
+    }
+)
 _PHASES = frozenset({"preview", "save", "read"})
 _SHELLS = frozenset({"Cursor", "Build"})
 _SHELL_EVENTS = frozenset({"start", "done", "exit"})

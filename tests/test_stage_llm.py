@@ -39,8 +39,8 @@ def test_reasoning_follows_the_locks():
         "1": "high",
         "2": "high",
         "3": "high",
-        "4a": "high",
-        "4b": "xhigh",
+        "annotated-bibliography": "high",
+        "critical-review": "xhigh",
         "5": "xhigh",
         "6": "high",
         "7": "high",
@@ -93,8 +93,8 @@ def test_stage_settings_name_model_effort_and_context_not_the_doors():
         assert "context 500000" not in by_tool[tool]
     assert "one markdown per paper" in by_tool["essay.draft.validate"].casefold()
     assert "one markdown per paper" in by_tool["essay.draft.render_word"].casefold()
-    assert stage_settings("4b")["reasoning"] == "xhigh"
-    assert stage_settings("4b")["context_window"] == 256_000
+    assert stage_settings("critical-review")["reasoning"] == "xhigh"
+    assert stage_settings("critical-review")["context_window"] == 256_000
     assert stage_settings("5")["reasoning"] == "xhigh"
     assert stage_settings("5")["context_window"] == 256_000
     assert "256000" in INSTRUCTIONS

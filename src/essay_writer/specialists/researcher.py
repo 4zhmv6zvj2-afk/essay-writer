@@ -36,7 +36,7 @@ def annotation_notes(sources: list[dict[str, object]]) -> dict[str, str]:
 
 
 def deliver_bibliography(essay_id: str) -> dict[str, object] | None:
-    """Write the 4a pack from sources already stored. None when the list is empty."""
+    """Write the annotated bibliography pack from sources already stored. None when the list is empty."""
     from essay_writer.essay_draft import bibliography_sources, ship_4a
 
     sources = bibliography_sources(essay_id)
@@ -46,7 +46,7 @@ def deliver_bibliography(essay_id: str) -> dict[str, object] | None:
 
 
 def deliver_critical_reviews(essay_id: str) -> dict[str, object] | None:
-    """Write the 4b zip from sources already stored. None when the list is empty."""
+    """Write the critical review zip from sources already stored. None when the list is empty."""
     from essay_writer.essay_draft import bibliography_sources, ship_4b
 
     sources = bibliography_sources(essay_id)
@@ -56,7 +56,7 @@ def deliver_critical_reviews(essay_id: str) -> dict[str, object] | None:
 
 
 def deliver_saved_sources(essay_id: str) -> bool:
-    """Write the 4a and 4b files from sources already stored. False when none are stored.
+    """Write the annotated bibliography and critical review files from sources already stored. False when none are stored.
 
     ship_4b is called with supplied None, so an existing review markdown stays.
     Sequence copy does not call this.

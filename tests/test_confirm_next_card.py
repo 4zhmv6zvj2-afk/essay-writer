@@ -334,7 +334,7 @@ def test_stage5_still_stores_a_look_the_predicate_would_refuse(workspace):
     seq = open_sequence("MOD1004AA")
     planted = {
         "current": "5",
-        "saved": ["1", "2", "3", "4a", "4b"],
+        "saved": ["1", "2", "3", "annotated-bibliography", "critical-review"],
         "files": {},
         "closed": False,
         "revisit_open": None,

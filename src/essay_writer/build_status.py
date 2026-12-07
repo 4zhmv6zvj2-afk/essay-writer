@@ -41,8 +41,8 @@ MID_BUILD_DOOR = text("status/working.md", "tool")
 # TIP_SHEET is the packaged mid-status resource (importlib.resources Traversable).
 
 _ACTIVITIES = {
-    "4a": "gathering",
-    "4b": "notes",
+    "annotated-bibliography": "gathering",
+    "critical-review": "notes",
     "5": "drafting",
 }
 _MILESTONE_ACTIVITY = {
@@ -1135,16 +1135,20 @@ def reply_status(name: str, arguments: dict[str, Any], result: dict[str, Any]) -
         phase_text = phase if isinstance(phase, str) else ""
         if _finished_draft(stage_text, phase_text, arguments, result):
             lines.extend(finish_step(essay_id, "draft"))
-        elif stage == "4a" and phase == "preview":
+        elif stage == "annotated-bibliography" and phase == "preview":
             lines.extend(_prior_or_start(result, essay_id, "gathering"))
             lines.extend(_signaled_lines(essay_id, result))
-        elif stage == "4b" and phase == "preview":
+        elif stage == "critical-review" and phase == "preview":
             lines.extend(_prior_or_start(result, essay_id, "notes"))
             lines.extend(_signaled_lines(essay_id, result))
         elif stage == "5" and phase == "preview":
             lines.extend(_prior_or_start(result, essay_id, "drafting"))
             lines.extend(_signaled_lines(essay_id, result))
-        elif stage in {"4a", "4b"} and phase == "save" and result.get("stored") is True:
+        elif (
+            stage in {"annotated-bibliography", "critical-review"}
+            and phase == "save"
+            and result.get("stored") is True
+        ):
             lines.extend(_signaled_lines(essay_id, result))
             lines.extend(complete_job(essay_id))
         else:

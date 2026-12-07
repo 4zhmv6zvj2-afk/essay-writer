@@ -389,11 +389,19 @@ def test_session_calls_ignore_catalog_text():
 def test_a_recorded_stage_command_carries_no_memory_once(tmp_path):
     """A unified host does not pass --no-memory twice. An older command stays as it is."""
     home = tmp_path.resolve()
-    args = record_run.stage_args("4a", "stay on the brief", home=home)
-    older_launch = record_run.stage_launch("4a", version_line="grok 2.0.0")["command"]
-    unified_launch = record_run.stage_launch("4a", version_line="grok 2.4.1 [unified]")["command"]
-    older = record_run.recorded_stage_argv("4a", args, version_line="grok 2.0.0")
-    unified = record_run.recorded_stage_argv("4a", args, version_line="grok 2.4.1 [unified]")
+    args = record_run.stage_args("annotated-bibliography", "stay on the brief", home=home)
+    older_launch = record_run.stage_launch("annotated-bibliography", version_line="grok 2.0.0")[
+        "command"
+    ]
+    unified_launch = record_run.stage_launch(
+        "annotated-bibliography", version_line="grok 2.4.1 [unified]"
+    )["command"]
+    older = record_run.recorded_stage_argv(
+        "annotated-bibliography", args, version_line="grok 2.0.0"
+    )
+    unified = record_run.recorded_stage_argv(
+        "annotated-bibliography", args, version_line="grok 2.4.1 [unified]"
+    )
     assert "--no-memory" not in older_launch
     assert older == [*older_launch[1:], *args]
     assert older.count("--no-memory") == 1
@@ -406,7 +414,7 @@ def test_a_recorded_stage_command_carries_no_memory_once(tmp_path):
 def test_source_stages_use_the_operator_rules(tmp_path):
     """The probe and every stage share one rule list. File tools stay denied."""
     home = tmp_path.resolve()
-    source = record_run.stage_args("4a", "stay on the brief", home=home)
+    source = record_run.stage_args("annotated-bibliography", "stay on the brief", home=home)
     short = record_run.stage_args("2", "stay on the brief", home=home)
     probe = record_run.stage_args("probe", "List the groups", home=home, turns="2")
     rules = record_run.session_rules(home)
@@ -437,8 +445,10 @@ def test_source_stages_use_the_operator_rules(tmp_path):
     assert "Never set or export" in source[-1]
 
 
-def _quoted(stage: str = "4a") -> str:
-    reason = f"The current stage is {stage}. Finish that step in this chat before stage 4b."
+def _quoted(stage: str = "annotated-bibliography") -> str:
+    reason = (
+        f"The current stage is {stage}. Finish that step in this chat before stage critical-review."
+    )
     return json.dumps(
         {
             "stopReason": "end_turn",
@@ -463,9 +473,11 @@ def _essay_call(text: str = "saved the note") -> str:
 
 
 def test_a_quoted_stage_refusal_is_parsed_from_grok_json():
-    before = {"current": "4a", "saved": ["1", "2", "3"]}
-    judged = record_run.judge(_quoted(), before, before, "4a")
-    assert judged["kind"] == "refusal" and judged["text"].startswith("The current stage is 4a.")
+    before = {"current": "annotated-bibliography", "saved": ["1", "2", "3"]}
+    judged = record_run.judge(_quoted(), before, before, "annotated-bibliography")
+    assert judged["kind"] == "refusal" and judged["text"].startswith(
+        "The current stage is annotated-bibliography."
+    )
     assert judged["stop_reason"] == "end_turn" and judged["turns"] == 4
     assert "reasoning" not in judged and "private trace" not in judged["message"]
 
@@ -495,7 +507,7 @@ def test_a_stage_without_an_essay_call_is_an_error():
     )
     assert record_run.judge(exported, before, after, "1")["kind"] == "error"
     turned = json.dumps({"stopReason": "max_turn_requests", "text": "stopped", "num_turns": 60})
-    named = record_run.judge(turned, before, before, "4a")
+    named = record_run.judge(turned, before, before, "annotated-bibliography")
     assert named["kind"] == "error" and named["text"].startswith("stop: max_turn_requests")
 
 
@@ -532,5 +544,9 @@ def test_a_stage_that_does_not_advance_stops_the_brief(monkeypatch, tmp_path, br
         Path("grok"), tmp_path, FIXTURES / brief_name, dest, dict(_PARENT), {}
     )
     saved = (dest / "refusal.txt").read_text(encoding="utf-8")
-    assert code == 1 and len(launched) == 1 and saved.startswith("The current stage is 4a.")
+    assert (
+        code == 1
+        and len(launched) == 1
+        and saved.startswith("The current stage is annotated-bibliography.")
+    )
     assert "9f3c" not in saved and "record-run" not in saved

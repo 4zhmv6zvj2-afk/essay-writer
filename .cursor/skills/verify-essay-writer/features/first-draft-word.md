@@ -10,7 +10,7 @@ After the citation list, the student gets a first draft and then a Word file. St
 
 ## How to get to it (user POV)
 
-- Finish the research gather and the citation list for this sequence. Stage 4b has one critical-review note per paper.
+- Finish the research gather and the citation list for this sequence. Critical review has one critical-review note per paper.
 - Read the first draft when stage 5 stores it. There is no Confirm card between that draft and stage 6.
 - Ask for the independent review. The reviewer is a separate Essay Writer process.
 - Confirm the Word write for stage 6 after the review returns PASS. The chat names the Word file on this sequence.
@@ -34,6 +34,6 @@ Preconditions:
 
 - Stage 5 has no Confirm card. A confirm sent for stage 5 is the wrong call.
 - The writer door refuses the Word write on stage 6 until `essay.review` returns PASS. The writer does not review itself.
-- The first draft is written from the stage 4b notes, one note per paper. A missing note is not replaced with a made-up paragraph.
+- The first draft is written from the critical-review notes, one note per paper. A missing note is not replaced with a made-up paragraph.
 - A count under the source floor with `further_page` still true blocks the draft. Do not write the Word file to get past that block.
 - The Word file stays on the sequence. Do not invent a Documents path when that folder is not on this computer.

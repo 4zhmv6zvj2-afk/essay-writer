@@ -4,11 +4,11 @@ stage_launch puts model and effort on grok --model and grok --effort.
 This module puts model and effort on the agent CLI. The agent command
 is agent --model grok-4.7-<reasoning> when fast is off.
 
-Stage 4a research starts that Cursor CLI on this computer. Only the
+Annotated bibliography research starts that Cursor CLI on this computer. Only the
 local agent program is started. Remote agents and cloud agents are
 refused. The front office says the door reply and the status sentences.
-It does not run essay.search, and it does not start a shell, as the 4a
-research runner. essay.search stays the one look-up on
+It does not run essay.search, and it does not start a shell, as the annotated
+bibliography research runner. essay.search stays the one look-up on
 essay_writer.server.HANDLERS.
 
 cursor-context-flag remains. agent --help has no --context flag and no
@@ -275,7 +275,7 @@ def start_4a_research(
     essay_id: str,
     launch: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Stage 4a research runner. Starts the local Cursor CLI.
+    """Annotated bibliography research runner. Starts the local Cursor CLI.
 
     The command comes from the launch. A Cursor command stays the local
     agent CLI. A Grok Build command stays grok. A remote or cloud command
@@ -285,7 +285,7 @@ def start_4a_research(
     still-working line if it stays silent for about five minutes.
     No watch card.
     """
-    return start_stage_mid(essay_id, "4a", launch=launch)
+    return start_stage_mid(essay_id, "annotated-bibliography", launch=launch)
 
 
 def report_phase(essay_id: str, kind: str) -> list[str]:
@@ -296,8 +296,8 @@ def report_phase(essay_id: str, kind: str) -> list[str]:
 
 
 _MID_ACTIVITY = {
-    "4a": "gathering",
-    "4b": "notes",
+    "annotated-bibliography": "gathering",
+    "critical-review": "notes",
     "5": "drafting",
     "6": "work",
     "7": "work",

@@ -99,11 +99,11 @@ def test_ac2_same_stage_digest_returns_waiting_card_without_another_child(worksp
             assert saved["stored"] is True, saved
         assert calls["n"] == 0
         mid = "One source is gathered."
-        first = essay_stage(seq, "4a", "preview", mid)
+        first = essay_stage(seq, "annotated-bibliography", "preview", mid)
         assert first["ok"] is True, first
         assert first.get("mid_started") is True
         assert calls["n"] == 1
-        second = essay_stage(seq, "4a", "preview", mid)
+        second = essay_stage(seq, "annotated-bibliography", "preview", mid)
         assert second["ok"] is True, second
         assert second["wrote"] is False
         assert second["digest"] == first["digest"]

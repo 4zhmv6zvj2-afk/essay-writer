@@ -46,7 +46,7 @@ def test_cursor_effort_ids_match_the_stage_locks():
     for stage in STAGE_KEYS:
         command = cursor_stage_launch(stage)["command"]
         effort[stage] = command[command.index("--model") + 1].rsplit("-", 1)[-1]
-    assert effort["4b"] == "xhigh"
+    assert effort["critical-review"] == "xhigh"
     assert effort["5"] == "xhigh"
     assert effort["eqr"] == "xhigh"
     assert effort["10"] == "medium"
@@ -75,7 +75,7 @@ def test_cursor_launch_refuses_fast(monkeypatch):
 
 
 def test_cursor_stage_launch_cli_prints_the_4b_model(capsys):
-    server_main(["--cursor-stage-launch", "4b"])
+    server_main(["--cursor-stage-launch", "critical-review"])
     payload = json.loads(capsys.readouterr().out)
     assert payload["command"] == stage_command(["agent", "--model", "grok-4.7-xhigh"], "cursor")
     assert payload["settings"]["context_window"] == 256_000

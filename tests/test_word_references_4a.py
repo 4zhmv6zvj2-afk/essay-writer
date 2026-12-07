@@ -128,7 +128,18 @@ def _diary_pack(
 def _park_stage10(seq: str) -> None:
     pointer = load_pointer(seq)
     pointer["current"] = "10"
-    pointer["saved"] = ["1", "2", "3", "4a", "4b", "5", "6", "7", "8", "9"]
+    pointer["saved"] = [
+        "1",
+        "2",
+        "3",
+        "annotated-bibliography",
+        "critical-review",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+    ]
     pointer["closed"] = False
     pointer["chain_armed"] = False
     pointer["waiting_stage"] = None
@@ -257,13 +268,13 @@ def test_ac3_stage4a_confirm_rejects_surname_stub_and_empty_body(workspace, monk
     seq = open_sequence(MODULE)
     _save_basics(seq)
     _plant_research(seq, _qin_source(annotation="Qin."))
-    draft = essay_stage(seq, "4a", "preview", LOOK)
+    draft = essay_stage(seq, "annotated-bibliography", "preview", LOOK)
     assert draft["ok"] is True, draft
-    refused = essay_stage(seq, "4a", "save", LOOK, **picked(draft))
+    refused = essay_stage(seq, "annotated-bibliography", "save", LOOK, **picked(draft))
     assert refused["ok"] is False, refused
     assert refused["refused"] == "annotation-prose"
     assert "surname" in str(refused.get("reason") or "").casefold()
-    assert load_pointer(seq)["current"] == "4a"
+    assert load_pointer(seq)["current"] == "annotated-bibliography"
     number = seq.rsplit("-", 1)[-1]
     annotation = (
         workspace / "Essay-writer" / MODULE / "versions" / number / "output" / "annotation.docx"
@@ -271,20 +282,20 @@ def test_ac3_stage4a_confirm_rejects_surname_stub_and_empty_body(workspace, monk
     assert not annotation.exists()
 
     _plant_research(seq, _qin_source(annotation=""))
-    empty_draft = essay_stage(seq, "4a", "preview", LOOK)
+    empty_draft = essay_stage(seq, "annotated-bibliography", "preview", LOOK)
     assert empty_draft["ok"] is True, empty_draft
-    empty = essay_stage(seq, "4a", "save", LOOK, **picked(empty_draft))
+    empty = essay_stage(seq, "annotated-bibliography", "save", LOOK, **picked(empty_draft))
     assert empty["ok"] is False, empty
     assert empty["refused"] == "annotation-prose"
     assert "no sentences" in str(empty.get("reason") or "").casefold()
-    assert load_pointer(seq)["current"] == "4a"
+    assert load_pointer(seq)["current"] == "annotated-bibliography"
     assert not annotation.exists()
 
 
 def test_ac4_basics_4a_confirm_stage10_word_journey(workspace, monkeypatch, tmp_path):
     """AC4. Basics, a stubbed 4a Confirm, then real notes, then stage 10 Word references."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
-    for stage in ("4a", "10"):
+    for stage in ("annotated-bibliography", "10"):
         cursor = cursor_stage_launch(stage)
         build = stage_launch(stage)
         assert cursor["settings"]["fast"] is False
@@ -297,15 +308,15 @@ def test_ac4_basics_4a_confirm_stage10_word_journey(workspace, monkeypatch, tmp_
     remember_registration(seq, NUMBER)
     _save_basics(seq)
     _plant_research(seq, _qin_source(annotation="Qin."))
-    stub_draft = essay_stage(seq, "4a", "preview", LOOK)
-    stub = essay_stage(seq, "4a", "save", LOOK, **picked(stub_draft))
+    stub_draft = essay_stage(seq, "annotated-bibliography", "preview", LOOK)
+    stub = essay_stage(seq, "annotated-bibliography", "save", LOOK, **picked(stub_draft))
     assert stub["ok"] is False, stub
     assert stub["refused"] == "annotation-prose"
-    assert load_pointer(seq)["current"] == "4a"
+    assert load_pointer(seq)["current"] == "annotated-bibliography"
 
     _plant_research(seq, _qin_source(annotation=GOOD))
-    good_draft = essay_stage(seq, "4a", "preview", LOOK)
-    good = essay_stage(seq, "4a", "save", LOOK, **picked(good_draft))
+    good_draft = essay_stage(seq, "annotated-bibliography", "preview", LOOK)
+    good = essay_stage(seq, "annotated-bibliography", "save", LOOK, **picked(good_draft))
     assert good["ok"] is True, good
     assert good["stored"] is True, good
     number = seq.rsplit("-", 1)[-1]

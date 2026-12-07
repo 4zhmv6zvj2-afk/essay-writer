@@ -60,7 +60,7 @@ Leave these behind: the samples’ length, extra headings the brief does not all
 
 ## Stages
 
-Stages 4a, 4b, 6, 7, 9, and 10 keep the shared checklists in `docs/academic-writing-helpers.md`. The diary test inside them is below. Stages 2, 3, 5, and 8 are where this file does the work.
+Annotated bibliography, critical review, and stages 6, 7, 9, and 10 keep the shared checklists in `docs/academic-writing-helpers.md`. The diary test inside them is below. Stages 2, 3, 5, and 8 are where this file does the work.
 
 ### 1. Analyse the task
 
@@ -110,13 +110,13 @@ Check that each entry’s chain still holds, that the word weights still match t
 
 If anything changes, show what changed and why, from the gathered sources, and record that in the tracking note. Approve that save again before the first draft. If a decision or an event breaks, approve stage 2 again and then approve stage 3 again. Do not silently rewrite the plan into the draft.
 
-### 4a. Annotated bibliography
+### Annotated bibliography
 
 Do not restate this stage. Use the checklist in `docs/academic-writing-helpers.md`. Citations follow Harvard Referencing.
 
 A source earns its place because it helps analyse an entry: the decision or the event, the theory, or the impact the brief asks for. The reference list at the end of a sample diary is not a reading list.
 
-### 4b. Critical review
+### Critical review
 
 Do not restate this stage. Use the checklist in `docs/academic-writing-helpers.md`. Those notes stay source material. They are not pasted in as the diary entries.
 

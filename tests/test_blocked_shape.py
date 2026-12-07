@@ -34,7 +34,7 @@ from essay_writer.word import essay_pack_render_word
 from essay_writer.writing_basics import CHECKLISTS
 
 REPO = Path(__file__).resolve().parents[1]
-STAGES = ("1", "2", "3", "4a", "4b", "5", "6", "7", "8", "9", "10")
+STAGES = ("1", "2", "3", "annotated-bibliography", "critical-review", "5", "6", "7", "8", "9", "10")
 BEFORE = (
     "GHG means greenhouse gases. "
     "Available at: doi:10.1000/abc. "
@@ -58,7 +58,7 @@ def _advance(seq: str, stop: str, look: str = "Kept.") -> dict:
             seq, stage, "preview", f"{look} This sentence belongs to stage {stage}."
         )
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["stored"] is True, draft
@@ -162,7 +162,7 @@ def test_brief_named_database_and_student_file_slot(workspace):
     _item, issues = gather_source(seq, {"database": "scopus", "origin": "upload"}, 0)
     assert issues[0]["code"] == "not-in-sources"
     stage1 = stage_settings("1")["prompt_overlay"]
-    stage4 = stage_settings("4a")["prompt_overlay"]
+    stage4 = stage_settings("annotated-bibliography")["prompt_overlay"]
     assert "slot for a file the student holds" in stage1
     assert "not a look-up" in stage4
     assert "Inditex" not in stage1

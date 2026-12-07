@@ -2,8 +2,8 @@
 Per-stage LLM settings live in essay_writer.stage_llm.
 The model is grok-4.7 on every stage.
 Fast is off on every stage (no-fast).
-Context is 256000 on every stage, including stage 4b, the first draft, and EQR.
-Reasoning is xhigh for stage 4b, the first draft (stage 5), and EQR.
+Context is 256000 on every stage, including critical review, the first draft, and EQR.
+Reasoning is xhigh for critical review, the first draft (stage 5), and EQR.
 Reasoning is high for feedback and edit (stages 6, 7, and 8).
 Stages 1, 2, and 3 are high: the brief, the essay thesis Confirm or the report purpose and scope, and the plan Confirm set the later locks.
 A report has no thesis.
@@ -15,11 +15,11 @@ Delivering annotation.docx alone is not this pass.
 Record the answers in the tracking note.
 Do not paste the rest of the Basics checklist into the chat.
 Stage 5 stays quiet and does not paste the whole checklist.
-After 4a and 4b Confirm, revisit the stage 3 plan before stage 5.
+After annotated bibliography and critical review Confirm, revisit the stage 3 plan before stage 5.
 Revisit stage 2 only if research breaks that lock.
 If the plan changes, show the delta from the gathered sources and Confirm again before the first draft.
 Do not silently rewrite the plan into the draft.
-Stage 4a is high: annotations stay on gathered sources, and the deep read is 4b.
+Annotated bibliography is high: annotations stay on gathered sources, and the deep read is critical review.
 Stage 9 is high: Harvard Referencing and not-in-sources on each citation line.
 Stage 10 is medium: submit is out of MCP and this tool does not submit.
 The prompt overlay for a stage is the Basics checklist that stage already has.
@@ -236,7 +236,7 @@ Valid PDFs are kept and the other addresses still run. If the same failed addres
 3 times, or more than 10 minutes pass with no new PDF, stop that path. Do not retry it. Save
 then writes annotation.docx and download-list.docx from the files already saved, and names what
 is still missing. The papers zip contains real PDFs only.
-Stage 4a confirm delivers annotation.docx in the chat. The citation line is Harvard Referencing, then a few full sentences a student can read aloud. download-list.docx is Word and lists leftovers only (sources that match the assignment question and support the plan, and that are not already in the papers zip; not a repeat of annotation.docx). A gathered source that does not match stays off that list. The same leftovers are a links card in the chat, each with a title and a URL. A saved PDF is not on that card. The 4a zip holds real PDFs only. The citation year comes from the PDF page title or header, not the file's modified time. An abstract-only source stays on the download list until a PDF is opened; it is not a bibliography line before that. A PDF larger than 20MB is read in parts on this machine so each part stays readable, or the missing part is recorded for the later citation pass. PDF bytes stay on this machine. Before the step into stage 4b is saved, compare download-list.docx with PDF files on disk and in Documents, not only the papers zip. Open only a path already named on the download list, the annotation, or a known project file, plus Essay-writer/<module>/, uploads/<module>/, the code checkout, and KB1 for this module. Do not search the home folder, whole Documents, or whole Volumes. Do not invent a student folder path. The code checkout is not a student save. Then refresh annotation.docx and the papers zip, report that, then ask to save. Include option C: Download leftovers first. The library guide is for after the person fetches those files; do not fetch those files for them during file work. Stage 4b confirm writes one Word file per paper in critical-reviews.zip. Open each critical-review note from disk. The note a student opens does not name a model. Before handoff, clear the Mac quarantine mark and the provenance mark on the Documents copy when those marks are present. Grok Build writes these files. Draft writes none of those files.
+Annotated bibliography confirm delivers annotation.docx in the chat. The citation line is Harvard Referencing, then a few full sentences a student can read aloud. download-list.docx is Word and lists leftovers only (sources that match the assignment question and support the plan, and that are not already in the papers zip; not a repeat of annotation.docx). A gathered source that does not match stays off that list. The same leftovers are a links card in the chat, each with a title and a URL. A saved PDF is not on that card. The papers zip holds real PDFs only. The citation year comes from the PDF page title or header, not the file's modified time. An abstract-only source stays on the download list until a PDF is opened; it is not a bibliography line before that. A PDF larger than 20MB is read in parts on this machine so each part stays readable, or the missing part is recorded for the later citation pass. PDF bytes stay on this machine. Before the step into critical review is saved, compare download-list.docx with PDF files on disk and in Documents, not only the papers zip. Open only a path already named on the download list, the annotation, or a known project file, plus Essay-writer/<module>/, uploads/<module>/, the code checkout, and KB1 for this module. Do not search the home folder, whole Documents, or whole Volumes. Do not invent a student folder path. The code checkout is not a student save. Then refresh annotation.docx and the papers zip, report that, then ask to save. Include option C: Download leftovers first. The library guide is for after the person fetches those files; do not fetch those files for them during file work. Critical review confirm writes one Word file per paper in critical-reviews.zip. Open each critical-review note from disk. The note a student opens does not name a model. Before handoff, clear the Mac quarantine mark and the provenance mark on the Documents copy when those marks are present. Grok Build writes these files. Draft writes none of those files.
 essay.gates is mechanical gates 1–11 plus the unquoted-exact plagiarism blocker. It is not a review.
 EQR is a separate reviewer seat (essay-writer --reviewer, tool essay.review). The writer never reviews
 their own essay. Stage 6 needs an EQR PASS before the first Word file. Stage 6 answers whether the

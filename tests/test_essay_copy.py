@@ -604,7 +604,9 @@ def test_essay_copy_c1_missing_host_names_the_app(workspace, monkeypatch):
             "command": list(command),
         },
     )
-    cursor = start_stage_mid(fresh["version_id"], "4a", launch={"command": ["agent", "run"]})
+    cursor = start_stage_mid(
+        fresh["version_id"], "annotated-bibliography", launch={"command": ["agent", "run"]}
+    )
     assert "Cursor" in cursor["status"][0]
     monkeypatch.setattr(
         "essay_writer.stage_command.spawn_grok",
@@ -614,7 +616,9 @@ def test_essay_copy_c1_missing_host_names_the_app(workspace, monkeypatch):
             "command": list(command),
         },
     )
-    grok = start_stage_mid(fresh["version_id"], "4a", launch={"command": ["grok", "run"]})
+    grok = start_stage_mid(
+        fresh["version_id"], "annotated-bibliography", launch={"command": ["grok", "run"]}
+    )
     assert "Grok Build" in grok["status"][0]
     assert "writing tool" not in grok["status"][0].casefold()
 
