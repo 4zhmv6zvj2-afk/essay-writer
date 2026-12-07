@@ -35,4 +35,4 @@ Preconditions:
 - The writer server has no `essay.review` tool. Looking for it there and then writing Word anyway fails this feature.
 - The final folder is `<module>-10` on the sequence, not a Documents path. Name Documents only when that folder is already on this computer.
 - Stage 10 does not submit. A run that uploads the file somewhere has left the student path.
-- Grok Build writes through the same writer doors, using `essay-writer --stage-launch`. The file check above is the proof.
+- The Build shell writes the same bytes through the same writer doors, using `essay-writer --stage-launch`. The file check above is the proof.

@@ -366,4 +366,7 @@ def test_ac5_build_covered_cursor_and_grok_build(workspace):
         assert build["settings"]["model"] == "grok-4.7"
         assert cursor["settings"]["fast"] is False
         assert build["settings"]["fast"] is False
-        assert "fast" not in " ".join(cursor["command"]).casefold()
+        model = cursor["command"][cursor["command"].index("--model") + 1]
+        assert model == "grok-4.7"
+        assert "fast" not in model.casefold()
+        assert cursor["command"] == build["command"]
