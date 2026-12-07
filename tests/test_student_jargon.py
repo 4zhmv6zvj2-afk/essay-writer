@@ -9,6 +9,7 @@ import pytest
 from helpers import ESSAY, open_sequence
 
 from essay_writer import (
+    brief_contract,
     confirm,
     draft_from_review,
     paths,
@@ -385,3 +386,75 @@ def test_heard_lines_use_stage_titles_and_plain_sentence(workspace) -> None:
         confirm_line("10", None)
         == "Confirm to save your sentence for this stage. The tool does not submit."
     )
+
+
+def test_stage2_kept_decision_wording() -> None:
+    """Mapped stage 2 titles, revisit Confirm lines, and readable stage rules say kept decision."""
+    lock_word = re.compile(r"\block(?:s|ed|ing)?\b", re.IGNORECASE)
+
+    def _map_fieldnote(_brief_text: str) -> dict:
+        return {
+            "lock": "notes",
+            "named_entries": ["Entry A"],
+            "title_page": {"registration": False, "name": "optional"},
+            "findings_opening": brief_contract.FINDINGS_NONE,
+        }
+
+    brief_contract.register_mapping("fieldnote", _map_fieldnote)
+    try:
+        assert stage_llm.stage_title("2", "fieldnote") == "Establish the kept decision"
+        assert stage_llm.stage_title("2", "essay") == "Establish a thesis"
+        assert stage_llm.stage_title("2", "report") == "Establish purpose and scope"
+        assert stage_llm.stage_title("2", "diary") == "Establish the entries"
+        assert stage_llm.stage_title("2", None) == "Establish the focus"
+        mapped_rules = stage_llm.stage_settings("2", "fieldnote")["rules"]
+        assert "kept decision" in mapped_rules
+        assert not lock_word.search(mapped_rules)
+    finally:
+        brief_contract.unregister_mapping("fieldnote")
+
+    assert confirm_line("2", "essay", revisit=True) == (
+        "Confirm to save this kept decision, then save the plan "
+        "(**Write an essay plan**) before the first draft."
+    )
+    assert confirm_line("2", "report", revisit=True) == (
+        "Confirm to save this kept decision, then save the plan "
+        "(**Write a report plan**) before the first draft."
+    )
+    assert confirm_line("2", "diary", revisit=True) == (
+        "Confirm to save this kept decision, then save the plan "
+        "(**Write a diary plan**) before the first draft."
+    )
+    assert confirm_line("2", None, revisit=True) == (
+        "Confirm to save this kept decision, then save the plan "
+        "(**Write the plan**) before the first draft."
+    )
+
+    shared_rules = stage_llm.stage_settings("2", None)["rules"]
+    assert "An essay's kept decision is the thesis." in shared_rules
+    assert "A report's kept decision is purpose and scope." in shared_rules
+    assert "On an essay the kept decision is the thesis." in shared_rules
+    assert "On a report the kept decision is purpose and scope." in shared_rules
+    assert not lock_word.search(shared_rules)
+
+    essay_rules = stage_llm.stage_settings("2", "essay")["rules"]
+    assert "An essay's kept decision is the thesis." in essay_rules
+    assert not lock_word.search(essay_rules)
+
+    report_rules = stage_llm.stage_settings("2", "report")["rules"]
+    assert "A report's kept decision is purpose and scope." in report_rules
+    assert not lock_word.search(report_rules)
+
+    diary_rules = stage_llm.stage_settings("2", "diary")["rules"]
+    assert (
+        "There is no purpose-and-scope kept decision; its kept decision is the entries the brief names."
+        in diary_rules
+    )
+    assert not lock_word.search(diary_rules)
+
+    shared_revisit = stage_llm.stage_settings("3", None)["rules"]
+    assert (
+        "On an essay the kept decision is the thesis. "
+        "On a report the kept decision is purpose and scope."
+    ) in shared_revisit
+    assert "breaks that lock" not in shared_revisit

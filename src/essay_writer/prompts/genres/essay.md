@@ -1,8 +1,8 @@
 ## 2
-- Record an initial response, possible answers, opinions, and what you already know, including related topics or frameworks, before the thesis is locked.
+- Record an initial response, possible answers, opinions, and what you already know, including related topics or frameworks, before the thesis is saved.
 - The thesis answers the question in one or two sentences you can discuss throughout.
 - The essay is balanced: weigh both sides of the question.
-- The locked thesis is the narrowed claim.
+- An essay's kept decision is the thesis. The kept thesis is the narrowed claim.
 
 ## 3
 - The plan holds the thesis and the main points as the reasons for that answer, in logical order.

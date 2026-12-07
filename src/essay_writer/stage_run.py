@@ -2910,7 +2910,7 @@ def _stage_refusal(
             elif genre == "diary":
                 reason = "Save the entries first. Then save the plan before the first draft."
             else:
-                reason = "Save the earlier lock first. Then save the plan before the first draft."
+                reason = "Save the earlier kept decision first. Then save the plan before the first draft."
             return refuse("stage", reason)
         return None
     if stage == "5" and window and pointer.get("revisit_open"):
@@ -2921,7 +2921,7 @@ def _stage_refusal(
     if stage == "5" and window and pointer.get("revisit_after_lock"):
         return refuse(
             "stage",
-            "Save the plan again before the first draft. The earlier lock changed.",
+            "Save the plan again before the first draft. The earlier kept decision changed.",
         )
     if stage in pointer["saved"]:
         return refuse(

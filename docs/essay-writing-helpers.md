@@ -18,16 +18,16 @@ Do not restate this stage. Use the checklist in `docs/academic-writing-helpers.m
 
 ## 2. Establish a thesis
 
-Lock the argument in one or two sentences that answer the question. This file has no purpose-and-scope alternative.
+An essay's kept decision is the thesis: state the argument in one or two sentences that answer the question. This file has no purpose-and-scope alternative.
 
 **Guideline:** Academic skills, How to write a university essay — thesis and argument.
 
-- Record an initial response, possible answers, opinions, and what you already know, including related topics or frameworks, before the thesis is locked.
+- Record an initial response, possible answers, opinions, and what you already know, including related topics or frameworks, before the thesis is saved.
 - Question the terms. Is there an agreed approach? If not, how the approaches differ, which one you will use, and how the key concepts relate.
-- Broaden first (brainstorm, keep the ideas), then narrow. The locked thesis is the narrowed claim.
+- Broaden first (brainstorm, keep the ideas), then narrow. An essay's kept decision is the thesis. The kept thesis is the narrowed claim.
 - The thesis answers the question in one or two sentences you can discuss throughout.
 - The essay is balanced. Opposing views are examined only when a gathered source states them.
-- Approve the save before this thesis is treated as locked.
+- Approve the save before this thesis is treated as saved.
 
 ## 3. Write an essay plan
 

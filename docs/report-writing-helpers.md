@@ -16,7 +16,7 @@ Open this file when the brief says report, case, or a named report module. A bus
 
 ## Genre from the brief
 
-`MOD1004AA` is an individual business report. Prose and section jobs come from the Business PDF. Use headed sections and **one named supply chain**. Stage 2 locks purpose and scope. The front matter is an executive summary.
+`MOD1004AA` is an individual business report. Prose and section jobs come from the Business PDF. Use headed sections and **one named supply chain**. Stage 2's kept decision is purpose and scope. The front matter is an executive summary.
 
 `RPT1008AA` is **out of product scope** until a brief and marking sample exist for that module (`docs/samples-study.md`). Do not default essay or MOD1004 report shape onto it. When a brief arrives, take the empirical quantitative shape from that brief only — not from the synthetic samples in `samples-study.md`.
 
@@ -30,14 +30,14 @@ Do not restate this stage. Use the checklist in `docs/academic-writing-helpers.m
 
 ## 2. Establish purpose and scope
 
-The step id stays 2. Lock purpose and scope in the Business PDF’s sense: purpose and scope, stated so a section can stand alone. A report has no thesis. Do not use an engineering aim line for this lock.
+The step id stays 2. A report's kept decision is purpose and scope in the Business PDF’s sense: purpose and scope, stated so a section can stand alone. A report has no thesis. Do not use an engineering aim line for this kept decision.
 
-- Record an initial response, possible answers, opinions, and what you already know, including related topics or frameworks, before purpose and scope are locked.
+- Record an initial response, possible answers, opinions, and what you already know, including related topics or frameworks, before purpose and scope are saved.
 - Question the terms. Is there an agreed approach? If not, how the approaches differ, which one you will use, and how the key concepts relate. Those terms apply to purpose and scope.
-- Broaden first (brainstorm, keep the ideas), then narrow. The locked purpose and scope is the narrowed claim.
-- The lock is purpose and scope.
+- Broaden first (brainstorm, keep the ideas), then narrow. The kept purpose and scope is the narrowed claim.
+- The kept decision is purpose and scope.
 
-Approve the save before purpose and scope are treated as locked. `MOD1004AA` uses this label for one named supply chain.
+Approve the save before purpose and scope are treated as saved. `MOD1004AA` uses this label for one named supply chain.
 
 ## 3. Write a report plan
 
@@ -219,4 +219,4 @@ The organising page says a marker looks for a clear and well-supported analysis,
 
 ## What this file does not contain
 
-Stage 2 locks purpose and scope. Stage 3 holds the central theme. No essay thesis lock, and no general-to-specific essay introduction as the default draft. No science or engineering voice, lab-report habits, or engineering-marker framing as the default report helper.
+Stage 2's kept decision is purpose and scope. Stage 3 holds the central theme. No essay thesis kept decision, and no general-to-specific essay introduction as the default draft. No science or engineering voice, lab-report habits, or engineering-marker framing as the default report helper.

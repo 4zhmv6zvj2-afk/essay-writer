@@ -177,7 +177,7 @@ def stage_title(stage: str, genre: str | None = None) -> str:
 
         if stage in {"2", "3"}:
             if has_mapping(genre):
-                return "Establish the lock" if stage == "2" else "Write the plan"
+                return "Establish the kept decision" if stage == "2" else "Write the plan"
             return "Brief mapping missing"
     return STAGE_TITLES[stage]
 

@@ -1,9 +1,9 @@
 ## 2
-- A report has no thesis. Lock purpose and scope.
-- Record an initial response, possible answers, opinions, and what you already know, including related topics or frameworks, before purpose and scope are locked.
+- A report has no thesis. A report's kept decision is purpose and scope.
+- Record an initial response, possible answers, opinions, and what you already know, including related topics or frameworks, before purpose and scope are saved.
 - Those terms apply to purpose and scope.
-- The locked purpose and scope is the narrowed claim.
-- The lock is purpose and scope.
+- The kept purpose and scope is the narrowed claim.
+- The kept decision is purpose and scope.
 
 ## 3
 - A report has no thesis. The plan holds the central theme and the headed sections that develop it, in the brief's order.

@@ -86,8 +86,8 @@ def test_prompt_overlay_on_the_launch_is_the_existing_stage_prompt():
         assert "Do not silently rewrite the plan into the draft." in rules
         assert "purpose and scope" in rules
         assert "central theme" in rules
-    assert "An essay locks a thesis." in _rules(stage_launch("2")["command"])
-    assert "A report locks purpose and scope." in _rules(stage_launch("2")["command"])
+    assert "An essay's kept decision is the thesis." in _rules(stage_launch("2")["command"])
+    assert "A report's kept decision is purpose and scope." in _rules(stage_launch("2")["command"])
     assert REVIEW_PROMPT in _rules(stage_launch("eqr")["command"])
     assert CHECKLIST_WALK not in _rules(stage_launch("eqr")["command"])
     assert "500000" not in _rules(stage_launch("eqr")["command"])

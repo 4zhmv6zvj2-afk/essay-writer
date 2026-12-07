@@ -70,7 +70,7 @@ The Basics checklist runs internally. Its answers are saved in the tracking note
 
 ## After research, revisit the plan
 
-After the annotated bibliography and the critical review are saved, revisit the stage 3 plan before the first draft. Revisit stage 2 only if the research breaks that lock. On an essay the lock is the thesis. On a report the lock is purpose and scope. On a diary the lock is the entries the brief names. The report’s one-sentence answer is the central theme. A small wording change of that sentence is allowed. A break of that claim is not a small change. A report has no thesis. A diary has no thesis.
+After the annotated bibliography and the critical review are saved, revisit the stage 3 plan before the first draft. Revisit stage 2 only if the research breaks that kept decision. On an essay the kept decision is the thesis. On a report the kept decision is purpose and scope. On a diary the kept decision is the entries the brief names. The report’s one-sentence answer is the central theme. A small wording change of that sentence is allowed. A break of that claim is not a small change. A report has no thesis. A diary has no thesis.
 
 Check that the section arguments still hold, that the word weights still match the brief, and that each source type is a real title, with gaps named. The one-sentence answer should still be the best one. Leave out anything the research never showed. Do not invent sources. Use only the year printed in the opened source. Do not add a second year.
 
@@ -97,18 +97,18 @@ Understand the question and **marking guideline**: **task words**, **content wor
 
 ### 2. Essay: Establish a thesis. Report: Establish purpose and scope. Diary: Establish the entries
 
-Read the helper the brief picked. Essay: lock the argument in one or two sentences (`docs/essay-writing-helpers.md`). Report: lock purpose and scope (`docs/report-writing-helpers.md`). Diary: lock the entries the brief names (`docs/reflective-diary-helpers.md`). A report has no thesis. A diary has no thesis. Chat shows one label, the brief’s. Approve the save before the lock.
+Read the helper the brief picked. Essay: establish the thesis in one or two sentences (`docs/essay-writing-helpers.md`). Report: establish purpose and scope (`docs/report-writing-helpers.md`). Diary: establish the entries the brief names (`docs/reflective-diary-helpers.md`). A report has no thesis. A diary has no thesis. Chat shows one label, the brief’s. Approve the save before the kept decision is saved.
 
 **Guideline:** Academic skills, How to write a university essay, for an essay thesis. Business School *Writing a report* for a report’s purpose and scope.
 
 **Basics checklist:**
-- Record an initial response, possible answers, opinions, and what you already know, including related topics or frameworks, before the lock.
+- Record an initial response, possible answers, opinions, and what you already know, including related topics or frameworks, before the kept decision.
 - Question the terms. Is there an agreed approach? If not, how the approaches differ, which one you will use, and how the key concepts relate.
-- Broaden first (brainstorm, keep the ideas), then narrow. The locked claim is the narrowed claim.
-- The lock answers the brief's question in the genre the brief names.
+- Broaden first (brainstorm, keep the ideas), then narrow. The kept decision is the narrowed claim.
+- The kept decision answers the brief's question in the genre the brief names.
 - Opposing views are examined only when a gathered source states them.
 - Argument direction clear before you approve this save. Genre-from-brief still respected.
-- Approve the save before this lock is treated as locked.
+- Approve the save before this kept decision is treated as saved.
 
 ### 3. Essay: Write an essay plan. Report: Write a report plan. Diary: Write a diary plan
 
@@ -464,7 +464,7 @@ From Academic skills, Reflective writing. Use this only for a section the brief 
 - Move through description (what happened), analysis (how and why), evaluation (how effective, and why), and your response.
 - Tie the response to the course, the theory, or the evidence. A diary of feelings with no analysis does not meet the section.
 - Full sentences. Personal pronouns are normal here when the brief allows them. Slang is not.
-- The rest of the work stays the genre in the helper the brief picked. A reflective section does not replace a thesis or a purpose-and-scope lock.
+- The rest of the work stays the genre in the helper the brief picked. A reflective section does not replace a thesis or a purpose-and-scope kept decision.
 
 ## Editing
 
