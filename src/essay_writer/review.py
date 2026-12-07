@@ -1,7 +1,7 @@
-"""Reviewer seat. The writer door does not record EQR.
+"""Reviewer seat. The writer door does not record independent review.
 
 Stage 6 is the first Word path. Stage 9 is the references confirm.
-Only seat=reviewer can store PASS or FAIL.
+Only seat=reviewer can store a pass or fail verdict.
 """
 
 from __future__ import annotations
@@ -72,7 +72,7 @@ def essay_review(
     seat: str = "reviewer",
     constitution: str | None = None,
 ) -> dict[str, object]:
-    """Draft an EQR verdict. Confirm stores it. The writer seat is refused."""
+    """Draft an independent review verdict. Confirm stores it. The writer seat is refused."""
     if seat != "reviewer":
         return refuse(
             "seat",

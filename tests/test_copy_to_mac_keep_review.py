@@ -58,7 +58,7 @@ def _refuse_writers(monkeypatch) -> None:
     monkeypatch.setattr("essay_writer.essay_draft.ship_4a", boom)
 
 
-def test_ac1_copy_to_mac_copies_existing_files_only(workspace, tmp_path, monkeypatch, capsys):
+def test_copy_to_mac_copies_existing_files_only(workspace, tmp_path, monkeypatch, capsys):
     """AC1. Sequence --copy-to-mac does not write stage files. It copies the four that exist."""
     mac = tmp_path / "mac"
     mac.mkdir()
@@ -94,7 +94,7 @@ def test_ac1_copy_to_mac_copies_existing_files_only(workspace, tmp_path, monkeyp
     assert not (copied / "other.docx").exists()
 
 
-def test_ac2_ship_4b_keeps_existing_long_review(workspace):
+def test_ship_4b_keeps_existing_long_review(workspace):
     """AC2. ship_4b(supplied=None) leaves a long review markdown and its zip body."""
     seq = open_sequence()
     review = _output(workspace) / "reviews" / "src-1.md"
@@ -135,7 +135,7 @@ def test_ac3_ship_4b_stubs_only_when_review_is_absent(workspace):
 def test_ac4_build_covered_copy_only_handoff_and_keep_existing_ship_4b(
     workspace, tmp_path, monkeypatch
 ):
-    """AC4. Build covered. Cursor and Grok Build / first_run share the copy-only handoff and ship_4b."""
+    """AC4. Cursor and Grok Build / first_run share the copy-only handoff and ship_4b."""
     assert researcher.ship_4b is ship_4b
 
     mac = tmp_path / "mac"

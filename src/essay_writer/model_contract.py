@@ -17,7 +17,7 @@ from typing import Literal
 
 # Spoken by essay.search and by store_brief_answer.
 MISSING_QUESTION = "Name the essay question. An empty question is not searched."
-# Spoken by essay.review when the verdict is missing or not PASS or FAIL.
+# Spoken by essay.review when the verdict is missing or not pass or fail.
 VERDICT_SHAPE = "The verdict is PASS or FAIL."
 
 _OPERATOR = re.compile(r"site:|filetype:|(?<![A-Za-z])(?:AND|OR|NOT)(?![A-Za-z])")
@@ -222,7 +222,7 @@ def _strip_disagreement(report: StripReport) -> StripReport | ContractRefusal:
 
 
 def parse_verdict(value: object) -> ReviewVerdict | ContractRefusal:
-    """The review verdict is PASS or FAIL."""
+    """The review verdict is pass or fail."""
     if isinstance(value, dict):
         extra = set(value) - _VERDICT_FIELDS
         if extra:

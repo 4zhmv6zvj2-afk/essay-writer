@@ -58,7 +58,7 @@ def _pack(seq: str, sections: list[dict[str, str]]) -> dict:
     }
 
 
-def test_ac1_the_fixture_brief_prints_its_weights():
+def test_the_fixture_brief_prints_its_weights():
     """AC1. The seven fixture weights are read, and headings are not weights."""
     weights = weighted_sections(BRIEF)
     assert [row["name"] for row in weights] == [
@@ -76,7 +76,7 @@ def test_ac1_the_fixture_brief_prints_its_weights():
     assert "fixture-only" in BRIEF.casefold()
 
 
-def test_ac2_frozen_drafts_match_the_answer_key():
+def test_frozen_drafts_match_the_answer_key():
     """AC2. Weak misses two weighted sections; mid and strong miss none."""
     weights = weighted_sections(BRIEF)
     for name, expected in KEY["drafts"].items():
@@ -245,7 +245,7 @@ def _with_gathered_source(workspace, seq):
     }
 
 
-def test_ac10_target_a_one_rewrite_lifts_the_missing_weighted_sections(workspace):
+def test_target_a_one_rewrite_lifts_the_missing_weighted_sections(workspace):
     """AC10 (Target A). One lift adds the two weighted sections from gathered claims."""
     from essay_writer.specialists.writer import lift_missing_sections
 
@@ -267,7 +267,7 @@ def test_ac10_target_a_one_rewrite_lifts_the_missing_weighted_sections(workspace
     assert [item for item in notes if item["code"] == "mark-fit-section"] == []
 
 
-def test_ac11_target_b_review_then_rewrite_clears_eighty_percent(workspace):
+def test_target_b_review_then_rewrite_clears_eighty_percent(workspace):
     """AC11 (Target B). The start notes are named, one rewrite clears them, strong stays clean."""
     from essay_writer.specialists.reviewer import REVIEW_PROMPT
     from essay_writer.specialists.writer import lift_missing_sections
@@ -307,7 +307,7 @@ def _okavango_sections(name: str) -> list[dict[str, str]]:
     return sections
 
 
-def test_ac12_target_c_named_case_generalises_to_a_second_fixture(workspace):
+def test_target_c_named_case_generalises_to_a_second_fixture(workspace):
     """AC12 (Target C). A non-MAR named case is read, and a generic draft is noted softly."""
     from essay_writer.mark_scheme_fit import generic_case_note, named_case_kind
 
@@ -348,7 +348,7 @@ def test_ac12_target_c_named_case_generalises_to_a_second_fixture(workspace):
     assert [item for item in oka_report["blockers"] if item["code"] == "mark-fit-case"] == []
 
 
-def test_ac13_target_a_also_holds_on_the_locked_weak_fixture(workspace):
+def test_target_a_also_holds_on_the_locked_weak_fixture(workspace):
     """AC13. On the weak fixture the same lift clears the two section notes."""
     from essay_writer.specialists.writer import lift_missing_sections
 

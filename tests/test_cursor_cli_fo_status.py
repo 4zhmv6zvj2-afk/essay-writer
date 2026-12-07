@@ -59,7 +59,7 @@ def _plain(line: str) -> None:
         assert banned not in folded
 
 
-def test_ac1_start_tip_on_cursor_cli_kickoff(workspace, monkeypatch):
+def test_start_tip_on_cursor_cli_kickoff(workspace, monkeypatch):
     """AC1. Start tip fires when Cursor CLI mid-office kicks off."""
     monkeypatch.setattr(
         "essay_writer.stage_start.spawn_agent",
@@ -80,7 +80,7 @@ def test_ac1_start_tip_on_cursor_cli_kickoff(workspace, monkeypatch):
         _plain(line)
 
 
-def test_ac2_mid_tips_only_when_mid_path_signals(workspace):
+def test_mid_tips_only_when_mid_path_signals(workspace):
     """AC2. Mid tips only when mid path signals; FO never invents phases."""
     seq = open_sequence()
     tipped = reply_status(
@@ -547,9 +547,9 @@ def test_bound_reader_closes_its_session_when_the_log_write_fails(workspace, mon
 
 
 def test_build_covered_one_bind_for_both_shells():
-    """essay-midlog-c1. Build covered. Cursor and Grok Build share one bind rule.
+    """essay-midlog-c1. Cursor and Grok Build share one bind rule.
 
-    The pull request body says Build covered. The launch has one reader call,
+    The pull request body says The launch has one reader call,
     and that reader binds the run folder before it writes any exit line.
     """
     launch = inspect.getsource(start_stage_mid)
@@ -561,7 +561,7 @@ def test_build_covered_one_bind_for_both_shells():
 
 
 def test_ac5_build_covered_cursor_and_grok_share_rules():
-    """AC5. Build covered — PR body opens with Build covered; repo-test asserts."""
+    """AC5. — PR body opens with; repo-test asserts."""
     assert MID_BUILD_STATUS_ID == "mid-build-status"
     cursor = inspect.getsource(start_stage_mid)
     assert "follow_mid_process" in cursor

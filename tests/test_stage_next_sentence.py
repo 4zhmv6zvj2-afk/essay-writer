@@ -312,7 +312,7 @@ def test_stage_split_and_stored_final_stay(case_id: str, workspace, monkeypatch)
     [pytest.param("AC-ew-stage-next-7", id="AC-ew-stage-next-7")],
 )
 def test_both_hosts_share_one_stage_reply(case_id: str, workspace) -> None:
-    """AC-ew-stage-next-7: Cursor and Grok Build both read the same reply dict and show the same next sentence for the same essay.stage result. Build covered."""
+    """AC-ew-stage-next-7: Cursor and Grok Build both read the same reply dict and show the same next sentence for the same essay.stage result."""
     del case_id, workspace
     cursor_handlers = cursor_shell()["handlers"]
     office_handlers = front_office()["handlers"]

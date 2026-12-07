@@ -72,7 +72,7 @@ def _pack(seq: str, module: str, *, authored: bool) -> dict:
     }
 
 
-def test_ac1_an_appended_claim_carries_the_author_and_year(workspace):
+def test_an_appended_claim_carries_the_author_and_year(workspace):
     """AC1. Every appended sentence ends with the stored in-text citation."""
     _brief(MODULE)
     seq = open_sequence(MODULE)
@@ -92,7 +92,7 @@ def test_ac1_an_appended_claim_carries_the_author_and_year(workspace):
     assert unquoted_exact(body, [GATHERED]) == []
 
 
-def test_ac2_no_author_year_means_no_append(workspace):
+def test_no_author_year_means_no_append(workspace):
     """AC2. Without a stored author and year the sentence is not appended."""
     _brief(OTHER)
     write_upload(workspace, essay_id=OTHER, name="smith.md", text=GATHERED)

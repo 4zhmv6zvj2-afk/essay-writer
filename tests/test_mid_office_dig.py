@@ -3,7 +3,7 @@
 AC1: a live mid-office job refuses a second start for Cursor and for Build.
 AC2: the same waiting stage digest returns that card and does not start another child.
 AC3: a second dig confirm on the same query and look-up card does not write again.
-AC4: Build covered. Cursor and Grok Build share the live-job guard.
+AC4: Cursor and Grok Build share the live-job guard.
 AC5: a reflective diary cover prints the sequence id.
 AC6: one refuse lists every current miss and names the house word.
 AC7: Confirm with no waiting card does not advance and does not start file work.
@@ -53,7 +53,7 @@ def _count(calls):
     return spawn
 
 
-def test_ac1_live_mid_office_refuses_second_start_for_cursor_and_build(workspace, monkeypatch):
+def test_live_mid_office_refuses_second_start_for_cursor_and_build(workspace, monkeypatch):
     """AC1. A live job blocks the next start for Cursor and for Build."""
     calls = {"n": 0}
     monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _count(calls))
@@ -85,7 +85,7 @@ def test_ac1_live_mid_office_refuses_second_start_for_cursor_and_build(workspace
         finish_mid_process(seq)
 
 
-def test_ac2_same_stage_digest_returns_waiting_card_without_another_child(workspace, monkeypatch):
+def test_same_stage_digest_returns_waiting_card_without_another_child(workspace, monkeypatch):
     """AC2. The same waiting digest returns the card and does not start another child."""
     calls = {"n": 0}
     monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _count(calls))
@@ -150,7 +150,7 @@ def test_ac3_second_dig_confirm_is_a_noop(workspace, monkeypatch):
 
 
 def test_ac4_build_covered_cursor_and_build_share_the_guards(workspace):
-    """AC4. Build covered. One live-job check sits in front of both spawns."""
+    """AC4. One live-job check sits in front of both spawns."""
     source = inspect.getsource(start_stage_mid)
     assert source.count("live_mid_job(") == 1
     assert source.index("live_mid_job") < source.index("spawn_agent")

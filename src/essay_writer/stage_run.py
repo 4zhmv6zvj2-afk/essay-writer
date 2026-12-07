@@ -15,9 +15,9 @@ lock is saved on stage 2, then the plan is saved again on stage 3.
 
 Cursor and Grok Build both read the path and the rules from
 essay_writer.stage_llm.stage_settings. Only the stage state layer writes it.
-The note and the pointer fields that name it are one commit under the
+The note and the progress record fields that name it are one commit under the
 stage lock. A confirm clears waiting_stage and waiting_digest. It does not
-mint the next stage's card, and a missing card does not roll the save back.
+assign the next stage's card, and a missing card does not roll the save back.
 Stage 5 and the last stage name an advance with no card. A newer current
 or saved list is left in place.
 
@@ -173,7 +173,7 @@ def _run_card_only(
 ) -> dict[str, Any]:
     """One card-only stage run. Callers in this module call it directly.
 
-    The next-card mint passes ``minting=True`` so the student-answer gates stay
+    The next-card assign passes ``minting=True`` so the student-answer gates stay
     off that draft. Reopening an already-saved stage's card keeps the normal
     gates.
     """
@@ -262,8 +262,8 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
     waiting card, and builds a StageContext for the reply writers. A refusal
     stops at the step that raised it and is returned unchanged.
 
-    ``minting`` is true only for a card minted by ``_run_card_only``. A mint
-    does not open another card.
+    ``minting`` is true only for a card assigned by ``_run_card_only``. Assigning
+    a card does not open another card.
     """
     open_card = not minting
     essay_id = args.essay_id
@@ -344,7 +344,7 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
                 text = inherited
             elif inherited.casefold() not in text.casefold():
                 text = f"{inherited}\n{text}".strip()
-        # The card minted before this choice does not carry the parent look.
+        # The card assigned before this choice does not carry the parent look.
         # Revise and re-lock open Confirm. They do not save that older card.
         if step == SAVE and inherited:
             record = _card_record(essay_id, stage, previewFingerprint)
@@ -509,7 +509,7 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
     if body.step == PREVIEW:
         result = _draft_reply(body)
     else:
-        # A minted call is always a draft, so a save always opens a card.
+        # An assigned call is always a draft, so a save always opens a card.
         result = _save_confirm(body, previewFingerprint, inherited_keep=inherited_keep)
     if (
         isinstance(result, dict)
@@ -1087,11 +1087,11 @@ def _build_stage_body(
         and not answer_call
         and not look_is_confirmable(essay_id, stage, genre, text, prepared_lines)
     ):
-        # A mint is not a student save, and its card is not shown.
+        # Assigning a card is not a student save, and its card is not shown.
         if minting:
             return {"ok": False, "wrote": False, "stored": False}
         return guidance_only_refusal()
-    # A waiting-card mint is not the student's answer. Part names, Entry N,
+    # Assigning a waiting card is not the student's answer. Part names, Entry N,
     # and house words are checked when the student later writes that stage.
     blocked_save, stage5_gate = _collect_stage_misses(
         essay_id,
@@ -1679,7 +1679,7 @@ def _commit_saved_stage(
     open_card: bool,
     cache_look: str | None = None,
 ) -> _SavedStage:
-    """Commit the note and pointer. A lost pointer returns the refusal."""
+    """Commit the note and progress record. A lost progress record returns the refusal."""
     stored = _commit_pointer(essay_id, pointer, updated, note=note, note_text=note_text)
     if stored is None:
         lost = _pointer_lost(essay_id, stage, genre, open_card=open_card)
@@ -2206,7 +2206,7 @@ def door_card_reply(essay_id: str) -> dict[str, object] | None:
     """Confirm card for this sequence's open stage.
 
     A fresh stage 1, with nothing saved, gets that stage's door card.
-    Roll-forward starts the child on stage 1 and returns that card.
+    New version from the edited file starts the child on stage 1 and returns that card.
     A card from another sequence is not returned.
     """
     from essay_writer.stage_list import stage_uses_confirm_card
@@ -2236,7 +2236,7 @@ def _pointer_lost(
     *,
     open_card: bool,
 ) -> dict[str, object]:
-    """The pointer moved after this call read it. The newer pointer stays."""
+    """The progress record moved after this call read it. The newer progress record stays."""
     fresh = load_pointer(essay_id)
     blocked = _stage_refusal(fresh, stage, genre, essay_id)
     if blocked is not None:
@@ -2348,9 +2348,9 @@ def _next_card_look(essay_id: str, stage: str) -> str:
 
 
 def _draft_next_card(essay_id: str, following: str) -> dict[str, object]:
-    """One card-only draft of the next stage. It does not move the pointer.
+    """One card-only draft of the next stage. It does not move the progress record.
 
-    Student-answer rules (part names, Entry N, house words) stay off this mint.
+    Student-answer rules (part names, Entry N, house words) stay off this assign.
     They run when the student later writes that stage.
     """
     return _run_card_only(
@@ -2403,7 +2403,7 @@ def _expects_next_card(following: str | None) -> bool:
 
 
 def _mint_stage_allowed(pointer: Pointer, stage: str) -> bool:
-    """The next card may be minted while the pointer is still on the stage being confirmed."""
+    """The next card may be assigned while the progress record is still on the stage being confirmed."""
     if pointer.get("closed") is True or stage in (pointer.get("saved") or []):
         return False
     current = pointer.get("current")
@@ -2421,7 +2421,7 @@ def _hold_confirm(
     opened: dict[str, Any] | None,
     following: str,
 ) -> dict[str, object]:
-    """The next card was not minted. The pointer and the waiting card stay."""
+    """The next card was not assigned. The progress record and the waiting card stay."""
     reason = "The next Confirm card was not returned. This step was not saved."
     code = "card"
     if isinstance(opened, dict):
@@ -2488,7 +2488,7 @@ def _render_stage10_before_close(
     pointer: Pointer,
     card_digest: str | None,
 ) -> dict[str, object] | None:
-    """Write the graded sequence file before the pointer can close.
+    """Write the graded sequence file before the progress record can close.
 
     A missing registration number or an empty footer keeps the Confirm card
     and leaves the sequence closed flag false. The tracking note is not
@@ -2575,11 +2575,11 @@ def _commit_with_next_card(
     approved_look: str | None = None,
     open_card: bool,
 ) -> dict[str, object]:
-    """One write advances the pointer and stores the tracking note.
+    """One write advances the progress record and stores the tracking note.
 
-    The next stage's Confirm card is not minted on this path. A missing card
+    The next stage's Confirm card is not assigned on this path. A missing card
     does not roll the save back. Both waiting fields are cleared. Stage 10
-    still writes the sequence file before the pointer can close. Stage 5 and
+    still writes the sequence file before the progress record can close. Stage 5 and
     the last stage name an advance with no card.
     """
     if stage == "10":

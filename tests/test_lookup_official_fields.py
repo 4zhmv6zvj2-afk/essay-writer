@@ -422,9 +422,9 @@ def test_downloads_use_only_official_openalex_and_unpaywall_urls(workspace, monk
 def test_a_failed_pdf_keeps_the_fields_already_on_the_source(workspace, monkeypatch):
     """AC-src-6. The download uses the official URL kept on the hit.
 
-    When no PDF can be kept, the bibliographic fields already on that source
-    stay, including author, year, title, DOI, and any official URL.
-    Build covered. Cursor and Grok Build use the same download rule.
+       When no PDF can be kept, the bibliographic fields already on that source
+       stay, including author, year, title, DOI, and any official URL.
+    Cursor and Grok Build use the same download rule.
     """
     assert cursor_shell()["handlers"]["essay.search"] is essay_dig
     assert _shared_office()["handlers"]["essay.search"] is essay_dig

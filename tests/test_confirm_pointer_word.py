@@ -108,7 +108,7 @@ def _report(pack: dict) -> dict:
     }
 
 
-def test_ac1_finished_answer_returns_the_card(workspace):
+def test_finished_answer_returns_the_card(workspace):
     """AC1. A finished answer returns confirm fields and next. Stage 5 has no card."""
     seq = _open("MOD1004AA")
     for stage in STAGE_ORDER:
@@ -143,7 +143,7 @@ def test_ac1_finished_answer_returns_the_card(workspace):
         assert saved["stored"] is True, saved
 
 
-def test_ac2_stray_fields_do_not_change_the_card(workspace):
+def test_stray_fields_do_not_change_the_card(workspace):
     """AC2. Extra confirm fields still save. No-card no-change returns a card on stage 2."""
     seq = _open("MOD1004AA")
     essay_stage(seq, "1", "save", **picked(essay_stage(seq, "1", "preview", LOOK)))

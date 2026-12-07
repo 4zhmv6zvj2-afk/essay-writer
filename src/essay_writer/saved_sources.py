@@ -1,11 +1,11 @@
-"""One citation list for a sequence, written when critical review finishes.
+"""One saved sources for a sequence, written when critical review finishes.
 
 The student research notes, the writer, and the reviewer all read this list.
 Each entry keeps the gathered author, year, title, and DOI, the short
 in-text citation, and the full Harvard reference line. Those two forms are
 stored when the entry is written. Later steps copy them. They do not compose
 a second wording. A newer uploaded file is the exception: the opened source,
-the research note, and the citation list all take the new source id, DOI,
+the research note, and the saved sources all take the new source id, DOI,
 author, year, and title, and the stored short form is taken from that refresh.
 
 A saved entry also keeps a short id and structured authors. The short id
@@ -239,7 +239,7 @@ def _official_from_entry(entry: dict[str, Any]) -> dict[str, str]:
 
 
 def _note_record_path(note_raw: str) -> Path | None:
-    """The note's own record. It is not stored inside the citation list."""
+    """The note's own record. It is not stored inside the saved sources."""
     if not note_raw.strip():
         return None
     path = _resolve_note(note_raw)
@@ -247,7 +247,7 @@ def _note_record_path(note_raw: str) -> Path | None:
 
 
 def _source_record_path(essay_id: str, source_id: str) -> Path | None:
-    """The opened source's own record. It is not stored inside the citation list."""
+    """The opened source's own record. It is not stored inside the saved sources."""
     ident = source_id.strip().replace("\\", "_").replace("/", "_")
     if not ident or ident in {".", ".."}:
         return None
@@ -431,7 +431,7 @@ def _refresh_source_record(
     """The opened source's stored details, and the list copy when a newer file refreshed it.
 
     A published source does not change on its own. A newer file refreshes the
-    opened source, the research note, and the citation list together. The note
+    opened source, the research note, and the saved sources together. The note
     heading is not read. A record that cannot be written stays as it was.
     """
     source_id = _text(entry.get("source_id"))

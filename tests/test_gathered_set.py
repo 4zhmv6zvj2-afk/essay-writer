@@ -137,7 +137,7 @@ def _map_fieldnote(text: str, *, has_scheme: bool) -> dict:
     }
 
 
-def test_ac1_same_text_pdfs_with_different_hashes_keep_one(workspace):
+def test_same_text_pdfs_with_different_hashes_keep_one(workspace):
     """AC1. Two PDFs, same opened text, different file hashes. One work remains."""
     module = "DUP9001HK"
     first = _upload_pdf(workspace, module, "copy-a.pdf", SAME, b"copy-a")
@@ -247,7 +247,7 @@ def test_same_doi_keeps_one_work(workspace):
     assert [source["id"] for source in draft["sources"]] == ["src-1"]
 
 
-def test_ac2_identical_annotation_paragraphs_are_refused(workspace):
+def test_identical_annotation_paragraphs_are_refused(workspace):
     """AC2. Three different files with one shared annotation paragraph are refused."""
     module = "ANN9001HK"
     bodies = (

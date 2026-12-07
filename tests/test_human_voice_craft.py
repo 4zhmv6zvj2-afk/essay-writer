@@ -1,6 +1,6 @@
 """Human-voice craft on the shared stage row. Stable ids: AC1–AC5.
 
-Build covered: Cursor cursor_stage_launch and Grok Build stage_launch both
+: Cursor cursor_stage_launch and Grok Build stage_launch both
 read essay_writer.stage_llm.stage_settings. The eight craft rules, the
 thickened anti-glue and voice limits, the stage 8 tone line, and the
 reviewer's stock-line note are that shared row. Prompt text only. No similarity or
@@ -88,7 +88,7 @@ def _clear_findings(extra: str = "") -> str:
     return "\n".join(lines)
 
 
-def test_ac1_stage5_carries_the_eight_craft_rules():
+def test_stage5_carries_the_eight_craft_rules():
     """AC1. Stage 5 renders the eight rules once from craft/voice.md. No planted-error instruction."""
     rules = stage_settings("5")["rules"]
     overlay = stage_settings("5")["prompt_overlay"]
@@ -117,7 +117,7 @@ def test_ac1_stage5_carries_the_eight_craft_rules():
     assert "grammarly" not in ANTI_GLUE.casefold()
 
 
-def test_ac2_stages_5_to_8_thicken_glue_and_voice_without_a_gate():
+def test_stages_5_to_8_thicken_glue_and_voice_without_a_gate():
     """AC2. Rules 3–5 sit on the shared limits for stages 5–8, including a diary. Not a hard fail."""
     for stage in STAGES:
         for genre in GENRES:
@@ -184,7 +184,7 @@ def test_ac4_review_may_name_stock_lines_without_a_new_fail():
 
 
 def test_ac5_build_covered_cursor_and_grok_read_the_same_row():
-    """AC5. Build covered. Both shells read the same stage_settings row."""
+    """AC5. Both shells read the same stage_settings row."""
     for stage in STAGES:
         shared = stage_settings(stage)
         build = stage_launch(stage)

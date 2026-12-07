@@ -33,7 +33,7 @@ def _opened(seq: str) -> str:
     return "\n".join(basics_pass_lines(seq))
 
 
-def test_ac1_draft_missing_basics_seeds_instead_of_refuse(workspace):
+def test_draft_missing_basics_seeds_instead_of_refuse(workspace):
     """AC1. Active assignment drafts missing the Basics pass are seeded on draft."""
     _brief(f"Genre: report\nQuestion: {QUESTION}\n")
     seq = open_sequence()
@@ -58,7 +58,7 @@ def test_ac1_draft_missing_basics_seeds_instead_of_refuse(workspace):
     assert refused.get("basics_seeded") is not True
 
 
-def test_ac2_approved_look_cached_and_reused(workspace):
+def test_approved_look_cached_and_reused(workspace):
     """AC2. Confirm caches look per essay_id and later stages reuse it."""
     _brief(f"Genre: report\nQuestion: {QUESTION}\n")
     seq = open_sequence()

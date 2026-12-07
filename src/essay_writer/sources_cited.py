@@ -1,12 +1,12 @@
 """How many distinct works the essay itself cites.
 
-The citation list may be long. The essay cites works that bear on the
+The saved sources may be long. Sources cited are the works that bear on the
 confirmed question and the saved plan. A work is not added only because
 it is on the list.
 
-When the assignment states no source count, the essay cites at least
+When the assignment states no source count, sources cited are at least
 ceil(words / 1000 * 8) distinct works. A count stated on the assignment
-is that minimum, and it is not added to the word rate. The essay cites
+is that minimum, and it is not added to the word rate. Sources cited are
 at most 12 distinct works per 1,000 words. A stated count above that
 cap is the cap as well: the stated number wins, and the rate is not
 combined with it.
@@ -57,7 +57,7 @@ _STOP = frozenset(
 
 
 def essay_cite_bounds(essay_id: str) -> dict[str, Any]:
-    """Minimum and maximum distinct works for the essay, not the citation list.
+    """Minimum and maximum distinct works for the essay, not the saved sources.
 
     A stated count is the minimum. When it is above the rate cap, it is also
     the maximum. The rate is not added to the stated number.
@@ -100,7 +100,7 @@ def _words(text: str) -> set[str]:
 def work_is_relevant(work: dict[str, Any], question: str, plan: str) -> bool:
     """True when the title bears on both the question and the plan.
 
-    Being on the citation list is not relevance.
+    Being on the saved sources is not relevance.
     """
     title = work.get("title")
     if not isinstance(title, str) or not title.strip():

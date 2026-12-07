@@ -4,7 +4,7 @@ AC1: the stage 10 Word title page includes the registration number when the brie
 AC2: that title page omits the student name.
 AC3: a fresh kick shows only the door Confirm for that sequence.
 AC5: page numbers stay lower right when the brief asks.
-Build covered: Cursor and Grok Build share the stage door, the kick door, and write_docx.
+: Cursor and Grok Build share the stage door, the kick door, and write_docx.
 """
 
 import inspect
@@ -118,9 +118,7 @@ def _footer(path: Path) -> str:
     return zipfile.ZipFile(path).read("word/footer1.xml").decode("utf-8")
 
 
-def test_ac1_ac2_ac5_registration_on_the_title_page_without_the_name(
-    workspace, monkeypatch, tmp_path
-):
+def test_registration_on_the_title_page_without_the_name(workspace, monkeypatch, tmp_path):
     """AC1, AC2, AC5. Student ID is a registration ask. The name stays off. The page number stays right."""
     asked = title_page_spec(BRIEF)
     assert asked["registration"] is True

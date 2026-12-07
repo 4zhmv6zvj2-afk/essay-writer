@@ -139,7 +139,7 @@ def test_ac6_copy_to_mac_writes_one_ml_events_row(workspace, tmp_path, monkeypat
 
 
 def test_ac8_build_covered_debug_export_cli_and_mcp():
-    """AC8. Build covered. CLI and MCP share essay_debug_export and the handoff row."""
+    """AC8. CLI and MCP share essay_debug_export and the handoff row."""
     assert HANDLERS["essay.debug.export"] is essay_debug_export
     assert cursor_shell()["handlers"]["essay.debug.export"] is HANDLERS["essay.debug.export"]
     assert front_office()["handlers"]["essay.debug.export"] is HANDLERS["essay.debug.export"]

@@ -431,7 +431,7 @@ def test_other_student_word_files_stay_plain(workspace, monkeypatch, tmp_path):
 
 
 def test_public_wording_is_shared(workspace):
-    """AC-public-1: Public wording. Cursor and Grok Build share the close and the findings heading. Build covered."""
+    """AC-public-1: Public wording. Cursor and Grok Build share the close and the findings heading."""
     for stage in ("6", "9", "10", "eqr"):
         cursor = cursor_stage_launch(stage)
         build = stage_launch(stage)

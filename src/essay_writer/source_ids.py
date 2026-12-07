@@ -6,11 +6,11 @@ surname-plus-year are not ids.
 
 A supplied id is kept when it is at most 80 characters and uses only
 letters, digits, and the marks ``. _ : / -``. Any other supplied id is
-ignored, and one is minted from the work. The minted id is stored for
+ignored, and one is assigned from the work. The assigned id is stored for
 that file on first sight. A later look-up that fills a DOI, an author,
-or a title does not mint a second id.
+or a title does not assign a second id.
 
-Minting itself lives in ``sources.py``. This module reads the id already
+Assigning itself lives in ``sources.py``. This module reads the id already
 stored for a file and does not derive a second one.
 """
 

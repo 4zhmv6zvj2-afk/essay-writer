@@ -42,7 +42,7 @@ def _bot_and_mac(tmp_path, monkeypatch):
     return linux, mac, cloud
 
 
-def test_ac1_canonical_essay_bot_handoff_without_remember(tmp_path, monkeypatch):
+def test_canonical_essay_bot_handoff_without_remember(tmp_path, monkeypatch):
     """AC1. Visible Documents/Essay Bot is used for copy without --remember-mac-dir."""
     linux, mac, cloud = _bot_and_mac(tmp_path, monkeypatch)
     folder = mac / "Documents" / "Essay Bot"
@@ -60,7 +60,7 @@ def test_ac1_canonical_essay_bot_handoff_without_remember(tmp_path, monkeypatch)
     assert not secret.exists()
 
 
-def test_ac2_unmounted_leaves_mac_file_and_returns_mac_not_mounted(tmp_path, monkeypatch):
+def test_unmounted_leaves_mac_file_and_returns_mac_not_mounted(tmp_path, monkeypatch):
     """AC2. Unmounted copy returns mac-not-mounted and leaves the source file alone."""
     linux, mac, _cloud = _bot_and_mac(tmp_path, monkeypatch)
     monkeypatch.delenv("ESSAY_WRITER_MAC_HOME", raising=False)

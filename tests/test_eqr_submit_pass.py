@@ -7,7 +7,7 @@ AC3. Stage 6 answers the assignment question only. It does not check format,
 rewrite the draft, or fill gaps.
 AC4. The writer seat cannot clear the review.
 AC5. Front office stage 9 stops without marking again.
-Build covered: Cursor and Grok Build call submit_pass_unlocked.
+: Cursor and Grok Build call submit_pass_unlocked.
 """
 
 import inspect
@@ -249,7 +249,7 @@ def test_front_office_stage9_does_not_remark(workspace, monkeypatch):
 
 
 def test_cursor_and_grok_build_share_the_unlock(workspace):
-    """Build covered. One unlock function, and the same stage 6 review sentence."""
+    """One unlock function, and the same stage 6 review sentence."""
     seq = _ready(workspace)
     cursor = cursor_stage_launch("eqr")
     build = stage_launch("eqr")

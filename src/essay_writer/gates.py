@@ -1,6 +1,6 @@
 """Mechanical gates 1–11 and the unquoted-exact plagiarism blocker.
 
-These checks are code. They are not a review, and they do not record EQR.
+These checks are code. They are not a review, and they do not record independent review.
 The writer seat does not pass itself.
 """
 

@@ -88,7 +88,7 @@ def _review_map(seq: str) -> dict[str, str]:
     return {row["paper_id"]: row["markdown"] for row in stored_critical_reviews(seq)}
 
 
-def test_ac1_stage_save_snapshots_pack_annotation_and_reviews(workspace):
+def test_stage_save_snapshots_pack_annotation_and_reviews(workspace):
     """AC1. A successful stage save writes pack JSON, and the report and reviews when they exist."""
     seq = open_sequence()
     assert _snapshots(seq) == []
@@ -123,7 +123,7 @@ def test_ac1_stage_save_snapshots_pack_annotation_and_reviews(workspace):
     assert _snapshots(seq) == snaps
 
 
-def test_ac2_pack_validate_snapshots_same_shape(workspace):
+def test_pack_validate_snapshots_same_shape(workspace):
     """AC2. A successful pack validate writes the same snapshot shape."""
     write_upload(workspace)
     seq = open_sequence()

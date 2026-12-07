@@ -56,7 +56,7 @@ def _zip_has_only_suffixes(archive: zipfile.ZipFile, *suffixes: str) -> None:
         assert name.lower().endswith(allowed), name
 
 
-def test_ac1_stage_4b_zip_is_word_only_one_file_per_paper(workspace):
+def test_stage_4b_zip_is_word_only_one_file_per_paper(workspace):
     """AC1. critical-reviews.zip holds one .docx per paper and no .md."""
     write_upload(workspace)
     seq = open_sequence()
@@ -82,7 +82,7 @@ def test_ac1_stage_4b_zip_is_word_only_one_file_per_paper(workspace):
     assert "The Strait handles a large share of flows." in _docx_text(archive.read("src-1.docx"))
 
 
-def test_ac2_student_zips_and_mac_handoff_never_ship_markdown(workspace, tmp_path, monkeypatch):
+def test_student_zips_and_mac_handoff_never_ship_markdown(workspace, tmp_path, monkeypatch):
     """AC2. Mac Essay Bot copies and student zips stay .docx/.pdf only."""
     assert ".md" not in DELIVERABLE_SUFFIXES
     seq = open_sequence()

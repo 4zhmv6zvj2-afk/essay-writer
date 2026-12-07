@@ -3,7 +3,7 @@
 Continue shows the last saved sequence id. Archive, unarchive, and delete
 list the module code only. Uploads, the brief, and KB1 paper notes stay on
 the module. Everything else is copied onto a new sequence and then updated.
-The writing pointer is not kept on that copy, whether the parent is open
+The writing progress record is not kept on that copy, whether the parent is open
 or closed. The child starts open on stage 1 with no saved stages, so
 stages 1–3 run again. Research and papers stay. The previous final is
 parked under reference/.
@@ -1295,11 +1295,11 @@ def clone_sequence(module: str, parent: int, child: int, *, reason: str) -> None
     """Copy a sequence, then publish it with one rename.
 
     A failure deletes the staging copy. The numbered folder is created only
-    after the copy, the id rewrite, the state file, and pointer init are
+    after the copy, the id rewrite, the state file, and progress record init are
     complete, so a partial clone cannot become the latest sequence.
     The parent copy takes the stage lock after any torn commit is finished,
-    so the child does not publish a new note with an old pointer.
-    The copied pointer is replaced before publish for an open parent and a
+    so the child does not publish a new note with an old progress record.
+    The copied progress record is replaced before publish for an open parent and a
     closed parent. Stage notes are cleared with it. The child is stage 1.
     """
     source = sequence_dir(module, parent)

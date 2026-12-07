@@ -104,7 +104,7 @@ def _assert_log_members_match_disk(archive: zipfile.ZipFile, workspace: Path) ->
         assert info.file_size == len(payload)
 
 
-def test_ac1_export_zip_contains_full_debug_log_and_ml_events(workspace, monkeypatch):
+def test_export_zip_contains_full_debug_log_and_ml_events(workspace, monkeypatch):
     """AC1. One export packs the full debug.log and ml-events.jsonl for a fixture run."""
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     sequence = open_sequence()
@@ -146,7 +146,7 @@ def test_ac1_export_zip_contains_full_debug_log_and_ml_events(workspace, monkeyp
     assert b"FERRY-TAIL" not in json.dumps(exported).encode()
 
 
-def test_ac2_zip_contents_are_complete_not_a_truncated_stub(workspace, monkeypatch):
+def test_zip_contents_are_complete_not_a_truncated_stub(workspace, monkeypatch):
     """AC2. Zip members are the whole logs. A write clipped at the paste ceiling is refused."""
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     line = b"ferry-pad essay_id=MOD1004AA-1 pack_path=Essay-writer/MOD1004AA/versions/1/pack.json\n"
@@ -262,7 +262,7 @@ def test_ac4_fo_docs_health_tip_names_zip_for_ferry(workspace, monkeypatch):
     assert "private-name-marker" not in FERRY_ZIP_TIP
     assert FERRY_ZIP_TIP in INSTRUCTIONS
     assert "debug.log" not in INSTRUCTIONS
-    assert "ferry_tip on essay.health is operator-only" in INSTRUCTIONS
+    assert "ferry_tip on essay.health is only for the person installing the tool" in INSTRUCTIONS
     assert "Do not say it in student chat." in INSTRUCTIONS
     bot = (REPO / "docs" / "templates" / "bot.md").read_text(encoding="utf-8")
     assert FERRY_ZIP_TIP in bot

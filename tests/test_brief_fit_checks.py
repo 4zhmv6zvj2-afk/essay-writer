@@ -45,7 +45,7 @@ def _codes(items: list[dict]) -> list[str]:
     return [str(item.get("code")) for item in items]
 
 
-def test_ac1_a_numbered_heading_matches_its_listed_budget(workspace):
+def test_a_numbered_heading_matches_its_listed_budget(workspace):
     """AC1. '1. Introduction' is the Introduction the brief budgets."""
     _plant(workspace)
     sections = [
@@ -59,7 +59,7 @@ def test_ac1_a_numbered_heading_matches_its_listed_budget(workspace):
     assert "section-budget" not in _codes(view["blockers"])
 
 
-def test_ac2_closing_punctuation_does_not_hide_a_section(workspace):
+def test_closing_punctuation_does_not_hide_a_section(workspace):
     """AC2. A trailing colon or full stop on the heading is still that section."""
     _plant(workspace)
     sections = [
@@ -164,7 +164,7 @@ SCHEME_BUDGETS = "Section budgets: Introduction 400, Analysis 400, Conclusion 20
 BARE_BRIEF = "Genre: report\nQuestion: How do chokepoints constrain the corridor?\n"
 
 
-def test_ac10_a_budget_in_the_mark_scheme_file_is_read(workspace):
+def test_a_budget_in_the_mark_scheme_file_is_read(workspace):
     """AC10. A section budget printed on the mark scheme counts like one in the brief."""
     _plant(workspace, BARE_BRIEF)
     folder = workspace / "Essay-writer" / ESSAY
@@ -188,7 +188,7 @@ PARTS_BRIEF = (
 )
 
 
-def test_ac11_a_part_word_count_is_not_a_whole_piece_total(workspace):
+def test_a_part_word_count_is_not_a_whole_piece_total(workspace):
     """AC11. Abstract, references, and bibliography lengths do not make a clash."""
     _plant(workspace, PARTS_BRIEF)
     view = _view([_section("1. Introduction", 400)])
@@ -196,7 +196,7 @@ def test_ac11_a_part_word_count_is_not_a_whole_piece_total(workspace):
     assert stated_word_totals(PARTS_BRIEF) == [2000]
 
 
-def test_ac12_a_real_second_total_is_still_caught_beside_part_lines(workspace):
+def test_a_real_second_total_is_still_caught_beside_part_lines(workspace):
     """AC12. The polish does not hide a second whole-piece total."""
     brief = PARTS_BRIEF + "The rubric expects 1,800 words.\n"
     _plant(workspace, brief)
@@ -219,7 +219,7 @@ PROSE_PARTS = (
 )
 
 
-def test_ac13_a_sentence_part_limit_is_not_a_whole_piece_total(workspace):
+def test_a_sentence_part_limit_is_not_a_whole_piece_total(workspace):
     """AC13. "The abstract is limited to 150 words" is the part, not the total."""
     _plant(workspace, PROSE_PARTS)
     view = _view([_section("1. Introduction", 400)])
@@ -227,7 +227,7 @@ def test_ac13_a_sentence_part_limit_is_not_a_whole_piece_total(workspace):
     assert stated_word_totals(PROSE_PARTS) == [2000]
 
 
-def test_ac14_a_real_second_total_still_notices_beside_prose_limits(workspace):
+def test_a_real_second_total_still_notices_beside_prose_limits(workspace):
     """AC14. The prose polish does not hide a second whole-piece total."""
     brief = PROSE_PARTS + "The rubric expects 1,800 words.\n"
     _plant(workspace, brief)
@@ -239,7 +239,7 @@ def test_ac14_a_real_second_total_still_notices_beside_prose_limits(workspace):
     assert stated_word_totals(brief) == [2000, 1800]
 
 
-def test_ac15_a_total_that_counts_the_part_still_counts():
+def test_a_total_that_counts_the_part_still_counts():
     """AC15. A sentence about the whole piece, mentioning a part, keeps its total."""
     for sentence in (
         "Word count: 2,000 words, including references.",
@@ -259,7 +259,7 @@ REF_LIST = (
 )
 
 
-def test_ac16_reference_list_is_the_two_word_subject(workspace):
+def test_reference_list_is_the_two_word_subject(workspace):
     """AC16. "Reference list" is read before bare "references", so its count is the part's."""
     _plant(workspace, REF_LIST)
     view = _view([_section("1. Introduction", 400)])
@@ -271,7 +271,7 @@ def test_ac16_reference_list_is_the_two_word_subject(workspace):
     assert stated_word_totals(inclusive) == [2000]
 
 
-def test_ac17_a_real_second_total_still_notices_beside_the_reference_list(workspace):
+def test_a_real_second_total_still_notices_beside_the_reference_list(workspace):
     """AC17. The two-word subject does not hide a second whole-piece total."""
     brief = REF_LIST + "The rubric expects 1,800 words.\n"
     _plant(workspace, brief)
@@ -293,7 +293,7 @@ LEFT_EXPRESSIONS = (
 LEFT_LABELS = ("Reference lists: 500 words.", "List of references: 500 words.")
 
 
-def test_ac18_reference_list_leftovers_are_the_part(workspace):
+def test_reference_list_leftovers_are_the_part(workspace):
     """AC18. "list of references" and plural or reversed lists are the part's own length."""
     for sentence in LEFT_EXPRESSIONS:
         brief = f"Genre: report\nWord count: 2,000 words.\n{sentence}\n"
@@ -306,7 +306,7 @@ def test_ac18_reference_list_leftovers_are_the_part(workspace):
         assert stated_word_totals(brief) == [2000], sentence
 
 
-def test_ac19_inclusive_totals_and_a_real_second_total_still_work(workspace):
+def test_inclusive_totals_and_a_real_second_total_still_work(workspace):
     """AC19. Inclusive and exclusion totals still count, and a second total still notices."""
     for sentence in (
         "The total, including references, is 2,000 words.",

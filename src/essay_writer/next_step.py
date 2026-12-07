@@ -58,7 +58,7 @@ _ANSWER_TAIL = "This stage still needs one sentence of your own."
 
 
 def write_stage_next(body: dict[str, Any], sentence: str) -> dict[str, Any]:
-    """Store the one stage next sentence. This is the only such store."""
+    """Store the one next-step line sentence. This is the only such store."""
     body["next"] = sentence
     return body
 

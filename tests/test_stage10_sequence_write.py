@@ -6,7 +6,7 @@ AC2: the same run writes Documents/<module>-10/<module>-final.docx.
 AC3: the parent sequence output is not rewritten.
 AC4: a missing required number does not close and does not record the file final.
 Calling write_docx on the child alone is not this proof.
-Build covered: Cursor and Grok Build share essay.stage, write_docx, and note_call.
+: Cursor and Grok Build share essay.stage, write_docx, and note_call.
 """
 
 import inspect
@@ -190,7 +190,7 @@ def _assert_cover(path: Path) -> None:
     assert 'w:val="right"' in footer
 
 
-def test_ac1_ac2_ac3_clone_then_stage10_confirm_writes_the_child_and_documents(
+def test_clone_then_stage10_confirm_writes_the_child_and_documents(
     workspace, monkeypatch, tmp_path
 ):
     """Clone, store the number, then Confirm through essay.stage. The parent file stays."""
@@ -359,7 +359,7 @@ def test_ac4_missing_registration_does_not_close_or_record_the_sequence_final(
 
 
 def test_build_covered_both_shells_share_the_write_and_the_log(workspace, monkeypatch):
-    """Build covered. Cursor and Grok Build share the stage door, write_docx, and the log."""
+    """Cursor and Grok Build share the stage door, write_docx, and the log."""
     assert cursor_shell()["handlers"]["essay.stage"] is front_office()["handlers"]["essay.stage"]
     assert (
         cursor_shell()["handlers"]["essay.version.new"]

@@ -400,7 +400,7 @@ def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monk
 def test_a_remembered_file_is_reused_by_both_hosts(
     case_id: str, workspace, monkeypatch, tmp_path
 ) -> None:
-    """AC-ew-word-4: remember-and-reuse, missing-remembered-file stop, and separate comments/review files hold; Build covered."""
+    """AC-ew-word-4: remember-and-reuse, missing-remembered-file stop, and separate comments/review files hold;"""
     assert case_id == "AC-ew-word-4"
     assert (
         cursor_shell()["handlers"]["essay.stage"]

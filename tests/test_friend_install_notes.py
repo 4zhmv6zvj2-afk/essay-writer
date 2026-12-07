@@ -24,7 +24,7 @@ def _tracked() -> list[str]:
     return [name for name in out.decode().split("\0") if name]
 
 
-def test_ac1_first_time_section_covers_folder_login_consensus():
+def test_first_time_section_covers_folder_login_consensus():
     """AC1. First-time section names Mac folder, agent login, and Consensus."""
     first_run, packaged_run = _prompt_copies("FIRST-RUN.txt")
     assert first_run == packaged_run == first_run_prompt()
@@ -34,7 +34,7 @@ def test_ac1_first_time_section_covers_folder_login_consensus():
     assert "Consensus" in first_run
 
 
-def test_ac2_update_section_keeps_mac_login_and_health_commit():
+def test_update_section_keeps_mac_login_and_health_commit():
     """AC2. Update section keeps Mac and login; skips re-ask; health commit SHA."""
     first_run, _packaged = _prompt_copies("FIRST-RUN.txt")
     assert "Update" in first_run

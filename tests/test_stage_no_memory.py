@@ -1,6 +1,6 @@
 """Stage commands on the unified 2.x build.
 
-Build covered: the Cursor command and the Grok Build command.
+: the Cursor command and the Grok Build command.
 """
 
 from essay_writer.stage_command import spawn_grok, stage_launch

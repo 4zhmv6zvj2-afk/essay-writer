@@ -1,4 +1,4 @@
-"""Rewrite and EQR length pressure against the opened Word file.
+"""Rewrite and independent review length pressure against the opened Word file.
 
 A word band the mark scheme or brief states still fails a draft that sits
 outside it. A tighter ceiling the writer or a studied default invented does
@@ -16,9 +16,6 @@ from pathlib import Path
 from typing import Any, TypeGuard
 
 from essay_writer.diary import section_plan_for
-
-# Mid-office parity for this slice. Ready quotes this line.
-BUILD_COVERED_LINE = "Build covered"
 
 _REFERENCES = frozenset({"references", "reference list", "bibliography"})
 
@@ -268,7 +265,7 @@ def rewrite_vs_opened_word(
     counter: str = "split",
     exclude_citations: bool = False,
 ) -> dict[str, Any]:
-    """Whether rewrite or EQR may fail this draft for invented length pressure.
+    """Whether rewrite or independent review may fail this draft for invented length pressure.
 
     waive_word is true only when the draft is over an invented max and the
     opened Word file is already over that same max. A stated document band

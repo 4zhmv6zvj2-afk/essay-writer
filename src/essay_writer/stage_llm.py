@@ -1,7 +1,7 @@
 """Per-stage LLM settings for the essay door.
 
 Fast is off on every stage. Context is 256000 on every stage, including
-critical review and EQR. Reasoning is xhigh for EQR, the first draft (stage 5),
+critical review and independent review. Reasoning is xhigh for independent review, the first draft (stage 5),
 and critical review, and high for feedback and edit (stages 6, 7, and 8).
 
 Other stages:
@@ -9,13 +9,13 @@ Other stages:
   and scope, and the plan set the later locks. They are not the deep-read tier.
   A report has no thesis. A report plan holds the central theme.
 - annotated bibliography is high. Annotations stay on gathered sources. The deep read is critical review.
-- 9 is high. Harvard Referencing and invent-forbid apply on
+- 9 is high. Harvard Referencing and not in the sources apply on
   each citation line.
 - 10 is medium. Submit is out of MCP. The door does not submit.
 
 The model is grok-4.7 on every stage. The prompt overlay is the stage
 prompt the house already has: the Basics checklist, or the reviewer
-instructions for EQR. This module does not add a second prompt.
+instructions for independent review. This module does not add a second prompt.
 
 rules is that same overlay under an apply-every-line header. Cursor tool
 text and Grok Build both read it from stage_settings. tracking_file is
@@ -53,7 +53,7 @@ from essay_writer.writing_basics import (
 HOUSE_MODEL = "grok-4.7"
 CONTEXT_WINDOW = 256_000
 
-# EQR is the reviewer seat, not a second checklist step.
+# Independent review is the reviewer seat, not a second checklist step.
 STAGE_KEYS: tuple[str, ...] = STAGE_ORDER + ("eqr",)
 
 STAGE_TITLES: dict[str, str] = {

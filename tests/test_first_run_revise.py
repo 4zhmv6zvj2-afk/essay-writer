@@ -49,7 +49,7 @@ def _both(name: str) -> tuple[str, str]:
     return disk, copy
 
 
-def test_ac1_first_run_installs_agent_on_grok_bot_computer_only():
+def test_first_run_installs_agent_on_grok_bot_computer_only():
     """AC1. Both FIRST-RUN copies gate Grok Build install on consent. Mac stays uninstalled."""
     text, _copy = _both("FIRST-RUN.txt")
     assert text == first_run_prompt()
@@ -81,7 +81,7 @@ def test_ac1_first_run_installs_agent_on_grok_bot_computer_only():
     assert "hash mismatch or a network failure stops the install" in text
 
 
-def test_ac2_the_public_package_does_not_ship_a_friend_prompt():
+def test_the_public_package_does_not_ship_a_friend_prompt():
     """AC2. The friend prompt is local-only. FIRST-RUN is the public setup manual."""
     root = package_root()
     pyproject = (root / "pyproject.toml").read_text(encoding="utf-8")

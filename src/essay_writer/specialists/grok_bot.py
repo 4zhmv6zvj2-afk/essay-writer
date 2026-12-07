@@ -216,7 +216,7 @@ def wait_next() -> str:
     return "Wait while this step finishes in this chat."
 
 
-# First time the writer path needs EQR before Word. Spoken once per workspace.
+# First time the writer path needs independent review before Word. Spoken once per workspace.
 EQR_FIRST_RUN_SPEECH = text("chat/chat.md", "eqr_first_run_speech")
 
 
@@ -258,7 +258,7 @@ def _take_eqr_first_run_intro() -> str | None:
 
 
 def attach_eqr_first_run_speech(body: dict[str, object]) -> dict[str, object]:
-    """Mark the one-time EQR path line on the writer Word door. Cursor and Build share this."""
+    """Mark the one-time independent review path line on the writer Word door. Cursor and Build share this."""
     stage = body.get("stage")
     if stage not in {"6", "9"} or body.get("eqr") == "PASS":
         return body
@@ -594,7 +594,7 @@ def attach_basics_pass(essay_id: str) -> list[str] | None:
 
 
 def confirm_gate(essay_id: str, look: str) -> dict[str, object] | None:
-    """Refuse Confirm while the constitution is on and the note misses it."""
+    """Refuse Confirm while the assignment requirements check is on and the note misses it."""
 
     report = assignment_gate(essay_id, look, seat="grok_bot")
     if report.get("ok") is True:

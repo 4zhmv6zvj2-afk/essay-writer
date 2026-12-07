@@ -4,7 +4,7 @@
 
 A saved file is replaced as a whole. The writer puts the new bytes in a temp file in the same directory, flushes that file, sets the mode, then renames it over the previous file. A crash before the rename leaves the previous file. The published file keeps the previous mode. A new file is mode 0644, not the owner-only temp. Secret files are created at 0600 and do not use this path. A second save of the same bytes, with no earlier crash, leaves one file. A killed save can leave a hidden temp beside that file. The temp is not loaded, and the next save does not delete it, because another writer may still be using a temp of its own.
 
-Sequence state is the last file in its pair. `state.json` is written, then `last-saved.json`. A stage note is written, then `tracking/stage.json`. The next load finishes a stage pair whose pointer did not land. A search writes the markdown, then `search-results.json`. The card the product loads is the JSON. A crash after the markdown and before the JSON leaves a new note and the previous card.
+Sequence state is the last file in its pair. `state.json` is written, then `last-saved.json`. A stage note is written, then `tracking/stage.json`. The next load finishes a stage pair whose progress record did not land. A search writes the markdown, then `search-results.json`. The card the product loads is the JSON. A crash after the markdown and before the JSON leaves a new note and the previous card.
 
 These writes stay outside that replace. Each one is a stream, a download, or a tree that is renamed into place:
 
@@ -29,9 +29,9 @@ A response over the byte cap is not returned in part. A redirect stops after thr
 
 A load does not rewrite the file. A missing known field is filled in memory and recorded as `state-field-filled` or `pointer-field-filled`. An unknown field is kept, including an unknown saved entry or file entry, and recorded as `state-unknown-field` or `pointer-unknown-field`. The next real save writes that field again.
 
-A `current` value that is not a stage becomes stage 1 in memory and is recorded as `pointer-unknown-current`. A `saved` or `files` value that is not a list or an object is left out of the loaded pointer and recorded as `pointer-field-dropped`. The bytes on disk stay until the next save, and that save writes the value the stage machine can use.
+A `current` value that is not a stage becomes stage 1 in memory and is recorded as `pointer-unknown-current`. A `saved` or `files` value that is not a list or an object is left out of the loaded progress record and recorded as `pointer-field-dropped`. The bytes on disk stay until the next save, and that save writes the value the stage machine can use.
 
-A `state.json` that is not a JSON object is the existing damage refusal. The load records `state-damaged` and does not replace the file. A stage pointer that is not a JSON object stays the existing in-memory fallback. It records `pointer-damaged` and does not replace the file. Neither case adds a new student stop.
+A `state.json` that is not a JSON object is the existing damage refusal. The load records `state-damaged` and does not replace the file. A stage progress record that is not a JSON object stays the existing in-memory fallback. It records `pointer-damaged` and does not replace the file. Neither case adds a new student stop.
 
 ## Verify a release in five minutes
 
@@ -113,6 +113,6 @@ The student is not stopped. The incident line uses a stable code such as `read-b
 
 ## A corrupted state file
 
-`state-damaged` means `state.json` is not a JSON object. `pointer-damaged` means the stage pointer is not a JSON object. The load records the code and does not replace the file. Ask for `support.zip`. Use `files.json` for the sequence id and the state hash. Do not tell the student to delete `state.json`.
+`state-damaged` means `state.json` is not a JSON object. `pointer-damaged` means the stage progress record is not a JSON object. The load records the code and does not replace the file. Ask for `support.zip`. Use `files.json` for the sequence id and the state hash. Do not tell the student to delete `state.json`.
 
 `essay.debug.wipe` removes `incident.jsonl`, `incident.jsonl.1`, `debug.log`, `debug.log.1`, `ml-events.jsonl`, and `ml-events.jsonl.1`. It does not remove sequence state. The file list is in [Operator log](operator-log.md).

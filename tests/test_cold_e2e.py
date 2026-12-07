@@ -33,7 +33,7 @@ def _look_body(seq: str, stage: str) -> str:
     return body
 
 
-def test_ac1_typed_confirm_saves_the_waiting_card(workspace):
+def test_typed_confirm_saves_the_waiting_card(workspace):
     """A typed Confirm, yes, or ok on a waiting card saves it and advances."""
     for index, typed in enumerate(("Confirm", "yes", "ok", "Yes", "OK"), start=1):
         seq = open_sequence()
@@ -60,7 +60,7 @@ def test_ac1_typed_confirm_saves_the_waiting_card(workspace):
         assert _pointer_bytes(seq) != before
 
 
-def test_ac2_card_confirm_still_writes_and_advances(workspace):
+def test_card_confirm_still_writes_and_advances(workspace):
     """confirmPhase confirm plus the card action and digest still saves."""
     seq = open_sequence()
     look = "The task is a short report."

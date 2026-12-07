@@ -348,7 +348,7 @@ def test_the_first_draft_save_still_keeps_official_fields(workspace, monkeypatch
 
 
 def test_public_wording_on_the_first_draft_word_file():
-    """AC-word-6. Public wording only. Build covered.
+    """AC-word-6. Public wording only.
 
     Cursor and Grok Build read one review rule list. The scan uses opaque ids.
     A match reports the id, not the hashed phrase.

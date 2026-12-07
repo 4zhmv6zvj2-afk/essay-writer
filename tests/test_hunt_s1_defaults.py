@@ -98,7 +98,7 @@ def _write_beside(app: Path, *, key: str, email: str) -> tuple[Path, Path]:
 
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s1-ac1"])
-def test_ew_hunt_s1_ac1(case_id, tmp_path, monkeypatch):
+def test_setup_writes_beside_app_and_research_loads_key_and_email(case_id, tmp_path, monkeypatch):
     """Confirm writes beside the app. Dig and research then use that key and email."""
     assert case_id == "ew-hunt-s1-ac1"
     missing = _missing_workspace(monkeypatch, tmp_path)
@@ -189,7 +189,7 @@ def test_ew_hunt_s1_ac1(case_id, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s1-ac2"])
-def test_ew_hunt_s1_ac2(case_id, tmp_path, monkeypatch):
+def test_key_beside_app_loads_without_cloud_workspace(case_id, tmp_path, monkeypatch):
     """A key beside the app still loads when the cloud workspace does not exist."""
     assert case_id == "ew-hunt-s1-ac2"
     missing = _missing_workspace(monkeypatch, tmp_path)
@@ -208,7 +208,7 @@ def test_ew_hunt_s1_ac2(case_id, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s1-ac3"])
-def test_ew_hunt_s1_ac3(case_id, tmp_path, monkeypatch):
+def test_override_root_reads_setup_files_written_by_save(case_id, tmp_path, monkeypatch):
     """ESSAY_WRITER_ROOT does not skip the setup files confirm wrote."""
     assert case_id == "ew-hunt-s1-ac3"
     _missing_workspace(monkeypatch, tmp_path)
@@ -258,7 +258,7 @@ def _shell_record(tmp_path: Path, monkeypatch, body: dict[str, object]) -> None:
 
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s1-ac4"])
-def test_ew_hunt_s1_ac4(case_id, tmp_path, monkeypatch):
+def test_setup_without_mid_office_shell_selects_cursor(case_id, tmp_path, monkeypatch):
     """A setup record with no mid_office_shell still selects Cursor."""
     assert case_id == "ew-hunt-s1-ac4"
     _shell_record(tmp_path, monkeypatch, {"app_path": str(tmp_path / "app")})
@@ -270,7 +270,7 @@ def test_ew_hunt_s1_ac4(case_id, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s1-ac5"])
-def test_ew_hunt_s1_ac5(case_id, tmp_path, monkeypatch):
+def test_known_cursor_and_grok_build_values_select_those_shells(case_id, tmp_path, monkeypatch):
     """Known Cursor and Grok Build values still select those shells."""
     assert case_id == "ew-hunt-s1-ac5"
     _shell_record(
@@ -296,7 +296,9 @@ def test_ew_hunt_s1_ac5(case_id, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s1-ac6"])
-def test_ew_hunt_s1_ac6(case_id, tmp_path, monkeypatch):
+def test_unknown_stored_shell_choice_fails_without_selecting_grok_build(
+    case_id, tmp_path, monkeypatch
+):
     """An unknown or mistyped stored choice fails and does not select Grok Build."""
     assert case_id == "ew-hunt-s1-ac6"
     calls: list[str] = []
@@ -438,14 +440,14 @@ def _refuse_save(monkeypatch, tmp_path: Path, folder: Path) -> None:
 
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s1-ac7"])
-def test_ew_hunt_s1_ac7(case_id, tmp_path, monkeypatch):
+def test_research_drive_stays_refused_for_setup_and_folder_choices(case_id, tmp_path, monkeypatch):
     """ResearchDrive stays refused for setup, first run, and a save-folder choice."""
     assert case_id == "ew-hunt-s1-ac7"
     _refuse_save(monkeypatch, tmp_path, tmp_path / "ResearchDrive")
 
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s1-ac8"])
-def test_ew_hunt_s1_ac8(case_id, tmp_path, monkeypatch):
+def test_backup_and_archive_drives_stay_refused_in_save_places(case_id, tmp_path, monkeypatch):
     """Backup and archive drives are refused in those same save places."""
     assert case_id == "ew-hunt-s1-ac8"
     for name in ("BackupDrive", "ArchiveDrive", "Backup-Drive", "Archive-Drive"):
@@ -453,7 +455,9 @@ def test_ew_hunt_s1_ac8(case_id, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s1-ac9"])
-def test_ew_hunt_s1_ac9(case_id, tmp_path, monkeypatch):
+def test_ordinary_folder_saves_from_setup_first_run_and_folder_choice(
+    case_id, tmp_path, monkeypatch
+):
     """An ordinary folder still saves from setup, first run, and a folder choice."""
     assert case_id == "ew-hunt-s1-ac9"
     missing = _missing_workspace(monkeypatch, tmp_path)
@@ -482,7 +486,7 @@ def test_ew_hunt_s1_ac9(case_id, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s1-ac10"])
-def test_ew_hunt_s1_ac10(case_id, monkeypatch):
+def test_student_chat_omits_reserved_drive_names(case_id, monkeypatch):
     """Student chat does not display ResearchDrive, BackupDrive, or ArchiveDrive."""
     assert case_id == "ew-hunt-s1-ac10"
     monkeypatch.setenv("HOME", "/Users/student")

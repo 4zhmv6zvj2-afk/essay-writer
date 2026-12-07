@@ -77,7 +77,7 @@ def _ask_stage7(seq: str) -> dict:
     return asked
 
 
-def test_ac1_room_agent_confirms_with_draft_fields(workspace):
+def test_room_agent_confirms_with_draft_fields(workspace):
     """AC1: confirm copies cardAction and cardDigest from the draft. Nothing is invented."""
     seq = open_sequence()
     look = "The task is a short report."
@@ -153,7 +153,7 @@ def test_ac1_room_agent_confirms_with_draft_fields(workspace):
     assert "Press Confirm for Stage N" in sheet
 
 
-def test_ac2_stage7_answers_present_confirm(workspace):
+def test_stage7_answers_present_confirm(workspace):
     """AC2: stage 7 answers, including no changes, present Confirm and a next ask."""
     seq = open_sequence()
     _ask_stage7(seq)

@@ -1,4 +1,4 @@
-"""EndNote and CSL come from the checked handbook file, not from script memory."""
+"""EndNote and CSL come from the checked referencing guide file, not from script memory."""
 
 from __future__ import annotations
 
@@ -14,15 +14,15 @@ _NONE = re.compile(r"(?i)^(?:none|no\b|not )")
 
 
 def handbook_path() -> Path:
-    """Checkout docs path. A wheel install falls through to the packaged handbook."""
+    """Checkout docs path. A wheel install falls through to the packaged referencing guide."""
     return repo_root() / "docs" / "referencing-harvard.md"
 
 
 def handbook_body(path: Path | None = None) -> tuple[str, str, Path | None] | None:
-    """Handbook text, label, and parent dir. None when nothing readable.
+    """Referencing guide text, label, and parent dir. None when nothing readable.
 
     A concrete ``path``, or a real file from ``handbook_path``, wins. Otherwise
-    the packaged handbook is used so an installed wheel still works.
+    the packaged referencing guide is used so an installed wheel still works.
     """
     target = path if path is not None else handbook_path()
     if path is not None or target.is_file():
@@ -80,11 +80,11 @@ def _parse_handbook(text: str, *, label: str, parent: Path | None) -> dict[str, 
 
 
 def read_handbook(path: Path | None = None) -> dict[str, object]:
-    """Read EndNote and CSL from the handbook file. A missing line stays blank.
+    """Read EndNote and CSL from the referencing guide file. A missing line stays blank.
 
     When ``path`` is omitted, a checkout docs file is preferred when present so
     tests can redirect ``handbook_path``. An installed wheel with no checkout
-    docs uses the packaged handbook.
+    docs uses the packaged referencing guide.
     """
     empty: dict[str, object] = {
         "handbook": "",

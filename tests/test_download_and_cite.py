@@ -58,7 +58,7 @@ def _tracking(seq: str, stage: str) -> str:
     return (work_dir(seq) / "tracking" / f"{stage}.md").read_text(encoding="utf-8")
 
 
-def test_ac1_confirm_is_a_clickable_card_and_typed_yes_saves(workspace):
+def test_confirm_is_a_clickable_card_and_typed_yes_saves(workspace):
     """A typed yes saves the waiting card; a wrong card still refuses."""
     _brief()
     seq = open_sequence()
@@ -126,7 +126,7 @@ def test_ac1_confirm_is_a_clickable_card_and_typed_yes_saves(workspace):
     assert load_pointer(seq2)["saved"] == ["1"]
 
 
-def test_ac2_rest_of_basics_walk_before_confirm(workspace):
+def test_rest_of_basics_walk_before_confirm(workspace):
     """Rest of the end-to-end case. First lines stay the chat opening. The rest is internal."""
     _brief()
     seq = open_sequence()

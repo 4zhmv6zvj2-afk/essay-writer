@@ -8,7 +8,7 @@ AC4: registration, module, assignment, word count, NAME_OFF, and invent-forbid h
 AC5: Stage 10 Confirm refreshes output/<module>-10/<module>-final.docx from the
 live sequence Word file. A cloned parent final does not stay.
 
-Build covered: Cursor and Grok Build share write_stage10, title_page_spec,
+: Cursor and Grok Build share write_stage10, title_page_spec,
 blank_field_labels, and write_docx.
 """
 
@@ -285,7 +285,7 @@ def _assert_clean(path: Path, *, title_first: bool = False) -> str:
     return digest
 
 
-def test_ac1_ac2_ac4_polluted_rewrite_has_one_cover(workspace):
+def test_polluted_rewrite_has_one_cover(workspace):
     """AC1, AC2, AC4. Stage 10 rewrite of a stacked Word file yields one cover."""
     _write(BRIEF)
     seq = _kick()
@@ -325,7 +325,7 @@ def test_ac1_ac2_ac4_polluted_rewrite_has_one_cover(workspace):
     assert _assert_clean(stage, title_first=True) == digest
 
 
-def test_ac2_clean_docx_is_not_wrapped_under_draft(workspace):
+def test_clean_docx_is_not_wrapped_under_draft(workspace):
     """AC2. A clean Word file keeps its headings. The next write does not add Draft."""
     _write(BRIEF)
     seq = _kick()

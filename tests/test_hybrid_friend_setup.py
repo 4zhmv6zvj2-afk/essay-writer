@@ -17,7 +17,7 @@ from essay_writer.setup import CURSOR_SETUP_PROMPT, SETUP_PROMPT
 FIRST_RUN_MAC_SPEECH = prompt_text("install/operator.md", "first_run_mac")
 
 
-def test_ac1_default_install_attach_includes_essay_reviewer(tmp_path, monkeypatch):
+def test_default_install_attach_includes_essay_reviewer(tmp_path, monkeypatch):
     """AC1. Plain first_run attach merges essay-writer and essay-reviewer."""
     assert _parse([])["reviewer"] is True
     assert _parse(["--no-reviewer"])["reviewer"] is False
@@ -63,7 +63,7 @@ def test_ac1_default_install_attach_includes_essay_reviewer(tmp_path, monkeypatc
     assert installed["mcp"]["servers"] == ["essay-writer", "essay-reviewer"]
 
 
-def test_ac2_first_run_documents_mac_four_way_ask():
+def test_first_run_documents_mac_four_way_ask():
     """AC2. FIRST-RUN documents confirm, other path, later, and decline."""
     text = first_run_prompt()
     assert "Documents/Essay Bot" in text

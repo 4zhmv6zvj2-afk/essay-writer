@@ -874,7 +874,7 @@ def _lock_claim_excerpts(
 ) -> None:
     """A draft body that already has sources waits until each claim excerpt is locked.
 
-    A missing excerpt list is measurement. An excerpt that is not in the file is invent-forbid.
+    A missing excerpt list is measurement. An excerpt that is not in the file is not in the sources.
     """
     if not sources or not _body_text(sections).strip():
         return
@@ -1001,7 +1001,7 @@ def _visuals(
 
 
 def _pack_assignment_text(pack: dict[str, Any]) -> str:
-    """Title, format words, and section text the constitution can see."""
+    """Title, format words, and section text the assignment requirements can see."""
     parts: list[str] = []
     for key in ("title", "assessment", "genre"):
         value = pack.get(key)

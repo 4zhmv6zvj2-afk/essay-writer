@@ -441,7 +441,7 @@ def exact_draft_word_count(essay_id: str, text: str) -> int:
 
 
 def draft_word_count(essay_id: str, text: str) -> int | None:
-    """Counted words of a first draft when the brief states a word band."""
+    """Word count of a first draft when the brief states a word band."""
     from essay_writer.rewrite_baseline import band_edges
 
     band = document_word_band(essay_id)
@@ -693,8 +693,8 @@ def finish_first_draft(essay_id: str, text: Any) -> dict[str, Any]:
     A draft already at or above the minimum is left as written. When gathered
     claims can carry the length, the returned text is inside the band. A draft
     that is still short is not the finished first draft. An unreadable draft is
-    not saved and is not treated as inside the band. The essay cites relevant
-    works up to its own count, which is not the length of the citation list.
+    not saved and is not treated as inside the band. Sources cited are relevant
+    works up to the essay's own count, which is not the length of the saved sources.
     """
     from essay_writer.citation_limits import carry_subject_gap
     from essay_writer.model_contract import StripReport, prose_of
@@ -932,7 +932,7 @@ def land_body_cites(
 
 
 def accept_draft(essay_id: str, text: str) -> dict[str, Any] | None:
-    """Refuse a draft that misses the constitution. Daily use returns None."""
+    """Refuse a draft that misses the assignment requirements. Daily use returns None."""
 
     report = assignment_gate(essay_id, text, seat="writer")
     if report.get("ok") is True:

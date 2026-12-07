@@ -56,7 +56,7 @@ def _brief(module: str, text: str) -> None:
     (folder / "brief.md").write_text(text, encoding="utf-8")
 
 
-def test_ac1_basics_first_lines_before_confirm(workspace):
+def test_basics_first_lines_before_confirm(workspace):
     overlay = stage_settings("annotated-bibliography")["prompt_overlay"]
     rules = stage_settings("annotated-bibliography")["rules"]
     assert overlay.startswith("Before the save, the chat opens with a short opening summary.")
@@ -126,7 +126,7 @@ def test_ac1_basics_first_lines_before_confirm(workspace):
     assert quiet["chat"] == quiet["next"]
 
 
-def test_ac2_findings_first_section_is_north_star(workspace, monkeypatch, tmp_path):
+def test_findings_first_section_is_north_star(workspace, monkeypatch, tmp_path):
     write_upload(workspace)
     _brief(ESSAY, "Genre: report\nQuestion: How do chokepoints constrain the corridor?\n")
     seq = open_sequence()

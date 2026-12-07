@@ -400,7 +400,7 @@ def test_essay_ref_a8_a_web_page_keeps_its_access_date_with_a_publisher():
 
 
 def test_build_covered_cursor_and_build_share_write_docx(workspace, monkeypatch):
-    """Build covered. Cursor and Build both print the essay through write_docx."""
+    """Cursor and Build both print the essay through write_docx."""
     assert write_docx.__module__ == "essay_writer.word"
     seen: list[object] = []
     real_write_docx = word.write_docx

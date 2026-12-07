@@ -3,7 +3,7 @@
 AC1: The first Word reference list prints the gathered entry (author, year,
 title, and publisher or URL), not a surname alone.
 AC2: In-text cites use the same family name and year as that list.
-AC3: Build covered. Cursor and Grok Build share the stage 6 rules, and the
+AC3: Cursor and Grok Build share the stage 6 rules, and the
 Word printer is reference_parts.
 """
 
@@ -93,7 +93,7 @@ def _confirm_full_source(seq: str) -> None:
     assert saved["ok"] is True, saved
 
 
-def test_ac1_first_word_refs_are_full_ctr_not_surnames(workspace):
+def test_first_word_refs_are_full_ctr_not_surnames(workspace):
     """AC1. A surname stub on the pack still prints the gathered CTR entry."""
     write_upload(workspace, text=GATHERED)
     seq = open_sequence()
@@ -119,7 +119,7 @@ def test_ac1_first_word_refs_are_full_ctr_not_surnames(workspace):
     assert "Smith." not in refs
 
 
-def test_ac2_in_text_cites_match_the_reference_list(workspace):
+def test_in_text_cites_match_the_reference_list(workspace):
     """AC2. Bare (Smith) in the draft stays (Smith) while the reference list prints the full entry."""
     write_upload(workspace, text=GATHERED)
     seq = open_sequence()

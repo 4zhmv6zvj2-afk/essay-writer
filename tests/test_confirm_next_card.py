@@ -3,7 +3,7 @@
 A guidance-only look is refused and writes no final look.
 AC2: a closed pack or the wrong sequence does not mint a postable card.
 AC3: the briefing posts only the door card for the current open sequence.
-AC4: Build covered. Cursor and Grok Build share that Confirm path.
+AC4: Cursor and Grok Build share that Confirm path.
 """
 
 import inspect
@@ -389,7 +389,7 @@ def test_empty_look_omits_the_heading(workspace):
             assert f"## {heading}\n\nA student sentence.\n" in filled
 
 
-def test_ac2_closed_or_wrong_sequence_does_not_mint_a_card(workspace):
+def test_closed_or_wrong_sequence_does_not_mint_a_card(workspace):
     """AC2. A closed pack and a foreign digest do not mint a card for that pack."""
     closed = open_sequence("RPT5001AA")
     closed_digest = _close(closed)
@@ -446,7 +446,7 @@ def test_ac3_briefing_posts_only_the_open_sequence_card():
 
 
 def test_ac4_build_covered_shares_the_confirm_next_card_path(monkeypatch):
-    """Build covered. Cursor and Grok Build share essay.stage and the atomic confirm write."""
+    """Cursor and Grok Build share essay.stage and the atomic confirm write."""
     assert cursor_shell()["handlers"]["essay.stage"] is front_office()["handlers"]["essay.stage"]
     assert HANDLERS["essay.stage"] is essay_stage
     assert mount_handler("essay.stage").__wrapped__ is essay_stage

@@ -98,7 +98,7 @@ def _student_word(seq: str, paragraphs: list[str]) -> Path:
     return path
 
 
-def test_ac1_findings_docx_under_project_folder_not_stage10(workspace, monkeypatch, tmp_path):
+def test_findings_docx_under_project_folder_not_stage10(workspace, monkeypatch, tmp_path):
     """Findings Word is Documents/<project>/, not Documents/<project>-10/."""
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
@@ -132,7 +132,7 @@ def test_ac1_findings_docx_under_project_folder_not_stage10(workspace, monkeypat
     assert "the saved Word file" in text
 
 
-def test_ac2_review_opens_student_word_documents_copy_and_pdfs(workspace, monkeypatch, tmp_path):
+def test_review_opens_student_word_documents_copy_and_pdfs(workspace, monkeypatch, tmp_path):
     """Review opens both Word files, claim-checks opened PDFs, and writes the note."""
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
@@ -265,7 +265,7 @@ def test_ac4_documents_unmounted_refuses_without_inventing_a_file(workspace, mon
 
 
 def test_ac5_build_covered_reviewer_seat_writer_cannot_self_pass(workspace):
-    """Build covered. The writer server cannot self-pass. essay.review stays the reviewer seat."""
+    """The writer server cannot self-pass. essay.review stays the reviewer seat."""
     assert "essay.review" not in HANDLERS
     assert set(REVIEW_HANDLERS).isdisjoint(HANDLERS)
     assert REVIEW_HANDLERS["essay.review"] is essay_review

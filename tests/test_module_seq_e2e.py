@@ -125,7 +125,7 @@ def _confirm_research(seq: str, body: dict) -> None:
     )
 
 
-def test_ac1_report_stage10_cover_has_house_fields(workspace, monkeypatch, tmp_path):
+def test_report_stage10_cover_has_house_fields(workspace, monkeypatch, tmp_path):
     """AC1. Silent title-page brief still prints id, assignment title, and counted words."""
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
@@ -190,7 +190,7 @@ def test_ac1_report_stage10_cover_has_house_fields(workspace, monkeypatch, tmp_p
         assert any(item.startswith("Word count:") for item in lines)
 
 
-def test_ac2_stage10_references_follow_gathered_cites(workspace, monkeypatch, tmp_path):
+def test_stage10_references_follow_gathered_cites(workspace, monkeypatch, tmp_path):
     """AC2. Harvard entries print when the pack body was recovered without sources."""
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))

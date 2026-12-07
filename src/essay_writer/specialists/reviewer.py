@@ -1,6 +1,6 @@
-"""EQR specialist. One review door.
+"""Independent review specialist. One review door.
 
-The door still records PASS or FAIL for stage 6 or 9. When the finished Word
+The door still records pass or fail for stage 6 or 9. When the finished Word
 file is already saved, this door opens that file, checks it against gathered
 text, and keeps a findings note. When a mark scheme is present, a pass aims
 at the highest band. That rule is HIGHEST_BAND, applied by assignment_gate
@@ -321,7 +321,7 @@ def _shared_opening_shape(line: str) -> bool:
 
 
 def findings_note_clears(findings: object, essay_id: str | None = None) -> bool:
-    """A PASS clears Word only when the note opens on the shared standard line.
+    """A pass clears Word only when the note opens on the shared standard line.
 
     With an assignment id, that line is standard_opening for this record:
     How to score high and the printed column for a diary table, what the
@@ -986,11 +986,11 @@ def _engagement_reason(missed: dict[str, Any]) -> str:
 
 
 def opened_word_gate(essay_id: str, text: str) -> dict[str, Any] | None:
-    """Refuse a PASS when the opened Word text misses the requirement list.
+    """Refuse a pass when the opened Word text misses the requirement list.
 
     This is the same assignment_gate check the writer save uses, plus the
     engagement asks already parsed for a word band, cover fields, and diary
-    headings. Daily use returns None. The constitution is not a substitute
+    headings. Daily use returns None. The assignment requirements check is not a substitute
     for the opened file. Cursor and Grok Build call this same function.
     """
 

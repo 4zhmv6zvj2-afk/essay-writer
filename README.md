@@ -21,7 +21,7 @@ this repository is its source.
   on stage 6 and stage 9 until that review returns `PASS`.
 - **Confirm-gated and local.** A save, stage advance, or deliverable write needs
   a matching draft: a stage draft call writes the draft ledger (`.drafts/`), the
-  tracking note, and the stage pointer, and the Confirm re-derives the same
+  tracking note, and the stage progress record, and the Confirm re-derives the same
   argument digest and checks the on-disk file fingerprint. Stage 5 is the
   designed exception: it stores the first draft and advances to stage 6 on its
   preview call, with no card. `essay.search` and the research tools bind the card
@@ -138,7 +138,7 @@ the answer is stored beside the brief rather than written into it.
 
 ## Citation policy
 
-When the assignment states no source count, the essay cites at most 12 distinct works per 1,000 words. A stated count above that cap raises the cap. The rate is not added to the stated count.
+When the assignment states no source count, sources cited are at most 12 distinct works per 1,000 words. A stated count above that cap raises the cap. The rate is not added to the stated count.
 
 A citation is a source marker (`[@S1]`, `@S1`) or a Word citation field. A surname and year written in the essay is not a citation.
 
@@ -239,7 +239,7 @@ On the Grok Bot computer, setup will:
 
   ```bash
   curl -fsS https://x.ai/cli/unified/install.sh -o grok-install.sh
-  shasum -a 256 grok-install.sh   # Linux: sha256sum grok-install.sh
+  shasum -a 256 grok-install.sh # Linux: sha256sum grok-install.sh
   bash grok-install.sh
   ```
 
@@ -249,13 +249,13 @@ Python 3.12 or newer on macOS or Linux (the stage lock uses `fcntl`; Windows is 
 
 ```bash
 uv sync --extra dev
-uv run pytest                      # the full suite
+uv run pytest # the full suite
 uv run ruff check src tests tools
 uv run ruff format --check --force-exclude src tests tools
 uv run mypy src
 uv run python tools/generate_docs.py --check
 uv run python tools/update_prompt_snapshot.py --check
-uv run pytest --cov=essay_writer --cov-report=term   # CI floor 85%
+uv run pytest --cov=essay_writer --cov-report=term # CI floor 85%
 ```
 
 The module map is in [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -289,7 +289,7 @@ are `essay_writer-0.9.25-py3-none-any.whl`, `essay_writer-0.9.25.tar.gz`,
 
 ```bash
 # The checksums and filenames come from the release:
-shasum -a 256 -c SHA256SUMS        # macOS; Linux: sha256sum -c SHA256SUMS
+shasum -a 256 -c SHA256SUMS # macOS; Linux: sha256sum -c SHA256SUMS
 
 # Check the Sigstore signature on each signed file. The certificate identity is
 # this repository's Release workflow on main, where the workflow is
@@ -336,7 +336,7 @@ git checkout v0.9.25
 python -m pip install --require-hashes -r requirements-build.txt
 SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
     python tools/reproducible_build.py --outdir dist-rebuild
-cd dist-rebuild && shasum -a 256 *.whl *.tar.gz   # Linux: sha256sum
+cd dist-rebuild && shasum -a 256 *.whl *.tar.gz # Linux: sha256sum
 ```
 
 If those hashes equal the release's `SHA256SUMS`, the artifacts are byte-identical

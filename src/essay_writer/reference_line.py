@@ -96,7 +96,7 @@ def _article_label(value: object) -> str | None:
 
 
 def _edition_label(value: object) -> str | None:
-    """A bare ordinal edition reads as the handbook's 2nd edn."""
+    """A bare ordinal edition reads as the referencing guide's 2nd edn."""
     text = _clean(value)
     if text is None:
         return None

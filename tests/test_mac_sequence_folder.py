@@ -1,6 +1,6 @@
 """Mac module + per-sequence Essay Bot folder. Stable ids: AC1–AC5.
 
-Build covered: Cursor and Grok Build share ensure_sequence_mac_folder,
+: Cursor and Grok Build share ensure_sequence_mac_folder,
 copy_deliverable_to_mac, and essay.stage Stage 1 Confirm.
 """
 
@@ -35,7 +35,7 @@ def _essay_bot(tmp_path) -> Path:
     return tmp_path / "Documents" / "Essay Bot"
 
 
-def test_ac1_stage_1_confirm_creates_module_essay_id_folder_when_mac_remembered(
+def test_stage_1_confirm_creates_module_essay_id_folder_when_mac_remembered(
     workspace, tmp_path, monkeypatch
 ):
     """AC1. Stage 1 Confirm creates Documents/Essay Bot/<module>/<essay_id>/."""
@@ -57,7 +57,7 @@ def test_ac1_stage_1_confirm_creates_module_essay_id_folder_when_mac_remembered(
     assert sequence_mac_deliverables_dir(seq) == folder
 
 
-def test_ac2_stage_1_confirm_creates_module_shared_folder(workspace, tmp_path, monkeypatch):
+def test_stage_1_confirm_creates_module_shared_folder(workspace, tmp_path, monkeypatch):
     """AC2. Stage 1 Confirm creates Documents/Essay Bot/<module>/shared/."""
     bot = _essay_bot(tmp_path)
     bot.mkdir(parents=True)

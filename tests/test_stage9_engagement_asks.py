@@ -76,7 +76,7 @@ def _inside_band(sentence: str, target: int) -> str:
     return sentence + " " + " ".join(["flows"] * extra)
 
 
-def test_ac1_stage9_refuses_missed_word_band(workspace):
+def test_stage9_refuses_missed_word_band(workspace):
     """AC1. A parsed word band outside the opened Word refuses the stage 9 pass."""
     module = "MOD1011AA"
     _brief(
@@ -123,7 +123,7 @@ def test_ac1_stage9_refuses_missed_word_band(workspace):
     assert opened_word_gate(seq, REPORT) is None
 
 
-def test_ac2_stage9_refuses_missed_cover_fields(workspace):
+def test_stage9_refuses_missed_cover_fields(workspace):
     """AC2. Cover fields parsed from the marking table refuse a pass when the Word omits them."""
     module = "MOD1004AA"
     table = """

@@ -1,6 +1,6 @@
 """FO chat locks, per-sequence logs, land SHA, and gates ml-events.
 
-Stable ids: AC1–AC17. Build covered: Cursor and Grok Build share HANDLERS.
+Stable ids: AC1–AC17.: Cursor and Grok Build share HANDLERS.
 """
 
 import inspect
@@ -95,7 +95,7 @@ def _child_from(parent: str) -> str:
     return child
 
 
-def test_ac1_prior_saved_lock_named_before_revise_keep(workspace):
+def test_prior_saved_lock_named_before_revise_keep(workspace):
     """AC1. FO names prior save (stage, title, essay_id) before revise/keep."""
     parent = _parent_with_stage2_lock()
     child = _child_from(parent)
@@ -111,7 +111,7 @@ def test_ac1_prior_saved_lock_named_before_revise_keep(workspace):
     assert "keep" in landed["next"].casefold()
 
 
-def test_ac2_keep_skips_confirm_revise_shows_card(workspace):
+def test_keep_skips_confirm_revise_shows_card(workspace):
     """AC2. Confirm only on revise/re-lock; keep does not re-Confirm."""
     parent = _parent_with_stage2_lock()
     child = _child_from(parent)
@@ -176,7 +176,7 @@ def test_ac4_no_silent_grokbot_when_mac_may_exist(workspace):
 
 
 def test_ac5_suite_hooks_and_build_covered(workspace):
-    """AC5. Shared handlers and FO copy are wired. Build covered."""
+    """AC5. Shared handlers and FO copy are wired."""
     assert "delete_where_gate" in (REPO / "src" / "essay_writer" / "projects.py").read_text(
         encoding="utf-8"
     )
@@ -253,7 +253,7 @@ def test_ac9_two_sequences_do_not_share_one_long_debug_ml_trail(workspace, monke
     assert ml_a != ml_b
 
 
-def test_ac10_health_reports_real_land_sha_when_available(workspace):
+def test_health_reports_real_land_sha_when_available(workspace):
     """AC10. essay.health includes land when install or git provides a SHA."""
     report = front_office_call("essay.health", {})
     assert report["alive"] is True
@@ -266,7 +266,7 @@ def test_ac10_health_reports_real_land_sha_when_available(workspace):
     assert report["land"] != "unknown"
 
 
-def test_ac11_new_sequence_debug_trail_opens_with_land_sha(workspace, monkeypatch):
+def test_new_sequence_debug_trail_opens_with_land_sha(workspace, monkeypatch):
     """AC11. A new sequence debug.log opens with the land SHA on its first line."""
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     parent = _parent_with_stage2_lock()
@@ -286,7 +286,7 @@ def test_ac11_new_sequence_debug_trail_opens_with_land_sha(workspace, monkeypatc
     assert ml_first.get("land") == land
 
 
-def test_ac12_failed_essay_gates_outcome_names_refused_or_gate(workspace, monkeypatch):
+def test_failed_essay_gates_outcome_names_refused_or_gate(workspace, monkeypatch):
     """AC12. Failed essay.gates ml-events outcome always carries refused and/or gate."""
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     parent = _parent_with_stage2_lock()
@@ -338,7 +338,7 @@ def _open_child(parent: str) -> str:
     return opened["version_id"]
 
 
-def test_ac13_local_delete_refuses_without_reachable_mac_paths(workspace):
+def test_local_delete_refuses_without_reachable_mac_paths(workspace):
     """AC13. local with no named paths refuses; nothing removed."""
     parent = _parent_with_stage2_lock()
     refused = essay_project_delete(MODULE, "preview", where="local")
@@ -350,7 +350,7 @@ def test_ac13_local_delete_refuses_without_reachable_mac_paths(workspace):
     assert sequence_dir(MODULE, int(parent.split("-")[-1])).is_dir()
 
 
-def test_ac14_both_delete_refuses_without_reachable_mac_paths(workspace):
+def test_both_delete_refuses_without_reachable_mac_paths(workspace):
     """AC14. both with no named paths refuses; workspace not wiped."""
     parent = _parent_with_stage2_lock()
     refused = essay_project_delete(MODULE, "save", where="both")
@@ -363,7 +363,7 @@ def test_ac14_both_delete_refuses_without_reachable_mac_paths(workspace):
     assert essay_dir(MODULE).is_dir()
 
 
-def test_ac15_stage1_only_parent_child_does_not_invent_stage2_entry_lock(workspace):
+def test_stage1_only_parent_child_does_not_invent_stage2_entry_lock(workspace):
     """AC15. Parent Stage 1 Confirmed only: child has no invented Stage 2 entry lock."""
     parent = _parent_stage1_only()
     child = _open_child(parent)
@@ -375,7 +375,7 @@ def test_ac15_stage1_only_parent_child_does_not_invent_stage2_entry_lock(workspa
     assert load_pointer(child)["current"] == "1"
 
 
-def test_ac16_parent_stage2_entry_confirmed_child_still_inherits(workspace):
+def test_parent_stage2_entry_confirmed_child_still_inherits(workspace):
     """AC16. Parent Stage 2 entry Confirmed: child still inherits (regression)."""
     parent = _parent_with_stage2_lock()
     child = _open_child(parent)
@@ -390,7 +390,7 @@ def test_ac16_parent_stage2_entry_confirmed_child_still_inherits(workspace):
     assert "North occasion" in landed.get("prior_saved_lock", {}).get("look", "")
 
 
-def test_ac17_build_covered_delete_and_sequence_new_handlers(workspace):
+def test_build_covered_delete_and_sequence_new_handlers(workspace):
     """AC17. FO and Cursor/Grok Build share essay.project.delete and essay.version.new."""
     assert HANDLERS["essay.project.delete"] is essay_project_delete
     assert HANDLERS["essay.version.new"] is essay_sequence_new

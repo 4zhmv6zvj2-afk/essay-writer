@@ -151,7 +151,7 @@ def _stable(lines: list[str]) -> str:
     return "\n".join(shown)
 
 
-def test_ac2_instruction_prose_is_not_a_cover_line():
+def test_instruction_prose_is_not_a_cover_line():
     """AC2. Instruction prose, a sample Draft page, and marking comments are not fields."""
     spec = title_page_spec(BRIEF)
     assert spec["labels"] == ["Student address"]
@@ -202,7 +202,7 @@ def test_ac4_registration_module_assignment_and_word_count(workspace):
     assert "Draft" not in lines
 
 
-def test_ac1_stage10_word_has_one_cover_block(workspace, monkeypatch, tmp_path):
+def test_stage10_word_has_one_cover_block(workspace, monkeypatch, tmp_path):
     """AC1. Stage 10 Word has one cover. The assignment title is on that cover, once."""
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))

@@ -16,7 +16,7 @@ REPO = Path(__file__).resolve().parents[1]
 SHA = "03c3928dfb2b63493e40a472b8a95faf244c4aa5"
 
 
-def test_ac1_a_marker_file_names_the_build(monkeypatch):
+def test_a_marker_file_names_the_build(monkeypatch):
     """AC1. The marker file next to the package modules is read."""
     monkeypatch.delenv(BUILD_ENV, raising=False)
     folder = Path(__file__).resolve().parent / "_build_marker_tmp"
@@ -30,7 +30,7 @@ def test_ac1_a_marker_file_names_the_build(monkeypatch):
         folder.rmdir()
 
 
-def test_ac2_the_environment_value_wins(monkeypatch):
+def test_the_environment_value_wins(monkeypatch):
     """AC2. ESSAY_WRITER_BUILD labels one run, and spaces are trimmed."""
     folder = Path(__file__).resolve().parent / "_build_marker_tmp"
     folder.mkdir(exist_ok=True)

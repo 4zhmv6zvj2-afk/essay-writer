@@ -100,7 +100,7 @@ def _write_brief(module: str, text: str) -> None:
     (folder / "brief.md").write_text(text, encoding="utf-8")
 
 
-def test_ac1_diary_activates_and_essay_report_stay(workspace):
+def test_diary_activates_and_essay_report_stay(workspace):
     assert diary_signals(DIARY_BRIEF) is True
     assert genre_from_brief_text(DIARY_BRIEF) == "diary"
     assert genre_from_brief_text("This assignment is a reflective diary.\n") is None
@@ -155,7 +155,7 @@ def test_ac1_diary_activates_and_essay_report_stay(workspace):
     assert "et al." in helper
 
 
-def test_ac2_brief_table_is_extracted_and_the_top_band_is_printed(workspace):
+def test_brief_table_is_extracted_and_the_top_band_is_printed(workspace):
     _write_brief(DIARY, DIARY_BRIEF)
     seq = _open(DIARY)
     seen = read_assignment(seq)

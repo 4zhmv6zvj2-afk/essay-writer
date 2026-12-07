@@ -86,7 +86,7 @@ def _unavailable(command):
     return {"started": False, "reason": "", "command": list(command)}
 
 
-def test_ac1_live_stdout_signals_a_real_phase_for_both_shells(requires_pty, workspace, monkeypatch):
+def test_live_stdout_signals_a_real_phase_for_both_shells(requires_pty, workspace, monkeypatch):
     """AC1: Cursor CLI and Grok Build can signal a tip-sheet phase. Absent names are not invented."""
     seq = open_sequence()
     real_popen = subprocess.Popen
@@ -151,7 +151,7 @@ def test_ac1_live_stdout_signals_a_real_phase_for_both_shells(requires_pty, work
     assert "opens in full" not in " ".join(absent)
 
 
-def test_ac2_stale_line_is_delivered_without_a_tool_poke(monkeypatch):
+def test_stale_line_is_delivered_without_a_tool_poke(monkeypatch):
     """AC2: after about five minutes, the still-working line is pushed with no door call."""
     clock = {"t": 0.0}
     _clock(monkeypatch, clock)

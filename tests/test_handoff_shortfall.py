@@ -69,7 +69,7 @@ def _ready(workspace: Path, words: str) -> tuple[str, str]:
     return open_sequence(MODULE), "\n".join([SENTENCE] * 12)
 
 
-def test_ac1_a_band_that_cannot_be_filled_is_marked_short(workspace):
+def test_a_band_that_cannot_be_filled_is_marked_short(workspace):
     """AC1. The stretch marks the pack short instead of inventing filler."""
     seq, body = _ready(workspace, "2,000 words (1,800 to 2,200)")
     recovered = recover_short_word_band(seq, _pack(seq, body))
@@ -79,7 +79,7 @@ def test_ac1_a_band_that_cannot_be_filled_is_marked_short(workspace):
     assert text.count(SENTENCE) == 12
 
 
-def test_ac2_the_word_path_says_short_and_asks_for_a_source(workspace):
+def test_the_word_path_says_short_and_asks_for_a_source(workspace):
     """AC2. The blocker names the gap and the next step, and asks for no filler."""
     seq, body = _ready(workspace, "2,000 words (1,800 to 2,200)")
     preview = essay_pack_render_word(seq, _pack(seq, body), "preview")

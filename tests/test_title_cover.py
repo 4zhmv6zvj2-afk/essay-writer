@@ -3,7 +3,7 @@
 AC1: the stage 10 Word title page includes the registration number when the brief asks.
 AC2: that title page omits the student name.
 AC5: page numbers stay lower right when the brief asks.
-Build covered: Cursor and Grok Build share the stage door and write_docx.
+: Cursor and Grok Build share the stage door and write_docx.
 """
 
 import zipfile
@@ -86,9 +86,7 @@ def _footer(path: Path) -> str:
     return zipfile.ZipFile(path).read("word/footer1.xml").decode("utf-8")
 
 
-def test_ac1_ac2_ac5_registration_on_the_title_page_without_the_name(
-    workspace, monkeypatch, tmp_path
-):
+def test_registration_on_the_title_page_without_the_name(workspace, monkeypatch, tmp_path):
     """AC1, AC2, AC5. Student ID is a registration ask. The name stays off. The page number stays right."""
     asked = title_page_spec(BRIEF)
     assert asked["registration"] is True
@@ -163,7 +161,7 @@ def test_ac1_ac2_ac5_registration_on_the_title_page_without_the_name(
 
 
 def test_build_covered_cursor_and_grok_build_share_the_cover(monkeypatch):
-    """Build covered. Cursor and Grok Build share title_page_spec, the cover write, and word_contract."""
+    """Cursor and Grok Build share title_page_spec, the cover write, and word_contract."""
     assert cursor_shell()["handlers"]["essay.stage"] is front_office()["handlers"]["essay.stage"]
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_CURSOR)
     cursor = stage_host_launch("10")
@@ -228,7 +226,7 @@ def _paragraphs(path: Path) -> list[str]:
     return [paragraph.text for paragraph in Document(str(path)).paragraphs]
 
 
-def test_ac1_do_not_include_your_name_is_forbidden(workspace, monkeypatch, tmp_path):
+def test_do_not_include_your_name_is_forbidden(workspace, monkeypatch, tmp_path):
     """AC1. 'DO NOT include your name' forbids the name. A stored registration is enough."""
     one_line = "Title page: module title, registration number. DO NOT include your name."
     asked = title_page_spec(one_line)
@@ -300,7 +298,7 @@ def test_ac1_do_not_include_your_name_is_forbidden(workspace, monkeypatch, tmp_p
     assert "Counted words:" not in only_lines
 
 
-def test_ac2_asked_address_is_a_blank_label(workspace, monkeypatch, tmp_path):
+def test_asked_address_is_a_blank_label(workspace, monkeypatch, tmp_path):
     """AC2. An asked address is labeled. The value is not invented."""
     line = title_page_spec(
         "Title page: module title, registration number, and student address.\n"

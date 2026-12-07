@@ -177,7 +177,7 @@ def _plant_research(seq: str, row: dict) -> None:
     save_state(seq, state)
 
 
-def test_ac1_stage10_word_references_match_markdown(workspace, monkeypatch, tmp_path):
+def test_stage10_word_references_match_markdown(workspace, monkeypatch, tmp_path):
     """AC1. references_markdown is printed even when gathered sources would print a shorter list."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
     _brief()
@@ -207,7 +207,7 @@ def test_ac1_stage10_word_references_match_markdown(workspace, monkeypatch, tmp_
     assert JONES_LINE in refs
 
 
-def test_ac2_stage10_close_refuses_empty_or_unmatched_references(workspace, monkeypatch, tmp_path):
+def test_stage10_close_refuses_empty_or_unmatched_references(workspace, monkeypatch, tmp_path):
     """AC2. Heading-only References cannot close, and a cite missing from the list cannot close."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
     _brief()
@@ -382,7 +382,7 @@ def test_ac5_saved_title_italic_span_stops_at_the_title_end(workspace, tmp_path)
     """AC5. A title ending in ? or holding an initial keeps its whole span.
 
     The publisher stays outside the italic run, and the article title in a
-    saved journal line stays outside it too.     The marks are read from the file.
+    saved journal line stays outside it too. The marks are read from the file.
     """
     del workspace
     italic, plain = _written_marks(tmp_path, SAVED_QUESTION_TITLE)
@@ -516,7 +516,7 @@ def test_ac9_a_cite_with_a_page_still_needs_its_reference_line(workspace):
     assert gaps("Two points [@S2, p. 4; @S1, p. 5].") == ["[@S2]"]
 
 
-def test_ac10_a_narrative_et_al_cite_needs_its_reference_line(workspace):
+def test_a_narrative_et_al_cite_needs_its_reference_line(workspace):
     """AC10. Narrative markers and et al. citations are matched to their reference line."""
     from essay_writer.word_references import cite_reference_gaps, token_is_covered
 
@@ -550,7 +550,7 @@ JOINT_CITE_LINE = "Smith, J., Jones, A. and Brown, B. (2020) 'Team work', Practi
 JONES_ONLY_LINE = "Jones, A. (2020) 'Second author alone', Practice, 1, pp. 1-2."
 
 
-def test_ac11_a_joint_cite_is_read_on_its_first_named_author(workspace):
+def test_a_joint_cite_is_read_on_its_first_named_author(workspace):
     """AC11. A joint cite is matched on the family name that comes first."""
     from essay_writer.word_references import cite_reference_gaps, token_is_covered
 
@@ -582,7 +582,7 @@ SAVED_ABBREVIATION_JOURNAL = (
 )
 
 
-def test_ac12_a_saved_journal_title_keeps_its_whole_span(workspace):
+def test_a_saved_journal_title_keeps_its_whole_span(workspace):
     """AC12. A dot inside an abbreviation does not end the journal title."""
     italic, plain = _written_marks(workspace, SAVED_ABBREVIATION_JOURNAL)
     assert italic == "Journal of A.I. Research"
@@ -594,7 +594,7 @@ def test_ac12_a_saved_journal_title_keeps_its_whole_span(workspace):
     assert short == "Practice"
 
 
-def test_ac13_a_stub_fills_only_from_the_same_author(workspace):
+def test_a_stub_fills_only_from_the_same_author(workspace):
     """AC13. Another author with the same family name does not fill a stub."""
     from essay_writer.textutil import complete_citation_sources
 
@@ -625,7 +625,7 @@ CURLY_LINE = "O’Brien, S. (2020) 'Curly title', Practice, 1, pp. 1-2."
 STRAIGHT_LINE = "O'Brien, S. (2020) 'Straight title', Practice, 1, pp. 1-2."
 
 
-def test_ac14_a_curly_apostrophe_is_the_same_name(workspace):
+def test_a_curly_apostrophe_is_the_same_name(workspace):
     """AC14. A name with a curly apostrophe is the same name as a straight one."""
     from essay_writer.word_references import cite_reference_gaps, token_is_covered
 
@@ -651,7 +651,7 @@ def test_ac14_a_curly_apostrophe_is_the_same_name(workspace):
     assert gaps([CURLY_LINE], "The point [@S4] stands.") == ["[@S4]"]
 
 
-def test_ac15_a_name_in_a_title_is_not_the_entry_author(workspace):
+def test_a_name_in_a_title_is_not_the_entry_author(workspace):
     """AC15. A surname printed in a title does not cover that citation."""
     from essay_writer.word_references import cite_reference_gaps, token_is_covered
 

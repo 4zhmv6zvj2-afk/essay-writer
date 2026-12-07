@@ -4,7 +4,7 @@ The hyphen acceptance ids for this file live in the docstrings below.
 Each id is seated once. Opaque ids name a wording hit. The phrases
 themselves are not pytest node ids.
 
-Build covered. Both shells call this download shortlist.
+ Both shells call this download shortlist.
 """
 
 from __future__ import annotations
@@ -465,7 +465,7 @@ def _other_shell():
 
 
 def test_both_shells_download_the_same_shortlist(workspace, monkeypatch):
-    """AC-shell-1: Build covered. Both shells use this download shortlist."""
+    """AC-shell-1: Both shells use this download shortlist."""
     assert cursor_shell()["handlers"]["essay.search"] is essay_dig
     assert _other_shell()["handlers"]["essay.search"] is essay_dig
     assert researcher.essay_dig is essay_dig
@@ -514,7 +514,6 @@ def test_both_shells_download_the_same_shortlist(workspace, monkeypatch):
         "download-shells.txt",
         "\n".join(
             [
-                "Build covered",
                 f"fetched: {len(fetched[0])}",
                 "same shortlist: yes",
                 *fetched[0],

@@ -7,7 +7,7 @@ keep, drop, or replace. Stage 4b is skipped only when every keeper already
 has a critical note. Keepers are not dug again and are not re-listed.
 Engagement and the marking table stay as they were.
 
-Build covered: Cursor and Grok Build share essay.version.new, essay.stage,
+: Cursor and Grok Build share essay.version.new, essay.stage,
 and the roll-forward helpers those doors call.
 """
 
@@ -182,7 +182,7 @@ def _watch(monkeypatch):
     return calls
 
 
-def test_ac1_open_or_closed_parent_resets_to_stage_1(workspace):
+def test_open_or_closed_parent_resets_to_stage_1(workspace):
     """AC1. The child is a real stage 1 run. The writing pointer is not inherited."""
     closed = "MOD2002AA"
     _state(closed, 1)
@@ -242,7 +242,7 @@ def test_ac1_open_or_closed_parent_resets_to_stage_1(workspace):
     assert _pointer_path(module, 1).read_bytes() == parent_before
 
 
-def test_ac2_stages_1_to_3_rerun_from_the_first_card(workspace):
+def test_stages_1_to_3_rerun_from_the_first_card(workspace):
     """AC2. Tracking for stages 1–3 is cleared. The first card is stage 1."""
     _state(MODULE, 1)
     _write_pointer(

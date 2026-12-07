@@ -283,11 +283,11 @@ def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
     # both the helper and the test body are checked.
     for name, marks in (
         (
-            "test_ac1_stage2_confirm_does_not_save_stage3",
+            "test_stage2_confirm_does_not_save_stage3",
             ('assert pointer["current"] == following', 'assert following not in pointer["saved"]'),
         ),
         (
-            "test_ac2_press_with_card_saves_in_one_call",
+            "test_press_with_card_saves_in_one_call",
             (
                 'assert finished["stored"] is True',
                 'assert load_pointer(chain)["saved"][-1] == "critical-review"',

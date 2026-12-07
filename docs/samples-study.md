@@ -47,11 +47,11 @@ One synthetic brief counts 3,000 words ±10% and excludes in-text Harvard refere
 
 **Product rule:** the band, the exclusions, and the section budgets come from the brief for that essay id. A count outside the band blocks Word unless a person acknowledges it. A section budget is a note, not a block.
 
-## Pattern 5 — Harvard comes from the handbook, not memory
+## Pattern 5 — Harvard comes from the referencing guide, not memory
 
-Both synthetic briefs require Harvard. The product uses the checked handbook shape in `docs/referencing-harvard.md`. Missing pages, DOIs, volumes, access dates, and journal titles stay blank.
+Both synthetic briefs require Harvard. The product uses the checked referencing guide shape in `docs/referencing-harvard.md`. Missing pages, DOIs, volumes, access dates, and journal titles stay blank.
 
-**Product rule:** do not fill a blank from memory. A free look-up may fill a blank bibliographic field on a source already gathered when the match rules pass; it may not invent a paper. A local handbook export replaces the generic shape when one is present.
+**Product rule:** do not fill a blank from memory. A free look-up may fill a blank bibliographic field on a source already gathered when the match rules pass; it may not invent a paper. A local referencing guide export replaces the generic shape when one is present.
 
 ## Pattern 6 — Word shape is shared, with brief overrides
 

@@ -104,7 +104,7 @@ def _refs(sources: list) -> str:
     return "\n".join(reference_line(source) for source in sources if isinstance(source, dict))
 
 
-def test_ac1_failed_swap_leaves_a_gap_and_snapshot_restore_does_not_put_it_back(workspace):
+def test_failed_swap_leaves_a_gap_and_snapshot_restore_does_not_put_it_back(workspace):
     """AC1. Beldad is rejected, the swap does not fit, the point is left open."""
     seq = open_sequence()
     _plant(seq)
@@ -180,7 +180,7 @@ def test_ac1_failed_swap_leaves_a_gap_and_snapshot_restore_does_not_put_it_back(
     assert "Beldad" not in _refs(report["sources"])
 
 
-def test_ac2_a_still_carried_cite_does_not_clear_the_withhold(workspace):
+def test_a_still_carried_cite_does_not_clear_the_withhold(workspace):
     """AC2. Stage 5 still holds Beldad. That copy does not re-land it at stage 6."""
     seq = open_sequence()
     _plant(seq)

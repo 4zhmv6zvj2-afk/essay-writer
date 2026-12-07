@@ -41,7 +41,7 @@ def _rules(command: list[str]) -> str:
     return command[command.index("--rules") + 1]
 
 
-def test_ac1_mechanical_tells_on_stages_5_to_8():
+def test_mechanical_tells_on_stages_5_to_8():
     """AC1. Dashes, staged run-ups, and decorated formatting ride every writing stage."""
     for section in (DASH, RUNUP, FORMAT):
         for stage in SHARED:
@@ -55,7 +55,7 @@ def test_ac1_mechanical_tells_on_stages_5_to_8():
             assert section not in stage_settings(stage)["rules"]
 
 
-def test_ac2_model_gap_on_stages_5_and_8_only():
+def test_model_gap_on_stages_5_and_8_only():
     """AC2. Model knowledge guesses sit with the full craft row, not the thin edit row."""
     for stage in CLAIM:
         for genre in GENRES:

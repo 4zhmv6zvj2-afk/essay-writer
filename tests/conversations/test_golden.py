@@ -1,4 +1,4 @@
-"""Golden conversations. Synthetic fixtures, a fake shell, the real doors.
+"""Expected-output conversations. Synthetic fixtures, a fake shell, the real doors.
 
 The five paths are the gather and citation list, the first draft, the review
 pass and first-draft Word file, the final Word file, and the two refusals

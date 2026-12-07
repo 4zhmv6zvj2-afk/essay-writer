@@ -3,7 +3,7 @@
 AC1: where=grokbot-cloud-computer, ESSAY_WRITER_DEBUG unset, no debug:true
      leaves debug.log and ml-events.jsonl unwritten.
 AC2: ESSAY_WRITER_DEBUG or setup debug:true still writes both files.
-AC3: Build covered. Cursor and Grok Build share that default.
+AC3: Cursor and Grok Build share that default.
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ def _assert_operator_logs_absent(workspace: Path) -> None:
     assert not ml_events_path().exists()
 
 
-def test_ac1_cloud_where_leaves_debug_log_and_ml_events_off(workspace, monkeypatch):
+def test_cloud_where_leaves_debug_log_and_ml_events_off(workspace, monkeypatch):
     """AC1. Cloud where alone does not write debug.log or ml-events.jsonl."""
     path = _load_cloud_setup(workspace, monkeypatch)
     saved = json.loads(path.read_text(encoding="utf-8"))
@@ -98,7 +98,7 @@ def test_ac1_cloud_where_leaves_debug_log_and_ml_events_off(workspace, monkeypat
     assert "does not turn it on by itself" in note
 
 
-def test_ac2_env_or_setup_debug_turns_operator_logs_on(workspace, monkeypatch):
+def test_env_or_setup_debug_turns_operator_logs_on(workspace, monkeypatch):
     """AC2. ESSAY_WRITER_DEBUG or setup debug:true still writes both operator files."""
     _load_cloud_setup(workspace, monkeypatch)
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
@@ -166,7 +166,7 @@ def test_ac7_cloud_where_keeps_logs_off_for_copy_and_export(workspace, monkeypat
 
 
 def test_ac3_build_covered_cursor_and_grok_build_share_debug_default(workspace, monkeypatch):
-    """AC3. Build covered. Cursor and Grok Build share debug_enabled. Cloud where stays off."""
+    """AC3. Cursor and Grok Build share debug_enabled. Cloud where stays off."""
     reset_status()
     try:
         _load_cloud_setup(workspace, monkeypatch, mid_office_shell="cursor")

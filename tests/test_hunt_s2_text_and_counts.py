@@ -108,7 +108,7 @@ def _budget(report: dict) -> dict:
 
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s2-ac1"])
-def test_ew_hunt_s2_ac1(case_id, workspace: Path):
+def test_valid_utf8_bom_and_utf16_files_scan_as_file_text(case_id, workspace: Path):
     """Valid UTF-8, a BOM, and UTF-16 with a BOM are scanned as the file text."""
     assert case_id == "ew-hunt-s2-ac1"
     seq = open_sequence()
@@ -141,7 +141,7 @@ def test_ew_hunt_s2_ac1(case_id, workspace: Path):
 
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s2-ac2"])
-def test_ew_hunt_s2_ac2(case_id, workspace: Path):
+def test_invalid_utf8_refuses_without_replacement_scan(case_id, workspace: Path):
     """Invalid UTF-8 is refused. The copied sentence is not taken from a replaced copy."""
     assert case_id == "ew-hunt-s2-ac2"
     seq = open_sequence()
@@ -157,7 +157,7 @@ def test_ew_hunt_s2_ac2(case_id, workspace: Path):
 
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s2-ac3"])
-def test_ew_hunt_s2_ac3(case_id, workspace: Path):
+def test_invalid_file_refused_by_gathering_and_scan(case_id, workspace: Path):
     """The same invalid file is refused by source gathering and by the scan."""
     assert case_id == "ew-hunt-s2-ac3"
     seq = open_sequence()
@@ -177,7 +177,7 @@ def test_ew_hunt_s2_ac3(case_id, workspace: Path):
 
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s2-ac4"])
-def test_ew_hunt_s2_ac4(case_id, workspace: Path):
+def test_missing_citation_flag_follows_brief_band_and_budget(case_id, workspace: Path):
     """A missing citation flag follows the brief on the band and the section budget."""
     assert case_id == "ew-hunt-s2-ac4"
     seq = open_sequence()
@@ -193,7 +193,7 @@ def test_ew_hunt_s2_ac4(case_id, workspace: Path):
 
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s2-ac5"])
-def test_ew_hunt_s2_ac5(case_id, workspace: Path):
+def test_tighter_pack_maximum_stays_when_citation_default_filled(case_id, workspace: Path):
     """A tighter pack maximum stays when the citation default is filled in."""
     assert case_id == "ew-hunt-s2-ac5"
     seq = open_sequence("MOD1011AA")
@@ -213,7 +213,7 @@ def test_ew_hunt_s2_ac5(case_id, workspace: Path):
 
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s2-ac6"])
-def test_ew_hunt_s2_ac6(case_id, workspace: Path):
+def test_document_rules_win_over_explicit_pack_citation_flag(case_id, workspace: Path):
     """Document rules win when stated; an explicit pack citation flag applies when silent."""
     assert case_id == "ew-hunt-s2-ac6"
     seq = open_sequence()
@@ -269,7 +269,7 @@ def test_ew_hunt_s2_ac6(case_id, workspace: Path):
 
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s2-ac7"])
-def test_ew_hunt_s2_ac7(case_id, workspace: Path):
+def test_text_without_citations_counts_same_on_both_paths(case_id, workspace: Path):
     """Text with no citation counts the same on both paths and follows document or pack band."""
     assert case_id == "ew-hunt-s2-ac7"
     seq = open_sequence()

@@ -68,7 +68,7 @@ def _plant(seq: str, name: str, **source: object) -> dict:
     return row
 
 
-def test_ac1_own_cite_year_beats_a_cited_work(workspace):
+def test_own_cite_year_beats_a_cited_work(workspace):
     """Author (2022) is the cite line. (1901) in an earlier header string is not."""
     cited_first = [
         "Lee (1901) argued an older claim in the header.",
@@ -133,7 +133,7 @@ def test_ac1_own_cite_year_beats_a_cited_work(workspace):
     assert 'if stage == "5"' not in stage_src[cite_at - 500 : cite_at]
 
 
-def test_ac2_cite_line_without_a_year_omits_the_year(workspace):
+def test_cite_line_without_a_year_omits_the_year(workspace):
     """No year on the cite line. A cited year and a 2024 mtime stay off the citation."""
     lines = [
         "Please cite this article as: Author, A. Ports and crude.",

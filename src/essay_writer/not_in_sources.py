@@ -1,4 +1,4 @@
-"""invent-forbid. A bibliographic claim may appear only when the gathered
+"""not in the sources. A bibliographic claim may appear only when the gathered
 text of this essay contains it. Sample reference-list lines are not sources.
 """
 
@@ -392,7 +392,7 @@ def gather_sources(
             continue
         supplied = _as_text(raw.get("id")) if isinstance(raw, dict) else ""
         if source["id"] in seen:
-            # The same work minted the same id. It is not stored twice.
+            # The same work assigned the same id. It is not stored twice.
             # A caller that sent one id for two records is still refused.
             if not supplied:
                 continue

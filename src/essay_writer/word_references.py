@@ -265,7 +265,7 @@ def usable_word_reference_lines(
 ) -> list[str]:
     """Lines the Word References section prints.
 
-    When the citation list has been written, those stored lines are the ones
+    When the saved sources has been written, those stored lines are the ones
     printed. Otherwise saved references_markdown wins, and gathered sources
     are the fallback when that markdown is absent.
     """
@@ -429,7 +429,7 @@ def _line_covers_cite(line: str, token: str) -> bool:
 def token_is_covered(token: str, lines: list[str], essay_id: str | None = None) -> bool:
     """True when this citation is already stored, or a reference line covers it.
 
-    A written citation list uses the stored short form. That entry's Harvard
+    A written saved sources uses the stored short form. That entry's Harvard
     line covers the citation. The year does not have to sit near the first
     surname. A token that is not on the list is read from the reference lines.
     An entry with no reference line is covered only when one of those lines
@@ -575,7 +575,7 @@ def cite_reference_gaps(
     *,
     sources: list[object] | None = None,
 ) -> list[str]:
-    """In-text source markers that the citation list and the reference lines do not cover."""
+    """In-text source markers that the saved sources and the reference lines do not cover."""
     from essay_writer.writer_markers import marker_ids
 
     missing: list[str] = []

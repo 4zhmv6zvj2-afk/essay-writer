@@ -1,6 +1,6 @@
 """Stage spine.
 
-A stage calls one specialist. This module does not score the constitution
+A stage calls one specialist. This module does not score the assignment requirements
 and does not keep a second copy of a specialist door. A successful stage 5
 starts stage 6 with no card. Other stage saves use the Grok Bot card.
 Stages 7, 8, and 9 keep their own saves.
@@ -44,14 +44,14 @@ def accept_stage_card(card_action: str | None):
 
 
 def gate_save(essay_id: str, text: str):
-    """The Layer 2 gate, through Grok Bot. Not a second constitution check."""
+    """The Layer 2 gate, through Grok Bot. Not a second assignment requirements check."""
     from essay_writer.specialists.grok_bot import confirm_gate
 
     return confirm_gate(essay_id, text)
 
 
 def north_star(essay_id: str, text: str):
-    """The same assignment check, recorded for stage 5. Not a second constitution."""
+    """The same assignment check, recorded for stage 5. Not a second assignment requirements."""
 
     return north_star_gate(essay_id, text)
 

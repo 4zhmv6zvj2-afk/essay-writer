@@ -1,6 +1,6 @@
-"""Parent to child roll-forward.
+"""Parent to child new version from the edited file.
 
-A copied sequence starts open on stage 1. The writing pointer and the
+A copied sequence starts open on stage 1. The writing progress record and the
 stage notes are not inherited, open parent or closed. Research and the
 papers already on disk stay. The previous final Word file is parked
 under reference/. Annotated bibliography researches first, then each saved paper is
@@ -42,7 +42,7 @@ def _record_path(folder: Path) -> Path:
 
 
 def _valid_record(data: dict[str, Any]) -> bool:
-    """A roll-forward record carries a papers list, or inherited locks and nothing to pick."""
+    """A new version from the edited file record carries a papers list, or inherited locks and nothing to pick."""
     papers = data.get("papers")
     if papers is not None and not isinstance(papers, list):
         return False

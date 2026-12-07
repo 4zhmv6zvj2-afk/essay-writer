@@ -54,7 +54,7 @@ def _plant(workspace: Path, module: str, brief: str, scheme: str = "") -> str:
     return f"{module}-1"
 
 
-def test_ac1_a_report_carries_the_sections_the_brief_names(workspace):
+def test_a_report_carries_the_sections_the_brief_names(workspace):
     """AC1. Listed report sections are the headings; a different heading is refused."""
     seq = _plant(workspace, "REP9101AA", REPORT)
     names = ["Purpose", "Findings", "Discussion", "Conclusion"]
@@ -71,7 +71,7 @@ def test_ac1_a_report_carries_the_sections_the_brief_names(workspace):
     assert stage_contract_refusal(seq, "2", "Purpose and scope are fixed.") is None
 
 
-def test_ac2_a_mark_scheme_list_counts_and_a_workshop_list_does_not(workspace):
+def test_a_mark_scheme_list_counts_and_a_workshop_list_does_not(workspace):
     """AC2. The scheme lists sections; a workshop list is not a section list."""
     seq = _plant(workspace, "REP9102AA", SCHEME_ONLY, SCHEME)
     record = read_assignment(seq)
