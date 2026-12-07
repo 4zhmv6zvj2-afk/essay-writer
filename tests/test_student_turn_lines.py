@@ -198,7 +198,7 @@ def test_ac4_stage7_line_is_what_the_student_reads():
 
 
 def test_ac5_both_shells_carry_the_same_student_lines():
-    """AC5. Cursor and Grok Build read the same stage 6 and stage 7 student lines."""
+    """AC5. Grok Bot and Grok Build read the same stage 6 and stage 7 student lines."""
     for stage, line in (("6", STAGE6_LEAD_IN), ("7", STAGE7_LINE)):
         rules = stage_settings(stage)["rules"]
         assert line in rules

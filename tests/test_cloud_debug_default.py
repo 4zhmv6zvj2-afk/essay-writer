@@ -3,7 +3,7 @@
 AC1: where=grokbot-cloud-computer, ESSAY_WRITER_DEBUG unset, no debug:true
      leaves debug.log and ml-events.jsonl unwritten.
 AC2: ESSAY_WRITER_DEBUG or setup debug:true still writes both files.
-AC3: Cursor and Grok Build share that default.
+AC3: Grok Bot and Grok Build share that default.
 """
 
 from __future__ import annotations
@@ -166,7 +166,7 @@ def test_ac7_cloud_where_keeps_logs_off_for_copy_and_export(workspace, monkeypat
 
 
 def test_ac3_build_covered_cursor_and_grok_build_share_debug_default(workspace, monkeypatch):
-    """AC3. Cursor and Grok Build share debug_enabled. Cloud where stays off."""
+    """AC3. Grok Bot and Grok Build share debug_enabled. Cloud where stays off."""
     reset_status()
     try:
         _load_cloud_setup(workspace, monkeypatch, mid_office_shell="cursor")

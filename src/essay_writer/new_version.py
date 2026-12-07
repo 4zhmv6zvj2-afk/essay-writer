@@ -7,7 +7,7 @@ under reference/. Annotated bibliography researches first, then each saved paper
 kept, dropped, or replaced. A drop removes the list row only. The PDF
 stays in uploads and on the Mac. Critical review is skipped only when every
 keeper already has a critical note. A keeper is not dug again and is
-not put back on the leftovers list. Cursor and Grok Build both use
+not put back on the leftovers list. Grok Bot and Grok Build both use
 these functions through essay.version.new and essay.stage.
 """
 

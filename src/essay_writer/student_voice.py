@@ -1,6 +1,6 @@
 """Words a student may hear or read in Word.
 
-Chat keeps ordinary English, including Confirm, Cursor, Grok Build, Essay Bot, and
+Chat keeps ordinary English, including Confirm, Grok Build, Essay Bot, and
 Grok Bot. It still drops internal labels. Word drops builder labels and
 invent guidance. Ordinary English such as pack, house, and door stays.
 A lenient note keeps ordinary English and the academic verb confirm.
@@ -19,10 +19,11 @@ _KEEP = re.compile(
 )
 
 # Chat only. Ordinary English stays, including confirm, dig as a verb,
-# Cursor, Grok Build, Essay Bot, and Grok Bot. Capital pass/go tokens stay capitals-only.
+# Grok Build, Essay Bot, and Grok Bot. Capital pass/go tokens stay capitals-only.
 _CHAT_SWAPS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bdig card\b", re.IGNORECASE), "source card"),
     (re.compile(r"SuperGrok", re.IGNORECASE), ""),
+    (re.compile(r"\bCursor\b"), ""),
     (re.compile(r"\bfront office\b", re.IGNORECASE), ""),
     (re.compile(r"\bmid office\b", re.IGNORECASE), ""),
     (re.compile(r"\bfront-office\b", re.IGNORECASE), ""),

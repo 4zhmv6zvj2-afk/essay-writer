@@ -173,14 +173,14 @@ def test_essay_copy_a1_chat_keeps_ordinary_english(workspace):
 
 
 def test_essay_copy_a2_chat_drops_internal_labels_and_keeps_app_names():
-    """essay-copy-a2. Chat drops internal labels and keeps Cursor, Grok Build, and Grok Bot."""
+    """essay-copy-a2. Chat drops internal labels and keeps Grok Build and Grok Bot."""
     spoken = say(
         "Save on the Grok Bot cloud computer with SuperGrok, Grok Build, or Cursor. "
         "The front office sent an EQR dig card from the mid office."
     )
     assert "Grok Bot" in spoken
     assert "Grok Build" in spoken
-    assert "Cursor" in spoken
+    assert "Cursor" not in spoken
     assert "SuperGrok" not in spoken
     assert "front office" not in spoken.casefold()
     assert "mid office" not in spoken.casefold()
@@ -579,7 +579,7 @@ def test_essay_copy_r2_d1_the_delete_sentence_starts_with_a_capital():
 
 
 def test_essay_copy_c1_missing_host_names_the_app(workspace, monkeypatch):
-    """essay-copy-c1. File work names Cursor or Grok Build, and the essay so far is safe."""
+    """essay-copy-c1. File work names Grok Build, and the essay so far is safe."""
     fresh = _open(ESSAY)
     _no_card(fresh)
     child = _open(ESSAY, fresh["version_id"])
@@ -588,7 +588,8 @@ def test_essay_copy_c1_missing_host_names_the_app(workspace, monkeypatch):
     for seq in (fresh["version_id"], child["version_id"]):
         cursor_line = spawn_exit_status(seq, "agent-cli-missing")[0]
         grok_line = spawn_exit_status(seq, "grok-cli-missing")[0]
-        assert "Cursor" in cursor_line
+        assert "Grok Build" in cursor_line
+        assert "Cursor" not in cursor_line
         assert "Grok Build" in grok_line
         assert "writing tool" not in cursor_line.casefold()
         assert "writing tool" not in grok_line.casefold()

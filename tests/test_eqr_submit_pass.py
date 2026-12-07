@@ -7,7 +7,7 @@ AC3. Stage 6 answers the assignment question only. It does not check format,
 rewrite the draft, or fill gaps.
 AC4. The writer seat cannot clear the review.
 AC5. Front office stage 9 stops without marking again.
-: Cursor and Grok Build call submit_pass_unlocked.
+: Grok Bot and Grok Build call submit_pass_unlocked.
 """
 
 import inspect

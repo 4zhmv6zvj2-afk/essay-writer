@@ -169,7 +169,7 @@ def test_the_word_file_does_not_announce_the_method(case_id: str, workspace) -> 
 
 @pytest.mark.parametrize("case_id", [pytest.param("ctr-note-c1", id="ctr-note-c1")])
 def test_both_shells_read_the_same_internal_note(case_id: str) -> None:
-    """AC-ctr-4: Cursor and Grok Bot run one command, so both read this note."""
+    """AC-ctr-4: Grok Build and Grok Bot run one command, so both read this note."""
     assert case_id == "ctr-note-c1"
     grok = front_office()
     assert grok["entry"]["command"] == "essay-writer"

@@ -67,7 +67,7 @@ def test_model_gap_on_stages_5_and_8_only():
 
 
 def test_ac3_one_source_and_both_launchers():
-    """AC3. One copy in craft/voice.md; Cursor and Grok Build read the same rules."""
+    """AC3. One copy in craft/voice.md; Grok Bot and Grok Build read the same rules."""
     craft = (REPO / "src" / "essay_writer" / "prompts" / "craft" / "voice.md").read_text(
         encoding="utf-8"
     )

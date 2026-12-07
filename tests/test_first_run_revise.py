@@ -1,4 +1,4 @@
-"""First-run revise: install the Cursor agent when it is missing, and keep operator steps out of the friend paste."""
+"""First-run revise: install Grok Build when it is missing, and keep operator steps out of the friend paste."""
 
 import ast
 

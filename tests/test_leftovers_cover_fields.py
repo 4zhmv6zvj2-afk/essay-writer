@@ -4,7 +4,7 @@ AC1: asked custom title-page field on essay Word cover (Word bytes).
 AC2: empty asked field blocks Word confirm (door).
 AC3: brief-named section appears; not invented (door).
 AC4: silent MAR brief names gaps on stage doors; no study-table section fill (door).
-AC5: Cursor and Grok Build share assignment_requirements (shared function).
+AC5: Grok Bot and Grok Build share assignment_requirements (shared function).
 """
 
 import zipfile
@@ -200,7 +200,7 @@ def test_ac4_silent_mar_names_gaps_on_stage_doors_not_study_table(workspace):
 
 
 def test_ac5_build_covered_shared_requirement_record(workspace):
-    """AC5. Cursor and Grok Build call the same assignment_requirements record."""
+    """AC5. Grok Bot and Grok Build call the same assignment_requirements record."""
     _brief("ESS9003HK", ESSAY_BRIEF)
     seq = open_sequence("ESS9003HK")
     shared = assignment_requirements(seq)

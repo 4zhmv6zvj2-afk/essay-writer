@@ -1,6 +1,6 @@
 """FO chat language matches the student on this turn. Stable ids: AC1–AC3.
 
-: Cursor and Grok Build shells share bot_share_document and LANGUAGE
+: Grok Bot and Grok Build shells share bot_share_document and LANGUAGE
 from essay_writer.specialists.grok_bot (docs/templates/bot.md and essay-bot.share.json).
 """
 

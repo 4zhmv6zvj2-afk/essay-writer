@@ -423,7 +423,7 @@ def test_a_failed_pdf_keeps_the_fields_already_on_the_source(workspace, monkeypa
 
        When no PDF can be kept, the bibliographic fields already on that source
        stay, including author, year, title, DOI, and any official URL.
-    Cursor and Grok Build use the same download rule.
+    Grok Bot and Grok Build use the same download rule.
     """
     assert _shared_office()["handlers"]["essay.search"] is essay_dig
     assert researcher.essay_dig is essay_dig

@@ -276,8 +276,10 @@ def test_setup_pick_persists_and_branches_the_prompt(tmp_path, monkeypatch):
     assert "Grok Bot" in spoken
     assert "SuperGrok" not in spoken
     assert "Grok Build" in spoken
-    assert "Cursor" in spoken
+    assert "Cursor" not in spoken
+    assert spoken.count("Grok Bot") == 1
     assert "cloud computer" in spoken
+    assert "cursor" in say("The OpenAlex cursor is saved for a later gather.")
     worded = for_word("Grok Bot runs a dig for SuperGrok.")
     assert "Grok Bot" not in worded
     assert "SuperGrok" not in worded

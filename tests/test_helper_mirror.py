@@ -36,7 +36,7 @@ def test_case_1():
 
     The checklist blocks stay the stage checklists. Stages that already render
     shared craft, or a shared stage line, list that text under Shared rules.
-    Cursor and Grok Build still read the same stage rules. The generator check
+    Grok Bot and Grok Build still read the same stage rules. The generator check
     matches the file.
     """
     helper = HELPERS.read_text(encoding="utf-8")

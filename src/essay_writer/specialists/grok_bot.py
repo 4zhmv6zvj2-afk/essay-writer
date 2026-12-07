@@ -258,7 +258,7 @@ def _take_eqr_first_run_intro() -> str | None:
 
 
 def attach_eqr_first_run_speech(body: dict[str, object]) -> dict[str, object]:
-    """Mark the one-time independent review path line on the writer Word door. Cursor and Build share this."""
+    """Mark the one-time independent review path line on the writer Word door. Grok Bot and Grok Build share this."""
     stage = body.get("stage")
     if stage not in {"6", "9"} or body.get("eqr") == "PASS":
         return body

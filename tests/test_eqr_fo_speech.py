@@ -1,6 +1,6 @@
 """First-run EQR FO speech on the writer Word path. Stable ids: AC1–AC3.
 
-: Cursor and Grok Build share essay_writer.shells.front_office_call,
+: Grok Bot and Grok Build share essay_writer.shells.front_office_call,
 essay_writer.word.essay_pack_render_word, and essay_writer.specialists.grok_bot.attach_eqr_first_run_speech.
 """
 

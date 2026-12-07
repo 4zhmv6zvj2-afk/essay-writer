@@ -1,4 +1,4 @@
-"""Stage-pack snapshots. One writer for Cursor and Grok Build.
+"""Stage-pack snapshots. One writer for Grok Bot and Grok Build.
 
 A successful stage save and a successful pack validate each write
 ``Essay-writer/<module>/backups/<essay_id>/<snapshot_id>/``. The snapshot

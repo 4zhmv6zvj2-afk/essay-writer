@@ -1,8 +1,7 @@
 """Confirm card save. Stable ids: AC1, AC2, AC3, AC4.
 
 Stage 2 Confirm does not save stage 3. Press Confirm together with the waiting
-card saves that stage in one call. Mid-build status is the same for Cursor CLI
-and Grok Build. After stage 7 questions, skip is refused and all fine opens Confirm.
+card saves that stage in one call. Mid-build status covers Grok Build. After stage 7 questions, skip is refused and all fine opens Confirm.
 """
 
 import hashlib

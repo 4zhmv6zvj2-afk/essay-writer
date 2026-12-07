@@ -56,7 +56,7 @@ def replace_bytes(path: Path, data: bytes, *, host_config: bool = False) -> None
     """Publish ``data`` as ``path``. The previous file stays until replace.
 
     A path inside the code checkout is refused. ``host_config`` is the
-    exception for Cursor and Grok attach files written into the install.
+    exception for Grok attach files written into the install.
     The published mode is the previous file's mode, or 0644 when the file
     is new. Secret files do not use this function.
     """

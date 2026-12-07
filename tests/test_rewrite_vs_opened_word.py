@@ -4,7 +4,7 @@ An opened Word baseline stops rewrite and EQR from failing only because the
 draft is longer than an invented word band or per-section split that file
 already exceeds. A stated brief band, a brief section budget, and Confirm
 hard gates stay in place. No opened file leaves those gates as they were.
-Cursor and Grok Build call the same function.
+Grok Bot and Grok Build call the same function.
 """
 
 from docx import Document
@@ -320,7 +320,7 @@ def test_ac3_invent_forbid_and_confirm_hard_gates_stay(workspace):
 
 
 def test_ac4_build_covered_cursor_and_grok_build(workspace):
-    """AC4. Cursor and Grok Build call one rewrite gate."""
+    """AC4. Grok Bot and Grok Build call one rewrite gate."""
     seq = open_sequence(STUDY)
     _docx(seq, [_words(2500)])
     shared = rewrite_vs_opened_word(seq, _words(2500), INVENTED, counter="words")
@@ -337,7 +337,7 @@ def test_ac4_build_covered_cursor_and_grok_build(workspace):
 
 
 def test_ac5_ready_line_build_covered():
-    """AC5. Cursor and Grok Build share the edit rules."""
+    """AC5. Grok Bot and Grok Build share the edit rules."""
     cursor_rules = stage_host_launch("8")["settings"]["rules"]
     build_rules = stage_launch("8")["settings"]["rules"]
     assert cursor_rules == build_rules

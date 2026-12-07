@@ -3,7 +3,7 @@
 A guidance-only look is refused and writes no final look.
 AC2: a closed pack or the wrong sequence does not mint a postable card.
 AC3: the briefing posts only the door card for the current open sequence.
-AC4: Cursor and Grok Build share that Confirm path.
+AC4: Grok Bot and Grok Build share that Confirm path.
 """
 
 import inspect
@@ -446,7 +446,7 @@ def test_ac3_briefing_posts_only_the_open_sequence_card():
 
 
 def test_ac4_build_covered_shares_the_confirm_next_card_path(monkeypatch):
-    """Cursor and Grok Build share essay.stage and the atomic confirm write."""
+    """Grok Bot and Grok Build share essay.stage and the atomic confirm write."""
     assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     assert HANDLERS["essay.stage"] is essay_stage
     assert mount_handler("essay.stage").__wrapped__ is essay_stage

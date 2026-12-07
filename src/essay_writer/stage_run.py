@@ -13,7 +13,7 @@ may be saved again. Stage 2 is only for a broken lock. A plan change
 stays on stage 3. The first draft waits until that save. A broken
 lock is saved on stage 2, then the plan is saved again on stage 3.
 
-Cursor and Grok Build both read the path and the rules from
+Grok Bot and Grok Build both read the path and the rules from
 essay_writer.stage_llm.stage_settings. Only the stage state layer writes it.
 The note and the progress record fields that name it are one commit under the
 stage lock. A confirm clears waiting_stage and waiting_digest. It does not
@@ -1772,10 +1772,10 @@ _MID_RUN_STAGES = frozenset(
 
 
 def _attach_mid_run(body: dict[str, Any], essay_id: str, stage: str) -> None:
-    """Arm a mid session only when Cursor CLI or Grok Build actually starts.
+    """Arm a mid session only when Grok Build actually starts.
 
     Critical review research is skipped only when every kept paper already has a
-    critical note. Cursor and Grok Build share this decision.
+    critical note. Grok Bot and Grok Build share this decision.
     """
     if stage not in _MID_RUN_STAGES:
         return

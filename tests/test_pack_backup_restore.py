@@ -330,7 +330,7 @@ def test_ac5_wipe_and_copy_to_mac_leave_backups_additive(workspace, tmp_path, mo
 
 
 def test_ac6_build_covered_one_restore_door():
-    """AC6. Cursor and Grok Build share essay.draft.restore. There is not a second snapshot writer."""
+    """AC6. Grok Bot and Grok Build share essay.draft.restore. There is not a second snapshot writer."""
     assert HANDLERS["essay.draft.restore"] is essay_pack_restore
     assert stage_start.restore_pack is essay_pack_restore
     assert stage_command.restore_pack is essay_pack_restore

@@ -164,7 +164,7 @@ def test_the_writer_cannot_clear_its_own_independent_review(workspace):
 
 
 def test_both_shells_carry_the_first_draft_word_band():
-    """AC-wd-4. Cursor and Grok Build carry the same word-band rule.
+    """AC-wd-4. Grok Bot and Grok Build carry the same word-band rule.
 
     Both shells read the stage 5 rules, and the first draft is written on that shared path.
     """

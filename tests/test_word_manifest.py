@@ -226,7 +226,7 @@ def test_ac3_body_only_pack_keeps_house_cover_and_refs(workspace, monkeypatch, t
 
 
 def test_build_covered_cursor_and_grok_build_share_word_manifest():
-    """Cursor and Grok Build mount the same Word door. Neither launch writes its own."""
+    """Grok Bot and Grok Build mount the same Word door. Neither launch writes its own."""
     from essay_writer.server import HANDLERS
     from essay_writer.shells import front_office
     from essay_writer.stage_command import stage_launch

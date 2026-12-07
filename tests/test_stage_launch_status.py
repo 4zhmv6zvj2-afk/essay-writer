@@ -1,6 +1,6 @@
 """Stage launch and status. Stable ids: AC1, AC2, AC3, AC4, AC5.
 
-Stage 4a research starts the Cursor CLI. The front office does not run
+Stage 4a research starts Grok Build. The front office does not run
 that research. Status stays plain English and does not skip Confirm.
 """
 
@@ -345,7 +345,7 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
 
 
 def test_ac5_build_covered_shared_handlers_and_stage_settings(monkeypatch):
-    """Cursor and Grok Build share HANDLERS and the single Grok Build command."""
+    """Grok Bot and Grok Build share HANDLERS and the single Grok Build command."""
     item = stage_settings("annotated-bibliography")
     grok = stage_launch("annotated-bibliography")
     assert grok["settings"] == item

@@ -3,7 +3,7 @@
 AC1: the stage 10 Word title page includes the registration number when the brief asks.
 AC2: that title page omits the student name.
 AC5: page numbers stay lower right when the brief asks.
-: Cursor and Grok Build share the stage door and write_docx.
+: Grok Bot and Grok Build share the stage door and write_docx.
 """
 
 import zipfile

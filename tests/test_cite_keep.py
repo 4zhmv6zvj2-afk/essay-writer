@@ -462,7 +462,7 @@ def test_student_files_stay_plain_and_lookup_fields_stay(workspace):
 
 
 def test_public_wording_and_shared_rules():
-    """AC-cite-keep-8: Public wording. Cursor and Grok Build share the student-facing rules."""
+    """AC-cite-keep-8: Public wording. Grok Bot and Grok Build share the student-facing rules."""
     for stage in ("5", "6", "9"):
         cursor = stage_host_launch(stage)
         build = stage_launch(stage)
@@ -491,6 +491,6 @@ def test_public_wording_and_shared_rules():
         assert doc.startswith(ident), doc
         assert f'id="{ident}"' not in source
     gate = inspect.getsource(stage_launch)
-    assert "Cursor reads that same row" in gate
+    assert "Grok Bot reads that same row" in gate
     version = REPO.joinpath("pyproject.toml").read_text(encoding="utf-8")
     assert f'version = "{__version__}"' in version

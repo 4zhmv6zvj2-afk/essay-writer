@@ -2,7 +2,7 @@
 
 ## Opt-in record
 
-Operators and shells use these files. End users do not. Essay Bot, Cursor, and Grok Build read them when they diagnose a run. Students do not use them. They are not shown in chat and they are not written into Word.
+Operators and shells use these files. End users do not. Essay Bot, Grok Bot, and Grok Build read them when they diagnose a run. Students do not use them. They are not shown in chat and they are not written into Word.
 
 Student installs leave it off. A shell turns it on by setting `ESSAY_WRITER_DEBUG=1` on the `essay-writer` process (`true`, `on`, and `yes` do the same). `ESSAY_WRITER_DEBUG=0` keeps it off (`false`, `off`, and `no` do the same) and wins over the operator default. When that variable is unset, `"debug": true` in the setup record the server already reads also turns it on. Setup `where` `grokbot-cloud-computer` does not turn it on by itself. An operator end-to-end test flag in the setup record turns it on when that record marks operator e2e on. A student save (`where` `user-local`, or no setup record) stays off. `essay.setup` does not ask for this and does not repeat it. A later setup leaves an existing `debug` flag in place.
 

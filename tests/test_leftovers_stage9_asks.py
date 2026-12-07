@@ -4,7 +4,7 @@ AC1: Stage 9 pass only when the opened Word shows the asks; no file = no pass.
 AC2: Top-band rows still mark; format and citation skip; no invent.
 AC3: Stage 6 question-only.
 AC4: Writer cannot clear; front office stage 9 does not remark; unlock unchanged.
-AC5: Cursor and Grok Build share opened_word_gate (shared function).
+AC5: Grok Bot and Grok Build share opened_word_gate (shared function).
 : shared function + thin wrappers.
 """
 
@@ -198,7 +198,7 @@ def test_ac4_writer_fo_and_unlock_unchanged(workspace, monkeypatch):
 
 
 def test_ac5_build_covered_shared_opened_word_gate(workspace):
-    """AC5. Cursor and Grok Build call the same opened_word_gate."""
+    """AC5. Grok Bot and Grok Build call the same opened_word_gate."""
     seq = _ready(workspace)
     word = TOP
     assert cursor_gate(seq, word) == build_gate(seq, word) == opened_word_gate(seq, word)

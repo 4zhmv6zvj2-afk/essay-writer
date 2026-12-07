@@ -2,7 +2,7 @@
 
 Path: standing heading line on the shared front-office reply. The doors have
 no host call that sets a chat or agent display name.
-: Cursor and Grok Build share essay_writer.shells.front_office_call
+: Grok Bot and Grok Build share essay_writer.shells.front_office_call
 and essay_writer.specialists.grok_bot.attach_standing_heading.
 """
 
@@ -124,7 +124,7 @@ def test_ac3_heading_updates_on_open_confirm_and_switch(workspace):
 
 
 def test_ac4_build_covered_shared_fo_heading_path(workspace):
-    """AC4. Cursor and Grok Build share one FO heading attach."""
+    """AC4. Grok Bot and Grok Build share one FO heading attach."""
     assert "attach_standing_heading" in inspect.getsource(front_office_call)
     assert "attach_standing_heading" in inspect.getsource(grok_speak)
     assert front_office_call is grok_speak

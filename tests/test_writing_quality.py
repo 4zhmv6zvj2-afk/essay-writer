@@ -160,7 +160,7 @@ def test_review_names_a_stretched_paper_and_still_clears():
 
 
 def test_both_shells_read_the_same_content_check():
-    """Cursor and Grok Build load the same stage rules."""
+    """Grok Bot and Grok Build load the same stage rules."""
     for stage in ("5", "8"):
         shared = stage_settings(stage)["rules"]
         assert stage_launch(stage)["settings"]["rules"] == shared

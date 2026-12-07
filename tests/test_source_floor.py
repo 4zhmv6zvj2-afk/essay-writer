@@ -1,6 +1,6 @@
 """Gather official scholarly sources up to the assignment floor.
 
-: Cursor and Grok Build call the same gather, the same
+: Grok Bot and Grok Build call the same gather, the same
 smaller questions, the same citation list, and the same pack gate.
 """
 

@@ -4,7 +4,7 @@ AC1: export zip holds the full debug.log and ml-events.jsonl for a fixture run.
 AC2: those members are the whole files, not a 32KB stub, and a clipped write is refused.
 AC3: default debug stays off unless setup or ESSAY_WRITER_DEBUG turns it on.
 AC4: FO, docs, and health name zip-for-ferry and say not to paste.
-AC5: a mid-office run with debug on exports a zip Cursor can open.
+AC5: a mid-office run with debug on exports a zip Grok Build can open.
 """
 
 from __future__ import annotations
@@ -283,7 +283,7 @@ def test_ac4_fo_docs_health_tip_names_zip_for_ferry(workspace, monkeypatch):
 
 
 def test_ac5_mid_office_export_zip_opens_both_logs(workspace, monkeypatch):
-    """AC5. Mid-office with debug on exports a zip. Cursor opens both logs. No paste."""
+    """AC5. Mid-office with debug on exports a zip. Grok Build opens both logs. No paste."""
     from essay_writer.build_status import finish_mid_process, reset_status
 
     reset_status()

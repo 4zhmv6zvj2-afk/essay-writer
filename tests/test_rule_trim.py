@@ -35,7 +35,7 @@ def test_case_1():
     and waits for a clear review before the first-draft Word file. The ownership sentence lives
     once, in the craft rule. The essay opener and closer bans live once, in
     the anti-glue rule. The annotation how-to lives once, on the annotation
-    bullet. The chatbot rewrite lives once, in the craft revise rule. Cursor
+    bullet. The chatbot rewrite lives once, in the craft revise rule. Grok Bot
     and Grok Build read those same rules. The prompt loader still returns one
     flat bullet per line that starts with a dash.
     """

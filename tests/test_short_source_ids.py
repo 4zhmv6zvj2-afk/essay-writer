@@ -549,7 +549,7 @@ def test_the_issue_count_rule_has_one_helper() -> None:
 
 
 def test_both_shells_share_the_save() -> None:
-    """Cursor and Grok Build save stage 4b through the same research door."""
+    """Grok Bot and Grok Build save stage 4b through the same research door."""
     door = "essay.research.full"
     shared = front_office()["handlers"][door]
     assert shared is essay_research_full

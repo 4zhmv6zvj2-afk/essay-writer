@@ -1,6 +1,6 @@
 """Short progress sentences while file work is running.
 
-Cursor and Grok Build use the same tip sheet. The front office says those
+Grok Bot and Grok Build use the same tip sheet. The front office says those
 lines. It does not invent a phase. There is no watch link.
 
 A job starts with one start line when the mid path actually starts. A mid
@@ -325,7 +325,7 @@ _SPAWN_EXIT_KEYS = {
     "remote-cloud-banned": "exit_stopped",
 }
 _MISSING_HOST = {
-    "agent-cli-missing": "Cursor",
+    "agent-cli-missing": "Grok Build",
     "grok-cli-missing": "Grok Build",
 }
 
@@ -369,7 +369,7 @@ def launch_status(stage: str) -> list[str]:
 
 
 def attach_launch_status(launch: dict[str, Any], stage: str) -> None:
-    """Put the shared start line on a Cursor or Grok Build launch and arm the clock."""
+    """Put the shared start line on a Grok Build launch and arm the clock."""
     status = launch_status(stage)
     if status:
         launch["status"] = status
@@ -641,7 +641,7 @@ def live_mid_job(essay_id: str) -> dict[str, Any] | None:
     """The mid-office process still running for this sequence.
 
     A session with no pid, or a pid that has already exited, is not live.
-    Cursor and Grok Build share this check.
+    Grok Bot and Grok Build share this check.
     """
     _ensure(essay_id)
     with _lock:
@@ -946,7 +946,7 @@ def follow_mid_process(
     proc: Any = None,
     shell: str | None = None,
 ) -> threading.Thread:
-    """Read phase lines from a live Cursor CLI or Grok Build process.
+    """Read phase lines from a live Grok Build process.
 
     shell is captured here. Stage 5 can store the draft and close the
     session before the child exits. The exit record still uses this shell.

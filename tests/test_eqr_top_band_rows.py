@@ -6,7 +6,7 @@ AC2. A stage 9 pass is stored only when the opened file meets those rows.
 Citations still have to be on that file before the pass unlocks it.
 AC3. Stage 6 answers the assignment question only. It does not mark these rows.
 AC4. The writer cannot clear the review. Front office stage 9 does not mark again.
-AC5. Cursor and Grok Build call the same mark.
+AC5. Grok Bot and Grok Build call the same mark.
 : one mark_top_band_rows path.
 """
 

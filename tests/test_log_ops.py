@@ -148,7 +148,7 @@ def test_ac8_build_covered_debug_export_cli_and_mcp():
 
 
 def test_ac9_mid_office_start_logs_stage_settings(workspace, monkeypatch):
-    """AC9. Each Cursor and Build start row records that launch's stage settings."""
+    """AC9. Each Grok Bot and Grok Build start row records that launch's stage settings."""
     from essay_writer.build_status import finish_mid_process, reset_status
     from essay_writer.debug_log import debug_enabled, debug_log_path
     from essay_writer.stage_llm import stage_settings

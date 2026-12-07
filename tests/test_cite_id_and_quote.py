@@ -389,7 +389,7 @@ def test_public_wording_covers_both_shells(workspace):
     assert "Critical note" not in review_rules
     assert "Critical note" not in changelog
     assert "Build covered" in changelog
-    assert "Cursor and Grok Build" in changelog
+    assert "Grok Build share that save." in changelog
     version = (REPO / "pyproject.toml").read_text(encoding="utf-8")
     assert f'version = "{__version__}"' in version
     seq, _rows = _ready()

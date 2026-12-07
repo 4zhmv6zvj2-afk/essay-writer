@@ -6,7 +6,7 @@ AC3: diary headings already parsed from the diary brief.
 AC4: opened Word without a literal top-band string still passes assignment_gate when
      the gate record already carries highest_band (submit_pass path).
 An ask the documents did not record is not added.
-Cursor and Grok Build use the same opened_word_gate.
+Grok Bot and Grok Build use the same opened_word_gate.
 """
 
 import inspect

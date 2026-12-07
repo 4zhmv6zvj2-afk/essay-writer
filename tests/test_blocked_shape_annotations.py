@@ -206,7 +206,7 @@ def test_ac3_no_stub_bibliography_refuses_fragments_and_cite_only(workspace):
 
 
 def test_ac4_build_covered_shared_annotation_path():
-    """Cursor and Grok Build share the 4a rules and the annotation writer."""
+    """Grok Bot and Grok Build share the 4a rules and the annotation writer."""
     rules = stage_settings("annotated-bibliography")["rules"]
     assert stage_launch("annotated-bibliography")["settings"]["rules"] == rules
     assert stage_host_launch("annotated-bibliography")["settings"]["rules"] == rules

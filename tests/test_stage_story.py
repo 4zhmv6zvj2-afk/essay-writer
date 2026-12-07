@@ -18,7 +18,7 @@ GENRES = (None, "essay", "report", "diary")
 
 
 def test_case_1():
-    """AC1: Stage 6 and 7 match the locked story on Cursor and Grok Build.
+    """AC1: Stage 6 and 7 match the locked story on Grok Bot and Grok Build.
 
     The tool drafts. The student directs and confirms. Stage 6 is the student's
     read-through and feedback, not a tool rewrite. Stage 7 asks questions and

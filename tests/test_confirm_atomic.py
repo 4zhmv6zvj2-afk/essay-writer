@@ -5,7 +5,7 @@ pointer advanced, or it does not advance.
 AC2: a diary task that says "Entry 1…" still returns the stage 2 card from
 the live door, or the pointer stays on stage 1.
 AC3: stage 5 and the last stage may advance with no card, and they say so.
-AC4: Cursor and Grok Build share that Confirm path.
+AC4: Grok Bot and Grok Build share that Confirm path.
 AC5: a closed pack or the wrong sequence does not mint a postable card.
 """
 
@@ -252,7 +252,7 @@ def test_ac3_stage5_and_last_stage_advance_without_card(workspace):
 
 
 def test_ac4_cursor_and_grok_build_share_confirm(monkeypatch):
-    """AC4. Cursor and Grok Build share the atomic Confirm path."""
+    """AC4. Grok Bot and Grok Build share the atomic Confirm path."""
     assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     assert HANDLERS["essay.stage"] is essay_stage
     assert mount_handler("essay.stage").__wrapped__ is essay_stage

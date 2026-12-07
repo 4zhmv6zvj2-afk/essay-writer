@@ -278,7 +278,7 @@ def test_path_is_documented_for_operators_and_shells():
     assert "Operators and shells use these files." in note
     assert "End users do not." in note
     assert "Students do not use them." in note
-    assert "Cursor, and Grok Build" in note or "Essay Bot" in note
+    assert "Grok Bot, and Grok Build" in note and "Essay Bot" in note
     assert "not shown in chat" in note
     assert "not written into Word" in note
     word = (REPO / "src" / "essay_writer" / "word.py").read_text(encoding="utf-8")

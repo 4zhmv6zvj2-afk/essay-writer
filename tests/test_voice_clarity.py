@@ -1,6 +1,6 @@
 """Voice and clarity on the shared stage row. Stable ids: AC1–AC7.
 
-: Cursor stage_host_launch and Grok Build stage_launch both
+: Grok Bot stage_host_launch and Grok Build stage_launch both
 read essay_writer.stage_llm.stage_settings. The plain-words bullet is that
 shared row, so every stage 5–8 genre carries it. Prompt text only. No new
 pass/fail in gates.py or validate.py.
@@ -53,7 +53,7 @@ def test_plain_words_bullet_on_stages_5_to_8_and_the_diary():
 
 
 def test_craft_source_and_launchers_carry_the_same_bullet():
-    """AC2. The craft source, Cursor, and Grok Build read one bullet, not a second copy."""
+    """AC2. The craft source, Grok Bot, and Grok Build read one bullet, not a second copy."""
     helpers = HELPERS.read_text(encoding="utf-8")
     craft = (REPO / "src" / "essay_writer" / "prompts" / "craft" / "voice.md").read_text(
         encoding="utf-8"

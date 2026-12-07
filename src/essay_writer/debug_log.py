@@ -1,6 +1,6 @@
 """Opt-in run log for the shells.
 
-Essay Bot, Cursor, and Grok Build read this file when they diagnose a run.
+Essay Bot, Grok Bot, and Grok Build read this file when they diagnose a run.
 Students do not. The door reply does not mention it, and Word does not
 contain it. It stays off until ESSAY_WRITER_DEBUG is set or the setup
 record has debug true. A cloud-computer where does not turn it on.
@@ -121,7 +121,7 @@ FERRY_FILENAME = "ferry.json"
 # Chat paste truncates near this size. Zip members are never sliced to it.
 CHAT_PASTE_CEILING = 32 * 1024
 FERRY_ZIP_TIP = (
-    "For a Cursor research run, use zip-for-ferry: call essay.debug.export "
+    "For a Grok Build research run, use zip-for-ferry: call essay.debug.export "
     "and hand over that zip. Do not paste a truncated run log into chat."
 )
 EMPTY_EXPORT_REASON = "Nothing to export. The run logs are not on disk."
@@ -467,7 +467,7 @@ def essay_debug_export() -> dict[str, Any]:
     names stay so a diagnosis still reads. A missing log stays missing. The
     zip is refused when it would be empty. Members are deflated whole. They
     are not sliced to the chat paste ceiling. A zip that does not match those
-    bytes is deleted and refused. Cursor, Grok Build, and the essay-writer
+    bytes is deleted and refused. Grok Bot, Grok Build, and the essay-writer
     CLI call this function.
     """
 

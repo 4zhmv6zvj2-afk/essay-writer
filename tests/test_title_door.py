@@ -4,7 +4,7 @@ AC1: the stage 10 Word title page includes the registration number when the brie
 AC2: that title page omits the student name.
 AC3: a fresh kick shows only the door Confirm for that sequence.
 AC5: page numbers stay lower right when the brief asks.
-: Cursor and Grok Build share the stage door, the kick door, and write_docx.
+: Grok Bot and Grok Build share the stage door, the kick door, and write_docx.
 """
 
 import inspect
@@ -237,7 +237,7 @@ def test_ac3_open_roll_forward_returns_the_child_card(workspace):
 
 
 def test_build_covered_cursor_and_grok_build_share_the_kick_and_the_cover(monkeypatch):
-    """Cursor and Grok Build read one stage door, one kick door, and one write_docx."""
+    """Grok Bot and Grok Build read one stage door, one kick door, and one write_docx."""
     assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     assert front_office()["handlers"]["essay.version.new"] is HANDLERS["essay.version.new"]
     assert front_office()["entry"]["command"] == "essay-writer"

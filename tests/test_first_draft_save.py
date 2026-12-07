@@ -479,7 +479,7 @@ def test_a_short_readable_draft_is_still_refused(workspace):
 
 
 def test_both_shells_share_the_first_draft_save():
-    """AC-save-1. Cursor and Grok Build use the same first-draft save.
+    """AC-save-1. Grok Bot and Grok Build use the same first-draft save.
 
     Both shells read one stage 5 rule list and call the one dig and stage door.
     """

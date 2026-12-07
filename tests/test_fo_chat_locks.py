@@ -1,6 +1,6 @@
 """FO chat locks, per-sequence logs, land SHA, and gates ml-events.
 
-Stable ids: AC1–AC17.: Cursor and Grok Build share HANDLERS.
+Stable ids: AC1–AC17.: Grok Bot and Grok Build share HANDLERS.
 """
 
 import inspect

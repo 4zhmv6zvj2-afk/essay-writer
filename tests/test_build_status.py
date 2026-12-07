@@ -104,7 +104,7 @@ def note_finished():
 
 
 def test_jargon_in_the_subject_stays_off_the_sentence():
-    hostile = "Cursor CLI path /tmp/review"
+    hostile = "cursor cli path /tmp/review"
     for line in (
         start_sentence("gathering", hostile),
         milestone_sentence("sources", hostile),

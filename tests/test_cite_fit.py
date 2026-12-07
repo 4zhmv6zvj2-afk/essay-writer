@@ -6,7 +6,7 @@ AC2: a gathered citation stays without waiting for a yes.
 AC3: after the student rejects a cite, that cite stays out. A gathered
 replacement stays.
 AC4: the gate is the writer path for stages 5, 6, 7, and 8, not a stage-6 branch.
-AC5: Cursor and Grok Build share the stage row and this gate.
+AC5: Grok Bot and Grok Build share the stage row and this gate.
 """
 
 from __future__ import annotations

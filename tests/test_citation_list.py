@@ -538,7 +538,7 @@ def test_a_kept_pdf_without_a_doi_keeps_the_lookup_fields():
 
 
 def test_public_wording_and_shared_rules():
-    """AC-cite-lib-8: Public wording. Cursor and Grok Build share the student-facing rules."""
+    """AC-cite-lib-8: Public wording. Grok Bot and Grok Build share the student-facing rules."""
     for stage in ("critical-review", "5", "6", "9"):
         cursor = stage_host_launch(stage)
         build = stage_launch(stage)

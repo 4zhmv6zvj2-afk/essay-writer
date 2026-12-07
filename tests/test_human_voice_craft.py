@@ -1,6 +1,6 @@
 """Human-voice craft on the shared stage row. Stable ids: AC1–AC5.
 
-: Cursor stage_host_launch and Grok Build stage_launch both
+: Grok Bot stage_host_launch and Grok Build stage_launch both
 read essay_writer.stage_llm.stage_settings. The eight craft rules, the
 thickened anti-glue and voice limits, the stage 8 tone line, and the
 reviewer's stock-line note are that shared row. Prompt text only. No similarity or

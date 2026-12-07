@@ -1,6 +1,6 @@
 """Mac module + per-sequence Essay Bot folder. Stable ids: AC1–AC5.
 
-: Cursor and Grok Build share ensure_sequence_mac_folder,
+: Grok Bot and Grok Build share ensure_sequence_mac_folder,
 copy_deliverable_to_mac, and essay.stage Stage 1 Confirm.
 """
 

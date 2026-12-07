@@ -135,7 +135,7 @@ def test_ac3_ship_4b_stubs_only_when_review_is_absent(workspace):
 def test_ac4_build_covered_copy_only_handoff_and_keep_existing_ship_4b(
     workspace, tmp_path, monkeypatch
 ):
-    """AC4. Cursor and Grok Build / first_run share the copy-only handoff and ship_4b."""
+    """AC4. Grok Bot and Grok Build / first_run share the copy-only handoff and ship_4b."""
     assert researcher.ship_4b is ship_4b
 
     mac = tmp_path / "mac"

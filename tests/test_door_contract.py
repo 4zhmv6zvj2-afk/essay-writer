@@ -36,7 +36,7 @@ def test_case_1():
     """AC1: Door descriptions are contract-only. Writing checklists live in the stage rules.
 
     The research-path rule and the stage 4a and 4b checklists stay on those stage
-    rules. Cursor and Grok Build read that same rules text. The prompt loader
+    rules. Grok Bot and Grok Build read that same rules text. The prompt loader
     still returns flat checklist bullets.
     """
     research_path = SHARED_STAGE_SECTIONS["research_path"]

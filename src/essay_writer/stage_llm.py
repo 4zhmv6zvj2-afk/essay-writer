@@ -17,7 +17,7 @@ The model is grok-4.7 on every stage. The prompt overlay is the stage
 prompt the house already has: the Basics checklist, or the reviewer
 instructions for independent review. This module does not add a second prompt.
 
-rules is that same overlay under an apply-every-line header. Cursor tool
+rules is that same overlay under an apply-every-line header. Grok Bot tool
 text and Grok Build both read it from stage_settings. tracking_file is
 the sequence-relative path essay.stage writes.
 """
