@@ -81,8 +81,8 @@ def test_stage_prompt_bakes_the_harvard_line():
     assert WEB_SHAPE in overlay
     bullets = "\n".join(f"- {line}" for line in lines)
     assert bullets in overlay
-    assert overlay.startswith("Before the save, the chat opens with a short Basics pass.")
-    assert "Walk this Basics checklist internally before the save." in overlay
+    assert overlay.startswith("Before the save, the chat opens with a short opening summary.")
+    assert "Walk this stage checklist internally before the save." in overlay
     summary = next(
         door["description"] for door in DOORS if door["tool"] == "essay.research.summary"
     )

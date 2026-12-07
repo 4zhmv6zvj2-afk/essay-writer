@@ -222,7 +222,12 @@ def stage5_chat_line(text: str, fallback: str) -> str:
     """Stage 5 chat. A Basics checklist dump is not the line a person hears."""
     if not isinstance(text, str) or not text.strip():
         return fallback
-    if chat_leaks(text) or "Basics checklist" in text or "Apply every line" in text:
+    if (
+        chat_leaks(text)
+        or "stage checklist" in text
+        or "Basics checklist" in text
+        or "Apply every line" in text
+    ):
         return fallback
     return text.strip()
 
@@ -250,7 +255,7 @@ def _stage5_shown_line(essay_id: str, line: str) -> tuple[str, int | None]:
     counted = draft_word_count(essay_id, saved)
     if counted is None:
         return line, None
-    return f"{line} Counted words: {counted}.", counted
+    return f"{line} Word count: {counted}.", counted
 
 
 def quiet_stage5(body: dict[str, Any], essay_id: str) -> dict[str, Any]:
@@ -410,7 +415,9 @@ def _word_pack(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
     return filled
 
 
-_STACK_MARK = re.compile(r"(?i)^(?:registration number|counted words|stated word count)\s*:")
+_STACK_MARK = re.compile(
+    r"(?i)^(?:registration number|word count|counted words|stated word count)\s*:"
+)
 
 
 def _wrapped_draft(lines: list[str], cover: list[str]) -> bool:
@@ -465,7 +472,7 @@ def _unwrap_draft(essay_id: str, lines: list[str], cover: list[str]) -> list[dic
     return [{"heading": kept[0], "lines": kept[1:]}]
 
 
-_COUNTED_COVER = re.compile(r"(?i)^counted words:\s*(\d+)\s*$")
+_COUNTED_COVER = re.compile(r"(?i)^(?:word count|counted words):\s*(\d+)\s*$")
 _REGISTRATION_COVER = re.compile(r"(?i)^registration number:\s*(.+)\s*$")
 
 

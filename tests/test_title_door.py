@@ -175,7 +175,7 @@ def test_ac1_ac2_ac5_registration_on_the_title_page_without_the_name(
         assert MODULE in title
         assert "Individual reflective diary" in title
         assert f"Registration number: {NUMBER}" in title
-        assert "Counted words:" in title
+        assert "Word count:" in title
         assert "Teaching partner" not in title
         assert NAME not in title
         assert NAME not in document

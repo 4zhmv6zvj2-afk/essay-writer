@@ -27,7 +27,7 @@ ADDRESS = "12 Quay Road"
 ASSIGNMENT = "Individual reflective diary – Sustainability in business practice"
 MODULE_TITLE = "The Challenge Module – Sustainable Business"
 ENTRIES = ("North workshop", "South workshop", "East workshop", "West workshop")
-COVER_SHA = "77f891455fdfc4ecd5108ba0e4c84ce8a40c43c671e87f3ffa96ef54164df047"
+COVER_SHA = "4e879358e6b2b11608b67b880db9c4014bdb58158cee89af8d583b3debd853be"
 
 BRIEF = f"""
 Assignment title: {ASSIGNMENT}
@@ -147,7 +147,7 @@ def _cover(path: Path) -> list[str]:
 
 
 def _stable(lines: list[str]) -> str:
-    shown = ["Counted words:" if line.startswith("Counted words:") else line for line in lines]
+    shown = ["Word count:" if line.startswith("Word count:") else line for line in lines]
     return "\n".join(shown)
 
 
@@ -195,7 +195,7 @@ def test_ac4_registration_module_assignment_and_word_count(workspace):
         MODULE,
         ASSIGNMENT,
         f"Registration number: {NUMBER}",
-        "Counted words: 40",
+        "Word count: 40",
         "Student address:",
     ]
     assert lines.count(ASSIGNMENT) == 1
@@ -238,7 +238,7 @@ def test_ac1_stage10_word_has_one_cover_block(workspace, monkeypatch, tmp_path):
                 MODULE,
                 ASSIGNMENT,
                 f"Registration number: {NUMBER}",
-                "Counted words:",
+                "Word count:",
                 ADDRESS,
                 f"{MODULE}-1",
             ]

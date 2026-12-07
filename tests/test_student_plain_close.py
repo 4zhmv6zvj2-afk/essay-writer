@@ -236,6 +236,7 @@ def test_a_draft_missing_an_author_name_is_not_finished(workspace):
     assert held["refused"] == "draft"
     assert held["reason"] == UNREADABLE_DRAFT
     assert held.get("counted") is None
+    assert "Word count:" not in str(held.get("next") or "")
     assert "Counted words:" not in str(held.get("next") or "")
     assert FIRST_DRAFT_READY not in str(held.get("next") or "")
     assert _note_look(seq, "5") in (None, "")
@@ -391,7 +392,7 @@ def test_a_pass_still_writes_the_saved_draft(workspace):
     assert path.is_file()
     lines = _lines(path)
     expected = [line.strip() for line in look.splitlines() if line.strip()]
-    cover_idx = next(i for i, line in enumerate(lines) if line.startswith("Counted words:"))
+    cover_idx = next(i for i, line in enumerate(lines) if line.startswith("Word count:"))
     assert lines[cover_idx + 1 :] == expected
     _assert_plain(_docx_text(path), str(stored.get("next") or ""))
     assert workspace is not None

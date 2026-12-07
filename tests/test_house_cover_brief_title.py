@@ -78,5 +78,5 @@ def test_ac2_house_cover_keeps_sequence_id_and_counted_words_with_body_only_pack
     rows = cover_field_rows(SEQ, saved, report, essay=True)
     lines = cover_lines_from_field_rows(SEQ, saved, rows)
     assert SEQ in lines
-    assert "Counted words: 88" in lines
+    assert "Word count: 88" in lines
     assert BRIEF_TITLE in lines

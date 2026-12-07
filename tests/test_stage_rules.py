@@ -83,11 +83,13 @@ def test_cursor_briefing_and_tools_load_the_same_rules():
     assert "quoted evidence" in originals
     assert DOOR_WALK not in originals
     assert "Basics checklist" not in originals
+    assert "stage checklist" not in originals
     assert stage_settings("1")["tracking_file"] == "tracking/1.md"
     assert "Analyse the task" in stage_settings("1")["rules"]
     assert "A report has no thesis." in stage_settings("2")["rules"]
     summary = _door("essay.research.summary")
     assert "Basics checklist" not in summary
+    assert "stage checklist" not in summary
     assert "tracking/annotated-bibliography.md" not in summary
     assert (
         stage_settings("annotated-bibliography")["tracking_file"]
@@ -137,7 +139,7 @@ def test_build_launch_carries_the_checklist_walk_and_the_plan_revisit():
         assert launch["settings"]["rules"] == item["rules"]
         assert item["rules"] in rules
         assert CHECKLIST_WALK in rules
-        assert "Walk this Basics checklist internally before the save." in rules
+        assert "Walk this stage checklist internally before the save." in rules
     for stage in ("2", "3", "annotated-bibliography", "critical-review", "5"):
         rules = _rules(stage_launch(stage)["command"])
         assert "revisit the stage 3 plan" in rules or "reopen" in rules
@@ -323,7 +325,7 @@ def test_shared_overlay_walks_the_checklist_and_names_both_genres():
     shared_two = stage_settings("2")["prompt_overlay"]
     shared_three = stage_settings("3")["prompt_overlay"]
     assert shared_two.startswith(CHECKLIST_WALK)
-    assert "Do not paste the rest of the Basics checklist into the chat." in shared_two
+    assert "Do not paste the rest of the stage checklist into the chat." in shared_two
     assert "Stage 1 limiting conditions" in shared_two
     assert "An essay's kept decision is the thesis." in shared_two
     assert "A report's kept decision is purpose and scope." in shared_two

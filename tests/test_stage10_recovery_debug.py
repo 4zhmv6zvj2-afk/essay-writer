@@ -356,7 +356,7 @@ def test_ac1_null_saved_pack_keeps_house_cover(workspace, monkeypatch, tmp_path)
     lines = _cover(stage)
     assert seq in lines
     assert ASSIGNMENT in lines
-    assert any(item.startswith("Counted words:") for item in lines)
+    assert any(item.startswith("Word count:") for item in lines)
 
 
 def test_ac2_null_saved_pack_keeps_references_from_word_and_uploads(
@@ -449,7 +449,7 @@ def test_ac3_module_seq_null_saved_pack_matches_clear_cover_and_refs(
     lines = _cover(stage)
     assert seq3 in lines
     assert ASSIGNMENT in lines
-    assert any(item.startswith("Counted words:") for item in lines)
+    assert any(item.startswith("Word count:") for item in lines)
     assert _references_body(stage)
 
 

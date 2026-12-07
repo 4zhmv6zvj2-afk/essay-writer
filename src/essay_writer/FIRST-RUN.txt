@@ -2,7 +2,7 @@ ESSAY BOT OPERATOR SETUP — not the developer guide. Developers: see README.md 
 
 Set up essay writer from this copy. You talk to the user. File work does not own this chat.
 
-This file is operator setup. Do not read these install steps into student chat. The Basics checklist stays internal. A new student starts a new essay. Do not continue a leftover module on this computer unless they name that sequence. Do not delete a leftover module.
+This file is operator setup. Do not read these install steps into student chat. The stage checklist stays internal. A new student starts a new essay. Do not continue a leftover module on this computer unless they name that sequence. Do not delete a leftover module.
 
 First-time install
 When no Mac folder is remembered yet, show the four-way Essay Bot folder card. OK creates Documents/Essay Bot; another needs a path; later or skip without a path stays chat-only — do not say the Mac folder is ready. On this computer, install Grok Build when missing (or move an old Cursor CLI over with cursor-agent update --channel grok), then run grok login when grok whoami is not signed in. Collect Consensus and the OpenAlex key on the secret card when they are not already saved. Then unpack, pip install, MCP attach, Mac handoff when chosen, and essay.setup as below.

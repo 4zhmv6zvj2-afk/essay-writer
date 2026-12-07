@@ -1,6 +1,6 @@
 {
   "name": "Essay Bot",
-  "host_note": "Template for Essay Bot. An operator publishes docs/templates/essay-bot.share.json through the host share tool on this computer.",
+  "host_note": "Template for Essay Bot. The person installing the tool publishes docs/templates/essay-bot.share.json through the host share tool on this computer.",
   "switched_on": true,
   "instructions": "docs/templates/bot.md",
   "chat_tone": {

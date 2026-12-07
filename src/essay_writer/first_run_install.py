@@ -882,11 +882,11 @@ def install_uploaded_copy(
                 "A SHA256SUMS file was found beside the zip, but it does not list "
                 "this zip, so the zip was not checksum-verified. Add its entry to "
                 "SHA256SUMS, pass --upload-sha256, or remove the file to install "
-                "it as trusted operator input."
+                "it as trusted input from the person installing the tool."
             )
         else:
             payload["upload_note"] = (
-                "The zip was not checksum-verified. It is trusted operator input. "
+                "The zip was not checksum-verified. It is trusted input from the person installing the tool. "
                 "Pass --upload-sha256, or place a matching <zip>.sha256 or SHA256SUMS "
                 "file beside the zip, to verify it."
             )

@@ -2,28 +2,35 @@
 
 import ast
 import importlib
+import io
 import re
 from pathlib import Path
 
 import pytest
+from docx import Document
 from helpers import ESSAY, open_sequence
 
 from essay_writer import (
     brief_contract,
     confirm,
+    diary,
     draft_from_review,
+    first_run_mac,
+    late_chain,
     paths,
     reference_line,
     review,
     server,
+    shells,
     stage_llm,
     stage_notes,
     stage_run,
     student_voice,
     tools,
+    word,
     writing_basics,
 )
-from essay_writer.specialists.grok_bot import confirm_card, confirm_line
+from essay_writer.specialists.grok_bot import basics_pass_block, confirm_card, confirm_line
 from essay_writer.stage_run import essay_stage
 from essay_writer.student_voice import say
 
@@ -458,3 +465,67 @@ def test_stage2_kept_decision_wording() -> None:
         "On a report the kept decision is purpose and scope."
     ) in shared_revisit
     assert "breaks that lock" not in shared_revisit
+
+
+def _docx_bytes(lines: list[str]) -> bytes:
+    doc = Document()
+    for line in lines:
+        doc.add_paragraph(line)
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def test_plain_student_words_for_count_submit_opening_checklist_and_installer(workspace) -> None:
+    """Plain student words replace old jargon while legacy Counted words lines still parse."""
+    assert (
+        diary.print_cover_row(diary.CoverFieldRow("Word count", "88", "house", "word_count"))
+        == "Word count: 88"
+    )
+    cover = word._render_cover_lines(
+        "Title", [{"heading": "Body", "paragraphs": ["One two"]}], {}, 88
+    )
+    assert "Word count: 88" in cover
+    assert not any(line.startswith("Counted words:") for line in cover)
+
+    new_bytes = _docx_bytes(["Title", "Word count: 88", "Body text"])
+    legacy_bytes = _docx_bytes(["Title", "Counted words: 77", "Body text"])
+    assert word._cover_counted_words(new_bytes) == 88
+    assert word._cover_counted_words(legacy_bytes) == 77
+
+    new_match = late_chain._COUNTED_COVER.match("Word count: 88")
+    legacy_match = late_chain._COUNTED_COVER.match("Counted words: 77")
+    assert new_match is not None and new_match.group(1) == "88"
+    assert legacy_match is not None and legacy_match.group(1) == "77"
+
+    assert diary.cover_residue_line("Word count: 88") is True
+    assert diary.cover_residue_line("Counted words: 77") is True
+
+    assert "file to hand in" in server.INSTRUCTIONS
+    assert "submit file" not in server.INSTRUCTIONS.casefold()
+    assert "submit word file" not in server.INSTRUCTIONS.casefold()
+
+    stage_1_rules = stage_llm.stage_settings("1")["rules"]
+    assert "opening summary" in stage_1_rules
+    assert "stage checklist" in stage_1_rules
+    assert "basics pass" not in stage_1_rules.casefold()
+    assert "basics checklist" not in stage_1_rules.casefold()
+
+    brief = paths.essay_dir(ESSAY) / "brief.md"
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text(
+        "Genre: report\nQuestion: How should the firm manage the corridor?\n", encoding="utf-8"
+    )
+    seq = open_sequence()
+    blocked = basics_pass_block(seq, "Only my own note.")
+    assert blocked is not None
+    assert "opening summary" in blocked["reason"]
+    assert "basics pass" not in blocked["reason"].casefold()
+
+    assert "the person installing the tool" in first_run_mac.MAC_NOT_MOUNTED_CHAT
+    assert "operator" not in first_run_mac.MAC_NOT_MOUNTED_CHAT.casefold()
+    assert "Setup notes stay with the person installing the tool." in stage_1_rules
+    assert "stay with the operator" not in stage_1_rules.casefold()
+    host_note = shells.bot_share_document({})["host_note"]
+    assert "the person installing the tool" in host_note.casefold()
+    assert "operator" not in host_note.casefold()

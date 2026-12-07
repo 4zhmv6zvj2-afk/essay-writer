@@ -120,8 +120,10 @@ def _quiet_chat(body: dict) -> None:
     for key in ("chat", "next", "confirm_line"):
         text = body.get(key) or ""
         assert "Walk this Basics checklist" not in text
+        assert "Walk this stage checklist" not in text
         assert "Apply every line" not in text
         assert "Basics checklist" not in text
+        assert "stage checklist" not in text
     assert body.get("checklist_in_chat") is False
 
 
@@ -227,10 +229,12 @@ def test_ac3_quiet_chat_still_records_the_gate(workspace):
     assert spoken["north_star"]["mark_scheme_met"] is True
     assert spoken["north_star"]["format_met"] is True
     assert spoken["north_star"]["does_assignment"] is True
-    assert "Walk this Basics checklist" in spoken["rules"]
+    assert "Walk this stage checklist" in spoken["rules"]
     assert "Walk this Basics checklist" not in spoken["chat"]
+    assert "Walk this stage checklist" not in spoken["chat"]
     for line in spoken.get("status") or []:
         assert "Basics checklist" not in line
+        assert "stage checklist" not in line
         assert "Apply every line" not in line
 
 

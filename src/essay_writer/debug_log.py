@@ -826,11 +826,13 @@ def _cover_audit_fields(essay_id: str, cover: list[str] | None) -> dict[str, int
         text = line.strip()
         if not text:
             continue
-        if text.startswith("Counted words:"):
+        if text.startswith(("Word count:", "Counted words:")):
             has_counted = 1
         if text == essay_id:
             has_sequence = 1
-        if text.casefold() not in programme and not text.startswith("Counted words:"):
+        if text.casefold() not in programme and not text.startswith(
+            ("Word count:", "Counted words:")
+        ):
             if text not in {"Conclusion: noted", "Conclusion: open — not a settled finding"}:
                 if not text.startswith("Registration number:") and ":" not in text[-3:]:
                     has_title = 1

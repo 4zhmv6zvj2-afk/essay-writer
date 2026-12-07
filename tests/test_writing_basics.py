@@ -11,7 +11,7 @@ from essay_writer.writing_basics import (
     basics_lines,
 )
 
-BASICS_MARKER = "Basics checklist"
+BASICS_MARKER = "Stage checklist"
 
 REPO = Path(__file__).resolve().parents[1]
 HELPERS = REPO / "docs" / "academic-writing-helpers.md"
@@ -25,7 +25,7 @@ def test_stage_keys_complete():
 
 def test_helpers_checklists_match_prompt_wiring():
     text = HELPERS.read_text(encoding="utf-8")
-    markers = list(re.finditer(r"\*\*Basics checklist(?: \(([^)]+)\))?:\*\*", text))
+    markers = list(re.finditer(r"\*\*Stage checklist(?: \(([^)]+)\))?:\*\*", text))
     parsed: dict[str, list[str]] = {}
     for index, match in enumerate(markers):
         stage = match.group(1)
@@ -52,10 +52,10 @@ def test_helpers_checklists_match_prompt_wiring():
 
 def test_helpers_has_basics_checklist_per_stage():
     text = HELPERS.read_text(encoding="utf-8")
-    markers = text.count("**Basics checklist:**") + text.count("**Basics checklist (")
+    markers = text.count("**Stage checklist:**") + text.count("**Stage checklist (")
     assert markers >= 11  # stages 1–3, 5–10 plus annotated-bibliography and critical-review
-    assert "**Basics checklist (annotated-bibliography):**" in text
-    assert "**Basics checklist (critical-review):**" in text
+    assert "**Stage checklist (annotated-bibliography):**" in text
+    assert "**Stage checklist (critical-review):**" in text
     assert "genre-from-brief" in text.casefold()
     assert "harvard referencing" in text.casefold()
     assert "not apa" in text.casefold()
@@ -63,9 +63,11 @@ def test_helpers_has_basics_checklist_per_stage():
 
 def test_server_carries_basics_and_doors_do_not():
     """The Basics checklist stays in the server instructions and the stage rules."""
-    assert BASICS_MARKER in INSTRUCTIONS
+    assert BASICS_MARKER.casefold() in INSTRUCTIONS.casefold()
     assert "stage 9" in INSTRUCTIONS.casefold()
-    assert [d["tool"] for d in DOORS if BASICS_MARKER in d["description"]] == []
+    assert [
+        d["tool"] for d in DOORS if BASICS_MARKER.casefold() in d["description"].casefold()
+    ] == []
     for stage in ("annotated-bibliography", "critical-review", "5", "6"):
         assert CHECKLISTS[stage]
         assert CHECKLISTS[stage][0] in INSTRUCTIONS

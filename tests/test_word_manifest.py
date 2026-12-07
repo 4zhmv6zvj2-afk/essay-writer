@@ -211,7 +211,7 @@ def test_ac3_body_only_pack_keeps_house_cover_and_refs(workspace, monkeypatch, t
     lines = _cover(stage_path)
     assert seq in lines
     assert BRIEF_TITLE in lines
-    assert any(item.startswith("Counted words:") for item in lines)
+    assert any(item.startswith("Word count:") for item in lines)
     refs = _references_body(stage_path)
     joined = "\n".join(refs)
     assert "Hasan" in joined
@@ -220,7 +220,7 @@ def test_ac3_body_only_pack_keeps_house_cover_and_refs(workspace, monkeypatch, t
     prepared, report = word_manifest(seq, body_only)
     assert seq in report["cover"]
     assert BRIEF_TITLE in report["cover"]
-    assert any(item.startswith("Counted words:") for item in report["cover"])
+    assert any(item.startswith("Word count:") for item in report["cover"])
     assert any("Hasan" in item for item in report["references"])
     assert prepared.get("sources")
 

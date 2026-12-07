@@ -414,6 +414,7 @@ def test_an_unreadable_first_draft_is_not_saved(workspace):
     assert held["reason"] == UNREADABLE_DRAFT
     assert "not the finished first draft" in held["reason"]
     assert held.get("counted") is None
+    assert "Word count:" not in str(held.get("next") or "")
     assert "Counted words:" not in str(held.get("next") or "")
     assert STAGE6_OPEN not in str(held.get("next") or "")
     assert FIRST_DRAFT_READY not in str(held.get("next") or "")

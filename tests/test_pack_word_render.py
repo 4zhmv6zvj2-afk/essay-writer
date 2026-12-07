@@ -296,7 +296,7 @@ def test_confirmed_marker_pack_publishes_rendered_pair(
     assert SENTINEL_NAME not in (doc.core_properties.title or "")
 
     paragraphs = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
-    assert any(line.startswith("Counted words:") for line in paragraphs)
+    assert any(line.startswith("Word count:") for line in paragraphs)
     assert "First line stays separate." in paragraphs
     second_idx = next(i for i, line in enumerate(paragraphs) if "Second line cites" in line)
     assert paragraphs[second_idx - 1] == "First line stays separate."

@@ -104,10 +104,10 @@ def _close(seq: str) -> str:
 STUDENT = "Task: evaluate the corridor."
 GUIDANCE_REASON = "Add your own sentence for this stage; the checklist alone is not a save"
 GUIDANCE_NEXT = "One sentence of your own is the look. Add it in this chat, then save."
-CHECKLIST_SENTENCE = "Before the save, the chat opens with a short Basics pass"
+CHECKLIST_SENTENCE = "Before the save, the chat opens with a short opening summary"
 STAGE1_RULE = (
-    "The Basics pass opens the reply, the task analysis is the look, "
-    "and a reply that is only the Basics pass is refused."
+    "The opening summary opens the reply, the task analysis is the look, "
+    "and a reply that is only the opening summary is refused."
 )
 CARD_SENTENCE = "The Confirm card for that stage is in this reply."
 

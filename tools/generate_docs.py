@@ -44,7 +44,7 @@ BOT_BLOCKS = {
     "stage6_lead_in": ("chat/chat.md", "stage6_lead_in"),
     "stage7_line": ("chat/chat.md", "stage7_line"),
 }
-MARKER = re.compile(r"\*\*Basics checklist(?: \(([^)]+)\))?:\*\*")
+MARKER = re.compile(r"\*\*Stage checklist(?: \(([^)]+)\))?:\*\*")
 
 
 def _stage(match: re.Match[str], text: str) -> str:

@@ -67,7 +67,7 @@ def bot_share_document(servers: dict[str, Any]) -> dict[str, Any]:
     return {
         "name": "Essay Bot",
         "host_note": (
-            "Template for Essay Bot. An operator publishes docs/templates/essay-bot.share.json "
+            "Template for Essay Bot. The person installing the tool publishes docs/templates/essay-bot.share.json "
             "through the host share tool on this computer."
         ),
         "switched_on": True,

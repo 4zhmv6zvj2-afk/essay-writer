@@ -164,4 +164,6 @@ def test_ac6_build_covered_shared_essay_stage():
     assert cursor["source"] == "essay_writer.stage_llm.stage_settings"
     assert build["settings"]["rules"] == item["rules"]
     assert cursor["settings"]["rules"] == item["rules"]
-    assert "Basics pass" in item["prompt_overlay"] or "Basics pass" in " ".join(item["rules"])
+    assert "opening summary" in item["prompt_overlay"] or "opening summary" in " ".join(
+        item["rules"]
+    )

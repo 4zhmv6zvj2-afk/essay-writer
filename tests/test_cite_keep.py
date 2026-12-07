@@ -400,7 +400,7 @@ def test_student_files_stay_plain_and_lookup_fields_stay(workspace):
     assert "Critical note" not in str(stored.get("next") or "")
     _assert_plain(text, str(stored.get("next") or ""), str(stored.get("findings") or ""))
     lines = [line for line in text.splitlines() if line.strip()]
-    assert lines[0].startswith("Counted words:")
+    assert lines[0].startswith("Word count:")
     first = next(
         line for line in lines if line.startswith("Closure advice for Glasswater night traffic")
     )
