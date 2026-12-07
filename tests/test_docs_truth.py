@@ -51,23 +51,20 @@ def test_docs_have_no_stale_test_counts() -> None:
 
 
 def test_architecture_glossary_link_resolves() -> None:
+    assert not (ROOT / "docs/GLOSSARY.md").exists()
     architecture = _read("ARCHITECTURE.md")
-    match = re.search(r"\[docs/GLOSSARY\.md\]\(([^)]+)\)", architecture)
-    assert match, "the docs/GLOSSARY.md link is missing"
-    assert match.group(1) == "docs/GLOSSARY.md"
-    assert (ROOT / match.group(1)).is_file()
+    assert "docs/GLOSSARY.md" not in architecture
+    assert "docs/GLOSSARY.md" not in _read("README.md")
+    assert "docs/GLOSSARY.md" not in _read("CONTRIBUTING.md")
+    assert "are not being renamed" not in architecture
 
 
 def test_glossary_student_section_is_linked() -> None:
-    """The student terms stay on the glossary page and both docs link to them."""
-    glossary = _read("docs/GLOSSARY.md")
-    assert "## Student-facing terms" in glossary
-    assert "A stage needs one sentence of your own." in glossary
-    assert "is refused" in glossary.split("## Student-facing terms", 1)[1]
+    """The glossary is removed and neither README nor ARCHITECTURE links to it."""
+    assert not (ROOT / "docs/GLOSSARY.md").exists()
     anchor = "docs/GLOSSARY.md#student-facing-terms"
-    assert anchor in _read("README.md")
-    assert anchor in _read("ARCHITECTURE.md")
-    assert (ROOT / "docs/GLOSSARY.md").is_file()
+    assert anchor not in _read("README.md")
+    assert anchor not in _read("ARCHITECTURE.md")
 
 
 def test_student_readme_tour_names_the_run_and_the_real_word_places() -> None:
@@ -77,7 +74,7 @@ def test_student_readme_tour_names_the_run_and_the_real_word_places() -> None:
     )
     assert "docs/workflow.md" in student
     assert "docs/academic-writing-helpers.md" in student
-    assert "docs/GLOSSARY.md#student-facing-terms" in student
+    assert "docs/GLOSSARY.md" not in student
     assert "The first full draft is saved when it is written, then shown." in student
     assert "Finish the Word file" in student
     assert "Write an essay plan" in student
@@ -89,7 +86,6 @@ def test_student_readme_tour_names_the_run_and_the_real_word_places() -> None:
     for name in (
         "docs/workflow.md",
         "docs/academic-writing-helpers.md",
-        "docs/GLOSSARY.md",
         "docs/referencing-harvard.md",
     ):
         assert (ROOT / name).is_file(), name
@@ -136,49 +132,16 @@ def test_the_package_module_list_matches_the_tree() -> None:
 
 
 def test_glossary_paths_exist_and_the_student_words_stay() -> None:
-    """Private-table paths are real. Shared student words stay in both tables.
-
-    Student-only words are not module names, so they are not required in the
-    private table: Basics pass, final look, lock, central theme, EQR, MCP,
-    4a and 4b, references confirm, Counted words. Shared words name a private
-    term the student also hears: shelf, dig, pack, front office, mid-office.
-    Dropping a shared word from either table fails. A renamed path fails.
-    """
-    glossary = _read("docs/GLOSSARY.md")
-    private, student = glossary.split("## Student-facing terms", 1)
-    for raw in re.findall(r"`([^`]+)`", private):
-        if not (
-            raw.startswith("src/")
-            or raw.startswith("docs/")
-            or raw.startswith("tests/")
-            or raw == "FIRST-RUN.txt"
-        ):
-            continue
-        if "*" in raw:
-            assert any(ROOT.glob(raw)), raw
-            continue
-        path = ROOT / raw.rstrip("/")
-        if raw.endswith("/"):
-            assert path.is_dir(), raw
-        else:
-            assert path.is_file(), raw
-    shared = ("shelf", "dig", "pack", "front office", "mid-office")
-    student_only = (
-        "Basics pass",
-        "final look",
-        "lock",
-        "central theme",
-        "EQR",
-        "MCP",
-        "4a and 4b",
-        "references confirm",
-        "Counted words",
-    )
-    for word in shared:
-        assert re.search(rf"\b{re.escape(word)}\b", private), word
-        assert re.search(rf"\b{re.escape(word)}\b", student), word
-    for word in student_only:
-        assert word in student, word
+    """The glossary is deleted while the core docs and first-run guide remain."""
+    assert not (ROOT / "docs/GLOSSARY.md").exists()
+    assert "docs/GLOSSARY.md" not in _read("CONTRIBUTING.md")
+    for name in (
+        "docs/workflow.md",
+        "docs/academic-writing-helpers.md",
+        "docs/referencing-harvard.md",
+        "FIRST-RUN.txt",
+    ):
+        assert (ROOT / name).is_file(), name
 
 
 def test_the_mark_column_is_the_rule_and_the_one_ask_is_best_effort() -> None:

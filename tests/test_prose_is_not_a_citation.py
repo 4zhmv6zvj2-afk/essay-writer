@@ -130,7 +130,10 @@ def test_prose_issues_keeps_quotation_and_house_jargon_without_prose_cite_loop()
     quote_issues = prose_issues("src-1 annotation", row, gathered, bad_quote)
     assert any(item["code"] == "invent-forbid" for item in quote_issues)
 
-    jargon = "The confirm card in the front office records this paper."
+    ordinary = "Dig into the Confirm card in the front office."
+    assert prose_issues("src-1 annotation", row, gathered, ordinary) == []
+
+    jargon = "Note mentions invent-forbid."
     jargon_issues = prose_issues("src-1 annotation", row, gathered, jargon)
     assert any(item["code"] == "house-jargon" for item in jargon_issues)
 

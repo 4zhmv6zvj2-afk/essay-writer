@@ -82,8 +82,7 @@ student's institution, and it never submits anything.
 If Essay Bot is already on your Grok Bot, there is nothing to install — start a
 new essay.
 
-Words the chat uses are in
-[Student-facing terms](docs/GLOSSARY.md#student-facing-terms). The stage rules
+The stage rules
 are in [docs/workflow.md](docs/workflow.md). Shape notes for an essay, a report,
 or a reflective diary are in
 [docs/academic-writing-helpers.md](docs/academic-writing-helpers.md).
@@ -261,10 +260,7 @@ uv run pytest --cov=essay_writer --cov-report=term   # CI floor 85%
 
 The module map is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-Start there, then
-[docs/GLOSSARY.md](docs/GLOSSARY.md) for the private vocabulary. The
-[Student-facing terms](docs/GLOSSARY.md#student-facing-terms) section of that
-page is the same vocabulary in plain English. [docs/testing.md](docs/testing.md)
+[docs/testing.md](docs/testing.md)
 covers how the suite is organised and how the prompt snapshot is regenerated.
 [docs/operator-log.md](docs/operator-log.md) documents the operator debug log,
 the event stream, and the internal environment overrides.

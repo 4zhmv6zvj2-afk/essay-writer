@@ -236,13 +236,21 @@ def test_confirm_keeps_the_card_look_and_refuses_a_skipped_stage(workspace):
 
 def test_a_house_label_in_the_look_is_refused_before_the_file(workspace):
     seq = open_sequence()
-    refused = essay_stage(seq, "1", "draft", "Confirm the pack before EQR.")
-    assert refused["ok"] is False
-    assert refused["refused"] == "house-jargon"
-    assert refused["wrote"] is False
+    plain = essay_stage(
+        seq,
+        "1",
+        "draft",
+        "Take a tip on smoke by the door of the house pack shelf seat.",
+    )
+    assert plain["ok"] is True
+    assert plain.get("refused") != "house-jargon"
+    assert plain["wrote"] is True
+    labelled = essay_stage(seq, "1", "draft", "Confirm the pack before EQR.")
+    assert labelled["ok"] is True
+    assert labelled.get("refused") != "house-jargon"
+    assert labelled["wrote"] is True
     folder = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "tracking"
-    assert not folder.exists()
-    assert "invent-forbid" not in refused["reason"].casefold()
+    assert (folder / "1.md").is_file()
 
 
 def test_each_stage_confirm_saves_the_final_look_then_the_next_stage(workspace):

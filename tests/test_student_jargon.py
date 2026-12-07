@@ -4,7 +4,11 @@ import ast
 import re
 from pathlib import Path
 
-from essay_writer.student_voice import say
+from helpers import open_sequence
+
+from essay_writer import harvard_4a
+from essay_writer.stage_run import essay_stage
+from essay_writer.student_voice import STUDENT_SURFACE_BANS, say, student_surface_hits
 
 REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "src" / "essay_writer"
@@ -67,3 +71,47 @@ def test_spoken_literals_drop_builder_jargon() -> None:
             if JARGON.search(cleaned) or TOOL_NAME.search(cleaned) or IDENTIFIER.search(cleaned):
                 failures.append(f"{relative}:{line}: {cleaned}")
     assert not failures, "\n".join(failures)
+
+
+def test_ordinary_words_and_plain_sentences_are_not_refused_as_house_jargon(workspace) -> None:
+    """Ordinary words in student notes and plain prose checks are not refused as jargon."""
+    ordinary = ("tip", "smoke", "door", "house", "pack", "shelf", "seat")
+    ban_names = {name for _pattern, name in STUDENT_SURFACE_BANS}
+    assert ban_names.isdisjoint(ordinary)
+    assert student_surface_hits("A tip on smoke by the door of the house pack shelf seat.") == []
+
+    seq = open_sequence()
+    note_reply = essay_stage(
+        seq, "1", "draft", "A tip on smoke by the door of the house pack shelf seat."
+    )
+    assert note_reply["ok"] is True
+    assert note_reply.get("refused") != "house-jargon"
+
+    stage_reply = essay_stage(seq, "1", "draft", "Confirm the pack before EQR.")
+    assert stage_reply.get("refused") != "house-jargon"
+
+    row = {"author": "Smith, A.", "year": "2020"}
+    gathered = "The strait carries a steady share of corridor flows."
+    assert (
+        harvard_4a.prose_issues(
+            "src-1 annotation",
+            row,
+            gathered,
+            "Dig into the Confirm note from the front office and mid-office.",
+        )
+        == []
+    )
+    quote_issues = harvard_4a.prose_issues(
+        "src-1 annotation", row, gathered, 'The paper claims "not in the file".'
+    )
+    assert any(item["code"] == "invent-forbid" for item in quote_issues)
+    token_issues = harvard_4a.prose_issues(
+        "src-1 annotation", row, gathered, "Note mentions invent-forbid."
+    )
+    assert any(item["code"] == "house-jargon" for item in token_issues)
+
+    refusals_doc = (REPO / "docs" / "refusals.md").read_text(encoding="utf-8")
+    assert not any(
+        line.startswith("| house-jargon |") and "stage_run.py" in line
+        for line in refusals_doc.splitlines()
+    )

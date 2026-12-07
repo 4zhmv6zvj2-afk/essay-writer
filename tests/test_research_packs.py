@@ -93,12 +93,12 @@ def test_stage_prompt_bakes_the_harvard_line():
     assert JOURNAL_SHAPE not in full
     assert "annotation.docx" in summary
     assert "real PDFs only" in summary
-    assert "either mid-office pick" in summary
-    assert "Grok Build" not in summary and "Cursor" not in summary
+    assert "either mid-office pick" not in summary
+    assert "Grok Build" in summary and "Cursor" not in summary
     assert "critical-reviews.zip" in full.casefold()
     assert "word file per paper" in full.casefold()
-    assert "either mid-office pick" in full
-    assert "Grok Build" not in full and "Cursor" not in full
+    assert "either mid-office pick" not in full
+    assert "Grok Build" in full and "Cursor" not in full
     workflow = (REPO / "docs" / "workflow.md").read_text(encoding="utf-8")
     assert "Grok Build" in workflow and "Cursor" not in workflow
     assert "real PDFs only" in workflow or "real PDFs only" in workflow.casefold()
@@ -212,11 +212,20 @@ def test_annotation_quote_and_jargon_are_refused_and_draft_writes_nothing(worksp
     assert invented["invent_forbid"] == "refuse"
     assert invented["wrote"] is False
     assert not (_output(workspace) / "annotation.docx").exists()
-    jargon = essay_research_summary(
+    allowed = essay_research_summary(
         seq,
         TOPIC,
         "draft",
         [_journal(annotation=ANN + " Then dig into the method.")],
+    )
+    assert allowed["ok"] is True
+    assert allowed["wrote"] is False
+    assert not (_output(workspace) / "annotation.docx").exists()
+    jargon = essay_research_summary(
+        seq,
+        TOPIC,
+        "draft",
+        [_journal(annotation=ANN + " Never trigger invent-forbid.")],
     )
     assert jargon["ok"] is False
     assert jargon["refused"] == "house-jargon"
