@@ -212,8 +212,6 @@ def _door_event(
         saved = body.get("saved_pack_state")
         if isinstance(saved, str) and saved.strip() and "/" not in saved and "\\" not in saved:
             event["saved_pack"] = saved.strip()
-        if body.get("chain_armed") is True:
-            event["chain_armed"] = True
         references = body.get("references")
         if isinstance(references, list):
             event["refs_n"] = len(references)

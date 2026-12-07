@@ -21,7 +21,6 @@ BESIDE_BYTES = b"commit-temp-beside-journal\n"
 DECOY_BYTES = b"not-a-commit-temp\n"
 LOOK = "The task is a short report on the corridor."
 DISK_POINTER = {
-    "chain_armed": False,
     "closed": False,
     "current": "1",
     "files": {},

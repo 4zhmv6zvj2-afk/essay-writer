@@ -302,9 +302,12 @@ def test_ac4_stage7_confirm_advances(workspace, monkeypatch):
     assert saved["current"] != "7"
     assert "7" in load_pointer(seq)["saved"]
     assert load_pointer(seq)["current"] == "8"
-    assert saved["chain_armed"] is True
+    assert "chain_armed" not in saved
+    assert "chain_armed" not in load_pointer(seq)
+    assert "chain_armed" not in _pointer_text(seq)
     assert saved["executed_runs"] == ["7"]
     assert saved["next_run"]["stage"] == "8"
+    assert saved["next_run"]["run"] == "edit"
     assert saved["next_run"]["runs_in_this_step"] == 1
     assert "Status: final" in _stage_note(seq, "7")
     assert '"current": "8"' in _pointer_text(seq)

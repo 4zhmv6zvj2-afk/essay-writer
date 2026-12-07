@@ -286,7 +286,6 @@ def test_stage_split_and_stored_final_stay(case_id: str, workspace, monkeypatch)
         },
         seq,
         "10",
-        armed=False,
     )
     assert stored["ok"] is True, stored
     assert kept.read_bytes() == before
@@ -300,7 +299,6 @@ def test_stage_split_and_stored_final_stay(case_id: str, workspace, monkeypatch)
         },
         seq,
         "10",
-        armed=False,
     )
     assert missing["ok"] is False
     assert "missing" in str(missing["next"]).lower()

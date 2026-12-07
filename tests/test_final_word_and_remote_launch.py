@@ -7,7 +7,14 @@ A command that is itself a remote or cloud launch is still refused.
 import copy
 
 from docx import Document
-from helpers import mac_handoff_sequence_dir, open_sequence, picked, plant_reviewed_word
+from helpers import (
+    mac_handoff_sequence_dir,
+    open_sequence,
+    picked,
+    plant_gathered_source,
+    plant_reviewed_word,
+    plant_stage9_pass,
+)
 from test_stage10_sequence_write import MODULE, NUMBER, _brief, _kick, _output, _pack, _park
 
 from essay_writer.brief_contract import remember_registration
@@ -70,7 +77,9 @@ def _confirm(monkeypatch, documents, *, mounted: bool) -> tuple[str, dict]:
     state = load_state(seq)
     state["saved_pack"] = _pack(seq)
     save_state(seq, state)
+    plant_gathered_source(seq)
     plant_reviewed_word(seq, state["saved_pack"])
+    plant_stage9_pass(seq)
     _park(seq)
     seen = {"before_close": False}
     real = _commit_pointer
@@ -148,7 +157,7 @@ def test_a_later_visit_leaves_a_present_final_word_file(workspace, monkeypatch, 
     again = essay_stage(seq, "10", "save")
     assert again["ok"] is False
     assert MISSING not in str(again.get("reason") or "")
-    emitted = finish_stage_reply(copy.deepcopy(saved), seq, "10", armed=False)
+    emitted = finish_stage_reply(copy.deepcopy(saved), seq, "10")
     assert emitted["ok"] is True, emitted
     assert MISSING not in str(emitted.get("next") or "")
     assert _stamp(copied) == stamps["copied"]
@@ -171,7 +180,7 @@ def test_a_missing_copied_final_is_not_written_again(workspace, monkeypatch, tmp
         assert not copied.exists()
         assert _stamp(_output(seq)) == sequence
         assert _stamp(_sequence_final(seq)) == final
-    emitted = finish_stage_reply(copy.deepcopy(saved), seq, "10", armed=False)
+    emitted = finish_stage_reply(copy.deepcopy(saved), seq, "10")
     _says_missing(emitted)
     assert not copied.exists()
     assert _stamp(_output(seq)) == sequence
@@ -192,7 +201,7 @@ def test_a_stored_reply_with_no_copy_result_is_not_written_again(workspace, monk
         {"ok": True, "stored": True, "next": "Kept."},
         {"ok": True, "stored": True, "final_word": {"ok": True, "place": place}},
     ):
-        emitted = finish_stage_reply(body, seq, "10", armed=True)
+        emitted = finish_stage_reply(body, seq, "10")
         _says_missing(emitted)
         assert _stamp(copied) == copied_stamp
         assert _stamp(_output(seq)) == sequence
@@ -211,7 +220,7 @@ def test_an_unmounted_final_word_is_not_rewritten(workspace, monkeypatch, tmp_pa
     assert MISSING not in saved["next"]
     sequence = _stamp(_output(seq))
     _forbid_rewrite(monkeypatch)
-    emitted = finish_stage_reply(copy.deepcopy(saved), seq, "10", armed=False)
+    emitted = finish_stage_reply(copy.deepcopy(saved), seq, "10")
     assert emitted["final_word"]["reason"] == "mac-not-mounted"
     assert emitted["final_word"]["copied"] is False
     assert "copied" in emitted["final_word"]

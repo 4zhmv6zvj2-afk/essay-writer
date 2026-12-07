@@ -208,7 +208,7 @@ def test_open_or_closed_parent_resets_to_stage_1(workspace):
     assert fresh["saved"] == []
     assert fresh["files"] == {}
     assert fresh["closed"] is False
-    assert fresh["chain_armed"] is False
+    assert "chain_armed" not in fresh
     assert fresh["waiting_stage"] is None
     assert fresh["waiting_digest"] is None
     assert _pointer_path(closed, 1).read_bytes() == before
@@ -223,7 +223,6 @@ def test_open_or_closed_parent_resets_to_stage_1(workspace):
             "saved": ["1", "2"],
             "files": {"1": "tracking/1.md"},
             "closed": False,
-            "chain_armed": False,
             "waiting_stage": "3",
             "waiting_digest": "b" * 64,
         },

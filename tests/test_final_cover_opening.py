@@ -186,6 +186,7 @@ def _assert_opening_once(path: Path, draft: list[str], *, short: str) -> list[st
 def test_stage10_close_writes_the_opening_once_after_the_cover(workspace, monkeypatch, tmp_path):
     """AC-cover-1: When the citation check already passes, Stage 10 writes a new final Word file whose name is not the first-draft name, stores the step, and can close. The essay opening paragraph appears only once in that file, as the first paragraph of the essay body after any short cover. It must not also appear above the cover line."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
+    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
     seq, paragraphs, draft_path = _synthetic_fixture(title=STORED_TITLE)
     assert seq == STORED_TITLE
     draft = essay_stage(seq, "10", "preview", "The final file is ready.")

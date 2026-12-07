@@ -339,7 +339,6 @@ def test_stage5_still_stores_a_look_the_predicate_would_refuse(workspace):
         "closed": False,
         "revisit_open": None,
         "revisit_after_lock": False,
-        "chain_armed": False,
         "room_grant": None,
         "room_lock": False,
         "waiting_stage": None,

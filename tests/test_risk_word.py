@@ -328,7 +328,6 @@ def test_confirm_retry_keeps_the_unmounted_reason(workspace):
         {"ok": True, "stored": True, "final_word": dict(again)},
         seq,
         "10",
-        armed=True,
     )
     spoken = str(finished.get("next") or "")
     assert spoken.startswith(STAGE10_UNMOUNTED)

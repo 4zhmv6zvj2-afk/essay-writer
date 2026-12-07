@@ -67,8 +67,8 @@ def test_stage6_and_quiet_lines_are_a_verb_and_a_destination():
     assert QUIET_STEP == "Wait while the first draft is written."
     assert "Say yes" not in QUIET_STEP
     assert FIRST_DRAFT_READY == "Read the first draft in this chat."
-    assert quiet_next("8", armed=True, blocked=False, place="Documents/x") is None
-    assert quiet_next("9", armed=True, blocked=False, place="Documents/x") is None
+    assert quiet_next("8", blocked=False, place="Documents/x") is None
+    assert quiet_next("9", blocked=False, place="Documents/x") is None
     assert "Say yes" not in card_next("8", "Edit and redraft")
     assert card_next("annotated-bibliography", "Annotated bibliography").startswith(
         "Open the Confirm card to save Annotated bibliography"

@@ -150,10 +150,8 @@ def wait_fallback() -> str:
     return "Wait while this step finishes in this chat."
 
 
-def quiet_stage_line(stage: str, *, armed: bool, blocked: bool, place: str) -> str | None:
-    """The quiet line after an armed late stage. None leaves the sentence alone."""
-    if not armed:
-        return None
+def quiet_stage_line(stage: str, *, blocked: bool, place: str) -> str | None:
+    """The quiet line after a late stage. None leaves the sentence alone."""
     if blocked:
         return "Read the independent review note in this chat before the final Word file."
     if stage == "10":
@@ -331,18 +329,17 @@ def apply_finished_stage_next(
     essay_id: str,
     stage: str,
     *,
-    armed: bool,
     place: str,
 ) -> dict[str, Any]:
     """The finish-path sentence. The caller has already stored the other fields."""
-    if body.get("stored") and armed and stage in {"7", "8", "9"}:
+    if body.get("stored") and stage in {"7", "8", "9"}:
         run = body.get("next_run")
         blocked = bool(run.get("blocked")) if isinstance(run, dict) else False
-        line = quiet_stage_line(stage, armed=True, blocked=blocked, place=place)
+        line = quiet_stage_line(stage, blocked=blocked, place=place)
         if line:
             write_stage_next(body, say(line))
-    elif armed and stage in {"8", "9"} and not body.get("stored"):
-        line = quiet_stage_line(stage, armed=True, blocked=False, place=place)
+    elif stage in {"8", "9"} and not body.get("stored"):
+        line = quiet_stage_line(stage, blocked=False, place=place)
         if line:
             write_stage_next(body, say(line))
     if stage == "10" and body.get("stored"):
@@ -359,7 +356,7 @@ def apply_finished_stage_next(
                 body,
                 say(f"Open {final['place']} and keep a copy.{note} This tool does not submit."),
             )
-    elif stage == "10" and armed and not body.get("stored"):
+    elif stage == "10" and not body.get("stored"):
         from essay_writer.stage_list import final_review
 
         blocked_text, _verdict = final_review(essay_id)

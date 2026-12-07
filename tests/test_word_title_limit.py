@@ -227,6 +227,7 @@ def test_stage10_close_writes_the_final_when_the_opening_is_long(workspace, monk
     assert len(OPENING) == 620
     assert len(OPENING) > LIMIT
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
+    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
     seq = open_sequence(MODULE)
     assert seq == STORED_TITLE
     body = _listed(seq)

@@ -200,13 +200,6 @@ def _plant(seq: str, body: str, rows: list[dict[str, str]]) -> None:
     save_state(seq, state)
 
 
-def _arm(seq: str) -> None:
-    pointer = load_pointer(seq)
-    pointer["chain_armed"] = True
-    path = work_dir(seq) / "tracking" / "stage.json"
-    path.write_text(__import__("json").dumps(pointer, indent=2) + "\n", encoding="utf-8")
-
-
 def _italic_of(runs: list[tuple[str, bool]]) -> str:
     return "".join(text for text, italic in runs if italic)
 
@@ -353,7 +346,6 @@ def test_a_fair_review_then_writes_the_final_word_file(workspace, monkeypatch, t
     ]
     draft = _sequence_docx(seq)
     _write_word(draft, body, lines, rows, italic=True, title=seq)
-    _arm(seq)
     before = _sha(draft)
     first_draft = draft.read_bytes()
     blocked = _stage10(seq)
@@ -511,7 +503,6 @@ def test_the_finished_essay_cites_within_the_locked_floor_and_cap(workspace, mon
     draft = _sequence_docx(seq)
     _write_word(draft, body, lines, rows, italic=True, title=seq)
     first_draft = draft.read_bytes()
-    _arm(seq)
     passed = _review(seq)
     assert passed.get("stored") is True, passed
     closed = _stage10(seq)
@@ -539,7 +530,6 @@ def test_the_final_document_title_is_the_short_title_on_the_first_draft(
     assert len(opening) < 255
     assert Document(str(draft)).core_properties.title == seq
     assert Document(str(draft)).core_properties.title != opening
-    _arm(seq)
     passed = _review(seq)
     assert passed.get("stored") is True, passed
     closed = _stage10(seq)
@@ -598,7 +588,6 @@ def test_a_title_italic_refusal_can_be_amended_and_reviewed_again(workspace, mon
     ]
     draft = _sequence_docx(seq)
     _write_word(draft, body, lines, rows, italic=False, title=seq)
-    _arm(seq)
     before = _sha(draft)
     refused = essay_review(seq, "9", "PASS", "preview", constitution=LOOK)
     assert refused.get("ok") is False, refused

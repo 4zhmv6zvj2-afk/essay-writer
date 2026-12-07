@@ -125,7 +125,6 @@ def test_stale_pointer_write_loses(workspace):
         "closed": False,
         "revisit_open": None,
         "revisit_after_lock": False,
-        "chain_armed": False,
         "room_grant": None,
         "room_lock": True,
     }

@@ -18,7 +18,12 @@ import os
 from pathlib import Path
 
 from docx import Document
-from helpers import plant_review_word_hash, with_word_references
+from helpers import (
+    plant_gathered_source,
+    plant_review_word_hash,
+    plant_stage9_pass,
+    with_word_references,
+)
 
 from essay_writer import late_chain
 from essay_writer.assignment_gate import read_assignment
@@ -425,7 +430,7 @@ def _confirm_pack(seq: str) -> dict:
         "sections": [
             {
                 "heading": "One decision",
-                "body": "A decision, with theory, on the practice the brief names.",
+                "body": "A decision, with theory, on the practice the brief names [@S1].",
             }
         ],
     }
@@ -447,7 +452,6 @@ def _park(seq: str) -> None:
         "9",
     ]
     pointer["closed"] = False
-    pointer["chain_armed"] = False
     pointer["waiting_stage"] = None
     pointer["waiting_digest"] = None
     pointer["room_grant"] = None
@@ -494,7 +498,8 @@ def test_ac5_stage10_confirm_refreshes_the_sequence_final(workspace, monkeypatch
     child_pack = with_word_references(_confirm_pack(child))
     prepared, report = word_manifest(child, child_pack, product_log=False)
     write_docx(child, prepared, report, live)
-    plant_review_word_hash(child, live)
+    plant_gathered_source(child)
+    plant_stage9_pass(child, live)
     child_final = work_dir(child) / "output" / f"{MODULE}-10" / f"{MODULE}-final.docx"
     parked = work_dir(child) / "reference" / f"{MODULE}-final.docx"
     assert parked.read_bytes() == parent_bytes
