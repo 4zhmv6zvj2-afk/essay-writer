@@ -270,7 +270,7 @@ def test_cursor_and_build_share_one_stream(workspace, monkeypatch):
     from essay_writer.stage_start import start_stage_mid
 
     monkeypatch.setattr(
-        "essay_writer.stage_start.spawn_agent",
+        "essay_writer.stage_command.spawn_grok",
         lambda command: {
             "started": True,
             "reason": "",
@@ -289,8 +289,7 @@ def test_cursor_and_build_share_one_stream(workspace, monkeypatch):
     assert rules[40:140] not in text
     assert CHAT not in text
     rows = _events(workspace, sequence)
-    assert any(row.get("shell") == "Cursor" and row.get("shell_event") == "start" for row in rows)
-    assert not any(row.get("shell") == "Build" for row in rows)
+    assert any(row.get("shell") == "Build" and row.get("shell_event") == "start" for row in rows)
     from essay_writer.build_status import finish_mid_process
 
     finish_mid_process(sequence)

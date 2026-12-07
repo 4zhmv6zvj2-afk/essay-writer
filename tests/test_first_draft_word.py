@@ -52,7 +52,7 @@ from essay_writer.specialists.writer import draft_word_count, first_draft_unread
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_notes import _note_look, render_tracking
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import _note_path, _pointer_path, blank_pointer
 from essay_writer.textutil import count_words
 from essay_writer.word import (
@@ -355,9 +355,9 @@ def test_public_wording_on_the_first_draft_word_file():
     """
     review_key = "e" + "qr"
     rules = stage_launch(review_key)["settings"]["rules"]
-    assert rules == cursor_stage_launch(review_key)["settings"]["rules"]
+    assert rules == stage_host_launch(review_key)["settings"]["rules"]
     assert WORD_RULE in rules
-    assert stage_launch("5")["settings"]["rules"] == cursor_stage_launch("5")["settings"]["rules"]
+    assert stage_launch("5")["settings"]["rules"] == stage_host_launch("5")["settings"]["rules"]
     assert "essay.review" not in cursor_shell()["handlers"]
     assert REVIEW_HANDLERS["essay.review"] is essay_review
     parts = [

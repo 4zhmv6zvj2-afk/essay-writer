@@ -25,7 +25,7 @@ from essay_writer.specialists.writer import UNREADABLE_DRAFT, first_draft_unread
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.textutil import family_name
 from essay_writer.word_references import stage10_reference_block
@@ -464,7 +464,7 @@ def test_student_files_stay_plain_and_lookup_fields_stay(workspace):
 def test_public_wording_and_shared_rules():
     """AC-cite-keep-8: Public wording. Cursor and Grok Build share the student-facing rules."""
     for stage in ("5", "6", "9"):
-        cursor = cursor_stage_launch(stage)
+        cursor = stage_host_launch(stage)
         build = stage_launch(stage)
         assert cursor["settings"]["rules"] == build["settings"]["rules"]
         assert cursor["settings"] is build["settings"] or (

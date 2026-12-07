@@ -265,8 +265,8 @@ def test_setup_without_mid_office_shell_selects_cursor(case_id, tmp_path, monkey
     assert persisted_shell() == "cursor"
     assert mid_office() == "Cursor"
     launch = stage_host_launch("1")
-    assert launch["command"][0] == "agent"
-    assert launch["shell"] == "cursor"
+    assert launch["command"][0] == "grok"
+    assert launch["command"][-1] == "--no-memory"
 
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s1-ac5"])
@@ -281,8 +281,8 @@ def test_known_cursor_and_grok_build_values_select_those_shells(case_id, tmp_pat
     assert persisted_shell() == "cursor"
     assert mid_office() == "Cursor"
     cursor = stage_host_launch("1")
-    assert cursor["command"][0] == "agent"
-    assert cursor["shell"] == "cursor"
+    assert cursor["command"][0] == "grok"
+    assert cursor["command"][-1] == "--no-memory"
 
     _shell_record(
         tmp_path,
@@ -303,15 +303,10 @@ def test_unknown_stored_shell_choice_fails_without_selecting_grok_build(
     assert case_id == "ew-hunt-s1-ac6"
     calls: list[str] = []
 
-    def cursor_launch(*_args, **_kwargs):
-        calls.append("cursor")
-        return {"shell": "cursor"}
-
     def grok_launch(*_args, **_kwargs):
         calls.append("grok")
         return {"command": ["grok"]}
 
-    monkeypatch.setattr("essay_writer.stage_start.cursor_stage_launch", cursor_launch)
     monkeypatch.setattr("essay_writer.stage_command.stage_launch", grok_launch)
     for raw in ("not-a-shell", "cursr", "Grok Buld"):
         calls.clear()
@@ -360,15 +355,10 @@ def test_beside_app_unknown_shell_fails_with_the_override_root(tmp_path, monkeyp
     """An unknown choice beside the app fails and does not select Cursor."""
     calls: list[str] = []
 
-    def cursor_launch(*_args, **_kwargs):
-        calls.append("cursor")
-        return {"shell": "cursor", "command": ["agent"]}
-
     def grok_launch(*_args, **_kwargs):
         calls.append("grok")
         return {"command": ["grok"]}
 
-    monkeypatch.setattr("essay_writer.stage_start.cursor_stage_launch", cursor_launch)
     monkeypatch.setattr("essay_writer.stage_command.stage_launch", grok_launch)
     for raw in ("not-a-shell", "cursr"):
         calls.clear()
@@ -392,8 +382,8 @@ def test_beside_app_missing_shell_stays_cursor_with_the_override_root(tmp_path, 
     assert persisted_shell() == "cursor"
     assert mid_office() == "Cursor"
     launch = stage_host_launch("1")
-    assert launch["command"][0] == "agent"
-    assert launch["shell"] == "cursor"
+    assert launch["command"][0] == "grok"
+    assert launch["command"][-1] == "--no-memory"
 
 
 def _refuse_save(monkeypatch, tmp_path: Path, folder: Path) -> None:

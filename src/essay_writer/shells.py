@@ -117,7 +117,7 @@ def front_office() -> dict[str, Any]:
 def cursor_shell() -> dict[str, Any]:
     """Cursor shell. Same handlers and the same local command as Essay Bot.
 
-    Stage model and reasoning are cursor_stage_launch, not a second table.
+    Stage model and reasoning are stage_command.stage_launch, not a second table.
     """
     return {
         "shell": SHELL_CURSOR,
@@ -125,7 +125,7 @@ def cursor_shell() -> dict[str, Any]:
         "owns_handlers": False,
         "handlers": writer_handlers(),
         "entry": mcp_entry(),
-        "stage_launch": "essay_writer.stage_start.cursor_stage_launch",
+        "stage_launch": "essay_writer.stage_command.stage_launch",
     }
 
 

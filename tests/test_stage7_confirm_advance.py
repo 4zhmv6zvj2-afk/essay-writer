@@ -19,7 +19,7 @@ from essay_writer.stage7 import NEED_EDIT
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings, stage_tool_description
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.tools import DOORS
 from essay_writer.writing_basics import STAGE_ORDER
@@ -310,12 +310,12 @@ def test_ac4_stage7_confirm_advances(workspace, monkeypatch):
     assert '"current": "8"' in _pointer_text(seq)
     assert saved["mid_office_launch"]["command"][0] == "grok"
 
-    cursor_rules = cursor_stage_launch("7")["settings"]["rules"]
+    cursor_rules = stage_host_launch("7")["settings"]["rules"]
     build_rules = stage_launch("7")["settings"]["rules"]
     assert cursor_rules == build_rules == stage_settings("7")["rules"]
     assert "ask questions" in build_rules.casefold() or "asks questions" in build_rules
     build_source = Path(stage_launch.__code__.co_filename).read_text(encoding="utf-8")
-    cursor_source = Path(cursor_stage_launch.__code__.co_filename).read_text(encoding="utf-8")
+    cursor_source = Path(stage_host_launch.__code__.co_filename).read_text(encoding="utf-8")
     assert "def essay_stage" not in build_source
     assert "def confirm_card" not in build_source
     assert "def essay_stage" not in cursor_source

@@ -173,7 +173,6 @@ def test_ac3_build_covered_cursor_and_grok_build_share_debug_default(workspace, 
         assert debug_enabled() is False
         assert events_enabled() is debug_enabled()
         sequence = open_sequence()
-        monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _started)
         monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
 
         cursor_off = start_stage_mid(sequence, "6", launch=CURSOR_LAUNCH)
@@ -181,10 +180,9 @@ def test_ac3_build_covered_cursor_and_grok_build_share_debug_default(workspace, 
         grok_off = start_stage_mid(sequence, "8", launch=GROK_LAUNCH)
         finish_mid_process(sequence)
         assert cursor_off["started"] is True
-        assert cursor_off["shell"] == "cursor"
+        assert cursor_off["shell"] == "grok"
         assert grok_off["started"] is True
         assert grok_off["shell"] == "grok"
-        note_mid_office("start", sequence, "Cursor")
         note_mid_office("start", sequence, "Build")
         _assert_operator_logs_absent(workspace)
 
@@ -197,19 +195,16 @@ def test_ac3_build_covered_cursor_and_grok_build_share_debug_default(workspace, 
         assert cursor_on["started"] is True
         assert grok_on["started"] is True
         text = debug_log_path(sequence).read_text(encoding="utf-8")
-        assert "shell=Cursor" in text and "shell_event=start" in text
-        assert "shell=Build" in text
+        assert "shell=Build" in text and "shell_event=start" in text
         shells = []
         for line in ml_events_path(sequence).read_text(encoding="utf-8").splitlines():
             row = json.loads(line)
             if row.get("shell_event") == "start":
                 shells.append((row.get("shell"), row.get("shell_event")))
-        assert ("Cursor", "start") in shells
         assert ("Build", "start") in shells
 
         start_src = inspect.getsource(start_stage_mid)
         assert start_src.count("note_mid_office(") == 1
-        assert '"Cursor"' in start_src
         assert '"Build"' in start_src
         assert "note_call" in inspect.getsource(note_mid_office)
         assert "debug_enabled()" in inspect.getsource(note_call)

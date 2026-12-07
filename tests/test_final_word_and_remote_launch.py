@@ -19,8 +19,6 @@ from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import _commit_pointer, essay_stage
 from essay_writer.stage_start import (
     REMOTE_CLOUD_BANNED,
-    cursor_stage_launch,
-    spawn_agent,
     start_stage_mid,
 )
 from essay_writer.stage_state import load_pointer
@@ -239,75 +237,43 @@ def _with_link(command: list[str]) -> list[str]:
 
 def _patch_binaries(monkeypatch) -> _Launcher:
     launch = _Launcher()
-    monkeypatch.setattr("essay_writer.setup.cursor_cli_binary", lambda: "/bin/agent")
     monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: "/bin/grok")
     monkeypatch.setattr("essay_writer.tool_process.open_mid_child", launch)
     return launch
 
 
 def test_a_link_in_a_rule_or_instruction_is_not_a_remote_launch(workspace, monkeypatch):
-    """spawn_agent and spawn_grok start when a rule or instruction only mentions a link."""
+    """spawn_grok starts when --rules only mentions a link."""
     launch = _patch_binaries(monkeypatch)
-    cursor = _with_link(cursor_stage_launch("6")["command"])
     grok = _with_link(stage_launch("6")["command"])
-    assert LINK in cursor[-1]
     assert "https://library.example.edu/harvard" in grok[grok.index("--rules") + 1]
     assert "notes://handbook" in grok[grok.index("--rules") + 1]
-    started_agent = spawn_agent(cursor, launch=launch)
     started_grok = spawn_grok(grok, launch=launch)
-    spelling = spawn_agent(
-        ["agent", "--model", "grok-4.7-high", "notes://handbook"],
-        launch=launch,
-    )
-    named = spawn_agent(["agent", "--model", "cloud-agent"], launch=launch)
-    named_equals = spawn_agent(["agent", "--model=cloud-agent"], launch=launch)
     named_grok = spawn_grok(
-        ["grok", "--model", "cloud-agent", "--effort", "high"],
+        ["grok", "--model", "cloud-agent", "--effort", "high", "--rules", "Apply.", "--no-memory"],
         launch=launch,
     )
-    for started in (started_agent, started_grok, spelling, named, named_equals, named_grok):
+    for started in (started_grok, named_grok):
         assert started["started"] is True, started
         assert started["reason"] == ""
         assert started["reason"] != REMOTE_CLOUD_BANNED
         assert started["reason"] != "not-grok-build"
     assert launch.calls
     seq = open_sequence()
-    other = open_sequence()
-    cursor_start = start_stage_mid(
-        seq, "8", launch={"command": cursor, "settings": stage_settings("8")}
-    )
     grok_start = start_stage_mid(
-        other, "8", launch={"command": grok, "settings": stage_settings("8")}
+        seq, "8", launch={"command": grok, "settings": stage_settings("8")}
     )
-    assert cursor_start["started"] is True, cursor_start
     assert grok_start["started"] is True, grok_start
-    assert cursor_start["reason"] != REMOTE_CLOUD_BANNED
     assert grok_start["reason"] != "not-grok-build"
-    assert "https://library.example.edu/harvard" in " ".join(cursor_start["command"])
+    assert grok_start["runner"] == "grok-build"
     assert "notes://handbook" in " ".join(grok_start["command"])
     assert "https://library.example.edu/harvard" in " ".join(grok_start["command"])
 
 
-def test_a_remote_launch_target_is_still_refused(monkeypatch):
-    """A bare link, an endpoint URL, or a cloud flag is refused before the binary starts."""
+def test_a_remote_or_disallowed_launch_target_is_still_refused(monkeypatch):
+    """A bare link, endpoint URL, cloud flag, --worktree, agent, or missing --no-memory is refused."""
     launch = _patch_binaries(monkeypatch)
-    agent_targets = [
-        ["agent", "https://cursor.com/agents/bc-1"],
-        ["agent", "https://library.example.edu/job"],
-        ["agent", "http://library.example.edu/job"],
-        ["agent", "cursor.com/agents/bc-1"],
-        ["agent", "--endpoint", "https://remote.example"],
-        ["agent", "--endpoint=https://remote.example"],
-        ["agent", "-e", "https://remote.example"],
-        ["agent", "-e", "http://remote.example"],
-        ["agent", "--cloud"],
-        ["agent", "--remote"],
-        ["agent", "--cloud-agent"],
-        ["agent", "--remote-agent"],
-        ["agent", "--cloud-agent=true"],
-        ["agent", "--remote-agent=1"],
-    ]
-    grok_targets = [
+    bad_targets = [
         ["grok", "https://library.example.edu/job"],
         ["grok", "http://library.example.edu/job"],
         ["grok", "cursor.com/agents/bc-1"],
@@ -317,12 +283,22 @@ def test_a_remote_launch_target_is_still_refused(monkeypatch):
         ["grok", "--remote"],
         ["grok", "--cloud-agent"],
         ["grok", "--remote-agent"],
+        [
+            "grok",
+            "--worktree",
+            "--model",
+            "grok-4.7",
+            "--effort",
+            "high",
+            "--rules",
+            "Apply.",
+            "--no-memory",
+        ],
+        ["agent", "--model", "grok-4.7-high", "--no-memory"],
+        ["cloud", "--model", "grok-4.7", "--effort", "high", "--rules", "Apply.", "--no-memory"],
+        ["grok", "--model", "grok-4.7", "--effort", "high", "--rules", "Apply."],
     ]
-    for command in agent_targets:
-        refused = spawn_agent(command, launch=launch)
-        assert refused["started"] is False, command
-        assert refused["reason"] == REMOTE_CLOUD_BANNED
-    for command in grok_targets:
+    for command in bad_targets:
         refused = spawn_grok(command, launch=launch)
         assert refused["started"] is False, command
         assert refused["reason"] == "not-grok-build"

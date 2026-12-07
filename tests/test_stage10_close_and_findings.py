@@ -38,7 +38,7 @@ from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import HOUSE_MODEL
 from essay_writer.stage_notes import render_tracking
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import _note_path, load_pointer
 from essay_writer.word import write_first_draft_word
 from essay_writer.word_references import cite_reference_gaps, token_is_covered
@@ -433,7 +433,7 @@ def test_other_student_word_files_stay_plain(workspace, monkeypatch, tmp_path):
 def test_public_wording_is_shared(workspace):
     """AC-public-1: Public wording. Cursor and Grok Build share the close and the findings heading."""
     for stage in ("6", "9", "10", "eqr"):
-        cursor = cursor_stage_launch(stage)
+        cursor = stage_host_launch(stage)
         build = stage_launch(stage)
         assert cursor["settings"]["rules"] == build["settings"]["rules"]
     rules = stage_launch("eqr")["settings"]["rules"]

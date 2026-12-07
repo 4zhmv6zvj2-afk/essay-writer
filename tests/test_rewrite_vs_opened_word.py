@@ -19,8 +19,8 @@ from essay_writer.specialists.grok_bot import confirm_gate
 from essay_writer.specialists.writer import document_word_band
 from essay_writer.stage_command import rewrite_vs_opened_word as build_gate
 from essay_writer.stage_command import stage_launch
-from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.stage_start import rewrite_vs_opened_word as cursor_gate
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.validate import essay_pack_validate
 
 STUDY = "MOD1008AA"
@@ -326,7 +326,7 @@ def test_ac4_build_covered_cursor_and_grok_build(workspace):
     shared = rewrite_vs_opened_word(seq, _words(2500), INVENTED, counter="words")
     assert cursor_gate(seq, _words(2500), INVENTED, counter="words") == shared
     assert build_gate(seq, _words(2500), INVENTED, counter="words") == shared
-    cursor_rules = cursor_stage_launch("8")["settings"]["rules"]
+    cursor_rules = stage_host_launch("8")["settings"]["rules"]
     build_rules = stage_launch("8")["settings"]["rules"]
     assert cursor_rules == build_rules
     assert "Do not tighten prose below what the opened Word file already says" in cursor_rules
@@ -338,7 +338,7 @@ def test_ac4_build_covered_cursor_and_grok_build(workspace):
 
 def test_ac5_ready_line_build_covered():
     """AC5. Cursor and Grok Build share the edit rules."""
-    cursor_rules = cursor_stage_launch("8")["settings"]["rules"]
+    cursor_rules = stage_host_launch("8")["settings"]["rules"]
     build_rules = stage_launch("8")["settings"]["rules"]
     assert cursor_rules == build_rules
     assert "Do not tighten prose below what the opened Word file already says" in cursor_rules

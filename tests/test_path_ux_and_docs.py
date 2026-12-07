@@ -4,7 +4,6 @@ import hashlib
 import zipfile
 from pathlib import Path
 
-from helpers import office_version_line
 from test_projects import MODULE, _confirm_new
 
 from essay_writer.first_run import (
@@ -16,7 +15,6 @@ from essay_writer.first_run_mac import MAC_NOT_MOUNTED_CHAT
 from essay_writer.projects import essay_project_delete
 from essay_writer.shells import front_office_call
 from essay_writer.stage_command import RESIDUALS, stage_launch
-from essay_writer.stage_start import unified_grok_2
 from essay_writer.student_voice import say
 
 REPO = Path(__file__).resolve().parents[1]
@@ -62,11 +60,8 @@ def test_stage_launch_documents_context_window_on_rules():
     command = launch["command"]
     rules = command[command.index("--rules") + 1]
     assert "Context window 256000" in rules
-    if unified_grok_2(office_version_line("grok")):
-        assert command[-2] == rules
-        assert command[-1] == "--no-memory"
-    else:
-        assert command[-1] == rules
+    assert command[-2] == rules
+    assert command[-1] == "--no-memory"
     assert launch["context_residual_id"] == "context-flag"
     assert RESIDUALS["context-flag"] in launch["context_residual"]
 

@@ -289,7 +289,6 @@ def test_ac5_mid_office_export_zip_opens_both_logs(workspace, monkeypatch):
     reset_status()
     try:
         _cloud_setup(workspace, monkeypatch)
-        monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _started)
         monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
         sequence = open_sequence()
         assert debug_enabled() is False
@@ -297,7 +296,7 @@ def test_ac5_mid_office_export_zip_opens_both_logs(workspace, monkeypatch):
         finish_mid_process(sequence)
         build_off = start_stage_mid(sequence, "6", launch=GROK_LAUNCH)
         finish_mid_process(sequence)
-        assert cursor_off["started"] is True and cursor_off["shell"] == "cursor"
+        assert cursor_off["started"] is True and cursor_off["shell"] == "grok"
         assert build_off["started"] is True and build_off["shell"] == "grok"
         assert not debug_log_path(sequence).exists()
         assert not ml_events_path(sequence).exists()
@@ -308,7 +307,7 @@ def test_ac5_mid_office_export_zip_opens_both_logs(workspace, monkeypatch):
         finish_mid_process(sequence)
         build_on = start_stage_mid(sequence, "6", launch=GROK_LAUNCH)
         finish_mid_process(sequence)
-        assert cursor_on["started"] is True and cursor_on["shell"] == "cursor"
+        assert cursor_on["started"] is True and cursor_on["shell"] == "grok"
         assert build_on["started"] is True and build_on["shell"] == "grok"
         log_word_step("render", sequence, stage="critical-review")
         pack = workspace / PACK
@@ -341,7 +340,6 @@ def test_ac5_mid_office_export_zip_opens_both_logs(workspace, monkeypatch):
             assert archive.getinfo(sequence_debug).file_size > CHAT_PASTE_CEILING
             assert archive.getinfo(sequence_events).file_size > CHAT_PASTE_CEILING
             manifest = json.loads(archive.read(FERRY_FILENAME))
-        assert b"shell=Cursor" in debug_bytes
         assert b"shell=Build" in debug_bytes
         assert b"shell_event=start" in debug_bytes
         assert PACK.encode() not in debug_bytes

@@ -1,6 +1,6 @@
 """Anti-glue prompt on every final student Word path. Stable ids: AC1–AC8.
 
-: Cursor cursor_stage_launch and Grok Build stage_launch both
+: Cursor stage_host_launch and Grok Build stage_launch both
 read essay_writer.stage_llm.stage_settings. The anti-glue line is that shared
 row. Grok Build puts it on grok --rules. Cursor puts the same rules on the
 launch settings row. No new residual.
@@ -18,7 +18,7 @@ from essay_writer.stage7 import questions_for
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings, stage_title
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.tools import DOORS
 from essay_writer.writing_basics import basics_lines
 
@@ -75,7 +75,7 @@ def test_cursor_and_grok_build_launches_carry_the_same_rules():
     for stage in STAGES:
         shared = stage_settings(stage)
         build = stage_launch(stage)
-        cursor = cursor_stage_launch(stage)
+        cursor = stage_host_launch(stage)
         assert build["settings"]["rules"] == shared["rules"]
         assert cursor["settings"]["rules"] == shared["rules"]
         assert ANTI_GLUE in _rules(build["command"])

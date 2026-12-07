@@ -10,7 +10,7 @@ from pathlib import Path
 
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.tools import DOORS
 
 REPO = Path(__file__).resolve().parents[1]
@@ -51,7 +51,7 @@ def test_case_1():
     assert sum(len(door["description"]) for door in DOORS) <= 24000
     rules = stage_settings("5")["rules"]
     assert stage_launch("5")["settings"]["rules"] == rules
-    assert cursor_stage_launch("5")["settings"]["rules"] == rules
+    assert stage_host_launch("5")["settings"]["rules"] == rules
 
 
 def test_case_2():

@@ -31,7 +31,7 @@ from essay_writer.specialists.reviewer import (
 )
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
@@ -278,7 +278,7 @@ def test_ac5_build_covered_reviewer_seat_writer_cannot_self_pass(workspace):
     )
     assert settings["fast"] is False
     grok = stage_launch("eqr")
-    cursor = cursor_stage_launch("eqr")
+    cursor = stage_host_launch("eqr")
     assert grok["source"] == cursor["source"]
     assert "the place the tool returns, in the project folder, not the stage 10 folder" in " ".join(
         grok["command"]

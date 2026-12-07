@@ -97,7 +97,7 @@ def test_mid_run_4b_start_is_notes_not_gathering(workspace, monkeypatch):
     """AC2. While stage 4b work runs, the wait is stage 4b, not 4a gathering."""
     seq = open_sequence()
     monkeypatch.setattr(
-        "essay_writer.stage_start.spawn_agent",
+        "essay_writer.stage_command.spawn_grok",
         lambda argv: {"started": True, "reason": "", "pid": 99, "command": list(argv)},
     )
     started = start_stage_mid(seq, "critical-review")

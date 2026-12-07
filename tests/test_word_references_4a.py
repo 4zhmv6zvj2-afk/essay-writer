@@ -25,7 +25,7 @@ from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 
@@ -296,7 +296,7 @@ def test_ac4_basics_4a_confirm_stage10_word_journey(workspace, monkeypatch, tmp_
     """AC4. Basics, a stubbed 4a Confirm, then real notes, then stage 10 Word references."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
     for stage in ("annotated-bibliography", "10"):
-        cursor = cursor_stage_launch(stage)
+        cursor = stage_host_launch(stage)
         build = stage_launch(stage)
         assert cursor["settings"]["fast"] is False
         assert build["settings"]["fast"] is False

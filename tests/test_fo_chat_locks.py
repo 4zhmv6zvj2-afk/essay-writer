@@ -26,7 +26,6 @@ from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_tool_description
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.stage_state import load_pointer
 
 MODULE = "RPT5001AA"
@@ -185,7 +184,6 @@ def test_ac5_suite_hooks_and_build_covered(workspace):
     assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     assert cursor_shell()["handlers"]["essay.project.delete"] is HANDLERS["essay.project.delete"]
     assert "stage_settings(" in inspect.getsource(stage_launch)
-    assert "stage_settings(" in inspect.getsource(cursor_stage_launch)
 
 
 def test_ac6_child_inherits_parent_stage2_entry_locks(workspace):

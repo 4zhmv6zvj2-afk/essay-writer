@@ -42,7 +42,7 @@ from essay_writer.specialists.writer import (
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.textutil import count_words
 
 REPO = Path(__file__).resolve().parents[1]
@@ -485,7 +485,7 @@ def test_both_shells_share_the_first_draft_save():
     Both shells read one stage 5 rule list and call the one dig and stage door.
     """
     shared = stage_launch("5")["settings"]["rules"]
-    assert shared == cursor_stage_launch("5")["settings"]["rules"]
+    assert shared == stage_host_launch("5")["settings"]["rules"]
     assert LOOKUP_RULE in shared
     assert READABLE_RULE in shared
     assert WORD_RULE in shared

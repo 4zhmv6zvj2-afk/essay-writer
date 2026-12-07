@@ -12,7 +12,7 @@ from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.reference_line import ANNOTATION_FORMAT, ANNOTATION_PARTS, ANNOTATION_SENTENCES
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.writing_basics import CHECKLISTS, basics_lines
 
 STUDENT_VOICE = prompt_sections("craft/voice.md")["student_voice"]
@@ -76,4 +76,4 @@ def test_case_1():
     for stage in ("annotated-bibliography", "5", "8"):
         rules = stage_settings(stage)["rules"]
         assert stage_launch(stage)["settings"]["rules"] == rules
-        assert cursor_stage_launch(stage)["settings"]["rules"] == rules
+        assert stage_host_launch(stage)["settings"]["rules"] == rules

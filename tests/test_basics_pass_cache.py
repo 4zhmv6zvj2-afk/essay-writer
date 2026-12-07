@@ -9,7 +9,7 @@ from essay_writer.specialists.grok_bot import basics_pass_lines, cached_approved
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import _opening_look, essay_stage
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state
 
 REPO = Path(__file__).resolve().parents[1]
@@ -159,7 +159,7 @@ def test_ac6_build_covered_shared_essay_stage():
     assert HANDLERS["essay.stage"] is essay_stage
     item = stage_settings("annotated-bibliography")
     build = stage_launch("annotated-bibliography")
-    cursor = cursor_stage_launch("annotated-bibliography")
+    cursor = stage_host_launch("annotated-bibliography")
     assert build["source"] == "essay_writer.stage_llm.stage_settings"
     assert cursor["source"] == "essay_writer.stage_llm.stage_settings"
     assert build["settings"]["rules"] == item["rules"]

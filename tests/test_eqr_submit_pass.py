@@ -36,8 +36,8 @@ from essay_writer.specialists.reviewer import (
 from essay_writer.stage_command import eqr_pass_unlock as build_unlock
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_list import final_review
-from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.stage_start import eqr_pass_unlock as cursor_unlock
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
@@ -251,7 +251,7 @@ def test_front_office_stage9_does_not_remark(workspace, monkeypatch):
 def test_cursor_and_grok_build_share_the_unlock(workspace):
     """One unlock function, and the same stage 6 review sentence."""
     seq = _ready(workspace)
-    cursor = cursor_stage_launch("eqr")
+    cursor = stage_host_launch("eqr")
     build = stage_launch("eqr")
     assert cursor["settings"]["prompt_overlay"] == build["settings"]["prompt_overlay"]
     assert (

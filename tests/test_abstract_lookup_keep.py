@@ -39,7 +39,7 @@ from essay_writer.specialists import researcher
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.textutil import count_words, word_band_from_brief_text
 
 REPO = Path(__file__).resolve().parents[1]
@@ -421,7 +421,7 @@ def test_both_shells_keep_lookup_details_or_leave_them_blank(workspace, monkeypa
     assert cursor_shell()["handlers"]["essay.search"] is essay_dig
     assert _shared_office()["handlers"]["essay.search"] is essay_dig
     assert researcher.essay_dig is essay_dig
-    assert stage_launch("5")["settings"]["rules"] == cursor_stage_launch("5")["settings"]["rules"]
+    assert stage_launch("5")["settings"]["rules"] == stage_host_launch("5")["settings"]["rules"]
     office = Path(researcher.__file__).read_text(encoding="utf-8")
     assert "There is not a second dig." in office
     _install_lookup(monkeypatch)

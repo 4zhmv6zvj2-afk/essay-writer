@@ -32,7 +32,7 @@ from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.resolvers import crossref_lookup
 from essay_writer.stage_command import stage_launch
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.textutil import reference_line
 from essay_writer.validate import essay_pack_validate
@@ -452,7 +452,7 @@ def test_build_covered_cursor_and_build_share_write_docx(workspace, monkeypatch)
     seq_final = seq_path.parent / f"{project}-10" / f"{project}-final.docx"
     assert seq_final.read_bytes() == before
     for stage in ("6", "9"):
-        cursor = cursor_stage_launch(stage)
+        cursor = stage_host_launch(stage)
         build = stage_launch(stage)
         assert cursor["settings"]["model"] == build["settings"]["model"]
         assert cursor["settings"]["fast"] is False

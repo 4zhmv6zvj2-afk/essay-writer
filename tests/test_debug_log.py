@@ -417,32 +417,13 @@ def test_mid_office_logs_start_and_done_only_when_the_process_did(workspace, mon
         return debug_log_path(sequence)
 
     monkeypatch.setattr(
-        "essay_writer.stage_start.spawn_agent",
-        lambda command: {"started": False, "reason": "agent-cli-missing", "command": command},
+        "essay_writer.stage_command.spawn_grok",
+        lambda command: {"started": False, "reason": "grok-cli-missing", "command": command},
     )
     missed = start_stage_mid(sequence, "6")
     assert missed["started"] is False
     assert not seq_log().exists()
 
-    monkeypatch.setattr(
-        "essay_writer.stage_start.spawn_agent",
-        lambda command: {
-            "started": True,
-            "reason": "",
-            "pid": os.getpid(),
-            "command": command,
-            "stdout": None,
-        },
-    )
-    started = start_stage_mid(sequence, "6")
-    assert started["started"] is True
-    text = seq_log().read_text(encoding="utf-8")
-    assert "shell=Cursor" in text
-    assert "shell_event=start" in text
-    assert "shell=Build" not in text
-    finish_mid_process(sequence)
-
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: "grok_build")
     monkeypatch.setattr(
         "essay_writer.stage_command.spawn_grok",
         lambda command: {
@@ -453,6 +434,15 @@ def test_mid_office_logs_start_and_done_only_when_the_process_did(workspace, mon
             "stdout": None,
         },
     )
+    started = start_stage_mid(sequence, "6")
+    assert started["started"] is True
+    assert started["shell"] == "grok"
+    text = seq_log().read_text(encoding="utf-8")
+    assert "shell=Build" in text
+    assert "shell_event=start" in text
+    finish_mid_process(sequence)
+
+    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: "grok_build")
     built = start_stage_mid(sequence, "8")
     assert built["started"] is True
     assert built["shell"] == "grok"

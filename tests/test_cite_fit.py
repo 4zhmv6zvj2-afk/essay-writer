@@ -24,7 +24,7 @@ from essay_writer.specialists.writer import BODY_CITE_STAGES, land_body_cites
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.textutil import prepare_word_citations, reference_line
 from essay_writer.word import word_manifest
@@ -355,7 +355,7 @@ def test_excerpt_supports_a_sentence_that_does_not_repeat_it():
 def test_ac5_build_covered_cursor_and_grok_build(workspace):
     """AC5. The stage row is shared, and fast stays off."""
     for stage in ("5", "6", "7", "8"):
-        cursor = cursor_stage_launch(stage)
+        cursor = stage_host_launch(stage)
         build = stage_launch(stage)
         assert cursor["settings"] is build["settings"] or (
             cursor["settings"]["model"] == build["settings"]["model"]

@@ -170,7 +170,6 @@ def test_ac9_mid_office_start_logs_stage_settings(workspace, monkeypatch):
         monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
         monkeypatch.delenv("ESSAY_WRITER_OPERATOR_E2E", raising=False)
         monkeypatch.setattr("essay_writer.paths.saved_setup_path", lambda: setup)
-        monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _started)
         monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
         sequence = open_sequence()
         assert debug_enabled() is False
@@ -178,7 +177,7 @@ def test_ac9_mid_office_start_logs_stage_settings(workspace, monkeypatch):
         finish_mid_process(sequence)
         build_off = start_stage_mid(sequence, "6", launch=_GROK)
         finish_mid_process(sequence)
-        assert cursor_off["started"] is True and cursor_off["shell"] == "cursor"
+        assert cursor_off["started"] is True and cursor_off["shell"] == "grok"
         assert build_off["started"] is True and build_off["shell"] == "grok"
         assert not debug_log_path().exists()
         assert not ml_events_path().exists()
@@ -188,11 +187,11 @@ def test_ac9_mid_office_start_logs_stage_settings(workspace, monkeypatch):
         cursor_on = start_stage_mid(sequence, "critical-review", launch=_CURSOR)
         reset_status()
         build_on = start_stage_mid(sequence, "6", launch=_GROK)
-        assert cursor_on["started"] is True and cursor_on["shell"] == "cursor"
+        assert cursor_on["started"] is True and cursor_on["shell"] == "grok"
         assert build_on["started"] is True and build_on["shell"] == "grok"
         starts = [row for row in _rows(sequence) if row.get("shell_event") == "start"]
         assert [(row["shell"], row["stage"]) for row in starts] == [
-            ("Cursor", "critical-review"),
+            ("Build", "critical-review"),
             ("Build", "6"),
         ]
         _assert_launch_fields(starts[0], "critical-review", sequence)

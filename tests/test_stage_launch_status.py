@@ -5,7 +5,7 @@ that research. Status stays plain English and does not skip Confirm.
 """
 
 import pytest
-from helpers import ESSAY, open_sequence, picked, stage_command
+from helpers import ESSAY, open_sequence, picked
 
 from essay_writer.build_status import (
     _BANNED,
@@ -22,14 +22,11 @@ from essay_writer.server import HANDLERS, REVIEW_HANDLERS
 from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import cursor_shell, front_office, front_office_call
 from essay_writer.specialists import researcher
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_command import spawn_grok, stage_launch
 from essay_writer.stage_list import advances_without_confirm, stage_uses_confirm_card
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_start import (
-    REMOTE_CLOUD_BANNED,
-    cursor_stage_launch,
-    spawn_agent,
     stage_host_launch,
     start_4a_research,
 )
@@ -80,26 +77,47 @@ def _unavailable_spawn(command):
     return {"started": False, "reason": "", "command": list(command)}
 
 
-_REMOTE_COMMANDS = (
+_DISALLOWED_COMMANDS = (
     ["cloud-agent"],
-    ["cloud-agent", "--model", "grok-4.7-high"],
+    ["cloud", "--model", "grok-4.7", "--effort", "high", "--rules", "Apply.", "--no-memory"],
+    ["agent", "--model", "grok-4.7-high", "--no-memory"],
     ["agent", "--cloud"],
-    ["agent", "--remote"],
-    ["agent", "--cloud-agent"],
-    ["agent", "https://cursor.com/agents/bc-1"],
-    ["agent", "--model", "grok-4.7-high", "https://cursor.com/agents/bc-1"],
+    [
+        "grok",
+        "--worktree",
+        "--model",
+        "grok-4.7",
+        "--effort",
+        "high",
+        "--rules",
+        "Apply.",
+        "--no-memory",
+    ],
+    ["grok", "--cloud"],
+    ["grok", "--remote"],
+    ["grok", "--model", "grok-4.7", "--effort", "high", "--rules", "Apply."],
+    [
+        "grok",
+        "--model",
+        "grok-4.7",
+        "--effort",
+        "high",
+        "--rules",
+        "Apply.",
+        "https://cursor.com/agents/bc-1",
+    ],
 )
 
 
-def test_stage_4a_launches_cursor_cli_not_the_front_office(workspace, monkeypatch):
-    """Local agent only. Remote and cloud agents are refused."""
+def test_stage_4a_launches_grok_build_not_the_front_office(workspace, monkeypatch):
+    """Only the local Grok Build command starts, even when Cursor is stored."""
     seen: list[list[str]] = []
 
     def fake_spawn(command):
         seen.append(list(command))
         return {"started": True, "reason": "", "pid": 7, "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", fake_spawn)
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", fake_spawn)
     seq = open_sequence()
     look = "The task is a short report."
     _save_through(seq, look, ("1", "2", "3"))
@@ -107,21 +125,20 @@ def test_stage_4a_launches_cursor_cli_not_the_front_office(workspace, monkeypatc
     draft = essay_stage(seq, "annotated-bibliography", "preview", look)
     assert draft["ok"] is True, draft
     research = draft["mid_office_launch"]["research"]
-    cursor_4a = stage_command(["agent", "--model", "grok-4.7-high"], "cursor")
-    assert research["runner"] == "cursor-cli"
-    assert research["command"] == cursor_4a
-    assert research["command"] == cursor_stage_launch("annotated-bibliography")["command"]
+    grok_4a = stage_launch("annotated-bibliography")["command"]
+    assert research["runner"] == "grok-build"
+    assert research["command"] == grok_4a
     assert research["command"] == stage_host_launch("annotated-bibliography")["command"]
-    assert research["command"][0] == "agent"
+    assert research["command"][0] == "grok"
+    assert research["command"][-1] == "--no-memory"
     assert "url" not in research
-    assert "http" not in " ".join(research["command"])
     assert "cursor.com" not in " ".join(research["command"])
     launch_command = draft["mid_office_launch"]["command"]
-    assert launch_command == cursor_4a
+    assert launch_command == grok_4a
     assert "url" not in draft["mid_office_launch"]
     assert "cursor.com/agents" not in " ".join(launch_command)
     assert research["heartbeat_seconds"] == HEARTBEAT_SECONDS
-    assert seen == [cursor_4a]
+    assert seen == [grok_4a]
     assert draft["card"]["kind"] == "confirm"
     spoken = front_office_call(
         "essay.stage",
@@ -130,10 +147,10 @@ def test_stage_4a_launches_cursor_cli_not_the_front_office(workspace, monkeypatc
     assert spoken["ok"] is True, spoken
     assert "mid_office_launch" not in spoken
     assert spoken["card"]["kind"] == "confirm"
-    for command in _REMOTE_COMMANDS:
-        refused = spawn_agent(command)
+    for command in _DISALLOWED_COMMANDS:
+        refused = spawn_grok(command)
         assert refused["started"] is False
-        assert refused["reason"] == REMOTE_CLOUD_BANNED
+        assert refused["reason"] == "not-grok-build"
     kept = start_4a_research(
         seq,
         launch={
@@ -141,23 +158,22 @@ def test_stage_4a_launches_cursor_cli_not_the_front_office(workspace, monkeypatc
             "settings": stage_settings("annotated-bibliography"),
         },
     )
-    assert kept["command"] == cursor_4a
-    assert kept["reason"] != REMOTE_CLOUD_BANNED
+    assert kept["command"] == grok_4a
+    assert kept["runner"] == "grok-build"
     assert "url" not in kept
     assert "cursor.com" not in " ".join(kept["command"])
 
-    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", spawn_agent)
-    monkeypatch.setattr("essay_writer.setup.cursor_cli_binary", lambda: None)
-    missing = spawn_agent(["agent", "--model", "grok-4.7-high"])
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", spawn_grok)
+    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: None)
+    missing = spawn_grok(grok_4a)
     assert missing["started"] is False
-    assert missing["reason"] == "agent-cli-missing"
+    assert missing["reason"] == "grok-cli-missing"
 
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     host = stage_host_launch("annotated-bibliography")
-    assert host["command"][0] == "grok"
+    assert host["command"] == grok_4a
     monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _unavailable_spawn)
     switched = start_4a_research(seq)
-    assert switched["command"][0] == "grok"
     assert switched["command"] == host["command"]
     assert switched["runner"] == "grok-build"
     assert switched["started"] is False
@@ -170,16 +186,16 @@ def test_stage_4a_launches_cursor_cli_not_the_front_office(workspace, monkeypatc
         launched.append(list(argv))
         return _Proc(), None
 
-    monkeypatch.setattr("essay_writer.setup.cursor_cli_binary", lambda: "/bin/agent")
-    started = spawn_agent(["agent", "--model", "grok-4.7-high"], launch=fake_launch)
+    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: "/bin/grok")
+    started = spawn_grok(grok_4a, launch=fake_launch)
     assert started["started"] is True
     assert started["pid"] == 4242
-    assert launched == [["/bin/agent", "--model", "grok-4.7-high"]]
-    for command in _REMOTE_COMMANDS:
-        refused = spawn_agent(command, launch=fake_launch)
+    assert launched == [["/bin/grok", *grok_4a[1:]]]
+    for command in _DISALLOWED_COMMANDS:
+        refused = spawn_grok(command, launch=fake_launch)
         assert refused["started"] is False
-        assert refused["reason"] == REMOTE_CLOUD_BANNED
-    assert launched == [["/bin/agent", "--model", "grok-4.7-high"]]
+        assert refused["reason"] == "not-grok-build"
+    assert launched == [["/bin/grok", *grok_4a[1:]]]
 
 
 def test_essay_dig_stays_the_shared_handler(workspace, monkeypatch):
@@ -206,7 +222,7 @@ def test_essay_dig_stays_the_shared_handler(workspace, monkeypatch):
     )
     assert draft["ok"] is True, draft
     assert calls["n"] == 0
-    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _unavailable_spawn)
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _unavailable_spawn)
     start_4a_research(seq)
     assert calls["n"] == 0
 
@@ -217,7 +233,7 @@ def test_ac3_same_run_posts_start_milestone_and_heartbeat(workspace, monkeypatch
     def _started(command):
         return {"started": True, "reason": "", "pid": 11, "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _started)
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
     clock = {"t": 0.0}
     monkeypatch.setattr("essay_writer.build_status._now", lambda: clock["t"])
     seq = open_sequence()
@@ -250,7 +266,7 @@ def test_ac3_same_run_posts_start_milestone_and_heartbeat(workspace, monkeypatch
     assert beat == [heartbeat_sentence("annotating", "your report")]
     assert "still working" in beat[0]
     _plain(beat[0])
-    assert run["runner"] == "cursor-cli"
+    assert run["runner"] == "grok-build"
 
 
 def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
@@ -261,7 +277,7 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
         calls.append(list(command))
         return {"started": True, "reason": "", "pid": 11, "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", fake_spawn)
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", fake_spawn)
     seq = open_sequence()
     brief = workspace / "Essay-writer" / ESSAY / "brief.md"
     brief.parent.mkdir(parents=True, exist_ok=True)
@@ -280,8 +296,8 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
     assert seeded["status"] == [start_sentence("gathering", "your report")]
     for line in seeded["status"]:
         _plain(line)
-    cursor_4a = stage_command(["agent", "--model", "grok-4.7-high"], "cursor")
-    assert calls == [cursor_4a]
+    grok_4a = stage_launch("annotated-bibliography")["command"]
+    assert calls == [grok_4a]
     assert load_pointer(seq)["current"] == "annotated-bibliography"
     draft = front_office_call(
         "essay.stage",
@@ -294,7 +310,7 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
     assert draft["basics_pass"][2] == f"Question: {QUESTION}"
     assert "mid_office_launch" not in draft
     assert draft.get("kind") != "watch"
-    assert len(calls) == 2 and all(entry == cursor_4a for entry in calls)
+    assert len(calls) == 2 and all(entry == grok_4a for entry in calls)
     assert "annotated-bibliography" not in load_pointer(seq)["saved"]
     typed = front_office_call(
         "essay.stage",
@@ -326,26 +342,22 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
     assert held.get("advanced") is False
     assert held.get("stored") is not True
     assert load_pointer(seq)["current"] == "annotated-bibliography"
-    assert len(calls) == 2 and all(entry == cursor_4a for entry in calls)
+    assert len(calls) == 2 and all(entry == grok_4a for entry in calls)
 
 
 def test_ac5_build_covered_shared_handlers_and_stage_settings(monkeypatch):
-    """Cursor and Grok Build share HANDLERS and the stage 4a settings row."""
+    """Cursor and Grok Build share HANDLERS and the single Grok Build command."""
     item = stage_settings("annotated-bibliography")
-    cursor = cursor_stage_launch("annotated-bibliography")
     grok = stage_launch("annotated-bibliography")
-    assert cursor["settings"] == item
     assert grok["settings"] == item
-    assert cursor["settings"]["rules"] == grok["settings"]["rules"]
-    assert cursor["settings"]["model"] == grok["settings"]["model"] == "grok-4.7"
-    assert cursor["settings"]["reasoning"] == grok["settings"]["reasoning"] == "high"
+    assert grok["settings"]["model"] == "grok-4.7"
+    assert grok["settings"]["reasoning"] == "high"
     assert stage_host_launch("annotated-bibliography")["settings"] == item
-    assert stage_host_launch("annotated-bibliography")["command"] == cursor["command"]
+    assert stage_host_launch("annotated-bibliography")["command"] == grok["command"]
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     hosted = stage_host_launch("annotated-bibliography")
-    assert hosted["command"][0] == "grok"
+    assert hosted["command"] == grok["command"]
     assert hosted["settings"] == item
-    assert cursor_stage_launch("annotated-bibliography")["settings"] == item
     assert front_office()["handlers"] is HANDLERS
     assert cursor_shell()["handlers"] is HANDLERS
     assert HANDLERS["essay.search"] is essay_dig

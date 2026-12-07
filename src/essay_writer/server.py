@@ -361,18 +361,6 @@ def main(argv: list[str] | None = None) -> None:
         json.dump(payload, sys.stdout, indent=2)
         sys.stdout.write("\n")
         return
-    if args[:1] == ["--cursor-stage-launch"]:
-        if len(args) != 2:
-            raise SystemExit("usage: essay-writer --cursor-stage-launch STAGE")
-        from essay_writer.stage_start import cursor_stage_launch
-
-        try:
-            payload = cursor_stage_launch(args[1])
-        except KeyError:
-            raise SystemExit(f"unknown stage {args[1]}") from None
-        json.dump(payload, sys.stdout, indent=2)
-        sys.stdout.write("\n")
-        return
     if args[:1] == ["--read-photo"]:
         if len(args) != 2:
             raise SystemExit("usage: essay-writer --read-photo PATH")
@@ -389,7 +377,6 @@ def main(argv: list[str] | None = None) -> None:
             "usage: essay-writer [--health | --check-update | --update [--force] | "
             "--debug-export | --debug-tail [SEQUENCE] | --support-bundle | "
             "--reviewer | --stage-launch STAGE | "
-            "--cursor-stage-launch STAGE | "
             "--read-photo PATH | --install-upload ZIP [--upload-sha256 SHA256] [--no-reviewer] "
             "[--install-grok] [--grok-sha256 SHA256] | "
             "--attach-mcp [--no-reviewer] [--install-grok] [--grok-sha256 SHA256] | "

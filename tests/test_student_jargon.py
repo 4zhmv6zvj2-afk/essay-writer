@@ -22,10 +22,13 @@ from essay_writer import (
     reference_line,
     review,
     server,
+    setup,
     shells,
+    stage_command,
     stage_llm,
     stage_notes,
     stage_run,
+    stage_start,
     student_voice,
     tools,
     user_place,
@@ -631,11 +634,11 @@ def test_essay_bot_name_and_student_chat_words() -> None:
 
     stage6_overlay = stage_llm.stage_settings("6")["prompt_overlay"]
     assert (
-        "In the chat, the place is the chat, or a folder the student already named."
-        in stage6_overlay
+        "When the student has not named a folder, the place is the chat. "
+        "When they have named a folder, the place is that folder." in stage6_overlay
     )
     assert "Grok Bot chat delivery" not in stage6_overlay
-    assert "Essay Bot reads the stage 6 draft" in stage_llm.stage_settings("7")["rules"]
+    assert "The chat reads the stage 6 draft" in stage_llm.stage_settings("7")["rules"]
     assert "Essay Bot may relay your verdict to the user." in review.REVIEW_INSTRUCTIONS
 
     assert "Grok Bot" not in student_voice.for_word("Grok Bot and Essay Bot wrote this.")
@@ -670,3 +673,106 @@ def test_essay_bot_name_and_student_chat_words() -> None:
     assert "Grok Bot computer" in readme
     assert "your Grok Bot" in readme
     assert "this Grok Bot" in readme
+
+
+def test_one_grok_build_launch_and_review_notes(monkeypatch) -> None:
+    """Single Grok Build launch, --no-memory always present, and Essay Bot PR review notes fixed."""
+    assert user_place.CHAT_PLACE == "the chat"
+    assert student_voice._CHAT_PLACE == "the chat"
+
+    place_sentence = (
+        "When the student has not named a folder, the place is the chat. "
+        "When they have named a folder, the place is that folder."
+    )
+    stage6_overlay = stage_llm.stage_settings("6")["prompt_overlay"]
+    assert place_sentence in stage6_overlay
+    assert "In the chat, the place is the chat" not in stage6_overlay
+
+    briefing_text = (PACKAGE / "prompts" / "chat" / "briefing.md").read_text(encoding="utf-8")
+    assert "mid-office" not in briefing_text.casefold()
+    assert "While Grok Build is doing the file work, {{status:body}}" in briefing_text
+    assert "While Grok Build is doing the file work, " in server.INSTRUCTIONS
+    assert "and on any other mid-office path" not in server.INSTRUCTIONS
+
+    stage7_rules = stage_llm.stage_settings("7")["rules"]
+    assert (
+        "The chat reads the stage 6 draft, asks questions, then edits from those answers."
+        in stage7_rules
+    )
+    assert "Grok Build does heavy file work only." in stage7_rules
+    assert "Cursor does heavy file work only" not in stage7_rules
+
+    for note in sorted((REPO / "tests" / "fixtures").rglob("tracking/*.md")):
+        assert "Grok Bot chat delivery" not in note.read_text(encoding="utf-8"), note
+    run_notes = sorted((REPO / "tests" / "fixtures" / "runs").rglob("tracking/*.md"))
+    assert len(run_notes) == 19
+    for note in run_notes:
+        assert place_sentence in note.read_text(encoding="utf-8"), note
+
+    stage10_skill = (
+        REPO / ".cursor" / "skills" / "verify-essay-writer" / "features" / "stage-10-word.md"
+    ).read_text(encoding="utf-8")
+    assert "--cursor-stage-launch" not in stage10_skill
+
+    for removed in ("cursor_model_id", "cursor_stage_launch", "spawn_agent"):
+        assert not hasattr(stage_start, removed), removed
+
+    monkeypatch.setattr(setup, "persisted_shell", lambda: setup.SHELL_CURSOR)
+    expected = stage_command.stage_launch("annotated-bibliography")
+    assert stage_start.stage_host_launch("annotated-bibliography")["command"] == expected["command"]
+    cmd = expected["command"]
+    assert len(cmd) == 8
+    assert cmd[0] == "grok"
+    assert cmd[1] == "--model"
+    assert cmd[3] == "--effort"
+    assert cmd[5] == "--rules"
+    assert cmd[7] == "--no-memory"
+
+    def _forbid(_argv: list[str]) -> tuple[object, object]:
+        raise AssertionError("disallowed command started")
+
+    for bad in (
+        ["cloud", "--model", "grok-4.7", "--effort", "high", "--rules", "Apply.", "--no-memory"],
+        ["agent", "--model", "grok-4.7-high", "--no-memory"],
+        [
+            "grok",
+            "--worktree",
+            "--model",
+            "grok-4.7",
+            "--effort",
+            "high",
+            "--rules",
+            "Apply.",
+            "--no-memory",
+        ],
+        [
+            "grok",
+            "--model",
+            "grok-4.7",
+            "--effort",
+            "high",
+            "--rules",
+            "Apply.",
+            "--worktree",
+            "--no-memory",
+        ],
+        ["grok", "--model", "grok-4.7", "--effort", "high", "--rules", "Apply."],
+        ["grok", "--model", "grok-4.7", "--effort", "high", "--no-memory"],
+        [
+            "grok",
+            "--cloud",
+            "--model",
+            "grok-4.7",
+            "--effort",
+            "high",
+            "--rules",
+            "Apply.",
+            "--no-memory",
+        ],
+    ):
+        refused = stage_command.spawn_grok(bad, launch=_forbid)
+        assert refused["started"] is False, bad
+
+    with pytest.raises(SystemExit) as caught:
+        server.main(["--cursor-stage-launch", "critical-review"])
+    assert "usage:" in str(caught.value)

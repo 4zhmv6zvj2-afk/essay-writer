@@ -34,18 +34,14 @@ from essay_writer.stage_command import report_phase as build_report_phase
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_tool_description
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import (
-    cursor_stage_launch,
-    report_phase,
-    stage_host_launch,
-)
+from essay_writer.stage_start import report_phase, stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.writing_basics import STAGE_ORDER
 
 REPO = Path(__file__).resolve().parents[1]
 LOOK = "Kept."
 DRAFT_SENTENCE = "The firm cut emissions in 2024."
-MID_BUILD_STATUS_SHA = "421ccba925615ea362297aa19fe9d06b05ff5bc7f826db76a10a4c018f9218b4"
+MID_BUILD_STATUS_SHA = "26c70f41695250daf77c5072728aa70e6d6ab73b8aed442d71d02e732968d4fd"
 TIP_SHEET_SHA = "fc436c203ae808d982ace75635f480e15313e273cc215812bf3cf3f0a6e7f090"
 
 
@@ -270,7 +266,6 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
     def _unavailable(command):
         return {"started": False, "reason": "", "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _unavailable)
     monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _unavailable)
     reset_status()
     assert MID_BUILD_STATUS_ID == "mid-build-status"
@@ -318,11 +313,11 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
 
     for stage in ("annotated-bibliography", "critical-review", "5"):
         assert launch_status(stage)
-        assert cursor_stage_launch(stage)["status"] == launch_status(stage)
+        assert stage_host_launch(stage)["status"] == launch_status(stage)
         assert stage_launch(stage)["status"] == launch_status(stage)
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_CURSOR)
     cursor_launch = stage_host_launch("critical-review")
-    assert cursor_launch["command"][0] == "agent"
+    assert cursor_launch["command"][0] == "grok"
     assert cursor_launch["status"] == launch_status("critical-review")
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     build_launch = stage_host_launch("critical-review")
@@ -330,7 +325,7 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
     assert build_launch["status"] == launch_status("critical-review")
     for stage in ("1", "2", "3", "6", "7"):
         assert launch_status(stage) == []
-        assert "status" not in cursor_stage_launch(stage)
+        assert "status" not in stage_host_launch(stage)
         assert "status" not in stage_launch(stage)
 
     clock = {"t": 0.0}

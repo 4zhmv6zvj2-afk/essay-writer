@@ -13,7 +13,7 @@ from essay_writer.stage_llm import (
     eqr_llm_note,
     stage_settings,
 )
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -58,7 +58,7 @@ def test_docs_say_every_stage_context_is_256000():
 def test_build_covered_cursor_and_grok_show_256000_for_4b():
     """AC10d. Cursor and Grok Build read the same 4b row."""
     item = stage_settings("critical-review")
-    cursor = cursor_stage_launch("critical-review")
+    cursor = stage_host_launch("critical-review")
     built = stage_launch("critical-review")
     assert cursor["settings"] == item
     assert built["settings"] == item
@@ -67,9 +67,6 @@ def test_build_covered_cursor_and_grok_show_256000_for_4b():
     rules = built["command"][built["command"].index("--rules") + 1]
     assert "Context window 256000" in rules
     assert "500000" not in rules
-    assert "256000" not in cursor["command"]
-    assert "500000" not in cursor["command"]
-    assert "stage_settings(" in inspect.getsource(cursor_stage_launch)
     assert "stage_settings(" in inspect.getsource(stage_launch)
     assert "def stage_settings" not in Path(stage_command.__file__).read_text(encoding="utf-8")
     assert "def stage_settings" not in Path(stage_start.__file__).read_text(encoding="utf-8")

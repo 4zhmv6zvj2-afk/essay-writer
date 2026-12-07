@@ -1,6 +1,6 @@
 """Human-voice craft on the shared stage row. Stable ids: AC1–AC5.
 
-: Cursor cursor_stage_launch and Grok Build stage_launch both
+: Cursor stage_host_launch and Grok Build stage_launch both
 read essay_writer.stage_llm.stage_settings. The eight craft rules, the
 thickened anti-glue and voice limits, the stage 8 tone line, and the
 reviewer's stock-line note are that shared row. Prompt text only. No similarity or
@@ -21,7 +21,7 @@ from essay_writer.specialists.reviewer import (
 from essay_writer.stage7 import questions_for
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 
 _CRAFT = prompt_sections("craft/voice.md")
 ANTI_GLUE = _CRAFT["anti_glue"]
@@ -188,7 +188,7 @@ def test_ac5_build_covered_cursor_and_grok_read_the_same_row():
     for stage in STAGES:
         shared = stage_settings(stage)
         build = stage_launch(stage)
-        cursor = cursor_stage_launch(stage)
+        cursor = stage_host_launch(stage)
         assert build["settings"]["rules"] == shared["rules"]
         assert cursor["settings"]["rules"] == shared["rules"]
         assert build["settings"]["prompt_overlay"] == shared["prompt_overlay"]
@@ -204,10 +204,10 @@ def test_ac5_build_covered_cursor_and_grok_read_the_same_row():
         shared = stage_settings(stage)["rules"]
         assert CRAFT_REFUSAL in shared
         assert CRAFT_REFUSAL in _rules(stage_launch(stage)["command"])
-        assert CRAFT_REFUSAL in cursor_stage_launch(stage)["settings"]["rules"]
+        assert CRAFT_REFUSAL in stage_host_launch(stage)["settings"]["rules"]
     review = stage_settings("eqr")["rules"]
     build = stage_launch("eqr")
-    cursor = cursor_stage_launch("eqr")
+    cursor = stage_host_launch("eqr")
     assert STOCK_NOTE in review
     assert build["settings"]["rules"] == review
     assert cursor["settings"]["rules"] == review
