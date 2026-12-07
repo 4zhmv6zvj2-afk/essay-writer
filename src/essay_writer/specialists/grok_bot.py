@@ -314,7 +314,7 @@ def confirm_line(stage: str, genre: str | None, *, revisit: bool = False) -> str
 
     if revisit and stage == "2":
         return (
-            "Confirm to save this lock, then save the plan "
+            "Confirm to save this kept decision, then save the plan "
             f"(**{stage_title('3', genre)}**) before the first draft."
         )
     if revisit and stage == "3":

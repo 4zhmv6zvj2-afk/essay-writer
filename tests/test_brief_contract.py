@@ -310,7 +310,7 @@ def test_ac_nt1_brief_record_stages_and_unnamed(workspace, monkeypatch):
         assert opened["title_page"]["name"] == "forbidden"
         assert opened["findings_opening"] == FINDINGS_NONE
         assert stage_settings("2", "fieldnote")["prompt_overlay"] == MAPPED_TYPE_OVERLAY
-        assert stage_title("2", "fieldnote") == "Establish the lock"
+        assert stage_title("2", "fieldnote") == "Establish the kept decision"
         assert "An essay thesis answers" not in stage_settings("2", "fieldnote")["rules"]
         followed = section_plan_for(field)
         assert [row["name"] for row in followed["sections"]] == list(TITLES)

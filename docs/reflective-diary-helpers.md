@@ -32,7 +32,7 @@ A logbook, a reflective note, an essay diary, a peer review, or a self-assessmen
 
 Two notes sit behind the job. They describe how reflection is written. They do not set the assignment’s headings, word bands, or mark table. The brief and the mark scheme prevail when they conflict with either note.
 
-Academic skills, Reflective writing, is light background. Reflection blends description (what, when, who), analysis (how, why, what if), evaluation (how effective, and why), and a personal voice. It makes meaning from study. It is not a standard essay, not a pure recount, and not a bare right-or-wrong judgement. First person is acceptable when the brief allows it. When the brief is silent, first person is acceptable, and the student can change that before the lock. When the brief forbids it, the brief wins. Other names on that page are a reminder that the forms vary. They are not extra types in this app.
+Academic skills, Reflective writing, is light background. Reflection blends description (what, when, who), analysis (how, why, what if), evaluation (how effective, and why), and a personal voice. It makes meaning from study. It is not a standard essay, not a pure recount, and not a bare right-or-wrong judgement. First person is acceptable when the brief allows it. When the brief is silent, first person is acceptable, and the student can change that before the kept decision. When the brief forbids it, the brief wins. Other names on that page are a reminder that the forms vary. They are not extra types in this app.
 
 University of Sydney Learning Centre, *Reflective Writing* (2019), is the same kind of background. At university, reflection links practice, a decision, or a learning event to theory. Three levels are enough to know: descriptive, analytical, and critical. A descriptive recount is the foundation and is usually too thin for a marked assignment. Marked reflection is analytical or critical: some distance from the event, another reading of it, a link to theory, and a willingness to question the writer’s own action. As the entry moves from the event to that judgement, the language moves from what was felt to a reasoned opinion.
 
@@ -78,15 +78,15 @@ When the mark table lives only in the brief, the copy used for scoring is `marki
 
 ### 2. Establish the entries
 
-An essay locks a thesis. A report locks purpose and scope. A diary locks the entries.
+An essay's kept decision is the thesis. A report's kept decision is purpose and scope. A diary has no purpose-and-scope kept decision; its kept decision is the entries the brief names.
 
-For each entry the brief names, the lock records the decision or the learning event, the other option or the tension if there is one, and why this is the event to write about. It records what the writer did at the time and what they would do with what they now know, when that is part of the brief. It names the line of learning from the first entry to the last when the brief or the top band asks for learning across the entries.
+For each entry the brief names, the kept decision records the decision or the learning event, the other option or the tension if there is one, and why this is the event to write about. It records what the writer did at the time and what they would do with what they now know, when that is part of the brief. It names the line of learning from the first entry to the last when the brief or the top band asks for learning across the entries.
 
 There is no single sentence that the whole diary has to prove.
 
-Record an initial response, then a narrower lock. The lock is still descriptive enough to see what happened, who was involved, and under what conditions. Feeling can be named. The lock is not saved as a feelings diary. The analysis belongs to the plan and the draft.
+Record an initial response, then a narrower kept decision. The kept decision is still descriptive enough to see what happened, who was involved, and under what conditions. Feeling can be named. The kept decision is not saved as a feelings diary. The analysis belongs to the plan and the draft.
 
-Approve the save before the lock.
+Approve the save before the kept decision.
 
 ### 3. Write a diary plan
 

@@ -146,8 +146,8 @@ def test_build_launch_carries_the_checklist_walk_and_the_plan_revisit():
         assert "central theme" in rules
         assert "A report has no thesis." in rules or "no thesis" in rules.casefold()
     stage_two = _rules(stage_launch("2")["command"])
-    assert "An essay locks a thesis." in stage_two
-    assert "A report locks purpose and scope." in stage_two
+    assert "An essay's kept decision is the thesis." in stage_two
+    assert "A report's kept decision is purpose and scope." in stage_two
     assert CHECKLIST_WALK not in _rules(stage_launch("eqr")["command"])
 
 
@@ -280,6 +280,7 @@ def test_each_stage_confirm_saves_the_final_look_then_the_next_stage(workspace):
         if stage == "2":
             assert draft["stage_title"] == "Establish purpose and scope"
             assert "locked thesis" not in item["prompt_overlay"]
+            assert "kept thesis" not in item["prompt_overlay"]
             assert "purpose and scope" in item["prompt_overlay"]
             assert "A report has no thesis." in item["prompt_overlay"]
             assert item["rules"].startswith(
@@ -324,19 +325,20 @@ def test_shared_overlay_walks_the_checklist_and_names_both_genres():
     assert shared_two.startswith(CHECKLIST_WALK)
     assert "Do not paste the rest of the Basics checklist into the chat." in shared_two
     assert "Stage 1 limiting conditions" in shared_two
-    assert "An essay locks a thesis." in shared_two
-    assert "A report locks purpose and scope." in shared_two
+    assert "An essay's kept decision is the thesis." in shared_two
+    assert "A report's kept decision is purpose and scope." in shared_two
     assert "central theme" in shared_three
     report_two = stage_settings("2", "report")["prompt_overlay"]
     report_three = stage_settings("3", "report")["prompt_overlay"]
     assert "locked thesis" not in report_two
+    assert "kept thesis" not in report_two
     assert "purpose and scope" in report_two
     assert "A report has no thesis." in report_two
     assert "central theme" in report_three
     assert "holds the thesis" not in report_three
     essay_two = stage_settings("2", "essay")["prompt_overlay"]
     essay_three = stage_settings("3", "essay")["prompt_overlay"]
-    assert "locked thesis" in essay_two
+    assert "kept thesis" in essay_two
     assert stage_title("2", "essay") == "Establish a thesis"
     assert "central theme" not in essay_three
     assert stage_title("3", "essay") == "Write an essay plan"
@@ -361,7 +363,7 @@ def test_essay_sequence_keeps_the_thesis_label(workspace):
         "The thesis is that chokepoints constrain the corridor.",
     )
     assert stage_two["stage_title"] == "Establish a thesis"
-    assert "locked thesis" in stage_two["rules"]
+    assert "kept thesis" in stage_two["rules"]
     assert "Establish purpose and scope" not in stage_two["stage_title"]
     essay_stage(
         seq,
@@ -407,6 +409,7 @@ def test_post_research_revisit_is_on_the_overlay_and_the_door():
         assert "central theme" in report
         assert "A report has no thesis." in report
         assert "locked thesis" not in report
+        assert "kept thesis" not in report
         essay = stage_settings(stage, "essay")["prompt_overlay"]
         assert "Revisit the thesis only if the research breaks it." in essay
         assert "central theme" not in essay

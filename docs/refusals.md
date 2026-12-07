@@ -168,7 +168,7 @@ The where column is a file name. The test owns the codes.
 | stage | (built at the tool) | refuse | The reason sentence names the next step. | stage_run.py |
 | stage | The last stage is already saved. This tool does not submit. | refuse | The reason sentence names the next step. | stage_run.py |
 | stage | Save the plan note first. The first draft waits until that save. | refuse | The reason sentence names the next step. | stage_run.py |
-| stage | Save the plan again before the first draft. The earlier lock changed. | refuse | The reason sentence names the next step. | stage_run.py |
+| stage | Save the plan again before the first draft. The earlier kept decision changed. | refuse | The reason sentence names the next step. | stage_run.py |
 | word | (built at the tool) | refuse | The reason sentence names the next step. | stage_run.py |
 | misses | (built at the tool) | refuse | The reason sentence names the next step. | stage_run.py |
 | lock-choice | The inherited lock is empty. Revise instead. | refuse | The reason sentence names the next step. | stage_run.py |

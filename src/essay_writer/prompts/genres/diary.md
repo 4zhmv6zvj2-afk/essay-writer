@@ -3,13 +3,13 @@
 - How to score high is the top column the mark table prints. If that column cannot be read, leave the gap empty. Do not invent a band name.
 
 ## 2
-- A diary has no thesis. There is no purpose-and-scope lock. Lock the entries the brief names.
+- A diary has no thesis. There is no purpose-and-scope kept decision; its kept decision is the entries the brief names.
 - For each entry, record the decision or the learning event, the other option or the tension when there is one, and why this is the event to write about.
 - Record what was done at the time and what would be done with what is known now, when the brief asks for that.
 - Name the line of learning from the first entry to the last when the brief or the top band asks for learning across the entries.
 - There is no single sentence the whole diary has to prove.
-- Narrow the initial response to the lock. A mind map is not a required step.
-- The lock is descriptive enough to see what happened, who was involved, and under what conditions. Feeling can be named. The lock is not a feelings diary.
+- Narrow the initial response to the kept decision. A mind map is not a required step.
+- The kept decision is descriptive enough to see what happened, who was involved, and under what conditions. Feeling can be named. The kept decision is not a feelings diary.
 
 ## 3
 - One part for each entry the brief names, in the brief's order.
