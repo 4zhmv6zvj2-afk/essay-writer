@@ -34,7 +34,7 @@ from essay_writer.search import (
 )
 from essay_writer.server import HANDLERS, INSTRUCTIONS, build_review_server, tool_names
 from essay_writer.setup import SETUP_PROMPT, essay_setup
-from essay_writer.shells import cursor_shell, front_office
+from essay_writer.shells import front_office
 from essay_writer.state import load_state
 from essay_writer.tools import DOORS
 from essay_writer.validate import essay_pack_validate
@@ -225,19 +225,16 @@ def test_key_present_turns_consensus_on_for_dig(workspace, monkeypatch):
     monkeypatch.delenv("ESSAY_WRITER_CONSENSUS", raising=False)
     monkeypatch.setenv("CONSENSUS_API_KEY", "key-not-echoed")
     draft = essay_dig(seq, "chokepoints", "preview")
-    via_cursor = cursor_shell()["handlers"]["essay.search"](seq, "chokepoints", "preview")
     via_bot = front_office()["handlers"]["essay.search"](seq, "chokepoints", "preview")
     assert HANDLERS["essay.search"] is essay_dig
-    assert cursor_shell()["handlers"]["essay.search"] is essay_dig
     assert front_office()["handlers"]["essay.search"] is essay_dig
     assert draft["wrote"] is False
-    assert via_cursor["wrote"] is False
     assert via_bot["wrote"] is False
     assert draft["consensus"]["enabled"] is True
     assert draft["consensus"]["key_present"] is True
     assert draft["consensus"]["switch"] == "unset"
     assert "Consensus is on for dig" in draft["consensus"]["remind"]
-    assert draft["card"]["consensus"]["hits"] == via_cursor["card"]["consensus"]["hits"]
+    assert draft["card"]["consensus"]["hits"] == via_bot["card"]["consensus"]["hits"]
     assert draft["card"]["openalex"]["hits"] == via_bot["card"]["openalex"]["hits"]
     assert draft["card"]["consensus"]["hits"][0]["title"] == "Returned by Consensus"
     assert draft["invent_forbid"] is True
@@ -262,8 +259,8 @@ def test_key_present_turns_consensus_on_for_dig(workspace, monkeypatch):
     assert health["consensus"]["enabled"] is True
     assert "Consensus is on for dig" in health["consensus"]["remind"]
     assert "key-not-echoed" not in json.dumps(health)
-    # Three drafts call Consensus. Confirm reuses the stored card.
-    assert calls["consensus"] == 3
+    # Two drafts call Consensus. Confirm reuses the stored card.
+    assert calls["consensus"] == 2
 
 
 def test_missing_key_leaves_consensus_off_for_dig(workspace, monkeypatch):

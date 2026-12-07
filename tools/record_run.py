@@ -782,7 +782,9 @@ def find_grok(home: Path) -> Path:
     for candidate in candidates:
         if candidate.is_file() and candidate.name == "grok" and not _cursor_path(candidate):
             return candidate.resolve()
-    raise SystemExit("The grok program was not found. This script does not use the Cursor host.")
+    raise SystemExit(
+        "The grok program was not found. Install Grok Build before running this script."
+    )
 
 
 def has_saved_memory(home: Path) -> bool:

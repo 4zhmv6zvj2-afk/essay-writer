@@ -1,6 +1,6 @@
 """Known paths for the research stages.
 
-Mid-office Cursor opens a research file only when that path is already
+Mid-office Grok Build opens a research file only when that path is already
 allowed. The repo checkout is code. It is not a student save. Research
 does not search home, whole Documents, or whole Volumes, and it does not
 invent a student folder.

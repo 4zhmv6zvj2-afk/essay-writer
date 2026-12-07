@@ -827,7 +827,7 @@ def test_each_review_gate_allows_a_second_review(workspace):
 
 
 def test_public_wording_covers_cursor_and_build(workspace):
-    """AC-public-1: Public wording. Cursor and Build share the review gates and the last step."""
+    """AC-public-1: Public wording. Grok Bot and Grok Build share the review gates and the last step."""
     for stage in ("6", "9", "10", "eqr"):
         assert (
             stage_host_launch(stage)["settings"]["rules"]

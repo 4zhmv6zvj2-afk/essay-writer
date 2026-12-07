@@ -445,7 +445,7 @@ def test_essay_cues_b3_an_unset_brief_keeps_the_neutral_title(case_id, workspace
 
 @pytest.mark.parametrize("case_id", [pytest.param("essay-cues-b4", id="essay-cues-b4")])
 def test_essay_cues_b4_one_reader_serves_every_seat(case_id, workspace):
-    """b4: Cursor and Grok Build read the same record. The gate does not import mark fit."""
+    """b4: Grok Bot and Grok Build read the same record. The gate does not import mark fit."""
     assert case_id == "essay-cues-b4"
     seq = _plant("CUE9001AA", WALK)
     shared = assignment_requirements(seq)

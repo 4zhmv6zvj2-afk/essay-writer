@@ -155,7 +155,7 @@ def test_ac5_daily_use_without_brief_unchanged(workspace):
 
 
 def test_ac6_build_covered_shared_essay_stage():
-    """AC6. Cursor and Grok Build share essay.stage and stage settings."""
+    """AC6. Grok Bot and Grok Build share essay.stage and stage settings."""
     assert HANDLERS["essay.stage"] is essay_stage
     item = stage_settings("annotated-bibliography")
     build = stage_launch("annotated-bibliography")

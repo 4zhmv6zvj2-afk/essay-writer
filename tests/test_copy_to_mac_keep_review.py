@@ -17,7 +17,7 @@ from essay_writer.first_run import main as first_run_main
 from essay_writer.reference_line import reference_line
 from essay_writer.server import HANDLERS
 from essay_writer.server import main as server_main
-from essay_writer.shells import cursor_shell, front_office
+from essay_writer.shells import front_office
 from essay_writer.specialists import researcher
 from essay_writer.stage_list import stage_critical_reviews
 
@@ -135,7 +135,7 @@ def test_ac3_ship_4b_stubs_only_when_review_is_absent(workspace):
 def test_ac4_build_covered_copy_only_handoff_and_keep_existing_ship_4b(
     workspace, tmp_path, monkeypatch
 ):
-    """AC4. Cursor and Grok Build / first_run share the copy-only handoff and ship_4b."""
+    """AC4. Grok Bot and Grok Build / first_run share the copy-only handoff and ship_4b."""
     assert researcher.ship_4b is ship_4b
 
     mac = tmp_path / "mac"
@@ -191,7 +191,5 @@ def test_ac4_build_covered_copy_only_handoff_and_keep_existing_ship_4b(
     assert "def build_deliverable_handoff" not in cursor_src
     assert build_src.count("def build_deliverable_handoff") == 1
 
-    assert cursor_shell()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
-    assert cursor_shell()["handlers"]["essay.research.full"] is HANDLERS["essay.research.full"]
     assert front_office()["handlers"]["essay.research.full"] is HANDLERS["essay.research.full"]

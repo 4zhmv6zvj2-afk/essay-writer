@@ -240,7 +240,7 @@ def choose_mac_handoff(choice: str, *, folder: str | None = None) -> dict[str, A
     """Apply the four-way Mac card. OK and a named folder are created on the Mac.
 
     Later, skip, and decline do not create a folder and do not set
-    ESSAY_WRITER_MAC_DIR. Cursor and Grok Build both call this function.
+    ESSAY_WRITER_MAC_DIR. Grok Bot and Grok Build both call this function.
     """
     text = choice.strip()
     folded = text.casefold()

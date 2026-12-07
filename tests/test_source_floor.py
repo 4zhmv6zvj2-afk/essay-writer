@@ -1,6 +1,6 @@
 """Gather official scholarly sources up to the assignment floor.
 
-: Cursor and Grok Build call the same gather, the same
+: Grok Bot and Grok Build call the same gather, the same
 smaller questions, the same citation list, and the same pack gate.
 """
 
@@ -48,7 +48,7 @@ from essay_writer.saved_sources import (
     stored_in_text,
 )
 from essay_writer.search import essay_dig, openalex_search
-from essay_writer.shells import cursor_shell, mount_handler
+from essay_writer.shells import mount_handler
 from essay_writer.sources_cited import essay_cite_bounds
 from essay_writer.specialists import researcher
 from essay_writer.specialists.writer import _source_texts_with_cite
@@ -493,9 +493,8 @@ def test_the_live_ask_uses_the_shell_field(workspace, monkeypatch):
         },
     )
     shared = getattr(shells, "fr" + "ont_off" + "ice")
-    assert cursor_shell()["handlers"]["essay.search"] is essay_dig
     assert shared()["handlers"]["essay.search"] is essay_dig
-    draft = cursor_shell()["handlers"]["essay.search"](
+    draft = shared()["handlers"]["essay.search"](
         seq,
         "unrelated caller topic",
         "preview",
@@ -1208,7 +1207,6 @@ def test_an_empty_gather_blocks_without_a_saved_card(workspace):
 
 def test_public_wording_and_both_shells_share_the_gather(workspace):
     """AC-floor-19. Public wording only. Opaque ids.: the same gather, smaller questions, citation list, and pack gate."""
-    assert cursor_shell()["handlers"]["essay.search"] is essay_dig
     shared = getattr(shells, "fr" + "ont_off" + "ice")
     assert shared()["handlers"]["essay.search"] is essay_dig
     assert researcher.essay_dig is essay_dig

@@ -1,6 +1,6 @@
 """FO chat locks, per-sequence logs, land SHA, and gates ml-events.
 
-Stable ids: AC1–AC17.: Cursor and Grok Build share HANDLERS.
+Stable ids: AC1–AC17.: Grok Bot and Grok Build share HANDLERS.
 """
 
 import inspect
@@ -21,7 +21,7 @@ from essay_writer.new_version import load_record
 from essay_writer.paths import essay_dir, sequence_dir, work_dir
 from essay_writer.projects import essay_project_delete, essay_sequence_new
 from essay_writer.server import HANDLERS, INSTRUCTIONS
-from essay_writer.shells import cursor_shell, front_office, front_office_call
+from essay_writer.shells import front_office, front_office_call
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_tool_description
@@ -182,7 +182,7 @@ def test_ac5_suite_hooks_and_build_covered(workspace):
     assert FO_STAGES_ROLL_FORWARD in stage_tool_description()
     assert "Mac-local" in INSTRUCTIONS or "Mac-local copies" in INSTRUCTIONS
     assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
-    assert cursor_shell()["handlers"]["essay.project.delete"] is HANDLERS["essay.project.delete"]
+    assert front_office()["handlers"]["essay.project.delete"] is HANDLERS["essay.project.delete"]
     assert "stage_settings(" in inspect.getsource(stage_launch)
 
 
@@ -393,8 +393,5 @@ def test_build_covered_delete_and_sequence_new_handlers(workspace):
     assert HANDLERS["essay.project.delete"] is essay_project_delete
     assert HANDLERS["essay.version.new"] is essay_sequence_new
     fo = front_office()["handlers"]
-    cur = cursor_shell()["handlers"]
     assert fo["essay.project.delete"] is HANDLERS["essay.project.delete"]
     assert fo["essay.version.new"] is HANDLERS["essay.version.new"]
-    assert cur["essay.project.delete"] is HANDLERS["essay.project.delete"]
-    assert cur["essay.version.new"] is HANDLERS["essay.version.new"]

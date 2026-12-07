@@ -110,7 +110,7 @@ def test_harvard_journal_line_omits_nothing_it_was_given():
     assert reference_line(_journal()) == JOURNAL_LINE
 
 
-def test_delivery_briefing_covers_both_workplaces():
+def test_delivery_briefing_covers_grok_build():
     grok = house_instructions()
     assert "Grok Build writes these files." in grok
     assert "either file-work host" not in grok
@@ -122,7 +122,7 @@ def test_delivery_briefing_covers_both_workplaces():
     for name in ("reference_line.py", "essay_draft.py"):
         text = (REPO / "src" / "essay_writer" / name).read_text(encoding="utf-8")
         assert "mid_office" not in text
-        assert "SHELL_CURSOR" not in text
+        assert "_".join(("SHELL", "CURSOR")) not in text
 
 
 def test_papers_zip_keeps_real_pdfs_and_drops_markdown(tmp_path):

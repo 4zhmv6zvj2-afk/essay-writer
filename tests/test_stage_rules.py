@@ -130,7 +130,7 @@ def test_build_launch_puts_the_same_rules_and_path_on_the_command():
 
 
 def test_build_launch_carries_the_checklist_walk_and_the_plan_revisit():
-    """Grok Build stage_launch and Cursor stage_settings share one rules text."""
+    """Grok Build stage_launch and Grok Bot stage_settings share one rules text."""
     for stage in STAGE_ORDER:
         launch = stage_launch(stage)
         rules = _rules(launch["command"])

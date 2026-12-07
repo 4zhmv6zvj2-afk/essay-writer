@@ -13,7 +13,7 @@ from essay_writer import assignment_gate
 from essay_writer.build_status import basis_for
 from essay_writer.paths import essay_dir
 from essay_writer.server import HANDLERS
-from essay_writer.shells import cursor_shell, front_office
+from essay_writer.shells import front_office
 from essay_writer.specialists import grok_bot
 from essay_writer.specialists.grok_bot import (
     basics_pass_block,
@@ -253,7 +253,6 @@ def test_draft_body_reuses_the_one_brief_read(case_id: str, workspace, monkeypat
     assert seen == [captured["lines"]]
     assert draft["basics_pass"] == list(captured["lines"])
     assert HANDLERS["essay.stage"] is essay_stage
-    assert cursor_shell()["handlers"]["essay.stage"] is essay_stage
     assert front_office()["handlers"]["essay.stage"] is essay_stage
     assert "basics_pass" not in (PACKAGE / "stage_command.py").read_text(encoding="utf-8")
     assert "basics_pass" not in (PACKAGE / "stage_start.py").read_text(encoding="utf-8")

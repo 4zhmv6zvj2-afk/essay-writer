@@ -4,7 +4,7 @@ AC1: Stage 10 cover keeps sequence id, assignment title, and counted words after
 AC2: References stay non-empty when the on-disk Word already listed cites and uploads match.
 AC3: Module-seq copy with saved_pack null still recovers cover and refs like a CLEAR final.
 AC4: Operator debug.log names pack path, saved_pack null, cover audit, and ref count without Word.
-: Cursor and Grok Build share write_stage10, word_manifest, write_docx,
+: Grok Bot and Grok Build share write_stage10, word_manifest, write_docx,
 log_word_manifest, log_word_docx_written, and log_word_step.
 """
 

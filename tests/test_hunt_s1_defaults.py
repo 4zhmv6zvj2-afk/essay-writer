@@ -271,7 +271,7 @@ def test_setup_without_mid_office_shell_selects_cursor(case_id, tmp_path, monkey
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s1-ac5"])
 def test_known_cursor_and_grok_build_values_select_those_shells(case_id, tmp_path, monkeypatch):
-    """Legacy Cursor and Grok Build records both stay Grok Build and untouched on disk."""
+    """Legacy Cursor-choice and Grok Build records both stay Grok Build and untouched on disk."""
     assert case_id == "ew-hunt-s1-ac5"
     for raw in ("cursor", "grok_build"):
         payload = {"app_path": str(tmp_path / "app"), "mid_office_shell": raw}

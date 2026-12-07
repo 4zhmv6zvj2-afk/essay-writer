@@ -6,7 +6,7 @@
 
 The module brief, do not invent sources, approve the save, and Harvard Referencing still win. Shared checklists, clue words, source use, academic style, reflective writing, and editing habits are in `docs/academic-writing-helpers.md`. Citations are in `docs/referencing-harvard.md`.
 
-Essay Bot and Cursor walk the stage checklist internally, in tracking and in the stage prompts. Answers are saved in the tracking md. Never dump the checklist on the user. Student-facing chat is only what the person must know: warm, concise helper prose, and a clean Confirm. Bullets or a table are fine when the content is long. Limits the person must know, such as Stage 1 limiting conditions, always appear in that prose.
+Essay Bot and Grok Build walk the stage checklist internally, in tracking and in the stage prompts. Answers are saved in the tracking md. Never dump the checklist on the user. Student-facing chat is only what the person must know: warm, concise helper prose, and a clean Confirm. Bullets or a table are fine when the content is long. Limits the person must know, such as Stage 1 limiting conditions, always appear in that prose.
 
 The Business School *Writing a report* PDF is the primary report voice. Engineering and science pages do not override that voice. Engineering author-date advice, and the Business PDF’s statement that most courses require Harvard, do not switch the style.
 

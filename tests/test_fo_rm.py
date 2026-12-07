@@ -137,7 +137,7 @@ def test_front_office_hides_the_launch_and_curtain_echoes(workspace):
     assert "mid_office_launch" not in live
     assert live["card"]["kind"] == "confirm"
     assert "status" not in live or all("agent" not in line.casefold() for line in live["status"])
-    echoed = hide_curtain("launching Cursor CLI… see cli-prompt and status-run.txt")
+    echoed = hide_curtain("launching cursor cli… see cli-prompt and status-run.txt")
     assert "cli" not in echoed.casefold()
     scratch = hide_curtain("Read output/5-draft-scratch/cli-prompt and agent-cli.log")
     assert scratch == echoed

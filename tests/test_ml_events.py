@@ -23,7 +23,7 @@ from essay_writer.debug_log import (
 from essay_writer.ml_events import events_enabled, note_events
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.setup import essay_setup
-from essay_writer.shells import cursor_shell, front_office, front_office_call
+from essay_writer.shells import front_office, front_office_call
 from essay_writer.tools import DOORS
 from essay_writer.word import essay_pack_render_word
 
@@ -315,11 +315,7 @@ def test_cursor_and_build_share_one_stream(workspace, monkeypatch):
     assert "ml-events.jsonl" not in cursor_src
     assert "ml_events" not in build_src
     assert "ml_events" not in cursor_src
-    assert (
-        cursor_shell()["handlers"]["essay.debug.wipe"]
-        is front_office()["handlers"]["essay.debug.wipe"]
-    )
-    assert cursor_shell()["handlers"]["essay.debug.wipe"] is HANDLERS["essay.debug.wipe"]
+    assert front_office()["handlers"]["essay.debug.wipe"] is HANDLERS["essay.debug.wipe"]
     assert HANDLERS["essay.debug.wipe"] is essay_debug_wipe
 
 

@@ -7,7 +7,7 @@ be marked without the check.
 essay-ref-ctl-a3: the independent reviewer runs the same check and clears
 only when it is green. The writer cannot clear a reviewer finding.
 essay-ref-ctl-a4: the check reads structured fields and Word runs.
-: Cursor and Grok Build share write_stage10 and write_docx.
+: Grok Bot and Grok Build share write_stage10 and write_docx.
 """
 
 import inspect
@@ -29,7 +29,7 @@ from essay_writer.harvard_ref_check import (
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.review import PERSON_BLOCK, eqr_verdict, essay_review, writer_clears_left
-from essay_writer.shells import cursor_shell, front_office
+from essay_writer.shells import front_office
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
@@ -269,7 +269,7 @@ def test_essay_ref_ctl_a1_writer_checks_before_stage10_done(workspace, monkeypat
     assert saved["ok"] is True, saved
     assert saved.get("closed") is True
     assert load_pointer(seq)["closed"] is True
-    assert cursor_shell()["handlers"]["essay.stage"] is front_office()["handlers"]["essay.stage"]
+    assert front_office()["handlers"]["essay.stage"] is essay_stage
     assert "compliance_misses(" in inspect.getsource(writer_reference_block)
 
 

@@ -20,7 +20,7 @@ from essay_writer.reference_line import (
 )
 from essay_writer.research import essay_research_summary
 from essay_writer.server import HANDLERS
-from essay_writer.shells import cursor_shell, front_office
+from essay_writer.shells import front_office
 from essay_writer.specialists import researcher
 from essay_writer.stage_command import stage_launch, write_stage_deliverables
 from essay_writer.stage_llm import stage_settings
@@ -206,7 +206,7 @@ def test_ac3_no_stub_bibliography_refuses_fragments_and_cite_only(workspace):
 
 
 def test_ac4_build_covered_shared_annotation_path():
-    """Cursor and Grok Build share the 4a rules and the annotation writer."""
+    """Grok Bot and Grok Build share the 4a rules and the annotation writer."""
     rules = stage_settings("annotated-bibliography")["rules"]
     assert stage_launch("annotated-bibliography")["settings"]["rules"] == rules
     assert stage_host_launch("annotated-bibliography")["settings"]["rules"] == rules
@@ -215,7 +215,7 @@ def test_ac4_build_covered_shared_annotation_path():
         assert part in rules
     assert HANDLERS["essay.research.summary"] is essay_research_summary
     assert (
-        cursor_shell()["handlers"]["essay.research.summary"] is HANDLERS["essay.research.summary"]
+        front_office()["handlers"]["essay.research.summary"] is HANDLERS["essay.research.summary"]
     )
     assert (
         front_office()["handlers"]["essay.research.summary"] is HANDLERS["essay.research.summary"]

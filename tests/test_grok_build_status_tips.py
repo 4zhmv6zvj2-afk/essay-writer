@@ -1,4 +1,4 @@
-"""Easy Cursor CLI FO status tips and early exit. Stable ids: AC1–AC5."""
+"""Easy Grok Build FO status tips and early exit. Stable ids: AC1–AC5."""
 
 from __future__ import annotations
 
@@ -60,7 +60,7 @@ def _plain(line: str) -> None:
 
 
 def test_start_tip_on_cursor_cli_kickoff(workspace, monkeypatch):
-    """AC1. Start tip fires when Cursor CLI mid-office kicks off."""
+    """AC1. Start tip fires when Grok Build mid-office kicks off."""
     monkeypatch.setattr(
         "essay_writer.stage_command.spawn_grok",
         lambda command: {
@@ -318,7 +318,7 @@ def test_reader_log_stays_on_the_workspace_that_started_it(workspace, monkeypatc
 
 
 def test_reader_log_stays_on_its_folder_for_build(workspace, monkeypatch):
-    """essay-midlog-a2. The same hold is true for Grok Build, not only Cursor."""
+    """essay-midlog-a2. The same hold is true for Grok Build."""
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     seq = open_sequence()
     original = debug_log_path(seq)
@@ -547,7 +547,7 @@ def test_bound_reader_closes_its_session_when_the_log_write_fails(workspace, mon
 
 
 def test_build_covered_one_bind_for_both_shells():
-    """essay-midlog-c1. Cursor and Grok Build share one bind rule.
+    """essay-midlog-c1. Grok Bot and Grok Build share one bind rule.
 
     The pull request body says The launch has one reader call,
     and that reader binds the run folder before it writes any exit line.
@@ -570,6 +570,7 @@ def test_ac5_build_covered_cursor_and_grok_share_rules():
     assert report_phase.__module__ != build_report_phase.__module__
     cursor_missing = spawn_exit_status("MOD1004AA-2", "agent-cli-missing")
     grok_missing = spawn_exit_status("MOD1004AA-2", "grok-cli-missing")
-    assert cursor_missing != grok_missing
-    assert "Cursor" in cursor_missing[0]
+    assert cursor_missing == grok_missing
+    assert "Grok Build" in cursor_missing[0]
+    assert "Cursor" not in cursor_missing[0]
     assert "Grok Build" in grok_missing[0]

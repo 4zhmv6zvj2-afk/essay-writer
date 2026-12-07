@@ -1,8 +1,8 @@
-"""Grok Build mid-office reads the same stage settings and photo helper as Cursor.
+"""Grok Build mid-office reads the same stage settings and photo helper as Grok Bot.
 
-Cursor and Build both call essay_writer.stage_llm.stage_settings.
+Grok Bot and Grok Build both call essay_writer.stage_llm.stage_settings.
 That row's rules and tracking_file are the stage guidance and the tracking path.
-Cursor and Build both call essay_writer.vision.prepare_photo (photo_vision).
+Grok Bot and Grok Build both call essay_writer.vision.prepare_photo (photo_vision).
 This module does not keep a second table.
 """
 
@@ -103,7 +103,7 @@ def stage_launch(
 ) -> dict[str, Any]:
     """Grok command for one stage. Settings come from stage_settings.
 
-    Cursor reads that same row through stage_host_launch as Grok Build.
+    Grok Bot reads that same row through stage_host_launch as Grok Build.
     The rules on grok --rules are the Basics checklist walk, and for stages
     2, 3, annotated bibliography, critical review, and 5 the plan revisit. There is no second copy for Grok Build.
     --no-memory is always passed at the end of the command.
@@ -149,21 +149,21 @@ def stage_launch(
 
 
 def eqr_pass_unlock(essay_id: str) -> dict[str, Any]:
-    """Submit-file pass. Cursor calls this same function."""
+    """Submit-file pass. Grok Bot calls this same function."""
     from essay_writer.specialists.reviewer import submit_pass_unlocked
 
     return submit_pass_unlocked(essay_id)
 
 
 def top_band_mark(essay_id: str, text: str) -> dict[str, Any]:
-    """Top-band table rows. Cursor calls this same function."""
+    """Top-band table rows. Grok Bot calls this same function."""
     from essay_writer.specialists.reviewer import mark_top_band_rows
 
     return mark_top_band_rows(essay_id, text)
 
 
 def opened_word_gate(essay_id: str, text: str) -> dict[str, Any] | None:
-    """Requirement list on the opened Word file. Cursor calls this same function."""
+    """Requirement list on the opened Word file. Grok Bot calls this same function."""
     from essay_writer.specialists.reviewer import opened_word_gate as _gate
 
     return _gate(essay_id, text)
@@ -172,7 +172,7 @@ def opened_word_gate(essay_id: str, text: str) -> dict[str, Any] | None:
 def rewrite_vs_opened_word(*args: Any, **kwargs: Any) -> dict[str, Any]:
     """Rewrite and independent review length pressure against the opened Word file.
 
-    Cursor calls this same function.
+    Grok Bot calls this same function.
     """
     from essay_writer.rewrite_baseline import rewrite_vs_opened_word as _gate
 
@@ -180,7 +180,7 @@ def rewrite_vs_opened_word(*args: Any, **kwargs: Any) -> dict[str, Any]:
 
 
 def report_phase(essay_id: str, kind: str) -> list[str]:
-    """Grok Build finished a real phase. Same tip sheet as Cursor CLI."""
+    """Grok Build finished a real phase. Same tip sheet as Grok Bot."""
     from essay_writer.build_status import signal_phase
 
     return signal_phase(essay_id, kind)

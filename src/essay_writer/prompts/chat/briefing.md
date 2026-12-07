@@ -94,7 +94,7 @@ When the person installing the tool asks for the run logs in one file, call essa
 One call packs the logs that are already on disk.
 A missing log stays missing.
 An empty pack is refused.
-For a Cursor research run, use zip-for-ferry: call essay.debug.export and hand over that zip. Do not paste a truncated run log into chat.
+For a Grok Build research run, use zip-for-ferry: call essay.debug.export and hand over that zip. Do not paste a truncated run log into chat.
 ferry_tip on essay.health is only for the person installing the tool.
 Do not say it in student chat.
 Student chat does not name those files.

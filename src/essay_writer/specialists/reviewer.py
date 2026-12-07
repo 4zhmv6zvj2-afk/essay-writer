@@ -991,7 +991,7 @@ def opened_word_gate(essay_id: str, text: str) -> dict[str, Any] | None:
     This is the same assignment_gate check the writer save uses, plus the
     engagement asks already parsed for a word band, cover fields, and diary
     headings. Daily use returns None. The assignment requirements check is not a substitute
-    for the opened file. Cursor and Grok Build call this same function.
+    for the opened file. Grok Bot and Grok Build call this same function.
     """
 
     report = assignment_gate(essay_id, text, seat="eqr")

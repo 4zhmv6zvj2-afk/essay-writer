@@ -538,7 +538,7 @@ def test_the_word_write_sets_a_short_title_after_the_citation_check(
 
 
 def test_public_wording_covers_cursor_and_grok_build(workspace):
-    """AC-public-1: Public wording only in the repo, commits, and pull request. Cursor and Grok Build share the same title rule, or a residual is named. Opaque deny-list test ids."""
+    """AC-public-1: Public wording only in the repo, commits, and pull request. Grok Bot and Grok Build share the same title rule, or a residual is named. Opaque deny-list test ids."""
     from essay_writer.word import _word_document_title, document_title, render_word
 
     for stage in ("6", "9", "10"):

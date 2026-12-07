@@ -8,8 +8,8 @@ replies: the door body and the shaped front-office speech. The wait line still
 appears while a step is actually running, on the stages and the turns where it
 belongs.
 
-The wait is exercised here with a started step, the way a host with the Cursor
-CLI or Grok Build present starts one.
+The wait is exercised here with a started step, the way a host with Grok Build
+present starts one.
 
 Each hyphen id is seated once, in the docstring of the test that proves it.
 """

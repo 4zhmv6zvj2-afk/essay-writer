@@ -22,7 +22,7 @@ from essay_writer.projects import (
     essay_projects,
 )
 from essay_writer.server import HANDLERS, INSTRUCTIONS, call_local
-from essay_writer.shells import cursor_shell, front_office
+from essay_writer.shells import front_office
 from essay_writer.tools import DOORS
 
 REPO = Path(__file__).resolve().parents[1]
@@ -333,4 +333,3 @@ def test_plain_english_and_shared_handler(workspace):
     assert "where" in bot and "grokbot" in bot
     assert HANDLERS["essay.project.delete"] is essay_project_delete
     assert front_office()["handlers"]["essay.project.delete"] is essay_project_delete
-    assert cursor_shell()["handlers"]["essay.project.delete"] is essay_project_delete

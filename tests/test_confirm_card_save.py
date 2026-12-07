@@ -1,8 +1,7 @@
 """Confirm card save. Stable ids: AC1, AC2, AC3, AC4.
 
 Stage 2 Confirm does not save stage 3. Press Confirm together with the waiting
-card saves that stage in one call. Mid-build status is the same for Cursor CLI
-and Grok Build. After stage 7 questions, skip is refused and all fine opens Confirm.
+card saves that stage in one call. Mid-build status covers Grok Build. After stage 7 questions, skip is refused and all fine opens Confirm.
 """
 
 import hashlib
@@ -28,7 +27,7 @@ from essay_writer.build_status import (
 from essay_writer.paths import work_dir
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.setup import SHELL_GROK_BUILD
-from essay_writer.shells import cursor_shell, front_office, front_office_call
+from essay_writer.shells import front_office, front_office_call
 from essay_writer.stage7 import _QUESTIONS
 from essay_writer.stage_command import report_phase as build_report_phase
 from essay_writer.stage_command import stage_launch
@@ -252,7 +251,6 @@ def test_press_with_card_saves_in_one_call(workspace, monkeypatch):
     assert load_pointer(seq)["room_grant"] is None
     assert load_pointer(seq)["room_lock"] is True
 
-    assert cursor_shell()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     assert (

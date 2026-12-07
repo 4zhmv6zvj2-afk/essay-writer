@@ -1,7 +1,7 @@
 """Researcher specialist.
 
 Dig, annotation, and known-path checks enter here. The functions stay defined
-once in dig, research, research_packs, and known_paths. Cursor and Grok Build
+once in dig, research, research_packs, and known_paths. Grok Bot and Grok Build
 call this entry. There is not a second dig.
 """
 

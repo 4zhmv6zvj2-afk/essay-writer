@@ -39,7 +39,7 @@ That creates /workspace/Essay-writer/app and /workspace/Essay-writer/KB1, and th
 
 Save on the cloud computer, or on a folder the user names on this computer. Do not use a path the user did not name. Do not fall back to Documents and call it the cloud computer.
 
-Run grok --version and include the result, checking for grok 2. and [unified]. When an old Cursor CLI is present, move it over with cursor-agent update --channel grok. When grok is missing, first-run on the Grok Bot computer installs Grok Build from https://x.ai/cli/unified/install.sh after consent and SHA-256 confirmation. Never install grok on the Mac.
+Run grok --version and include the result, checking for grok 2. and [unified]. When an old cursor-agent is present, move it over with cursor-agent update --channel grok. When grok is missing, first-run on the Grok Bot computer installs Grok Build from https://x.ai/cli/unified/install.sh after consent and SHA-256 confirmation. Never install grok on the Mac.
 
 On the Grok Bot computer, run grok login while the person holds that desktop when grok whoami is not already signed in. Show this card before or during login: "I'll sign in to Grok Build on my computer. Open my computer and take over. On that screen, choose Allow or Continue. Tell me when you're signed in." Tell them Open computer → Take over → I'm done. Do not put a key or login URL in chat. Skip that card when grok whoami shows signed in. After login, run grok whoami. Wait for that yes before essay.setup confirm.
 

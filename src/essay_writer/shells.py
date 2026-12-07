@@ -1,13 +1,12 @@
-"""One core product. Cursor and Essay Bot are shells.
+"""One core product and one chat shell: Grok Bot with Essay Bot as the student voice.
 
 Door functions live in this package. The writer seat mounts them once, from
-essay_writer.server.HANDLERS. A shell runs the local essay-writer command
+essay_writer.server.HANDLERS. The shell runs the local essay-writer command
 taken from placeholders/mcp.config.json. It does not keep a second copy of
 a door, and it does not point at a hosted MCP URL.
 
-Essay Bot is the front office: it says the door reply. Cursor is the other
-shell: it attaches the same handlers. Grok Build remains the mid-office file
-host beside Cursor (essay_writer.stage_command). This module does not replace
+Essay Bot is the front office: it says the door reply. Grok Build is the
+file-work host (essay_writer.stage_command). This module does not replace
 that host and does not carry a second stage table.
 """
 
@@ -17,9 +16,8 @@ from typing import Any, cast
 
 from essay_writer.specialists.grok_bot import LANGUAGE, front_office_call
 
-SHELL_CURSOR = "cursor"
 SHELL_GROK_BOT = "grok_bot"
-SHELLS = (SHELL_CURSOR, SHELL_GROK_BOT)
+SHELLS = (SHELL_GROK_BOT,)
 
 CORE_COMMAND = "essay-writer"
 ENTRY_SOURCE = "placeholders/mcp.config.json"
@@ -111,21 +109,6 @@ def front_office() -> dict[str, Any]:
         "handlers": writer_handlers(),
         "briefing": INSTRUCTIONS,
         "entry": mcp_entry(),
-    }
-
-
-def cursor_shell() -> dict[str, Any]:
-    """Cursor shell. Same handlers and the same local command as Essay Bot.
-
-    Stage model and reasoning are stage_command.stage_launch, not a second table.
-    """
-    return {
-        "shell": SHELL_CURSOR,
-        "role": "shell",
-        "owns_handlers": False,
-        "handlers": writer_handlers(),
-        "entry": mcp_entry(),
-        "stage_launch": "essay_writer.stage_command.stage_launch",
     }
 
 

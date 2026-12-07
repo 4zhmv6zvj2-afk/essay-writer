@@ -7,7 +7,7 @@ file already exceeds it. An invented per-section split is the same kind of
 pressure. No opened file leaves the existing word-band and brief gates as
 they are.
 
-Cursor and Grok Build call this function through their office modules.
+Grok Bot and Grok Build call this function through their office modules.
 """
 
 from __future__ import annotations

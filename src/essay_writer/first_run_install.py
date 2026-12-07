@@ -889,7 +889,7 @@ def install_uploaded_copy(
 
 
 def install_self_check() -> dict[str, Any]:
-    """Read-only essay.health after install or attach. Cursor and Grok Build share this."""
+    """Read-only essay.health after install or attach. Grok Bot and Grok Build share this."""
     from essay_writer.health import essay_health, health_read
 
     read = health_read(essay_health())

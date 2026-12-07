@@ -3,7 +3,7 @@
 AC1: The first Word reference list prints the gathered entry (author, year,
 title, and publisher or URL), not a surname alone.
 AC2: In-text cites use the same family name and year as that list.
-AC3: Cursor and Grok Build share the stage 6 rules, and the
+AC3: Grok Bot and Grok Build share the stage 6 rules, and the
 Word printer is reference_parts.
 """
 
@@ -153,7 +153,7 @@ def test_in_text_cites_match_the_reference_list(workspace):
 
 
 def test_ac3_build_covered_cursor_and_grok_share_ctr_rules():
-    """AC3. Cursor and Grok Build read one stage 6 rule, and Word uses reference_parts."""
+    """AC3. Grok Bot and Grok Build read one stage 6 rule, and Word uses reference_parts."""
     from essay_writer.validate import inspect_pack
     from essay_writer.word import write_docx as writer
 

@@ -13,7 +13,7 @@ from helpers import OTHER, open_sequence, picked, plant_gathered_source
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.setup import SHELL_GROK_BUILD
-from essay_writer.shells import cursor_shell, front_office, front_office_call
+from essay_writer.shells import front_office, front_office_call
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_list import AUTO_START, advances_without_confirm
 from essay_writer.stage_llm import stage_settings, stage_tool_description
@@ -210,7 +210,6 @@ def test_stage_4a_needs_its_own_confirm(case_id, workspace, monkeypatch):
     cursor_source = Path(stage_host_launch.__code__.co_filename).read_text(encoding="utf-8")
     assert "def essay_stage" not in build_source
     assert "def essay_stage" not in cursor_source
-    assert cursor_shell()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
 
 

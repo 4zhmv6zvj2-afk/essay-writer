@@ -1,6 +1,6 @@
 """Student proof docs in chat and Mac. Stable ids: AC1–AC8.
 
-: Cursor and Grok Build share ship_4b, write_findings_note,
+: Grok Bot and Grok Build share ship_4b, write_findings_note,
 essay.stage Stage 4b Confirm, and essay.review for stages 6 and 9.
 """
 
@@ -204,7 +204,7 @@ def test_ac8_fo_speech_names_stage_9_findings_in_chat(workspace, monkeypatch, tm
 
 
 def test_build_covered_shared_delivery_helpers(workspace, monkeypatch, tmp_path):
-    """: one ship_4b and one write_findings_note path for Cursor and Build."""
+    """: one ship_4b and one write_findings_note path for Grok Bot and Grok Build."""
     from essay_writer.specialists import researcher
 
     bot = _essay_bot(tmp_path)

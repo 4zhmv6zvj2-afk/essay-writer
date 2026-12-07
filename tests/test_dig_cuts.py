@@ -4,7 +4,7 @@ AC1: Similarly-shaped leading transitions — gathered pass, a lone ungathered n
 AC2: Pack validate and the Word cite path read the same citation_tokens (no drift).
 AC3: A file outside the word band names the counted number beside the band.
 AC4: Thin 6→10 Word journey — cite parse, validate, stage 10 refs_from log, copy-to-mac refuse reason.
-AC5: Cursor and Grok Build share this module. Cut-surface hashes pinned.
+AC5: Grok Bot and Grok Build share this module. Cut-surface hashes pinned.
 No separate harness.
 """
 
@@ -383,7 +383,7 @@ def test_ac4_stage6_to_stage10_word_journey_smoke(workspace, monkeypatch):
 
 
 def test_ac5_build_covered_cursor_and_grok_build(workspace):
-    """AC5. One slice for Cursor and Grok Build. Fast stays off. Hashes pinned."""
+    """AC5. One slice for Grok Bot and Grok Build. Fast stays off. Hashes pinned."""
     _pin_cut_surface_hashes()
     assert "opened_word_gate as _gate" in inspect.getsource(cursor_opened)
     assert "opened_word_gate as _gate" in inspect.getsource(build_opened)

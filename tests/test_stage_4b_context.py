@@ -56,7 +56,7 @@ def test_docs_say_every_stage_context_is_256000():
 
 
 def test_build_covered_cursor_and_grok_show_256000_for_4b():
-    """AC10d. Cursor and Grok Build read the same 4b row."""
+    """AC10d. Grok Bot and Grok Build read the same 4b row."""
     item = stage_settings("critical-review")
     cursor = stage_host_launch("critical-review")
     built = stage_launch("critical-review")

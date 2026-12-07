@@ -1,9 +1,9 @@
 """Live mid-office, same digest, dig confirm, diary cover, multi-miss, empty Confirm, and gates.
 
-AC1: a live mid-office job refuses a second start for Cursor and for Build.
+AC1: a live mid-office job refuses a second start for Grok Bot and for Grok Build.
 AC2: the same waiting stage digest returns that card and does not start another child.
 AC3: a second dig confirm on the same query and look-up card does not write again.
-AC4: Cursor and Grok Build share the live-job guard.
+AC4: Grok Bot and Grok Build share the live-job guard.
 AC5: a reflective diary cover prints the sequence id.
 AC6: one refuse lists every current miss and names the house word.
 AC7: Confirm with no waiting card does not advance and does not start file work.

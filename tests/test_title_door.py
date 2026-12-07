@@ -4,7 +4,7 @@ AC1: the stage 10 Word title page includes the registration number when the brie
 AC2: that title page omits the student name.
 AC3: a fresh kick shows only the door Confirm for that sequence.
 AC5: page numbers stay lower right when the brief asks.
-: Cursor and Grok Build share the stage door, the kick door, and write_docx.
+: Grok Bot and Grok Build share the stage door, the kick door, and write_docx.
 """
 
 import inspect
@@ -24,9 +24,9 @@ from essay_writer.diary import title_page_spec
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.server import INSTRUCTIONS
+from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.setup import SHELL_GROK_BUILD
-from essay_writer.shells import cursor_shell, front_office
+from essay_writer.shells import front_office
 from essay_writer.specialists.grok_bot import front_office_call
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
@@ -237,12 +237,10 @@ def test_ac3_open_roll_forward_returns_the_child_card(workspace):
 
 
 def test_build_covered_cursor_and_grok_build_share_the_kick_and_the_cover(monkeypatch):
-    """Cursor and Grok Build read one stage door, one kick door, and one write_docx."""
-    assert cursor_shell()["handlers"]["essay.stage"] is front_office()["handlers"]["essay.stage"]
-    assert (
-        cursor_shell()["handlers"]["essay.version.new"]
-        is front_office()["handlers"]["essay.version.new"]
-    )
+    """Grok Bot and Grok Build read one stage door, one kick door, and one write_docx."""
+    assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
+    assert front_office()["handlers"]["essay.version.new"] is HANDLERS["essay.version.new"]
+    assert front_office()["entry"]["command"] == "essay-writer"
     assert "_commit_with_next_card" not in inspect.getsource(stage_launch)
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     grok = stage_host_launch("10")

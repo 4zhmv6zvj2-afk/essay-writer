@@ -1,6 +1,6 @@
-"""Stdio for a mid-office child. Cursor and Grok Build share this opener.
+"""Stdio for a mid-office child. Grok Bot and Grok Build share this opener.
 
-The Cursor agent treats a process as headless when stdin is not a terminal
+The Grok Build CLI treats a process as headless when stdin is not a terminal
 or stdout is not a terminal. Headless mode exits with code 1 in the same
 second (workspace trust, or no prompt). `stdin=DEVNULL` is that closed
 stdin. `stdout=PIPE` is not a terminal either. `stderr=DEVNULL` drops the

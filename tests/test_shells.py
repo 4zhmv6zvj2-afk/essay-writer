@@ -1,4 +1,4 @@
-"""One core. Cursor and Essay Bot call the same doors. No second catalogue."""
+"""One core. Essay Bot calls the writer doors. No second catalogue."""
 
 import ast
 import json
@@ -6,6 +6,7 @@ import re
 
 import pytest
 
+from essay_writer import shells
 from essay_writer import tools as tool_catalogue
 from essay_writer.first_run import (
     install_uploaded_copy,
@@ -24,7 +25,6 @@ from essay_writer.server import (
 )
 from essay_writer.shells import (
     SHELLS,
-    cursor_shell,
     front_office,
     front_office_call,
     mcp_entry,
@@ -33,15 +33,15 @@ from essay_writer.shells import (
 from essay_writer.tools import DOORS
 
 
-def test_both_shells_hold_the_writer_handlers():
+def test_front_office_holds_the_writer_handlers():
     grok_bot = front_office()
-    cursor = cursor_shell()
-    assert SHELLS == ("cursor", "grok_bot")
+    assert SHELLS == ("grok_bot",)
+    assert not hasattr(shells, "_".join(("SHELL", "CURSOR")))
+    assert not hasattr(shells, "_".join(("cursor", "shell")))
+    assert grok_bot["shell"] == "grok_bot"
     assert grok_bot["owns_handlers"] is False
-    assert cursor["owns_handlers"] is False
-    assert grok_bot["handlers"] is cursor["handlers"] is HANDLERS
+    assert grok_bot["handlers"] is HANDLERS
     assert grok_bot["role"] == "front office"
-    assert grok_bot["entry"] == cursor["entry"]
     assert grok_bot["entry"]["command"] == "essay-writer"
     assert grok_bot["entry"]["args"] == []
     assert grok_bot["entry"]["source"] == "placeholders/mcp.config.json"
@@ -202,7 +202,12 @@ def test_bot_sheet_names_only_writer_doors():
 
 
 def test_shells_module_does_not_keep_a_second_dig():
-    shells = (package_root() / "src" / "essay_writer" / "shells.py").read_text(encoding="utf-8")
-    assert "essay_writer.search" not in shells
-    assert "consensus_status" not in shells
-    assert "ESSAY_WRITER_CONSENSUS" not in shells
+    shells_source = (package_root() / "src" / "essay_writer" / "shells.py").read_text(
+        encoding="utf-8"
+    )
+    assert "essay_writer.search" not in shells_source
+    assert "consensus_status" not in shells_source
+    assert "ESSAY_WRITER_CONSENSUS" not in shells_source
+    assert "Cursor is the other" not in shells_source
+    assert "beside Cursor" not in shells_source
+    assert "Cursor and Essay Bot are shells" not in shells_source

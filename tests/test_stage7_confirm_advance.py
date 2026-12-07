@@ -14,7 +14,7 @@ from essay_writer.paths import work_dir
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.setup import SHELL_GROK_BUILD
-from essay_writer.shells import cursor_shell, front_office, front_office_call
+from essay_writer.shells import front_office, front_office_call
 from essay_writer.stage7 import NEED_EDIT
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings, stage_tool_description
@@ -320,7 +320,6 @@ def test_ac4_stage7_confirm_advances(workspace, monkeypatch):
     assert "def confirm_card" not in build_source
     assert "def essay_stage" not in cursor_source
     assert "def confirm_card" not in cursor_source
-    assert cursor_shell()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
 
     assert STAGE7_AFTER_ANSWERS.split(".")[0] in INSTRUCTIONS

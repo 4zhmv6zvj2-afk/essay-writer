@@ -1,8 +1,8 @@
 """Anti-glue prompt on every final student Word path. Stable ids: AC1–AC8.
 
-: Cursor stage_host_launch and Grok Build stage_launch both
+: Grok Bot stage_host_launch and Grok Build stage_launch both
 read essay_writer.stage_llm.stage_settings. The anti-glue line is that shared
-row. Grok Build puts it on grok --rules. Cursor puts the same rules on the
+row. Grok Build puts it on grok --rules. Grok Bot puts the same rules on the
 launch settings row. No new residual.
 """
 

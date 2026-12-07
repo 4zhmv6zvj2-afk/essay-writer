@@ -6,7 +6,7 @@ AC2: a gathered citation stays without waiting for a yes.
 AC3: after the student rejects a cite, that cite stays out. A gathered
 replacement stays.
 AC4: the gate is the writer path for stages 5, 6, 7, and 8, not a stage-6 branch.
-AC5: Cursor and Grok Build share the stage row and this gate.
+AC5: Grok Bot and Grok Build share the stage row and this gate.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from essay_writer.citation_limits import apply_body_cites, load_record
 from essay_writer.paths import module_code
 from essay_writer.revise import essay_revise
 from essay_writer.server import HANDLERS
-from essay_writer.shells import cursor_shell, front_office, front_office_call
+from essay_writer.shells import front_office, front_office_call
 from essay_writer.specialists.writer import BODY_CITE_STAGES, land_body_cites
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_notes import _note_look
@@ -287,7 +287,6 @@ def test_ac4_gate_is_shared_writer_path_not_stage6_only(workspace):
     assert "annotated-bibliography" not in BODY_CITE_STAGES
     assert "critical-review" not in BODY_CITE_STAGES
     assert "9" not in BODY_CITE_STAGES
-    assert cursor_shell()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
 
     seq = open_sequence()

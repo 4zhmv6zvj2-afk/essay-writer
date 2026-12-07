@@ -158,7 +158,7 @@ Set up grokbot-essay-writer.
 Essay Bot will ask, in the chat, for:
 
 1. Where Word files should be saved on your Mac (or skip for chat-only).
-2. Whether setup may install Grok Build (or move an old Cursor CLI over with
+2. Whether setup may install Grok Build (or move an old cursor-agent over with
    `cursor-agent update --channel grok`), then sign in with `grok login` on the
    Grok Bot computer when setup asks for it.
 3. Your Consensus key and plan, an email for free paper lookup, and a free OpenAlex key.
@@ -224,7 +224,7 @@ On the Grok Bot computer, setup will:
 - Save Word files to `Documents/Essay Bot`, or to a folder you name. If you
   choose neither, the essay stays in the chat.
 - Install Grok Build (`grok --version` showing `grok 2.` and `[unified]`) only
-  if you say yes and it is missing, in two steps. If an old Cursor CLI is
+  if you say yes and it is missing, in two steps. If an old cursor-agent is
   already on the computer, move it over with `cursor-agent update --channel grok`.
   Consent (`--install-grok`) authorises the download only: setup fetches the
   installer from `https://x.ai/cli/unified/install.sh` to a file and reports

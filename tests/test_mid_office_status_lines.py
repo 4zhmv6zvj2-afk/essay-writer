@@ -1,6 +1,6 @@
 """Mid-office status lines. Stable ids: AC1–AC6.
 
-Live Cursor CLI and Grok Build can signal a phase. A five-minute silence
+Live Grok Build can signal a phase. A five-minute silence
 delivers one still-working line without another tool call. Mid-office stages
 arm when the job starts. A failed start leaves no session. Stored confirm
 does not ask for the Confirm card. Copy-to-mac does not invent phases.
@@ -87,7 +87,7 @@ def _unavailable(command):
 
 
 def test_live_stdout_signals_a_real_phase_for_both_shells(requires_pty, workspace, monkeypatch):
-    """AC1: Cursor CLI and Grok Build can signal a tip-sheet phase. Absent names are not invented."""
+    """AC1: Grok Build can signal a tip-sheet phase. Absent names are not invented."""
     seq = open_sequence()
     real_popen = subprocess.Popen
     seen: list[str] = []

@@ -59,7 +59,7 @@ def test_stdio_health(workspace):
     assert json.loads(text)["alive"] is True
 
 
-# Cursor writes each tool to tools/<sanitized>.json and has dropped a tools/list
+# Grok Build writes each tool to tools/<sanitized>.json and has dropped a tools/list
 # near 220KB. Dots become underscores. Both later doors must survive that path.
 _HOST_FILE = re.compile(r"[^a-zA-Z0-9_-]")
 _HOST_CATALOG_BUDGET = 120_000

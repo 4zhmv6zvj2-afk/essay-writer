@@ -3,7 +3,7 @@
 A guidance-only look is refused and writes no final look.
 AC2: a closed pack or the wrong sequence does not mint a postable card.
 AC3: the briefing posts only the door card for the current open sequence.
-AC4: Cursor and Grok Build share that Confirm path.
+AC4: Grok Bot and Grok Build share that Confirm path.
 """
 
 import inspect
@@ -17,7 +17,7 @@ from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.setup import SHELL_GROK_BUILD
-from essay_writer.shells import cursor_shell, front_office, mount_handler
+from essay_writer.shells import front_office, mount_handler
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_run import essay_stage
@@ -446,17 +446,15 @@ def test_ac3_briefing_posts_only_the_open_sequence_card():
 
 
 def test_ac4_build_covered_shares_the_confirm_next_card_path(monkeypatch):
-    """Cursor and Grok Build share essay.stage and the atomic confirm write."""
-    assert cursor_shell()["handlers"]["essay.stage"] is front_office()["handlers"]["essay.stage"]
+    """Grok Bot and Grok Build share essay.stage and the atomic confirm write."""
+    assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     assert HANDLERS["essay.stage"] is essay_stage
     assert mount_handler("essay.stage").__wrapped__ is essay_stage
     assert "_commit_with_next_card" not in inspect.getsource(stage_launch)
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     grok = stage_host_launch("1")
     assert grok["settings"]["rules"] == stage_launch("1")["settings"]["rules"]
-    assert (
-        cursor_shell()["entry"]["command"] == front_office()["entry"]["command"] == "essay-writer"
-    )
+    assert front_office()["entry"]["command"] == "essay-writer"
 
 
 STAGE1_NEXT = "Start Analyse the task in this chat."

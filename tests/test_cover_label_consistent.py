@@ -5,7 +5,7 @@ AC2: PBS-style diary with polluted stored labels does not miss consistent when
 registration is set.
 AC3: A real brief field (Student address) stays required when empty.
 
-: assignment_requirements and cover_label_kept are shared; Cursor and
+: assignment_requirements and cover_label_kept are shared; Grok Bot and
 Grok Build delegate to assignment_gate.assignment_requirements.
 """
 

@@ -1,6 +1,6 @@
 """Stage launch and status. Stable ids: AC1, AC2, AC3, AC4, AC5.
 
-Stage 4a research starts the Cursor CLI. The front office does not run
+Stage 4a research starts Grok Build. The front office does not run
 that research. Status stays plain English and does not skip Confirm.
 """
 
@@ -20,7 +20,7 @@ from essay_writer.build_status import (
 from essay_writer.search import essay_dig
 from essay_writer.server import HANDLERS, REVIEW_HANDLERS
 from essay_writer.setup import SHELL_GROK_BUILD
-from essay_writer.shells import cursor_shell, front_office, front_office_call
+from essay_writer.shells import front_office, front_office_call
 from essay_writer.specialists import researcher
 from essay_writer.stage_command import spawn_grok, stage_launch
 from essay_writer.stage_list import advances_without_confirm, stage_uses_confirm_card
@@ -202,7 +202,6 @@ def test_essay_dig_stays_the_shared_handler(workspace, monkeypatch):
     """The look-up door stays one HANDLERS entry. The 4a chat path does not run it."""
     assert HANDLERS["essay.search"] is essay_dig
     assert researcher.essay_dig is essay_dig
-    assert cursor_shell()["handlers"] is HANDLERS
     assert front_office()["handlers"] is HANDLERS
     assert "essay.search" not in REVIEW_HANDLERS
     calls = {"n": 0}
@@ -346,7 +345,7 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
 
 
 def test_ac5_build_covered_shared_handlers_and_stage_settings(monkeypatch):
-    """Cursor and Grok Build share HANDLERS and the single Grok Build command."""
+    """Grok Bot and Grok Build share HANDLERS and the single Grok Build command."""
     item = stage_settings("annotated-bibliography")
     grok = stage_launch("annotated-bibliography")
     assert grok["settings"] == item
@@ -359,5 +358,4 @@ def test_ac5_build_covered_shared_handlers_and_stage_settings(monkeypatch):
     assert hosted["command"] == grok["command"]
     assert hosted["settings"] == item
     assert front_office()["handlers"] is HANDLERS
-    assert cursor_shell()["handlers"] is HANDLERS
     assert HANDLERS["essay.search"] is essay_dig

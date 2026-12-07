@@ -8,7 +8,7 @@ AC4: registration, module, assignment, word count, NAME_OFF, and invent-forbid h
 AC5: Stage 10 Confirm refreshes output/<module>-10/<module>-final.docx from the
 live sequence Word file. A cloned parent final does not stay.
 
-: Cursor and Grok Build share write_stage10, title_page_spec,
+: Grok Bot and Grok Build share write_stage10, title_page_spec,
 blank_field_labels, and write_docx.
 """
 

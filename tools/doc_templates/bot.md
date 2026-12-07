@@ -101,7 +101,7 @@ Do **not** start Word or call `essay.draft.render_word` from this sheet by itsel
 ## Operator run log
 
 When the operator asks to delete the logs, clear the debug log, or clearly means wipe the run logs in the app folder, call `essay.debug.wipe` with `speech` set to what they said. That one call clears the prose run log and the structured ML JSONL together. There is no settings toggle and no chat button. Student chat does not name those files.
-When the operator asks for the run logs in one file, call `essay.debug.export`. One call packs the logs that are already on disk. A missing log stays missing. An empty pack is refused. For a Cursor research run, use zip-for-ferry: call essay.debug.export and hand over that zip. Do not paste a truncated run log into chat. `ferry_tip` on `essay.health` is operator-only. Do not say it in student chat. Student chat does not name those files.
+When the operator asks for the run logs in one file, call `essay.debug.export`. One call packs the logs that are already on disk. A missing log stays missing. An empty pack is refused. For a Grok Build research run, use zip-for-ferry: call essay.debug.export and hand over that zip. Do not paste a truncated run log into chat. `ferry_tip` on `essay.health` is operator-only. Do not say it in student chat. Student chat does not name those files.
 
 ## Delete a module
 
