@@ -34,9 +34,9 @@ def test_saved_next_is_student_copy():
     for stage in STAGE_ORDER:
         text = saved_next(stage, "Stage title")
         _assert_student_copy(text)
-        assert "Stage" in text
+        assert "Stage title" in text
         assert "The Confirm card for that stage is in this reply." not in text
-        assert text.startswith("Start Stage") or text.index("Start Stage") > 0
+        assert text.startswith("Start Stage title") or text.index("Start Stage title") > 0
     assert saved_next("10", "Finish the Word file").startswith(STAGE9_OWN_WORDS)
 
 
@@ -44,7 +44,7 @@ def test_missing_confirm_next_names_the_typed_fallback():
     text = missing_confirm_next("2", "Establish a thesis")
     _assert_student_copy(text)
     assert text == (
-        "Open the Confirm card for Stage 2 — Establish a thesis in this chat. "
+        "Open the Confirm card for Establish a thesis in this chat. "
         "If you cannot use the card, type yes to save that step."
     )
     assert "Confirm card" in text

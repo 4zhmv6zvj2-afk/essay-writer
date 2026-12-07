@@ -118,7 +118,7 @@ def test_the_line_that_opens_stage_5_names_the_save(case_id):
     """essay-promise-a2: Opening stage 5 says the draft is saved when it is written, then shown."""
     assert case_id == "essay-promise-a2"
     opened = saved_next("5", "Write your first draft")
-    assert opened == ("Start Stage 5 — Write your first draft in this chat. " + STAGE5_SAVE_LINE)
+    assert opened == ("Start Write your first draft in this chat. " + STAGE5_SAVE_LINE)
     assert "Confirm" not in opened
     assert "checklist" not in opened.casefold()
     assert stage_uses_confirm_card("5") is False
@@ -263,7 +263,7 @@ def test_stage_10_is_finish_the_word_file(case_id):
     rules = _snapshot()["stage_rules"]
     for genre in ("none", "essay", "report", "diary"):
         body = stage_settings("10", None if genre == "none" else genre)["rules"]
-        assert body.startswith(f"Rules for stage 10 — {STAGE_TEN}.")
+        assert body.startswith(f"Rules for {STAGE_TEN}.")
         assert rules[f"10:{genre}"] == body
         assert OLD_STAGE_TEN not in body
     roots = (REPO / "src", REPO / "docs", REPO / "tools", REPO / "tests")

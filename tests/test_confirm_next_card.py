@@ -152,7 +152,7 @@ def test_confirm_names_the_next_stage_and_does_not_mint_its_card(workspace):
     The confirm path does not mint the next card and does not roll the save back.
     """
     seq, _look, saved = _save_stage1()
-    assert saved["next"].startswith("Start Stage 2 —")
+    assert saved["next"].startswith("Start Establish purpose and scope")
     assert "in this chat" in saved["next"]
     assert CARD_SENTENCE not in saved["next"]
     assert saved.get("card") is None
@@ -462,7 +462,7 @@ def test_ac4_build_covered_shares_the_confirm_next_card_path(monkeypatch):
     )
 
 
-STAGE1_NEXT = "Start Stage 1 — Analyse the task in this chat."
+STAGE1_NEXT = "Start Analyse the task in this chat."
 
 
 def _confirm_new_sequence(module: str, parent: str | None = None) -> dict:
@@ -482,7 +482,7 @@ def _stage1_saved_next(body: dict) -> None:
     expected = saved_next("1", stage_title("1", brief_genre(child_id)))
     assert expected == STAGE1_NEXT
     assert body["next"] == expected
-    assert "Stage 1" in body["next"]
+    assert "Analyse the task" in body["next"]
     assert body.get("card") is None
     assert body.get("cardAction") is None
     assert body.get("previewFingerprint") is None

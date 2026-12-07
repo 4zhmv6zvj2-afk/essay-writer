@@ -394,7 +394,7 @@ def test_new_sequence_confirm_records_no_guidance_only_incident(workspace) -> No
     assert opened["ok"] is True, opened
     assert opened["stored"] is True
     assert opened["version_id"] == SEQUENCE
-    assert opened["next"] == "Start Stage 1 — Analyse the task in this chat."
+    assert opened["next"] == "Start Analyse the task in this chat."
     assert opened.get("card") is None
     assert opened.get("cardAction") is None
     assert opened.get("previewFingerprint") is None

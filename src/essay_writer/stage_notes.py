@@ -7,7 +7,7 @@ journal.
 
 from __future__ import annotations
 
-from essay_writer.stage_llm import stage_settings, stage_title, stage_words
+from essay_writer.stage_llm import stage_settings, stage_title
 from essay_writer.stage_state import _note_path
 
 
@@ -26,7 +26,7 @@ def render_tracking(
     item = stage_settings(stage, genre)
     title = stage_title(stage, genre)
     sequence_line = f"Sequence id: {essay_id}\n\n" if essay_id else ""
-    head = f"# Stage {stage_words(stage)} — {title}\n\n{sequence_line}Status: {status}\n\n{item['rules']}\n"
+    head = f"# {title}\n\n{sequence_line}Status: {status}\n\n{item['rules']}\n"
     if not isinstance(look, str) or not look.strip():
         return head
     heading = "Final look" if status == "final" else "Working look"

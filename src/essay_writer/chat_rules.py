@@ -19,7 +19,7 @@ from essay_writer.projects import (
     WHERE_GROKBOT,
     WHERE_LABELS,
 )
-from essay_writer.stage_llm import stage_title
+from essay_writer.stage_llm import brief_genre, stage_title
 from essay_writer.student_voice import say
 
 INHERITED_STAGES = frozenset({"2", "3"})
@@ -87,6 +87,7 @@ def snapshot_inherited_locks(folder: Path, parent_essay_id: str) -> None:
     saved = [item for item in pointer.get("saved") or [] if item in INHERITED_STAGES]
     if not saved:
         return
+    genre = brief_genre(parent_essay_id)
     locks: list[dict[str, Any]] = []
     for stage in saved:
         note = folder / "tracking" / f"{stage}.md"
@@ -98,7 +99,7 @@ def snapshot_inherited_locks(folder: Path, parent_essay_id: str) -> None:
         locks.append(
             {
                 "stage": stage,
-                "title": stage_title(stage),
+                "title": stage_title(stage, genre),
                 "essay_id": parent_essay_id,
                 "look": look,
             }
@@ -163,7 +164,7 @@ def _mark_lock_resolved(essay_id: str, stage: str) -> None:
 
 def prior_saved_lock_line(row: dict[str, Any]) -> str:
     parent = row.get("essay_id") or "the parent sequence"
-    return f"Stage {row['stage']} — {row['title']} was already saved on {parent}."
+    return f"{row['title']} was already saved on {parent}."
 
 
 def prior_saved_lock_ask(essay_id: str, stage: str, row: dict[str, Any]) -> dict[str, Any]:

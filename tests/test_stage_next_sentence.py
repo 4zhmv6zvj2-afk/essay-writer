@@ -125,11 +125,11 @@ def test_one_module_stores_the_stage_sentence(case_id: str, workspace) -> None:
     seq = open_sequence()
     draft = essay_stage(seq, "1", "preview", STAGE_ONE)
     assert isinstance(draft.get("next"), str)
-    assert draft["next"].startswith("Open the Confirm card to save Stage 1")
+    assert draft["next"].startswith("Open the Confirm card to save Analyse the task")
     saved = essay_stage(seq, "1", "save", STAGE_ONE, **picked(draft))
     assert saved["stored"] is True, saved
     assert isinstance(saved.get("next"), str)
-    assert "Stage 2" in str(saved["next"])
+    assert "Establish purpose and scope" in str(saved["next"])
 
 
 @pytest.mark.parametrize(
@@ -210,7 +210,7 @@ def test_upload_ask_wait_and_card_lines_stay(case_id: str, workspace) -> None:
     assert "Confirm" in str(draft_body["next"])
 
     live = essay_stage(seq, "1", "preview", STAGE_ONE)
-    assert str(live["next"]).startswith("Open the Confirm card to save Stage 1")
+    assert str(live["next"]).startswith("Open the Confirm card to save Analyse the task")
 
 
 @pytest.mark.parametrize(
@@ -341,4 +341,4 @@ def test_both_hosts_share_one_stage_reply(case_id: str, workspace) -> None:
         look=STAGE_ONE,
     )
     assert left["next"] == right["next"]
-    assert str(left["next"]).startswith("Open the Confirm card to save Stage 1")
+    assert str(left["next"]).startswith("Open the Confirm card to save Analyse the task")

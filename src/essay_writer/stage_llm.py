@@ -278,10 +278,7 @@ def stage_rules(stage: str, genre: str | None = None) -> str:
     if stage not in REASONING:
         raise KeyError(stage)
     title = stage_title(stage, genre)
-    text = (
-        f"Rules for stage {stage_words(stage)} — {title}. Apply every line.\n"
-        f"{prompt_overlay(stage, genre)}"
-    )
+    text = f"Rules for {title}. Apply every line.\n{prompt_overlay(stage, genre)}"
     if stage == "7":
         text += "\n" + STAGE7_AGENT
     text += _student_line_rule(stage)
@@ -361,18 +358,16 @@ def stage_rules_briefing() -> str:
     ]
     for stage in STAGE_ORDER:
         item = stage_settings(stage)
+        title = stage_title(stage)
         following = item["next_stage"]
         if following:
-            hop = (
-                f"Next stage after the approved save: "
-                f"{stage_words(following)} — {item['next_stage_title']}."
-            )
+            hop = f"Next stage after the approved save: {item['next_stage_title']}."
         else:
             hop = "No next stage. The tool does not submit."
         chunks.append(
-            f"Stage {stage_words(stage)} — {stage_title(stage)}. "
+            f"{title}. "
             f"Tracking file: {item['tracking_file']}. {hop}\n"
-            f"Rules for stage {stage_words(stage)} — {stage_title(stage)}. Apply every line.\n"
+            f"Rules for {title}. Apply every line.\n"
             f"{_stage_briefing_body(stage)}"
         )
     review = stage_settings("eqr")

@@ -65,12 +65,10 @@ def confirm_card(
     stage_title: str,
 ) -> dict[str, object]:
     """One chat card. The label stays on the action. Speech does not scrub it."""
-    from essay_writer.stage_llm import stage_words
-
     return {
         "deliver": "chat",
         "kind": "confirm",
-        "name": f"Stage {stage_words(stage)} — {stage_title}",
+        "name": stage_title,
         "essay_id": essay_id,
         "stage": stage,
         "digest": digest,
@@ -159,12 +157,8 @@ def delete_confirm_card(
 
 def card_next(stage: str, title: str) -> str:
     """One next step: the Confirm card, or Not yet. A typed reply does not save."""
-    from essay_writer.stage_llm import stage_words
-
-    return (
-        f"Open the Confirm card to save Stage {stage_words(stage)} — {title}, "
-        "or choose Not yet to keep working in this chat."
-    )
+    del stage
+    return f"Open the Confirm card to save {title}, or choose Not yet to keep working in this chat."
 
 
 # One sentence after the stage 9 save. Citations and the brief's person stay.
@@ -181,9 +175,7 @@ def saved_next(stage: str, title: str) -> str:
     written, then shown. After stage 9, the student next line names the
     own-words rewrite.
     """
-    from essay_writer.stage_llm import stage_words
-
-    lead = f"Start Stage {stage_words(stage)} — {title} in this chat."
+    lead = f"Start {title} in this chat."
     if stage == "10":
         return f"{STAGE9_OWN_WORDS} {lead}"
     if stage == "5":
@@ -193,16 +185,15 @@ def saved_next(stage: str, title: str) -> str:
 
 def missing_confirm_next(stage: str, title: str) -> str:
     """A refused Confirm still names the card. The turn does not end with no ask."""
-    from essay_writer.stage_llm import stage_words
-
+    del stage
     return (
-        f"Open the Confirm card for Stage {stage_words(stage)} — {title} in this chat. "
+        f"Open the Confirm card for {title} in this chat. "
         "If you cannot use the card, type yes to save that step."
     )
 
 
 def revisit_plan_next(title: str) -> str:
-    return f"Open Stage 3 — {title} in this chat, then start the first draft."
+    return f"Open {title} in this chat, then start the first draft."
 
 
 def stage7_lead(questions: list[str], title: str) -> str:
@@ -216,7 +207,7 @@ def stage7_lead(questions: list[str], title: str) -> str:
         f"{STAGE7_LINE} "
         "Please answer these questions in this chat. "
         f"{numbered} "
-        f"Then open the Confirm card to save Stage 7 — {title}, "
+        f"Then open the Confirm card to save {title}, "
         "or choose Not yet to keep working."
     )
 
@@ -319,22 +310,19 @@ def _hide_reply(body: dict[str, object]) -> dict[str, object]:
 
 def confirm_line(stage: str, genre: str | None, *, revisit: bool = False) -> str:
     """The same save line for every stage. The stage title comes from the overlay."""
-    from essay_writer.stage_llm import stage_settings, stage_title, stage_words
+    from essay_writer.stage_llm import stage_settings, stage_title
 
     if revisit and stage == "2":
         return (
             "Confirm to save this lock, then save the plan "
-            f"(**Stage 3 — {stage_title('3', genre)}**) before the first draft."
+            f"(**{stage_title('3', genre)}**) before the first draft."
         )
     if revisit and stage == "3":
-        return f"Confirm to save the plan, then go to **Stage 5 — {stage_title('5', genre)}**."
+        return f"Confirm to save the plan, then go to **{stage_title('5', genre)}**."
     item = stage_settings(stage, genre)
     following = item["next_stage"]
     if following:
-        return (
-            f"Confirm to save the final look and go to **Stage {stage_words(following)} — "
-            f"{item['next_stage_title']}**."
-        )
+        return f"Confirm to save the final look and go to **{item['next_stage_title']}**."
     return "Confirm to save the final look. The tool does not submit."
 
 

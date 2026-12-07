@@ -169,7 +169,7 @@ def test_brief_genre_and_word_band_set_one_label_and_gates(workspace):
     prefix = "\n".join(basics_pass_lines(seq))
     stage_one = essay_stage(seq, "1", "preview", prefix + "\nThe task is a short public report.")
     assert stage_one["confirm_line"] == (
-        "Confirm to save the final look and go to **Stage 2 — Establish purpose and scope**."
+        "Confirm to save the final look and go to **Establish purpose and scope**."
     )
     assert "Essay: Establish a thesis" not in stage_one["confirm_line"]
     _save(seq, "1", prefix + "\nThe task is a short public report.")
@@ -254,7 +254,7 @@ def test_stage_4a_confirm_needs_sources_and_4b_does_not_invent_a_download_run(wo
     assert early["ok"] is True
     assert not (folder / "download-run.json").exists()
     assert "Option C" not in early["confirm_line"]
-    assert "Stage 5" not in early["confirm_line"]
+    assert "Write your first draft" not in early["confirm_line"]
 
 
 def test_stage_4a_confirm_delivers_the_bibliography_files(workspace):
@@ -301,7 +301,7 @@ def test_stage_4a_confirm_delivers_the_bibliography_files(workspace):
         seq, "critical-review", "preview", "The read can start from the saved PDF."
     )
     assert follow["ok"] is True
-    assert "Stage 5" in follow["confirm_line"]
+    assert "Write your first draft" in follow["confirm_line"]
     assert "Option C: Download leftovers first." in follow["confirm_line"]
     run = folder / "download-run.json"
     if run.is_file():

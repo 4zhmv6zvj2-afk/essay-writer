@@ -296,7 +296,7 @@ def test_split_chain_shows_blocked_review_then_final_word(workspace, monkeypatch
     quiet = essay_stage(seq, "8", "preview", "Kept. This sentence belongs to stage 8.")
     assert quiet["ok"] is True
     assert quiet["stored"] is False
-    assert "Open the Confirm card to save Stage 8" in quiet["next"]
+    assert "Open the Confirm card to save Edit and redraft" in quiet["next"]
     assert "Not yet" in quiet["next"]
     assert "Say yes" not in quiet["next"]
     assert quiet["card"]["actions"][0]["label"] == "Confirm"

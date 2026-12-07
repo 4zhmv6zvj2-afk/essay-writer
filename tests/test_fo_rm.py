@@ -72,7 +72,7 @@ def test_stage6_and_quiet_lines_are_a_verb_and_a_destination():
     assert quiet_next("9", armed=True, blocked=False, place="Documents/x") is None
     assert "Say yes" not in card_next("8", "Edit and redraft")
     assert card_next("annotated-bibliography", "Annotated bibliography").startswith(
-        "Open the Confirm card to save Stage annotated bibliography"
+        "Open the Confirm card to save Annotated bibliography"
     )
     assert "Confirm card" in say(card_next("annotated-bibliography", "Annotated bibliography"))
     assert AUTO_START == {"5": "6"}
@@ -84,7 +84,7 @@ def test_stage7_lead_names_the_questions_and_the_confirm_card():
     assert "Please answer these questions in this chat." in lead
     for question in _QUESTIONS:
         assert question in lead
-    assert "Then open the Confirm card to save Stage 7" in lead
+    assert "Then open the Confirm card to save Ask for feedback" in lead
     assert "Not yet" in lead
     assert "waiting" not in lead.casefold()
     assert "Say yes" not in lead
@@ -129,7 +129,7 @@ def test_front_office_hides_the_launch_and_curtain_echoes(workspace):
     assert "mid_office_launch" not in spoken
     assert "--model" not in spoken["next"]
     assert spoken["card"]["actions"][0]["label"] == "Confirm"
-    assert spoken["next"].startswith("Open the Confirm card to save Stage 1")
+    assert spoken["next"].startswith("Open the Confirm card to save Analyse the task")
     mounted = mount_handler("essay.stage")
     live = mounted(
         essay_id=seq,
@@ -184,11 +184,11 @@ def test_wrong_stage_refuse_stays_a_gate_in_student_english(workspace):
     assert refused["ok"] is False
     assert refused["refused"] == "stage"
     assert refused["stored"] is not True
-    assert "current stage is 1" in refused["reason"]
+    assert "current stage is Analyse the task" in refused["reason"]
     assert "Send that stage" not in refused["reason"]
     assert "confirmPhase" not in refused["reason"]
     assert "phase" not in refused["reason"]
-    assert "before stage 7" in refused["reason"]
+    assert "before Ask for feedback" in refused["reason"]
 
 
 def test_roll_forward_speech_has_no_tool_id(workspace):

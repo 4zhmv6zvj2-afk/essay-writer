@@ -194,7 +194,7 @@ def test_ac2_stage7_answers_present_confirm(workspace):
     assert answered["card"]["kind"] == "confirm"
     assert answered["cardAction"] == "save"
     assert answered["previewFingerprint"] == answered["digest"]
-    assert answered["next"].startswith("Open the Confirm card to save Stage 7")
+    assert answered["next"].startswith("Open the Confirm card to save Ask for feedback")
     assert "Please answer these questions" not in answered["next"]
     assert "Status: draft" in _stage_note(seq, "7")
     assert load_pointer(seq)["current"] == "7"
@@ -217,7 +217,7 @@ def test_ac2_stage7_answers_present_confirm(workspace):
     assert spoken["ok"] is True, spoken
     assert spoken["cardAction"] == "save"
     assert spoken["previewFingerprint"] == spoken["digest"]
-    assert spoken["next"].startswith("Open the Confirm card to save Stage 7")
+    assert spoken["next"].startswith("Open the Confirm card to save Ask for feedback")
     assert spoken["stored"] is False
     assert "Status: draft" in _stage_note(other, "7")
     assert isinstance(spoken.get("next"), str) and spoken["next"].strip()

@@ -215,10 +215,10 @@ def test_bibliography_and_critical_review_stage_ids_and_words(workspace) -> None
         stage_title="Annotated bibliography",
     )
     assert card["stage"] == "annotated-bibliography"
-    assert "Stage annotated bibliography — Annotated bibliography" == card["name"]
+    assert "Annotated bibliography" == card["name"]
 
     tracking_text = stage_notes.render_tracking("critical-review", status="draft", look="note")
-    assert tracking_text.startswith("# Stage critical review — Critical review")
+    assert tracking_text.startswith("# Critical review\n")
 
     seq = open_sequence()
     for old_stage in ("4a", "4b"):
@@ -229,3 +229,76 @@ def test_bibliography_and_critical_review_stage_ids_and_words(workspace) -> None
             res["reason"]
             == "Send a stage from 1 to 10, including annotated-bibliography and critical-review."
         )
+
+
+def test_human_stage_labels_use_titles_without_stage_id(workspace) -> None:
+    """Headings, rules headers, Confirm cards, and refusals use stage titles, not Stage plus id."""
+    assert stage_notes.render_tracking("1", status="draft", look="note").startswith(
+        "# Analyse the task\n"
+    )
+    assert stage_notes.render_tracking("2", status="draft", look="note", genre="essay").startswith(
+        "# Establish a thesis\n"
+    )
+    assert stage_notes.render_tracking("2", status="draft", look="note", genre="report").startswith(
+        "# Establish purpose and scope\n"
+    )
+    assert stage_notes.render_tracking("2", status="draft", look="note", genre="diary").startswith(
+        "# Establish the entries\n"
+    )
+    assert stage_notes.render_tracking("2", status="draft", look="note", genre=None).startswith(
+        "# Establish the focus\n"
+    )
+    assert stage_notes.render_tracking("3", status="draft", look="note", genre="essay").startswith(
+        "# Write an essay plan\n"
+    )
+    assert stage_notes.render_tracking("3", status="draft", look="note", genre="report").startswith(
+        "# Write a report plan\n"
+    )
+    assert stage_notes.render_tracking("3", status="draft", look="note", genre="diary").startswith(
+        "# Write a diary plan\n"
+    )
+    assert stage_notes.render_tracking("8", status="draft", look="note", genre="diary").startswith(
+        "# Edit and redraft your diary\n"
+    )
+    assert stage_notes.render_tracking("5", status="draft", look="note").startswith(
+        "# Write your first draft\n"
+    )
+    assert stage_notes.render_tracking("10", status="draft", look="note").startswith(
+        "# Finish the Word file\n"
+    )
+    assert stage_notes.render_tracking(
+        "annotated-bibliography", status="draft", look="note"
+    ).startswith("# Annotated bibliography\n")
+    assert stage_notes.render_tracking("critical-review", status="draft", look="note").startswith(
+        "# Critical review\n"
+    )
+
+    card = confirm_card(
+        "MOD1004AA-1",
+        "annotated-bibliography",
+        "digest-1",
+        "summary",
+        stage_title="Annotated bibliography",
+    )
+    assert card["name"] == "Annotated bibliography"
+    assert card["stage"] == "annotated-bibliography"
+
+    assert stage_llm.stage_rules("1").startswith("Rules for Analyse the task. Apply every line.")
+    assert stage_llm.stage_rules("2", "essay").startswith(
+        "Rules for Establish a thesis. Apply every line."
+    )
+    assert stage_llm.tracking_file("1") == "tracking/1.md"
+    assert stage_llm.tracking_file("annotated-bibliography") == "tracking/annotated-bibliography.md"
+
+    seq = open_sequence()
+    for title_arg in ("Analyse the task", "Annotated bibliography"):
+        bad = essay_stage(seq, title_arg, "preview", "look")
+        assert bad["ok"] is False
+        assert bad["refused"] == "stage"
+
+    wrong_order = essay_stage(seq, "2", "preview", "look")
+    assert wrong_order["ok"] is False
+    assert wrong_order["refused"] == "stage"
+    assert "Analyse the task" in wrong_order["reason"]
+    assert "Stage 1" not in wrong_order["reason"]
+    assert "stage 2" not in wrong_order["reason"].casefold()

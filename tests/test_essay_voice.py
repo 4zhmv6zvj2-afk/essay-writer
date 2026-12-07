@@ -91,10 +91,8 @@ OLD_STAGE9 = "Do not approve a save if references are unchanged from the last sa
 NEW_STAGE9 = "If the list is wrong, fix it before approving. If it is right and unchanged, say so and approve."
 SOURCE_NEXT = "Add a gathered source, then press Confirm."
 BIBLIOGRAPHY_NEXT = "Add a bibliography, then press Confirm."
-SOURCE_REASON = "Stage annotated bibliography stays here until a gathered source is on the list."
-BIBLIOGRAPHY_REASON = (
-    "Stage critical review stays here until stage annotated bibliography has a bibliography."
-)
+SOURCE_REASON = "Annotated bibliography stays here until a gathered source is on the list."
+BIBLIOGRAPHY_REASON = "Critical review stays here until Annotated bibliography has a bibliography."
 WHOLE = (
     "We work on the essay in stages: what the assignment asks, the plan, the sources, "
     "then the draft. If you already have the assignment, send it over and we will start "

@@ -275,7 +275,7 @@ def test_ac2_stages_1_to_3_rerun_from_the_first_card(workspace):
     assert draft["card"]["essay_id"] == child
     blocked = essay_stage(child, "2", "preview", LOOK)
     assert blocked["ok"] is False
-    assert "The current stage is 1" in str(blocked.get("reason", ""))
+    assert "The current stage is Analyse the task" in str(blocked.get("reason", ""))
 
 
 def test_ac3_drop_unlists_the_pdf_and_keeps_the_file(workspace, monkeypatch, tmp_path):
