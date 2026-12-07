@@ -20,13 +20,16 @@ from helpers import (
 
 from essay_writer.databases import database_view, names_from_brief, remember_databases
 from essay_writer.files import essay_originals
+from essay_writer.late_chain import next_run
 from essay_writer.not_in_sources import gather_source
+from essay_writer.paths import work_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.review import essay_review
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK
 from essay_writer.stage7 import claim_delta, note_edits, note_questions
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_state import blank_pointer, load_pointer
 from essay_writer.student_voice import say
 from essay_writer.user_place import CHAT_PLACE, NAMED_PLACE, chat_place
 from essay_writer.validate import essay_pack_validate
@@ -246,7 +249,8 @@ def test_stage7_asks_then_edits_and_lists_every_claim(workspace):
         "separate": True,
         "runs_in_this_step": 1,
     }
-    assert saved["chain_armed"] is True
+    assert "chain_armed" not in saved
+    assert "chain_armed" not in load_pointer(seq)
     overlay = stage_settings("7")["prompt_overlay"]
     rules = stage_settings("7")["rules"]
     assert overlay.index("asks questions and edits from the student's answers") < overlay.index(
@@ -422,3 +426,61 @@ def test_helpers_keep_the_stage6_question_line():
     assert "Stage 7 asks questions and edits from the student's answers." in helpers
     assert "Cursor" not in helpers
     assert "Grok Bot" not in helpers
+
+
+def test_late_chain_runs_and_legacy_pointer_drop_without_chain_armed(workspace):
+    seq = open_sequence()
+    assert "chain_armed" not in blank_pointer()
+    assert next_run(seq, "6") is None
+    assert next_run(seq, "7") == {
+        "stage": "8",
+        "run": "edit",
+        "separate": True,
+        "runs_in_this_step": 1,
+    }
+    assert next_run(seq, "8") == {
+        "stage": "9",
+        "run": "references",
+        "separate": True,
+        "runs_in_this_step": 1,
+    }
+    assert next_run(seq, "9") == {
+        "stage": "9",
+        "run": "review",
+        "separate": True,
+        "runs_in_this_step": 1,
+        "blocked": True,
+        "eqr": "missing",
+    }
+
+    pointer_path = work_dir(seq) / "tracking" / "stage.json"
+    pointer_path.parent.mkdir(parents=True, exist_ok=True)
+    legacy = {
+        **blank_pointer(),
+        "current": "10",
+        "saved": [stage for stage in STAGES if stage != "10"],
+        "chain_armed": True,
+    }
+    pointer_path.write_text(json.dumps(legacy, indent=2) + "\n", encoding="utf-8")
+    before = pointer_path.read_bytes()
+    loaded = load_pointer(seq)
+    assert "chain_armed" not in loaded
+    assert pointer_path.read_bytes() == before
+
+    draft10 = essay_stage(seq, "10", "preview", "Kept. This sentence belongs to stage 10.")
+    assert draft10["ok"] is True, draft10
+    assert "chain_armed" not in draft10
+    blocked10 = essay_stage(seq, "10", "save", "Kept.", **picked(draft10))
+    assert blocked10["ok"] is False
+    assert blocked10["refused"] == "eqr"
+    assert blocked10["blocked"] is True
+    assert "chain_armed" not in json.loads(pointer_path.read_text(encoding="utf-8"))
+
+    seq2 = open_sequence()
+    draft1 = essay_stage(seq2, "1", "preview", "Kept. This sentence belongs to stage 1.")
+    assert draft1["ok"] is True, draft1
+    saved1 = essay_stage(seq2, "1", "save", "Kept.", **picked(draft1))
+    assert saved1["stored"] is True, saved1
+    assert "chain_armed" not in json.loads(
+        (work_dir(seq2) / "tracking" / "stage.json").read_text(encoding="utf-8")
+    )

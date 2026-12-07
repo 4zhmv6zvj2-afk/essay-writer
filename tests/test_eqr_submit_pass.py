@@ -233,7 +233,7 @@ def test_front_office_stage9_does_not_remark(workspace, monkeypatch):
     assert stop["freeflow"] is False
     assert stop["gap_fill"] is False
     assert stop["reason"] == "stale"
-    body = finish_stage_reply({"ok": True, "stored": True, "next": "Kept."}, seq, "9", armed=True)
+    body = finish_stage_reply({"ok": True, "stored": True, "next": "Kept."}, seq, "9")
     assert body["fo_stop"] is True
     assert body["remarked"] is False
     assert body["freeflow"] is False

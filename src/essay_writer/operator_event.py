@@ -83,7 +83,6 @@ class OperatorEvent(TypedDict, total=False):
     module: str
     parent: str
     saved_pack: str
-    chain_armed: bool
     cover_n: int
     cover_sequence_id: int
     cover_title_line: int
@@ -122,7 +121,6 @@ _KEYS = frozenset(
         "module",
         "parent",
         "saved_pack",
-        "chain_armed",
         "cover_n",
         "cover_sequence_id",
         "cover_title_line",
@@ -133,7 +131,7 @@ _KEYS = frozenset(
         "stderr",
     }
 )
-_BOOLS = frozenset({"ok", "wrote", "stored", "advanced", "card_present", "chain_armed"})
+_BOOLS = frozenset({"ok", "wrote", "stored", "advanced", "card_present"})
 _COUNTS = frozenset(
     {
         "refs_n",

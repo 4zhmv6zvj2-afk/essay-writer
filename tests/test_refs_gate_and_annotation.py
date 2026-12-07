@@ -122,7 +122,6 @@ def _park_stage10(seq: str) -> None:
         "9",
     ]
     pointer["closed"] = False
-    pointer["chain_armed"] = False
     pointer["waiting_stage"] = None
     pointer["waiting_digest"] = None
     pointer["room_grant"] = None
@@ -167,6 +166,7 @@ def _advance_to_stage10(seq: str) -> None:
 def test_stage10_confirm_refuses_empty_references(workspace, monkeypatch, tmp_path):
     """AC1. No sources and no references_markdown: stage 10 does not close or write heading-only refs."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
+    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
     _brief()
     seq = open_sequence(MODULE)
     remember_registration(seq, NUMBER)

@@ -112,9 +112,9 @@ def findings_place(essay_id: str, *, documents: Path | None = None) -> str:
     return _chat_path_under_root(root, tail)
 
 
-def next_run(essay_id: str, stage: str, *, armed: bool) -> dict[str, Any] | None:
+def next_run(essay_id: str, stage: str) -> dict[str, Any] | None:
     """The single following run. Never 8, 9, and 10 together."""
-    if not armed or stage == "6":
+    if stage == "6":
         return None
     if stage == "7":
         return {"stage": "8", "run": "edit", "separate": True, "runs_in_this_step": 1}
@@ -169,10 +169,10 @@ _LEAKS = (
 )
 
 
-def quiet_next(stage: str, *, armed: bool, blocked: bool, place: str) -> str | None:
+def quiet_next(stage: str, *, blocked: bool, place: str) -> str | None:
     from essay_writer.next_step import quiet_stage_line
 
-    return quiet_stage_line(stage, armed=armed, blocked=blocked, place=place)
+    return quiet_stage_line(stage, blocked=blocked, place=place)
 
 
 def chat_leaks(text: str) -> bool:
@@ -1847,17 +1847,14 @@ def finish_stage_reply(
     body: dict[str, Any],
     essay_id: str,
     stage: str,
-    *,
-    armed: bool,
 ) -> dict[str, Any]:
-    """One stage only. Quiet mid steps once the chain is armed. Stage 10 names the final Word.
+    """One stage only. Quiet mid steps on late stages. Stage 10 names the final Word.
 
     A stored stage 10 reply does not write that Word file again. A missing copy
     stops and says so. Documents left unmounted stay on the unmounted reply.
     """
 
     body["chain_started"] = False
-    body["chain_armed"] = armed
     body["executed_runs"] = [stage] if body.get("stored") else []
     if stage == "9":
         from essay_writer.specialists.grok_bot import front_office_stage9
@@ -1874,8 +1871,8 @@ def finish_stage_reply(
     if stage == "6":
         body["chain_started"] = False
         body.pop("next_run", None)
-    if body.get("stored") and armed and stage in {"7", "8", "9"}:
-        run = next_run(essay_id, stage, armed=True)
+    if body.get("stored") and stage in {"7", "8", "9"}:
+        run = next_run(essay_id, stage)
         if run:
             body["next_run"] = run
             blocked = bool(run.get("blocked"))
@@ -1913,7 +1910,7 @@ def finish_stage_reply(
         delivery = kept.get("delivery") if isinstance(kept, dict) else None
         if isinstance(delivery, dict):
             body["delivery"] = delivery
-    elif stage == "10" and armed and not body.get("stored"):
+    elif stage == "10" and not body.get("stored"):
         from essay_writer.stage_list import final_review
 
         blocked_text, verdict = final_review(essay_id)
@@ -1926,7 +1923,6 @@ def finish_stage_reply(
         body,
         essay_id,
         stage,
-        armed=armed,
         place=final_place(essay_id),
     )
     from essay_writer.citation_limits import in_line, speak_cite_ask

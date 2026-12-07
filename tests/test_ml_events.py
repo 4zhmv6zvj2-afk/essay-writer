@@ -64,7 +64,6 @@ _KEYS = {
     "module",
     "parent",
     "saved_pack",
-    "chain_armed",
     "cover_n",
     "cover_sequence_id",
     "cover_title_line",

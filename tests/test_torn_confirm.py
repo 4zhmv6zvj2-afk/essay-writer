@@ -182,7 +182,6 @@ def test_note_and_pointer_fields_commit_together(workspace, monkeypatch):
         "closed": False,
         "revisit_open": None,
         "revisit_after_lock": False,
-        "chain_armed": False,
         "room_grant": None,
         "room_lock": False,
         "waiting_stage": None,
@@ -215,6 +214,7 @@ def test_note_and_pointer_fields_commit_together(workspace, monkeypatch):
     assert "5" not in after["saved"]
     assert "2" in after["saved"]
     assert after["waiting_stage"] == "2"
+    assert "chain_armed" not in after
     assert LOCK in _note(revisit, "2")
     assert "Status: draft" in _note(revisit, "2")
 
@@ -415,7 +415,6 @@ def test_ac4_closed_parent_notes_are_not_finals(workspace):
         "closed": True,
         "revisit_open": None,
         "revisit_after_lock": False,
-        "chain_armed": True,
         "revision": 20,
     }
     folder = sequence_dir(ESSAY, number) / "tracking"
@@ -436,6 +435,7 @@ def test_ac4_closed_parent_notes_are_not_finals(workspace):
     assert fresh["current"] == "1"
     assert fresh["saved"] == []
     assert fresh["closed"] is False
+    assert "chain_armed" not in fresh
     finals = []
     for stage in STAGE_ORDER:
         path = work_dir(child) / "tracking" / f"{stage}.md"

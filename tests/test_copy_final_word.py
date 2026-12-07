@@ -294,7 +294,6 @@ def test_build_finished_word_stays_intact_and_stage10_delivers_via_copy_final_wo
         {"ok": True, "stored": True, "final_word": copy.deepcopy(result)},
         seq,
         "10",
-        armed=False,
     )
     assert reply["ok"] is True, reply
     assert copied_calls == [(seq, source)]

@@ -144,7 +144,6 @@ def _park(seq: str) -> None:
         "9",
     ]
     pointer["closed"] = False
-    pointer["chain_armed"] = False
     pointer["waiting_stage"] = None
     pointer["waiting_digest"] = None
     pointer["room_grant"] = None
@@ -192,6 +191,7 @@ def _italic_journals(path: Path) -> list[str]:
 
 def test_essay_ref_ctl_a1_writer_checks_before_stage10_done(workspace, monkeypatch, tmp_path):
     """essay-ref-ctl-a1. Stage 10 stays open until the writer check is green."""
+    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
     seq = _open(workspace, monkeypatch, tmp_path)
     bad_word = _plant_word(seq, _pack(seq, references_markdown=BAD_LINE))
     before_bad = bad_word.read_bytes()

@@ -70,7 +70,6 @@ def _plant(seq: str, current: str, saved: list[str]) -> None:
         "closed": False,
         "revisit_open": None,
         "revisit_after_lock": False,
-        "chain_armed": False,
         "room_grant": None,
         "room_lock": False,
         "waiting_stage": None,

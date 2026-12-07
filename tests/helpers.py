@@ -150,6 +150,7 @@ def plant_renderable_pack(seq: str) -> None:
     """A small saved pack so stage 10 can deliver the reviewed sequence Word file."""
     from essay_writer.state import load_state, save_state
 
+    plant_gathered_source(seq)
     state = load_state(seq)
     state["saved_pack"] = with_word_references(
         {
@@ -157,11 +158,14 @@ def plant_renderable_pack(seq: str) -> None:
             "title": "Kept draft",
             "referencing": "harvard",
             "conclusion": "noted",
-            "sections": [{"heading": "Draft", "body": "A short draft stays on this sequence."}],
+            "sections": [
+                {"heading": "Draft", "body": "A short draft stays on this sequence [@S1]."}
+            ],
         }
     )
     save_state(seq, state)
     plant_reviewed_word(seq, state["saved_pack"])
+    plant_stage9_pass(seq)
 
 
 def add_page_number_footer(document) -> None:
@@ -234,6 +238,48 @@ def plant_review_word_hash(seq: str, source_path=None) -> str:
         "places": [str(path)],
     }
     save_draft(seq, REVIEW_TOOL, payload, fingerprint)
+    return digest
+
+
+def plant_stage9_pass(seq: str, source_path=None) -> str:
+    """Record a passing stage 9 review matching the existing sequence Word file."""
+    from pathlib import Path
+
+    from essay_writer.paths import work_dir
+    from essay_writer.specialists.grok_bot import standard_opening
+    from essay_writer.specialists.reviewer import CLAIM_CHECKS, NORTH_STAR
+    from essay_writer.state import load_state, save_state
+
+    path = (
+        Path(source_path) if source_path is not None else (work_dir(seq) / "output" / f"{seq}.docx")
+    )
+    digest = plant_review_word_hash(seq, path)
+    findings = "\n".join(
+        [
+            NORTH_STAR,
+            standard_opening(seq),
+            "Format: essay.",
+            "The assignment question is answered.",
+            CLAIM_CHECKS,
+            "Checks pass.",
+        ]
+    )
+    state = load_state(seq)
+    eqr = state.get("eqr")
+    if not isinstance(eqr, dict):
+        eqr = {}
+    eqr["9"] = {
+        "verdict": "PASS",
+        "seat": "reviewer",
+        "stage": "9",
+        "word_opened": True,
+        "submit_sha256": digest,
+        "findings": findings,
+        "findings_place": "",
+        "opened_places": [str(path)],
+    }
+    state["eqr"] = eqr
+    save_state(seq, state)
     return digest
 
 

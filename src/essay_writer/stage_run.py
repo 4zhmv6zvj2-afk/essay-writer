@@ -1155,7 +1155,7 @@ def _build_stage_body(
     )
     if stage7_refusal is not None:
         return stage7_refusal
-    if stage == "10" and step == SAVE and pointer.get("chain_armed") is True:
+    if stage == "10" and step == SAVE:
         from essay_writer.stage_list import final_review
 
         eqr_blocked, verdict = final_review(essay_id)
@@ -1270,7 +1270,6 @@ def _draft_reply(context: StageContext) -> dict[str, Any]:
                     body,
                     essay_id,
                     stage,
-                    armed=pointer.get("chain_armed") is True,
                 )
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
         if not auto_next and not minting:
@@ -1348,7 +1347,6 @@ def _draft_reply(context: StageContext) -> dict[str, Any]:
             body,
             essay_id,
             stage,
-            armed=pointer.get("chain_armed") is True,
         )
     raise AssertionError("draft path returned nothing")
 
@@ -1499,7 +1497,6 @@ def _save_confirm(
             "closed": False,
             "revisit_open": None,
             "revisit_after_lock": stage == "2",
-            "chain_armed": pointer.get("chain_armed") is True,
             "waiting_stage": None,
             "waiting_digest": None,
             **room,
@@ -1543,7 +1540,6 @@ def _save_confirm(
         "closed": following is None,
         "revisit_open": None,
         "revisit_after_lock": False,
-        "chain_armed": _late_armed(pointer, stage, essay_id),
         **room,
     }
     if stage == "1":
@@ -1565,15 +1561,6 @@ def _save_confirm(
         approved_look=text,
         open_card=True,
     )
-
-
-def _late_armed(pointer: Pointer, stage: str, essay_id: str) -> bool:
-    from essay_writer.stage7 import stage7_edited
-
-    armed = pointer.get("chain_armed") is True
-    if stage == "7" and stage7_edited(essay_id):
-        armed = True
-    return armed
 
 
 def _open_stage6(
@@ -1722,7 +1709,6 @@ def _store_stage(
         "closed": following is None,
         "revisit_open": None,
         "revisit_after_lock": False,
-        "chain_armed": _late_armed(pointer, stage, essay_id),
         "waiting_stage": None,
         "waiting_digest": None,
         **_room_state(pointer),
@@ -1755,7 +1741,6 @@ def _store_stage(
         body,
         essay_id,
         stage,
-        armed=updated.get("chain_armed") is True,
     )
     if stage == "5":
         finished = quiet_stage5(finished, essay_id)
@@ -2619,7 +2604,6 @@ def _commit_with_next_card(
         body,
         essay_id,
         stage,
-        armed=updated.get("chain_armed") is True,
     )
     if finished.get("delivery_speech") == "critical-review" and isinstance(
         finished.get("next"), str

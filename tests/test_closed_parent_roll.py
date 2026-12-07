@@ -90,7 +90,7 @@ def test_closed_parent_child_is_open_with_no_writing_saved(workspace):
     assert child["saved"] == []
     assert child["current"] == "1"
     assert child["files"] == {}
-    assert child["chain_armed"] is False
+    assert "chain_armed" not in child
     assert child["revisit_open"] is None
 
     pack = essay_health()["packs"][0]
@@ -105,7 +105,7 @@ def test_closed_parent_child_is_open_with_no_writing_saved(workspace):
     parent = load_pointer(PARENT)
     assert parent["closed"] is True
     assert parent["saved"] == list(STAGE_ORDER)
-    assert parent["chain_armed"] is True
+    assert "chain_armed" not in parent
     assert _pointer_path(MODULE, 2).read_bytes() == parent_before
 
 
@@ -166,7 +166,6 @@ def test_ac3_open_parent_roll_forward_still_works(workspace):
         "closed": False,
         "revisit_open": None,
         "revisit_after_lock": False,
-        "chain_armed": False,
     }
     _write_pointer(MODULE, 2, progress)
     parent_before = _pointer_path(MODULE, 2).read_bytes()

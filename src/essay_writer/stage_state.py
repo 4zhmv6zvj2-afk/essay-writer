@@ -168,12 +168,14 @@ class Pointer(TypedDict, total=False):
     closed: bool
     revisit_open: str | None
     revisit_after_lock: bool
-    chain_armed: bool
     room_grant: str | None
     room_lock: bool
     waiting_stage: str | None
     waiting_digest: str | None
     revision: int
+
+
+_RETIRED_POINTER_FIELDS = frozenset({"chain_armed"})
 
 
 class _RoomFields(TypedDict):
@@ -208,7 +210,6 @@ def blank_pointer() -> Pointer:
         "closed": False,
         "revisit_open": None,
         "revisit_after_lock": False,
-        "chain_armed": False,
         "room_grant": None,
         "room_lock": False,
         "waiting_stage": None,
@@ -415,10 +416,16 @@ def _keep_unnamed(
 ) -> None:
     """Copy fields the named progress record keys do not cover. A later save still writes them."""
     if named is None:
-        extra = {key: value for key, value in source.items() if key not in pointer}
+        extra = {
+            key: value
+            for key, value in source.items()
+            if key not in pointer and key not in _RETIRED_POINTER_FIELDS
+        }
     else:
         extra = {
-            key: value for key, value in source.items() if key not in named and key not in pointer
+            key: value
+            for key, value in source.items()
+            if key not in named and key not in pointer and key not in _RETIRED_POINTER_FIELDS
         }
     if extra:
         dict.update(pointer, extra)
@@ -450,7 +457,7 @@ def _normalize_pointer(data: dict[str, Any]) -> Pointer:
         _note_pointer("pointer-field-filled", disposition="fallback")
     saved_raw = data.get("saved")
     files_raw = data.get("files")
-    unknown = any(key not in known for key in data)
+    unknown = any(key not in known and key not in _RETIRED_POINTER_FIELDS for key in data)
     if isinstance(saved_raw, list) and any(
         not isinstance(item, str) or item not in STAGE_ORDER for item in saved_raw
     ):
@@ -489,7 +496,6 @@ def _normalize_pointer(data: dict[str, Any]) -> Pointer:
         "closed": data.get("closed") is True,
         "revisit_open": reopen,
         "revisit_after_lock": data.get("revisit_after_lock") is True,
-        "chain_armed": data.get("chain_armed") is True,
         "room_grant": grant,
         "room_lock": data.get("room_lock") is True,
         "waiting_stage": waiting_stage,

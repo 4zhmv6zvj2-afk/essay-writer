@@ -249,7 +249,6 @@ def park_at_stage10(seq: str) -> None:
         "9",
     ]
     pointer["closed"] = False
-    pointer["chain_armed"] = False
     pointer["waiting_stage"] = None
     pointer["waiting_digest"] = None
     path = work_dir(seq) / "tracking" / "stage.json"

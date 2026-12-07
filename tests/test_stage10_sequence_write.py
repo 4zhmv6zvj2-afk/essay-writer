@@ -14,7 +14,12 @@ import json
 import zipfile
 from pathlib import Path
 
-from helpers import mac_handoff_sequence_dir, plant_review_word_hash, with_word_references
+from helpers import (
+    mac_handoff_sequence_dir,
+    plant_gathered_source,
+    plant_stage9_pass,
+    with_word_references,
+)
 
 from essay_writer.brief_contract import remember_registration
 from essay_writer.debug_log import LOG_FILENAME, debug_log_path
@@ -117,7 +122,7 @@ def _pack(seq: str) -> dict:
             "sections": [
                 {
                     "heading": "One decision",
-                    "body": "A decision, with theory, on the practice the brief names.",
+                    "body": "A decision, with theory, on the practice the brief names [@S1].",
                 }
             ],
         }
@@ -155,7 +160,6 @@ def _park(seq: str) -> None:
         "9",
     ]
     pointer["closed"] = False
-    pointer["chain_armed"] = False
     pointer["waiting_stage"] = None
     pointer["waiting_digest"] = None
     pointer["room_grant"] = None
@@ -218,7 +222,8 @@ def test_clone_then_stage10_confirm_writes_the_child_and_documents(
     assert remember_registration(child, NUMBER) == NUMBER
     child_pack = _pack(child)
     write_docx(child, child_pack, _report(child_pack), child_path)
-    plant_review_word_hash(child, child_path)
+    plant_gathered_source(child)
+    plant_stage9_pass(child, child_path)
     _park(child)
     look = "\n".join(basics_pass_lines(child)) + "\nThe final file is ready."
     draft = essay_stage(child, "10", "preview", look)
@@ -319,6 +324,8 @@ def test_ac4_missing_registration_does_not_close_or_record_the_sequence_final(
     child = _kick(parent)["version_id"]
     child_path = _output(child)
     before = child_path.read_bytes()
+    plant_gathered_source(child)
+    plant_stage9_pass(child, child_path)
     _park(child)
     look = "\n".join(basics_pass_lines(child)) + "\nThe final file is ready."
     draft = essay_stage(child, "10", "preview", look)
@@ -371,7 +378,8 @@ def test_build_covered_both_shells_share_the_write_and_the_log(workspace, monkey
     seq_path = _output(seq)
     write_docx(seq, seq_pack, _report(seq_pack), seq_path)
     before = seq_path.read_bytes()
-    plant_review_word_hash(seq, seq_path)
+    plant_gathered_source(seq)
+    plant_stage9_pass(seq, seq_path)
     state = load_state(seq)
     state["saved_pack"] = seq_pack
     save_state(seq, state)

@@ -168,6 +168,7 @@ def _seed_first_draft(seq: str) -> Path:
 def test_stage10_stores_the_close_and_writes_the_final_file(workspace, monkeypatch, tmp_path):
     """AC-close-1: Stored short forms on long Harvard lines close and write a new final Word file."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
+    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
     seq = open_sequence(MODULE)
     body = _listed(seq)
     listed = load_citation_list(seq)
