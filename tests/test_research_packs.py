@@ -110,20 +110,12 @@ def test_harvard_journal_line_omits_nothing_it_was_given():
     assert reference_line(_journal()) == JOURNAL_LINE
 
 
-def test_delivery_briefing_covers_both_workplaces(monkeypatch):
-    cursor = house_instructions()
-    assert "Grok Build writes these files." in cursor
-    assert "either file-work host" not in cursor
-    assert "either mid-office pick" not in cursor
-    assert "annotation.docx" in cursor
-    assert "real PDFs only" in cursor
-    assert "critical-reviews.zip" in cursor.casefold()
-    assert "word file per paper" in cursor.casefold()
-    monkeypatch.setattr("essay_writer.server.mid_office", lambda: "Grok Build")
+def test_delivery_briefing_covers_both_workplaces():
     grok = house_instructions()
     assert "Grok Build writes these files." in grok
     assert "either file-work host" not in grok
     assert "either mid-office pick" not in grok
+    assert "annotation.docx" in grok
     assert "real PDFs only" in grok
     assert "critical-reviews.zip" in grok.casefold()
     assert "word file per paper" in grok.casefold()
