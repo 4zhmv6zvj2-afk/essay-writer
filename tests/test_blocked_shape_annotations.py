@@ -24,7 +24,7 @@ from essay_writer.shells import cursor_shell, front_office
 from essay_writer.specialists import researcher
 from essay_writer.stage_command import stage_launch, write_stage_deliverables
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.student_voice import (
     annotation_prose,
     prose_for_surface,
@@ -209,7 +209,7 @@ def test_ac4_build_covered_shared_annotation_path():
     """Cursor and Grok Build share the 4a rules and the annotation writer."""
     rules = stage_settings("annotated-bibliography")["rules"]
     assert stage_launch("annotated-bibliography")["settings"]["rules"] == rules
-    assert cursor_stage_launch("annotated-bibliography")["settings"]["rules"] == rules
+    assert stage_host_launch("annotated-bibliography")["settings"]["rules"] == rules
     assert ANNOTATION_SENTENCES in rules
     for part in ANNOTATION_PARTS:
         assert part in rules

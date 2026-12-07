@@ -13,7 +13,7 @@ from essay_writer.shells import cursor_shell, front_office, front_office_call
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.writing_basics import STAGE_ORDER, basics_lines
 
@@ -218,7 +218,7 @@ def test_ac3_build_covered_shared_confirm_handlers(workspace):
 
     item = stage_settings("1", "report")
     build = stage_launch("1")
-    cursor = cursor_stage_launch("1")
+    cursor = stage_host_launch("1")
     assert build["source"] == "essay_writer.stage_llm.stage_settings"
     assert cursor["source"] == "essay_writer.stage_llm.stage_settings"
     assert build["settings"]["rules"] == item["rules"]

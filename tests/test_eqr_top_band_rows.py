@@ -31,7 +31,7 @@ from essay_writer.specialists.reviewer import (
 )
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_command import top_band_mark as build_mark
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_start import top_band_mark as cursor_mark
 from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate
@@ -384,7 +384,7 @@ def test_cursor_and_grok_build_share_the_top_band_mark(workspace):
     assert cursor_mark(seq, text) == build_mark(seq, text) == mark_top_band_rows(seq, text)
     assert "mark_top_band_rows" in cursor_mark.__code__.co_names
     assert "mark_top_band_rows" in build_mark.__code__.co_names
-    cursor = cursor_stage_launch("eqr")
+    cursor = stage_host_launch("eqr")
     build = stage_launch("eqr")
     assert cursor["settings"]["prompt_overlay"] == build["settings"]["prompt_overlay"]
     assert cursor["settings"]["rules"] == build["settings"]["rules"]

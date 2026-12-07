@@ -30,7 +30,7 @@ from essay_writer.specialists.writer import FIRST_DRAFT_NOTE
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
@@ -328,7 +328,7 @@ def test_ac4_build_covered_shares_essay_stage():
     assert HANDLERS["essay.stage"] is essay_stage
     item = stage_settings("5")
     build = stage_launch("5")
-    cursor = cursor_stage_launch("5")
+    cursor = stage_host_launch("5")
     assert build["source"] == "essay_writer.stage_llm.stage_settings"
     assert cursor["source"] == "essay_writer.stage_llm.stage_settings"
     assert build["settings"]["rules"] == item["rules"]

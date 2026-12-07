@@ -25,7 +25,7 @@ from essay_writer.paths import work_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.word import essay_pack_render_word, word_manifest, write_docx
 
 QUOTE = "The Strait handles a large share of flows."
@@ -157,7 +157,7 @@ def test_ac3_build_covered_cursor_and_grok_share_ctr_rules():
     from essay_writer.validate import inspect_pack
     from essay_writer.word import write_docx as writer
 
-    cursor = cursor_stage_launch("6")
+    cursor = stage_host_launch("6")
     grok = stage_launch("6")
     assert cursor["settings"]["fast"] is False
     assert grok["settings"]["fast"] is False

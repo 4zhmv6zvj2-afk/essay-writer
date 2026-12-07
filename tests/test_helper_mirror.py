@@ -13,7 +13,7 @@ from essay_writer.prompt_content import CRAFT_BY_STAGE, SHARED_STAGE_LINES
 from essay_writer.prompt_loader import bullets, sections
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.tools import DOORS
 from essay_writer.writing_basics import CHECKLISTS
 
@@ -74,7 +74,7 @@ def test_case_1():
     for stage in ("5", "6", "7", "8"):
         rules = stage_settings(stage)["rules"]
         assert stage_launch(stage)["settings"]["rules"] == rules
-        assert cursor_stage_launch(stage)["settings"]["rules"] == rules
+        assert stage_host_launch(stage)["settings"]["rules"] == rules
     assert "The tool drafts." in helper
     assert "Stage 6 is the student's read-through and feedback, not a tool rewrite." in helper
     assert "Stage 7 asks questions and edits from the student's answers." in helper

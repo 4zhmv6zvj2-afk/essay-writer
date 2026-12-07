@@ -30,7 +30,7 @@ from essay_writer.shells import cursor_shell, front_office
 from essay_writer.specialists.reviewer import engagement_misses
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.writing_basics import STAGE_ORDER
 
@@ -528,7 +528,7 @@ def test_ac9_build_covered_cursor_and_grok_build_share_roll_forward():
     assert "four_b_action" in inspect.getsource(_attach_mid_run)
     assert "attach_stage_roll" in inspect.getsource(_draft_reply)
     assert "start_4a_research" in inspect.getsource(_attach_mid_run)
-    for source in (inspect.getsource(stage_launch), inspect.getsource(cursor_stage_launch)):
+    for source in (inspect.getsource(stage_launch), inspect.getsource(stage_host_launch)):
         assert "shape_cloned_child" not in source
         assert "four_b_action" not in source
     assert "paperChoice" in inspect.getsource(stage)

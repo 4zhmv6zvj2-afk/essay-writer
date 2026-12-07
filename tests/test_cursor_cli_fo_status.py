@@ -35,7 +35,7 @@ from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office_call
 from essay_writer.stage_command import report_phase as build_report_phase
 from essay_writer.stage_command import spawn_grok
-from essay_writer.stage_start import report_phase, spawn_agent, start_stage_mid
+from essay_writer.stage_start import report_phase, start_stage_mid
 
 REPO = Path(__file__).resolve().parents[1]
 QUESTION = "How should Inditex manage its supply chain?"
@@ -62,7 +62,7 @@ def _plain(line: str) -> None:
 def test_start_tip_on_cursor_cli_kickoff(workspace, monkeypatch):
     """AC1. Start tip fires when Cursor CLI mid-office kicks off."""
     monkeypatch.setattr(
-        "essay_writer.stage_start.spawn_agent",
+        "essay_writer.stage_command.spawn_grok",
         lambda command: {
             "started": True,
             "reason": "",
@@ -127,13 +127,13 @@ def test_ac4_early_exit_surfaces_exit_reason_to_fo_and_logs(workspace, monkeypat
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     seq = open_sequence()
     monkeypatch.setattr(
-        "essay_writer.stage_start.spawn_agent",
-        lambda command: {"started": False, "reason": "agent-cli-missing", "command": list(command)},
+        "essay_writer.stage_command.spawn_grok",
+        lambda command: {"started": False, "reason": "grok-cli-missing", "command": list(command)},
     )
     missed = start_stage_mid(seq, "annotated-bibliography")
     assert missed["started"] is False
     assert missed["status"]
-    assert "Cursor" in missed["status"][0]
+    assert "Grok Build" in missed["status"][0]
     assert "safe" in missed["status"][0].casefold()
     assert "writing tool" not in missed["status"][0].casefold()
 
@@ -171,13 +171,13 @@ def test_ac4_early_exit_surfaces_exit_reason_to_fo_and_logs(workspace, monkeypat
     assert door["ok"] is True
     assert door.get("status")
     joined = " ".join(door["status"])
-    assert "Cursor" in joined
+    assert "Grok Build" in joined
     assert "safe" in joined.casefold()
     assert "writing tool" not in joined.casefold()
 
     reset_status()
     monkeypatch.setattr(
-        "essay_writer.stage_start.spawn_agent",
+        "essay_writer.stage_command.spawn_grok",
         lambda command: {
             "started": True,
             "reason": "",
@@ -566,7 +566,6 @@ def test_ac5_build_covered_cursor_and_grok_share_rules():
     cursor = inspect.getsource(start_stage_mid)
     assert "follow_mid_process" in cursor
     assert "spawn_exit_status" in cursor
-    assert inspect.getsource(spawn_agent).count("proc") >= 1
     assert inspect.getsource(spawn_grok).count("proc") >= 1
     assert report_phase.__module__ != build_report_phase.__module__
     cursor_missing = spawn_exit_status("MOD1004AA-2", "agent-cli-missing")

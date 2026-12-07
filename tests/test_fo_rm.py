@@ -30,7 +30,6 @@ from essay_writer.stage7 import _QUESTIONS
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_list import AUTO_START
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.student_turns import STAGE7_LINE
 from essay_writer.student_voice import say
 
@@ -102,9 +101,7 @@ def test_idle_clock_posts_a_heartbeat_without_a_door_reply(monkeypatch):
     assert "cursor" not in posted[0].casefold()
     assert "cli" not in posted[0].casefold()
     assert "/" not in posted[0]
-    cursor = Path(cursor_stage_launch.__code__.co_filename).read_text(encoding="utf-8")
     build = Path(stage_launch.__code__.co_filename).read_text(encoding="utf-8")
-    assert "attach_launch_status" in cursor
     assert "attach_launch_status" in build
     assert "pump_idle" in Path(attach_launch_status.__code__.co_filename).read_text(
         encoding="utf-8"

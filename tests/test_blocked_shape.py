@@ -252,8 +252,8 @@ def test_stage7_asks_then_edits_and_lists_every_claim(workspace):
     assert overlay.index("asks questions and edits from the student's answers") < overlay.index(
         "delta lists every sentence"
     )
-    assert "Essay Bot reads the stage 6 draft" in rules
-    assert "Cursor does heavy file work only" in rules
+    assert "The chat reads the stage 6 draft" in rules
+    assert "Grok Build does heavy file work only" in rules
     assert "invent-forbid" not in ("\n".join(CHECKLISTS["7"])).casefold()
     only_gloss = claim_delta("GHG means greenhouse gases.", "GHG means greenhouse gas.")
     assert only_gloss == []

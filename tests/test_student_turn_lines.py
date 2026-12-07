@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 
 import pytest
-from helpers import office_version_line, open_sequence
+from helpers import open_sequence
 
 from essay_writer.health import essay_health
 from essay_writer.late_chain import STAGE6_READ_LIST, quiet_stage5
@@ -20,7 +20,7 @@ from essay_writer.specialists.grok_bot import stage7_lead
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import cursor_stage_launch, unified_grok_2
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.student_turns import (
     FIRST_TURN_CARD,
     OPENING_CONTINUE,
@@ -203,14 +203,11 @@ def test_ac5_both_shells_carry_the_same_student_lines():
         rules = stage_settings(stage)["rules"]
         assert line in rules
         assert stage_launch(stage)["settings"]["rules"] == rules
-        assert cursor_stage_launch(stage)["settings"]["rules"] == rules
+        assert stage_host_launch(stage)["settings"]["rules"] == rules
         command = stage_launch(stage)["command"]
         assert line in command[command.index("--rules") + 1]
-        if unified_grok_2(office_version_line("grok")):
-            assert line in command[-2]
-            assert command[-1] == "--no-memory"
-        else:
-            assert line in command[-1]
+        assert line in command[-2]
+        assert command[-1] == "--no-memory"
         for genre in (None, "essay", "report", "diary"):
             assert stage_settings(stage, genre)["rules"].count(line) == 1
     bot = BOT.read_text(encoding="utf-8")

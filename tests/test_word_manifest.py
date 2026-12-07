@@ -230,10 +230,10 @@ def test_build_covered_cursor_and_grok_build_share_word_manifest():
     from essay_writer.server import HANDLERS
     from essay_writer.shells import cursor_shell, front_office
     from essay_writer.stage_command import stage_launch
-    from essay_writer.stage_start import cursor_stage_launch
+    from essay_writer.stage_start import stage_host_launch
 
     shared = cursor_shell()["handlers"]
     assert front_office()["handlers"] is shared
     assert shared["essay.draft.render_word"] is essay_pack_render_word
     assert HANDLERS["essay.draft.render_word"] is essay_pack_render_word
-    assert stage_launch("10")["settings"]["rules"] == cursor_stage_launch("10")["settings"]["rules"]
+    assert stage_launch("10")["settings"]["rules"] == stage_host_launch("10")["settings"]["rules"]

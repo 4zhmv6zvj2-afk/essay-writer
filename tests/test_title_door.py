@@ -30,7 +30,7 @@ from essay_writer.shells import cursor_shell, front_office
 from essay_writer.specialists.grok_bot import front_office_call
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_start import cursor_stage_launch, stage_host_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import TOOL, load_pointer
 from essay_writer.state import load_state, save_state
 from essay_writer.tools import DOORS
@@ -244,7 +244,6 @@ def test_build_covered_cursor_and_grok_build_share_the_kick_and_the_cover(monkey
         is front_office()["handlers"]["essay.version.new"]
     )
     assert "_commit_with_next_card" not in inspect.getsource(stage_launch)
-    assert "_commit_with_next_card" not in inspect.getsource(cursor_stage_launch)
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_CURSOR)
     cursor = stage_host_launch("10")
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)

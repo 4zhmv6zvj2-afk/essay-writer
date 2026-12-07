@@ -35,8 +35,8 @@ from essay_writer.specialists.reviewer import (
 from essay_writer.stage_command import opened_word_gate as build_gate
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_command import top_band_mark as build_mark
-from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.stage_start import opened_word_gate as cursor_gate
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_start import top_band_mark as cursor_mark
 from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate
@@ -202,7 +202,7 @@ def test_ac5_build_covered_shared_opened_word_gate(workspace):
     seq = _ready(workspace)
     word = TOP
     assert cursor_gate(seq, word) == build_gate(seq, word) == opened_word_gate(seq, word)
-    cursor = cursor_stage_launch("eqr")
+    cursor = stage_host_launch("eqr")
     build = stage_launch("eqr")
     assert cursor["settings"]["rules"] == build["settings"]["rules"]
     assert WORD_SENTENCE in cursor["settings"]["rules"]

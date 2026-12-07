@@ -2,7 +2,7 @@
 
 Fixture: tests/fixtures/encourage-plan-v1.txt (encourage-plan-v1).
 Brief fixture: tests/fixtures/encourage-brief-reflection-v1.txt.
-: Cursor cursor_stage_launch and Grok Build stage_launch both
+: Cursor stage_host_launch and Grok Build stage_launch both
 read essay_writer.stage_llm.stage_settings, including the voice limit on
 stages 5–8 and the reviewer limit on eqr.
 """
@@ -26,7 +26,7 @@ from essay_writer.specialists.reviewer import REVIEW_PROMPT
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
 
 _CRAFT = prompt_sections("craft/voice.md")
@@ -364,7 +364,7 @@ def test_ac7_build_covered_cursor_and_grok_launch_the_same_limits():
     for stage in STAGES:
         shared = stage_settings(stage)["rules"]
         build = stage_launch(stage)
-        cursor = cursor_stage_launch(stage)
+        cursor = stage_host_launch(stage)
         assert build["settings"]["rules"] == shared
         assert cursor["settings"]["rules"] == shared
         assert VOICE_LIMIT in _rules(build["command"])
@@ -373,7 +373,7 @@ def test_ac7_build_covered_cursor_and_grok_launch_the_same_limits():
         assert build["source"] == cursor["source"] == "essay_writer.stage_llm.stage_settings"
     review = stage_settings("eqr")["rules"]
     build = stage_launch("eqr")
-    cursor = cursor_stage_launch("eqr")
+    cursor = stage_host_launch("eqr")
     assert REVIEW_LIMIT in review
     assert build["settings"]["rules"] == review
     assert cursor["settings"]["rules"] == review

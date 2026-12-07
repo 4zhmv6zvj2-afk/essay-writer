@@ -29,7 +29,7 @@ from essay_writer.stage_run import (
     essay_stage,
     look_is_confirmable,
 )
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import _note_path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -257,7 +257,7 @@ def test_draft_body_reuses_the_one_brief_read(case_id: str, workspace, monkeypat
     assert front_office()["handlers"]["essay.stage"] is essay_stage
     assert "basics_pass" not in (PACKAGE / "stage_command.py").read_text(encoding="utf-8")
     assert "basics_pass" not in (PACKAGE / "stage_start.py").read_text(encoding="utf-8")
-    assert stage_launch("1")["source"] == cursor_stage_launch("1")["source"]
+    assert stage_launch("1")["source"] == stage_host_launch("1")["source"]
 
 
 @pytest.mark.parametrize(

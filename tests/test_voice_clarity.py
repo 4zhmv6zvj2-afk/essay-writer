@@ -1,6 +1,6 @@
 """Voice and clarity on the shared stage row. Stable ids: AC1–AC7.
 
-: Cursor cursor_stage_launch and Grok Build stage_launch both
+: Cursor stage_host_launch and Grok Build stage_launch both
 read essay_writer.stage_llm.stage_settings. The plain-words bullet is that
 shared row, so every stage 5–8 genre carries it. Prompt text only. No new
 pass/fail in gates.py or validate.py.
@@ -12,7 +12,7 @@ from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.specialists.writer import _rewrite_supported
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.student_voice import for_word, say, strip_word_labels
 from essay_writer.writing_basics import basics_lines
 
@@ -67,7 +67,7 @@ def test_craft_source_and_launchers_carry_the_same_bullet():
     for stage in STAGES:
         shared = stage_settings(stage)
         build = stage_launch(stage)
-        cursor = cursor_stage_launch(stage)
+        cursor = stage_host_launch(stage)
         assert build["settings"]["rules"] == shared["rules"]
         assert cursor["settings"]["rules"] == shared["rules"]
         assert PLAIN_WORDS in _rules(build["command"])

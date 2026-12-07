@@ -32,7 +32,19 @@ from essay_writer.stage_state import load_pointer
 from essay_writer.word import cover_lines
 
 REPO = Path(__file__).resolve().parents[1]
-GROK_LAUNCH = {"command": ["grok", "--print", "stage"], "settings": None}
+GROK_LAUNCH = {
+    "command": [
+        "grok",
+        "--model",
+        "grok-4.7",
+        "--effort",
+        "high",
+        "--rules",
+        "Apply.",
+        "--no-memory",
+    ],
+    "settings": None,
+}
 
 
 def _alive(command):
@@ -54,15 +66,14 @@ def _count(calls):
 
 
 def test_live_mid_office_refuses_second_start_for_cursor_and_build(workspace, monkeypatch):
-    """AC1. A live job blocks the next start for Cursor and for Build."""
+    """AC1. A live job blocks the next start."""
     calls = {"n": 0}
-    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _count(calls))
     monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _count(calls))
     seq = open_sequence()
     try:
         first = start_stage_mid(seq, "6")
         assert first["started"] is True
-        assert first["shell"] == "cursor"
+        assert first["shell"] == "grok"
         assert calls["n"] == 1
         second = start_stage_mid(seq, "8", launch=GROK_LAUNCH)
         assert second["ok"] is True
@@ -88,7 +99,7 @@ def test_live_mid_office_refuses_second_start_for_cursor_and_build(workspace, mo
 def test_same_stage_digest_returns_waiting_card_without_another_child(workspace, monkeypatch):
     """AC2. The same waiting digest returns the card and does not start another child."""
     calls = {"n": 0}
-    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _count(calls))
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _count(calls))
     seq = open_sequence()
     try:
         for stage in ("1", "2", "3"):
@@ -153,7 +164,6 @@ def test_ac4_build_covered_cursor_and_build_share_the_guards(workspace):
     """AC4. One live-job check sits in front of both spawns."""
     source = inspect.getsource(start_stage_mid)
     assert source.count("live_mid_job(") == 1
-    assert source.index("live_mid_job") < source.index("spawn_agent")
     assert source.index("live_mid_job") < source.index("spawn_grok")
     assert source.count("note_mid_office(") == 1
     build = (REPO / "src" / "essay_writer" / "stage_command.py").read_text(encoding="utf-8")
@@ -246,7 +256,6 @@ def test_ac6_multi_miss_refuse_lists_every_current_miss(workspace):
 def test_ac7_confirm_with_nothing_waiting_is_a_noop(workspace, monkeypatch):
     """AC7. Confirm with no card on disk does not advance and does not start file work."""
     calls = {"n": 0}
-    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _count(calls))
     monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _count(calls))
     seq = open_sequence()
     drafts = work_dir(seq) / ".drafts"

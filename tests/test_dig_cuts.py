@@ -41,8 +41,8 @@ from essay_writer.specialists.reviewer import opened_word_gate, read_submit_word
 from essay_writer.specialists.writer import document_word_band
 from essay_writer.stage_command import opened_word_gate as build_opened
 from essay_writer.stage_command import stage_launch
-from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.stage_start import opened_word_gate as cursor_opened
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word_references import cite_reference_gaps
@@ -274,7 +274,7 @@ def test_ac4_stage6_to_stage10_word_journey_smoke(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", "")
 
     for stage in ("6", "10"):
-        cursor_settings = cursor_stage_launch(stage)["settings"]
+        cursor_settings = stage_host_launch(stage)["settings"]
         build_settings = stage_launch(stage)["settings"]
         assert cursor_settings == build_settings
         assert cursor_settings["fast"] is False
@@ -395,7 +395,7 @@ def test_ac5_build_covered_cursor_and_grok_build(workspace):
     assert "build_deliverable_handoff" in inspect.getsource(first_run_main)
     assert HANDLERS["essay.draft.validate"].__name__ == "essay_pack_validate"
     for stage in ("6", "10"):
-        cursor_settings = cursor_stage_launch(stage)["settings"]
+        cursor_settings = stage_host_launch(stage)["settings"]
         build_settings = stage_launch(stage)["settings"]
         assert cursor_settings == build_settings
         assert cursor_settings["fast"] is False

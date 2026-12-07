@@ -45,7 +45,7 @@ from essay_writer.specialists.writer import UNREADABLE_DRAFT, first_draft_unread
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.word_references import stage10_reference_block
 
 REPO = Path(__file__).resolve().parents[1]
@@ -403,7 +403,7 @@ def test_shared_rules_use_public_wording():
     for stage in ("critical-review", "5", "10"):
         assert (
             stage_launch(stage)["settings"]["rules"]
-            == cursor_stage_launch(stage)["settings"]["rules"]
+            == stage_host_launch(stage)["settings"]["rules"]
         )
     rules = stage_launch("critical-review")["settings"]["rules"]
     stage_file = (REPO / "src/essay_writer/prompts/stages/critical-review.md").read_text(

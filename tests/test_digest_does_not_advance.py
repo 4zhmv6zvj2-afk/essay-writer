@@ -21,7 +21,7 @@ from essay_writer.stage_command import stage_launch
 from essay_writer.stage_list import advances_without_confirm, stage_uses_confirm_card
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import cursor_stage_launch, stage_host_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import _commit_pointer, load_pointer
 
 QUESTION = "How should Inditex manage its supply chain?"
@@ -317,21 +317,15 @@ def test_ac5_build_covered_shares_handlers_and_stage_path():
     assert cursor_shell()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     item = stage_settings("5")
     build = stage_launch("5")
-    cursor = cursor_stage_launch("5")
     host = stage_host_launch("5")
     assert build["source"] == "essay_writer.stage_llm.stage_settings"
-    assert cursor["source"] == build["source"]
+    assert host["source"] == build["source"]
     assert build["settings"]["rules"] == item["rules"]
-    assert cursor["settings"]["rules"] == item["rules"]
     assert host["settings"]["rules"] == item["rules"]
     assert build["settings"]["prompt_overlay"] == item["prompt_overlay"]
-    assert cursor["settings"]["prompt_overlay"] == item["prompt_overlay"]
+    assert host["settings"]["prompt_overlay"] == item["prompt_overlay"]
     office = Path(stage_launch.__code__.co_filename).read_text(encoding="utf-8")
-    cursor_src = Path(cursor_stage_launch.__code__.co_filename).read_text(encoding="utf-8")
     assert "def essay_stage" not in office
     assert "def north_star_gate" not in office
     assert "def argument_blockers" not in office
-    assert "def essay_stage" not in cursor_src
-    assert "def north_star_gate" not in cursor_src
     assert "stage_settings" in office
-    assert "stage_settings" in cursor_src

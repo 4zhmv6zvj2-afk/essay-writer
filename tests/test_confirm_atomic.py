@@ -23,7 +23,7 @@ from essay_writer.shells import cursor_shell, front_office, mount_handler
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import cursor_stage_launch, stage_host_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import TOOL, load_pointer
 from essay_writer.writing_basics import STAGE_ORDER
 
@@ -257,7 +257,6 @@ def test_ac4_cursor_and_grok_build_share_confirm(monkeypatch):
     assert HANDLERS["essay.stage"] is essay_stage
     assert mount_handler("essay.stage").__wrapped__ is essay_stage
     assert "_commit_with_next_card" not in inspect.getsource(stage_launch)
-    assert "_commit_with_next_card" not in inspect.getsource(cursor_stage_launch)
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_CURSOR)
     cursor = stage_host_launch("1")
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)

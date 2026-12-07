@@ -37,7 +37,7 @@ from essay_writer.specialists import researcher
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_notes import render_tracking
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import _note_path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -472,7 +472,7 @@ def test_both_shells_download_the_same_shortlist(workspace, monkeypatch):
     assert researcher.ship_4a is ship_4a
     rules = stage_settings("annotated-bibliography")["rules"]
     assert stage_launch("annotated-bibliography")["settings"]["rules"] == rules
-    assert cursor_stage_launch("annotated-bibliography")["settings"]["rules"] == rules
+    assert stage_host_launch("annotated-bibliography")["settings"]["rules"] == rules
     fetched: list[list[str]] = []
     for door, module in (
         (cursor_shell()["handlers"]["essay.search"], None),

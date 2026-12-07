@@ -15,7 +15,7 @@ from essay_writer.first_run import (
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.setup import CURSOR_SETUP_PROMPT, SETUP_PROMPT
 from essay_writer.stage_command import stage_launch
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 
 FIRST_RUN_MAC_SPEECH = prompt_text("install/operator.md", "first_run_mac")
 
@@ -137,7 +137,7 @@ def test_ac4_prompts_still_say_the_four_way_card():
     assert "choose_mac_handoff" in FIRST_RUN_MAC_SPEECH
     assert FIRST_RUN_MAC_SPEECH in SETUP_PROMPT
     assert FIRST_RUN_MAC_SPEECH in CURSOR_SETUP_PROMPT
-    for fn in (stage_launch, cursor_stage_launch):
+    for fn in (stage_launch, stage_host_launch):
         source = inspect.getsource(fn)
         assert "choose_mac_handoff" not in source
         assert "remember_mac" not in source

@@ -74,7 +74,7 @@ Do not say that work is starting on the turn that finishes it.
 Never read Confirm rules meant only for the person installing the tool aloud.
 Do not warn the student about a Confirm card for a stage that is not in the latest tool result.
 After a PDF upload succeeds, name the file and continue this stage's work; do not point at Confirm on that turn.
-While Grok Build is doing the file work, and on any other mid-office path, {{status:body}}
+While Grok Build is doing the file work, {{status:body}}
 When a run starts, say this card to the student once, in these words, before the three choices: {{chat:first_turn_card}}
 Say the three opening choices in these words.
 New: {{chat:opening_new}} Continue: {{chat:opening_continue}} Roll forward: {{chat:opening_roll}}

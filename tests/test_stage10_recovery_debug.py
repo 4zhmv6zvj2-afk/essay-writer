@@ -486,7 +486,6 @@ def test_repeat_stage10_reuses_the_same_pack(tmp_path):
 def test_build_covered_shared_word_product_log_doors():
     """Launch assemblers do not redefine the shared Word product log doors."""
     from essay_writer.stage_command import stage_launch
-    from essay_writer.stage_start import cursor_stage_launch
 
     assert "log_word_manifest(" in inspect.getsource(word_manifest)
     assert "log_word_docx_written(" in inspect.getsource(write_docx)
@@ -504,7 +503,5 @@ def test_build_covered_shared_word_product_log_doors():
     assert log_word_docx_written.__module__ == "essay_writer.late_chain"
     assert log_word_step.__module__ == "essay_writer.debug_log"
     launch = inspect.getsource(stage_launch)
-    cursor = inspect.getsource(cursor_stage_launch)
     for name in ("log_word_manifest", "log_word_docx_written", "log_word_step"):
         assert f"def {name}" not in launch
-        assert f"def {name}" not in cursor

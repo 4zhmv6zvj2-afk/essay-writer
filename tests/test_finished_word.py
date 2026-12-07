@@ -36,7 +36,7 @@ from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.specialists.reviewer import read_submit_word, submit_word_path
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_run import _commit_pointer, essay_stage
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate
@@ -407,7 +407,7 @@ def test_a_remembered_file_is_reused_by_both_hosts(
         is front_office()["handlers"]["essay.stage"]
         is HANDLERS["essay.stage"]
     )
-    assert cursor_stage_launch("10")["settings"]["rules"] == stage_launch("10")["settings"]["rules"]
+    assert stage_host_launch("10")["settings"]["rules"] == stage_launch("10")["settings"]["rules"]
 
     _brief()
     seq = open_sequence()

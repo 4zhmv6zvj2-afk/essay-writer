@@ -20,7 +20,7 @@ from essay_writer.first_run import (
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.setup import CURSOR_SETUP_PROMPT, SETUP_PROMPT
 from essay_writer.stage_command import build_deliverable_handoff
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 
 FIRST_RUN_MAC_SPEECH = prompt_text("install/operator.md", "first_run_mac")
 
@@ -86,7 +86,7 @@ def test_ac3_four_way_card_still_required_for_setup():
     for prompt in (text, SETUP_PROMPT, CURSOR_SETUP_PROMPT, FIRST_RUN_MAC_SPEECH):
         assert "OK, another folder, later, or skip" in prompt
     assert "choose_mac_handoff" in FIRST_RUN_MAC_SPEECH
-    for fn in (cursor_stage_launch,):
+    for fn in (stage_host_launch,):
         source = inspect.getsource(fn)
         assert "choose_mac_handoff" not in source
 

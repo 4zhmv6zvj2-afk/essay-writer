@@ -56,7 +56,7 @@ from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import HOUSE_MODEL
 from essay_writer.stage_notes import render_tracking
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import _note_path, blank_pointer, load_pointer
 from essay_writer.state import load_state, save_state
 from essay_writer.word import (
@@ -527,7 +527,7 @@ def test_public_wording_covers_cursor_and_grok_build(workspace):
     from essay_writer.word import _cover_without_opening
 
     for stage in ("6", "9", "10"):
-        cursor = cursor_stage_launch(stage)
+        cursor = stage_host_launch(stage)
         build = stage_launch(stage)
         assert cursor["settings"]["rules"] == build["settings"]["rules"]
     assert "_cover_without_opening(" in inspect.getsource(cover_lines)

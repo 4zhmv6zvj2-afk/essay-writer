@@ -49,15 +49,12 @@ def _write_script(path: Path, body: str) -> None:
     path.chmod(0o755)
 
 
-def _arm(monkeypatch, script: Path, shell: str) -> None:
+def _arm(monkeypatch, script: Path, stored_shell: str) -> None:
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
-    if shell == "grok":
-        monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
-        monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: str(script))
-    else:
-        monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_CURSOR)
-        monkeypatch.setattr("essay_writer.setup.cursor_cli_binary", lambda: str(script))
+    persisted = SHELL_GROK_BUILD if stored_shell == "grok" else SHELL_CURSOR
+    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: persisted)
+    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: str(script))
 
 
 def _rows(essay_id: str) -> list[dict]:
@@ -89,10 +86,10 @@ def test_spawn_does_not_exit_on_closed_stdin(requires_pty, workspace, monkeypatc
     spawn_src = Path(open_mid_child.__code__.co_filename).read_text(encoding="utf-8")
     assert "stdin=subprocess.DEVNULL" not in spawn_src
     assert "stderr=subprocess.DEVNULL" not in spawn_src
-    for shell, shell_name in (("cursor", "Cursor"), ("grok", "Build")):
+    for stored, shell_name in (("cursor", "Build"), ("grok", "Build")):
         reset_status()
-        marker = tmp_path / f"ac1-{shell}"
-        script = tmp_path / f"ac1-{shell}.py"
+        marker = tmp_path / f"ac1-{stored}"
+        script = tmp_path / f"ac1-{stored}.py"
         _write_script(
             script,
             "import time\n"
@@ -115,11 +112,11 @@ def test_spawn_does_not_exit_on_closed_stdin(requires_pty, workspace, monkeypatc
         assert broken.returncode == 1
         assert b"closed-stdio" in broken.stderr
         assert not marker.exists()
-        _arm(monkeypatch, script, shell)
+        _arm(monkeypatch, script, stored)
         started_at = time.monotonic()
         started = start_stage_mid(seq, "annotated-bibliography")
         assert started["started"] is True, started
-        assert started["shell"] == shell
+        assert started["shell"] == "grok"
         join_mid_readers(5)
         elapsed = time.monotonic() - started_at
         assert elapsed >= 1.0
@@ -138,17 +135,17 @@ def test_ml_events_record_exit_code(requires_pty, workspace, monkeypatch, tmp_pa
     """AC2. A child exit stores exit_code and a short stderr line on the shell row."""
     del workspace
     seq = open_sequence()
-    for shell, shell_name in (("cursor", "Cursor"), ("grok", "Build")):
+    for stored, shell_name in (("cursor", "Build"), ("grok", "Build")):
         reset_status()
-        script = tmp_path / f"ac2-{shell}.py"
+        script = tmp_path / f"ac2-{stored}.py"
         _write_script(
             script,
             "sys.stderr.write('model rejected\\n')\nsys.stderr.flush()\nraise SystemExit(2)\n",
         )
-        _arm(monkeypatch, script, shell)
+        _arm(monkeypatch, script, stored)
         started = start_stage_mid(seq, "6")
         assert started["started"] is True, started
-        assert started["shell"] == shell
+        assert started["shell"] == "grok"
         join_mid_readers(4)
         exits = _shells(seq, "exit", shell_name)
         assert exits, _rows(seq)
@@ -167,10 +164,10 @@ def test_ac3_stage5_keeps_child_exit_after_draft_stores(
     """AC3. Storing the stage 5 draft closes the session and still logs the child exit."""
     del workspace
     seq = open_sequence()
-    for shell, shell_name in (("cursor", "Cursor"), ("grok", "Build")):
+    for stored, shell_name in (("cursor", "Build"), ("grok", "Build")):
         reset_status()
-        release = tmp_path / f"ac3-go-{shell}"
-        script = tmp_path / f"ac3-{shell}.py"
+        release = tmp_path / f"ac3-go-{stored}"
+        script = tmp_path / f"ac3-{stored}.py"
         _write_script(
             script,
             "import time\n"
@@ -186,10 +183,10 @@ def test_ac3_stage5_keeps_child_exit_after_draft_stores(
             "    raise SystemExit(9)\n"
             "raise SystemExit(4)\n",
         )
-        _arm(monkeypatch, script, shell)
+        _arm(monkeypatch, script, stored)
         started = start_stage_mid(seq, "5")
         assert started["started"] is True, started
-        assert started["shell"] == shell
+        assert started["shell"] == "grok"
         assert session_open(seq) is True
         reply_status(
             "essay.stage",
@@ -245,7 +242,7 @@ def test_ac4_retry_message_only_when_child_failed(requires_pty, workspace, monke
         _arm(monkeypatch, bad_script, shell)
         failed = start_stage_mid(seq, "9")
         assert failed["started"] is True, failed
-        assert failed["shell"] == shell
+        assert failed["shell"] == "grok"
         join_mid_readers(4)
         inbox = _inbox(seq)
         assert _RETRY in inbox

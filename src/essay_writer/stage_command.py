@@ -103,11 +103,12 @@ def stage_launch(
 ) -> dict[str, Any]:
     """Grok command for one stage. Settings come from stage_settings.
 
-    Cursor reads that same row through cursor_office.cursor_stage_launch.
+    Cursor reads that same row through stage_host_launch as Grok Build.
     The rules on grok --rules are the Basics checklist walk, and for stages
     2, 3, annotated bibliography, critical review, and 5 the plan revisit. There is no second copy for Grok Build.
-    A unified 2.x version line adds --no-memory.
+    --no-memory is always passed at the end of the command.
     """
+    del version_line
     item = stage_settings(stage)
     _refuse_fast(item)
     saved_sources: list[str] = []
@@ -115,23 +116,16 @@ def stage_launch(
         from essay_writer.saved_sources import writer_sources_lines
 
         saved_sources = writer_sources_lines(essay_id)
-    if version_line is None:
-        version_line = _grok_version_line()
-    # Deferred: build_office and cursor_office import each other.
-    from essay_writer.stage_start import command_for_version
-
-    command = command_for_version(
-        [
-            "grok",
-            "--model",
-            item["model"],
-            "--effort",
-            item["reasoning"],
-            "--rules",
-            _rules(item, saved_sources or None),
-        ],
-        version_line,
-    )
+    command = [
+        "grok",
+        "--model",
+        str(item["model"]),
+        "--effort",
+        str(item["reasoning"]),
+        "--rules",
+        _rules(item, saved_sources or None),
+        "--no-memory",
+    ]
     launch: dict[str, Any] = {
         "ok": True,
         "stage": stage,
@@ -192,6 +186,29 @@ def report_phase(essay_id: str, kind: str) -> list[str]:
     return signal_phase(essay_id, kind)
 
 
+_VALID_EFFORTS = frozenset({"low", "medium", "high", "xhigh"})
+
+
+def valid_grok_argv(command: list[str]) -> bool:
+    """True only when command is the exact 8-token Grok Build invocation."""
+    from essay_writer.stage_start import remote_cloud_argv
+
+    argv = [str(part) for part in command]
+    if len(argv) != 8:
+        return False
+    if argv[0] != "grok":
+        return False
+    if argv[1] != "--model" or not argv[2].strip() or argv[2].strip().startswith("-"):
+        return False
+    if argv[3] != "--effort" or argv[4].strip() not in _VALID_EFFORTS:
+        return False
+    if argv[5] != "--rules" or not argv[6].strip():
+        return False
+    if argv[7] != "--no-memory":
+        return False
+    return not remote_cloud_argv(argv)
+
+
 def spawn_grok(
     command: list[str],
     *,
@@ -199,19 +216,17 @@ def spawn_grok(
 ) -> dict[str, Any]:
     """Start the local Grok Build CLI. Stdout is kept so a phase line can be read.
 
-    Remote commands are refused before the binary lookup. A failed start
+    Remote and disallowed commands are refused before the binary lookup. A failed start
     does not open a mid session; the caller arms only when started is true.
     stdin and stdout are a terminal, and stderr is a pipe (`open_mid_child`).
-    A closed stdin is the same immediate-exit pattern as the Cursor CLI.
 
     `launch` is the opener collaborator. It defaults to the real
     `mid_spawn.open_mid_child`; a test passes a fake so no CLI starts.
     """
     from essay_writer.setup import grokbuild_binary
-    from essay_writer.stage_start import remote_cloud_argv
 
     argv = [str(part) for part in command]
-    if remote_cloud_argv(argv) or not argv or argv[0] != "grok":
+    if not valid_grok_argv(argv):
         return {"started": False, "reason": "not-grok-build", "command": argv}
     binary = grokbuild_binary()
     if not binary:
