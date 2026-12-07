@@ -1427,42 +1427,6 @@ def _report_for_saved_draft_write(report: dict[str, Any]) -> dict[str, Any]:
     return updated
 
 
-def _saved_draft_lines_for_write(
-    essay_id: str,
-    prepared: dict[str, Any],
-) -> list[str] | None:
-    """Model-supplied draft reference lines are never adopted into Word."""
-    return None
-
-
-def build_finished_word(
-    essay_id: str,
-    pack: dict[str, Any],
-    report: dict[str, Any],
-    path: Path,
-    *,
-    saved_draft_lines: list[str] | None = None,
-) -> Path:
-    """Build the finished Word document once and return that file.
-
-    Stage 10 save is the only caller. Page-number and reference checks run on
-    this file before it is saved. The final-named file and the student's folder
-    receive a byte-for-byte copy of this result. A later call with the same
-    draft does not call this again.
-    """
-    from essay_writer.word import write_docx
-
-    write_docx(
-        essay_id,
-        pack,
-        report,
-        path,
-        product_log=False,
-        saved_draft_lines=saved_draft_lines,
-    )
-    return path
-
-
 def _write_stage10_sequence(
     essay_id: str,
     *,

@@ -27,7 +27,7 @@ from helpers import (
 )
 
 from essay_writer import late_chain
-from essay_writer.late_chain import build_finished_word, write_stage10
+from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.review import essay_review
@@ -95,18 +95,6 @@ def _park(seq: str) -> None:
     path.write_text(json.dumps(pointer, indent=2) + "\n", encoding="utf-8")
 
 
-def _spy_build(monkeypatch):
-    seen: list[dict] = []
-    real = build_finished_word
-
-    def spy(essay_id, draft, report, path, **kwargs):
-        seen.append(draft)
-        return real(essay_id, draft, report, path, **kwargs)
-
-    monkeypatch.setattr(late_chain, "build_finished_word", spy)
-    return seen
-
-
 def _spy_copy(monkeypatch):
     seen: list[tuple[str, Path]] = []
     real = late_chain.copy_final_word
@@ -156,15 +144,12 @@ def test_one_build_is_checked_then_copied(case_id: str, workspace, monkeypatch, 
     saved_seq = open_sequence()
     saved_pack = _store(saved_seq, SAVED_SENTENCE)
     saved_bytes = _plant_reviewed_word(saved_seq, saved_pack)
-    saved_seen = _spy_build(monkeypatch)
     saved_copied = _spy_copy(monkeypatch)
     saved_result = write_stage10(saved_seq)
     assert saved_result["ok"] is True, saved_result
-    assert saved_seen == []
     assert len(saved_copied) == 1
     assert _working(saved_seq).read_bytes() == saved_bytes
     assert _sequence_final(saved_seq).read_bytes() == saved_bytes
-    monkeypatch.setattr(late_chain, "build_finished_word", build_finished_word)
     monkeypatch.setattr(late_chain, "copy_final_word", late_chain.copy_final_word)
 
     _brief()
@@ -186,16 +171,13 @@ def test_one_build_is_checked_then_copied(case_id: str, workspace, monkeypatch, 
     state = load_state(working_seq)
     state["saved_pack"] = None
     save_state(working_seq, state)
-    working_seen = _spy_build(monkeypatch)
     working_copied = _spy_copy(monkeypatch)
     working_result = write_stage10(working_seq)
     assert working_result["ok"] is True, working_result
     assert working_result.get("pack_path") == "read_paragraphs"
-    assert working_seen == []
     assert len(working_copied) == 1
     assert _working(working_seq).read_bytes() == working_bytes
     assert _sequence_final(working_seq).read_bytes() == working_bytes
-    monkeypatch.setattr(late_chain, "build_finished_word", build_finished_word)
     monkeypatch.setattr(late_chain, "copy_final_word", late_chain.copy_final_word)
 
     documents = tmp_path / "Documents"
@@ -205,7 +187,6 @@ def test_one_build_is_checked_then_copied(case_id: str, workspace, monkeypatch, 
     final_pack = _store(seq, "The finished file names one corridor.")
     final_bytes = _plant_reviewed_word(seq, final_pack)
     _park(seq)
-    seen = _spy_build(monkeypatch)
     copied_calls = _spy_copy(monkeypatch)
     before_save = {"copied": 0, "saved": True}
 
@@ -224,14 +205,12 @@ def test_one_build_is_checked_then_copied(case_id: str, workspace, monkeypatch, 
     look = "\n".join(basics_pass_lines(seq)) + "\nThe final file is ready."
     draft = essay_stage(seq, "10", "preview", look)
     assert draft["ok"] is True, draft
-    assert seen == []
     assert copied_calls == []
     saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["stored"] is True
     assert "10" in load_pointer(seq)["saved"]
     assert before_save == {"copied": 1, "saved": False}
-    assert seen == []
     assert len(copied_calls) == 1
     chat = saved["final_word"]["chat_docx"]
     assert chat["name"] == f"{ESSAY}-final.docx"
@@ -265,7 +244,6 @@ def test_a_failed_check_leaves_files_and_the_step_unsaved(
     student = _student_final(documents, seq)
     student.parent.mkdir(parents=True, exist_ok=True)
     student.write_bytes(b"previous-student-final")
-    seen = _spy_build(monkeypatch)
     copied_calls = _spy_copy(monkeypatch)
 
     def refuse_page(_path):
@@ -286,7 +264,6 @@ def test_a_failed_check_leaves_files_and_the_step_unsaved(
     assert refused.get("closed") is not True
     assert "10" not in load_pointer(seq)["saved"]
     assert load_pointer(seq)["closed"] is False
-    assert seen == []
     assert copied_calls == []
     assert working.read_bytes() == b"previous-working"
     assert sequence_final.read_bytes() == b"previous-sequence-final"
@@ -440,16 +417,13 @@ def test_a_remembered_file_is_reused_by_both_hosts(
     assert record["copied"] is False
     assert record["sequence_written"] is True
     remembered = _sequence_final(seq).read_bytes()
-    seen = _spy_build(monkeypatch)
     reused_copied = _spy_copy(monkeypatch)
     again = write_stage10(seq)
     assert again["ok"] is True, again
     assert again.get("reused") is True
     assert again["chat_docx"]["name"] == f"{ESSAY}-final.docx"
-    assert seen == []
     assert reused_copied == []
     assert _sequence_final(seq).read_bytes() == remembered
-    monkeypatch.setattr(late_chain, "build_finished_word", build_finished_word)
     monkeypatch.setattr(late_chain, "copy_final_word", late_chain.copy_final_word)
 
     documents = tmp_path / "Documents"
@@ -476,11 +450,9 @@ def test_a_remembered_file_is_reused_by_both_hosts(
     sequence_bytes = _working(mounted).read_bytes()
     final_bytes = _sequence_final(mounted).read_bytes()
     student.unlink()
-    stopped = _spy_build(monkeypatch)
     missing = write_stage10(mounted)
     assert missing["ok"] is False, missing
     assert missing["reason"] == "The final Word file is missing."
-    assert stopped == []
     assert not student.exists()
     assert comments.is_file()
     assert _working(mounted).read_bytes() == sequence_bytes

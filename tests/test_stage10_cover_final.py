@@ -25,7 +25,6 @@ from helpers import (
     with_word_references,
 )
 
-from essay_writer import late_chain
 from essay_writer.assignment_gate import read_assignment
 from essay_writer.brief_contract import pack_with_registration, remember_registration
 from essay_writer.diary import blank_field_labels, diary_cover_lines, title_page_spec
@@ -510,9 +509,8 @@ def test_ac5_stage10_confirm_refreshes_the_sequence_final(workspace, monkeypatch
     assert draft["ok"] is True, draft
 
     def forbid(*_args, **_kwargs):
-        raise AssertionError("stage 10 must neither call build_finished_word nor shutil.copy2")
+        raise AssertionError("stage 10 must not call shutil.copy2")
 
-    monkeypatch.setattr(late_chain, "build_finished_word", forbid)
     monkeypatch.setattr("shutil.copy2", forbid)
     saved = front_office_call(
         "essay.stage",
