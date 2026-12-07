@@ -22,6 +22,7 @@ from conversations.fixtures import (
     MODULE,
     QUESTION,
     REVIEW,
+    SHORT,
     STAGE_LOOK,
     TITLE,
     TOPIC,
@@ -267,7 +268,7 @@ def store_final_pack(seq: str) -> None:
         "referencing": "harvard",
         "assessment": "Individual essay",
         "conclusion": "noted",
-        "sections": [{"heading": "Notes", "body": FINAL_SENTENCE}],
+        "sections": [{"heading": "Notes", "body": f"{FINAL_SENTENCE} {SHORT}"}],
         "references_markdown": (
             "Smith, J. (2020) 'Chokepoints and crude', Maritime Policy, 12(3), pp. 4-9. "
             "Available at: doi:10.1000/strait."
@@ -277,13 +278,14 @@ def store_final_pack(seq: str) -> None:
 
 
 def final_word(shell: FakeShell, seq: str) -> dict[str, Any]:
-    from helpers import plant_reviewed_word
+    from helpers import plant_reviewed_word, plant_stage9_pass
 
     from essay_writer.specialists.grok_bot import basics_pass_lines
 
     store_final_pack(seq)
     park_at_stage10(seq)
     plant_reviewed_word(seq)
+    plant_stage9_pass(seq)
     look = "\n".join(basics_pass_lines(seq)) + "\nThe final file is ready."
     draft = shell.call(
         "essay.stage",
