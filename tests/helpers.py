@@ -1,5 +1,5 @@
 import essay_writer.setup as setup
-from essay_writer.cursor_office import unified_grok_2
+from essay_writer.stage_start import unified_grok_2
 
 
 def office_version_line(shell: str) -> str | None:
@@ -53,7 +53,7 @@ def confirm_download_words(seq: str, text: str) -> None:
     those words stays on the download set. An existing question or plan is
     left as it is.
     """
-    from essay_writer.stage_note import render_tracking
+    from essay_writer.stage_notes import render_tracking
     from essay_writer.stage_state import _note_path
 
     store_confirmed_question(seq, text)
@@ -219,8 +219,8 @@ def plant_review_word_hash(seq: str, source_path=None) -> str:
     """Store a reviewer draft fingerprint for the existing sequence Word file."""
     from pathlib import Path
 
-    from essay_writer.canon import file_sha256
     from essay_writer.confirm import save_draft
+    from essay_writer.fingerprint import file_sha256
     from essay_writer.paths import work_dir
     from essay_writer.review import TOOL as REVIEW_TOOL
 
@@ -245,7 +245,7 @@ def plant_saved_draft(seq: str, look: str) -> None:
     import json
 
     from essay_writer.paths import work_dir
-    from essay_writer.stage_note import render_tracking
+    from essay_writer.stage_notes import render_tracking
     from essay_writer.stage_state import _note_path, load_pointer
 
     pointer = load_pointer(seq)
@@ -272,7 +272,7 @@ def open_sequence(module=None) -> str:
     opened = essay_sequence_new(module, "save")
     if opened.get("ok") is not True:
         raise AssertionError(opened)
-    return opened["sequence_id"]
+    return opened["version_id"]
 
 
 def mac_handoff_sequence_dir(handoff_root, seq: str):

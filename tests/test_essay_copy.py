@@ -27,18 +27,18 @@ from essay_writer.build_status import (
     start_sentence,
 )
 from essay_writer.confirm import NO_MATCHING_DRAFT, phase_refusal
-from essay_writer.cursor_office import start_stage_mid
-from essay_writer.dig import essay_dig
-from essay_writer.free_alt import essay_download_leftovers
+from essay_writer.copy import essay_shelf_put
+from essay_writer.free_copies import essay_download_leftovers
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.projects import essay_project_delete, essay_sequence_new
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.research import essay_research_full, essay_research_summary
 from essay_writer.revise import essay_revise
+from essay_writer.search import essay_dig
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.shelf import essay_shelf_put
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import start_stage_mid
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state
 from essay_writer.student_voice import for_word, say, strip_word_labels
@@ -49,8 +49,8 @@ REPO = Path(__file__).resolve().parents[1]
 SHELL = REPO / "tools" / "doc_templates" / "bot.md"
 BOT = REPO / "docs" / "templates" / "bot.md"
 README = REPO / "README.md"
-BRIEFING = REPO / "src" / "essay_writer" / "prompts" / "front_office" / "briefing.md"
-CONFIRM = REPO / "src" / "essay_writer" / "prompts" / "front_office" / "confirm.md"
+BRIEFING = REPO / "src" / "essay_writer" / "prompts" / "chat" / "briefing.md"
+CONFIRM = REPO / "src" / "essay_writer" / "prompts" / "chat" / "confirm.md"
 SNAPSHOT = REPO / "tests" / "snapshots" / "prompts.json"
 
 TYPED_SAVE = (
@@ -106,7 +106,7 @@ def _no_card(body: dict) -> None:
 
 
 def _stub_lookups(monkeypatch) -> None:
-    monkeypatch.setattr("essay_writer.dig._get_json", lambda url, headers=None: {"results": []})
+    monkeypatch.setattr("essay_writer.search._get_json", lambda url, headers=None: {"results": []})
 
 
 def _research_draft(seq: str, *, confirm: bool) -> None:
@@ -217,18 +217,18 @@ def test_essay_copy_b1_student_lines_name_the_save(workspace, monkeypatch):
     write_upload(workspace, OTHER)
     fresh = _open(ESSAY)
     _no_card(fresh)
-    child = _open(ESSAY, fresh["sequence_id"])
+    child = _open(ESSAY, fresh["version_id"])
     _no_card(child)
-    assert load_pointer(child["sequence_id"])["saved"] == []
-    _research_draft(fresh["sequence_id"], confirm=True)
-    _dig_draft(fresh["sequence_id"])
-    _research_draft(child["sequence_id"], confirm=False)
-    _dig_draft(child["sequence_id"])
+    assert load_pointer(child["version_id"])["saved"] == []
+    _research_draft(fresh["version_id"], confirm=True)
+    _dig_draft(fresh["version_id"])
+    _research_draft(child["version_id"], confirm=False)
+    _dig_draft(child["version_id"])
     refused = phase_refusal(None)
     assert refused is not None
     assert "has not been shown yet" in refused["reason"]
     _clean(refused["reason"])
-    seq = fresh["sequence_id"]
+    seq = fresh["version_id"]
     revised = essay_revise(seq, "Shorten the opening.", "preview")
     assert revised["ok"] is True, revised
     assert SAY_YES in revised["next"]
@@ -259,10 +259,10 @@ def test_essay_copy_b1_student_lines_name_the_save(workspace, monkeypatch):
     )
     band_open = _open(OTHER)
     _no_card(band_open)
-    band_child = _open(OTHER, band_open["sequence_id"])
+    band_child = _open(OTHER, band_open["version_id"])
     _no_card(band_child)
-    assert load_pointer(band_child["sequence_id"])["saved"] == []
-    for seq in (band_open["sequence_id"], band_child["sequence_id"]):
+    assert load_pointer(band_child["version_id"])["saved"] == []
+    for seq in (band_open["version_id"], band_child["version_id"]):
         gated = assignment_gate(seq, "A short note.", seat="writer")
         assert FORMAT_QUESTION in gated["reason"]
         assert gated["reason"].count(FORMAT_QUESTION) == 1
@@ -271,7 +271,7 @@ def test_essay_copy_b1_student_lines_name_the_save(workspace, monkeypatch):
     covered["assessment"] = "Individual report"
     covered["sections"] = [dict(item) for item in covered["sections"]]
     covered["sections"][0]["body"] += " How do chokepoints constrain the corridor?"
-    for seq in (band_open["sequence_id"], band_child["sequence_id"]):
+    for seq in (band_open["version_id"], band_child["version_id"]):
         band = essay_pack_validate(seq, covered, "preview")
         reasons = [
             item["reason"]
@@ -291,10 +291,10 @@ def test_essay_copy_b3_guidance_next_stays_student_facing(workspace):
     """essay-copy-b3. A guidance-only next stays student-facing on a fresh sequence, a copied child, and an open with no card."""
     fresh = _open(ESSAY)
     _no_card(fresh)
-    child = _open(ESSAY, fresh["sequence_id"])
+    child = _open(ESSAY, fresh["version_id"])
     _no_card(child)
-    assert load_pointer(child["sequence_id"])["saved"] == []
-    for seq in (fresh["sequence_id"], child["sequence_id"]):
+    assert load_pointer(child["version_id"])["saved"] == []
+    for seq in (fresh["version_id"], child["version_id"]):
         drafted = essay_stage(seq, "1", "preview", "")
         assert drafted["ok"] is False, drafted
         assert drafted["next"] == (
@@ -309,7 +309,7 @@ def test_essay_copy_r2_a1_research_drafts_have_no_card(workspace, monkeypatch):
     """essay-copy-r2-a1. Summary and full research drafts return no card and ask the student to say yes."""
     _stub_lookups(monkeypatch)
     write_upload(workspace)
-    seq = _open(ESSAY)["sequence_id"]
+    seq = _open(ESSAY)["version_id"]
     summary = essay_research_summary(seq, TOPIC, "preview", [source()])
     assert summary["ok"] is True, summary
     assert summary.get("card") is None
@@ -338,7 +338,7 @@ def test_essay_copy_r2_a1_research_drafts_have_no_card(workspace, monkeypatch):
 def test_essay_copy_r2_a2_dig_keeps_its_card(workspace, monkeypatch):
     """essay-copy-r2-a2. The dig draft still returns a card and keeps the Choose Confirm line."""
     _stub_lookups(monkeypatch)
-    seq = _open(ESSAY)["sequence_id"]
+    seq = _open(ESSAY)["version_id"]
     store_confirmed_question(seq, "corridor")
     card = essay_dig(seq, "corridor", "preview")
     assert card["ok"] is True, card
@@ -352,7 +352,7 @@ def test_essay_copy_r2_a3_research_and_dig_lines_are_split(workspace, monkeypatc
     """essay-copy-r2-a3. Research asserts the say-yes line; dig asserts the Choose Confirm line."""
     _stub_lookups(monkeypatch)
     write_upload(workspace)
-    seq = _open(ESSAY)["sequence_id"]
+    seq = _open(ESSAY)["version_id"]
     research = essay_research_summary(seq, TOPIC, "preview", [source()])
     store_confirmed_question(seq, "corridor")
     dig = essay_dig(seq, "corridor", "preview")
@@ -367,7 +367,7 @@ def test_essay_copy_r2_a4_unsaved_research_is_not_kept(workspace, monkeypatch):
     """essay-copy-r2-a4. An unsaved research draft is not kept, and the typed fallback is the real path there."""
     _stub_lookups(monkeypatch)
     write_upload(workspace)
-    seq = _open(ESSAY)["sequence_id"]
+    seq = _open(ESSAY)["version_id"]
     draft = essay_research_summary(seq, TOPIC, "preview", [source()])
     assert draft["ok"] is True, draft
     assert load_state(seq).get("research", {}).get("summary") is None
@@ -397,7 +397,7 @@ def test_essay_copy_r2_a4_unsaved_research_is_not_kept(workspace, monkeypatch):
 def test_essay_copy_r2_a4_b_dig_keeps_the_card_path(workspace, monkeypatch):
     """Neighbouring case: dig still has a card, and a typed yes does not confirm it."""
     _stub_lookups(monkeypatch)
-    seq = _open(ESSAY)["sequence_id"]
+    seq = _open(ESSAY)["version_id"]
     store_confirmed_question(seq, "corridor")
     draft = essay_dig(seq, "corridor", "preview")
     assert draft["ok"] is True, draft
@@ -420,7 +420,7 @@ def test_essay_copy_r2_b1_word_band_line_stays(workspace):
         "Word count: 800 words (720 to 880).\n",
         encoding="utf-8",
     )
-    seq = _open(OTHER)["sequence_id"]
+    seq = _open(OTHER)["version_id"]
     covered = pack(OTHER)
     covered["assessment"] = "Individual report"
     covered["sections"] = [dict(item) for item in covered["sections"]]
@@ -449,7 +449,7 @@ def test_essay_copy_r2_b2_host_sheet_names_the_flag(workspace):
     bot = BOT.read_text(encoding="utf-8")
     assert "word_count_acknowledged" in bot
 
-    seq = _open(ESSAY)["sequence_id"]
+    seq = _open(ESSAY)["version_id"]
     write_upload(workspace)
     draft = essay_research_summary(seq, TOPIC, "preview", [source()])
     assert draft["ok"] is True, draft
@@ -469,7 +469,7 @@ def test_essay_copy_r2_b2_host_sheet_names_the_flag(workspace):
 
 def test_essay_copy_r2_b3_validate_description_names_the_host_path():
     """essay-copy-r2-b3. The essay.draft.validate tool description names the host path."""
-    from essay_writer.doors import DOORS
+    from essay_writer.tools import DOORS
 
     door = next(item for item in DOORS if item["tool"] == "essay.draft.validate")
     description = door["description"]
@@ -480,7 +480,7 @@ def test_essay_copy_r2_b3_validate_description_names_the_host_path():
 
 def test_essay_copy_r2_b4_a_test_asserts_the_host_path(workspace):
     """essay-copy-r2-b4. The host path is asserted here, on the sheet, the description, and the reply."""
-    from essay_writer.doors import DOORS
+    from essay_writer.tools import DOORS
 
     shell = _flat(SHELL.read_text(encoding="utf-8"))
     door = next(item for item in DOORS if item["tool"] == "essay.draft.validate")
@@ -494,7 +494,7 @@ def test_essay_copy_r2_b4_a_test_asserts_the_host_path(workspace):
         "Word count: 800 words (720 to 880).\n",
         encoding="utf-8",
     )
-    seq = _open(OTHER)["sequence_id"]
+    seq = _open(OTHER)["version_id"]
     covered = pack(OTHER)
     covered["assessment"] = "Individual report"
     covered["sections"] = [dict(item) for item in covered["sections"]]
@@ -518,7 +518,7 @@ def test_essay_copy_r2_b5_the_flag_is_a_host_record(workspace):
         "Word count: 800 words (720 to 880).\n",
         encoding="utf-8",
     )
-    seq = _open(OTHER)["sequence_id"]
+    seq = _open(OTHER)["version_id"]
     covered = pack(OTHER)
     covered["assessment"] = "Individual report"
     covered["sections"] = [dict(item) for item in covered["sections"]]
@@ -543,9 +543,9 @@ def test_essay_copy_r2_b5_the_flag_is_a_host_record(workspace):
 
 def test_essay_copy_r2_c1_free_alt_drops_the_invent_line(workspace, monkeypatch):
     """essay-copy-r2-c1. The free_alt next keeps Nothing was fetched and drops the invent-address line."""
-    from essay_writer.free_alt import essay_download_leftovers
+    from essay_writer.free_copies import essay_download_leftovers
 
-    seq = _open(ESSAY)["sequence_id"]
+    seq = _open(ESSAY)["version_id"]
     plant_gathered_source(seq)
     folder = work_dir(seq) / "output"
     folder.mkdir(parents=True, exist_ok=True)
@@ -582,10 +582,10 @@ def test_essay_copy_c1_missing_host_names_the_app(workspace, monkeypatch):
     """essay-copy-c1. File work names Cursor or Grok Build, and the essay so far is safe."""
     fresh = _open(ESSAY)
     _no_card(fresh)
-    child = _open(ESSAY, fresh["sequence_id"])
+    child = _open(ESSAY, fresh["version_id"])
     _no_card(child)
-    assert load_pointer(child["sequence_id"])["saved"] == []
-    for seq in (fresh["sequence_id"], child["sequence_id"]):
+    assert load_pointer(child["version_id"])["saved"] == []
+    for seq in (fresh["version_id"], child["version_id"]):
         cursor_line = spawn_exit_status(seq, "agent-cli-missing")[0]
         grok_line = spawn_exit_status(seq, "grok-cli-missing")[0]
         assert "Cursor" in cursor_line
@@ -597,24 +597,24 @@ def test_essay_copy_c1_missing_host_names_the_app(workspace, monkeypatch):
         assert say(cursor_line) == cursor_line
         assert say(grok_line) == grok_line
     monkeypatch.setattr(
-        "essay_writer.cursor_office.spawn_agent",
+        "essay_writer.stage_start.spawn_agent",
         lambda command, launch=None: {
             "started": False,
             "reason": "agent-cli-missing",
             "command": list(command),
         },
     )
-    cursor = start_stage_mid(fresh["sequence_id"], "4a", launch={"command": ["agent", "run"]})
+    cursor = start_stage_mid(fresh["version_id"], "4a", launch={"command": ["agent", "run"]})
     assert "Cursor" in cursor["status"][0]
     monkeypatch.setattr(
-        "essay_writer.build_office.spawn_grok",
+        "essay_writer.stage_command.spawn_grok",
         lambda command, launch=None: {
             "started": False,
             "reason": "grok-cli-missing",
             "command": list(command),
         },
     )
-    grok = start_stage_mid(fresh["sequence_id"], "4a", launch={"command": ["grok", "run"]})
+    grok = start_stage_mid(fresh["version_id"], "4a", launch={"command": ["grok", "run"]})
     assert "Grok Build" in grok["status"][0]
     assert "writing tool" not in grok["status"][0].casefold()
 
@@ -639,10 +639,10 @@ def test_essay_copy_c2_a_full_sentence_question_is_not_repeated(workspace):
     )
     fresh = _open(ESSAY)
     _no_card(fresh)
-    child = _open(ESSAY, fresh["sequence_id"])
+    child = _open(ESSAY, fresh["version_id"])
     _no_card(child)
-    assert load_pointer(child["sequence_id"])["saved"] == []
-    for seq in (fresh["sequence_id"], child["sequence_id"]):
+    assert load_pointer(child["version_id"])["saved"] == []
+    for seq in (fresh["version_id"], child["version_id"]):
         lines = begin_mid_build(seq, "work")
         assert lines
         assert lines[0].count(".") == 1
@@ -661,9 +661,9 @@ def test_essay_copy_c2_a_full_sentence_question_is_not_repeated(workspace):
         f"Format: essay\nQuestion: {question}\n",
         encoding="utf-8",
     )
-    essay_child = _open(OTHER, essay_open["sequence_id"])
+    essay_child = _open(OTHER, essay_open["version_id"])
     _no_card(essay_child)
-    for seq in (essay_open["sequence_id"], essay_child["sequence_id"]):
+    for seq in (essay_open["version_id"], essay_child["version_id"]):
         lines = begin_mid_build(seq, "work")
         assert question not in lines[0]
         assert module_code(seq) in lines[0]
@@ -680,7 +680,7 @@ def _render_bot() -> str:
 
 
 def _outside_injected(bot: str) -> str:
-    block = prompt_text("front_office/confirm.md", "stage_confirm_each")
+    block = prompt_text("chat/confirm.md", "stage_confirm_each")
     assert bot.count(block) == 1
     return bot.replace(block, "", 1)
 
@@ -741,7 +741,7 @@ def test_essay_copy_d3_typed_yes_saves_only_the_waiting_stage(workspace):
     (folder / "brief.md").write_text(REPORT, encoding="utf-8")
     fresh = _open(ESSAY)
     _no_card(fresh)
-    seq = fresh["sequence_id"]
+    seq = fresh["version_id"]
     early = essay_stage(seq, "1", "save", "yes")
     assert early.get("stored") is not True
     assert early.get("card") is None
@@ -762,7 +762,7 @@ def test_essay_copy_d3_typed_yes_saves_only_the_waiting_stage(workspace):
     assert "2" not in load_pointer(seq)["saved"]
     child = _open(ESSAY, seq)
     _no_card(child)
-    child_id = child["sequence_id"]
+    child_id = child["version_id"]
     assert load_pointer(child_id)["saved"] == []
     pressed = essay_stage(child_id, "1", "save", "yes")
     assert pressed.get("stored") is not True

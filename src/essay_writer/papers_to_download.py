@@ -24,7 +24,7 @@ PLAN_STEP = "plan"
 
 
 def _stems(text: str) -> set[str]:
-    from essay_writer.essay_cites import _words
+    from essay_writer.sources_cited import _words
 
     return _words(text)
 
@@ -74,7 +74,7 @@ def _work_id(work: dict[str, Any]) -> str:
 
 
 def _question_text(essay_id: str) -> str:
-    from essay_writer.source_floor import confirmed_question
+    from essay_writer.min_sources import confirmed_question
 
     return confirmed_question(essay_id)
 
@@ -162,7 +162,7 @@ def choose_downloads(essay_id: str, works: list[dict[str, Any]]) -> dict[str, An
     and the shortlist is empty. The full list stays on ``full``. The works
     are not trimmed to fill a floor, and a work is not invented to fill one.
     """
-    from essay_writer.essay_cites import essay_cite_bounds
+    from essay_writer.sources_cited import essay_cite_bounds
 
     rows = [item for item in works if isinstance(item, dict)]
     bounds = essay_cite_bounds(essay_id)

@@ -363,7 +363,7 @@ def percentage_weights_only(essay_id: str) -> bool:
 
 
 def _read(path) -> str:
-    from essay_writer.invent import read_gathered_text
+    from essay_writer.not_in_sources import read_gathered_text
 
     try:
         return read_gathered_text(path)
@@ -1195,7 +1195,7 @@ def assignment_gate(essay_id: str, text: str, *, seat: str) -> dict[str, Any]:
 
 
 def _reason(record: dict[str, Any], seat: str) -> str:
-    from essay_writer.specialists.eqr import HIGHEST_BAND as EQR_BAND
+    from essay_writer.specialists.reviewer import HIGHEST_BAND as EQR_BAND
     from essay_writer.specialists.writer import HIGHEST_BAND as WRITER_BAND
 
     parts: list[str] = []

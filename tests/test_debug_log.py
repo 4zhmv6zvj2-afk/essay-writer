@@ -15,11 +15,11 @@ from essay_writer.debug_log import (
     debug_log_path,
     traced,
 )
-from essay_writer.doors import DOORS
 from essay_writer.paths import workspace_root
 from essay_writer.server import INSTRUCTIONS, build_review_server, build_server
 from essay_writer.setup import essay_setup
 from essay_writer.shells import front_office_call
+from essay_writer.tools import DOORS
 from essay_writer.word import essay_pack_render_word
 
 REPO = Path(__file__).resolve().parents[1]
@@ -407,8 +407,8 @@ def test_health_and_confirm_lines_name_the_card_and_the_land(workspace, monkeypa
 def test_mid_office_logs_start_and_done_only_when_the_process_did(workspace, monkeypatch):
     """A missing CLI does not invent a start. A real start and a real exit name the shell."""
     from essay_writer.build_status import begin_mid_build, bind_job, finish_mid_process
-    from essay_writer.cursor_office import start_stage_mid
     from essay_writer.debug_log import debug_log_path, note_mid_office
+    from essay_writer.stage_start import start_stage_mid
 
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     sequence = open_sequence()
@@ -417,7 +417,7 @@ def test_mid_office_logs_start_and_done_only_when_the_process_did(workspace, mon
         return debug_log_path(sequence)
 
     monkeypatch.setattr(
-        "essay_writer.cursor_office.spawn_agent",
+        "essay_writer.stage_start.spawn_agent",
         lambda command: {"started": False, "reason": "agent-cli-missing", "command": command},
     )
     missed = start_stage_mid(sequence, "6")
@@ -425,7 +425,7 @@ def test_mid_office_logs_start_and_done_only_when_the_process_did(workspace, mon
     assert not seq_log().exists()
 
     monkeypatch.setattr(
-        "essay_writer.cursor_office.spawn_agent",
+        "essay_writer.stage_start.spawn_agent",
         lambda command: {
             "started": True,
             "reason": "",
@@ -444,7 +444,7 @@ def test_mid_office_logs_start_and_done_only_when_the_process_did(workspace, mon
 
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: "grok_build")
     monkeypatch.setattr(
-        "essay_writer.build_office.spawn_grok",
+        "essay_writer.stage_command.spawn_grok",
         lambda command: {
             "started": True,
             "reason": "",

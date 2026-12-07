@@ -11,18 +11,18 @@ from helpers import mac_handoff_sequence_dir, open_sequence, picked, plant_revie
 from test_stage10_sequence_write import MODULE, NUMBER, _brief, _kick, _output, _pack, _park
 
 from essay_writer.brief_contract import remember_registration
-from essay_writer.build_office import spawn_grok, stage_launch
-from essay_writer.cursor_office import (
+from essay_writer.late_chain import finish_stage_reply
+from essay_writer.paths import work_dir
+from essay_writer.specialists.grok_bot import basics_pass_lines
+from essay_writer.stage_command import spawn_grok, stage_launch
+from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_run import _commit_pointer, essay_stage
+from essay_writer.stage_start import (
     REMOTE_CLOUD_BANNED,
     cursor_stage_launch,
     spawn_agent,
     start_stage_mid,
 )
-from essay_writer.late_chain import finish_stage_reply
-from essay_writer.paths import work_dir
-from essay_writer.specialists.grok_bot import basics_pass_lines
-from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_run import _commit_pointer, essay_stage
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 
@@ -241,7 +241,7 @@ def _patch_binaries(monkeypatch) -> _Launcher:
     launch = _Launcher()
     monkeypatch.setattr("essay_writer.setup.cursor_cli_binary", lambda: "/bin/agent")
     monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: "/bin/grok")
-    monkeypatch.setattr("essay_writer.mid_spawn.open_mid_child", launch)
+    monkeypatch.setattr("essay_writer.tool_process.open_mid_child", launch)
     return launch
 
 

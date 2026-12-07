@@ -88,7 +88,7 @@ def final_review(essay_id: str) -> tuple[str | None, str]:
 
     The pass is the submit-file unlock. This read does not mark again.
     """
-    from essay_writer.specialists.eqr import submit_pass_unlocked
+    from essay_writer.specialists.reviewer import submit_pass_unlocked
 
     report = submit_pass_unlocked(essay_id)
     if report.get("unlocked") is True:
@@ -110,7 +110,7 @@ def final_review(essay_id: str) -> tuple[str | None, str]:
 
 
 def _submit_file_has_no_citations(essay_id: str) -> bool:
-    from essay_writer.specialists.eqr import read_submit_word
+    from essay_writer.specialists.reviewer import read_submit_word
 
     opened = read_submit_word(essay_id)
     return opened.get("opened") is True and opened.get("citations") is not True

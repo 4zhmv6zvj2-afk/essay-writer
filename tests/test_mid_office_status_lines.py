@@ -15,8 +15,6 @@ import sys
 import pytest
 from helpers import ESSAY, open_sequence, picked, plant_gathered_source, write_upload
 
-from essay_writer.build_office import report_phase as build_report_phase
-from essay_writer.build_office import spawn_grok
 from essay_writer.build_status import (
     HEARTBEAT_SECONDS,
     begin_mid_build,
@@ -40,7 +38,6 @@ from essay_writer.build_status import (
     start_sentence,
     student_inbox,
 )
-from essay_writer.cursor_office import report_phase, spawn_agent, start_stage_mid
 from essay_writer.late_chain import STAGE6_OPEN
 from essay_writer.paths import work_dir
 from essay_writer.review import essay_review
@@ -49,6 +46,9 @@ from essay_writer.server import INSTRUCTIONS
 from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.writer import FIRST_DRAFT_NOTE
+from essay_writer.stage_command import report_phase as build_report_phase
+from essay_writer.stage_command import spawn_grok
+from essay_writer.stage_start import report_phase, spawn_agent, start_stage_mid
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 
@@ -120,8 +120,8 @@ def test_ac1_live_stdout_signals_a_real_phase_for_both_shells(requires_pty, work
         seen.append(f"grok:{kind}")
         return build_report_phase(essay_id, kind)
 
-    monkeypatch.setattr("essay_writer.cursor_office.report_phase", cursor_report)
-    monkeypatch.setattr("essay_writer.build_office.report_phase", grok_report)
+    monkeypatch.setattr("essay_writer.stage_start.report_phase", cursor_report)
+    monkeypatch.setattr("essay_writer.stage_command.report_phase", grok_report)
 
     for shell in ("cursor", "grok"):
         reset_status()
@@ -186,8 +186,8 @@ def test_ac3_mid_stages_arm_when_the_job_starts_and_4b_does_not_fake_it(workspac
     clock = {"t": 0.0}
     _clock(monkeypatch, clock)
     seq = open_sequence()
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", _started)
-    monkeypatch.setattr("essay_writer.build_office.spawn_grok", _started)
+    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _started)
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
 
     for stage in ("4a", "4b", "5", "6", "7", "8", "9", "10"):
         reset_status()
@@ -228,7 +228,7 @@ def test_ac3_mid_stages_arm_when_the_job_starts_and_4b_does_not_fake_it(workspac
     assert session_open(seq)
     complete_job(seq)
 
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", _unavailable)
+    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _unavailable)
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: "cursor")
     reset_status()
     clock["t"] = 0.0
@@ -274,7 +274,7 @@ def test_ac4_failed_spawn_does_not_stick_and_exit_clears_the_session(workspace, 
     seq = open_sequence()
     clock = {"t": 0.0}
     _clock(monkeypatch, clock)
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", _unavailable)
+    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _unavailable)
     failed = start_stage_mid(seq, "4a")
     assert failed["started"] is False
     assert failed["status"] == []
@@ -283,7 +283,7 @@ def test_ac4_failed_spawn_does_not_stick_and_exit_clears_the_session(workspace, 
     assert due_lines(seq) == []
 
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
-    monkeypatch.setattr("essay_writer.build_office.spawn_grok", _unavailable)
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _unavailable)
     grok_failed = start_stage_mid(seq, "4a")
     assert grok_failed["command"][0] == "grok"
     assert grok_failed["command"][0] != "agent"
@@ -292,7 +292,7 @@ def test_ac4_failed_spawn_does_not_stick_and_exit_clears_the_session(workspace, 
     assert session_open(seq) is False
 
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: "cursor")
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", _started)
+    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _started)
     clock["t"] = 0.0
     running = start_stage_mid(seq, "4a")
     assert running["status"]
@@ -303,7 +303,7 @@ def test_ac4_failed_spawn_does_not_stick_and_exit_clears_the_session(workspace, 
     assert due_lines(seq) == []
     assert not any("still working" in line.casefold() for line in student_inbox(seq))
 
-    monkeypatch.setattr("essay_writer.build_office.spawn_grok", _started)
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     clock["t"] = 0.0
     grok_running = start_stage_mid(seq, "8")
@@ -454,7 +454,7 @@ def test_spawn_keeps_stdout_for_both_shells():
     """The live reader is attached by both spawn paths. Stdout is not discarded."""
     import inspect
 
-    from essay_writer.mid_spawn import open_mid_child
+    from essay_writer.tool_process import open_mid_child
 
     cursor = inspect.getsource(spawn_agent)
     grok = inspect.getsource(spawn_grok)

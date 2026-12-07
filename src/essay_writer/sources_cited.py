@@ -62,7 +62,7 @@ def essay_cite_bounds(essay_id: str) -> dict[str, Any]:
     A stated count is the minimum. When it is above the rate cap, it is also
     the maximum. The rate is not added to the stated number.
     """
-    from essay_writer.source_floor import assignment_floor, cap_for_words
+    from essay_writer.min_sources import assignment_floor, cap_for_words
 
     floor = assignment_floor(essay_id)
     raw_floor = floor.get("floor")

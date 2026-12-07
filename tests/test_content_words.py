@@ -6,7 +6,7 @@ words.
 
 from __future__ import annotations
 
-from essay_writer import assignment_gate, cite_fit, textutil
+from essay_writer import assignment_gate, citation_limits, textutil
 
 SENTENCE = "Privacy risk reduces willingness to disclose personal data."
 STOP = frozenset({"privacy", "data"})
@@ -41,14 +41,14 @@ def test_the_assignment_gate_reads_its_ask_ordered_and_unique():
 
 
 def test_the_body_cite_gate_uses_the_same_extractor():
-    assert cite_fit.content_words is textutil.content_words
+    assert citation_limits.content_words is textutil.content_words
     assert assignment_gate.content_words is textutil.content_words
-    claim = cite_fit._claim_words(SENTENCE, "")
+    claim = citation_limits._claim_words(SENTENCE, "")
     assert claim == ["privacy", "risk", "reduces", "willingness", "disclose", "personal", "data"]
 
 
 def test_the_cite_gate_ignores_the_assignment_topic_words():
-    claim = cite_fit._claim_words(SENTENCE, "privacy risk and personal data")
+    claim = citation_limits._claim_words(SENTENCE, "privacy risk and personal data")
     assert claim == ["reduces", "willingness", "disclose"]
 
 
@@ -58,5 +58,5 @@ def test_the_name_helper_in_textutil_is_removed():
 
 def test_the_two_gates_no_longer_own_a_tokenizer():
     assert "_WORD" not in assignment_gate.__dict__
-    assert "_WORD" not in cite_fit.__dict__
-    assert "_content_words" not in cite_fit.__dict__
+    assert "_WORD" not in citation_limits.__dict__
+    assert "_content_words" not in citation_limits.__dict__

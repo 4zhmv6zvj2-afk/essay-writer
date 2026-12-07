@@ -20,9 +20,9 @@ from typing import Any
 
 from essay_writer import safe_url
 from essay_writer.confirm import (
-    CONFIRM,
-    DRAFT,
     NO_MATCHING_DRAFT,
+    PREVIEW,
+    SAVE,
     card_digest,
     confirm_ready,
     phase_refusal,
@@ -56,7 +56,7 @@ from essay_writer.student_voice import say
 TOOL = "essay.search"
 OPENALEX_URL = "https://api.openalex.org/works"
 CONSENSUS_URL = "https://api.consensus.app/v1/search"
-_OPERATOR = logging.getLogger("essay_writer.dig")
+_OPERATOR = logging.getLogger("essay_writer.search")
 _NON_PUBLIC_ADDRESS = re.compile(r"the host resolves to a non-public address \([^)]*\)")
 
 UNPAYWALL_URL = "https://api.unpaywall.org/v2/"
@@ -495,7 +495,7 @@ def _card_markdown(query: str, essay_id: str, card: dict[str, Any]) -> str:
     lines.extend(_download_lines(card))
     questions = card.get("questions")
     if isinstance(questions, list) and questions:
-        from essay_writer.source_floor import question_lines
+        from essay_writer.min_sources import question_lines
 
         lines.extend(["", "## Questions"])
         lines.extend(question_lines(questions) or ["- No question was stored."])
@@ -933,7 +933,7 @@ def _same_question(left: str, right: str) -> bool:
 
 
 def _new_question_slot(text: str, role: str) -> dict[str, Any]:
-    from essay_writer.source_floor import CROSSREF_NOTE
+    from essay_writer.min_sources import CROSSREF_NOTE
 
     return {
         "question": text,
@@ -959,7 +959,7 @@ def _slot_hits(block: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _refresh_gaps(slot: dict[str, Any]) -> None:
-    from essay_writer.source_floor import is_gap
+    from essay_writer.min_sources import is_gap
 
     gaps: list[dict[str, Any]] = []
     for hit in _slot_hits(slot["openalex"]) + _slot_hits(slot["consensus"]):
@@ -1049,7 +1049,7 @@ def _take_consensus(
 
 
 def _count_slots(slots: list[dict[str, Any]]) -> int:
-    from essay_writer.source_floor import distinct_works, work_key
+    from essay_writer.min_sources import distinct_works, work_key
 
     records: list[dict[str, Any]] = []
     for slot in slots:
@@ -1060,7 +1060,7 @@ def _count_slots(slots: list[dict[str, Any]]) -> int:
 
 
 def _upload_count(essay_id: str) -> int:
-    from essay_writer.source_floor import distinct_works, saved_upload_records
+    from essay_writer.min_sources import distinct_works, saved_upload_records
 
     return len(distinct_works(saved_upload_records(essay_id)))
 
@@ -1109,7 +1109,7 @@ def _further_page(slots: list[dict[str, Any]]) -> bool:
 
 def _build_floor_card(question: str, essay_id: str, reply: Any = None) -> dict[str, Any]:
     """Search each stored question, then further pages until the floor is met."""
-    from essay_writer.source_floor import (
+    from essay_writer.min_sources import (
         accept_smaller_questions,
         assignment_floor,
         decide_gather,
@@ -1285,7 +1285,7 @@ def _build_floor_card(question: str, essay_id: str, reply: Any = None) -> dict[s
         "unpaywall": unpaywall,
         "invent_forbid": True,
     }
-    from essay_writer.roll_forward import omit_keepers_from_card
+    from essay_writer.new_version import omit_keepers_from_card
 
     return omit_keepers_from_card(essay_id, card)
 
@@ -1392,7 +1392,7 @@ def essay_dig(
     blocked = guard_write_door(work_dir(essay_id))
     if blocked:
         return blocked
-    from essay_writer.source_floor import ASK_QUESTION, confirmed_question
+    from essay_writer.min_sources import ASK_QUESTION, confirmed_question
 
     question = confirmed_question(essay_id)
     caller = query.strip() if isinstance(query, str) else ""
@@ -1408,7 +1408,7 @@ def essay_dig(
         return refuse("search", reason, stored=False, wrote=False)
     payload = {"essay_id": essay_id, "query": query}
     fingerprint = _dig_fingerprint(query)
-    if step == DRAFT:
+    if step == PREVIEW:
         from essay_writer.model_contract import ContractRefusal, parse_smaller_questions
 
         parsed_smaller = parse_smaller_questions(smallerQuestions, question)
@@ -1449,17 +1449,17 @@ def essay_dig(
         require_card=True,
     )
     if ready.get("ok") is False:
-        ready["step"] = CONFIRM
+        ready["step"] = SAVE
         return ready
     stored_card = _stored_dig_card(ready)
     if stored_card is None:
         return refuse(
             "preview",
             NO_MATCHING_DRAFT,
-            step=CONFIRM,
+            step=SAVE,
         )
     card = stored_card
-    body = _dig_reply(essay_id, query, CONFIRM, card)
+    body = _dig_reply(essay_id, query, SAVE, card)
     if _dig_already_confirmed(essay_id, query, str(ready.get("digest") or ""), card):
         body["wrote"] = False
         body["stored"] = False
@@ -1469,7 +1469,7 @@ def essay_dig(
         body["markdown"] = f"{essay_id}/search-results.md"
         return body
     candidates = _open_candidates(card)
-    from essay_writer.download_shortlist import download_hold, rows_for_download
+    from essay_writer.papers_to_download import download_hold, rows_for_download
 
     # The card keeps every hit. A missing question or plan sends the student
     # back and leaves the download set empty. Otherwise downloads use the shortlist.

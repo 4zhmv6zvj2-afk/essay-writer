@@ -5,16 +5,16 @@ from pathlib import Path
 
 import pytest
 
-from essay_writer.build_office import (
+from essay_writer.first_run import attach_build_mcp, install_uploaded_copy, package_root
+from essay_writer.review import REVIEW_PROMPT
+from essay_writer.server import main as server_main
+from essay_writer.specialists.grok_bot import CHECKLIST_WALK
+from essay_writer.stage_command import (
     RESIDUALS,
     build_deliverable_handoff,
     stage_launch,
     stage_settings,
 )
-from essay_writer.first_run import attach_build_mcp, install_uploaded_copy, package_root
-from essay_writer.review import REVIEW_PROMPT
-from essay_writer.server import main as server_main
-from essay_writer.specialists.grok_bot import CHECKLIST_WALK
 from essay_writer.stage_llm import STAGE_KEYS
 from essay_writer.stage_llm import stage_settings as shared_settings
 from essay_writer.writing_basics import CHECKLISTS
@@ -239,7 +239,7 @@ def test_build_handoff_copies_word_and_zip_and_names_packing(tmp_path, monkeypat
 
 def test_workflow_names_the_build_office():
     workflow = (package_root() / "docs" / "workflow.md").read_text(encoding="utf-8")
-    assert "essay_writer.build_office" in workflow
+    assert "essay_writer.stage_command" in workflow
     assert "essay_writer.stage_llm.stage_settings" in workflow
 
 

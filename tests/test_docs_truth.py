@@ -183,9 +183,9 @@ def test_one_host_words_describe_grok_build_only() -> None:
         "docs/templates/bot.md",
         "docs/templates/mid-status.md",
         "src/essay_writer/runtime/mid-status.md",
-        "src/essay_writer/prompts/status/mid.md",
+        "src/essay_writer/prompts/status/working.md",
         "src/essay_writer/prompts/install/operator.md",
-        "src/essay_writer/prompts/front_office/briefing.md",
+        "src/essay_writer/prompts/chat/briefing.md",
         "SECURITY.md",
         ".cursor/skills/verify-essay-writer/SKILL.md",
     )
@@ -266,7 +266,7 @@ def test_one_host_words_describe_grok_build_only() -> None:
     assert "agent --model" not in workflow
 
     architecture = _read("ARCHITECTURE.md")
-    assert "- `cursor_office.py`" in architecture
+    assert "- `stage_start.py`" in architecture
     collapsed_arch = " ".join(architecture.split())
     assert "Grok Build installer" in collapsed_arch
     assert "Grok Build config attach" in collapsed_arch

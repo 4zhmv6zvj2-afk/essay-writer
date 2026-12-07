@@ -18,7 +18,7 @@ from helpers import (
 )
 
 from essay_writer import late_chain
-from essay_writer.canon import file_sha256
+from essay_writer.fingerprint import file_sha256
 from essay_writer.known_paths import RepoSaveRefused
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.review import essay_review, stored_review_word_hashes

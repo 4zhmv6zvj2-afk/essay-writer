@@ -20,7 +20,7 @@ from essay_writer.assignment_gate import (
     assignment_requirements,
     mark_scheme_text,
 )
-from essay_writer.cite_fit import BODY_CITE_STAGES
+from essay_writer.citation_limits import BODY_CITE_STAGES
 from essay_writer.confirm import refuse
 from essay_writer.diary import layout_for
 from essay_writer.known_paths import research_file
@@ -123,7 +123,7 @@ def _token_count(pack: dict[str, Any], *, exclude_citations: bool) -> int:
 
 
 def _source_texts(essay_id: str, pack: dict[str, Any]) -> list[str]:
-    from essay_writer.invent import read_gathered_text
+    from essay_writer.not_in_sources import read_gathered_text
 
     texts: list[str] = []
     for source in pack.get("sources") or []:
@@ -202,8 +202,8 @@ def _source_texts_with_cite(essay_id: str, pack: dict[str, Any]) -> list[tuple[s
     with no stored author or year has no citation, and the stretch does not
     append a sentence from it. Nothing is invented.
     """
-    from essay_writer.citation_list import short_in_text, stored_in_text
-    from essay_writer.invent import read_gathered_text
+    from essay_writer.not_in_sources import read_gathered_text
+    from essay_writer.saved_sources import short_in_text, stored_in_text
 
     out: list[tuple[str, str | None]] = []
     for source in pack.get("sources") or []:
@@ -696,7 +696,7 @@ def finish_first_draft(essay_id: str, text: Any) -> dict[str, Any]:
     not saved and is not treated as inside the band. The essay cites relevant
     works up to its own count, which is not the length of the citation list.
     """
-    from essay_writer.cite_fit import carry_subject_gap
+    from essay_writer.citation_limits import carry_subject_gap
     from essay_writer.model_contract import StripReport, prose_of
     from essay_writer.rewrite_baseline import band_edges
 
@@ -831,7 +831,7 @@ def lift_missing_sections(
     source, page, year, or quote is invented.
     """
     from essay_writer.gates import unquoted_exact
-    from essay_writer.mark_fit import missing_weighted_sections, weighted_sections
+    from essay_writer.mark_scheme_fit import missing_weighted_sections, weighted_sections
 
     brief = essay_textutil.module_brief_text(essay_id)
     weights = weighted_sections(brief)
@@ -905,8 +905,8 @@ def land_body_cites(
     Body stages are ``BODY_CITE_STAGES`` (5, 6, 7, and 8). A revision note uses
     the same checks. This is not a stage-6 branch.
     """
-    from essay_writer.citation_list import list_written
-    from essay_writer.cite_fit import apply_body_cites
+    from essay_writer.citation_limits import apply_body_cites
+    from essay_writer.saved_sources import list_written
     from essay_writer.writer_markers import has_markers
 
     if (

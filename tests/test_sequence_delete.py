@@ -47,7 +47,7 @@ def _two_sequences() -> None:
 
 def test_sequence_delete_refuses_confirm_without_a_draft(workspace):
     _two_sequences()
-    silent = essay_project_delete(MODULE, "save", sequence=f"{MODULE}-2")
+    silent = essay_project_delete(MODULE, "save", version=f"{MODULE}-2")
     assert silent["ok"] is False
     assert sequence_dir(MODULE, 2).is_dir()
 
@@ -55,13 +55,13 @@ def test_sequence_delete_refuses_confirm_without_a_draft(workspace):
 def test_sequence_delete_waits_for_confirm_and_leaves_the_module(workspace):
     _two_sequences()
     target = f"{MODULE}-2"
-    draft = essay_project_delete(MODULE, "preview", sequence=target)
+    draft = essay_project_delete(MODULE, "preview", version=target)
     assert draft["ok"] is True
     assert draft["wrote"] is False
     assert draft["deleted"] is False
     assert draft["scope"] == "sequence"
-    assert draft["sequence"] == target
-    assert draft["sequences"] == [target]
+    assert draft["version"] == target
+    assert draft["versions"] == [target]
     assert draft["uploads"] == []
     assert draft["brief"] == []
     assert "only MOD1011AA-2" in draft["next"]
@@ -69,7 +69,7 @@ def test_sequence_delete_waits_for_confirm_and_leaves_the_module(workspace):
     assert "invent-forbid" not in (draft["next"].replace("Confirm card", "")).casefold()
     assert sequence_dir(MODULE, 2).is_dir()
 
-    deleted = essay_project_delete(MODULE, "save", sequence=target, **picked(draft))
+    deleted = essay_project_delete(MODULE, "save", version=target, **picked(draft))
     assert deleted["deleted"] is True
     assert deleted["scope"] == "sequence"
     assert not sequence_dir(MODULE, 2).exists()
@@ -86,8 +86,8 @@ def test_sequence_delete_waits_for_confirm_and_leaves_the_module(workspace):
 def test_deleting_an_older_sequence_leaves_the_last_saved_pointer(workspace):
     _two_sequences()
     assert read_last_saved(MODULE) == 2
-    draft = essay_project_delete(MODULE, "preview", sequence=f"{MODULE}-1")
-    deleted = essay_project_delete(MODULE, "save", sequence=f"{MODULE}-1", **picked(draft))
+    draft = essay_project_delete(MODULE, "preview", version=f"{MODULE}-1")
+    deleted = essay_project_delete(MODULE, "save", version=f"{MODULE}-1", **picked(draft))
     assert deleted["deleted"] is True
     assert not sequence_dir(MODULE, 1).exists()
     assert sequence_dir(MODULE, 2).is_dir()
@@ -100,7 +100,7 @@ def test_module_delete_still_removes_every_sequence(workspace):
     deleted = essay_project_delete(MODULE, "save", **picked(draft))
     assert deleted.get("scope") != "sequence"
     assert deleted["deleted"] is True
-    assert deleted["sequences"] == [f"{MODULE}-1", f"{MODULE}-2"]
+    assert deleted["versions"] == [f"{MODULE}-1", f"{MODULE}-2"]
     assert not essay_dir(MODULE).exists()
     assert not uploads_dir(MODULE).exists()
     assert not kb1_module_dir(MODULE).exists()
@@ -108,11 +108,11 @@ def test_module_delete_still_removes_every_sequence(workspace):
 
 def test_sequence_delete_refuses_the_wrong_id_and_a_local_only_where(workspace):
     _two_sequences()
-    foreign = essay_project_delete(MODULE, "preview", sequence="MOD1004AA-2")
+    foreign = essay_project_delete(MODULE, "preview", version="MOD1004AA-2")
     assert foreign["ok"] is False
-    missing = essay_project_delete(MODULE, "preview", sequence=f"{MODULE}-9")
+    missing = essay_project_delete(MODULE, "preview", version=f"{MODULE}-9")
     assert missing["ok"] is False
-    local = essay_project_delete(MODULE, "preview", where="local", sequence=f"{MODULE}-2")
+    local = essay_project_delete(MODULE, "preview", where="local", version=f"{MODULE}-2")
     assert local["ok"] is False
     assert sequence_dir(MODULE, 2).is_dir()
     assert sequence_dir(MODULE, 1).is_dir()
@@ -125,7 +125,7 @@ def test_sequence_delete_is_the_same_delete_door(workspace):
     _two_sequences()
     spoken = front_office_call(
         "essay.project.delete",
-        {"module": MODULE, "step": "preview", "sequence": f"{MODULE}-2"},
+        {"module": MODULE, "step": "preview", "version": f"{MODULE}-2"},
     )
     assert spoken["wrote"] is False
     assert spoken["next"] == sequence_delete_speech(f"{MODULE}-2", computer=False)
@@ -192,7 +192,7 @@ def test_sequence_both_reuses_a_saved_mac_path(workspace):
     assert saved.resolve().as_posix() in record["paths"]
     target = f"{MODULE}-2"
 
-    draft = essay_project_delete(MODULE, "preview", where="both", sequence=target)
+    draft = essay_project_delete(MODULE, "preview", where="both", version=target)
     assert draft["ok"] is True
     assert draft["wrote"] is False
     assert draft["mac_paths_reused"] is True
@@ -204,7 +204,7 @@ def test_sequence_both_reuses_a_saved_mac_path(workspace):
     assert saved.is_file()
     assert sequence_dir(MODULE, 2).is_dir()
 
-    deleted = essay_project_delete(MODULE, "save", where="both", sequence=target, **picked(draft))
+    deleted = essay_project_delete(MODULE, "save", where="both", version=target, **picked(draft))
     assert deleted["deleted"] is True
     assert deleted["deleted_local"] is True
     assert deleted["mac_paths_reused"] is True
@@ -235,7 +235,7 @@ def test_sequence_both_reuses_default_mac_names_without_a_record(workspace, monk
     decoy.write_bytes(b"decoy")
     assert not (sequence_dir(MODULE, 2) / MAC_DELIVERABLES_NAME).exists()
 
-    draft = essay_project_delete(MODULE, "preview", where="both", sequence=f"{MODULE}-2")
+    draft = essay_project_delete(MODULE, "preview", where="both", version=f"{MODULE}-2")
     assert draft["mac_paths_reused"] is True
     assert draft["guessed"] is False
     listed = _paths(draft)
@@ -245,7 +245,7 @@ def test_sequence_both_reuses_default_mac_names_without_a_record(workspace, monk
     assert decoy.resolve() not in listed
 
     deleted = essay_project_delete(
-        MODULE, "save", where="both", sequence=f"{MODULE}-2", **picked(draft)
+        MODULE, "save", where="both", version=f"{MODULE}-2", **picked(draft)
     )
     assert deleted["deleted_local"] is True
     assert not essay.exists()
@@ -272,7 +272,7 @@ def test_sequence_both_asks_when_saved_paths_are_missing(workspace, monkeypatch)
     nested.parent.mkdir(parents=True)
     nested.write_bytes(b"nested")
 
-    asked = essay_project_delete(MODULE, "preview", where="both", sequence=f"{MODULE}-2")
+    asked = essay_project_delete(MODULE, "preview", where="both", version=f"{MODULE}-2")
     assert asked["ok"] is False
     assert asked["needs_local_paths"] is True
     assert asked["mac_paths_reused"] is False
@@ -298,13 +298,13 @@ def test_sequence_both_does_not_reuse_paths_the_caller_left_out(workspace):
     target = f"{MODULE}-2"
 
     draft = essay_project_delete(
-        MODULE, "preview", where="both", sequence=target, localPaths=[str(named)]
+        MODULE, "preview", where="both", version=target, localPaths=[str(named)]
     )
     assert draft["mac_paths_reused"] is False
     assert _paths(draft) == {named.resolve()}
 
     deleted = essay_project_delete(
-        MODULE, "save", where="both", sequence=target, localPaths=[str(named)], **picked(draft)
+        MODULE, "save", where="both", version=target, localPaths=[str(named)], **picked(draft)
     )
     assert deleted["deleted_local"] is True
     assert not named.exists()
@@ -474,16 +474,16 @@ def test_module_local_still_asks_and_sequence_local_stays_refused(workspace):
     assert saved.is_file()
     assert essay_dir(MODULE).is_dir()
 
-    local = essay_project_delete(MODULE, "preview", where="local", sequence=f"{MODULE}-2")
+    local = essay_project_delete(MODULE, "preview", where="local", version=f"{MODULE}-2")
     assert local["ok"] is False
     assert local.get("needs_local_paths") is not True
     assert saved.is_file()
     assert sequence_dir(MODULE, 2).is_dir()
 
-    workspace_only = essay_project_delete(MODULE, "preview", sequence=f"{MODULE}-2")
+    workspace_only = essay_project_delete(MODULE, "preview", version=f"{MODULE}-2")
     assert workspace_only["ok"] is True
     assert workspace_only["computer_list"] == []
-    deleted = essay_project_delete(MODULE, "save", sequence=f"{MODULE}-2", **picked(workspace_only))
+    deleted = essay_project_delete(MODULE, "save", version=f"{MODULE}-2", **picked(workspace_only))
     assert deleted["deleted"] is True
     assert deleted["deleted_local"] is False
     assert saved.is_file()

@@ -10,22 +10,22 @@ from pathlib import Path
 from docx import Document
 from helpers import OTHER, open_sequence, picked, plant_gathered_source
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.doors import DOORS
 from essay_writer.paths import work_dir
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import cursor_shell, front_office, front_office_call
 from essay_writer.stage7 import NEED_EDIT
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings, stage_tool_description
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.stage_state import load_pointer
+from essay_writer.tools import DOORS
 from essay_writer.writing_basics import STAGE_ORDER
 
-ROOM_CONFIRM_PATH = prompt_text("front_office/confirm.md", "room_confirm_path")
-STAGE7_AFTER_ANSWERS = prompt_text("front_office/confirm.md", "stage7_after_answers")
+ROOM_CONFIRM_PATH = prompt_text("chat/confirm.md", "room_confirm_path")
+STAGE7_AFTER_ANSWERS = prompt_text("chat/confirm.md", "stage7_after_answers")
 
 REPO = Path(__file__).resolve().parents[1]
 LOOK = "Kept."

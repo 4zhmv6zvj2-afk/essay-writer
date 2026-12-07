@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-from essay_writer.doors import DOORS
 from essay_writer.review import REVIEW_INSTRUCTIONS, REVIEW_PROMPT
 from essay_writer.server import INSTRUCTIONS, house_instructions
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK
@@ -12,6 +11,7 @@ from essay_writer.stage_llm import (
     all_stage_settings,
     stage_settings,
 )
+from essay_writer.tools import DOORS
 from essay_writer.writing_basics import CHECKLISTS, STAGE_ORDER
 
 REPO = Path(__file__).resolve().parents[1]

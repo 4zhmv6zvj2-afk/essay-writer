@@ -100,7 +100,7 @@ def _kick() -> str:
     args["step"] = "save"
     opened = front_office_call("essay.version.new", args)
     assert opened["ok"] is True, opened
-    return opened["sequence_id"]
+    return opened["version_id"]
 
 
 def _pack(seq: str) -> dict:

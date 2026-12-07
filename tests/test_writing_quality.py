@@ -10,8 +10,6 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch, remote_cloud_argv
 from essay_writer.late_chain import (
     FIRST_DRAFT_READY,
     STAGE6_OPEN,
@@ -20,13 +18,15 @@ from essay_writer.late_chain import (
 )
 from essay_writer.paths import work_dir
 from essay_writer.prompt_loader import text
-from essay_writer.specialists.eqr import (
+from essay_writer.specialists.reviewer import (
     CLAIM_CHECKS,
     NORTH_STAR,
     REVIEW_PROMPT,
     findings_note_clears,
 )
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_start import cursor_stage_launch, remote_cloud_argv
 
 REPO = Path(__file__).resolve().parents[1]
 HELPERS = REPO / "docs" / "academic-writing-helpers.md"
@@ -128,7 +128,7 @@ def test_first_read_speaks_the_list_once_without_a_gate(workspace):
     assert ready["read_list"] == STAGE6_READ_LIST
     assert "card" not in ready
     assert "When a reply includes read_list, say that list once" in (
-        REPO / "src" / "essay_writer" / "prompts" / "front_office" / "briefing.md"
+        REPO / "src" / "essay_writer" / "prompts" / "chat" / "briefing.md"
     ).read_text(encoding="utf-8")
 
 

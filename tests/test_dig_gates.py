@@ -18,8 +18,12 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer import build_office
-from essay_writer.dig import (
+from essay_writer import stage_command
+from essay_writer.gates import essay_gates
+from essay_writer.health import essay_health
+from essay_writer.research import essay_research_summary
+from essay_writer.review import essay_review
+from essay_writer.search import (
     LookupRefused,
     _card_markdown,
     _dig_reply,
@@ -28,15 +32,11 @@ from essay_writer.dig import (
     essay_dig,
     openalex_search,
 )
-from essay_writer.doors import DOORS
-from essay_writer.gates import essay_gates
-from essay_writer.health import essay_health
-from essay_writer.research import essay_research_summary
-from essay_writer.review import essay_review
 from essay_writer.server import HANDLERS, INSTRUCTIONS, build_review_server, tool_names
 from essay_writer.setup import CURSOR_SETUP_PROMPT, SETUP_PROMPT, essay_setup
 from essay_writer.shells import cursor_shell, front_office
 from essay_writer.state import load_state
+from essay_writer.tools import DOORS
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
 
@@ -111,7 +111,7 @@ def _lookup(monkeypatch, calls):
             }
         return None
 
-    monkeypatch.setattr("essay_writer.dig._get_json", fake)
+    monkeypatch.setattr("essay_writer.search._get_json", fake)
 
 
 def test_dig_card_is_local_and_does_not_invent(workspace, monkeypatch):
@@ -151,7 +151,7 @@ def test_openalex_abstract_is_saved_when_there_is_no_pdf(workspace, monkeypatch)
     The title stays on the source record. It is not added to the file. No author
     is printed or stored when the look-up did not return one.
     """
-    from essay_writer.dig import _save_openalex_abstracts
+    from essay_writer.search import _save_openalex_abstracts
 
     seq = open_sequence()
     store_confirmed_question(seq, "chokepoints")
@@ -176,7 +176,7 @@ def test_openalex_abstract_is_saved_when_there_is_no_pdf(workspace, monkeypatch)
             }
         return None
 
-    monkeypatch.setattr("essay_writer.dig._get_json", fake)
+    monkeypatch.setattr("essay_writer.search._get_json", fake)
     draft = essay_dig(seq, "chokepoints", "preview")
     hit = draft["card"]["openalex"]["hits"][0]
     assert hit["abstract"] == "Supply chains collaborate."
@@ -209,7 +209,7 @@ def test_consensus_free_tier_is_recorded_without_echoing_the_key(workspace, monk
             return {"plan": "free", "results": [{"title": "Free hit", "publish_year": 2018}]}
         return {"results": []}
 
-    monkeypatch.setattr("essay_writer.dig._get_json", fake)
+    monkeypatch.setattr("essay_writer.search._get_json", fake)
     draft = essay_dig(seq, "ports", "preview")
     assert draft["wrote"] is False
     assert draft["card"]["consensus"]["tier"] == "free"
@@ -273,7 +273,7 @@ def test_missing_key_leaves_consensus_off_for_dig(workspace, monkeypatch):
     _lookup(monkeypatch, calls)
     monkeypatch.delenv("ESSAY_WRITER_CONSENSUS", raising=False)
     monkeypatch.delenv("CONSENSUS_API_KEY", raising=False)
-    monkeypatch.setattr("essay_writer.dig.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.search.read_setup_secret", lambda name: None)
     draft = essay_dig(seq, "ports", "preview")
     assert draft["ok"] is True
     assert draft["wrote"] is False
@@ -321,7 +321,7 @@ def test_an_openalex_key_is_sent_only_when_one_is_stored(monkeypatch):
         seen["url"] = url
         return {"results": []}
 
-    monkeypatch.setattr("essay_writer.dig._get_json", fake)
+    monkeypatch.setattr("essay_writer.search._get_json", fake)
     openalex_search("chokepoints")
     assert "api_key=oa-key-not-echoed" in seen["url"]
     monkeypatch.delenv("OPENALEX_API_KEY")
@@ -339,7 +339,7 @@ def test_a_refused_lookup_is_not_reported_as_no_hits(monkeypatch):
     def refused(url, headers=None):
         raise LookupRefused(429, "daily budget used up")
 
-    monkeypatch.setattr("essay_writer.dig._get_json", refused)
+    monkeypatch.setattr("essay_writer.search._get_json", refused)
     openalex = openalex_search("chokepoints")
     consensus = consensus_search("chokepoints")
     assert openalex["refused"] == {"status": 429, "detail": "daily budget used up"}
@@ -354,14 +354,14 @@ def test_a_refused_lookup_is_not_reported_as_no_hits(monkeypatch):
 )
 def test_a_refusal_card_hides_the_resolved_address(monkeypatch, caplog, address):
     """The student card names a non-public address. The operator log keeps the address."""
-    from essay_writer import dig
+    from essay_writer import search
 
     monkeypatch.setattr(
-        dig.safe_url, "_resolve_addresses", lambda host, port, clock=None: [address]
+        search.safe_url, "_resolve_addresses", lambda host, port, clock=None: [address]
     )
-    with caplog.at_level(logging.WARNING, logger="essay_writer.dig"):
+    with caplog.at_level(logging.WARNING, logger="essay_writer.search"):
         with pytest.raises(LookupRefused) as caught:
-            dig._get_json("https://api.openalex.org/works?search=x")
+            search._get_json("https://api.openalex.org/works?search=x")
     detail = caught.value.detail
     card = {
         "openalex": {"called": True, "hits": [], "refused": caught.value.record()},
@@ -494,7 +494,7 @@ def test_consensus_rule_is_shared_by_settings_briefings_and_both_shells():
     assert "switched on" in bot.casefold()
     assert "not switched on" not in bot.casefold()
     assert CONSENSUS_RULE not in bot
-    office = Path(build_office.__file__).read_text(encoding="utf-8")
+    office = Path(stage_command.__file__).read_text(encoding="utf-8")
     assert "def essay_dig" not in office
     assert "def consensus_search" not in office
     root = REPO / "src" / "essay_writer"
@@ -508,9 +508,9 @@ def test_consensus_rule_is_shared_by_settings_briefings_and_both_shells():
                 "consensus_status_for",
             }:
                 found.setdefault(node.name, []).append(path.name)
-    assert found["essay_dig"] == ["dig.py"]
-    assert found["consensus_search"] == ["dig.py"]
-    assert found["consensus_status_for"] == ["dig.py"]
+    assert found["essay_dig"] == ["search.py"]
+    assert found["consensus_search"] == ["search.py"]
+    assert found["consensus_status_for"] == ["search.py"]
 
 
 def test_consensus_kill_switch_skips_the_call_and_reminds(workspace, monkeypatch):

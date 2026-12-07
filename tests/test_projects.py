@@ -136,7 +136,7 @@ def test_recommended_paths_without_a_cloud_workspace(monkeypatch, tmp_path):
 def test_roll_forward_parent_allocates_last_plus_one_not_parent_plus_one(workspace):
     for parent_number in (1, 4):
         if parent_number == 1:
-            assert _confirm_new()["sequence_id"] == f"{MODULE}-1"
+            assert _confirm_new()["version_id"] == f"{MODULE}-1"
         else:
             save_sequence_state(
                 MODULE,
@@ -159,25 +159,25 @@ def test_roll_forward_parent_allocates_last_plus_one_not_parent_plus_one(workspa
     pick = essay_projects("roll-forward", MODULE)
     assert pick["sequence_pick"] is True
     assert pick["next_sequence_id"] == f"{MODULE}-16"
-    assert f"{MODULE}-4" in pick["sequences"]
+    assert f"{MODULE}-4" in pick["versions"]
     draft = essay_sequence_new(MODULE, "preview", f"{MODULE}-4")
     assert draft["parent"] == f"{MODULE}-4"
-    assert draft["sequence_id"] == f"{MODULE}-16"
+    assert draft["version_id"] == f"{MODULE}-16"
     opened = essay_sequence_new(MODULE, "save", f"{MODULE}-4")
-    assert opened["sequence_id"] == f"{MODULE}-16"
+    assert opened["version_id"] == f"{MODULE}-16"
     child = json.loads((sequence_dir(MODULE, 16) / "state.json").read_text(encoding="utf-8"))
     assert child["branched_from"] == f"{MODULE}-4"
 
 
 def test_continue_lists_latest_sequence_only(workspace):
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-1"
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-2"
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
+    assert _confirm_new()["version_id"] == f"{MODULE}-2"
     report = essay_projects("continue")
     row = report["rows"][0]
     assert row["essay_id"] == f"{MODULE}-2"
     assert "module" not in row
-    assert "sequence_id" not in row
-    assert row["sequence"] == 2
+    assert "version_id" not in row
+    assert row["version"] == 2
     assert row["stage"] == "open"
     assert row["roll_forward_ask"] is True
     listed = essay_projects("archive")
@@ -201,7 +201,7 @@ def test_clone_keeps_uploads_shared_and_branches_sequence_files(workspace):
     state["research"]["summary"] = {"topic": "ports"}
     state_path.write_text(json.dumps(state), encoding="utf-8")
     cloned = _confirm_new()
-    assert cloned["sequence_id"] == f"{MODULE}-2"
+    assert cloned["version_id"] == f"{MODULE}-2"
     assert upload.read_text(encoding="utf-8") == "shared paper\n"
     assert list(uploads_dir(MODULE).rglob("*")) == [upload]
     child = json.loads((sequence_dir(MODULE, 2) / "state.json").read_text(encoding="utf-8"))
@@ -225,7 +225,7 @@ def test_clone_rewrites_ids_inside_copied_files(workspace):
     note = kb1_sequence_dir(MODULE, 1) / "essay.md"
     note.parent.mkdir(parents=True)
     note.write_text(f"see {MODULE}-1 and {MODULE}-10\n", encoding="utf-8")
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-2"
+    assert _confirm_new()["version_id"] == f"{MODULE}-2"
     child = sequence_dir(MODULE, 2) / "output" / f"{MODULE}-2.docx"
     lines = [
         paragraph.text for paragraph in Document(str(child)).paragraphs if paragraph.text.strip()
@@ -265,7 +265,7 @@ def test_delete_waits_for_confirm_and_refuses_a_changed_list(workspace):
     (kb1_module_dir(MODULE) / "paper.md").write_text("vault\n", encoding="utf-8")
     draft = essay_project_delete(MODULE, "preview")
     assert draft["wrote"] is False
-    assert draft["sequences"] == [f"{MODULE}-1"]
+    assert draft["versions"] == [f"{MODULE}-1"]
     assert upload.is_file()
     _confirm_new()
     refused = essay_project_delete(MODULE, "save")
@@ -357,11 +357,11 @@ def test_changed_word_draft_branches_and_updates_references(workspace):
     assert draft["kind"] == "output"
     assert draft["wrote"] is False
     assert draft["essay_id"] == f"{MODULE}-2"
-    assert "sequence_id" not in draft
+    assert "version_id" not in draft
     assert draft["summary"]["headings_added"] == ["Barges"]
     filed = essay_intake("draft.docx", "save", MODULE)
     assert filed["essay_id"] == f"{MODULE}-2"
-    assert "sequence_id" not in filed
+    assert "version_id" not in filed
     assert filed["wrote"] is True
     assert output.read_bytes() == parent_hash
     child_state = json.loads((sequence_dir(MODULE, 2) / "state.json").read_text(encoding="utf-8"))
@@ -396,7 +396,7 @@ def test_reference_list_paper_stays_on_the_module(workspace):
     )
     draft = essay_intake("paper.docx", "preview", MODULE)
     assert draft["kind"] == "supporting"
-    assert draft["sequence_id"] is None
+    assert draft["version_id"] is None
     assert draft["wrote"] is False
 
 
@@ -416,7 +416,7 @@ def test_health_follows_the_latest_sequence_and_hides_archived(workspace):
         "delete",
     ]
     assert report["packs"][0]["essay_id"] == f"{MODULE}-1"
-    assert "sequence_id" not in report["packs"][0]
+    assert "version_id" not in report["packs"][0]
     assert report["packs"][0]["stage"] == "research"
     essay_project_archive(MODULE, "preview")
     essay_project_archive(MODULE, "save")

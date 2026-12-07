@@ -35,9 +35,9 @@ HEARTBEAT_SECONDS = 300
 # Operator text. The front office says these lines for every mid-office path.
 # The door copy does not name a shell. Door text stays free of those names.
 MID_BUILD_STATUS_ID = "mid-build-status"
-_MID_BUILD_BODY = text("status/mid.md", "body")
-MID_BUILD_STATUS = text("status/mid.md", "status")
-MID_BUILD_DOOR = text("status/mid.md", "door")
+_MID_BUILD_BODY = text("status/working.md", "body")
+MID_BUILD_STATUS = text("status/working.md", "status")
+MID_BUILD_DOOR = text("status/working.md", "tool")
 # TIP_SHEET is the packaged mid-status resource (importlib.resources Traversable).
 
 _ACTIVITIES = {
@@ -1069,7 +1069,7 @@ def _finished_draft(
     if not isinstance(look, str) or not look.strip():
         return False
     if phase == "preview":
-        from essay_writer.spine import advances_without_confirm
+        from essay_writer.stage_list import advances_without_confirm
 
         return advances_without_confirm(stage) is not None
     return phase == "save"

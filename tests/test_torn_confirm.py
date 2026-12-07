@@ -15,8 +15,8 @@ import pytest
 from helpers import ESSAY, open_sequence
 
 from essay_writer import stage_state
-from essay_writer.canon import digest
 from essay_writer.confirm import load_draft_by_digest
+from essay_writer.fingerprint import digest
 from essay_writer.paths import sequence_dir, work_dir
 from essay_writer.projects import (
     clone_sequence,
@@ -430,7 +430,7 @@ def test_ac4_closed_parent_notes_are_not_finals(workspace):
     assert draft["ok"] is True, draft
     opened = essay_sequence_new(ESSAY, "save", parent)
     assert opened["ok"] is True, opened
-    child = opened["sequence_id"]
+    child = opened["version_id"]
     assert child == sequence_id(ESSAY, 3)
     fresh = load_pointer(child)
     assert fresh["current"] == "1"

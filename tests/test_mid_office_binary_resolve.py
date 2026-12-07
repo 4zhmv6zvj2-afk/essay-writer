@@ -6,9 +6,9 @@ branch with a fake binary and a fake launcher. No Cursor or Grok CLI starts.
 
 from pathlib import Path
 
-from essay_writer.build_office import spawn_grok
-from essay_writer.cursor_office import REMOTE_CLOUD_BANNED, spawn_agent
 from essay_writer.setup import cursor_cli_binary, grokbuild_binary
+from essay_writer.stage_command import spawn_grok
+from essay_writer.stage_start import REMOTE_CLOUD_BANNED, spawn_agent
 
 
 class _Proc:

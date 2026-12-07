@@ -140,7 +140,7 @@ def _gathered_scan(
                 texts.append(source_text)
         elif suffix in {".docx", ".pdf"}:
             try:
-                from essay_writer.invent import read_gathered_text
+                from essay_writer.not_in_sources import read_gathered_text
 
                 texts.append(read_gathered_text(path, essay_id))
             except (OSError, ValueError):
@@ -370,7 +370,7 @@ def evaluate_gates(
         if gathered_ok
         else "Each source needs a locator that is a real file on this module."
     )
-    from essay_writer.source_floor import gate_block
+    from essay_writer.min_sources import gate_block
 
     waiting = gate_block(essay_id)
     if waiting:

@@ -19,8 +19,8 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.doors import DOORS
 from essay_writer.health import essay_health
+from essay_writer.instructions import seat_reading
 from essay_writer.intake import HONESTY, essay_intake
 from essay_writer.paths import workspace_root
 from essay_writer.research import essay_research_summary
@@ -30,7 +30,6 @@ from essay_writer.review import (
     essay_review,
     writer_clears_left,
 )
-from essay_writer.seats import seat_reading
 from essay_writer.server import INSTRUCTIONS, house_instructions
 from essay_writer.setup import (
     CURSOR_SETUP_PROMPT,
@@ -40,6 +39,7 @@ from essay_writer.setup import (
     mid_office,
     setup_prompt,
 )
+from essay_writer.tools import DOORS
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
 

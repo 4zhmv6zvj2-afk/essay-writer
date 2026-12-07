@@ -30,22 +30,22 @@ from test_word_references_4a import (
 )
 
 import essay_writer.shells as shells
-from essay_writer.build_office import stage_launch
-from essay_writer.cite_fit import apply_body_cites
-from essay_writer.context_fit import MODEL_LINE, student_review_text
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.dig import _save_lookup_abstracts, _save_lookup_pdfs
+from essay_writer.citation_limits import apply_body_cites
+from essay_writer.draft_length import MODEL_LINE, student_review_text
+from essay_writer.essay_draft import ship_4a, ship_4b
 from essay_writer.late_chain import FIRST_DRAFT_READY, write_stage10
+from essay_writer.new_version import has_critical_note
 from essay_writer.paths import uploads_dir, work_dir
 from essay_writer.prompt_content import CHECKLISTS
-from essay_writer.research_packs import ship_4a, ship_4b
 from essay_writer.review import PERSON_BLOCK, essay_review, writer_clears_left
-from essay_writer.roll_forward import has_critical_note
+from essay_writer.search import _save_lookup_abstracts, _save_lookup_pdfs
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import cursor_shell
 from essay_writer.specialists.writer import UNREADABLE_DRAFT, first_draft_unreadable
-from essay_writer.stage_note import _note_look
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.word_references import stage10_reference_block
 
 REPO = Path(__file__).resolve().parents[1]
@@ -411,9 +411,7 @@ def test_shared_rules_use_public_wording():
     assert "does not name a model" in "\n".join(CHECKLISTS["4b"])
     assert "does not name a model" in stage_file
     assert "does not name a model" in helpers
-    briefing = (REPO / "src/essay_writer/prompts/front_office/briefing.md").read_text(
-        encoding="utf-8"
-    )
+    briefing = (REPO / "src/essay_writer/prompts/chat/briefing.md").read_text(encoding="utf-8")
     workflow = (REPO / "docs/workflow.md").read_text(encoding="utf-8")
     workflow_template = (REPO / "tools/doc_templates/workflow.md").read_text(encoding="utf-8")
     snapshot = json.loads((REPO / "tests/snapshots/prompts.json").read_text(encoding="utf-8"))

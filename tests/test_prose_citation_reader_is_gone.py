@@ -3,7 +3,14 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-from essay_writer import citation_list, cite_fit, draft_from_review, essay_cites, textutil, word
+from essay_writer import (
+    citation_limits,
+    draft_from_review,
+    saved_sources,
+    sources_cited,
+    textutil,
+    word,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -85,14 +92,14 @@ def test_exact_short_form_matching_and_readme_citation_policy():
             "in_text": "(Smith et al., 2020)",
         }
     ]
-    assert cite_fit._source_for("src-1", sources) == sources[0]
-    assert cite_fit._source_for("smith et al., 2020", sources) == sources[0]
-    assert cite_fit._source_for("smith, 2020", sources) is None
+    assert citation_limits._source_for("src-1", sources) == sources[0]
+    assert citation_limits._source_for("smith et al., 2020", sources) == sources[0]
+    assert citation_limits._source_for("smith, 2020", sources) is None
 
-    assert essay_cites._short_match("smith et al., 2020", sources[0]) is True
-    assert essay_cites._short_match("smith, 2020", sources[0]) is False
+    assert sources_cited._short_match("smith et al., 2020", sources[0]) is True
+    assert sources_cited._short_match("smith, 2020", sources[0]) is False
 
-    assert citation_list._wording_matches("smith, 2020", sources[0]) is False
+    assert saved_sources._wording_matches("smith, 2020", sources[0]) is False
 
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     policy = readme.split("## Citation policy", 1)[1].split("## ", 1)[0]

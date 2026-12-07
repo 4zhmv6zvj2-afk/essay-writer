@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from essay_writer.canon import file_sha256
 from essay_writer.confirm import refuse
-from essay_writer.invent import read_gathered_text
+from essay_writer.fingerprint import file_sha256
+from essay_writer.not_in_sources import read_gathered_text
 from essay_writer.paths import (
     BRIEF_NAMES,
     confine,
@@ -64,8 +64,8 @@ def essay_originals(
     if kind not in {"upload", "brief"}:
         return refuse("files", "kind must be upload or brief")
     if action == "list":
-        from essay_writer.citation_list import writer_sources_lines
         from essay_writer.databases import database_view
+        from essay_writer.saved_sources import writer_sources_lines
 
         body: dict[str, object] = {
             "ok": True,

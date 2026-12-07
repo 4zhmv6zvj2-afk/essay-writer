@@ -486,7 +486,7 @@ def mark_fit_notes(
 
 def _default_specialist_search(query: str) -> dict[str, Any]:
     """The one live look-up. Consensus is the service the search already uses."""
-    from essay_writer.dig import consensus_search
+    from essay_writer.search import consensus_search
 
     return consensus_search(query)
 

@@ -267,7 +267,7 @@ def _file_digest(locator: str) -> str:
     if not path.is_file():
         return ""
     try:
-        from essay_writer.canon import file_sha256
+        from essay_writer.fingerprint import file_sha256
 
         return file_sha256(path)
     except OSError:
@@ -715,7 +715,7 @@ def first_write_block(essay_id: str) -> dict[str, Any] | None:
     does not.
     """
     from essay_writer.confirm import refuse
-    from essay_writer.source_floor import draft_block
+    from essay_writer.min_sources import draft_block
 
     waiting = draft_block(essay_id)
     if waiting:

@@ -4,12 +4,12 @@ from pathlib import Path
 
 from helpers import ESSAY, open_sequence, picked, plant_gathered_source
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.server import HANDLERS
 from essay_writer.specialists.grok_bot import basics_pass_lines, cached_approved_look
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import _opening_look, essay_stage
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.state import load_state
 
 REPO = Path(__file__).resolve().parents[1]

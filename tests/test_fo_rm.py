@@ -4,7 +4,6 @@ from pathlib import Path
 
 from helpers import open_sequence, picked, plant_gathered_source
 
-from essay_writer.build_office import stage_launch
 from essay_writer.build_status import (
     HEARTBEAT_SECONDS,
     attach_launch_status,
@@ -13,7 +12,6 @@ from essay_writer.build_status import (
     pump_idle,
     reset_status,
 )
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.late_chain import (
     FIRST_DRAFT_READY,
     QUIET_STEP,
@@ -28,9 +26,11 @@ from essay_writer.specialists.grok_bot import (
     hide_curtain,
     stage7_lead,
 )
-from essay_writer.spine import AUTO_START
 from essay_writer.stage7 import _QUESTIONS
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_list import AUTO_START
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.student_turns import STAGE7_LINE
 from essay_writer.student_voice import say
 

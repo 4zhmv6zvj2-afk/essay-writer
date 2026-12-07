@@ -25,14 +25,12 @@ from helpers import (
 )
 
 import essay_writer.shells as shells
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.dig import essay_dig
-from essay_writer.invent import gather_source
 from essay_writer.late_chain import FIRST_DRAFT_READY, STAGE6_OPEN
+from essay_writer.not_in_sources import gather_source
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.review import essay_review, writer_clears_left
+from essay_writer.search import essay_dig
 from essay_writer.shells import cursor_shell
 from essay_writer.specialists import researcher
 from essay_writer.specialists.writer import (
@@ -41,8 +39,10 @@ from essay_writer.specialists.writer import (
     first_draft_below_minimum,
     first_draft_unreadable,
 )
-from essay_writer.stage_note import _note_look
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.textutil import count_words
 
 REPO = Path(__file__).resolve().parents[1]
@@ -182,7 +182,7 @@ def _install(monkeypatch) -> dict[str, list[str]]:
             return 402, "text/html", b"<html><body>paywall</body></html>"
         return 200, "application/pdf", body
 
-    monkeypatch.setattr("essay_writer.dig._get_json", fake)
+    monkeypatch.setattr("essay_writer.search._get_json", fake)
     monkeypatch.setattr("essay_writer.downloads.fetch_url", fetch)
     return calls
 

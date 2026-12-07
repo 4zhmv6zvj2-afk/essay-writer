@@ -21,13 +21,13 @@ from essay_writer.brief_contract import (
     remember_registration,
     word_contract_refusal,
 )
-from essay_writer.cursor_office import stage_host_launch
 from essay_writer.diary import diary_cover_lines, title_page_spec
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.setup import SHELL_CURSOR, SHELL_GROK_BUILD
 from essay_writer.shells import cursor_shell, front_office, front_office_call
 from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.word import write_docx
 
@@ -104,7 +104,7 @@ def test_ac1_ac2_ac5_registration_on_the_title_page_without_the_name(
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
     _brief(MODULE)
     opened = _kick(MODULE)
-    seq = opened["sequence_id"]
+    seq = opened["version_id"]
     assert remember_registration(seq, NUMBER) == NUMBER
     pack = {
         "essay_id": seq,
@@ -271,7 +271,7 @@ def test_ac1_do_not_include_your_name_is_forbidden(workspace, monkeypatch, tmp_p
     )
     _write(MODULE, brief)
     opened = _kick(MODULE)
-    seq = opened["sequence_id"]
+    seq = opened["version_id"]
     assert remember_registration(seq, NUMBER) == NUMBER
     pack = _pack(seq)
     assert "student_name" not in pack
@@ -346,7 +346,7 @@ def test_ac2_asked_address_is_a_blank_label(workspace, monkeypatch, tmp_path):
     )
     _write(MODULE, brief)
     opened = _kick(MODULE)
-    seq = opened["sequence_id"]
+    seq = opened["version_id"]
     assert remember_registration(seq, NUMBER) == NUMBER
     pack = _pack(seq)
     report = _report(pack)
@@ -377,7 +377,7 @@ def test_ac3_unasked_address_is_absent(workspace, monkeypatch, tmp_path):
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
     _brief(MODULE)
     opened = _kick(MODULE)
-    seq = opened["sequence_id"]
+    seq = opened["version_id"]
     assert remember_registration(seq, NUMBER) == NUMBER
     pack = _pack(seq)
     path = work_dir(seq) / "output" / f"{seq}.docx"
@@ -410,7 +410,7 @@ def test_ac4_pbs_title_page_accepts_without_a_name(workspace, monkeypatch, tmp_p
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
     _write(MODULE, brief)
     opened = _kick(MODULE)
-    seq = opened["sequence_id"]
+    seq = opened["version_id"]
     assert remember_registration(seq, NUMBER) == NUMBER
     pack = _pack(seq)
     report = _report(pack)

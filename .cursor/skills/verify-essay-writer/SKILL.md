@@ -40,7 +40,7 @@ Override the folders with `ESSAY_WRITER_ROOT`, `ESSAY_WRITER_VERIFY_KB1`, `ESSAY
 Run this before a drive, and again whenever a tool looks wrong.
 
 ```bash
-.cursor/skills/verify-essay-writer/scripts/verify-essay-writer doctor
+.cursor/skills/verify-essay-writer/scripts/verify-essay-writer check-setup
 ```
 
 Doctor starts a new server on the same `ESSAY_WRITER_ROOT` and calls `essay.health`. It passes only when all of these hold.
@@ -65,7 +65,7 @@ That command places `brief.md` in `loose/`, files it with `essay.intake`, opens 
 
 OpenAlex is called. Consensus is called when a key is already in the environment and `ESSAY_WRITER_CONSENSUS` is not `0`. Unpaywall runs only when an email is already in the environment. Save writes `Essay-writer/<module>/versions/<n>/search-results.json` and does not call the catalogs again.
 
-The distinct citation-list work count is the number of gathered records that have a title, an author, and a year. The helper counts those with `essay_writer.source_floor.distinct_works` on the OpenAlex and Consensus hits stored on the card.
+The distinct citation-list work count is the number of gathered records that have a title, an author, and a year. The helper counts those with `essay_writer.min_sources.distinct_works` on the OpenAlex and Consensus hits stored on the card.
 
 When the gather is not blocked and search saved an abstract or a PDF, the helper calls `essay.research.full` preview then save. Sources are the locators search returned whose text uses a word from the assignment question. Clarify fields are left open. The saved sources file, when stage 4b writes it, is `Essay-writer/<module>/versions/<n>/sources.json`.
 
@@ -102,7 +102,7 @@ The helper is `.cursor/skills/verify-essay-writer/scripts/verify-essay-writer`. 
 
 ```bash
 .cursor/skills/verify-essay-writer/scripts/verify-essay-writer launch
-.cursor/skills/verify-essay-writer/scripts/verify-essay-writer doctor
+.cursor/skills/verify-essay-writer/scripts/verify-essay-writer check-setup
 .cursor/skills/verify-essay-writer/scripts/verify-essay-writer drive-research-gather
 .cursor/skills/verify-essay-writer/scripts/verify-essay-writer cleanup
 .cursor/skills/verify-essay-writer/scripts/verify-essay-writer scan-public .cursor/skills/verify-essay-writer

@@ -273,7 +273,7 @@ def test_plagiarism_scan_refuses_a_non_utf8_text_file(workspace):
         body="A clean sentence stays here.",
     )
     assert encoded["plagiarism"]["code"] != "gathered-encoding"
-    from essay_writer.invent import read_gathered_text
+    from essay_writer.not_in_sources import read_gathered_text
     from essay_writer.textutil import module_brief_text
 
     assert "harbour" in read_gathered_text(folder / "wide.txt", seq).casefold()

@@ -10,7 +10,7 @@ from pathlib import Path
 
 
 def chat_word_file(path: Path) -> dict[str, object]:
-    from essay_writer.research_packs import chat_docx
+    from essay_writer.essay_draft import chat_docx
 
     return chat_docx(path)
 

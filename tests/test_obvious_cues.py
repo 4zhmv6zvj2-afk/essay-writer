@@ -29,14 +29,14 @@ from essay_writer.assignment_gate import (
     percentage_weights_only,
     read_assignment,
 )
-from essay_writer.build_office import assignment_requirements as build_record
-from essay_writer.cursor_office import assignment_requirements as cursor_record
 from essay_writer.paths import essay_dir
 from essay_writer.specialists import grok_bot
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.specialists.writer import document_word_band
+from essay_writer.stage_command import assignment_requirements as build_record
 from essay_writer.stage_llm import brief_genre, stage_title
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import assignment_requirements as cursor_record
 from essay_writer.textutil import word_band_from_brief_text
 
 EVALUATE = (
@@ -471,7 +471,7 @@ def test_essay_cues_b4_one_reader_serves_every_seat(case_id, workspace):
         "Evaluate how a rival sentence could be taken.\n",
     )
     assert read_assignment(labelled)["question"] == "How do chokepoints constrain the corridor?"
-    from essay_writer.mark_fit import specialist_lookup_query
+    from essay_writer.mark_scheme_fit import specialist_lookup_query
 
     query = specialist_lookup_query(labelled, ["industry source"])
     assert "How do chokepoints constrain the corridor?" in query

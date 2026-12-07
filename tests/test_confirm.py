@@ -171,7 +171,7 @@ def test_revise_does_not_write_word(workspace):
 
 
 def test_originals_do_not_cross(workspace):
-    from essay_writer.originals import essay_originals
+    from essay_writer.files import essay_originals
 
     write_upload(workspace, ESSAY)
     write_upload(workspace, "MOD1011AA", name="secret.md", text="other essay")

@@ -152,7 +152,7 @@ def module_brief_text(essay_id: str) -> str:
 
 
 def _read_module_brief(essay_id: str) -> str:
-    from essay_writer.invent import read_gathered_text
+    from essay_writer.not_in_sources import read_gathered_text
 
     folder = essay_dir(essay_id)
     if not folder.is_dir():
@@ -805,7 +805,7 @@ def prepare_word_citations(
         if isinstance(body, str):
             row["body"] = body
         aligned.append(row)
-    from essay_writer.cite_fit import withhold_body_cites
+    from essay_writer.citation_limits import withhold_body_cites
 
     return withhold_body_cites(essay_id, completed, aligned)
 

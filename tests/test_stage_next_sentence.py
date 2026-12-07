@@ -7,15 +7,15 @@ import pytest
 from helpers import open_sequence, picked, plant_gathered_source
 
 from essay_writer.late_chain import STAGE6_OPEN, finish_stage_reply
-from essay_writer.paths import work_dir
-from essay_writer.server import HANDLERS
-from essay_writer.shells import cursor_shell, front_office, mount_handler
-from essay_writer.spine import advances_without_confirm
-from essay_writer.stage_next import (
+from essay_writer.next_step import (
     mid_run_wait_next,
     rewrite_essay_stage_next,
     write_draft_stage_next,
 )
+from essay_writer.paths import work_dir
+from essay_writer.server import HANDLERS
+from essay_writer.shells import cursor_shell, front_office, mount_handler
+from essay_writer.stage_list import advances_without_confirm
 from essay_writer.stage_run import essay_stage
 from essay_writer.student_voice import speak
 
@@ -23,11 +23,11 @@ REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "src" / "essay_writer"
 LAYERS = (
     "stage_state.py",
-    "stage_note.py",
+    "stage_notes.py",
 )
 OWN_SENTENCE = {
-    "dig.py": "This source card is not on disk yet. Choose Confirm to keep this step.",
-    "shelf.py": "Say yes to keep this step. That stores this copy on this computer.",
+    "search.py": "This source card is not on disk yet. Choose Confirm to keep this step.",
+    "copy.py": "Say yes to keep this step. That stores this copy on this computer.",
     "setup.py": "Nothing has been written. Say yes to create these folders.",
     "intake.py": (
         "These loose files will move into loose/. READMEs stay. Nothing moves until you say yes."
@@ -115,7 +115,7 @@ def _save_through(seq: str, stop: str) -> None:
 def test_one_module_stores_the_stage_sentence(case_id: str, workspace) -> None:
     """AC-ew-stage-next-1: After any essay.stage reply, the next sentence comes only from one writer."""
     del case_id, workspace
-    tree = ast.parse((PACKAGE / "stage_next.py").read_text(encoding="utf-8"))
+    tree = ast.parse((PACKAGE / "next_step.py").read_text(encoding="utf-8"))
     owners = {
         node.name
         for node in tree.body
@@ -143,7 +143,7 @@ def test_stage_paths_leave_the_sentence_to_that_module(case_id: str) -> None:
     assert _next_stores(finish) == []
     for name in ("stage_run.py",):
         assert _next_stores(ast.parse((PACKAGE / name).read_text(encoding="utf-8"))) == [], name
-    from essay_writer.stage_next import ANSWER_NEXT, answer_next
+    from essay_writer.next_step import ANSWER_NEXT, answer_next
 
     assert answer_next("stored", None) == ANSWER_NEXT
 
@@ -264,8 +264,8 @@ def test_stage_split_and_stored_final_stay(case_id: str, workspace, monkeypatch)
     finish = _function(PACKAGE / "late_chain.py", "finish_stage_reply")
     called = {node.id for node in ast.walk(finish) if isinstance(node, ast.Name)}
     assert "write_docx" not in called
-    monkeypatch.setattr("essay_writer.cursor_office.start_stage_mid", _idle)
-    monkeypatch.setattr("essay_writer.cursor_office.start_4a_research", _idle)
+    monkeypatch.setattr("essay_writer.stage_start.start_stage_mid", _idle)
+    monkeypatch.setattr("essay_writer.stage_start.start_4a_research", _idle)
     seq = open_sequence()
     _save_through(seq, "4b")
     draft = essay_stage(seq, "5", "preview", "The first draft can start.")
@@ -320,10 +320,10 @@ def test_both_hosts_share_one_stage_reply(case_id: str, workspace) -> None:
     assert (
         cursor_handlers["essay.stage"] is office_handlers["essay.stage"] is HANDLERS["essay.stage"]
     )
-    writer = (PACKAGE / "stage_next.py").read_text(encoding="utf-8")
+    writer = (PACKAGE / "next_step.py").read_text(encoding="utf-8")
     for token in ("SHELL_CURSOR", "SHELL_GROK", "spawn_agent", "spawn_grok"):
         assert token not in writer
-    for name in ("cursor_office.py", "build_office.py"):
+    for name in ("stage_start.py", "stage_command.py"):
         assert "stage_next" not in (PACKAGE / name).read_text(encoding="utf-8")
     first = open_sequence()
     second = open_sequence()

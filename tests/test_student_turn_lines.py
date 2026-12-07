@@ -11,17 +11,16 @@ from pathlib import Path
 import pytest
 from helpers import office_version_line, open_sequence
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch, unified_grok_2
-from essay_writer.doors import DOORS
 from essay_writer.health import essay_health
 from essay_writer.late_chain import STAGE6_READ_LIST, quiet_stage5
 from essay_writer.prompt_loader import bullets, render_tokens, text
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.grok_bot import stage7_lead
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch, unified_grok_2
 from essay_writer.student_turns import (
     FIRST_TURN_CARD,
     OPENING_CONTINUE,
@@ -37,6 +36,7 @@ from essay_writer.student_turns import (
     redirect_for,
 )
 from essay_writer.student_voice import say
+from essay_writer.tools import DOORS
 
 BOT = Path(__file__).resolve().parents[1] / "docs" / "templates" / "bot.md"
 _APPROVED = (
@@ -59,7 +59,7 @@ def test_ac1_opening_card_is_spoken_before_the_choices(workspace):
     """AC1. The first-turn card is the approved line, before the three choices."""
     assert STAGE5_SAVE_LINE in FIRST_TURN_CARD
     assert "nothing is saved until you say so" not in FIRST_TURN_CARD
-    assert text("front_office/chat.md", "first_turn_card") == FIRST_TURN_CARD
+    assert text("chat/chat.md", "first_turn_card") == FIRST_TURN_CARD
     assert render_tokens("{{chat:first_turn_card}}") == FIRST_TURN_CARD
     assert FIRST_TURN_CARD in INSTRUCTIONS
     assert "A is a new essay" in INSTRUCTIONS
@@ -163,9 +163,9 @@ def test_ac2_more_short_asks(ask: str, expected: str):
 
 def test_ac3_stage6_lead_in_keeps_the_shipped_read_list(workspace):
     """AC3. The lead-in is said with the shipped read list. That list is unchanged."""
-    assert text("front_office/chat.md", "stage6_read_list") == STAGE6_READ_LIST
+    assert text("chat/chat.md", "stage6_read_list") == STAGE6_READ_LIST
     assert STAGE6_READ_LIST.startswith("Read the draft and edit it yourself.")
-    assert text("front_office/chat.md", "stage6_lead_in") == STAGE6_LEAD_IN
+    assert text("chat/chat.md", "stage6_lead_in") == STAGE6_LEAD_IN
     seq = open_sequence()
     waiting = quiet_stage5({"stored": False, "ok": True}, seq)
     assert waiting["read_lead"] == STAGE6_LEAD_IN
@@ -181,7 +181,7 @@ def test_ac3_stage6_lead_in_keeps_the_shipped_read_list(workspace):
 
 def test_ac4_stage7_line_is_what_the_student_reads():
     """AC4. Stage 7 says the approved line. The shared stage 7 bullets stay."""
-    assert text("front_office/chat.md", "stage7_line") == STAGE7_LINE
+    assert text("chat/chat.md", "stage7_line") == STAGE7_LINE
     assert "If the draft is fine as it is, say all fine." in STAGE7_LINE
     assert "all fine saves" not in STAGE7_LINE.casefold()
     lead = stage7_lead(["Does the structure still match the brief?"], "Ask for feedback")

@@ -430,7 +430,7 @@ def test_ac3_module_seq_null_saved_pack_matches_clear_cover_and_refs(
     essay_sequence_new(MODULE, "preview", parent=parent)
     essay_sequence_new(MODULE, "save", parent=parent)
     essay_sequence_new(MODULE, "preview", parent=f"{MODULE}-2")
-    seq3 = essay_sequence_new(MODULE, "save", parent=f"{MODULE}-2")["sequence_id"]
+    seq3 = essay_sequence_new(MODULE, "save", parent=f"{MODULE}-2")["version_id"]
     assert seq3.endswith("-3")
     body = _report_pack(seq3)
     essay_research_summary(seq3, TOPIC, "preview", body["sources"])
@@ -485,8 +485,8 @@ def test_repeat_stage10_reuses_the_same_pack(tmp_path):
 
 def test_build_covered_shared_word_product_log_doors():
     """Build covered. Launch assemblers do not redefine the shared Word product log doors."""
-    from essay_writer.build_office import stage_launch
-    from essay_writer.cursor_office import cursor_stage_launch
+    from essay_writer.stage_command import stage_launch
+    from essay_writer.stage_start import cursor_stage_launch
 
     assert "log_word_manifest(" in inspect.getsource(word_manifest)
     assert "log_word_docx_written(" in inspect.getsource(write_docx)

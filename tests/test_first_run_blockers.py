@@ -6,6 +6,7 @@ from pathlib import Path
 
 from helpers import ESSAY, open_sequence, picked
 
+from essay_writer.files import essay_originals
 from essay_writer.first_run import (
     attach_build_mcp,
     attach_custom_mcp,
@@ -14,7 +15,6 @@ from essay_writer.first_run import (
 from essay_writer.gates import essay_gates
 from essay_writer.health import essay_health
 from essay_writer.intake import essay_intake
-from essay_writer.originals import essay_originals
 from essay_writer.paths import student_chat_path
 from essay_writer.setup import essay_setup
 from essay_writer.stage_llm import brief_genre
@@ -331,11 +331,11 @@ def test_health_shows_the_writing_stage_and_the_app_folder(workspace):
 
 
 def test_secret_card_speech_cites_the_provider_pages():
-    from essay_writer.doors import DOORS
     from essay_writer.first_run import first_run_prompt
     from essay_writer.prompt_loader import text as prompt_text
     from essay_writer.server import INSTRUCTIONS
     from essay_writer.setup import CURSOR_SETUP_PROMPT, SETUP_PROMPT
+    from essay_writer.tools import DOORS
 
     ordinary_setup = prompt_text("install/operator.md", "ordinary_setup")
     prompt = first_run_prompt()

@@ -10,26 +10,26 @@ import pytest
 from helpers import ESSAY, open_sequence
 
 from essay_writer import assignment_gate
-from essay_writer.build_office import stage_launch
 from essay_writer.build_status import basis_for
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.paths import essay_dir
 from essay_writer.server import HANDLERS
 from essay_writer.shells import cursor_shell, front_office
 from essay_writer.specialists import grok_bot
-from essay_writer.specialists.eqr import build_findings
 from essay_writer.specialists.grok_bot import (
     basics_pass_block,
     maybe_seed_basics_on_draft,
     read_basics_opening,
     remember_approved_look,
 )
+from essay_writer.specialists.reviewer import build_findings
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_run import (
     _collect_stage_misses,
     _opening_look,
     essay_stage,
     look_is_confirmable,
 )
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.stage_state import _note_path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -255,8 +255,8 @@ def test_draft_body_reuses_the_one_brief_read(case_id: str, workspace, monkeypat
     assert HANDLERS["essay.stage"] is essay_stage
     assert cursor_shell()["handlers"]["essay.stage"] is essay_stage
     assert front_office()["handlers"]["essay.stage"] is essay_stage
-    assert "basics_pass" not in (PACKAGE / "build_office.py").read_text(encoding="utf-8")
-    assert "basics_pass" not in (PACKAGE / "cursor_office.py").read_text(encoding="utf-8")
+    assert "basics_pass" not in (PACKAGE / "stage_command.py").read_text(encoding="utf-8")
+    assert "basics_pass" not in (PACKAGE / "stage_start.py").read_text(encoding="utf-8")
     assert stage_launch("1")["source"] == cursor_stage_launch("1")["source"]
 
 
@@ -366,8 +366,8 @@ def test_opener_findings_and_status_stay_outside(case_id: str, workspace, monkey
     assert case_id == "AC-ew-basics-4"
     del workspace
     opener = _function(PACKAGE / "stage_run.py", "_opening_look")
-    findings = _function(PACKAGE / "specialists" / "eqr.py", "build_findings")
-    clears = _function(PACKAGE / "specialists" / "eqr.py", "findings_note_clears")
+    findings = _function(PACKAGE / "specialists" / "reviewer.py", "build_findings")
+    clears = _function(PACKAGE / "specialists" / "reviewer.py", "findings_note_clears")
     status = _function(PACKAGE / "build_status.py", "basis_for")
     opener_calls = _call_names(opener)
     assert "cached_approved_look" in opener_calls

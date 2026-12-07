@@ -8,7 +8,7 @@ validation, and Word output.
 
 - `src/essay_writer/` — the package.
   - `server.py` — MCP entry and tool registration.
-  - `doors.py` — tool catalogue and descriptions.
+  - `tools.py` — tool catalogue and descriptions.
   - `stage_run.py` — the orchestrator. It keeps `essay_stage` and the stage
     decision tree. The folded writers live in this file: the confirm path and
     the stage-7 skip probe, the body builder, the draft and save replies, the
@@ -22,29 +22,29 @@ validation, and Word output.
   - `stage_context.py` — the typed pipeline values: `StageArgs` (the public
     `essay.stage` tool arguments), `StageContext` (one resolved stage call),
     and `ConfirmState`.
-  - `stage_note.py` — the tracking-note renderer and look reader. It returns
+  - `stage_notes.py` — the tracking-note renderer and look reader. It returns
     the stage markdown and reads the working or final look back out of that
     markdown. It does not write the pointer or the commit journal. Its import
     rule is in [Stage flow](#stage-flow).
-  - `stage_next.py` — the one writer for the stage runner's next sentence
+  - `next_step.py` — the one writer for the stage runner's next sentence
     on an `essay.stage` reply, including the upload line, the stage 7 ask,
     the mid-run wait, and Confirm wording stripped while a mid-run is going.
     A reply that only repeats a sentence already chosen calls
     `write_stage_next` directly. Other reply modules set their own next
-    sentence: dig, shelf, setup, intake, review, projects, research, word,
-    validate, encourage, free_alt, late_chain, the specialist wrapper
+    sentence: search, copy, setup, intake, review, projects, research, word,
+    validate, follow_up, free_copies, late_chain, the specialist wrapper
     `specialists/grok_bot`, and the tool wrappers `student_progress` and
     `student_voice`.
   - `safe_url.py` — the one network opener: public http(s) only, every resolved
     address checked, redirects re-validated, and a hard byte cap per caller.
-  - `spine.py` — stage definitions. Prompt text is assembled in `stage_llm.py`.
-  - `validate.py`, `gates.py`, `invent.py` — draft checks, citation integrity, and not-in-sources.
-  - `citation_list.py` — the citation list for one sequence, written when stage 4b finishes. A saved entry keeps a short id and structured authors.
+  - `stage_list.py` — stage definitions. Prompt text is assembled in `stage_llm.py`.
+  - `validate.py`, `gates.py`, `not_in_sources.py` — draft checks, citation integrity, and not-in-sources.
+  - `saved_sources.py` — the citation list for one sequence, written when stage 4b finishes. A saved entry keeps a short id and structured authors.
   - `sources.py` — the one source record, the one minted id, and the one same-work check.
   - `source_ids.py` — reads the id already stored for a file. Minting stays in `sources.py`. A later DOI, author, or title keeps that stored id.
-  - `source_floor.py` — the gather floor. A stated count is that floor. A silent brief uses eight works per 1,000 words, rounded up. Distinct works use the identity in `sources.py`.
-  - `essay_cites.py` — how many distinct relevant works the essay cites.
-  - `download_shortlist.py` — the download set that fits the saved plan, after works that do not fit the question are dropped.
+  - `min_sources.py` — the gather floor. A stated count is that floor. A silent brief uses eight works per 1,000 words, rounded up. Distinct works use the identity in `sources.py`.
+  - `sources_cited.py` — how many distinct relevant works the essay cites.
+  - `papers_to_download.py` — the download set that fits the saved plan, after works that do not fit the question are dropped.
   - `word.py`, `word_references.py` — Word output and Harvard reference lines.
     Paragraphs, runs, the title limit, and the `.docx.tmp` replace live in
     `word.py`. `projects.py` uses that same title limit.
@@ -63,57 +63,55 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `assignment_handoff.py`
 - `brief_checks.py`
 - `brief_contract.py`
-- `build_office.py`
 - `build_status.py`
-- `canon.py`
-- `citation_list.py`
-- `cite_fit.py`
+- `chat_rules.py`
+- `citation_limits.py`
 - `cite_open.py`
 - `clarify.py`
 - `confirm.py`
-- `context_fit.py`
-- `cursor_office.py`
+- `copy.py`
 - `databases.py`
 - `debug_log.py`
 - `diary.py`
-- `dig.py`
-- `doors.py`
-- `download_shortlist.py`
 - `downloads.py`
 - `draft_from_review.py`
+- `draft_length.py`
 - `draft_record.py`
 - `durable.py`
-- `encourage.py`
-- `essay_cites.py`
+- `essay_draft.py`
+- `files.py`
+- `fingerprint.py`
 - `first_run.py`
 - `first_run_cli.py`
 - `first_run_common.py`
 - `first_run_host.py`
 - `first_run_install.py`
 - `first_run_mac.py`
-- `fo_chat_locks.py`
-- `free_alt.py`
+- `follow_up.py`
+- `free_copies.py`
 - `gates.py`
 - `gathered_set.py`
-- `handbook.py`
 - `harvard.py`
 - `harvard_4a.py`
 - `harvard_ref_check.py`
 - `health.py`
 - `incident.py`
+- `instructions.py`
 - `intake.py`
-- `invent.py`
 - `known_paths.py`
 - `late_chain.py`
 - `lookup_fields.py`
-- `mark_fit.py`
-- `mid_spawn.py`
+- `mark_scheme_fit.py`
+- `min_sources.py`
 - `ml_events.py`
 - `model_contract.py`
+- `new_version.py`
+- `next_step.py`
+- `not_in_sources.py`
 - `operator_event.py`
-- `originals.py`
 - `outline_primary.py`
 - `pack_backup.py`
+- `papers_to_download.py`
 - `paths.py`
 - `pdf_read.py`
 - `pdf_year.py`
@@ -124,39 +122,41 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `python_bootstrap.py`
 - `quarantine.py`
 - `records.py`
+- `referencing_guide.py`
 - `research.py`
-- `research_packs.py`
 - `resolvers.py`
 - `review.py`
 - `review_block.py`
 - `revise.py`
 - `rewrite_baseline.py`
-- `roll_forward.py`
 - `runtime_data.py`
 - `safe_url.py`
-- `seats.py`
+- `saved_sources.py`
+- `search.py`
 - `server.py`
 - `setup.py`
-- `shelf.py`
 - `shells.py`
-- `short_cites.py`
-- `source_floor.py`
+- `shorter_citations.py`
 - `source_ids.py`
 - `source_match.py`
 - `sources.py`
-- `spine.py`
+- `sources_cited.py`
 - `stage7.py`
+- `stage_command.py`
 - `stage_context.py`
+- `stage_list.py`
 - `stage_llm.py`
-- `stage_next.py`
-- `stage_note.py`
-- `stage_state.py`
+- `stage_notes.py`
 - `stage_run.py`
+- `stage_start.py`
+- `stage_state.py`
 - `state.py`
 - `student_progress.py`
 - `student_turns.py`
 - `student_voice.py`
 - `textutil.py`
+- `tool_process.py`
+- `tools.py`
 - `update.py`
 - `user_place.py`
 - `validate.py`
@@ -168,7 +168,7 @@ They are not product modules. `specialists/` is a package of helpers, already na
 
 ## Sources
 
-`sources.py` is the single home for a stored work. It imports nothing from the rest of the package. `SourceRecord` is the record. `mint_source_id` keeps an id already on the record, then a valid supplied id, then a minted id. `same_source` matches an id, then a locator, then a canonical DOI, then a normalized title, year, and author. A title by itself is not a match, and two different DOIs stay two works. `source_ids.py` reads the id already written for a file and does not mint a second one. `source_floor.py` counts distinct works with that identity. The citation list, the Harvard check, and the gather call these helpers. An opened PDF still uses a separate filename-token check. That check is not the identity.
+`sources.py` is the single home for a stored work. It imports nothing from the rest of the package. `SourceRecord` is the record. `mint_source_id` keeps an id already on the record, then a valid supplied id, then a minted id. `same_source` matches an id, then a locator, then a canonical DOI, then a normalized title, year, and author. A title by itself is not a match, and two different DOIs stay two works. `source_ids.py` reads the id already written for a file and does not mint a second one. `min_sources.py` counts distinct works with that identity. The citation list, the Harvard check, and the gather call these helpers. An opened PDF still uses a separate filename-token check. That check is not the identity.
 
 ## Entry points and lockfiles
 
@@ -228,13 +228,13 @@ pass-through. `Pointer` in `stage_state.py` is the in-memory stage pointer.
 take it. The stage journal on disk is the commit record. That record is not a
 `Pointer`.
 
-`stage_state.py` and `stage_note.py` do not import the orchestrator
+`stage_state.py` and `stage_notes.py` do not import the orchestrator
 (`stage_run.py`), either at module load or inside a function. The
 orchestrator does not re-export the names that stay in `stage_state.py`.
 A card calls `_run_card_only` directly: the next-card mint passes
 `minting=True`, and reopening an already-saved stage's card passes
 `minting=False`. The inherited-lock keep calls `_inherited_keep_confirm`
-directly. `spine.py` does not forward `essay_stage`. Other package imports
+directly. `stage_list.py` does not forward `essay_stage`. Other package imports
 still happen inside function bodies; that is a package-wide import-graph
 question, not evidence for a stage-module boundary.
 
@@ -259,7 +259,7 @@ sentinel any more.
 
 - Install and run: `README.md`.
 - Operator setup for Essay Bot: `FIRST-RUN.txt`.
-- Tool contracts: `doors.py` and `docs/workflow.md`.
+- Tool contracts: `tools.py` and `docs/workflow.md`.
 - How the public history came to be: `HISTORY.md`.
 
 The stage runner and the pointer file were split into further modules, then

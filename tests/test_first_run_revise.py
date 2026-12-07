@@ -2,7 +2,6 @@
 
 import ast
 
-from essay_writer.doors import DOORS
 from essay_writer.first_run import (
     GROK_INSTALL_HASH_MISMATCH,
     GROK_INSTALL_NEEDS_CONSENT,
@@ -22,6 +21,7 @@ from essay_writer.setup import (
     SHELL_CURSOR,
     _file_work_report,
 )
+from essay_writer.tools import DOORS
 
 LOGIN_CARD = (
     "I'll sign in to Grok Build on my computer. Open my computer and take over. "

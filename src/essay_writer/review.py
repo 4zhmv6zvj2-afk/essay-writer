@@ -10,8 +10,8 @@ import json
 from pathlib import Path
 
 from essay_writer.confirm import (
-    CONFIRM,
-    DRAFT,
+    PREVIEW,
+    SAVE,
     confirm_ready,
     now,
     phase_refusal,
@@ -21,7 +21,7 @@ from essay_writer.confirm import (
 from essay_writer.paths import module_code, sequence_write_error
 from essay_writer.review_block import PERSON_BLOCK, writer_clears_left
 from essay_writer.review_block import WRITER_CLEARS_LEFT as WRITER_CLEARS_LEFT
-from essay_writer.specialists.eqr import REVIEW_PROMPT
+from essay_writer.specialists.reviewer import REVIEW_PROMPT
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import say
 
@@ -48,7 +48,7 @@ def eqr_verdict(essay_id: str, stage: str) -> str | None:
         return None
     if verdict == "PASS":
         from essay_writer.model_contract import ContractRefusal, parse_draft_tie, parse_findings
-        from essay_writer.specialists.eqr import submit_pass_unlocked
+        from essay_writer.specialists.reviewer import submit_pass_unlocked
 
         if isinstance(parse_findings(record.get("findings"), essay_id), ContractRefusal):
             return None
@@ -95,7 +95,7 @@ def essay_review(
     if isinstance(parsed_verdict, ContractRefusal):
         return refuse("review", parsed_verdict.reason)
     verdict = parsed_verdict.verdict
-    from essay_writer.specialists.eqr import (
+    from essay_writer.specialists.reviewer import (
         build_findings,
         claim_check_opened,
         open_finished_word,
@@ -148,7 +148,7 @@ def essay_review(
         if blocked_gate:
             return blocked_gate
     if verdict == "PASS" and stage == "6":
-        from essay_writer.specialists.eqr import answers_assignment_question
+        from essay_writer.specialists.reviewer import answers_assignment_question
         from essay_writer.word import intact_saved_first_draft
 
         if opened.get("opened"):
@@ -170,7 +170,7 @@ def essay_review(
             )
     top_band = None
     if verdict == "PASS" and stage == "9":
-        from essay_writer.specialists.eqr import mark_top_band_rows
+        from essay_writer.specialists.reviewer import mark_top_band_rows
 
         opened_text = opened.get("text") if opened.get("opened") else ""
         if not isinstance(opened_text, str):
@@ -194,7 +194,7 @@ def essay_review(
             )
     if verdict == "PASS" and opened.get("opened") is True:
         from essay_writer.harvard_ref_check import clear_reference_findings
-        from essay_writer.specialists.eqr import finished_word_path
+        from essay_writer.specialists.reviewer import finished_word_path
 
         reviewed = clear_reference_findings(
             essay_id,
@@ -212,7 +212,7 @@ def essay_review(
         findings_opened["text"] = saved_look
     findings = build_findings(essay_id, findings_opened, claim)
     if top_band is not None:
-        from essay_writer.specialists.eqr import with_top_band_marks
+        from essay_writer.specialists.reviewer import with_top_band_marks
 
         findings = with_top_band_marks(findings, top_band)
     payload = {"essay_id": essay_id, "stage": stage, "verdict": verdict, "seat": "reviewer"}
@@ -240,7 +240,7 @@ def essay_review(
     }
     if top_band is not None:
         body["top_band"] = top_band
-    if step == DRAFT:
+    if step == PREVIEW:
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
         from essay_writer.build_status import begin_mid_build
 
@@ -259,7 +259,7 @@ def essay_review(
         return body
     ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["step"] = CONFIRM
+        ready["step"] = SAVE
         return ready
     draft_text = None
     first_draft_word = None
@@ -359,7 +359,7 @@ def place_findings_note(essay_id: str, *, documents=None) -> dict[str, object]:
 
     This does not record a new verdict. A one-line pass is not a findings file.
     """
-    from essay_writer.specialists.eqr import (
+    from essay_writer.specialists.reviewer import (
         findings_note_clears,
         open_finished_word,
         with_opened_places,

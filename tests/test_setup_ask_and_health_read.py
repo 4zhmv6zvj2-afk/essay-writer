@@ -79,7 +79,7 @@ def test_the_setup_ask_has_one_source_and_one_door(case_id: str) -> None:
 
     # The front-office briefing and the first-run text carry the same words,
     # so the student reads one setup ask, not a paraphrase.
-    briefing = raw("front_office/briefing.md")
+    briefing = raw("chat/briefing.md")
     first_run = first_run_prompt()
     for copy in (briefing, first_run):
         assert copy.count(block) == 1
@@ -92,7 +92,7 @@ def test_the_setup_ask_has_one_source_and_one_door(case_id: str) -> None:
 
     # One setup door: the host prompts still call essay.setup, and no second
     # setup door was added to the catalogue.
-    from essay_writer.doors import DOORS
+    from essay_writer.tools import DOORS
 
     setup_doors = [door for door in DOORS if door["tool"].split(".")[-1] == "setup"]
     assert [door["tool"] for door in setup_doors] == ["essay.setup"]

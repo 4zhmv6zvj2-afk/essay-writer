@@ -6,7 +6,6 @@ from pathlib import Path
 from docx import Document
 from helpers import ESSAY, TOPIC, open_sequence, source, write_upload
 
-from essay_writer.doors import DOORS
 from essay_writer.health import essay_health
 from essay_writer.intake import essay_intake
 from essay_writer.paths import essay_dir, kb1_module_dir, sequence_dir, uploads_dir
@@ -19,6 +18,7 @@ from essay_writer.projects import (
 from essay_writer.research import essay_research_summary
 from essay_writer.revise import essay_revise
 from essay_writer.server import INSTRUCTIONS
+from essay_writer.tools import DOORS
 from essay_writer.writing_basics import basics_lines
 
 MODULE = "MOD1011AA"
@@ -102,7 +102,7 @@ def _research(module: str = MODULE, number: int = 1) -> None:
 
 
 def test_identify_then_confirm_rolls_forward(workspace):
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-1"
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
     parent = _port_output()
     parent_bytes = parent.read_bytes()
     _research()
@@ -114,7 +114,7 @@ def test_identify_then_confirm_rolls_forward(workspace):
     assert draft["identified"] is True
     assert "module" not in draft
     assert draft["essay_id"] == f"{MODULE}-2"
-    assert "sequence_id" not in draft
+    assert "version_id" not in draft
     assert draft["sequence_pick"] is False
     assert draft["kind"] == "output"
     assert draft["wrote"] is False
@@ -126,7 +126,7 @@ def test_identify_then_confirm_rolls_forward(workspace):
     assert filed["ok"] is True
     assert filed["wrote"] is True
     assert filed["essay_id"] == f"{MODULE}-2"
-    assert "sequence_id" not in filed
+    assert "version_id" not in filed
     assert filed["sequence_pick"] is False
     assert filed["research_started"] is False
     assert filed.get("stage") != "user-feedback"
@@ -141,7 +141,7 @@ def test_identify_then_confirm_rolls_forward(workspace):
 
 
 def test_identify_confirm_without_repeating_the_module(workspace):
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-1"
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
     _port_output()
     _research()
     _rewrite(workspace / "loose" / "rewrite.docx")
@@ -152,13 +152,13 @@ def test_identify_confirm_without_repeating_the_module(workspace):
     filed = essay_intake("rewrite.docx", "save")
     assert filed["ok"] is True
     assert filed["essay_id"] == f"{MODULE}-2"
-    assert "sequence_id" not in filed
+    assert "version_id" not in filed
     assert filed["wrote"] is True
 
 
 def test_unidentified_word_lists_modules_without_a_sequence_pick(workspace):
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-1"
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-2"
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
+    assert _confirm_new()["version_id"] == f"{MODULE}-2"
     (workspace / "uploads" / OTHER).mkdir(parents=True)
     _docx(
         workspace / "loose" / "other.docx",
@@ -175,14 +175,14 @@ def test_unidentified_word_lists_modules_without_a_sequence_pick(workspace):
     assert listed["sequence_pick"] is False
     assert listed["wrote"] is False
     assert listed["stored"] is False
-    assert "sequence_id" not in listed
+    assert "version_id" not in listed
     assert listed["rows"] == [
         {"essay_id": OTHER},
         {"essay_id": f"{MODULE}-2"},
     ]
     for row in listed["rows"]:
         assert set(row) == {"essay_id"}
-        assert "sequence_id" not in row
+        assert "version_id" not in row
         assert "module" not in row
         assert "sequence" not in row
         assert "last_sequential_id" not in row
@@ -193,7 +193,7 @@ def test_unidentified_word_lists_modules_without_a_sequence_pick(workspace):
         row for row in essay_projects("continue")["rows"] if row["essay_id"] == f"{MODULE}-2"
     )
     assert "module" not in continue_row
-    assert "sequence_id" not in continue_row
+    assert "version_id" not in continue_row
     assert not sequence_dir(MODULE, 3).exists()
 
     refused = essay_intake("other.docx", "save")
@@ -203,7 +203,7 @@ def test_unidentified_word_lists_modules_without_a_sequence_pick(workspace):
 
 
 def test_chosen_module_rolls_forward_without_a_sequence_pick(workspace):
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-1"
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
     parent = _port_output()
     parent_bytes = parent.read_bytes()
     _docx(
@@ -222,7 +222,7 @@ def test_chosen_module_rolls_forward_without_a_sequence_pick(workspace):
     assert draft["ok"] is True
     assert draft["kind"] == "output"
     assert draft["essay_id"] == f"{MODULE}-2"
-    assert "sequence_id" not in draft
+    assert "version_id" not in draft
     assert draft["sequence_pick"] is False
     assert draft["wrote"] is False
     assert "rows" not in draft
@@ -232,7 +232,7 @@ def test_chosen_module_rolls_forward_without_a_sequence_pick(workspace):
     assert filed["ok"] is True
     assert filed["wrote"] is True
     assert filed["essay_id"] == f"{MODULE}-2"
-    assert "sequence_id" not in filed
+    assert "version_id" not in filed
     assert filed["path"].endswith(f"versions/2/output/{MODULE}-2.docx")
     assert not (uploads_dir(MODULE) / "other.docx").exists()
     assert parent.read_bytes() == parent_bytes
@@ -255,7 +255,7 @@ def test_new_from_word_honesty_lands_on_user_feedback(workspace):
     assert draft["stored"] is False
     assert draft["new_from_word"] is True
     assert draft["essay_id"] == f"{OTHER}-1"
-    assert "sequence_id" not in draft
+    assert "version_id" not in draft
     assert draft["research_started"] is False
     assert "No saved research trail" in draft["next"]
     assert "upload" in draft["next"]
@@ -297,7 +297,7 @@ def test_new_from_word_honesty_lands_on_user_feedback(workspace):
 
 
 def test_rewritten_essay_is_not_a_shared_original_and_surnames_stay_unresolved(workspace):
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-1"
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
     parent = _port_output()
     parent_bytes = parent.read_bytes()
     _research()
@@ -319,7 +319,7 @@ def test_rewritten_essay_is_not_a_shared_original_and_surnames_stay_unresolved(w
     draft = essay_intake("rewrite.docx", "preview", MODULE)
     assert draft["kind"] == "output"
     assert draft["essay_id"] == f"{MODULE}-2"
-    assert "sequence_id" not in draft
+    assert "version_id" not in draft
     filed = essay_intake("rewrite.docx", "save", MODULE)
     assert filed["ok"] is True
     assert filed["wrote"] is True
@@ -339,7 +339,7 @@ def test_rewritten_essay_is_not_a_shared_original_and_surnames_stay_unresolved(w
 
 
 def test_counted_words_and_thin_overlap_do_not_auto_fork(workspace):
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-1"
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
     _docx(
         sequence_dir(MODULE, 1) / "output" / f"{MODULE}-1.docx",
         [
@@ -365,7 +365,7 @@ def test_counted_words_and_thin_overlap_do_not_auto_fork(workspace):
     )
     marker = essay_intake("marker.docx", "preview", MODULE)
     assert marker["kind"] == "supporting"
-    assert marker["sequence_id"] is None
+    assert marker["version_id"] is None
     assert marker["wrote"] is False
     filed = essay_intake("marker.docx", "save", MODULE)
     assert filed["wrote"] is True
@@ -386,14 +386,14 @@ def test_counted_words_and_thin_overlap_do_not_auto_fork(workspace):
     )
     thin = essay_intake("thin.docx", "preview", MODULE)
     assert thin["kind"] == "supporting"
-    assert thin["sequence_id"] is None
+    assert thin["version_id"] is None
     moved = essay_intake("thin.docx", "save", MODULE)
     assert moved["path"] == f"uploads/{MODULE}/thin.docx"
     assert not sequence_dir(MODULE, 2).exists()
 
 
 def test_unchanged_word_stays_in_unassigned(workspace):
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-1"
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
     output = _port_output()
     incoming = workspace / "loose" / "same.docx"
     incoming.parent.mkdir(parents=True, exist_ok=True)

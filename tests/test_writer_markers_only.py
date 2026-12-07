@@ -17,23 +17,23 @@ import pytest
 from helpers import recorded_marker_draft
 
 from essay_writer import __version__
-from essay_writer.build_office import stage_launch
-from essay_writer.citation_list import all_gathered, receive_sources
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.doors import DOORS
-from essay_writer.originals import essay_originals
+from essay_writer.essay_draft import ship_4b
+from essay_writer.files import essay_originals
+from essay_writer.instructions import seat_reading
+from essay_writer.min_sources import saved_research_works
 from essay_writer.paths import work_dir
-from essay_writer.research_packs import ship_4b
 from essay_writer.revise import essay_revise
-from essay_writer.seats import seat_reading
+from essay_writer.saved_sources import all_gathered, receive_sources
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.source_floor import saved_research_works
 from essay_writer.source_ids import saved_source_id
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_note import _note_look
+from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
+from essay_writer.tools import DOORS
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
 from essay_writer.writer_markers import check_writer_pack, check_writer_text
@@ -231,7 +231,7 @@ def _base_pack(seq: str, brief: str, body: str) -> dict:
         locator = f"uploads/{_module(brief)}/{uploads[0].name}"
         text = uploads[0].read_text(encoding="utf-8").strip()
         quote = next(line.strip() for line in text.splitlines() if len(line.strip()) > 20)
-        from essay_writer.canon import file_sha256
+        from essay_writer.fingerprint import file_sha256
 
         confirmed = [
             {
@@ -324,7 +324,7 @@ def test_writer_sees_saved_sources_in_named_id_form(
     pdf_path.parent.mkdir(parents=True, exist_ok=True)
     pdf_path.write_bytes(_pdf([f"{entries[0]['title']}\n{page}\n" for page in printed]))
 
-    from essay_writer.citation_list import writer_sources_lines
+    from essay_writer.saved_sources import writer_sources_lines
 
     lines = writer_sources_lines(seq)
     assert len(lines) == len(entries)

@@ -24,10 +24,10 @@ from helpers import (
 )
 
 from essay_writer.health import essay_health
+from essay_writer.instructions import seat_reading
 from essay_writer.paths import work_dir
 from essay_writer.prompt_loader import text
 from essay_writer.research import essay_research_summary
-from essay_writer.seats import seat_reading
 from essay_writer.server import INSTRUCTIONS, house_instructions
 from essay_writer.shells import cursor_shell, front_office
 from essay_writer.student_turns import FIRST_TURN_CARD
@@ -36,7 +36,7 @@ from essay_writer.word import word_manifest, write_docx
 
 REPO = Path(__file__).resolve().parents[1]
 HANDBOOK = REPO / "docs" / "referencing-harvard.md"
-SEAT = REPO / "src" / "essay_writer" / "prompts" / "seats" / "write.md"
+SEAT = REPO / "src" / "essay_writer" / "prompts" / "writer" / "write.md"
 SECTION = "## Plymouth Cite Them Right"
 IS_ONE_STYLE = "Plymouth Cite Them Right **is** Harvard referencing."
 
@@ -115,7 +115,7 @@ def _student_visible_strings() -> dict[str, str]:
         "stage7_line",
         "stage9_own_words",
     )
-    found = {name: text("front_office/chat.md", name) for name in names}
+    found = {name: text("chat/chat.md", name) for name in names}
     found["first_turn_card"] = FIRST_TURN_CARD
     found["health_first_turn_card"] = str(essay_health()["first_turn_card"])
     return found

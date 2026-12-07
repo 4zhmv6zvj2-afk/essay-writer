@@ -301,7 +301,7 @@ def _counts(blobs: list[bytes]) -> tuple[dict[str, int], dict[str, int], dict[st
 
 def _health() -> dict[str, Any]:
     from essay_writer import __version__
-    from essay_writer.doors import DOORS
+    from essay_writer.tools import DOORS
 
     return {
         "build": _build(),
@@ -437,7 +437,7 @@ def _prompt_digest() -> str:
 def _sequence(arguments: dict[str, Any]) -> str:
     from essay_writer.paths import ESSAY_ID, SEQUENCE_ID
 
-    for key in ("sequence_id", "essay_id"):
+    for key in ("version_id", "essay_id"):
         value = arguments.get(key)
         if isinstance(value, str) and (
             SEQUENCE_ID.fullmatch(value.strip()) or ESSAY_ID.fullmatch(value.strip())

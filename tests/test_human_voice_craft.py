@@ -10,18 +10,18 @@ AI score, and no new pass/fail in gates.py or validate.py.
 import inspect
 from pathlib import Path
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.specialists.eqr import (
+from essay_writer.specialists.reviewer import (
     CLAIM_CHECKS,
     NORTH_STAR,
     REVIEW_PROMPT,
     findings_note_clears,
 )
 from essay_writer.stage7 import questions_for
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_start import cursor_stage_launch
 
 _CRAFT = prompt_sections("craft/voice.md")
 ANTI_GLUE = _CRAFT["anti_glue"]
@@ -31,7 +31,7 @@ CRAFT_REFUSAL = _CRAFT["craft_refusal"]
 CRAFT_REVISE = _CRAFT["craft_revise"]
 CRAFT_SOURCES = _CRAFT["craft_sources"]
 VOICE_LIMIT = _CRAFT["voice_limit"]
-REVIEW_LIMIT = prompt_text("review/eqr.md", "review_limit")
+REVIEW_LIMIT = prompt_text("reviewer/review.md", "review_limit")
 
 REPO = Path(__file__).resolve().parents[1]
 HELPERS = REPO / "docs" / "academic-writing-helpers.md"

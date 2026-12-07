@@ -50,7 +50,7 @@ def _open(module: str, parent: str | None = None) -> dict:
 
 
 def _seed_module() -> None:
-    assert _open(MODULE)["sequence_id"] == f"{MODULE}-1"
+    assert _open(MODULE)["version_id"] == f"{MODULE}-1"
     upload = uploads_dir(MODULE) / "paper.md"
     upload.parent.mkdir(parents=True, exist_ok=True)
     upload.write_text("shared\n", encoding="utf-8")
@@ -99,7 +99,7 @@ def test_confirm_does_not_remove_a_kb1_note_absent_from_the_draft(workspace):
 
 def test_new_sequence_restarts_at_stage_1_and_does_not_keep_parent_mac_paths(workspace):
     """Research stays. The parent's computer-path record does not."""
-    parent = _open(MODULE)["sequence_id"]
+    parent = _open(MODULE)["version_id"]
     state_path = sequence_dir(MODULE, 1) / "state.json"
     state = json.loads(state_path.read_text(encoding="utf-8"))
     state["research"] = {"summary": {"topic": "ports", "sources": []}, "full": None}
@@ -123,7 +123,7 @@ def test_new_sequence_restarts_at_stage_1_and_does_not_keep_parent_mac_paths(wor
     parent_final = final.read_bytes()
 
     opened = _open(MODULE, parent)
-    child = opened["sequence_id"]
+    child = opened["version_id"]
     assert child == f"{MODULE}-2"
     child_record = sequence_dir(MODULE, 2) / "mac-deliverables.json"
     assert not child_record.exists()
@@ -217,7 +217,7 @@ def test_changed_word_rolls_forward_and_unchanged_word_stays_unassigned(workspac
 
 def test_pack_restore_draft_writes_nothing_and_a_linked_review_is_refused(workspace):
     """Review text has to be bytes stored in the snapshot, not a link elsewhere."""
-    seq = _open(MODULE)["sequence_id"]
+    seq = _open(MODULE)["version_id"]
     outside = workspace / "outside-review.md"
     outside.write_text("Invented outside the snapshot.\n", encoding="utf-8")
     snap = backups_dir(seq) / "linked-review"

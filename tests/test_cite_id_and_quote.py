@@ -20,14 +20,14 @@ from test_citation_list import (
 from test_student_plain_close import _assert_plain
 
 from essay_writer import __version__
-from essay_writer.build_office import stage_launch
-from essay_writer.citation_list import load_citation_list, student_list_text
-from essay_writer.cite_fit import apply_body_cites, load_record
-from essay_writer.cursor_office import cursor_stage_launch
+from essay_writer.citation_limits import apply_body_cites, load_record
 from essay_writer.paths import uploads_dir, work_dir, workspace_root
 from essay_writer.review import PERSON_BLOCK, eqr_verdict, essay_review, writer_clears_left
-from essay_writer.stage_note import _note_look
+from essay_writer.saved_sources import load_citation_list, student_list_text
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.state import load_state, save_state
 
 REPO = Path(__file__).resolve().parents[1]

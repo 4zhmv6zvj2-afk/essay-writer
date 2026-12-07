@@ -227,10 +227,10 @@ def test_ac3_body_only_pack_keeps_house_cover_and_refs(workspace, monkeypatch, t
 
 def test_build_covered_cursor_and_grok_build_share_word_manifest():
     """Cursor and Grok Build mount the same Word door. Neither launch writes its own."""
-    from essay_writer.build_office import stage_launch
-    from essay_writer.cursor_office import cursor_stage_launch
     from essay_writer.server import HANDLERS
     from essay_writer.shells import cursor_shell, front_office
+    from essay_writer.stage_command import stage_launch
+    from essay_writer.stage_start import cursor_stage_launch
 
     shared = cursor_shell()["handlers"]
     assert front_office()["handlers"] is shared

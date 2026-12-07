@@ -316,7 +316,7 @@ jobs:
 
           import essay_writer
           from essay_writer.build_status import reset_status, tip_sheet
-          from essay_writer.handbook import read_handbook
+          from essay_writer.referencing_guide import read_handbook
           from essay_writer.projects import essay_sequence_new
           from essay_writer.stage_run import essay_stage
 
@@ -324,7 +324,7 @@ jobs:
           for name in (
               "FIRST-RUN.txt",
               "_vendor/VENDOR.json",
-              "prompts/front_office/tools.json",
+              "prompts/chat/tools.json",
               "runtime/mid-status.md",
               "runtime/referencing-harvard.md",
           ):
@@ -347,7 +347,7 @@ jobs:
           assert draft.get("ok") is True, draft
           opened = essay_sequence_new("MOD1004AA", "save")
           assert opened.get("ok") is True, opened
-          seq = opened["sequence_id"]
+          seq = opened["version_id"]
           body = essay_stage(seq, "1", "preview", "The corridor is the subject of this stage.")
           assert body.get("ok") is True, body
           print(

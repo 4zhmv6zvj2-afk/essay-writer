@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from essay_writer.seats import seat_reading
+from essay_writer.instructions import seat_reading
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.setup import CURSOR_SETUP_PROMPT, SETUP_PROMPT
 from essay_writer.stage_llm import stage_settings

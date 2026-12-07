@@ -18,20 +18,20 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.late_chain import findings_place, write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.review import essay_review, writer_clears_left
 from essay_writer.server import HANDLERS, REVIEW_HANDLERS, build_review_server
-from essay_writer.specialists.eqr import (
+from essay_writer.specialists.reviewer import (
     BOTH_PLACES,
     CLAIM_CHECKS,
     NORTH_STAR,
     REVIEW_PROMPT,
     findings_note_clears,
 )
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word

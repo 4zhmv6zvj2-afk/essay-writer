@@ -14,10 +14,10 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-from essay_writer import citation_list, sources
-from essay_writer.citation_list import all_gathered, receive_sources
+from essay_writer import saved_sources, sources
 from essay_writer.paths import work_dir
 from essay_writer.research import essay_research_full
+from essay_writer.saved_sources import all_gathered, receive_sources
 from essay_writer.server import HANDLERS
 from essay_writer.shells import cursor_shell, front_office
 from essay_writer.sources import same_source, stored_authors, structured_authors
@@ -543,9 +543,9 @@ def test_the_okavango_list_stays_without_authors(workspace) -> None:
 
 def test_the_issue_count_rule_has_one_helper() -> None:
     """The issue count is read by the one helper ``sources`` already ships, and not a second copy."""
-    assert citation_list._issued_count is sources._issued_count
-    assert not hasattr(citation_list, "_issued")
-    assert not hasattr(citation_list, "_previous_entry")
+    assert saved_sources._issued_count is sources._issued_count
+    assert not hasattr(saved_sources, "_issued")
+    assert not hasattr(saved_sources, "_previous_entry")
 
 
 def test_both_shells_share_the_save() -> None:

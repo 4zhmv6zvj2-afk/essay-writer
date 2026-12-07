@@ -1,13 +1,13 @@
-"""Status text has one editable source: prompts/status/mid.md."""
+"""Status text has one editable source: prompts/status/working.md."""
 
 from __future__ import annotations
 
 from essay_writer.prompt_loader import raw, render_tokens, sections
 
-STATUS = sections("status/mid.md")
-BRIEFING = raw("front_office/briefing.md")
-TOOLS = raw("front_office/tools.md")
-DOORS = raw("front_office/tools.json")
+STATUS = sections("status/working.md")
+BRIEFING = raw("chat/briefing.md")
+TOOLS = raw("chat/tools.md")
+DOORS = raw("chat/tools.json")
 
 
 def test_status_values_are_not_duplicated() -> None:

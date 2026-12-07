@@ -12,16 +12,16 @@ from __future__ import annotations
 
 from helpers import open_sequence, picked
 
-from essay_writer.cite_fit import load_record
+from essay_writer.citation_limits import load_record
 from essay_writer.revise import essay_revise
 from essay_writer.shells import front_office_call
-from essay_writer.short_cites import (
+from essay_writer.shorter_citations import (
     apply_short_cite_request,
     limit_for,
     parse_limit,
     shorten,
 )
-from essay_writer.stage_note import _note_look
+from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
 from essay_writer.writing_basics import STAGE_ORDER

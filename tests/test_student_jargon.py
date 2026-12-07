@@ -1,12 +1,14 @@
 """Spoken refusal and say() literals stay free of builder jargon."""
 
 import ast
+import importlib
 import re
 from pathlib import Path
 
-from helpers import open_sequence
+import pytest
+from helpers import ESSAY, open_sequence
 
-from essay_writer import confirm, doors, harvard_4a, server, student_voice
+from essay_writer import confirm, harvard_4a, server, student_voice, tools
 from essay_writer.stage_run import essay_stage
 from essay_writer.student_voice import say
 
@@ -107,7 +109,7 @@ def test_ordinary_words_and_plain_sentences_are_not_refused_as_house_jargon(work
             "pack.render_word",
         )
     }
-    door_tools = {door["tool"] for door in doors.DOORS}
+    door_tools = {door["tool"] for door in tools.DOORS}
     assert expected_tools <= set(server.HANDLERS)
     assert expected_tools <= door_tools
     assert legacy_tools.isdisjoint(server.HANDLERS)
@@ -144,3 +146,21 @@ def test_ordinary_words_and_plain_sentences_are_not_refused_as_house_jargon(work
     arch = (REPO / "ARCHITECTURE.md").read_text(encoding="utf-8")
     assert "## Words used here" not in arch
     assert not (REPO / "docs" / "GLOSSARY.md").exists()
+
+    assert confirm.PREVIEW == "preview"
+    assert confirm.SAVE == "save"
+    assert not hasattr(confirm, "DRAFT")
+    assert not hasattr(confirm, "CONFIRM")
+
+    pkg_prefix = "essay_writer."
+    for new_name in ("tools", "search", "stage_start", "referencing_guide", "essay_draft"):
+        assert importlib.import_module(pkg_prefix + new_name) is not None
+    for old_name in ("doors", "dig", "cursor_office", "handbook", "research_packs"):
+        with pytest.raises(ModuleNotFoundError):
+            importlib.import_module(pkg_prefix + old_name)
+
+    ver_preview = server.HANDLERS["essay.version.new"](ESSAY, "preview")
+    assert "version_id" in ver_preview
+    assert "sequence_id" not in ver_preview
+    with pytest.raises(TypeError):
+        server.HANDLERS["essay.project.delete"](ESSAY, "preview", sequence=seq)

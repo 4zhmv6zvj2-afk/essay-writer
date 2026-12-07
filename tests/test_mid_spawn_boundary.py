@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 
 from essay_writer.build_status import follow_mid_process, join_mid_readers, reset_status
-from essay_writer.mid_spawn import open_mid_child
+from essay_writer.tool_process import open_mid_child
 
 
 class _Proc:
@@ -48,7 +48,7 @@ class _Stream:
 @pytest.fixture
 def fake_terminal(monkeypatch):
     master, slave = os.pipe()
-    monkeypatch.setattr("essay_writer.mid_spawn.pty.openpty", lambda: (master, slave))
+    monkeypatch.setattr("essay_writer.tool_process.pty.openpty", lambda: (master, slave))
     yield master, slave
     for fd in (master, slave):
         try:
@@ -74,7 +74,7 @@ def test_ac1_child_gets_the_terminal_slave_as_stdin_and_stdout(monkeypatch, fake
         calls.append((list(argv), kwargs))
         return _Proc()
 
-    monkeypatch.setattr("essay_writer.mid_spawn.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("essay_writer.tool_process.subprocess.Popen", fake_popen)
     proc, stream = open_mid_child(["agent", "--model", "grok-4.7-high"])
     try:
         assert proc.pid == 4242
@@ -99,7 +99,7 @@ def test_ac2_failed_start_closes_both_ends(monkeypatch, fake_terminal):
     def fake_popen(argv, **kwargs):
         raise OSError(errno.EACCES, "start refused")
 
-    monkeypatch.setattr("essay_writer.mid_spawn.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("essay_writer.tool_process.subprocess.Popen", fake_popen)
     with pytest.raises(OSError):
         open_mid_child(["agent"])
     assert _closed(master) is True
@@ -117,8 +117,8 @@ def test_ac3_missing_terminal_is_raised_not_hidden(monkeypatch):
         started.append(argv)
         return _Proc()
 
-    monkeypatch.setattr("essay_writer.mid_spawn.pty.openpty", no_terminal)
-    monkeypatch.setattr("essay_writer.mid_spawn.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("essay_writer.tool_process.pty.openpty", no_terminal)
+    monkeypatch.setattr("essay_writer.tool_process.subprocess.Popen", fake_popen)
     with pytest.raises(OSError) as caught:
         open_mid_child(["agent"])
     assert "out of pty devices" in str(caught.value)

@@ -15,7 +15,7 @@ newline. It covers exactly the values asserted by
 * ``stage_rules`` from ``stage_settings(stage, genre)["rules"]`` for every
   ``STAGE_ORDER`` stage x ``None``/``essay``/``report``/``diary``, plus the
   standalone ``eqr`` stage under ``eqr:none``;
-* ``doors`` from ``essay_writer.doors.DOORS`` (``tool`` -> ``description``);
+* ``doors`` from ``essay_writer.tools.DOORS`` (``tool`` -> ``description``);
 * ``setup`` from ``essay_writer.setup.SETUP_PROMPT`` and
   ``CURSOR_SETUP_PROMPT``;
 * ``seats`` from ``seat_reading("write")``.
@@ -37,8 +37,8 @@ if str(REPO / "src") not in sys.path:
 
 def build_snapshot() -> dict:
     """Collect the current composed prompt text from the live modules."""
-    from essay_writer.doors import DOORS
-    from essay_writer.seats import seat_reading
+    from essay_writer.tools import DOORS
+    from essay_writer.instructions import seat_reading
     from essay_writer.server import INSTRUCTIONS
     from essay_writer.setup import CURSOR_SETUP_PROMPT, SETUP_PROMPT
     from essay_writer.stage_llm import stage_settings

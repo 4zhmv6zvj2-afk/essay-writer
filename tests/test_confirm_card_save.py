@@ -11,8 +11,6 @@ from pathlib import Path
 from docx import Document
 from helpers import OTHER, open_sequence, picked, plant_gathered_source
 
-from essay_writer.build_office import report_phase as build_report_phase
-from essay_writer.build_office import stage_launch
 from essay_writer.build_status import (
     HEARTBEAT_SECONDS,
     MID_BUILD_DOOR,
@@ -27,18 +25,20 @@ from essay_writer.build_status import (
     reset_status,
     tip_sheet,
 )
-from essay_writer.cursor_office import (
-    cursor_stage_launch,
-    report_phase,
-    stage_host_launch,
-)
 from essay_writer.paths import work_dir
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.setup import SHELL_CURSOR, SHELL_GROK_BUILD
 from essay_writer.shells import cursor_shell, front_office, front_office_call
 from essay_writer.stage7 import _QUESTIONS
+from essay_writer.stage_command import report_phase as build_report_phase
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_tool_description
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import (
+    cursor_stage_launch,
+    report_phase,
+    stage_host_launch,
+)
 from essay_writer.stage_state import load_pointer
 from essay_writer.writing_basics import STAGE_ORDER
 
@@ -268,8 +268,8 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
     def _unavailable(command):
         return {"started": False, "reason": "", "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", _unavailable)
-    monkeypatch.setattr("essay_writer.build_office.spawn_grok", _unavailable)
+    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _unavailable)
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _unavailable)
     reset_status()
     assert MID_BUILD_STATUS_ID == "mid-build-status"
     assert HEARTBEAT_SECONDS == 300

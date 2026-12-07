@@ -14,11 +14,11 @@ from helpers import (
     write_upload,
 )
 
+from essay_writer.essay_draft import write_annotation_docx
 from essay_writer.paths import essay_dir, sequence_number
 from essay_writer.research import essay_research_summary
-from essay_writer.research_packs import write_annotation_docx
 from essay_writer.server import HANDLERS
-from essay_writer.specialists.eqr import NORTH_STAR, write_findings_note
+from essay_writer.specialists.reviewer import NORTH_STAR, write_findings_note
 from essay_writer.specialists.writer import body_is_justified
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import TOOL, essay_pack_render_word

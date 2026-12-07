@@ -10,23 +10,23 @@ from pathlib import Path
 
 from helpers import picked
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.debug_log import debug_log_path, land_sha, ml_events_path
-from essay_writer.first_run import mac_deliverables_record
-from essay_writer.fo_chat_locks import (
+from essay_writer.chat_rules import (
     FO_STAGES_ROLL_FORWARD,
     inherited_locks,
     prior_saved_lock_line,
 )
+from essay_writer.debug_log import debug_log_path, land_sha, ml_events_path
+from essay_writer.first_run import mac_deliverables_record
+from essay_writer.new_version import load_record
 from essay_writer.paths import essay_dir, sequence_dir, work_dir
 from essay_writer.projects import essay_project_delete, essay_sequence_new
-from essay_writer.roll_forward import load_record
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.shells import cursor_shell, front_office, front_office_call
 from essay_writer.specialists.grok_bot import basics_pass_lines
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_tool_description
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.stage_state import load_pointer
 
 MODULE = "RPT5001AA"
@@ -72,7 +72,7 @@ def _parent_with_stage2_lock() -> str:
     _brief()
     draft = essay_sequence_new(MODULE, "preview")
     assert draft["ok"] is True, draft
-    parent = essay_sequence_new(MODULE, "save")["sequence_id"]
+    parent = essay_sequence_new(MODULE, "save")["version_id"]
     _save_stage(parent, "1", _look(parent, "Task noted for the diary."))
     _save_stage(parent, "2", _look(parent, ENTRY_LOCK, "The entries are the student's own."))
     return parent
@@ -83,7 +83,7 @@ def _child_from(parent: str) -> str:
     assert draft["ok"] is True, draft
     opened = essay_sequence_new(MODULE, "save", parent)
     assert opened["ok"] is True, opened
-    child = opened["sequence_id"]
+    child = opened["version_id"]
     record = load_record(child)
     assert record is not None
     locks = record.get("inherited_locks") or []
@@ -325,7 +325,7 @@ def test_ac12_failed_essay_gates_outcome_names_refused_or_gate(workspace, monkey
 def _parent_stage1_only() -> str:
     _brief()
     essay_sequence_new(MODULE, "preview")
-    parent = essay_sequence_new(MODULE, "save")["sequence_id"]
+    parent = essay_sequence_new(MODULE, "save")["version_id"]
     _save_stage(parent, "1", _look(parent, "Task noted for the diary."))
     return parent
 
@@ -335,7 +335,7 @@ def _open_child(parent: str) -> str:
     assert draft["ok"] is True, draft
     opened = essay_sequence_new(MODULE, "save", parent)
     assert opened["ok"] is True, opened
-    return opened["sequence_id"]
+    return opened["version_id"]
 
 
 def test_ac13_local_delete_refuses_without_reachable_mac_paths(workspace):

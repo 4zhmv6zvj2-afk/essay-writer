@@ -2,14 +2,14 @@
 
 from pathlib import Path
 
-from essay_writer import build_office, late_chain, stage_run, word
-from essay_writer.dig import essay_dig
+from essay_writer import late_chain, stage_command, stage_run, word
+from essay_writer.essay_draft import ship_4a
 from essay_writer.first_run import package_root
 from essay_writer.known_paths import allow_research_path
 from essay_writer.research import essay_research_full, essay_research_summary
-from essay_writer.research_packs import ship_4a
 from essay_writer.review import REVIEW_PROMPT as review_prompt
 from essay_writer.review import essay_review
+from essay_writer.search import essay_dig
 from essay_writer.server import HANDLERS, REVIEW_HANDLERS
 from essay_writer.shells import (
     bot_share_document,
@@ -18,13 +18,13 @@ from essay_writer.shells import (
     front_office_call,
 )
 from essay_writer.specialists import ROLES
-from essay_writer.specialists.eqr import REVIEW_PROMPT, eqr_verdict
 from essay_writer.specialists.grok_bot import (
     LANGUAGE,
 )
 from essay_writer.specialists.grok_bot import front_office_call as grok_speak
 from essay_writer.specialists.researcher import essay_dig as researcher_dig
 from essay_writer.specialists.researcher import ship_4a as researcher_ship
+from essay_writer.specialists.reviewer import REVIEW_PROMPT, eqr_verdict
 from essay_writer.specialists.writer import FIRST_DRAFT_NOTE, essay_pack_render_word
 from essay_writer.stage_llm import first_draft_note
 from essay_writer.stage_run import essay_stage as stage_run_stage
@@ -68,16 +68,21 @@ def test_personality_has_one_source():
 
 def test_spine_and_build_call_the_specialists():
     spine = (
-        Path(stage_run.__file__).resolve().parent.joinpath("spine.py").read_text(encoding="utf-8")
+        Path(stage_run.__file__)
+        .resolve()
+        .parent.joinpath("stage_list.py")
+        .read_text(encoding="utf-8")
     )
     assert "essay_writer.specialists.researcher" in spine
-    assert "essay_writer.specialists.eqr" in spine
+    assert "essay_writer.specialists.reviewer" in spine
     assert "def assignment_gate" not in spine
-    office = Path(build_office.__file__).read_text(encoding="utf-8")
+    office = Path(stage_command.__file__).read_text(encoding="utf-8")
     assert "essay_writer.specialists.researcher" in office
     assert "def essay_dig" not in office
-    assert "essay_writer.specialists.eqr" in Path(word.__file__).read_text(encoding="utf-8")
-    assert "essay_writer.specialists.eqr" in Path(late_chain.__file__).read_text(encoding="utf-8")
+    assert "essay_writer.specialists.reviewer" in Path(word.__file__).read_text(encoding="utf-8")
+    assert "essay_writer.specialists.reviewer" in Path(late_chain.__file__).read_text(
+        encoding="utf-8"
+    )
 
 
 def test_later_layers_are_not_in_this_ship():

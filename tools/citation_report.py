@@ -16,7 +16,7 @@ _SRC = _ROOT / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from essay_writer.canon import file_sha256  # noqa: E402
+from essay_writer.fingerprint import file_sha256  # noqa: E402
 from essay_writer.harvard import _sort_name  # noqa: E402
 from essay_writer.harvard_ref_check import _open, _split  # noqa: E402
 from essay_writer.review import stored_review_word_hashes  # noqa: E402

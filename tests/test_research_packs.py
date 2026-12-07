@@ -9,7 +9,7 @@ from pathlib import Path
 from docx import Document
 from helpers import CLARIFY_OPEN, ESSAY, TOPIC, card_digest_for, open_sequence, source, write_upload
 
-from essay_writer.doors import DOORS
+from essay_writer.essay_draft import write_papers_zip
 from essay_writer.harvard_4a import (
     BOOK_SHAPE,
     FOUR_A_PARTS,
@@ -18,9 +18,9 @@ from essay_writer.harvard_4a import (
     harvard_4a_line,
 )
 from essay_writer.research import essay_research_full, essay_research_summary
-from essay_writer.research_packs import write_papers_zip
 from essay_writer.server import house_instructions
 from essay_writer.stage_llm import stage_settings
+from essay_writer.tools import DOORS
 from essay_writer.writing_basics import basics_lines
 
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
@@ -127,7 +127,7 @@ def test_delivery_briefing_covers_both_workplaces(monkeypatch):
     assert "real PDFs only" in grok
     assert "critical-reviews.zip" in grok.casefold()
     assert "word file per paper" in grok.casefold()
-    for name in ("harvard_4a.py", "research_packs.py"):
+    for name in ("harvard_4a.py", "essay_draft.py"):
         text = (REPO / "src" / "essay_writer" / name).read_text(encoding="utf-8")
         assert "mid_office" not in text
         assert "SHELL_CURSOR" not in text

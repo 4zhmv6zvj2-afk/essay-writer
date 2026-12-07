@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from essay_writer.canon import digest, file_sha256
 from essay_writer.clarify import parse_clarify
 from essay_writer.confirm import (
-    CONFIRM,
-    DRAFT,
     NO_MATCHING_DRAFT,
+    PREVIEW,
+    SAVE,
     card_digest,
     confirm_ready,
     now,
@@ -17,11 +16,12 @@ from essay_writer.confirm import (
     refuse,
     save_draft,
 )
+from essay_writer.files import material_locators
+from essay_writer.fingerprint import digest, file_sha256
 from essay_writer.gathered_set import collapse_same_work, gathered_set_issues
 from essay_writer.harvard_4a import annotation_notes, review_markdowns
-from essay_writer.invent import check_claims, gather_sources, load_text_for
 from essay_writer.known_paths import guard_write_door
-from essay_writer.originals import material_locators
+from essay_writer.not_in_sources import check_claims, gather_sources, load_text_for
 from essay_writer.paths import local_pack_names, sequence_write_error, work_dir, workspace_root
 from essay_writer.resolvers import enrich_sources, field_provenance, find_opposing_point
 from essay_writer.specialists.researcher import ship_4a, ship_4b
@@ -468,7 +468,7 @@ def _run(
     }
     if depth == "full":
         body["clarify_context"] = clarify
-    if step == DRAFT:
+    if step == PREVIEW:
         draft_shown = _shown_research(prepared)
         body["digest"] = save_draft(essay_id, tool, payload, fingerprint, shown=draft_shown)
         body["previewFingerprint"] = card_digest(payload, draft_shown)
@@ -486,14 +486,14 @@ def _run(
         card_shown=False,
     )
     if ready.get("ok") is False:
-        ready["step"] = CONFIRM
+        ready["step"] = SAVE
         return ready
     shown = _stored_research(ready)
     if shown is None:
         return refuse(
             "preview",
             NO_MATCHING_DRAFT,
-            step=CONFIRM,
+            step=SAVE,
         )
     # A second enrich may have filled a field the draft missed. The saved
     # source keeps the draft's fields. The file-hash half already matched.
@@ -524,7 +524,7 @@ def _run(
     if depth == "summary":
         delivery = ship_4a(essay_id, shown["sources"], shown["annotation_notes"])
         if delivery.get("ok") is False:
-            delivery["step"] = CONFIRM
+            delivery["step"] = SAVE
             delivery["stored"] = False
             return delivery
     state["research"][depth] = record

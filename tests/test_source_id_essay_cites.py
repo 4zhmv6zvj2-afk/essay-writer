@@ -28,29 +28,29 @@ from test_word_references_4a import (
     _plant_stage10_pack,
 )
 
-from essay_writer.build_office import stage_launch
-from essay_writer.citation_list import (
+from essay_writer.essay_draft import ship_4b
+from essay_writer.harvard_ref_check import compliance_misses
+from essay_writer.late_chain import write_stage10
+from essay_writer.not_in_sources import gather_sources
+from essay_writer.paths import essay_dir, module_code, work_dir
+from essay_writer.saved_sources import (
     load_citation_list,
     match_token,
     reference_entries_for_token,
     short_in_text,
 )
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.essay_cites import (
+from essay_writer.server import HANDLERS
+from essay_writer.shells import cursor_shell, writer_handlers
+from essay_writer.source_ids import source_ids_for, stable_source_id
+from essay_writer.sources_cited import (
     cited_source_ids,
     essay_cite_bounds,
     work_is_relevant,
 )
-from essay_writer.harvard_ref_check import compliance_misses
-from essay_writer.invent import gather_sources
-from essay_writer.late_chain import write_stage10
-from essay_writer.paths import essay_dir, module_code, work_dir
-from essay_writer.research_packs import ship_4b
-from essay_writer.server import HANDLERS
-from essay_writer.shells import cursor_shell, writer_handlers
-from essay_writer.source_ids import source_ids_for, stable_source_id
 from essay_writer.specialists.writer import finish_first_draft
-from essay_writer.stage_note import render_tracking
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_notes import render_tracking
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.stage_state import _note_path, load_pointer
 from essay_writer.word_references import token_is_covered
 
@@ -271,7 +271,7 @@ def test_a_shared_short_form_stays_two_works(tmp_path):
     inner = shared[1:-1]
     assert match_token(seq, inner) is None
     assert len(reference_entries_for_token(seq, inner)) == 2
-    from essay_writer.citation_list import full_reference
+    from essay_writer.saved_sources import full_reference
     from essay_writer.textutil import reference_parts
 
     lines = [full_reference(first), full_reference(second)]
@@ -550,7 +550,7 @@ def test_a_matched_line_can_still_fail_the_harvard_close(tmp_path):
 def test_student_facing_copy_stays_plain(workspace):
     """AC-public-1: Changed student-facing files stay plain. Opaque deny-list ids."""
     files = [
-        REPO / "src" / "essay_writer" / "essay_cites.py",
+        REPO / "src" / "essay_writer" / "sources_cited.py",
         REPO / "src" / "essay_writer" / "source_ids.py",
     ]
     leaked: list[str] = []

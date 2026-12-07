@@ -112,7 +112,7 @@ def cursor_stage_launch(
     item = stage_settings(stage)
     saved_sources: list[str] = []
     if essay_id and stage in {"5", "6", "7", "8", "9"}:
-        from essay_writer.citation_list import writer_sources_lines
+        from essay_writer.saved_sources import writer_sources_lines
 
         saved_sources = writer_sources_lines(essay_id)
     if version_line is None:
@@ -132,7 +132,7 @@ def cursor_stage_launch(
     if saved_sources:
         launch["saved_sources"] = saved_sources
     if stage == "5":
-        from essay_writer.context_fit import fit_critical_reviews
+        from essay_writer.draft_length import fit_critical_reviews
 
         window = item["context_window"] if budget is None else budget
         launch["context_fit"] = fit_critical_reviews(reviews, reopens=reopens, budget=window)
@@ -254,7 +254,7 @@ def spawn_agent(
     if not binary:
         return {"started": False, "reason": "agent-cli-missing", "command": argv}
     if launch is None:
-        from essay_writer.mid_spawn import open_mid_child
+        from essay_writer.tool_process import open_mid_child
 
         launch = open_mid_child
     try:
@@ -376,8 +376,8 @@ def start_stage_mid(
             "live": True,
         }
     if shell == "grok":
-        from essay_writer.build_office import report_phase as grok_report
-        from essay_writer.build_office import spawn_grok
+        from essay_writer.stage_command import report_phase as grok_report
+        from essay_writer.stage_command import spawn_grok
 
         spawned = spawn_grok(command)
         report = grok_report
@@ -424,21 +424,21 @@ def start_stage_mid(
 
 def eqr_pass_unlock(essay_id: str) -> dict[str, Any]:
     """Submit-file pass. Grok Build calls this same function."""
-    from essay_writer.specialists.eqr import submit_pass_unlocked
+    from essay_writer.specialists.reviewer import submit_pass_unlocked
 
     return submit_pass_unlocked(essay_id)
 
 
 def top_band_mark(essay_id: str, text: str) -> dict[str, Any]:
     """Top-band table rows. Grok Build calls this same function."""
-    from essay_writer.specialists.eqr import mark_top_band_rows
+    from essay_writer.specialists.reviewer import mark_top_band_rows
 
     return mark_top_band_rows(essay_id, text)
 
 
 def opened_word_gate(essay_id: str, text: str) -> dict[str, Any] | None:
     """Requirement list on the opened Word file. Grok Build calls this same function."""
-    from essay_writer.specialists.eqr import opened_word_gate as _gate
+    from essay_writer.specialists.reviewer import opened_word_gate as _gate
 
     return _gate(essay_id, text)
 
@@ -475,7 +475,7 @@ def stage_host_launch(
             stage, reviews=reviews, reopens=reopens, budget=budget, essay_id=essay_id
         )
     if shell == SHELL_GROK_BUILD:
-        from essay_writer.build_office import stage_launch
+        from essay_writer.stage_command import stage_launch
 
         return stage_launch(
             stage, reviews=reviews, reopens=reopens, budget=budget, essay_id=essay_id

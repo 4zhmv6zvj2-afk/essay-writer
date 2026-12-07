@@ -6,7 +6,7 @@ from essay_writer.health import essay_health
 from essay_writer.projects import essay_projects
 from essay_writer.server import HANDLERS
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_note import render_tracking
+from essay_writer.stage_notes import render_tracking
 from essay_writer.stage_run import essay_stage
 
 MODULE = ESSAY
@@ -31,11 +31,11 @@ def test_ac2_health_and_continue_show_one_card_id(workspace):
     row = essay_projects("continue")["rows"][0]
     assert row["essay_id"] == seq
     assert "module" not in row
-    assert "sequence_id" not in row
+    assert "version_id" not in row
     pack = essay_health()["packs"][0]
     assert pack["essay_id"] == seq
     assert "module" not in pack
-    assert "sequence_id" not in pack
+    assert "version_id" not in pack
     archive = essay_projects("archive")
     assert archive["modules"] == [MODULE]
 

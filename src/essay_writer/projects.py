@@ -26,10 +26,9 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from essay_writer.canon import digest, file_sha256
 from essay_writer.confirm import (
-    CONFIRM,
-    DRAFT,
+    PREVIEW,
+    SAVE,
     confirm_ready,
     now,
     phase_refusal,
@@ -37,6 +36,7 @@ from essay_writer.confirm import (
     save_draft,
 )
 from essay_writer.durable import replace_text
+from essay_writer.fingerprint import digest, file_sha256
 from essay_writer.known_paths import guard_write_door
 from essay_writer.paths import (
     ESSAY_ID,
@@ -126,9 +126,9 @@ def strip_duplicate_card_ids(row: dict[str, Any]) -> dict[str, Any]:
     if isinstance(essay_id, str):
         if row.get("module") == essay_id or parse_sequence_id(essay_id):
             row.pop("module", None)
-    sequence = row.get("sequence_id")
-    if isinstance(sequence, str) and sequence == essay_id:
-        row.pop("sequence_id", None)
+    version = row.get("version_id")
+    if isinstance(version, str) and version == essay_id:
+        row.pop("version_id", None)
     return row
 
 
@@ -225,7 +225,7 @@ def _roll_forward_fields(module: str, numbers: list[int]) -> dict[str, Any]:
     return {
         "roll_forward_ask": True,
         "sequence_pick": False,
-        "sequences": sequences,
+        "versions": sequences,
         "next_sequence_id": child_id,
         "roll_forward_next": say(
             f"You can keep working on the last-saved sequence, or start the next one. "
@@ -269,8 +269,8 @@ def _continue_row(module: str) -> dict[str, Any]:
     row: dict[str, Any] = {
         "module": module,
         "essay_id": saved_id,
-        "sequence_id": saved_id,
-        "sequence": saved,
+        "version_id": saved_id,
+        "version": saved,
     }
     if state.get("unreadable"):
         row["state"] = "unreadable"
@@ -308,7 +308,7 @@ def _roll_forward_view(module: str) -> dict[str, Any]:
             "module": module,
             "essay_id": module_sequence_label(module, numbers[-1]),
             "sequence_pick": True,
-            "sequences": sequences,
+            "versions": sequences,
             "next_sequence_id": child_id,
             "next": say(
                 f"Pick which {module} sequence to copy. "
@@ -396,7 +396,7 @@ def _snapshot(module: str) -> dict[str, Any]:
     numbers = sequence_numbers(module)
     return {
         "module": module,
-        "sequences": [sequence_id(module, number) for number in numbers],
+        "versions": [sequence_id(module, number) for number in numbers],
         "uploads": uploads_dir(module).is_dir(),
         "brief": any(
             (essay_dir(module) / name).is_file() for name in ("brief.md", "brief.txt", "brief.docx")
@@ -423,7 +423,7 @@ def _delete_pin(module: str) -> dict[str, Any]:
         kb1.append({"path": f"kb1/{item['path']}", "sha256": item["sha256"]})
     return {
         "module": module,
-        "sequences": [sequence_id(module, number) for number in sequence_numbers(module)],
+        "versions": [sequence_id(module, number) for number in sequence_numbers(module)],
         "uploads": tree_pin(uploads_dir(module)),
         "brief": brief_pins,
         "kb1": kb1,
@@ -452,22 +452,22 @@ def essay_project_archive(module: str, step: str | None = None) -> dict[str, Any
         "ok": True,
         "module": module,
         "step": step,
-        "sequences": snapshot["sequences"],
+        "versions": snapshot["versions"],
         "wrote": False,
         "stored": False,
     }
-    if step == DRAFT:
+    if step == PREVIEW:
         body["digest"] = save_draft(module, ARCHIVE, payload, fingerprint)
         body["next"] = say("Archiving this module hides every sequence. Say yes to continue.")
         return body
     ready = confirm_ready(module, ARCHIVE, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["step"] = CONFIRM
+        ready["step"] = SAVE
         return ready
     marker = {
         "module": module,
         "archived_at": now(),
-        "sequences": snapshot["sequences"],
+        "versions": snapshot["versions"],
     }
     path = archived_path(module)
     replace_text(path, json.dumps(marker, indent=2) + "\n", mkdir=True)
@@ -497,11 +497,11 @@ def essay_project_unarchive(module: str, step: str | None = None) -> dict[str, A
         "ok": True,
         "module": module,
         "step": step,
-        "sequences": snapshot["sequences"],
+        "versions": snapshot["versions"],
         "wrote": False,
         "stored": False,
     }
-    if step == DRAFT:
+    if step == PREVIEW:
         body["digest"] = save_draft(module, UNARCHIVE, payload, fingerprint)
         body["next"] = say(
             "Unarchive returns this module to the continue list. Say yes to continue."
@@ -509,7 +509,7 @@ def essay_project_unarchive(module: str, step: str | None = None) -> dict[str, A
         return body
     ready = confirm_ready(module, UNARCHIVE, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["step"] = CONFIRM
+        ready["step"] = SAVE
         return ready
     archived_path(module).unlink()
     body["wrote"] = True
@@ -694,7 +694,7 @@ def _clear_local_drafts(module: str) -> None:
 def _delete_targets(where: str, snapshot: dict[str, Any], pins: list[dict[str, str]]) -> list[str]:
     rows: list[str] = []
     if where in {WHERE_GROKBOT, WHERE_BOTH}:
-        sequences = snapshot["sequences"]
+        sequences = snapshot["versions"]
         rows.append("essay workspace sequences: " + (", ".join(sequences) if sequences else "none"))
         for item in snapshot["uploads"]:
             rows.append("essay workspace upload: " + item["path"])
@@ -817,7 +817,7 @@ def essay_project_delete(
     step: str | None = None,
     where: str | None = None,
     localPaths: list[str] | str | None = None,
-    sequence: str | None = None,
+    version: str | None = None,
     *,
     cardAction: str | None = None,
     previewFingerprint: str | None = None,
@@ -841,9 +841,9 @@ def essay_project_delete(
     phase = phase_refusal(step)
     if phase:
         return phase
-    from essay_writer.fo_chat_locks import delete_where_gate
+    from essay_writer.chat_rules import delete_where_gate
 
-    gated = delete_where_gate(module, where, sequence=sequence)
+    gated = delete_where_gate(module, where, version=version)
     if isinstance(gated, dict):
         return gated
     chosen = _delete_where(gated)
@@ -860,7 +860,7 @@ def essay_project_delete(
             "A workspace-only delete does not remove files on your computer. "
             "Choose local or both to include those Word and zip files. Nothing was removed.",
         )
-    one_sequence, sequence_error = _sequence_delete_target(module, sequence, chosen)
+    one_sequence, sequence_error = _sequence_delete_target(module, version, chosen)
     if sequence_error:
         return sequence_error
     reused = False
@@ -884,7 +884,7 @@ def essay_project_delete(
                 guessed=False,
                 mac_paths_reused=False,
                 scope="sequence",
-                sequence=sequence_id(module, one_sequence[1]),
+                version=sequence_id(module, one_sequence[1]),
             )
         if chosen == WHERE_BOTH:
             return refuse(
@@ -933,7 +933,7 @@ def essay_project_delete(
         number = one_sequence[1]
         snapshot = {
             "module": module,
-            "sequences": [sequence_id(module, number)],
+            "versions": [sequence_id(module, number)],
             "uploads": [],
             "brief": [],
             "kb1": tree_pin(kb1_sequence_dir(module, number)),
@@ -943,7 +943,7 @@ def essay_project_delete(
     else:
         snapshot = {
             "module": module,
-            "sequences": [],
+            "versions": [],
             "uploads": [],
             "brief": [],
             "kb1": [],
@@ -952,18 +952,18 @@ def essay_project_delete(
         "module": module,
         "action": "delete-sequence" if one_sequence is not None else "delete",
         "where": chosen,
-        "sequences": snapshot["sequences"],
+        "versions": snapshot["versions"],
         "local": [item["path"] for item in pins],
     }
     if one_sequence is not None:
-        payload["sequence"] = snapshot["sequences"][0]
+        payload["version"] = snapshot["versions"][0]
     fingerprint: dict[str, Any] = {"where": chosen}
     if workspace_scope:
         fingerprint["workspace"] = snapshot
     if local_scope:
         fingerprint["local"] = pins
     if one_sequence is not None:
-        fingerprint["sequence"] = snapshot["sequences"][0]
+        fingerprint["version"] = snapshot["versions"][0]
     draft_root = _local_draft_root(module) if chosen == WHERE_LOCAL else None
     notice = _local_notice(pins) if local_scope else ""
     if local_scope and LOCAL_REMOVAL_SENTENCE not in notice:
@@ -978,8 +978,8 @@ def essay_project_delete(
         "where": chosen,
         "where_label": WHERE_LABELS[chosen],
         "step": step,
-        "sequences": snapshot["sequences"],
-        "count": len(snapshot["sequences"]),
+        "versions": snapshot["versions"],
+        "count": len(snapshot["versions"]),
         "uploads": snapshot["uploads"],
         "brief": snapshot["brief"],
         "kb1": snapshot["kb1"],
@@ -994,8 +994,8 @@ def essay_project_delete(
         from essay_writer.specialists.grok_bot import sequence_delete_speech
 
         body["scope"] = "sequence"
-        body["sequence"] = snapshot["sequences"][0]
-        body["next"] = sequence_delete_speech(body["sequence"], computer=chosen == WHERE_BOTH)
+        body["version"] = snapshot["versions"][0]
+        body["next"] = sequence_delete_speech(body["version"], computer=chosen == WHERE_BOTH)
         if chosen == WHERE_BOTH and pins:
             body["next"] = body["next"] + "\n" + "\n".join(item["path"] for item in pins)
     elif local_scope:
@@ -1029,7 +1029,7 @@ def essay_project_delete(
     body["guessed"] = False
     if not local_scope:
         body["leave_behind_notice"] = LEAVE_BEHIND_NOTICE
-    if step == DRAFT:
+    if step == PREVIEW:
         body["digest"] = save_draft(module, DELETE, payload, fingerprint, root=draft_root)
         from essay_writer.specialists.grok_bot import delete_confirm_card
 
@@ -1037,18 +1037,18 @@ def essay_project_delete(
             module,
             body["digest"],
             body["next"],
-            sequence=body.get("sequence") if isinstance(body.get("sequence"), str) else None,
+            version=body.get("version") if isinstance(body.get("version"), str) else None,
         )
         return speak(body)
     ready = confirm_ready(module, DELETE, payload, fingerprint, root=draft_root)
     if ready.get("ok") is False:
-        ready["step"] = CONFIRM
+        ready["step"] = SAVE
         return ready
     from essay_writer.specialists.grok_bot import accept_card_pick
 
     blocked_card = accept_card_pick(cardAction)
     if blocked_card:
-        blocked_card["step"] = CONFIRM
+        blocked_card["step"] = SAVE
         blocked_card["deleted"] = False
         blocked_card["deleted_local"] = False
         return blocked_card
@@ -1063,7 +1063,7 @@ def essay_project_delete(
         mismatch = _recheck_local(pins)
         if mismatch:
             if mismatch.get("step") is None:
-                mismatch["step"] = CONFIRM
+                mismatch["step"] = SAVE
             return mismatch
         removed: list[str] = []
         try:
@@ -1078,7 +1078,7 @@ def essay_project_delete(
                 "delete",
                 "I could not remove every named file. The essay workspace was left in place.",
                 where=chosen,
-                step=CONFIRM,
+                step=SAVE,
                 removed_local=removed,
                 next="Name the files again. The essay folder was left in place.",
             )
@@ -1339,12 +1339,12 @@ def clone_sequence(module: str, parent: int, child: int, *, reason: str) -> None
             shutil.copytree(kb1_source, kb1_staging)
             _rewrite_tree(kb1_staging, old, new)
         _write_cloned_state(staging, module, child, old, new, reason)
-        from essay_writer.fo_chat_locks import snapshot_inherited_locks
+        from essay_writer.chat_rules import snapshot_inherited_locks
 
         snapshot_inherited_locks(staging, old)
         init_cloned_sequence_pointer(staging)
         rebind_cloned_confirms(staging, new)
-        from essay_writer.roll_forward import shape_cloned_child
+        from essay_writer.new_version import shape_cloned_child
 
         shape_cloned_child(staging, new)
         os.replace(staging, target)
@@ -1423,25 +1423,25 @@ def essay_sequence_new(
     payload = {
         "module": module,
         "parent": parent_id,
-        "sequence_id": child_id,
+        "version_id": child_id,
         "action": "new-sequence",
     }
     fingerprint = {
         "parent": parent_id,
-        "sequences": [sequence_id(module, n) for n in sequence_numbers(module)],
+        "versions": [sequence_id(module, n) for n in sequence_numbers(module)],
         "parent_tree": parent_tree_pin(module, parent_number),
     }
     body: dict[str, Any] = {
         "ok": True,
         "module": module,
         "essay_id": child_id,
-        "sequence_id": child_id,
+        "version_id": child_id,
         "parent": parent_id,
         "step": step,
         "wrote": False,
         "stored": False,
     }
-    if step == DRAFT:
+    if step == PREVIEW:
         essay_dir(module).mkdir(parents=True, exist_ok=True)
         body["digest"] = save_draft(module, SEQUENCE_NEW, payload, fingerprint)
         if parent_id is None:
@@ -1456,7 +1456,7 @@ def essay_sequence_new(
         return body
     ready = confirm_ready(module, SEQUENCE_NEW, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["step"] = CONFIRM
+        ready["step"] = SAVE
         return ready
     if parent_number is None:
         save_sequence_state(

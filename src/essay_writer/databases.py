@@ -17,7 +17,7 @@ _LINE = re.compile(r"(?im)^\s*databases?\s*:\s*(.+)$")
 
 
 def _brief_text(essay_id: str) -> str:
-    from essay_writer.invent import read_gathered_text
+    from essay_writer.not_in_sources import read_gathered_text
 
     folder = essay_dir(essay_id)
     chunks: list[str] = []

@@ -15,7 +15,7 @@ from docx import Document
 from helpers import ESSAY, open_sequence, write_upload
 
 from essay_writer import safe_url
-from essay_writer.cite_fit import (
+from essay_writer.citation_limits import (
     apply_body_cites,
     same_idea,
     withhold_body_cites,
@@ -23,7 +23,7 @@ from essay_writer.cite_fit import (
 from essay_writer.cite_open import cite_look, page_span_printed
 from essay_writer.downloads import classify_download, links_card
 from essay_writer.gates import _gathered_texts, unquoted_exact
-from essay_writer.invent import check_claims
+from essay_writer.not_in_sources import check_claims
 from essay_writer.pdf_year import citation_year, publication_year
 from essay_writer.resolvers import doi_org_lookup
 
@@ -179,7 +179,7 @@ def test_same_idea_needs_most_claim_words_not_half():
 
 def test_withheld_page_cite_stays_unchanged_in_the_returned_text(workspace):
     """apply_body_cites and withhold_body_cites leave draft prose untouched."""
-    from essay_writer.cite_fit import _write_record
+    from essay_writer.citation_limits import _write_record
 
     page_text = "The claim (Peng, 2018, p. 12) stands."
     et_al_text = "Peng et al. (2018) found the same."

@@ -17,6 +17,7 @@ from helpers import (
     write_upload,
 )
 
+from essay_writer.copy import essay_shelf_put
 from essay_writer.health import essay_health
 from essay_writer.intake import essay_intake
 from essay_writer.paths import essay_dir, read_last_saved, sequence_dir
@@ -28,7 +29,6 @@ from essay_writer.projects import (
     save_sequence_state,
 )
 from essay_writer.research import essay_research_summary
-from essay_writer.shelf import essay_shelf_put
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
 
@@ -104,8 +104,8 @@ def _visible_text(path: Path) -> str:
 
 
 def test_continue_lists_every_module_and_shows_a_shared_id_once(workspace):
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-1"
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-2"
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
+    assert _confirm_new()["version_id"] == f"{MODULE}-2"
     (workspace / "uploads" / "MOD1008AA").mkdir()
     rows = essay_projects("continue")["rows"]
     assert rows[0] == {
@@ -114,16 +114,16 @@ def test_continue_lists_every_module_and_shows_a_shared_id_once(workspace):
     }
     assert rows[1]["essay_id"] == f"{MODULE}-2"
     assert "module" not in rows[1]
-    assert "sequence_id" not in rows[1]
-    assert rows[1]["sequence"] == 2
+    assert "version_id" not in rows[1]
+    assert rows[1]["version"] == 2
     assert rows[1]["stage"] == "open"
     assert rows[1]["roll_forward_ask"] is True
     assert "last_sequential_id" not in rows[1]
 
 
 def test_continue_and_health_follow_last_saved_not_the_highest_folder(workspace):
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-1"
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-2"
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
+    assert _confirm_new()["version_id"] == f"{MODULE}-2"
     ten = sequence_dir(MODULE, 10)
     ten.mkdir(parents=True)
     (ten / "state.json").write_text("{}\n", encoding="utf-8")
@@ -144,8 +144,8 @@ def test_continue_and_health_follow_last_saved_not_the_highest_folder(workspace)
     assert read_last_saved(MODULE) == 2
     row = essay_projects("continue")["rows"][0]
     assert row["essay_id"] == f"{MODULE}-2"
-    assert "sequence_id" not in row
-    assert row["sequence"] == 2
+    assert "version_id" not in row
+    assert row["version"] == 2
     assert row["stage"] == "research"
     assert row["last_sequential_id"] == f"{MODULE}-10"
     assert row["last_sequential"] == 10
@@ -153,13 +153,13 @@ def test_continue_and_health_follow_last_saved_not_the_highest_folder(workspace)
     assert pack_row["stage"] == "research"
     assert pack_row["essay_id"] == f"{MODULE}-2"
     assert "module" not in pack_row
-    assert "sequence_id" not in pack_row
+    assert "version_id" not in pack_row
 
     draft = essay_sequence_new(MODULE, "preview")
     assert draft["parent"] == f"{MODULE}-2"
-    assert draft["sequence_id"] == f"{MODULE}-11"
+    assert draft["version_id"] == f"{MODULE}-11"
     opened = essay_sequence_new(MODULE, "save")
-    assert opened["sequence_id"] == f"{MODULE}-11"
+    assert opened["version_id"] == f"{MODULE}-11"
     assert opened["parent"] == f"{MODULE}-2"
     child = json.loads((sequence_dir(MODULE, 11) / "state.json").read_text(encoding="utf-8"))
     assert child["branched_from"] == f"{MODULE}-2"
@@ -167,18 +167,18 @@ def test_continue_and_health_follow_last_saved_not_the_highest_folder(workspace)
 
 
 def test_corrupt_state_is_unreadable_on_continue_and_health(workspace):
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-1"
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
     (sequence_dir(MODULE, 1) / "state.json").write_text("{", encoding="utf-8")
     row = essay_projects("continue")["rows"][0]
     assert row["essay_id"] == f"{MODULE}-1"
-    assert "sequence_id" not in row
+    assert "version_id" not in row
     assert row["state"] == "unreadable"
     assert "stage" not in row
     assert "won't treat it as ready" in row["next"]
     pack_row = essay_health()["packs"][0]
     assert pack_row["state"] == "unreadable"
     assert pack_row["essay_id"] == f"{MODULE}-1"
-    assert "sequence_id" not in pack_row
+    assert "version_id" not in pack_row
     assert pack_row.get("stage") != "open"
 
 
@@ -197,7 +197,7 @@ def test_unknown_and_bare_module_codes_do_not_write_off_the_sequence_tree(worksp
     assert not (essay_dir(MODULE) / "state.json").exists()
     assert not (essay_dir(MODULE) / ".drafts").exists()
 
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-1"
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
     again = essay_research_summary(MODULE, TOPIC, "preview", [source(MODULE)])
     assert again["ok"] is False
     assert again["wrote"] is False
@@ -212,7 +212,7 @@ def test_unknown_and_bare_module_codes_do_not_write_off_the_sequence_tree(worksp
 
 
 def test_failed_clone_does_not_leave_a_folder_that_could_become_latest(workspace, monkeypatch):
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-1"
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
 
     def boom(*_args, **_kwargs):
         raise RuntimeError("disk stopped")
@@ -230,15 +230,15 @@ def test_failed_clone_does_not_leave_a_folder_that_could_become_latest(workspace
     assert read_last_saved(MODULE) == 1
     row = essay_projects("continue")["rows"][0]
     assert row["essay_id"] == f"{MODULE}-1"
-    assert "sequence_id" not in row
+    assert "version_id" not in row
     assert "last_sequential_id" not in row
 
 
 def test_clone_rewrites_docx_id_in_table_header_footer_textbox_and_core(workspace):
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-1"
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
     parent = sequence_dir(MODULE, 1) / "output" / f"{MODULE}-1.docx"
     _rich_docx(parent, f"{MODULE}-1", f"{MODULE}-10")
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-2"
+    assert _confirm_new()["version_id"] == f"{MODULE}-2"
     child = sequence_dir(MODULE, 2) / "output" / f"{MODULE}-2.docx"
     text = _visible_text(child)
     assert f"{MODULE}-10" in text
@@ -265,7 +265,7 @@ def test_clone_rewrites_docx_id_in_table_header_footer_textbox_and_core(workspac
 
 
 def test_intake_roll_forward_does_not_leave_the_parent_id_on_the_child_cover(workspace):
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-1"
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
     output = sequence_dir(MODULE, 1) / "output" / f"{MODULE}-1.docx"
     document = Document()
     document.add_paragraph("The port handles containers.")
@@ -289,7 +289,7 @@ def test_intake_roll_forward_does_not_leave_the_parent_id_on_the_child_cover(wor
     filed = essay_intake("draft.docx", "save", MODULE)
     assert filed["ok"] is True
     assert filed["essay_id"] == f"{MODULE}-2"
-    assert "sequence_id" not in filed
+    assert "version_id" not in filed
     child = sequence_dir(MODULE, 2) / "output" / f"{MODULE}-2.docx"
     opened = Document(str(child))
     assert opened.core_properties.title == f"{MODULE}-2"
@@ -310,7 +310,7 @@ def test_archived_module_kb1_notes_are_not_live_resume_targets(workspace):
     note = essay_dir(MODULE) / "kb1" / "ports.md"
     note.parent.mkdir(parents=True)
     note.write_text("A module note.\n", encoding="utf-8")
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-1"
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
     assert essay_health()["local_packs"] == [
         {"essay_id": MODULE, "name": f"Essay-writer/{MODULE}/kb1/ports.md"}
     ]

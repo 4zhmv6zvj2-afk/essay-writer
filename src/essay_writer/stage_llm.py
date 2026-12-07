@@ -198,7 +198,7 @@ def shared_stage_block(stage: str) -> str:
 def prompt_overlay(stage: str, genre: str | None = None) -> str:
     """The stage prompt. The checklist walk sits above the bullets."""
     if stage == "eqr":
-        from essay_writer.specialists.eqr import REVIEW_PROMPT
+        from essay_writer.specialists.reviewer import REVIEW_PROMPT
 
         return REVIEW_PROMPT
     if isinstance(genre, str) and genre not in {"essay", "report", "diary"}:
@@ -299,7 +299,7 @@ def all_stage_settings() -> dict[str, dict[str, Any]]:
 
 
 def stage_llm_note() -> str:
-    return text("front_office/briefing.md", "stage_llm_note")
+    return text("chat/briefing.md", "stage_llm_note")
 
 
 def first_draft_note() -> str:
@@ -320,7 +320,7 @@ def eqr_llm_note() -> str:
 
 
 def stage_tool_description() -> str:
-    return render_tokens(text("front_office/tools.md", "stage_tool"))
+    return render_tokens(text("chat/tools.md", "stage_tool"))
 
 
 def _stage_briefing_body(stage: str) -> str:
@@ -339,7 +339,7 @@ def _stage_briefing_body(stage: str) -> str:
 def stage_rules_briefing() -> str:
     """Writer briefing. Common rules once, then each stage's own rules."""
     chunks = [
-        text("front_office/briefing.md", "stage_rules_header"),
+        text("chat/briefing.md", "stage_rules_header"),
         CHECKLIST_WALK,
         PRECEDENCE,
         "Shared revisit for stages 3, 4a, 4b, and 5:\n" + SHARED_REVISIT,

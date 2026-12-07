@@ -12,7 +12,7 @@ from helpers import TOPIC, card_digest_for, open_sequence, recorded_marker_draft
 
 import essay_writer
 from essay_writer.assignment_gate import assignment_requirements
-from essay_writer.cite_fit import apply_body_cites
+from essay_writer.citation_limits import apply_body_cites
 from essay_writer.cite_open import page_printed_for_id
 from essay_writer.draft_record import (
     check_record_citations,
@@ -21,8 +21,8 @@ from essay_writer.draft_record import (
     record_from_pack,
 )
 from essay_writer.gates import evaluate_gates
-from essay_writer.invent import file_sha256
 from essay_writer.model_contract import StripReport
+from essay_writer.not_in_sources import file_sha256
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.specialists.writer import finish_first_draft
@@ -1017,14 +1017,14 @@ def test_first_draft_word_count_is_exact_for_markers_without_editing(workspace: 
 def test_leftover_helpers_and_duplicate_citation_patterns_removed() -> None:
     import inspect
 
-    from essay_writer import assignment_gate, cite_fit, draft_record, essay_cites, textutil
+    from essay_writer import assignment_gate, citation_limits, draft_record, sources_cited, textutil
 
     for name in ("_CITATIONS_COUNT", "_CITATIONS_EXCLUDE", "_exclude_citations_from_text"):
         assert not hasattr(assignment_gate, name), name
     for name in ("_attach", "_shared_short_form", "_plan", "_SENTENCE", "fit_essay_cites"):
-        assert not hasattr(essay_cites, name), name
+        assert not hasattr(sources_cited, name), name
     for name in ("_subject_hole", "_PREP_BEFORE_NAME", "strip_withheld", "strip_token"):
-        assert not hasattr(cite_fit, name), name
+        assert not hasattr(citation_limits, name), name
     assert not hasattr(textutil, "brief_file_word_rules")
     assert not hasattr(draft_record, "_prepared_short_pool")
     assert list(inspect.signature(draft_record.render_marker_text).parameters) == [

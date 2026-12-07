@@ -72,7 +72,7 @@ def test_server_instructions_offer_the_typed_fallback():
         / "src"
         / "essay_writer"
         / "prompts"
-        / "front_office"
+        / "chat"
         / "briefing.md"
     ).read_text(encoding="utf-8")
     delete = next(

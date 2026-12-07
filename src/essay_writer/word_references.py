@@ -275,7 +275,7 @@ def usable_word_reference_lines(
         if isinstance(raw, str):
             ident = raw
     if ident:
-        from essay_writer.citation_list import stored_reference_lines
+        from essay_writer.saved_sources import stored_reference_lines
 
         stored = stored_reference_lines(ident, sources, pack)
         if stored is not None:
@@ -297,7 +297,7 @@ def without_withheld_reference_lines(
     changed. A rejected surname counts on its own, so a saved reference list
     that a snapshot restore brought back does not print that paper again.
     """
-    from essay_writer.cite_fit import load_record, rejected_names
+    from essay_writer.citation_limits import load_record, rejected_names
 
     record = load_record(essay_id)
     withheld = [
@@ -436,7 +436,7 @@ def token_is_covered(token: str, lines: list[str], essay_id: str | None = None) 
     matches. When the list has not been written, the lines are read directly.
     """
     if isinstance(essay_id, str) and essay_id.strip():
-        from essay_writer.citation_list import (
+        from essay_writer.saved_sources import (
             list_written,
             match_token,
             reference_entries_for_token,
@@ -472,7 +472,7 @@ def _short_id_source(
 
     ident = essay_id.strip() if isinstance(essay_id, str) else ""
     if ident:
-        from essay_writer.citation_list import entry_for_short_id, list_written
+        from essay_writer.saved_sources import entry_for_short_id, list_written
 
         if list_written(ident):
             hit = entry_for_short_id(ident, short_id)
@@ -483,7 +483,7 @@ def _short_id_source(
                 found = source_by_short_id(short_id, dicts)
                 if found is not None:
                     return dict(found)
-            from essay_writer.citation_list import load_citation_list
+            from essay_writer.saved_sources import load_citation_list
 
             entries = [
                 item
@@ -553,7 +553,7 @@ def _short_id_is_covered(
     cleaned_lines = [line.strip() for line in lines if isinstance(line, str) and line.strip()]
     if not cleaned_lines:
         if isinstance(essay_id, str) and essay_id.strip():
-            from essay_writer.citation_list import list_written
+            from essay_writer.saved_sources import list_written
 
             return list_written(essay_id) and bool(stored_ref)
         return False

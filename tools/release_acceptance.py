@@ -438,7 +438,7 @@ def check_bundle_and_wipe(workspace: Path) -> None:
 
 
 def check_upgrade(fixtures: Path) -> None:
-    from essay_writer.stage_note import _note_look
+    from essay_writer.stage_notes import _note_look
     from essay_writer.stage_state import load_pointer
     from essay_writer.state import load_state
 
@@ -464,7 +464,7 @@ def probe_main(version: str, fixtures: Path, workspace: Path) -> int:
     # Probe imports are deferred so the outer stdlib path never needs them.
     from essay_writer.build_status import reset_status
     from essay_writer.paths import workspace_root_lock
-    from essay_writer.stage_note import _note_look
+    from essay_writer.stage_notes import _note_look
     from essay_writer.stage_state import load_pointer
     from essay_writer.state import load_state
 

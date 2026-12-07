@@ -13,14 +13,15 @@ from mcp.server.mcpserver import MCPServer
 
 from essay_writer import __version__
 from essay_writer import setup as essay_setup_mod
+from essay_writer.copy import essay_shelf_get, essay_shelf_put
 from essay_writer.debug_log import essay_debug_export, essay_debug_wipe, support_bundle, traced
-from essay_writer.doors import DOORS
-from essay_writer.free_alt import essay_download_leftovers
+from essay_writer.files import essay_originals
+from essay_writer.free_copies import essay_download_leftovers
 from essay_writer.gates import essay_gates
 from essay_writer.health import essay_health
+from essay_writer.instructions import seat_reading
 from essay_writer.intake import essay_intake, essay_unassigned_collect
 from essay_writer.operator_event import debug_tail
-from essay_writer.originals import essay_originals
 from essay_writer.pack_backup import essay_pack_restore
 from essay_writer.projects import (
     essay_project_archive,
@@ -32,15 +33,13 @@ from essay_writer.projects import (
 from essay_writer.prompt_loader import render_tokens, text
 from essay_writer.review import REVIEW_INSTRUCTIONS
 from essay_writer.revise import essay_revise
-from essay_writer.seats import seat_reading
 from essay_writer.setup import essay_setup, mid_office, setup_prompt
-from essay_writer.shelf import essay_shelf_get, essay_shelf_put
-from essay_writer.specialists.eqr import essay_review
 from essay_writer.specialists.researcher import (
     essay_dig,
     essay_research_full,
     essay_research_summary,
 )
+from essay_writer.specialists.reviewer import essay_review
 from essay_writer.specialists.writer import essay_pack_render_word
 from essay_writer.stage_llm import (
     eqr_llm_note,
@@ -50,9 +49,10 @@ from essay_writer.stage_llm import (
     stage_settings,
 )
 from essay_writer.stage_run import essay_stage
+from essay_writer.tools import DOORS
 from essay_writer.validate import essay_pack_validate
 
-INSTRUCTIONS = render_tokens(text("front_office/briefing.md", "server"))
+INSTRUCTIONS = render_tokens(text("chat/briefing.md", "server"))
 INSTRUCTIONS = (
     INSTRUCTIONS.strip()
     + "\n\n"
@@ -352,7 +352,7 @@ def main(argv: list[str] | None = None) -> None:
     if args[:1] == ["--stage-launch"]:
         if len(args) != 2:
             raise SystemExit("usage: essay-writer --stage-launch STAGE")
-        from essay_writer.build_office import stage_launch
+        from essay_writer.stage_command import stage_launch
 
         try:
             payload = stage_launch(args[1])
@@ -364,7 +364,7 @@ def main(argv: list[str] | None = None) -> None:
     if args[:1] == ["--cursor-stage-launch"]:
         if len(args) != 2:
             raise SystemExit("usage: essay-writer --cursor-stage-launch STAGE")
-        from essay_writer.cursor_office import cursor_stage_launch
+        from essay_writer.stage_start import cursor_stage_launch
 
         try:
             payload = cursor_stage_launch(args[1])
@@ -376,7 +376,7 @@ def main(argv: list[str] | None = None) -> None:
     if args[:1] == ["--read-photo"]:
         if len(args) != 2:
             raise SystemExit("usage: essay-writer --read-photo PATH")
-        from essay_writer.build_office import photo_vision
+        from essay_writer.stage_command import photo_vision
 
         payload = photo_vision(Path(args[1]))
         json.dump(payload, sys.stdout, indent=2)

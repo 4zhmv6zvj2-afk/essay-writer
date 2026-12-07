@@ -1,8 +1,8 @@
 """Layer 5. Stages call Grok Bot and Researcher. There is not a second dig."""
 
 from essay_writer.build_status import HEARTBEAT_SECONDS
-from essay_writer.dig import consensus_status, essay_dig
 from essay_writer.health import consensus_status as health_status
+from essay_writer.search import consensus_status, essay_dig
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.grok_bot import confirm_line, sequence_delete_speech
@@ -11,7 +11,7 @@ from essay_writer.specialists.researcher import (
     deliver_bibliography,
     deliver_saved_sources,
 )
-from essay_writer.spine import advances_without_confirm, stage_uses_confirm_card
+from essay_writer.stage_list import advances_without_confirm, stage_uses_confirm_card
 
 
 def test_stage_save_speech_comes_from_grok_bot():

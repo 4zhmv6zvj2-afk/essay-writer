@@ -18,10 +18,10 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.dig import essay_dig
 from essay_writer.downloads import run_downloads
+from essay_writer.essay_draft import ship_4a
 from essay_writer.research import essay_research_summary
-from essay_writer.research_packs import ship_4a
+from essay_writer.search import essay_dig
 from essay_writer.server import HANDLERS
 from essay_writer.shells import cursor_shell, front_office, front_office_call
 
@@ -268,7 +268,7 @@ def test_ship_4a_and_dig_confirm_return_a_chat_links_card(workspace, monkeypatch
             return 200, "application/pdf", PDF
         return 200, "text/html", HTML
 
-    monkeypatch.setattr("essay_writer.dig._get_json", fake_json)
+    monkeypatch.setattr("essay_writer.search._get_json", fake_json)
     monkeypatch.setattr("essay_writer.downloads.fetch_url", fake_fetch)
     dig_seq = open_sequence()
     confirm_download_words(dig_seq, "HTML only Real PDF")

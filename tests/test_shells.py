@@ -7,7 +7,6 @@ import re
 import pytest
 
 from essay_writer import tools as tool_catalogue
-from essay_writer.doors import DOORS
 from essay_writer.first_run import (
     install_uploaded_copy,
     package_root,
@@ -31,6 +30,7 @@ from essay_writer.shells import (
     mcp_entry,
     mount_handler,
 )
+from essay_writer.tools import DOORS
 
 
 def test_both_shells_hold_the_writer_handlers():
@@ -205,6 +205,6 @@ def test_bot_sheet_names_only_writer_doors():
 
 def test_shells_module_does_not_keep_a_second_dig():
     shells = (package_root() / "src" / "essay_writer" / "shells.py").read_text(encoding="utf-8")
-    assert "essay_writer.dig" not in shells
+    assert "essay_writer.search" not in shells
     assert "consensus_status" not in shells
     assert "ESSAY_WRITER_CONSENSUS" not in shells

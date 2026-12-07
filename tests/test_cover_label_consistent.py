@@ -17,14 +17,14 @@ from essay_writer.brief_contract import (
     pack_with_registration,
     remember_registration,
 )
-from essay_writer.build_office import assignment_requirements as build_requirements
-from essay_writer.cursor_office import assignment_requirements as cursor_requirements
 from essay_writer.diary import (
     cover_label_kept,
     scrub_title_page_labels,
     title_page_spec,
 )
 from essay_writer.paths import essay_dir
+from essay_writer.stage_command import assignment_requirements as build_requirements
+from essay_writer.stage_start import assignment_requirements as cursor_requirements
 from essay_writer.word import cover_lines
 
 MODULE = "RPT5001AA"

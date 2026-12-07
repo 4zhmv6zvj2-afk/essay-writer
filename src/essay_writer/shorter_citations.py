@@ -93,7 +93,7 @@ def parse_limit(text: str | None) -> int | None:
 
 
 def _pairs(sentence: str) -> list[str]:
-    from essay_writer.cite_fit import cited_pairs
+    from essay_writer.citation_limits import cited_pairs
     from essay_writer.writer_markers import marker_ids
 
     ids = marker_ids(sentence)

@@ -5,10 +5,10 @@ The acceptance label for each case is in the docstring.
 
 from __future__ import annotations
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.prompt_loader import bullets, sections
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_start import cursor_stage_launch
 
 TOOL_DRAFTS = "The tool drafts."
 STUDENT_DIRECTS = "The student directs and confirms."
@@ -51,6 +51,6 @@ def test_case_2():
     assert voice["content_check"] in stage_settings("5")["rules"]
     assert voice["phrasebank_pointer"] in stage_settings("5")["rules"]
     assert voice["edit_recheck"] in stage_settings("8")["rules"]
-    read_list = sections("front_office/chat.md")["stage6_read_list"]
+    read_list = sections("chat/chat.md")["stage6_read_list"]
     assert read_list.startswith("Read the draft and edit it yourself.")
     assert "show the short read list once, then stop" in stage_settings("6")["rules"]

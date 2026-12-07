@@ -38,10 +38,10 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-from essay_writer.canon import file_sha256
-from essay_writer.citation_list import attach_note, load_citation_list, receive_sources
-from essay_writer.invent import gather_source
+from essay_writer.fingerprint import file_sha256
+from essay_writer.not_in_sources import gather_source
 from essay_writer.paths import relative, work_dir, workspace_root
+from essay_writer.saved_sources import attach_note, load_citation_list, receive_sources
 from essay_writer.sources import stored_authors
 from essay_writer.state import load_state, save_state
 

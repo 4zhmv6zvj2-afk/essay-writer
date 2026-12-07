@@ -19,8 +19,8 @@ from typing import Any
 from essay_writer import known_paths as essay_known_paths
 from essay_writer import paths as essay_paths
 from essay_writer.confirm import (
-    CONFIRM,
-    DRAFT,
+    PREVIEW,
+    SAVE,
     confirm_ready,
     phase_refusal,
     refuse,
@@ -506,7 +506,7 @@ def essay_setup(
     paid, plan_error = parse_consensus_plan(consensus_plan)
     if plan_error:
         return refuse("setup", plan_error, wrote=False)
-    if key and paid is None and step == CONFIRM:
+    if key and paid is None and step == SAVE:
         return refuse(
             "setup",
             "Say whether the Consensus plan is Free or Pro before the key is saved. "
@@ -537,7 +537,7 @@ def essay_setup(
         if not present
     ]
     acked = acknowledge_skipped_searches is True
-    if warning and step == CONFIRM and not acked:
+    if warning and step == SAVE and not acked:
         return refuse(
             "setup",
             "Skip is not saved until the warning is confirmed. Nothing was written.",
@@ -592,8 +592,8 @@ def essay_setup(
         body["skipped_searches"] = skipped
     if key and paid is None:
         body["needs_consensus_plan"] = True
-    from essay_writer.dig import consensus_api_key as stored_consensus_key
-    from essay_writer.dig import consensus_paid_flag, consensus_status_for
+    from essay_writer.search import consensus_api_key as stored_consensus_key
+    from essay_writer.search import consensus_paid_flag, consensus_status_for
 
     # The preview follows what essay.search will use, including an environment key.
     # The stored-or-passed check above decides what setup warns about and records.
@@ -605,7 +605,7 @@ def essay_setup(
         "remind": preview["remind"],
         "paid": paid if paid else consensus_paid_flag(),
     }
-    if step == DRAFT:
+    if step == PREVIEW:
         body["digest"] = save_draft("setup", TOOL, payload, fingerprint)
         if preview["enabled"]:
             consensus_line = " Consensus is on for essay.search."
@@ -628,7 +628,7 @@ def essay_setup(
         return speak(body)
     ready = confirm_ready("setup", TOOL, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["step"] = CONFIRM
+        ready["step"] = SAVE
         ready["wrote"] = False
         return ready
 

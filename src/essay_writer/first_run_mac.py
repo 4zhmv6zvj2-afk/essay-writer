@@ -458,7 +458,7 @@ def ensure_sequence_mac_folder(essay_id: str) -> dict[str, Any]:
 def _mac_copy_folder(source: Path, mac_dir: Path | None) -> Path | None:
     if mac_dir is not None:
         return Path(mac_dir).expanduser()
-    from essay_writer.build_office import essay_id_from_deliverable_path
+    from essay_writer.stage_command import essay_id_from_deliverable_path
 
     essay_id = essay_id_from_deliverable_path(source)
     if essay_id:
@@ -476,7 +476,7 @@ def mac_deliverables_record(essay_id: str) -> Path:
 
 def remember_mac_deliverable(source: Path, target: Path) -> None:
     """Store one copied Word or zip path on the sequence it came from."""
-    from essay_writer.build_office import essay_id_from_deliverable_path
+    from essay_writer.stage_command import essay_id_from_deliverable_path
 
     essay_id = essay_id_from_deliverable_path(source)
     if not essay_id or target.suffix.lower() not in DELIVERABLE_SUFFIXES:
@@ -657,7 +657,7 @@ def copy_deliverable_to_mac(source: Path, *, mac_dir: Path | None = None) -> dic
 
 def _app_generated_deliverable(path: Path) -> bool:
     """True when the product wrote this path for a sequence."""
-    from essay_writer.build_office import essay_id_from_deliverable_path
+    from essay_writer.stage_command import essay_id_from_deliverable_path
 
     try:
         return essay_id_from_deliverable_path(path) is not None
