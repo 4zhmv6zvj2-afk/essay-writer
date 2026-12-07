@@ -1,6 +1,6 @@
 """User-facing place for a Word file.
 
-Student chat says Grok Bot chat delivery, or a folder the student already
+Student chat says the chat, or a folder the student already
 named. Volume, internal, and ~/ paths are not said. Stage 6 uses this
 same place. A missing or renamed draft is a question, not a guess.
 """
@@ -11,7 +11,7 @@ from pathlib import Path
 
 from essay_writer.paths import _refuse_internal_volume, module_code, student_chat_path, work_dir
 
-CHAT_PLACE = "Grok Bot chat delivery"
+CHAT_PLACE = "the chat"
 NAMED_PLACE = "a folder the student already named"
 # Annotated bibliography writes these beside the essay. They are not master-copy choices.
 BIBLIOGRAPHY_DOCX = frozenset({"annotation.docx", "download-list.docx"})

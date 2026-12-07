@@ -230,7 +230,7 @@ def test_mid_office_shell_is_persisted_and_not_an_env_flag(tmp_path, monkeypatch
     assert "agent login" not in writer
     assert "Cursor does not own this chat" in reviewer
     assert "Grok Build" not in reviewer
-    assert "Grok Bot" in reviewer
+    assert "Essay Bot" in reviewer
     assert "grok --version" not in reviewer
 
     record.write_text(

@@ -91,7 +91,7 @@ def test_user_facing_place_and_stage6_master(workspace):
     spoken = say(f"The place is {CHAT_PLACE}.")
     assert CHAT_PLACE in spoken
     assert "ResearchDrive" not in spoken
-    assert CHECKLIST_WALK.index("never shows") < CHECKLIST_WALK.index(CHAT_PLACE)
+    assert CHECKLIST_WALK.index("never shows") < CHECKLIST_WALK.index(f"the place is {CHAT_PLACE}")
     overlay = stage_settings("6")["prompt_overlay"]
     assert "first read uses chat delivery, or a folder the student already named" in overlay
     assert CHAT_PLACE in overlay
@@ -252,7 +252,7 @@ def test_stage7_asks_then_edits_and_lists_every_claim(workspace):
     assert overlay.index("asks questions and edits from the student's answers") < overlay.index(
         "delta lists every sentence"
     )
-    assert "Grok Bot reads the stage 6 draft" in rules
+    assert "Essay Bot reads the stage 6 draft" in rules
     assert "Cursor does heavy file work only" in rules
     assert "invent-forbid" not in ("\n".join(CHECKLISTS["7"])).casefold()
     only_gloss = claim_delta("GHG means greenhouse gases.", "GHG means greenhouse gas.")

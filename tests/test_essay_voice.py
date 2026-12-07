@@ -248,7 +248,7 @@ def _assert_friend_sources() -> None:
     assert "open client" in server
     module = _read(REPO / "src" / "essay_writer" / "specialists" / "grok_bot.py")
     doc = module.split('"""', 2)[1]
-    assert doc.startswith("Grok Bot. Helpful friend.")
+    assert doc.startswith("Essay Bot. Helpful friend.")
     assert "private banking" not in doc.casefold()
     assert "relationship manager" not in doc.casefold()
     assert "client" not in doc.casefold()

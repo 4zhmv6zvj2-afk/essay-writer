@@ -1,4 +1,4 @@
-"""Grok Bot. Helpful friend.
+"""Essay Bot. Helpful friend.
 
 One student-facing personality, whichever stage is calling. The confirm
 ledger stays in essay_writer.confirm. confirm_gate runs before a stage save.

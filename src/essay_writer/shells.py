@@ -1,11 +1,11 @@
-"""One core product. Cursor and Grok Bot are shells.
+"""One core product. Cursor and Essay Bot are shells.
 
 Door functions live in this package. The writer seat mounts them once, from
 essay_writer.server.HANDLERS. A shell runs the local essay-writer command
 taken from placeholders/mcp.config.json. It does not keep a second copy of
 a door, and it does not point at a hosted MCP URL.
 
-Grok Bot is the front office: it says the door reply. Cursor is the other
+Essay Bot is the front office: it says the door reply. Cursor is the other
 shell: it attaches the same handlers. Grok Build remains the mid-office file
 host beside Cursor (essay_writer.stage_command). This module does not replace
 that host and does not carry a second stage table.
@@ -101,7 +101,7 @@ def bot_share_document(servers: dict[str, Any]) -> dict[str, Any]:
 
 
 def front_office() -> dict[str, Any]:
-    """Grok Bot shell. It speaks. The functions are the writer handlers."""
+    """Essay Bot shell. It speaks. The functions are the writer handlers."""
     from essay_writer.server import INSTRUCTIONS
 
     return {
@@ -115,7 +115,7 @@ def front_office() -> dict[str, Any]:
 
 
 def cursor_shell() -> dict[str, Any]:
-    """Cursor shell. Same handlers and the same local command as Grok Bot.
+    """Cursor shell. Same handlers and the same local command as Essay Bot.
 
     Stage model and reasoning are cursor_stage_launch, not a second table.
     """

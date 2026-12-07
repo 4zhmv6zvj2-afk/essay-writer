@@ -28,6 +28,7 @@ from essay_writer import (
     stage_run,
     student_voice,
     tools,
+    user_place,
     word,
     writing_basics,
 )
@@ -612,3 +613,60 @@ def test_code_names_docstrings_setup_blocks_and_test_names() -> None:
                 if bad_test_pat.search(node.name):
                     bad_names.append(f"{path.name}:{node.name}")
     assert not bad_names, bad_names[:15]
+
+
+def test_essay_bot_name_and_student_chat_words() -> None:
+    """Chat product is Essay Bot; spoken student place is the chat; Documents/Essay Bot stays intact."""
+    assert "You are Essay Bot." in server.INSTRUCTIONS
+    assert "When you speak to the student, say the chat." in server.INSTRUCTIONS
+    assert "You are Grok Bot" not in server.INSTRUCTIONS
+    assert "Essay Bot says these replies." in server.INSTRUCTIONS
+    assert "the essay workspace only" in server.INSTRUCTIONS
+    assert "Grok Bot workspace only" not in server.INSTRUCTIONS
+    assert "where grokbot" in server.INSTRUCTIONS
+
+    assert user_place.CHAT_PLACE == "the chat"
+    assert user_place.chat_place(None) == "the chat"
+    assert student_voice._CHAT_PLACE == "the chat"
+
+    stage6_overlay = stage_llm.stage_settings("6")["prompt_overlay"]
+    assert (
+        "In the chat, the place is the chat, or a folder the student already named."
+        in stage6_overlay
+    )
+    assert "Grok Bot chat delivery" not in stage6_overlay
+    assert "Essay Bot reads the stage 6 draft" in stage_llm.stage_settings("7")["rules"]
+    assert "Essay Bot may relay your verdict to the user." in review.REVIEW_INSTRUCTIONS
+
+    assert "Grok Bot" not in student_voice.for_word("Grok Bot and Essay Bot wrote this.")
+    assert "Essay Bot" not in student_voice.for_word("Grok Bot and Essay Bot wrote this.")
+    assert "Grok Bot" not in student_voice.strip_word_labels("Grok Bot and Essay Bot wrote this.")
+    assert "Essay Bot" not in student_voice.strip_word_labels("Grok Bot and Essay Bot wrote this.")
+
+    kept_path = "Documents/Essay Bot/MOD1004AA/MOD1004AA-1/final.docx"
+    filtered_word = student_voice.for_word(f"Saved to {kept_path} by Essay Bot.")
+    assert filtered_word == f"Saved to {kept_path} by."
+    filtered_note = student_voice.strip_word_labels("Saved to Documents/Essay Bot by Essay Bot.")
+    assert "Documents/Essay Bot" in filtered_note
+    assert filtered_note.count("Essay Bot") == 1
+    filtered_surface = student_voice.prose_for_surface(
+        '"Essay Bot" saved to Documents/Essay Bot/final.docx.',
+        "word",
+    )
+    assert "Documents/Essay Bot/final.docx" in filtered_surface
+    assert filtered_surface.count("Essay Bot") == 1
+
+    assert shells.SHELLS == ("cursor", "grok_bot")
+    assert shells.front_office()["shell"] == "grok_bot"
+    specialist_doc = ""
+    for path in sorted(PACKAGE.rglob("*.py")):
+        if path.relative_to(PACKAGE).as_posix() == "specialists/grok_bot.py":
+            specialist_doc = ast.get_docstring(ast.parse(path.read_text(encoding="utf-8"))) or ""
+            break
+    assert specialist_doc.startswith("Essay Bot. Helpful friend.")
+
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    assert "Essay Bot" in readme
+    assert "Grok Bot computer" in readme
+    assert "your Grok Bot" in readme
+    assert "this Grok Bot" in readme

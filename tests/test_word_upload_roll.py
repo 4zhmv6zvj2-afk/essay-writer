@@ -431,7 +431,7 @@ def test_stage_six_copy_matches_roll_forward():
     text = INSTRUCTIONS
     assert "no saved research trail" in text
     assert "dig" in text
-    assert "Grok Bot says these replies" in text
+    assert "Essay Bot says these replies" in text
     assert "does not own the chat" in text
 
 

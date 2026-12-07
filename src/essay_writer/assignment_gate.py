@@ -1,4 +1,4 @@
-"""Conditional assignment requirements. Shared by Grok Bot, Writer, and independent review.
+"""Conditional assignment requirements. Shared by Essay Bot, Writer, and independent review.
 
 No mark scheme and no brief: daily-use essay or report. The gate does not block
 and does not invent a mark scheme, a question, a format, or a band.

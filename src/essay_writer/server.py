@@ -403,7 +403,7 @@ def tool_names() -> list[str]:
 
 
 def call_local(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    """In-process call. Grok Bot and Cursor use this same handler map."""
+    """In-process call. Essay Bot and Cursor use this same handler map."""
     from essay_writer.shells import front_office_call
 
     return front_office_call(name, arguments)
