@@ -385,9 +385,8 @@ def test_build_covered_both_shells_share_the_write_and_the_log(workspace, monkey
     save_state(seq, state)
 
     def forbid(*_args, **_kwargs):
-        raise AssertionError("stage 10 must neither call build_finished_word nor shutil.copy2")
+        raise AssertionError("stage 10 must not call shutil.copy2")
 
-    monkeypatch.setattr(late_chain, "build_finished_word", forbid)
     monkeypatch.setattr("shutil.copy2", forbid)
     result = late_chain.write_stage10(seq)
     assert result["ok"] is True, result

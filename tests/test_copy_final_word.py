@@ -236,10 +236,13 @@ def _store_pack(seq: str, body: dict, *, research_sources: list | None = None) -
     save_state(seq, state)
 
 
-def test_build_finished_word_stays_intact_and_stage10_delivers_via_copy_final_word(
+def test_stage10_has_no_rebuild_and_delivers_via_copy_final_word(
     workspace, monkeypatch, tmp_path
 ) -> None:
     from essay_writer import word
+
+    assert not hasattr(late_chain, "_".join(("build", "finished", "word")))
+    assert not hasattr(late_chain, "_".join(("", "saved", "draft", "lines", "for", "write")))
 
     seen: list[Path] = []
     real_write_docx = word.write_docx
@@ -248,14 +251,10 @@ def test_build_finished_word_stays_intact_and_stage10_delivers_via_copy_final_wo
         seen.append(path)
         return real_write_docx(essay_id, draft, report, path, **kwargs)
 
-    monkeypatch.setattr(word, "write_docx", spy_write_docx)
     _brief()
     seq = open_sequence()
     draft_pack = with_word_references(_base_pack(seq, f"{CONSTITUTION} One corridor moved [@S1]."))
     prepared, report = word_manifest(seq, draft_pack, product_log=False)
-    built_path = tmp_path / "built.docx"
-    late_chain.build_finished_word(seq, prepared, report, built_path)
-    assert seen == [built_path]
 
     source = work_dir(seq) / "output" / f"{seq}.docx"
     real_write_docx(seq, prepared, report, source)
@@ -271,17 +270,14 @@ def test_build_finished_word_stays_intact_and_stage10_delivers_via_copy_final_wo
         copied_calls.append((essay_id, Path(src)))
         return real_copy(essay_id, src, **kwargs)
 
-    monkeypatch.setattr(
-        late_chain,
-        "build_finished_word",
-        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("build_finished_word called")),
-    )
+    monkeypatch.setattr(word, "write_docx", spy_write_docx)
     monkeypatch.setattr(late_chain, "copy_final_word", spy_copy)
     _store_pack(seq, draft_pack, research_sources=[marker_source()])
     result = late_chain.write_stage10(seq)
     assert result["ok"] is True, result
     assert result["sequence_written"] is True
     assert result["copied"] is True
+    assert seen == []
     assert copied_calls == [(seq, source)]
     assert source.read_bytes() == original_bytes
     assert _sequence_final(seq).read_bytes() == original_bytes
@@ -296,6 +292,7 @@ def test_build_finished_word_stays_intact_and_stage10_delivers_via_copy_final_wo
         "10",
     )
     assert reply["ok"] is True, reply
+    assert seen == []
     assert copied_calls == [(seq, source)]
 
 
@@ -305,11 +302,6 @@ def test_stage10_failed_checks_leave_existing_word_unchanged_and_skip_copy(
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
     _brief()
-    monkeypatch.setattr(
-        late_chain,
-        "build_finished_word",
-        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("build_finished_word called")),
-    )
     monkeypatch.setattr(
         late_chain,
         "copy_final_word",

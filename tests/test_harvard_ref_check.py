@@ -17,7 +17,7 @@ from pathlib import Path
 from docx import Document
 from helpers import open_sequence, picked, plant_review_word_hash, write_upload
 
-from essay_writer import harvard_ref_check, late_chain
+from essay_writer import harvard_ref_check
 from essay_writer.brief_contract import remember_registration
 from essay_writer.harvard_ref_check import (
     HANDBOOK_NAME,
@@ -242,16 +242,9 @@ def test_essay_ref_ctl_a1_writer_checks_before_stage10_done(workspace, monkeypat
 
     good_word = _plant_word(seq, _pack(seq, references_markdown=None))
     good_before = good_word.read_bytes()
-    build_calls: list[str] = []
-    monkeypatch.setattr(
-        late_chain,
-        "build_finished_word",
-        lambda *_args, **_kwargs: build_calls.append("called"),
-    )
     final = write_stage10(seq)
     assert final["ok"] is True, final
     assert final.get("sequence_written") is True
-    assert build_calls == []
     assert good_word.read_bytes() == good_before
     assert final["harvard_references"]["checked"] is True
     assert final["harvard_references"]["ok"] is True

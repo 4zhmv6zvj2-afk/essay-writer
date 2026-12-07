@@ -2473,11 +2473,11 @@ def _render_stage10_before_close(
     pointer: Pointer,
     card_digest: str | None,
 ) -> dict[str, object] | None:
-    """Write the graded sequence file before the progress record can close.
+    """Check and copy the reviewed Word file before the progress record can close.
 
-    A missing registration number or an empty footer keeps the Confirm card
-    and leaves the sequence closed flag false. The tracking note is not
-    recorded as final.
+    A missing file, a failed check, or a review-hash mismatch keeps the
+    Confirm card and leaves the sequence closed flag false. The tracking note
+    is not recorded as final.
     """
     from essay_writer.late_chain import write_stage10
 
@@ -2564,7 +2564,7 @@ def _commit_with_next_card(
 
     The next stage's Confirm card is not assigned on this path. A missing card
     does not roll the save back. Both waiting fields are cleared. Stage 10
-    still writes the sequence file before the progress record can close. Stage 5 and
+    copies the reviewed Word file before the progress record can close. Stage 5 and
     the last stage name an advance with no card.
     """
     if stage == "10":

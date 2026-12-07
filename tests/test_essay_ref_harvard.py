@@ -24,7 +24,7 @@ from helpers import (
     source as sample_source,
 )
 
-from essay_writer import late_chain, word
+from essay_writer import word
 from essay_writer.cite_open import apply_opened_citation
 from essay_writer.late_chain import write_stage10
 from essay_writer.not_in_sources import gather_source
@@ -438,13 +438,6 @@ def test_build_covered_cursor_and_build_share_write_docx(workspace, monkeypatch)
 
     before = seq_path.read_bytes()
     plant_review_word_hash(seq, seq_path)
-    monkeypatch.setattr(
-        late_chain,
-        "build_finished_word",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            AssertionError("stage 10 must not call build_finished_word")
-        ),
-    )
     delivered = write_stage10(seq)
     assert delivered["ok"] is True, delivered
     assert seq_path.read_bytes() == before

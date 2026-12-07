@@ -16,7 +16,6 @@ from helpers import (
     with_word_references,
 )
 
-from essay_writer import late_chain
 from essay_writer.assignment_gate import read_assignment
 from essay_writer.brief_contract import (
     MAPPED_TYPE_OVERLAY,
@@ -355,9 +354,8 @@ def test_build_covered_cursor_and_grok_share_the_word_path(workspace, monkeypatc
     save_state(seq, state)
 
     def forbid(*_args, **_kwargs):
-        raise AssertionError("stage 10 must neither call build_finished_word nor shutil.copy2")
+        raise AssertionError("stage 10 must not call shutil.copy2")
 
-    monkeypatch.setattr(late_chain, "build_finished_word", forbid)
     monkeypatch.setattr("shutil.copy2", forbid)
     written = write_stage10(seq)
     assert written["ok"] is True, written
