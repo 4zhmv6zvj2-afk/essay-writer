@@ -67,7 +67,7 @@ def waiting_confirm_card(body: dict[str, Any]) -> bool:
     card = body.get("card")
     if not isinstance(card, dict) or card.get("kind") != "confirm":
         return False
-    digest = body.get("cardDigest") or card.get("digest")
+    digest = body.get("previewFingerprint") or card.get("digest")
     return isinstance(digest, str) and len(digest) == 64
 
 

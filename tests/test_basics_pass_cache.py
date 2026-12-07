@@ -38,7 +38,7 @@ def test_ac1_draft_missing_basics_seeds_instead_of_refuse(workspace):
     _brief(f"Genre: report\nQuestion: {QUESTION}\n")
     seq = open_sequence()
     lines = basics_pass_lines(seq)
-    buried = essay_stage(seq, "1", "draft", DUMP)
+    buried = essay_stage(seq, "1", "preview", DUMP)
     assert buried["ok"] is True, buried
     assert buried.get("basics_seeded") is True
     assert buried["basics_pass"] == list(lines)
@@ -52,7 +52,7 @@ def test_ac1_draft_missing_basics_seeds_instead_of_refuse(workspace):
             f"Question: {QUESTION}",
         )
     )
-    refused = essay_stage(seq, "1", "draft", wrong)
+    refused = essay_stage(seq, "1", "preview", wrong)
     assert refused["ok"] is False
     assert refused["refused"] == "basics-pass"
     assert refused.get("basics_seeded") is not True
@@ -63,30 +63,30 @@ def test_ac2_approved_look_cached_and_reused(workspace):
     _brief(f"Genre: report\nQuestion: {QUESTION}\n")
     seq = open_sequence()
     look = _opened(seq) + "\nStage one plan notes."
-    draft = essay_stage(seq, "1", "draft", look)
+    draft = essay_stage(seq, "1", "preview", look)
     assert draft["ok"] is True, draft
-    saved = essay_stage(seq, "1", "confirm", look, **picked(draft))
+    saved = essay_stage(seq, "1", "save", look, **picked(draft))
     assert saved["stored"] is True, saved
     assert cached_approved_look(seq) == look
     assert load_state(seq).get("approved_look") == look
 
     for stage in ("2", "3"):
         stage_look = look + f"\nThis sentence belongs to stage {stage}."
-        kept = essay_stage(seq, stage, "draft", stage_look)
+        kept = essay_stage(seq, stage, "preview", stage_look)
         assert kept["ok"] is True, kept
-        essay_stage(seq, stage, "confirm", stage_look, **picked(kept))
+        essay_stage(seq, stage, "save", stage_look, **picked(kept))
 
     plant_gathered_source(seq)
     for stage in ("4a", "4b"):
         stage_look = look + f"\nThis sentence belongs to stage {stage}."
-        kept = essay_stage(seq, stage, "draft", stage_look)
+        kept = essay_stage(seq, stage, "preview", stage_look)
         assert kept["ok"] is True, kept
-        essay_stage(seq, stage, "confirm", stage_look, **picked(kept))
+        essay_stage(seq, stage, "save", stage_look, **picked(kept))
 
-    stage5 = essay_stage(seq, "5", "draft", look)
+    stage5 = essay_stage(seq, "5", "preview", look)
     assert stage5["stored"] is True, stage5
 
-    empty_tail = essay_stage(seq, "6", "draft", DUMP)
+    empty_tail = essay_stage(seq, "6", "preview", DUMP)
     assert empty_tail["ok"] is True, empty_tail
     assert empty_tail.get("basics_seeded") is True
     assert _opening_look(seq) == look + "\nThis sentence belongs to stage 4b."
@@ -97,12 +97,12 @@ def test_ac3_wrong_basics_still_refuses(workspace):
     _brief(f"Genre: report\nQuestion: {QUESTION}\n")
     seq = open_sequence()
     look = _opened(seq) + "\nThe corridor is the case."
-    draft = essay_stage(seq, "1", "draft", look)
-    essay_stage(seq, "1", "confirm", look, **picked(draft))
+    draft = essay_stage(seq, "1", "preview", look)
+    essay_stage(seq, "1", "save", look, **picked(draft))
     for stage in ("2", "3"):
         stage_look = look + f"\nThis sentence belongs to stage {stage}."
-        d = essay_stage(seq, stage, "draft", stage_look)
-        essay_stage(seq, stage, "confirm", stage_look, **picked(d))
+        d = essay_stage(seq, stage, "preview", stage_look)
+        essay_stage(seq, stage, "save", stage_look, **picked(d))
     basics_pass_lines(seq)
     wrong = "\n".join(
         (
@@ -111,7 +111,7 @@ def test_ac3_wrong_basics_still_refuses(workspace):
             "Question: invented?",
         )
     )
-    blocked = essay_stage(seq, "4a", "draft", wrong)
+    blocked = essay_stage(seq, "4a", "preview", wrong)
     assert blocked["ok"] is False
     assert blocked["refused"] in {"basics-pass", "misses"}
     if blocked["refused"] == "misses":
@@ -123,18 +123,18 @@ def test_ac4_stage5_skips_basics_gate(workspace):
     _brief(f"Genre: report\nQuestion: {QUESTION}\n")
     seq = open_sequence()
     look = _opened(seq) + "\nThe corridor is the case."
-    draft = essay_stage(seq, "1", "draft", look)
-    essay_stage(seq, "1", "confirm", look, **picked(draft))
+    draft = essay_stage(seq, "1", "preview", look)
+    essay_stage(seq, "1", "save", look, **picked(draft))
     for stage in ("2", "3"):
         stage_look = look + f"\nThis sentence belongs to stage {stage}."
-        d = essay_stage(seq, stage, "draft", stage_look)
-        essay_stage(seq, stage, "confirm", stage_look, **picked(d))
+        d = essay_stage(seq, stage, "preview", stage_look)
+        essay_stage(seq, stage, "save", stage_look, **picked(d))
     plant_gathered_source(seq)
     for stage in ("4a", "4b"):
         stage_look = look + f"\nThis sentence belongs to stage {stage}."
-        d = essay_stage(seq, stage, "draft", stage_look)
-        essay_stage(seq, stage, "confirm", stage_look, **picked(d))
-    quiet = essay_stage(seq, "5", "draft", _opened(seq))
+        d = essay_stage(seq, stage, "preview", stage_look)
+        essay_stage(seq, stage, "save", stage_look, **picked(d))
+    quiet = essay_stage(seq, "5", "preview", _opened(seq))
     assert quiet["ok"] is True, quiet
     assert quiet["stored"] is True
     assert "basics_pass" not in quiet
@@ -144,7 +144,7 @@ def test_ac4_stage5_skips_basics_gate(workspace):
 def test_ac5_daily_use_without_brief_unchanged(workspace):
     """AC5. No active assignment — no forced Basics template on draft."""
     seq = open_sequence()
-    plain = essay_stage(seq, "1", "draft", "A short note with no brief on the module.")
+    plain = essay_stage(seq, "1", "preview", "A short note with no brief on the module.")
     assert plain["ok"] is True, plain
     assert plain.get("basics_seeded") is not True
     assert "basics_pass" not in plain

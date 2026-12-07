@@ -79,16 +79,16 @@ def _ready(workspace) -> str:
     )
     (folder / "mark-scheme.md").write_text(TABLE, encoding="utf-8")
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [marker_source()])
+    essay_research_summary(seq, TOPIC, "preview", [marker_source()])
     essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [marker_source()],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, marker_pack(), "draft")
-    essay_pack_validate(seq, marker_pack(), "confirm")
+    essay_pack_validate(seq, marker_pack(), "preview")
+    essay_pack_validate(seq, marker_pack(), "save")
     return seq
 
 
@@ -108,21 +108,21 @@ def test_ac1_stage9_checks_opened_word_not_constitution(workspace):
     """AC1. The requirement list is read from the opened file. No file = no pass."""
     seq = _ready(workspace)
     path = _submit(seq)
-    absent = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
+    absent = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
     assert absent["ok"] is False
     assert absent["stored"] is not True
     assert "opened Word file" in absent["reason"]
     assert "eqr" not in load_state(seq)
 
     _docx(path, ["Pass."])
-    constitution_only = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
+    constitution_only = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
     assert constitution_only["ok"] is False
     assert constitution_only["refused"] == "assignment-gate"
     assert constitution_only["stored"] is not True
     assert "eqr" not in load_state(seq)
 
     _docx(path, [TOP + " [@S1]."])
-    drafted = essay_review(seq, "9", "PASS", "draft", constitution="Pass.")
+    drafted = essay_review(seq, "9", "PASS", "preview", constitution="Pass.")
     assert drafted["ok"] is True, drafted
     assert WORD_SENTENCE in REVIEW_PROMPT
 
@@ -134,7 +134,7 @@ def test_ac2_top_band_rows_still_mark_format_and_citations_skip(workspace):
     assert read["skipped"] == ["format", "citations"]
     path = _submit(seq)
     _docx(path, [LOWER])
-    refused = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
+    refused = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
     assert refused["ok"] is False
     assert refused.get("top_band", {}).get("missed") == [
         "argument",
@@ -145,9 +145,9 @@ def test_ac2_top_band_rows_still_mark_format_and_citations_skip(workspace):
     assert "citation" not in refused["reason"].casefold()
 
     _docx(path, [TOP + " [@S1]."])
-    drafted = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
+    drafted = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
     assert drafted["ok"] is True, drafted
-    stored = essay_review(seq, "9", "PASS", "confirm", constitution=CONSTITUTION)
+    stored = essay_review(seq, "9", "PASS", "save", constitution=CONSTITUTION)
     assert stored["stored"] is True, stored
     assert stored["top_band"]["top_band"] is True
     assert cursor_mark(seq, TOP) == build_mark(seq, TOP) == mark_top_band_rows(seq, TOP)
@@ -159,7 +159,7 @@ def test_ac3_stage6_question_only_not_requirement_list(workspace):
     path = _submit(seq)
     _docx(path, ["Format: report. The margins are wide."])
     before = path.read_bytes()
-    refused = essay_review(seq, "6", "PASS", "draft", constitution=CONSTITUTION)
+    refused = essay_review(seq, "6", "PASS", "preview", constitution=CONSTITUTION)
     assert refused["ok"] is False
     assert "answers the assignment question" in refused["reason"]
     assert refused["refused"] != "assignment-gate"
@@ -173,14 +173,14 @@ def test_ac4_writer_fo_and_unlock_unchanged(workspace, monkeypatch):
     path = _submit(seq)
     _docx(path, [TOP + " [@S1]."])
     before = json.dumps(load_state(seq).get("eqr"))
-    refused = essay_review(seq, "9", "PASS", "confirm", seat="writer", constitution=CONSTITUTION)
+    refused = essay_review(seq, "9", "PASS", "save", seat="writer", constitution=CONSTITUTION)
     assert refused["ok"] is False
     assert refused["refused"] == "seat"
     assert PERSON_BLOCK in refused["reason"]
     assert json.dumps(load_state(seq).get("eqr")) == before
 
-    essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
-    essay_review(seq, "9", "PASS", "confirm", constitution=CONSTITUTION)
+    essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
+    essay_review(seq, "9", "PASS", "save", constitution=CONSTITUTION)
     state = load_state(seq)
     state["eqr"]["9"]["submit_sha256"] = "0" * 64
     save_state(seq, state)

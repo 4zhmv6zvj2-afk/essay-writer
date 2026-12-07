@@ -144,7 +144,7 @@ def test_ac1_live_stdout_signals_a_real_phase_for_both_shells(requires_pty, work
     reset_status()
     absent = reply_status(
         "essay.stage",
-        {"essay_id": seq, "stage": "8", "confirmPhase": "draft"},
+        {"essay_id": seq, "stage": "8", "step": "preview"},
         {"ok": True, "essay_id": seq},
     )
     assert absent == []
@@ -242,13 +242,13 @@ def test_ac3_mid_stages_arm_when_the_job_starts_and_4b_does_not_fake_it(workspac
 
     reset_status()
     clock["t"] = 0.0
-    reviewed = essay_review(seq, "6", "FAIL", "draft", seat="reviewer")
+    reviewed = essay_review(seq, "6", "FAIL", "preview", seat="reviewer")
     assert reviewed["ok"] is True, reviewed
     assert any(line.startswith("I have started work on ") for line in reviewed["status"])
     assert session_open(seq)
     clock["t"] = HEARTBEAT_SECONDS
     assert due_lines(seq)
-    stored = essay_review(seq, "6", "FAIL", "confirm", seat="reviewer")
+    stored = essay_review(seq, "6", "FAIL", "save", seat="reviewer")
     assert stored["ok"] is True, stored
     assert stored["stored"] is True
     assert any(line.endswith("is saved.") for line in stored["status"])
@@ -258,12 +258,12 @@ def test_ac3_mid_stages_arm_when_the_job_starts_and_4b_does_not_fake_it(workspac
     state = load_state(seq)
     state["word"] = {"name": f"{seq}.docx"}
     save_state(seq, state)
-    edited = essay_revise(seq, "Tighten the opening. Do not add sources.", "draft")
+    edited = essay_revise(seq, "Tighten the opening. Do not add sources.", "preview")
     assert edited["ok"] is True, edited
     assert edited.get("quiet") is not True
     assert any(line.startswith("I have started work on ") for line in edited["status"])
     assert session_open(seq)
-    saved = essay_revise(seq, "Tighten the opening. Do not add sources.", "confirm")
+    saved = essay_revise(seq, "Tighten the opening. Do not add sources.", "save")
     assert saved["ok"] is True, saved
     assert any(line.endswith("is saved.") for line in saved["status"])
     assert session_open(seq) is False
@@ -322,7 +322,7 @@ def test_ac5_stored_confirm_and_stage5_quiet_use_the_done_line(workspace, monkey
         begin_mid_build(seq, "gathering" if stage == "4a" else "notes", subject=QUESTION)
         done = reply_status(
             "essay.stage",
-            {"essay_id": seq, "stage": stage, "confirmPhase": "confirm", "look": LOOK},
+            {"essay_id": seq, "stage": stage, "step": "save", "look": LOOK},
             {"ok": True, "stored": True, "essay_id": seq},
         )
         assert done == [saved_sentence(QUESTION)]
@@ -337,7 +337,7 @@ def test_ac5_stored_confirm_and_stage5_quiet_use_the_done_line(workspace, monkey
     reset_status()
     finished = reply_status(
         "essay.stage",
-        {"essay_id": seq, "stage": "5", "confirmPhase": "draft", "look": LOOK},
+        {"essay_id": seq, "stage": "5", "step": "preview", "look": LOOK},
         {"ok": True, "stored": True, "essay_id": seq, "started": {"stage": "6"}},
     )
     assert finished == [milestone_sentence("draft", "your report")]
@@ -359,7 +359,7 @@ def test_ac5_stored_confirm_and_stage5_quiet_use_the_done_line(workspace, monkey
             {
                 "essay_id": fresh,
                 "stage": stage,
-                "confirmPhase": "draft",
+                "step": "preview",
                 "look": f"{LOOK} This sentence belongs to stage {stage}.",
             },
         )
@@ -373,7 +373,7 @@ def test_ac5_stored_confirm_and_stage5_quiet_use_the_done_line(workspace, monkey
             {
                 "essay_id": fresh,
                 "stage": stage,
-                "confirmPhase": "confirm",
+                "step": "save",
                 "look": LOOK,
                 **picked(draft),
             },
@@ -381,7 +381,7 @@ def test_ac5_stored_confirm_and_stage5_quiet_use_the_done_line(workspace, monkey
         assert saved["ok"] is True, saved
     stage5 = front_office_call(
         "essay.stage",
-        {"essay_id": fresh, "stage": "5", "confirmPhase": "draft", "look": LOOK},
+        {"essay_id": fresh, "stage": "5", "step": "preview", "look": LOOK},
     )
     assert stage5["ok"] is True, stage5
     assert stage5["quiet"] is True

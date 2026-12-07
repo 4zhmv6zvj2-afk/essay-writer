@@ -1,6 +1,6 @@
 """Closed parent roll-forward. Stable ids: AC1, AC2, AC3.
 
-``essay.sequence.new`` from a closed or open parent must start the child
+``essay.version.new`` from a closed or open parent must start the child
 open on stage 1, with no writing_saved stages, so a stage 1 draft is
 accepted. Research is still copied. The writing pointer is not.
 """
@@ -36,8 +36,7 @@ def _closed_pointer(number: int) -> dict:
         "current": "10",
         "saved": saved,
         "files": {
-            stage: f"Essay-writer/{MODULE}/sequences/{number}/tracking/{stage}.md"
-            for stage in saved
+            stage: f"Essay-writer/{MODULE}/versions/{number}/tracking/{stage}.md" for stage in saved
         },
         "closed": True,
         "revisit_open": None,
@@ -68,10 +67,10 @@ def _plant_closed_parent() -> None:
 
 
 def _confirm(parent: str | None = None) -> dict:
-    draft = essay_sequence_new(MODULE, "draft", parent)
+    draft = essay_sequence_new(MODULE, "preview", parent)
     assert draft["ok"] is True, draft
     assert draft["wrote"] is False
-    opened = essay_sequence_new(MODULE, "confirm", parent)
+    opened = essay_sequence_new(MODULE, "save", parent)
     assert opened["ok"] is True, opened
     return opened
 
@@ -118,7 +117,7 @@ def test_ac2_stage1_draft_succeeds_on_closed_parent_child(workspace):
     assert load_pointer(CHILD)["closed"] is False
     assert load_pointer(CHILD)["saved"] == []
 
-    draft = essay_stage(CHILD, "1", "draft", LOOK)
+    draft = essay_stage(CHILD, "1", "preview", LOOK)
     assert draft["ok"] is True, draft
     assert draft["stored"] is False
     assert draft["wrote"] is True
@@ -155,7 +154,7 @@ def test_ac3_open_parent_roll_forward_still_works(workspace):
     assert fresh["closed"] is False
     assert fresh["saved"] == []
     assert fresh["current"] == "1"
-    draft = essay_stage(f"{MODULE}-2", "1", "draft", LOOK)
+    draft = essay_stage(f"{MODULE}-2", "1", "preview", LOOK)
     assert draft["ok"] is True, draft
     assert draft["current"] == "1"
     assert "already saved" not in str(draft.get("reason", ""))
@@ -163,7 +162,7 @@ def test_ac3_open_parent_roll_forward_still_works(workspace):
     progress = {
         "current": "3",
         "saved": ["1", "2"],
-        "files": {"1": f"Essay-writer/{MODULE}/sequences/2/tracking/1.md"},
+        "files": {"1": f"Essay-writer/{MODULE}/versions/2/tracking/1.md"},
         "closed": False,
         "revisit_open": None,
         "revisit_after_lock": False,

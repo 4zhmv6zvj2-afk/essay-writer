@@ -68,7 +68,7 @@ def essay_review(
     essay_id: str,
     stage: str,
     verdict: str,
-    confirmPhase: str | None = None,
+    step: str | None = None,
     seat: str = "reviewer",
     constitution: str | None = None,
 ) -> dict[str, object]:
@@ -203,7 +203,7 @@ def essay_review(
         )
         if reviewed.get("cleared") is not True:
             return reviewed
-    phase = phase_refusal(confirmPhase)
+    phase = phase_refusal(step)
     if phase:
         return phase
     findings_opened = opened
@@ -232,7 +232,7 @@ def essay_review(
         "stage": stage,
         "verdict": verdict,
         "seat": "reviewer",
-        "confirmPhase": confirmPhase,
+        "step": step,
         "wrote": False,
         "stored": False,
         "word_opened": bool(opened.get("opened")),
@@ -240,7 +240,7 @@ def essay_review(
     }
     if top_band is not None:
         body["top_band"] = top_band
-    if confirmPhase == DRAFT:
+    if step == DRAFT:
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
         from essay_writer.build_status import begin_mid_build
 
@@ -259,7 +259,7 @@ def essay_review(
         return body
     ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["confirmPhase"] = CONFIRM
+        ready["step"] = CONFIRM
         return ready
     draft_text = None
     first_draft_word = None

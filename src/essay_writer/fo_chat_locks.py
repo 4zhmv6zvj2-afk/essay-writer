@@ -174,7 +174,7 @@ def prior_saved_lock_ask(essay_id: str, stage: str, row: dict[str, Any]) -> dict
         "essay_id": essay_id,
         "stage": stage,
         "stage_title": row.get("title") or stage_title(stage),
-        "confirmPhase": "draft",
+        "step": "preview",
         "prior_saved_lock": {
             "stage": row["stage"],
             "title": row["title"],
@@ -195,7 +195,7 @@ def prior_saved_lock_ask(essay_id: str, stage: str, row: dict[str, Any]) -> dict
     }
     body.pop("card", None)
     body.pop("cardAction", None)
-    body.pop("cardDigest", None)
+    body.pop("previewFingerprint", None)
     return body
 
 

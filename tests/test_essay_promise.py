@@ -142,7 +142,7 @@ def test_three_opening_choices_are_pinned_student_lines(case_id):
         == "Copy an earlier sequence into a new one."
     )
     spoken = f"{OPENING_NEW} {OPENING_CONTINUE} {OPENING_ROLL}"
-    assert "essay.sequence.new" not in spoken
+    assert "essay.version.new" not in spoken
     assert spoken.count(".") == 3
     rendered = render_tokens("{{chat:opening_new}} {{chat:opening_continue}} {{chat:opening_roll}}")
     assert rendered == spoken
@@ -154,7 +154,7 @@ def test_three_opening_choices_are_pinned_student_lines(case_id):
     assert OPENING_CONTINUE in bot
     assert OPENING_ROLL in bot
     host = text("front_office/chat.md", "opening_choice")
-    assert "essay.sequence.new" in host
+    assert "essay.version.new" in host
     assert "A is a new essay" in host
 
 
@@ -205,7 +205,7 @@ def test_an_unset_genre_uses_the_neutral_titles(case_id, workspace):
     assert stage_title("3", brief_genre(both)) == NEUTRAL_THREE
 
     ignored = _plant("PRM2103AA", SILENT)
-    essay_stage(ignored, "1", "draft", formatAnswer="novel")
+    essay_stage(ignored, "1", "preview", formatAnswer="novel")
     assert read_assignment(ignored)["format"] is None
     assert stage_title("2", brief_genre(ignored)) == NEUTRAL_TWO
     assert stage_title("3", brief_genre(ignored)) == NEUTRAL_THREE
@@ -237,14 +237,14 @@ def test_a_named_genre_keeps_its_single_label(case_id, workspace):
         ("PRM3203AA", "reflective diary", "diary", "Establish the entries", "Write a diary plan"),
     ):
         seq = _plant(module, SILENT.replace("PRM1001AA", module))
-        essay_stage(seq, "1", "draft", formatAnswer=answer)
+        essay_stage(seq, "1", "preview", formatAnswer=answer)
         assert read_assignment(seq)["format"] == answer
         assert brief_genre(seq) == genre
         assert stage_title("2", brief_genre(seq)) == second
         assert stage_title("3", brief_genre(seq)) == third
 
     won = _plant("PRM3301AA", "Assessment: Individual report\nStudents meet on Tuesdays.\n")
-    essay_stage(won, "1", "draft", formatAnswer="essay")
+    essay_stage(won, "1", "preview", formatAnswer="essay")
     assert read_assignment(won)["format"] == "report"
     assert brief_genre(won) == "report"
     assert stage_title("2", brief_genre(won)) == "Establish purpose and scope"
@@ -289,7 +289,7 @@ def test_stored_answers_cues_and_gap_lines_still_hold(case_id, workspace):
     brief.write_text(SILENT, encoding="utf-8")
     before = brief.read_bytes()
     seq = open_sequence("PRM4101AA")
-    reply = essay_stage(seq, "1", "draft", formatAnswer="report", questionAnswer=QUESTION)
+    reply = essay_stage(seq, "1", "preview", formatAnswer="report", questionAnswer=QUESTION)
     assert reply["ok"] is True, reply
     assert reply.get("refused") != "guidance-only"
     seen = read_assignment(seq)
@@ -330,7 +330,7 @@ def test_parent_answer_cases_are_still_seated(case_id, workspace):
     seq = _plant("PRM5101AA", SILENT)
     folder = essay_dir("PRM5101AA")
     before = (folder / "brief.md").read_bytes()
-    reply = essay_stage(seq, "1", "draft", formatAnswer="essay", questionAnswer=QUESTION)
+    reply = essay_stage(seq, "1", "preview", formatAnswer="essay", questionAnswer=QUESTION)
     assert reply.get("refused") != "guidance-only"
     assert read_assignment(seq)["format"] == "essay"
     assert read_assignment(seq)["question"] == QUESTION

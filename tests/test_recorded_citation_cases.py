@@ -139,7 +139,7 @@ def _page_is_recorded(brief: str, note: dict[str, str]) -> None:
 
 def _saeed_source(brief: str) -> dict[str, object]:
     data = json.loads(
-        _recorded(brief, f"Essay-writer/{_module(brief)}/sequences/1/citation-list.json").read_text(
+        _recorded(brief, f"Essay-writer/{_module(brief)}/versions/1/citation-list.json").read_text(
             encoding="utf-8"
         )
     )
@@ -273,7 +273,7 @@ def test_invented_page_copy_is_one_recorded_change() -> None:
     _changed_paragraph(_PAGE_BRIEF, "invented-page")
     draft = _recorded(_PAGE_BRIEF, note["recorded"]).read_text(encoding="utf-8")
     saved = _recorded(
-        _PAGE_BRIEF, f"Essay-writer/{_module(_PAGE_BRIEF)}/sequences/1/citation-list.json"
+        _PAGE_BRIEF, f"Essay-writer/{_module(_PAGE_BRIEF)}/versions/1/citation-list.json"
     ).read_text(encoding="utf-8")
     assert note["name"] not in draft
     assert note["name"] not in saved
@@ -362,7 +362,7 @@ def test_over_cap_copy_repeats_one_recorded_paragraph(brief: str) -> None:
 
 def test_okavango_opened_abstracts_print_no_page() -> None:
     brief = "okavango-brief-v1"
-    draft = _recorded(brief, f"Essay-writer/{_module(brief)}/sequences/1/tracking/9.md").read_text(
+    draft = _recorded(brief, f"Essay-writer/{_module(brief)}/versions/1/tracking/9.md").read_text(
         encoding="utf-8"
     )
     uploads = RUNS / brief / "uploads" / _module(brief)

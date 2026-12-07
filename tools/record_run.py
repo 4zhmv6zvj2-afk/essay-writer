@@ -38,7 +38,7 @@ BRIEFS = (
     _ROOT / "tests" / "fixtures" / "okavango-brief-v1.md",
     _ROOT / "tests" / "fixtures" / "synth-mark-brief-v1.md",
 )
-_KEEP_ROOTS = {"Essay-writer", "uploads", "unassigned"}
+_KEEP_ROOTS = {"Essay-writer", "uploads", "loose"}
 _TEXT_SUFFIXES = {".csv", ".json", ".md", ".txt"}
 _COPY_SUFFIXES = _TEXT_SUFFIXES | {".docx"}
 _SKIP_NAMES = {"setup.secrets.json"}
@@ -101,7 +101,7 @@ _ROTATION_SUFFIX = " must be rotated"
 _TOOLS = _SRC / "essay_writer" / "prompts" / "front_office" / "tools.json"
 _STAGE_PROMPT = (
     "Use the essay-writer tools for stage {stage} only. "
-    "The assignment brief is unassigned/brief.md. "
+    "The assignment brief is loose/brief.md. "
     "The file-work choice is Grok Build. "
     "Confirm a step when the tool asks for it. "
     "Use OpenAlex, Crossref, and Unpaywall. "
@@ -1341,15 +1341,15 @@ def _prepare_student(
         "mid_office_shell": "Grok Build",
         "acknowledge_skipped_searches": True,
     }
-    draft = essay_setup(confirmPhase="draft", **kwargs)
+    draft = essay_setup(step="preview", **kwargs)
     if draft.get("ok") is not True:
         return json.dumps(draft, indent=2) + "\n"
-    saved = essay_setup(confirmPhase="confirm", **kwargs)
+    saved = essay_setup(step="save", **kwargs)
     if saved.get("ok") is not True:
         return json.dumps(saved, indent=2) + "\n"
-    unassigned = student / "unassigned"
-    unassigned.mkdir(parents=True, exist_ok=True)
-    (unassigned / "brief.md").write_bytes(brief.read_bytes())
+    loose = student / "loose"
+    loose.mkdir(parents=True, exist_ok=True)
+    (loose / "brief.md").write_bytes(brief.read_bytes())
     clean = child_env(env, home)
     attach_build_mcp(
         student,

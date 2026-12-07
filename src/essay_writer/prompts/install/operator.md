@@ -23,7 +23,7 @@ The email is for Unpaywall free-PDF lookup only. Unpaywall's API docs say a requ
 
 The OpenAlex key raises the free look-up budget. OpenAlex's authentication page says to make an account at openalex.org, then copy the key from Settings → API key: https://help.openalex.org/api/authentication/ . The settings page is https://openalex.org/settings/api . A free key includes $1 of usage per day. Calls with no key share $0.10 per day on that network address, and OpenAlex can rate-limit them: https://help.openalex.org/access/pricing/ . Pass that key to essay.setup as openalex_api_key.
 
-If the user skips the Consensus key, the Unpaywall email, the OpenAlex key, or any of them, show the warning before the skip is accepted. Consensus is not used when the key is missing. Unpaywall free PDF lookup will not run when the email is missing. OpenAlex still runs without a key, on a small daily budget shared with everyone on the same network address, and that budget can be rate-limited. A free OpenAlex key raises that budget. After an explicit yes to that warning, call essay.setup with confirmPhase draft, acknowledge_skipped_searches true, and the same other arguments. Show that result. After another explicit yes, call essay.setup with confirmPhase confirm and those same arguments. A confirm that skips without acknowledge_skipped_searches writes nothing.
+If the user skips the Consensus key, the Unpaywall email, the OpenAlex key, or any of them, show the warning before the skip is accepted. Consensus is not used when the key is missing. Unpaywall free PDF lookup will not run when the email is missing. OpenAlex still runs without a key, on a small daily budget shared with everyone on the same network address, and that budget can be rate-limited. A free OpenAlex key raises that budget. After an explicit yes to that warning, call essay.setup with step preview, acknowledge_skipped_searches true, and the same other arguments. Show that result. After another explicit yes, call essay.setup with step save and those same arguments. A save that skips without acknowledge_skipped_searches writes nothing.
 
 Do not ask the user to edit a .env file. Do not repeat the key, the email, or the OpenAlex key.
 
@@ -33,9 +33,9 @@ Set up essay writer. You talk to the user. File work does not own this chat.
 
 Nothing is cloned.
 
-Call essay.setup with confirmPhase draft and no path arguments. Show that result. After an explicit yes, and after that sign-in yes when the card was shown, call essay.setup with confirmPhase confirm and the same arguments.
+Call essay.setup with step preview and no path arguments. Show that result. After an explicit yes, and after that sign-in yes when the card was shown, call essay.setup with step save and the same arguments.
 
-That creates /workspace/Essay-writer/app and /workspace/Essay-writer/KB1, and the folders later steps read under the app: Essay-writer, uploads, and unassigned.
+That creates /workspace/Essay-writer/app and /workspace/Essay-writer/KB1, and the folders later steps read under the app: Essay-writer, uploads, and loose.
 
 Save on the cloud computer, or on a folder the user names on this computer. Do not use a path the user did not name. Do not fall back to Documents and call it the cloud computer.
 
@@ -61,9 +61,9 @@ Set up essay writer. You talk to the user. File work does not own this chat.
 
 Nothing is cloned.
 
-Call essay.setup with confirmPhase draft and no path arguments. Show that result. After an explicit yes, and after that sign-in yes when the card was shown, call essay.setup with confirmPhase confirm and the same arguments.
+Call essay.setup with step preview and no path arguments. Show that result. After an explicit yes, and after that sign-in yes when the card was shown, call essay.setup with step save and the same arguments.
 
-That creates /workspace/Essay-writer/app and /workspace/Essay-writer/KB1, and the folders later steps read under the app: Essay-writer, uploads, and unassigned.
+That creates /workspace/Essay-writer/app and /workspace/Essay-writer/KB1, and the folders later steps read under the app: Essay-writer, uploads, and loose.
 
 Save on the cloud computer, or on a folder the user names on this computer. Do not use a path the user did not name. Do not fall back to Documents and call it the cloud computer. The worker host is not a save folder.
 

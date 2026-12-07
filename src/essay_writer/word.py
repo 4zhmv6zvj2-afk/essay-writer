@@ -58,7 +58,7 @@ from essay_writer.validate import inspect_pack, pack_identity
 if TYPE_CHECKING:
     from docx.document import Document as DocumentType
 
-TOOL = "essay.pack.render_word"
+TOOL = "essay.draft.render_word"
 
 
 def _font(run, size: int, *, bold: bool = False, italic: bool = False) -> None:
@@ -234,7 +234,7 @@ def _planned(essay_id: str) -> str:
     module = module_code(essay_id)
     if number is None:
         return ""
-    return f"Essay-writer/{module}/sequences/{number}/output/{essay_id}.docx"
+    return f"Essay-writer/{module}/versions/{number}/output/{essay_id}.docx"
 
 
 def _validation_stamp(record: object) -> dict[str, object] | None:
@@ -826,27 +826,27 @@ def _draft_has_markers(draft: Mapping[str, Any]) -> bool:
 @guard_damaged_records
 def essay_pack_render_word(
     essay_id: str,
-    pack: dict[str, Any],
-    confirmPhase: str | None = None,
+    draft: dict[str, Any],
+    step: str | None = None,
     stage: str | None = None,
 ) -> dict[str, object]:
     id_error = sequence_write_error(essay_id)
     if id_error:
         return refuse("essay-id", id_error)
-    phase = phase_refusal(confirmPhase)
+    phase = phase_refusal(step)
     if phase:
         return phase
 
     blocked = guard_write_door(work_dir(essay_id))
     if blocked:
         return blocked
-    if not isinstance(pack, dict):
+    if not isinstance(draft, dict):
         return refuse(
-            "pack",
+            "draft",
             "The draft was not sent in a form I can read.",
             next="Send the draft again.",
         )
-    if pack.get("format", "docx") != "docx":
+    if draft.get("format", "docx") != "docx":
         return refuse(
             "word-only",
             "Word .docx is the only output. PDF is refused.",
@@ -864,7 +864,7 @@ def essay_pack_render_word(
     listed_entries = load_citation_list(essay_id)["entries"] if written else []
     saved_sources = writer_sources_lines(essay_id) if written else []
     marker_issue = check_writer_pack(
-        pack,
+        draft,
         listed_entries,
         require_known_ids=written,
         forbid_author_year=written,
@@ -881,7 +881,7 @@ def essay_pack_render_word(
     from essay_writer.brief_contract import student_fields_label, word_contract_refusal
     from essay_writer.validate import _pack_assignment_text
 
-    pack, report = word_manifest(essay_id, pack)
+    pack, report = word_manifest(essay_id, draft)
     blocked_contract = word_contract_refusal(essay_id, pack, report)
     if blocked_contract:
         blocked_contract["path"] = _planned(essay_id)
@@ -907,7 +907,7 @@ def essay_pack_render_word(
         for item in report["blockers"]
         if item["code"]
         in {
-            "invent-forbid",
+            "not-in-sources",
             "cross-essay",
             "word-only",
             "measurement",
@@ -932,7 +932,7 @@ def essay_pack_render_word(
     body: dict[str, Any] = {
         "ok": not hard,
         "essay_id": essay_id,
-        "confirmPhase": confirmPhase,
+        "step": step,
         "wrote": False,
         "stored": False,
         "format": "docx",
@@ -998,7 +998,7 @@ def essay_pack_render_word(
             body["refused"] = "gates"
             body["reason"] = say("Mechanical gates 1–11 did not pass. Word was not written.")
             return body
-    if confirmPhase == DRAFT:
+    if step == DRAFT:
         body["ok"] = True
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
         if stage in {"6", "9"} and body.get("eqr") != "PASS":
@@ -1017,7 +1017,7 @@ def essay_pack_render_word(
         return body
     ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["confirmPhase"] = CONFIRM
+        ready["step"] = CONFIRM
         ready["wrote"] = False
         ready["path"] = planned
         return ready
@@ -1033,15 +1033,15 @@ def essay_pack_render_word(
     if not isinstance(validation, dict) or not validation.get("ok"):
         return refuse(
             "validate",
-            "Validate this draft, show it, then confirm, before Word confirm. "
+            "Validate this draft, show it, then save, before Word save. "
             "A changed draft needs both steps again.",
             path=planned,
             pack_digest=identity,
         )
     if (validation.get("files") or {}) != report["files"]:
         return refuse(
-            "confirm",
-            "Gathered files changed after validation. Fresh validate draft required.",
+            "preview",
+            "Gathered files changed after validation. Fresh validate preview required.",
             path=planned,
             pack_digest=identity,
             next="Ask me to validate again, then save.",

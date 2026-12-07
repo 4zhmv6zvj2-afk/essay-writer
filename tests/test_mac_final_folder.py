@@ -38,9 +38,9 @@ def _student_word(seq: str) -> None:
 
 
 def _pass_review(seq: str) -> None:
-    draft = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
+    draft = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
     assert draft["ok"] is True, draft
-    stored = essay_review(seq, "9", "PASS", "confirm", constitution=CONSTITUTION)
+    stored = essay_review(seq, "9", "PASS", "save", constitution=CONSTITUTION)
     assert stored["stored"] is True, stored
 
 

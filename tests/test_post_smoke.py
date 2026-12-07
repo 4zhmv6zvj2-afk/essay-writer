@@ -91,14 +91,14 @@ def test_setup_does_not_clone_or_store_open(tmp_path, monkeypatch):
     assert "https://cursor.com/install" not in SETUP_PROMPT
     opened = tmp_path / "open"
     vault = tmp_path / "KB1"
-    refused = essay_setup(app_path=str(opened), kb1_path=str(vault), confirmPhase="draft")
+    refused = essay_setup(app_path=str(opened), kb1_path=str(vault), step="preview")
     assert refused["ok"] is False
     assert not opened.exists()
     app = tmp_path / "app"
     draft = essay_setup(
         app_path=str(app),
         kb1_path=str(vault),
-        confirmPhase="draft",
+        step="preview",
         acknowledge_skipped_searches=True,
     )
     assert draft["wrote"] is False
@@ -106,7 +106,7 @@ def test_setup_does_not_clone_or_store_open(tmp_path, monkeypatch):
     result = essay_setup(
         app_path=str(app),
         kb1_path=str(vault),
-        confirmPhase="confirm",
+        step="save",
         acknowledge_skipped_searches=True,
     )
     assert result["ok"] is True
@@ -120,7 +120,7 @@ def test_setup_does_not_clone_or_store_open(tmp_path, monkeypatch):
 
 
 def test_word_keeps_ordinary_english_and_drops_builder_labels(workspace):
-    assert "invent-forbid" in INSTRUCTIONS
+    assert "not-in-sources" in INSTRUCTIONS
     assert "look-up" in HONESTY or "source card" in HONESTY
     for banned in (
         "dig",
@@ -138,31 +138,35 @@ def test_word_keeps_ordinary_english_and_drops_builder_labels(workspace):
 
     write_upload(workspace)
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "preview", [source()])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [source()],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     payload = pack(conclusion="open")
     payload["sections"][0]["body"] += (
-        " Keep essay.dig and dig-card.json."
+        " Keep essay.search and search-results.json."
         " The dig door house Confirm EQR pack shelf mid office front office seat smoke tip GO PASS Grok Build Grok Bot SuperGrok Cursor."
         " invent-forbid: do not invent a source."
     )
-    essay_pack_validate(seq, payload, "draft")
-    essay_pack_validate(seq, payload, "confirm")
-    essay_pack_render_word(seq, payload, "draft")
-    written = essay_pack_render_word(seq, payload, "confirm")
+    essay_pack_validate(seq, payload, "preview")
+    essay_pack_validate(seq, payload, "save")
+    essay_pack_render_word(seq, payload, "preview")
+    written = essay_pack_render_word(seq, payload, "save")
     assert written["wrote"] is True
-    path = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output" / f"{seq}.docx"
+    path = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / f"{seq}.docx"
     xml = zipfile.ZipFile(path).read("word/document.xml").decode("utf-8")
     plain = re.sub(r"<[^>]+>", "", xml)
     assert re.search(r"\bdig\b", plain, re.IGNORECASE) is None
-    assert "essay.dig" not in plain.casefold()
+    assert "essay.search" not in plain.casefold()
     assert "essay." not in plain
     assert "dig-card" not in plain.casefold()
     assert "look-up-card" not in plain
     assert "look-up" in plain
-    assert "invent-forbid" not in plain.casefold()
+    assert "not-in-sources" not in plain.casefold()
     assert "do not invent" not in plain.casefold()
     # builder labels go, ordinary English stays; this is the finished-essay contract.
     assert "approve" in plain
@@ -282,7 +286,7 @@ def test_setup_pick_persists_and_branches_the_prompt(tmp_path, monkeypatch):
     assert "SuperGrok" not in worded
     assert "dig" not in worded.casefold()
     assert "look-up" in worded
-    named = for_word("Keep essay.dig and dig-card.json.")
+    named = for_word("Keep essay.search and search-results.json.")
     assert "essay." not in named
     assert "look-up" not in named
     assert "dig" not in named.casefold()
@@ -290,7 +294,7 @@ def test_setup_pick_persists_and_branches_the_prompt(tmp_path, monkeypatch):
     app = tmp_path / "app"
     kb1 = tmp_path / "KB1"
     volume = tmp_path / "ResearchDrive" / "app"
-    refused = essay_setup(app_path=str(volume), kb1_path=str(kb1), confirmPhase="draft")
+    refused = essay_setup(app_path=str(volume), kb1_path=str(kb1), step="preview")
     assert refused["ok"] is False
     assert "named save path on this computer" in refused["reason"]
     for banned in ("Grok Bot", "Grok Build", "Cursor", "SuperGrok"):
@@ -299,7 +303,7 @@ def test_setup_pick_persists_and_branches_the_prompt(tmp_path, monkeypatch):
     bad = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="draft",
+        step="preview",
         mid_office_shell="grokbuild",
     )
     assert bad["ok"] is False
@@ -309,7 +313,7 @@ def test_setup_pick_persists_and_branches_the_prompt(tmp_path, monkeypatch):
     draft = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="draft",
+        step="preview",
         acknowledge_skipped_searches=True,
     )
     assert draft["ok"] is True
@@ -318,7 +322,7 @@ def test_setup_pick_persists_and_branches_the_prompt(tmp_path, monkeypatch):
     confirmed = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="confirm",
+        step="save",
         acknowledge_skipped_searches=True,
     )
     assert confirmed["ok"] is True
@@ -333,14 +337,14 @@ def test_setup_pick_persists_and_branches_the_prompt(tmp_path, monkeypatch):
     essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="draft",
+        step="preview",
         mid_office_shell="SuperGrok",
         acknowledge_skipped_searches=True,
     )
     again = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="confirm",
+        step="save",
         mid_office_shell="SuperGrok",
         acknowledge_skipped_searches=True,
     )
@@ -350,14 +354,14 @@ def test_setup_pick_persists_and_branches_the_prompt(tmp_path, monkeypatch):
     essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="draft",
+        step="preview",
         mid_office_shell="Cursor",
         acknowledge_skipped_searches=True,
     )
     picked = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="confirm",
+        step="save",
         mid_office_shell="Cursor",
         acknowledge_skipped_searches=True,
     )
@@ -394,40 +398,40 @@ def test_fail_demo_writer_cannot_clear_a_review(workspace):
         encoding="utf-8",
     )
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [marker_source()])
+    essay_research_summary(seq, TOPIC, "preview", [marker_source()])
     essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [marker_source()],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, marker_pack(), "draft")
-    essay_pack_validate(seq, marker_pack(), "confirm")
+    essay_pack_validate(seq, marker_pack(), "preview")
+    essay_pack_validate(seq, marker_pack(), "save")
 
-    failed = essay_review(seq, "6", "FAIL", "draft")
+    failed = essay_review(seq, "6", "FAIL", "preview")
     assert failed["wrote"] is False
     assert PERSON_BLOCK not in failed["next"]
     assert "writer_clears_left" not in failed
-    stored = essay_review(seq, "6", "FAIL", "confirm")
+    stored = essay_review(seq, "6", "FAIL", "save")
     assert stored["stored"] is True
     assert PERSON_BLOCK not in json.dumps(stored)
 
-    preview = essay_pack_render_word(seq, marker_pack(), "draft", stage="6")
+    preview = essay_pack_render_word(seq, marker_pack(), "preview", stage="6")
     assert preview["wrote"] is False
     assert preview["writer_clears_left"] == 0
     assert PERSON_BLOCK in preview["next"]
-    blocked = essay_pack_render_word(seq, marker_pack(), "confirm", stage="6")
+    blocked = essay_pack_render_word(seq, marker_pack(), "save", stage="6")
     assert blocked["ok"] is False
     assert blocked["refused"] == "eqr"
     assert blocked["wrote"] is False
     assert blocked["writer_clears_left"] == 0
     assert PERSON_BLOCK in blocked["reason"]
     assert not (
-        workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output" / f"{seq}.docx"
+        workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / f"{seq}.docx"
     ).exists()
 
-    writer = essay_review(seq, "6", "PASS", "confirm", seat="writer")
+    writer = essay_review(seq, "6", "PASS", "save", seat="writer")
     assert writer["ok"] is False
     assert writer["writer_clears_left"] == 0
     assert PERSON_BLOCK in writer["reason"]
@@ -435,14 +439,14 @@ def test_fail_demo_writer_cannot_clear_a_review(workspace):
 
     constitution = "This is a report. How do chokepoints constrain the corridor?"
     plant_saved_draft(seq, constitution)
-    passed = essay_review(seq, "6", "PASS", "draft", constitution=constitution)
+    passed = essay_review(seq, "6", "PASS", "preview", constitution=constitution)
     assert passed["seat"] == "reviewer"
     assert PERSON_BLOCK not in passed["next"]
     assert "writer_clears_left" not in passed
-    confirmed = essay_review(seq, "6", "PASS", "confirm", constitution=constitution)
+    confirmed = essay_review(seq, "6", "PASS", "save", constitution=constitution)
     assert confirmed["stored"] is True
     assert PERSON_BLOCK not in json.dumps(confirmed)
-    written = essay_pack_render_word(seq, marker_pack(), "confirm", stage="6")
+    written = essay_pack_render_word(seq, marker_pack(), "save", stage="6")
     assert written["wrote"] is True
 
 
@@ -458,8 +462,8 @@ def test_write_seat_reads_the_notes_and_reviewer_does_not():
         door["description"] for door in DOORS if door["tool"] == "essay.research.summary"
     )
     full = next(door["description"] for door in DOORS if door["tool"] == "essay.research.full")
-    write = next(door["description"] for door in DOORS if door["tool"] == "essay.pack.render_word")
-    validate = next(door["description"] for door in DOORS if door["tool"] == "essay.pack.validate")
+    write = next(door["description"] for door in DOORS if door["tool"] == "essay.draft.render_word")
+    validate = next(door["description"] for door in DOORS if door["tool"] == "essay.draft.validate")
     for description in (research, full, write, validate):
         assert HELPERS_MARK not in description
         assert HARVARD_MARK not in description
@@ -479,47 +483,51 @@ def test_missing_excerpt_list_is_measurement_not_invent_forbid(workspace):
     seq = open_sequence()
     bare = marker_source()
     bare.pop("quote")
-    essay_research_summary(seq, TOPIC, "draft", [bare])
+    essay_research_summary(seq, TOPIC, "preview", [bare])
     essay_research_summary(
-        seq, TOPIC, "confirm", [bare], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [bare],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     payload = marker_pack()
     payload["sources"] = [bare]
-    result = essay_pack_validate(seq, payload, "draft")
+    result = essay_pack_validate(seq, payload, "preview")
     assert result["ok"] is False
     assert result["refused"] == "measurement"
     assert result["invent_forbid"] == "pass"
     assert result["stored"] is False
     assert result["wrote"] is False
-    assert all(item["code"] != "invent-forbid" for item in result["blockers"])
+    assert all(item["code"] != "not-in-sources" for item in result["blockers"])
 
 
 def test_excerpt_not_in_the_file_is_invent_forbid(workspace):
     write_upload(workspace)
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [marker_source()])
+    essay_research_summary(seq, TOPIC, "preview", [marker_source()])
     essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [marker_source()],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     payload = marker_pack()
     payload["excerpts"] = ["This excerpt was never in the gathered file."]
-    result = essay_pack_validate(seq, payload, "draft")
-    assert result["refused"] == "invent-forbid"
+    result = essay_pack_validate(seq, payload, "preview")
+    assert result["refused"] == "not-in-sources"
     assert result["invent_forbid"] == "refuse"
     assert result["stored"] is False
     locked = marker_pack()
     locked["excerpts"] = ["The Strait handles a large share of flows."]
-    ok = essay_pack_validate(seq, locked, "draft")
+    ok = essay_pack_validate(seq, locked, "preview")
     assert ok["passed"] is True
     assert ok.get("refused") is None
 
 
 def test_intake_still_names_the_new_essay_without_a_dig_label(workspace):
-    incoming = workspace / "unassigned" / "fresh.docx"
+    incoming = workspace / "loose" / "fresh.docx"
     from docx import Document
 
     document = Document()
@@ -528,7 +536,7 @@ def test_intake_still_names_the_new_essay_without_a_dig_label(workspace):
     document.add_paragraph("Patel, A. (2019) Chokepoints and crude.")
     incoming.parent.mkdir(parents=True, exist_ok=True)
     document.save(str(incoming))
-    draft = essay_intake("fresh.docx", "draft", "MOD1011AA", create=True)
+    draft = essay_intake("fresh.docx", "preview", "MOD1011AA", create=True)
     assert "No saved research trail" in draft["next"]
     assert "look-up" in draft["next"] or "source card" in draft["next"]
     assert "dig" not in draft["next"].casefold()

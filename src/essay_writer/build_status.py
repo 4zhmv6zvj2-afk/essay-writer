@@ -1068,11 +1068,11 @@ def _finished_draft(
     look = arguments.get("look")
     if not isinstance(look, str) or not look.strip():
         return False
-    if phase == "draft":
+    if phase == "preview":
         from essay_writer.spine import advances_without_confirm
 
         return advances_without_confirm(stage) is not None
-    return phase == "confirm"
+    return phase == "save"
 
 
 def _prior_or_start(result: dict[str, Any], essay_id: str, activity: str) -> list[str]:
@@ -1123,9 +1123,9 @@ def reply_status(name: str, arguments: dict[str, Any], result: dict[str, Any]) -
     essay_id = essay_id.strip()
     if not essay_id:
         return []
-    phase = arguments.get("confirmPhase")
+    phase = arguments.get("step")
     if not isinstance(phase, str):
-        phase = result.get("confirmPhase") if isinstance(result.get("confirmPhase"), str) else ""
+        phase = result.get("step") if isinstance(result.get("step"), str) else ""
     lines: list[str] = []
     if name == "essay.stage":
         stage = arguments.get("stage")
@@ -1135,16 +1135,16 @@ def reply_status(name: str, arguments: dict[str, Any], result: dict[str, Any]) -
         phase_text = phase if isinstance(phase, str) else ""
         if _finished_draft(stage_text, phase_text, arguments, result):
             lines.extend(finish_step(essay_id, "draft"))
-        elif stage == "4a" and phase == "draft":
+        elif stage == "4a" and phase == "preview":
             lines.extend(_prior_or_start(result, essay_id, "gathering"))
             lines.extend(_signaled_lines(essay_id, result))
-        elif stage == "4b" and phase == "draft":
+        elif stage == "4b" and phase == "preview":
             lines.extend(_prior_or_start(result, essay_id, "notes"))
             lines.extend(_signaled_lines(essay_id, result))
-        elif stage == "5" and phase == "draft":
+        elif stage == "5" and phase == "preview":
             lines.extend(_prior_or_start(result, essay_id, "drafting"))
             lines.extend(_signaled_lines(essay_id, result))
-        elif stage in {"4a", "4b"} and phase == "confirm" and result.get("stored") is True:
+        elif stage in {"4a", "4b"} and phase == "save" and result.get("stored") is True:
             lines.extend(_signaled_lines(essay_id, result))
             lines.extend(complete_job(essay_id))
         else:

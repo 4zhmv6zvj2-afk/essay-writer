@@ -17,7 +17,7 @@ REPO = Path(__file__).resolve().parents[1]
 HELPERS = REPO / "docs" / "academic-writing-helpers.md"
 WORKFLOW = REPO / "docs" / "workflow.md"
 LOOK = "look is the student's own sentence for this stage; omit it and no final look is written."
-CHANGED = "A changed look needs a fresh draft."
+CHANGED = "A changed look needs a fresh preview."
 MARK = "**Shared rules:**"
 
 
@@ -42,7 +42,7 @@ def test_case_1():
     paragraph = next(
         line for line in workflow.splitlines() if line.startswith("`essay.stage` writes")
     )
-    assert "Confirm saves the final look" in paragraph
+    assert "Save stores the final look" in paragraph
     assert LOOK in paragraph
     stage = next(door for door in DOORS if door["tool"] == "essay.stage")
     assert CHANGED in stage["description"]

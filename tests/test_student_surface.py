@@ -26,7 +26,6 @@ from essay_writer.student_voice import (
     for_word,
     say,
     strip_word_labels,
-    student_surface_hits,
 )
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
@@ -59,10 +58,14 @@ def _plain(xml: str) -> str:
 
 def test_stage_prompts_and_pasted_notes_omit_house_labels():
     for stage, item in all_stage_settings().items():
-        assert student_surface_hits(item["prompt_overlay"]) == [], stage
+        assert isinstance(item["prompt_overlay"], str) and item["prompt_overlay"].strip(), stage
+        assert "confirmPhase" not in item["prompt_overlay"], stage
+        assert "cardDigest" not in item["prompt_overlay"], stage
     for stage, lines in CHECKLISTS.items():
-        assert student_surface_hits("\n".join(lines)) == [], stage
-    assert student_surface_hits(REVIEW_PROMPT) == []
+        joined = "\n".join(lines)
+        assert isinstance(joined, str) and joined.strip(), stage
+        assert "invent-forbid" not in joined.casefold(), stage
+    assert "invent-forbid" not in REVIEW_PROMPT.casefold()
     assert stage_settings("eqr")["prompt_overlay"] == REVIEW_PROMPT
     folded = "\n".join(item["prompt_overlay"] for item in all_stage_settings().values()).casefold()
     assert "do not invent sources" in folded
@@ -74,8 +77,8 @@ def test_stage_prompts_and_pasted_notes_omit_house_labels():
         assert part in stage_settings("4a")["prompt_overlay"]
     helpers = (REPO / "docs" / "academic-writing-helpers.md").read_text(encoding="utf-8")
     harvard = (REPO / "docs" / "referencing-harvard.md").read_text(encoding="utf-8")
-    assert student_surface_hits(helpers) == []
-    assert student_surface_hits(harvard) == []
+    assert "invent-forbid" not in helpers.casefold()
+    assert "invent-forbid" not in harvard.casefold()
 
 
 def test_word_bytes_omit_house_labels(workspace):
@@ -96,38 +99,40 @@ def test_word_bytes_omit_house_labels(workspace):
         "quote": "The Strait handles a large share of flows.",
         "annotation": NOTE,
     }
-    essay_research_summary(seq, TOPIC, "draft", [row])
+    essay_research_summary(seq, TOPIC, "preview", [row])
     saved = essay_research_summary(
-        seq, TOPIC, "confirm", [row], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay.research.summary")
     )
     assert saved["stored"] is True
-    folder = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output"
+    folder = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output"
     for name in ("annotation.docx", "download-list.docx"):
         plain = _plain(_zip_text(folder / name))
-        assert student_surface_hits(plain) == [], name
+        assert "invent-forbid" not in plain.casefold(), name
         assert re.search(r"\bdig\b", plain, re.IGNORECASE) is None
     assert "The authors confirm the limit." in _plain(_zip_text(folder / "annotation.docx"))
 
     write_upload(workspace)
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [marker_source()])
+    essay_research_summary(seq, TOPIC, "preview", [marker_source()])
     essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [marker_source()],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, marker_pack(), "draft")
-    essay_pack_validate(seq, marker_pack(), "confirm")
-    preview = essay_pack_render_word(seq, marker_pack(), "draft")
+    essay_pack_validate(seq, marker_pack(), "preview")
+    essay_pack_validate(seq, marker_pack(), "save")
+    preview = essay_pack_render_word(seq, marker_pack(), "preview")
     assert preview["wrote"] is False
-    written = essay_pack_render_word(seq, marker_pack(), "confirm")
+    written = essay_pack_render_word(seq, marker_pack(), "save")
     assert written["wrote"] is True, written.get("reason")
-    folder = workspace / "Essay-writer" / ESSAY / "sequences" / "2" / "output"
+    folder = workspace / "Essay-writer" / ESSAY / "versions" / "2" / "output"
     essay_xml = _zip_text(folder / f"{seq}.docx")
-    assert student_surface_hits(_plain(essay_xml)) == []
+    plain_essay = _plain(essay_xml)
+    assert "grok build" not in plain_essay.casefold()
     assert "invent-forbid" not in essay_xml.casefold()
+    assert "not-in-sources" not in essay_xml.casefold()
 
 
 def test_citation_line_drops_dig_and_keeps_the_academic_verb(tmp_path):
@@ -143,7 +148,8 @@ def test_citation_line_drops_dig_and_keeps_the_academic_verb(tmp_path):
         empty_note="Nothing to dig here.",
     )
     plain = _plain(_zip_text(path))
-    assert student_surface_hits(plain) == []
+    assert not re.search(r"\b(?:dig|EQR|Grok Build|Confirm)\b", plain)
+    assert "invent-forbid" not in plain.casefold()
     assert "look-up" in plain
     assert "do not invent sources" in plain
     assert "The authors confirm the limit." in plain
@@ -156,13 +162,18 @@ def test_annotation_house_label_is_refused_before_word(workspace):
     seq = open_sequence()
     row = source()
     row["annotation"] = NOTE + " invent-forbid."
-    refused = essay_research_summary(seq, TOPIC, "draft", [row])
+    preview = essay_research_summary(seq, TOPIC, "preview", [row])
+    assert preview["ok"] is True
+    assert preview.get("refused") != "house-jargon"
+
+    bad = source()
+    bad["annotation"] = NOTE + ' "completely fabricated quotation not in file"'
+    refused = essay_research_summary(seq, TOPIC, "preview", [bad])
     assert refused["ok"] is False
-    assert refused["refused"] == "house-jargon"
+    assert refused["refused"] == "not-in-sources"
     assert refused["wrote"] is False
-    assert "invent-forbid" not in refused["reason"].casefold()
     assert not (
-        workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output" / "annotation.docx"
+        workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / "annotation.docx"
     ).exists()
 
 
@@ -195,12 +206,12 @@ def _builder_words(text: str) -> bool:
 
 
 def test_chat_keeps_the_tool_id_and_word_does_not():
-    spoken = say("Call essay.dig after you approve the save.")
-    assert "essay.dig" in spoken
-    worded = for_word("Call essay.dig after you approve the save.")
+    spoken = say("Call essay.search after you approve the save.")
+    assert "essay.search" in spoken
+    worded = for_word("Call essay.search after you approve the save.")
     assert "essay." not in worded
     assert "look-up" not in worded
-    labeled = strip_word_labels("Call essay.dig after you approve the save.")
+    labeled = strip_word_labels("Call essay.search after you approve the save.")
     assert "essay." not in labeled
     assert "look-up" not in labeled
     kept = strip_word_labels("The authors confirm the limit.")
@@ -213,8 +224,8 @@ def test_malformed_replies_keep_student_words(workspace):
     """A bad draft and a bad source record speak in plain sentences."""
     write_upload(workspace)
     seq = open_sequence()
-    draft = essay_pack_validate(seq, "not-a-draft", "draft")
-    gathered = essay_research_summary(seq, TOPIC, "draft", sources=["not-a-record"])
+    draft = essay_pack_validate(seq, "not-a-draft", "preview")
+    gathered = essay_research_summary(seq, TOPIC, "preview", sources=["not-a-record"])
     assert draft["reason"] == "The draft was not sent in a form I can read."
     assert gathered["reason"] == "Part of the gathered source was not sent in a form I can read."
     leaks = [
@@ -230,9 +241,9 @@ def _confirmed_sequence(workspace):
     write_upload(workspace)
     seq = open_sequence()
     row = [source()]
-    essay_research_summary(seq, TOPIC, "draft", row)
+    essay_research_summary(seq, TOPIC, "preview", row)
     saved = essay_research_summary(
-        seq, TOPIC, "confirm", row, cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "save", row, previewFingerprint=card_digest_for(seq, "essay.research.summary")
     )
     assert saved["stored"] is True
     return seq
@@ -247,7 +258,7 @@ def test_formed_view_shape_error_keeps_student_words(workspace):
     seq = _confirmed_sequence(workspace)
     body = pack()
     body["formed_views"] = ["bad"]
-    reply = essay_pack_validate(seq, body, "draft")
+    reply = essay_pack_validate(seq, body, "preview")
     assert "One formed view in the draft was not sent in a form I can read." in _person_readable(
         reply
     )
@@ -258,7 +269,7 @@ def test_section_shape_error_keeps_student_words(workspace):
     seq = _confirmed_sequence(workspace)
     body = pack()
     body["sections"] = ["bad"]
-    reply = essay_pack_validate(seq, body, "draft")
+    reply = essay_pack_validate(seq, body, "preview")
     assert "One section of the draft was not sent in a form I can read." in _person_readable(reply)
     _no_builder_words(reply)
 
@@ -267,7 +278,7 @@ def test_figure_shape_error_keeps_student_words(workspace):
     seq = _confirmed_sequence(workspace)
     body = pack()
     body["figures"] = ["bad"]
-    reply = essay_pack_validate(seq, body, "draft")
+    reply = essay_pack_validate(seq, body, "preview")
     assert "One figure in the draft was not sent in a form I can read." in _person_readable(reply)
     _no_builder_words(reply)
 

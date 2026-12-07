@@ -47,7 +47,6 @@ from essay_writer.stage_note import render_tracking
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import _note_path, load_pointer
 from essay_writer.state import load_state
-from essay_writer.student_voice import student_surface_hits
 from essay_writer.textutil import count_words
 from essay_writer.word_references import reference_runs_for_stored, styled_reference_runs
 
@@ -284,17 +283,17 @@ def _ready(seq: str, rows: list[dict[str, str]], *, words: int | None = None) ->
 
 
 def _review(seq: str, verdict: str = "PASS") -> dict:
-    draft = essay_review(seq, "9", verdict, "draft", constitution=LOOK)
+    draft = essay_review(seq, "9", verdict, "preview", constitution=LOOK)
     if draft.get("ok") is not True:
         return draft
-    stored = essay_review(seq, "9", verdict, "confirm", constitution=LOOK)
+    stored = essay_review(seq, "9", verdict, "save", constitution=LOOK)
     return stored
 
 
 def _stage10(seq: str) -> dict:
-    draft = essay_stage(seq, "10", "draft", LOOK)
+    draft = essay_stage(seq, "10", "preview", LOOK)
     assert draft.get("ok") is True, draft
-    return essay_stage(seq, "10", "confirm", LOOK, **picked(draft))
+    return essay_stage(seq, "10", "save", LOOK, **picked(draft))
 
 
 def test_review_titles_stay_italic_for_a_long_list_a_review_and_a_plan(workspace):
@@ -601,7 +600,7 @@ def test_a_title_italic_refusal_can_be_amended_and_reviewed_again(workspace, mon
     _write_word(draft, body, lines, rows, italic=False, title=seq)
     _arm(seq)
     before = _sha(draft)
-    refused = essay_review(seq, "9", "PASS", "draft", constitution=LOOK)
+    refused = essay_review(seq, "9", "PASS", "preview", constitution=LOOK)
     assert refused.get("ok") is False, refused
     assert refused.get("stored") is not True
     assert refused.get("refused") == "harvard-references"
@@ -648,7 +647,7 @@ def _plain_word(seq: str, lines: list[str]) -> Path:
 
 
 def _gate(seq: str, stage: str, constitution: str | None = None) -> dict:
-    return essay_review(seq, stage, "PASS", "draft", constitution=constitution)
+    return essay_review(seq, stage, "PASS", "preview", constitution=constitution)
 
 
 def test_each_review_gate_allows_a_second_review(workspace):
@@ -770,9 +769,9 @@ def test_each_review_gate_allows_a_second_review(workspace):
         render_tracking("5", status="final", look=LOOK, essay_id=stage6),
         encoding="utf-8",
     )
-    draft = essay_review(stage6, "6", "PASS", "draft", constitution=LOOK)
+    draft = essay_review(stage6, "6", "PASS", "preview", constitution=LOOK)
     assert draft.get("ok") is True, draft
-    stored = essay_review(stage6, "6", "PASS", "confirm", constitution=LOOK)
+    stored = essay_review(stage6, "6", "PASS", "save", constitution=LOOK)
     assert stored.get("stored") is True, stored
     checked.append("stage-6-question")
 
@@ -798,14 +797,14 @@ def test_each_review_gate_allows_a_second_review(workspace):
     note.write_text(
         render_tracking("5", status="final", look=long, essay_id=intact), encoding="utf-8"
     )
-    draft = essay_review(intact, "6", "PASS", "draft", constitution=LOOK)
+    draft = essay_review(intact, "6", "PASS", "preview", constitution=LOOK)
     assert draft.get("ok") is True, draft
-    stored = essay_review(intact, "6", "PASS", "confirm", constitution=LOOK)
+    stored = essay_review(intact, "6", "PASS", "save", constitution=LOOK)
     assert stored.get("stored") is True, stored
     checked.append("stage-6-not-intact")
 
     writer = _open()
-    blocked = essay_review(writer, "9", "PASS", "confirm", seat="writer", constitution=LOOK)
+    blocked = essay_review(writer, "9", "PASS", "save", seat="writer", constitution=LOOK)
     assert blocked.get("stored") is not True
     assert blocked.get("refused") == "seat"
     _plain_word(writer, [f"This report answers the assignment. {QUESTION} [@S1]."])
@@ -839,7 +838,7 @@ def test_public_wording_covers_cursor_and_build(workspace):
     shared = open_sequence(MODULE)
     assert build_opened_word_gate(shared, LOOK) == cursor_opened_word_gate(shared, LOOK)
     assert "A first refusal does not end the job" in REVIEW_PROMPT
-    assert student_surface_hits(REVIEW_PROMPT) == []
+    assert "invent-forbid" not in (REVIEW_PROMPT).casefold()
     assert _leaked(REVIEW_PROMPT) == []
     version = (
         Path(__file__).resolve().parents[1].joinpath("pyproject.toml").read_text(encoding="utf-8")

@@ -38,7 +38,7 @@ validation, and Word output.
   - `safe_url.py` — the one network opener: public http(s) only, every resolved
     address checked, redirects re-validated, and a hard byte cap per caller.
   - `spine.py` — stage definitions. Prompt text is assembled in `stage_llm.py`.
-  - `validate.py`, `gates.py`, `invent.py` — pack checks, citation integrity, and invent-forbid.
+  - `validate.py`, `gates.py`, `invent.py` — draft checks, citation integrity, and not-in-sources.
   - `citation_list.py` — the citation list for one sequence, written when stage 4b finishes. A saved entry keeps a short id and structured authors.
   - `sources.py` — the one source record, the one minted id, and the one same-work check.
   - `source_ids.py` — reads the id already stored for a file. Minting stays in `sources.py`. A later DOI, author, or title keeps that stored id.
@@ -170,12 +170,6 @@ They are not product modules. `specialists/` is a package of helpers, already na
 
 `sources.py` is the single home for a stored work. It imports nothing from the rest of the package. `SourceRecord` is the record. `mint_source_id` keeps an id already on the record, then a valid supplied id, then a minted id. `same_source` matches an id, then a locator, then a canonical DOI, then a normalized title, year, and author. A title by itself is not a match, and two different DOIs stay two works. `source_ids.py` reads the id already written for a file and does not mint a second one. `source_floor.py` counts distinct works with that identity. The citation list, the Harvard check, and the gather call these helpers. An opened PDF still uses a separate filename-token check. That check is not the identity.
 
-## Words used here
-
-Some existing module names still use older shorthand terms (`doors`, `seats`,
-`spine`, `shelf`, `dig`, `canon`, `mid-office`) while student-facing wording
-uses plain English.
-
 ## Entry points and lockfiles
 
 - `first_run.py` at the repository root is the pre-install bootstrap. It chooses
@@ -215,14 +209,14 @@ its own floor through `python_bootstrap.py` (`REQUIRED = (3, 12, 0)`).
 1. A sequence id (for example `MOD1004AA-1`) selects one essay.
 2. `essay_stage` reads the stage pointer, checks the request, and either returns a
    draft/Confirm card or saves a confirmed stage.
-3. Drafts and confirms are stored under `Essay-writer/<module>/sequences/<n>/`.
+3. Previews and saves are stored under `Essay-writer/<module>/versions/<n>/`.
 4. A save needs the matching draft and file fingerprint. Stage 5 is the
    draft-store exception: it stores its first draft and advances to stage 6 on
    the draft call when its gate passes. Review writes the
    first-draft Word file from the intact saved draft, and records the stage 6
    pass after that write. The last stage writes the final Word file when that
    stage is confirmed.
-5. `essay.health` reports the doors, packs, and build marker.
+5. `essay.health` reports the tools, drafts, and build marker.
 
 The stage runner keeps the public entry points and the stage decision tree in
 `stage_run.py`. The run branches are named helpers in that file:

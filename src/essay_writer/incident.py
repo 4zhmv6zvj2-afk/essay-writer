@@ -326,7 +326,7 @@ def _file_hashes() -> list[dict[str, str]]:
         if not module.is_dir() or ESSAY_ID.fullmatch(module.name) is None:
             continue
         states = [module / "state.json"]
-        seq_root = module / "sequences"
+        seq_root = module / "versions"
         if seq_root.is_dir():
             try:
                 numbers = list(seq_root.iterdir())

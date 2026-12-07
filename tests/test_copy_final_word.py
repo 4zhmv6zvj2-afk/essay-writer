@@ -53,9 +53,9 @@ def _sequence_final(seq: str) -> Path:
 
 def _review_word(seq: str, source: Path) -> str:
     _brief()
-    drafted = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
+    drafted = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
     assert drafted["ok"] is True, drafted
-    stored = essay_review(seq, "9", "PASS", "confirm", constitution=CONSTITUTION)
+    stored = essay_review(seq, "9", "PASS", "save", constitution=CONSTITUTION)
     assert stored["stored"] is True, stored
     digest = file_sha256(source)
     assert digest in stored_review_word_hashes(work_dir(seq))

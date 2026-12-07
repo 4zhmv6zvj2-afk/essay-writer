@@ -263,40 +263,40 @@ def plant_fixture(seq: str, fixtures: Path) -> None:
 def open_sequence() -> str:
     from essay_writer.projects import essay_sequence_new
 
-    draft = essay_sequence_new("MOD1004AA", "draft")
+    draft = essay_sequence_new("MOD1004AA", "preview")
     if draft.get("ok") is not True:
-        fail(f"sequence draft failed: {draft}")
-    opened = essay_sequence_new("MOD1004AA", "confirm")
+        fail(f"sequence preview failed: {draft}")
+    opened = essay_sequence_new("MOD1004AA", "save")
     if opened.get("ok") is not True:
-        fail(f"sequence confirm failed: {opened}")
+        fail(f"sequence save failed: {opened}")
     return str(opened["sequence_id"])
 
 
 def advance(seq: str, stage: str, look: str) -> dict:
     from essay_writer.stage_run import essay_stage
 
-    draft = essay_stage(seq, stage, "draft", look)
+    draft = essay_stage(seq, stage, "preview", look)
     if draft.get("ok") is not True:
-        fail(f"stage {stage} draft failed: {draft}")
+        fail(f"stage {stage} preview failed: {draft}")
     saved = essay_stage(
         seq,
         stage,
-        "confirm",
-        cardAction="confirm",
-        cardDigest=draft.get("digest"),
+        "save",
+        cardAction="save",
+        previewFingerprint=draft.get("digest"),
     )
     if saved.get("stored") is True:
         return saved
-    pressed = essay_stage(seq, stage, "confirm", look=look)
+    pressed = essay_stage(seq, stage, "save", look=look)
     saved = essay_stage(
         seq,
         stage,
-        "confirm",
+        "save",
         cardAction=pressed.get("cardAction"),
-        cardDigest=pressed.get("cardDigest"),
+        previewFingerprint=pressed.get("previewFingerprint"),
     )
     if saved.get("stored") is not True:
-        fail(f"stage {stage} confirm did not store: {saved}")
+        fail(f"stage {stage} save did not store: {saved}")
     return saved
 
 

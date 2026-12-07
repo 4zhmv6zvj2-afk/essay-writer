@@ -74,21 +74,23 @@ def test_card_only_confirm_hydrates_every_card_stage_and_typed_confirm_stays_ref
     _brief(BOLD_BRIEF)
     seq = open_sequence()
     look = _stage_look(seq)
-    draft = essay_stage(seq, "1", "draft", look)
+    draft = essay_stage(seq, "1", "preview", look)
     assert draft["ok"] is True, draft
-    typed = essay_stage(seq, "1", "confirm")
+    typed = essay_stage(seq, "1", "save")
     assert typed["refused"] == "confirm-card"
-    typed = essay_stage(seq, "1", "confirm", cardAction="yes", cardDigest=draft["digest"])
+    typed = essay_stage(seq, "1", "save", cardAction="yes", previewFingerprint=draft["digest"])
     assert typed["refused"] == "confirm-card"
     assert load_pointer(seq)["saved"] == []
-    saved = essay_stage(seq, "1", "confirm", cardAction="confirm", cardDigest=draft["digest"])
+    saved = essay_stage(seq, "1", "save", cardAction="save", previewFingerprint=draft["digest"])
     assert saved["stored"] is True, saved
     assert saved["current"] == "2"
 
     for stage in STAGE_ORDER:
         if stage == "1":
             continue
-        draft = essay_stage(seq, stage, "draft", f"{look}\nThis sentence belongs to stage {stage}.")
+        draft = essay_stage(
+            seq, stage, "preview", f"{look}\nThis sentence belongs to stage {stage}."
+        )
         assert draft["ok"] is True, draft
         if stage == "4a":
             plant_gathered_source(seq)
@@ -96,12 +98,16 @@ def test_card_only_confirm_hydrates_every_card_stage_and_typed_confirm_stays_ref
             assert draft["stored"] is True, draft
             assert "card" not in draft
             continue
-        refused = essay_stage(seq, stage, "confirm", cardAction="ok", cardDigest=draft["digest"])
+        refused = essay_stage(
+            seq, stage, "save", cardAction="ok", previewFingerprint=draft["digest"]
+        )
         assert refused["refused"] == "confirm-card"
         assert refused["stored"] is not True
         if stage == "10":
             plant_renderable_pack(seq)
-        saved = essay_stage(seq, stage, "confirm", cardAction="confirm", cardDigest=draft["digest"])
+        saved = essay_stage(
+            seq, stage, "save", cardAction="save", previewFingerprint=draft["digest"]
+        )
         assert saved["stored"] is True, saved
         if stage == "10":
             assert "Documents" not in saved["next"]
@@ -119,27 +125,29 @@ def test_card_only_confirm_restores_stage7_fields(workspace):
     for stage in STAGE_ORDER:
         if stage == "7":
             break
-        draft = essay_stage(seq, stage, "draft", f"{look}\nThis sentence belongs to stage {stage}.")
+        draft = essay_stage(
+            seq, stage, "preview", f"{look}\nThis sentence belongs to stage {stage}."
+        )
         assert draft["ok"] is True, draft
         if stage == "4a":
             plant_gathered_source(seq)
         if stage == "5":
             continue
-        saved = essay_stage(seq, stage, "confirm", **picked(draft))
+        saved = essay_stage(seq, stage, "save", **picked(draft))
         assert saved["stored"] is True, saved
-    asked = essay_stage(seq, "7", "draft", f"{look}\nThis sentence belongs to stage 7.")
+    asked = essay_stage(seq, "7", "preview", f"{look}\nThis sentence belongs to stage 7.")
     assert asked["ok"] is True, asked
     edited = essay_stage(
         seq,
         "7",
-        "draft",
+        "preview",
         f"{look}\nThe corridor claim stays in this edit.",
         answers="Keep the corridor claim.",
         edited="The corridor claim stays.",
         webCheck={"currency": True, "clarity": True},
     )
     assert edited["ok"] is True, edited
-    saved = essay_stage(seq, "7", "confirm", cardAction="confirm", cardDigest=edited["digest"])
+    saved = essay_stage(seq, "7", "save", cardAction="save", previewFingerprint=edited["digest"])
     assert saved["stored"] is True, saved
     assert saved["current"] == "8"
 
@@ -152,10 +160,10 @@ def test_review_opens_the_sequence_word_and_unmounted_findings_stay_in_chat(work
     document = Document()
     document.add_paragraph(LOOK + " [@S1].")
     document.save(str(path))
-    draft = essay_review(seq, "9", "PASS", "draft", constitution=LOOK)
+    draft = essay_review(seq, "9", "PASS", "preview", constitution=LOOK)
     assert draft["word_opened"] is True
     assert "Opened the saved Word file" in draft["findings"]
-    stored = essay_review(seq, "9", "PASS", "confirm", constitution=LOOK)
+    stored = essay_review(seq, "9", "PASS", "save", constitution=LOOK)
     assert stored["stored"] is True, stored
     assert stored["word_opened"] is True
     assert stored["findings_file"]["reason"] == "mac-not-mounted"
@@ -168,7 +176,7 @@ def test_review_opens_the_sequence_word_and_unmounted_findings_stay_in_chat(work
 
 def test_opening_and_stage5_argument_are_on_the_shared_briefing():
     assert "A is a new essay" in OPENING_CHOICE
-    assert "essay.sequence.new" in OPENING_CHOICE
+    assert "essay.version.new" in OPENING_CHOICE
     assert "MOD1004AA-2" in OPENING_CHOICE
     assert "Do not delete it" in OPENING_CHOICE
     assert OPENING_CHOICE in INSTRUCTIONS

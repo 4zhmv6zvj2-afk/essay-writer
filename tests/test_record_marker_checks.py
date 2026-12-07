@@ -66,7 +66,7 @@ def _gate_map(report: dict) -> dict[str, dict]:
 
 
 def _entries_for(brief: str) -> list[dict]:
-    path = next((RUNS / brief).rglob("sequences/1/citation-list.json"))
+    path = next((RUNS / brief).rglob("versions/1/citation-list.json"))
     return [dict(entry) for entry in json.loads(path.read_text(encoding="utf-8"))["entries"]]
 
 
@@ -211,14 +211,14 @@ def _setup_pack_seq(
                 if k not in {"pdf_pages", "file_text", "short_id", "field_sources", "pages"}
             }
         )
-    draft_res = essay_research_summary(seq, TOPIC, "draft", summary_sources)
+    draft_res = essay_research_summary(seq, TOPIC, "preview", summary_sources)
     assert draft_res.get("ok") is True, draft_res
     confirm_res = essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         summary_sources,
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert confirm_res.get("stored") is True, confirm_res
     entries = []
@@ -243,7 +243,7 @@ def _setup_pack_seq(
         encoding="utf-8",
     )
     if dig_gather is not None:
-        (work_dir(seq) / "dig-card.json").write_text(
+        (work_dir(seq) / "search-results.json").write_text(
             json.dumps({"gather": dig_gather}, indent=2),
             encoding="utf-8",
         )
@@ -275,7 +275,7 @@ def test_converted_step1_records_pass_marker_checks(workspace: Path) -> None:
     assert any(b["code"] == "source-floor" for b in u_val["blockers"])
 
     # Exhausted gather matches the converted sources, so Gates 7, 9, and validate.py pass.
-    dig_path = work_dir(eid) / "dig-card.json"
+    dig_path = work_dir(eid) / "search-results.json"
     dig_data = json.loads(dig_path.read_text(encoding="utf-8"))
     dig_data["gather"] = {"exhausted": True, "count": 7}
     dig_path.write_text(json.dumps(dig_data, indent=2), encoding="utf-8")
@@ -287,7 +287,7 @@ def test_converted_step1_records_pass_marker_checks(workspace: Path) -> None:
     cite_blockers = [
         b
         for b in report["blockers"]
-        if b["code"] in {"invent-forbid", "source-marker", "citation-cap", "source-floor"}
+        if b["code"] in {"not-in-sources", "source-marker", "citation-cap", "source-floor"}
     ]
     assert cite_blockers == [], cite_blockers
 
@@ -374,7 +374,7 @@ def test_repository_marker_records_pass(workspace: Path) -> None:
 
 def test_single_change_copies_fail_and_name_exact_paragraph(workspace: Path) -> None:
     eid, record, research_sources = _mount_synth(workspace)
-    dig_path = work_dir(eid) / "dig-card.json"
+    dig_path = work_dir(eid) / "search-results.json"
     dig_data = json.loads(dig_path.read_text(encoding="utf-8"))
     dig_data["gather"] = {"exhausted": True, "count": 7}
     dig_path.write_text(json.dumps(dig_data, indent=2), encoding="utf-8")
@@ -401,7 +401,7 @@ def test_single_change_copies_fail_and_name_exact_paragraph(workspace: Path) -> 
     assert removed_gates["references"]["passed"] is False
     removed_val = inspect_pack(eid, pack_removed)
     assert any(
-        b["code"] == "invent-forbid" and snippet in b["reason"] and "@S1" in b["reason"]
+        b["code"] == "not-in-sources" and snippet in b["reason"] and "@S1" in b["reason"]
         for b in removed_val["blockers"]
     ), removed_val["blockers"]
 
@@ -424,7 +424,7 @@ def test_single_change_copies_fail_and_name_exact_paragraph(workspace: Path) -> 
     p_snippet = _extract_snippet(target_para)
     pack_p23 = _make_marker_pack(valid_page_record, eid, research_sources)
     assert _gate_map(evaluate_gates(eid, pack_p23))["citations"]["passed"] is True
-    assert not any(b["code"] == "invent-forbid" for b in inspect_pack(eid, pack_p23)["blockers"])
+    assert not any(b["code"] == "not-in-sources" for b in inspect_pack(eid, pack_p23)["blockers"])
 
     bad_page_record = copy.deepcopy(valid_page_record)
     for sec in bad_page_record["sections"]:
@@ -443,7 +443,7 @@ def test_single_change_copies_fail_and_name_exact_paragraph(workspace: Path) -> 
     assert "not printed in the opened file" in bad_gates["citations"]["reason"]
     bad_val = inspect_pack(eid, pack_p999)
     assert any(
-        b["code"] == "invent-forbid"
+        b["code"] == "not-in-sources"
         and p_snippet in b["reason"]
         and "[@S1, p. 999]" in b["reason"]
         and "not printed in the opened file" in b["reason"]
@@ -1453,7 +1453,7 @@ def test_document_band_with_silent_citation_flag_and_pack_rules(workspace: Path)
     assert v_exc_pass["word_count"]["counted"] == 20
     assert (v_exc_pass["word_count"]["low"], v_exc_pass["word_count"]["high"]) == (18, 22)
     assert v_exc_pass["word_count"]["inside"] is True
-    ev_exc_pass = essay_pack_validate(seq, _pack(body_20_plus_cite, pack_exc_rules), "draft")
+    ev_exc_pass = essay_pack_validate(seq, _pack(body_20_plus_cite, pack_exc_rules), "preview")
     assert ev_exc_pass["word_count"]["counted"] == 20
     assert ev_exc_pass["word_count"]["inside"] is True
 
@@ -1533,14 +1533,14 @@ def test_pack_validate_refuses_ungathered_hard_author_year_without_citation_list
         "title": "Chokepoints and crude",
         "quote": "The Strait handles a large share of flows.",
     }
-    draft_res = essay_research_summary(seq, TOPIC, "draft", [src])
+    draft_res = essay_research_summary(seq, TOPIC, "preview", [src])
     assert draft_res.get("ok") is True, draft_res
     confirm_res = essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [src],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert confirm_res.get("stored") is True, confirm_res
 
@@ -1563,21 +1563,21 @@ def test_pack_validate_refuses_ungathered_hard_author_year_without_citation_list
     ):
         inspected = inspect_pack(seq, _pack(body_text))
         assert inspected["passed"] is True, (body_text, inspected)
-        assert not [b for b in inspected["blockers"] if b["code"] == "invent-forbid"]
+        assert not [b for b in inspected["blockers"] if b["code"] == "not-in-sources"]
 
-        validated = essay_pack_validate(seq, _pack(body_text), "draft")
+        validated = essay_pack_validate(seq, _pack(body_text), "preview")
         assert validated["ok"] is True, (body_text, validated)
         assert validated["passed"] is True, (body_text, validated)
 
     # An ungathered marker is still refused, and a gathered marker passes without unused-source.
     bad_marker = inspect_pack(seq, _pack("The Strait handles a large share of flows [@S99]."))
     assert bad_marker["passed"] is False, bad_marker
-    assert any(b["code"] == "invent-forbid" for b in bad_marker["blockers"])
+    assert any(b["code"] == "not-in-sources" for b in bad_marker["blockers"])
     bad_validated = essay_pack_validate(
-        seq, _pack("The Strait handles a large share of flows [@S99]."), "draft"
+        seq, _pack("The Strait handles a large share of flows [@S99]."), "preview"
     )
     assert bad_validated["ok"] is False
-    assert bad_validated["refused"] == "invent-forbid"
+    assert bad_validated["refused"] == "not-in-sources"
 
     gathered_marker = (
         "The Strait handles a large share of flows [@S1]. Patel (2019) notes one corridor."
@@ -1587,6 +1587,6 @@ def test_pack_validate_refuses_ungathered_hard_author_year_without_citation_list
     assert not any(n["code"] == "unused-source" for n in inspected_ok["notes"]), inspected_ok[
         "notes"
     ]
-    validated_ok = essay_pack_validate(seq, _pack(gathered_marker), "draft")
+    validated_ok = essay_pack_validate(seq, _pack(gathered_marker), "preview")
     assert validated_ok["ok"] is True, validated_ok
     assert validated_ok["passed"] is True, validated_ok

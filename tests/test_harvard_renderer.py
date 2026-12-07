@@ -38,7 +38,7 @@ SYNTH_DRAFT = (
     / "synth-mark-brief-v1"
     / "Essay-writer"
     / "SYN6004AA"
-    / "sequences"
+    / "versions"
     / "1"
     / "tracking"
     / "5.md"
@@ -51,7 +51,7 @@ _RENDER = re.compile(r"essay_writer\.harvard(?![\w.])|(?:from|import)\s+harvard(
 
 
 def _entries(brief: str, module: str) -> list[dict]:
-    path = RUNS / brief / "Essay-writer" / module / "sequences" / "1" / "citation-list.json"
+    path = RUNS / brief / "Essay-writer" / module / "versions" / "1" / "citation-list.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     return [dict(entry) for entry in data["entries"]]
 

@@ -379,7 +379,7 @@ def invented_simulation(
                 continue
             issues.append(
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": (
                         "Do not invent simulation content. The brief names simulation events, "
                         "and this sentence is not in the brief or a gathered file."

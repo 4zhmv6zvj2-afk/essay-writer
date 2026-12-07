@@ -91,7 +91,7 @@ def test_ac1_stage9_refuses_missed_word_band(workspace):
     assert read_assignment(seq)["highest_band"] is None
 
     _docx(seq, [REPORT])
-    refused = essay_review(seq, "9", "PASS", "draft")
+    refused = essay_review(seq, "9", "PASS", "preview")
     assert refused["ok"] is False
     assert refused["stored"] is not True
     assert refused["refused"] == "engagement"
@@ -111,14 +111,14 @@ def test_ac1_stage9_refuses_missed_word_band(workspace):
     held = _inside_band(REPORT, 800)
     assert count_words(held, exclude_citations=False) == 800
     _docx(seq, [held, "[@S1]."])
-    drafted = essay_review(seq, "9", "PASS", "draft")
+    drafted = essay_review(seq, "9", "PASS", "preview")
     assert drafted["ok"] is True, drafted
     assert opened_word_gate(seq, held) is None
 
     essay_dir(module).joinpath("mark-scheme.md").unlink()
     assert document_word_band(seq) == {}
     _docx(seq, [REPORT, "[@S1]."])
-    quiet = essay_review(seq, "9", "PASS", "draft")
+    quiet = essay_review(seq, "9", "PASS", "preview")
     assert quiet["ok"] is True, quiet
     assert opened_word_gate(seq, REPORT) is None
 
@@ -147,7 +147,7 @@ Question: How do chokepoints constrain the corridor?
     body = REPORT
 
     _docx(seq, [body])
-    refused = essay_review(seq, "9", "PASS", "draft")
+    refused = essay_review(seq, "9", "PASS", "preview")
     assert refused["ok"] is False
     assert refused["stored"] is not True
     assert refused["refused"] == "engagement"
@@ -164,7 +164,7 @@ Question: How do chokepoints constrain the corridor?
         "[@S1].",
     ]
     _docx(seq, shown)
-    drafted = essay_review(seq, "9", "PASS", "draft")
+    drafted = essay_review(seq, "9", "PASS", "preview")
     assert drafted["ok"] is True, drafted
     assert opened_word_gate(seq, _joined(shown)) is None
 
@@ -179,7 +179,7 @@ Question: How do chokepoints constrain the corridor?
     assert read_assignment(seq)["title_page"]["fields"] == []
     assert read_assignment(seq)["title_page"]["labels"] == []
     _docx(seq, [REPORT, "[@S1]."])
-    quiet = essay_review(seq, "9", "PASS", "draft")
+    quiet = essay_review(seq, "9", "PASS", "preview")
     assert quiet["ok"] is True, quiet
     assert opened_word_gate(seq, REPORT) is None
 
@@ -211,7 +211,7 @@ Question: How do chokepoints constrain the corridor?
         "[@S1].",
     ]
     _docx(seq, shown)
-    drafted = essay_review(seq, "9", "PASS", "draft")
+    drafted = essay_review(seq, "9", "PASS", "preview")
     assert drafted["ok"] is True, drafted
     assert opened_word_gate(seq, _joined(shown)) is None
     assert "70+" not in _joined(shown)
@@ -240,7 +240,7 @@ Workshop topics
     assert read_assignment(seq)["writing_type"] == "diary"
 
     _docx(seq, [DIARY_BODY])
-    refused = essay_review(seq, "9", "PASS", "draft")
+    refused = essay_review(seq, "9", "PASS", "preview")
     assert refused["ok"] is False
     assert refused["stored"] is not True
     assert refused["refused"] == "engagement"
@@ -250,7 +250,7 @@ Workshop topics
     assert "eqr" not in load_state(seq)
     assert _same_gate(seq, DIARY_BODY)["engagement"] == refused["engagement"]
 
-    stage6 = essay_review(seq, "6", "PASS", "draft")
+    stage6 = essay_review(seq, "6", "PASS", "preview")
     assert stage6["ok"] is True, stage6
     assert stage6.get("refused") != "engagement"
 
@@ -263,7 +263,7 @@ Workshop topics
         "[@S1].",
     ]
     _docx(seq, present)
-    drafted = essay_review(seq, "9", "PASS", "draft")
+    drafted = essay_review(seq, "9", "PASS", "preview")
     assert drafted["ok"] is True, drafted
     assert opened_word_gate(seq, _joined(present)) is None
 
@@ -279,6 +279,6 @@ Assignment task: Write four entries. Each entry names one decision and criticall
     )
     assert read_assignment(seq)["named_entries"] == []
     _docx(seq, [DIARY_BODY, "[@S1]."])
-    quiet = essay_review(seq, "9", "PASS", "draft")
+    quiet = essay_review(seq, "9", "PASS", "preview")
     assert quiet["ok"] is True, quiet
     assert opened_word_gate(seq, DIARY_BODY) is None

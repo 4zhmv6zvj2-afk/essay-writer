@@ -52,14 +52,16 @@ def _through(seq: str, stop: str) -> None:
     for stage in STAGE_ORDER:
         if stage == stop:
             return
-        draft = essay_stage(seq, stage, "draft", f"{LOOK} This sentence belongs to stage {stage}.")
+        draft = essay_stage(
+            seq, stage, "preview", f"{LOOK} This sentence belongs to stage {stage}."
+        )
         assert draft["ok"] is True, draft
         if stage == "4a":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["stored"] is True, draft
             continue
-        saved = essay_stage(seq, stage, "confirm", LOOK, **picked(draft))
+        saved = essay_stage(seq, stage, "save", LOOK, **picked(draft))
         assert saved["stored"] is True, saved
 
 
@@ -81,7 +83,7 @@ def _ask_stage7(seq: str) -> dict:
     # Stage 6 starts a step of its own. Clear it so the stage 7 turn is the one
     # that starts a step, which is the turn this seat is about.
     reset_status()
-    asked = essay_stage(seq, "7", "draft", LOOK)
+    asked = essay_stage(seq, "7", "preview", LOOK)
     assert asked["ok"] is True, asked
     assert asked["questions"]
     return asked
@@ -114,7 +116,7 @@ def test_the_stage7_ask_is_the_next_when_a_step_starts(case_id, workspace, monke
         {
             "essay_id": seq,
             "stage": "7",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": "All fine for now, please ask again.",
             "answers": "all fine / none",
         },
@@ -133,7 +135,7 @@ def test_the_stage7_ask_is_the_next_when_a_step_starts(case_id, workspace, monke
             "stage": "7",
             "next": asked["next"],
             "card": {"kind": "confirm", "digest": asked["digest"]},
-            "cardDigest": asked["digest"],
+            "previewFingerprint": asked["digest"],
         },
         tool="essay.stage",
         mid_started=True,
@@ -170,7 +172,7 @@ def test_the_stage7_ask_is_the_next_when_a_step_starts(case_id, workspace, monke
                 "stage": stage,
                 "next": "Open the Confirm card to save this stage.",
                 "card": {"kind": "confirm", "digest": asked["digest"]},
-                "cardDigest": asked["digest"],
+                "previewFingerprint": asked["digest"],
             },
             tool="essay.stage",
             mid_started=True,
@@ -193,10 +195,10 @@ def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
         {
             "essay_id": seq,
             "stage": "7",
-            "confirmPhase": "confirm",
+            "step": "save",
             "look": "skip",
             "cardAction": asked["cardAction"],
-            "cardDigest": asked["cardDigest"],
+            "previewFingerprint": asked["previewFingerprint"],
         },
     )
     assert skipped["ok"] is False, skipped
@@ -217,19 +219,19 @@ def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
         {
             "essay_id": seq,
             "stage": "7",
-            "confirmPhase": "confirm",
+            "step": "save",
             "look": "all fine / no changes",
         },
     )
     assert opened["ok"] is True, opened
     assert opened["stored"] is False
-    assert opened["cardAction"] == "confirm"
-    assert opened["cardDigest"] == opened["digest"]
-    assert len(opened["cardDigest"]) == 64
+    assert opened["cardAction"] == "save"
+    assert opened["previewFingerprint"] == opened["digest"]
+    assert len(opened["previewFingerprint"]) == 64
     assert opened["next"].startswith("Open the Confirm card to save Stage 7")
     assert "7" not in load_pointer(seq)["saved"]
 
-    saved = essay_stage(seq, "7", "confirm", **picked(opened))
+    saved = essay_stage(seq, "7", "save", **picked(opened))
     assert saved["ok"] is True, saved
     assert saved["stored"] is True
     assert saved["current"] == "8"
@@ -240,28 +242,28 @@ def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
     # A stage 2 Confirm leaves the pointer on stage 3. A fresh module has no
     # earlier sequence to inherit a lock from.
     other = open_sequence(OTHER)
-    first = essay_stage(other, "1", "draft", f"{LOOK} This sentence belongs to stage 1.")
-    one = essay_stage(other, "1", "confirm", LOOK, **picked(first))
+    first = essay_stage(other, "1", "preview", f"{LOOK} This sentence belongs to stage 1.")
+    one = essay_stage(other, "1", "save", LOOK, **picked(first))
     assert one["stored"] is True
-    second = essay_stage(other, "2", "draft", f"{LOOK} This sentence belongs to stage 2.")
+    second = essay_stage(other, "2", "preview", f"{LOOK} This sentence belongs to stage 2.")
     assert second["stored"] is False
-    two = essay_stage(other, "2", "confirm", LOOK, **picked(second))
+    two = essay_stage(other, "2", "save", LOOK, **picked(second))
     assert two["stored"] is True
     assert two["current"] == "3"
     assert load_pointer(other)["saved"] == ["1", "2"]
     assert "3" not in load_pointer(other)["saved"]
 
     # Press Confirm with the waiting card saves that stage in one call.
-    third = essay_stage(other, "3", "draft", f"{LOOK} This sentence belongs to stage 3.")
+    third = essay_stage(other, "3", "preview", f"{LOOK} This sentence belongs to stage 3.")
     pressed = front_office_call(
         "essay.stage",
         {
             "essay_id": other,
             "stage": "3",
-            "confirmPhase": "confirm",
+            "step": "save",
             "look": "Press Confirm for Stage 3",
             "cardAction": third["cardAction"],
-            "cardDigest": third["cardDigest"],
+            "previewFingerprint": third["previewFingerprint"],
         },
     )
     assert pressed["ok"] is True, pressed

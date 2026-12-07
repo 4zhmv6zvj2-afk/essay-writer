@@ -43,7 +43,7 @@ from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.shells import cursor_shell, front_office, front_office_call
 
 REPO = Path(__file__).resolve().parents[1]
-PACK = "Essay-writer/MOD1004AA/sequences/1/pack.json"
+PACK = "Essay-writer/MOD1004AA/versions/1/pack.json"
 TAIL = b"FERRY-TAIL-PAST-32KB\n"
 HEAD = b"FERRY-HEAD\n"
 CURSOR_LAUNCH = {"command": ["agent", "--print", "stage"], "settings": None}
@@ -114,7 +114,7 @@ def test_ac1_export_zip_contains_full_debug_log_and_ml_events(workspace, monkeyp
     front_office_call("essay.health", {})
     note_call(
         "essay.stage",
-        {"essay_id": sequence, "stage": "4b", "confirmPhase": "read"},
+        {"essay_id": sequence, "stage": "4b", "step": "read"},
         result={"ok": True, "essay_id": sequence, "wrote": False, "pack_path": PACK},
     )
     log_word_step("render", sequence, stage="4b")
@@ -137,8 +137,8 @@ def test_ac1_export_zip_contains_full_debug_log_and_ml_events(workspace, monkeyp
         assert manifest["ferry"] == "zip"
         assert sequence in manifest["essay_ids"]
         assert PACK in manifest["pack_paths"]
-        sequence_log = archive.read(f"Essay-writer/MOD1004AA/sequences/1/{LOG_FILENAME}")
-        sequence_events = archive.read(f"Essay-writer/MOD1004AA/sequences/1/{ML_EVENTS_FILENAME}")
+        sequence_log = archive.read(f"Essay-writer/MOD1004AA/versions/1/{LOG_FILENAME}")
+        sequence_events = archive.read(f"Essay-writer/MOD1004AA/versions/1/{ML_EVENTS_FILENAME}")
     assert sequence.encode() in sequence_log
     assert PACK.encode() not in sequence_log
     assert sequence.encode() in sequence_events
@@ -149,9 +149,7 @@ def test_ac1_export_zip_contains_full_debug_log_and_ml_events(workspace, monkeyp
 def test_ac2_zip_contents_are_complete_not_a_truncated_stub(workspace, monkeypatch):
     """AC2. Zip members are the whole logs. A write clipped at the paste ceiling is refused."""
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
-    line = (
-        b"ferry-pad essay_id=MOD1004AA-1 pack_path=Essay-writer/MOD1004AA/sequences/1/pack.json\n"
-    )
+    line = b"ferry-pad essay_id=MOD1004AA-1 pack_path=Essay-writer/MOD1004AA/versions/1/pack.json\n"
     blob = HEAD + (line * 800) + TAIL
     assert len(blob) > CHAT_PASTE_CEILING
     assert TAIL in blob[CHAT_PASTE_CEILING:]
@@ -334,8 +332,8 @@ def test_ac5_mid_office_export_zip_opens_both_logs(workspace, monkeypatch):
         assert b"ferry-pad" not in reply
 
         archive_path = workspace / EXPORT_FILENAME
-        sequence_debug = f"Essay-writer/MOD1004AA/sequences/1/{LOG_FILENAME}"
-        sequence_events = f"Essay-writer/MOD1004AA/sequences/1/{ML_EVENTS_FILENAME}"
+        sequence_debug = f"Essay-writer/MOD1004AA/versions/1/{LOG_FILENAME}"
+        sequence_events = f"Essay-writer/MOD1004AA/versions/1/{ML_EVENTS_FILENAME}"
         with zipfile.ZipFile(archive_path) as archive:
             _assert_log_members_match_disk(archive, workspace)
             debug_bytes = archive.read(sequence_debug)
@@ -399,7 +397,7 @@ def test_ac6_export_redacts_paths_emails_and_tokens(workspace, monkeypatch):
     sensitive = _sensitive_log_lines()
     debug_log_path().write_text(sensitive, encoding="utf-8")
     ml_events_path().write_text(
-        '{"tool":"essay.dig","note":"mail reader@example.com from /home/bob/paper.md"}\n',
+        '{"tool":"essay.search","note":"mail reader@example.com from /home/bob/paper.md"}\n',
         encoding="utf-8",
     )
 

@@ -24,13 +24,13 @@ TOOL = "essay.revise"
 def essay_revise(
     essay_id: str,
     message: str,
-    confirmPhase: str | None = None,
+    step: str | None = None,
     pack: dict[str, object] | None = None,
 ) -> dict[str, object]:
     id_error = sequence_write_error(essay_id)
     if id_error:
         return refuse("essay-id", id_error)
-    phase = phase_refusal(confirmPhase)
+    phase = phase_refusal(step)
     if phase:
         return phase
 
@@ -105,7 +105,7 @@ def essay_revise(
     if pack is not None:
         report = inspect_pack(essay_id, pack)
         hard = [
-            item for item in report["blockers"] if item["code"] in {"invent-forbid", "cross-essay"}
+            item for item in report["blockers"] if item["code"] in {"not-in-sources", "cross-essay"}
         ]
         if hard:
             return refuse(hard[0]["code"], hard[0]["reason"], blockers=report["blockers"])
@@ -119,7 +119,7 @@ def essay_revise(
     body: dict[str, object] = {
         "ok": True,
         "essay_id": essay_id,
-        "confirmPhase": confirmPhase,
+        "step": step,
         "wrote": False,
         "stored": False,
         "message": note,
@@ -135,7 +135,7 @@ def essay_revise(
     _quiet_revise(essay_id, body)
     _attach_short_report(body, short_report)
     _attach_cite_report(body, cite_report)
-    if confirmPhase == DRAFT:
+    if step == DRAFT:
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
         if body.get("quiet") is not True:
             from essay_writer.build_status import begin_mid_build
@@ -145,7 +145,7 @@ def essay_revise(
         return body
     ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["confirmPhase"] = CONFIRM
+        ready["step"] = CONFIRM
         ready["word_rewritten"] = False
         return ready
     state = load_state(essay_id)

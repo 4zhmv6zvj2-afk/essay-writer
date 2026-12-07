@@ -106,7 +106,7 @@ def test_a_partial_leftover_update_leaves_the_product_alone(case_id, workspace):
     folder = essay_dir(module)
     brief = folder / "brief.md"
     before = brief.read_bytes()
-    drafted = essay_stage(seq, "1", "draft", "A sentence of my own for this stage.")
+    drafted = essay_stage(seq, "1", "preview", "A sentence of my own for this stage.")
     assert drafted["ok"] is True, drafted
     assert brief.read_bytes() == before
     assert not (folder / "brief-meta.json").exists()

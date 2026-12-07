@@ -59,20 +59,20 @@ def _stage_look(seq: str) -> str:
 
 
 def _advance_to_stage_three(seq: str, look: str) -> None:
-    saved_one = essay_stage(seq, "1", "draft", look)
+    saved_one = essay_stage(seq, "1", "preview", look)
     assert saved_one["ok"] is True, saved_one
-    essay_stage(seq, "1", "confirm", look, **picked(saved_one))
+    essay_stage(seq, "1", "save", look, **picked(saved_one))
     saved_two = essay_stage(
         seq,
         "2",
-        "draft",
+        "preview",
         look + "\nPurpose and scope stay with what the brief will name later.",
     )
     assert saved_two["ok"] is True, saved_two
     essay_stage(
         seq,
         "2",
-        "confirm",
+        "save",
         look + "\nPurpose and scope stay with what the brief will name later.",
         **picked(saved_two),
     )
@@ -122,12 +122,12 @@ def test_ac2_empty_asked_field_blocks_word_confirm(workspace):
     body["essay_id"] = seq
     body["student_number"] = NUMBER
     body["sections"][0]["body"] = "This is an essay. How do chokepoints constrain the corridor?"
-    held = essay_pack_render_word(seq, body, "confirm", stage="6")
+    held = essay_pack_render_word(seq, body, "save", stage="6")
     assert held["ok"] is False
     assert held["refused"] == "title-page"
     assert "student address" in held["reason"]
     body["title_page_fields"] = {"Student address": ADDRESS}
-    preview = essay_pack_render_word(seq, body, "draft", stage="6")
+    preview = essay_pack_render_word(seq, body, "preview", stage="6")
     assert preview.get("refused") != "title-page"
 
 
@@ -146,7 +146,7 @@ def test_ac3_brief_named_section_on_pack_not_invented(workspace):
     )
     from essay_writer.validate import essay_pack_validate
 
-    ok = essay_pack_validate(seq, payload, "draft")
+    ok = essay_pack_validate(seq, payload, "preview")
     assert not any(item.get("code") == "genre" for item in ok.get("blockers") or [])
 
 
@@ -177,7 +177,7 @@ def test_ac4_silent_mar_names_gaps_on_stage_doors_not_study_table(workspace):
         assert gaps == [FORMAT_GAP, QUESTION_GAP, WORD_BAND_GAP]
 
         look = _stage_look(seq)
-        stage_one = essay_stage(seq, "1", "draft", look)
+        stage_one = essay_stage(seq, "1", "preview", look)
         assert stage_one["ok"] is True, stage_one
         assert FORMAT_GAP in stage_one["basics_pass"]
         assert QUESTION_GAP in stage_one["basics_pass"]
@@ -189,7 +189,7 @@ def test_ac4_silent_mar_names_gaps_on_stage_doors_not_study_table(workspace):
 
         _advance_to_stage_three(seq, look)
         stage_three = essay_stage(
-            seq, "3", "draft", look + "\nPlan follows the brief when it names sections."
+            seq, "3", "preview", look + "\nPlan follows the brief when it names sections."
         )
         assert stage_three["ok"] is True, stage_three
         assert FORMAT_GAP in stage_three["basics_pass"]

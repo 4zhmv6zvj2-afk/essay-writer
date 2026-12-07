@@ -109,7 +109,7 @@ def test_essay_brief_a1_prose_brief_says_the_read_failed(case_id, workspace):
     assert FORMAT_NAMED_ONE not in gaps
     assert QUESTION_NAMED_ONE not in gaps
 
-    reply = essay_stage(seq, "1", "draft", "The corridor is the case here.")
+    reply = essay_stage(seq, "1", "preview", "The corridor is the case here.")
     assert reply["ok"] is True, reply
     assert reply["basics_pass"] == [
         PERCENTAGE_WEIGHTS,
@@ -199,7 +199,7 @@ def test_essay_brief_b1_percentage_weights_name_no_band(case_id, workspace):
     assert record["highest_band"] is None
     assert record["mark_scheme"] is False
 
-    reply = essay_stage(seq, "1", "draft", "The corridor is the case here.")
+    reply = essay_stage(seq, "1", "preview", "The corridor is the case here.")
     assert reply["basics_pass"][0] == PERCENTAGE_WEIGHTS
     assert NO_MARK_SCHEME not in "\n".join(reply["basics_pass"])
     folder = essay_dir("MOD1004AA")
@@ -259,7 +259,7 @@ def test_essay_brief_b4_the_official_weight_fixture_names_no_band(case_id, works
     assert record["highest_band"] is None
     assert record["mark_scheme"] is False
 
-    reply = essay_stage(seq, "1", "draft", "The corridor is the case here.")
+    reply = essay_stage(seq, "1", "preview", "The corridor is the case here.")
     assert reply["ok"] is True, reply
     assert reply["basics_pass"][0] == PERCENTAGE_WEIGHTS
     assert NO_MARK_SCHEME not in "\n".join(reply["basics_pass"])
@@ -358,7 +358,7 @@ def test_essay_brief_b6_an_empty_mark_scheme_heading_captures_nothing(case_id, w
     assert format_line == "Format: report."
     assert question_line == "Question: How do chokepoints constrain the corridor?"
 
-    reply = essay_stage(seq, "1", "draft", "The corridor is the case here.")
+    reply = essay_stage(seq, "1", "preview", "The corridor is the case here.")
     assert reply["ok"] is True, reply
     assert reply["basics_pass"][0] == NO_MARK_SCHEME
     assert PERCENTAGE_WEIGHTS not in "\n".join(reply["basics_pass"])
@@ -420,7 +420,7 @@ def test_essay_brief_b7_an_empty_section_weights_heading_keeps_the_no_scheme_lin
     assert format_line == "Format: report."
     assert question_line == "Question: How do chokepoints constrain the corridor?"
 
-    reply = essay_stage(seq, "1", "draft", "The corridor is the case here.")
+    reply = essay_stage(seq, "1", "preview", "The corridor is the case here.")
     assert reply["ok"] is True, reply
     assert reply["basics_pass"][0] == NO_MARK_SCHEME
     assert PERCENTAGE_WEIGHTS not in "\n".join(reply["basics_pass"])
@@ -461,7 +461,7 @@ def test_essay_brief_c3_the_chat_may_ask_and_claims_no_memory(case_id, workspace
     seq = _plant("MOD1004AA", WALK)
     lines = list(basics_pass_lines(seq))
     ask = "Which format does the brief want: an essay or a report?"
-    reply = essay_stage(seq, "1", "draft", "\n".join(lines) + "\n" + ask)
+    reply = essay_stage(seq, "1", "preview", "\n".join(lines) + "\n" + ask)
     assert reply["ok"] is True, reply
     assert reply["stored"] is False
     spoken = "\n".join(str(value) for value in reply.values() if isinstance(value, str))
@@ -520,7 +520,7 @@ def test_essay_brief_c2_brief_bytes_are_not_rewritten(case_id, workspace):
     before["brief.docx"] = word.read_bytes()
 
     seq = open_sequence("MOD9001AA")
-    reply = essay_stage(seq, "1", "draft", "The corridor is the case here.")
+    reply = essay_stage(seq, "1", "preview", "The corridor is the case here.")
     assert reply["ok"] is True, reply
     for name, value in before.items():
         assert (folder / name).read_bytes() == value, name
@@ -555,7 +555,7 @@ def test_essay_brief_d1_a_failed_update_leaves_the_brief_bytes(case_id, workspac
     showing = grok_bot.read_basics_opening
     monkeypatch.setattr(grok_bot, "read_basics_opening", unavailable)
     with pytest.raises(OSError, match="spoken lines are unavailable"):
-        essay_stage(seq, "1", "draft", "The corridor is the case here.")
+        essay_stage(seq, "1", "preview", "The corridor is the case here.")
     monkeypatch.setattr(grok_bot, "read_basics_opening", showing)
 
     assert brief.read_bytes() == before
@@ -597,7 +597,7 @@ def test_essay_brief_d1_a_failed_update_leaves_the_brief_bytes(case_id, workspac
         essay_stage(
             torn,
             "1",
-            "draft",
+            "preview",
             "\n".join(lines) + "\nThe corridor is the case.",
         )
     monkeypatch.setattr(stage_state, "_atomic", real)

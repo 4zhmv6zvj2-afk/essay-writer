@@ -122,11 +122,7 @@ file	Essay-writer/PHIL5001HK/brief.md
 opened	yes
 sightings	none
 
-file	Essay-writer/PHIL5001HK/sequences/1/dig-card.md
-opened	yes
-sightings	none
-
-file	Essay-writer/PHIL5001HK/sequences/1/output/annotation.docx
+file	Essay-writer/PHIL5001HK/versions/1/output/annotation.docx
 opened	yes
 sightings	none
 references-alphabetical	absent
@@ -137,7 +133,7 @@ file-fingerprint	29b449227cce3751300bd487d96366c53b55de57fa477d0b849a98e0173f293
 stored-review-fingerprint	absent
 fingerprint-match	no
 
-file	Essay-writer/PHIL5001HK/sequences/1/output/download-list.docx
+file	Essay-writer/PHIL5001HK/versions/1/output/download-list.docx
 opened	yes
 sightings	none
 references-alphabetical	absent
@@ -148,51 +144,59 @@ file-fingerprint	c34565c62784f06f59697dd000f642fbafd2bf9f83ec8f0ed98047ddb828610
 stored-review-fingerprint	absent
 fingerprint-match	no
 
-file	Essay-writer/PHIL5001HK/sequences/1/tracking/1.md
+file	Essay-writer/PHIL5001HK/versions/1/search-results.md
 opened	yes
 sightings	none
 
-file	Essay-writer/PHIL5001HK/sequences/1/tracking/10.md
+file	Essay-writer/PHIL5001HK/versions/1/tracking/1.md
 opened	yes
 sightings	none
 
-file	Essay-writer/PHIL5001HK/sequences/1/tracking/2.md
+file	Essay-writer/PHIL5001HK/versions/1/tracking/10.md
 opened	yes
 sightings	none
 
-file	Essay-writer/PHIL5001HK/sequences/1/tracking/3.md
+file	Essay-writer/PHIL5001HK/versions/1/tracking/2.md
 opened	yes
 sightings	none
 
-file	Essay-writer/PHIL5001HK/sequences/1/tracking/4a.md
+file	Essay-writer/PHIL5001HK/versions/1/tracking/3.md
 opened	yes
 sightings	none
 
-file	Essay-writer/PHIL5001HK/sequences/1/tracking/4b.md
+file	Essay-writer/PHIL5001HK/versions/1/tracking/4a.md
 opened	yes
 sightings	none
 
-file	Essay-writer/PHIL5001HK/sequences/1/tracking/5.md
+file	Essay-writer/PHIL5001HK/versions/1/tracking/4b.md
 opened	yes
 sightings	none
 
-file	Essay-writer/PHIL5001HK/sequences/1/tracking/6.md
+file	Essay-writer/PHIL5001HK/versions/1/tracking/5.md
 opened	yes
 sightings	none
 
-file	Essay-writer/PHIL5001HK/sequences/1/tracking/7.md
+file	Essay-writer/PHIL5001HK/versions/1/tracking/6.md
 opened	yes
 sightings	none
 
-file	Essay-writer/PHIL5001HK/sequences/1/tracking/8.md
+file	Essay-writer/PHIL5001HK/versions/1/tracking/7.md
 opened	yes
 sightings	none
 
-file	Essay-writer/PHIL5001HK/sequences/1/tracking/9.md
+file	Essay-writer/PHIL5001HK/versions/1/tracking/8.md
+opened	yes
+sightings	none
+
+file	Essay-writer/PHIL5001HK/versions/1/tracking/9.md
 opened	yes
 sightings	none
 
 file	error.txt
+opened	yes
+sightings	none
+
+file	loose/brief.md
 opened	yes
 sightings	none
 
@@ -201,10 +205,6 @@ opened	yes
 sightings	none
 
 file	run-log.txt
-opened	yes
-sightings	none
-
-file	unassigned/brief.md
 opened	yes
 sightings	none
 

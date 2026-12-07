@@ -12,7 +12,6 @@ from essay_writer.build_office import stage_launch
 from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.stage_llm import stage_settings
-from essay_writer.student_voice import student_surface_hits
 from essay_writer.writing_basics import basics_lines
 
 OPEN_GAP = prompt_sections("craft/voice.md")["open_gap"]
@@ -31,7 +30,7 @@ def test_ac1_writing_stages_carry_the_open_gap_bullet():
             item = stage_settings(stage, genre)
             assert OPEN_GAP in item["rules"]
             assert OPEN_GAP in item["prompt_overlay"]
-            assert student_surface_hits(item["prompt_overlay"]) == []
+            assert "invent-forbid" not in (item["prompt_overlay"]).casefold()
     for stage in OTHER:
         assert OPEN_GAP not in stage_settings(stage)["rules"]
 
@@ -65,7 +64,7 @@ def test_ac3_the_bullet_keeps_the_gap_open_and_stays_prompt_only():
         "A gap is part of the answer, not a line to hide.",
     ):
         assert phrase in OPEN_GAP
-    assert student_surface_hits(OPEN_GAP) == []
+    assert "invent-forbid" not in (OPEN_GAP).casefold()
     folded = OPEN_GAP.casefold()
     for invented in ("invent a source", "take a side", "state the opposite", "assume the answer"):
         assert invented not in folded

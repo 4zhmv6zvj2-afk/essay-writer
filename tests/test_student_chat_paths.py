@@ -95,12 +95,12 @@ def test_4a_download_list_is_leftovers_not_annotation_repeat(workspace):
     row = source()
     row["annotation"] = ann
     confirm_download_words(seq, "Chokepoints crude")
-    essay_research_summary(seq, TOPIC, "draft", [row])
+    essay_research_summary(seq, TOPIC, "preview", [row])
     confirmed = essay_research_summary(
-        seq, TOPIC, "confirm", [row], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay.research.summary")
     )
     assert confirmed["stored"] is True
-    folder = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output"
+    folder = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output"
     listed = _docx(folder / "download-list.docx")
     assert "Leftovers only" in listed
     assert "Still needs a PDF" in listed

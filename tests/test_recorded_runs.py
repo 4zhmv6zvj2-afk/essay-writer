@@ -39,7 +39,7 @@ def _read_json(path: Path) -> dict:
 
 
 def _dig_card(folder: Path) -> dict:
-    matches = list(folder.rglob("dig-card.json"))
+    matches = list(folder.rglob("search-results.json"))
     assert len(matches) == 1
     return _read_json(matches[0])
 
@@ -92,18 +92,18 @@ def test_okavango_reached_stage_10_without_a_final_word_file() -> None:
     assert refusal["reason"] == "That note uses an internal label. Say it in plain words."
     assert refusal["words"] == ["dig"]
     assert (folder / "error.txt").read_text(encoding="utf-8") == "The stage did not advance.\n"
-    pointer = _read_json(folder / "Essay-writer/PHIL5001HK/sequences/1/tracking/stage.json")
+    pointer = _read_json(folder / "Essay-writer/PHIL5001HK/versions/1/tracking/stage.json")
     assert pointer["current"] == "10"
     assert pointer["waiting_stage"] == "10"
     assert "4b" in pointer["saved"]
     assert "5" in pointer["saved"]
     assert "9" in pointer["saved"]
     assert "10" not in pointer["saved"]
-    note5 = (folder / "Essay-writer/PHIL5001HK/sequences/1/tracking/5.md").read_text(
+    note5 = (folder / "Essay-writer/PHIL5001HK/versions/1/tracking/5.md").read_text(
         encoding="utf-8"
     )
     assert "\nStatus: final\n" in note5
-    note10 = (folder / "Essay-writer/PHIL5001HK/sequences/1/tracking/10.md").read_text(
+    note10 = (folder / "Essay-writer/PHIL5001HK/versions/1/tracking/10.md").read_text(
         encoding="utf-8"
     )
     assert "\nStatus: draft\n" in note10
@@ -124,11 +124,11 @@ def test_synth_mark_is_waiting_for_student_feedback() -> None:
     folder = recording("synth-mark-brief-v1")
     assert (folder / "error.txt").read_text(encoding="utf-8") == "The stage did not advance.\n"
     assert not (folder / "refusal.txt").exists()
-    pointer = _read_json(folder / "Essay-writer/SYN6004AA/sequences/1/tracking/stage.json")
+    pointer = _read_json(folder / "Essay-writer/SYN6004AA/versions/1/tracking/stage.json")
     assert pointer["current"] == "7"
     assert pointer["waiting_stage"] == "7"
     assert "5" in pointer["saved"]
-    note = (folder / "Essay-writer/SYN6004AA/sequences/1/tracking/5.md").read_text(encoding="utf-8")
+    note = (folder / "Essay-writer/SYN6004AA/versions/1/tracking/5.md").read_text(encoding="utf-8")
     assert "\nStatus: final\n" in note
     assert not (folder / "stages" / "5.json").exists()
     stage = _read_json(folder / "stages" / "7.json")

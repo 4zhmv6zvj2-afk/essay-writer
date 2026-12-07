@@ -62,9 +62,11 @@ def _plain(line: str) -> None:
 
 def _save_through(seq: str, look: str, stages: tuple[str, ...]) -> None:
     for stage in stages:
-        draft = essay_stage(seq, stage, "draft", f"{look} This sentence belongs to stage {stage}.")
+        draft = essay_stage(
+            seq, stage, "preview", f"{look} This sentence belongs to stage {stage}."
+        )
         assert draft["ok"] is True, draft
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["ok"] is True, saved
 
 
@@ -102,7 +104,7 @@ def test_ac1_stage_4a_launches_cursor_cli_not_the_front_office(workspace, monkey
     look = "The task is a short report."
     _save_through(seq, look, ("1", "2", "3"))
     assert seen == []
-    draft = essay_stage(seq, "4a", "draft", look)
+    draft = essay_stage(seq, "4a", "preview", look)
     assert draft["ok"] is True, draft
     research = draft["mid_office_launch"]["research"]
     cursor_4a = stage_command(["agent", "--model", "grok-4.7-high"], "cursor")
@@ -123,7 +125,7 @@ def test_ac1_stage_4a_launches_cursor_cli_not_the_front_office(workspace, monkey
     assert draft["card"]["kind"] == "confirm"
     spoken = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "4a", "confirmPhase": "draft", "look": look},
+        {"essay_id": seq, "stage": "4a", "step": "preview", "look": look},
     )
     assert spoken["ok"] is True, spoken
     assert "mid_office_launch" not in spoken
@@ -182,25 +184,25 @@ def test_ac1_stage_4a_launches_cursor_cli_not_the_front_office(workspace, monkey
 
 def test_ac2_essay_dig_stays_the_shared_handler(workspace, monkeypatch):
     """The look-up door stays one HANDLERS entry. The 4a chat path does not run it."""
-    assert HANDLERS["essay.dig"] is essay_dig
+    assert HANDLERS["essay.search"] is essay_dig
     assert researcher.essay_dig is essay_dig
     assert cursor_shell()["handlers"] is HANDLERS
     assert front_office()["handlers"] is HANDLERS
-    assert "essay.dig" not in REVIEW_HANDLERS
+    assert "essay.search" not in REVIEW_HANDLERS
     calls = {"n": 0}
-    original = HANDLERS["essay.dig"]
+    original = HANDLERS["essay.search"]
 
     def wrapped(*args, **kwargs):
         calls["n"] += 1
         return original(*args, **kwargs)
 
-    monkeypatch.setitem(HANDLERS, "essay.dig", wrapped)
+    monkeypatch.setitem(HANDLERS, "essay.search", wrapped)
     seq = open_sequence()
     look = "The task is a short report."
     _save_through(seq, look, ("1", "2", "3"))
     draft = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "4a", "confirmPhase": "draft", "look": look},
+        {"essay_id": seq, "stage": "4a", "step": "preview", "look": look},
     )
     assert draft["ok"] is True, draft
     assert calls["n"] == 0
@@ -270,7 +272,7 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
     assert stage_uses_confirm_card("4a") is True
     seeded = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "4a", "confirmPhase": "draft", "look": "hello"},
+        {"essay_id": seq, "stage": "4a", "step": "preview", "look": "hello"},
     )
     assert seeded["ok"] is True, seeded
     assert seeded.get("basics_seeded") is True
@@ -283,7 +285,7 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
     assert load_pointer(seq)["current"] == "4a"
     draft = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "4a", "confirmPhase": "draft", "look": LOOK},
+        {"essay_id": seq, "stage": "4a", "step": "preview", "look": LOOK},
     )
     assert draft["ok"] is True, draft
     assert draft["stored"] is False
@@ -299,10 +301,10 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
         {
             "essay_id": seq,
             "stage": "4a",
-            "confirmPhase": "confirm",
+            "step": "save",
             "look": LOOK,
             "cardAction": "yes",
-            "cardDigest": draft["digest"],
+            "previewFingerprint": draft["digest"],
         },
     )
     assert typed["ok"] is False
@@ -315,7 +317,7 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
         {
             "essay_id": seq,
             "stage": "4a",
-            "confirmPhase": "confirm",
+            "step": "save",
             "look": LOOK,
             **picked(draft),
         },
@@ -346,4 +348,4 @@ def test_ac5_build_covered_shared_handlers_and_stage_settings(monkeypatch):
     assert cursor_stage_launch("4a")["settings"] == item
     assert front_office()["handlers"] is HANDLERS
     assert cursor_shell()["handlers"] is HANDLERS
-    assert HANDLERS["essay.dig"] is essay_dig
+    assert HANDLERS["essay.search"] is essay_dig

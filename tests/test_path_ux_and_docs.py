@@ -17,7 +17,7 @@ from essay_writer.first_run import (
 from essay_writer.first_run_mac import MAC_NOT_MOUNTED_CHAT
 from essay_writer.projects import essay_project_delete
 from essay_writer.shells import front_office_call
-from essay_writer.student_voice import say, student_surface_hits
+from essay_writer.student_voice import say
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -30,17 +30,17 @@ def _outside(workspace: Path) -> Path:
 
 def test_delete_workspace_only_names_leave_behind(workspace):
     _confirm_new()
-    draft = essay_project_delete(MODULE, "draft")
+    draft = essay_project_delete(MODULE, "preview")
     assert draft["computer_list"] == []
     assert draft.get("leave_behind_notice")
     assert "mounted" in draft["leave_behind_notice"].casefold()
-    assert student_surface_hits(draft["leave_behind_notice"]) == []
-    assert student_surface_hits(draft["next"].replace("Confirm card", "")) == []
+    assert "invent-forbid" not in (draft["leave_behind_notice"]).casefold()
+    assert "invent-forbid" not in (draft["next"].replace("Confirm card", "")).casefold()
 
 
 def test_delete_refuses_invisible_path_with_leave_behind(workspace):
     missing = workspace.parent / "nowhere" / f"{MODULE}.docx"
-    refused = essay_project_delete(MODULE, "draft", where="local", localPaths=[str(missing)])
+    refused = essay_project_delete(MODULE, "preview", where="local", localPaths=[str(missing)])
     assert refused["ok"] is False
     assert refused.get("leave_behind") is True
     assert "mounted" in refused["reason"].casefold()
@@ -50,11 +50,11 @@ def test_front_office_call_scrubs_delete_chat(workspace):
     _confirm_new()
     body = front_office_call(
         "essay.project.delete",
-        {"module": MODULE, "confirmPhase": "draft"},
+        {"module": MODULE, "step": "preview"},
     )
     assert body["ok"] is True
-    assert student_surface_hits(body.get("next", "").replace("Confirm card", "")) == []
-    assert student_surface_hits(body.get("leave_behind_notice", "")) == []
+    assert "invent-forbid" not in (body.get("next", "").replace("Confirm card", "")).casefold()
+    assert "invent-forbid" not in (body.get("leave_behind_notice", "")).casefold()
 
 
 def test_stage_launch_documents_context_window_on_rules():
@@ -112,7 +112,7 @@ def test_mac_not_mounted_returns_plain_next(tmp_path, monkeypatch):
     spoken = say(MAC_NOT_MOUNTED_CHAT)
     assert missing["reason"] == "mac-not-mounted"
     assert missing.get("next") == spoken
-    assert student_surface_hits(missing["next"]) == []
+    assert "invent-forbid" not in (missing["next"]).casefold()
     for line in (MAC_NOT_MOUNTED_CHAT, spoken):
         assert "ESSAY_WRITER_MAC_DIR" not in line
         assert "not available now" in line

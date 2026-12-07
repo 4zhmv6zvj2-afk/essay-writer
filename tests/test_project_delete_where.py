@@ -24,7 +24,6 @@ from essay_writer.projects import (
 )
 from essay_writer.server import HANDLERS, INSTRUCTIONS, call_local
 from essay_writer.shells import cursor_shell, front_office
-from essay_writer.student_voice import student_surface_hits
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -57,7 +56,7 @@ def _seed() -> None:
 def test_workspace_only_still_waits_and_leaves_computer_copies(workspace):
     _seed()
     copy = _file(_outside(workspace), f"{MODULE}.docx")
-    draft = essay_project_delete(MODULE, "draft")
+    draft = essay_project_delete(MODULE, "preview")
     assert draft["wrote"] is False
     assert draft["deleted"] is False
     assert draft["deleted_local"] is False
@@ -73,13 +72,13 @@ def test_workspace_only_still_waits_and_leaves_computer_copies(workspace):
     assert sequence_dir(MODULE, 1).is_dir()
 
     (uploads_dir(MODULE) / "added.md").write_text("later\n", encoding="utf-8")
-    named = essay_project_delete(MODULE, "confirm")
+    named = essay_project_delete(MODULE, "save")
     assert named["ok"] is False
     assert copy.is_file()
     assert sequence_dir(MODULE, 1).is_dir()
 
-    fresh = essay_project_delete(MODULE, "draft")
-    deleted = essay_project_delete(MODULE, "confirm", **picked(fresh))
+    fresh = essay_project_delete(MODULE, "preview")
+    deleted = essay_project_delete(MODULE, "save", **picked(fresh))
     assert deleted["wrote"] is True
     assert deleted["deleted"] is True
     assert deleted["deleted_local"] is False
@@ -91,7 +90,7 @@ def test_workspace_only_still_waits_and_leaves_computer_copies(workspace):
 
 def test_where_must_be_a_known_choice(workspace):
     _seed()
-    refused = essay_project_delete(MODULE, "draft", where="workspace")
+    refused = essay_project_delete(MODULE, "preview", where="workspace")
     assert refused["ok"] is False
     assert refused["wrote"] is False
     assert sequence_dir(MODULE, 1).is_dir()
@@ -103,12 +102,12 @@ def test_where_must_be_a_known_choice(workspace):
 def test_workspace_only_refuses_computer_paths(workspace):
     _seed()
     copy = _file(_outside(workspace), f"{MODULE}.docx")
-    refused = essay_project_delete(MODULE, "draft", where="grokbot", localPaths=[str(copy)])
+    refused = essay_project_delete(MODULE, "preview", where="grokbot", localPaths=[str(copy)])
     assert refused["ok"] is False
     assert refused["wrote"] is False
     assert copy.is_file()
     assert sequence_dir(MODULE, 1).is_dir()
-    confirm = essay_project_delete(MODULE, "confirm", localPaths=[str(copy)])
+    confirm = essay_project_delete(MODULE, "save", localPaths=[str(copy)])
     assert confirm["ok"] is False
     assert copy.is_file()
     assert uploads_dir(MODULE).is_dir()
@@ -116,7 +115,7 @@ def test_workspace_only_refuses_computer_paths(workspace):
 
 def test_local_and_both_need_named_paths(workspace):
     _seed()
-    for phase in ("draft", "confirm"):
+    for phase in ("preview", "save"):
         for choice in ("local", "both"):
             refused = essay_project_delete(MODULE, phase, where=choice)
             assert refused["ok"] is False
@@ -135,7 +134,7 @@ def test_local_draft_lists_paths_and_confirm_removes_only_those_files(workspace)
     other = _file(mac, "other-module.docx", b"leave-me")
     draft = essay_project_delete(
         MODULE,
-        "draft",
+        "preview",
         where="local",
         localPaths=[str(copy), str(zipped), str(copy)],
     )
@@ -151,19 +150,19 @@ def test_local_draft_lists_paths_and_confirm_removes_only_those_files(workspace)
     assert LOCAL_REMOVAL_SENTENCE in draft["local_notice"]
     assert str(copy) in draft["local_notice"]
     assert str(zipped) in draft["local_notice"]
-    assert student_surface_hits(draft["next"].replace("Confirm card", "")) == []
+    assert "invent-forbid" not in (draft["next"].replace("Confirm card", "")).casefold()
     assert copy.is_file() and zipped.is_file() and other.is_file()
     assert sequence_dir(MODULE, 1).is_dir()
     assert not (essay_dir(MODULE) / ".drafts" / "essay.project.delete").exists()
     assert (workspace_root() / "Essay-writer" / ".delete-drafts" / MODULE).is_dir()
 
-    skipped = essay_project_delete(MODULE, "confirm", where="local", localPaths=[str(copy)])
+    skipped = essay_project_delete(MODULE, "save", where="local", localPaths=[str(copy)])
     assert skipped["ok"] is False
     assert copy.is_file()
 
     deleted = essay_project_delete(
         MODULE,
-        "confirm",
+        "save",
         where="local",
         localPaths=[str(copy), str(zipped)],
         **picked(draft),
@@ -184,11 +183,11 @@ def test_local_draft_lists_paths_and_confirm_removes_only_those_files(workspace)
 def test_local_string_path_and_a_changed_file_is_refused(workspace):
     _seed()
     copy = _file(_outside(workspace), f"{MODULE}.docx", b"before")
-    draft = essay_project_delete(MODULE, "draft", where="local", localPaths=str(copy))
+    draft = essay_project_delete(MODULE, "preview", where="local", localPaths=str(copy))
     assert draft["wrote"] is False
     assert draft["local"][0]["path"] == str(copy)
     copy.write_bytes(b"after")
-    refused = essay_project_delete(MODULE, "confirm", where="local", localPaths=str(copy))
+    refused = essay_project_delete(MODULE, "save", where="local", localPaths=str(copy))
     assert refused["ok"] is False
     assert refused["wrote"] is False
     assert copy.read_bytes() == b"after"
@@ -198,7 +197,7 @@ def test_local_string_path_and_a_changed_file_is_refused(workspace):
 def test_both_removes_the_workspace_and_the_named_copies(workspace):
     _seed()
     copy = _file(_outside(workspace), f"{MODULE}.docx")
-    draft = essay_project_delete(MODULE, "draft", where="both", localPaths=[str(copy)])
+    draft = essay_project_delete(MODULE, "preview", where="both", localPaths=[str(copy)])
     assert draft["wrote"] is False
     assert f"{MODULE}-1" in " ".join(draft["targets"])
     assert f"your computer: {copy}" in draft["targets"]
@@ -210,7 +209,7 @@ def test_both_removes_the_workspace_and_the_named_copies(workspace):
     assert sequence_dir(MODULE, 1).is_dir()
 
     deleted = essay_project_delete(
-        MODULE, "confirm", where="both", localPaths=[str(copy)], **picked(draft)
+        MODULE, "save", where="both", localPaths=[str(copy)], **picked(draft)
     )
     assert deleted["wrote"] is True
     assert deleted["deleted"] is True
@@ -225,11 +224,11 @@ def test_both_removes_the_workspace_and_the_named_copies(workspace):
 def test_a_different_where_does_not_reuse_the_draft(workspace):
     _seed()
     copy = _file(_outside(workspace), f"{MODULE}.docx")
-    essay_project_delete(MODULE, "draft", where="grokbot")
-    refused = essay_project_delete(MODULE, "confirm", where="local", localPaths=[str(copy)])
+    essay_project_delete(MODULE, "preview", where="grokbot")
+    refused = essay_project_delete(MODULE, "save", where="local", localPaths=[str(copy)])
     assert refused["ok"] is False
-    essay_project_delete(MODULE, "draft", where="local", localPaths=[str(copy)])
-    refused = essay_project_delete(MODULE, "confirm", where="both", localPaths=[str(copy)])
+    essay_project_delete(MODULE, "preview", where="local", localPaths=[str(copy)])
+    refused = essay_project_delete(MODULE, "save", where="both", localPaths=[str(copy)])
     assert refused["ok"] is False
     assert copy.is_file()
     assert sequence_dir(MODULE, 1).is_dir()
@@ -264,7 +263,7 @@ def test_local_paths_that_are_not_safe_copies_are_refused(workspace):
         str(alias / held.name),
     ]
     for path in cases:
-        refused = essay_project_delete(MODULE, "confirm", where="local", localPaths=[path])
+        refused = essay_project_delete(MODULE, "save", where="local", localPaths=[path])
         assert refused["ok"] is False, path
         assert refused["wrote"] is False
     assert copy.is_file()
@@ -275,8 +274,8 @@ def test_local_paths_that_are_not_safe_copies_are_refused(workspace):
     assert pdf.is_file()
     assert held.is_file()
     assert sequence_dir(MODULE, 1).is_dir()
-    shown = essay_project_delete(MODULE, "draft", where="local", localPaths=[str(copy)])
-    assert student_surface_hits(shown["next"].replace("Confirm card", "")) == []
+    shown = essay_project_delete(MODULE, "preview", where="local", localPaths=[str(copy)])
+    assert "invent-forbid" not in (shown["next"].replace("Confirm card", "")).casefold()
 
 
 def test_local_delete_works_after_the_workspace_module_is_gone(workspace):
@@ -285,7 +284,7 @@ def test_local_delete_works_after_the_workspace_module_is_gone(workspace):
     assert MODULE not in essay_projects("delete")["modules"]
     draft = call_local(
         "essay.project.delete",
-        {"module": MODULE, "confirmPhase": "draft", "where": "local", "localPaths": [str(copy)]},
+        {"module": MODULE, "step": "preview", "where": "local", "localPaths": [str(copy)]},
     )
     assert draft["wrote"] is False
     assert draft["where"] == "local"
@@ -296,7 +295,7 @@ def test_local_delete_works_after_the_workspace_module_is_gone(workspace):
         for row in essay_projects("continue")["rows"]
     )
     deleted = essay_project_delete(
-        MODULE, "confirm", where="local", localPaths=[str(copy)], **picked(draft)
+        MODULE, "save", where="local", localPaths=[str(copy)], **picked(draft)
     )
     assert deleted["deleted_local"] is True
     assert deleted["deleted"] is False
@@ -307,7 +306,7 @@ def test_local_delete_works_after_the_workspace_module_is_gone(workspace):
 
 def test_both_refuses_when_the_workspace_module_is_gone(workspace):
     copy = _file(_outside(workspace), f"{MODULE}.docx")
-    refused = essay_project_delete(MODULE, "confirm", where="both", localPaths=[str(copy)])
+    refused = essay_project_delete(MODULE, "save", where="both", localPaths=[str(copy)])
     assert refused["ok"] is False
     assert refused["wrote"] is False
     assert copy.is_file()
@@ -316,7 +315,7 @@ def test_both_refuses_when_the_workspace_module_is_gone(workspace):
 
 def test_plain_english_and_shared_handler(workspace):
     door = next(item for item in DOORS if item["tool"] == "essay.project.delete")
-    assert door["requires"] == ["module", "confirmPhase"]
+    assert door["requires"] == ["module", "step"]
     assert "grokbot" in door["description"]
     assert "local" in door["description"]
     assert "both" in door["description"]

@@ -60,14 +60,14 @@ def _confirm_local(app: Path, kb1: Path, **extra: object) -> dict[str, object]:
     draft = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="draft",
+        step="preview",
         **extra,
     )
     assert draft["ok"] is True, draft
     saved = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="confirm",
+        step="save",
         **extra,
     )
     assert saved["ok"] is True, saved
@@ -165,7 +165,7 @@ def test_ew_hunt_s1_ac1(case_id, tmp_path, monkeypatch):
     monkeypatch.setattr("essay_writer.resolvers._lookup_json", fake_lookup)
     seq = open_sequence()
     store_confirmed_question(seq, "chokepoints")
-    draft = essay_dig(seq, "chokepoints", "draft")
+    draft = essay_dig(seq, "chokepoints", "preview")
     assert draft["ok"] is True, draft
     assert draft["consensus"]["key_present"] is True
     assert draft["consensus"]["enabled"] is True
@@ -400,7 +400,7 @@ def _refuse_save(monkeypatch, tmp_path: Path, folder: Path) -> None:
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
     kb1 = tmp_path / "ordinary-kb1"
-    refused = essay_setup(app_path=str(folder), kb1_path=str(kb1), confirmPhase="draft")
+    refused = essay_setup(app_path=str(folder), kb1_path=str(kb1), step="preview")
     assert refused["ok"] is False
     assert refused["refused"] == "setup"
     assert not folder.exists()

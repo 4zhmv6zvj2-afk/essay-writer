@@ -146,10 +146,12 @@ def _install_lookup(monkeypatch) -> None:
 def _confirm(seq: str, door, monkeypatch) -> dict:
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     store_confirmed_question(seq, "corridor capacity")
-    draft = door(seq, "corridor capacity", "draft")
+    draft = door(seq, "corridor capacity", "preview")
     assert draft["ok"] is True, draft
     assert draft["wrote"] is False
-    saved = door(seq, "corridor capacity", "confirm", cardDigest=card_digest_for(seq, "essay.dig"))
+    saved = door(
+        seq, "corridor capacity", "save", previewFingerprint=card_digest_for(seq, "essay.search")
+    )
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
     return saved
@@ -177,14 +179,14 @@ def _shared_office():
 def _research(seq: str, locator: str, ident: str, monkeypatch) -> dict:
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "off")
     raw = {"id": ident, "origin": "upload", "locator": locator}
-    draft = essay_research_summary(seq, TOPIC, "draft", [raw])
+    draft = essay_research_summary(seq, TOPIC, "preview", [raw])
     assert draft["ok"] is True, draft
     saved = essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [raw],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert saved["ok"] is True, saved
     assert saved["stored"] is True, saved
@@ -196,17 +198,17 @@ def _walk(seq: str, stop: str) -> None:
 
     for stage in STAGE_ORDER:
         look = f"Saved from the brief. This sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
         if stage == "5":
             return
         saved = essay_stage(
             seq,
             stage,
-            "confirm",
+            "save",
             look,
-            cardAction="confirm",
-            cardDigest=draft.get("digest"),
+            cardAction="save",
+            previewFingerprint=draft.get("digest"),
         )
         assert saved["stored"] is True, saved
         if stage == stop:
@@ -262,7 +264,7 @@ def test_lookup_details_stay_on_the_saved_abstract(workspace, monkeypatch):
     assert hopper["title"] == "Consensus paper kept from the look-up"
     hopper_text = (workspace / hopper["locator"]).read_text(encoding="utf-8")
     assert hopper_text.startswith("Grace Hopper (2021)\n\n")
-    card = json.loads((work_dir(seq) / "dig-card.json").read_text(encoding="utf-8"))
+    card = json.loads((work_dir(seq) / "search-results.json").read_text(encoding="utf-8"))
     stored = _by_doi(card["abstract_files"])[KEPT_DOI]
     assert stored["author"] == KEPT_AUTHOR
     assert stored["year"] == KEPT_YEAR
@@ -334,7 +336,7 @@ def test_a_missing_lookup_field_stays_blank(workspace, monkeypatch):
     )
     assert invented is None
     assert issues
-    assert all(item["code"] == "invent-forbid" for item in issues)
+    assert all(item["code"] == "not-in-sources" for item in issues)
     kept, clean = gather_source(
         seq,
         {"id": "src-blank", "origin": "upload", "locator": title_only["locator"]},
@@ -370,7 +372,7 @@ def test_a_later_first_draft_uses_the_kept_name_and_year(workspace, monkeypatch)
     assert source["title"] == KEPT_TITLE
     assert source["doi"] == KEPT_DOI
     _walk(seq, "4b")
-    draft = essay_stage(seq, "5", "draft", OPENER)
+    draft = essay_stage(seq, "5", "preview", OPENER)
     assert draft["ok"] is True, draft
     assert draft["stored"] is True, draft
     note = _note_look(seq, "5") or ""
@@ -392,7 +394,7 @@ def test_a_later_first_draft_uses_the_kept_name_and_year(workspace, monkeypatch)
     assert "author" not in blank
     assert "year" not in blank
     _walk(short, "4b")
-    refused = essay_stage(short, "5", "draft", OPENER)
+    refused = essay_stage(short, "5", "preview", OPENER)
     assert refused["ok"] is False, refused
     assert refused["stored"] is False
     assert refused["advanced"] is False
@@ -416,14 +418,14 @@ def test_both_shells_keep_lookup_details_or_leave_them_blank(workspace, monkeypa
     Both doors call the one look-up save. A provided field is kept. A missing
     field stays blank.
     """
-    assert cursor_shell()["handlers"]["essay.dig"] is essay_dig
-    assert _shared_office()["handlers"]["essay.dig"] is essay_dig
+    assert cursor_shell()["handlers"]["essay.search"] is essay_dig
+    assert _shared_office()["handlers"]["essay.search"] is essay_dig
     assert researcher.essay_dig is essay_dig
     assert stage_launch("5")["settings"]["rules"] == cursor_stage_launch("5")["settings"]["rules"]
     office = Path(researcher.__file__).read_text(encoding="utf-8")
     assert "There is not a second dig." in office
     _install_lookup(monkeypatch)
-    via_cursor = _confirm(open_sequence(), cursor_shell()["handlers"]["essay.dig"], monkeypatch)
+    via_cursor = _confirm(open_sequence(), cursor_shell()["handlers"]["essay.search"], monkeypatch)
     via_build = _confirm(open_sequence(), researcher.essay_dig, monkeypatch)
     for saved in (via_cursor, via_build):
         rows = saved["abstract_files"]

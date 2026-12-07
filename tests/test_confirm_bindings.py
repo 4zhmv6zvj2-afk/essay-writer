@@ -33,7 +33,7 @@ from essay_writer.stage_state import load_pointer
 from essay_writer.writing_basics import STAGE_ORDER
 
 SETUP_TOOL_DIR = "essay.setup"
-DIG_TOOL_DIR = "essay.dig"
+DIG_TOOL_DIR = "essay.search"
 SUMMARY_TOOL_DIR = "essay.research.summary"
 FULL_TOOL_DIR = "essay.research.full"
 
@@ -84,7 +84,7 @@ def _setup_env(tmp_path, monkeypatch):
 def test_setup_draft_binds_key_and_email_by_hash(tmp_path, monkeypatch):
     """The draft record carries SHA-256 of the normalised values, not the values."""
     _setup_env(tmp_path, monkeypatch)
-    draft = essay_setup(**{**_setup_args(tmp_path), "confirmPhase": "draft"})
+    draft = essay_setup(**{**_setup_args(tmp_path), "step": "preview"})
     assert draft["ok"] is True, draft
     assert draft["consensus_key"] is True
     assert draft["unpaywall_email"] is True
@@ -111,26 +111,26 @@ def test_setup_draft_binds_key_and_email_by_hash(tmp_path, monkeypatch):
 def test_setup_same_values_confirm_and_a_changed_key_is_refused(tmp_path, monkeypatch):
     """A draft with key A cannot be confirmed with key B. Same values can."""
     _setup_env(tmp_path, monkeypatch)
-    draft = essay_setup(**{**_setup_args(tmp_path), "confirmPhase": "draft"})
+    draft = essay_setup(**{**_setup_args(tmp_path), "step": "preview"})
     assert draft["ok"] is True, draft
 
     changed = essay_setup(
-        **{**_setup_args(tmp_path), "consensus_api_key": OTHER_KEY, "confirmPhase": "confirm"}
+        **{**_setup_args(tmp_path), "consensus_api_key": OTHER_KEY, "step": "save"}
     )
     assert changed["ok"] is False, changed
-    assert changed["refused"] == "confirm"
+    assert changed["refused"] == "preview"
     assert changed["wrote"] is False
     assert "not waiting to be saved" in changed["reason"].casefold()
     changed_openalex = essay_setup(
-        **{**_setup_args(tmp_path), "openalex_api_key": OTHER_OPENALEX, "confirmPhase": "confirm"}
+        **{**_setup_args(tmp_path), "openalex_api_key": OTHER_OPENALEX, "step": "save"}
     )
     assert changed_openalex["ok"] is False, changed_openalex
-    assert changed_openalex["refused"] == "confirm"
+    assert changed_openalex["refused"] == "preview"
     assert OTHER_OPENALEX not in json.dumps(changed_openalex)
     assert not (tmp_path / "app").exists()
     assert not (tmp_path / "setup.json").exists()
 
-    kept = essay_setup(**{**_setup_args(tmp_path), "confirmPhase": "confirm"})
+    kept = essay_setup(**{**_setup_args(tmp_path), "step": "save"})
     assert kept["ok"] is True, kept
     assert kept["wrote"] is True
     assert SETUP_KEY not in json.dumps(kept)
@@ -140,7 +140,7 @@ def test_setup_same_values_confirm_and_a_changed_key_is_refused(tmp_path, monkey
 def test_setup_old_draft_without_hashes_cannot_be_confirmed(tmp_path, monkeypatch):
     """A pre-binding draft is a different digest, so confirm shows the step again."""
     _setup_env(tmp_path, monkeypatch)
-    draft = essay_setup(**{**_setup_args(tmp_path), "confirmPhase": "draft"})
+    draft = essay_setup(**{**_setup_args(tmp_path), "step": "preview"})
     assert draft["ok"] is True, draft
     record = _read_draft("setup", SETUP_TOOL_DIR, draft["digest"])
     del record["payload"]["consensus_key_sha256"]
@@ -148,9 +148,9 @@ def test_setup_old_draft_without_hashes_cannot_be_confirmed(tmp_path, monkeypatc
     del record["payload"]["openalex_key_sha256"]
     _write_draft("setup", SETUP_TOOL_DIR, record)
 
-    refused = essay_setup(**{**_setup_args(tmp_path), "confirmPhase": "confirm"})
+    refused = essay_setup(**{**_setup_args(tmp_path), "step": "save"})
     assert refused["ok"] is False, refused
-    assert refused["refused"] == "confirm"
+    assert refused["refused"] == "preview"
     assert "not waiting to be saved" in refused["reason"].casefold()
     assert not (tmp_path / "app").exists()
 
@@ -167,68 +167,70 @@ def test_dig_card_digest_is_returned_and_a_confirm_without_it_is_refused(workspa
     _stub_empty_lookups(monkeypatch)
     seq = open_sequence()
     store_confirmed_question(seq, "corridor")
-    draft = essay_dig(seq, "corridor", "draft")
+    draft = essay_dig(seq, "corridor", "preview")
     assert draft["ok"] is True, draft
-    assert draft["cardDigest"] == card_digest({"essay_id": seq, "query": "corridor"}, draft["card"])
+    assert draft["previewFingerprint"] == card_digest(
+        {"essay_id": seq, "query": "corridor"}, draft["card"]
+    )
     record = _read_draft(seq, DIG_TOOL_DIR, draft["digest"])
-    assert record["cardDigest"] == draft["cardDigest"]
-    assert isinstance(draft["cardDigest"], str) and len(draft["cardDigest"]) == 64
+    assert record["previewFingerprint"] == draft["previewFingerprint"]
+    assert isinstance(draft["previewFingerprint"], str) and len(draft["previewFingerprint"]) == 64
     assert "card digest" not in draft["next"].casefold()
 
-    refused = essay_dig(seq, "corridor", "confirm")
+    refused = essay_dig(seq, "corridor", "save")
     assert refused["ok"] is False, refused
-    assert refused["refused"] == "confirm"
+    assert refused["refused"] == "preview"
     assert "show it again" in refused["reason"].casefold()
-    assert not (work_dir(seq) / "dig-card.json").exists()
+    assert not (work_dir(seq) / "search-results.json").exists()
 
 
 def test_dig_legit_card_digest_confirms_and_a_local_shown_edit_is_refused(workspace, monkeypatch):
     _stub_empty_lookups(monkeypatch)
     seq = open_sequence()
     store_confirmed_question(seq, "corridor")
-    draft = essay_dig(seq, "corridor", "draft")
+    draft = essay_dig(seq, "corridor", "preview")
     record = _read_draft(seq, DIG_TOOL_DIR, draft["digest"])
 
     edited = json.loads(json.dumps(record))
     edited["shown"]["consensus"]["remind"] = "A locally edited card"
     _write_draft(seq, DIG_TOOL_DIR, edited)
 
-    tampered = essay_dig(seq, "corridor", "confirm", cardDigest=draft["cardDigest"])
+    tampered = essay_dig(seq, "corridor", "save", previewFingerprint=draft["previewFingerprint"])
     assert tampered["ok"] is False, tampered
-    assert tampered["refused"] == "confirm"
+    assert tampered["refused"] == "preview"
     assert "changed" in tampered["reason"].casefold()
     assert "show it again" in tampered["reason"].casefold()
-    assert not (work_dir(seq) / "dig-card.json").exists()
+    assert not (work_dir(seq) / "search-results.json").exists()
 
     # Remove the edited copy so a *new* draft can be confirmed normally.
     (work_dir(seq) / ".drafts" / DIG_TOOL_DIR / f"{edited['digest']}.json").unlink()
     (work_dir(seq) / ".drafts" / DIG_TOOL_DIR / f"{draft['digest']}.json").write_text(
         json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
-    wrong = essay_dig(seq, "corridor", "confirm", cardDigest="0" * 64)
+    wrong = essay_dig(seq, "corridor", "save", previewFingerprint="0" * 64)
     assert wrong["ok"] is False, wrong
     assert "not the card this step showed" in wrong["reason"].casefold()
 
-    confirmed = essay_dig(seq, "corridor", "confirm", cardDigest=draft["cardDigest"])
+    confirmed = essay_dig(seq, "corridor", "save", previewFingerprint=draft["previewFingerprint"])
     assert confirmed["ok"] is True, confirmed
     assert confirmed["stored"] is True
-    assert (work_dir(seq) / "dig-card.json").is_file()
+    assert (work_dir(seq) / "search-results.json").is_file()
 
 
 def test_dig_old_draft_without_a_card_digest_cannot_be_confirmed(workspace, monkeypatch):
     _stub_empty_lookups(monkeypatch)
     seq = open_sequence()
     store_confirmed_question(seq, "corridor")
-    draft = essay_dig(seq, "corridor", "draft")
+    draft = essay_dig(seq, "corridor", "preview")
     record = _read_draft(seq, DIG_TOOL_DIR, draft["digest"])
-    del record["cardDigest"]
+    del record["previewFingerprint"]
     _write_draft(seq, DIG_TOOL_DIR, record)
 
-    refused = essay_dig(seq, "corridor", "confirm", cardDigest=draft["cardDigest"])
+    refused = essay_dig(seq, "corridor", "save", previewFingerprint=draft["previewFingerprint"])
     assert refused["ok"] is False, refused
-    assert refused["refused"] == "confirm"
+    assert refused["refused"] == "preview"
     assert "before the card was bound" in refused["reason"].casefold()
-    assert not (work_dir(seq) / "dig-card.json").exists()
+    assert not (work_dir(seq) / "search-results.json").exists()
 
 
 # ---------------------------------------------------------------- research
@@ -237,7 +239,7 @@ def test_dig_old_draft_without_a_card_digest_cannot_be_confirmed(workspace, monk
 def test_research_summary_card_is_bound(workspace):
     write_upload(workspace)
     seq = open_sequence()
-    draft = essay_research_summary(seq, TOPIC, "draft", [source()])
+    draft = essay_research_summary(seq, TOPIC, "preview", [source()])
     assert draft["ok"] is True, draft
     payload = {
         "essay_id": seq,
@@ -251,12 +253,12 @@ def test_research_summary_card_is_bound(workspace):
         "host_voice": None,
     }
     record = _read_draft(seq, SUMMARY_TOOL_DIR, draft["digest"])
-    assert draft["cardDigest"] == card_digest(payload, record["shown"])
-    assert record["cardDigest"] == draft["cardDigest"]
-    assert isinstance(draft["cardDigest"], str) and len(draft["cardDigest"]) == 64
+    assert draft["previewFingerprint"] == card_digest(payload, record["shown"])
+    assert record["previewFingerprint"] == draft["previewFingerprint"]
+    assert isinstance(draft["previewFingerprint"], str) and len(draft["previewFingerprint"]) == 64
     assert "card digest" not in draft["next"].casefold()
 
-    missing = essay_research_summary(seq, TOPIC, "confirm", [source()])
+    missing = essay_research_summary(seq, TOPIC, "save", [source()])
     assert missing["ok"] is False, missing
     assert "show it again" in missing["reason"].casefold()
 
@@ -264,15 +266,15 @@ def test_research_summary_card_is_bound(workspace):
     edited["shown"]["preview"]["topic"] = "A locally edited card"
     _write_draft(seq, SUMMARY_TOOL_DIR, edited)
     tampered = essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=draft["cardDigest"]
+        seq, TOPIC, "save", [source()], previewFingerprint=draft["previewFingerprint"]
     )
     assert tampered["ok"] is False, tampered
-    assert tampered["refused"] == "confirm"
+    assert tampered["refused"] == "preview"
     assert "changed" in tampered["reason"].casefold()
 
     _write_draft(seq, SUMMARY_TOOL_DIR, record)
     confirmed = essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=draft["cardDigest"]
+        seq, TOPIC, "save", [source()], previewFingerprint=draft["previewFingerprint"]
     )
     assert confirmed["ok"] is True, confirmed
     assert confirmed["stored"] is True
@@ -281,23 +283,23 @@ def test_research_summary_card_is_bound(workspace):
 def test_research_full_card_is_bound(workspace):
     write_upload(workspace)
     seq = open_sequence()
-    draft = essay_research_full(seq, TOPIC, "draft", [source()], clarify_context=CLARIFY_OPEN)
+    draft = essay_research_full(seq, TOPIC, "preview", [source()], clarify_context=CLARIFY_OPEN)
     assert draft["ok"] is True, draft
-    assert isinstance(draft["cardDigest"], str) and len(draft["cardDigest"]) == 64
+    assert isinstance(draft["previewFingerprint"], str) and len(draft["previewFingerprint"]) == 64
     record = _read_draft(seq, FULL_TOOL_DIR, draft["digest"])
-    assert record["cardDigest"] == draft["cardDigest"]
+    assert record["previewFingerprint"] == draft["previewFingerprint"]
 
-    missing = essay_research_full(seq, TOPIC, "confirm", [source()], clarify_context=CLARIFY_OPEN)
+    missing = essay_research_full(seq, TOPIC, "save", [source()], clarify_context=CLARIFY_OPEN)
     assert missing["ok"] is False, missing
     assert "show it again" in missing["reason"].casefold()
 
     confirmed = essay_research_full(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [source()],
         clarify_context=CLARIFY_OPEN,
-        cardDigest=draft["cardDigest"],
+        previewFingerprint=draft["previewFingerprint"],
     )
     assert confirmed["ok"] is True, confirmed
     assert confirmed["stored"] is True
@@ -340,13 +342,13 @@ def test_stage5_stores_on_its_draft_and_advances_with_no_card(workspace):
 
     seq = open_sequence(ESSAY)
     _plant(seq, "5", ["1", "2", "3", "4a", "4b"])
-    done = essay_stage(seq, "5", "draft", "The task is a short report on the corridor.")
+    done = essay_stage(seq, "5", "preview", "The task is a short report on the corridor.")
     assert done["ok"] is True, done
     assert done["stored"] is True
     assert done["advanced"] is True
     assert done["current"] == "6"
     assert done.get("card") is None
-    assert done.get("cardDigest") is None
+    assert done.get("previewFingerprint") is None
     pointer = load_pointer(seq)
     assert pointer["current"] == "6"
     assert "5" in pointer["saved"]

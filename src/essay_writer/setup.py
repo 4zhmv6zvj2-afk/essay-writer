@@ -360,7 +360,7 @@ def _check_path(path: Path) -> str | None:
 
 
 def _door_dirs(app: Path, kb1: Path) -> list[Path]:
-    return [app, app / "Essay-writer", app / "uploads", app / "unassigned", kb1]
+    return [app, app / "Essay-writer", app / "uploads", app / "loose", kb1]
 
 
 def parse_consensus_plan(plan: object) -> tuple[str | None, str | None]:
@@ -458,7 +458,7 @@ def essay_setup(
     install_grokbuild: bool = False,
     app_path: str | None = None,
     kb1_path: str | None = None,
-    confirmPhase: str | None = None,
+    step: str | None = None,
     consensus_api_key: str | None = None,
     unpaywall_email: str | None = None,
     openalex_api_key: str | None = None,
@@ -506,7 +506,7 @@ def essay_setup(
     paid, plan_error = parse_consensus_plan(consensus_plan)
     if plan_error:
         return refuse("setup", plan_error, wrote=False)
-    if key and paid is None and confirmPhase == CONFIRM:
+    if key and paid is None and step == CONFIRM:
         return refuse(
             "setup",
             "Say whether the Consensus plan is Free or Pro before the key is saved. "
@@ -520,7 +520,7 @@ def essay_setup(
     # A secret already on disk counts as present, so adding one key later does
     # not warn about the keys and the email that setup already stored.
     # The reply boolean stays "passed or stored". The warning follows what
-    # essay.dig will call, so an environment-only Consensus key is not described
+    # essay.search will call, so an environment-only Consensus key is not described
     # as a search that will not run.
     has_key = bool(key) or "CONSENSUS_API_KEY" in existing_secrets
     has_email = bool(email) or "ESSAY_WRITER_UNPAYWALL_EMAIL" in existing_secrets
@@ -537,7 +537,7 @@ def essay_setup(
         if not present
     ]
     acked = acknowledge_skipped_searches is True
-    if warning and confirmPhase == CONFIRM and not acked:
+    if warning and step == CONFIRM and not acked:
         return refuse(
             "setup",
             "Skip is not saved until the warning is confirmed. Nothing was written.",
@@ -547,7 +547,7 @@ def essay_setup(
             next="Confirm the warning, then skip.",
         )
 
-    phase = phase_refusal(confirmPhase)
+    phase = phase_refusal(step)
     if phase:
         return phase
 
@@ -574,8 +574,8 @@ def essay_setup(
         "app": str(app),
         "app_path": str(app),
         "kb1": str(kb1),
-        "door": ["Essay-writer", "uploads", "unassigned"],
-        "confirmPhase": confirmPhase,
+        "door": ["Essay-writer", "uploads", "loose"],
+        "step": step,
         "wrote": False,
         "stored": False,
         "wrote_notes": False,
@@ -595,7 +595,7 @@ def essay_setup(
     from essay_writer.dig import consensus_api_key as stored_consensus_key
     from essay_writer.dig import consensus_paid_flag, consensus_status_for
 
-    # The preview follows what essay.dig will use, including an environment key.
+    # The preview follows what essay.search will use, including an environment key.
     # The stored-or-passed check above decides what setup warns about and records.
     preview = consensus_status_for(stored_consensus_key() is not None or bool(key))
     body["consensus"] = {
@@ -605,12 +605,12 @@ def essay_setup(
         "remind": preview["remind"],
         "paid": paid if paid else consensus_paid_flag(),
     }
-    if confirmPhase == DRAFT:
+    if step == DRAFT:
         body["digest"] = save_draft("setup", TOOL, payload, fingerprint)
         if preview["enabled"]:
-            consensus_line = " Consensus is on for essay.dig."
+            consensus_line = " Consensus is on for essay.search."
         else:
-            consensus_line = " Consensus stays off for essay.dig."
+            consensus_line = " Consensus stays off for essay.search."
         extra = ""
         if key and paid is None:
             extra += (
@@ -628,7 +628,7 @@ def essay_setup(
         return speak(body)
     ready = confirm_ready("setup", TOOL, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["confirmPhase"] = CONFIRM
+        ready["step"] = CONFIRM
         ready["wrote"] = False
         return ready
 
@@ -720,7 +720,7 @@ def essay_setup(
         except OSError as exc:
             return refuse(
                 "setup",
-                f"The door tree exists but the optional key was not stored: {exc}",
+                f"The tool folders exist but the optional key was not stored: {exc}",
                 wrote=False,
             )
 

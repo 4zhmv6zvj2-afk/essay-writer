@@ -141,7 +141,7 @@ def _through(seq: str, stop: str) -> None:
     for stage in STAGE_ORDER:
         if stage == stop:
             return
-        draft = essay_stage(seq, stage, "draft", _look(stage))
+        draft = essay_stage(seq, stage, "preview", _look(stage))
         assert draft["ok"] is True, draft
         if stage == "4a":
             plant_gathered_source(seq)
@@ -149,7 +149,7 @@ def _through(seq: str, stop: str) -> None:
             assert draft["stored"] is True, draft
             assert draft.get("card") is None
             continue
-        saved = essay_stage(seq, stage, "confirm", _look(stage), **picked(draft))
+        saved = essay_stage(seq, stage, "save", _look(stage), **picked(draft))
         assert saved["stored"] is True, saved
 
 
@@ -195,7 +195,7 @@ def _silent_cover(module: str) -> list[str]:
 
 
 def _refuse_saved_stage(seq: str, stage: str, ask: str) -> dict:
-    refused = essay_stage(seq, stage, "draft", ask)
+    refused = essay_stage(seq, stage, "preview", ask)
     assert refused["ok"] is False, refused
     assert refused["refused"] == "turn"
     assert refused["stored"] is False
@@ -226,7 +226,7 @@ def _stage5_autosave(module: str) -> None:
     path.write_text(json.dumps(planted), encoding="utf-8")
     assert stage_uses_confirm_card("5") is False
     assert advances_without_confirm("5") == "6"
-    stored = essay_stage(seq, "5", "draft", "The first full draft names the corridor.")
+    stored = essay_stage(seq, "5", "preview", "The first full draft names the corridor.")
     assert stored["ok"] is True, stored
     assert stored["stored"] is True
     assert stored.get("card") is None
@@ -249,10 +249,10 @@ def test_refused_stage_4a_names_the_missing_source(case_id, workspace):
     assert case_id == "essay-traps-a1"
     seq = open_sequence("TRP1101AA")
     _through(seq, "4a")
-    draft = essay_stage(seq, "4a", "draft", _look("4a"))
+    draft = essay_stage(seq, "4a", "preview", _look("4a"))
     assert draft["ok"] is True, draft
     assert draft["card"]["kind"] == "confirm"
-    refused = essay_stage(seq, "4a", "confirm", _look("4a"), **picked(draft))
+    refused = essay_stage(seq, "4a", "save", _look("4a"), **picked(draft))
     assert refused["ok"] is False, refused
     assert refused["stored"] is False
     assert refused["advanced"] is False
@@ -261,7 +261,7 @@ def test_refused_stage_4a_names_the_missing_source(case_id, workspace):
     assert SOURCE_REASON in refused["reason"]
     assert refused["card"]["kind"] == "confirm"
     assert refused["card"]["stage"] == "4a"
-    assert refused["cardDigest"] == draft["cardDigest"]
+    assert refused["previewFingerprint"] == draft["previewFingerprint"]
     assert load_pointer(seq)["current"] == "4a"
     assert "4a" not in load_pointer(seq)["saved"]
 
@@ -272,11 +272,11 @@ def test_refused_stage_4b_names_the_missing_bibliography(case_id, workspace):
     assert case_id == "essay-traps-a2"
     seq = open_sequence("TRP1201AA")
     _through(seq, "4b")
-    draft = essay_stage(seq, "4b", "draft", _look("4b"))
+    draft = essay_stage(seq, "4b", "preview", _look("4b"))
     assert draft["ok"] is True, draft
     assert draft["card"]["stage"] == "4b"
     _clear_sources(seq)
-    refused = essay_stage(seq, "4b", "confirm", _look("4b"), **picked(draft))
+    refused = essay_stage(seq, "4b", "save", _look("4b"), **picked(draft))
     assert refused["ok"] is False, refused
     assert refused["stored"] is False
     assert refused["advanced"] is False
@@ -285,7 +285,7 @@ def test_refused_stage_4b_names_the_missing_bibliography(case_id, workspace):
     assert BIBLIOGRAPHY_REASON in refused["reason"]
     assert refused["card"]["kind"] == "confirm"
     assert refused["card"]["stage"] == "4b"
-    assert refused["cardDigest"] == draft["cardDigest"]
+    assert refused["previewFingerprint"] == draft["previewFingerprint"]
     assert load_pointer(seq)["current"] == "4b"
     assert "4b" not in load_pointer(seq)["saved"]
 
@@ -304,11 +304,11 @@ def test_other_confirm_refusals_still_name_the_card(case_id, workspace):
     )
 
     seq = open_sequence("TRP1301AA")
-    first = essay_stage(seq, "1", "draft", "The first note names the corridor.")
+    first = essay_stage(seq, "1", "preview", "The first note names the corridor.")
     assert first["ok"] is True, first
-    second = essay_stage(seq, "1", "draft", "The second note names the corridor again.")
+    second = essay_stage(seq, "1", "preview", "The second note names the corridor again.")
     assert second["ok"] is True, second
-    stale = essay_stage(seq, "1", "confirm", "The first note names the corridor.", **picked(first))
+    stale = essay_stage(seq, "1", "save", "The first note names the corridor.", **picked(first))
     assert stale["ok"] is False, stale
     assert stale["stored"] is False
     assert stale["next"].startswith("Open the Confirm card")
@@ -316,9 +316,9 @@ def test_other_confirm_refusals_still_name_the_card(case_id, workspace):
     assert stale["next"] != SOURCE_NEXT
     assert "type yes to save that step" not in stale["next"].casefold()
 
-    saved = essay_stage(seq, "1", "confirm", **picked(second))
+    saved = essay_stage(seq, "1", "save", **picked(second))
     assert saved["stored"] is True, saved
-    wrong = essay_stage(seq, "1", "confirm", "yes")
+    wrong = essay_stage(seq, "1", "save", "yes")
     assert wrong["stored"] is not True
     assert "Confirm card" in wrong["next"]
     assert "type yes to save that step" in wrong["next"].casefold()
@@ -378,7 +378,7 @@ def test_near_misses_stay_quiet_and_the_old_asks_do_not_save(case_id, workspace)
         "skip the questions",
     ):
         assert redirect_for(near) is None
-        drafted = essay_stage(seq, "1", "draft", near)
+        drafted = essay_stage(seq, "1", "preview", near)
         assert drafted.get("refused") != "turn"
         assert drafted["stored"] is False
     assert load_pointer(seq)["saved"] == []
@@ -405,7 +405,7 @@ def test_stage7_says_all_fine_and_that_answer_does_not_save(case_id, workspace):
     document = Document()
     document.add_paragraph("The firm cut emissions in 2024.")
     document.save(str(path))
-    asked = essay_stage(seq, "7", "draft", SENTENCE)
+    asked = essay_stage(seq, "7", "preview", SENTENCE)
     assert asked["ok"] is True, asked
     assert asked["questions"] == list(_QUESTIONS)
     assert ALL_FINE in asked["next"]
@@ -414,16 +414,16 @@ def test_stage7_says_all_fine_and_that_answer_does_not_save(case_id, workspace):
     skipped = essay_stage(
         seq,
         "7",
-        "confirm",
+        "save",
         "skip",
         cardAction=asked["cardAction"],
-        cardDigest=asked["cardDigest"],
+        previewFingerprint=asked["previewFingerprint"],
     )
     assert skipped["ok"] is False, skipped
     assert skipped["stored"] is not True
     assert "Skipping the questions does not save" in skipped["reason"]
     assert "7" not in load_pointer(seq)["saved"]
-    opened = essay_stage(seq, "7", "confirm", "all fine")
+    opened = essay_stage(seq, "7", "save", "all fine")
     assert opened["ok"] is True, opened
     assert opened["stored"] is False
     assert opened["card"]["kind"] == "confirm"
@@ -442,17 +442,17 @@ def test_empty_plan_does_not_ask_which_part_to_lean_on(case_id, workspace):
     assert case_id == "essay-traps-c2"
     headed = _plant("TRP1502AA", "Genre: essay\nQuestion: How does the corridor hold?\n")
     for stage in ("1", "2"):
-        draft = essay_stage(headed, stage, "draft", _look(stage))
-        saved = essay_stage(headed, stage, "confirm", _look(stage), **picked(draft))
+        draft = essay_stage(headed, stage, "preview", _look(stage))
+        saved = essay_stage(headed, stage, "save", _look(stage), **picked(draft))
         assert saved["stored"] is True, saved
-    headed_draft = essay_stage(headed, "3", "draft", HEADED_PLAN)
+    headed_draft = essay_stage(headed, "3", "preview", HEADED_PLAN)
     assert headed_draft["ok"] is True, headed_draft
     headed_saved = front_office_call(
         "essay.stage",
         {
             "essay_id": headed,
             "stage": "3",
-            "confirmPhase": "confirm",
+            "step": "save",
             "look": HEADED_PLAN,
             **picked(headed_draft),
         },
@@ -465,17 +465,17 @@ def test_empty_plan_does_not_ask_which_part_to_lean_on(case_id, workspace):
 
     empty = _plant("TRP1503AA", "Genre: essay\nQuestion: How does the corridor hold?\n")
     for stage in ("1", "2"):
-        draft = essay_stage(empty, stage, "draft", _look(stage))
-        saved = essay_stage(empty, stage, "confirm", _look(stage), **picked(draft))
+        draft = essay_stage(empty, stage, "preview", _look(stage))
+        saved = essay_stage(empty, stage, "save", _look(stage), **picked(draft))
         assert saved["stored"] is True, saved
-    empty_draft = essay_stage(empty, "3", "draft", EMPTY_PLAN)
+    empty_draft = essay_stage(empty, "3", "preview", EMPTY_PLAN)
     assert empty_draft["ok"] is True, empty_draft
     empty_saved = front_office_call(
         "essay.stage",
         {
             "essay_id": empty,
             "stage": "3",
-            "confirmPhase": "confirm",
+            "step": "save",
             "look": EMPTY_PLAN,
             **picked(empty_draft),
         },
@@ -553,7 +553,7 @@ def test_earlier_cover_promise_and_answer_cases_still_hold(case_id, workspace):
     reply = essay_stage(
         seq,
         "1",
-        "draft",
+        "preview",
         "A sentence of my own for this stage.",
         formatAnswer="essay",
         questionAnswer=QUESTION,
@@ -567,9 +567,9 @@ def test_earlier_cover_promise_and_answer_cases_still_hold(case_id, workspace):
     assert stage_title("2", None) == "Establish the focus"
 
     typed = open_sequence("TRP1602AA")
-    waiting = essay_stage(typed, "1", "draft", SENTENCE)
+    waiting = essay_stage(typed, "1", "preview", SENTENCE)
     assert waiting["stored"] is False
-    saved = essay_stage(typed, "1", "confirm", "yes")
+    saved = essay_stage(typed, "1", "save", "yes")
     assert saved["stored"] is True, saved
     assert load_pointer(typed)["saved"] == ["1"]
     assert load_pointer(typed)["current"] == "2"
@@ -617,8 +617,8 @@ def test_a_partial_change_does_not_leave_the_traps(case_id, workspace):
     assert case_id == "essay-traps-f1"
     seq = open_sequence("TRP1701AA")
     _through(seq, "4a")
-    draft = essay_stage(seq, "4a", "draft", _look("4a"))
-    refused = essay_stage(seq, "4a", "confirm", _look("4a"), **picked(draft))
+    draft = essay_stage(seq, "4a", "preview", _look("4a"))
+    refused = essay_stage(seq, "4a", "save", _look("4a"), **picked(draft))
     assert refused["next"] == SOURCE_NEXT
     assert refused["card"]["stage"] == "4a"
     assert SOURCE_REASON in refused["reason"]
@@ -626,9 +626,9 @@ def test_a_partial_change_does_not_leave_the_traps(case_id, workspace):
 
     later = open_sequence("TRP1702AA")
     _through(later, "4b")
-    drafted = essay_stage(later, "4b", "draft", _look("4b"))
+    drafted = essay_stage(later, "4b", "preview", _look("4b"))
     _clear_sources(later)
-    blocked = essay_stage(later, "4b", "confirm", _look("4b"), **picked(drafted))
+    blocked = essay_stage(later, "4b", "save", _look("4b"), **picked(drafted))
     assert blocked["next"] == BIBLIOGRAPHY_NEXT
     assert blocked["card"]["stage"] == "4b"
     assert "4b" not in load_pointer(later)["saved"]
@@ -660,14 +660,14 @@ def test_a_partial_change_does_not_leave_the_traps(case_id, workspace):
     meta = folder / "brief-meta.json"
     before = brief.read_bytes()
     assert not meta.exists()
-    quiet = essay_stage(answered, "1", "draft", SENTENCE)
+    quiet = essay_stage(answered, "1", "preview", SENTENCE)
     assert quiet["ok"] is True, quiet
     assert brief.read_bytes() == before
     assert not meta.exists()
     reply = essay_stage(
         answered,
         "1",
-        "draft",
+        "preview",
         formatAnswer="report",
         questionAnswer="How should the firm publish the figure?",
     )

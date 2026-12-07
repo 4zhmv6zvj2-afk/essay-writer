@@ -53,14 +53,16 @@ def _through(seq: str, stop: str) -> None:
     for stage in STAGE_ORDER:
         if stage == stop:
             return
-        draft = essay_stage(seq, stage, "draft", f"{LOOK} This sentence belongs to stage {stage}.")
+        draft = essay_stage(
+            seq, stage, "preview", f"{LOOK} This sentence belongs to stage {stage}."
+        )
         assert draft["ok"] is True, draft
         if stage == "4a":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["stored"] is True, draft
             continue
-        saved = essay_stage(seq, stage, "confirm", **picked(draft))
+        saved = essay_stage(seq, stage, "save", **picked(draft))
         assert saved["stored"] is True, saved
 
 
@@ -77,32 +79,32 @@ def _look(seq: str, *extra: str) -> str:
 
 
 def _save_stage(seq: str, stage: str, look: str) -> dict:
-    draft = essay_stage(seq, stage, "draft", look)
+    draft = essay_stage(seq, stage, "preview", look)
     assert draft["ok"] is True, draft
-    saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+    saved = essay_stage(seq, stage, "save", look, **picked(draft))
     assert saved["stored"] is True, saved
     return saved
 
 
 def _parent_with_stage2_lock() -> str:
     _brief()
-    draft = essay_sequence_new(MODULE, "draft")
+    draft = essay_sequence_new(MODULE, "preview")
     assert draft["ok"] is True, draft
-    parent = essay_sequence_new(MODULE, "confirm")["sequence_id"]
+    parent = essay_sequence_new(MODULE, "save")["sequence_id"]
     _save_stage(parent, "1", _look(parent, "Task noted for the diary."))
     _save_stage(parent, "2", _look(parent, ENTRY_LOCK))
     return parent
 
 
 def _child_ready(parent: str) -> tuple[str, dict]:
-    draft = essay_sequence_new(MODULE, "draft", parent)
+    draft = essay_sequence_new(MODULE, "preview", parent)
     assert draft["ok"] is True, draft
-    opened = essay_sequence_new(MODULE, "confirm", parent)
+    opened = essay_sequence_new(MODULE, "save", parent)
     assert opened["ok"] is True, opened
     child = opened["sequence_id"]
-    stage1 = essay_stage(child, "1", "draft", _look(child, "Child opens on stage 1."))
+    stage1 = essay_stage(child, "1", "preview", _look(child, "Child opens on stage 1."))
     assert stage1["ok"] is True, stage1
-    saved = essay_stage(child, "1", "confirm", **picked(stage1))
+    saved = essay_stage(child, "1", "save", **picked(stage1))
     assert saved["stored"] is True, saved
     assert load_pointer(child)["current"] == "2"
     return child, saved
@@ -112,37 +114,37 @@ def test_stage7_no_change_with_the_waiting_card_does_not_save(workspace):
     """All fine, no changes, and none do not save. Skip asks the questions again."""
     seq = open_sequence()
     _through(seq, "7")
-    asked = essay_stage(seq, "7", "draft", LOOK)
+    asked = essay_stage(seq, "7", "preview", LOOK)
     assert asked["ok"] is True, asked
     assert asked["stored"] is False
-    digest = asked["cardDigest"]
+    digest = asked["previewFingerprint"]
 
     for words in ("all fine", "no changes", "none"):
         reply = essay_stage(
             seq,
             "7",
-            "confirm",
+            "save",
             words,
-            cardAction="confirm",
-            cardDigest=digest,
+            cardAction="save",
+            previewFingerprint=digest,
         )
         assert reply["stored"] is not True, reply
         assert reply["advanced"] is not True
-        assert reply.get("confirmPhase") == "draft", reply
+        assert reply.get("step") == "preview", reply
         assert reply.get("card", {}).get("kind") == "confirm"
         assert reply.get("card", {}).get("stage") == "7"
         assert load_pointer(seq)["current"] == "7"
         assert "7" not in load_pointer(seq)["saved"]
         assert "Status: final" not in _note(seq, "7")
-        digest = reply["cardDigest"]
+        digest = reply["previewFingerprint"]
 
     skipped = essay_stage(
         seq,
         "7",
-        "confirm",
+        "save",
         "skip",
-        cardAction="confirm",
-        cardDigest=digest,
+        cardAction="save",
+        previewFingerprint=digest,
     )
     assert skipped["ok"] is False, skipped
     assert skipped["stored"] is not True
@@ -168,9 +170,9 @@ def test_copied_stage2_names_the_parent_look_before_confirm(workspace):
     sneak = essay_stage(
         child,
         "2",
-        "confirm",
-        cardAction="confirm",
-        cardDigest=saved1.get("cardDigest"),
+        "save",
+        cardAction="save",
+        previewFingerprint=saved1.get("previewFingerprint"),
     )
     assert sneak.get("stored") is not True, sneak
     assert "2" not in load_pointer(child)["saved"]
@@ -180,18 +182,18 @@ def test_copied_stage2_names_the_parent_look_before_confirm(workspace):
     revised = essay_stage(
         child,
         "2",
-        "confirm",
+        "save",
         "A revised scope for this sequence.",
         lockChoice="revise",
-        cardAction="confirm",
-        cardDigest=saved1.get("cardDigest"),
+        cardAction="save",
+        previewFingerprint=saved1.get("previewFingerprint"),
     )
     assert revised.get("stored") is not True, revised
     assert revised.get("card", {}).get("kind") == "confirm"
-    assert revised.get("confirmPhase") == "draft"
+    assert revised.get("step") == "preview"
     assert PARENT_SENTENCE in _note(child, "2")
     assert "2" not in load_pointer(child)["saved"]
-    saved_revise = essay_stage(child, "2", "confirm", **picked(revised))
+    saved_revise = essay_stage(child, "2", "save", **picked(revised))
     assert saved_revise["stored"] is True, saved_revise
     assert PARENT_SENTENCE in _final(child, "2")
     assert "2" in load_pointer(child)["saved"]
@@ -201,7 +203,7 @@ def test_copied_stage2_names_the_parent_look_before_confirm(workspace):
     relocked = essay_stage(
         child_relock,
         "2",
-        "draft",
+        "preview",
         "Re-lock with one added line.",
         lockChoice="relock",
     )
@@ -211,11 +213,11 @@ def test_copied_stage2_names_the_parent_look_before_confirm(workspace):
     assert "2" not in load_pointer(child_relock)["saved"]
 
     child_keep, _saved = _child_ready(parent)
-    kept = essay_stage(child_keep, "2", "draft", lockChoice="keep")
+    kept = essay_stage(child_keep, "2", "preview", lockChoice="keep")
     assert kept["stored"] is True, kept
     assert kept.get("inherited_keep") is True
     assert "card" not in kept
     assert kept.get("cardAction") is None
-    assert kept.get("cardDigest") is None
+    assert kept.get("previewFingerprint") is None
     assert load_pointer(child_keep)["current"] == "3"
     assert _final(child_keep, "2") == parent_look

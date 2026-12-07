@@ -24,21 +24,21 @@ def _confirm_pipeline(workspace, essay_id=ESSAY, body=None, *, src=None):
     write_upload(workspace, essay_id=essay_id)
     seq = open_sequence(essay_id)
     chosen = src or marker_source(essay_id)
-    essay_research_summary(seq, TOPIC, "draft", [chosen])
+    essay_research_summary(seq, TOPIC, "preview", [chosen])
     essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [chosen],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     payload = body or marker_pack(essay_id)
-    essay_pack_validate(seq, payload, "draft")
-    essay_pack_validate(seq, payload, "confirm")
-    preview = essay_pack_render_word(seq, payload, "draft")
-    written = essay_pack_render_word(seq, payload, "confirm")
+    essay_pack_validate(seq, payload, "preview")
+    essay_pack_validate(seq, payload, "save")
+    preview = essay_pack_render_word(seq, payload, "preview")
+    written = essay_pack_render_word(seq, payload, "save")
     number = seq.rsplit("-", 1)[-1]
-    path = workspace / "Essay-writer" / essay_id / "sequences" / number / "output" / f"{seq}.docx"
+    path = workspace / "Essay-writer" / essay_id / "versions" / number / "output" / f"{seq}.docx"
     xml = zipfile.ZipFile(path).read("word/document.xml").decode("utf-8")
     return preview, written, xml, path
 
@@ -94,9 +94,13 @@ def test_open_conclusion_cover_line(workspace):
 def test_report_refuses_essay_only_headings(workspace):
     write_upload(workspace)
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "preview", [source()])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [source()],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     essay_only = pack(
         sections=[
@@ -110,19 +114,23 @@ def test_report_refuses_essay_only_headings(workspace):
             },
         ],
     )
-    result = essay_pack_validate(seq, essay_only, "draft")
+    result = essay_pack_validate(seq, essay_only, "preview")
     assert result["passed"] is False
     assert any(item["code"] == "genre" for item in result["blockers"])
-    preview = essay_pack_render_word(seq, essay_only, "draft")
+    preview = essay_pack_render_word(seq, essay_only, "preview")
     assert preview["wrote"] is False
 
 
 def test_section_plan_from_brief_is_enforced(workspace):
     write_upload(workspace)
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "preview", [source()])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [source()],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     plan = ["Introduction", "Custom brief section", "Conclusion"]
     payload = pack(
@@ -136,7 +144,7 @@ def test_section_plan_from_brief_is_enforced(workspace):
             },
         ],
     )
-    result = essay_pack_validate(seq, payload, "draft")
+    result = essay_pack_validate(seq, payload, "preview")
     assert result["passed"] is False
     assert any(item["code"] == "genre" for item in result["blockers"])
 
@@ -171,29 +179,33 @@ def test_word_count_uses_brief_citation_rule(workspace):
         ("MOD1008AA", 19, report_sections),
     ):
         seq = open_sequence(essay_id)
-        essay_research_summary(seq, TOPIC, "draft", [source(essay_id)])
+        essay_research_summary(seq, TOPIC, "preview", [source(essay_id)])
         essay_research_summary(
             seq,
             TOPIC,
-            "confirm",
+            "save",
             [source(essay_id)],
-            cardDigest=card_digest_for(seq, "essay.research.summary"),
+            previewFingerprint=card_digest_for(seq, "essay.research.summary"),
         )
         src = dict(source(essay_id), short_id="S1")
         payload = pack(essay_id, conclusion="open", sources=[src], **sections)
-        report = essay_pack_validate(seq, payload, "draft")
+        report = essay_pack_validate(seq, payload, "preview")
         assert report["word_count"]["counted"] == expected
 
 
 def test_cross_essay_pack_refused_on_word(workspace):
     write_upload(workspace)
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "preview", [source()])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [source()],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     foreign = pack(OTHER)
-    result = essay_pack_render_word(seq, foreign, "draft")
+    result = essay_pack_render_word(seq, foreign, "preview")
     assert result["ok"] is False
     assert any(item["code"] == "cross-essay" for item in result["blockers"])
 
@@ -201,15 +213,19 @@ def test_cross_essay_pack_refused_on_word(workspace):
 def test_pdf_request_writes_nothing(workspace):
     write_upload(workspace)
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "preview", [source()])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [source()],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    result = essay_pack_render_word(seq, pack(format="pdf"), "draft")
+    result = essay_pack_render_word(seq, pack(format="pdf"), "preview")
     assert result["refused"] == "word-only"
     assert result["wrote"] is False
     target = workspace / "Essay-writer" / ESSAY / "output" / f"{ESSAY}.docx"
     assert not target.exists()
-    output = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output"
+    output = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output"
     assert not (output / f"{seq}.docx").exists()
     assert not list(output.glob("*.pdf"))

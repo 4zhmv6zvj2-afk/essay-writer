@@ -41,14 +41,14 @@ def test_prepare_word_citations_and_validate_keep_bare_surname_unchanged(workspa
     seq = open_sequence()
     saved_source = source()
     saved_source["short_id"] = "S3"
-    draft = essay_research_summary(seq, TOPIC, "draft", [saved_source])
+    draft = essay_research_summary(seq, TOPIC, "preview", [saved_source])
     assert draft["ok"] is True, draft
     confirmed = essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [saved_source],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert confirmed["ok"] is True, confirmed
 

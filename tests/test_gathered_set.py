@@ -148,16 +148,16 @@ def test_ac1_same_text_pdfs_with_different_hashes_keep_one(workspace):
         _row(module, "copy-a.pdf", "src-1", annotation=KEPT_NOTE),
         _row(module, "copy-b.pdf", "src-2", annotation=DROPPED_NOTE),
     ]
-    draft = essay_research_summary(seq, "chokepoints", "draft", rows)
+    draft = essay_research_summary(seq, "chokepoints", "preview", rows)
     assert draft["ok"] is True, draft
     assert [source["id"] for source in draft["sources"]] == ["src-1"]
     assert draft["sources"][0]["locator"].endswith("copy-a.pdf")
     saved = essay_research_summary(
         seq,
         "chokepoints",
-        "confirm",
+        "save",
         rows,
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert saved["stored"] is True, saved
     assert [source["id"] for source in saved["sources"]] == ["src-1"]
@@ -174,7 +174,7 @@ def test_ac1_same_text_pdfs_with_different_hashes_keep_one(workspace):
     full = essay_research_full(
         seq,
         "chokepoints",
-        "draft",
+        "preview",
         rows,
         clarify_context=CLARIFY_OPEN,
         reviews=reviews,
@@ -184,11 +184,11 @@ def test_ac1_same_text_pdfs_with_different_hashes_keep_one(workspace):
     confirmed = essay_research_full(
         seq,
         "chokepoints",
-        "confirm",
+        "save",
         rows,
         clarify_context=CLARIFY_OPEN,
         reviews=reviews,
-        cardDigest=card_digest_for(seq, "essay.research.full"),
+        previewFingerprint=card_digest_for(seq, "essay.research.full"),
     )
     assert confirmed["stored"] is True, confirmed
     archive = zipfile.ZipFile(work_dir(seq) / "output" / "critical-reviews.zip")
@@ -242,7 +242,7 @@ def test_same_doi_keeps_one_work(workspace):
             "quote": "The second copy states another sentence.",
         },
     ]
-    draft = essay_research_summary(seq, "copies", "draft", rows)
+    draft = essay_research_summary(seq, "copies", "preview", rows)
     assert draft["ok"] is True, draft
     assert [source["id"] for source in draft["sources"]] == ["src-1"]
 
@@ -293,14 +293,18 @@ def test_ac2_identical_annotation_paragraphs_are_refused(workspace):
             }
         )
     seq = open_sequence(module)
-    draft = essay_research_summary(seq, "gauges", "draft", rows)
+    draft = essay_research_summary(seq, "gauges", "preview", rows)
     assert draft["ok"] is False, draft
     assert draft["refused"] == "gathered-set"
     assert "same annotation paragraph" in draft["reason"]
     assert draft["stored"] is False
     assert draft["wrote"] is False
     confirmed = essay_research_summary(
-        seq, "gauges", "confirm", rows, cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        "gauges",
+        "save",
+        rows,
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert confirmed["ok"] is False, confirmed
     assert confirmed["refused"] == "gathered-set"
@@ -325,7 +329,7 @@ def test_ac2_identical_annotation_paragraphs_are_refused(workspace):
     )
     for row, note in zip(rows, (own, south, east), strict=False):
         row["annotation"] = note
-    distinct = essay_research_summary(seq, "gauges", "draft", rows)
+    distinct = essay_research_summary(seq, "gauges", "preview", rows)
     assert distinct["ok"] is True, distinct
     assert [source["id"] for source in distinct["sources"]] == ["src-1", "src-2", "src-3"]
 
@@ -347,14 +351,18 @@ def test_ac3_source_untied_to_any_entry_is_refused(workspace):
         "title": "Enrolment notes",
         "quote": "The office counted the forms on the desk.",
     }
-    draft = essay_research_summary(seq, "entries", "draft", [row])
+    draft = essay_research_summary(seq, "entries", "preview", [row])
     assert draft["ok"] is False, draft
     assert draft["refused"] == "gathered-set"
     assert "not tied to an entry" in draft["reason"]
     assert draft["stored"] is False
     assert draft["wrote"] is False
     confirmed = essay_research_summary(
-        seq, "entries", "confirm", [row], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        "entries",
+        "save",
+        [row],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert confirmed["ok"] is False
     assert confirmed["refused"] == "gathered-set"
@@ -395,11 +403,15 @@ def test_ac_nt6_entry_tie_or_ask_for_a_third_writing_type(workspace):
                 "It helps the Quay watch entry by naming the stop."
             ),
         }
-        draft = essay_research_summary(seq, "quay", "draft", [row])
+        draft = essay_research_summary(seq, "quay", "preview", [row])
         assert draft["ok"] is True, draft
         assert draft["sources"][0]["tied_to"] == "Quay watch"
         saved = essay_research_summary(
-            seq, "quay", "confirm", [row], cardDigest=card_digest_for(seq, "essay.research.summary")
+            seq,
+            "quay",
+            "save",
+            [row],
+            previewFingerprint=card_digest_for(seq, "essay.research.summary"),
         )
         assert saved["stored"] is True, saved
         assert saved["sources"][0]["tied_to"] == "Quay watch"
@@ -416,7 +428,7 @@ def test_ac_nt6_entry_tie_or_ask_for_a_third_writing_type(workspace):
     assert essay_record["question"]
     from helpers import source
 
-    kept = essay_research_summary(essay, "chokepoints", "draft", [source(essay_module)])
+    kept = essay_research_summary(essay, "chokepoints", "preview", [source(essay_module)])
     assert kept["ok"] is True, kept
     assert kept["sources"][0]["tied_to"] == essay_record["question"]
     assert "Quay watch" not in kept["sources"][0]["tied_to"]
@@ -431,7 +443,7 @@ def test_ac_nt6_entry_tie_or_ask_for_a_third_writing_type(workspace):
         "title": "Enrolment notes",
         "quote": "The office counted the forms on the desk.",
     }
-    refused = essay_research_summary(essay, "chokepoints", "draft", [missed])
+    refused = essay_research_summary(essay, "chokepoints", "preview", [missed])
     assert refused["ok"] is False, refused
     assert refused["refused"] == "gathered-set"
     assert "assignment ask" in refused["reason"]

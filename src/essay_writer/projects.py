@@ -58,7 +58,7 @@ from essay_writer.paths import (
 from essay_writer.state import empty_state
 from essay_writer.student_voice import say, speak
 
-SEQUENCE_NEW = "essay.sequence.new"
+SEQUENCE_NEW = "essay.version.new"
 ARCHIVE = "essay.project.archive"
 UNARCHIVE = "essay.project.unarchive"
 DELETE = "essay.project.delete"
@@ -383,10 +383,10 @@ def parent_tree_pin(module: str, parent_number: int | None) -> list[dict[str, st
     if parent_number is None:
         return []
     pins: list[dict[str, str]] = []
-    prefix = f"sequences/{parent_number}"
+    prefix = f"versions/{parent_number}"
     for item in tree_pin(sequence_dir(module, parent_number)):
         pins.append({"path": f"{prefix}/{item['path']}", "sha256": item["sha256"]})
-    kb1_prefix = f"KB1/sequences/{parent_number}"
+    kb1_prefix = f"KB1/versions/{parent_number}"
     for item in tree_pin(kb1_sequence_dir(module, parent_number)):
         pins.append({"path": f"{kb1_prefix}/{item['path']}", "sha256": item["sha256"]})
     return pins
@@ -430,11 +430,11 @@ def _delete_pin(module: str) -> dict[str, Any]:
     }
 
 
-def essay_project_archive(module: str, confirmPhase: str | None = None) -> dict[str, Any]:
+def essay_project_archive(module: str, step: str | None = None) -> dict[str, Any]:
     error = _module_error(module)
     if error:
         return refuse("essay-id", error)
-    phase = phase_refusal(confirmPhase)
+    phase = phase_refusal(step)
     if phase:
         return phase
 
@@ -451,18 +451,18 @@ def essay_project_archive(module: str, confirmPhase: str | None = None) -> dict[
     body: dict[str, Any] = {
         "ok": True,
         "module": module,
-        "confirmPhase": confirmPhase,
+        "step": step,
         "sequences": snapshot["sequences"],
         "wrote": False,
         "stored": False,
     }
-    if confirmPhase == DRAFT:
+    if step == DRAFT:
         body["digest"] = save_draft(module, ARCHIVE, payload, fingerprint)
         body["next"] = say("Archiving this module hides every sequence. Say yes to continue.")
         return body
     ready = confirm_ready(module, ARCHIVE, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["confirmPhase"] = CONFIRM
+        ready["step"] = CONFIRM
         return ready
     marker = {
         "module": module,
@@ -477,11 +477,11 @@ def essay_project_archive(module: str, confirmPhase: str | None = None) -> dict[
     return body
 
 
-def essay_project_unarchive(module: str, confirmPhase: str | None = None) -> dict[str, Any]:
+def essay_project_unarchive(module: str, step: str | None = None) -> dict[str, Any]:
     error = _module_error(module)
     if error:
         return refuse("essay-id", error)
-    phase = phase_refusal(confirmPhase)
+    phase = phase_refusal(step)
     if phase:
         return phase
 
@@ -496,12 +496,12 @@ def essay_project_unarchive(module: str, confirmPhase: str | None = None) -> dic
     body = {
         "ok": True,
         "module": module,
-        "confirmPhase": confirmPhase,
+        "step": step,
         "sequences": snapshot["sequences"],
         "wrote": False,
         "stored": False,
     }
-    if confirmPhase == DRAFT:
+    if step == DRAFT:
         body["digest"] = save_draft(module, UNARCHIVE, payload, fingerprint)
         body["next"] = say(
             "Unarchive returns this module to the continue list. Say yes to continue."
@@ -509,7 +509,7 @@ def essay_project_unarchive(module: str, confirmPhase: str | None = None) -> dic
         return body
     ready = confirm_ready(module, UNARCHIVE, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["confirmPhase"] = CONFIRM
+        ready["step"] = CONFIRM
         return ready
     archived_path(module).unlink()
     body["wrote"] = True
@@ -814,23 +814,23 @@ def _module_mac_pins(module: str) -> list[dict[str, str]]:
 
 def essay_project_delete(
     module: str,
-    confirmPhase: str | None = None,
+    step: str | None = None,
     where: str | None = None,
     localPaths: list[str] | str | None = None,
     sequence: str | None = None,
     *,
     cardAction: str | None = None,
-    cardDigest: str | None = None,
+    previewFingerprint: str | None = None,
 ) -> dict[str, Any]:
-    """Draft lists what will be removed. Confirm removes only that same list.
+    """Preview lists what will be removed. Save removes only that same list.
 
     where grokbot, or no where, clears this essay workspace and leaves copies
     on the student's computer. where local requires localPaths. where both
     reuses saved and default Mac copies when localPaths is omitted, for one
     sequence or across the sequences in the module, and asks for a path only
     when those files are not there. A path the caller names is the list.
-    The draft returns a Confirm card. Confirm removes the list only when
-    cardAction is confirm and cardDigest is that card. A typed yes does not.
+    The preview returns a Confirm card. Save removes the list only when
+    cardAction is save and previewFingerprint is that card. A typed yes does not.
     The computer list still has to say those files on the computer will be removed.
     sequence, such as MOD1004AA-2, removes only that sequence. The brief,
     uploads, and every other sequence stay.
@@ -838,7 +838,7 @@ def essay_project_delete(
     error = _module_error(module)
     if error:
         return refuse("essay-id", error)
-    phase = phase_refusal(confirmPhase)
+    phase = phase_refusal(step)
     if phase:
         return phase
     from essay_writer.fo_chat_locks import delete_where_gate
@@ -977,7 +977,7 @@ def essay_project_delete(
         "module": module,
         "where": chosen,
         "where_label": WHERE_LABELS[chosen],
-        "confirmPhase": confirmPhase,
+        "step": step,
         "sequences": snapshot["sequences"],
         "count": len(snapshot["sequences"]),
         "uploads": snapshot["uploads"],
@@ -1029,7 +1029,7 @@ def essay_project_delete(
     body["guessed"] = False
     if not local_scope:
         body["leave_behind_notice"] = LEAVE_BEHIND_NOTICE
-    if confirmPhase == DRAFT:
+    if step == DRAFT:
         body["digest"] = save_draft(module, DELETE, payload, fingerprint, root=draft_root)
         from essay_writer.specialists.grok_bot import delete_confirm_card
 
@@ -1042,17 +1042,17 @@ def essay_project_delete(
         return speak(body)
     ready = confirm_ready(module, DELETE, payload, fingerprint, root=draft_root)
     if ready.get("ok") is False:
-        ready["confirmPhase"] = CONFIRM
+        ready["step"] = CONFIRM
         return ready
     from essay_writer.specialists.grok_bot import accept_card_pick
 
     blocked_card = accept_card_pick(cardAction)
     if blocked_card:
-        blocked_card["confirmPhase"] = CONFIRM
+        blocked_card["step"] = CONFIRM
         blocked_card["deleted"] = False
         blocked_card["deleted_local"] = False
         return blocked_card
-    if cardDigest != ready.get("digest"):
+    if previewFingerprint != ready.get("digest"):
         return refuse(
             "confirm-card",
             "That card does not match this list. Show the list again in this chat.",
@@ -1062,8 +1062,8 @@ def essay_project_delete(
     if local_scope:
         mismatch = _recheck_local(pins)
         if mismatch:
-            if mismatch.get("confirmPhase") is None:
-                mismatch["confirmPhase"] = CONFIRM
+            if mismatch.get("step") is None:
+                mismatch["step"] = CONFIRM
             return mismatch
         removed: list[str] = []
         try:
@@ -1078,7 +1078,7 @@ def essay_project_delete(
                 "delete",
                 "I could not remove every named file. The essay workspace was left in place.",
                 where=chosen,
-                confirmPhase=CONFIRM,
+                step=CONFIRM,
                 removed_local=removed,
                 next="Name the files again. The essay folder was left in place.",
             )
@@ -1332,7 +1332,7 @@ def clone_sequence(module: str, parent: int, child: int, *, reason: str) -> None
         old = sequence_id(module, parent)
         new = sequence_id(module, child)
         _rewrite_tree(staging, old, new)
-        _rewrite_tree(staging, f"sequences/{parent}", f"sequences/{child}")
+        _rewrite_tree(staging, f"versions/{parent}", f"versions/{child}")
         copy_kb1 = kb1_source.is_dir() and not kb1_target.exists()
         if copy_kb1:
             kb1_target.parent.mkdir(parents=True, exist_ok=True)
@@ -1381,13 +1381,13 @@ def clone_sequence(module: str, parent: int, child: int, *, reason: str) -> None
 
 def essay_sequence_new(
     module: str,
-    confirmPhase: str | None = None,
+    step: str | None = None,
     parent: str | None = None,
 ) -> dict[str, Any]:
     error = _module_error(module)
     if error:
         return refuse("essay-id", error)
-    phase = phase_refusal(confirmPhase)
+    phase = phase_refusal(step)
     if phase:
         return phase
 
@@ -1395,13 +1395,13 @@ def essay_sequence_new(
     if blocked:
         return blocked
     if is_archived(module):
-        return refuse("sequence", f"{module} is archived. Unarchive it before a new sequence.")
+        return refuse("version", f"{module} is archived. Unarchive it before a new sequence.")
     numbers = sequence_numbers(module)
     if parent is None:
         parent_number = read_last_saved(module)
         if numbers and parent_number is None:
             return refuse(
-                "sequence",
+                "version",
                 f"I don't know which sequence of {module} was saved last. "
                 "Name the parent sequence id. I won't guess from the highest folder number.",
             )
@@ -1410,14 +1410,14 @@ def essay_sequence_new(
         parsed = parse_sequence_id(parent)
         if parsed is None or parsed[0] != module:
             return refuse(
-                "sequence",
+                "version",
                 "parent must be a sequence id of this module, such as MOD1011AA-5.",
                 next="Name a sequence in this module, such as MOD1011AA-5.",
             )
         parent_number = parsed[1]
         parent_id = sequence_id(module, parent_number)
         if parent_number not in numbers:
-            return refuse("sequence", f"{parent_id} is not on disk.")
+            return refuse("version", f"{parent_id} is not on disk.")
     child = 1 if not numbers else max(numbers) + 1
     child_id = sequence_id(module, child)
     payload = {
@@ -1437,11 +1437,11 @@ def essay_sequence_new(
         "essay_id": child_id,
         "sequence_id": child_id,
         "parent": parent_id,
-        "confirmPhase": confirmPhase,
+        "step": step,
         "wrote": False,
         "stored": False,
     }
-    if confirmPhase == DRAFT:
+    if step == DRAFT:
         essay_dir(module).mkdir(parents=True, exist_ok=True)
         body["digest"] = save_draft(module, SEQUENCE_NEW, payload, fingerprint)
         if parent_id is None:
@@ -1456,7 +1456,7 @@ def essay_sequence_new(
         return body
     ready = confirm_ready(module, SEQUENCE_NEW, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["confirmPhase"] = CONFIRM
+        ready["step"] = CONFIRM
         return ready
     if parent_number is None:
         save_sequence_state(
@@ -1475,10 +1475,10 @@ def essay_sequence_new(
                 stored=False,
             )
         except FileExistsError:
-            return refuse("sequence", f"{child_id} already exists. Draft again.")
+            return refuse("version", f"{child_id} already exists. Preview again.")
         except SequenceCloneError:
             return refuse(
-                "sequence",
+                "version",
                 "I couldn't finish the new sequence, so I didn't keep a partial copy. "
                 "Say if you want me to try again.",
             )
@@ -1493,8 +1493,8 @@ def essay_sequence_new(
         body["card"] = card
         if opened.get("cardAction"):
             body["cardAction"] = opened["cardAction"]
-        if opened.get("cardDigest"):
-            body["cardDigest"] = opened["cardDigest"]
+        if opened.get("previewFingerprint"):
+            body["previewFingerprint"] = opened["previewFingerprint"]
         nxt = opened.get("next")
         if isinstance(nxt, str) and nxt.strip():
             body["next"] = nxt

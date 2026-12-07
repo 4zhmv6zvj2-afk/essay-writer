@@ -33,7 +33,7 @@ def _save_through(seq: str, stop: str) -> None:
 
     for stage in STAGE_ORDER:
         look = f"Saved from the brief. This sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
         if stage == "4a":
             plant_gathered_source(seq)
@@ -41,7 +41,7 @@ def _save_through(seq: str, stop: str) -> None:
             if stage == stop:
                 return
             continue
-        saved = essay_stage(seq, stage, "confirm", look, **picked_for(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked_for(draft))
         assert saved["stored"] is True, saved
         if stage == stop:
             return
@@ -91,7 +91,7 @@ def _written_first_draft(workspace) -> tuple[str, dict, str, int]:
         name="smith.md",
         text=_gathered(),
     )
-    draft = essay_stage(seq, "5", "draft", OPENER)
+    draft = essay_stage(seq, "5", "preview", OPENER)
     saved = _note_look(seq, "5") or ""
     counted = count_words(saved, exclude_citations=False)
     return seq, draft, saved, counted
@@ -132,7 +132,7 @@ def test_a_short_first_draft_fails_the_length_check(workspace):
     assert blocked["counted"] == 502
     assert blocked["minimum"] == 1800
     assert blocked["maximum"] == 2200
-    held = essay_stage(seq, "5", "draft", short)
+    held = essay_stage(seq, "5", "preview", short)
     assert held["ok"] is False, held
     assert held["stored"] is False
     assert held["advanced"] is False

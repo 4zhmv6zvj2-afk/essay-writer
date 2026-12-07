@@ -80,12 +80,12 @@ def _walk(seq: str, stop: str, *, stage3: str, start: str | None = None) -> None
             return
         base = stage3 if stage == "3" else "Saved from the brief."
         look = f"{base} This sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, (stage, draft)
         if stage == "5":
             assert draft["stored"] is True, draft
             continue
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, (stage, saved)
 
 
@@ -119,7 +119,7 @@ def test_ac1_a_gathered_cite_stays_and_an_ungathered_cite_stays_out(workspace):
     )
     refused = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "5", "confirmPhase": "draft", "look": look_in},
+        {"essay_id": seq, "stage": "5", "step": "preview", "look": look_in},
     )
     assert refused["ok"] is False, refused
     assert refused["refused"] == "author-year"
@@ -138,7 +138,7 @@ def test_ac1_a_gathered_cite_stays_and_an_ungathered_cite_stays_out(workspace):
         {
             "essay_id": seq,
             "stage": "5",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": "Privacy risk reduces willingness to disclose personal data [@S1; @S99].",
         },
     )
@@ -149,7 +149,7 @@ def test_ac1_a_gathered_cite_stays_and_an_ungathered_cite_stays_out(workspace):
         {
             "essay_id": seq,
             "stage": "5",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": "Privacy risk reduces willingness to disclose personal data [@S1].",
         },
     )
@@ -197,7 +197,7 @@ def test_ac2_a_gathered_cite_stays_without_waiting_for_a_yes(workspace):
         {
             "essay_id": seq,
             "stage": "5",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": _cited("O'Connor", "2021"),
         },
     )
@@ -208,7 +208,7 @@ def test_ac2_a_gathered_cite_stays_without_waiting_for_a_yes(workspace):
         {
             "essay_id": seq,
             "stage": "5",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": f"{STUDENT.rstrip('.')} [@S2].",
         },
     )
@@ -222,7 +222,7 @@ def test_ac2_a_gathered_cite_stays_without_waiting_for_a_yes(workspace):
         {
             "essay_id": seq,
             "stage": "6",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": f"{STUDENT.rstrip('.')} [@S2].",
         },
     )
@@ -316,7 +316,7 @@ def test_ac4_gate_is_shared_writer_path_not_stage6_only(workspace):
     refused8 = essay_stage(
         seq,
         "8",
-        "draft",
+        "preview",
         "Privacy risk reduces willingness to disclose personal data (Peng, 2018; Nobody, 1999).",
     )
     assert refused8["ok"] is False, refused8
@@ -324,7 +324,7 @@ def test_ac4_gate_is_shared_writer_path_not_stage6_only(workspace):
     stage8 = essay_stage(
         seq,
         "8",
-        "draft",
+        "preview",
         "Privacy risk reduces willingness to disclose personal data [@S1].",
     )
     assert stage8["ok"] is True, stage8
@@ -334,7 +334,7 @@ def test_ac4_gate_is_shared_writer_path_not_stage6_only(workspace):
     rev_refused = essay_revise(
         seq,
         "Privacy risk reduces willingness to disclose personal data (Peng, 2018).",
-        "draft",
+        "preview",
     )
     assert rev_refused["ok"] is False
     assert rev_refused["refused"] == "author-year"

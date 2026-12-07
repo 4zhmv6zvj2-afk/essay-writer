@@ -33,7 +33,7 @@ def _docx(path: Path) -> str:
 
 
 def _output(workspace: Path) -> Path:
-    return workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output"
+    return workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output"
 
 
 def _pdf_with(text: str) -> bytes:
@@ -125,7 +125,7 @@ def test_citation_year_comes_from_the_page_header_not_mtime(workspace, tmp_path)
 
 def test_abstract_only_stays_on_the_download_list(workspace):
     seq = open_sequence()
-    state = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "download-run.json"
+    state = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "download-run.json"
     state.write_text(
         json.dumps(
             _empty_download_state(
@@ -172,7 +172,7 @@ def test_abstract_only_stays_on_the_download_list(workspace):
 
 def test_reconcile_checks_disk_and_documents_not_the_zip(workspace, tmp_path):
     seq = open_sequence()
-    sequence = workspace / "Essay-writer" / ESSAY / "sequences" / "1"
+    sequence = workspace / "Essay-writer" / ESSAY / "versions" / "1"
     sequence.mkdir(parents=True, exist_ok=True)
     documents = tmp_path / "Documents"
     documents.mkdir()
@@ -251,10 +251,10 @@ def test_reconcile_checks_disk_and_documents_not_the_zip(workspace, tmp_path):
     assert "only-in-zip-paper.pdf" not in refreshed.namelist()
     assert "Behind the runway" in _docx(_output(workspace) / "annotation.docx")
     for stage in ("1", "2", "3", "4a"):
-        drafted = essay_stage(seq, stage, "draft", f"The student's sentence for stage {stage}.")
+        drafted = essay_stage(seq, stage, "preview", f"The student's sentence for stage {stage}.")
         assert drafted["ok"] is True
-        assert essay_stage(seq, stage, "confirm", **picked(drafted))["ok"] is True
-    draft = essay_stage(seq, "4b", "draft", "The read can start.")
+        assert essay_stage(seq, stage, "save", **picked(drafted))["ok"] is True
+    draft = essay_stage(seq, "4b", "preview", "The read can start.")
     assert draft["download_check"]["zip_only"] is False
     assert "Option C: Download leftovers first." in draft["confirm_line"]
     assert draft["download_check"]["checked"] == "disk-and-documents"

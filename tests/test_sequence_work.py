@@ -10,59 +10,59 @@ from essay_writer.word import essay_pack_render_word
 
 
 def test_work_follows_the_sequence_and_uploads_stay_shared(workspace):
-    draft = essay_sequence_new(ESSAY, "draft")
+    draft = essay_sequence_new(ESSAY, "preview")
     assert draft["wrote"] is False
-    opened = essay_sequence_new(ESSAY, "confirm")
+    opened = essay_sequence_new(ESSAY, "save")
     sequence_id = opened["sequence_id"]
     write_upload(workspace)
     listed = essay_originals(sequence_id, "list")
     assert listed["uploads"][0]["locator"] == f"uploads/{ESSAY}/smith.md"
-    missing = essay_research_summary(f"{ESSAY}-9", TOPIC, "draft", [marker_source()])
+    missing = essay_research_summary(f"{ESSAY}-9", TOPIC, "preview", [marker_source()])
     assert missing["ok"] is False
 
-    assert essay_research_summary(sequence_id, TOPIC, "draft", [marker_source()])["ok"] is True
+    assert essay_research_summary(sequence_id, TOPIC, "preview", [marker_source()])["ok"] is True
     assert (
         essay_research_summary(
             sequence_id,
             TOPIC,
-            "confirm",
+            "save",
             [marker_source()],
-            cardDigest=card_digest_for(sequence_id, "essay.research.summary"),
+            previewFingerprint=card_digest_for(sequence_id, "essay.research.summary"),
         )["stored"]
         is True
     )
-    state_path = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "state.json"
+    state_path = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "state.json"
     state = json.loads(state_path.read_text(encoding="utf-8"))
     assert state["sequence_id"] == sequence_id
     assert state["research"]["summary"]["topic"] == TOPIC
     assert not (workspace / "Essay-writer" / ESSAY / "state.json").exists()
 
-    assert essay_pack_validate(sequence_id, marker_pack(), "draft")["passed"] is True
-    assert essay_pack_validate(sequence_id, marker_pack(), "confirm")["recorded_pass"] is True
-    assert essay_pack_render_word(sequence_id, marker_pack(), "draft")["wrote"] is False
-    written = essay_pack_render_word(sequence_id, marker_pack(), "confirm")
+    assert essay_pack_validate(sequence_id, marker_pack(), "preview")["passed"] is True
+    assert essay_pack_validate(sequence_id, marker_pack(), "save")["recorded_pass"] is True
+    assert essay_pack_render_word(sequence_id, marker_pack(), "preview")["wrote"] is False
+    written = essay_pack_render_word(sequence_id, marker_pack(), "save")
     assert written["wrote"] is True
-    assert written["path"] == f"Essay-writer/{ESSAY}/sequences/1/output/{sequence_id}.docx"
+    assert written["path"] == f"Essay-writer/{ESSAY}/versions/1/output/{sequence_id}.docx"
     assert (workspace / written["path"]).is_file()
     assert not (workspace / "Essay-writer" / ESSAY / "output" / f"{ESSAY}.docx").exists()
 
-    assert essay_sequence_new(ESSAY, "draft")["ok"] is True
-    child_id = essay_sequence_new(ESSAY, "confirm")["sequence_id"]
+    assert essay_sequence_new(ESSAY, "preview")["ok"] is True
+    child_id = essay_sequence_new(ESSAY, "save")["sequence_id"]
     child_topic = TOPIC + " for the next sequence"
-    assert essay_research_summary(child_id, child_topic, "draft", [marker_source()])["ok"] is True
+    assert essay_research_summary(child_id, child_topic, "preview", [marker_source()])["ok"] is True
     assert (
         essay_research_summary(
             child_id,
             child_topic,
-            "confirm",
+            "save",
             [marker_source()],
-            cardDigest=card_digest_for(child_id, "essay.research.summary"),
+            previewFingerprint=card_digest_for(child_id, "essay.research.summary"),
         )["stored"]
         is True
     )
     parent = json.loads(state_path.read_text(encoding="utf-8"))
     child = json.loads(
-        (workspace / "Essay-writer" / ESSAY / "sequences" / "2" / "state.json").read_text(
+        (workspace / "Essay-writer" / ESSAY / "versions" / "2" / "state.json").read_text(
             encoding="utf-8"
         )
     )
@@ -72,10 +72,10 @@ def test_work_follows_the_sequence_and_uploads_stay_shared(workspace):
 
 
 def test_archived_sequence_refuses_further_work(workspace):
-    draft = essay_sequence_new(ESSAY, "draft")
-    sequence_id = essay_sequence_new(ESSAY, "confirm")["sequence_id"]
+    draft = essay_sequence_new(ESSAY, "preview")
+    sequence_id = essay_sequence_new(ESSAY, "save")["sequence_id"]
     assert draft["sequence_id"] == sequence_id
-    essay_project_archive(ESSAY, "draft")
-    essay_project_archive(ESSAY, "confirm")
+    essay_project_archive(ESSAY, "preview")
+    essay_project_archive(ESSAY, "save")
     refused = essay_originals(sequence_id, "list")
     assert refused["ok"] is False

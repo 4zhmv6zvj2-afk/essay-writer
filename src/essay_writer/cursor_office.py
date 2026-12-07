@@ -7,8 +7,8 @@ is agent --model grok-4.7-<reasoning> when fast is off.
 Stage 4a research starts that Cursor CLI on this computer. Only the
 local agent program is started. Remote agents and cloud agents are
 refused. The front office says the door reply and the status sentences.
-It does not run essay.dig, and it does not start a shell, as the 4a
-research runner. essay.dig stays the one look-up on
+It does not run essay.search, and it does not start a shell, as the 4a
+research runner. essay.search stays the one look-up on
 essay_writer.server.HANDLERS.
 
 cursor-context-flag remains. agent --help has no --context flag and no

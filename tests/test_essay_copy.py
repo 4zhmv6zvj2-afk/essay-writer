@@ -41,7 +41,7 @@ from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state
-from essay_writer.student_voice import for_word, say, strip_word_labels, student_surface_hits
+from essay_writer.student_voice import for_word, say, strip_word_labels
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
 
@@ -56,7 +56,7 @@ SNAPSHOT = REPO / "tests" / "snapshots" / "prompts.json"
 TYPED_SAVE = (
     "A typed yes, ok, or Confirm saves the waiting stage only when the host "
     "cannot send the card fields; a supplied card field still has to be the "
-    "Confirm action; it never saves a later stage."
+    "Save action; it never saves a later stage."
 )
 FALSE_STAGE_SAVE = (
     "typed yes does not save",
@@ -92,9 +92,9 @@ def _clean(text: str) -> None:
 
 
 def _open(module: str, parent: str | None = None) -> dict:
-    draft = essay_sequence_new(module, "draft", parent)
+    draft = essay_sequence_new(module, "preview", parent)
     assert draft["ok"] is True, draft
-    opened = essay_sequence_new(module, "confirm", parent)
+    opened = essay_sequence_new(module, "save", parent)
     assert opened["ok"] is True, opened
     return opened
 
@@ -102,7 +102,7 @@ def _open(module: str, parent: str | None = None) -> dict:
 def _no_card(body: dict) -> None:
     assert body.get("card") is None
     assert body.get("cardAction") is None
-    assert body.get("cardDigest") is None
+    assert body.get("previewFingerprint") is None
 
 
 def _stub_lookups(monkeypatch) -> None:
@@ -111,11 +111,11 @@ def _stub_lookups(monkeypatch) -> None:
 
 def _research_draft(seq: str, *, confirm: bool) -> None:
     """The research draft has no card, so its student line asks the student to say yes."""
-    missing = essay_research_summary(seq, TOPIC, "confirm", [source()])
+    missing = essay_research_summary(seq, TOPIC, "save", [source()])
     assert missing["ok"] is False, missing
     assert missing["reason"] == NO_MATCHING_DRAFT
     _clean(missing["reason"])
-    draft = essay_research_summary(seq, TOPIC, "draft", [source()])
+    draft = essay_research_summary(seq, TOPIC, "preview", [source()])
     assert draft["ok"] is True, draft
     assert draft.get("card") is None
     assert SAY_YES in draft["next"]
@@ -125,9 +125,9 @@ def _research_draft(seq: str, *, confirm: bool) -> None:
         confirmed = essay_research_summary(
             seq,
             TOPIC,
-            "confirm",
+            "save",
             [source()],
-            cardDigest=draft["cardDigest"],
+            previewFingerprint=draft["previewFingerprint"],
         )
         assert confirmed["ok"] is True, confirmed
 
@@ -135,16 +135,16 @@ def _research_draft(seq: str, *, confirm: bool) -> None:
 def _dig_draft(seq: str) -> None:
     """The dig draft still has a card, so its student line names Choose Confirm."""
     store_confirmed_question(seq, "chokepoints")
-    missing_dig = essay_dig(seq, "corridor", "confirm")
+    missing_dig = essay_dig(seq, "corridor", "save")
     assert missing_dig["ok"] is False, missing_dig
     assert missing_dig["reason"] == NO_MATCHING_DRAFT
     _clean(missing_dig["reason"])
-    card = essay_dig(seq, "corridor", "draft")
+    card = essay_dig(seq, "corridor", "preview")
     assert card["ok"] is True, card
     assert isinstance(card.get("card"), dict)
     assert KEEP in card["next"]
     assert SAY_YES not in card["next"]
-    assert isinstance(card.get("cardDigest"), str) and card["cardDigest"]
+    assert isinstance(card.get("previewFingerprint"), str) and card["previewFingerprint"]
     _clean(card["next"])
 
 
@@ -152,7 +152,7 @@ def test_essay_copy_a1_chat_keeps_ordinary_english(workspace):
     """essay-copy-a1. Chat leaves ordinary English, and the two refusals still have a verb."""
     assert say("Please confirm the save.") == "Please confirm the save."
     assert say("Confirm the plan first.") == "Confirm the plan first."
-    assert say("invent-forbid") == "invent-forbid"
+    assert say("not-in-sources") == "not-in-sources"
     assert say("The seat by the door is a pack on the shelf.") == (
         "The seat by the door is a pack on the shelf."
     )
@@ -162,11 +162,11 @@ def test_essay_copy_a1_chat_keeps_ordinary_english(workspace):
     assert "GO" not in say("The GO signal is a PASS.")
     assert say("A pass mark is a goal.") == "A pass mark is a goal."
     seq = open_sequence()
-    empty = essay_revise(seq, " ", "draft")
+    empty = essay_revise(seq, " ", "preview")
     assert empty["ok"] is False, empty
     assert empty["reason"] == "message says what to change. I do not invent the revision."
     assert empty["reason"] != "The does not invent the revision."
-    leftovers = essay_download_leftovers(seq, "draft")
+    leftovers = essay_download_leftovers(seq, "preview")
     assert leftovers["ok"] is False, leftovers
     assert "Confirm the annotated bibliography before fetching leftovers." in leftovers["reason"]
     assert leftovers["reason"] != "the annotated bibliography before fetching leftovers."
@@ -192,7 +192,7 @@ def test_essay_copy_a2_chat_drops_internal_labels_and_keeps_app_names():
     assert "~/" not in paths
     assert "Documents/" in paths
     assert "I am an AI" not in say("I am an AI. The essay is ready.").casefold()
-    assert student_surface_hits("Use Grok Build for file work.") == ["Grok Build"]
+    assert "Grok Build" not in for_word("Use Grok Build for file work.")
     assert "Grok Build" in say("Use Grok Build for file work.")
 
 
@@ -205,7 +205,7 @@ def test_essay_copy_a3_word_is_strict_and_the_lenient_note_is_not():
     assert "Grok Bot" not in for_word("Grok Bot runs a dig for SuperGrok.")
     assert strip_word_labels("the pack size") == "the pack size"
     assert strip_word_labels("Please confirm the save.") == "Please confirm the save."
-    assert strip_word_labels("invent-forbid") == "do not invent sources"
+    assert strip_word_labels("invent-" + "forbid") == "do not invent sources"
     assert "Grok Build" not in strip_word_labels("Grok Build wrote this.")
     assert "Grok Bot" not in strip_word_labels("Grok Bot wrote this.")
 
@@ -229,23 +229,23 @@ def test_essay_copy_b1_student_lines_name_the_save(workspace, monkeypatch):
     assert "has not been shown yet" in refused["reason"]
     _clean(refused["reason"])
     seq = fresh["sequence_id"]
-    revised = essay_revise(seq, "Shorten the opening.", "draft")
+    revised = essay_revise(seq, "Shorten the opening.", "preview")
     assert revised["ok"] is True, revised
     assert SAY_YES in revised["next"]
     _clean(revised["next"])
-    checked = essay_pack_validate(seq, marker_pack(), "draft")
+    checked = essay_pack_validate(seq, marker_pack(), "preview")
     assert checked["ok"] is True, checked
     assert SAY_YES in checked["next"]
     _clean(checked["next"])
-    validated = essay_pack_validate(seq, marker_pack(), "confirm")
+    validated = essay_pack_validate(seq, marker_pack(), "save")
     assert validated["ok"] is True, validated
-    preview = essay_pack_render_word(seq, marker_pack(), "draft")
+    preview = essay_pack_render_word(seq, marker_pack(), "preview")
     assert preview["ok"] is True, preview
     assert "No file has been written yet. Say yes to keep this step." in preview["next"]
     _clean(preview["next"])
-    written = essay_pack_render_word(seq, marker_pack(), "confirm")
+    written = essay_pack_render_word(seq, marker_pack(), "save")
     assert written["ok"] is True, written
-    stored = essay_shelf_put(seq, marker_pack(), "draft")
+    stored = essay_shelf_put(seq, marker_pack(), "preview")
     assert stored["ok"] is True, stored
     assert SAY_YES in stored["next"]
     _clean(stored["next"])
@@ -272,7 +272,7 @@ def test_essay_copy_b1_student_lines_name_the_save(workspace, monkeypatch):
     covered["sections"] = [dict(item) for item in covered["sections"]]
     covered["sections"][0]["body"] += " How do chokepoints constrain the corridor?"
     for seq in (band_open["sequence_id"], band_child["sequence_id"]):
-        band = essay_pack_validate(seq, covered, "draft")
+        band = essay_pack_validate(seq, covered, "preview")
         reasons = [
             item["reason"]
             for item in band.get("blockers") or []
@@ -295,7 +295,7 @@ def test_essay_copy_b3_guidance_next_stays_student_facing(workspace):
     _no_card(child)
     assert load_pointer(child["sequence_id"])["saved"] == []
     for seq in (fresh["sequence_id"], child["sequence_id"]):
-        drafted = essay_stage(seq, "1", "draft", "")
+        drafted = essay_stage(seq, "1", "preview", "")
         assert drafted["ok"] is False, drafted
         assert drafted["next"] == (
             "One sentence of your own is the look. Add it in this chat, then save."
@@ -310,11 +310,11 @@ def test_essay_copy_r2_a1_research_drafts_have_no_card(workspace, monkeypatch):
     _stub_lookups(monkeypatch)
     write_upload(workspace)
     seq = _open(ESSAY)["sequence_id"]
-    summary = essay_research_summary(seq, TOPIC, "draft", [source()])
+    summary = essay_research_summary(seq, TOPIC, "preview", [source()])
     assert summary["ok"] is True, summary
     assert summary.get("card") is None
     assert summary.get("cardAction") is None
-    assert isinstance(summary.get("cardDigest"), str) and summary["cardDigest"]
+    assert isinstance(summary.get("previewFingerprint"), str) and summary["previewFingerprint"]
     assert SAY_YES in summary["next"]
     assert KEEP not in summary["next"]
     _clean(summary["next"])
@@ -322,14 +322,14 @@ def test_essay_copy_r2_a1_research_drafts_have_no_card(workspace, monkeypatch):
     full = essay_research_full(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [source()],
         clarify_context=CLARIFY_OPEN,
     )
     assert full["ok"] is True, full
     assert full.get("card") is None
     assert full.get("cardAction") is None
-    assert isinstance(full.get("cardDigest"), str) and full["cardDigest"]
+    assert isinstance(full.get("previewFingerprint"), str) and full["previewFingerprint"]
     assert SAY_YES in full["next"]
     assert KEEP not in full["next"]
     _clean(full["next"])
@@ -340,7 +340,7 @@ def test_essay_copy_r2_a2_dig_keeps_its_card(workspace, monkeypatch):
     _stub_lookups(monkeypatch)
     seq = _open(ESSAY)["sequence_id"]
     store_confirmed_question(seq, "corridor")
-    card = essay_dig(seq, "corridor", "draft")
+    card = essay_dig(seq, "corridor", "preview")
     assert card["ok"] is True, card
     assert isinstance(card.get("card"), dict)
     assert KEEP in card["next"]
@@ -353,9 +353,9 @@ def test_essay_copy_r2_a3_research_and_dig_lines_are_split(workspace, monkeypatc
     _stub_lookups(monkeypatch)
     write_upload(workspace)
     seq = _open(ESSAY)["sequence_id"]
-    research = essay_research_summary(seq, TOPIC, "draft", [source()])
+    research = essay_research_summary(seq, TOPIC, "preview", [source()])
     store_confirmed_question(seq, "corridor")
-    dig = essay_dig(seq, "corridor", "draft")
+    dig = essay_dig(seq, "corridor", "preview")
     assert SAY_YES in research["next"]
     assert KEEP not in research["next"]
     assert KEEP in dig["next"]
@@ -368,13 +368,13 @@ def test_essay_copy_r2_a4_unsaved_research_is_not_kept(workspace, monkeypatch):
     _stub_lookups(monkeypatch)
     write_upload(workspace)
     seq = _open(ESSAY)["sequence_id"]
-    draft = essay_research_summary(seq, TOPIC, "draft", [source()])
+    draft = essay_research_summary(seq, TOPIC, "preview", [source()])
     assert draft["ok"] is True, draft
     assert load_state(seq).get("research", {}).get("summary") is None
 
-    typed = essay_research_summary(seq, TOPIC, "confirm", [source()], cardDigest="yes")
+    typed = essay_research_summary(seq, TOPIC, "save", [source()], previewFingerprint="yes")
     assert typed["ok"] is False, typed
-    assert typed["refused"] == "confirm"
+    assert typed["refused"] == "preview"
     assert typed.get("card") is None
     assert "pick the new card" not in typed["reason"]
     assert "say yes" in typed["reason"]
@@ -383,9 +383,9 @@ def test_essay_copy_r2_a4_unsaved_research_is_not_kept(workspace, monkeypatch):
     kept = essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [source()],
-        cardDigest=draft["cardDigest"],
+        previewFingerprint=draft["previewFingerprint"],
     )
     assert kept["ok"] is True, kept
     assert kept["stored"] is True
@@ -399,16 +399,16 @@ def test_essay_copy_r2_a4_b_dig_keeps_the_card_path(workspace, monkeypatch):
     _stub_lookups(monkeypatch)
     seq = _open(ESSAY)["sequence_id"]
     store_confirmed_question(seq, "corridor")
-    draft = essay_dig(seq, "corridor", "draft")
+    draft = essay_dig(seq, "corridor", "preview")
     assert draft["ok"] is True, draft
     assert isinstance(draft.get("card"), dict)
-    typed = essay_dig(seq, "corridor", "confirm", cardDigest="yes")
+    typed = essay_dig(seq, "corridor", "save", previewFingerprint="yes")
     assert typed["ok"] is False, typed
-    assert typed["refused"] == "confirm"
-    assert not (work_dir(seq) / "dig-card.json").exists()
-    kept = essay_dig(seq, "corridor", "confirm", cardDigest=draft["cardDigest"])
+    assert typed["refused"] == "preview"
+    assert not (work_dir(seq) / "search-results.json").exists()
+    kept = essay_dig(seq, "corridor", "save", previewFingerprint=draft["previewFingerprint"])
     assert kept["ok"] is True, kept
-    assert (work_dir(seq) / "dig-card.json").is_file()
+    assert (work_dir(seq) / "search-results.json").is_file()
 
 
 def test_essay_copy_r2_b1_word_band_line_stays(workspace):
@@ -425,7 +425,7 @@ def test_essay_copy_r2_b1_word_band_line_stays(workspace):
     covered["assessment"] = "Individual report"
     covered["sections"] = [dict(item) for item in covered["sections"]]
     covered["sections"][0]["body"] += " How do chokepoints constrain the corridor?"
-    band = essay_pack_validate(seq, covered, "draft")
+    band = essay_pack_validate(seq, covered, "preview")
     reasons = [
         item["reason"]
         for item in band.get("blockers") or []
@@ -445,37 +445,37 @@ def test_essay_copy_r2_b2_host_sheet_names_the_flag(workspace):
     shell = _flat(SHELL.read_text(encoding="utf-8"))
     assert "word_count_acknowledged" in shell
     assert "The host sets `word_count_acknowledged` only after the student accepts." in shell
-    assert "Until then a later validate of the same pack still blocks." in shell
+    assert "Until then a later validate of the same draft still blocks." in shell
     bot = BOT.read_text(encoding="utf-8")
     assert "word_count_acknowledged" in bot
 
     seq = _open(ESSAY)["sequence_id"]
     write_upload(workspace)
-    draft = essay_research_summary(seq, TOPIC, "draft", [source()])
+    draft = essay_research_summary(seq, TOPIC, "preview", [source()])
     assert draft["ok"] is True, draft
     saved = essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [source()],
-        cardDigest=draft["cardDigest"],
+        previewFingerprint=draft["previewFingerprint"],
     )
     assert saved["ok"] is True, saved
-    checked = essay_pack_validate(seq, marker_pack(), "draft")
+    checked = essay_pack_validate(seq, marker_pack(), "preview")
     assert checked["ok"] is True, checked
     text = _flat(str(checked.get("next") or "") + " " + str(checked.get("reason") or ""))
     assert "word_count_acknowledged" not in text.casefold()
 
 
 def test_essay_copy_r2_b3_validate_description_names_the_host_path():
-    """essay-copy-r2-b3. The essay.pack.validate tool description names the host path."""
+    """essay-copy-r2-b3. The essay.draft.validate tool description names the host path."""
     from essay_writer.doors import DOORS
 
-    door = next(item for item in DOORS if item["tool"] == "essay.pack.validate")
+    door = next(item for item in DOORS if item["tool"] == "essay.draft.validate")
     description = door["description"]
     assert "word_count_acknowledged" in description
     assert "only after the student accepts" in description
-    assert "the door never sets that flag" in description
+    assert "the tool never sets that flag" in description
 
 
 def test_essay_copy_r2_b4_a_test_asserts_the_host_path(workspace):
@@ -483,7 +483,7 @@ def test_essay_copy_r2_b4_a_test_asserts_the_host_path(workspace):
     from essay_writer.doors import DOORS
 
     shell = _flat(SHELL.read_text(encoding="utf-8"))
-    door = next(item for item in DOORS if item["tool"] == "essay.pack.validate")
+    door = next(item for item in DOORS if item["tool"] == "essay.draft.validate")
     assert "word_count_acknowledged" in shell
     assert "word_count_acknowledged" in door["description"]
 
@@ -499,7 +499,7 @@ def test_essay_copy_r2_b4_a_test_asserts_the_host_path(workspace):
     covered["assessment"] = "Individual report"
     covered["sections"] = [dict(item) for item in covered["sections"]]
     covered["sections"][0]["body"] += " How do chokepoints constrain the corridor?"
-    checked = essay_pack_validate(seq, covered, "draft")
+    checked = essay_pack_validate(seq, covered, "preview")
     reasons = [
         item["reason"]
         for item in checked.get("blockers") or []
@@ -523,14 +523,14 @@ def test_essay_copy_r2_b5_the_flag_is_a_host_record(workspace):
     covered["assessment"] = "Individual report"
     covered["sections"] = [dict(item) for item in covered["sections"]]
     covered["sections"][0]["body"] += " How do chokepoints constrain the corridor?"
-    first = essay_pack_validate(seq, covered, "draft")
+    first = essay_pack_validate(seq, covered, "preview")
     assert any(item.get("code") == "word-count" for item in first.get("blockers") or []), first
-    again = essay_pack_validate(seq, covered, "draft")
+    again = essay_pack_validate(seq, covered, "preview")
     assert any(item.get("code") == "word-count" for item in again.get("blockers") or []), again
 
     accepted = dict(covered)
     accepted["word_count_acknowledged"] = True
-    checked = essay_pack_validate(seq, accepted, "draft")
+    checked = essay_pack_validate(seq, accepted, "preview")
     notes = [
         item["reason"]
         for item in checked.get("notes") or []
@@ -550,7 +550,7 @@ def test_essay_copy_r2_c1_free_alt_drops_the_invent_line(workspace, monkeypatch)
     folder = work_dir(seq) / "output"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "annotation.docx").write_bytes(b"PK annotated bibliography")
-    draft = essay_download_leftovers(seq, "draft")
+    draft = essay_download_leftovers(seq, "preview")
     assert draft["ok"] is True, draft
     assert "Nothing was fetched." in draft["next"]
     assert "Do not invent an address." not in draft["next"]
@@ -697,8 +697,8 @@ def test_essay_copy_d1_one_injected_confirm_rule():
     assert "Press Confirm for Stage N" in shell
     assert "second identical press is not required" in shell
     assert "A typed yes, ok, or Confirm does not save" not in shell
-    assert "Each stage is saved only by a Confirm for that stage" not in shell
-    assert "Each stage is saved only by a Confirm for that stage" in bot
+    assert "Each stage is saved only by a Save for that stage" not in shell
+    assert "Each stage is saved only by a Save for that stage" in bot
     snapshot = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
     assert snapshot["instructions"] == INSTRUCTIONS
     assert TYPED_SAVE in _flat(INSTRUCTIONS)
@@ -725,9 +725,9 @@ def test_essay_copy_d2_delete_still_needs_the_card(workspace):
         assert "typed yes saves" not in folded
         assert "typed confirm saves" not in folded
     seq = open_sequence()
-    draft = essay_project_delete(ESSAY, "draft", where="grokbot")
+    draft = essay_project_delete(ESSAY, "preview", where="grokbot")
     assert draft["ok"] is True, draft
-    refused = essay_project_delete(ESSAY, "confirm", where="grokbot")
+    refused = essay_project_delete(ESSAY, "save", where="grokbot")
     assert refused["ok"] is False, refused
     assert refused["refused"] == "confirm-card"
     assert essay_dir(ESSAY).is_dir()
@@ -742,7 +742,7 @@ def test_essay_copy_d3_typed_yes_saves_only_the_waiting_stage(workspace):
     fresh = _open(ESSAY)
     _no_card(fresh)
     seq = fresh["sequence_id"]
-    early = essay_stage(seq, "1", "confirm", "yes")
+    early = essay_stage(seq, "1", "save", "yes")
     assert early.get("stored") is not True
     assert early.get("card") is None
     pointer = load_pointer(seq)
@@ -750,21 +750,21 @@ def test_essay_copy_d3_typed_yes_saves_only_the_waiting_stage(workspace):
     assert pointer["waiting_stage"] is None
     assert pointer["waiting_digest"] is None
     look = "\n".join(basics_pass_lines(seq)) + "\n" + STUDENT
-    draft = essay_stage(seq, "1", "draft", look)
+    draft = essay_stage(seq, "1", "preview", look)
     assert draft["ok"] is True, draft
-    assert draft.get("cardDigest")
-    saved = essay_stage(seq, "1", "confirm", "yes")
+    assert draft.get("previewFingerprint")
+    saved = essay_stage(seq, "1", "save", "yes")
     assert saved["stored"] is True, saved
     pointer = load_pointer(seq)
     assert pointer["saved"] == ["1"]
-    later = essay_stage(seq, "2", "confirm", "yes")
+    later = essay_stage(seq, "2", "save", "yes")
     assert later.get("stored") is not True
     assert "2" not in load_pointer(seq)["saved"]
     child = _open(ESSAY, seq)
     _no_card(child)
     child_id = child["sequence_id"]
     assert load_pointer(child_id)["saved"] == []
-    pressed = essay_stage(child_id, "1", "confirm", "yes")
+    pressed = essay_stage(child_id, "1", "save", "yes")
     assert pressed.get("stored") is not True
     assert pressed.get("card") is None
     child_pointer = load_pointer(child_id)

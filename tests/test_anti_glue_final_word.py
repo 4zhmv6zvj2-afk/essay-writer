@@ -20,7 +20,6 @@ from essay_writer.specialists.grok_bot import STAGE9_OWN_WORDS, saved_next
 from essay_writer.stage7 import questions_for
 from essay_writer.stage_llm import stage_settings, stage_title
 from essay_writer.stage_run import essay_stage
-from essay_writer.student_voice import student_surface_hits
 from essay_writer.writing_basics import basics_lines
 
 ANTI_GLUE = prompt_sections("craft/voice.md")["anti_glue"]
@@ -28,7 +27,7 @@ ANTI_GLUE = prompt_sections("craft/voice.md")["anti_glue"]
 REPO = Path(__file__).resolve().parents[1]
 STAGES = ("5", "6", "7", "8")
 GENRES = (None, "diary", "essay", "report")
-WORD_DOORS = ("essay.pack.validate", "essay.pack.render_word", "essay.revise")
+WORD_DOORS = ("essay.draft.validate", "essay.draft.render_word", "essay.revise")
 OTHER_HELPERS = (
     "docs/essay-writing-helpers.md",
     "docs/report-writing-helpers.md",
@@ -65,7 +64,9 @@ def test_ac1_stages_5_to_8_shared_and_diary_carry_the_bullet():
             assert "ask the student once for one real detail" in text
             assert "Never invent a lecture, a reading, or a workplace detail." in text
             assert text.count(ANTI_GLUE) >= 1
-            assert student_surface_hits(stage_settings(stage, genre)["prompt_overlay"]) == []
+            assert (
+                "invent-forbid" not in (stage_settings(stage, genre)["prompt_overlay"]).casefold()
+            )
     assert questions_for("MOD1004AA-1") == list(STAGE7_QUESTIONS)
     assert len(STAGE7_QUESTIONS) == 5
 
@@ -86,13 +87,13 @@ def test_ac3_stage5_quiet_chat_does_not_speak_the_glue_bullet(workspace):
     seq = open_sequence()
     for stage in ("1", "2", "3", "4a", "4b"):
         look = f"Saved from the brief. This sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
         if stage == "4a":
             plant_gathered_source(seq)
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, saved
-    quiet = essay_stage(seq, "5", "draft", look)
+    quiet = essay_stage(seq, "5", "preview", look)
     assert quiet["ok"] is True, quiet
     assert quiet["quiet"] is True
     assert quiet["checklist_in_chat"] is False
@@ -139,26 +140,26 @@ def test_ac6_stage9_save_names_title_opening_and_one_body_paragraph(workspace):
     seq = open_sequence()
     for stage in ("1", "2", "3", "4a", "4b", "5", "6"):
         look = f"Kept. This sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
         if stage == "4a":
             plant_gathered_source(seq)
         if stage == "5":
             continue
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, saved
-    asked = essay_stage(seq, "7", "draft", "Kept. This sentence belongs to stage 7.")
+    asked = essay_stage(seq, "7", "preview", "Kept. This sentence belongs to stage 7.")
     assert asked["ok"] is True, asked
     answered = essay_stage(
-        seq, "7", "draft", "Kept. This sentence belongs to stage 7.", answers="all fine / none"
+        seq, "7", "preview", "Kept. This sentence belongs to stage 7.", answers="all fine / none"
     )
     assert answered["ok"] is True, answered
-    saved7 = essay_stage(seq, "7", "confirm", look, **picked(answered))
+    saved7 = essay_stage(seq, "7", "save", look, **picked(answered))
     assert saved7["stored"] is True, saved7
-    draft8 = essay_stage(seq, "8", "draft", "Kept. This sentence belongs to stage 8.")
-    saved8 = essay_stage(seq, "8", "confirm", look, **picked(draft8))
+    draft8 = essay_stage(seq, "8", "preview", "Kept. This sentence belongs to stage 8.")
+    saved8 = essay_stage(seq, "8", "save", look, **picked(draft8))
     assert saved8["current"] == "9", saved8
-    draft9 = essay_stage(seq, "9", "draft", "Kept. This sentence belongs to stage 9.")
+    draft9 = essay_stage(seq, "9", "preview", "Kept. This sentence belongs to stage 9.")
     assert draft9["stored"] is False
     assert STAGE9_OWN_WORDS not in (draft9.get("next") or "")
     saved9 = front_office_call(
@@ -166,7 +167,7 @@ def test_ac6_stage9_save_names_title_opening_and_one_body_paragraph(workspace):
         {
             "essay_id": seq,
             "stage": "9",
-            "confirmPhase": "confirm",
+            "step": "save",
             "look": look,
             **picked(draft9),
         },

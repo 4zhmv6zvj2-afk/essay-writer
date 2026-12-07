@@ -98,12 +98,12 @@ def _walk(seq: str, stop: str, *, stage3: str) -> None:
             return
         base = stage3 if stage == "3" else "Saved from the brief."
         look = f"{base} This sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, (stage, draft)
         if stage == "5":
             assert draft["stored"] is True, draft
             continue
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, (stage, saved)
 
 
@@ -144,12 +144,12 @@ def test_ac2_a_long_cited_stretch_is_cut_at_the_stage_door(workspace):
     seq = open_sequence()
     _plant(seq)
     _walk(seq, "5", stage3=f"Use Beldad. {STUDENT}")
-    refused = essay_stage(seq, "5", "draft", MINI_REVIEW)
+    refused = essay_stage(seq, "5", "preview", MINI_REVIEW)
     assert refused["ok"] is False, refused
     assert refused["refused"] == "author-year"
     assert refused["stored"] is False
 
-    landed = essay_stage(seq, "5", "draft", MARKER_MINI_REVIEW)
+    landed = essay_stage(seq, "5", "preview", MARKER_MINI_REVIEW)
     assert landed["stored"] is True, landed
     assert len(_cited_sentences(_note_look(seq, "5") or "", "@S1")) == 4
 
@@ -158,7 +158,7 @@ def test_ac2_a_long_cited_stretch_is_cut_at_the_stage_door(workspace):
         {
             "essay_id": seq,
             "stage": "6",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": MARKER_MINI_REVIEW,
             "answers": "Please shorten the cites to 1-2 sentences.",
         },
@@ -177,7 +177,7 @@ def test_ac2_a_long_cited_stretch_is_cut_at_the_stage_door(workspace):
     saved = essay_stage(
         seq,
         "6",
-        "confirm",
+        "save",
         MARKER_MINI_REVIEW,
         answers="Please shorten the cites to 1-2 sentences.",
         **picked(cut),
@@ -186,7 +186,7 @@ def test_ac2_a_long_cited_stretch_is_cut_at_the_stage_door(workspace):
 
     # The next stage keeps the same length without the ask being repeated.
     again = essay_stage(
-        seq, "7", "draft", MARKER_MINI_REVIEW + " This sentence belongs to stage 7."
+        seq, "7", "preview", MARKER_MINI_REVIEW + " This sentence belongs to stage 7."
     )
     assert again["ok"] is True, again
     assert len(_cited_sentences(_note_look(seq, "7") or "", "@S1")) <= 2
@@ -194,7 +194,7 @@ def test_ac2_a_long_cited_stretch_is_cut_at_the_stage_door(workspace):
     edited_reply = essay_stage(
         seq,
         "7",
-        "draft",
+        "preview",
         "This sentence belongs to stage 7 [@S1].",
         answers="Keep the opening clear.",
         edited=MARKER_MINI_REVIEW,
@@ -258,14 +258,14 @@ def test_ac3_one_cite_per_paper_is_left_alone_and_the_cut_is_said(workspace):
     seq = open_sequence()
     _plant(seq)
     _walk(seq, "5", stage3=f"Use Beldad. {STUDENT}")
-    landed = essay_stage(seq, "5", "draft", MARKER_MINI_REVIEW)
+    landed = essay_stage(seq, "5", "preview", MARKER_MINI_REVIEW)
     assert landed["stored"] is True, landed
     cut = front_office_call(
         "essay.stage",
         {
             "essay_id": seq,
             "stage": "6",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": MARKER_MINI_REVIEW,
             "answers": "Please shorten the cites to 1-2 sentences.",
         },
@@ -282,14 +282,14 @@ def test_ac4_the_revision_door_reads_the_same_ask(workspace):
     seq = open_sequence()
     _plant(seq)
     _walk(seq, "5", stage3=f"Use Beldad. {STUDENT}")
-    landed = essay_stage(seq, "5", "draft", MARKER_MINI_REVIEW)
+    landed = essay_stage(seq, "5", "preview", MARKER_MINI_REVIEW)
     assert landed["stored"] is True, landed
     _write_paper(seq, _source(seq, "beldad", "Beldad, A.", "2019", FITS))
 
     refused = essay_revise(
         seq,
         "Please shorten the cites to 1-2 sentences.",
-        "draft",
+        "preview",
         pack={
             "essay_id": seq,
             "title": "Privacy risk",
@@ -305,7 +305,7 @@ def test_ac4_the_revision_door_reads_the_same_ask(workspace):
     draft = essay_revise(
         seq,
         "Please shorten the cites to 1-2 sentences.",
-        "draft",
+        "preview",
         pack={
             "essay_id": seq,
             "title": "Privacy risk",

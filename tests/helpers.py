@@ -100,7 +100,7 @@ def plant_gathered_source(seq: str) -> None:
 
 def picked(draft: dict) -> dict:
     """Arguments that pick the Confirm card on this stage draft."""
-    return {"cardAction": "confirm", "cardDigest": draft.get("digest")}
+    return {"cardAction": "save", "previewFingerprint": draft.get("digest")}
 
 
 SAMPLE_REFERENCE_LINE = (
@@ -110,13 +110,13 @@ SAMPLE_REFERENCE_LINE = (
 
 
 def card_digest_for(seq: str, tool: str) -> str | None:
-    """The cardDigest the last draft for this door returned. None when none waits."""
+    """The previewFingerprint the last preview for this tool returned. None when none waits."""
     from essay_writer.confirm import latest_draft
 
     record = latest_draft(seq, tool)
     if not isinstance(record, dict):
         return None
-    value = record.get("cardDigest")
+    value = record.get("previewFingerprint")
     return value if isinstance(value, str) else None
 
 
@@ -262,14 +262,14 @@ def plant_saved_draft(seq: str, look: str) -> None:
 
 
 def open_sequence(module=None) -> str:
-    """Draft and confirm sequence 1 (or the next id) and return its sequence id."""
+    """Preview and save sequence 1 (or the next id) and return its sequence id."""
     from essay_writer.projects import essay_sequence_new
 
     module = ESSAY if module is None else module
-    draft = essay_sequence_new(module, "draft")
+    draft = essay_sequence_new(module, "preview")
     if draft.get("ok") is not True:
         raise AssertionError(draft)
-    opened = essay_sequence_new(module, "confirm")
+    opened = essay_sequence_new(module, "save")
     if opened.get("ok") is not True:
         raise AssertionError(opened)
     return opened["sequence_id"]
@@ -445,7 +445,7 @@ def recorded_marker_draft(brief: str) -> dict[str, object]:
             (long, "[@S6; @S2; @S3; @S4; @S5]"),
             *[(f"({c})", f"[@{s}]") for c, s in ok_items],
         ]
-        path = runs / brief / "Essay-writer/PHIL5001HK/sequences/1/tracking/9.md"
+        path = runs / brief / "Essay-writer/PHIL5001HK/versions/1/tracking/9.md"
         body = (
             path.read_text("utf-8").rsplit("## Final look\n\n", 1)[1].split("\nReferences\n", 1)[0]
         )
@@ -477,7 +477,7 @@ def recorded_marker_draft(brief: str) -> dict[str, object]:
     sy_pairs = [("(Dmitry Ivanov, 2020)", "[@S6]")]
     for n, y, s in sy_items:
         sy_pairs.extend([(f"({n}, {y})", f"[@{s}]"), (f"{n} ({y})", f"@{s}")])
-    path = runs / brief / "Essay-writer/SYN6004AA/sequences/1/tracking/5.md"
+    path = runs / brief / "Essay-writer/SYN6004AA/versions/1/tracking/5.md"
     body = path.read_text("utf-8").rsplit("## Final look\n\n", 1)[1].split("\nReferences\n", 1)[0]
     blocks = [b.strip() for b in re.split(r"\n\s*\n", body.strip()) if b.strip()]
     sections, heading, paragraphs = [], "", []

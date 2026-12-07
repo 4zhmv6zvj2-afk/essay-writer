@@ -99,9 +99,9 @@ def _walk(seq: str, stop_before: str | None = "5") -> None:
         if stage == stop_before:
             return
         look = f"Saved from the brief. This sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, (stage, draft)
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, (stage, saved)
 
 
@@ -177,13 +177,13 @@ def test_student_research_notes_show_the_same_list(workspace):
 def test_first_draft_uses_the_list_citation(workspace):
     """AC-cite-lib-3: The stored first draft and its Word file use the saved source ids."""
     seq, _rows = _ready()
-    refused_ay = essay_stage(seq, "5", "draft", DRAFT)
+    refused_ay = essay_stage(seq, "5", "preview", DRAFT)
     assert refused_ay["ok"] is False, refused_ay
     assert refused_ay["refused"] == "author-year"
     refused_unknown = essay_stage(
         seq,
         "5",
-        "draft",
+        "preview",
         "The stock stayed outside safe limits [@S1; @S99].",
     )
     assert refused_unknown["ok"] is False, refused_unknown
@@ -191,19 +191,19 @@ def test_first_draft_uses_the_list_citation(workspace):
     marker_draft = (
         "The stock stayed outside safe limits [@S1]. Two later counts recorded the same drop [@S2]."
     )
-    saved = essay_stage(seq, "5", "draft", marker_draft)
+    saved = essay_stage(seq, "5", "preview", marker_draft)
     assert saved["ok"] is True, saved
     look = _note_look(seq, "5") or ""
     assert "[@S1]" in look
     assert "[@S2]" in look
     assert "Nobody" not in look
     assert writer_clears_left() == 0
-    refused = essay_review(seq, "6", "PASS", "confirm", seat="writer")
+    refused = essay_review(seq, "6", "PASS", "save", seat="writer")
     assert refused["ok"] is False
     assert refused["reason"] == PERSON_BLOCK
-    waiting = essay_review(seq, "6", "PASS", "draft")
+    waiting = essay_review(seq, "6", "PASS", "preview")
     assert waiting["ok"] is True, waiting
-    stored = essay_review(seq, "6", "PASS", "confirm")
+    stored = essay_review(seq, "6", "PASS", "save")
     assert stored["stored"] is True, stored
     text = _docx_text(_word_path(seq))
     assert "(Smith, 2020)" in text
@@ -274,14 +274,14 @@ def test_a_new_source_is_listed_before_it_can_be_cited(workspace):
     assert jones["usable"] is True
     assert jones["in_text"] == "(Jones, 2021)"
     jones_id = jones["short_id"]
-    refused_ay = essay_stage(seq, "5", "draft", added)
+    refused_ay = essay_stage(seq, "5", "preview", added)
     assert refused_ay["ok"] is False, refused_ay
     assert refused_ay["refused"] == "author-year"
     marker_added = (
         f"A later paper records the same corridor limit [@{jones_id}]. "
         "The stock stayed outside safe limits after that reading."
     )
-    saved = essay_stage(seq, "5", "draft", marker_added)
+    saved = essay_stage(seq, "5", "preview", marker_added)
     assert saved["ok"] is True, saved
     look = _note_look(seq, "5") or ""
     assert f"[@{jones_id}]" in look
@@ -292,7 +292,7 @@ def test_first_write_waits_for_the_list_and_does_not_invent(workspace):
     """AC-cite-lib-6: No list means no first draft, and an empty list invents nothing."""
     seq, _rows = _ready()
     (work_dir(seq) / "sources.json").unlink()
-    held = essay_stage(seq, "5", "draft", DRAFT)
+    held = essay_stage(seq, "5", "preview", DRAFT)
     assert held["ok"] is False, held
     assert held["stored"] is False
     assert held["reason"] == NOT_WRITTEN
@@ -339,17 +339,17 @@ def test_lookup_fields_hyphen_and_existing_refusals_stay(workspace):
     _walk(seq)
     bare = "Burg (2007) compares climate pressure with a local development scenario."
     assert first_draft_unreadable(bare) is None
-    held = essay_stage(seq, "5", "draft", bare)
+    held = essay_stage(seq, "5", "preview", bare)
     assert held["ok"] is False
     assert held["refused"] == "author-year"
     assert held["stored"] is False
     broken = "compares the stock after the author name was removed from this sentence."
     assert first_draft_unreadable(broken) is not None
-    again = essay_stage(seq, "5", "draft", broken)
+    again = essay_stage(seq, "5", "preview", broken)
     assert again["reason"] == UNREADABLE_DRAFT
     assert not _word_path(seq).is_file()
     assert writer_clears_left() == 0
-    refused = essay_review(seq, "6", "PASS", "confirm", seat="writer")
+    refused = essay_review(seq, "6", "PASS", "save", seat="writer")
     assert refused["reason"] == PERSON_BLOCK
     assert not _word_path(seq).is_file()
     pell = _entry(seq, "pell")
@@ -369,7 +369,7 @@ def test_lookup_fields_hyphen_and_existing_refusals_stay(workspace):
         f"The lantern lane closed and later reopened [@{pell['short_id']}]. "
         "The stock stayed outside safe limits [@S1]."
     )
-    saved = essay_stage(seq, "5", "draft", marker_body)
+    saved = essay_stage(seq, "5", "preview", marker_body)
     assert saved["ok"] is True, saved
     look = _note_look(seq, "5") or ""
     assert f"[@{pell['short_id']}]" in look
@@ -610,18 +610,18 @@ def test_a_note_without_an_entry_blocks_the_draft(workspace):
     extra = folder / "extra-note.md"
     extra.write_text("A gathered note that has not been listed.\n", encoding="utf-8")
     look = "Saved from the brief. This sentence belongs to stage 4b."
-    draft = essay_stage(seq, "4b", "draft", look)
+    draft = essay_stage(seq, "4b", "preview", look)
     assert draft["ok"] is True, draft
-    refused = essay_stage(seq, "4b", "confirm", look, **picked(draft))
+    refused = essay_stage(seq, "4b", "save", look, **picked(draft))
     assert refused["stored"] is not True
     assert refused["reason"] == UNFINISHED
     extra.unlink()
-    draft = essay_stage(seq, "4b", "draft", look)
-    saved = essay_stage(seq, "4b", "confirm", look, **picked(draft))
+    draft = essay_stage(seq, "4b", "preview", look)
+    saved = essay_stage(seq, "4b", "save", look, **picked(draft))
     assert saved["stored"] is True, saved
     later = _reviews(seq) / "later-note.md"
     later.write_text("A note added after the list was written.\n", encoding="utf-8")
-    blocked = essay_stage(seq, "5", "draft", DRAFT)
+    blocked = essay_stage(seq, "5", "preview", DRAFT)
     assert blocked["ok"] is False, blocked
     assert blocked["reason"] == NOTE_UNLISTED
     fresh = _source(
@@ -635,7 +635,7 @@ def test_a_note_without_an_entry_blocks_the_draft(workspace):
         "The stock stayed outside safe limits [@S1]. "
         f"A later paper records the same corridor limit [@{later_entry['short_id']}]."
     )
-    stored = essay_stage(seq, "5", "draft", kept)
+    stored = essay_stage(seq, "5", "preview", kept)
     assert stored["ok"] is True, stored
     assert f"[@{later_entry['short_id']}]" in (_note_look(seq, "5") or "")
     assert workspace is not None
@@ -684,7 +684,7 @@ def test_a_disagreement_is_named_and_not_silently_resolved(workspace):
     marker_draft = (
         "The stock stayed outside safe limits [@S1]. Two later counts recorded the same drop [@S2]."
     )
-    blocked = essay_stage(seq, "5", "draft", marker_draft)
+    blocked = essay_stage(seq, "5", "preview", marker_draft)
     assert blocked["ok"] is False, blocked
     assert blocked.get("stored") is not True
     assert "do not agree" in str(blocked.get("reason", "")).casefold()
@@ -695,7 +695,7 @@ def test_a_disagreement_is_named_and_not_silently_resolved(workspace):
     assert restored["conflict"] == ""
     assert restored["year"] == "2020"
     assert restored["author"] == rows[0]["author"]
-    saved = essay_stage(seq, "5", "draft", marker_draft)
+    saved = essay_stage(seq, "5", "preview", marker_draft)
     assert saved["ok"] is True, saved
     assert "[@S1]" in (_note_look(seq, "5") or "")
     assert workspace is not None
@@ -792,7 +792,7 @@ def test_a_source_already_listed_is_reused(workspace):
     saved = essay_stage(
         seq,
         "5",
-        "draft",
+        "preview",
         f"The stock stayed outside safe limits [@S1]. A later paper records the same corridor limit [@{jones_id}].",
     )
     assert saved["ok"] is True, saved
@@ -825,7 +825,7 @@ def test_each_entry_stores_the_short_form_and_the_full_line(workspace, monkeypat
     marker_draft = (
         "The stock stayed outside safe limits [@S1]. Two later counts recorded the same drop [@S2]."
     )
-    saved = essay_stage(seq, "5", "draft", marker_draft)
+    saved = essay_stage(seq, "5", "preview", marker_draft)
     assert saved["ok"] is True, saved
     assert "[@S1]" in (_note_look(seq, "5") or "")
     assert "[@S2]" in (_note_look(seq, "5") or "")

@@ -67,12 +67,12 @@ def _brief(module: str) -> None:
 
 
 def _kick(module: str) -> dict:
-    args = {"module": module, "confirmPhase": "draft"}
-    draft = front_office_call("essay.sequence.new", args)
+    args = {"module": module, "step": "preview"}
+    draft = front_office_call("essay.version.new", args)
     assert draft["ok"] is True, draft
     assert "card" not in draft
-    args["confirmPhase"] = "confirm"
-    opened = front_office_call("essay.sequence.new", args)
+    args["step"] = "save"
+    opened = front_office_call("essay.version.new", args)
     assert opened["ok"] is True, opened
     return opened
 

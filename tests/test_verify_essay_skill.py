@@ -626,7 +626,7 @@ def test_deps_install_uses_the_hashed_runtime_file():
 
 
 def test_doctor_requires_alive_and_the_four_doors(tmp_path: Path, monkeypatch):
-    """A mounted essay.dig is not enough. Alive and the other three doors are required."""
+    """A mounted essay.search is not enough. Alive and the other three tools are required."""
     student = tmp_path / "student"
     (student / "Essay-writer").mkdir(parents=True)
     evidence = tmp_path / "evidence"
@@ -750,7 +750,7 @@ def test_saved_sources_keep_the_product_id(tmp_path: Path):
 def test_skill_docs_match_the_script():
     """The skill names the same doors, install, and evidence path as the script."""
     text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
-    for door in ("essay.dig", "essay.health", "essay.research.full", "essay.pack.render_word"):
+    for door in ("essay.search", "essay.health", "essay.research.full", "essay.draft.render_word"):
         assert door in text
     assert "/tmp/essay-verify-evidence" in text
     assert "requirements-runtime.txt" in text

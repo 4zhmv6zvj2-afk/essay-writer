@@ -28,7 +28,7 @@ from essay_writer.student_voice import say, speak
 LANGUAGE = (
     "Default to English in student chat. Match the language of the student's current "
     "message: reply in the same language family they used. Word files, stages, "
-    "helpers, Harvard Referencing, invent-forbid, and door/tool names stay English "
+    "helpers, Harvard Referencing, not-in-sources, and tool names stay English "
     "unless the brief requires otherwise. Do not translate authors, journals, paper "
     "titles, DOIs/URLs, Harvard cites, module ids, tool names, or file names."
 )
@@ -41,7 +41,7 @@ _FILE_ONLY = frozenset({"annotation.docx", "download-list.docx", "papers.zip"})
 CRITICAL_REVIEWS_ZIP = "critical-reviews.zip"
 
 
-CARD_CONFIRM = "confirm"
+CARD_CONFIRM = "save"
 CARD_NOT_YET = "not_yet"
 _TYPED_SAVE = frozenset({"confirm", "yes", "ok"})
 
@@ -52,8 +52,8 @@ _PRESS_CONFIRM = re.compile(
 
 
 def confirm_reply_fields(digest: str) -> dict[str, str]:
-    """The confirm call copies these. They are the waiting draft, not a new digest."""
-    return {"cardAction": CARD_CONFIRM, "cardDigest": digest}
+    """The save call copies these. They are the waiting draft, not a new digest."""
+    return {"cardAction": CARD_CONFIRM, "previewFingerprint": digest}
 
 
 def confirm_card(
@@ -636,7 +636,7 @@ _HEADING_SKIP = frozenset(
         "essay.project.archive",
         "essay.project.unarchive",
         "essay.project.delete",
-        "essay.unassigned.collect",
+        "essay.files.sort",
         "essay.intake",
     }
 )
@@ -666,9 +666,9 @@ def standing_heading_label(value: object, module: str | None = None) -> str | No
 
 
 def _heading_phase(arguments: dict[str, object], body: dict[str, object]) -> str:
-    phase = arguments.get("confirmPhase")
+    phase = arguments.get("step")
     if not isinstance(phase, str) or not phase.strip():
-        phase = body.get("confirmPhase")
+        phase = body.get("step")
     if not isinstance(phase, str):
         return ""
     return phase.strip()
@@ -719,15 +719,15 @@ def attach_standing_heading(
         return body
     phase = _heading_phase(arguments, body)
     stored = body.get("stored") is True
-    if tool == "essay.sequence.new" and not (phase == "confirm" and stored):
+    if tool == "essay.version.new" and not (phase == "save" and stored):
         return body
     label = _active_sequence_label(arguments, body)
     if label is None:
         return body
     key = _heading_workspace_key()
     previous = _LAST_STANDING_HEADING.get(key)
-    opened = tool == "essay.sequence.new" and phase == "confirm" and stored
-    after_confirm = tool == "essay.stage" and phase == "confirm" and stored
+    opened = tool == "essay.version.new" and phase == "save" and stored
+    after_confirm = tool == "essay.stage" and phase == "save" and stored
     if opened or after_confirm or previous != label:
         body["heading"] = label
         _LAST_STANDING_HEADING[key] = label

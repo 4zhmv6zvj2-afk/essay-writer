@@ -27,7 +27,7 @@ def test_research_validate_word_and_local_shelf(workspace):
     listed = essay_originals(ESSAY, "list")
     assert {item["name"] for item in listed["uploads"]} == {"smith.md", "unread.md"}
 
-    draft = essay_research_summary(seq, TOPIC, "draft", [marker_source()])
+    draft = essay_research_summary(seq, TOPIC, "preview", [marker_source()])
     assert draft["ok"] is True
     assert draft["stored"] is False
     assert any(item.endswith("unread.md") for item in draft["not_opened"])
@@ -37,28 +37,28 @@ def test_research_validate_word_and_local_shelf(workspace):
     confirmed = essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [marker_source()],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert confirmed["stored"] is True
 
-    checked = essay_pack_validate(seq, marker_pack(), "draft")
+    checked = essay_pack_validate(seq, marker_pack(), "preview")
     assert checked["passed"] is True
     assert checked["stored"] is False
-    recorded = essay_pack_validate(seq, marker_pack(), "confirm")
+    recorded = essay_pack_validate(seq, marker_pack(), "save")
     assert recorded["recorded_pass"] is True
 
-    preview = essay_pack_render_word(seq, marker_pack(), "draft")
+    preview = essay_pack_render_word(seq, marker_pack(), "preview")
     assert preview["wrote"] is False
     assert "Conclusion: noted" not in preview["cover"]
     assert "Conclusion: open — not a settled finding" not in preview["cover"]
     assert marker_pack()["conclusion"] == "noted"
-    target = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output" / f"{seq}.docx"
+    target = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / f"{seq}.docx"
     assert not target.exists()
     assert not (workspace / "Essay-writer" / ESSAY / "output" / f"{ESSAY}.docx").exists()
 
-    written = essay_pack_render_word(seq, marker_pack(), "confirm")
+    written = essay_pack_render_word(seq, marker_pack(), "save")
     assert written["wrote"] is True
     assert target.is_file()
     xml = zipfile.ZipFile(target).read("word/document.xml").decode("utf-8")
@@ -70,22 +70,21 @@ def test_research_validate_word_and_local_shelf(workspace):
     assert "Student" not in xml
     assert "doi:" not in xml
 
-    shelf_draft = essay_shelf_put(seq, marker_pack(), "draft")
+    shelf_draft = essay_shelf_put(seq, marker_pack(), "preview")
     assert shelf_draft["wrote"] is False
     assert (
-        shelf_draft["path"]
-        == f"Essay-writer/{ESSAY}/sequences/1/shelf/{shelf_draft['pack_id']}.json"
+        shelf_draft["path"] == f"Essay-writer/{ESSAY}/versions/1/copy/{shelf_draft['copy_id']}.json"
     )
-    assert not (workspace / "Essay-writer" / ESSAY / "shelf").exists()
-    shelf_done = essay_shelf_put(seq, marker_pack(), "confirm")
+    assert not (workspace / "Essay-writer" / ESSAY / "copy").exists()
+    shelf_done = essay_shelf_put(seq, marker_pack(), "save")
     assert shelf_done["stored"] is True
     assert shelf_done["path"] == shelf_draft["path"]
-    other = essay_shelf_get(OTHER, shelf_done["pack_id"], "draft")
+    other = essay_shelf_get(OTHER, shelf_done["copy_id"], "preview")
     assert other["ok"] is False
-    label = essay_shelf_get(seq, shelf_done["pack_id"], "draft")
-    assert "pack" not in label
-    full = essay_shelf_get(seq, shelf_done["pack_id"], "confirm")
-    assert full["pack"]["title"] == pack()["title"]
+    label = essay_shelf_get(seq, shelf_done["copy_id"], "preview")
+    assert "draft" not in label
+    full = essay_shelf_get(seq, shelf_done["copy_id"], "save")
+    assert full["draft"]["title"] == pack()["title"]
 
 
 def test_research_pack_on_confirm_with_fixture_lookup(workspace, monkeypatch):
@@ -97,9 +96,13 @@ def test_research_pack_on_confirm_with_fixture_lookup(workspace, monkeypatch):
     seq = open_sequence()
     payload = source()
     payload["title"] = FIXTURE_TITLE
-    essay_research_summary(seq, TOPIC, "draft", [payload])
+    essay_research_summary(seq, TOPIC, "preview", [payload])
     confirmed = essay_research_summary(
-        seq, TOPIC, "confirm", [payload], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [payload],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert confirmed["stored"] is True
     assert confirmed["sources"][0]["doi"] == "10.5555/fixture-chokepoint"
@@ -109,10 +112,14 @@ def test_research_pack_on_confirm_with_fixture_lookup(workspace, monkeypatch):
 def test_pdf_is_refused(workspace):
     write_upload(workspace)
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "preview", [source()])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [source()],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    result = essay_pack_render_word(seq, pack(format="pdf"), "draft")
+    result = essay_pack_render_word(seq, pack(format="pdf"), "preview")
     assert result["refused"] == "word-only"
     assert result["wrote"] is False

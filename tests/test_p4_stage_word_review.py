@@ -39,7 +39,7 @@ def test_the_pass_is_recorded_only_after_the_word_write(workspace, monkeypatch):
 
     real_write = word_mod.write_first_draft_word
     seq, look = _save_intact()
-    shown = essay_review(seq, "6", "PASS", "draft")
+    shown = essay_review(seq, "6", "PASS", "preview")
     assert shown.get("stored") is not True
     seen: list[str | None] = []
 
@@ -48,7 +48,7 @@ def test_the_pass_is_recorded_only_after_the_word_write(workspace, monkeypatch):
         return {"wrote": False, "path": "", "reason": "disk-full"}
 
     monkeypatch.setattr(word_mod, "write_first_draft_word", fail_write)
-    refused = essay_review(seq, "6", "PASS", "confirm")
+    refused = essay_review(seq, "6", "PASS", "save")
     assert seen == [None]
     assert refused.get("stored") is not True
     assert refused.get("reason") == "disk-full"
@@ -57,7 +57,7 @@ def test_the_pass_is_recorded_only_after_the_word_write(workspace, monkeypatch):
     assert not _first_draft_word(seq).is_file()
 
     saved_seq, saved_look = _save_intact("MOD2002BB")
-    preview = essay_review(saved_seq, "6", "PASS", "draft")
+    preview = essay_review(saved_seq, "6", "PASS", "preview")
     assert preview.get("stored") is not True
     during: list[str | None] = []
 
@@ -66,7 +66,7 @@ def test_the_pass_is_recorded_only_after_the_word_write(workspace, monkeypatch):
         return real_write(essay_id)
 
     monkeypatch.setattr(word_mod, "write_first_draft_word", watch_write)
-    stored = essay_review(saved_seq, "6", "PASS", "confirm")
+    stored = essay_review(saved_seq, "6", "PASS", "save")
     assert stored.get("stored") is True, stored
     assert during == [None]
     record = eqr_record(saved_seq, "6")
@@ -154,7 +154,7 @@ def test_stage_5_refuses_a_draft_that_loses_its_subject(workspace):
     _walk(seq)
     draft = "Earlier work by Ada (2020) found the same pattern."
     assert first_draft_unreadable(draft) is None
-    held = essay_stage(seq, "5", "draft", draft)
+    held = essay_stage(seq, "5", "preview", draft)
     assert held["ok"] is False, held
     assert held["refused"] == "author-year"
     assert held["stored"] is False
@@ -170,7 +170,7 @@ def test_stage_5_refuses_a_draft_that_loses_its_subject(workspace):
     )
 
     unreadable_marker = "compares the same pattern [@S1]."
-    blocked = essay_stage(seq, "5", "draft", unreadable_marker)
+    blocked = essay_stage(seq, "5", "preview", unreadable_marker)
     assert blocked["ok"] is False, blocked
     assert blocked["stored"] is False
     assert blocked["reason"] == UNREADABLE_DRAFT

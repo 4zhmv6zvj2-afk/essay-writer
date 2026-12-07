@@ -79,7 +79,7 @@ def _split_refs(doc: Document) -> tuple[list[Any], list[Any]]:
 
 
 def _parse_ok_sources() -> list[dict[str, Any]]:
-    path = RUNS / "okavango-brief-v1/Essay-writer/PHIL5001HK/sequences/1/tracking/9.md"
+    path = RUNS / "okavango-brief-v1/Essay-writer/PHIL5001HK/versions/1/tracking/9.md"
     ref_text = (
         path.read_text("utf-8").rsplit("## Final look\n\n", 1)[1].split("\nReferences\n", 1)[1]
     )
@@ -115,7 +115,7 @@ def _parse_ok_sources() -> list[dict[str, Any]]:
 
 
 def _synth_sources() -> list[dict[str, Any]]:
-    path = RUNS / "synth-mark-brief-v1/Essay-writer/SYN6004AA/sequences/1/citation-list.json"
+    path = RUNS / "synth-mark-brief-v1/Essay-writer/SYN6004AA/versions/1/citation-list.json"
     return [dict(e) for e in json.loads(path.read_text("utf-8"))["entries"]]
 
 
@@ -304,7 +304,7 @@ def test_render_word_on_recorded_briefs_and_step1_comparison(
         assert key in report, report
 
     step1 = Document(
-        RUNS / brief / "Essay-writer" / _module_name(brief) / "sequences/1/output/annotation.docx"
+        RUNS / brief / "Essay-writer" / _module_name(brief) / "versions/1/output/annotation.docx"
     )
     assert doc.styles["Normal"].font.name == step1.styles["Normal"].font.name == "Arial"
     assert doc.styles["Normal"].font.size == step1.styles["Normal"].font.size

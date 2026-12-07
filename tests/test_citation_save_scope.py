@@ -565,7 +565,7 @@ def test_a_look_up_card_does_not_hand_authors_to_the_refresh(workspace) -> None:
             ]
         }
     }
-    (work_dir(seq) / "dig-card.json").write_text(json.dumps(card), encoding="utf-8")
+    (work_dir(seq) / "search-results.json").write_text(json.dumps(card), encoding="utf-8")
 
     _opened_file(seq, "carded.md", "A newer file for a paper whose source has no author.\n")
     _presented(seq, "carded")

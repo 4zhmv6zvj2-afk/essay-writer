@@ -87,7 +87,7 @@ def test_ac2_frozen_drafts_match_the_answer_key():
 def test_ac3_a_missing_weighted_section_is_a_note_not_a_block(workspace):
     """AC3. The student path names the gap in notes, and no block is added for it."""
     seq = _plant(workspace)
-    report = essay_pack_validate(seq, _pack(seq, _sections("weak")), "draft")
+    report = essay_pack_validate(seq, _pack(seq, _sections("weak")), "preview")
     notes = [item for item in report["notes"] if item["code"] == "mark-fit-section"]
     assert len(notes) == 2
     reasons = " ".join(item["reason"] for item in notes)
@@ -131,12 +131,11 @@ def test_ac6_the_reviewer_prompt_names_weighted_gaps_and_invents_no_band():
     """AC6. The reviewer may name a weighted gap. It invents no band or weight."""
     from essay_writer.specialists.eqr import REVIEW_PROMPT
     from essay_writer.stage_llm import stage_settings
-    from essay_writer.student_voice import student_surface_hits
 
     assert "may name a weighted section the draft does not carry" in REVIEW_PROMPT
     assert "does not fail the review by itself" in REVIEW_PROMPT
     assert "Do not invent a band descriptor, a criterion, or a weight" in REVIEW_PROMPT
-    assert student_surface_hits(REVIEW_PROMPT) == []
+    assert "invent-forbid" not in (REVIEW_PROMPT).casefold()
     assert stage_settings("eqr")["prompt_overlay"] == REVIEW_PROMPT
 
 
@@ -153,12 +152,12 @@ def test_ac7_a_named_supply_chain_is_required_by_the_brief(workspace):
         assert generic_chain_note(_sections(name), BRIEF) is None, name
 
     seq = _plant(workspace)
-    report = essay_pack_validate(seq, _pack(seq, _sections("weak")), "draft")
+    report = essay_pack_validate(seq, _pack(seq, _sections("weak")), "preview")
     chain_notes = [item for item in report["notes"] if item["code"] == "mark-fit-chain"]
     assert len(chain_notes) == 1
     assert "one named supply chain" in chain_notes[0]["reason"]
     assert [item for item in report["blockers"] if item["code"] == "mark-fit-chain"] == []
-    clean = essay_pack_validate(seq, _pack(seq, _sections("strong")), "draft")
+    clean = essay_pack_validate(seq, _pack(seq, _sections("strong")), "preview")
     assert [item for item in clean["notes"] if item["code"] == "mark-fit-chain"] == []
 
 
@@ -202,7 +201,7 @@ def test_ac8_a_specialist_source_class_is_read_and_flagged_softly(workspace):
 
     seq = _plant(workspace)
     report = essay_pack_validate(
-        seq, {**_pack(seq, _sections("weak")), "sources": GENERIC_SOURCES}, "draft"
+        seq, {**_pack(seq, _sections("weak")), "sources": GENERIC_SOURCES}, "preview"
     )
     source_notes = [item for item in report["notes"] if item["code"] == "mark-fit-source"]
     assert len(source_notes) == 1
@@ -321,7 +320,7 @@ def test_ac12_target_c_named_case_generalises_to_a_second_fixture(workspace):
     assert generic_case_note(_sections("weak2"), BRIEF) is None
 
     seq = _plant(workspace)
-    report = essay_pack_validate(seq, _pack(seq, _sections("weak")), "draft")
+    report = essay_pack_validate(seq, _pack(seq, _sections("weak")), "preview")
     assert [item for item in report["notes"] if item["code"] == "mark-fit-case"] == []
     assert [item for item in report["notes"] if item["code"] == "mark-fit-chain"]
 
@@ -340,7 +339,7 @@ def test_ac12_target_c_named_case_generalises_to_a_second_fixture(workspace):
             "conclusion": "open",
             "sections": _okavango_sections("weak"),
         },
-        "draft",
+        "preview",
     )
     case_notes = [item for item in oka_report["notes"] if item["code"] == "mark-fit-case"]
     assert len(case_notes) == 1

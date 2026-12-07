@@ -67,10 +67,10 @@ def _write_brief(seq: str) -> None:
 
 
 def open_sequence(shell: FakeShell, module: str = MODULE) -> str:
-    draft = shell.call("essay.sequence.new", module=module, confirmPhase="draft")
+    draft = shell.call("essay.version.new", module=module, step="preview")
     if draft.get("ok") is not True:
         raise AssertionError(draft)
-    opened = shell.call("essay.sequence.new", module=MODULE, confirmPhase="confirm")
+    opened = shell.call("essay.version.new", module=MODULE, step="save")
     if opened.get("ok") is not True:
         raise AssertionError(opened)
     seq = opened.get("sequence_id")
@@ -80,14 +80,14 @@ def open_sequence(shell: FakeShell, module: str = MODULE) -> str:
 
 
 def _confirm_digest(seq: str, tool: str, draft: dict[str, Any]) -> str:
-    shown = draft.get("cardDigest")
+    shown = draft.get("previewFingerprint")
     if isinstance(shown, str) and shown:
         return shown
     from essay_writer.confirm import latest_draft
 
     record = latest_draft(seq, tool)
-    if isinstance(record, dict) and isinstance(record.get("cardDigest"), str):
-        return record["cardDigest"]
+    if isinstance(record, dict) and isinstance(record.get("previewFingerprint"), str):
+        return record["previewFingerprint"]
     digest = draft.get("digest")
     if isinstance(digest, str):
         return digest
@@ -103,7 +103,7 @@ def gather_and_list(shell: FakeShell, seq: str) -> dict[str, Any]:
         "essay.research.summary",
         essay_id=seq,
         topic=TOPIC,
-        confirmPhase="draft",
+        step="preview",
         sources=[row],
     )
     if summary.get("ok") is not True:
@@ -112,9 +112,9 @@ def gather_and_list(shell: FakeShell, seq: str) -> dict[str, Any]:
         "essay.research.summary",
         essay_id=seq,
         topic=TOPIC,
-        confirmPhase="confirm",
+        step="save",
         sources=[row],
-        cardDigest=_confirm_digest(seq, "essay.research.summary", summary),
+        previewFingerprint=_confirm_digest(seq, "essay.research.summary", summary),
     )
     if stored.get("stored") is not True:
         return stored
@@ -129,7 +129,7 @@ def gather_and_list(shell: FakeShell, seq: str) -> dict[str, Any]:
         "essay.research.full",
         essay_id=seq,
         topic=TOPIC,
-        confirmPhase="draft",
+        step="preview",
         sources=[row],
         clarify_context=clarify,
         reviews=reviews,
@@ -140,11 +140,11 @@ def gather_and_list(shell: FakeShell, seq: str) -> dict[str, Any]:
         "essay.research.full",
         essay_id=seq,
         topic=TOPIC,
-        confirmPhase="confirm",
+        step="save",
         sources=[row],
         clarify_context=clarify,
         reviews=reviews,
-        cardDigest=_confirm_digest(seq, "essay.research.full", full),
+        previewFingerprint=_confirm_digest(seq, "essay.research.full", full),
     )
     return confirmed
 
@@ -174,7 +174,7 @@ def walk_through(shell: FakeShell, seq: str, stop: str) -> dict[str, Any]:
             "essay.stage",
             essay_id=seq,
             stage=stage,
-            confirmPhase="draft",
+            step="preview",
             look=look,
         )
         if draft.get("ok") is not True:
@@ -183,10 +183,10 @@ def walk_through(shell: FakeShell, seq: str, stop: str) -> dict[str, Any]:
             "essay.stage",
             essay_id=seq,
             stage=stage,
-            confirmPhase="confirm",
+            step="save",
             look=look,
-            cardAction="confirm",
-            cardDigest=draft.get("digest"),
+            cardAction="save",
+            previewFingerprint=draft.get("digest"),
         )
         if last.get("stored") is not True:
             return last
@@ -203,7 +203,7 @@ def first_draft(shell: FakeShell, seq: str) -> dict[str, Any]:
         "essay.stage",
         essay_id=seq,
         stage="5",
-        confirmPhase="draft",
+        step="preview",
         look=DRAFT,
     )
     return saved
@@ -215,7 +215,7 @@ def review_first_word(shell: FakeShell, seq: str) -> dict[str, Any]:
         essay_id=seq,
         stage="6",
         verdict="PASS",
-        confirmPhase="draft",
+        step="preview",
         constitution=DRAFT,
     )
     if shown.get("ok") is not True:
@@ -225,7 +225,7 @@ def review_first_word(shell: FakeShell, seq: str) -> dict[str, Any]:
         essay_id=seq,
         stage="6",
         verdict="PASS",
-        confirmPhase="confirm",
+        step="save",
         constitution=DRAFT,
     )
 
@@ -279,7 +279,7 @@ def final_word(shell: FakeShell, seq: str) -> dict[str, Any]:
         "essay.stage",
         essay_id=seq,
         stage="10",
-        confirmPhase="draft",
+        step="preview",
         look=look,
     )
     if draft.get("ok") is not True:
@@ -288,15 +288,15 @@ def final_word(shell: FakeShell, seq: str) -> dict[str, Any]:
         "essay.stage",
         essay_id=seq,
         stage="10",
-        confirmPhase="confirm",
+        step="save",
         look=look,
-        cardAction="confirm",
-        cardDigest=draft.get("digest"),
+        cardAction="save",
+        previewFingerprint=draft.get("digest"),
     )
 
 
 def missing_question(shell: FakeShell, seq: str) -> dict[str, Any]:
-    return shell.call("essay.dig", essay_id=seq, query=QUESTION, confirmPhase="draft")
+    return shell.call("essay.search", essay_id=seq, query=QUESTION, step="preview")
 
 
 def unreadable_draft(shell: FakeShell, seq: str) -> dict[str, Any]:
@@ -310,7 +310,7 @@ def unreadable_draft(shell: FakeShell, seq: str) -> dict[str, Any]:
         "essay.stage",
         essay_id=seq,
         stage="5",
-        confirmPhase="draft",
+        step="preview",
         look=BROKEN_DRAFT,
     )
 

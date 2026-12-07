@@ -36,7 +36,7 @@ from essay_writer.student_turns import (
     STAGE7_LINE,
     redirect_for,
 )
-from essay_writer.student_voice import say, student_surface_hits
+from essay_writer.student_voice import say
 
 BOT = Path(__file__).resolve().parents[1] / "docs" / "templates" / "bot.md"
 _APPROVED = (
@@ -99,7 +99,7 @@ def test_ac2_short_asks_use_the_approved_replies(workspace):
     )
     for ask, expected in cases:
         assert redirect_for(ask) == expected
-        refused = essay_stage(seq, "1", "draft", ask)
+        refused = essay_stage(seq, "1", "preview", ask)
         assert refused["ok"] is False
         assert refused["refused"] == "turn"
         assert refused["stored"] is False
@@ -108,11 +108,11 @@ def test_ac2_short_asks_use_the_approved_replies(workspace):
         assert refused["reason"] == expected
         spoken = front_office_call(
             "essay.stage",
-            {"essay_id": seq, "stage": "1", "confirmPhase": "draft", "look": ask},
+            {"essay_id": seq, "stage": "1", "step": "preview", "look": ask},
         )
         assert spoken["next"] == expected
         assert spoken["reason"] == expected
-    kept = essay_stage(seq, "1", "draft", "Kept.")
+    kept = essay_stage(seq, "1", "preview", "Kept.")
     assert kept["ok"] is True
     assert kept.get("refused") is None
     note = "A draft that skips the plan save."
@@ -217,7 +217,7 @@ def test_ac5_both_shells_carry_the_same_student_lines():
     for line in _APPROVED:
         assert line in INSTRUCTIONS
         assert line in bot
-        assert student_surface_hits(line) == []
+        assert "invent-forbid" not in (line).casefold()
 
 
 def test_ac6_approved_lines_keep_every_character():

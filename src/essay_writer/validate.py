@@ -39,7 +39,7 @@ from essay_writer.textutil import (
     word_rules_for,
 )
 
-TOOL = "essay.pack.validate"
+TOOL = "essay.draft.validate"
 
 CLARIFY_KEYS = ("objective", "background", "issues", "guidance")
 _STOPWORDS = {
@@ -250,7 +250,7 @@ def _stand_back_noted(
     if not used and not used_markers:
         blockers.append(
             {
-                "code": "invent-forbid",
+                "code": "not-in-sources",
                 "reason": (
                     "A noted conclusion needs a gathered source cited in the body. "
                     "Clarify context is not evidence. Leave the conclusion open, or cite a gathered source."
@@ -288,8 +288,8 @@ def _stand_back_noted(
                 {
                     "code": "conclusion",
                     "reason": (
-                        "The asked ending is not already in the body. The door does not write a new "
-                        "sentence. Put the ending in the pack, or leave the conclusion open."
+                        "The asked ending is not already in the body. The tool does not write a new "
+                        "sentence. Put the ending in the draft, or leave the conclusion open."
                     ),
                 }
             )
@@ -366,7 +366,7 @@ def _validate_formed_views(
     if raw is None:
         return
     if not isinstance(raw, list):
-        blockers.append({"code": "pack", "reason": "formed_views must be a list"})
+        blockers.append({"code": "draft", "reason": "formed_views must be a list"})
         return
     body = _body_text(sections)
     by_id = {source["id"]: source for source in sources}
@@ -375,14 +375,14 @@ def _validate_formed_views(
         if not isinstance(item, dict):
             blockers.append(
                 {
-                    "code": "pack",
+                    "code": "draft",
                     "reason": "One formed view in the draft was not sent in a form I can read.",
                 }
             )
             continue
         sentence = item.get("sentence")
         if not isinstance(sentence, str) or not sentence.strip():
-            blockers.append({"code": "pack", "reason": f"{label}.sentence is required"})
+            blockers.append({"code": "draft", "reason": f"{label}.sentence is required"})
             continue
         sentence = sentence.strip()
         if not _sentence_in_body(sentence, body):
@@ -391,7 +391,7 @@ def _validate_formed_views(
                     "code": "conclusion",
                     "reason": (
                         f"{label} labels a sentence that is not already in the body. "
-                        "The door does not write a new sentence to create a formed view."
+                        "The tool does not write a new sentence to create a formed view."
                     ),
                 }
             )
@@ -400,7 +400,7 @@ def _validate_formed_views(
         if source is None:
             blockers.append(
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": f"{label} needs a gathered source_id.",
                 }
             )
@@ -413,7 +413,7 @@ def _validate_formed_views(
         ):
             blockers.append(
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": f"{label} quote is not an exact span of the gathered file.",
                 }
             )
@@ -443,7 +443,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
         return _empty(
             blockers=[
                 {
-                    "code": "pack",
+                    "code": "draft",
                     "reason": "The draft was not sent in a form I can read.",
                 }
             ]
@@ -454,7 +454,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
         blockers.append(
             {
                 "code": "cross-essay",
-                "reason": "pack essay_id does not match this essay. Packs are not mixed.",
+                "reason": "draft essay_id does not match this essay. Drafts are not mixed.",
             }
         )
 
@@ -474,22 +474,22 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
         blockers.append(
             {
                 "code": "referencing",
-                "reason": "referencing must be harvard. The door does not guess another style.",
+                "reason": "referencing must be harvard. The tool does not guess another style.",
             }
         )
     title = pack.get("title")
     if not isinstance(title, str) or not title.strip():
-        blockers.append({"code": "pack", "reason": "title is required"})
+        blockers.append({"code": "draft", "reason": "title is required"})
     sections = pack.get("sections")
     if not isinstance(sections, list) or not sections:
-        blockers.append({"code": "pack", "reason": "sections must be a non-empty list"})
+        blockers.append({"code": "draft", "reason": "sections must be a non-empty list"})
         sections = []
     clean_sections: list[dict[str, str]] = []
     for index, section in enumerate(sections):
         if not isinstance(section, dict):
             blockers.append(
                 {
-                    "code": "pack",
+                    "code": "draft",
                     "reason": "One section of the draft was not sent in a form I can read.",
                 }
             )
@@ -498,14 +498,14 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
         body = section.get("body")
         paragraphs = section.get("paragraphs")
         if not isinstance(heading, str) or not heading.strip():
-            blockers.append({"code": "pack", "reason": f"sections[{index}].heading is required"})
+            blockers.append({"code": "draft", "reason": f"sections[{index}].heading is required"})
             heading = ""
         if isinstance(body, str):
             section_body = body
         elif isinstance(paragraphs, list) and all(isinstance(item, str) for item in paragraphs):
             section_body = "\n\n".join(item.strip() for item in paragraphs if item.strip())
         else:
-            blockers.append({"code": "pack", "reason": f"sections[{index}].body must be text"})
+            blockers.append({"code": "draft", "reason": f"sections[{index}].body must be text"})
             section_body = ""
         clean_sections.append({"heading": heading.strip(), "body": section_body})
     from essay_writer.brief_contract import named_heading_issues
@@ -613,7 +613,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
             {
                 "code": "conclusion",
                 "reason": (
-                    "conclusion must be noted or open. The door does not choose, and it does not "
+                    "conclusion must be noted or open. The tool does not choose, and it does not "
                     "change open into noted. Clarify answers are not evidence enough to close it."
                 ),
             }
@@ -922,7 +922,7 @@ def _lock_claim_excerpts(
         if excerpt not in file_text:
             blockers.append(
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": (
                         f"excerpts[{index}] is not in the gathered file. Do not invent an excerpt."
                     ),
@@ -941,7 +941,7 @@ def _voice_notes(sections: list[dict[str, str]]) -> list[dict[str, str]]:
             notes.append(
                 {
                     "code": "voice",
-                    "reason": f"{section['heading'] or 'section'} uses a first-person word. The pack asked for third person.",
+                    "reason": f"{section['heading'] or 'section'} uses a first-person word. The draft asked for third person.",
                 }
             )
     return notes
@@ -953,7 +953,7 @@ def _visuals(
     if items is None:
         return [], []
     if not isinstance(items, list):
-        return [], [{"code": "pack", "reason": f"{kind.lower()}s must be a list"}]
+        return [], [{"code": "draft", "reason": f"{kind.lower()}s must be a list"}]
     by_id = {source["id"]: source for source in sources}
     visuals: list[dict[str, str]] = []
     blockers: list[dict[str, str]] = []
@@ -961,7 +961,7 @@ def _visuals(
         if not isinstance(item, dict):
             blockers.append(
                 {
-                    "code": "pack",
+                    "code": "draft",
                     "reason": f"One {kind.lower()} in the draft was not sent in a form I can read.",
                 }
             )
@@ -969,14 +969,14 @@ def _visuals(
         title = item.get("title")
         if not isinstance(title, str) or not title.strip():
             blockers.append(
-                {"code": "pack", "reason": f"{kind.lower()}s[{index}].title is required"}
+                {"code": "draft", "reason": f"{kind.lower()}s[{index}].title is required"}
             )
             title = ""
         source = by_id.get(item.get("source_id"))
         if source is None:
             blockers.append(
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": f"{kind} {index + 1} has no gathered source_id.",
                 }
             )
@@ -985,7 +985,7 @@ def _visuals(
         if line is None:
             blockers.append(
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": f"{kind} {index + 1} needs a gathered author. A URL is not a figure or table source.",
                 }
             )
@@ -1024,22 +1024,22 @@ def _pack_assignment_text(pack: dict[str, Any]) -> str:
 @guard_damaged_records
 def essay_pack_validate(
     essay_id: str,
-    pack: dict[str, Any],
-    confirmPhase: str | None = None,
+    draft: dict[str, Any],
+    step: str | None = None,
 ) -> dict[str, Any]:
     id_error = sequence_write_error(essay_id)
     if id_error:
         return refuse("essay-id", id_error)
-    phase = phase_refusal(confirmPhase)
+    phase = phase_refusal(step)
     if phase:
         return phase
 
     blocked = guard_write_door(_work_dir(essay_id))
     if blocked:
         return blocked
-    if not isinstance(pack, dict):
+    if not isinstance(draft, dict):
         return refuse(
-            "pack",
+            "draft",
             "The draft was not sent in a form I can read.",
             next="Send the draft again.",
         )
@@ -1054,7 +1054,7 @@ def essay_pack_validate(
     listed_entries = load_citation_list(essay_id)["entries"] if written else []
     saved_sources = writer_sources_lines(essay_id) if written else []
     marker_issue = check_writer_pack(
-        pack,
+        draft,
         listed_entries,
         require_known_ids=written,
         forbid_author_year=written,
@@ -1070,26 +1070,26 @@ def essay_pack_validate(
         return speak(refuse(marker_issue.code, marker_issue.reason, **extra))
     from essay_writer.specialists.writer import accept_draft
 
-    blocked_gate = accept_draft(essay_id, _pack_assignment_text(pack))
+    blocked_gate = accept_draft(essay_id, _pack_assignment_text(draft))
     if blocked_gate:
         if saved_sources:
             blocked_gate["saved_sources"] = saved_sources
         return blocked_gate
-    report = inspect_pack(essay_id, pack)
+    report = inspect_pack(essay_id, draft)
     hard = [
         item
         for item in report["blockers"]
         if item["code"]
-        in {"invent-forbid", "cross-essay", "measurement", CRITICAL_REVIEW, ARGUMENT}
+        in {"not-in-sources", "cross-essay", "measurement", CRITICAL_REVIEW, ARGUMENT}
     ]
-    payload = {"essay_id": essay_id, "pack": pack}
+    payload = {"essay_id": essay_id, "pack": draft}
     fingerprint = {"files": report["files"], "research": report["research"]}
-    identity = pack_identity(essay_id, pack)
+    identity = pack_identity(essay_id, draft)
     body: dict[str, Any] = {
         "ok": not hard,
         "passed": report["passed"],
         "essay_id": essay_id,
-        "confirmPhase": confirmPhase,
+        "step": step,
         "wrote": False,
         "stored": False,
         "pack_digest": identity,
@@ -1117,10 +1117,10 @@ def essay_pack_validate(
         body["refused"] = hard[0]["code"]
         body["reason"] = hard[0]["reason"]
         body["invent_forbid"] = (
-            "refuse" if any(item["code"] == "invent-forbid" for item in hard) else "pass"
+            "refuse" if any(item["code"] == "not-in-sources" for item in hard) else "pass"
         )
         return speak(body)
-    if confirmPhase == DRAFT:
+    if step == DRAFT:
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
         body["ok"] = True
         body["next"] = (
@@ -1129,7 +1129,7 @@ def essay_pack_validate(
         return speak(body)
     ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["confirmPhase"] = CONFIRM
+        ready["step"] = CONFIRM
         ready["pack_digest"] = identity
         return speak(ready)
     state = load_state(essay_id)
@@ -1146,13 +1146,13 @@ def essay_pack_validate(
     save_state(essay_id, state)
     from essay_writer.pack_backup import snapshot_after_pack_validate
 
-    snapshot_after_pack_validate(essay_id, pack)
+    snapshot_after_pack_validate(essay_id, draft)
     body["stored"] = True
     body["ok"] = True
     body["recorded_pass"] = report["passed"]
     body["digest"] = ready["digest"]
     body["next"] = (
-        "Validation is recorded. Word can be drafted only for this same pack."
+        "Validation is recorded. Word can be drafted only for this same draft."
         if report["passed"]
         else "Validation is recorded as not passed. Word will not be written until the blockers are gone."
     )

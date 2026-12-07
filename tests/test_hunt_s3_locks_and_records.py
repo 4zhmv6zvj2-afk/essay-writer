@@ -47,7 +47,7 @@ def _resolved(seq: str, stage: str) -> None:
 
 
 def _ask_again(seq: str, stage: str) -> dict:
-    asked = essay_stage(seq, stage, "draft")
+    asked = essay_stage(seq, stage, "preview")
     assert asked.get("stored") is False
     assert asked.get("prior_saved_lock"), asked
     assert asked["prior_saved_lock"]["stage"] == stage
@@ -60,7 +60,7 @@ def _child_for(stage: str) -> str:
         _save_stage(parent, "3", _look(parent, ENTRY_LOCK, "The plan keeps those entries."))
     child = _child_from(parent)
     if stage == "3":
-        kept = essay_stage(child, "2", "draft", lockChoice="keep")
+        kept = essay_stage(child, "2", "preview", lockChoice="keep")
         assert kept["stored"] is True, kept
         assert inherited_lock_pending(child, "2") is None
         assert inherited_lock_pending(child, "3") is not None
@@ -68,7 +68,7 @@ def _child_for(stage: str) -> str:
 
 
 def _choice_does_not_store(seq: str, stage: str, choice: str) -> dict:
-    chosen = essay_stage(seq, stage, "draft", lockChoice=choice)
+    chosen = essay_stage(seq, stage, "preview", lockChoice=choice)
     assert chosen.get("stored") is not True, chosen
     _pending(seq, stage)
     return chosen
@@ -78,10 +78,10 @@ def _refused_follow_up(seq: str, stage: str, choice: str, chosen: dict) -> None:
     refused = essay_stage(
         seq,
         stage,
-        "confirm",
+        "save",
         lockChoice=choice,
         cardAction="not_yet",
-        cardDigest=chosen.get("digest"),
+        previewFingerprint=chosen.get("digest"),
     )
     assert refused.get("ok") is False, refused
     assert refused.get("stored") is not True
@@ -136,7 +136,7 @@ def test_ew_hunt_s3_ac3(case_id, stage, workspace):
         ),
         encoding="utf-8",
     )
-    refused = essay_stage(child, stage, "draft", lockChoice="keep")
+    refused = essay_stage(child, stage, "preview", lockChoice="keep")
     brief.write_text(original, encoding="utf-8")
     assert refused.get("ok") is False, refused
     assert refused.get("stored") is not True
@@ -152,15 +152,15 @@ def test_ew_hunt_s3_ac4(case_id, stage, choice, workspace):
     assert case_id == "ew-hunt-s3-ac4"
     child = _child_for(stage)
     if choice == "keep":
-        saved = essay_stage(child, stage, "draft", lockChoice="keep")
+        saved = essay_stage(child, stage, "preview", lockChoice="keep")
     else:
-        chosen = essay_stage(child, stage, "draft", lockChoice=choice)
+        chosen = essay_stage(child, stage, "preview", lockChoice=choice)
         assert chosen.get("stored") is not True, chosen
-        saved = essay_stage(child, stage, "confirm", **picked(chosen))
+        saved = essay_stage(child, stage, "save", **picked(chosen))
     assert saved.get("ok") is True, saved
     assert saved.get("stored") is True, saved
     _resolved(child, stage)
-    again = essay_stage(child, stage, "draft")
+    again = essay_stage(child, stage, "preview")
     assert again.get("prior_saved_lock") is None
     assert "prior_saved_lock" not in again
 
@@ -170,12 +170,12 @@ def test_ew_hunt_s3_ac5(case_id, workspace):
     """A damaged confirm record stops the save and is not applied."""
     assert case_id == "ew-hunt-s3-ac5"
     seq = open_sequence()
-    first = essay_stage(seq, "1", "draft", "Look A stays.")
+    first = essay_stage(seq, "1", "preview", "Look A stays.")
     assert first["ok"] is True, first
     note_before = _note(seq)
     journal = _journal(seq)
     journal.write_bytes(b"{not json")
-    saved = essay_stage(seq, "1", "draft", "Look B replaces.")
+    saved = essay_stage(seq, "1", "preview", "Look B replaces.")
     assert saved["ok"] is False, saved
     assert saved["stored"] is False
     assert saved.get("wrote") is False
@@ -186,7 +186,7 @@ def test_ew_hunt_s3_ac5(case_id, workspace):
     assert "Look B replaces." not in _note(seq)
 
     journal.write_text('{"pointer": {}}\n', encoding="utf-8")
-    record = essay_stage(seq, "1", "draft", "Look B replaces.")
+    record = essay_stage(seq, "1", "preview", "Look B replaces.")
     assert record["ok"] is False, record
     assert record["stored"] is False
     assert DAMAGED_COMMIT in record["reason"].casefold()
@@ -197,7 +197,7 @@ def test_ew_hunt_s3_ac5(case_id, workspace):
         '{"pointer": {"current": "1"}, "note": "nope", "note_text": "APPLIED BADLY"}\n',
         encoding="utf-8",
     )
-    noted = essay_stage(seq, "1", "draft", "Look B replaces.")
+    noted = essay_stage(seq, "1", "preview", "Look B replaces.")
     assert noted["ok"] is False, noted
     assert noted["stored"] is False
     assert "APPLIED BADLY" not in _note(seq)
@@ -205,7 +205,7 @@ def test_ew_hunt_s3_ac5(case_id, workspace):
 
     _state(seq).write_text("{not json", encoding="utf-8")
     journal.write_bytes(b"{not json")
-    stopped = essay_stage(seq, "1", "draft", "Look B replaces.")
+    stopped = essay_stage(seq, "1", "preview", "Look B replaces.")
     assert isinstance(stopped, dict)
     assert stopped["ok"] is False, stopped
     assert stopped["stored"] is False
@@ -224,10 +224,10 @@ def test_ew_hunt_s3_ac6(case_id, body, workspace):
     """A damaged state file stops the tools that would load it."""
     assert case_id == "ew-hunt-s3-ac6"
     seq = open_sequence()
-    essay_stage(seq, "1", "draft", "A sentence before the state file is damaged.")
+    essay_stage(seq, "1", "preview", "A sentence before the state file is damaged.")
     path = _state(seq)
     path.write_text(body, encoding="utf-8")
-    revised = essay_revise(seq, "Shorten the opening.", "draft")
+    revised = essay_revise(seq, "Shorten the opening.", "preview")
     assert isinstance(revised, dict)
     assert revised["ok"] is False, revised
     assert revised["stored"] is False
@@ -235,7 +235,7 @@ def test_ew_hunt_s3_ac6(case_id, body, workspace):
     assert "nothing is confirmed yet" not in revised["reason"].casefold()
     assert path.read_text(encoding="utf-8") == body
 
-    staged = essay_stage(seq, "1", "draft", "This save must not treat the sequence as empty.")
+    staged = essay_stage(seq, "1", "preview", "This save must not treat the sequence as empty.")
     assert isinstance(staged, dict)
     assert staged["ok"] is False, staged
     assert staged["stored"] is False
@@ -251,9 +251,9 @@ def test_ew_hunt_s3_ac7(case_id, workspace):
     journal = _journal(seq)
     if journal.exists():
         journal.unlink()
-    opened = essay_stage(seq, "1", "draft", "A new sequence can still save.")
+    opened = essay_stage(seq, "1", "preview", "A new sequence can still save.")
     assert opened["ok"] is True, opened
-    confirmed = essay_stage(seq, "1", "confirm", **picked(opened))
+    confirmed = essay_stage(seq, "1", "save", **picked(opened))
     assert confirmed["ok"] is True, confirmed
     assert confirmed["stored"] is True
 
@@ -261,16 +261,16 @@ def test_ew_hunt_s3_ac7(case_id, workspace):
     _state(bare).unlink()
     if _journal(bare).exists():
         _journal(bare).unlink()
-    saved = essay_stage(bare, "1", "draft", "A missing state file still opens.")
+    saved = essay_stage(bare, "1", "preview", "A missing state file still opens.")
     assert saved["ok"] is True, saved
     assert STATE_DAMAGED not in json.dumps(saved).casefold()
-    empty = essay_revise(bare, "Shorten the opening.", "draft")
+    empty = essay_revise(bare, "Shorten the opening.", "preview")
     assert empty["ok"] is False, empty
     assert "nothing is confirmed yet" in empty["reason"].casefold()
     assert STATE_DAMAGED not in empty["reason"].casefold()
 
     torn = open_sequence()
-    draft = essay_stage(torn, "1", "draft", "Original note.")
+    draft = essay_stage(torn, "1", "preview", "Original note.")
     assert draft["ok"] is True, draft
     pointer = json.loads((work_dir(torn) / "tracking" / "stage.json").read_text(encoding="utf-8"))
     sentence = "Torn confirm kept this sentence."
@@ -295,7 +295,7 @@ def test_ew_hunt_s3_ac7(case_id, workspace):
     state["word"] = {"harbour": {"ok": True}}
     state["registration_number"] = "REG-4481"
     save_state(valid, state)
-    loaded = essay_revise(valid, "Shorten the opening.", "draft")
+    loaded = essay_revise(valid, "Shorten the opening.", "preview")
     assert loaded.get("ok") is True, loaded
     assert STATE_DAMAGED not in json.dumps(loaded).casefold()
     assert "nothing is confirmed yet" not in json.dumps(loaded).casefold()

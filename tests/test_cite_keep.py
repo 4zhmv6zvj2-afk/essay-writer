@@ -110,9 +110,9 @@ def _walk(seq: str) -> None:
         if stage == "5":
             return
         look = f"Saved from the brief. This sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, (stage, draft)
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, (stage, saved)
 
 
@@ -120,12 +120,12 @@ def _save_draft() -> tuple[str, str, dict]:
     seq = open_sequence()
     _plant(seq)
     _walk(seq)
-    refused = essay_stage(seq, "5", "draft", DRAFT)
+    refused = essay_stage(seq, "5", "preview", DRAFT)
     assert refused["ok"] is False, refused
     assert refused["refused"] == "author-year"
     assert refused["stored"] is False
 
-    saved = essay_stage(seq, "5", "draft", MARKER_DRAFT)
+    saved = essay_stage(seq, "5", "preview", MARKER_DRAFT)
     assert saved["ok"] is True, saved
     assert saved["stored"] is True, saved
     look = _note_look(seq, "5") or ""
@@ -139,16 +139,16 @@ def _word_path(seq: str) -> Path:
 
 def _pass_writes_word(seq: str) -> dict:
     assert writer_clears_left() == 0
-    refused = essay_review(seq, "6", "PASS", "confirm", seat="writer")
+    refused = essay_review(seq, "6", "PASS", "save", seat="writer")
     assert refused["ok"] is False, refused
     assert refused["reason"] == PERSON_BLOCK
     assert refused["stored"] is not True
     assert not _word_path(seq).is_file()
-    waiting = essay_review(seq, "6", "PASS", "draft")
+    waiting = essay_review(seq, "6", "PASS", "preview")
     assert waiting["ok"] is True, waiting
     assert waiting["stored"] is not True
     assert not _word_path(seq).is_file()
-    stored = essay_review(seq, "6", "PASS", "confirm")
+    stored = essay_review(seq, "6", "PASS", "save")
     assert stored["stored"] is True, stored
     assert stored["seat"] == "reviewer"
     written = stored.get("first_draft_word")
@@ -252,10 +252,10 @@ def test_stage9_does_not_refuse_a_file_that_kept_its_citations(workspace):
     fields = docx_citation_fields(_word_path(seq))
     marker_ids = [sid for field in fields for sid, _page in field["items"]]
     assert marker_ids == ["alden", "pell", "keel", "lumen", "pellmarlow"]
-    review = essay_review(seq, "9", "PASS", "draft")
+    review = essay_review(seq, "9", "PASS", "preview")
     assert review.get("reason") != NO_CITATIONS
     assert review["ok"] is True, review
-    stored = essay_review(seq, "9", "PASS", "confirm")
+    stored = essay_review(seq, "9", "PASS", "save")
     assert stored.get("reason") != NO_CITATIONS
     assert stored["ok"] is True, stored
     assert stored["stored"] is True, stored
@@ -280,7 +280,10 @@ def test_ungathered_hyphen_and_missing_references_still_hold(workspace):
     _plant(fresh)
     _walk(fresh)
     unknown = essay_stage(
-        fresh, "5", "draft", MARKER_DRAFT + " A paper outside the gathered set is not used [@S99]."
+        fresh,
+        "5",
+        "preview",
+        MARKER_DRAFT + " A paper outside the gathered set is not used [@S99].",
     )
     assert unknown["ok"] is False, unknown
     assert unknown["refused"] == "source-marker"
@@ -366,7 +369,7 @@ def test_an_unreadable_draft_still_does_not_write_a_word_file(workspace):
     seq = open_sequence()
     _plant(seq)
     _walk(seq)
-    held = essay_stage(seq, "5", "draft", bare)
+    held = essay_stage(seq, "5", "preview", bare)
     assert held["ok"] is False, held
     assert held["refused"] == "author-year"
     assert held["stored"] is False
@@ -381,7 +384,7 @@ def test_an_unreadable_draft_still_does_not_write_a_word_file(workspace):
     )
     broken = "compares the stock after the author name was removed from this sentence."
     assert first_draft_unreadable(broken) is not None
-    again = essay_stage(seq, "5", "draft", broken)
+    again = essay_stage(seq, "5", "preview", broken)
     assert again["ok"] is False, again
     assert again["reason"] == UNREADABLE_DRAFT
     assert not _word_path(seq).is_file()

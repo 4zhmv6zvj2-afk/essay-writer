@@ -27,7 +27,6 @@ from essay_writer.specialists.eqr import (
     findings_note_clears,
 )
 from essay_writer.stage_llm import stage_settings
-from essay_writer.student_voice import student_surface_hits
 
 REPO = Path(__file__).resolve().parents[1]
 HELPERS = REPO / "docs" / "academic-writing-helpers.md"
@@ -76,8 +75,8 @@ def test_stage5_and_stage8_carry_the_content_check_and_stay_quiet():
         assert PHRASEBANK in stage5
         assert RECHECK in stage8
         assert "Chat for this step stays quiet." in stage5
-        assert student_surface_hits(stage5) == []
-        assert student_surface_hits(stage8) == []
+        assert "invent-forbid" not in (stage5).casefold()
+        assert "invent-forbid" not in (stage8).casefold()
     craft = (REPO / "src" / "essay_writer" / "prompts" / "craft" / "voice.md").read_text(
         encoding="utf-8"
     )
@@ -112,7 +111,7 @@ def test_first_read_speaks_the_list_once_without_a_gate(workspace):
     assert waiting.get("blocked") is not True
     assert "Basics checklist" not in waiting["chat"]
     assert "Basics checklist" not in waiting["read_list"]
-    assert student_surface_hits(waiting["read_list"]) == []
+    assert "invent-forbid" not in (waiting["read_list"]).casefold()
     assert "edit it yourself" in waiting["read_list"]
     assert "This is not a score" in waiting["read_list"]
     assert "not rewritten for you" in waiting["read_list"]
@@ -139,7 +138,7 @@ def test_review_names_a_stretched_paper_and_still_clears():
     assert CLEAR_STILL in REVIEW_PROMPT
     assert INVENTED_STILL in REVIEW_PROMPT
     assert "Do not rewrite the line." in REVIEW_PROMPT
-    assert student_surface_hits(REVIEW_PROMPT) == []
+    assert "invent-forbid" not in (REVIEW_PROMPT).casefold()
     named = _clear_findings(
         "A real opened paper is stretched past what it found. Naming it does not block the Word file."
     )

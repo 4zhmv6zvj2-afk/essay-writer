@@ -89,33 +89,33 @@ def test_ac1_basics_first_lines_before_confirm(workspace):
     assert completed_draft_chat(opened) == opened
 
     buried = f"Delivered annotation.docx. This is a report. {QUESTION}"
-    seeded_buried = essay_stage(seq, "1", "draft", buried)
+    seeded_buried = essay_stage(seq, "1", "preview", buried)
     assert seeded_buried["ok"] is True, seeded_buried
     assert seeded_buried.get("basics_seeded") is True
     assert seeded_buried["basics_pass"] == list(lines)
 
-    alone = essay_stage(seq, "1", "draft", "annotation.docx")
+    alone = essay_stage(seq, "1", "preview", "annotation.docx")
     assert alone["ok"] is True, alone
     assert alone.get("basics_seeded") is True
     assert not (work_dir(seq) / "output" / "annotation.docx").exists()
 
-    draft = essay_stage(seq, "1", "draft", opened + "\nThe corridor is the case.")
+    draft = essay_stage(seq, "1", "preview", opened + "\nThe corridor is the case.")
     assert draft["ok"] is True, draft
     assert draft["basics_pass"] == list(lines)
-    saved = essay_stage(seq, "1", "confirm", opened, **picked(draft))
+    saved = essay_stage(seq, "1", "save", opened, **picked(draft))
     assert saved["stored"] is True, saved
 
     for stage in ("2", "3", "4a", "4b"):
         drafted = essay_stage(
-            seq, stage, "draft", opened + f"\nThis sentence belongs to stage {stage}."
+            seq, stage, "preview", opened + f"\nThis sentence belongs to stage {stage}."
         )
         assert drafted["ok"] is True, drafted
         assert drafted["basics_pass"] == list(lines)
         if stage == "4a":
             plant_gathered_source(seq)
-        kept = essay_stage(seq, stage, "confirm", opened, **picked(drafted))
+        kept = essay_stage(seq, stage, "save", opened, **picked(drafted))
         assert kept["stored"] is True, kept
-    quiet = essay_stage(seq, "5", "draft", opened)
+    quiet = essay_stage(seq, "5", "preview", opened)
     assert quiet["stored"] is True, quiet
     assert quiet["quiet"] is True
     assert quiet["checklist_in_chat"] is False
@@ -131,19 +131,19 @@ def test_ac2_findings_first_section_is_north_star(workspace, monkeypatch, tmp_pa
     seq = open_sequence()
     from essay_writer.research import essay_research_summary
 
-    essay_research_summary(seq, "chokepoints", "draft", [marker_source()])
+    essay_research_summary(seq, "chokepoints", "preview", [marker_source()])
     essay_research_summary(
         seq,
         "chokepoints",
-        "confirm",
+        "save",
         [marker_source()],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     body = marker_pack()
-    assert essay_pack_validate(seq, body, "draft")["ok"] is True
-    assert essay_pack_validate(seq, body, "confirm")["stored"] is True
+    assert essay_pack_validate(seq, body, "preview")["ok"] is True
+    assert essay_pack_validate(seq, body, "save")["stored"] is True
 
-    writer = essay_review(seq, "6", "PASS", "confirm", seat="writer")
+    writer = essay_review(seq, "6", "PASS", "save", seat="writer")
     assert writer["refused"] == "seat"
     assert writer["stored"] is not True
 
@@ -153,9 +153,9 @@ def test_ac2_findings_first_section_is_north_star(workspace, monkeypatch, tmp_pa
     assert findings_note_clears("") is False
     assert findings_note_clears("North-star judgement\n") is False
     assert eqr_verdict(seq, "6") is None
-    waiting = essay_pack_render_word(seq, body, "draft", stage="6")
+    waiting = essay_pack_render_word(seq, body, "preview", stage="6")
     assert waiting["wrote"] is False
-    blocked = essay_pack_render_word(seq, body, "confirm", stage="6")
+    blocked = essay_pack_render_word(seq, body, "save", stage="6")
     assert blocked["wrote"] is False
     assert blocked["refused"] == "eqr"
     assert not (work_dir(seq) / "output" / f"{seq}.docx").exists()
@@ -166,7 +166,7 @@ def test_ac2_findings_first_section_is_north_star(workspace, monkeypatch, tmp_pa
     document.add_paragraph("This is a report. How do chokepoints constrain the corridor? [@S1].")
     document.save(str(path))
     constitution = "This is a report. How do chokepoints constrain the corridor?"
-    draft = essay_review(seq, "9", "PASS", "draft", constitution=constitution)
+    draft = essay_review(seq, "9", "PASS", "preview", constitution=constitution)
     assert draft["ok"] is True, draft
     findings = draft["findings"]
     rows = [line.strip() for line in findings.splitlines() if line.strip()]
@@ -185,7 +185,7 @@ def test_ac2_findings_first_section_is_north_star(workspace, monkeypatch, tmp_pa
 
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
-    stored = essay_review(seq, "9", "PASS", "confirm", constitution=constitution)
+    stored = essay_review(seq, "9", "PASS", "save", constitution=constitution)
     assert stored["stored"] is True, stored
     assert eqr_verdict(seq, "9") == "PASS"
     note = documents / ESSAY / f"{ESSAY}-findings.docx"
@@ -236,13 +236,13 @@ def test_ac3_stage5_argument_not_paper_digest(workspace):
     seq = open_sequence(OTHER)
     from essay_writer.research import essay_research_summary
 
-    essay_research_summary(seq, "recycling", "draft", [marker_source(OTHER)])
+    essay_research_summary(seq, "recycling", "preview", [marker_source(OTHER)])
     essay_research_summary(
         seq,
         "recycling",
-        "confirm",
+        "save",
         [marker_source(OTHER)],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
 
     def reviewed(**extra):
@@ -263,7 +263,7 @@ def test_ac3_stage5_argument_not_paper_digest(workspace):
             {"heading": "Evidence", "body": COVERS},
         ],
     )
-    refused = essay_pack_validate(seq, digest, "draft")
+    refused = essay_pack_validate(seq, digest, "preview")
     assert refused["ok"] is False, refused
     assert refused["refused"] == "argument"
     assert refused["stored"] is False
@@ -304,7 +304,7 @@ def test_ac3_stage5_argument_not_paper_digest(workspace):
             {"heading": "Paper three", "body": argument["sections"][2]["body"]},
         ],
     )
-    headings = essay_pack_validate(seq, wrong, "draft")
+    headings = essay_pack_validate(seq, wrong, "preview")
     assert headings["refused"] == "argument"
     assert "mark-scheme section titles" in headings["reason"]
     assert "MOD1004AA" not in headings["reason"]
@@ -312,12 +312,12 @@ def test_ac3_stage5_argument_not_paper_digest(workspace):
     invented = reviewed(sections=argument["sections"])
     invented["sources"] = [marker_source(OTHER)]
     invented["sources"][0]["quote"] = "A sentence nobody gathered."
-    fake = essay_pack_validate(seq, invented, "draft")
+    fake = essay_pack_validate(seq, invented, "preview")
     assert fake["ok"] is False
-    assert fake["refused"] in {"invent-forbid", "critical-review"}
+    assert fake["refused"] in {"not-in-sources", "critical-review"}
     assert fake["stored"] is False
 
-    passed = essay_pack_validate(seq, argument, "draft")
+    passed = essay_pack_validate(seq, argument, "preview")
     assert passed["ok"] is True, passed
     assert passed["passed"] is True
     assert passed["stored"] is False

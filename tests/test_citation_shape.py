@@ -104,7 +104,7 @@ def test_citation_check_opens_a_large_pdf(workspace):
     assert path.stat().st_size > 2_000_000
     assert "Chokepoints and crude" in read_gathered_text(path)
     seq = open_sequence()
-    draft = essay_research_summary(seq, TOPIC, "draft", [_row("smith.pdf", pages="32")])
+    draft = essay_research_summary(seq, TOPIC, "preview", [_row("smith.pdf", pages="32")])
     assert draft["ok"] is True, draft
     source = draft["sources"][0]
     assert source["author"] == "Smith, J."
@@ -113,7 +113,7 @@ def test_citation_check_opens_a_large_pdf(workspace):
     refused = essay_research_summary(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [_row("smith.pdf", pages="1", quote="This sentence was not in the file.")],
     )
     assert refused["ok"] is False
@@ -145,7 +145,7 @@ def test_blank_pdf_page_is_recorded_and_not_quoted(workspace):
         )
     )
     seq = open_sequence()
-    kept = essay_research_summary(seq, TOPIC, "draft", [_row("smith.pdf")])
+    kept = essay_research_summary(seq, TOPIC, "preview", [_row("smith.pdf")])
     assert kept["ok"] is True, kept
     assert "pages" not in kept["sources"][0]
     gaps = json.loads((folder / "pdf-read-gaps.json").read_text(encoding="utf-8"))
@@ -156,7 +156,7 @@ def test_blank_pdf_page_is_recorded_and_not_quoted(workspace):
     refused = essay_research_summary(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [_row("smith.pdf", quote="Words from the page with no text.")],
     )
     assert refused["ok"] is False
@@ -198,13 +198,13 @@ def test_existing_read_gaps_are_not_quoted(workspace):
     )
     (folder / name).write_bytes(data)
     seq = open_sequence()
-    kept = essay_research_summary(seq, TOPIC, "draft", [_row(name)])
+    kept = essay_research_summary(seq, TOPIC, "preview", [_row(name)])
     assert kept["ok"] is True, kept
     assert "TAIL-QUOTE-NOT-FOR-CITATION" not in read_gathered_text(folder / name)
     refused = essay_research_summary(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [_row(name, quote="TAIL-QUOTE-NOT-FOR-CITATION")],
     )
     assert refused["ok"] is False
@@ -242,7 +242,7 @@ def test_compound_surname_stays_on_the_author_line(workspace):
         pages="1",
         quote=FIRM,
     )
-    draft = essay_research_summary(seq, TOPIC, "draft", [row])
+    draft = essay_research_summary(seq, TOPIC, "preview", [row])
     assert draft["ok"] is True, draft
     source = draft["sources"][0]
     assert source["author"] == "Fosso Wamba, S."
@@ -255,11 +255,11 @@ def test_compound_surname_stays_on_the_author_line(workspace):
     assert "104567" in line
     assert "pp." not in line
     confirmed = essay_research_summary(
-        seq, TOPIC, "confirm", [row], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay.research.summary")
     )
     assert confirmed["ok"] is True, confirmed
     annotation = (
-        workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output" / "annotation.docx"
+        workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / "annotation.docx"
     )
     text = "\n".join(paragraph.text for paragraph in Document(str(annotation)).paragraphs)
     assert "Fosso Wamba, S." in text
@@ -350,7 +350,7 @@ def test_in_text_page_check_sees_each_source_in_one_bracket(workspace):
     draft = essay_research_summary(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [
             _row("smith.pdf", pages="32"),
             _row(
@@ -588,7 +588,7 @@ def test_in_text_page_check_reads_a_joint_narrative_label(workspace):
     draft = essay_research_summary(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [
             _row("smith.pdf", pages="32"),
             _row(

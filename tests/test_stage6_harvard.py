@@ -81,10 +81,14 @@ def _confirm_full_source(seq: str) -> None:
         "publisher": "Harbour Press",
         "quote": QUOTE,
     }
-    draft = essay_research_summary(seq, TOPIC, "draft", [source])
+    draft = essay_research_summary(seq, TOPIC, "preview", [source])
     assert draft["ok"] is True, draft
     saved = essay_research_summary(
-        seq, TOPIC, "confirm", [source], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [source],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert saved["ok"] is True, saved
 
@@ -121,7 +125,7 @@ def test_ac2_in_text_cites_match_the_reference_list(workspace):
     seq = open_sequence()
     _confirm_full_source(seq)
     body = _stub_pack(seq)
-    refused = essay_pack_render_word(seq, body, "draft", stage="6")
+    refused = essay_pack_render_word(seq, body, "preview", stage="6")
     assert refused["ok"] is False, refused
     assert refused["refused"] == "references-from-model"
     assert refused["wrote"] is False
@@ -130,7 +134,7 @@ def test_ac2_in_text_cites_match_the_reference_list(workspace):
     clean["sections"] = [
         section for section in body["sections"] if section["heading"] != "References"
     ]
-    preview = essay_pack_render_word(seq, clean, "draft", stage="6")
+    preview = essay_pack_render_word(seq, clean, "preview", stage="6")
     assert preview.get("references"), preview
     listed = " ".join(preview["references"])
     assert "Smith, J. (2020)" in listed

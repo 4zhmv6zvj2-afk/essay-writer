@@ -32,17 +32,17 @@ def _confirm(
     return essay_stage(
         seq,
         stage,
-        "confirm",
+        "save",
         text,
-        cardAction="confirm",
-        cardDigest=draft["digest"],
+        cardAction="save",
+        previewFingerprint=draft["digest"],
     )
 
 
 def test_ac1_concurrent_confirm_cannot_roll_pointer_back(workspace, monkeypatch):
     """AC1: a Confirm that loaded an older pointer cannot roll current or saved backward."""
     seq = open_sequence()
-    draft = essay_stage(seq, "1", "draft", LOOK)
+    draft = essay_stage(seq, "1", "preview", LOOK)
     assert draft["ok"] is True, draft
     digest = draft["digest"]
     entered = threading.Event()
@@ -66,10 +66,10 @@ def test_ac1_concurrent_confirm_cannot_roll_pointer_back(workspace, monkeypatch)
             box["result"] = essay_stage(
                 seq,
                 "1",
-                "confirm",
+                "save",
                 None,
-                cardAction="confirm",
-                cardDigest=digest,
+                cardAction="save",
+                previewFingerprint=digest,
             )
         except Exception as exc:
             box["error"] = exc
@@ -77,12 +77,12 @@ def test_ac1_concurrent_confirm_cannot_roll_pointer_back(workspace, monkeypatch)
     worker = threading.Thread(target=runner)
     worker.start()
     assert entered.wait(10), "the first Confirm never reached the pointer write"
-    raced = essay_stage(seq, "1", "confirm", None, cardAction="confirm", cardDigest=digest)
+    raced = essay_stage(seq, "1", "save", None, cardAction="save", previewFingerprint=digest)
     assert raced["ok"] is True, raced
     assert raced["stored"] is True
     assert load_pointer(seq)["current"] == "2"
     assert load_pointer(seq)["saved"] == ["1"]
-    draft2 = essay_stage(seq, "2", "draft", "Stage two stays.")
+    draft2 = essay_stage(seq, "2", "preview", "Stage two stays.")
     assert draft2["ok"] is True, draft2
     saved2 = _confirm(seq, "2", draft2, press=True)
     assert saved2["ok"] is True, saved2
@@ -110,11 +110,11 @@ def test_ac1_concurrent_confirm_cannot_roll_pointer_back(workspace, monkeypatch)
 def test_ac2_stale_pointer_write_loses(workspace):
     """AC2: a pointer write from an older revision is skipped. The newer pointer stays."""
     seq = open_sequence()
-    draft = essay_stage(seq, "1", "draft", LOOK)
+    draft = essay_stage(seq, "1", "preview", LOOK)
     early = load_pointer(seq)
     saved = _confirm(seq, "1", draft)
     assert saved["stored"] is True, saved
-    draft2 = essay_stage(seq, "2", "draft", "Stage two stays.")
+    draft2 = essay_stage(seq, "2", "preview", "Stage two stays.")
     pressed = _confirm(seq, "2", draft2, press=True)
     assert pressed["stored"] is True, pressed
     assert load_pointer(seq)["current"] == "3"
@@ -142,8 +142,8 @@ def test_ac2_stale_pointer_write_loses(workspace):
 def test_ac3_superseded_card_digest_refused(workspace):
     """AC3: an older look's cardDigest does not store or advance. The latest body does."""
     seq = open_sequence()
-    first = essay_stage(seq, "1", "draft", LOOK)
-    second = essay_stage(seq, "1", "draft", NEWER)
+    first = essay_stage(seq, "1", "preview", LOOK)
+    second = essay_stage(seq, "1", "preview", NEWER)
     assert first["ok"] is True and second["ok"] is True
     assert first["digest"] != second["digest"]
     assert "Status: draft" in _note(seq, "1")
@@ -153,16 +153,16 @@ def test_ac3_superseded_card_digest_refused(workspace):
         {
             "essay_id": seq,
             "stage": "1",
-            "confirmPhase": "confirm",
-            "cardAction": "confirm",
-            "cardDigest": first["digest"],
+            "step": "save",
+            "cardAction": "save",
+            "previewFingerprint": first["digest"],
         },
     )
     assert stale["ok"] is False, stale
-    assert stale["refused"] == "confirm"
+    assert stale["refused"] == "preview"
     assert stale["stored"] is False
     assert stale["advanced"] is False
-    assert stale.get("cardDigest") == second["digest"]
+    assert stale.get("previewFingerprint") == second["digest"]
     assert "older draft" in stale["reason"]
     pointer = load_pointer(seq)
     assert pointer["current"] == "1"
@@ -174,10 +174,10 @@ def test_ac3_superseded_card_digest_refused(workspace):
     typed = essay_stage(
         seq,
         "1",
-        "confirm",
+        "save",
         LOOK,
-        cardAction="confirm",
-        cardDigest=first["digest"],
+        cardAction="save",
+        previewFingerprint=first["digest"],
     )
     assert typed["ok"] is False, typed
     assert typed["stored"] is False
@@ -188,9 +188,9 @@ def test_ac3_superseded_card_digest_refused(workspace):
         {
             "essay_id": seq,
             "stage": "1",
-            "confirmPhase": "confirm",
-            "cardAction": "confirm",
-            "cardDigest": second["digest"],
+            "step": "save",
+            "cardAction": "save",
+            "previewFingerprint": second["digest"],
         },
     )
     assert fresh["ok"] is True, fresh
@@ -207,7 +207,7 @@ def test_ac3_superseded_card_digest_refused(workspace):
 def test_ac4_double_confirm_and_moved_stage_still_refuse(workspace):
     """AC4: a second Confirm of the same digest, and a stage-N digest after the move, stay refused."""
     seq = open_sequence()
-    draft = essay_stage(seq, "1", "draft", LOOK)
+    draft = essay_stage(seq, "1", "preview", LOOK)
     saved = _confirm(seq, "1", draft)
     assert saved["stored"] is True, saved
     assert load_pointer(seq)["current"] == "2"
@@ -218,14 +218,14 @@ def test_ac4_double_confirm_and_moved_stage_still_refuse(workspace):
     assert again["advanced"] is False
     assert load_pointer(seq)["saved"] == ["1"]
     assert load_pointer(seq)["current"] == "2"
-    draft2 = essay_stage(seq, "2", "draft", "Stage two stays.")
+    draft2 = essay_stage(seq, "2", "preview", "Stage two stays.")
     replay = essay_stage(
         seq,
         "2",
-        "confirm",
+        "save",
         None,
-        cardAction="confirm",
-        cardDigest=draft["digest"],
+        cardAction="save",
+        previewFingerprint=draft["digest"],
     )
     assert replay["ok"] is False, replay
     assert replay["refused"] == "confirm-card"
@@ -260,22 +260,22 @@ def test_ac5_commit_is_shared_for_later_stages(workspace, monkeypatch):
     monkeypatch.setattr(stage_state, "_commit_pointer", spy)
     monkeypatch.setattr(stage_run, "_commit_pointer", spy)
     seq = open_sequence()
-    first = essay_stage(seq, "1", "draft", "Stage one.")
+    first = essay_stage(seq, "1", "preview", "Stage one.")
     saved = _confirm(seq, "1", first)
     assert saved["stored"] is True, saved
-    older = essay_stage(seq, "2", "draft", "Stage two old.")
-    newer = essay_stage(seq, "2", "draft", "Stage two new.")
+    older = essay_stage(seq, "2", "preview", "Stage two old.")
+    newer = essay_stage(seq, "2", "preview", "Stage two new.")
     assert older["digest"] != newer["digest"]
     stale = essay_stage(
         seq,
         "2",
-        "confirm",
+        "save",
         None,
-        cardAction="confirm",
-        cardDigest=older["digest"],
+        cardAction="save",
+        previewFingerprint=older["digest"],
     )
     assert stale["ok"] is False, stale
-    assert stale["refused"] == "confirm"
+    assert stale["refused"] == "preview"
     assert stale["stored"] is False
     assert load_pointer(seq)["current"] == "2"
     assert "Stage two new." in _note(seq, "2")

@@ -103,15 +103,15 @@ def _close(seq: str) -> str:
 def test_ac1_confirm_returns_card_or_does_not_advance(workspace, monkeypatch):
     """AC1. Next card and pointer move in one write, or the pointer stays."""
     seq = open_sequence("MOD1004AA")
-    draft = _live(essay_id=seq, stage="1", confirmPhase="draft", look=LOOK)
+    draft = _live(essay_id=seq, stage="1", step="preview", look=LOOK)
     assert draft["ok"] is True, draft
     before = load_pointer(seq)
     saved = _live(
         essay_id=seq,
         stage="1",
-        confirmPhase="confirm",
-        cardAction="confirm",
-        cardDigest=draft["cardDigest"],
+        step="save",
+        cardAction="save",
+        previewFingerprint=draft["previewFingerprint"],
     )
     assert saved["ok"] is True, saved
     assert saved["stored"] is True
@@ -119,7 +119,7 @@ def test_ac1_confirm_returns_card_or_does_not_advance(workspace, monkeypatch):
     assert saved["current"] == "2"
     assert saved.get("card") is None
     assert saved.get("cardAction") is None
-    assert saved.get("cardDigest") is None
+    assert saved.get("previewFingerprint") is None
     pointer = load_pointer(seq)
     assert pointer["revision"] == before["revision"] + 1
     assert pointer["current"] == "2"
@@ -128,7 +128,7 @@ def test_ac1_confirm_returns_card_or_does_not_advance(workspace, monkeypatch):
     assert pointer["waiting_digest"] is None
 
     held_seq = open_sequence("RPT1008AA")
-    opened = _live(essay_id=held_seq, stage="1", confirmPhase="draft", look=LOOK)
+    opened = _live(essay_id=held_seq, stage="1", step="preview", look=LOOK)
     assert opened["ok"] is True, opened
     held_before = load_pointer(held_seq)
     calls = {"n": 0}
@@ -145,9 +145,9 @@ def test_ac1_confirm_returns_card_or_does_not_advance(workspace, monkeypatch):
     kept = _live(
         essay_id=held_seq,
         stage="1",
-        confirmPhase="confirm",
-        cardAction="confirm",
-        cardDigest=opened["cardDigest"],
+        step="save",
+        cardAction="save",
+        previewFingerprint=opened["previewFingerprint"],
     )
     assert calls["n"] == 0
     assert kept["stored"] is True, kept
@@ -165,22 +165,22 @@ def test_ac2_diary_entry_1_confirm_returns_stage2_card_or_stays(workspace):
     _brief("RPT5001AA", DIARY)
     seq = open_sequence("RPT5001AA")
     look = "\n".join(basics_pass_lines(seq)) + "\nThe task names four occasions."
-    draft = _live(essay_id=seq, stage="1", confirmPhase="draft", look=look)
+    draft = _live(essay_id=seq, stage="1", step="preview", look=look)
     assert draft["ok"] is True, draft
     before = load_pointer(seq)
     saved = _live(
         essay_id=seq,
         stage="1",
-        confirmPhase="confirm",
-        cardAction="confirm",
-        cardDigest=draft["cardDigest"],
+        step="save",
+        cardAction="save",
+        previewFingerprint=draft["previewFingerprint"],
     )
     pointer = load_pointer(seq)
     assert saved["ok"] is True, saved
     assert saved["stored"] is True
     assert saved["current"] == "2"
     assert saved.get("card") is None
-    assert saved.get("cardDigest") is None
+    assert saved.get("previewFingerprint") is None
     assert pointer["revision"] == before["revision"] + 1
     assert pointer["waiting_stage"] is None
     assert pointer["waiting_digest"] is None
@@ -189,7 +189,7 @@ def test_ac2_diary_entry_1_confirm_returns_stage2_card_or_stays(workspace):
     student = _live(
         essay_id=seq,
         stage="2",
-        confirmPhase="draft",
+        step="preview",
         look=look + "\nEntry 1 is the decision.",
     )
     assert student["ok"] is False, student
@@ -204,14 +204,14 @@ def test_ac3_stage5_and_last_stage_advance_without_card(workspace):
     """AC3. Stage 5 and the last stage name an advance that has no card."""
     stage5 = open_sequence("MOD1004AA")
     _plant(stage5, "5", ["1", "2", "3", "4a", "4b"])
-    done = _live(essay_id=stage5, stage="5", confirmPhase="draft", look=LOOK)
+    done = _live(essay_id=stage5, stage="5", step="preview", look=LOOK)
     assert done["ok"] is True, done
     assert done["stored"] is True
     assert done["advanced"] is True
     assert done["current"] == "6"
     assert done["explicit_end"] is True
     assert done.get("card") is None
-    assert done.get("cardDigest") is None
+    assert done.get("previewFingerprint") is None
     assert done.get("next_card_ok") is not False
     pointer = load_pointer(stage5)
     assert pointer["current"] == "6"
@@ -221,16 +221,16 @@ def test_ac3_stage5_and_last_stage_advance_without_card(workspace):
 
     last = open_sequence("RPT1008AA")
     _plant(last, "10", ["1", "2", "3", "4a", "4b", "5", "6", "7", "8", "9"])
-    opened = _live(essay_id=last, stage="10", confirmPhase="draft", look=LAST)
+    opened = _live(essay_id=last, stage="10", step="preview", look=LAST)
     assert opened["ok"] is True, opened
     plant_renderable_pack(last)
     before = load_pointer(last)
     closed = _live(
         essay_id=last,
         stage="10",
-        confirmPhase="confirm",
-        cardAction="confirm",
-        cardDigest=opened["cardDigest"],
+        step="save",
+        cardAction="save",
+        previewFingerprint=opened["previewFingerprint"],
     )
     assert closed["ok"] is True, closed
     assert closed["stored"] is True
@@ -238,7 +238,7 @@ def test_ac3_stage5_and_last_stage_advance_without_card(workspace):
     assert closed["current"] == "10"
     assert closed["explicit_end"] is True
     assert closed.get("card") is None
-    assert closed.get("cardDigest") is None
+    assert closed.get("previewFingerprint") is None
     finished = load_pointer(last)
     assert finished["revision"] == before["revision"] + 1
     assert finished["closed"] is True
@@ -287,15 +287,15 @@ def test_new_sequence_returns_the_minted_stage1_card(workspace, monkeypatch):
                 "stage": stage,
                 "digest": digest,
             },
-            "cardAction": "confirm",
-            "cardDigest": digest,
+            "cardAction": "save",
+            "previewFingerprint": digest,
             "next": "Open the Confirm card for Stage 1.",
         }
 
     monkeypatch.setattr("essay_writer.stage_run._run_card_only", card_run)
-    drafted = essay_sequence_new(module, "draft")
+    drafted = essay_sequence_new(module, "preview")
     assert drafted["ok"] is True, drafted
-    opened = essay_sequence_new(module, "confirm")
+    opened = essay_sequence_new(module, "save")
     assert opened["ok"] is True, opened
     assert calls == [
         {
@@ -308,8 +308,8 @@ def test_new_sequence_returns_the_minted_stage1_card(workspace, monkeypatch):
     assert card["kind"] == "confirm"
     assert card["stage"] == "1"
     assert card["essay_id"] == opened["sequence_id"]
-    assert opened["cardDigest"] == "ab" * 32
-    assert opened["cardAction"] == "confirm"
+    assert opened["previewFingerprint"] == "ab" * 32
+    assert opened["cardAction"] == "save"
     assert opened["next"] == "Open the Confirm card for Stage 1."
     pointer = load_pointer(opened["sequence_id"])
     assert pointer["current"] == "1"
@@ -323,37 +323,37 @@ def test_ac5_closed_or_wrong_sequence_does_not_mint_a_card(workspace):
     closed = open_sequence("RPT5001AA")
     closed_digest = _close(closed)
     opened_id = open_sequence("RPT5001AA")
-    draft = _live(essay_id=opened_id, stage="1", confirmPhase="draft", look=LOOK)
+    draft = _live(essay_id=opened_id, stage="1", step="preview", look=LOOK)
     assert draft["ok"] is True, draft
     assert draft["card"]["essay_id"] == opened_id
 
     for stage in ("10", "9", "1"):
-        for digest in (closed_digest, draft["cardDigest"]):
+        for digest in (closed_digest, draft["previewFingerprint"]):
             body = _live(
                 essay_id=closed,
                 stage=stage,
-                confirmPhase="confirm",
-                cardAction="confirm",
-                cardDigest=digest,
+                step="save",
+                cardAction="save",
+                previewFingerprint=digest,
             )
             assert body.get("stored") is not True
             assert body.get("card") is None
             assert body.get("cardAction") is None
-            assert body.get("cardDigest") is None
+            assert body.get("previewFingerprint") is None
     assert load_pointer(closed)["closed"] is True
     assert load_pointer(closed)["current"] == "10"
 
     foreign = _live(
         essay_id=opened_id,
         stage="1",
-        confirmPhase="confirm",
-        cardAction="confirm",
-        cardDigest=closed_digest,
+        step="save",
+        cardAction="save",
+        previewFingerprint=closed_digest,
     )
     assert foreign.get("stored") is not True
     assert load_pointer(opened_id)["current"] == "1"
     assert "1" not in load_pointer(opened_id)["saved"]
     card = foreign.get("card") or {}
     assert card.get("essay_id") != closed
-    assert foreign.get("cardDigest") != closed_digest
+    assert foreign.get("previewFingerprint") != closed_digest
     assert load_pointer(closed)["closed"] is True

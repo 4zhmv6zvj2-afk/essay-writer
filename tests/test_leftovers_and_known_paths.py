@@ -94,9 +94,13 @@ def _ready(
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "brief.md").write_text(brief, encoding="utf-8")
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "preview", [source()])
     saved = essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [source()],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert saved["stored"] is True
     return seq
@@ -113,19 +117,19 @@ def _plant_4a(workspace, seq, url=None):
         source_row["doi"] = "10.1000/left"
         source_row["url"] = url
         save_state(seq, state)
-    folder = workspace / "Essay-writer" / ESSAY / "sequences" / "1"
+    folder = workspace / "Essay-writer" / ESSAY / "versions" / "1"
     output = folder / "output"
     output.mkdir(parents=True, exist_ok=True)
     (output / "annotation.docx").write_bytes(b"PK annotated bibliography")
     card = {"unpaywall": []}
     if url:
         card["unpaywall"] = [{"doi": "10.1000/left", "oa_url": url}]
-    (folder / "dig-card.json").write_text(json.dumps(card), encoding="utf-8")
+    (folder / "search-results.json").write_text(json.dumps(card), encoding="utf-8")
 
 
 def test_leftover_door_fetches_stored_addresses_only(workspace, monkeypatch):
     seq = open_sequence()
-    early = essay_download_leftovers(seq, "draft")
+    early = essay_download_leftovers(seq, "preview")
     assert early["ok"] is False
     assert early["refused"] == "4a"
     assert early["wrote"] is False
@@ -147,7 +151,7 @@ def test_leftover_door_fetches_stored_addresses_only(workspace, monkeypatch):
     monkeypatch.setattr("essay_writer.resolvers.unpaywall_lookup", explode)
     monkeypatch.setattr("essay_writer.downloads.fetch_url", fetch)
 
-    draft = essay_download_leftovers(seq, "draft")
+    draft = essay_download_leftovers(seq, "preview")
     assert draft["ok"] is True
     assert draft["wrote"] is False
     assert draft["lookup"] is False
@@ -155,7 +159,7 @@ def test_leftover_door_fetches_stored_addresses_only(workspace, monkeypatch):
     assert [item["url"] for item in draft["leftovers"]] == [url]
     assert not list((workspace / "uploads" / ESSAY).glob("*.pdf"))
 
-    confirmed = essay_download_leftovers(seq, "confirm")
+    confirmed = essay_download_leftovers(seq, "save")
     assert confirmed["ok"] is True
     assert confirmed["wrote"] is True
     assert calls["fetch"] == [url]
@@ -169,31 +173,31 @@ def test_leftover_door_fetches_stored_addresses_only(workspace, monkeypatch):
     overlay = stage_settings("4a")["prompt_overlay"]
     assert "speech only" in overlay
     assert "later download step can fetch leftover free alternatives already found" in overlay
-    assert any(door["tool"] == "essay.download.leftovers" for door in DOORS)
-    assert HANDLERS["essay.download.leftovers"] is essay_download_leftovers
+    assert any(door["tool"] == "essay.download.remaining" for door in DOORS)
+    assert HANDLERS["essay.download.remaining"] is essay_download_leftovers
 
 
 def test_section_budgets_block_before_word_and_are_not_invented(workspace):
     assert section_budgets("Write about corridors.\n") == []
     seq = _ready(workspace, BUDGETS)
     body = marker_pack()
-    draft = essay_pack_validate(seq, body, "draft")
+    draft = essay_pack_validate(seq, body, "preview")
     assert "section-budget" in _codes(draft["blockers"])
     assert draft["passed"] is False
     assert draft["ok"] is True
     assert draft["section_budgets"]
-    preview = essay_pack_render_word(seq, body, "draft")
+    preview = essay_pack_render_word(seq, body, "preview")
     assert preview["wrote"] is False
     assert "section-budget" in _codes(preview["blockers"])
     assert preview["section_budgets"]
-    blocked = essay_pack_render_word(seq, body, "confirm")
+    blocked = essay_pack_render_word(seq, body, "save")
     assert blocked["refused"] == "validate"
     assert blocked["wrote"] is False
-    target = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output" / f"{seq}.docx"
+    target = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / f"{seq}.docx"
     assert not target.exists()
 
     acked = marker_pack(section_words_acknowledged=True)
-    noted = essay_pack_validate(seq, acked, "draft")
+    noted = essay_pack_validate(seq, acked, "preview")
     assert "section-budget" not in _codes(noted["blockers"])
     assert "section-budget" in _codes(noted["notes"])
 
@@ -201,16 +205,16 @@ def test_section_budgets_block_before_word_and_are_not_invented(workspace):
 def test_brief_contradiction_is_shown_before_word(workspace):
     seq = _ready(workspace, CLASH)
     body = pack()
-    draft = essay_pack_validate(seq, body, "draft")
+    draft = essay_pack_validate(seq, body, "preview")
     assert "brief-contradiction" in _codes(draft["blockers"])
     assert draft["safe_default"] == SAFE_DEFAULT
     assert "task headings and the rubric" in draft["safe_default"]
-    preview = essay_pack_render_word(seq, body, "draft")
+    preview = essay_pack_render_word(seq, body, "preview")
     assert preview["wrote"] is False
     assert preview["safe_default"] == SAFE_DEFAULT
     assert "brief-contradiction" in _codes(preview["blockers"])
     acked = pack(contradiction_acknowledged=True)
-    noted = essay_pack_validate(seq, acked, "draft")
+    noted = essay_pack_validate(seq, acked, "preview")
     assert "brief-contradiction" not in _codes(noted["blockers"])
     assert "brief-contradiction" in _codes(noted["notes"])
     assert noted["safe_default"] == SAFE_DEFAULT
@@ -219,11 +223,11 @@ def test_brief_contradiction_is_shown_before_word(workspace):
 def test_simulation_events_are_noticed_and_not_invented(workspace):
     seq = _ready(workspace, SIMULATION)
     noticed = marker_pack()
-    draft = essay_pack_validate(seq, noticed, "draft")
+    draft = essay_pack_validate(seq, noticed, "preview")
     assert draft["simulation_events"]["noticed"] is True
     assert "simulation-events" in _codes(draft["blockers"])
-    assert "invent-forbid" not in _codes(draft["blockers"])
-    preview = essay_pack_render_word(seq, noticed, "draft")
+    assert "not-in-sources" not in _codes(draft["blockers"])
+    preview = essay_pack_render_word(seq, noticed, "preview")
     assert preview["wrote"] is False
     assert preview["simulation_events"]["noticed"] is True
 
@@ -234,8 +238,8 @@ def test_simulation_events_are_noticed_and_not_invented(workspace):
         "body": "The module names simulation events. The corridor depends on a narrow strait [@S1].",
     }
     copied["simulation_acknowledged"] = True
-    allowed = essay_pack_validate(seq, copied, "draft")
-    assert "invent-forbid" not in _codes(allowed["blockers"])
+    allowed = essay_pack_validate(seq, copied, "preview")
+    assert "not-in-sources" not in _codes(allowed["blockers"])
     assert "simulation-events" in _codes(allowed["notes"])
 
     invented = marker_pack(simulation_acknowledged=True)
@@ -244,12 +248,12 @@ def test_simulation_events_are_noticed_and_not_invented(workspace):
         "heading": "Introduction",
         "body": "The simulation closed the strait for nine whole days (Smith, 2020).",
     }
-    blocked = essay_pack_validate(seq, invented, "draft")
+    blocked = essay_pack_validate(seq, invented, "preview")
     assert blocked["ok"] is False
-    assert blocked["refused"] == "invent-forbid"
-    word = essay_pack_render_word(seq, invented, "draft")
+    assert blocked["refused"] == "not-in-sources"
+    word = essay_pack_render_word(seq, invented, "preview")
     assert word["wrote"] is False
-    assert word["refused"] == "invent-forbid"
+    assert word["refused"] == "not-in-sources"
 
 
 def test_research_opens_go_through_allow_research_path(workspace, tmp_path):
@@ -288,7 +292,7 @@ def test_repo_save_is_refused_on_write_doors(workspace, monkeypatch):
     refused = essay_setup(
         app_path=str(root / "src"),
         kb1_path=str(root / "docs"),
-        confirmPhase="draft",
+        step="preview",
     )
     assert refused["refused"] == "repo-not-save"
     assert refused["wrote"] is False
@@ -310,24 +314,24 @@ def test_repo_save_is_refused_on_write_doors(workspace, monkeypatch):
 
     monkeypatch.setattr("essay_writer.known_paths.repo_save_refused", lambda _path: True)
     doors = [
-        essay_research_summary(seq, TOPIC, "draft"),
-        essay_research_full(seq, TOPIC, "draft"),
-        essay_pack_validate(seq, pack(), "draft"),
-        essay_pack_render_word(seq, pack(), "draft"),
-        essay_stage(seq, "1", "draft"),
-        essay_revise(seq, "A note.", "draft"),
-        essay_shelf_put(seq, pack(), "draft"),
-        essay_shelf_get(seq, "local", "draft"),
+        essay_research_summary(seq, TOPIC, "preview"),
+        essay_research_full(seq, TOPIC, "preview"),
+        essay_pack_validate(seq, pack(), "preview"),
+        essay_pack_render_word(seq, pack(), "preview"),
+        essay_stage(seq, "1", "preview"),
+        essay_revise(seq, "A note.", "preview"),
+        essay_shelf_put(seq, pack(), "preview"),
+        essay_shelf_get(seq, "local", "preview"),
         essay_setup(
-            app_path=str(workspace / "app"), kb1_path=str(workspace / "KB1"), confirmPhase="draft"
+            app_path=str(workspace / "app"), kb1_path=str(workspace / "KB1"), step="preview"
         ),
-        essay_project_archive(ESSAY, "draft"),
-        essay_project_unarchive(ESSAY, "draft"),
-        essay_sequence_new(ESSAY, "draft"),
-        essay_unassigned_collect("draft"),
-        essay_dig(seq, "chokepoints", "draft"),
-        essay_intake("notes.docx", "draft"),
-        essay_download_leftovers(seq, "draft"),
+        essay_project_archive(ESSAY, "preview"),
+        essay_project_unarchive(ESSAY, "preview"),
+        essay_sequence_new(ESSAY, "preview"),
+        essay_unassigned_collect("preview"),
+        essay_dig(seq, "chokepoints", "preview"),
+        essay_intake("notes.docx", "preview"),
+        essay_download_leftovers(seq, "preview"),
     ]
     assert [item["refused"] for item in doors] == ["repo-not-save"] * len(doors)
     assert all(item["wrote"] is False for item in doors)
@@ -341,7 +345,7 @@ def test_decorative_citation_fails_validate_and_gate_7(workspace):
         "heading": "Introduction",
         "body": "It is widely known that corridors matter (Smith, 2020).",
     }
-    draft = essay_pack_validate(seq, body, "draft")
+    draft = essay_pack_validate(seq, body, "preview")
     assert draft["ok"] is True
     assert [item for item in draft["blockers"] if item["code"] == "decorative-citation"] == []
     report = essay_gates(seq, body)
@@ -362,7 +366,7 @@ def test_decorative_citation_fails_validate_and_gate_7(workspace):
         "heading": "Introduction",
         "body": "It is widely known that corridors matter [@S1].",
     }
-    marker_draft = essay_pack_validate(seq, marker_pack, "draft")
+    marker_draft = essay_pack_validate(seq, marker_pack, "preview")
     assert marker_draft["ok"] is True
     assert marker_draft["passed"] is False
     parked = [item for item in marker_draft["blockers"] if item["code"] == "decorative-citation"]
@@ -498,7 +502,7 @@ def test_finished_essay_keeps_ordinary_english(workspace):
         ],
         "figures": [
             {
-                "label": "Figure 1. EQR from the mid office uses essay.dig",
+                "label": "Figure 1. EQR from the mid office uses essay.search",
                 "source_line": "Source: House (2020)",
             }
         ],
@@ -522,4 +526,4 @@ def test_finished_essay_keeps_ordinary_english(workspace):
     assert "essay." not in text
     assert "EQR" not in text
     assert "mid office" not in text.casefold()
-    assert "essay.dig" not in text
+    assert "essay.search" not in text

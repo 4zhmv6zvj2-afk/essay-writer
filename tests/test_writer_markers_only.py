@@ -74,7 +74,7 @@ def _module(brief: str) -> str:
 
 
 def _recorded_list_path(brief: str) -> Path:
-    return RUNS / brief / "Essay-writer" / _module(brief) / "sequences" / "1" / "citation-list.json"
+    return RUNS / brief / "Essay-writer" / _module(brief) / "versions" / "1" / "citation-list.json"
 
 
 def _recorded_entries(brief: str) -> list[dict]:
@@ -165,7 +165,7 @@ def _ensure_notes_and_stage5_ready(workspace: Path, brief: str, seq: str) -> lis
 
 
 def _recorded_draft_body_and_refs(brief: str) -> tuple[str, list[str]]:
-    path = RUNS / brief / "Essay-writer" / _module(brief) / "sequences" / "1" / "tracking" / "5.md"
+    path = RUNS / brief / "Essay-writer" / _module(brief) / "versions" / "1" / "tracking" / "5.md"
     raw = path.read_text(encoding="utf-8")
     look = raw.split("## Final look\n\n", 1)[1]
     if "\nReferences\n" in look:
@@ -181,7 +181,7 @@ def _recorded_author_year_prose(brief: str) -> str:
     if brief == "synth-mark-brief-v1":
         body, _refs = _recorded_draft_body_and_refs(brief)
         return body
-    state_path = RUNS / brief / "Essay-writer" / _module(brief) / "sequences" / "1" / "state.json"
+    state_path = RUNS / brief / "Essay-writer" / _module(brief) / "versions" / "1" / "state.json"
     approved = json.loads(state_path.read_text(encoding="utf-8"))["approved_look"]
     return approved.split("\nReferences\n", 1)[0].strip()
 
@@ -380,7 +380,7 @@ def test_live_writing_doors_accept_marker_only_draft_and_keep_dates(
     entries = _ensure_notes_and_stage5_ready(workspace, brief, seq)
     marker_draft = _marker_draft_from_recorded(brief)
 
-    saved = essay_stage(seq, "5", "draft", marker_draft)
+    saved = essay_stage(seq, "5", "preview", marker_draft)
     assert saved.get("ok") is True, saved
     assert saved.get("stored") is True, saved
     assert saved.get("saved_sources")
@@ -414,7 +414,7 @@ def test_live_writing_doors_accept_marker_only_draft_and_keep_dates(
         f"@{entries[0]['short_id']} supports this point [@{entries[0]['short_id']}, p. 2] "
         f"alongside [@{entries[0]['short_id']}; @{entries[1]['short_id']}] since (1922).",
     )
-    checked = essay_pack_validate(seq, pack, "draft")
+    checked = essay_pack_validate(seq, pack, "preview")
     assert checked.get("refused") not in {"author-year", "references-from-model", "source-marker"}
     assert checked.get("saved_sources")
 
@@ -430,7 +430,7 @@ def test_live_writing_doors_refuse_author_year_text_and_bad_markers(
     author_year_prose = _recorded_author_year_prose(brief)
 
     # Full author-year prose from the real recording must fail stage 5 and not fall back.
-    refused_stage5 = essay_stage(seq, "5", "draft", author_year_prose)
+    refused_stage5 = essay_stage(seq, "5", "preview", author_year_prose)
     assert refused_stage5.get("ok") is False, refused_stage5
     assert refused_stage5.get("stored") is False
     assert refused_stage5.get("saved_sources")
@@ -438,22 +438,22 @@ def test_live_writing_doors_refuse_author_year_text_and_bad_markers(
     # Partial use: marker draft with one typed author-year citation must still fail.
     marker_draft = _marker_draft_from_recorded(brief)
     mixed = marker_draft + "\n\nA further point rests on (Mosepele, Moyle and Merron, 2009, p. 12)."
-    refused_mixed = essay_stage(seq, "5", "draft", mixed)
+    refused_mixed = essay_stage(seq, "5", "preview", mixed)
     assert refused_mixed.get("ok") is False, refused_mixed
     assert refused_mixed.get("stored") is False
 
     # Narrative author-year must fail too.
     narrative = marker_draft + "\n\nMosepele, Moyle and Merron (2009) state this claim."
-    refused_narr = essay_stage(seq, "5", "draft", narrative)
+    refused_narr = essay_stage(seq, "5", "preview", narrative)
     assert refused_narr.get("ok") is False, refused_narr
 
     # Unknown short id and broken marker must fail.
     unknown = marker_draft + "\n\nThis claim cites [@S999]."
-    refused_unknown = essay_stage(seq, "5", "draft", unknown)
+    refused_unknown = essay_stage(seq, "5", "preview", unknown)
     assert refused_unknown.get("ok") is False, refused_unknown
 
     broken = marker_draft + "\n\nThis claim cites [@S1, p. 1-2]."
-    refused_broken = essay_stage(seq, "5", "draft", broken)
+    refused_broken = essay_stage(seq, "5", "preview", broken)
     assert refused_broken.get("ok") is False, refused_broken
 
     # Pack validate and pack render_word refuse author-year text in section bodies.
@@ -462,13 +462,13 @@ def test_live_writing_doors_refuse_author_year_text_and_bad_markers(
         brief,
         "Flows declined sharply (Mosepele, Moyle and Merron, 2009, p. 12).",
     )
-    bad_val = essay_pack_validate(seq, pack, "draft")
+    bad_val = essay_pack_validate(seq, pack, "preview")
     assert bad_val.get("ok") is False, bad_val
-    bad_word = essay_pack_render_word(seq, pack, "draft")
+    bad_word = essay_pack_render_word(seq, pack, "preview")
     assert bad_word.get("ok") is False, bad_word
 
     # Revise refuses author-year text in a proposed pack.
-    bad_rev = essay_revise(seq, "Keep the argument.", "draft", pack=pack)
+    bad_rev = essay_revise(seq, "Keep the argument.", "preview", pack=pack)
     assert bad_rev.get("ok") is False, bad_rev
 
     # Stages 7 (edited) and 8 refuse author-year text as well.
@@ -478,7 +478,7 @@ def test_live_writing_doors_refuse_author_year_text_and_bad_markers(
     pointer_path = work_dir(seq) / "tracking" / "stage.json"
     pointer_path.parent.mkdir(parents=True, exist_ok=True)
     pointer_path.write_text(json.dumps(pointer, indent=2) + "\n", encoding="utf-8")
-    bad_stage8 = essay_stage(seq, "8", "draft", mixed)
+    bad_stage8 = essay_stage(seq, "8", "preview", mixed)
     assert bad_stage8.get("ok") is False, bad_stage8
     assert entries
 
@@ -498,12 +498,12 @@ def test_live_writing_doors_never_accept_a_reference_line_from_the_model(
 
     # Stage 5 refuses a References block or a standalone Harvard reference line.
     with_refs_block = f"{marker_draft}\n\nReferences\n\n{sample_ref}\n"
-    refused_block = essay_stage(seq, "5", "draft", with_refs_block)
+    refused_block = essay_stage(seq, "5", "preview", with_refs_block)
     assert refused_block.get("ok") is False, refused_block
     assert refused_block.get("stored") is False
 
     with_ref_line = f"{marker_draft}\n\n{sample_ref}\n"
-    refused_line = essay_stage(seq, "5", "draft", with_ref_line)
+    refused_line = essay_stage(seq, "5", "preview", with_ref_line)
     assert refused_line.get("ok") is False, refused_line
     assert refused_line.get("stored") is False
 
@@ -520,15 +520,15 @@ def test_live_writing_doors_never_accept_a_reference_line_from_the_model(
             ],
         },
     ):
-        val = essay_pack_validate(seq, mutated, "draft")
+        val = essay_pack_validate(seq, mutated, "preview")
         assert val.get("ok") is False, val
-        word = essay_pack_render_word(seq, mutated, "draft")
+        word = essay_pack_render_word(seq, mutated, "preview")
         assert word.get("ok") is False, word
-        rev = essay_revise(seq, "Tighten the paragraph.", "draft", pack=mutated)
+        rev = essay_revise(seq, "Tighten the paragraph.", "preview", pack=mutated)
         assert rev.get("ok") is False, rev
 
     # Revise also refuses a reference line inside message.
-    rev_msg = essay_revise(seq, f"References\n{sample_ref}", "draft")
+    rev_msg = essay_revise(seq, f"References\n{sample_ref}", "preview")
     assert rev_msg.get("ok") is False, rev_msg
 
 
@@ -547,7 +547,7 @@ def test_unusual_valid_dates_and_place_names_never_block(
         f"{place_sentence} The agreement (1922) and later review (April 2023) "
         "covered the period (2000-2020) and measures (in 1922)."
     )
-    saved = essay_stage(seq, "5", "draft", dated)
+    saved = essay_stage(seq, "5", "preview", dated)
     assert saved.get("ok") is True, saved
     assert saved.get("stored") is True, saved
 
@@ -571,8 +571,8 @@ def test_writer_instructions_and_tool_descriptions_ask_for_markers_only() -> Non
     doors_by_name = {door["tool"]: door["description"] for door in DOORS}
     for tool_name in (
         "essay.stage",
-        "essay.pack.validate",
-        "essay.pack.render_word",
+        "essay.draft.validate",
+        "essay.draft.render_word",
         "essay.revise",
     ):
         desc = doors_by_name[tool_name].casefold()
@@ -638,7 +638,7 @@ def test_live_writing_doors_refuse_missed_reference_and_initialed_author_year_ca
     )
 
     for snippet, expected_code in cases:
-        stage5_reply = essay_stage(seq, "5", "draft", f"{marker_draft}\n\n{snippet}")
+        stage5_reply = essay_stage(seq, "5", "preview", f"{marker_draft}\n\n{snippet}")
         assert stage5_reply.get("ok") is False, (snippet, stage5_reply)
         assert stage5_reply.get("stored") is False, (snippet, stage5_reply)
         assert stage5_reply.get("advanced") is False, (snippet, stage5_reply)
@@ -647,19 +647,19 @@ def test_live_writing_doors_refuse_missed_reference_and_initialed_author_year_ca
         assert load_pointer(seq).get("current") == "5"
 
         pack = _base_pack(seq, brief, f"{clean_body}\n\n{snippet}")
-        val_reply = essay_pack_validate(seq, pack, "draft")
+        val_reply = essay_pack_validate(seq, pack, "preview")
         assert val_reply.get("ok") is False, (snippet, val_reply)
         assert val_reply.get("refused") == expected_code, (snippet, val_reply)
 
-        word_reply = essay_pack_render_word(seq, pack, "draft")
+        word_reply = essay_pack_render_word(seq, pack, "preview")
         assert word_reply.get("ok") is False, (snippet, word_reply)
         assert word_reply.get("refused") == expected_code, (snippet, word_reply)
 
-        rev_pack = essay_revise(seq, "Keep the argument.", "draft", pack=pack)
+        rev_pack = essay_revise(seq, "Keep the argument.", "preview", pack=pack)
         assert rev_pack.get("ok") is False, (snippet, rev_pack)
         assert rev_pack.get("refused") == expected_code, (snippet, rev_pack)
 
-        rev_msg = essay_revise(seq, snippet, "draft")
+        rev_msg = essay_revise(seq, snippet, "preview")
         assert rev_msg.get("ok") is False, (snippet, rev_msg)
         assert rev_msg.get("refused") == expected_code, (snippet, rev_msg)
 
@@ -671,7 +671,7 @@ def test_live_writing_doors_refuse_missed_reference_and_initialed_author_year_ca
     pointer_path.parent.mkdir(parents=True, exist_ok=True)
     pointer_path.write_text(json.dumps(pointer, indent=2) + "\n", encoding="utf-8")
     for snippet, expected_code in cases[:4]:
-        stage8_reply = essay_stage(seq, "8", "draft", f"{marker_draft}\n\n{snippet}")
+        stage8_reply = essay_stage(seq, "8", "preview", f"{marker_draft}\n\n{snippet}")
         assert stage8_reply.get("ok") is False, (snippet, stage8_reply)
         assert stage8_reply.get("refused") == expected_code, (snippet, stage8_reply)
 
@@ -698,7 +698,7 @@ def test_live_stage5_refuses_reachable_shapes_and_stores_valid_numbered_prose(
         ("Ngugi, T.W. (2014, p. 12) argues that the route stayed open.", "author-year"),
         ("World Health Organization (2019) reports that access fell.", "author-year"),
     ):
-        refused = essay_stage(seq, "5", "draft", f"{marker_draft}\n\n{snippet}")
+        refused = essay_stage(seq, "5", "preview", f"{marker_draft}\n\n{snippet}")
         assert refused.get("ok") is False, (snippet, refused)
         assert refused.get("stored") is False, (snippet, refused)
         assert refused.get("refused") == expected_code, (snippet, refused)
@@ -709,7 +709,7 @@ def test_live_stage5_refuses_reachable_shapes_and_stores_valid_numbered_prose(
         f"- The treaty (1922) set two aims: equity and sustainability [@{entries[1]['short_id']}].\n"
         "Since the founding of the World Health Organization (1948), cooperation expanded."
     )
-    saved = essay_stage(seq, "5", "draft", valid_prose)
+    saved = essay_stage(seq, "5", "preview", valid_prose)
     assert saved.get("ok") is True, saved
     assert saved.get("stored") is True, saved
 

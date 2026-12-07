@@ -568,7 +568,7 @@ def copy_deliverable_to_mac(source: Path, *, mac_dir: Path | None = None) -> dic
 
     A directory copies each Word file and zip sitting directly in it. Quarantine
     and provenance are only cleared on a copy the product generated for a
-    sequence (a path under ``Essay-writer/<module>/sequences/<n>``); an
+    sequence (a path under ``Essay-writer/<module>/versions/<n>``); an
     operator-named file keeps its marks and the report says the clearing was
     skipped.
     """

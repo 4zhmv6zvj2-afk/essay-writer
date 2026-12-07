@@ -49,18 +49,18 @@ def _codes() -> list[str]:
 
 
 def _advance(seq: str, stage: str, look: str) -> dict:
-    draft = essay_stage(seq, stage, "draft", look)
+    draft = essay_stage(seq, stage, "preview", look)
     assert draft.get("ok") is True, draft
-    saved = essay_stage(seq, stage, "confirm", **picked(draft))
+    saved = essay_stage(seq, stage, "save", **picked(draft))
     if saved.get("stored") is True:
         return saved
-    pressed = essay_stage(seq, stage, "confirm", look=look)
+    pressed = essay_stage(seq, stage, "save", look=look)
     saved = essay_stage(
         seq,
         stage,
-        "confirm",
+        "save",
         cardAction=pressed.get("cardAction"),
-        cardDigest=pressed.get("cardDigest"),
+        previewFingerprint=pressed.get("previewFingerprint"),
     )
     return saved
 

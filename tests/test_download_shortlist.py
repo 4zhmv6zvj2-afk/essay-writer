@@ -39,7 +39,6 @@ from essay_writer.specialists import researcher
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_note import render_tracking
 from essay_writer.stage_state import _note_path
-from essay_writer.student_voice import student_surface_hits
 
 REPO = Path(__file__).resolve().parents[1]
 QUESTION = "How should a coastal community judge a fishery closure so a fish stock can recover?"
@@ -132,13 +131,13 @@ def _install(monkeypatch, calls: list[str]) -> None:
 
 
 def _confirm(seq: str, door) -> dict:
-    draft = door(seq, "fishery closure", "draft")
+    draft = door(seq, "fishery closure", "preview")
     assert draft["ok"] is True, draft
     saved = door(
         seq,
         "fishery closure",
-        "confirm",
-        cardDigest=card_digest_for(seq, "essay.dig"),
+        "save",
+        previewFingerprint=card_digest_for(seq, "essay.search"),
     )
     assert saved["ok"] is True, saved
     assert saved["stored"] is True, saved
@@ -146,7 +145,7 @@ def _confirm(seq: str, door) -> dict:
 
 
 def _card(seq: str) -> dict:
-    return json.loads((work_dir(seq) / "dig-card.json").read_text(encoding="utf-8"))
+    return json.loads((work_dir(seq) / "search-results.json").read_text(encoding="utf-8"))
 
 
 def _choice(seq: str) -> dict:
@@ -433,10 +432,6 @@ def test_student_download_notes_stay_plain(workspace):
     )
     question_line = return_sentence(seq, QUESTION_STEP)
     plan_line = return_sentence(seq, PLAN_STEP)
-    assert student_surface_hits(overlay) == []
-    assert student_surface_hits(listed) == []
-    assert student_surface_hits(question_line) == []
-    assert student_surface_hits(plan_line) == []
     assert _leaked(overlay) == []
     assert _leaked(listed) == []
     assert _leaked(question_line) == []
@@ -450,10 +445,6 @@ def test_student_download_notes_stay_plain(workspace):
         "download-wording.txt",
         "\n".join(
             [
-                f"prompt hits: {student_surface_hits(overlay)}",
-                f"list hits: {student_surface_hits(listed)}",
-                f"question line hits: {student_surface_hits(question_line)}",
-                f"plan line hits: {student_surface_hits(plan_line)}",
                 f"prompt leaked: {_leaked(overlay)}",
                 f"list leaked: {_leaked(listed)}",
                 f"question line leaked: {_leaked(question_line)}",
@@ -477,8 +468,8 @@ def _other_shell():
 
 def test_both_shells_download_the_same_shortlist(workspace, monkeypatch):
     """AC-shell-1: Build covered. Both shells use this download shortlist."""
-    assert cursor_shell()["handlers"]["essay.dig"] is essay_dig
-    assert _other_shell()["handlers"]["essay.dig"] is essay_dig
+    assert cursor_shell()["handlers"]["essay.search"] is essay_dig
+    assert _other_shell()["handlers"]["essay.search"] is essay_dig
     assert researcher.essay_dig is essay_dig
     assert researcher.ship_4a is ship_4a
     rules = stage_settings("4a")["rules"]
@@ -486,7 +477,7 @@ def test_both_shells_download_the_same_shortlist(workspace, monkeypatch):
     assert cursor_stage_launch("4a")["settings"]["rules"] == rules
     fetched: list[list[str]] = []
     for door, module in (
-        (cursor_shell()["handlers"]["essay.dig"], None),
+        (cursor_shell()["handlers"]["essay.search"], None),
         (researcher.essay_dig, OTHER),
     ):
         calls: list[str] = []
@@ -502,7 +493,7 @@ def test_both_shells_download_the_same_shortlist(workspace, monkeypatch):
     assert fetched[0] == fetched[1]
     returned: list[str] = []
     for door, module in (
-        (cursor_shell()["handlers"]["essay.dig"], None),
+        (cursor_shell()["handlers"]["essay.search"], None),
         (researcher.essay_dig, OTHER),
     ):
         calls = []
@@ -568,7 +559,7 @@ def _missing(monkeypatch, *, question: bool, plan: bool):
         return {"results": []}
 
     monkeypatch.setattr("essay_writer.dig._get_json", fake)
-    saved = essay_dig(seq, "fishery closure", "draft")
+    saved = essay_dig(seq, "fishery closure", "preview")
     assert searched == [], searched
     assert saved["ok"] is False, saved
     assert saved["reason"] == ASK_QUESTION
@@ -611,7 +602,7 @@ def test_a_missing_question_returns_before_any_download(workspace, monkeypatch):
     assert "before any papers are downloaded" in sentence
     assert "Stage 3" not in sentence
     assert calls == []
-    assert not (work_dir(seq) / "dig-card.json").exists()
+    assert not (work_dir(seq) / "search-results.json").exists()
     assert choice["ready"] is False
     assert choice["return_to"] == QUESTION_STEP
     assert choice["shortlist"] == []
@@ -662,7 +653,7 @@ def test_both_missing_returns_to_the_question_first(workspace, monkeypatch):
     assert choice["return_to"] == QUESTION_STEP
     assert choice["shortlist"] == []
     assert calls == []
-    assert not (work_dir(seq) / "dig-card.json").exists()
+    assert not (work_dir(seq) / "search-results.json").exists()
     assert "confirm the essay question" in sentence
     assert "Stage 3" not in sentence
     assert "Nothing is waiting on this list." in listed

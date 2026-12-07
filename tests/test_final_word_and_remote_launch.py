@@ -67,7 +67,7 @@ def _confirm(monkeypatch, documents, *, mounted: bool) -> tuple[str, dict]:
     else:
         monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", "open")
     _brief()
-    seq = _kick()["sequence_id"]
+    seq = _kick()["essay_id"]
     assert remember_registration(seq, NUMBER) == NUMBER
     state = load_state(seq)
     state["saved_pack"] = _pack(seq)
@@ -88,9 +88,9 @@ def _confirm(monkeypatch, documents, *, mounted: bool) -> tuple[str, dict]:
 
     monkeypatch.setattr("essay_writer.stage_run._commit_pointer", watching)
     look = "\n".join(basics_pass_lines(seq)) + "\nThe final file is ready."
-    draft = essay_stage(seq, "10", "draft", look)
+    draft = essay_stage(seq, "10", "preview", look)
     assert draft["ok"] is True, draft
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert seen["before_close"] is True
     monkeypatch.setattr("essay_writer.stage_run._commit_pointer", real)
     return seq, saved
@@ -144,10 +144,10 @@ def test_a_later_visit_leaves_a_present_final_word_file(workspace, monkeypatch, 
         "final": _stamp(_sequence_final(seq)),
     }
     _forbid_rewrite(monkeypatch)
-    visit = essay_stage(seq, "10", "draft", "A later visit.")
+    visit = essay_stage(seq, "10", "preview", "A later visit.")
     assert visit["ok"] is False
     assert MISSING not in str(visit.get("reason") or "")
-    again = essay_stage(seq, "10", "confirm")
+    again = essay_stage(seq, "10", "save")
     assert again["ok"] is False
     assert MISSING not in str(again.get("reason") or "")
     emitted = finish_stage_reply(copy.deepcopy(saved), seq, "10", armed=False)
@@ -167,7 +167,7 @@ def test_a_missing_copied_final_is_not_written_again(workspace, monkeypatch, tmp
     final = _stamp(_sequence_final(seq))
     copied.unlink()
     _forbid_rewrite(monkeypatch)
-    for phase in ("draft", "confirm"):
+    for phase in ("preview", "save"):
         visit = essay_stage(seq, "10", phase, "A later visit.")
         _says_missing(visit)
         assert not copied.exists()
@@ -221,7 +221,7 @@ def test_an_unmounted_final_word_is_not_rewritten(workspace, monkeypatch, tmp_pa
     assert "this chat" in emitted["next"]
     assert _stamp(_output(seq)) == sequence
     assert not _copied(documents, seq).exists()
-    visit = essay_stage(seq, "10", "confirm")
+    visit = essay_stage(seq, "10", "save")
     assert visit["ok"] is False
     assert MISSING not in str(visit.get("reason") or "")
     assert _stamp(_output(seq)) == sequence

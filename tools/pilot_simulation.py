@@ -391,7 +391,7 @@ def _stages_short(shell: Any, seq: str) -> dict[str, Any]:
             "essay.stage",
             essay_id=seq,
             stage=stage,
-            confirmPhase="draft",
+            step="preview",
             look=look,
         )
         if draft.get("ok") is not True:
@@ -400,10 +400,10 @@ def _stages_short(shell: Any, seq: str) -> dict[str, Any]:
             "essay.stage",
             essay_id=seq,
             stage=stage,
-            confirmPhase="confirm",
+            step="save",
             look=look,
-            cardAction="confirm",
-            cardDigest=draft.get("digest"),
+            cardAction="save",
+            previewFingerprint=draft.get("digest"),
         )
         if last.get("stored") is not True:
             return last
@@ -415,7 +415,7 @@ def _stages_short(shell: Any, seq: str) -> dict[str, Any]:
         "essay.stage",
         essay_id=seq,
         stage="5",
-        confirmPhase="draft",
+        step="preview",
         look=look5,
     )
 
@@ -444,7 +444,7 @@ def _fault_malformed(shell: Any, seq: str, root: Path, persona: PersonaName) -> 
         "essay.stage",
         essay_id=seq,
         stage=stage,
-        confirmPhase="draft",
+        step="preview",
         look="",
     )
     if "state-damaged" in _added(before, _incident_codes(root)):
@@ -466,12 +466,12 @@ def _fault_refused_save(
         "essay.stage",
         essay_id=seq,
         stage=stage,
-        confirmPhase="nope",
+        step="nope",
         look=look,
     )
-    if isinstance(result, dict) and result.get("refused") == "confirm":
+    if isinstance(result, dict) and result.get("refused") == "preview":
         return make_fault(persona, "refused_save", "refused")
-    if "confirm" in _added(before, _incident_codes(root)):
+    if "preview" in _added(before, _incident_codes(root)):
         return make_fault(persona, "refused_save", "noted")
     return _normal_outcome(result) or Stop(UNEXPECTED)
 
@@ -496,7 +496,7 @@ def _fault_timeout(shell: Any, seq: str, root: Path, persona: PersonaName) -> Fa
         "os.environ['ESSAY_WRITER_RESOLVERS'] = 'off'\n"
         "from conversations.fixtures import QUESTION\n"
         "from essay_writer.server import HANDLERS\n"
-        "HANDLERS['essay.dig'](essay_id=sys.argv[1], query=QUESTION, confirmPhase='draft')\n"
+        "HANDLERS['essay.search'](essay_id=sys.argv[1], query=QUESTION, step='preview')\n"
     )
     before = _line_count(root)
     proc = subprocess.Popen(

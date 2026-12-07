@@ -36,10 +36,10 @@ MODULE = "MOD1011AA"
 
 
 def _confirm_new(parent: str | None = None) -> dict:
-    draft = essay_sequence_new(MODULE, "draft", parent)
+    draft = essay_sequence_new(MODULE, "preview", parent)
     assert draft["ok"] is True
     assert draft["wrote"] is False
-    return essay_sequence_new(MODULE, "confirm", parent)
+    return essay_sequence_new(MODULE, "save", parent)
 
 
 def _add_textbox(paragraph, text: str) -> None:
@@ -75,7 +75,7 @@ def _rich_docx(path: Path, token: str, longer: str) -> None:
     split.add_run(token[:-1])
     split.add_run(token[-1])
     table = document.add_table(rows=1, cols=1)
-    table.cell(0, 0).text = f"{token} and {longer} sequences/1/output sequences/10"
+    table.cell(0, 0).text = f"{token} and {longer} versions/1/output versions/10"
     section = document.sections[0]
     section.header.paragraphs[0].text = token
     section.footer.paragraphs[0].text = token
@@ -155,10 +155,10 @@ def test_continue_and_health_follow_last_saved_not_the_highest_folder(workspace)
     assert "module" not in pack_row
     assert "sequence_id" not in pack_row
 
-    draft = essay_sequence_new(MODULE, "draft")
+    draft = essay_sequence_new(MODULE, "preview")
     assert draft["parent"] == f"{MODULE}-2"
     assert draft["sequence_id"] == f"{MODULE}-11"
-    opened = essay_sequence_new(MODULE, "confirm")
+    opened = essay_sequence_new(MODULE, "save")
     assert opened["sequence_id"] == f"{MODULE}-11"
     assert opened["parent"] == f"{MODULE}-2"
     child = json.loads((sequence_dir(MODULE, 11) / "state.json").read_text(encoding="utf-8"))
@@ -183,13 +183,13 @@ def test_corrupt_state_is_unreadable_on_continue_and_health(workspace):
 
 
 def test_unknown_and_bare_module_codes_do_not_write_off_the_sequence_tree(workspace):
-    unknown = essay_research_summary("NOT-A-MODULE", TOPIC, "draft", [source(MODULE)])
+    unknown = essay_research_summary("NOT-A-MODULE", TOPIC, "preview", [source(MODULE)])
     assert unknown["ok"] is False
     assert unknown["wrote"] is False
     assert "Start a new sequence" in unknown["reason"]
     assert not essay_dir("NOT-A-MODULE").exists()
 
-    bare = essay_pack_render_word(MODULE, pack(MODULE), "draft")
+    bare = essay_pack_render_word(MODULE, pack(MODULE), "preview")
     assert bare["ok"] is False
     assert bare["wrote"] is False
     assert f"I can't find a sequence for {MODULE}" in bare["reason"]
@@ -198,7 +198,7 @@ def test_unknown_and_bare_module_codes_do_not_write_off_the_sequence_tree(worksp
     assert not (essay_dir(MODULE) / ".drafts").exists()
 
     assert _confirm_new()["sequence_id"] == f"{MODULE}-1"
-    again = essay_research_summary(MODULE, TOPIC, "draft", [source(MODULE)])
+    again = essay_research_summary(MODULE, TOPIC, "preview", [source(MODULE)])
     assert again["ok"] is False
     assert again["wrote"] is False
     assert f"{MODULE}-1" in again["reason"]
@@ -218,13 +218,13 @@ def test_failed_clone_does_not_leave_a_folder_that_could_become_latest(workspace
         raise RuntimeError("disk stopped")
 
     monkeypatch.setattr("essay_writer.projects._rewrite_tree", boom)
-    draft = essay_sequence_new(MODULE, "draft")
+    draft = essay_sequence_new(MODULE, "preview")
     assert draft["ok"] is True
-    refused = essay_sequence_new(MODULE, "confirm")
+    refused = essay_sequence_new(MODULE, "save")
     assert refused["ok"] is False
     assert refused["wrote"] is False
     assert "didn't keep a partial copy" in refused["reason"]
-    sequences = essay_dir(MODULE) / "sequences"
+    sequences = essay_dir(MODULE) / "versions"
     names = sorted(path.name for path in sequences.iterdir())
     assert names == ["1"]
     assert read_last_saved(MODULE) == 1
@@ -242,15 +242,15 @@ def test_clone_rewrites_docx_id_in_table_header_footer_textbox_and_core(workspac
     child = sequence_dir(MODULE, 2) / "output" / f"{MODULE}-2.docx"
     text = _visible_text(child)
     assert f"{MODULE}-10" in text
-    assert "sequences/2/output" in text
-    assert "sequences/10" in text
-    assert "sequences/1/output" not in text
+    assert "versions/2/output" in text
+    assert "versions/10" in text
+    assert "versions/1/output" not in text
     opened = Document(str(child))
     body = [paragraph.text for paragraph in opened.paragraphs if paragraph.text.strip()]
     assert body[0] == f"{MODULE}-2"
     assert body[1] == f"{MODULE}-2"
     assert opened.tables[0].cell(0, 0).text == (
-        f"{MODULE}-2 and {MODULE}-10 sequences/2/output sequences/10"
+        f"{MODULE}-2 and {MODULE}-10 versions/2/output versions/10"
     )
     assert opened.sections[0].header.paragraphs[0].text == f"{MODULE}-2"
     assert opened.sections[0].footer.paragraphs[0].text == f"{MODULE}-2"
@@ -273,7 +273,7 @@ def test_intake_roll_forward_does_not_leave_the_parent_id_on_the_child_cover(wor
     document.add_paragraph("Smith, A. (2020) Port pricing. Journal of Ports.")
     output.parent.mkdir(parents=True, exist_ok=True)
     document.save(str(output))
-    incoming = workspace / "unassigned" / "draft.docx"
+    incoming = workspace / "loose" / "draft.docx"
     _rich_docx(incoming, f"{MODULE}-1", f"{MODULE}-10")
     # Body paragraphs still have to look like an edited draft of the latest output.
     edited = Document(str(incoming))
@@ -283,10 +283,10 @@ def test_intake_roll_forward_does_not_leave_the_parent_id_on_the_child_cover(wor
     edited.add_paragraph("Unknown, B. (1999) Missing paper.")
     edited.save(str(incoming))
 
-    draft = essay_intake("draft.docx", "draft", MODULE)
+    draft = essay_intake("draft.docx", "preview", MODULE)
     assert draft["kind"] == "output"
     assert draft["wrote"] is False
-    filed = essay_intake("draft.docx", "confirm", MODULE)
+    filed = essay_intake("draft.docx", "save", MODULE)
     assert filed["ok"] is True
     assert filed["essay_id"] == f"{MODULE}-2"
     assert "sequence_id" not in filed
@@ -314,13 +314,13 @@ def test_archived_module_kb1_notes_are_not_live_resume_targets(workspace):
     assert essay_health()["local_packs"] == [
         {"essay_id": MODULE, "name": f"Essay-writer/{MODULE}/kb1/ports.md"}
     ]
-    essay_project_archive(MODULE, "draft")
-    essay_project_archive(MODULE, "confirm")
+    essay_project_archive(MODULE, "preview")
+    essay_project_archive(MODULE, "save")
     assert essay_health()["local_packs"] == []
     assert essay_health()["essay_ids"] == []
     assert essay_projects("continue")["rows"] == []
-    essay_project_unarchive(MODULE, "draft")
-    essay_project_unarchive(MODULE, "confirm")
+    essay_project_unarchive(MODULE, "preview")
+    essay_project_unarchive(MODULE, "save")
     assert essay_health()["local_packs"] == [
         {"essay_id": MODULE, "name": f"Essay-writer/{MODULE}/kb1/ports.md"}
     ]
@@ -329,21 +329,21 @@ def test_archived_module_kb1_notes_are_not_live_resume_targets(workspace):
 def test_shelf_draft_names_the_sequence_shelf(workspace):
     write_upload(workspace, ESSAY)
     seq = open_sequence(ESSAY)
-    essay_research_summary(seq, TOPIC, "draft", [marker_source()])
+    essay_research_summary(seq, TOPIC, "preview", [marker_source()])
     essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [marker_source()],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, marker_pack(), "draft")
-    essay_pack_validate(seq, marker_pack(), "confirm")
-    essay_pack_render_word(seq, marker_pack(), "draft")
-    written = essay_pack_render_word(seq, marker_pack(), "confirm")
-    assert written["path"] == f"Essay-writer/{ESSAY}/sequences/1/output/{seq}.docx"
+    essay_pack_validate(seq, marker_pack(), "preview")
+    essay_pack_validate(seq, marker_pack(), "save")
+    essay_pack_render_word(seq, marker_pack(), "preview")
+    written = essay_pack_render_word(seq, marker_pack(), "save")
+    assert written["path"] == f"Essay-writer/{ESSAY}/versions/1/output/{seq}.docx"
     assert not (essay_dir(ESSAY) / "output" / f"{ESSAY}.docx").exists()
-    draft = essay_shelf_put(seq, marker_pack(), "draft")
+    draft = essay_shelf_put(seq, marker_pack(), "preview")
     assert draft["wrote"] is False
-    assert draft["path"] == f"Essay-writer/{ESSAY}/sequences/1/shelf/{draft['pack_id']}.json"
-    assert not (essay_dir(ESSAY) / "shelf").exists()
+    assert draft["path"] == f"Essay-writer/{ESSAY}/versions/1/copy/{draft['copy_id']}.json"
+    assert not (essay_dir(ESSAY) / "copy").exists()

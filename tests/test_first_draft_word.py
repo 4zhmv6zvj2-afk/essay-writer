@@ -128,7 +128,7 @@ def _save_intact(module: str | None = None, text: str | None = None) -> tuple[st
     brief.write_text(BRIEF, encoding="utf-8")
     plant_gathered_source(seq)
     draft_text = text if text is not None else _inside_band()
-    saved = essay_stage(seq, "5", "draft", draft_text)
+    saved = essay_stage(seq, "5", "preview", draft_text)
     assert saved["stored"] is True, saved
     assert saved["advanced"] is True, saved
     look = _note_look(seq, "5")
@@ -169,13 +169,13 @@ def test_the_reviewer_pass_writes_the_saved_first_draft(workspace):
     note = _note_path(seq, "7")
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text(f"# Later\n\n## Final look\n\n{REWRITE}\n", encoding="utf-8")
-    preview = essay_review(seq, "6", "PASS", "draft", constitution=REWRITE)
+    preview = essay_review(seq, "6", "PASS", "preview", constitution=REWRITE)
     assert preview["ok"] is True, preview
     assert preview["stored"] is not True
     assert preview["word_opened"] is False
     assert "not saved yet" in str(preview.get("next") or "")
     assert not _first_draft_word(seq).is_file()
-    stored = essay_review(seq, "6", "PASS", "confirm", constitution=REWRITE)
+    stored = essay_review(seq, "6", "PASS", "save", constitution=REWRITE)
     assert stored["stored"] is True, stored
     assert stored["seat"] == "reviewer"
     written = stored.get("first_draft_word")
@@ -217,9 +217,9 @@ def test_a_broken_or_unreviewed_draft_does_not_write_a_word_file(workspace):
     leave the Word file unwritten.
     """
     seq = open_sequence()
-    shown = essay_review(seq, "6", "PASS", "draft", constitution=OPENER)
+    shown = essay_review(seq, "6", "PASS", "preview", constitution=OPENER)
     assert shown["ok"] is True, shown
-    recorded = essay_review(seq, "6", "PASS", "confirm", constitution=OPENER)
+    recorded = essay_review(seq, "6", "PASS", "save", constitution=OPENER)
     assert recorded["stored"] is not True, recorded
     assert (
         recorded.get("reason") == "The saved draft is not intact. Ask me to show this step again."
@@ -238,23 +238,23 @@ def test_a_broken_or_unreviewed_draft_does_not_write_a_word_file(workspace):
     blocked = open_sequence("MOD1011AA")
     _walk(blocked, "4b")
     _plant_brief(blocked)
-    held = essay_stage(blocked, "5", "draft", BROKEN.read_text(encoding="utf-8"))
+    held = essay_stage(blocked, "5", "preview", BROKEN.read_text(encoding="utf-8"))
     assert held["stored"] is False, held
     assert held["advanced"] is False
     assert _note_look(blocked, "5") in (None, "")
     assert not _first_draft_word(blocked).is_file()
-    still = essay_review(blocked, "6", "PASS", "confirm", constitution=OPENER)
+    still = essay_review(blocked, "6", "PASS", "save", constitution=OPENER)
     assert still.get("first_draft_word", {}).get("wrote") is not True
     assert not _first_draft_word(blocked).is_file()
 
     seq, look = _save_intact("MOD2002BB")
     assert intact_saved_first_draft(seq) == look
-    waiting = essay_review(seq, "6", "PASS", "draft")
+    waiting = essay_review(seq, "6", "PASS", "preview")
     assert waiting["stored"] is not True
     assert not _first_draft_word(seq).is_file()
-    failed = essay_review(seq, "6", "FAIL", "draft")
+    failed = essay_review(seq, "6", "FAIL", "preview")
     assert failed["ok"] is True, failed
-    kept = essay_review(seq, "6", "FAIL", "confirm")
+    kept = essay_review(seq, "6", "FAIL", "save")
     assert kept["stored"] is True, kept
     assert "first_draft_word" not in kept
     assert not _first_draft_word(seq).is_file()
@@ -272,7 +272,7 @@ def test_a_broken_or_unreviewed_draft_does_not_write_a_word_file(workspace):
     assert saved_first_draft_text(tampered) == broken
     assert intact_saved_first_draft(tampered) is None
     assert first_draft_unreadable(broken) is not None
-    refused = essay_review(tampered, "6", "PASS", "draft")
+    refused = essay_review(tampered, "6", "PASS", "preview")
     assert refused["ok"] is False, refused
     assert refused["stored"] is not True
     assert "not intact" in str(refused.get("reason") or "")
@@ -287,7 +287,7 @@ def test_the_writer_cannot_clear_the_review_or_write_the_file(workspace):
     """AC-word-4. The writer does not mark the review clear, and that refusal writes no Word file."""
     seq, _look = _save_intact()
     assert writer_clears_left() == 0
-    refused = essay_review(seq, "6", "PASS", "confirm", seat="writer")
+    refused = essay_review(seq, "6", "PASS", "save", seat="writer")
     assert refused["ok"] is False, refused
     assert refused["stored"] is not True
     assert refused["wrote"] is False
@@ -321,7 +321,7 @@ def test_the_first_draft_save_still_keeps_official_fields(workspace, monkeypatch
     assert "author" not in rows["10.1000/no-author"]
     from essay_writer.paths import work_dir
 
-    card = json.loads((work_dir(seq) / "dig-card.json").read_text(encoding="utf-8"))
+    card = json.loads((work_dir(seq) / "search-results.json").read_text(encoding="utf-8"))
     consensus = card["consensus"]
     assert consensus["called"] is False
     assert consensus["enabled"] is False
@@ -335,12 +335,12 @@ def test_the_first_draft_save_still_keeps_official_fields(workspace, monkeypatch
     _lookup_row(research["sources"][0])
     _walk(seq, "4b")
     _plant_brief(seq)
-    held = essay_stage(seq, "5", "draft", BROKEN.read_text(encoding="utf-8"))
+    held = essay_stage(seq, "5", "preview", BROKEN.read_text(encoding="utf-8"))
     assert held["stored"] is False, held
     assert held["advanced"] is False
     assert not _first_draft_word(seq).is_file()
     short = "This essay answers whose interests count when a river allocates water."
-    blocked = essay_stage(seq, "5", "draft", short)
+    blocked = essay_stage(seq, "5", "preview", short)
     assert blocked["stored"] is False, blocked
     assert "not the finished first draft" in str(blocked.get("reason") or "")
     assert not _first_draft_word(seq).is_file()
@@ -637,9 +637,9 @@ def test_single_newline_lines_stay_separate_and_stage9_sees_citation_fields(work
         "Third line closes.",
     ]
 
-    draft = essay_review(seq, "9", "PASS", "draft")
+    draft = essay_review(seq, "9", "PASS", "preview")
     assert draft["ok"] is True, draft
-    stored = essay_review(seq, "9", "PASS", "confirm")
+    stored = essay_review(seq, "9", "PASS", "save")
     assert stored["ok"] is True, stored
     assert stored["stored"] is True, stored
     assert workspace is not None

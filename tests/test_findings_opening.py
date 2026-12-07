@@ -86,9 +86,9 @@ INVENTED = ("Distinction", "Merit", "First")
 
 
 def _open(module: str) -> str:
-    draft = essay_sequence_new(module, "draft")
+    draft = essay_sequence_new(module, "preview")
     assert draft["ok"] is True, draft
-    opened = essay_sequence_new(module, "confirm")
+    opened = essay_sequence_new(module, "save")
     assert opened["ok"] is True, opened
     return opened["sequence_id"]
 
@@ -168,7 +168,7 @@ def test_ac1_diary_how_to_score_high_clears_word(workspace):
     }
     save_state(seq, state)
     assert eqr_verdict(seq, "6") == "PASS"
-    preview = essay_pack_render_word(seq, _diary_pack(seq), "draft", stage="6")
+    preview = essay_pack_render_word(seq, _diary_pack(seq), "preview", stage="6")
     assert preview.get("eqr") == "PASS", {
         "eqr": preview.get("eqr"),
         "refused": preview.get("refused"),

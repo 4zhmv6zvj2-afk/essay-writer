@@ -96,7 +96,7 @@ def test_server_instructions_offer_the_typed_fallback():
     )
     assert "Not yet does not save." in stage
     assert "Stage 5 stores on the draft" in stage
-    assert "cardAction confirm and cardDigest from that card" in stage
+    assert "cardAction save and previewFingerprint from that card" in stage
     assert "If the stage is in saved, or current is a later stage, do not show that card." in stage
     import json
 
@@ -113,9 +113,9 @@ def test_server_instructions_offer_the_typed_fallback():
 
 def test_typed_ok_saves_a_waiting_card(workspace):
     seq = open_sequence()
-    draft = essay_stage(seq, "1", "draft", LOOK)
+    draft = essay_stage(seq, "1", "preview", LOOK)
     assert draft["stored"] is False
-    spoken = essay_stage(seq, "1", "confirm", "ok")
+    spoken = essay_stage(seq, "1", "save", "ok")
     assert spoken["ok"] is True, spoken
     assert spoken["stored"] is True
     assert load_pointer(seq)["saved"] == ["1"]
@@ -124,9 +124,9 @@ def test_typed_ok_saves_a_waiting_card(workspace):
 
 def test_typed_fallback_does_not_override_a_supplied_card_field(workspace):
     seq = open_sequence()
-    draft = essay_stage(seq, "1", "draft", LOOK)
+    draft = essay_stage(seq, "1", "preview", LOOK)
     refused = essay_stage(
-        seq, "1", "confirm", "yes", cardAction="not_yet", cardDigest=draft["digest"]
+        seq, "1", "save", "yes", cardAction="not_yet", previewFingerprint=draft["digest"]
     )
     assert refused["ok"] is False
     assert load_pointer(seq)["saved"] == []

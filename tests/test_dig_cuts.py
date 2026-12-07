@@ -159,18 +159,18 @@ def test_ac1_leading_transition_is_not_the_author(workspace):
         ),
         [yulius, shiu],
     )
-    essay_research_summary(seq, TOPIC, "draft", [yulius, shiu])
+    essay_research_summary(seq, TOPIC, "preview", [yulius, shiu])
     essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [yulius, shiu],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    passed = essay_pack_validate(seq, gathered, "draft")
+    passed = essay_pack_validate(seq, gathered, "preview")
     assert passed["ok"] is True, passed
-    assert passed.get("refused") != "invent-forbid"
-    assert "invent-forbid" not in _codes(passed["blockers"])
+    assert passed.get("refused") != "not-in-sources"
+    assert "not-in-sources" not in _codes(passed["blockers"])
 
     unknown = _cited_pack(
         seq,
@@ -182,8 +182,8 @@ def test_ac1_leading_transition_is_not_the_author(workspace):
         ),
         [yulius, shiu],
     )
-    flagged = essay_pack_validate(seq, unknown, "draft")
-    assert flagged.get("refused") != "invent-forbid"
+    flagged = essay_pack_validate(seq, unknown, "preview")
+    assert flagged.get("refused") != "not-in-sources"
     assert "patel, 2019" not in (flagged.get("reason") or "")
     assert "similarly" not in json.dumps(flagged).casefold()
 
@@ -213,12 +213,16 @@ def test_ac2_sibling_cite_sites_share_citation_tokens(workspace):
         [{"heading": "Analysis", "body": probe}],
         [yulius],
     )
-    essay_research_summary(seq, TOPIC, "draft", [yulius])
+    essay_research_summary(seq, TOPIC, "preview", [yulius])
     essay_research_summary(
-        seq, TOPIC, "confirm", [yulius], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [yulius],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    flagged = essay_pack_validate(seq, body, "draft")
-    assert flagged.get("refused") != "invent-forbid"
+    flagged = essay_pack_validate(seq, body, "preview")
+    assert flagged.get("refused") != "not-in-sources"
     assert "patel, 2019" not in (flagged.get("reason") or "")
 
 
@@ -292,11 +296,15 @@ def test_ac4_stage6_to_stage10_word_journey_smoke(workspace, monkeypatch):
         ),
         [yulius],
     )
-    essay_research_summary(seq, TOPIC, "draft", [yulius])
+    essay_research_summary(seq, TOPIC, "preview", [yulius])
     essay_research_summary(
-        seq, TOPIC, "confirm", [yulius], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [yulius],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    validated = essay_pack_validate(seq, gathered, "draft")
+    validated = essay_pack_validate(seq, gathered, "preview")
     assert validated["ok"] is True, validated
 
     saved_yulius = dict(yulius, short_id="S1")
@@ -339,7 +347,7 @@ def test_ac4_stage6_to_stage10_word_journey_smoke(workspace, monkeypatch):
     assert "refs_from" not in log_text
     assert "pack_path" not in log_text
 
-    handoff_dir = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output"
+    handoff_dir = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output"
     handoff_dir.mkdir(parents=True, exist_ok=True)
     (handoff_dir / "annotation.docx").write_bytes(b"ann-bytes")
     code = first_run_main(["--copy-to-mac", str(handoff_dir)])
@@ -385,7 +393,7 @@ def test_ac5_build_covered_cursor_and_grok_build(workspace):
         assert name not in cursor_src
         assert name not in build_src
     assert "build_deliverable_handoff" in inspect.getsource(first_run_main)
-    assert HANDLERS["essay.pack.validate"].__name__ == "essay_pack_validate"
+    assert HANDLERS["essay.draft.validate"].__name__ == "essay_pack_validate"
     for stage in ("6", "10"):
         cursor_settings = cursor_stage_launch(stage)["settings"]
         build_settings = stage_launch(stage)["settings"]

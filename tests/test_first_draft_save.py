@@ -192,13 +192,13 @@ def _confirm(monkeypatch, *, words: str | None = None) -> tuple[str, dict, dict]
     seq = open_sequence()
     if words:
         confirm_download_words(seq, words)
-    draft = essay_dig(seq, "okavango delta", "draft")
+    draft = essay_dig(seq, "okavango delta", "preview")
     assert draft["ok"] is True, draft
     saved = essay_dig(
         seq,
         "okavango delta",
-        "confirm",
-        cardDigest=card_digest_for(seq, "essay.dig"),
+        "save",
+        previewFingerprint=card_digest_for(seq, "essay.search"),
     )
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True, saved
@@ -211,14 +211,14 @@ def _by_doi(rows: list[dict]) -> dict[str, dict]:
 
 def _research(seq: str, raw: dict, monkeypatch) -> dict:
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "off")
-    draft = essay_research_summary(seq, TOPIC, "draft", [raw])
+    draft = essay_research_summary(seq, TOPIC, "preview", [raw])
     assert draft["ok"] is True, draft
     saved = essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [raw],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert saved["ok"] is True, saved
     assert saved["stored"] is True, saved
@@ -231,11 +231,11 @@ def _walk(seq: str, stop: str, looks: dict[str, str] | None = None) -> None:
     chosen = looks or {}
     for stage in STAGE_ORDER:
         look = chosen.get(stage) or f"Saved from the brief. This sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
         if stage == "4a":
             plant_gathered_source(seq)
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, saved
         if stage == stop:
             return
@@ -300,7 +300,7 @@ def test_lookup_fields_stay_when_a_full_pdf_is_kept(workspace, monkeypatch):
     assert blank["doi"] == BLANK_DOI
     assert "author" not in blank
     assert DECOY not in json.dumps(blank)
-    card = json.loads((work_dir(seq) / "dig-card.json").read_text(encoding="utf-8"))
+    card = json.loads((work_dir(seq) / "search-results.json").read_text(encoding="utf-8"))
     _lookup_row(_by_doi(card["pdf_files"])[CHAPTER_DOI])
     chapter = rows[CHAPTER_DOI]
     read = (workspace / chapter["locator"]).read_bytes()
@@ -344,7 +344,7 @@ def test_lookup_fields_stay_when_a_full_pdf_is_kept(workspace, monkeypatch):
     refused_author_year = essay_stage(
         seq,
         "5",
-        "draft",
+        "preview",
         f"{CHAPTER_SENTENCE} This essay keeps {CHAPTER_TITLE} and {BLANK_TITLE}.",
     )
     assert refused_author_year["ok"] is False, refused_author_year
@@ -353,7 +353,7 @@ def test_lookup_fields_stay_when_a_full_pdf_is_kept(workspace, monkeypatch):
     draft = essay_stage(
         seq,
         "5",
-        "draft",
+        "preview",
         f"{marker_sentence} This essay keeps {CHAPTER_TITLE} and {BLANK_TITLE}.",
     )
     assert draft["ok"] is True, draft
@@ -405,7 +405,7 @@ def test_an_unreadable_first_draft_is_not_saved(workspace):
     seq = open_sequence()
     _walk(seq, "4b")
     _plant_brief(seq)
-    held = essay_stage(seq, "5", "draft", broken)
+    held = essay_stage(seq, "5", "preview", broken)
     assert held["ok"] is False, held
     assert held["stored"] is False
     assert held["advanced"] is False
@@ -419,7 +419,7 @@ def test_an_unreadable_first_draft_is_not_saved(workspace):
     assert FIRST_DRAFT_READY not in str(held.get("next") or "")
     assert _note_look(seq, "5") in (None, "")
     assert not _first_draft_word(seq).is_file()
-    bare = essay_stage(seq, "5", "draft", stripped)
+    bare = essay_stage(seq, "5", "preview", stripped)
     assert bare["ok"] is False, bare
     assert bare["stored"] is False
     assert bare["advanced"] is False
@@ -452,7 +452,7 @@ def test_a_first_draft_word_file_follows_the_saved_text(workspace):
     _walk(seq, "4b")
     _plant_brief(seq)
     broken = BROKEN.read_text(encoding="utf-8")
-    held = essay_stage(seq, "5", "draft", broken)
+    held = essay_stage(seq, "5", "preview", broken)
     assert held["stored"] is False
     assert not _first_draft_word(seq).is_file()
     assert workspace is not None
@@ -488,10 +488,10 @@ def test_both_shells_share_the_first_draft_save():
     assert LOOKUP_RULE in shared
     assert READABLE_RULE in shared
     assert WORD_RULE in shared
-    assert cursor_shell()["handlers"]["essay.dig"] is essay_dig
+    assert cursor_shell()["handlers"]["essay.search"] is essay_dig
     assert cursor_shell()["handlers"]["essay.stage"] is essay_stage
     office = _shared_office()
-    assert office["handlers"]["essay.dig"] is essay_dig
+    assert office["handlers"]["essay.search"] is essay_dig
     assert office["handlers"]["essay.stage"] is essay_stage
     assert researcher.essay_dig is essay_dig
 

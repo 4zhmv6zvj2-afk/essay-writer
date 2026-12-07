@@ -103,13 +103,13 @@ def test_ac1_opened_word_does_not_fail_a_looser_invented_band(workspace):
     held = essay_gates(seq, pack, body=_words(2500))
     assert _gate(held, "word-band")["passed"] is True
     assert "already exceeds this invented band" in _gate(held, "word-band")["reason"]
-    checked = essay_pack_validate(seq, pack, "draft")
+    checked = essay_pack_validate(seq, pack, "preview")
     assert "word-count" not in _codes(checked["blockers"])
     assert any(
         item["code"] == "word-count" and "already exceeds this invented band" in item["reason"]
         for item in checked["notes"]
     )
-    reviewed = essay_review(seq, "9", "PASS", "draft")
+    reviewed = essay_review(seq, "9", "PASS", "preview")
     assert reviewed["ok"] is True, reviewed
     assert reviewed.get("refused") != "engagement"
     offices = cursor_gate(seq, _words(2500), INVENTED, counter="words")
@@ -145,7 +145,7 @@ def test_ac1_opened_word_does_not_fail_a_looser_invented_band(workspace):
     assert _gate(stated_only, "word-band")["passed"] is False
     over = QUESTION + " " + _words(2000)
     _docx(stated, [over])
-    refused = essay_review(stated, "9", "PASS", "draft")
+    refused = essay_review(stated, "9", "PASS", "preview")
     assert refused["ok"] is False
     assert refused["refused"] == "engagement"
     assert refused["engagement"]["word_band"]["counted"] > 880
@@ -193,7 +193,7 @@ def test_ac1_opened_word_does_not_fail_a_looser_invented_band(workspace):
             "conclusion": "open",
             "sections": draft_sections,
         },
-        "draft",
+        "preview",
     )
     assert diary_check.get("refused") != "assignment-gate"
     assert "section-budget" not in _codes(diary_check["blockers"])
@@ -207,7 +207,7 @@ def test_ac2_no_baseline_keeps_word_band_and_brief_gates(workspace):
     open_gate = essay_gates(seq, pack, body=_words(2500))
     assert _gate(open_gate, "word-band")["passed"] is False
     assert "1800" in _gate(open_gate, "word-band")["reason"]
-    checked = essay_pack_validate(seq, pack, "draft")
+    checked = essay_pack_validate(seq, pack, "preview")
     assert "word-count" in _codes(checked["blockers"])
     absent = rewrite_vs_opened_word(seq, _words(2500), INVENTED, counter="words")
     assert absent["baseline"] is False
@@ -277,9 +277,9 @@ def test_ac3_invent_forbid_and_confirm_hard_gates_stay(workspace):
             }
         ],
     }
-    blocked = essay_pack_validate(seq, invented, "draft")
+    blocked = essay_pack_validate(seq, invented, "preview")
     assert blocked["ok"] is False
-    assert blocked["refused"] == "invent-forbid"
+    assert blocked["refused"] == "not-in-sources"
 
     study = open_sequence(STUDY)
     _docx(study, [_words(2500)])

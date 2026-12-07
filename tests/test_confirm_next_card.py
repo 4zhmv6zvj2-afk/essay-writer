@@ -31,9 +31,9 @@ REPO = Path(__file__).resolve().parents[1]
 BOT = REPO / "docs" / "templates" / "bot.md"
 WORKFLOW = REPO / "docs" / "workflow.md"
 OPEN_CARD = (
-    "Post a Confirm only when its cardDigest matches the door's latest result "
+    "Post a Confirm only when its previewFingerprint matches the tool's latest result "
     "for the current open sequence. "
-    "Refuse a closed pack, a wrong sequence, and inventing the next stage."
+    "Refuse a closed draft, a wrong sequence, and inventing the next stage."
 )
 DIARY = """
 Assignment title: Individual reflective diary
@@ -77,10 +77,10 @@ def _card(body: dict, stage: str, essay_id: str) -> None:
     assert card["kind"] == "confirm"
     assert card["stage"] == stage
     assert card["essay_id"] == essay_id
-    assert body["cardAction"] == "confirm"
-    assert body["cardDigest"] == card["digest"]
-    assert len(body["cardDigest"]) == 64
-    assert body.get("digest") != body["cardDigest"]
+    assert body["cardAction"] == "save"
+    assert body["previewFingerprint"] == card["digest"]
+    assert len(body["previewFingerprint"]) == 64
+    assert body.get("digest") != body["previewFingerprint"]
 
 
 def _close(seq: str) -> str:
@@ -120,14 +120,14 @@ def _save_stage1(module: str = "MOD1004AA") -> tuple[str, str, dict]:
     _brief(module, REPORT, SCHEME)
     seq = open_sequence(module)
     look = _own(seq)
-    draft = _live(essay_id=seq, stage="1", confirmPhase="draft", look=look)
+    draft = _live(essay_id=seq, stage="1", step="preview", look=look)
     assert draft["ok"] is True, draft
     saved = _live(
         essay_id=seq,
         stage="1",
-        confirmPhase="confirm",
-        cardAction="confirm",
-        cardDigest=draft["cardDigest"],
+        step="save",
+        cardAction="save",
+        previewFingerprint=draft["previewFingerprint"],
     )
     assert saved["stored"] is True, saved
     return seq, look, saved
@@ -142,7 +142,7 @@ def _refused(body: dict) -> None:
     assert body["stored"] is False
     assert body.get("card") is None
     assert body.get("cardAction") is None
-    assert body.get("cardDigest") is None
+    assert body.get("previewFingerprint") is None
 
 
 def test_confirm_names_the_next_stage_and_does_not_mint_its_card(workspace):
@@ -157,7 +157,7 @@ def test_confirm_names_the_next_stage_and_does_not_mint_its_card(workspace):
     assert CARD_SENTENCE not in saved["next"]
     assert saved.get("card") is None
     assert saved.get("cardAction") is None
-    assert saved.get("cardDigest") is None
+    assert saved.get("previewFingerprint") is None
     pointer = load_pointer(seq)
     assert "1" in pointer["saved"]
     assert pointer["current"] == "2"
@@ -176,7 +176,7 @@ def test_confirm_names_the_next_stage_and_does_not_mint_its_card(workspace):
 def test_confirm_without_a_new_draft_does_not_advance(workspace):
     """essay-u1-a2: confirming the next stage with no new draft does not store it."""
     seq, _look, _saved = _save_stage1()
-    pressed = _live(essay_id=seq, stage="2", confirmPhase="confirm")
+    pressed = _live(essay_id=seq, stage="2", step="save")
     assert pressed.get("stored") is not True
     pointer = load_pointer(seq)
     assert pointer["current"] == "2"
@@ -192,28 +192,28 @@ def test_guidance_only_draft_writes_no_look(workspace):
     A later real note is left byte for byte when the empty look is sent again.
     """
     seq, look, _saved = _save_stage1()
-    empty = _live(essay_id=seq, stage="2", confirmPhase="draft")
+    empty = _live(essay_id=seq, stage="2", step="preview")
     _refused(empty)
     pointer = load_pointer(seq)
     assert pointer["waiting_stage"] is None
     assert pointer["waiting_digest"] is None
     note = work_dir(seq) / "tracking" / "2.md"
     assert not note.is_file()
-    pressed = _live(essay_id=seq, stage="2", confirmPhase="confirm")
+    pressed = _live(essay_id=seq, stage="2", step="save")
     assert pressed.get("stored") is not True
-    again = _live(essay_id=seq, stage="2", confirmPhase="confirm", look="")
+    again = _live(essay_id=seq, stage="2", step="save", look="")
     assert again.get("stored") is not True
     assert not note.is_file()
     assert "2" not in load_pointer(seq)["saved"]
     real = _live(
         essay_id=seq,
         stage="2",
-        confirmPhase="draft",
+        step="preview",
         look="The corridor needs a second reading.",
     )
     assert real["ok"] is True, real
     before = note.read_bytes()
-    repeat = _live(essay_id=seq, stage="2", confirmPhase="draft")
+    repeat = _live(essay_id=seq, stage="2", step="preview")
     _refused(repeat)
     assert note.read_bytes() == before
     text = note.read_text(encoding="utf-8")
@@ -241,9 +241,9 @@ def test_guidance_blocks_and_the_previous_look_are_refused(workspace):
     )
     note = work_dir(seq) / "tracking" / "2.md"
     for look in looks:
-        drafted = _live(essay_id=seq, stage="2", confirmPhase="draft", look=look)
+        drafted = _live(essay_id=seq, stage="2", step="preview", look=look)
         _refused(drafted)
-        confirmed = _live(essay_id=seq, stage="2", confirmPhase="confirm", look=look)
+        confirmed = _live(essay_id=seq, stage="2", step="save", look=look)
         _refused(confirmed)
         assert not note.is_file()
         assert "2" not in load_pointer(seq)["saved"]
@@ -258,17 +258,17 @@ def test_a_student_sentence_returns_a_card_and_confirm_clears_waiting(workspace)
     """
     seq, _look, _saved = _save_stage1()
     sentence = "The corridor needs a second reading."
-    draft = _live(essay_id=seq, stage="2", confirmPhase="draft", look=sentence)
+    draft = _live(essay_id=seq, stage="2", step="preview", look=sentence)
     assert draft["ok"] is True, draft
     assert draft["card"]["stage"] == "2"
-    assert draft["cardAction"] == "confirm"
-    assert draft["cardDigest"]
+    assert draft["cardAction"] == "save"
+    assert draft["previewFingerprint"]
     saved = _live(
         essay_id=seq,
         stage="2",
-        confirmPhase="confirm",
-        cardAction="confirm",
-        cardDigest=draft["cardDigest"],
+        step="save",
+        cardAction="save",
+        previewFingerprint=draft["previewFingerprint"],
     )
     assert saved["stored"] is True, saved
     assert saved.get("card") is None
@@ -278,15 +278,15 @@ def test_a_student_sentence_returns_a_card_and_confirm_clears_waiting(workspace)
     assert pointer["waiting_stage"] is None
     assert pointer["waiting_digest"] is None
     short = open_sequence("RPT1008AA")
-    brief = _live(essay_id=short, stage="1", confirmPhase="draft", look="Pass.")
+    brief = _live(essay_id=short, stage="1", step="preview", look="Pass.")
     assert brief["ok"] is True, brief
     assert brief["card"]["stage"] == "1"
     kept = _live(
         essay_id=short,
         stage="1",
-        confirmPhase="confirm",
-        cardAction="confirm",
-        cardDigest=brief["cardDigest"],
+        step="save",
+        cardAction="save",
+        previewFingerprint=brief["previewFingerprint"],
     )
     assert kept["stored"] is True, kept
     assert "Pass." in (work_dir(short) / "tracking" / "1.md").read_text(encoding="utf-8")
@@ -315,7 +315,7 @@ def test_stage1_rule_refuses_a_basics_only_reply(workspace):
     basics = _live(
         essay_id=seq,
         stage="1",
-        confirmPhase="draft",
+        step="preview",
         look="\n".join(basics_pass_lines(seq)),
     )
     _refused(basics)
@@ -351,14 +351,14 @@ def test_stage5_still_stores_a_look_the_predicate_would_refuse(workspace):
     basics = "\n".join(basics_pass_lines(seq))
     assert look_is_confirmable(seq, "5", None, basics) is False
     path.write_text(json.dumps(planted), encoding="utf-8")
-    stored = _live(essay_id=seq, stage="5", confirmPhase="draft", look=basics)
+    stored = _live(essay_id=seq, stage="5", step="preview", look=basics)
     assert stored["ok"] is True, stored
     assert stored["stored"] is True
     assert stored.get("refused") != "guidance-only"
     assert load_pointer(seq)["current"] == "6"
     assert "5" in load_pointer(seq)["saved"]
     path.write_text(json.dumps(planted), encoding="utf-8")
-    empty = _live(essay_id=seq, stage="5", confirmPhase="draft", look="")
+    empty = _live(essay_id=seq, stage="5", step="preview", look="")
     assert empty["stored"] is True, empty
     assert empty.get("refused") != "guidance-only"
     assert load_pointer(seq)["current"] == "6"
@@ -394,39 +394,39 @@ def test_ac2_closed_or_wrong_sequence_does_not_mint_a_card(workspace):
     closed = open_sequence("RPT5001AA")
     closed_digest = _close(closed)
     opened = open_sequence("RPT5001AA")
-    draft = essay_stage(opened, "1", "draft", "The open sequence starts at stage 1.")
+    draft = essay_stage(opened, "1", "preview", "The open sequence starts at stage 1.")
     assert draft["ok"] is True, draft
     assert draft["card"]["essay_id"] == opened
 
     for stage in ("10", "9", "1"):
-        for digest in (closed_digest, draft["cardDigest"]):
+        for digest in (closed_digest, draft["previewFingerprint"]):
             body = _live(
                 essay_id=closed,
                 stage=stage,
-                confirmPhase="confirm",
-                cardAction="confirm",
-                cardDigest=digest,
+                step="save",
+                cardAction="save",
+                previewFingerprint=digest,
             )
             assert body.get("stored") is not True
             assert body.get("card") is None
             assert body.get("cardAction") is None
-            assert body.get("cardDigest") is None
+            assert body.get("previewFingerprint") is None
     assert load_pointer(closed)["closed"] is True
     assert load_pointer(closed)["current"] == "10"
 
     foreign = _live(
         essay_id=opened,
         stage="1",
-        confirmPhase="confirm",
-        cardAction="confirm",
-        cardDigest=closed_digest,
+        step="save",
+        cardAction="save",
+        previewFingerprint=closed_digest,
     )
     assert foreign.get("stored") is not True
     assert load_pointer(opened)["current"] == "1"
     assert "1" not in load_pointer(opened)["saved"]
     card = foreign.get("card") or {}
     assert card.get("essay_id") != closed
-    assert foreign.get("cardDigest") != closed_digest
+    assert foreign.get("previewFingerprint") != closed_digest
     assert load_pointer(closed)["closed"] is True
 
 
@@ -436,11 +436,11 @@ def test_ac3_briefing_posts_only_the_open_sequence_card():
     workflow = WORKFLOW.read_text(encoding="utf-8")
     assert OPEN_CARD in STAGE_CONFIRM_EACH
     for text in (INSTRUCTIONS, bot, workflow):
-        assert "Essay Bot may only show the Confirm card the door returned" in text
+        assert "Essay Bot may only show the Confirm card the tool returned" in text
         assert "does not pick the next stage itself" in text
         assert OPEN_CARD in text
         assert "current open sequence" in text
-        assert "closed pack" in text
+        assert "closed draft" in text
         assert "wrong sequence" in text
         assert "inventing the next stage" in text
 
@@ -466,11 +466,9 @@ STAGE1_NEXT = "Start Stage 1 — Analyse the task in this chat."
 
 
 def _confirm_new_sequence(module: str, parent: str | None = None) -> dict:
-    draft = mount_handler("essay.sequence.new")(module=module, confirmPhase="draft", parent=parent)
+    draft = mount_handler("essay.version.new")(module=module, step="preview", parent=parent)
     assert draft["ok"] is True, draft
-    opened = mount_handler("essay.sequence.new")(
-        module=module, confirmPhase="confirm", parent=parent
-    )
+    opened = mount_handler("essay.version.new")(module=module, step="save", parent=parent)
     assert opened["ok"] is True, opened
     return opened
 
@@ -487,7 +485,7 @@ def _stage1_saved_next(body: dict) -> None:
     assert "Stage 1" in body["next"]
     assert body.get("card") is None
     assert body.get("cardAction") is None
-    assert body.get("cardDigest") is None
+    assert body.get("previewFingerprint") is None
     pointer = load_pointer(child_id)
     assert pointer["current"] == "1"
     assert pointer["saved"] == []
@@ -525,23 +523,23 @@ def test_copied_child_parent_look_is_guidance_only(workspace):
     _brief(module, REPORT, SCHEME)
     parent = open_sequence(module)
     parent_look = "\n".join(basics_pass_lines(parent)) + "\nParent stage one look."
-    draft = _live(essay_id=parent, stage="1", confirmPhase="draft", look=parent_look)
+    draft = _live(essay_id=parent, stage="1", step="preview", look=parent_look)
     assert draft["ok"] is True, draft
     saved = _live(
         essay_id=parent,
         stage="1",
-        confirmPhase="confirm",
-        cardAction="confirm",
-        cardDigest=draft["cardDigest"],
+        step="save",
+        cardAction="save",
+        previewFingerprint=draft["previewFingerprint"],
     )
     assert saved["stored"] is True, saved
     assert cached_approved_look(parent) == parent_look
     child = _confirm_new_sequence(module, parent)["sequence_id"]
     assert load_pointer(child)["saved"] == []
     assert cached_approved_look(child) == parent_look
-    drafted = _live(essay_id=child, stage="1", confirmPhase="draft", look=parent_look)
+    drafted = _live(essay_id=child, stage="1", step="preview", look=parent_look)
     _refused(drafted)
-    confirmed = _live(essay_id=child, stage="1", confirmPhase="confirm", look=parent_look)
+    confirmed = _live(essay_id=child, stage="1", step="save", look=parent_look)
     _refused(confirmed)
     note = work_dir(child) / "tracking" / "1.md"
     assert not note.is_file()

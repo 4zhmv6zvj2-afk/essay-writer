@@ -293,7 +293,7 @@ def test_matched_lookup_stores_doi_and_lists_crossref(workspace, monkeypatch):
     payload = source()
     payload["title"] = FIXTURE_TITLE
     payload["quote"] = "The Strait handles a large share of flows."
-    draft = essay_research_summary(seq, TOPIC, "draft", [payload])
+    draft = essay_research_summary(seq, TOPIC, "preview", [payload])
     assert draft["ok"] is True
     assert draft["sources"][0]["doi"] == "10.5555/fixture-chokepoint"
     assert any(
@@ -301,11 +301,15 @@ def test_matched_lookup_stores_doi_and_lists_crossref(workspace, monkeypatch):
         for item in draft["resolvers_called"]
     )
     confirmed = essay_research_summary(
-        seq, TOPIC, "confirm", [payload], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [payload],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert confirmed["stored"] is True
     state = json.loads(
-        (workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "state.json").read_text(
+        (workspace / "Essay-writer" / ESSAY / "versions" / "1" / "state.json").read_text(
             encoding="utf-8"
         )
     )
@@ -320,7 +324,7 @@ def test_non_matching_title_leaves_doi_blank(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "fixture")
     write_upload(workspace)
     seq = open_sequence()
-    draft = essay_research_summary(seq, TOPIC, "draft", [source()])
+    draft = essay_research_summary(seq, TOPIC, "preview", [source()])
     assert draft["ok"] is True
     assert "doi" not in draft["sources"][0]
     assert any(item["name"] == "crossref" for item in draft["resolvers_called"])
@@ -329,8 +333,8 @@ def test_non_matching_title_leaves_doi_blank(workspace, monkeypatch):
 def test_typed_doi_without_gathered_locator_still_refused(workspace):
     seq = open_sequence()
     fake = {"doi": "10.5555/fixture-chokepoint", "title": "Anything"}
-    result = essay_research_summary(seq, TOPIC, "draft", [fake])
-    assert result["refused"] == "invent-forbid"
+    result = essay_research_summary(seq, TOPIC, "preview", [fake])
+    assert result["refused"] == "not-in-sources"
 
 
 def test_typed_doi_not_in_file_still_refused(workspace, monkeypatch):
@@ -339,8 +343,8 @@ def test_typed_doi_not_in_file_still_refused(workspace, monkeypatch):
     seq = open_sequence()
     bad = source()
     bad["doi"] = "10.5555/not-in-upload"
-    result = essay_research_summary(seq, TOPIC, "draft", [bad])
-    assert result["refused"] == "invent-forbid"
+    result = essay_research_summary(seq, TOPIC, "preview", [bad])
+    assert result["refused"] == "not-in-sources"
 
 
 def test_scopus_name_still_refused(workspace):
@@ -348,8 +352,8 @@ def test_scopus_name_still_refused(workspace):
     seq = open_sequence()
     bad = source()
     bad["resolver"] = "Scopus"
-    result = essay_research_summary(seq, TOPIC, "draft", [bad])
-    assert result["refused"] == "invent-forbid"
+    result = essay_research_summary(seq, TOPIC, "preview", [bad])
+    assert result["refused"] == "not-in-sources"
 
 
 def test_resolver_flip_keeps_the_draft_fields(workspace, monkeypatch):
@@ -361,18 +365,22 @@ def test_resolver_flip_keeps_the_draft_fields(workspace, monkeypatch):
     payload = source()
     payload["title"] = FIXTURE_TITLE
     payload["quote"] = "The Strait handles a large share of flows."
-    draft = essay_research_summary(seq, TOPIC, "draft", [payload])
+    draft = essay_research_summary(seq, TOPIC, "preview", [payload])
     assert draft["sources"][0]["doi"] == "10.5555/fixture-chokepoint"
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "off")
     confirmed = essay_research_summary(
-        seq, TOPIC, "confirm", [payload], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [payload],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert confirmed["stored"] is True
     assert confirmed.get("refused") is None
     assert "saved files changed" not in confirmed.get("reason", "")
     assert confirmed["sources"][0]["doi"] == "10.5555/fixture-chokepoint"
     state = json.loads(
-        (workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "state.json").read_text(
+        (workspace / "Essay-writer" / ESSAY / "versions" / "1" / "state.json").read_text(
             encoding="utf-8"
         )
     )

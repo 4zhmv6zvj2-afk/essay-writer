@@ -1,7 +1,7 @@
 """Local dig card. OpenAlex runs without a key. Consensus runs only when allowed.
 
 Draft writes nothing. It stores the card that was shown, including Unpaywall
-rows. Confirm writes that stored card to dig-card.json and dig-card.md.
+rows. Save writes that stored card to search-results.json and search-results.md.
 It does not call Unpaywall, OpenAlex, or Consensus again to decide whether
 confirm is allowed. Downloads use the open-access URLs already on that card.
 Look-up hits are copied from the response. Missing papers are omitted.
@@ -53,7 +53,7 @@ from essay_writer.setup import read_setup_secret
 from essay_writer.sources import LOOKUP, PDF_LOOKUP_FIELDS, field_is_known, field_value
 from essay_writer.student_voice import say
 
-TOOL = "essay.dig"
+TOOL = "essay.search"
 OPENALEX_URL = "https://api.openalex.org/works"
 CONSENSUS_URL = "https://api.consensus.app/v1/search"
 _OPERATOR = logging.getLogger("essay_writer.dig")
@@ -1067,7 +1067,7 @@ def _upload_count(essay_id: str) -> int:
 
 def _resume_cursor(essay_id: str, question: str) -> str | None:
     """The OpenAlex cursor saved when the page budget stopped the previous gather."""
-    path = work_dir(essay_id) / "dig-card.json"
+    path = work_dir(essay_id) / "search-results.json"
     if not path.is_file():
         return None
     try:
@@ -1305,7 +1305,7 @@ def _dig_lookup_body(card: dict[str, Any]) -> dict[str, Any]:
 
 def _dig_already_confirmed(essay_id: str, query: str, digest: str, card: dict[str, Any]) -> bool:
     """True when this query and this look-up card are already the file on disk."""
-    path = work_dir(essay_id) / "dig-card.json"
+    path = work_dir(essay_id) / "search-results.json"
     if not path.is_file():
         return False
     try:
@@ -1334,14 +1334,12 @@ def _stored_dig_card(record: dict[str, Any]) -> dict[str, Any] | None:
     return card
 
 
-def _dig_reply(
-    essay_id: str, query: str, confirmPhase: str, card: dict[str, Any]
-) -> dict[str, Any]:
+def _dig_reply(essay_id: str, query: str, step: str, card: dict[str, Any]) -> dict[str, Any]:
     body = {
         "ok": True,
         "essay_id": essay_id,
         "query": query,
-        "confirmPhase": confirmPhase,
+        "step": step,
         "wrote": False,
         "stored": False,
         "card": card,
@@ -1372,22 +1370,22 @@ def _dig_reply(
 def essay_dig(
     essay_id: str,
     query: str,
-    confirmPhase: str | None = None,
-    cardDigest: str | None = None,
+    step: str | None = None,
+    previewFingerprint: str | None = None,
     smallerQuestions: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Draft the local dig card. Confirm writes the card that was shown.
+    """Preview the local search results. Save writes the results that were shown.
 
-    The draft reply carries cardDigest. Confirm rebuilds it from the stored
-    card and refuses a confirm that does not send the same value.
+    The preview reply carries previewFingerprint. Save rebuilds it from the stored
+    results and refuses a save that does not send the same value.
     smallerQuestions is the list the shell asked for once, at most three
     ordinary-language questions. Omit it when that reply is missing.
-    The gather does not ask again. Confirm does not search again.
+    The gather does not ask again. Save does not search again.
     """
     id_error = sequence_write_error(essay_id)
     if id_error:
         return refuse("essay-id", id_error)
-    phase = phase_refusal(confirmPhase)
+    phase = phase_refusal(step)
     if phase:
         return phase
 
@@ -1401,16 +1399,16 @@ def essay_dig(
     if question:
         query = caller
     elif not caller:
-        return refuse("dig", "Name the dig query. An empty query does not invent papers.")
+        return refuse("search", "Name the search query. An empty query does not invent papers.")
     else:
         from essay_writer.model_contract import ContractRefusal, parse_confirmed_question
 
         missing = parse_confirmed_question(question, required=True)
         reason = missing.reason if isinstance(missing, ContractRefusal) else ASK_QUESTION
-        return refuse("dig", reason, stored=False, wrote=False)
+        return refuse("search", reason, stored=False, wrote=False)
     payload = {"essay_id": essay_id, "query": query}
     fingerprint = _dig_fingerprint(query)
-    if confirmPhase == DRAFT:
+    if step == DRAFT:
         from essay_writer.model_contract import ContractRefusal, parse_smaller_questions
 
         parsed_smaller = parse_smaller_questions(smallerQuestions, question)
@@ -1421,7 +1419,7 @@ def essay_dig(
                 "smaller-questions",
                 severity="info",
                 disposition="fallback",
-                tool="dig",
+                tool="search",
                 step="gather",
             )
             reply = None
@@ -1429,9 +1427,9 @@ def essay_dig(
             reply = list(parsed_smaller.questions)
         card = _build_floor_card(question, essay_id, reply)
         card["query"] = query
-        body = _dig_reply(essay_id, query, confirmPhase, card)
+        body = _dig_reply(essay_id, query, step, card)
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint, shown=card)
-        body["cardDigest"] = card_digest(payload, card)
+        body["previewFingerprint"] = card_digest(payload, card)
         body["next"] = say(
             "This source card is not on disk yet. Choose Confirm to keep this step. "
             "Only look-up hits are listed."
@@ -1447,18 +1445,18 @@ def essay_dig(
         TOOL,
         payload,
         fingerprint,
-        card_digest=cardDigest,
+        card_digest=previewFingerprint,
         require_card=True,
     )
     if ready.get("ok") is False:
-        ready["confirmPhase"] = CONFIRM
+        ready["step"] = CONFIRM
         return ready
     stored_card = _stored_dig_card(ready)
     if stored_card is None:
         return refuse(
-            "confirm",
+            "preview",
             NO_MATCHING_DRAFT,
-            confirmPhase=CONFIRM,
+            step=CONFIRM,
         )
     card = stored_card
     body = _dig_reply(essay_id, query, CONFIRM, card)
@@ -1467,8 +1465,8 @@ def essay_dig(
         body["stored"] = False
         body["noop"] = True
         body["digest"] = ready["digest"]
-        body["json"] = f"{essay_id}/dig-card.json"
-        body["markdown"] = f"{essay_id}/dig-card.md"
+        body["json"] = f"{essay_id}/search-results.json"
+        body["markdown"] = f"{essay_id}/search-results.md"
         return body
     candidates = _open_candidates(card)
     from essay_writer.download_shortlist import download_hold, rows_for_download
@@ -1517,14 +1515,14 @@ def essay_dig(
     folder.mkdir(parents=True, exist_ok=True)
     to_write = dict(card)
     to_write["digest"] = ready["digest"]
-    replace_text(folder / "dig-card.md", _card_markdown(query, essay_id, card))
+    replace_text(folder / "search-results.md", _card_markdown(query, essay_id, card))
     replace_text(
-        folder / "dig-card.json",
+        folder / "search-results.json",
         json.dumps(to_write, indent=2, ensure_ascii=False) + "\n",
     )
     body["wrote"] = True
     body["stored"] = True
-    body["json"] = f"{essay_id}/dig-card.json"
-    body["markdown"] = f"{essay_id}/dig-card.md"
+    body["json"] = f"{essay_id}/search-results.json"
+    body["markdown"] = f"{essay_id}/search-results.md"
     body["digest"] = ready["digest"]
     return body

@@ -161,7 +161,7 @@ def test_one_reader_loads_once_per_ask(case_id: str, workspace, monkeypatch) -> 
     text, seeded, opening = maybe_seed_basics_on_draft(
         seq,
         "1",
-        "draft",
+        "preview",
         "The corridor is the case.",
         minting=False,
     )
@@ -188,7 +188,7 @@ def test_one_reader_loads_once_per_ask(case_id: str, workspace, monkeypatch) -> 
         return real_open(essay_id)
 
     monkeypatch.setattr(grok_bot, "read_basics_opening", spy_open)
-    draft = essay_stage(seq, "1", "draft", "The corridor is the case.")
+    draft = essay_stage(seq, "1", "preview", "The corridor is the case.")
     assert draft["ok"] is True, draft
     assert owners == ["maybe_seed_basics_on_draft", "basics_pass_block"]
     assert loads == [QUESTION_B]
@@ -232,7 +232,7 @@ def test_draft_body_reuses_the_one_brief_read(case_id: str, workspace, monkeypat
     monkeypatch.setattr(grok_bot, "read_basics_opening", spy_open)
     monkeypatch.setattr("essay_writer.stage_run.look_is_confirmable", spy_look)
 
-    quiet = essay_stage(seq, "1", "draft", "\n".join(expected))
+    quiet = essay_stage(seq, "1", "preview", "\n".join(expected))
     assert quiet["refused"] == "guidance-only"
     assert owners == ["maybe_seed_basics_on_draft"]
     assert seen == [captured["lines"]]
@@ -241,7 +241,7 @@ def test_draft_body_reuses_the_one_brief_read(case_id: str, workspace, monkeypat
     owners.clear()
     captured.clear()
     seen.clear()
-    draft = essay_stage(seq, "1", "draft", "The corridor is the case.")
+    draft = essay_stage(seq, "1", "preview", "The corridor is the case.")
     assert draft["ok"] is True, draft
     assert draft.get("basics_seeded") is True
     assert owners.count("maybe_seed_basics_on_draft") == 1
@@ -288,7 +288,7 @@ def test_miss_collector_refuses_once_on_its_own_ask(case_id: str, workspace, mon
     pointer = {"current": "1"}
 
     file_only = "annotation.docx"
-    file_body, _gate = _collect_stage_misses(seq, "1", "draft", file_only, pointer, minting=False)
+    file_body, _gate = _collect_stage_misses(seq, "1", "preview", file_only, pointer, minting=False)
     assert file_body is not None
     assert refused_notes == [file_only]
     assert refused_notes[0] is file_only
@@ -297,7 +297,7 @@ def test_miss_collector_refuses_once_on_its_own_ask(case_id: str, workspace, mon
 
     refused_notes.clear()
     plain = "The corridor needs a longer plan."
-    plain_body, _gate = _collect_stage_misses(seq, "1", "draft", plain, pointer, minting=False)
+    plain_body, _gate = _collect_stage_misses(seq, "1", "preview", plain, pointer, minting=False)
     assert plain_body is not None
     assert refused_notes == [plain]
     assert refused_notes[0] is plain
@@ -306,7 +306,7 @@ def test_miss_collector_refuses_once_on_its_own_ask(case_id: str, workspace, mon
     refused_notes.clear()
     wording = "The smoke is not part of the plan."
     stage_three, _gate = _collect_stage_misses(
-        seq, "3", "draft", wording, {"current": "3"}, minting=False
+        seq, "3", "preview", wording, {"current": "3"}, minting=False
     )
     assert stage_three is not None
     assert refused_notes == [wording]
@@ -322,7 +322,7 @@ def test_miss_collector_refuses_once_on_its_own_ask(case_id: str, workspace, mon
 
     refused_notes.clear()
     named_file, _gate = _collect_stage_misses(
-        seq, "3", "draft", file_only, {"current": "3"}, minting=False
+        seq, "3", "preview", file_only, {"current": "3"}, minting=False
     )
     assert named_file is not None
     assert refused_notes == [file_only]
@@ -333,7 +333,7 @@ def test_miss_collector_refuses_once_on_its_own_ask(case_id: str, workspace, mon
 
     refused_notes.clear()
     stage_five, _gate = _collect_stage_misses(
-        seq, "5", "draft", file_only, {"current": "5"}, minting=False
+        seq, "5", "preview", file_only, {"current": "5"}, minting=False
     )
     assert refused_notes == []
     assert seed_calls == []
@@ -350,7 +350,7 @@ def test_miss_collector_refuses_once_on_its_own_ask(case_id: str, workspace, mon
         )
     )
     refused_notes.clear()
-    blocked = essay_stage(seq, "1", "draft", wrong)
+    blocked = essay_stage(seq, "1", "preview", wrong)
     assert blocked["ok"] is False
     assert blocked.get("basics_seeded") is not True
     assert refused_notes == [wrong]

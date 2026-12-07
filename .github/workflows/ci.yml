@@ -343,12 +343,12 @@ jobs:
           os.environ["ESSAY_WRITER_ROOT"] = str(root)
           os.environ["ESSAY_WRITER_RESOLVERS"] = "off"
           reset_status()
-          draft = essay_sequence_new("MOD1004AA", "draft")
+          draft = essay_sequence_new("MOD1004AA", "preview")
           assert draft.get("ok") is True, draft
-          opened = essay_sequence_new("MOD1004AA", "confirm")
+          opened = essay_sequence_new("MOD1004AA", "save")
           assert opened.get("ok") is True, opened
           seq = opened["sequence_id"]
-          body = essay_stage(seq, "1", "draft", "The corridor is the subject of this stage.")
+          body = essay_stage(seq, "1", "preview", "The corridor is the subject of this stage.")
           assert body.get("ok") is True, body
           print(
               "wheel smoke ok:",

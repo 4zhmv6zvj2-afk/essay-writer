@@ -78,7 +78,7 @@ def bot_share_document(servers: dict[str, Any]) -> dict[str, Any]:
         "mcpServers": servers,
         "delete": {
             "tool": "essay.project.delete",
-            "confirmPhase": ["draft", "confirm"],
+            "step": ["preview", "save"],
             "where": ["grokbot", "local", "both"],
             "localPaths": (
                 "where local needs each Word or zip path the student names. "

@@ -107,13 +107,13 @@ def _host_pack(seq: str, body: str, *, accepted: bool) -> dict:
 
 
 def _host_validate(seq: str, body: str, *, accepted: bool) -> None:
-    """The host sends the pack through essay.pack.validate. The door does not set the flag."""
+    """The host sends the draft through essay.draft.validate. The tool does not set the flag."""
     write_upload(workspace_root(), ESSAY)
     pack = _host_pack(seq, body, accepted=accepted)
     pack["sources"] = [marker_source(ESSAY)]
-    drafted = essay_pack_validate(seq, pack, "draft")
+    drafted = essay_pack_validate(seq, pack, "preview")
     assert drafted.get("ok") is True, drafted
-    stored = essay_pack_validate(seq, pack, "confirm")
+    stored = essay_pack_validate(seq, pack, "save")
     assert stored.get("stored") is True, stored
     assert load_state(seq).get(_ACCEPTED) is not True
     assert load_state(seq).get("saved_pack") is None
@@ -123,7 +123,7 @@ def _host_validate_unstored(seq: str, body: str, *, accepted: bool) -> None:
     """The host sends the pack, and another gate keeps that validate from storing."""
     pack = _host_pack(seq, body, accepted=accepted)
     pack["sources"] = [marker_source(ESSAY)]
-    checked = essay_pack_validate(seq, pack, "draft")
+    checked = essay_pack_validate(seq, pack, "preview")
     assert checked.get("ok") is False, checked
     assert checked.get("stored") is not True, checked
     assert checked.get("refused") not in (None, "word-count"), checked
@@ -192,7 +192,7 @@ def _ready(
     assert _docx_names(seq) == ["annotation.docx", "download-list.docx"]
     assert not (work_dir(seq) / "output" / f"{seq}.docx").is_file()
     look = "\n".join(basics_pass_lines(seq)) + "\nThe final file is ready."
-    draft = essay_stage(seq, "10", "draft", look)
+    draft = essay_stage(seq, "10", "preview", look)
     assert draft["ok"] is True, draft
     card = draft["card"]
     assert card["deliver"] == "chat"
@@ -219,7 +219,7 @@ def test_ac1_unmounted_confirm_writes_the_essay_into_the_sequence(workspace, mon
     """No Documents folder: Confirm still delivers the sequence Word file without Mac mount."""
     seq, draft = _ready(monkeypatch, None)
     _plant_draft_word(seq)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
     assert saved["stored"] is True
@@ -256,7 +256,7 @@ def test_host_accepted_length_writes_the_unmounted_draft(workspace, monkeypatch)
     _host_validate(seq, look, accepted=False)
     _host_validate(seq, look, accepted=True)
     _plant_draft_word(seq)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
     assert saved["stored"] is True
@@ -279,7 +279,7 @@ def test_unstored_host_validate_still_writes_the_unmounted_draft(workspace, monk
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
     _host_validate_unstored(seq, look, accepted=True)
     _plant_draft_word(seq)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
     assert saved["stored"] is True
@@ -299,7 +299,7 @@ def test_unstored_validate_without_acceptance_still_blocks(workspace, monkeypatc
     look = _over_band()
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
     _host_validate_unstored(seq, look, accepted=False)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is False, saved
     assert saved["wrote"] is False
     assert saved["stored"] is False
@@ -370,13 +370,13 @@ def test_draft_reference_lines_write_when_the_citation_list_has_no_match(workspa
     checked = essay_pack_validate(
         seq,
         {**_host_pack(seq, look, accepted=True), "sources": [source(ESSAY)]},
-        "draft",
+        "preview",
     )
     assert checked["ok"] is False, checked
     assert checked["refused"] == "references-from-model"
     _host_validate_unstored(seq, _over_band(), accepted=True)
     _citation_list_without_the_draft_cite(seq)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is False, saved
     assert saved["wrote"] is False
     assert saved["stored"] is False
@@ -404,14 +404,14 @@ def test_draft_reference_lines_stay_when_the_withheld_record_lists_them(workspac
     checked = essay_pack_validate(
         seq,
         {**_host_pack(seq, look, accepted=True), "sources": [source(ESSAY)]},
-        "draft",
+        "preview",
     )
     assert checked["ok"] is False, checked
     assert checked["refused"] == "references-from-model"
     _host_validate_unstored(seq, _over_band(), accepted=True)
     _citation_list_without_the_draft_cite(seq)
     _withhold(seq, ["smith, 2020"])
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is False, saved
     assert saved["wrote"] is False
     assert saved["stored"] is False
@@ -430,7 +430,7 @@ def test_draft_reference_lines_are_printed_once(workspace, monkeypatch):
     _host_validate_unstored(seq, _over_band(), accepted=True)
     _citation_list_without_the_draft_cite(seq)
     _withhold(seq, ["smith, 2020"])
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is False, saved
     assert saved["wrote"] is False
     assert saved["stored"] is False
@@ -470,7 +470,7 @@ def test_unaccepted_in_band_count_includes_the_reference_lines(workspace, monkey
     assert count_words("\n".join(planted_refs), exclude_citations=False) == printed_words
     assert count_words("\n".join(planted_refs), exclude_citations=False) >= 15
     assert 1800 <= 1790 + printed_words <= 2200
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
     assert saved["stored"] is True
@@ -493,7 +493,7 @@ def test_unaccepted_over_band_count_includes_the_reference_lines(workspace, monk
     assert count_words(look.split("\n\nReferences\n", 1)[0], exclude_citations=False) == 2195
     assert count_words(look, exclude_citations=False) == 2220
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is False, saved
     assert saved["wrote"] is False
     assert saved["stored"] is False
@@ -514,7 +514,7 @@ def test_text_after_the_reference_list_stays_in_the_word_file(workspace, monkeyp
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
     _host_validate_unstored(seq, _over_band(), accepted=True)
     _plant_draft_word(seq)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
     assert saved["stored"] is True
@@ -537,7 +537,7 @@ def test_draft_without_reference_lines_still_blocks_on_empty_references(workspac
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
     _host_validate_unstored(seq, look, accepted=True)
     _citation_list_without_the_draft_cite(seq)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is False, saved
     assert saved["wrote"] is False
     assert saved["stored"] is False
@@ -558,7 +558,7 @@ def test_unaccepted_length_still_blocks_the_unmounted_draft(workspace, monkeypat
     look = _over_band()
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
     _host_validate(seq, look, accepted=False)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is False, saved
     assert saved["wrote"] is False
     assert saved["stored"] is False
@@ -576,7 +576,7 @@ def test_ac2_mounted_documents_still_copies_the_final(workspace, monkeypatch, tm
     documents = tmp_path / "Documents"
     seq, draft = _ready(monkeypatch, documents)
     _plant_draft_word(seq)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
     assert saved["stored"] is True
