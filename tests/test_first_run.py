@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from essay_writer.first_run import (
-    attach_custom_mcp,
+    attach_build_mcp,
     copy_deliverable_to_mac,
     expose_writer_on_path,
     first_run_prompt,
@@ -20,7 +20,6 @@ from essay_writer.first_run import (
     mcp_template,
     package_root,
     resolve_build_config,
-    resolve_user_config,
 )
 from essay_writer.first_run import (
     main as first_run_main,
@@ -521,9 +520,9 @@ def test_failed_pip_does_not_attach(tmp_path):
 def test_attach_merges_essay_writer_and_optional_reviewer(tmp_path):
     project = tmp_path / "project"
     project.mkdir()
-    user = tmp_path / "mcp.json"
+    user = tmp_path / "config.toml"
     user.write_text(
-        json.dumps({"extra": True, "mcpServers": {"other": {"command": "other"}}}) + "\n",
+        '[mcp_servers.other]\ncommand = "other"\nargs = []\n',
         encoding="utf-8",
     )
     enabled: list[str] = []
@@ -532,24 +531,26 @@ def test_attach_merges_essay_writer_and_optional_reviewer(tmp_path):
         enabled.append(name)
         return {"identifier": name, "enabled": True}
 
-    writer = attach_custom_mcp(project, reviewer=False, enable=enable, user_config=user)
+    writer = attach_build_mcp(project, reviewer=False, enable=enable, user_config=user)
     assert writer["ok"] is True
     assert writer["servers"] == ["essay-writer"]
     assert enabled == ["essay-writer"]
     assert writer["residual"]
-    project_config = json.loads((project / ".cursor" / "mcp.json").read_text(encoding="utf-8"))
-    assert project_config["mcpServers"]["essay-writer"]["args"] == []
-    assert "essay-reviewer" not in project_config["mcpServers"]
+    assert not (project / ".cursor" / "mcp.json").exists()
+    project_config = (project / ".grok" / "config.toml").read_text(encoding="utf-8")
+    assert "[mcp_servers.essay-writer]" in project_config
+    assert "args = []" in project_config
+    assert "essay-reviewer" not in project_config
 
     enabled.clear()
-    both = attach_custom_mcp(project, reviewer=True, enable=enable, user_config=user)
+    both = attach_build_mcp(project, reviewer=True, enable=enable, user_config=user)
     assert both["servers"] == ["essay-writer", "essay-reviewer"]
     assert enabled == ["essay-writer", "essay-reviewer"]
-    loaded = json.loads(user.read_text(encoding="utf-8"))
-    assert loaded["extra"] is True
-    assert loaded["mcpServers"]["other"]["command"] == "other"
-    assert loaded["mcpServers"]["essay-reviewer"]["args"] == ["--reviewer"]
-    assert loaded["mcpServers"]["essay-writer"]["command"] == mcp_launch_command()
+    loaded = user.read_text(encoding="utf-8")
+    assert "[mcp_servers.other]" in loaded
+    assert 'command = "other"' in loaded
+    assert 'args = ["--reviewer"]' in loaded
+    assert f'command = "{mcp_launch_command()}"' in loaded
 
 
 def test_copy_to_mac_takes_word_and_zip_only(tmp_path, monkeypatch):
@@ -773,15 +774,12 @@ def test_resolve_user_and_build_config_take_an_explicit_include_user_policy(tmp_
     monkeypatch.setattr(Path, "home", lambda: home)
     monkeypatch.delenv("GROK_HOME", raising=False)
 
-    assert resolve_user_config(include_user=False) is None
-    assert resolve_user_config() == home / ".cursor" / "mcp.json"
-    explicit = tmp_path / "explicit.json"
-    assert resolve_user_config(explicit, include_user=False) == explicit
-
     assert resolve_build_config() is None
     (home / ".grok").mkdir()
     assert resolve_build_config() == home / ".grok" / "config.toml"
     assert resolve_build_config(include_user=False) is None
+    explicit = tmp_path / "explicit.toml"
+    assert resolve_build_config(explicit, include_user=False) == explicit
 
     grok_home = tmp_path / "grok-home"
     grok_home.mkdir()

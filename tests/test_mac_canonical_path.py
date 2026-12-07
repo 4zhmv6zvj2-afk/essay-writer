@@ -18,7 +18,7 @@ from essay_writer.first_run import (
     visible_canonical_mac_handoff_dir,
 )
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.setup import CURSOR_SETUP_PROMPT, SETUP_PROMPT
+from essay_writer.setup import SETUP_PROMPT
 from essay_writer.stage_command import build_deliverable_handoff
 from essay_writer.stage_start import stage_host_launch
 
@@ -83,7 +83,7 @@ def test_ac3_four_way_card_still_required_for_setup():
     """AC3. Four-way Mac card stays on first-run and setup prompts (card still required)."""
     text = first_run_prompt()
     assert MAC_CARD in text or "OK, another folder, later, or skip" in text
-    for prompt in (text, SETUP_PROMPT, CURSOR_SETUP_PROMPT, FIRST_RUN_MAC_SPEECH):
+    for prompt in (text, SETUP_PROMPT, FIRST_RUN_MAC_SPEECH):
         assert "OK, another folder, later, or skip" in prompt
     assert "choose_mac_handoff" in FIRST_RUN_MAC_SPEECH
     for fn in (stage_host_launch,):
@@ -175,14 +175,6 @@ def test_ac7_attach_mcp_upgrade_path_self_checks_and_fo_card(tmp_path, monkeypat
     monkeypatch.setattr(
         "essay_writer.first_run_install.ensure_grok",
         lambda **kwargs: {"ok": True, "installed": False},
-    )
-    monkeypatch.setattr(
-        "essay_writer.first_run_host.attach_custom_mcp",
-        lambda root, **kwargs: {
-            "ok": True,
-            "servers": ["essay-writer"],
-            "reviewer": kwargs.get("reviewer"),
-        },
     )
     monkeypatch.setattr(
         "essay_writer.first_run_host.attach_build_mcp",

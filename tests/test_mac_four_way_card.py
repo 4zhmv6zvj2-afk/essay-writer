@@ -13,7 +13,7 @@ from essay_writer.first_run import (
     visible_canonical_mac_handoff_dir,
 )
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.setup import CURSOR_SETUP_PROMPT, SETUP_PROMPT
+from essay_writer.setup import SETUP_PROMPT
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_start import stage_host_launch
 
@@ -46,7 +46,7 @@ def test_first_run_shows_four_way_card():
     """AC1. FIRST-RUN shows OK / another / later / skip."""
     root_run, packaged_run = _prompt_copies("FIRST-RUN.txt")
     assert root_run == packaged_run == first_run_prompt()
-    for text in (root_run, SETUP_PROMPT, CURSOR_SETUP_PROMPT, FIRST_RUN_MAC_SPEECH):
+    for text in (root_run, SETUP_PROMPT, FIRST_RUN_MAC_SPEECH):
         assert MAC_FOUR_WAY_CARD in text
     assert "do not say the mac folder is ready" in root_run.casefold()
 

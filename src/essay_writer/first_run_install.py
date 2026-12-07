@@ -796,15 +796,10 @@ def install_uploaded_copy(
         expected_sha256=grok_sha256,
     )
     launch = first_run_host.mcp_launch_command()
-    mcp = (
-        first_run_host.attach_custom_mcp(
+    build_mcp = (
+        first_run_host.attach_build_mcp(
             root, reviewer=reviewer, include_user=include_user, enable=enable
         )
-        if attach
-        else None
-    )
-    build_mcp = (
-        first_run_host.attach_build_mcp(root, reviewer=reviewer, include_user=include_user)
         if attach
         else None
     )
@@ -870,7 +865,7 @@ def install_uploaded_copy(
         "prompt_present": prompt_present,
         "writer_command": launch,
         "grok_cli": grok_cli,
-        "mcp": mcp,
+        "mcp": build_mcp,
         "build_mcp": build_mcp,
         "health_check": health_check,
         "install_residual_id": "install-root",

@@ -25,7 +25,7 @@ from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.setup import SHELL_CURSOR, SHELL_GROK_BUILD
+from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import cursor_shell, front_office
 from essay_writer.specialists.grok_bot import front_office_call
 from essay_writer.stage_command import stage_launch
@@ -244,11 +244,9 @@ def test_build_covered_cursor_and_grok_build_share_the_kick_and_the_cover(monkey
         is front_office()["handlers"]["essay.version.new"]
     )
     assert "_commit_with_next_card" not in inspect.getsource(stage_launch)
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_CURSOR)
-    cursor = stage_host_launch("10")
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     grok = stage_host_launch("10")
-    assert cursor["settings"]["rules"] == grok["settings"]["rules"] == stage_settings("10")["rules"]
+    assert grok["settings"]["rules"] == stage_settings("10")["rules"]
     door = next(item for item in DOORS if item["tool"] == "essay.version.new")
     bot = (REPO / "docs" / "templates" / "bot.md").read_text(encoding="utf-8")
     workflow = (REPO / "docs" / "workflow.md").read_text(encoding="utf-8")

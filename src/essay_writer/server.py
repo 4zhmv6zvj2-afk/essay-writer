@@ -12,7 +12,6 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 
 from essay_writer import __version__
-from essay_writer import setup as essay_setup_mod
 from essay_writer.copy import essay_shelf_get, essay_shelf_put
 from essay_writer.debug_log import essay_debug_export, essay_debug_wipe, support_bundle, traced
 from essay_writer.files import essay_originals
@@ -33,7 +32,7 @@ from essay_writer.projects import (
 from essay_writer.prompt_loader import render_tokens, text
 from essay_writer.review import REVIEW_INSTRUCTIONS
 from essay_writer.revise import essay_revise
-from essay_writer.setup import essay_setup, mid_office, setup_prompt
+from essay_writer.setup import essay_setup, setup_prompt
 from essay_writer.specialists.researcher import (
     essay_dig,
     essay_research_full,
@@ -63,16 +62,6 @@ INSTRUCTIONS = (
     + stage_rules_briefing()
     + "\n\n"
     + seat_reading("write")
-)
-
-# These sentences name the file-work host that is actually in use.
-# Other "Grok Build" lines name the alternate product or the setup argument.
-# A blanket replace would tell a Cursor briefing to pass mid_office_shell for
-# Cursor, and would call Cursor the alternate host.
-_ACTIVE_HOST_LINES = (
-    "Grok Build does the file work and does not own the chat.",
-    "Grok Build writes these files for either file-work host",
-    "Grok Build does not own this chat.",
 )
 
 HANDLERS = {
@@ -153,17 +142,13 @@ def _mount(
 
 
 def house_instructions(text: str | None = None) -> str:
-    """Operator briefing. The mid-office name follows the persisted shell.
+    """Operator briefing. File work is Grok Build.
 
     Writer and reviewer both take this path. Student copy does not.
     """
     source = INSTRUCTIONS if text is None else text
-    office = mid_office()
-    if office != "Grok Build":
-        for line in _ACTIVE_HOST_LINES:
-            source = source.replace(line, line.replace("Grok Build", office))
     if text is None:
-        source = f"{source}\n\n{setup_prompt(essay_setup_mod.persisted_shell())}"
+        source = f"{source}\n\n{setup_prompt()}"
     elif text == REVIEW_INSTRUCTIONS:
         source = f"{source}\n\n{eqr_llm_note()}"
     return source

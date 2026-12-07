@@ -27,7 +27,7 @@ from essay_writer.build_status import (
 )
 from essay_writer.paths import work_dir
 from essay_writer.server import HANDLERS, INSTRUCTIONS
-from essay_writer.setup import SHELL_CURSOR, SHELL_GROK_BUILD
+from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import cursor_shell, front_office, front_office_call
 from essay_writer.stage7 import _QUESTIONS
 from essay_writer.stage_command import report_phase as build_report_phase
@@ -254,7 +254,7 @@ def test_press_with_card_saves_in_one_call(workspace, monkeypatch):
 
     assert cursor_shell()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_CURSOR)
+    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     assert (
         stage_host_launch("critical-review")["status"] == stage_launch("critical-review")["status"]
     )
@@ -315,10 +315,6 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
         assert launch_status(stage)
         assert stage_host_launch(stage)["status"] == launch_status(stage)
         assert stage_launch(stage)["status"] == launch_status(stage)
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_CURSOR)
-    cursor_launch = stage_host_launch("critical-review")
-    assert cursor_launch["command"][0] == "grok"
-    assert cursor_launch["status"] == launch_status("critical-review")
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     build_launch = stage_host_launch("critical-review")
     assert build_launch["command"][0] == "grok"

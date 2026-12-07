@@ -20,7 +20,7 @@ from essay_writer.brief_contract import remember_registration
 from essay_writer.debug_log import LOG_FILENAME, debug_log_path
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
-from essay_writer.setup import SHELL_CURSOR, SHELL_GROK_BUILD
+from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import cursor_shell, front_office, front_office_call
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stage_command import stage_launch
@@ -391,8 +391,10 @@ def test_build_covered_both_shells_share_the_write_and_the_log(workspace, monkey
     seq_final = seq_path.parent / f"{MODULE}-10" / f"{MODULE}-final.docx"
     assert seq_final.read_bytes() == before
     assert "note_call" in inspect.getsource(front_office_call)
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_CURSOR)
-    cursor = stage_host_launch("10")
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     grok = stage_launch("10")
-    assert cursor["settings"]["rules"] == grok["settings"]["rules"] == stage_settings("10")["rules"]
+    assert (
+        stage_host_launch("10")["settings"]["rules"]
+        == grok["settings"]["rules"]
+        == stage_settings("10")["rules"]
+    )

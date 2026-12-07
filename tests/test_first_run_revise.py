@@ -2,25 +2,23 @@
 
 import ast
 
+from essay_writer import first_run, first_run_host
 from essay_writer.first_run import (
     GROK_INSTALL_HASH_MISMATCH,
     GROK_INSTALL_NEEDS_CONSENT,
     GROK_INSTALL_NEEDS_HASH,
     GROK_INSTALL_SHA256_ENV,
     GROK_MANUAL_INSTALL,
-    enable_mcp_server,
+    enable_build_mcp,
     ensure_grok,
     first_run_prompt,
     install_uploaded_copy,
     package_root,
     write_bot_share,
 )
+from essay_writer.first_run import main as first_run_main
 from essay_writer.first_run_cli import _parse
-from essay_writer.setup import (
-    CURSOR_SETUP_PROMPT,
-    SHELL_CURSOR,
-    _file_work_report,
-)
+from essay_writer.setup import SETUP_PROMPT, _file_work_report
 from essay_writer.tools import DOORS
 
 LOGIN_CARD = (
@@ -146,24 +144,26 @@ def test_ac3_installer_runs_only_when_agent_is_absent(monkeypatch):
     assert mac["ran_install"] is False
     assert mac["reason"] == "mac-no-install"
 
-    monkeypatch.setattr("essay_writer.setup.cursor_cli_binary", lambda: "/opt/agent")
-    monkeypatch.setattr("essay_writer.setup.cursor_cli_version", lambda _path: None)
-    blocked = enable_mcp_server("essay-writer")
-    assert blocked["enabled"] is False
-    assert blocked["reason"] == "agent-version-missing"
+    for removed in ("attach_custom_mcp", "enable_mcp_server", "resolve_user_config"):
+        assert not hasattr(first_run, removed), removed
+        assert not hasattr(first_run_host, removed), removed
+    assert not hasattr(first_run_host, "MCP_RESIDUAL")
 
-    report = _file_work_report(SHELL_CURSOR, "cloud")
-    assert report["cursor_cli"]["ran_install"] is False
+    report = _file_work_report("cloud")
+    assert "cursor_cli" not in report
     assert report["grokbuild"]["ran_install"] is False
-    assert "https://x.ai/cli/unified/install.sh" in CURSOR_SETUP_PROMPT
-    assert "cursor-agent update --channel grok" in CURSOR_SETUP_PROMPT
-    assert "Never install grok on the Mac." in CURSOR_SETUP_PROMPT
-    assert "agent login" not in CURSOR_SETUP_PROMPT
-    assert "agent --version" not in CURSOR_SETUP_PROMPT
-    assert LOGIN_CARD in CURSOR_SETUP_PROMPT
-    assert HOST_HANDOFF in CURSOR_SETUP_PROMPT
-    assert "Wait for that yes before essay.setup confirm" in CURSOR_SETUP_PROMPT
-    assert OLD_LOGIN_WINDOW not in CURSOR_SETUP_PROMPT
+    assert "https://x.ai/cli/unified/install.sh" in SETUP_PROMPT
+    assert "cursor-agent update --channel grok" in SETUP_PROMPT
+    assert "Never install grok on the Mac." in SETUP_PROMPT
+    assert "agent login" not in SETUP_PROMPT
+    assert "agent status" not in SETUP_PROMPT
+    assert "agent --version" not in SETUP_PROMPT
+    assert "grok login" in SETUP_PROMPT
+    assert "grok whoami" in SETUP_PROMPT
+    assert LOGIN_CARD in SETUP_PROMPT
+    assert HOST_HANDOFF in SETUP_PROMPT
+    assert "Wait for that yes before essay.setup confirm" in SETUP_PROMPT
+    assert OLD_LOGIN_WINDOW not in SETUP_PROMPT
     setup = next(door["description"] for door in DOORS if door["tool"] == "essay.setup")
     assert "Do not install the Cursor CLI" not in setup
     assert "does not install grok" in setup
@@ -225,39 +225,80 @@ def test_ac3_install_uploaded_copy_uses_the_same_installer(tmp_path, monkeypatch
     assert again["grok_cli"]["ran_install"] is False
 
 
-def test_ac4_enable_uses_home_agent_off_path(monkeypatch, tmp_path):
-    """AC4. mcp enable uses ~/.local/bin/agent when that directory is off PATH."""
+def test_ac4_install_and_attach_write_grok_build_only_not_cursor_mcp(monkeypatch, tmp_path):
+    """AC4. Install and --attach-mcp write .grok/config.toml and grok mcp enable only."""
     home = tmp_path / "home"
-    agent = home / ".local" / "bin" / "agent"
-    agent.parent.mkdir(parents=True)
-    agent.write_text("#!/bin/sh\necho agent-test-version\n", encoding="utf-8")
-    agent.chmod(0o755)
-    monkeypatch.setenv("PATH", "/usr/bin:/bin")
-    monkeypatch.setattr("essay_writer.setup.shutil.which", lambda _name: None)
-    monkeypatch.setattr("essay_writer.setup.Path.home", lambda: home)
-    monkeypatch.setattr("essay_writer.setup.cursor_cli_version", lambda _path: "agent-test-version")
+    (home / ".cursor").mkdir(parents=True)
+    (home / ".grok").mkdir(parents=True)
+    monkeypatch.setattr("essay_writer.first_run_host.Path.home", lambda: home)
+    monkeypatch.delenv("GROK_HOME", raising=False)
+    monkeypatch.setattr("essay_writer.first_run_mac._on_mac", lambda: False)
+    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: "/opt/grok")
+    monkeypatch.setattr(
+        "essay_writer.setup.grokbuild_version", lambda _path: "grok 2.0.0 [unified]"
+    )
+
     ran: list[list[str]] = []
+
+    class Completed:
+        returncode = 0
+        stdout = ""
+        stderr = ""
 
     def fake_run(argv, **_kwargs):
         ran.append(list(argv))
-
-        class Completed:
-            returncode = 0
-            stdout = ""
-            stderr = ""
-
         return Completed()
 
+    monkeypatch.setattr(
+        "essay_writer.first_run_host.shutil.which",
+        lambda name: "/opt/grok" if name == "grok" else None,
+    )
     monkeypatch.setattr("essay_writer.first_run_host.subprocess.run", fake_run)
 
-    writer = enable_mcp_server("essay-writer")
-    reviewer = enable_mcp_server("essay-reviewer")
-    assert writer["enabled"] is True
-    assert writer["returncode"] == 0
-    assert reviewer["enabled"] is True
+    source = tmp_path / "tree"
+    source.mkdir()
+    (source / "pyproject.toml").write_text(
+        '[project]\nname = "essay-writer"\nversion = "0.1.0"\n', encoding="utf-8"
+    )
+    (source / "FIRST-RUN.txt").write_text("prompt", encoding="utf-8")
+    (source / "requirements-runtime.txt").write_text(
+        "mcp==2.3.0 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
+    )
+
+    installed = install_uploaded_copy(
+        source,
+        pip_runner=lambda _cmd, _cwd: {"returncode": 0, "stdout": "", "stderr": ""},
+        attach=True,
+        include_user=True,
+        path_exposer=lambda: None,
+        allow_grok_install=False,
+    )
+    assert installed["ok"] is True
+    assert not (source / ".cursor" / "mcp.json").exists()
+    assert not (home / ".cursor" / "mcp.json").exists()
+    assert (source / ".grok" / "config.toml").is_file()
+    assert (home / ".grok" / "config.toml").is_file()
     assert ran == [
-        [str(agent), "mcp", "enable", "essay-writer"],
-        [str(agent), "mcp", "enable", "essay-reviewer"],
+        ["/opt/grok", "mcp", "enable", "essay-writer"],
+        ["/opt/grok", "mcp", "enable", "essay-reviewer"],
+    ]
+
+    ran.clear()
+    monkeypatch.setattr("essay_writer.first_run_common.package_root", lambda: source)
+    monkeypatch.setattr(
+        "essay_writer.first_run_install.install_self_check",
+        lambda: {"ok": True, "tool": "essay.health"},
+    )
+    monkeypatch.setattr(
+        "essay_writer.first_run_mac.attach_friend_upgrade_fo_card",
+        lambda payload, **_kwargs: payload,
+    )
+    assert first_run_main(["--attach-mcp"]) == 0
+    assert not (source / ".cursor" / "mcp.json").exists()
+    assert not (home / ".cursor" / "mcp.json").exists()
+    assert ran == [
+        ["/opt/grok", "mcp", "enable", "essay-writer"],
+        ["/opt/grok", "mcp", "enable", "essay-reviewer"],
     ]
 
 
@@ -327,53 +368,7 @@ def test_login_consensus_and_mac_cards_are_in_first_run():
     assert "run grok whoami before essay.setup confirm" in first
 
 
-def test_enable_mcp_server_runs_the_real_branch_with_a_fake_runner():
-    """The real enable branch is exercised: binary lookup, version, argv, returncode."""
-    ran: list[list[str]] = []
-
-    class Completed:
-        returncode = 0
-        stdout = ""
-        stderr = ""
-
-    def runner(argv, **_kwargs):
-        ran.append(list(argv))
-        return Completed()
-
-    enabled = enable_mcp_server(
-        "essay-writer",
-        binary=lambda: "/opt/agent",
-        version=lambda _path: "agent 1.2.3",
-        runner=runner,
-    )
-    assert enabled == {"identifier": "essay-writer", "enabled": True, "returncode": 0}
-    assert ran == [["/opt/agent", "mcp", "enable", "essay-writer"]]
-
-    class Failed:
-        returncode = 1
-        stdout = ""
-        stderr = "no"
-
-    refused = enable_mcp_server(
-        "essay-reviewer",
-        binary=lambda: "/opt/agent",
-        version=lambda _path: "agent 1.2.3",
-        runner=lambda argv, **_kwargs: Failed(),
-    )
-    assert refused["enabled"] is False
-    assert refused["returncode"] == 1
-
-    assert enable_mcp_server("x", binary=lambda: None)["reason"] == "agent-cli-missing"
-    missing_version = enable_mcp_server(
-        "x", binary=lambda: "/opt/agent", version=lambda _path: None
-    )
-    assert missing_version["reason"] == "agent-version-missing"
-    assert missing_version["path"] == "/opt/agent"
-
-
 def test_enable_build_mcp_runs_the_real_branch_with_a_fake_which_and_runner():
-    from essay_writer.first_run import enable_build_mcp
-
     ran: list[list[str]] = []
 
     class Completed:
@@ -402,15 +397,10 @@ def test_enable_build_mcp_runs_the_real_branch_with_a_fake_which_and_runner():
     assert refused["returncode"] == 2
 
 
-def test_enable_mcp_server_reports_a_runner_failure():
+def test_enable_build_mcp_reports_a_runner_failure():
     def runner(_argv, **_kwargs):
-        raise OSError("agent is gone")
+        raise OSError("grok is gone")
 
-    result = enable_mcp_server(
-        "essay-writer",
-        binary=lambda: "/opt/agent",
-        version=lambda _path: "agent 1.2.3",
-        runner=runner,
-    )
+    result = enable_build_mcp("essay-writer", which=lambda _name: "/opt/grok", runner=runner)
     assert result["enabled"] is False
-    assert "agent is gone" in result["reason"]
+    assert "grok is gone" in result["reason"]

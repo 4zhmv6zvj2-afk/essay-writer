@@ -6,7 +6,7 @@ branch with a fake binary and a fake launcher. No CLI starts.
 
 from pathlib import Path
 
-from essay_writer.setup import cursor_cli_binary, grokbuild_binary
+from essay_writer.setup import grokbuild_binary
 from essay_writer.stage_command import spawn_grok
 
 _VALID_GROK = [
@@ -55,12 +55,6 @@ def _home_with_binary(monkeypatch, tmp_path: Path, rel: str) -> Path:
     binary.chmod(0o755)
     monkeypatch.setattr("essay_writer.setup.Path.home", lambda: home)
     return binary
-
-
-def test_cursor_cli_binary_finds_home_when_path_thin(monkeypatch, tmp_path):
-    _thin_path(monkeypatch)
-    agent = _home_with_binary(monkeypatch, tmp_path, ".local/bin/agent")
-    assert cursor_cli_binary() == str(agent)
 
 
 def test_grokbuild_binary_finds_home_when_path_thin(monkeypatch, tmp_path):

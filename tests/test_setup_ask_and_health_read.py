@@ -25,7 +25,7 @@ from essay_writer.first_run_install import install_self_check, install_uploaded_
 from essay_writer.health import essay_health, health_read
 from essay_writer.prompt_loader import raw, render_tokens, sections, text
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.setup import CURSOR_SETUP_PROMPT, SETUP_PROMPT
+from essay_writer.setup import SETUP_PROMPT
 
 REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "src" / "essay_writer"
@@ -71,9 +71,8 @@ def test_the_setup_ask_has_one_source_and_one_door(case_id: str) -> None:
     # host setup prompts point at it by token, so the ask has one source.
     operator = raw("install/operator.md")
     assert operator.count(SETUP_ASK) == 1
-    assert operator.count(SETUP_ASK_TOKEN) == 2
+    assert operator.count(SETUP_ASK_TOKEN) == 1
     assert text("install/operator.md", "setup_prompt").count(SETUP_ASK_TOKEN) == 1
-    assert text("install/operator.md", "cursor_setup_prompt").count(SETUP_ASK_TOKEN) == 1
     assert operator.count("## ordinary_setup") == 1
     assert render_tokens(SETUP_ASK_TOKEN) == block
 
@@ -86,7 +85,7 @@ def test_the_setup_ask_has_one_source_and_one_door(case_id: str) -> None:
     assert (REPO / "FIRST-RUN.txt").read_text(encoding="utf-8") == first_run
 
     # Every rendered copy says the same words, with no token left behind.
-    for rendered in (SETUP_PROMPT, CURSOR_SETUP_PROMPT, INSTRUCTIONS, first_run):
+    for rendered in (SETUP_PROMPT, INSTRUCTIONS, first_run):
         assert rendered.count(SETUP_ASK) == 1
         assert SETUP_ASK_TOKEN not in rendered
 
@@ -96,8 +95,7 @@ def test_the_setup_ask_has_one_source_and_one_door(case_id: str) -> None:
 
     setup_doors = [door for door in DOORS if door["tool"].split(".")[-1] == "setup"]
     assert [door["tool"] for door in setup_doors] == ["essay.setup"]
-    for prompt in (SETUP_PROMPT, CURSOR_SETUP_PROMPT):
-        assert prompt.count("essay.setup") >= 2
+    assert SETUP_PROMPT.count("essay.setup") >= 2
 
 
 @pytest.mark.parametrize(

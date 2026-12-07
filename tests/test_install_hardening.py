@@ -375,7 +375,6 @@ def test_pip_install_report_keeps_the_needs_consent_reason(monkeypatch, tmp_path
         "essay_writer.first_run_install._run_pip", lambda _cmd, _cwd: {"returncode": 0}
     )
     monkeypatch.setattr("essay_writer.first_run_host.expose_writer_on_path", lambda: None)
-    monkeypatch.setattr("essay_writer.first_run_host.attach_custom_mcp", lambda *a, **k: None)
     monkeypatch.setattr("essay_writer.first_run_host.attach_build_mcp", lambda *a, **k: None)
     monkeypatch.setattr(
         "essay_writer.first_run_install.install_self_check",

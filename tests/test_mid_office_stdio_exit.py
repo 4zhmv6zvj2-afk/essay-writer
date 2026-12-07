@@ -23,7 +23,7 @@ from essay_writer.build_status import (
     session_open,
     student_inbox,
 )
-from essay_writer.setup import SHELL_CURSOR, SHELL_GROK_BUILD
+from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.stage_start import start_stage_mid
 from essay_writer.tool_process import open_mid_child
 
@@ -50,10 +50,10 @@ def _write_script(path: Path, body: str) -> None:
 
 
 def _arm(monkeypatch, script: Path, stored_shell: str) -> None:
+    del stored_shell
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
-    persisted = SHELL_GROK_BUILD if stored_shell == "grok" else SHELL_CURSOR
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: persisted)
+    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: str(script))
 
 
@@ -86,7 +86,7 @@ def test_spawn_does_not_exit_on_closed_stdin(requires_pty, workspace, monkeypatc
     spawn_src = Path(open_mid_child.__code__.co_filename).read_text(encoding="utf-8")
     assert "stdin=subprocess.DEVNULL" not in spawn_src
     assert "stderr=subprocess.DEVNULL" not in spawn_src
-    for stored, shell_name in (("cursor", "Build"), ("grok", "Build")):
+    for stored, shell_name in (("grok", "Build"),):
         reset_status()
         marker = tmp_path / f"ac1-{stored}"
         script = tmp_path / f"ac1-{stored}.py"
@@ -135,7 +135,7 @@ def test_ml_events_record_exit_code(requires_pty, workspace, monkeypatch, tmp_pa
     """AC2. A child exit stores exit_code and a short stderr line on the shell row."""
     del workspace
     seq = open_sequence()
-    for stored, shell_name in (("cursor", "Build"), ("grok", "Build")):
+    for stored, shell_name in (("grok", "Build"),):
         reset_status()
         script = tmp_path / f"ac2-{stored}.py"
         _write_script(
@@ -164,7 +164,7 @@ def test_ac3_stage5_keeps_child_exit_after_draft_stores(
     """AC3. Storing the stage 5 draft closes the session and still logs the child exit."""
     del workspace
     seq = open_sequence()
-    for stored, shell_name in (("cursor", "Build"), ("grok", "Build")):
+    for stored, shell_name in (("grok", "Build"),):
         reset_status()
         release = tmp_path / f"ac3-go-{stored}"
         script = tmp_path / f"ac3-{stored}.py"

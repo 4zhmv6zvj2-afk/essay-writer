@@ -1,10 +1,10 @@
-"""Saved setup, file-work choice, and save-folder drives.
+"""Saved setup, legacy setup records, and save-folder drives.
 
 Confirm writes setup.json and setup.secrets.json beside the chosen app folder.
-A later dig and research load reads those files. A missing file-work choice
-stays Cursor. An unknown stored choice fails. ResearchDrive, BackupDrive, and
-ArchiveDrive are refused as save folders. An ordinary folder still saves.
-Student chat does not show those drive names.
+A later dig and research load reads those files. Missing or legacy
+mid_office_shell records stay Grok Build and are left untouched on disk.
+ResearchDrive, BackupDrive, and ArchiveDrive are refused as save folders. An
+ordinary folder still saves. Student chat does not show those drive names.
 """
 
 import json
@@ -21,7 +21,7 @@ from essay_writer.late_chain import completed_draft_chat
 from essay_writer.paths import student_chat_path
 from essay_writer.resolvers import enrich_sources, unpaywall_email
 from essay_writer.search import consensus_api_key, essay_dig
-from essay_writer.setup import UnknownMidOfficeShell, essay_setup, mid_office, persisted_shell
+from essay_writer.setup import essay_setup, mid_office, persisted_shell
 from essay_writer.stage_start import stage_host_launch
 from essay_writer.student_voice import say, speak
 from essay_writer.user_place import chat_place
@@ -259,11 +259,11 @@ def _shell_record(tmp_path: Path, monkeypatch, body: dict[str, object]) -> None:
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s1-ac4"])
 def test_setup_without_mid_office_shell_selects_cursor(case_id, tmp_path, monkeypatch):
-    """A setup record with no mid_office_shell still selects Cursor."""
+    """A setup record with no mid_office_shell uses Grok Build."""
     assert case_id == "ew-hunt-s1-ac4"
     _shell_record(tmp_path, monkeypatch, {"app_path": str(tmp_path / "app")})
-    assert persisted_shell() == "cursor"
-    assert mid_office() == "Cursor"
+    assert persisted_shell() == "grok_build"
+    assert mid_office() == "Grok Build"
     launch = stage_host_launch("1")
     assert launch["command"][0] == "grok"
     assert launch["command"][-1] == "--no-memory"
@@ -271,59 +271,39 @@ def test_setup_without_mid_office_shell_selects_cursor(case_id, tmp_path, monkey
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s1-ac5"])
 def test_known_cursor_and_grok_build_values_select_those_shells(case_id, tmp_path, monkeypatch):
-    """Known Cursor and Grok Build values still select those shells."""
+    """Legacy Cursor and Grok Build records both stay Grok Build and untouched on disk."""
     assert case_id == "ew-hunt-s1-ac5"
-    _shell_record(
-        tmp_path,
-        monkeypatch,
-        {"app_path": str(tmp_path / "app"), "mid_office_shell": "cursor"},
-    )
-    assert persisted_shell() == "cursor"
-    assert mid_office() == "Cursor"
-    cursor = stage_host_launch("1")
-    assert cursor["command"][0] == "grok"
-    assert cursor["command"][-1] == "--no-memory"
-
-    _shell_record(
-        tmp_path,
-        monkeypatch,
-        {"app_path": str(tmp_path / "app"), "mid_office_shell": "grok_build"},
-    )
-    assert persisted_shell() == "grok_build"
-    assert mid_office() == "Grok Build"
-    grok = stage_host_launch("1")
-    assert grok["command"][0] == "grok"
+    for raw in ("cursor", "grok_build"):
+        payload = {"app_path": str(tmp_path / "app"), "mid_office_shell": raw}
+        _shell_record(tmp_path, monkeypatch, payload)
+        record_file = tmp_path / "workspace" / "Essay-writer" / "setup.json"
+        before = record_file.read_text(encoding="utf-8")
+        assert persisted_shell() == "grok_build"
+        assert mid_office() == "Grok Build"
+        launch = stage_host_launch("1")
+        assert launch["command"][0] == "grok"
+        assert launch["command"][-1] == "--no-memory"
+        assert record_file.read_text(encoding="utf-8") == before
 
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s1-ac6"])
 def test_unknown_stored_shell_choice_fails_without_selecting_grok_build(
     case_id, tmp_path, monkeypatch
 ):
-    """An unknown or mistyped stored choice fails and does not select Grok Build."""
+    """Legacy unknown stored values stay untouched on disk and still use Grok Build."""
     assert case_id == "ew-hunt-s1-ac6"
-    calls: list[str] = []
-
-    def grok_launch(*_args, **_kwargs):
-        calls.append("grok")
-        return {"command": ["grok"]}
-
-    monkeypatch.setattr("essay_writer.stage_command.stage_launch", grok_launch)
     for raw in ("not-a-shell", "cursr", "Grok Buld"):
-        calls.clear()
         _shell_record(
             tmp_path,
             monkeypatch,
             {"app_path": str(tmp_path / "app"), "mid_office_shell": raw},
         )
-        with pytest.raises(UnknownMidOfficeShell) as caught:
-            persisted_shell()
-        assert "Cursor" in str(caught.value)
-        assert "Grok Build" in str(caught.value)
-        with pytest.raises(UnknownMidOfficeShell):
-            mid_office()
-        with pytest.raises(UnknownMidOfficeShell):
-            stage_host_launch("1")
-        assert calls == []
+        record_file = tmp_path / "workspace" / "Essay-writer" / "setup.json"
+        before = record_file.read_text(encoding="utf-8")
+        assert persisted_shell() == "grok_build"
+        assert mid_office() == "Grok Build"
+        assert stage_host_launch("1")["command"][0] == "grok"
+        assert record_file.read_text(encoding="utf-8") == before
 
 
 def _beside_app_shell(tmp_path: Path, monkeypatch, body: dict[str, object]) -> None:
@@ -352,35 +332,26 @@ def test_beside_app_grok_build_is_read_with_the_override_root(tmp_path, monkeypa
 
 
 def test_beside_app_unknown_shell_fails_with_the_override_root(tmp_path, monkeypatch):
-    """An unknown choice beside the app fails and does not select Cursor."""
-    calls: list[str] = []
-
-    def grok_launch(*_args, **_kwargs):
-        calls.append("grok")
-        return {"command": ["grok"]}
-
-    monkeypatch.setattr("essay_writer.stage_command.stage_launch", grok_launch)
-    for raw in ("not-a-shell", "cursr"):
-        calls.clear()
+    """A legacy unknown choice beside the app stays untouched and uses Grok Build."""
+    for raw in ("not-a-shell", "cursr", "cursor"):
         _beside_app_shell(
             tmp_path,
             monkeypatch,
             {"mid_office_shell": raw},
         )
-        with pytest.raises(UnknownMidOfficeShell):
-            persisted_shell()
-        with pytest.raises(UnknownMidOfficeShell):
-            mid_office()
-        with pytest.raises(UnknownMidOfficeShell):
-            stage_host_launch("1")
-        assert calls == []
+        record_file = tmp_path / "setup.json"
+        before = record_file.read_text(encoding="utf-8")
+        assert persisted_shell() == "grok_build"
+        assert mid_office() == "Grok Build"
+        assert stage_host_launch("1")["command"][0] == "grok"
+        assert record_file.read_text(encoding="utf-8") == before
 
 
 def test_beside_app_missing_shell_stays_cursor_with_the_override_root(tmp_path, monkeypatch):
-    """A missing file-work choice beside the app still selects Cursor."""
+    """A missing file-work choice beside the app uses Grok Build."""
     _beside_app_shell(tmp_path, monkeypatch, {})
-    assert persisted_shell() == "cursor"
-    assert mid_office() == "Cursor"
+    assert persisted_shell() == "grok_build"
+    assert mid_office() == "Grok Build"
     launch = stage_host_launch("1")
     assert launch["command"][0] == "grok"
     assert launch["command"][-1] == "--no-memory"

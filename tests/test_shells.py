@@ -152,11 +152,8 @@ def test_install_writes_both_configs_from_that_template(tmp_path):
     assert result["ok"] is True
     from essay_writer.first_run import mcp_launch_command
 
-    entry = mcp_entry()
     launch = mcp_launch_command()
-    cursor = json.loads((source / ".cursor" / "mcp.json").read_text(encoding="utf-8"))
-    assert cursor["mcpServers"]["essay-writer"]["command"] == launch
-    assert cursor["mcpServers"]["essay-writer"]["args"] == entry["args"]
+    assert not (source / ".cursor" / "mcp.json").exists()
     grok = (source / ".grok" / "config.toml").read_text(encoding="utf-8")
     assert f'command = "{launch}"' in grok
     assert "args = []" in grok

@@ -717,9 +717,26 @@ def test_one_grok_build_launch_and_review_notes(monkeypatch) -> None:
     for removed in ("cursor_model_id", "cursor_stage_launch", "spawn_agent"):
         assert not hasattr(stage_start, removed), removed
 
-    monkeypatch.setattr(setup, "persisted_shell", lambda: setup.SHELL_CURSOR)
+    for removed in (
+        "SHELL_CURSOR",
+        "UnknownMidOfficeShell",
+        "CURSOR_SETUP_PROMPT",
+        "parse_shell",
+        "resolve_setup_shell",
+    ):
+        assert not hasattr(setup, removed), removed
+    assert setup.persisted_shell() == setup.SHELL_GROK_BUILD
     expected = stage_command.stage_launch("annotated-bibliography")
     assert stage_start.stage_host_launch("annotated-bibliography")["command"] == expected["command"]
+    assert "not one of the two setup choices" not in (PACKAGE / "setup.py").read_text(
+        encoding="utf-8"
+    )
+    stage_start_source = (PACKAGE / "stage_start.py").read_text(encoding="utf-8")
+    assert "not one of the two setup choices" not in stage_start_source
+    assert "for any valid stored setup choice" not in stage_start_source
+    assert "not one of the two setup choices" not in (REPO / "docs" / "refusals.md").read_text(
+        encoding="utf-8"
+    )
     cmd = expected["command"]
     assert len(cmd) == 8
     assert cmd[0] == "grok"
