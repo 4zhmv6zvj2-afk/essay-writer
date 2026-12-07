@@ -5,7 +5,7 @@ from helpers import ESSAY, open_sequence, write_upload
 from essay_writer.files import essay_originals
 from essay_writer.instructions import seat_reading
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.stage_llm import UNTRUSTED_FENCE, stage_settings
+from essay_writer.stage_llm import UNTRUSTED_FENCE, stage_settings, stage_words
 from essay_writer.stage_run import essay_stage
 from essay_writer.tools import DOORS
 from essay_writer.writing_basics import STAGE_ORDER
@@ -33,7 +33,7 @@ def test_every_stage_rule_ends_with_the_untrusted_fence():
     for stage in STAGE_ORDER:
         for genre in (None, "essay", "report", "diary"):
             rules = stage_settings(stage, genre)["rules"]
-            assert rules.startswith(f"Rules for stage {stage} — "), (stage, genre)
+            assert rules.startswith(f"Rules for stage {stage_words(stage)} — "), (stage, genre)
             assert "Apply every line." in rules, (stage, genre)
             assert rules.endswith(FENCE), (stage, genre)
             assert "invent-forbid" not in (rules).casefold(), (stage, genre)
