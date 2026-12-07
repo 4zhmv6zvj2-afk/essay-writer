@@ -171,7 +171,7 @@ def test_draft_writes_the_tracking_note_and_confirm_advances(workspace):
     assert draft["source"] == "essay_writer.stage_llm.stage_settings"
     assert draft["stage_title"] == "Analyse the task"
     assert draft["confirm_line"] == (
-        "Confirm to save the final look and go to **Establish purpose and scope**."
+        "Confirm to save your sentence for this stage and go to **Establish purpose and scope**."
     )
     assert "Show this stage note" not in draft["next"]
     note = folder / "1.md"
@@ -349,7 +349,7 @@ def test_essay_sequence_keeps_the_thesis_label(workspace):
     assert brief_genre(seq) == "essay"
     draft = essay_stage(seq, "1", "preview", "The task is an essay.")
     assert draft["confirm_line"] == (
-        "Confirm to save the final look and go to **Establish a thesis**."
+        "Confirm to save your sentence for this stage and go to **Establish a thesis**."
     )
     saved = essay_stage(seq, "1", "save", "The task is an essay.", **picked(draft))
     assert saved.get("card") is None

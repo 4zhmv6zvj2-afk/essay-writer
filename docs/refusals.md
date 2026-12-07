@@ -114,8 +114,8 @@ The where column is a file name. The test owns the codes.
 | review | (built at the tool) | refuse | The reason sentence names the next step. | review.py |
 | review | The saved Word file could not be opened. Nothing was recorded. | refuse | The reason sentence names the next step. | review.py |
 | review | The finished Word file is saved and was not opened. Nothing was recorded. | refuse | The reason sentence names the next step. | review.py |
-| review | Stage 9 checks the opened Word file. Nothing was recorded. | refuse | The reason sentence names the next step. | review.py |
-| review | Stage 6 only checks whether the draft answers the assignment question. Nothing was recorded. | refuse | Ask the question check again. Nothing was recorded. | review.py |
+| review | References and citations checks the opened Word file. Nothing was recorded. | refuse | The reason sentence names the next step. | review.py |
+| review | Re-read and make changes only checks whether the draft answers the assignment question. Nothing was recorded. | refuse | Ask the question check again. Nothing was recorded. | review.py |
 | review | The opened Word file has no citations. Nothing was recorded. | refuse | The reason sentence names the next step. | review.py |
 | review | The saved draft is not intact. Ask me to show this step again. | refuse | The reason sentence names the next step. | review.py |
 | review | The saved first draft is not intact. Nothing was recorded. | refuse | The reason sentence names the next step. | review.py |

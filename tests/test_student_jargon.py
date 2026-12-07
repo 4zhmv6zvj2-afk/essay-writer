@@ -10,15 +10,19 @@ from helpers import ESSAY, open_sequence
 
 from essay_writer import (
     confirm,
+    draft_from_review,
+    paths,
     reference_line,
+    review,
     server,
     stage_llm,
     stage_notes,
+    stage_run,
     student_voice,
     tools,
     writing_basics,
 )
-from essay_writer.specialists.grok_bot import confirm_card
+from essay_writer.specialists.grok_bot import confirm_card, confirm_line
 from essay_writer.stage_run import essay_stage
 from essay_writer.student_voice import say
 
@@ -302,3 +306,82 @@ def test_human_stage_labels_use_titles_without_stage_id(workspace) -> None:
     assert "Analyse the task" in wrong_order["reason"]
     assert "Stage 1" not in wrong_order["reason"]
     assert "stage 2" not in wrong_order["reason"].casefold()
+
+
+def test_heard_lines_use_stage_titles_and_plain_sentence(workspace) -> None:
+    """Heard refusals use stage titles and Confirm lines say your sentence for this stage."""
+    retell_note = (
+        "This paper studies port congestion using vessel calls across one quarter. "
+        "It finds berth queues widen when tides shift and does not measure rail delays."
+    )
+    reviews = [{"paper_id": "src-1", "markdown": retell_note}]
+    retell_issues = draft_from_review.argument_blockers(
+        "MOD1004AA-1",
+        [{"heading": "Body", "body": retell_note}],
+        reviews,
+    )
+    assert retell_issues
+    assert retell_issues[0]["reason"].endswith(
+        "Write your first draft carries the report or essay argument. "
+        "The critical review notes stay source material."
+    )
+
+    notes_issues = draft_from_review.argument_blockers(
+        "MOD1004AA-1",
+        [
+            {
+                "heading": "Body",
+                "body": "Aim: review the corridor.\nMethod: one case.\nScope: ports.",
+            }
+        ],
+        reviews,
+    )
+    assert notes_issues
+    assert notes_issues[0]["reason"].endswith(
+        "Write your first draft answers the assignment. "
+        "The critical review notes stay source material."
+    )
+
+    fallback = stage_run._stage5_held(
+        {"current": "5", "saved": ["1", "2", "3", "annotated-bibliography", "critical-review"]},
+        {"reason": ""},
+        [],
+    )
+    assert (
+        stage_run._stage5_held(
+            {"current": "5", "saved": ["1", "2", "3", "annotated-bibliography", "critical-review"]},
+            {"reason": ""},
+            [{"code": "argument"}],
+        )["reason"]
+        == "Write your first draft carries the report or essay argument."
+    )
+    assert fallback["ok"] is False
+
+    seq = open_sequence()
+    stage9_miss = review.essay_review(seq, "9", "PASS", "preview")
+    assert stage9_miss["ok"] is False
+    assert (
+        stage9_miss["reason"]
+        == "References and citations checks the opened Word file. Nothing was recorded."
+    )
+
+    brief = paths.essay_dir(ESSAY) / "brief.md"
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text("Question: Why do ports congest?\n", encoding="utf-8")
+    stage6_miss = review.essay_review(
+        seq, "6", "PASS", "preview", constitution="Unrelated weather."
+    )
+    assert stage6_miss["ok"] is False
+    assert (
+        stage6_miss["reason"]
+        == "Re-read and make changes only checks whether the draft answers the assignment question. Nothing was recorded."
+    )
+
+    assert (
+        confirm_line("1", "essay")
+        == "Confirm to save your sentence for this stage and go to **Establish a thesis**."
+    )
+    assert (
+        confirm_line("10", None)
+        == "Confirm to save your sentence for this stage. The tool does not submit."
+    )

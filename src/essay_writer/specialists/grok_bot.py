@@ -322,8 +322,8 @@ def confirm_line(stage: str, genre: str | None, *, revisit: bool = False) -> str
     item = stage_settings(stage, genre)
     following = item["next_stage"]
     if following:
-        return f"Confirm to save the final look and go to **{item['next_stage_title']}**."
-    return "Confirm to save the final look. The tool does not submit."
+        return f"Confirm to save your sentence for this stage and go to **{item['next_stage_title']}**."
+    return "Confirm to save your sentence for this stage. The tool does not submit."
 
 
 class BasicsOpening(NamedTuple):
