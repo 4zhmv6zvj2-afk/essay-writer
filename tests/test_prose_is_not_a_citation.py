@@ -8,17 +8,17 @@ from pathlib import Path
 from docx import Document
 from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, source, write_upload
 
-import essay_writer.harvard_4a as harvard_4a
 import essay_writer.harvard_ref_check as harvard_ref_check
+import essay_writer.reference_line as ref_line_mod
 import essay_writer.review as review
 import essay_writer.revise as revise
 import essay_writer.specialists.reviewer as eqr
 import essay_writer.textutil as textutil
 import essay_writer.validate as validate
 from essay_writer.harvard import _field
-from essay_writer.harvard_4a import prose_issues
 from essay_writer.harvard_ref_check import compliance_misses, sources_the_file_accounts_for
 from essay_writer.paths import work_dir
+from essay_writer.reference_line import prose_issues
 from essay_writer.research import essay_research_summary
 from essay_writer.review import essay_review
 from essay_writer.revise import essay_revise
@@ -65,7 +65,7 @@ def test_decide_and_refuse_callers_do_not_call_prose_citation_reader():
         (validate, "_stand_back_noted"),
         (validate, "inspect_pack"),
         (revise, "essay_revise"),
-        (harvard_4a, "prose_issues"),
+        (ref_line_mod, "prose_issues"),
         (harvard_ref_check, "sources_the_file_accounts_for"),
         (harvard_ref_check, "compliance_misses"),
     )

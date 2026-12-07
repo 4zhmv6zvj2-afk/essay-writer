@@ -10,12 +10,12 @@ from docx import Document
 from helpers import CLARIFY_OPEN, ESSAY, TOPIC, card_digest_for, open_sequence, source, write_upload
 
 from essay_writer.essay_draft import write_papers_zip
-from essay_writer.harvard_4a import (
+from essay_writer.reference_line import (
+    ANNOTATION_PARTS,
     BOOK_SHAPE,
-    FOUR_A_PARTS,
     JOURNAL_SHAPE,
     WEB_SHAPE,
-    harvard_4a_line,
+    reference_line,
 )
 from essay_writer.research import essay_research_full, essay_research_summary
 from essay_writer.server import house_instructions
@@ -73,7 +73,7 @@ def _journal(**extra):
 
 def test_stage_prompt_bakes_the_harvard_line():
     lines = basics_lines("4a")
-    for part in FOUR_A_PARTS:
+    for part in ANNOTATION_PARTS:
         assert part in lines
     overlay = stage_settings("4a")["prompt_overlay"]
     assert JOURNAL_SHAPE in overlay
@@ -102,12 +102,12 @@ def test_stage_prompt_bakes_the_harvard_line():
     assert "Grok Build" in workflow and "Cursor" not in workflow
     assert "real PDFs only" in workflow or "real PDFs only" in workflow.casefold()
     helpers = (REPO / "docs" / "academic-writing-helpers.md").read_text(encoding="utf-8")
-    for part in FOUR_A_PARTS:
+    for part in ANNOTATION_PARTS:
         assert part in helpers
 
 
 def test_harvard_journal_line_omits_nothing_it_was_given():
-    assert harvard_4a_line(_journal()) == JOURNAL_LINE
+    assert reference_line(_journal()) == JOURNAL_LINE
 
 
 def test_delivery_briefing_covers_both_workplaces(monkeypatch):
@@ -127,7 +127,7 @@ def test_delivery_briefing_covers_both_workplaces(monkeypatch):
     assert "real PDFs only" in grok
     assert "critical-reviews.zip" in grok.casefold()
     assert "word file per paper" in grok.casefold()
-    for name in ("harvard_4a.py", "essay_draft.py"):
+    for name in ("reference_line.py", "essay_draft.py"):
         text = (REPO / "src" / "essay_writer" / name).read_text(encoding="utf-8")
         assert "mid_office" not in text
         assert "SHELL_CURSOR" not in text

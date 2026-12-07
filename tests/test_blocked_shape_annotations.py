@@ -11,12 +11,12 @@ from docx import Document
 from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, write_upload
 
 from essay_writer.essay_draft import ship_4a, write_annotation_docx
-from essay_writer.harvard_4a import (
+from essay_writer.reference_line import (
+    ANNOTATION_FORMAT,
+    ANNOTATION_PARTS,
     ANNOTATION_SENTENCES,
-    FOUR_A_FORMAT,
-    FOUR_A_PARTS,
-    harvard_4a_line,
-    harvard_4a_parts,
+    reference_line,
+    reference_parts,
 )
 from essay_writer.research import essay_research_summary
 from essay_writer.server import HANDLERS
@@ -98,11 +98,11 @@ def test_ac1_full_sentence_annotation_prose(workspace):
     assert "how it helps this assignment" in ANNOTATION_SENTENCES
     assert "gloss" in ANNOTATION_SENTENCES
     assert "Do not delete those words." in ANNOTATION_SENTENCES
-    assert "what the paper did" in FOUR_A_FORMAT
-    assert "Do not delete those words." in FOUR_A_FORMAT
+    assert "what the paper did" in ANNOTATION_FORMAT
+    assert "Do not delete those words." in ANNOTATION_FORMAT
     overlay = stage_settings("4a")["prompt_overlay"]
     assert ANNOTATION_SENTENCES in overlay
-    for part in FOUR_A_PARTS:
+    for part in ANNOTATION_PARTS:
         assert part in overlay
     assert "invent-forbid" not in (overlay).casefold()
     assert annotation_prose(GOOD) == GOOD
@@ -123,10 +123,10 @@ def test_ac1_full_sentence_annotation_prose(workspace):
 
 
 def test_ac2_citation_line_unchanged(workspace):
-    """Harvard Referencing via harvard_4a_parts. The sentences do not edit that line."""
+    """Harvard Referencing via reference_parts. The sentences do not edit that line."""
     source = _journal()
-    assert harvard_4a_line(source) == CITATION
-    parts = harvard_4a_parts(source)
+    assert reference_line(source) == CITATION
+    parts = reference_parts(source)
     assert "".join(piece for piece, _italic in parts).strip() == CITATION
     assert any(italic and piece == "Maritime Policy" for piece, italic in parts)
 
@@ -145,7 +145,7 @@ def test_ac2_citation_line_unchanged(workspace):
         paragraph for paragraph in document.paragraphs if "helps this assignment" in paragraph.text
     )
     assert CITATION not in body.text
-    assert harvard_4a_line(source) == CITATION
+    assert reference_line(source) == CITATION
 
 
 def test_ac3_no_stub_bibliography_refuses_fragments_and_cite_only(workspace):
@@ -211,7 +211,7 @@ def test_ac4_build_covered_shared_annotation_path():
     assert stage_launch("4a")["settings"]["rules"] == rules
     assert cursor_stage_launch("4a")["settings"]["rules"] == rules
     assert ANNOTATION_SENTENCES in rules
-    for part in FOUR_A_PARTS:
+    for part in ANNOTATION_PARTS:
         assert part in rules
     assert HANDLERS["essay.research.summary"] is essay_research_summary
     assert (

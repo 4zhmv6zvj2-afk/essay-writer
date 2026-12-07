@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from helpers import ESSAY, open_sequence
 
-from essay_writer import confirm, harvard_4a, server, student_voice, tools
+from essay_writer import confirm, reference_line, server, student_voice, tools
 from essay_writer.stage_run import essay_stage
 from essay_writer.student_voice import say
 
@@ -79,7 +79,7 @@ def test_ordinary_words_and_plain_sentences_are_not_refused_as_house_jargon(work
     """Ordinary words in student notes and plain prose checks are not refused as jargon."""
     assert not hasattr(student_voice, "student_surface_hits")
     assert not hasattr(student_voice, "STUDENT_SURFACE_BANS")
-    assert not hasattr(harvard_4a, "note_ban_words")
+    assert not hasattr(reference_line, "note_ban_words")
 
     expected_tools = {
         "essay.search",
@@ -130,7 +130,7 @@ def test_ordinary_words_and_plain_sentences_are_not_refused_as_house_jargon(work
     row = {"author": "Smith, A.", "year": "2020"}
     gathered = "The strait carries a steady share of corridor flows."
     assert (
-        harvard_4a.prose_issues(
+        reference_line.prose_issues(
             "src-1 annotation",
             row,
             gathered,
@@ -138,7 +138,7 @@ def test_ordinary_words_and_plain_sentences_are_not_refused_as_house_jargon(work
         )
         == []
     )
-    quote_issues = harvard_4a.prose_issues(
+    quote_issues = reference_line.prose_issues(
         "src-1 annotation", row, gathered, 'The paper claims "not in the file".'
     )
     assert any(item["code"] == "not-in-sources" for item in quote_issues)
@@ -155,7 +155,18 @@ def test_ordinary_words_and_plain_sentences_are_not_refused_as_house_jargon(work
     pkg_prefix = "essay_writer."
     for new_name in ("tools", "search", "stage_start", "referencing_guide", "essay_draft"):
         assert importlib.import_module(pkg_prefix + new_name) is not None
-    for old_name in ("doors", "dig", "cursor_office", "handbook", "research_packs"):
+    ref_mod = importlib.import_module(pkg_prefix + "reference_line")
+    for sym in ("reference_line", "reference_parts", "ANNOTATION_PARTS", "ANNOTATION_FORMAT"):
+        assert hasattr(ref_mod, sym)
+    legacy_mod = "harvard_" + "4a"
+    for old_sym in (
+        legacy_mod + "_line",
+        legacy_mod + "_parts",
+        "FOUR_" + "A_PARTS",
+        "FOUR_" + "A_FORMAT",
+    ):
+        assert not hasattr(ref_mod, old_sym)
+    for old_name in ("doors", "dig", "cursor_office", "handbook", "research_packs", legacy_mod):
         with pytest.raises(ModuleNotFoundError):
             importlib.import_module(pkg_prefix + old_name)
 

@@ -32,9 +32,9 @@ import pytest
 from helpers import open_sequence
 
 from essay_writer.citation_limits import apply_body_cites, carry_subject_gap
-from essay_writer.harvard_4a import harvard_4a_line, harvard_4a_parts, in_text_uses_et_al
 from essay_writer.min_sources import cap_for_words, rate_for_words
 from essay_writer.paths import essay_dir
+from essay_writer.reference_line import in_text_uses_et_al, reference_line, reference_parts
 from essay_writer.sources import (
     author_text,
     distinct_works,
@@ -456,8 +456,8 @@ def test_a_harvard_line_keeps_the_documented_pieces() -> None:
         }
 
     def holds(source: dict[str, str]) -> bool:
-        line = harvard_4a_line(source)
-        parts = harvard_4a_parts(source)
+        line = reference_line(source)
+        parts = reference_parts(source)
         if not line or line[-1] not in ".!?":
             return False
         author = source["author"]

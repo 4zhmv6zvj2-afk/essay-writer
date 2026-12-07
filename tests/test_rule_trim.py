@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import inspect
 
-from essay_writer.harvard_4a import ANNOTATION_SENTENCES, FOUR_A_FORMAT, FOUR_A_PARTS
 from essay_writer.prompt_loader import bullets
 from essay_writer.prompt_loader import sections as prompt_sections
+from essay_writer.reference_line import ANNOTATION_FORMAT, ANNOTATION_PARTS, ANNOTATION_SENTENCES
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_start import cursor_stage_launch
@@ -56,11 +56,11 @@ def test_case_1():
     assert essay_rules.count(CLOSER) == 1
     assert "road map of the main ideas" in "\n".join(essay)
     assert MARK_SCHEME_WORDS in ANNOTATION_SENTENCES
-    assert MARK_SCHEME_WORDS not in FOUR_A_FORMAT
-    assert "what the paper did" in FOUR_A_FORMAT
+    assert MARK_SCHEME_WORDS not in ANNOTATION_FORMAT
+    assert "what the paper did" in ANNOTATION_FORMAT
     overlay_4a = stage_settings("4a")["prompt_overlay"]
     assert overlay_4a.count(MARK_SCHEME_WORDS) == 1
-    for part in FOUR_A_PARTS:
+    for part in ANNOTATION_PARTS:
         assert part in overlay_4a
     stage8 = stage_settings("8")["rules"]
     assert stage8.count(CHATBOT) == 1

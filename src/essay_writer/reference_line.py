@@ -31,7 +31,7 @@ ANNOTATION_SENTENCES = (
     "Do not delete those words."
 )
 
-FOUR_A_PARTS = (
+ANNOTATION_PARTS = (
     "Harvard Referencing 4a format: the citation line stays exact, then the annotation sentences "
     "(what the paper did, what it found, and how it helps this assignment).",
     "Do not delete those words.",
@@ -41,7 +41,7 @@ FOUR_A_PARTS = (
     "Do not invent it.",
     "The full reference pass is stage 9.",
 )
-FOUR_A_FORMAT = " ".join(FOUR_A_PARTS)
+ANNOTATION_FORMAT = " ".join(ANNOTATION_PARTS)
 
 _QUOTED = re.compile(r'"([^"]+)"|“([^”]+)”')
 _PAGE = re.compile(r"\bpp?\.\s*([0-9]+(?:\s*[-–—]\s*[0-9]+)?)")
@@ -153,7 +153,7 @@ def _locator(doi: str | None, url: str | None, accessed: str | None, *, web: boo
     return ""
 
 
-def harvard_4a_parts(source: dict[str, Any]) -> list[tuple[str, bool]]:
+def reference_parts(source: dict[str, Any]) -> list[tuple[str, bool]]:
     """(text, italic) pieces. Article titles stay in single quotes. Journal, book, and web titles are italic."""
     author = _clean(source.get("author"))
     year = _clean(source.get("year"))
@@ -248,8 +248,8 @@ def _finish(parts: list[tuple[str, bool]]) -> list[tuple[str, bool]]:
     return parts
 
 
-def harvard_4a_line(source: dict[str, Any]) -> str:
-    return "".join(piece for piece, _italic in harvard_4a_parts(source)).strip()
+def reference_line(source: dict[str, Any]) -> str:
+    return "".join(piece for piece, _italic in reference_parts(source)).strip()
 
 
 def in_text_uses_et_al(author_count: int, brief: str = "") -> bool:
@@ -339,7 +339,7 @@ def _cite_only(text: str, source: dict[str, Any], line: str) -> bool:
 def _annotation_shape(label: str, source: dict[str, Any], prose: str) -> list[dict[str, str]]:
     """Refuse a fragment or a citation line. Do not score vocabulary."""
     text = " ".join(prose.split())
-    line = harvard_4a_line(source).strip()
+    line = reference_line(source).strip()
     remainder = text.replace(line, " ") if line and line in text else text
     remainder = _drop_in_text(remainder, source)
     if _real_sentences(remainder):

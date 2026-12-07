@@ -92,7 +92,6 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `gates.py`
 - `gathered_set.py`
 - `harvard.py`
-- `harvard_4a.py`
 - `harvard_ref_check.py`
 - `health.py`
 - `incident.py`
@@ -122,6 +121,7 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `python_bootstrap.py`
 - `quarantine.py`
 - `records.py`
+- `reference_line.py`
 - `referencing_guide.py`
 - `research.py`
 - `resolvers.py`

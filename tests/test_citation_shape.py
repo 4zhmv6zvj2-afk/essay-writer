@@ -7,8 +7,8 @@ from docx import Document
 from helpers import ESSAY, TOPIC, card_digest_for, open_sequence
 
 from essay_writer.cite_open import apply_opened_citation, compound_author, in_text_page_issues
-from essay_writer.harvard_4a import harvard_4a_line
 from essay_writer.not_in_sources import read_gathered_text
+from essay_writer.reference_line import reference_line as raw_reference_line
 from essay_writer.research import essay_research_summary
 from essay_writer.stage_llm import stage_settings
 from essay_writer.textutil import reference_line
@@ -302,7 +302,7 @@ def test_stage9_printer_emits_tutorial_lines(tmp_path):
     assert "doi" not in gap_line.casefold()
     assert "pp." not in gap_line
     assert "Available at" not in gap_line
-    numbered = harvard_4a_line({**missing, "article_number": "104567"})
+    numbered = raw_reference_line({**missing, "article_number": "104567"})
     assert "104567" in numbered
     assert "pp." not in numbered
     target = tmp_path / "stage9.docx"
@@ -531,9 +531,9 @@ def test_printer_does_not_repeat_an_edition_full_stop():
     line = reference_line(book)
     assert line == ("Smith, J. (2020) Port economics. 2nd edn. Bristol: Harbour Press.")
     assert ".." not in line
-    unauthorised = harvard_4a_line({**book, "edition": "2nd edn"})
+    unauthorised = raw_reference_line({**book, "edition": "2nd edn"})
     assert unauthorised == ("Smith, J. (2020) Port economics. 2nd edn. Bristol: Harbour Press.")
-    with_url = harvard_4a_line({**book, "doi": "10.1000/port."})
+    with_url = raw_reference_line({**book, "doi": "10.1000/port."})
     assert ".." not in with_url
 
 
@@ -570,7 +570,7 @@ def test_printer_writes_a_bare_ordinal_edition_as_edn():
         "Smith, J. (2020) Port economics. 2nd edn. Bristol: Harbour Press."
     )
     assert "2nd." not in reference_line(book).replace("2nd edn.", "")
-    assert "3rd edn." in harvard_4a_line({**book, "edition": "3RD"})
+    assert "3rd edn." in raw_reference_line({**book, "edition": "3RD"})
 
 
 def test_in_text_page_check_reads_a_joint_narrative_label(workspace):
@@ -655,7 +655,7 @@ def test_printer_does_not_repeat_a_volume_or_issue_label():
     assert line == ("Qin, Y. (2021) 'Stakeholder mapping', Journal of Practice, 12(3), pp. 2-9.")
     assert "vol." not in line
     assert "((" not in line
-    named = harvard_4a_line({**journal, "volume": "12", "issue": "no. 3"})
+    named = raw_reference_line({**journal, "volume": "12", "issue": "no. 3"})
     assert ", 12(3)," in named
-    supplement = harvard_4a_line({**journal, "volume": "12", "issue": "Suppl 1"})
+    supplement = raw_reference_line({**journal, "volume": "12", "issue": "Suppl 1"})
     assert ", 12(Suppl 1)," in supplement

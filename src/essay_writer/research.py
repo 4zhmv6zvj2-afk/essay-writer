@@ -19,10 +19,10 @@ from essay_writer.confirm import (
 from essay_writer.files import material_locators
 from essay_writer.fingerprint import digest, file_sha256
 from essay_writer.gathered_set import collapse_same_work, gathered_set_issues
-from essay_writer.harvard_4a import annotation_notes, review_markdowns
 from essay_writer.known_paths import guard_write_door
 from essay_writer.not_in_sources import check_claims, gather_sources, load_text_for
 from essay_writer.paths import local_pack_names, sequence_write_error, work_dir, workspace_root
+from essay_writer.reference_line import annotation_notes, review_markdowns
 from essay_writer.resolvers import enrich_sources, field_provenance, find_opposing_point
 from essay_writer.specialists.researcher import ship_4a, ship_4b
 from essay_writer.state import guard_damaged_records, load_state, save_state

@@ -14,7 +14,7 @@ from helpers import mac_handoff_sequence_dir, open_sequence, plant_gathered_sour
 from essay_writer import stage_command, stage_start
 from essay_writer.essay_draft import bibliography_sources, ship_4b
 from essay_writer.first_run import main as first_run_main
-from essay_writer.harvard_4a import harvard_4a_line
+from essay_writer.reference_line import reference_line
 from essay_writer.server import HANDLERS
 from essay_writer.server import main as server_main
 from essay_writer.shells import cursor_shell, front_office
@@ -121,7 +121,7 @@ def test_ac3_ship_4b_stubs_only_when_review_is_absent(workspace):
     assert not review.exists()
     delivered = ship_4b(seq, [SOURCE], None)
     text = review.read_text(encoding="utf-8")
-    line = harvard_4a_line(SOURCE)
+    line = reference_line(SOURCE)
     assert line in text
     assert "Critical note:" not in text
     assert "UNIQUE-KEEP-4B-REVIEW" not in text
