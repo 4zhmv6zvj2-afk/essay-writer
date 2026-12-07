@@ -169,7 +169,7 @@ def test_brief_genre_and_word_band_set_one_label_and_gates(workspace):
     prefix = "\n".join(basics_pass_lines(seq))
     stage_one = essay_stage(seq, "1", "preview", prefix + "\nThe task is a short public report.")
     assert stage_one["confirm_line"] == (
-        "Confirm to save the final look and go to **Establish purpose and scope**."
+        "Confirm to save your sentence for this stage and go to **Establish purpose and scope**."
     )
     assert "Essay: Establish a thesis" not in stage_one["confirm_line"]
     _save(seq, "1", prefix + "\nThe task is a short public report.")

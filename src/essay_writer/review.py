@@ -139,7 +139,7 @@ def essay_review(
         if opened.get("opened") is not True:
             return refuse(
                 "review",
-                "Stage 9 checks the opened Word file. Nothing was recorded.",
+                "References and citations checks the opened Word file. Nothing was recorded.",
                 next="Open the Word file, then ask for this check again.",
             )
         blocked_gate = opened_word_gate(
@@ -165,7 +165,7 @@ def essay_review(
         if not answers_assignment_question(essay_id, judged):
             return refuse(
                 "review",
-                "Stage 6 only checks whether the draft answers the assignment question. Nothing was recorded.",
+                "Re-read and make changes only checks whether the draft answers the assignment question. Nothing was recorded.",
                 next="Ask the question check again. Nothing was recorded.",
             )
     top_band = None

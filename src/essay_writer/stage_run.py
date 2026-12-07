@@ -2949,7 +2949,10 @@ def _stage5_held(
 
     if blockers:
         code = blockers[0].get("code") or "argument"
-        reason = blockers[0].get("reason") or "Stage 5 is the report or essay argument."
+        reason = (
+            blockers[0].get("reason")
+            or "Write your first draft carries the report or essay argument."
+        )
     else:
         code = "north-star"
         reason = gate.get("reason") or "The first draft does not pass the assignment check yet."

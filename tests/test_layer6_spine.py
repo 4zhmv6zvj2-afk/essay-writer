@@ -19,7 +19,10 @@ from essay_writer.stage_run import essay_stage as tracked
 def test_stage_door_is_the_track_export():
     assert tracked is HANDLERS["essay.stage"]
     assert gate_save.__module__ == "essay_writer.stage_list"
-    assert save_line("10", None) == "Confirm to save the final look. The tool does not submit."
+    assert (
+        save_line("10", None)
+        == "Confirm to save your sentence for this stage. The tool does not submit."
+    )
     assert stage_bibliography.__module__ == "essay_writer.stage_list"
 
 

@@ -16,9 +16,12 @@ from essay_writer.stage_list import advances_without_confirm, stage_uses_confirm
 
 def test_stage_save_speech_comes_from_grok_bot():
     assert confirm_line("1", None).startswith(
-        "Confirm to save the final look and go to **Establish the focus**"
+        "Confirm to save your sentence for this stage and go to **Establish the focus**"
     )
-    assert confirm_line("10", None) == "Confirm to save the final look. The tool does not submit."
+    assert (
+        confirm_line("10", None)
+        == "Confirm to save your sentence for this stage. The tool does not submit."
+    )
     assert front_office_call is grok_speak
     assert "This deletes only" in sequence_delete_speech("MOD1004AA-2", computer=False)
 

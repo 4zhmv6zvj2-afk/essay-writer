@@ -418,12 +418,14 @@ def argument_blockers(
                 if question_is_answered(body, question):
                     reason = (
                         f"{heading} pastes the note for {paper_id} as the draft. "
-                        "Stage 5 is the report or essay argument. The critical review notes stay source material."
+                        "Write your first draft carries the report or essay argument. "
+                        "The critical review notes stay source material."
                     )
                 else:
                     reason = (
                         f"{heading} only retells {paper_id} and does not answer the assignment question. "
-                        "Stage 5 is the report or essay argument. The critical review notes stay source material."
+                        "Write your first draft carries the report or essay argument. "
+                        "The critical review notes stay source material."
                     )
                 issues.append(_issue(ARGUMENT, reason))
                 continue
@@ -433,7 +435,8 @@ def argument_blockers(
                 _issue(
                     ARGUMENT,
                     f"{heading} is critical-review notes, not the report or essay argument. "
-                    "Stage 5 answers the assignment. The critical review notes stay source material.",
+                    "Write your first draft answers the assignment. "
+                    "The critical review notes stay source material.",
                 )
             )
     if not asked and notes_shaped(
@@ -447,7 +450,8 @@ def argument_blockers(
             _issue(
                 ARGUMENT,
                 "This draft is critical-review notes, not the report or essay argument. "
-                "Stage 5 answers the assignment. The critical review notes stay source material.",
+                "Write your first draft answers the assignment. "
+                "The critical review notes stay source material.",
             )
         )
     return issues
