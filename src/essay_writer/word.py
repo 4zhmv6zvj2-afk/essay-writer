@@ -1135,7 +1135,7 @@ def essay_pack_render_word(
         rewrite_first_draft_md(essay_id, target)
         body["draft_note_rewritten"] = True
     if stage == "7":
-        body["file_work"] = "cursor"
+        body["file_work"] = "grok_build"
     state = load_state(essay_id)
     state["word"][identity] = {
         "path": relative(target),

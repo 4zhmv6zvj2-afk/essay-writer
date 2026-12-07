@@ -24,8 +24,9 @@ from essay_writer.brief_contract import (
 from essay_writer.diary import diary_cover_lines, title_page_spec
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
+from essay_writer.server import HANDLERS
 from essay_writer.setup import SHELL_GROK_BUILD
-from essay_writer.shells import cursor_shell, front_office, front_office_call
+from essay_writer.shells import front_office, front_office_call
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
@@ -162,7 +163,8 @@ def test_registration_on_the_title_page_without_the_name(workspace, monkeypatch,
 
 def test_build_covered_cursor_and_grok_build_share_the_cover(monkeypatch):
     """Grok Build shares title_page_spec, the cover write, and word_contract."""
-    assert cursor_shell()["handlers"]["essay.stage"] is front_office()["handlers"]["essay.stage"]
+    assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
+    assert front_office()["entry"]["command"] == "essay-writer"
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     grok = stage_host_launch("10")
     assert grok["settings"]["rules"] == stage_settings("10")["rules"]

@@ -13,7 +13,6 @@ from essay_writer.search import essay_dig
 from essay_writer.server import HANDLERS, REVIEW_HANDLERS
 from essay_writer.shells import (
     bot_share_document,
-    cursor_shell,
     front_office,
     front_office_call,
 )
@@ -38,7 +37,6 @@ def test_four_roles_and_the_spine():
 
 def test_handlers_are_the_specialist_entries_and_the_original_functions():
     assert researcher_dig is essay_dig is HANDLERS["essay.search"]
-    assert cursor_shell()["handlers"]["essay.search"] is essay_dig
     assert front_office()["handlers"]["essay.search"] is essay_dig
     assert HANDLERS["essay.research.summary"] is essay_research_summary
     assert HANDLERS["essay.research.full"] is essay_research_full

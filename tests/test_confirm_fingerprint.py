@@ -26,7 +26,7 @@ from essay_writer.research import SUMMARY, essay_research_summary
 from essay_writer.search import TOOL as DIG_TOOL
 from essay_writer.search import essay_dig
 from essay_writer.server import HANDLERS
-from essay_writer.shells import cursor_shell, front_office
+from essay_writer.shells import front_office
 from essay_writer.specialists.researcher import essay_dig as researcher_dig
 from essay_writer.state import load_state
 from essay_writer.textutil import genre_from_brief_text
@@ -243,7 +243,6 @@ def test_ac4_essay_and_diary_use_the_same_essay_dig_handler(workspace, monkeypat
     assert "stage" not in source
     assert HANDLERS["essay.search"] is essay_dig
     assert researcher_dig is essay_dig
-    assert cursor_shell()["handlers"] is HANDLERS
     assert front_office()["handlers"] is HANDLERS
     assert [name for name in HANDLERS if name.endswith("search")] == ["essay.search"]
 
@@ -256,7 +255,6 @@ def test_ac4_essay_and_diary_use_the_same_essay_dig_handler(workspace, monkeypat
         return real(essay_id, query, step)
 
     monkeypatch.setitem(HANDLERS, "essay.search", wrapped)
-    assert cursor_shell()["handlers"]["essay.search"] is wrapped
     assert front_office()["handlers"]["essay.search"] is wrapped
     monkeypatch.setattr("essay_writer.search._get_json", lambda url, headers=None: {"results": []})
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
@@ -269,7 +267,7 @@ def test_ac4_essay_and_diary_use_the_same_essay_dig_handler(workspace, monkeypat
     assert genre_from_brief_text(ESSAY_BRIEF) == "essay"
     assert genre_from_brief_text(DIARY_BRIEF) == "diary"
 
-    cursor_shell()["handlers"]["essay.search"](essay_seq, "harbour lock", "preview")
+    front_office()["handlers"]["essay.search"](essay_seq, "harbour lock", "preview")
     front_office()["handlers"]["essay.search"](diary_seq, "harbour lock", "preview")
     assert seen == [
         (essay_seq, "harbour lock", "preview"),

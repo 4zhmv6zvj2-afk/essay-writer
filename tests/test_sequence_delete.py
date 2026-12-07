@@ -16,7 +16,7 @@ from essay_writer.paths import (
 )
 from essay_writer.projects import essay_project_delete, essay_sequence_new
 from essay_writer.server import HANDLERS
-from essay_writer.shells import cursor_shell, front_office, front_office_call
+from essay_writer.shells import front_office, front_office_call
 from essay_writer.specialists.grok_bot import sequence_delete_speech
 
 MODULE = "MOD1011AA"
@@ -121,7 +121,6 @@ def test_sequence_delete_refuses_the_wrong_id_and_a_local_only_where(workspace):
 def test_sequence_delete_is_the_same_delete_door(workspace):
     assert HANDLERS["essay.project.delete"] is essay_project_delete
     assert front_office()["handlers"]["essay.project.delete"] is essay_project_delete
-    assert cursor_shell()["handlers"]["essay.project.delete"] is essay_project_delete
     _two_sequences()
     spoken = front_office_call(
         "essay.project.delete",

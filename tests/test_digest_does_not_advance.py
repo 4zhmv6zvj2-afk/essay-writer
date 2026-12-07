@@ -15,7 +15,7 @@ from essay_writer.draft_from_review import argument_blockers, notes_shaped
 from essay_writer.late_chain import STAGE6_OPEN
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.server import HANDLERS
-from essay_writer.shells import cursor_shell, front_office
+from essay_writer.shells import front_office
 from essay_writer.specialists.grok_bot import basics_pass_lines, front_office_call
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_list import advances_without_confirm, stage_uses_confirm_card
@@ -314,7 +314,6 @@ def test_a_lost_pointer_does_not_store_stage5(workspace, monkeypatch):
 def test_ac5_build_covered_shares_handlers_and_stage_path():
     assert HANDLERS["essay.stage"] is essay_stage
     assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
-    assert cursor_shell()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     item = stage_settings("5")
     build = stage_launch("5")
     host = stage_host_launch("5")

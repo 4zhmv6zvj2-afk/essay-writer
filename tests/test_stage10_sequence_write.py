@@ -21,7 +21,7 @@ from essay_writer.debug_log import LOG_FILENAME, debug_log_path
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
 from essay_writer.setup import SHELL_GROK_BUILD
-from essay_writer.shells import cursor_shell, front_office, front_office_call
+from essay_writer.shells import front_office, front_office_call
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
@@ -360,12 +360,8 @@ def test_ac4_missing_registration_does_not_close_or_record_the_sequence_final(
 
 def test_build_covered_both_shells_share_the_write_and_the_log(workspace, monkeypatch):
     """Cursor and Grok Build share the stage door, write_docx, and the log."""
-    assert cursor_shell()["handlers"]["essay.stage"] is front_office()["handlers"]["essay.stage"]
-    assert (
-        cursor_shell()["handlers"]["essay.version.new"]
-        is front_office()["handlers"]["essay.version.new"]
-    )
-    assert cursor_shell()["handlers"]["essay.health"] is front_office()["handlers"]["essay.health"]
+    assert front_office()["handlers"]["essay.stage"] is essay_stage
+    assert front_office()["entry"]["command"] == "essay-writer"
     from essay_writer import late_chain
 
     _brief()

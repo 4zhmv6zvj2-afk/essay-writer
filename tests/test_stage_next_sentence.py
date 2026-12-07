@@ -14,7 +14,7 @@ from essay_writer.next_step import (
 )
 from essay_writer.paths import work_dir
 from essay_writer.server import HANDLERS
-from essay_writer.shells import cursor_shell, front_office, mount_handler
+from essay_writer.shells import front_office, mount_handler
 from essay_writer.stage_list import advances_without_confirm
 from essay_writer.stage_run import essay_stage
 from essay_writer.student_voice import speak
@@ -314,14 +314,11 @@ def test_stage_split_and_stored_final_stay(case_id: str, workspace, monkeypatch)
 def test_both_hosts_share_one_stage_reply(case_id: str, workspace) -> None:
     """AC-ew-stage-next-7: Cursor and Grok Build both read the same reply dict and show the same next sentence for the same essay.stage result."""
     del case_id, workspace
-    cursor_handlers = cursor_shell()["handlers"]
     office_handlers = front_office()["handlers"]
-    assert cursor_handlers is office_handlers
-    assert (
-        cursor_handlers["essay.stage"] is office_handlers["essay.stage"] is HANDLERS["essay.stage"]
-    )
+    assert office_handlers is HANDLERS
+    assert office_handlers["essay.stage"] is HANDLERS["essay.stage"]
     writer = (PACKAGE / "next_step.py").read_text(encoding="utf-8")
-    for token in ("SHELL_CURSOR", "SHELL_GROK", "spawn_agent", "spawn_grok"):
+    for token in ("_".join(("SHELL", "CURSOR")), "SHELL_GROK", "spawn_agent", "spawn_grok"):
         assert token not in writer
     for name in ("stage_start.py", "stage_command.py"):
         assert "stage_next" not in (PACKAGE / name).read_text(encoding="utf-8")

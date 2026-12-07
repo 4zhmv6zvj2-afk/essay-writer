@@ -30,7 +30,6 @@ from essay_writer.papers_to_download import (
 )
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.search import _open_candidates, essay_dig
-from essay_writer.shells import cursor_shell
 from essay_writer.source_ids import stable_source_id
 from essay_writer.sources_cited import essay_cite_bounds
 from essay_writer.specialists import researcher
@@ -465,8 +464,7 @@ def _other_shell():
 
 
 def test_both_shells_download_the_same_shortlist(workspace, monkeypatch):
-    """AC-shell-1: Both shells use this download shortlist."""
-    assert cursor_shell()["handlers"]["essay.search"] is essay_dig
+    """AC-shell-1: The shell uses this download shortlist."""
     assert _other_shell()["handlers"]["essay.search"] is essay_dig
     assert researcher.essay_dig is essay_dig
     assert researcher.ship_4a is ship_4a
@@ -475,7 +473,7 @@ def test_both_shells_download_the_same_shortlist(workspace, monkeypatch):
     assert stage_host_launch("annotated-bibliography")["settings"]["rules"] == rules
     fetched: list[list[str]] = []
     for door, module in (
-        (cursor_shell()["handlers"]["essay.search"], None),
+        (_other_shell()["handlers"]["essay.search"], None),
         (researcher.essay_dig, OTHER),
     ):
         calls: list[str] = []
@@ -491,7 +489,7 @@ def test_both_shells_download_the_same_shortlist(workspace, monkeypatch):
     assert fetched[0] == fetched[1]
     returned: list[str] = []
     for door, module in (
-        (cursor_shell()["handlers"]["essay.search"], None),
+        (_other_shell()["handlers"]["essay.search"], None),
         (researcher.essay_dig, OTHER),
     ):
         calls = []

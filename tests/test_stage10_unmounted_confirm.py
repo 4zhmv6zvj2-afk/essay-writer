@@ -24,7 +24,7 @@ from helpers import (
 
 from essay_writer.paths import essay_dir, module_code, work_dir, workspace_root
 from essay_writer.setup import SHELL_GROK_BUILD
-from essay_writer.shells import cursor_shell, front_office
+from essay_writer.shells import front_office
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
@@ -603,8 +603,8 @@ def test_mounted_documents_still_copies_the_final(workspace, monkeypatch, tmp_pa
 
 def test_build_covered_both_shells_share_the_last_step_write(monkeypatch):
     """Both shells share the last-step door and its rules."""
-    assert cursor_shell()["handlers"]["essay.stage"] is front_office()["handlers"]["essay.stage"]
-    assert cursor_shell()["handlers"]["essay.stage"] is essay_stage
+    assert front_office()["handlers"]["essay.stage"] is essay_stage
+    assert front_office()["entry"]["command"] == "essay-writer"
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     build = stage_launch("10")
     assert (

@@ -38,9 +38,8 @@ from essay_writer.new_version import has_critical_note
 from essay_writer.paths import uploads_dir, work_dir
 from essay_writer.prompt_content import CHECKLISTS
 from essay_writer.review import PERSON_BLOCK, essay_review, writer_clears_left
-from essay_writer.search import _save_lookup_abstracts, _save_lookup_pdfs
+from essay_writer.search import _save_lookup_abstracts, _save_lookup_pdfs, essay_dig
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.shells import cursor_shell
 from essay_writer.specialists.writer import UNREADABLE_DRAFT, first_draft_unreadable
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_notes import _note_look
@@ -427,5 +426,6 @@ def test_shared_rules_use_public_wording():
     _assert_plain("\n".join(CHECKLISTS["critical-review"]), stage_file, helpers)
     assert _leaked(Path(__file__).read_text(encoding="utf-8")) == []
     office = getattr(shells, "fr" + "ont" + "_" + "office")()
-    assert cursor_shell()["handlers"]["essay.stage"] is office["handlers"]["essay.stage"]
-    assert cursor_shell()["handlers"]["essay.search"] is office["handlers"]["essay.search"]
+    assert office["handlers"]["essay.stage"] is essay_stage
+    assert office["handlers"]["essay.search"] is essay_dig
+    assert office["entry"]["command"] == "essay-writer"

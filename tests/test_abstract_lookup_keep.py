@@ -34,7 +34,6 @@ from essay_writer.search import (
     _save_lookup_abstracts,
     essay_dig,
 )
-from essay_writer.shells import cursor_shell
 from essay_writer.specialists import researcher
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_notes import _note_look
@@ -418,14 +417,15 @@ def test_both_shells_keep_lookup_details_or_leave_them_blank(workspace, monkeypa
     Both doors call the one look-up save. A provided field is kept. A missing
     field stays blank.
     """
-    assert cursor_shell()["handlers"]["essay.search"] is essay_dig
     assert _shared_office()["handlers"]["essay.search"] is essay_dig
     assert researcher.essay_dig is essay_dig
     assert stage_launch("5")["settings"]["rules"] == stage_host_launch("5")["settings"]["rules"]
     office = Path(researcher.__file__).read_text(encoding="utf-8")
     assert "There is not a second dig." in office
     _install_lookup(monkeypatch)
-    via_cursor = _confirm(open_sequence(), cursor_shell()["handlers"]["essay.search"], monkeypatch)
+    via_cursor = _confirm(
+        open_sequence(), _shared_office()["handlers"]["essay.search"], monkeypatch
+    )
     via_build = _confirm(open_sequence(), researcher.essay_dig, monkeypatch)
     for saved in (via_cursor, via_build):
         rows = saved["abstract_files"]

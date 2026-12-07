@@ -6,7 +6,7 @@ from helpers import open_sequence, picked, plant_gathered_source
 
 from essay_writer.late_chain import STAGE6_OPEN
 from essay_writer.server import HANDLERS
-from essay_writer.shells import cursor_shell, front_office, front_office_call
+from essay_writer.shells import front_office, front_office_call
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_list import AUTO_START, advances_without_confirm
 from essay_writer.stage_run import essay_stage
@@ -96,7 +96,6 @@ def test_both_shells_speak_the_same_stage_card(workspace):
     spoken = front_office_call("essay.stage", arguments)
     assert spoken["card"]["kind"] == "confirm"
     assert spoken["card"]["actions"][0]["label"] == "Confirm"
-    assert cursor_shell()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     saved_typed = front_office_call(
         "essay.stage",

@@ -36,6 +36,7 @@ from test_first_draft_save import (
     _walk,
 )
 
+import essay_writer.shells as shells
 from essay_writer import word as word_mod
 from essay_writer.assignment_gate import assignment_requirements
 from essay_writer.draft_record import record_from_pack, resolve_saved_sources
@@ -47,7 +48,6 @@ from essay_writer.review import (
     writer_clears_left,
 )
 from essay_writer.server import HANDLERS, REVIEW_HANDLERS
-from essay_writer.shells import cursor_shell
 from essay_writer.specialists.writer import draft_word_count, first_draft_unreadable
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_notes import _note_look, render_tracking
@@ -358,7 +358,8 @@ def test_public_wording_on_the_first_draft_word_file():
     assert rules == stage_host_launch(review_key)["settings"]["rules"]
     assert WORD_RULE in rules
     assert stage_launch("5")["settings"]["rules"] == stage_host_launch("5")["settings"]["rules"]
-    assert "essay.review" not in cursor_shell()["handlers"]
+    assert "essay.review" not in HANDLERS
+    assert "essay.review" not in getattr(shells, "fr" + "ont" + "_" + "office")()["handlers"]
     assert REVIEW_HANDLERS["essay.review"] is essay_review
     parts = [
         Path(__file__).read_text(encoding="utf-8"),

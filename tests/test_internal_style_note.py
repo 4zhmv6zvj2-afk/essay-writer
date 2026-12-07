@@ -28,8 +28,8 @@ from essay_writer.instructions import seat_reading
 from essay_writer.paths import work_dir
 from essay_writer.prompt_loader import text
 from essay_writer.research import essay_research_summary
-from essay_writer.server import INSTRUCTIONS, house_instructions
-from essay_writer.shells import cursor_shell, front_office
+from essay_writer.server import HANDLERS, INSTRUCTIONS, house_instructions
+from essay_writer.shells import front_office
 from essay_writer.student_turns import FIRST_TURN_CARD
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import word_manifest, write_docx
@@ -172,10 +172,8 @@ def test_both_shells_read_the_same_internal_note(case_id: str) -> None:
     """AC-ctr-4: Cursor and Grok Bot run one command, so both read this note."""
     assert case_id == "ctr-note-c1"
     grok = front_office()
-    cursor = cursor_shell()
-    assert grok["entry"] == cursor["entry"]
     assert grok["entry"]["command"] == "essay-writer"
-    assert grok["handlers"] is cursor["handlers"]
+    assert grok["handlers"] is HANDLERS
     assert IS_ONE_STYLE in grok["briefing"]
     assert IS_ONE_STYLE in house_instructions()
     assert SEAT.is_file()

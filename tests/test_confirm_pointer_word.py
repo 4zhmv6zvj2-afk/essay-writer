@@ -29,7 +29,7 @@ from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.setup import SHELL_GROK_BUILD
-from essay_writer.shells import cursor_shell, front_office
+from essay_writer.shells import front_office
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
@@ -362,5 +362,5 @@ def test_build_covered_cursor_and_grok_share_the_word_path(workspace, monkeypatc
     written = write_stage10(seq)
     assert written["ok"] is True, written
     assert word_path.read_bytes() == before
-    assert cursor_shell()["handlers"]["essay.stage"] is front_office()["handlers"]["essay.stage"]
+    assert front_office()["handlers"]["essay.stage"] is essay_stage
     assert "diary-only" not in stage_settings("10")["rules"]

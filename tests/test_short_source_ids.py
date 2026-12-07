@@ -19,7 +19,7 @@ from essay_writer.paths import work_dir
 from essay_writer.research import essay_research_full
 from essay_writer.saved_sources import all_gathered, receive_sources
 from essay_writer.server import HANDLERS
-from essay_writer.shells import cursor_shell, front_office
+from essay_writer.shells import front_office
 from essay_writer.sources import same_source, stored_authors, structured_authors
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -551,7 +551,6 @@ def test_the_issue_count_rule_has_one_helper() -> None:
 def test_both_shells_share_the_save() -> None:
     """Cursor and Grok Build save stage 4b through the same research door."""
     door = "essay.research.full"
-    shared = cursor_shell()["handlers"][door]
-    assert shared is front_office()["handlers"][door]
+    shared = front_office()["handlers"][door]
     assert shared is essay_research_full
     assert shared is HANDLERS[door]

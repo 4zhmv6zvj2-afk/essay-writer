@@ -26,7 +26,7 @@ from essay_writer.projects import (
     sequence_id,
 )
 from essay_writer.search import essay_dig
-from essay_writer.shells import cursor_shell, front_office
+from essay_writer.shells import front_office
 from essay_writer.specialists.reviewer import engagement_misses
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_run import essay_stage
@@ -515,11 +515,7 @@ def test_ac8_engagement_and_marking_table_stay(workspace):
 
 def test_ac9_build_covered_cursor_and_grok_build_share_roll_forward():
     """AC9. One roll-forward path. Cursor and Grok Build do not keep a second copy."""
-    assert (
-        cursor_shell()["handlers"]["essay.version.new"]
-        is front_office()["handlers"]["essay.version.new"]
-    )
-    assert cursor_shell()["handlers"]["essay.stage"] is front_office()["handlers"]["essay.stage"]
+    assert front_office()["handlers"]["essay.stage"] is essay_stage
     from essay_writer.projects import clone_sequence as clone
     from essay_writer.stage_run import _attach_mid_run, _draft_reply
     from essay_writer.stage_run import essay_stage as stage

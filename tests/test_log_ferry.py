@@ -38,7 +38,7 @@ from essay_writer.debug_log import (
 )
 from essay_writer.health import essay_health
 from essay_writer.server import HANDLERS, INSTRUCTIONS
-from essay_writer.shells import cursor_shell, front_office, front_office_call
+from essay_writer.shells import front_office, front_office_call
 from essay_writer.stage_start import start_stage_mid
 from essay_writer.tools import DOORS
 
@@ -355,7 +355,6 @@ def test_ac5_mid_office_export_zip_opens_both_logs(workspace, monkeypatch):
         assert logged[sequence_events] == len(event_bytes)
 
         assert HANDLERS["essay.debug.export"] is essay_debug_export
-        assert cursor_shell()["handlers"]["essay.debug.export"] is essay_debug_export
         assert front_office()["handlers"]["essay.debug.export"] is essay_debug_export
         build_src = (REPO / "src" / "essay_writer" / "stage_command.py").read_text(encoding="utf-8")
         cursor_src = (REPO / "src" / "essay_writer" / "stage_start.py").read_text(encoding="utf-8")

@@ -19,7 +19,7 @@ from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
 from essay_writer.server import HANDLERS
 from essay_writer.setup import SHELL_GROK_BUILD
-from essay_writer.shells import cursor_shell, front_office, mount_handler
+from essay_writer.shells import front_office, mount_handler
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_run import essay_stage
@@ -253,16 +253,14 @@ def test_ac3_stage5_and_last_stage_advance_without_card(workspace):
 
 def test_ac4_cursor_and_grok_build_share_confirm(monkeypatch):
     """AC4. Cursor and Grok Build share the atomic Confirm path."""
-    assert cursor_shell()["handlers"]["essay.stage"] is front_office()["handlers"]["essay.stage"]
+    assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     assert HANDLERS["essay.stage"] is essay_stage
     assert mount_handler("essay.stage").__wrapped__ is essay_stage
     assert "_commit_with_next_card" not in inspect.getsource(stage_launch)
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     grok = stage_host_launch("1")
     assert grok["settings"]["rules"] == stage_launch("1")["settings"]["rules"]
-    assert (
-        cursor_shell()["entry"]["command"] == front_office()["entry"]["command"] == "essay-writer"
-    )
+    assert front_office()["entry"]["command"] == "essay-writer"
 
 
 def test_new_sequence_returns_the_minted_stage1_card(workspace, monkeypatch):

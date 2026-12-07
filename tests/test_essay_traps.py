@@ -25,7 +25,7 @@ from essay_writer.follow_up import DEPTH_PROMPT
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text
 from essay_writer.server import HANDLERS
-from essay_writer.shells import cursor_shell, front_office, front_office_call
+from essay_writer.shells import front_office, front_office_call
 from essay_writer.specialists.grok_bot import (
     STAGE5_SAVE_LINE,
     card_next,
@@ -690,6 +690,5 @@ def test_a_partial_change_does_not_leave_the_traps(case_id, workspace):
     assert COVER_OPEN not in lines
     assert NAME not in lines
     assert NUMBER not in lines
-    assert cursor_shell()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     assert stage_launch("9")["settings"]["rules"] == stage_host_launch("9")["settings"]["rules"]

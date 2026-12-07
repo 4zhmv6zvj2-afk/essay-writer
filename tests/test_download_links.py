@@ -23,7 +23,7 @@ from essay_writer.essay_draft import ship_4a
 from essay_writer.research import essay_research_summary
 from essay_writer.search import essay_dig
 from essay_writer.server import HANDLERS
-from essay_writer.shells import cursor_shell, front_office, front_office_call
+from essay_writer.shells import front_office, front_office_call
 
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
 HTML = b"<html><h1>Abstract</h1><p>Publisher abstract page.</p></html>"
@@ -231,7 +231,7 @@ def test_ship_4a_and_dig_confirm_return_a_chat_links_card(workspace, monkeypatch
         front_office()["handlers"]["essay.research.summary"] is HANDLERS["essay.research.summary"]
     )
     assert (
-        cursor_shell()["handlers"]["essay.research.summary"] is HANDLERS["essay.research.summary"]
+        front_office()["handlers"]["essay.research.summary"] is HANDLERS["essay.research.summary"]
     )
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
@@ -287,7 +287,7 @@ def test_ship_4a_and_dig_confirm_return_a_chat_links_card(workspace, monkeypatch
     assert card["kind"] == "links"
     assert [item["url"] for item in card["items"]] == [HTML_URL]
     assert all(item["title"] != "Real PDF" for item in card["items"])
-    assert front_office()["handlers"]["essay.search"] is cursor_shell()["handlers"]["essay.search"]
+    assert front_office()["handlers"]["essay.search"] is HANDLERS["essay.search"]
     listed = _docx(_output(workspace, dig_seq) / "download-list.docx")
     assert "Real PDF" not in listed
     assert "10.1/good" not in listed

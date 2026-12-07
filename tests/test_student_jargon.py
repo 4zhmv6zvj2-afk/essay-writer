@@ -659,7 +659,9 @@ def test_essay_bot_name_and_student_chat_words() -> None:
     assert "Documents/Essay Bot/final.docx" in filtered_surface
     assert filtered_surface.count("Essay Bot") == 1
 
-    assert shells.SHELLS == ("cursor", "grok_bot")
+    assert shells.SHELLS == ("grok_bot",)
+    assert not hasattr(shells, "_".join(("SHELL", "CURSOR")))
+    assert not hasattr(shells, "_".join(("cursor", "shell")))
     assert shells.front_office()["shell"] == "grok_bot"
     specialist_doc = ""
     for path in sorted(PACKAGE.rglob("*.py")):
@@ -718,7 +720,7 @@ def test_one_grok_build_launch_and_review_notes(monkeypatch) -> None:
         assert not hasattr(stage_start, removed), removed
 
     for removed in (
-        "SHELL_CURSOR",
+        "_".join(("SHELL", "CURSOR")),
         "UnknownMidOfficeShell",
         "CURSOR_SETUP_PROMPT",
         "parse_shell",

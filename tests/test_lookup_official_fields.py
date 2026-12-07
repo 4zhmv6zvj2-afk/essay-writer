@@ -27,7 +27,6 @@ from essay_writer.cite_open import apply_opened_citation
 from essay_writer.not_in_sources import gather_source, read_gathered_text
 from essay_writer.paths import module_code, work_dir
 from essay_writer.search import essay_dig, openalex_search
-from essay_writer.shells import cursor_shell
 from essay_writer.specialists import researcher
 
 REPO = Path(__file__).resolve().parents[1]
@@ -426,7 +425,6 @@ def test_a_failed_pdf_keeps_the_fields_already_on_the_source(workspace, monkeypa
        stay, including author, year, title, DOI, and any official URL.
     Cursor and Grok Build use the same download rule.
     """
-    assert cursor_shell()["handlers"]["essay.search"] is essay_dig
     assert _shared_office()["handlers"]["essay.search"] is essay_dig
     assert researcher.essay_dig is essay_dig
     seq, saved, calls = _confirm(monkeypatch, words=_download_words())

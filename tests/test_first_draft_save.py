@@ -31,7 +31,6 @@ from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.review import essay_review, writer_clears_left
 from essay_writer.search import essay_dig
-from essay_writer.shells import cursor_shell
 from essay_writer.specialists import researcher
 from essay_writer.specialists.writer import (
     UNREADABLE_DRAFT,
@@ -489,8 +488,6 @@ def test_both_shells_share_the_first_draft_save():
     assert LOOKUP_RULE in shared
     assert READABLE_RULE in shared
     assert WORD_RULE in shared
-    assert cursor_shell()["handlers"]["essay.search"] is essay_dig
-    assert cursor_shell()["handlers"]["essay.stage"] is essay_stage
     office = _shared_office()
     assert office["handlers"]["essay.search"] is essay_dig
     assert office["handlers"]["essay.stage"] is essay_stage

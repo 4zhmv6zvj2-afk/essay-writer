@@ -24,7 +24,7 @@ from essay_writer.first_run import main as first_run_main
 from essay_writer.ml_events import handoff_outcome
 from essay_writer.server import HANDLERS
 from essay_writer.server import main as server_main
-from essay_writer.shells import cursor_shell, front_office, front_office_call
+from essay_writer.shells import front_office, front_office_call
 
 LAND = "abc123land"
 
@@ -141,7 +141,6 @@ def test_ac6_copy_to_mac_writes_one_ml_events_row(workspace, tmp_path, monkeypat
 def test_ac8_build_covered_debug_export_cli_and_mcp():
     """AC8. CLI and MCP share essay_debug_export and the handoff row."""
     assert HANDLERS["essay.debug.export"] is essay_debug_export
-    assert cursor_shell()["handlers"]["essay.debug.export"] is HANDLERS["essay.debug.export"]
     assert front_office()["handlers"]["essay.debug.export"] is HANDLERS["essay.debug.export"]
     assert handoff_outcome({"ok": True, "copied": True, "rebuilt": True}) == "rebuilt"
     assert handoff_outcome({"ok": True, "copied": True}) == "copy_only"

@@ -391,7 +391,7 @@ def test_word_save_rewrites_sequence_draft_note(workspace):
     essay_pack_render_word(seq, payload, "preview", stage="7")
     written7 = essay_pack_render_word(seq, payload, "save", stage="7")
     assert written7["wrote"] is True
-    assert written7["file_work"] == "cursor"
+    assert written7["file_work"] == "grok_build"
     assert written7["draft_note_rewritten"] is True
     assert note.is_file()
     assert "first-draft.md" not in written7["next"]
