@@ -59,18 +59,18 @@ def _brief(module: str, text: str) -> None:
 def test_ac1_basics_first_lines_before_confirm(workspace):
     overlay = stage_settings("annotated-bibliography")["prompt_overlay"]
     rules = stage_settings("annotated-bibliography")["rules"]
-    assert overlay.startswith("Before the save, the chat opens with a short Basics pass.")
+    assert overlay.startswith("Before the save, the chat opens with a short opening summary.")
     assert overlay.startswith(BASICS_FIRST_LINES)
-    walk_at = overlay.index("Walk this Basics checklist internally before the save.")
+    walk_at = overlay.index("Walk this stage checklist internally before the save.")
     head = overlay[:walk_at]
     assert "mark scheme scores" in head
     assert "format the brief names" in head
     assert "assignment question" in head
     assert rules.index("mark scheme scores") < rules.index(
-        "Walk this Basics checklist internally before the save."
+        "Walk this stage checklist internally before the save."
     )
     bot = (REPO / "docs" / "templates" / "bot.md").read_text(encoding="utf-8")
-    assert "short Basics pass" in bot
+    assert "short opening summary" in bot
     assert "Chat for this step stays quiet" in " ".join(CHECKLISTS["5"])
     assert "Do not paste this checklist into the chat" in " ".join(CHECKLISTS["5"])
 
@@ -122,6 +122,7 @@ def test_ac1_basics_first_lines_before_confirm(workspace):
     assert "basics_pass" not in quiet
     assert "Essay introduction moves from general to specific" not in quiet["next"]
     assert "Walk this Basics checklist" not in quiet["next"]
+    assert "Walk this stage checklist" not in quiet["next"]
     assert quiet["chat"] == quiet["next"]
 
 

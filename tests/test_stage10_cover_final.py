@@ -258,7 +258,7 @@ def _assert_clean(path: Path, *, title_first: bool = False) -> str:
     cover = _cover(path)
     tail = [
         f"Registration number: {NUMBER}",
-        "Counted words: 40",
+        "Word count: 40",
         ADDRESS,
         f"{MODULE}-1",
     ]
@@ -406,7 +406,7 @@ def test_ac3_cached_assignment_labels_stay_off_the_cover(workspace, monkeypatch)
         assert MODULE_TITLE in printed
         assert MODULE in printed
         assert ASSIGNMENT in printed
-        assert "Counted words:" in joined
+        assert "Word count:" in joined
         assert NAME not in joined
         for crumb in CRUMBS:
             assert crumb.casefold() not in joined.casefold()

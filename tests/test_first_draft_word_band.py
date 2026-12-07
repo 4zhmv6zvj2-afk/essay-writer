@@ -112,7 +112,7 @@ def test_stage_five_writes_the_first_draft_inside_the_band(workspace):
     assert saved.strip() != OPENER
     assert draft["next"] != OPENER
     assert draft["chat"] != OPENER
-    assert f"Counted words: {counted}." in draft["next"]
+    assert f"Word count: {counted}." in draft["next"]
     assert STAGE6_OPEN in draft["next"]
     assert FIRST_DRAFT_READY not in draft["next"]
 
@@ -188,8 +188,8 @@ def test_the_shown_first_draft_names_the_counted_words(workspace):
     _seq, draft, saved, counted = _written_first_draft(workspace)
     assert draft["stored"] is True, draft
     assert 1800 <= counted <= 2200, counted
-    assert f"Counted words: {counted}." in draft["chat"]
-    assert f"Counted words: {counted}." in draft["next"]
+    assert f"Word count: {counted}." in draft["chat"]
+    assert f"Word count: {counted}." in draft["next"]
     assert draft["chat"] == draft["next"]
     assert count_words(saved, exclude_citations=False) == counted
     assert OPENER not in draft["chat"]

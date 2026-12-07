@@ -167,7 +167,7 @@ def test_ac1_report_stage10_cover_has_house_fields(workspace, monkeypatch, tmp_p
     cover = cover_lines(seq, body, report)
     assert seq in cover
     assert ASSIGNMENT in cover
-    assert any(line.startswith("Counted words:") for line in cover)
+    assert any(line.startswith("Word count:") for line in cover)
 
     stage_path = work_dir(seq) / "output" / f"{seq}.docx"
     write_docx(seq, body, report, stage_path)
@@ -187,7 +187,7 @@ def test_ac1_report_stage10_cover_has_house_fields(workspace, monkeypatch, tmp_p
         lines = _cover(path)
         assert seq in lines
         assert ASSIGNMENT in lines
-        assert any(item.startswith("Counted words:") for item in lines)
+        assert any(item.startswith("Word count:") for item in lines)
 
 
 def test_ac2_stage10_references_follow_gathered_cites(workspace, monkeypatch, tmp_path):
@@ -288,7 +288,7 @@ def _report_sequence_before_stage10(workspace, monkeypatch, tmp_path) -> str:
     cover = cover_lines(seq, body, report)
     assert seq in cover
     assert ASSIGNMENT in cover
-    assert any(line.startswith("Counted words:") for line in cover)
+    assert any(line.startswith("Word count:") for line in cover)
 
     stage_path = work_dir(seq) / "output" / f"{seq}.docx"
     write_docx(seq, body, report, stage_path)

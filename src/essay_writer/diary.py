@@ -192,6 +192,7 @@ _CRUMB_LABEL = re.compile(
 _COVER_RESIDUE = re.compile(
     r"(?i)^(?:"
     r"registration number\s*:|"
+    r"word count\s*:|"
     r"counted words\s*:|"
     r"stated word count\s*:|"
     r"conclusion\s*:|"
@@ -1182,7 +1183,7 @@ def print_cover_row(row: CoverFieldRow) -> str:
     if key == "registration":
         return f"Registration number: {value}" if value else "Registration number:"
     if key == "word_count":
-        return f"Counted words: {value}" if value else "Counted words:"
+        return f"Word count: {value}" if value else "Word count:"
     if key == "stated_word_count":
         return f"Stated word count: {value}"
     if key == "conclusion_noted":
@@ -1292,7 +1293,7 @@ def cover_field_rows(
         elif key == "registration" and spec.get("registration"):
             rows.append(CoverFieldRow("Registration number", number_str, "asked", "registration"))
         elif key == "word_count":
-            rows.append(CoverFieldRow("Counted words", counted_str, "asked", "word_count"))
+            rows.append(CoverFieldRow("Word count", counted_str, "asked", "word_count"))
         elif key == "name" and spec.get("name") == "required":
             student = pack.get("student_name")
             value = student.strip() if isinstance(student, str) and student.strip() else ""
@@ -1347,7 +1348,7 @@ def cover_field_rows(
         ):
             rows.append(CoverFieldRow("", assignment.strip(), "house", "assignment_title"))
         if lock in {None, "purpose_and_scope"} and not any(row.key == "word_count" for row in rows):
-            rows.append(CoverFieldRow("Counted words", counted_str, "house", "word_count"))
+            rows.append(CoverFieldRow("Word count", counted_str, "house", "word_count"))
 
     stated = report.get("word_count", {}).get("stated")
     if isinstance(stated, int) and not any(row.key == "stated_word_count" for row in rows):
@@ -1408,12 +1409,12 @@ def ensure_house_cover_lines(
     ):
         out.append(assignment.strip())
     if lock in {None, "purpose_and_scope"} and not any(
-        item.startswith("Counted words:") for item in out
+        item.startswith(("Word count:", "Counted words:")) for item in out
     ):
         if isinstance(counted, int):
-            out.append(f"Counted words: {counted}")
+            out.append(f"Word count: {counted}")
         else:
-            out.append("Counted words:")
+            out.append("Word count:")
     return out
 
 
@@ -1439,7 +1440,7 @@ def with_registration_line(
     if any(item.startswith("Registration number:") for item in lines):
         return lines
     for index, item in enumerate(lines):
-        if item.startswith("Counted words:"):
+        if item.startswith(("Word count:", "Counted words:")):
             return lines[:index] + [line] + lines[index:]
     return lines + [line]
 

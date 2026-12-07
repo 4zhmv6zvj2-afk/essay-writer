@@ -565,14 +565,14 @@ def basics_pass_block(essay_id: str, text: str) -> dict[str, object] | None:
         return None
     if basics_pass_replaced_wrong(text, lines):
         reason = (
-            "Before the save, the chat opens with the short Basics pass. "
+            "Before the save, the chat opens with the short opening summary. "
             "The first three lines are what the mark scheme scores, "
             "the format the brief names, and the assignment question in the student's words. "
             "Those three lines must match the brief on this module."
         )
     else:
         reason = (
-            "Before the save, the chat opens with the short Basics pass. "
+            "Before the save, the chat opens with the short opening summary. "
             "The first three lines are what the mark scheme scores, "
             "the format the brief names, and the assignment question in the student's words. "
             "Delivering annotation.docx alone is not this pass."

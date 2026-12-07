@@ -335,7 +335,7 @@ def test_sibling_word_files_do_not_repeat_the_opening(workspace, tmp_path):
     opening_at = first_lines.index(OPENING)
     assert opening_at > 0
     assert OPENING not in "\n".join(first_lines[:opening_at])
-    assert any(line.startswith("Counted words:") for line in first_lines[:opening_at])
+    assert any(line.startswith("Word count:") for line in first_lines[:opening_at])
     first_title = _title_of(first_path)
     assert first_title
     assert len(first_title) <= LIMIT

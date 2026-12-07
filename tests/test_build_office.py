@@ -254,7 +254,7 @@ def test_stage_launch_cli_prints_the_4b_command(capsys):
     assert payload["command"][payload["command"].index("--effort") + 1] == "xhigh"
     assert payload["context_residual_id"] == "context-flag"
     rules = payload["command"][payload["command"].index("--rules") + 1]
-    assert "Walk this Basics checklist internally before the save." in rules
+    assert "Walk this stage checklist internally before the save." in rules
     assert "Do not silently rewrite the plan into the draft." in rules
     assert "central theme" in rules
 

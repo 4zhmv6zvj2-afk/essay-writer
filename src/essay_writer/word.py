@@ -702,7 +702,7 @@ def _cover_counted_words(docx_bytes: bytes) -> int:
     """Read the Counted words cover line written by render_word."""
     for paragraph in Document(io.BytesIO(docx_bytes)).paragraphs:
         text = paragraph.text.strip()
-        if text.startswith("Counted words:"):
+        if text.startswith(("Word count:", "Counted words:")):
             tail = text.split(":", 1)[1].strip()
             if tail.isdigit():
                 return int(tail)
@@ -1325,7 +1325,7 @@ def _render_cover_lines(
         reg = _clean_text(req.get("registration_number")) or _clean_text(req.get("student_number"))
         if reg:
             candidates.append(f"Registration number: {reg}")
-    candidates.append(f"Counted words: {counted}")
+    candidates.append(f"Word count: {counted}")
     sec_dicts = [
         {"heading": str(s.get("heading") or ""), "body": "\n".join(s.get("paragraphs") or ())}
         for s in sections

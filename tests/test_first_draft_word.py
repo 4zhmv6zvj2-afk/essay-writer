@@ -190,7 +190,7 @@ def test_the_reviewer_pass_writes_the_saved_first_draft(workspace):
     assert json.loads(draft_file.read_text(encoding="utf-8")) == expected_record
     saved_count = draft_word_count(seq, look)
     assert isinstance(saved_count, int) and 1800 <= saved_count <= 2200
-    cover_line = f"Counted words: {saved_count}"
+    cover_line = f"Word count: {saved_count}"
     assert cover_line in got
     cover_idx = got.index(cover_line)
     body_lines = got[cover_idx + 1 :]
@@ -512,7 +512,7 @@ def test_write_first_draft_word_publishes_rendered_pair(workspace, monkeypatch):
     assert doc.core_properties.last_modified_by == ""
     lines = _lines(word_path)
     assert lines != [line.strip() for line in look.splitlines() if line.strip()]
-    assert f"Counted words: {result['counted_words']}" in lines
+    assert f"Word count: {result['counted_words']}" in lines
 
     marker_p = next(p for p in doc.paragraphs if "Flows follow clear rules" in p.text)
     fields = _citation_fields_in_paragraph(marker_p)
@@ -630,7 +630,7 @@ def test_single_newline_lines_stay_separate_and_stage9_sees_citation_fields(work
     assert written["wrote"] is True, written
     word_path = work_dir(seq) / "output" / f"{seq}.docx"
     lines = _lines(word_path)
-    cover_idx = next(i for i, line in enumerate(lines) if line.startswith("Counted words:"))
+    cover_idx = next(i for i, line in enumerate(lines) if line.startswith("Word count:"))
     assert lines[cover_idx + 1 : cover_idx + 4] == [
         "First line stays on its own.",
         "Second line cites an undated source (Khan, no date).",

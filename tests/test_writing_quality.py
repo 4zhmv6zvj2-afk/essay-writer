@@ -111,7 +111,9 @@ def test_first_read_speaks_the_list_once_without_a_gate(workspace):
     assert "card" not in waiting
     assert waiting.get("blocked") is not True
     assert "Basics checklist" not in waiting["chat"]
+    assert "stage checklist" not in waiting["chat"]
     assert "Basics checklist" not in waiting["read_list"]
+    assert "stage checklist" not in waiting["read_list"]
     assert "invent-forbid" not in (waiting["read_list"]).casefold()
     assert "edit it yourself" in waiting["read_list"]
     assert "This is not a score" in waiting["read_list"]

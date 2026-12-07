@@ -782,6 +782,7 @@ def with_top_band_marks(findings: str, mark: dict[str, Any] | None) -> str:
 
 
 _COVER_ALSO = {
+    "word count": ("word count", "counted words"),
     "counted words": ("counted words", "word count"),
     "registration number": (
         "registration number",

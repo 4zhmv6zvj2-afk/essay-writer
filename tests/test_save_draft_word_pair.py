@@ -162,7 +162,7 @@ def test_save_writes_both_files_for_recorded_brief(
     assert "citation-without-entry\tnone" in report
     assert "entry-without-citation\tnone" in report
 
-    m = re.search(r"Counted words:\s*(\d+)", "\n".join(p.text for p in Document(docx).paragraphs))
+    m = re.search(r"Word count:\s*(\d+)", "\n".join(p.text for p in Document(docx).paragraphs))
     assert m is not None
     counted = int(m.group(1))
     assert req["word_band"]["min"] <= counted <= req["word_band"]["max"]

@@ -104,6 +104,7 @@ def test_ac3_stage5_quiet_chat_does_not_speak_the_glue_bullet(workspace):
     assert "Ban AI-glue" not in spoken
     assert "ask the student once" not in spoken
     assert "Walk this Basics checklist" not in spoken
+    assert "Walk this stage checklist" not in spoken
     assert ANTI_GLUE in stage_settings("5")["rules"]
 
 

@@ -296,8 +296,8 @@ def test_ac5_ac6_registration_once_and_page_field(workspace, monkeypatch, tmp_pa
         assert "Individual reflective diary" in text
         assert f"Registration number: {NUMBER}" in text
         assert "Ada Example" not in text
-    assert "Counted words:" in stage6_text
-    assert "Counted words:" in final_text
+    assert "Word count:" in stage6_text
+    assert "Word count:" in final_text
     for path in (stage6, final_path):
         footer = _footer(path)
         assert "PAGE" in footer

@@ -25,6 +25,7 @@ MAX_DOOR_CHARS = 1_200
 MAX_DOOR_CHARS_TOTAL = 24_000
 WRITING_MARKERS = (
     "Basics checklist",
+    "stage checklist",
     "Ban AI-glue",
     "Stage LLM",
     "Research file work on this computer",

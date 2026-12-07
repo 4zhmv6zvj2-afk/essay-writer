@@ -249,7 +249,7 @@ def _body_paragraphs(paragraphs: list[str]) -> list[str]:
         if folded in GENERIC_LINES:
             in_refs = True
             continue
-        if folded.startswith("counted words"):
+        if folded.startswith(("word count", "counted words")):
             continue
         if in_refs:
             continue

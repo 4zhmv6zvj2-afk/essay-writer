@@ -44,7 +44,7 @@ MAC_RESIDUAL = (
 MAC_NOT_MOUNTED_CHAT = (
     "The Mac folder is not available now. "
     "The file stays in the chat and on this sequence. "
-    "You can ask the operator to set up the Mac folder, or copy the file yourself."
+    "You can ask the person installing the tool to set up the Mac folder, or copy the file yourself."
 )
 UPGRADE_REREAD_SPEECH = text("install/operator.md", "upgrade_reread")
 UPGRADE_REREAD_MARKER = ".essay-writer-upgrade-reread.json"

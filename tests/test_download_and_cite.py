@@ -139,7 +139,7 @@ def test_ac2_rest_of_basics_walk_before_confirm(workspace):
     for stage in ("1", "2", "3", "annotated-bibliography", "critical-review"):
         overlay = stage_settings(stage, "report")["prompt_overlay"]
         assert overlay.startswith(BASICS_FIRST_LINES)
-        walk_at = overlay.index("Walk this Basics checklist internally before the save.")
+        walk_at = overlay.index("Walk this stage checklist internally before the save.")
         head = overlay[:walk_at]
         assert "mark scheme scores" in head
         assert "format the brief names" in head
@@ -163,12 +163,13 @@ def test_ac2_rest_of_basics_walk_before_confirm(workspace):
         rules, _heading, body = note.partition("## Working look")
         assert _heading == "## Working look"
         assert body.strip().startswith(look)
-        assert "Walk this Basics checklist internally before the save." in rules
+        assert "Walk this stage checklist internally before the save." in rules
         for bullet in basics_lines(stage, "report"):
             assert bullet in rules
             assert bullet not in speech
             assert bullet not in "\n".join(draft["basics_pass"])
         assert "Walk this Basics checklist" not in speech
+        assert "Walk this stage checklist" not in speech
         typed = essay_stage(
             seq, stage, "save", "yes", cardAction="yes", previewFingerprint=draft["digest"]
         )
@@ -195,6 +196,7 @@ def test_ac2_rest_of_basics_walk_before_confirm(workspace):
     assert "basics_pass" not in quiet
     spoken = _student_speech(quiet)
     assert "Walk this Basics checklist" not in spoken
+    assert "Walk this stage checklist" not in spoken
     for bullet in basics_lines("5"):
         assert bullet not in spoken
     final = _tracking(seq, "5")
@@ -221,7 +223,7 @@ def test_ac3_build_covered_shared_confirm_handlers(workspace):
     assert cursor["source"] == "essay_writer.stage_llm.stage_settings"
     assert build["settings"]["rules"] == item["rules"]
     assert cursor["settings"]["rules"] == item["rules"]
-    assert "Walk this Basics checklist internally before the save." in item["rules"]
+    assert "Walk this stage checklist internally before the save." in item["rules"]
     for bullet in basics_lines("1"):
         assert bullet in "\n".join(build["command"])
         assert bullet in cursor["settings"]["rules"]
@@ -265,6 +267,7 @@ def test_ac3_build_covered_shared_confirm_handlers(workspace):
     )
     assert saved["stored"] is True, saved
     assert "Walk this Basics checklist" not in _student_speech(saved)
+    assert "Walk this stage checklist" not in _student_speech(saved)
     for bullet in basics_lines("1", "report"):
         assert bullet in _tracking(seq, "1")
         assert bullet not in _student_speech(spoken)

@@ -117,7 +117,7 @@ def test_mac_not_mounted_returns_plain_next(tmp_path, monkeypatch):
         assert "ESSAY_WRITER_MAC_DIR" not in line
         assert "not available now" in line
         assert "stays in the chat and on this sequence" in line
-        assert "ask the operator to set up the Mac folder" in line
+        assert "ask the person installing the tool to set up the Mac folder" in line
 
 
 def test_docs_batch_d_index_and_cites():

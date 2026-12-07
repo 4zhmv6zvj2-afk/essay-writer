@@ -181,7 +181,7 @@ def _assert_cover(path: Path) -> None:
     assert MODULE in title
     assert "Individual reflective diary" in title
     assert f"Registration number: {NUMBER}" in title
-    assert "Counted words:" in title
+    assert "Word count:" in title
     assert NAME not in title
     assert NAME not in document
     footer = _footer(path)

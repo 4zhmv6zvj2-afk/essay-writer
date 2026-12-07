@@ -58,6 +58,7 @@ def _quiet(body: dict) -> None:
     assert body["checklist_in_chat"] is False
     assert body["chat"] == body["next"]
     assert "Walk this Basics checklist" not in body["next"]
+    assert "Walk this stage checklist" not in body["next"]
     assert "Apply every line" not in body["next"]
     assert "Essay-writer/" not in body["next"]
     assert "tracking/" not in body["next"]

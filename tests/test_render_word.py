@@ -283,13 +283,13 @@ def test_render_word_on_recorded_briefs_and_step1_comparison(
     )
     assert [p.text for p in swapped_refs if p.text.strip()] == expected_refs
 
-    m = re.search(r"Counted words:\s*(\d+)", "\n".join(p.text for p in body_paras))
+    m = re.search(r"Word count:\s*(\d+)", "\n".join(p.text for p in body_paras))
     assert m is not None
     counted = int(m.group(1))
     assert req["word_band"]["min"] <= counted <= req["word_band"]["max"]
     skip = {"", str(draft["title"]), str(req.get("module"))}
     keep = [p.text for p in body_paras if p.style.name == "Normal" and p.text.strip() not in skip]
-    body_words = sum(len(_WORD_RE.findall(t)) for t in keep if not t.startswith("Counted words:"))
+    body_words = sum(len(_WORD_RE.findall(t)) for t in keep if not t.startswith("Word count:"))
     assert body_words == counted
 
     report = citation_report.render(out)

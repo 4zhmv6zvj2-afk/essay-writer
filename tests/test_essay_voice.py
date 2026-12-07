@@ -188,7 +188,7 @@ FIRST_RUN_OPENING = (
     "Set up essay writer from this copy. You talk to the user. "
     "File work does not own this chat.\n\n"
     "This file is operator setup. Do not read these install steps into student chat. "
-    "The Basics checklist stays internal. A new student starts a new essay. "
+    "The stage checklist stays internal. A new student starts a new essay. "
     "Do not continue a leftover module on this computer unless they name that sequence. "
     "Do not delete a leftover module.\n"
 )

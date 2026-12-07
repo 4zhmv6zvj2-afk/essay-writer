@@ -152,7 +152,7 @@ def test_ac1_ac2_ac5_registration_on_the_title_page_without_the_name(
         assert MODULE in title
         assert "Individual reflective diary" in title
         assert f"Registration number: {NUMBER}" in title
-        assert "Counted words:" in title
+        assert "Word count:" in title
         assert "Teaching partner" not in title
         assert NAME not in title
         assert NAME not in document
@@ -296,6 +296,7 @@ def test_ac1_do_not_include_your_name_is_forbidden(workspace, monkeypatch, tmp_p
     assert only_lines == ["Individual reflective diary", f"Registration number: {NUMBER}", seq]
     assert "Practice module" not in only_lines
     assert "Module title:" not in only_lines
+    assert "Word count:" not in only_lines
     assert "Counted words:" not in only_lines
 
 
@@ -421,7 +422,7 @@ def test_ac4_pbs_title_page_accepts_without_a_name(workspace, monkeypatch, tmp_p
     assert MODULE in paragraphs
     assert "Individual reflective diary" in paragraphs
     assert f"Registration number: {NUMBER}" in paragraphs
-    assert any(item.startswith("Counted words:") for item in paragraphs)
+    assert any(item.startswith("Word count:") for item in paragraphs)
     assert NAME not in paragraphs
     assert not any(item.casefold().startswith("name:") for item in paragraphs)
     state = load_state(seq)

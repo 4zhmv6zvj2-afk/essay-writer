@@ -812,7 +812,7 @@ def _word_gate(
                 notes.append(
                     {
                         "code": "word-count",
-                        "reason": "Counted words sit outside the declared band. A person acknowledged that.",
+                        "reason": "Word count sits outside the declared band. A person acknowledged that.",
                     }
                 )
             elif waived:

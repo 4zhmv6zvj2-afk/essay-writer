@@ -57,7 +57,7 @@ def test_prompt_overlay_is_the_existing_stage_prompt():
         bullets = "\n".join(f"- {line}" for line in lines)
         assert overlay.startswith(CHECKLIST_WALK)
         assert bullets in overlay
-        assert "Do not paste the rest of the Basics checklist into the chat." in overlay
+        assert "Do not paste the rest of the stage checklist into the chat." in overlay
     assert "purpose and scope" in stage_settings("2")["prompt_overlay"]
     assert "central theme" in stage_settings("3")["prompt_overlay"]
     assert stage_settings("eqr")["prompt_overlay"] == REVIEW_PROMPT
