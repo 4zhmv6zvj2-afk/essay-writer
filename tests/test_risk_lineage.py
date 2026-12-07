@@ -227,7 +227,7 @@ def test_pack_restore_draft_writes_nothing_and_a_linked_review_is_refused(worksp
         "essay_id": seq,
         "snapshot_id": "linked-review",
         "reason": "stage-save",
-        "stage": "4b",
+        "stage": "critical-review",
         "created_at": "2026-01-01T00:00:00+00:00",
         "pack": "pack.json",
         "annotation_report": None,

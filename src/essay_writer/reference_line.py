@@ -1,4 +1,4 @@
-"""Harvard Referencing line for a stage 4a annotation.
+"""Harvard Referencing line for an annotated bibliography annotation.
 
 The citation line below is exact. The paragraph after it is a few full
 sentences a student can read aloud. A missing field is omitted. This module
@@ -32,7 +32,7 @@ ANNOTATION_SENTENCES = (
 )
 
 ANNOTATION_PARTS = (
-    "Harvard Referencing 4a format: the citation line stays exact, then the annotation sentences "
+    "Harvard Referencing annotated bibliography format: the citation line stays exact, then the annotation sentences "
     "(what the paper did, what it found, and how it helps this assignment).",
     "Do not delete those words.",
     "Do not replace that paragraph with a shortened bibliography or a citation line that has no sentences.",
@@ -522,7 +522,7 @@ def review_markdowns(
         return None, [
             {
                 "code": "critical-review",
-                "reason": "4b needs one markdown per paper.",
+                "reason": "Critical review needs one markdown per paper.",
             }
         ]
     by_id = {source["id"]: source for source in kept}
@@ -547,7 +547,7 @@ def review_markdowns(
             issues.append(
                 {
                     "code": "critical-review",
-                    "reason": f"4b keeps one markdown per paper. {paper_id} has more than one.",
+                    "reason": f"Critical review keeps one markdown per paper. {paper_id} has more than one.",
                 }
             )
             continue
@@ -585,7 +585,11 @@ def review_markdowns(
         return None, [
             {
                 "code": "critical-review",
-                "reason": ("4b needs one markdown per paper. Missing " + ", ".join(missing) + "."),
+                "reason": (
+                    "Critical review needs one markdown per paper. Missing "
+                    + ", ".join(missing)
+                    + "."
+                ),
             }
         ]
     return found, []

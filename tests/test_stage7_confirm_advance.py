@@ -56,7 +56,7 @@ def _through(seq: str, stop: str) -> None:
             seq, stage, "preview", f"{LOOK} This sentence belongs to stage {stage}."
         )
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["stored"] is True, draft

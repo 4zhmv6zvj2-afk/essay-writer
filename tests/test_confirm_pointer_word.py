@@ -137,7 +137,7 @@ def test_ac1_finished_answer_returns_the_card(workspace):
         assert "Status: final" not in _note(seq, stage)
         if stage == "10":
             break
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         saved = essay_stage(seq, stage, "save", **picked(draft))
         assert saved["stored"] is True, saved
@@ -205,7 +205,7 @@ def test_ac3_confirm_returns_the_next_card_and_clears_waiting(workspace):
         opened = essay_stage(
             seq, stage, "preview", f"{LOOK} This sentence belongs to stage {stage}."
         )
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         essay_stage(seq, stage, "save", **picked(opened))
     done = essay_stage(seq, "5", "preview", LOOK)

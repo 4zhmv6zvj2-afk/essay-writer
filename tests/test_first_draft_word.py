@@ -124,7 +124,7 @@ def _save_intact(module: str | None = None, text: str | None = None) -> tuple[st
     brief = folder / "brief.md"
     if brief.is_file():
         brief.unlink()
-    _walk(seq, "4b")
+    _walk(seq, "critical-review")
     brief.write_text(BRIEF, encoding="utf-8")
     plant_gathered_source(seq)
     draft_text = text if text is not None else _inside_band()
@@ -236,7 +236,7 @@ def test_a_broken_or_unreviewed_draft_does_not_write_a_word_file(workspace):
     assert not _first_draft_word(seq).is_file()
 
     blocked = open_sequence("MOD1011AA")
-    _walk(blocked, "4b")
+    _walk(blocked, "critical-review")
     _plant_brief(blocked)
     held = essay_stage(blocked, "5", "preview", BROKEN.read_text(encoding="utf-8"))
     assert held["stored"] is False, held
@@ -333,7 +333,7 @@ def test_the_first_draft_save_still_keeps_official_fields(workspace, monkeypatch
         monkeypatch,
     )
     _lookup_row(research["sources"][0])
-    _walk(seq, "4b")
+    _walk(seq, "critical-review")
     _plant_brief(seq)
     held = essay_stage(seq, "5", "preview", BROKEN.read_text(encoding="utf-8"))
     assert held["stored"] is False, held

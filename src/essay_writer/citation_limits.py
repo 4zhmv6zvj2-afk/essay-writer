@@ -8,7 +8,7 @@ the student rejected stays withheld on the record across later saves until
 accepted. Word still omits withheld or rejected papers from the reference list.
 
 Stages 5, 6, 7, and 8, and a revision note, use this one function.
-The decision does not branch on stage 6. Stage 4a, stage 4b, and stage 9
+The decision does not branch on stage 6. Annotated bibliography, critical review, and stage 9
 do not gain a new door here.
 """
 

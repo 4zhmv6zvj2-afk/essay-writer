@@ -20,7 +20,7 @@ REPO = Path(__file__).resolve().parents[1]
 HELPERS = REPO / "docs" / "academic-writing-helpers.md"
 GENRES = (None, "diary", "essay", "report")
 WRITING = ("5", "8")
-OTHER = ("1", "2", "3", "4a", "4b", "6", "7", "9", "10")
+OTHER = ("1", "2", "3", "annotated-bibliography", "critical-review", "6", "7", "9", "10")
 
 
 def test_ac1_writing_stages_carry_the_evidence_strength_bullet():

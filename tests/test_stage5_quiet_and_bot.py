@@ -40,7 +40,7 @@ def _save_through(seq: str, stop: str) -> None:
         look = f"Saved from the brief. This sentence belongs to stage {stage}."
         draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["stored"] is True, draft
@@ -66,7 +66,7 @@ def _quiet(body: dict) -> None:
 
 def test_stage5_stays_quiet_until_the_word_file_exists(workspace):
     seq = open_sequence()
-    _save_through(seq, "4b")
+    _save_through(seq, "critical-review")
     draft = essay_stage(seq, "5", "preview", "The first draft can start.")
     _quiet(draft)
     assert draft["step"] == "5"
@@ -109,7 +109,7 @@ def test_word_preview_is_quiet_and_confirm_shows_the_draft(workspace):
     assert written["path"] not in written["next"]
     assert "Essay-writer/" not in written["next"]
 
-    _save_through(seq, "4b")
+    _save_through(seq, "critical-review")
     draft = essay_stage(seq, "5", "preview", "Kept.")
     assert draft["stored"] is True
     assert draft["current"] == "6"
@@ -120,7 +120,7 @@ def test_word_preview_is_quiet_and_confirm_shows_the_draft(workspace):
 
 def test_revise_during_the_first_draft_is_quiet_unless_blocked(workspace):
     seq = open_sequence()
-    _save_through(seq, "4b")
+    _save_through(seq, "critical-review")
     note = essay_revise(seq, "Tighten the opening. Do not add sources.", "preview")
     _quiet(note)
     assert note["step"] == "revise"

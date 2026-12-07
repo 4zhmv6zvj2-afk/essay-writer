@@ -114,10 +114,10 @@ def test_ac1_export_zip_contains_full_debug_log_and_ml_events(workspace, monkeyp
     front_office_call("essay.health", {})
     note_call(
         "essay.stage",
-        {"essay_id": sequence, "stage": "4b", "step": "read"},
+        {"essay_id": sequence, "stage": "critical-review", "step": "read"},
         result={"ok": True, "essay_id": sequence, "wrote": False, "pack_path": PACK},
     )
-    log_word_step("render", sequence, stage="4b")
+    log_word_step("render", sequence, stage="critical-review")
     exported = essay_debug_export()
     assert exported["ok"] is True
     assert exported["complete"] is True
@@ -293,7 +293,7 @@ def test_ac5_mid_office_export_zip_opens_both_logs(workspace, monkeypatch):
         monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
         sequence = open_sequence()
         assert debug_enabled() is False
-        cursor_off = start_stage_mid(sequence, "4b", launch=CURSOR_LAUNCH)
+        cursor_off = start_stage_mid(sequence, "critical-review", launch=CURSOR_LAUNCH)
         finish_mid_process(sequence)
         build_off = start_stage_mid(sequence, "6", launch=GROK_LAUNCH)
         finish_mid_process(sequence)
@@ -304,13 +304,13 @@ def test_ac5_mid_office_export_zip_opens_both_logs(workspace, monkeypatch):
 
         monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
         assert debug_enabled() is True
-        cursor_on = start_stage_mid(sequence, "4b", launch=CURSOR_LAUNCH)
+        cursor_on = start_stage_mid(sequence, "critical-review", launch=CURSOR_LAUNCH)
         finish_mid_process(sequence)
         build_on = start_stage_mid(sequence, "6", launch=GROK_LAUNCH)
         finish_mid_process(sequence)
         assert cursor_on["started"] is True and cursor_on["shell"] == "cursor"
         assert build_on["started"] is True and build_on["shell"] == "grok"
-        log_word_step("render", sequence, stage="4b")
+        log_word_step("render", sequence, stage="critical-review")
         pack = workspace / PACK
         pack.parent.mkdir(parents=True, exist_ok=True)
         pack.write_text("{}\n", encoding="utf-8")

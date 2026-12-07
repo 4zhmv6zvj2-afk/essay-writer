@@ -25,7 +25,7 @@ HELPERS = REPO / "docs" / "academic-writing-helpers.md"
 GENRES = (None, "diary", "essay", "report")
 SHARED = ("5", "6", "7", "8")
 CLAIM = ("5", "8")
-OTHER = ("1", "2", "3", "4a", "4b", "9", "10")
+OTHER = ("1", "2", "3", "annotated-bibliography", "critical-review", "9", "10")
 THIN_ONLY = ("6", "7")
 BANNED = (
     "humanizer",

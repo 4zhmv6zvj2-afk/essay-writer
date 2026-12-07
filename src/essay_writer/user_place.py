@@ -13,7 +13,7 @@ from essay_writer.paths import _refuse_internal_volume, module_code, student_cha
 
 CHAT_PLACE = "Grok Bot chat delivery"
 NAMED_PLACE = "a folder the student already named"
-# Stage 4a writes these beside the essay. They are not master-copy choices.
+# Annotated bibliography writes these beside the essay. They are not master-copy choices.
 BIBLIOGRAPHY_DOCX = frozenset({"annotation.docx", "download-list.docx"})
 
 

@@ -61,8 +61,10 @@ def _through_4a(seq: str) -> None:
         draft = essay_stage(seq, stage, "preview", look)
         essay_stage(seq, stage, "save", look, **picked(draft))
     plant_gathered_source(seq)
-    drafted_4a = essay_stage(seq, "4a", "preview", "One source is gathered.")
-    essay_stage(seq, "4a", "save", "One source is gathered.", **picked(drafted_4a))
+    drafted_4a = essay_stage(seq, "annotated-bibliography", "preview", "One source is gathered.")
+    essay_stage(
+        seq, "annotated-bibliography", "save", "One source is gathered.", **picked(drafted_4a)
+    )
 
 
 def test_ac1_stage_4b_zip_delivers_in_chat_and_mac(workspace, tmp_path, monkeypatch):
@@ -72,8 +74,8 @@ def test_ac1_stage_4b_zip_delivers_in_chat_and_mac(workspace, tmp_path, monkeypa
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(bot))
     seq = open_sequence()
     _through_4a(seq)
-    drafted = essay_stage(seq, "4b", "preview", "The read can start.")
-    saved = essay_stage(seq, "4b", "save", "The read can start.", **picked(drafted))
+    drafted = essay_stage(seq, "critical-review", "preview", "The read can start.")
+    saved = essay_stage(seq, "critical-review", "save", "The read can start.", **picked(drafted))
     assert saved["stored"] is True
     chat = saved["delivery"]["reviews_zip"]["chat"]
     assert chat["deliver"] == "chat"
@@ -91,12 +93,12 @@ def test_ac2_fo_speech_names_4b_zip_in_chat(workspace, tmp_path, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(bot))
     seq = open_sequence()
     _through_4a(seq)
-    drafted = essay_stage(seq, "4b", "preview", "The read can start.")
+    drafted = essay_stage(seq, "critical-review", "preview", "The read can start.")
     spoken = front_office_call(
         "essay.stage",
         {
             "essay_id": seq,
-            "stage": "4b",
+            "stage": "critical-review",
             "step": "save",
             "look": "The read can start.",
             **picked(drafted),

@@ -196,7 +196,7 @@ def walk_through(shell: FakeShell, seq: str, stop: str) -> dict[str, Any]:
 
 
 def first_draft(shell: FakeShell, seq: str) -> dict[str, Any]:
-    reached = walk_through(shell, seq, "4b")
+    reached = walk_through(shell, seq, "critical-review")
     if reached.get("stored") is not True:
         return reached
     saved = shell.call(
@@ -236,7 +236,18 @@ def park_at_stage10(seq: str) -> None:
 
     pointer = load_pointer(seq)
     pointer["current"] = "10"
-    pointer["saved"] = ["1", "2", "3", "4a", "4b", "5", "6", "7", "8", "9"]
+    pointer["saved"] = [
+        "1",
+        "2",
+        "3",
+        "annotated-bibliography",
+        "critical-review",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+    ]
     pointer["closed"] = False
     pointer["chain_armed"] = False
     pointer["waiting_stage"] = None
@@ -303,7 +314,7 @@ def unreadable_draft(shell: FakeShell, seq: str) -> dict[str, Any]:
     gathered = gather_and_list(shell, seq)
     if gathered.get("stored") is not True:
         return gathered
-    reached = walk_through(shell, seq, "4b")
+    reached = walk_through(shell, seq, "critical-review")
     if reached.get("stored") is not True:
         return reached
     return shell.call(

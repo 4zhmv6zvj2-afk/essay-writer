@@ -90,12 +90,12 @@ def _drop_assistant_voice(text: str) -> str:
 
 
 # Ordinary English in a gathered quotation. The same words stay in Word,
-# the annotation, and the 4b markdown. dig, invent-forbid, EQR, Grok Build,
+# the annotation, and the critical review markdown. dig, invent-forbid, EQR, Grok Build,
 # Confirm as a save label, and mid or front office are still replaced.
 QUOTATION_HOUSE_WORDS = ("pack", "door", "house", "seat", "tip", "smoke")
 QUOTATION_HOUSE_POLICY = (
     "A gathered quotation keeps ordinary English such as pack, door, house, seat, tip, or smoke. "
-    "That rule is the same in the essay Word file, the annotation, and the 4b markdown. "
+    "That rule is the same in the essay Word file, the annotation, and the critical review markdown. "
     "dig, invent-forbid, EQR, Grok Build, Confirm as a save label, and mid or front office "
     "are still replaced before those files are saved."
 )
@@ -233,7 +233,7 @@ def prose_for_surface(text: str, surface: str) -> str:
     """Student prose for word, annotation, or review.
 
     Quoted spans keep QUOTATION_HOUSE_WORDS on every surface. Outside a
-    quotation, Word, annotation, and 4b markdown keep ordinary English.
+    quotation, Word, annotation, and critical review markdown keep ordinary English.
     Word still drops builder labels and invent guidance.
     """
     if not isinstance(text, str) or not text:

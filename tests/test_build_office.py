@@ -58,8 +58,8 @@ def test_effort_on_the_launch_matches_the_locks():
         "1": "high",
         "2": "high",
         "3": "high",
-        "4a": "high",
-        "4b": "xhigh",
+        "annotated-bibliography": "high",
+        "critical-review": "xhigh",
         "5": "xhigh",
         "6": "high",
         "7": "high",
@@ -68,7 +68,11 @@ def test_effort_on_the_launch_matches_the_locks():
         "10": "medium",
         "eqr": "xhigh",
     }
-    assert {stage for stage, level in effort.items() if level == "xhigh"} == {"4b", "5", "eqr"}
+    assert {stage for stage, level in effort.items() if level == "xhigh"} == {
+        "critical-review",
+        "5",
+        "eqr",
+    }
     assert all(effort[stage] == "high" for stage in ("6", "7", "8"))
 
 
@@ -77,7 +81,7 @@ def test_prompt_overlay_on_the_launch_is_the_existing_stage_prompt():
         rules = _rules(stage_launch(stage)["command"])
         assert "\n".join(f"- {line}" for line in lines) in rules
         assert CHECKLIST_WALK in rules
-    for stage in ("2", "3", "4a", "4b", "5"):
+    for stage in ("2", "3", "annotated-bibliography", "critical-review", "5"):
         rules = _rules(stage_launch(stage)["command"])
         assert "Do not silently rewrite the plan into the draft." in rules
         assert "purpose and scope" in rules
@@ -244,7 +248,7 @@ def test_workflow_names_the_build_office():
 
 
 def test_stage_launch_cli_prints_the_4b_command(capsys):
-    server_main(["--stage-launch", "4b"])
+    server_main(["--stage-launch", "critical-review"])
     payload = json.loads(capsys.readouterr().out)
     assert payload["settings"]["context_window"] == 256_000
     assert payload["command"][payload["command"].index("--effort") + 1] == "xhigh"

@@ -91,7 +91,7 @@ def _confirm(workspace, annotation: str):
 
 def test_ac1_full_sentence_annotation_prose(workspace):
     """What the paper did, what it found, and how it helps this assignment."""
-    lines = basics_lines("4a")
+    lines = basics_lines("annotated-bibliography")
     assert lines[1] == ANNOTATION_SENTENCES
     assert "what the paper did" in ANNOTATION_SENTENCES
     assert "what it found" in ANNOTATION_SENTENCES
@@ -100,7 +100,7 @@ def test_ac1_full_sentence_annotation_prose(workspace):
     assert "Do not delete those words." in ANNOTATION_SENTENCES
     assert "what the paper did" in ANNOTATION_FORMAT
     assert "Do not delete those words." in ANNOTATION_FORMAT
-    overlay = stage_settings("4a")["prompt_overlay"]
+    overlay = stage_settings("annotated-bibliography")["prompt_overlay"]
     assert ANNOTATION_SENTENCES in overlay
     for part in ANNOTATION_PARTS:
         assert part in overlay
@@ -207,9 +207,9 @@ def test_ac3_no_stub_bibliography_refuses_fragments_and_cite_only(workspace):
 
 def test_ac4_build_covered_shared_annotation_path():
     """Cursor and Grok Build share the 4a rules and the annotation writer."""
-    rules = stage_settings("4a")["rules"]
-    assert stage_launch("4a")["settings"]["rules"] == rules
-    assert cursor_stage_launch("4a")["settings"]["rules"] == rules
+    rules = stage_settings("annotated-bibliography")["rules"]
+    assert stage_launch("annotated-bibliography")["settings"]["rules"] == rules
+    assert cursor_stage_launch("annotated-bibliography")["settings"]["rules"] == rules
     assert ANNOTATION_SENTENCES in rules
     for part in ANNOTATION_PARTS:
         assert part in rules

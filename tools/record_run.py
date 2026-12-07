@@ -674,7 +674,7 @@ def stage_args(
     cwd: str | None = None,
     session: str | None = None,
 ) -> list[str]:
-    limit = turns or ("120" if stage in {"4a", "4b"} else "60")
+    limit = turns or ("120" if stage in {"annotated-bibliography", "critical-review"} else "60")
     text = prompt
     if "Never set or export" not in text:
         text += " Never set or export an ESSAY_WRITER_ variable."

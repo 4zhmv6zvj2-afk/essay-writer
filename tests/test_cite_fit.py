@@ -284,8 +284,8 @@ def test_ac3_failed_swap_does_not_restore_rejected_cite(workspace):
 def test_ac4_gate_is_shared_writer_path_not_stage6_only(workspace):
     """AC4. Stages 5, 6, 7, and 8 use one writer function. Stage 6 is not a private branch."""
     assert BODY_CITE_STAGES == frozenset({"5", "6", "7", "8"})
-    assert "4a" not in BODY_CITE_STAGES
-    assert "4b" not in BODY_CITE_STAGES
+    assert "annotated-bibliography" not in BODY_CITE_STAGES
+    assert "critical-review" not in BODY_CITE_STAGES
     assert "9" not in BODY_CITE_STAGES
     assert cursor_shell()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
@@ -307,7 +307,7 @@ def test_ac4_gate_is_shared_writer_path_not_stage6_only(workspace):
     assert reasons == ["claim-fit", "claim-fit", "claim-fit", "claim-fit"]
 
     untouched = _cited("Peng", "2018")
-    for stage in ("4a", "4b", "9"):
+    for stage in ("annotated-bibliography", "critical-review", "9"):
         skipped = land_body_cites(seq, stage, untouched)
         assert skipped["applied"] is False
         assert skipped["text"] == untouched

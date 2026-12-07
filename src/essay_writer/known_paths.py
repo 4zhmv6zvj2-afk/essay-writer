@@ -21,7 +21,7 @@ from essay_writer.paths import (
     workspace_root,
 )
 
-RESEARCH_STAGES = ("4a", "4b")
+RESEARCH_STAGES = ("annotated-bibliography", "critical-review")
 
 KNOWN_PATHS_LINE = "\n".join(
     (

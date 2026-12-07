@@ -102,11 +102,11 @@ def _opening(seq: str) -> str:
 
 
 def _through(seq: str) -> None:
-    for stage in ("1", "2", "3", "4a", "4b"):
+    for stage in ("1", "2", "3", "annotated-bibliography", "critical-review"):
         look = _opening(seq) + f"\nThis sentence belongs to stage {stage}."
         draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, saved

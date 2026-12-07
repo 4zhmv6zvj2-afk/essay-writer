@@ -58,7 +58,7 @@ def test_case_1():
     assert MARK_SCHEME_WORDS in ANNOTATION_SENTENCES
     assert MARK_SCHEME_WORDS not in ANNOTATION_FORMAT
     assert "what the paper did" in ANNOTATION_FORMAT
-    overlay_4a = stage_settings("4a")["prompt_overlay"]
+    overlay_4a = stage_settings("annotated-bibliography")["prompt_overlay"]
     assert overlay_4a.count(MARK_SCHEME_WORDS) == 1
     for part in ANNOTATION_PARTS:
         assert part in overlay_4a
@@ -73,7 +73,7 @@ def test_case_1():
             assert not folded.startswith("must-not"), stage
     source = inspect.getsource(bullets)
     assert 'startswith("- ")' in source
-    for stage in ("4a", "5", "8"):
+    for stage in ("annotated-bibliography", "5", "8"):
         rules = stage_settings(stage)["rules"]
         assert stage_launch(stage)["settings"]["rules"] == rules
         assert cursor_stage_launch(stage)["settings"]["rules"] == rules

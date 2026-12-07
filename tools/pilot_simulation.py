@@ -385,7 +385,7 @@ def _stages_short(shell: Any, seq: str) -> dict[str, Any]:
     from conversations.fixtures import SHORT, STAGE_LOOK
 
     last: dict[str, Any] = {}
-    for stage in ("1", "2", "3", "4a", "4b"):
+    for stage in ("1", "2", "3", "annotated-bibliography", "critical-review"):
         look = f"{STAGE_LOOK} Stage {stage} I write short."
         draft = shell.call(
             "essay.stage",
@@ -459,8 +459,8 @@ def _fault_refused_save(
 ) -> FaultResult | Stop:
     from conversations.fixtures import STAGE_LOOK
 
-    stage = _current_stage(seq) or "4b"
-    look = f"{STAGE_LOOK} Stage 4b keeps this sentence."
+    stage = _current_stage(seq) or "critical-review"
+    look = f"{STAGE_LOOK} Stage critical review keeps this sentence."
     before = _incident_codes(root)
     result = shell.call(
         "essay.stage",
@@ -588,7 +588,7 @@ def _run_persona(spec: PersonaSpec, workspace: Path, runs: Path, version: str) -
         return walk_through(active, sequence, "2")
 
     def walk_4b(active: FakeShell, sequence: str) -> dict[str, Any]:
-        return walk_through(active, sequence, "4b")
+        return walk_through(active, sequence, "critical-review")
 
     normals = {
         "gather": gather_and_list,

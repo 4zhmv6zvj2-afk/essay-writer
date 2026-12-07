@@ -1,4 +1,4 @@
-"""Stage 5 window when 4b markdowns are too long.
+"""Stage 5 window when critical review markdowns are too long.
 
 The stage 5 context window is a character budget (the same integer
 stage_settings stores). Recovery is trim, then split, then reopen.
@@ -146,7 +146,7 @@ def fit_critical_reviews(
     reopens: object = None,
     budget: int,
 ) -> dict[str, object]:
-    """Fit 4b markdowns into the stage 5 window without a silent cut.
+    """Fit critical review markdowns into the stage 5 window without a silent cut.
 
     Trim drops only the repeated model line. Split keeps each paper whole.
     Reopen uses an exact passage from that markdown. A cut at the budget

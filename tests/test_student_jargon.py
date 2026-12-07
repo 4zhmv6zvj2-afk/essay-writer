@@ -8,7 +8,17 @@ from pathlib import Path
 import pytest
 from helpers import ESSAY, open_sequence
 
-from essay_writer import confirm, reference_line, server, student_voice, tools
+from essay_writer import (
+    confirm,
+    reference_line,
+    server,
+    stage_llm,
+    stage_notes,
+    student_voice,
+    tools,
+    writing_basics,
+)
+from essay_writer.specialists.grok_bot import confirm_card
 from essay_writer.stage_run import essay_stage
 from essay_writer.student_voice import say
 
@@ -175,3 +185,47 @@ def test_ordinary_words_and_plain_sentences_are_not_refused_as_house_jargon(work
     assert "sequence_id" not in ver_preview
     with pytest.raises(TypeError):
         server.HANDLERS["essay.project.delete"](ESSAY, "preview", sequence=seq)
+
+
+def test_bibliography_and_critical_review_stage_ids_and_words(workspace) -> None:
+    """Stage ids annotated-bibliography and critical-review replace 4a and 4b."""
+    assert "annotated-bibliography" in writing_basics.STAGE_ORDER
+    assert "critical-review" in writing_basics.STAGE_ORDER
+    assert "4a" not in writing_basics.STAGE_ORDER
+    assert "4b" not in writing_basics.STAGE_ORDER
+
+    assert stage_llm.stage_words("annotated-bibliography") == "annotated bibliography"
+    assert stage_llm.stage_words("critical-review") == "critical review"
+    assert stage_llm.stage_words("5") == "5"
+
+    assert stage_llm.tracking_file("annotated-bibliography") == "tracking/annotated-bibliography.md"
+    assert stage_llm.tracking_file("critical-review") == "tracking/critical-review.md"
+
+    stages_dir = PACKAGE / "prompts" / "stages"
+    assert (stages_dir / "annotated-bibliography.md").is_file()
+    assert (stages_dir / "critical-review.md").is_file()
+    assert not (stages_dir / "04a.md").exists()
+    assert not (stages_dir / "04b.md").exists()
+
+    card = confirm_card(
+        "MOD1004AA-1",
+        "annotated-bibliography",
+        "digest-1",
+        "summary",
+        stage_title="Annotated bibliography",
+    )
+    assert card["stage"] == "annotated-bibliography"
+    assert "Stage annotated bibliography — Annotated bibliography" == card["name"]
+
+    tracking_text = stage_notes.render_tracking("critical-review", status="draft", look="note")
+    assert tracking_text.startswith("# Stage critical review — Critical review")
+
+    seq = open_sequence()
+    for old_stage in ("4a", "4b"):
+        res = essay_stage(seq, old_stage, "preview", "look")
+        assert res["ok"] is False
+        assert res["refused"] == "stage"
+        assert (
+            res["reason"]
+            == "Send a stage from 1 to 10, including annotated-bibliography and critical-review."
+        )

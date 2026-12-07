@@ -158,7 +158,7 @@ def render_workflow() -> str:
     lines.extend(
         [
             "",
-            "Fast is off on every stage. Context is 256000 on every stage, including stage 4b, the first draft, and the independent review.",
+            "Fast is off on every stage. Context is 256000 on every stage, including critical review, the first draft, and the independent review.",
             "",
             "Grok Build loads this table from `essay_writer.stage_llm.stage_settings` through `essay_writer.stage_command.stage_launch` (`grok --model` and `--effort`).",
         ]

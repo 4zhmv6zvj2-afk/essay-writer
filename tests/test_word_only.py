@@ -130,7 +130,7 @@ def test_ac3_student_speech_never_points_at_markdown_critical_reviews(workspace)
     assert "word file per paper" in next_line.casefold()
     assert not _STUDENT_MD.search(next_line)
 
-    stage_4b = INSTRUCTIONS.split("Stage 4b confirm", 1)[1].split("essay.gates", 1)[0]
+    stage_4b = INSTRUCTIONS.split("Critical review confirm", 1)[1].split("essay.gates", 1)[0]
     assert "word file per paper" in stage_4b.casefold()
     assert not _STUDENT_MD.search(stage_4b)
     assert _STUDENT_MD.search(STAGE_CONFIRM_EACH) is None
@@ -166,7 +166,7 @@ def test_ac4_build_office_handoff_builds_4b_word_zip(workspace, tmp_path):
     archive = zipfile.ZipFile(folder / "critical-reviews.zip")
     _zip_has_only_suffixes(archive, ".docx")
     assert (mac / "critical-reviews.zip").read_bytes() == before_zip
-    assert stage_launch("4b")["command"]
+    assert stage_launch("critical-review")["command"]
 
 
 def test_ac5_student_wording_names_word_zip_not_markdown():

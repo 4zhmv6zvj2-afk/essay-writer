@@ -56,7 +56,7 @@ def _through(seq: str, stop: str) -> None:
             seq, stage, "preview", f"{LOOK} This sentence belongs to stage {stage}."
         )
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["stored"] is True, draft
@@ -268,14 +268,14 @@ def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
     )
     assert pressed["ok"] is True, pressed
     assert pressed["stored"] is True
-    assert pressed["current"] == "4a"
+    assert pressed["current"] == "annotated-bibliography"
     assert load_pointer(other)["saved"] == ["1", "2", "3"]
 
     # Cursor CLI and Grok Build share the mid-build status for a stage.
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_CURSOR)
-    cursor_status = card_save.stage_host_launch("4b")["status"]
+    cursor_status = card_save.stage_host_launch("critical-review")["status"]
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
-    build_status = card_save.stage_host_launch("4b")["status"]
+    build_status = card_save.stage_host_launch("critical-review")["status"]
     assert cursor_status == build_status
 
     # The confirm-card checks this fix sits beside still carry their assertions.
@@ -290,7 +290,7 @@ def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
             "test_ac2_press_with_card_saves_in_one_call",
             (
                 'assert finished["stored"] is True',
-                'assert load_pointer(chain)["saved"][-1] == "4b"',
+                'assert load_pointer(chain)["saved"][-1] == "critical-review"',
             ),
         ),
         (

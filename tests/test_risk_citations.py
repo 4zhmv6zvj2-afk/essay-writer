@@ -205,7 +205,7 @@ def test_withheld_page_cite_stays_unchanged_in_the_returned_text(workspace):
     body = sections[0]["body"]
     assert body == "The claim (Peng, 2018, p. 4; Yamoah, 2020) stands."
     assert "Yamoah" in body
-    idle = apply_body_cites(seq, "4a", "The claim (Peng, 2018, p. 12) stands.")
+    idle = apply_body_cites(seq, "annotated-bibliography", "The claim (Peng, 2018, p. 12) stands.")
     assert "Peng" in idle["text"]
     assert idle["applied"] is False
 

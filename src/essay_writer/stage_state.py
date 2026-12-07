@@ -681,16 +681,16 @@ def _grant_room(essay_id: str, pointer: Pointer, stage: str) -> Pointer | None:
 
 
 def _revisit_window(pointer: Pointer) -> bool:
-    """After 4b is saved and before stage 5 is saved, the plan may be opened again."""
+    """After critical review is saved and before stage 5 is saved, the plan may be opened again."""
     return (
         pointer.get("closed") is not True
         and pointer.get("current") == "5"
-        and "4b" in pointer.get("saved", [])
+        and "critical-review" in pointer.get("saved", [])
         and "5" not in pointer.get("saved", [])
     )
 
 
 def in_first_draft(essay_id: str) -> bool:
-    """True after 4b is saved and before stage 5 is saved."""
+    """True after critical review is saved and before stage 5 is saved."""
     pointer = load_pointer(essay_id)
     return pointer.get("current") == "5" and "5" not in pointer.get("saved", [])

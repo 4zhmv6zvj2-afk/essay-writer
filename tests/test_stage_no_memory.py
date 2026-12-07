@@ -30,12 +30,12 @@ def _forbid(_argv: list[str]) -> tuple[object, object]:
 
 def test_unified_stage_commands_end_with_no_memory():
     """A unified 2.x version line puts --no-memory at the end of both commands."""
-    item = stage_settings("4a")
+    item = stage_settings("annotated-bibliography")
     cursor_today = ["agent", "--model", f"{item['model']}-{item['reasoning']}"]
-    build_today = stage_launch("4a", version_line="grok 2.0.0")["command"]
+    build_today = stage_launch("annotated-bibliography", version_line="grok 2.0.0")["command"]
     for line in (_UNIFIED, _REPORTED, "grok 2.0.0 [unified]", "Grok 2.3.1 [Unified]"):
-        cursor = cursor_stage_launch("4a", version_line=line)["command"]
-        build = stage_launch("4a", version_line=line)["command"]
+        cursor = cursor_stage_launch("annotated-bibliography", version_line=line)["command"]
+        build = stage_launch("annotated-bibliography", version_line=line)["command"]
         assert cursor == [*cursor_today, "--no-memory"]
         assert build[:-1] == build_today
         assert cursor[-1] == build[-1] == "--no-memory"
@@ -43,9 +43,9 @@ def test_unified_stage_commands_end_with_no_memory():
 
 def test_older_stage_commands_stay_exactly_as_they_are():
     """A version line without [unified] is the command this tree already builds."""
-    item = stage_settings("4a")
+    item = stage_settings("annotated-bibliography")
     cursor_today = ["agent", "--model", f"{item['model']}-{item['reasoning']}"]
-    build_today = stage_launch("4a", version_line="grok 2.0.0")["command"]
+    build_today = stage_launch("annotated-bibliography", version_line="grok 2.0.0")["command"]
     assert build_today[:6] == [
         "grok",
         "--model",
@@ -63,8 +63,11 @@ def test_older_stage_commands_stay_exactly_as_they_are():
             "--model",
             f"grok-4.7-{stage_settings('6')['reasoning']}",
         ]
-        assert cursor_stage_launch("4a", version_line=line)["command"] == cursor_today
-        assert stage_launch("4a", version_line=line)["command"] == build_today
+        assert (
+            cursor_stage_launch("annotated-bibliography", version_line=line)["command"]
+            == cursor_today
+        )
+        assert stage_launch("annotated-bibliography", version_line=line)["command"] == build_today
 
 
 def test_cloud_refusal_runs_on_the_longer_command():
@@ -98,12 +101,15 @@ def _install_version(monkeypatch, line: str) -> None:
 
 def test_a_live_probe_follows_the_version_line(monkeypatch):
     """The default stage command reads the installed program's version line."""
-    item = stage_settings("4a")
+    item = stage_settings("annotated-bibliography")
     cursor_today = ["agent", "--model", f"{item['model']}-{item['reasoning']}"]
-    build_today = stage_launch("4a", version_line="grok 2.0.0")["command"]
+    build_today = stage_launch("annotated-bibliography", version_line="grok 2.0.0")["command"]
     _install_version(monkeypatch, "grok 2.0.0")
-    assert cursor_stage_launch("4a")["command"] == cursor_today
-    assert stage_launch("4a")["command"] == build_today
+    assert cursor_stage_launch("annotated-bibliography")["command"] == cursor_today
+    assert stage_launch("annotated-bibliography")["command"] == build_today
     _install_version(monkeypatch, _REPORTED)
-    assert cursor_stage_launch("4a")["command"] == [*cursor_today, "--no-memory"]
-    assert stage_launch("4a")["command"] == [*build_today, "--no-memory"]
+    assert cursor_stage_launch("annotated-bibliography")["command"] == [
+        *cursor_today,
+        "--no-memory",
+    ]
+    assert stage_launch("annotated-bibliography")["command"] == [*build_today, "--no-memory"]

@@ -133,7 +133,7 @@ def _save_through(seq: str, stop: str) -> None:
         look = f"Saved from the brief. This sentence belongs to stage {stage}."
         draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["stored"] is True, draft
@@ -160,7 +160,7 @@ def _pdf(text: str) -> bytes:
 def test_ac4_plan_revisit_cites_the_opened_year_only(workspace):
     """The plan look uses the opened PDF year. It does not invent a second year."""
     seq = open_sequence()
-    _save_through(seq, "4b")
+    _save_through(seq, "critical-review")
     folder = workspace / "uploads" / ESSAY
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "hasan-sarker.pdf").write_bytes(_pdf("Hasan and Sarker (2023) Corridor risk"))

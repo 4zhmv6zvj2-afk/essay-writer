@@ -117,7 +117,7 @@ def test_ac1_spawn_does_not_exit_on_closed_stdin(requires_pty, workspace, monkey
         assert not marker.exists()
         _arm(monkeypatch, script, shell)
         started_at = time.monotonic()
-        started = start_stage_mid(seq, "4a")
+        started = start_stage_mid(seq, "annotated-bibliography")
         assert started["started"] is True, started
         assert started["shell"] == shell
         join_mid_readers(5)

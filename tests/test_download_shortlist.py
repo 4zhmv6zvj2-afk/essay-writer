@@ -425,7 +425,7 @@ def test_student_download_notes_stay_plain(workspace):
     _plan(seq)
     ship_4a(seq, [_source(number) for number in range(1, 21)], {})
     listed = _docx(work_dir(seq) / "output" / "download-list.docx")
-    overlay = stage_settings("4a")["prompt_overlay"]
+    overlay = stage_settings("annotated-bibliography")["prompt_overlay"]
     helpers = (REPO / "docs" / "academic-writing-helpers.md").read_text(encoding="utf-8")
     briefing = (REPO / "src/essay_writer/prompts/chat/briefing.md").read_text(encoding="utf-8")
     question_line = return_sentence(seq, QUESTION_STEP)
@@ -470,9 +470,9 @@ def test_both_shells_download_the_same_shortlist(workspace, monkeypatch):
     assert _other_shell()["handlers"]["essay.search"] is essay_dig
     assert researcher.essay_dig is essay_dig
     assert researcher.ship_4a is ship_4a
-    rules = stage_settings("4a")["rules"]
-    assert stage_launch("4a")["settings"]["rules"] == rules
-    assert cursor_stage_launch("4a")["settings"]["rules"] == rules
+    rules = stage_settings("annotated-bibliography")["rules"]
+    assert stage_launch("annotated-bibliography")["settings"]["rules"] == rules
+    assert cursor_stage_launch("annotated-bibliography")["settings"]["rules"] == rules
     fetched: list[list[str]] = []
     for door, module in (
         (cursor_shell()["handlers"]["essay.search"], None),

@@ -60,12 +60,19 @@ def test_ac1_upload_success_names_the_file_without_confirm(workspace, monkeypatc
         draft = essay_stage(seq, stage, "preview", look)
         essay_stage(seq, stage, "save", look, **picked(draft))
     plant_gathered_source(seq)
-    drafted_4a = essay_stage(seq, "4a", "preview", "One source is gathered.")
-    essay_stage(seq, "4a", "save", "One source is gathered.", **picked(drafted_4a))
+    drafted_4a = essay_stage(seq, "annotated-bibliography", "preview", "One source is gathered.")
+    essay_stage(
+        seq, "annotated-bibliography", "save", "One source is gathered.", **picked(drafted_4a)
+    )
 
     spoken = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "4b", "step": "preview", "look": "Continue the read."},
+        {
+            "essay_id": seq,
+            "stage": "critical-review",
+            "step": "preview",
+            "look": "Continue the read.",
+        },
     )
     assert spoken["ok"] is True
     assert "fresh.pdf" in spoken["next"]
@@ -73,7 +80,7 @@ def test_ac1_upload_success_names_the_file_without_confirm(workspace, monkeypatc
     _assert_no_confirm_speech(" ".join(spoken.get("status") or []))
     shaped = shape_student_reply(
         {
-            "stage": "4b",
+            "stage": "critical-review",
             "download_check": check,
             "card": {"kind": "confirm", "digest": digest},
             "previewFingerprint": digest,
@@ -93,7 +100,7 @@ def test_ac2_mid_run_4b_start_is_notes_not_gathering(workspace, monkeypatch):
         "essay_writer.stage_start.spawn_agent",
         lambda argv: {"started": True, "reason": "", "pid": 99, "command": list(argv)},
     )
-    started = start_stage_mid(seq, "4b")
+    started = start_stage_mid(seq, "critical-review")
     assert started["started"] is True
     line = started["status"][0]
     assert "notes" in line.casefold()
@@ -108,13 +115,13 @@ def test_ac3_mid_run_without_card_does_not_phantom_confirm(workspace, monkeypatc
     open_sequence()
     body = {
         "ok": True,
-        "stage": "4b",
+        "stage": "critical-review",
         "stage_title": "Critical review",
         "mid_started": True,
     }
     briefing = (
-        "Do not show the Stage 4b Confirm card yet. "
-        "Don't click the Stage 4b Confirm card until the notes are ready."
+        "Do not show the Stage critical review Confirm card yet. "
+        "Don't click the Stage critical review Confirm card until the notes are ready."
     )
     shaped = shape_student_reply(
         body,
@@ -124,7 +131,7 @@ def test_ac3_mid_run_without_card_does_not_phantom_confirm(workspace, monkeypatc
     )
     joined = " ".join(shaped.get("status") or []) + " " + str(shaped.get("next") or "")
     _assert_no_confirm_speech(joined)
-    assert "4a" not in joined.casefold()
+    assert "annotated bibliography" not in joined.casefold()
 
 
 def test_ac4_ready_draft_still_offers_confirm_card(workspace):
@@ -159,4 +166,6 @@ def test_ac5_briefing_and_mid_status_build_covered():
     )
     assert "ready_confirm" in mid
     assert "name the file" in bot.casefold() or "pdf upload" in bot.casefold()
-    assert card_next("4a", "Annotated bibliography").startswith("Open the Confirm card")
+    assert card_next("annotated-bibliography", "Annotated bibliography").startswith(
+        "Open the Confirm card"
+    )

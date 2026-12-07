@@ -104,14 +104,14 @@ def test_ac1_stage_4a_launches_cursor_cli_not_the_front_office(workspace, monkey
     look = "The task is a short report."
     _save_through(seq, look, ("1", "2", "3"))
     assert seen == []
-    draft = essay_stage(seq, "4a", "preview", look)
+    draft = essay_stage(seq, "annotated-bibliography", "preview", look)
     assert draft["ok"] is True, draft
     research = draft["mid_office_launch"]["research"]
     cursor_4a = stage_command(["agent", "--model", "grok-4.7-high"], "cursor")
     assert research["runner"] == "cursor-cli"
     assert research["command"] == cursor_4a
-    assert research["command"] == cursor_stage_launch("4a")["command"]
-    assert research["command"] == stage_host_launch("4a")["command"]
+    assert research["command"] == cursor_stage_launch("annotated-bibliography")["command"]
+    assert research["command"] == stage_host_launch("annotated-bibliography")["command"]
     assert research["command"][0] == "agent"
     assert "url" not in research
     assert "http" not in " ".join(research["command"])
@@ -125,7 +125,7 @@ def test_ac1_stage_4a_launches_cursor_cli_not_the_front_office(workspace, monkey
     assert draft["card"]["kind"] == "confirm"
     spoken = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "4a", "step": "preview", "look": look},
+        {"essay_id": seq, "stage": "annotated-bibliography", "step": "preview", "look": look},
     )
     assert spoken["ok"] is True, spoken
     assert "mid_office_launch" not in spoken
@@ -138,7 +138,7 @@ def test_ac1_stage_4a_launches_cursor_cli_not_the_front_office(workspace, monkey
         seq,
         launch={
             "command": ["agent", "--cloud", "https://cursor.com/agents/bc-1"],
-            "settings": stage_settings("4a"),
+            "settings": stage_settings("annotated-bibliography"),
         },
     )
     assert kept["command"] == cursor_4a
@@ -153,7 +153,7 @@ def test_ac1_stage_4a_launches_cursor_cli_not_the_front_office(workspace, monkey
     assert missing["reason"] == "agent-cli-missing"
 
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
-    host = stage_host_launch("4a")
+    host = stage_host_launch("annotated-bibliography")
     assert host["command"][0] == "grok"
     monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _unavailable_spawn)
     switched = start_4a_research(seq)
@@ -162,7 +162,7 @@ def test_ac1_stage_4a_launches_cursor_cli_not_the_front_office(workspace, monkey
     assert switched["runner"] == "grok-build"
     assert switched["started"] is False
     assert switched["status"] == []
-    assert switched["settings"] == stage_settings("4a")
+    assert switched["settings"] == stage_settings("annotated-bibliography")
 
     launched: list[list[str]] = []
 
@@ -202,7 +202,7 @@ def test_ac2_essay_dig_stays_the_shared_handler(workspace, monkeypatch):
     _save_through(seq, look, ("1", "2", "3"))
     draft = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "4a", "step": "preview", "look": look},
+        {"essay_id": seq, "stage": "annotated-bibliography", "step": "preview", "look": look},
     )
     assert draft["ok"] is True, draft
     assert calls["n"] == 0
@@ -268,11 +268,11 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
     brief.write_text(f"Format: report\nQuestion: {QUESTION}\n", encoding="utf-8")
     _save_through(seq, LOOK, ("1", "2", "3"))
     assert calls == []
-    assert advances_without_confirm("4a") is None
-    assert stage_uses_confirm_card("4a") is True
+    assert advances_without_confirm("annotated-bibliography") is None
+    assert stage_uses_confirm_card("annotated-bibliography") is True
     seeded = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "4a", "step": "preview", "look": "hello"},
+        {"essay_id": seq, "stage": "annotated-bibliography", "step": "preview", "look": "hello"},
     )
     assert seeded["ok"] is True, seeded
     assert seeded.get("basics_seeded") is True
@@ -282,10 +282,10 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
         _plain(line)
     cursor_4a = stage_command(["agent", "--model", "grok-4.7-high"], "cursor")
     assert calls == [cursor_4a]
-    assert load_pointer(seq)["current"] == "4a"
+    assert load_pointer(seq)["current"] == "annotated-bibliography"
     draft = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "4a", "step": "preview", "look": LOOK},
+        {"essay_id": seq, "stage": "annotated-bibliography", "step": "preview", "look": LOOK},
     )
     assert draft["ok"] is True, draft
     assert draft["stored"] is False
@@ -295,12 +295,12 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
     assert "mid_office_launch" not in draft
     assert draft.get("kind") != "watch"
     assert len(calls) == 2 and all(entry == cursor_4a for entry in calls)
-    assert "4a" not in load_pointer(seq)["saved"]
+    assert "annotated-bibliography" not in load_pointer(seq)["saved"]
     typed = front_office_call(
         "essay.stage",
         {
             "essay_id": seq,
-            "stage": "4a",
+            "stage": "annotated-bibliography",
             "step": "save",
             "look": LOOK,
             "cardAction": "yes",
@@ -316,7 +316,7 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
         "essay.stage",
         {
             "essay_id": seq,
-            "stage": "4a",
+            "stage": "annotated-bibliography",
             "step": "save",
             "look": LOOK,
             **picked(draft),
@@ -325,27 +325,27 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
     assert held["ok"] is False
     assert held.get("advanced") is False
     assert held.get("stored") is not True
-    assert load_pointer(seq)["current"] == "4a"
+    assert load_pointer(seq)["current"] == "annotated-bibliography"
     assert len(calls) == 2 and all(entry == cursor_4a for entry in calls)
 
 
 def test_ac5_build_covered_shared_handlers_and_stage_settings(monkeypatch):
     """Cursor and Grok Build share HANDLERS and the stage 4a settings row."""
-    item = stage_settings("4a")
-    cursor = cursor_stage_launch("4a")
-    grok = stage_launch("4a")
+    item = stage_settings("annotated-bibliography")
+    cursor = cursor_stage_launch("annotated-bibliography")
+    grok = stage_launch("annotated-bibliography")
     assert cursor["settings"] == item
     assert grok["settings"] == item
     assert cursor["settings"]["rules"] == grok["settings"]["rules"]
     assert cursor["settings"]["model"] == grok["settings"]["model"] == "grok-4.7"
     assert cursor["settings"]["reasoning"] == grok["settings"]["reasoning"] == "high"
-    assert stage_host_launch("4a")["settings"] == item
-    assert stage_host_launch("4a")["command"] == cursor["command"]
+    assert stage_host_launch("annotated-bibliography")["settings"] == item
+    assert stage_host_launch("annotated-bibliography")["command"] == cursor["command"]
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
-    hosted = stage_host_launch("4a")
+    hosted = stage_host_launch("annotated-bibliography")
     assert hosted["command"][0] == "grok"
     assert hosted["settings"] == item
-    assert cursor_stage_launch("4a")["settings"] == item
+    assert cursor_stage_launch("annotated-bibliography")["settings"] == item
     assert front_office()["handlers"] is HANDLERS
     assert cursor_shell()["handlers"] is HANDLERS
     assert HANDLERS["essay.search"] is essay_dig

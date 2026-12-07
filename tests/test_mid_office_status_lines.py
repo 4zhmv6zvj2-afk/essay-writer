@@ -130,7 +130,7 @@ def test_ac1_live_stdout_signals_a_real_phase_for_both_shells(requires_pty, work
             monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
         else:
             monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: "cursor")
-        started = start_stage_mid(seq, "4a")
+        started = start_stage_mid(seq, "annotated-bibliography")
         join_mid_readers(3)
         assert started["started"] is True, started
         assert started["shell"] == shell
@@ -189,7 +189,7 @@ def test_ac3_mid_stages_arm_when_the_job_starts_and_4b_does_not_fake_it(workspac
     monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _started)
     monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
 
-    for stage in ("4a", "4b", "5", "6", "7", "8", "9", "10"):
+    for stage in ("annotated-bibliography", "critical-review", "5", "6", "7", "8", "9", "10"):
         reset_status()
         clock["t"] = 0.0
         started = start_stage_mid(seq, stage)
@@ -232,7 +232,7 @@ def test_ac3_mid_stages_arm_when_the_job_starts_and_4b_does_not_fake_it(workspac
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: "cursor")
     reset_status()
     clock["t"] = 0.0
-    idle = start_stage_mid(seq, "4b")
+    idle = start_stage_mid(seq, "critical-review")
     assert idle["started"] is False
     assert idle["status"] == []
     assert session_open(seq) is False
@@ -275,7 +275,7 @@ def test_ac4_failed_spawn_does_not_stick_and_exit_clears_the_session(workspace, 
     clock = {"t": 0.0}
     _clock(monkeypatch, clock)
     monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _unavailable)
-    failed = start_stage_mid(seq, "4a")
+    failed = start_stage_mid(seq, "annotated-bibliography")
     assert failed["started"] is False
     assert failed["status"] == []
     assert session_open(seq) is False
@@ -284,7 +284,7 @@ def test_ac4_failed_spawn_does_not_stick_and_exit_clears_the_session(workspace, 
 
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _unavailable)
-    grok_failed = start_stage_mid(seq, "4a")
+    grok_failed = start_stage_mid(seq, "annotated-bibliography")
     assert grok_failed["command"][0] == "grok"
     assert grok_failed["command"][0] != "agent"
     assert grok_failed["started"] is False
@@ -294,7 +294,7 @@ def test_ac4_failed_spawn_does_not_stick_and_exit_clears_the_session(workspace, 
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: "cursor")
     monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _started)
     clock["t"] = 0.0
-    running = start_stage_mid(seq, "4a")
+    running = start_stage_mid(seq, "annotated-bibliography")
     assert running["status"]
     assert session_open(seq)
     finish_mid_process(seq)
@@ -317,9 +317,11 @@ def test_ac4_failed_spawn_does_not_stick_and_exit_clears_the_session(workspace, 
 def test_ac5_stored_confirm_and_stage5_quiet_use_the_done_line(workspace, monkeypatch):
     """AC5: after the save, do not say to open the Confirm card. Stage 5 quiet does not also say a start."""
     seq = open_sequence()
-    for stage in ("4a", "4b"):
+    for stage in ("annotated-bibliography", "critical-review"):
         reset_status()
-        begin_mid_build(seq, "gathering" if stage == "4a" else "notes", subject=QUESTION)
+        begin_mid_build(
+            seq, "gathering" if stage == "annotated-bibliography" else "notes", subject=QUESTION
+        )
         done = reply_status(
             "essay.stage",
             {"essay_id": seq, "stage": stage, "step": "save", "look": LOOK},
@@ -353,7 +355,7 @@ def test_ac5_stored_confirm_and_stage5_quiet_use_the_done_line(workspace, monkey
 
     write_upload(workspace)
     fresh = open_sequence()
-    for stage in ("1", "2", "3", "4a", "4b"):
+    for stage in ("1", "2", "3", "annotated-bibliography", "critical-review"):
         draft = front_office_call(
             "essay.stage",
             {
@@ -364,7 +366,7 @@ def test_ac5_stored_confirm_and_stage5_quiet_use_the_done_line(workspace, monkey
             },
         )
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(fresh)
         if stage == "5":
             continue
@@ -440,7 +442,7 @@ def test_ac6_copy_repeat_unknown_and_session_file(workspace, monkeypatch):
     try:
         from essay_writer.build_status import bind_job
 
-        bind_job(seq, pid=holder.pid, stage="4a", shell="cursor")
+        bind_job(seq, pid=holder.pid, stage="annotated-bibliography", shell="cursor")
         holder.kill()
         holder.wait(timeout=5)
         forget_process_memory()

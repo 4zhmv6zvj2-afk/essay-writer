@@ -69,12 +69,12 @@ def test_stage_prompts_and_pasted_notes_omit_house_labels():
     assert stage_settings("eqr")["prompt_overlay"] == REVIEW_PROMPT
     folded = "\n".join(item["prompt_overlay"] for item in all_stage_settings().values()).casefold()
     assert "do not invent sources" in folded
-    assert "do not invent sources" in stage_settings("4a")["prompt_overlay"]
+    assert "do not invent sources" in stage_settings("annotated-bibliography")["prompt_overlay"]
     assert "do not invent sources" in stage_settings("5")["prompt_overlay"].casefold()
     assert "do not invent sources" in stage_settings("9")["prompt_overlay"].casefold()
     assert "approve" in stage_settings("8")["prompt_overlay"].casefold()
     for part in ANNOTATION_PARTS:
-        assert part in stage_settings("4a")["prompt_overlay"]
+        assert part in stage_settings("annotated-bibliography")["prompt_overlay"]
     helpers = (REPO / "docs" / "academic-writing-helpers.md").read_text(encoding="utf-8")
     harvard = (REPO / "docs" / "referencing-harvard.md").read_text(encoding="utf-8")
     assert "invent-forbid" not in helpers.casefold()

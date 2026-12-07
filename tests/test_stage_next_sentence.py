@@ -95,7 +95,7 @@ def _save_through(seq: str, stop: str) -> None:
         look = f"Saved from the brief. This sentence belongs to stage {stage}."
         draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["stored"] is True, draft
@@ -157,8 +157,8 @@ def test_upload_ask_wait_and_card_lines_stay(case_id: str, workspace) -> None:
     del case_id, workspace
     uploaded = {
         "ok": True,
-        "stage": "4a",
-        "next": "Open the Confirm card to save Stage 4a — Sources.",
+        "stage": "annotated-bibliography",
+        "next": "Open the Confirm card to save Stage annotated bibliography — Sources.",
         "download_check": {"matched": [{"name": "notes.txt"}]},
     }
     rewrite_essay_stage_next(uploaded, mid_started=True)
@@ -190,11 +190,11 @@ def test_upload_ask_wait_and_card_lines_stay(case_id: str, workspace) -> None:
 
     stripped = {
         "ok": True,
-        "stage": "4b",
-        "next": "Don't click the Stage 4b Confirm card while this step is still running.",
+        "stage": "critical-review",
+        "next": "Don't click the Stage critical review Confirm card while this step is still running.",
     }
     rewrite_essay_stage_next(stripped, mid_started=True)
-    assert stripped["next"] == mid_run_wait_next("4b")
+    assert stripped["next"] == mid_run_wait_next("critical-review")
     assert "confirm" not in str(stripped["next"]).lower()
 
     seq = open_sequence()
@@ -267,7 +267,7 @@ def test_stage_split_and_stored_final_stay(case_id: str, workspace, monkeypatch)
     monkeypatch.setattr("essay_writer.stage_start.start_stage_mid", _idle)
     monkeypatch.setattr("essay_writer.stage_start.start_4a_research", _idle)
     seq = open_sequence()
-    _save_through(seq, "4b")
+    _save_through(seq, "critical-review")
     draft = essay_stage(seq, "5", "preview", "The first draft can start.")
     assert draft["stored"] is True, draft
     assert draft["current"] == "6"

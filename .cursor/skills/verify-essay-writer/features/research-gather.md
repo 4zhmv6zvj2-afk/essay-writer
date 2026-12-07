@@ -16,7 +16,7 @@ The student files an assignment, asks for sources, and gets a citation list of t
 - Confirm filing that file on `MOD1004AA`.
 - Confirm starting the first sequence.
 - Confirm the source card `essay.dig` shows. The card lists only look-up hits.
-- When the gather is allowed to continue, confirm full research. Stage 4b writes the saved sources list. The student can open `sources.json` on the sequence.
+- When the gather is allowed to continue, confirm full research. Critical review writes the saved sources list. The student can open `sources.json` on the sequence.
 
 ## Driving it with verify-essay-writer
 

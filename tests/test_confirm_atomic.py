@@ -203,7 +203,7 @@ def test_ac2_diary_entry_1_confirm_returns_stage2_card_or_stays(workspace):
 def test_ac3_stage5_and_last_stage_advance_without_card(workspace):
     """AC3. Stage 5 and the last stage name an advance that has no card."""
     stage5 = open_sequence("MOD1004AA")
-    _plant(stage5, "5", ["1", "2", "3", "4a", "4b"])
+    _plant(stage5, "5", ["1", "2", "3", "annotated-bibliography", "critical-review"])
     done = _live(essay_id=stage5, stage="5", step="preview", look=LOOK)
     assert done["ok"] is True, done
     assert done["stored"] is True
@@ -220,7 +220,11 @@ def test_ac3_stage5_and_last_stage_advance_without_card(workspace):
     assert pointer["waiting_digest"] is None
 
     last = open_sequence("RPT1008AA")
-    _plant(last, "10", ["1", "2", "3", "4a", "4b", "5", "6", "7", "8", "9"])
+    _plant(
+        last,
+        "10",
+        ["1", "2", "3", "annotated-bibliography", "critical-review", "5", "6", "7", "8", "9"],
+    )
     opened = _live(essay_id=last, stage="10", step="preview", look=LAST)
     assert opened["ok"] is True, opened
     plant_renderable_pack(last)

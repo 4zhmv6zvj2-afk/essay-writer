@@ -57,7 +57,7 @@ def _through(seq: str, stop: str) -> None:
             seq, stage, "preview", f"{LOOK} This sentence belongs to stage {stage}."
         )
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["stored"] is True, draft
@@ -116,7 +116,7 @@ def test_ac1_stage2_confirm_does_not_save_stage3(workspace):
     """AC1: Stage 2 Confirm leaves current at 3. Stage 3 waits for its own Confirm."""
     seq = open_sequence()
     saved: list[str] = []
-    hops = (("1", "2"), ("2", "3"), ("3", "4a"))
+    hops = (("1", "2"), ("2", "3"), ("3", "annotated-bibliography"))
     for stage, following in hops:
         draft = essay_stage(
             seq, stage, "preview", f"{LOOK} This sentence belongs to stage {stage}."
@@ -157,8 +157,8 @@ def test_ac1_stage2_confirm_does_not_save_stage3(workspace):
         assert "Status: final" not in _stage_note(seq, following)
 
     assert load_pointer(seq)["saved"] == ["1", "2", "3"]
-    assert load_pointer(seq)["current"] == "4a"
-    assert "4a" not in load_pointer(seq)["saved"]
+    assert load_pointer(seq)["current"] == "annotated-bibliography"
+    assert "annotated-bibliography" not in load_pointer(seq)["saved"]
     reused = essay_stage(seq, "3", "save", look="Press Confirm for Stage 2")
     assert reused["stored"] is not True
     assert load_pointer(seq)["saved"] == ["1", "2", "3"]
@@ -168,18 +168,18 @@ def test_ac2_press_with_card_saves_in_one_call(workspace, monkeypatch):
     """AC2: Press Confirm plus the waiting card saves. A second poke is not the save."""
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     chain = open_sequence()
-    _through(chain, "4b")
-    assert load_pointer(chain)["current"] == "4b"
-    assert "4b" not in load_pointer(chain)["saved"]
-    notes = essay_stage(chain, "4b", "preview", LOOK)
+    _through(chain, "critical-review")
+    assert load_pointer(chain)["current"] == "critical-review"
+    assert "critical-review" not in load_pointer(chain)["saved"]
+    notes = essay_stage(chain, "critical-review", "preview", LOOK)
     assert notes["ok"] is True, notes
     assert notes["stored"] is False
-    finished = _press_card(chain, "4b", notes)
+    finished = _press_card(chain, "critical-review", notes)
     assert finished["ok"] is True, finished
     assert finished["stored"] is True
     assert finished["current"] == "5"
     assert isinstance(finished.get("next"), str) and finished["next"].strip()
-    assert load_pointer(chain)["saved"][-1] == "4b"
+    assert load_pointer(chain)["saved"][-1] == "critical-review"
     assert "5" not in load_pointer(chain)["saved"]
     assert load_pointer(chain)["room_grant"] is None
     assert load_pointer(chain)["room_lock"] is True
@@ -259,7 +259,9 @@ def test_ac2_press_with_card_saves_in_one_call(workspace, monkeypatch):
     assert cursor_shell()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_CURSOR)
-    assert stage_host_launch("4b")["status"] == stage_launch("4b")["status"]
+    assert (
+        stage_host_launch("critical-review")["status"] == stage_launch("critical-review")["status"]
+    )
 
 
 def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
@@ -314,18 +316,18 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
             assert loaded[section][key]
             assert key in sheet_bytes or f"{key}:" in sheet_bytes
 
-    for stage in ("4a", "4b", "5"):
+    for stage in ("annotated-bibliography", "critical-review", "5"):
         assert launch_status(stage)
         assert cursor_stage_launch(stage)["status"] == launch_status(stage)
         assert stage_launch(stage)["status"] == launch_status(stage)
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_CURSOR)
-    cursor_launch = stage_host_launch("4b")
+    cursor_launch = stage_host_launch("critical-review")
     assert cursor_launch["command"][0] == "agent"
-    assert cursor_launch["status"] == launch_status("4b")
+    assert cursor_launch["status"] == launch_status("critical-review")
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
-    build_launch = stage_host_launch("4b")
+    build_launch = stage_host_launch("critical-review")
     assert build_launch["command"][0] == "grok"
-    assert build_launch["status"] == launch_status("4b")
+    assert build_launch["status"] == launch_status("critical-review")
     for stage in ("1", "2", "3", "6", "7"):
         assert launch_status(stage) == []
         assert "status" not in cursor_stage_launch(stage)
@@ -347,10 +349,10 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
     )
     assert quiet == []
 
-    _through(seq, "4b")
+    _through(seq, "critical-review")
     started = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "4b", "step": "preview", "look": LOOK},
+        {"essay_id": seq, "stage": "critical-review", "step": "preview", "look": LOOK},
     )
     assert started["ok"] is True, started
     assert started["stored"] is False
@@ -362,14 +364,14 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
 
     tipped = reply_status(
         "essay.stage",
-        {"essay_id": seq, "stage": "4b", "step": "preview", "look": LOOK},
+        {"essay_id": seq, "stage": "critical-review", "step": "preview", "look": LOOK},
         {"ok": True, "essay_id": seq, "mid_phases": ["open_full"]},
     )
     assert any("opens in full" in line for line in tipped)
     assert any("against" in line for line in tipped)
     invented = reply_status(
         "essay.stage",
-        {"essay_id": seq, "stage": "4b", "step": "save"},
+        {"essay_id": seq, "stage": "critical-review", "step": "save"},
         {"ok": True, "essay_id": seq, "stored": True},
     )
     assert not any("written a note on each source" in line for line in invented)

@@ -2,7 +2,7 @@
 - Gathered sources only (do not invent sources). Choose sources that answer the question, cover more than one view, and include the key works.
 - Each annotation is a few full sentences after the citation, written so a student can read them aloud: what the paper did, what it found, and how it helps this assignment. Keep mark-scheme words the brief uses, and gloss each one in plain English the first time. Do not delete those words.
 - Evidence vs claim: what the source shows versus what you will argue.
-- Harvard Referencing 4a format: the citation line stays exact, then the annotation sentences (what the paper did, what it found, and how it helps this assignment).
+- Harvard Referencing annotated bibliography format: the citation line stays exact, then the annotation sentences (what the paper did, what it found, and how it helps this assignment).
 - Do not delete those words.
 - Do not replace that paragraph with a shortened bibliography or a citation line that has no sentences.
 - Journal: Surname, Initial. (Year) 'Article title', Journal Title, volume(issue), pp. start-end. Available at: doi:10.xxxx/xxxxx. Book: Surname, Initial. (Year) Title. Place: Publisher. Web page: Organisation (Year) Title. Available at: URL (Accessed: date).

@@ -71,10 +71,10 @@ def test_stage6_and_quiet_lines_are_a_verb_and_a_destination():
     assert quiet_next("8", armed=True, blocked=False, place="Documents/x") is None
     assert quiet_next("9", armed=True, blocked=False, place="Documents/x") is None
     assert "Say yes" not in card_next("8", "Edit and redraft")
-    assert card_next("4a", "Annotated bibliography").startswith(
-        "Open the Confirm card to save Stage 4a"
+    assert card_next("annotated-bibliography", "Annotated bibliography").startswith(
+        "Open the Confirm card to save Stage annotated bibliography"
     )
-    assert "Confirm card" in say(card_next("4a", "Annotated bibliography"))
+    assert "Confirm card" in say(card_next("annotated-bibliography", "Annotated bibliography"))
     assert AUTO_START == {"5": "6"}
 
 
@@ -209,11 +209,11 @@ def test_roll_forward_speech_has_no_tool_id(workspace):
 
 def test_stage7_draft_leads_with_questions(workspace):
     seq = open_sequence()
-    for stage in ("1", "2", "3", "4a", "4b", "5", "6"):
+    for stage in ("1", "2", "3", "annotated-bibliography", "critical-review", "5", "6"):
         look = f"Kept. This sentence belongs to stage {stage}."
         draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             assert "card" not in draft

@@ -67,7 +67,7 @@ OpenAlex is called. Consensus is called when a key is already in the environment
 
 The distinct citation-list work count is the number of gathered records that have a title, an author, and a year. The helper counts those with `essay_writer.min_sources.distinct_works` on the OpenAlex and Consensus hits stored on the card.
 
-When the gather is not blocked and search saved an abstract or a PDF, the helper calls `essay.research.full` preview then save. Sources are the locators search returned whose text uses a word from the assignment question. Clarify fields are left open. The saved sources file, when stage 4b writes it, is `Essay-writer/<module>/versions/<n>/sources.json`.
+When the gather is not blocked and search saved an abstract or a PDF, the helper calls `essay.research.full` preview then save. Sources are the locators search returned whose text uses a word from the assignment question. Clarify fields are left open. The saved sources file, when the critical review stage writes it, is `Essay-writer/<module>/versions/<n>/sources.json`.
 
 The command exits 2 when a citation list or a `.docx` is written while the distinct count is under 16 and the card still has `further_page` true. That is a failed journey. Do not lower the floor or skip the remaining pages to make it pass.
 

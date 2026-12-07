@@ -61,8 +61,8 @@ def _empty_download_state(failures: list[dict]) -> dict:
 
 
 def test_overlays_name_the_download_locks():
-    overlay_4a = stage_settings("4a")["prompt_overlay"]
-    overlay_4b = stage_settings("4b")["prompt_overlay"]
+    overlay_4a = stage_settings("annotated-bibliography")["prompt_overlay"]
+    overlay_4b = stage_settings("critical-review")["prompt_overlay"]
     assert "file's modified time" in overlay_4a
     assert "abstract-only" in overlay_4a
     assert "20MB" in overlay_4a
@@ -250,11 +250,11 @@ def test_reconcile_checks_disk_and_documents_not_the_zip(workspace, tmp_path):
     assert "behind-the-runway.pdf" in refreshed.namelist()
     assert "only-in-zip-paper.pdf" not in refreshed.namelist()
     assert "Behind the runway" in _docx(_output(workspace) / "annotation.docx")
-    for stage in ("1", "2", "3", "4a"):
+    for stage in ("1", "2", "3", "annotated-bibliography"):
         drafted = essay_stage(seq, stage, "preview", f"The student's sentence for stage {stage}.")
         assert drafted["ok"] is True
         assert essay_stage(seq, stage, "save", **picked(drafted))["ok"] is True
-    draft = essay_stage(seq, "4b", "preview", "The read can start.")
+    draft = essay_stage(seq, "critical-review", "preview", "The read can start.")
     assert draft["download_check"]["zip_only"] is False
     assert "Option C: Download leftovers first." in draft["confirm_line"]
     assert draft["download_check"]["checked"] == "disk-and-documents"

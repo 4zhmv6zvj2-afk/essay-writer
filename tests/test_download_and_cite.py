@@ -136,7 +136,7 @@ def test_ac2_rest_of_basics_walk_before_confirm(workspace):
     assert lines[1] == "Format: report."
     assert lines[2] == f"Question: {QUESTION}"
 
-    for stage in ("1", "2", "3", "4a", "4b"):
+    for stage in ("1", "2", "3", "annotated-bibliography", "critical-review"):
         overlay = stage_settings(stage, "report")["prompt_overlay"]
         assert overlay.startswith(BASICS_FIRST_LINES)
         walk_at = overlay.index("Walk this Basics checklist internally before the save.")
@@ -175,7 +175,7 @@ def test_ac2_rest_of_basics_walk_before_confirm(workspace):
         assert typed["refused"] == "confirm-card"
         assert stage not in load_pointer(seq)["saved"]
         assert "Status: draft" in _tracking(seq, stage)
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         saved = essay_stage(seq, stage, "save", **picked(draft))
         assert saved["stored"] is True, saved

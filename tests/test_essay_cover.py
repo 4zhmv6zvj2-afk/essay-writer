@@ -151,7 +151,7 @@ def _save_through(seq: str, stop: str) -> None:
         )
         draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, (stage, draft)
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["stored"] is True, draft

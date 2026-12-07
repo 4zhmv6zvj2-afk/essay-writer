@@ -131,7 +131,7 @@ def test_leftover_door_fetches_stored_addresses_only(workspace, monkeypatch):
     seq = open_sequence()
     early = essay_download_leftovers(seq, "preview")
     assert early["ok"] is False
-    assert early["refused"] == "4a"
+    assert early["refused"] == "annotated-bibliography"
     assert early["wrote"] is False
 
     url = "https://example.test/leftover.pdf"
@@ -170,7 +170,7 @@ def test_leftover_door_fetches_stored_addresses_only(workspace, monkeypatch):
     assert unpaywall_lookup is not fetch_url
     assert consensus_search is not fetch_url
 
-    overlay = stage_settings("4a")["prompt_overlay"]
+    overlay = stage_settings("annotated-bibliography")["prompt_overlay"]
     assert "speech only" in overlay
     assert "later download step can fetch leftover free alternatives already found" in overlay
     assert any(door["tool"] == "essay.download.remaining" for door in DOORS)
@@ -427,7 +427,7 @@ def test_endnote_and_csl_come_from_the_handbook_file(tmp_path, monkeypatch):
 def test_quotation_house_words_stay_on_every_surface(workspace):
     assert "Word" in QUOTATION_HOUSE_POLICY
     assert "annotation" in QUOTATION_HOUSE_POLICY
-    assert "4b markdown" in QUOTATION_HOUSE_POLICY
+    assert "critical review markdown" in QUOTATION_HOUSE_POLICY
     quoted = f'"The dig {QUOTE}"'
     for surface in ("word", "annotation", "review"):
         text = prose_for_surface(quoted, surface)

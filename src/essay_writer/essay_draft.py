@@ -1,8 +1,8 @@
-"""Stage 4a and 4b files.
+"""Annotated bibliography and critical review files.
 
-4a confirm delivers annotation.docx for the chat, download-list.docx as Word,
+Annotated bibliography confirm delivers annotation.docx for the chat, download-list.docx as Word,
 and a zip of real PDFs only. Cannot-open sources are also a links card in that
-reply. 4b confirm delivers one Word file per paper in critical-reviews.zip.
+reply. Critical review confirm delivers one Word file per paper in critical-reviews.zip.
 Internal markdown under output/reviews/ stays for stage 5. The bytes are the
 same whichever mid office writes them. Draft writes none of these files. The
 word dig is not written into them.
@@ -419,7 +419,7 @@ def bibliography_sources(essay_id: str) -> list[dict[str, Any]]:
 
 
 def real_4a_bibliography(essay_id: str) -> bool:
-    """True when stage 4a has an annotation and at least one gathered source."""
+    """True when annotated bibliography has an annotation and at least one gathered source."""
     annotation = _output(essay_id) / ANNOTATION_NAME
     if not annotation.is_file() or annotation.stat().st_size == 0:
         return False
@@ -488,7 +488,7 @@ def ship_annotation_issues(
 
 
 def ship_4a(essay_id: str, sources: list[dict[str, Any]], notes: dict[str, str]) -> dict[str, Any]:
-    """Write the 4a pack. Called only after confirm."""
+    """Write the annotated bibliography pack. Called only after confirm."""
     from essay_writer.downloads import _load_state, _write_download_list, download_links
 
     folder = _output(essay_id)
@@ -538,7 +538,7 @@ def ship_4a(essay_id: str, sources: list[dict[str, Any]], notes: dict[str, str])
     from essay_writer.assignment_handoff import papers_zip_pointer
 
     delivered: dict[str, Any] = {
-        "stage": "4a",
+        "stage": "annotated-bibliography",
         "annotation": chat_docx(annotation),
         "download_list": {
             "name": DOWNLOAD_LIST_NAME,
@@ -580,7 +580,7 @@ def _review_body(essay_id: str, source: dict[str, Any], supplied: str | None) ->
 
 
 def open_critical_markdown(path: Path, essay_id: str | None = None) -> str:
-    """Read the 4b markdown from disk. The note is not kept from memory alone."""
+    """Read the critical review markdown from disk. The note is not kept from memory alone."""
     if essay_id:
         from essay_writer.known_paths import research_file
 
@@ -607,7 +607,7 @@ def ship_4b(
 
     When supplied is None, an existing output/reviews markdown is kept and that
     text is zipped. A citation-line stub is written only when that file is
-    absent. A source already on the citation list keeps that note. Stage 4b
+    absent. A source already on the citation list keeps that note. Critical review
     confirm uses this same call. The citation list is written at the end.
     """
     from essay_writer.known_paths import research_file
@@ -636,7 +636,7 @@ def ship_4b(
             blocked = NO_PAPERS
     if blocked:
         return {
-            "stage": "4b",
+            "stage": "critical-review",
             "reviews": [],
             "citation_list": {"written": False, "entries": []},
             "student_note": blocked,
@@ -744,7 +744,7 @@ def ship_4b(
             messages.insert(0, gap.strip())
     student_note = " ".join(messages)
     return {
-        "stage": "4b",
+        "stage": "critical-review",
         "reviews": files,
         "reviews_zip": {
             "name": REVIEWS_ZIP_NAME,

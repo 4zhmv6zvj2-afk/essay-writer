@@ -154,7 +154,7 @@ def _ensure_notes_and_stage5_ready(workspace: Path, brief: str, seq: str) -> lis
     receive_sources(seq, sources, notes)
     pointer = load_pointer(seq)
     pointer["current"] = "5"
-    pointer["saved"] = ["1", "2", "3", "4a", "4b"]
+    pointer["saved"] = ["1", "2", "3", "annotated-bibliography", "critical-review"]
     pointer["waiting_stage"] = None
     pointer["waiting_digest"] = None
     pointer["closed"] = False
@@ -474,7 +474,7 @@ def test_live_writing_doors_refuse_author_year_text_and_bad_markers(
     # Stages 7 (edited) and 8 refuse author-year text as well.
     pointer = load_pointer(seq)
     pointer["current"] = "8"
-    pointer["saved"] = ["1", "2", "3", "4a", "4b", "5", "6", "7"]
+    pointer["saved"] = ["1", "2", "3", "annotated-bibliography", "critical-review", "5", "6", "7"]
     pointer_path = work_dir(seq) / "tracking" / "stage.json"
     pointer_path.parent.mkdir(parents=True, exist_ok=True)
     pointer_path.write_text(json.dumps(pointer, indent=2) + "\n", encoding="utf-8")
@@ -666,7 +666,7 @@ def test_live_writing_doors_refuse_missed_reference_and_initialed_author_year_ca
     # Stage 8 must also refuse the same snippets.
     pointer = load_pointer(seq)
     pointer["current"] = "8"
-    pointer["saved"] = ["1", "2", "3", "4a", "4b", "5", "6", "7"]
+    pointer["saved"] = ["1", "2", "3", "annotated-bibliography", "critical-review", "5", "6", "7"]
     pointer_path = work_dir(seq) / "tracking" / "stage.json"
     pointer_path.parent.mkdir(parents=True, exist_ok=True)
     pointer_path.write_text(json.dumps(pointer, indent=2) + "\n", encoding="utf-8")

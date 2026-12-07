@@ -22,15 +22,15 @@ _CONFIRM_SPEECH = re.compile(
 )
 _CARD_NEXT = re.compile(r"^open the confirm card\b", re.IGNORECASE)
 _PHANTOM_STAGE = re.compile(
-    r"(?:do not|don't)\s+click\b.{0,80}?\bstage\s+([0-9]+[a-z]?)\b",
+    r"(?:do not|don't)\s+click\b.{0,80}?\bstage\s+(?:[0-9]+|annotated[- ]bibliography|critical[- ]review)\b",
     re.IGNORECASE,
 )
 _GATHERING = re.compile(r"\bgathering\b", re.IGNORECASE)
 _STAGE7_ASK = re.compile(r"\bplease answer these questions\b", re.IGNORECASE)
 
 _MID_WAIT: dict[str, str] = {
-    "4a": "Wait while the sources are gathered for this step.",
-    "4b": "Wait while the notes on each source are written for this step.",
+    "annotated-bibliography": "Wait while the sources are gathered for this step.",
+    "critical-review": "Wait while the notes on each source are written for this step.",
     "5": "Wait while the first draft is written.",
     "6": "Wait while this step finishes in this chat.",
     "7": "Wait while this step finishes in this chat.",
@@ -121,10 +121,10 @@ def _strip_confirm_speech(text: str) -> str:
 
 
 def _line_ok_for_stage(line: str, stage: str | None) -> bool:
-    if not stage or stage != "4b":
+    if not stage or stage != "critical-review":
         return True
     lowered = line.casefold()
-    if "stage 4a" in lowered and "stage 4b" not in lowered:
+    if "annotated bibliography" in lowered and "critical review" not in lowered:
         return False
     if _GATHERING.search(line) and "annotat" not in lowered:
         return False

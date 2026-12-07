@@ -177,7 +177,7 @@ def test_ac2_note_and_pointer_fields_commit_together(workspace, monkeypatch):
     revisit = open_sequence()
     planted = {
         "current": "5",
-        "saved": ["1", "2", "3", "4a", "4b"],
+        "saved": ["1", "2", "3", "annotated-bibliography", "critical-review"],
         "files": {},
         "closed": False,
         "revisit_open": None,

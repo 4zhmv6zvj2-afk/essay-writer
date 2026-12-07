@@ -22,8 +22,8 @@ STAGE_ORDER: tuple[str, ...] = (
     "1",
     "2",
     "3",
-    "4a",
-    "4b",
+    "annotated-bibliography",
+    "critical-review",
     "5",
     "6",
     "7",
@@ -43,7 +43,7 @@ def basics_lines(stage: str, genre: str | None = None) -> tuple[str, ...]:
 
 def revisit_note(stage: str, genre: str | None = None) -> str:
     """Post-research plan check. Stage 2 reopens only when the research breaks the lock."""
-    if stage not in {"2", "3", "4a", "4b", "5"}:
+    if stage not in {"2", "3", "annotated-bibliography", "critical-review", "5"}:
         return ""
     if stage == "2":
         if genre == "report":

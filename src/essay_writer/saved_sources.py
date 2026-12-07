@@ -1,4 +1,4 @@
-"""One citation list for a sequence, written when stage 4b finishes.
+"""One citation list for a sequence, written when critical review finishes.
 
 The student research notes, the writer, and the reviewer all read this list.
 Each entry keeps the gathered author, year, title, and DOI, the short
@@ -698,7 +698,7 @@ def uncovered_notes(essay_id: str) -> list[str]:
 
 
 def unfinished_stage_reason(essay_id: str) -> str | None:
-    """Stage 4b is unfinished while a gathered note has no list entry."""
+    """Critical review is unfinished while a gathered note has no list entry."""
     if uncovered_notes(essay_id):
         return (
             "A gathered research note is not on the citation list. "
@@ -749,7 +749,7 @@ def _usable(essay_id: str) -> list[dict[str, Any]] | None:
 
 
 def usable_sources(essay_id: str) -> list[dict[str, Any]] | None:
-    """Writer gate. Usable entries only. None when stage 4b has not written the list."""
+    """Writer gate. Usable entries only. None when critical review has not written the list."""
     rows = _usable(essay_id)
     if rows is None:
         return None

@@ -223,31 +223,34 @@ def test_stage_4a_confirm_needs_sources_and_4b_does_not_invent_a_download_run(wo
     ):
         _save(seq, stage, look)
     drafted = essay_stage(
-        seq, "4a", "preview", "No source has been opened. The annotated list is empty."
+        seq,
+        "annotated-bibliography",
+        "preview",
+        "No source has been opened. The annotated list is empty.",
     )
     assert drafted["ok"] is True
     folder = workspace / "Essay-writer" / MODULE / "versions" / "1"
     assert not (folder / "download-run.json").exists()
     refused = essay_stage(
         seq,
-        "4a",
+        "annotated-bibliography",
         "save",
         "No source has been opened. The annotated list is empty.",
         **picked(drafted),
     )
     assert refused["ok"] is False
     assert refused.get("advanced") is False
-    assert load_pointer(seq)["current"] == "4a"
+    assert load_pointer(seq)["current"] == "annotated-bibliography"
     output = folder / "output"
     assert not (output / "annotation.docx").exists()
     assert not (output / "download-list.docx").exists()
     assert not (output / "papers.zip").exists()
 
     pointer = load_pointer(seq)
-    pointer["current"] = "4b"
-    pointer["saved"] = ["1", "2", "3", "4a"]
+    pointer["current"] = "critical-review"
+    pointer["saved"] = ["1", "2", "3", "annotated-bibliography"]
     (folder / "tracking" / "stage.json").write_text(json.dumps(pointer), encoding="utf-8")
-    early = essay_stage(seq, "4b", "preview", "No paper note is written.")
+    early = essay_stage(seq, "critical-review", "preview", "No paper note is written.")
     assert early["ok"] is True
     assert not (folder / "download-run.json").exists()
     assert "Option C" not in early["confirm_line"]
@@ -279,11 +282,11 @@ def test_stage_4a_confirm_delivers_the_bibliography_files(workspace):
     }
     save_state(seq, state)
     look = "One gathered PDF is on the list."
-    drafted = essay_stage(seq, "4a", "preview", look)
-    saved = essay_stage(seq, "4a", "save", look, **picked(drafted))
+    drafted = essay_stage(seq, "annotated-bibliography", "preview", look)
+    saved = essay_stage(seq, "annotated-bibliography", "save", look, **picked(drafted))
     assert saved["ok"] is True, saved
     assert saved["advanced"] is True
-    assert saved["current"] == "4b"
+    assert saved["current"] == "critical-review"
     folder = workspace / "Essay-writer" / ESSAY / "versions" / "1"
     output = folder / "output"
     assert (output / "annotation.docx").is_file()
@@ -294,7 +297,9 @@ def test_stage_4a_confirm_delivers_the_bibliography_files(workspace):
     assert saved["delivery"]["download_list"]["name"] == "download-list.docx"
     assert "paper.pdf" in saved["delivery"]["papers_zip"]["entries"]
 
-    follow = essay_stage(seq, "4b", "preview", "The read can start from the saved PDF.")
+    follow = essay_stage(
+        seq, "critical-review", "preview", "The read can start from the saved PDF."
+    )
     assert follow["ok"] is True
     assert "Stage 5" in follow["confirm_line"]
     assert "Option C: Download leftovers first." in follow["confirm_line"]
@@ -313,20 +318,20 @@ def test_health_shows_the_writing_stage_and_the_app_folder(workspace):
     ):
         _save(seq, stage, look)
     early = essay_health()["packs"][0]
-    assert early["writing_stage"] == "4a"
+    assert early["writing_stage"] == "annotated-bibliography"
     assert early["writing_saved"] == ["1", "2", "3"]
-    assert early["stage"] == "4a"
+    assert early["stage"] == "annotated-bibliography"
 
     from helpers import plant_gathered_source
 
     plant_gathered_source(seq)
-    _save(seq, "4a", "One source is gathered.")
+    _save(seq, "annotated-bibliography", "One source is gathered.")
     report = essay_health()
     assert report["app_path"] == str(workspace.resolve())
     assert report["app_path"] != "open"
     pack = report["packs"][0]
-    assert pack["writing_stage"] == "4b"
-    assert pack["writing_saved"] == ["1", "2", "3", "4a"]
+    assert pack["writing_stage"] == "critical-review"
+    assert pack["writing_saved"] == ["1", "2", "3", "annotated-bibliography"]
     assert pack["stage"] == "research"
 
 

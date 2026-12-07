@@ -2,7 +2,7 @@
 
 A count stated on the assignment is the floor. When the assignment states
 no count, the floor is eight works for each 1,000 words of the stated
-length, rounded up. The citation list is still written at stage 4b.
+length, rounded up. The citation list is still written at critical review.
 Nothing here invents an author, a year, a title, a DOI, or a URL.
 """
 

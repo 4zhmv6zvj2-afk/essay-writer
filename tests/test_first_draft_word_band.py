@@ -35,7 +35,7 @@ def _save_through(seq: str, stop: str) -> None:
         look = f"Saved from the brief. This sentence belongs to stage {stage}."
         draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             if stage == stop:
@@ -83,7 +83,7 @@ def _exact_words(total: int) -> str:
 
 def _written_first_draft(workspace) -> tuple[str, dict, str, int]:
     seq = open_sequence()
-    _save_through(seq, "4b")
+    _save_through(seq, "critical-review")
     _plant_brief(seq)
     write_upload(
         workspace,
@@ -123,7 +123,7 @@ def test_a_short_first_draft_fails_the_length_check(workspace):
     The 502-word case fails. 1,799 words fail. 1,800 words pass.
     """
     seq = open_sequence()
-    _save_through(seq, "4b")
+    _save_through(seq, "critical-review")
     _plant_brief(seq)
     short = _exact_words(502)
     blocked = first_draft_below_minimum(seq, short)

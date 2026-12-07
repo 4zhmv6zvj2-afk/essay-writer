@@ -91,7 +91,8 @@ def test_stage5_and_stage8_carry_the_content_check_and_stay_quiet():
     assert "Methods and results phrasing from that site is only for a research report" in style
     assert DISSERTATION_LINE not in style
     folded = "\n".join(
-        stage_settings(stage)["rules"] for stage in ("1", "2", "3", "4a", "4b", "7", "9", "10")
+        stage_settings(stage)["rules"]
+        for stage in ("1", "2", "3", "annotated-bibliography", "critical-review", "7", "9", "10")
     ).casefold()
     assert "phrasebank.manchester.ac.uk" not in folded
     for name in BANNED_TOOLS:
