@@ -26,7 +26,7 @@
       "both"
     ],
     "localPaths": "where local needs each Word or zip path the student names. where both, when localPaths is omitted, uses Word and zip paths already stored for that sequence, or across every sequence when the whole module is deleted, and the default handoff names when those files are already there. Ask for a path only when none are there. A path the caller names is the list. Do not guess a path. Do not search Documents or home. Show the computer list, including when it is empty.",
-    "sequence": "Optional sequence id, such as MOD1004AA-2. Confirm removes only that sequence. Omit it to remove the whole module.",
+    "version": "Optional version id, such as MOD1004AA-2. Confirm removes only that version. Omit it to remove the whole module.",
     "skip_computer_list": false
   }
 }

@@ -362,7 +362,7 @@ def test_public_wording_on_the_first_draft_word_file():
     assert REVIEW_HANDLERS["essay.review"] is essay_review
     parts = [
         Path(__file__).read_text(encoding="utf-8"),
-        (REPO / "src" / "essay_writer" / "prompts" / "review" / f"{'e'}qr.md").read_text(
+        (REPO / "src" / "essay_writer" / "prompts" / "reviewer" / "review.md").read_text(
             encoding="utf-8"
         ),
         inspect.getsource(saved_first_draft_text),

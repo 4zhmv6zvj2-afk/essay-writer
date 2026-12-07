@@ -27,11 +27,11 @@ _SRC = _ROOT / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from essay_writer.stage_command import stage_launch  # noqa: E402
-from essay_writer.fingerprint import file_sha256  # noqa: E402
 from essay_writer.cite_open import open_for_citation  # noqa: E402
+from essay_writer.fingerprint import file_sha256  # noqa: E402
 from essay_writer.first_run_host import attach_build_mcp  # noqa: E402
 from essay_writer.setup import essay_setup  # noqa: E402
+from essay_writer.stage_command import stage_launch  # noqa: E402
 from essay_writer.writing_basics import STAGE_ORDER  # noqa: E402
 
 BRIEFS = (

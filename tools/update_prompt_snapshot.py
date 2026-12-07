@@ -37,11 +37,11 @@ if str(REPO / "src") not in sys.path:
 
 def build_snapshot() -> dict:
     """Collect the current composed prompt text from the live modules."""
-    from essay_writer.tools import DOORS
     from essay_writer.instructions import seat_reading
     from essay_writer.server import INSTRUCTIONS
     from essay_writer.setup import CURSOR_SETUP_PROMPT, SETUP_PROMPT
     from essay_writer.stage_llm import stage_settings
+    from essay_writer.tools import DOORS
     from essay_writer.writing_basics import STAGE_ORDER
 
     stage_rules = {
