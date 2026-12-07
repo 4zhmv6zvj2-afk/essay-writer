@@ -7,7 +7,7 @@ Citations still have to be on that file before the pass unlocks it.
 AC3. Stage 6 answers the assignment question only. It does not mark these rows.
 AC4. The writer cannot clear the review. Front office stage 9 does not mark again.
 AC5. Cursor and Grok Build call the same mark.
-Build covered: one mark_top_band_rows path.
+: one mark_top_band_rows path.
 """
 
 import inspect
@@ -378,7 +378,7 @@ def test_writer_and_front_office_do_not_mark(workspace, monkeypatch):
 
 
 def test_cursor_and_grok_build_share_the_top_band_mark(workspace):
-    """AC5. Build covered. One mark function, and the same review sentence."""
+    """AC5. One mark function, and the same review sentence."""
     seq = _ready(workspace)
     text = TOP
     assert cursor_mark(seq, text) == build_mark(seq, text) == mark_top_band_rows(seq, text)

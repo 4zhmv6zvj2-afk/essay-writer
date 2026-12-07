@@ -82,7 +82,7 @@ def _inbox(essay_id: str) -> str:
     return " ".join(student_inbox(essay_id)).casefold()
 
 
-def test_ac1_spawn_does_not_exit_on_closed_stdin(requires_pty, workspace, monkeypatch, tmp_path):
+def test_spawn_does_not_exit_on_closed_stdin(requires_pty, workspace, monkeypatch, tmp_path):
     """AC1. Closed stdin exits 1 immediately. The product child runs past that second."""
     del workspace
     seq = open_sequence()
@@ -134,7 +134,7 @@ def test_ac1_spawn_does_not_exit_on_closed_stdin(requires_pty, workspace, monkey
         assert not any(row.get("exit_code") == 1 for row in _shells(seq, "exit", shell_name))
 
 
-def test_ac2_ml_events_record_exit_code(requires_pty, workspace, monkeypatch, tmp_path):
+def test_ml_events_record_exit_code(requires_pty, workspace, monkeypatch, tmp_path):
     """AC2. A child exit stores exit_code and a short stderr line on the shell row."""
     del workspace
     seq = open_sequence()

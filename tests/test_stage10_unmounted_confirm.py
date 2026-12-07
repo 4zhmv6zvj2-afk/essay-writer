@@ -2,7 +2,7 @@
 
 The waiting card already keeps the file in this chat. A missing Mac Documents
 folder must not refuse the save and leave the sequence without that Word file.
-Build covered: both shells share essay.stage and the stage 10 write.
+: both shells share essay.stage and the stage 10 write.
 """
 
 import json
@@ -226,7 +226,7 @@ def _plant_draft_word(seq: str) -> Path:
     return essay
 
 
-def test_ac1_unmounted_confirm_writes_the_essay_into_the_sequence(workspace, monkeypatch):
+def test_unmounted_confirm_writes_the_essay_into_the_sequence(workspace, monkeypatch):
     """No Documents folder: Confirm still delivers the sequence Word file without Mac mount."""
     seq, draft = _ready(monkeypatch, None)
     _plant_draft_word(seq)
@@ -582,7 +582,7 @@ def test_unaccepted_length_still_blocks_the_unmounted_draft(workspace, monkeypat
     assert not (workspace / "Documents").exists()
 
 
-def test_ac2_mounted_documents_still_copies_the_final(workspace, monkeypatch, tmp_path):
+def test_mounted_documents_still_copies_the_final(workspace, monkeypatch, tmp_path):
     """A Documents folder that is already here still receives the Mac copy."""
     documents = tmp_path / "Documents"
     seq, draft = _ready(monkeypatch, documents)
@@ -602,7 +602,7 @@ def test_ac2_mounted_documents_still_copies_the_final(workspace, monkeypatch, tm
 
 
 def test_build_covered_both_shells_share_the_last_step_write(monkeypatch):
-    """Build covered. Both shells share the last-step door and its rules."""
+    """Both shells share the last-step door and its rules."""
     assert cursor_shell()["handlers"]["essay.stage"] is front_office()["handlers"]["essay.stage"]
     assert cursor_shell()["handlers"]["essay.stage"] is essay_stage
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_CURSOR)

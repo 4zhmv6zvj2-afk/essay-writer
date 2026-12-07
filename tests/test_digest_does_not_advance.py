@@ -127,7 +127,7 @@ def _quiet_chat(body: dict) -> None:
     assert body.get("checklist_in_chat") is False
 
 
-def test_ac1_digest_does_not_auto_advance(workspace):
+def test_digest_does_not_auto_advance(workspace):
     """Inditex/Zara bar: paper notes are not the stage 5 argument."""
     assert notes_shaped(NOTES) is True
     assert notes_shaped(MARKER_NOTES) is True
@@ -185,7 +185,7 @@ def test_ac1_digest_does_not_auto_advance(workspace):
     assert pasted_look["north_star"]["passed"] is True
 
 
-def test_ac2_failed_north_star_does_not_store_or_advance(workspace):
+def test_failed_north_star_does_not_store_or_advance(workspace):
     _brief()
     seq = open_sequence()
     _through(seq)

@@ -607,8 +607,8 @@ def ship_4b(
 
     When supplied is None, an existing output/reviews markdown is kept and that
     text is zipped. A citation-line stub is written only when that file is
-    absent. A source already on the citation list keeps that note. Critical review
-    confirm uses this same call. The citation list is written at the end.
+    absent. A source already on the saved sources keeps that note. Critical review
+    confirm uses this same call. The saved sources is written at the end.
     """
     from essay_writer.known_paths import research_file
     from essay_writer.min_sources import (

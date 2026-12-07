@@ -100,7 +100,7 @@ def _close(seq: str) -> str:
     )
 
 
-def test_ac1_confirm_returns_card_or_does_not_advance(workspace, monkeypatch):
+def test_confirm_returns_card_or_does_not_advance(workspace, monkeypatch):
     """AC1. Next card and pointer move in one write, or the pointer stays."""
     seq = open_sequence("MOD1004AA")
     draft = _live(essay_id=seq, stage="1", step="preview", look=LOOK)
@@ -160,7 +160,7 @@ def test_ac1_confirm_returns_card_or_does_not_advance(workspace, monkeypatch):
     assert stayed["waiting_digest"] is None
 
 
-def test_ac2_diary_entry_1_confirm_returns_stage2_card_or_stays(workspace):
+def test_diary_entry_1_confirm_returns_stage2_card_or_stays(workspace):
     """AC2. Live door. A task that says Entry 1 does not save that stage."""
     _brief("RPT5001AA", DIARY)
     seq = open_sequence("RPT5001AA")
@@ -252,7 +252,7 @@ def test_ac3_stage5_and_last_stage_advance_without_card(workspace):
 
 
 def test_ac4_cursor_and_grok_build_share_confirm(monkeypatch):
-    """AC4. Build covered. Cursor and Grok Build share the atomic Confirm path."""
+    """AC4. Cursor and Grok Build share the atomic Confirm path."""
     assert cursor_shell()["handlers"]["essay.stage"] is front_office()["handlers"]["essay.stage"]
     assert HANDLERS["essay.stage"] is essay_stage
     assert mount_handler("essay.stage").__wrapped__ is essay_stage

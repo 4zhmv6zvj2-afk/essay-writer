@@ -19,7 +19,7 @@ _KEEP = re.compile(
 )
 
 # Chat only. Ordinary English stays, including confirm, dig as a verb,
-# Cursor, Grok Build, and Grok Bot. GO and PASS stay capitals-only.
+# Cursor, Grok Build, and Grok Bot. Capital pass/go tokens stay capitals-only.
 _CHAT_SWAPS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bdig card\b", re.IGNORECASE), "source card"),
     (re.compile(r"SuperGrok", re.IGNORECASE), ""),
@@ -90,7 +90,7 @@ def _drop_assistant_voice(text: str) -> str:
 
 
 # Ordinary English in a gathered quotation. The same words stay in Word,
-# the annotation, and the critical review markdown. dig, invent-forbid, EQR, Grok Build,
+# the annotation, and the critical review markdown. dig, not-in-the-sources tokens, independent review, Grok Build,
 # Confirm as a save label, and mid or front office are still replaced.
 QUOTATION_HOUSE_WORDS = ("pack", "door", "house", "seat", "tip", "smoke")
 QUOTATION_HOUSE_POLICY = (
@@ -128,7 +128,7 @@ def strip_word_labels(text: str) -> str:
     """Word and paper-note text. The academic verb confirm stays.
 
     A tool id and a search-results file name are removed first, outside a quotation.
-    The word dig does not remain. The invent-forbid token does not. Ordinary
+    The word dig does not remain. The not-in-the-sources token does not. Ordinary
     words such as pack in a quotation stay, so a gathered sentence is not rewritten.
     """
     if not isinstance(text, str) or not text:

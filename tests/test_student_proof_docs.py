@@ -1,6 +1,6 @@
 """Student proof docs in chat and Mac. Stable ids: AC1–AC8.
 
-Build covered: Cursor and Grok Build share ship_4b, write_findings_note,
+: Cursor and Grok Build share ship_4b, write_findings_note,
 essay.stage Stage 4b Confirm, and essay.review for stages 6 and 9.
 """
 
@@ -67,7 +67,7 @@ def _through_4a(seq: str) -> None:
     )
 
 
-def test_ac1_stage_4b_zip_delivers_in_chat_and_mac(workspace, tmp_path, monkeypatch):
+def test_stage_4b_zip_delivers_in_chat_and_mac(workspace, tmp_path, monkeypatch):
     """AC1. critical-reviews.zip is in the chat payload and the Mac Essay Bot folder."""
     bot = _essay_bot(tmp_path)
     bot.mkdir(parents=True)
@@ -86,7 +86,7 @@ def test_ac1_stage_4b_zip_delivers_in_chat_and_mac(workspace, tmp_path, monkeypa
     assert (mac_handoff_sequence_dir(bot, seq) / "critical-reviews.zip").is_file()
 
 
-def test_ac2_fo_speech_names_4b_zip_in_chat(workspace, tmp_path, monkeypatch):
+def test_fo_speech_names_4b_zip_in_chat(workspace, tmp_path, monkeypatch):
     """AC2. Front-office speech points at critical-reviews.zip after Stage 4b save."""
     bot = _essay_bot(tmp_path)
     bot.mkdir(parents=True)
@@ -204,7 +204,7 @@ def test_ac8_fo_speech_names_stage_9_findings_in_chat(workspace, monkeypatch, tm
 
 
 def test_build_covered_shared_delivery_helpers(workspace, monkeypatch, tmp_path):
-    """Build covered: one ship_4b and one write_findings_note path for Cursor and Build."""
+    """: one ship_4b and one write_findings_note path for Cursor and Build."""
     from essay_writer.specialists import researcher
 
     bot = _essay_bot(tmp_path)

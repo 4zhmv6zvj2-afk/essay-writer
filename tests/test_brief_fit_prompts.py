@@ -23,7 +23,7 @@ WRITING = ("5", "8")
 OTHER = ("1", "2", "3", "annotated-bibliography", "critical-review", "6", "7", "9", "10")
 
 
-def test_ac1_writing_stages_carry_the_mark_table_bullet():
+def test_writing_stages_carry_the_mark_table_bullet():
     """AC1. Stage 5 and stage 8 carry it for every genre; other stages do not."""
     for stage in WRITING:
         for genre in GENRES:
@@ -35,7 +35,7 @@ def test_ac1_writing_stages_carry_the_mark_table_bullet():
         assert MARK_TABLE_LEAN not in stage_settings(stage)["rules"]
 
 
-def test_ac2_the_craft_source_and_both_launchers_read_the_same_bullet():
+def test_the_craft_source_and_both_launchers_read_the_same_bullet():
     """AC2. One copy in the craft source, read by both launchers."""
     helpers = HELPERS.read_text(encoding="utf-8")
     craft = (REPO / "src" / "essay_writer" / "prompts" / "craft" / "voice.md").read_text(

@@ -143,7 +143,7 @@ def clear_reference_findings(
 def reference_sources(essay_id: str) -> list[dict[str, object]]:
     """Gathered sources for this sequence. A caller list is not a pass.
 
-    When the citation list has been written, the reviewer reads that list.
+    When the saved sources has been written, the reviewer reads that list.
     """
     from essay_writer.saved_sources import reviewer_sources
 

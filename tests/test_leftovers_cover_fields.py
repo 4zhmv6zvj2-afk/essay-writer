@@ -78,7 +78,7 @@ def _advance_to_stage_three(seq: str, look: str) -> None:
     )
 
 
-def test_ac1_essay_cover_prints_custom_field_in_word_bytes(workspace):
+def test_essay_cover_prints_custom_field_in_word_bytes(workspace):
     """AC1. Essay cover walks the field list and prints a brief-named label."""
     module = "ESS9001HK"
     _brief(module, ESSAY_BRIEF)
@@ -113,7 +113,7 @@ def test_ac1_essay_cover_prints_custom_field_in_word_bytes(workspace):
     assert ADDRESS in xml
 
 
-def test_ac2_empty_asked_field_blocks_word_confirm(workspace):
+def test_empty_asked_field_blocks_word_confirm(workspace):
     """AC2. A blank custom label blocks confirm Word until the value is supplied."""
     module = "ESS9002HK"
     _brief(module, ESSAY_BRIEF)

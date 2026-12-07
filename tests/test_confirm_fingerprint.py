@@ -202,14 +202,14 @@ def _file_hash_refuses(workspace, module, seq):
     assert load_state(seq)["research"]["summary"] is None
 
 
-def test_ac1_unpaywall_flip_on_confirm_keeps_the_draft_url(workspace, monkeypatch):
+def test_unpaywall_flip_on_confirm_keeps_the_draft_url(workspace, monkeypatch):
     """Stub returns an open URL on draft and a different URL on confirm."""
     phase, calls, fetched = _stub_lookups(monkeypatch)
     seq = open_sequence()
     _dig_flip(seq, "harbour lock", phase, calls, fetched)
 
 
-def test_ac2_query_change_refuses_and_does_not_write_the_card(workspace, monkeypatch):
+def test_query_change_refuses_and_does_not_write_the_card(workspace, monkeypatch):
     phase, calls, _fetched = _stub_lookups(monkeypatch)
     seq = open_sequence()
     _query_change_refuses(seq, phase, calls)

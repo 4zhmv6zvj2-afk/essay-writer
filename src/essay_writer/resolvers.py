@@ -1,4 +1,4 @@
-"""Free public look-ups for gathered sources only. invent-forbid on misses."""
+"""Free public look-ups for gathered sources only. not in the sources on misses."""
 
 from __future__ import annotations
 

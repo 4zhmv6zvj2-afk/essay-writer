@@ -1,6 +1,6 @@
 """Front-office chat locks: inherited stage saves, revise vs keep, delete scope.
 
-Roll-forward children re-run stages 1–3. A parent save on those stages is
+New version from the edited file children re-run stages 1–3. A parent save on those stages is
 named before the chat asks revise or keep. Confirm appears only on revise or
 an explicit re-lock. Delete drafts need a where choice when Mac copies may exist.
 """
@@ -80,7 +80,7 @@ def _write_roll_record(folder: Path, record: dict[str, Any]) -> None:
 
 
 def snapshot_inherited_locks(folder: Path, parent_essay_id: str) -> None:
-    """Remember parent saves on stages 1–3 before the child pointer is reset."""
+    """Remember parent saves on stages 1–3 before the child progress record is reset."""
     pointer = _read_pointer(folder)
     if pointer is None:
         return
@@ -212,7 +212,7 @@ def lock_choice_refusal(value: object) -> dict[str, Any] | None:
 
 
 def seed_inherited_look(essay_id: str, stage: str, text: str) -> str:
-    """Roll-forward look carries parent entry locks, not Basics alone."""
+    """New version from the edited file look carries parent entry locks, not Basics alone."""
     row = inherited_lock_pending(essay_id, stage)
     if row is None:
         return text

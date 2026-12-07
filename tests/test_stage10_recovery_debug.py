@@ -4,7 +4,7 @@ AC1: Stage 10 cover keeps sequence id, assignment title, and counted words after
 AC2: References stay non-empty when the on-disk Word already listed cites and uploads match.
 AC3: Module-seq copy with saved_pack null still recovers cover and refs like a CLEAR final.
 AC4: Operator debug.log names pack path, saved_pack null, cover audit, and ref count without Word.
-Build covered: Cursor and Grok Build share write_stage10, word_manifest, write_docx,
+: Cursor and Grok Build share write_stage10, word_manifest, write_docx,
 log_word_manifest, log_word_docx_written, and log_word_step.
 """
 
@@ -321,7 +321,7 @@ def test_ac6_write_stage10_recovery_refreshes_ml_paths_sha(
     assert "pack_path" not in fresh[-1]
 
 
-def test_ac1_null_saved_pack_keeps_house_cover(workspace, monkeypatch, tmp_path):
+def test_null_saved_pack_keeps_house_cover(workspace, monkeypatch, tmp_path):
     """AC1. pack_from_docx recovery still prints sequence id, title, and counted words."""
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
@@ -359,7 +359,7 @@ def test_ac1_null_saved_pack_keeps_house_cover(workspace, monkeypatch, tmp_path)
     assert any(item.startswith("Word count:") for item in lines)
 
 
-def test_ac2_null_saved_pack_keeps_references_from_word_and_uploads(
+def test_null_saved_pack_keeps_references_from_word_and_uploads(
     workspace, monkeypatch, tmp_path, operator_debug
 ):
     """AC2. Harvard entries return when research state was cleared but the Word file still cites."""
@@ -484,7 +484,7 @@ def test_repeat_stage10_reuses_the_same_pack(tmp_path):
 
 
 def test_build_covered_shared_word_product_log_doors():
-    """Build covered. Launch assemblers do not redefine the shared Word product log doors."""
+    """Launch assemblers do not redefine the shared Word product log doors."""
     from essay_writer.stage_command import stage_launch
     from essay_writer.stage_start import cursor_stage_launch
 

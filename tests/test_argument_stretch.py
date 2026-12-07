@@ -45,7 +45,7 @@ def _strength(text: str) -> list[str]:
     return [word for word in _words(text) if word in STRENGTH]
 
 
-def test_ac1_a_reword_keeps_the_same_modal():
+def test_a_reword_keeps_the_same_modal():
     """AC1. Every variant keeps the modal words of the sentence it rewords."""
     for sentence in PROBES:
         before = _modals(sentence)
@@ -54,7 +54,7 @@ def test_ac1_a_reword_keeps_the_same_modal():
             assert _modals(line) == before, (sentence, variant, line)
 
 
-def test_ac2_a_reword_adds_no_proof_and_drops_no_negation():
+def test_a_reword_adds_no_proof_and_drops_no_negation():
     """AC2. No variant adds a strength word, and a negation survives."""
     for sentence in PROBES:
         before_strength = _strength(sentence)

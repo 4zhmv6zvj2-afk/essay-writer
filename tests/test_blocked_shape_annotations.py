@@ -89,7 +89,7 @@ def _confirm(workspace, annotation: str):
     return seq, saved
 
 
-def test_ac1_full_sentence_annotation_prose(workspace):
+def test_full_sentence_annotation_prose(workspace):
     """What the paper did, what it found, and how it helps this assignment."""
     lines = basics_lines("annotated-bibliography")
     assert lines[1] == ANNOTATION_SENTENCES
@@ -122,7 +122,7 @@ def test_ac1_full_sentence_annotation_prose(workspace):
     assert "simple_words" not in inspect.getsource(essay_research_summary)
 
 
-def test_ac2_citation_line_unchanged(workspace):
+def test_citation_line_unchanged(workspace):
     """Harvard Referencing via reference_parts. The sentences do not edit that line."""
     source = _journal()
     assert reference_line(source) == CITATION

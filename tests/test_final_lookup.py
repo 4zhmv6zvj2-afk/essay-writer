@@ -80,7 +80,7 @@ def _pack(seq: str, sections, sources) -> dict:
     }
 
 
-def test_ac1_a_named_class_costs_no_look_up(workspace):
+def test_a_named_class_costs_no_look_up(workspace):
     """AC1. When the pack already names a class, no search is made."""
     seq = _plant(workspace)
     search = Search([{"title": "Anything"}])
@@ -92,7 +92,7 @@ def test_ac1_a_named_class_costs_no_look_up(workspace):
     assert search.calls == []
 
 
-def test_ac2_one_hit_is_reported_and_never_added(workspace):
+def test_one_hit_is_reported_and_never_added(workspace):
     """AC2. A hit is named in the note and stays out of the sources."""
     seq = _plant(workspace)
     search = Search([{"title": "Container freight and fuel", "year": "2025", "doi": "10.1/x"}])

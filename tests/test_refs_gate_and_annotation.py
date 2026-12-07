@@ -164,7 +164,7 @@ def _advance_to_stage10(seq: str) -> None:
         assert saved.get("stored") is True or stage == "5", (stage, saved)
 
 
-def test_ac1_stage10_confirm_refuses_empty_references(workspace, monkeypatch, tmp_path):
+def test_stage10_confirm_refuses_empty_references(workspace, monkeypatch, tmp_path):
     """AC1. No sources and no references_markdown: stage 10 does not close or write heading-only refs."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
     _brief()
@@ -193,7 +193,7 @@ def test_ac1_stage10_confirm_refuses_empty_references(workspace, monkeypatch, tm
     assert direct.get("sequence_written") is not True
 
 
-def test_ac2_stage10_word_uses_references_markdown(workspace, monkeypatch, tmp_path):
+def test_stage10_word_uses_references_markdown(workspace, monkeypatch, tmp_path):
     """AC2. Pack references_markdown prints under References when sources are empty."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
     seq = open_sequence(MODULE)

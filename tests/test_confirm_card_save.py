@@ -112,7 +112,7 @@ def _press_card(seq: str, stage: str, draft: dict, *, door: bool = False) -> dic
     return front_office_call("essay.stage", fields)
 
 
-def test_ac1_stage2_confirm_does_not_save_stage3(workspace):
+def test_stage2_confirm_does_not_save_stage3(workspace):
     """AC1: Stage 2 Confirm leaves current at 3. Stage 3 waits for its own Confirm."""
     seq = open_sequence()
     saved: list[str] = []
@@ -164,7 +164,7 @@ def test_ac1_stage2_confirm_does_not_save_stage3(workspace):
     assert load_pointer(seq)["saved"] == ["1", "2", "3"]
 
 
-def test_ac2_press_with_card_saves_in_one_call(workspace, monkeypatch):
+def test_press_with_card_saves_in_one_call(workspace, monkeypatch):
     """AC2: Press Confirm plus the waiting card saves. A second poke is not the save."""
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     chain = open_sequence()

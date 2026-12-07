@@ -75,7 +75,7 @@ def _confirm(parent: str | None = None) -> dict:
     return opened
 
 
-def test_ac1_closed_parent_child_is_open_with_no_writing_saved(workspace):
+def test_closed_parent_child_is_open_with_no_writing_saved(workspace):
     """AC1: sequence.new from a closed parent does not copy closed or writing_saved."""
     _plant_closed_parent()
     parent_before = _pointer_path(MODULE, 2).read_bytes()
@@ -109,7 +109,7 @@ def test_ac1_closed_parent_child_is_open_with_no_writing_saved(workspace):
     assert _pointer_path(MODULE, 2).read_bytes() == parent_before
 
 
-def test_ac2_stage1_draft_succeeds_on_closed_parent_child(workspace):
+def test_stage1_draft_succeeds_on_closed_parent_child(workspace):
     """AC2: essay.stage stage 1 draft is accepted on that child."""
     _plant_closed_parent()
     opened = _confirm(PARENT)

@@ -20,7 +20,7 @@ IDENTITY = ("article", "paper", "study", "account", "author", "journal", "report
 SOURCE_NOUNS = ("article", "paper", "study", "account", "text")
 
 
-def test_ac1_a_source_keeps_the_noun_it_used_for_itself():
+def test_a_source_keeps_the_noun_it_used_for_itself():
     """AC1. Each reword keeps the source's own noun and adds no process word."""
     for sentence, noun in CASES:
         word = noun.split()[-1].casefold()
@@ -34,7 +34,7 @@ def test_ac1_a_source_keeps_the_noun_it_used_for_itself():
             assert "gathered" not in folded, (sentence, variant, line)
 
 
-def test_ac2_the_fallback_lead_in_names_no_source_type():
+def test_the_fallback_lead_in_names_no_source_type():
     """AC2. A sentence with no self-reference gets a neutral lead-in, not a study."""
     line = _rewrite_supported("Demand rose sharply in 2019.", 0)
     assert line == "The text notes that demand rose sharply in 2019."

@@ -1,4 +1,4 @@
-"""Conditional constitution. Shared by Grok Bot, Writer, and EQR.
+"""Conditional assignment requirements. Shared by Grok Bot, Writer, and independent review.
 
 No mark scheme and no brief: daily-use essay or report. The gate does not block
 and does not invent a mark scheme, a question, a format, or a band.
@@ -1175,7 +1175,7 @@ def assignment_gate(essay_id: str, text: str, *, seat: str) -> dict[str, Any]:
     if record["question"] and not _covers(submitted, question_words):
         missing.append("question")
     band = record["highest_band"]
-    # EQR judges opened student Word against engagement asks. The top band is
+    # Independent review judges opened student Word against engagement asks. The top band is
     # already on the assignment record from the brief or mark scheme; it is not
     # pasted into the student's cover or body.
     if (

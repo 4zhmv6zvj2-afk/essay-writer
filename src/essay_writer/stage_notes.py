@@ -1,8 +1,8 @@
 """Tracking-note text for one stage.
 
 stage_note renders the stage markdown and reads the working or final look
-back out of that markdown. It does not write the pointer or the commit
-journal.
+back out of that markdown. It does not write the progress record or the commit
+save log.
 """
 
 from __future__ import annotations

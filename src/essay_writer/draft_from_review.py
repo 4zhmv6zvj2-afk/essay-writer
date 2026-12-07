@@ -3,7 +3,7 @@
 One markdown per paper. A source paper is re-opened only for a gap that
 markdown does not cover. A quotation must be an exact span of the markdown,
 or of the re-opened passage. This module does not write Word and does not
-confirm. invent-forbid still applies when the quotation is in neither text.
+confirm. not in the sources still applies when the quotation is in neither text.
 """
 
 from __future__ import annotations

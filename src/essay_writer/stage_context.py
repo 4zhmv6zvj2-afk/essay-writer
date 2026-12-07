@@ -2,14 +2,14 @@
 
 ``essay_stage`` keeps the public tool signature as the MCP schema and turns
 its arguments into :class:`StageArgs`. The pipeline resolves those arguments
-against the saved pointer and the waiting card, hands the resolved fields on
+against the saved progress record and the waiting card, hands the resolved fields on
 as a :class:`ConfirmState`, builds the reply body, then gives a
 :class:`StageContext` to the draft and save writers. The old sentinel dict
 that used to carry the resolved state between those steps is gone.
 
-This module depends only on the standard library at runtime. The pointer
+This module depends only on the standard library at runtime. The progress record
 field on :class:`ConfirmState` and :class:`StageContext` is the in-memory
-``Pointer``, imported for the type checker. The journal record on disk is the
+``Pointer``, imported for the type checker. The save log record on disk is the
 commit, with ``pointer``, ``note``, and ``note_text``, and that record is not a
 ``Pointer``.
 """

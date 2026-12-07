@@ -6,7 +6,7 @@ AC2: a gathered citation stays without waiting for a yes.
 AC3: after the student rejects a cite, that cite stays out. A gathered
 replacement stays.
 AC4: the gate is the writer path for stages 5, 6, 7, and 8, not a stage-6 branch.
-AC5: Build covered. Cursor and Grok Build share the stage row and this gate.
+AC5: Cursor and Grok Build share the stage row and this gate.
 """
 
 from __future__ import annotations
@@ -109,7 +109,7 @@ def _refs(sources: list) -> str:
     return "\n".join(reference_line(source) for source in sources if isinstance(source, dict))
 
 
-def test_ac1_a_gathered_cite_stays_and_an_ungathered_cite_stays_out(workspace):
+def test_a_gathered_cite_stays_and_an_ungathered_cite_stays_out(workspace):
     """AC1. Peng is gathered, so it is kept. Nobody is not gathered, so it is held without editing text."""
     seq = open_sequence()
     _plant(seq)
@@ -187,7 +187,7 @@ def test_ac1_a_gathered_cite_stays_and_an_ungathered_cite_stays_out(workspace):
     assert "Nobody" in rendered
 
 
-def test_ac2_a_gathered_cite_stays_without_waiting_for_a_yes(workspace):
+def test_a_gathered_cite_stays_without_waiting_for_a_yes(workspace):
     """AC2. O'Connor is gathered. The save keeps it without waiting for a yes."""
     seq = open_sequence()
     _plant(seq)
@@ -353,7 +353,7 @@ def test_excerpt_supports_a_sentence_that_does_not_repeat_it():
 
 
 def test_ac5_build_covered_cursor_and_grok_build(workspace):
-    """AC5. Build covered. The stage row is shared, and fast stays off."""
+    """AC5. The stage row is shared, and fast stays off."""
     for stage in ("5", "6", "7", "8"):
         cursor = cursor_stage_launch(stage)
         build = stage_launch(stage)

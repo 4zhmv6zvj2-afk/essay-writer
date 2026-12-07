@@ -7,7 +7,7 @@ be marked without the check.
 essay-ref-ctl-a3: the independent reviewer runs the same check and clears
 only when it is green. The writer cannot clear a reviewer finding.
 essay-ref-ctl-a4: the check reads structured fields and Word runs.
-Build covered: Cursor and Grok Build share write_stage10 and write_docx.
+: Cursor and Grok Build share write_stage10 and write_docx.
 """
 
 import inspect

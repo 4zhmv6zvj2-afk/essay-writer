@@ -1049,7 +1049,7 @@ def _reference_lines_in_text(text: str) -> list[str]:
 def _draft_reference_lines(essay_id: str, text: str) -> list[str]:
     """Reference lines for a saved draft that has no Word pack yet.
 
-    A written citation list supplies the lines when it has one for each
+    A written saved sources supplies the lines when it has one for each
     in-text citation. Otherwise the lines already under References in the
     saved draft are used. Gathered sources are the fallback only when the
     draft has no reference lines and the list has not been written.

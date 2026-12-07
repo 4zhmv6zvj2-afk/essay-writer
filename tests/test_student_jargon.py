@@ -18,6 +18,7 @@ from essay_writer import (
     first_run_mac,
     late_chain,
     paths,
+    prompt_loader,
     reference_line,
     review,
     server,
@@ -529,3 +530,85 @@ def test_plain_student_words_for_count_submit_opening_checklist_and_installer(wo
     host_note = shells.bot_share_document({})["host_note"]
     assert "the person installing the tool" in host_note.casefold()
     assert "operator" not in host_note.casefold()
+
+
+def _fn_docstrings(tree: ast.AST) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            out[node.name] = ast.get_docstring(node) or ""
+    return out
+
+
+def _all_comments_and_docstrings(path: Path) -> str:
+    import io as _io
+    import tokenize
+
+    src = path.read_text(encoding="utf-8")
+    parts: list[str] = []
+    tree = ast.parse(src)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            doc = ast.get_docstring(node)
+            if doc:
+                parts.append(doc)
+    for tok in tokenize.generate_tokens(_io.StringIO(src).readline):
+        if tok.type == tokenize.COMMENT:
+            parts.append(tok.string)
+    return "\n".join(parts)
+
+
+def test_code_names_docstrings_setup_blocks_and_test_names() -> None:
+    """Developer notes, leftover word-count docstrings, setup blocks, and test names use plain words."""
+    docs_by_file: dict[str, dict[str, str]] = {}
+    for path in sorted(PACKAGE.rglob("*.py")):
+        if "__pycache__" in path.parts or "_vendor" in path.parts:
+            continue
+        rel = path.relative_to(PACKAGE).as_posix()
+        if rel in {"word.py", "specialists/writer.py"}:
+            docs_by_file[rel] = _fn_docstrings(ast.parse(path.read_text(encoding="utf-8")))
+        comment_doc_blob = _all_comments_and_docstrings(path)
+        assert "Build covered" not in comment_doc_blob, rel
+
+    assert "Word count" in docs_by_file["word.py"]["_cover_counted_words"]
+    assert "Word count" in docs_by_file["specialists/writer.py"]["draft_word_count"]
+    assert "Counted words" not in docs_by_file["specialists/writer.py"]["draft_word_count"]
+    assert word._cover_counted_words(_docx_bytes(["Title", "Counted words: 77", "Body"])) == 77
+
+    confirm_block = prompt_loader.text("chat/confirm.md", "stage_confirm_each")
+    assert confirm_block.startswith(
+        "For the person installing the tool only. Never read this block to the student."
+    )
+    assert "operator" not in confirm_block.casefold()
+    assert "the person installing the tool" in server.INSTRUCTIONS
+    assert "When the operator asks" not in server.INSTRUCTIONS
+    assert "operator-only" not in server.INSTRUCTIONS.casefold()
+    assert (REPO / "docs" / "operator-log.md").is_file()
+
+    arch = (REPO / "ARCHITECTURE.md").read_text(encoding="utf-8")
+    assert "progress record" in arch
+    assert "save log" in arch
+    assert "saved sources" in arch
+    assert "commit journal" not in arch.casefold()
+    assert "citation list" not in arch.casefold()
+    assert "Build covered" not in arch
+
+    testing_doc = (REPO / "docs" / "testing.md").read_text(encoding="utf-8")
+    assert "Expected-output" in testing_doc or "expected output" in testing_doc.casefold()
+    assert "golden" not in testing_doc.replace("test_golden", "").casefold()
+
+    bad_test_pat = re.compile(r"golden|ac1|ac2|hunt_s", re.IGNORECASE)
+    bad_names: list[str] = []
+    for path in sorted((REPO / "tests").rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                doc = ast.get_docstring(node) or ""
+                assert "Build covered" not in doc, (path.name, getattr(node, "name", "module"))
+                assert "golden" not in doc.casefold(), (path.name, getattr(node, "name", "module"))
+            if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
+                if bad_test_pat.search(node.name):
+                    bad_names.append(f"{path.name}:{node.name}")
+    assert not bad_names, bad_names[:15]

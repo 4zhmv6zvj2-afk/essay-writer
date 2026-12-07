@@ -38,7 +38,7 @@ def _clear_status():
     reset_status()
 
 
-def test_ac1_upload_success_names_the_file_without_confirm(workspace, monkeypatch):
+def test_upload_success_names_the_file_without_confirm(workspace, monkeypatch):
     """AC1. After upload-success, spoken next does not point at Confirm."""
     seq = open_sequence()
     check = {"matched": [{"name": "fresh.pdf", "where": "disk"}]}
@@ -93,7 +93,7 @@ def test_ac1_upload_success_names_the_file_without_confirm(workspace, monkeypatc
     _assert_no_confirm_speech(" ".join(shaped.get("status") or []))
 
 
-def test_ac2_mid_run_4b_start_is_notes_not_gathering(workspace, monkeypatch):
+def test_mid_run_4b_start_is_notes_not_gathering(workspace, monkeypatch):
     """AC2. While stage 4b work runs, the wait is stage 4b, not 4a gathering."""
     seq = open_sequence()
     monkeypatch.setattr(
@@ -160,9 +160,10 @@ def test_ac5_briefing_and_mid_status_build_covered():
         pytest.importorskip("pathlib").Path(__file__).resolve().parents[1]
         / "docs/templates/mid-status.md"
     ).read_text(encoding="utf-8")
-    assert STAGE_CONFIRM_EACH.startswith("Operator only.")
+    assert STAGE_CONFIRM_EACH.startswith("For the person installing the tool only.")
     assert (
-        "Operator only." in INSTRUCTIONS or "Never read operator-only Confirm rules" in INSTRUCTIONS
+        "For the person installing the tool only." in INSTRUCTIONS
+        or "Never read Confirm rules meant only for the person installing the tool" in INSTRUCTIONS
     )
     assert "ready_confirm" in mid
     assert "name the file" in bot.casefold() or "pdf upload" in bot.casefold()

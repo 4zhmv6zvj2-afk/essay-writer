@@ -45,7 +45,7 @@ def _through(seq: str, stop: str) -> None:
         assert saved["stored"] is True, saved
 
 
-def test_ac1_stage_confirm_saves_only_that_stage(workspace):
+def test_stage_confirm_saves_only_that_stage(workspace):
     """AC1: stage N needs its own Confirm. Press Confirm for Stage 1 does not save 2 or 3."""
     seq = open_sequence()
     look = "The task is a short report."
@@ -152,7 +152,7 @@ def test_ac1_stage_confirm_saves_only_that_stage(workspace):
 
 
 @pytest.mark.parametrize("case_id", [pytest.param("essay-left-b1", id="essay-left-b1")])
-def test_ac2_stage_4a_needs_its_own_confirm(case_id, workspace, monkeypatch):
+def test_stage_4a_needs_its_own_confirm(case_id, workspace, monkeypatch):
     """essay-left-b1: stage 4a is saved only by its own Confirm; an empty-list confirm is refused with the source line and keeps the card."""
     assert case_id == "essay-left-b1"
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)

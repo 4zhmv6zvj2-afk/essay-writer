@@ -55,7 +55,7 @@ _APPROVED = (
 _APOSTROPHE = re.compile(r"['’]")
 
 
-def test_ac1_opening_card_is_spoken_before_the_choices(workspace):
+def test_opening_card_is_spoken_before_the_choices(workspace):
     """AC1. The first-turn card is the approved line, before the three choices."""
     assert STAGE5_SAVE_LINE in FIRST_TURN_CARD
     assert "nothing is saved until you say so" not in FIRST_TURN_CARD
@@ -84,7 +84,7 @@ def test_ac1_opening_card_is_spoken_before_the_choices(workspace):
     assert "A — new essay" in bot
 
 
-def test_ac2_short_asks_use_the_approved_replies(workspace):
+def test_short_asks_use_the_approved_replies(workspace):
     """AC2. Each short ask returns its approved reply and does not save."""
     seq = open_sequence()
     cases = (
@@ -149,7 +149,7 @@ def test_ac2_short_asks_use_the_approved_replies(workspace):
         "skip-ahead",
     ),
 )
-def test_ac2_more_short_asks(ask: str, expected: str):
+def test_more_short_asks(ask: str, expected: str):
     """AC2. Close wordings of the same four asks use the same replies.
 
     Stems also catch write my essay, just write it, finish the essay for me,

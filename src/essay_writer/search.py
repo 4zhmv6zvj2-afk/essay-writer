@@ -5,7 +5,7 @@ rows. Save writes that stored card to search-results.json and search-results.md.
 It does not call Unpaywall, OpenAlex, or Consensus again to decide whether
 confirm is allowed. Downloads use the open-access URLs already on that card.
 Look-up hits are copied from the response. Missing papers are omitted.
-invent-forbid holds. The same handler serves every writing type.
+not in the sources holds. The same handler serves every writing type.
 """
 
 from __future__ import annotations

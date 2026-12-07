@@ -34,12 +34,12 @@ INTRO_ONLY = [
 ]
 
 
-def test_ac1_an_essay_body_section_still_takes_the_sentence():
+def test_an_essay_body_section_still_takes_the_sentence():
     """AC1. The ordinary essay body target is unchanged."""
     assert _append_target(ESSAY) == 1
 
 
-def test_ac2_a_report_appends_to_the_findings_not_the_method():
+def test_a_report_appends_to_the_findings_not_the_method():
     """AC2. Numbered headings are read by job, so findings win over methodology."""
     assert _append_target(REPORT_WITH_FINDINGS) == 2
 

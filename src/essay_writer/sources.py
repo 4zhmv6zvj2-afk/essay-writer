@@ -1,13 +1,13 @@
 """One source identity and one record shape.
 
 This module is pure. It imports nothing from the rest of the package.
-A stored id is kept. A new id is minted from a DOI, then from the author,
+A stored id is kept. A new id is assigned from a DOI, then from the author,
 title, and year, then from the file locator. ``same_source`` is that
 identity: an id, then a canonical DOI, then the normalized title, year,
 and author. A title on its own is not enough. A catalog filename overlap
 is a separate check and is not this identity.
 
-The short id on a citation-list entry is separate from that minted id.
+The short id on a saved-sources entry is separate from that assigned id.
 It is ``S1``, ``S2``, and so on, stored when the entry is saved. A later
 save keeps it. A removed id is not given to another entry.
 """
@@ -375,7 +375,7 @@ def stable_source_id(record: Mapping[str, Any]) -> str:
 def mint_source_id(record: SourceRecord | Mapping[str, Any]) -> str:
     """The id to store. A stored id is kept. A valid supplied id is kept.
 
-    Anything else is minted. Minting does not replace an id already on the
+    Anything else is assigned. Assigning does not replace an id already on the
     record. The caller still prefers an id already written to disk.
     """
     data = _mapping(record)

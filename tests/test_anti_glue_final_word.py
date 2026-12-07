@@ -1,6 +1,6 @@
 """Anti-glue prompt on every final student Word path. Stable ids: AC1–AC8.
 
-Build covered: Cursor cursor_stage_launch and Grok Build stage_launch both
+: Cursor cursor_stage_launch and Grok Build stage_launch both
 read essay_writer.stage_llm.stage_settings. The anti-glue line is that shared
 row. Grok Build puts it on grok --rules. Cursor puts the same rules on the
 launch settings row. No new residual.
@@ -55,7 +55,7 @@ def _overlay(stage: str, genre: str | None) -> str:
     return item["prompt_overlay"] + "\n" + item["rules"]
 
 
-def test_ac1_stages_5_to_8_shared_and_diary_carry_the_bullet():
+def test_stages_5_to_8_shared_and_diary_carry_the_bullet():
     for stage in STAGES:
         for genre in GENRES:
             text = _overlay(stage, genre)
@@ -71,7 +71,7 @@ def test_ac1_stages_5_to_8_shared_and_diary_carry_the_bullet():
     assert len(STAGE7_QUESTIONS) == 5
 
 
-def test_ac2_cursor_and_grok_build_launches_carry_the_same_rules():
+def test_cursor_and_grok_build_launches_carry_the_same_rules():
     for stage in STAGES:
         shared = stage_settings(stage)
         build = stage_launch(stage)
@@ -200,8 +200,8 @@ def test_ac7_pack_render_and_revise_carry_the_overlay():
 
 
 def test_ac8_build_covered_both_shells_prompt_text_only():
-    """Build covered. No glue hard-fail and no similarity or AI-score chase."""
-    test_ac2_cursor_and_grok_build_launches_carry_the_same_rules()
+    """No glue hard-fail and no similarity or AI-score chase."""
+    test_cursor_and_grok_build_launches_carry_the_same_rules()
     assert "%" not in ANTI_GLUE
     assert "grammarly" not in ANTI_GLUE.casefold()
     hits = [

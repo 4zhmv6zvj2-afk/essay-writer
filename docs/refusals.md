@@ -39,9 +39,9 @@ The where column is a file name. The test owns the codes.
 | intake | (built at the tool) | refuse | The reason sentence names the next step. | intake.py |
 | intake | This is a photo, not a Word draft. Name the module and I'll file the words for every sequence. | refuse | The reason sentence names the next step. | intake.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | intake.py |
-| intake | Say whether this is a new module or a roll-forward onto a module you already have. | refuse | The reason sentence names the next step. | intake.py |
+| intake | Say whether this is a new module or a new version from the edited file onto a module you already have. | refuse | The reason sentence names the next step. | intake.py |
 | intake | create is yes or no. | refuse | Send create as yes or no. | intake.py |
-| intake | rollForward is yes or no. | refuse | Send rollForward as yes or no. | intake.py |
+| intake | new version from the edited file is yes or no. | refuse | Send new version from the edited file as yes or no. | intake.py |
 | intake | Name the module. I roll this forward onto that module's next sequence. | refuse | The reason sentence names the next step. | intake.py |
 | intake | That file isn't a Word draft, so I can't roll it forward. Name the module if you want it filed for every sequence. | refuse | The reason sentence names the next step. | intake.py |
 | intake | Name the module code for the new essay, such as MOD1008AA. | refuse | The reason sentence names the next step. | intake.py |
@@ -65,7 +65,7 @@ The where column is a file name. The test owns the codes.
 | delete | Choose where to delete: grokbot for this essay workspace only, local for Word and zip files on your computer only, or both. Nothing was removed. | refuse | The reason sentence names the next step. | projects.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | projects.py |
 | projects | (built at the tool) | refuse | The reason sentence names the next step. | projects.py |
-| projects | view must be continue, roll-forward, archive, delete, or unarchive. | refuse | Send view as continue, roll-forward, archive, delete, or unarchive. | projects.py |
+| projects | view must be continue, new version from the edited file, archive, delete, or unarchive. | refuse | Send view as continue, new version from the edited file, archive, delete, or unarchive. | projects.py |
 | archive | (built at the tool) | refuse | The reason sentence names the next step. | projects.py |
 | unarchive | (built at the tool) | refuse | The reason sentence names the next step. | projects.py |
 | delete | Name each Word file or zip on your computer as a path. Nothing was removed. | refuse | The reason sentence names the next step. | projects.py |
@@ -84,7 +84,7 @@ The where column is a file name. The test owns the codes.
 | delete | The confirm did not say the files on your computer will be removed. Nothing was removed. | refuse | The reason sentence names the next step. | projects.py |
 | confirm-card | That card does not match this list. Show the list again in this chat. | refuse | The reason sentence names the next step. | projects.py |
 | version | (built at the tool) | refuse | The reason sentence names the next step. | projects.py |
-| projects | Name the module code for roll-forward. | refuse | The reason sentence names the next step. | projects.py |
+| projects | Name the module code for new version from the edited file. | refuse | The reason sentence names the next step. | projects.py |
 | delete | That file changed after the draft, or this computer can no longer see it. Nothing was removed. Show the list again in this chat. | refuse | The reason sentence names the next step. | projects.py |
 | delete | Name the sequence id, such as MOD1004AA-2. Nothing was removed. | refuse | The reason sentence names the next step. | projects.py |
 | delete | Name a sequence of this module, such as MOD1004AA-2. Nothing was removed. | refuse | The reason sentence names the next step. | projects.py |
@@ -110,7 +110,7 @@ The where column is a file name. The test owns the codes.
 | packs | (built at the tool) | refuse | The reason sentence names the next step. | research.py |
 | seat | (built at the tool) | refuse | The reason sentence names the next step. | review.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | review.py |
-| review | EQR stage is 6 (first Word) or 9 (final Word). | refuse | Send stage 6 or stage 9. | review.py |
+| review | independent review stage is 6 (first Word) or 9 (final Word). | refuse | Send stage 6 or stage 9. | review.py |
 | review | (built at the tool) | refuse | The reason sentence names the next step. | review.py |
 | review | The saved Word file could not be opened. Nothing was recorded. | refuse | The reason sentence names the next step. | review.py |
 | review | The finished Word file is saved and was not opened. Nothing was recorded. | refuse | The reason sentence names the next step. | review.py |
@@ -199,16 +199,16 @@ The where column is a file name. The test owns the codes.
 | smaller-questions | A missing or refused smaller-question list leaves the confirmed question. | fallback | The gather continues with the confirmed question. | tests/test_source_floor.py |
 | word-title-spare | A refused Word title becomes the spare title Essay. | fallback | The Word file still uses the spare title. | tests/test_model_contract.py |
 | pdf-gap-unwritten | A gap note that cannot be saved stays in memory for this read. | fallback | The paper is still opened. The gap file is unchanged. | tests/test_refusals.py |
-| pointer-damaged | A stage pointer that is not JSON is not rewritten. | fallback | Ask me to show this step again before saving. | tests/test_refusals.py |
-| crash-recovered | A load found a stage-commit temp. The temp stays. A valid journal beside it is still replayed. | fallback | The load continues and the temp is not removed. | stage_state.py |
-| encourage-unwritten | An encourage note that cannot be saved is not stored. | fallback | The plan or the answer is unchanged on disk. Ask again. | tests/test_refusals.py |
+| pointer-damaged | A stage progress record that is not JSON is not rewritten. | fallback | Ask me to show this step again before saving. | tests/test_refusals.py |
+| crash-recovered | A load found a stage-commit temp. The temp stays. A valid save log beside it is still replayed. | fallback | The load continues and the temp is not removed. | stage_state.py |
+| encourage-unwritten | A follow-up question note that cannot be saved is not stored. | fallback | The plan or the answer is unchanged on disk. Ask again. | tests/test_refusals.py |
 | state-damaged | The state file is damaged. | refuse | Ask me to show this step again. The file is not replaced. | state.py |
 | state-field-filled | A missing state field is filled in memory. | fallback | The file is unchanged until the next save. | state.py |
 | state-unknown-field | An unknown state field is kept. | fallback | The file is unchanged until the next save. | state.py |
-| pointer-field-filled | A missing pointer field is filled in memory. | fallback | The file is unchanged until the next save. | stage_state.py |
-| pointer-unknown-field | An unknown pointer field is kept. | fallback | The file is unchanged until the next save. | stage_state.py |
+| pointer-field-filled | A missing progress record field is filled in memory. | fallback | The file is unchanged until the next save. | stage_state.py |
+| pointer-unknown-field | An unknown progress record field is kept. | fallback | The file is unchanged until the next save. | stage_state.py |
 | pointer-unknown-current | A current value that is not a stage becomes stage 1 in memory. | fallback | The file is unchanged until the next save. | stage_state.py |
-| pointer-field-dropped | A saved or files value of the wrong shape is left out of the loaded pointer. | fallback | The file is unchanged until the next save. | stage_state.py |
+| pointer-field-dropped | A saved or files value of the wrong shape is left out of the loaded progress record. | fallback | The file is unchanged until the next save. | stage_state.py |
 | read-retry | A read is tried again after a timeout, a DNS failure, a 429, or a 5xx. | retry | The next try uses the same address. | safe_url.py |
 | read-fallback | A read stopped after its tries. | fallback | Try this look-up again. | safe_url.py |
 | read-dns | The host did not resolve. | fallback | Check the address and try again. | safe_url.py |

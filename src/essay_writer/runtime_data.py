@@ -1,4 +1,4 @@
-"""Packaged runtime text: tip sheet and handbook.
+"""Packaged runtime text: tip sheet and referencing guide.
 
 These files ship inside the wheel. Callers read them through
 ``importlib.resources``, not through a checkout path. The docs/ copies stay

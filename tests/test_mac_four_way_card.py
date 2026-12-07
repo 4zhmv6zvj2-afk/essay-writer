@@ -42,7 +42,7 @@ def _prompt_copies(name: str) -> tuple[str, str]:
     return disk, packaged
 
 
-def test_ac1_first_run_shows_four_way_card():
+def test_first_run_shows_four_way_card():
     """AC1. FIRST-RUN shows OK / another / later / skip."""
     root_run, packaged_run = _prompt_copies("FIRST-RUN.txt")
     assert root_run == packaged_run == first_run_prompt()
@@ -51,7 +51,7 @@ def test_ac1_first_run_shows_four_way_card():
     assert "do not say the mac folder is ready" in root_run.casefold()
 
 
-def test_ac2_ok_creates_essay_bot_consistent_with_canonical_handoff(tmp_path, monkeypatch, capsys):
+def test_ok_creates_essay_bot_consistent_with_canonical_handoff(tmp_path, monkeypatch, capsys):
     """AC2. OK creates Documents/Essay Bot and matches the copy handoff."""
     _linux, mac, cloud = _bot_and_mac(tmp_path, monkeypatch)
     code = main(["--remember-mac-dir", "ok"])

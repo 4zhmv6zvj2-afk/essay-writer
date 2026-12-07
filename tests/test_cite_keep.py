@@ -462,7 +462,7 @@ def test_student_files_stay_plain_and_lookup_fields_stay(workspace):
 
 
 def test_public_wording_and_shared_rules():
-    """AC-cite-keep-8: Public wording. Cursor and Grok Build share the student-facing rules. Build covered."""
+    """AC-cite-keep-8: Public wording. Cursor and Grok Build share the student-facing rules."""
     for stage in ("5", "6", "9"):
         cursor = cursor_stage_launch(stage)
         build = stage_launch(stage)

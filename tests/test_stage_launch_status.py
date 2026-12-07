@@ -91,7 +91,7 @@ _REMOTE_COMMANDS = (
 )
 
 
-def test_ac1_stage_4a_launches_cursor_cli_not_the_front_office(workspace, monkeypatch):
+def test_stage_4a_launches_cursor_cli_not_the_front_office(workspace, monkeypatch):
     """Local agent only. Remote and cloud agents are refused."""
     seen: list[list[str]] = []
 
@@ -182,7 +182,7 @@ def test_ac1_stage_4a_launches_cursor_cli_not_the_front_office(workspace, monkey
     assert launched == [["/bin/agent", "--model", "grok-4.7-high"]]
 
 
-def test_ac2_essay_dig_stays_the_shared_handler(workspace, monkeypatch):
+def test_essay_dig_stays_the_shared_handler(workspace, monkeypatch):
     """The look-up door stays one HANDLERS entry. The 4a chat path does not run it."""
     assert HANDLERS["essay.search"] is essay_dig
     assert researcher.essay_dig is essay_dig

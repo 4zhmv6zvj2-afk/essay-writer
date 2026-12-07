@@ -5,7 +5,7 @@ AC2: Top-band rows still mark; format and citation skip; no invent.
 AC3: Stage 6 question-only.
 AC4: Writer cannot clear; front office stage 9 does not remark; unlock unchanged.
 AC5: Cursor and Grok Build share opened_word_gate (shared function).
-Build covered: shared function + thin wrappers.
+: shared function + thin wrappers.
 """
 
 import json
@@ -104,7 +104,7 @@ def _submit(seq: str):
     return work_dir(seq) / "output" / f"{seq}.docx"
 
 
-def test_ac1_stage9_checks_opened_word_not_constitution(workspace):
+def test_stage9_checks_opened_word_not_constitution(workspace):
     """AC1. The requirement list is read from the opened file. No file = no pass."""
     seq = _ready(workspace)
     path = _submit(seq)
@@ -127,7 +127,7 @@ def test_ac1_stage9_checks_opened_word_not_constitution(workspace):
     assert WORD_SENTENCE in REVIEW_PROMPT
 
 
-def test_ac2_top_band_rows_still_mark_format_and_citations_skip(workspace):
+def test_top_band_rows_still_mark_format_and_citations_skip(workspace):
     """AC2. Top-band rows still mark. Format and citation rows stay out."""
     seq = _ready(workspace)
     read = read_top_band_rows(TABLE)

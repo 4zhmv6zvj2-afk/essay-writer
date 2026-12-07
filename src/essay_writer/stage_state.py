@@ -1,6 +1,6 @@
-"""Pointer, commit journal, and stage lock.
+"""Progress record, save log, and stage lock.
 
-This file owns the pointer, the commit journal, and the stage lock.
+This file owns the progress record, the save log, and the stage lock.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ def _atomic(path, text: str) -> None:
     replace_text(path, text)
 
 
-# One file. The note body and the pointer that names it land together.
+# One file. The note body and the progress record that names it land together.
 STAGE_COMMIT = "tracking/.stage.commit"
 _STAGE_NOTE_RELS = frozenset(tracking_file(stage) for stage in STAGE_ORDER)
 _LOCKS = threading.local()
@@ -53,7 +53,7 @@ def _commit_path(essay_id: str):
 
 
 def _pointer_text(body: dict[str, object]) -> str:
-    # A journal record is a mapping, not a Pointer. The on-disk JSON is unchanged.
+    # A save log record is a mapping, not a Progress record. The on-disk JSON is unchanged.
     return json.dumps(body, indent=2, ensure_ascii=False) + "\n"
 
 
@@ -65,7 +65,7 @@ def _note_rel(note) -> str:
 
 
 def _apply_commit(root, record: dict[str, object]) -> None:
-    """Publish one journal record onto a sequence folder. The journal is removed last."""
+    """Publish one save log record onto a sequence folder. The save log is removed last."""
     note_rel = record.get("note")
     note_text = record.get("note_text")
     if note_rel is not None or note_text is not None:
@@ -89,14 +89,14 @@ DAMAGED_COMMIT = "The last confirm record was damaged and was not applied."
 
 
 class DamagedStageCommit(Exception):
-    """A stage journal exists and cannot be applied."""
+    """A stage save log exists and cannot be applied."""
 
     def __init__(self) -> None:
         super().__init__(DAMAGED_COMMIT)
 
 
 def _commit_record_ok(record: object) -> bool:
-    """True when the journal can be applied without wiping the pointer."""
+    """True when the save log can be applied without wiping the progress record."""
     if not isinstance(record, dict):
         return False
     pointer = record.get("pointer")
@@ -114,7 +114,7 @@ def _commit_record_ok(record: object) -> bool:
 
 
 def _journal_damaged(root) -> bool:
-    """True when the journal is present but is not a commit record.
+    """True when the save log is present but is not a commit record.
 
     A missing file is not damage. Damage is not applied.
     """
@@ -129,7 +129,7 @@ def _journal_damaged(root) -> bool:
 
 
 def _raise_if_journal_damaged(root) -> None:
-    """Stop when the journal exists and is not a commit record.
+    """Stop when the save log exists and is not a commit record.
 
     A missing file is not damage. The damaged file stays where it is and is
     not applied.
@@ -231,13 +231,13 @@ def _clear_copied_writing(folder) -> None:
 
 
 def init_cloned_sequence_pointer(folder) -> None:
-    """Pointer init after a parent tree is copied onto a new sequence.
+    """Progress record init after a parent tree is copied onto a new sequence.
 
     Open and closed parents use the same shape. The child starts open on
-    stage 1 with nothing saved. The parent's writing pointer is not kept,
+    stage 1 with nothing saved. The parent's writing progress record is not kept,
     and the copied stage notes and drafts are removed so stages 1–3 run
-    again from the first card. A journal copied with the tree is finished
-    first, then replaced, so the child is not a torn pair. A damaged journal
+    again from the first card. A save log copied with the tree is finished
+    first, then replaced, so the child is not a torn pair. A damaged save log
     stops the copy. It is not applied and it is not set aside.
     """
     _raise_if_journal_damaged(folder)
@@ -413,7 +413,7 @@ def _note_pointer(code: str, *, disposition: str, severity: str = "info") -> Non
 def _keep_unnamed(
     pointer: Pointer, source: Mapping[str, Any], *, named: Mapping[str, Any] | None = None
 ) -> None:
-    """Copy fields the named pointer keys do not cover. A later save still writes them."""
+    """Copy fields the named progress record keys do not cover. A later save still writes them."""
     if named is None:
         extra = {key: value for key, value in source.items() if key not in pointer}
     else:
@@ -425,7 +425,7 @@ def _keep_unnamed(
 
 
 def _waiting_input(data: dict[str, Any]) -> Pointer:
-    """The waiting fields from a raw pointer file, before the pointer is normalized."""
+    """The waiting fields from a raw progress record file, before the progress record is normalized."""
     view: Pointer = {}
     stage = data.get("waiting_stage")
     digest = data.get("waiting_digest")
@@ -437,12 +437,12 @@ def _waiting_input(data: dict[str, Any]) -> Pointer:
 
 
 def _normalize_pointer(data: dict[str, Any]) -> Pointer:
-    """Load a pointer without writing it.
+    """Load a progress record without writing it.
 
     A missing known field is filled in memory. An unknown field, including an
     unknown saved entry or file entry, is kept. A current value that is not a
     stage becomes stage 1 in memory. A saved or files value that is not a list
-    or an object is left out of the loaded pointer. Each of those is recorded.
+    or an object is left out of the loaded progress record. Each of those is recorded.
     The file on disk is unchanged until a later save.
     """
     known = blank_pointer()
@@ -511,7 +511,7 @@ def _normalize_pointer(data: dict[str, Any]) -> Pointer:
 
 
 def _room_state(pointer: Pointer) -> _RoomFields:
-    """The room press still on the pointer. A card tap leaves both empty."""
+    """The room press still on the progress record. A card tap leaves both empty."""
     grant = pointer.get("room_grant")
     if grant not in STAGE_ORDER:
         grant = None
@@ -590,7 +590,7 @@ def require_fcntl() -> Any:
 
 @contextmanager
 def _pointer_lock(essay_id: str):
-    """One exclusive lock for the note and pointer on this sequence."""
+    """One exclusive lock for the note and progress record on this sequence."""
     held = _held_locks()
     if essay_id in held:
         _raise_if_journal_damaged(work_dir(essay_id))
@@ -614,7 +614,7 @@ def _pointer_lock(essay_id: str):
 
 
 def stage_lock(essay_id: str):
-    """Exclusive lock for this sequence's note and pointer."""
+    """Exclusive lock for this sequence's note and progress record."""
     return _pointer_lock(essay_id)
 
 
@@ -641,13 +641,13 @@ def _commit_pointer(
     note=None,
     note_text: str | None = None,
 ) -> Pointer | None:
-    """Commit the note and pointer only while base is still the pointer on disk.
+    """Commit the note and progress record only while base is still the progress record on disk.
 
     The revision loaded with base must still be the revision on disk. A newer
     writer has already moved the sequence, so this write is skipped. Proposed
     current and saved are not allowed to move backward from what is on disk.
-    The note and the pointer are written into one journal file first. A crash
-    between the live files is finished from that journal on the next lock.
+    The note and the progress record are written into one save log file first. A crash
+    between the live files is finished from that save log on the next lock.
     """
     with _pointer_lock(essay_id):
         fresh = load_pointer(essay_id)

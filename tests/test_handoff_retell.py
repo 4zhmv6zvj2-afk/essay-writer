@@ -41,7 +41,7 @@ ARGUMENT = (
 )
 
 
-def test_ac1_a_light_rewrite_is_still_a_retell():
+def test_a_light_rewrite_is_still_a_retell():
     """AC1. Swapping a few words does not turn a note copy into an argument."""
     by_paper = {"src-1": NOTE}
     assert _retells_one_paper(NOTE, by_paper) == "src-1"
@@ -49,7 +49,7 @@ def test_ac1_a_light_rewrite_is_still_a_retell():
     assert _copy_overlap(LIGHT, NOTE) >= 0.5
 
 
-def test_ac2_a_short_quote_inside_an_argument_is_not_a_retell():
+def test_a_short_quote_inside_an_argument_is_not_a_retell():
     """AC2. A quotation used as evidence stays evidence."""
     by_paper = {"src-1": NOTE}
     assert _retells_one_paper(ARGUMENT, by_paper) is None

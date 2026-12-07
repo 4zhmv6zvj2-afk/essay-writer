@@ -15,8 +15,8 @@ validation, and Word output.
     landing and report helpers, and the held and refused replies. The card-only
     path and the inherited-lock keep are called directly. The run branches are
     named in [Stage flow](#stage-flow).
-  - `stage_state.py` — the pointer, the commit journal, and the stage lock. The
-    lock and the journal stay one protocol: the note and the pointer that names
+  - `stage_state.py` — the progress record, the save log, and the stage lock. The
+    lock and the save log stay one protocol: the note and the progress record that names
     it are published together. Its import rule is in [Stage flow](#stage-flow).
   - `stage_llm.py` — stage settings and prompt assembly.
   - `stage_context.py` — the typed pipeline values: `StageArgs` (the public
@@ -24,7 +24,7 @@ validation, and Word output.
     and `ConfirmState`.
   - `stage_notes.py` — the tracking-note renderer and look reader. It returns
     the stage markdown and reads the working or final look back out of that
-    markdown. It does not write the pointer or the commit journal. Its import
+    markdown. It does not write the progress record or the save log. Its import
     rule is in [Stage flow](#stage-flow).
   - `next_step.py` — the one writer for the stage runner's next sentence
     on an `essay.stage` reply, including the upload line, the stage 7 ask,
@@ -39,11 +39,11 @@ validation, and Word output.
     address checked, redirects re-validated, and a hard byte cap per caller.
   - `stage_list.py` — stage definitions. Prompt text is assembled in `stage_llm.py`.
   - `validate.py`, `gates.py`, `not_in_sources.py` — draft checks, citation integrity, and not-in-sources.
-  - `saved_sources.py` — the citation list for one sequence, written when stage 4b finishes. A saved entry keeps a short id and structured authors.
-  - `sources.py` — the one source record, the one minted id, and the one same-work check.
-  - `source_ids.py` — reads the id already stored for a file. Minting stays in `sources.py`. A later DOI, author, or title keeps that stored id.
+  - `saved_sources.py` — the saved sources for one sequence, written when stage 4b finishes. A saved entry keeps a short id and structured authors.
+  - `sources.py` — the one source record, the one assigned id, and the one same-work check.
+  - `source_ids.py` — reads the id already stored for a file. Assigning stays in `sources.py`. A later DOI, author, or title keeps that stored id.
   - `min_sources.py` — the gather floor. A stated count is that floor. A silent brief uses eight works per 1,000 words, rounded up. Distinct works use the identity in `sources.py`.
-  - `sources_cited.py` — how many distinct relevant works the essay cites.
+  - `sources_cited.py` — how many distinct relevant works are cited.
   - `papers_to_download.py` — the download set that fits the saved plan, after works that do not fit the question are dropped.
   - `word.py`, `word_references.py` — Word output and Harvard reference lines.
     Paragraphs, runs, the title limit, and the `.docx.tmp` replace live in
@@ -168,7 +168,7 @@ They are not product modules. `specialists/` is a package of helpers, already na
 
 ## Sources
 
-`sources.py` is the single home for a stored work. It imports nothing from the rest of the package. `SourceRecord` is the record. `mint_source_id` keeps an id already on the record, then a valid supplied id, then a minted id. `same_source` matches an id, then a locator, then a canonical DOI, then a normalized title, year, and author. A title by itself is not a match, and two different DOIs stay two works. `source_ids.py` reads the id already written for a file and does not mint a second one. `min_sources.py` counts distinct works with that identity. The citation list, the Harvard check, and the gather call these helpers. An opened PDF still uses a separate filename-token check. That check is not the identity.
+`sources.py` is the single home for a stored work. It imports nothing from the rest of the package. `SourceRecord` is the record. `mint_source_id` keeps an id already on the record, then a valid supplied id, then an assigned id. `same_source` matches an id, then a locator, then a canonical DOI, then a normalized title, year, and author. A title by itself is not a match, and two different DOIs stay two works. `source_ids.py` reads the id already written for a file and does not assign a second one. `min_sources.py` counts distinct works with that identity. The saved sources, the Harvard check, and the gather call these helpers. An opened PDF still uses a separate filename-token check. That check is not the identity.
 
 ## Entry points and lockfiles
 
@@ -207,7 +207,7 @@ its own floor through `python_bootstrap.py` (`REQUIRED = (3, 12, 0)`).
 ## Stage flow
 
 1. A sequence id (for example `MOD1004AA-1`) selects one essay.
-2. `essay_stage` reads the stage pointer, checks the request, and either returns a
+2. `essay_stage` reads the stage progress record, checks the request, and either returns a
    draft/Confirm card or saves a confirmed stage.
 3. Previews and saves are stored under `Essay-writer/<module>/versions/<n>/`.
 4. A save needs the matching draft and file fingerprint. Stage 5 is the
@@ -223,15 +223,15 @@ The stage runner keeps the public entry points and the stage decision tree in
 `_confirm_path` (card confirm), `_build_stage_body` (shared stage body),
 `_draft_reply` (draft card), and `_save_confirm` (saved stage); together with
 `_run_stage` they are several hundred lines of decision tree, not a thin
-pass-through. `Pointer` in `stage_state.py` is the in-memory stage pointer.
+pass-through. `Pointer` in `stage_state.py` is the in-memory stage progress record.
 `blank_pointer` and `load_pointer` return it, and the room and waiting helpers
-take it. The stage journal on disk is the commit record. That record is not a
+take it. The stage save log on disk is the commit record. That record is not a
 `Pointer`.
 
 `stage_state.py` and `stage_notes.py` do not import the orchestrator
 (`stage_run.py`), either at module load or inside a function. The
 orchestrator does not re-export the names that stay in `stage_state.py`.
-A card calls `_run_card_only` directly: the next-card mint passes
+A card calls `_run_card_only` directly: the next-card assign passes
 `minting=True`, and reopening an already-saved stage's card passes
 `minting=False`. The inherited-lock keep calls `_inherited_keep_confirm`
 directly. `stage_list.py` does not forward `essay_stage`. Other package imports
@@ -262,6 +262,6 @@ sentinel any more.
 - Tool contracts: `tools.py` and `docs/workflow.md`.
 - How the public history came to be: `HISTORY.md`.
 
-The stage runner and the pointer file were split into further modules, then
+The stage runner and the progress record file were split into further modules, then
 folded back. That split was tried and reverted. The layout above is the one
 that ships.

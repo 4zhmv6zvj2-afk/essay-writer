@@ -4,7 +4,7 @@ This page routes a brief to the right helper. The reflective-diary helper is sep
 
 ## What this note is
 
-When the brief does not name a module-specific writing guide (LD handbook, faculty style sheet, or equivalent in the brief), the writer uses the academic skills notes as **shape and process helpers**. These helpers never override:
+When the brief does not name a module-specific writing guide (LD referencing guide, faculty style sheet, or equivalent in the brief), the writer uses the academic skills notes as **shape and process helpers**. These helpers never override:
 
 1. The **module brief** for that essay id (task, word count, sections, voice, marking criteria).
 2. **Do not invent sources** and **approve the save** (README and `docs/workflow.md`).

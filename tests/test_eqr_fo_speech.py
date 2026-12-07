@@ -1,6 +1,6 @@
 """First-run EQR FO speech on the writer Word path. Stable ids: AC1–AC3.
 
-Build covered: Cursor and Grok Build share essay_writer.shells.front_office_call,
+: Cursor and Grok Build share essay_writer.shells.front_office_call,
 essay_writer.word.essay_pack_render_word, and essay_writer.specialists.grok_bot.attach_eqr_first_run_speech.
 """
 
@@ -61,7 +61,7 @@ def _ready(workspace) -> str:
     return seq
 
 
-def test_ac1_first_eqr_fo_speech_names_separate_specialist_review(workspace):
+def test_first_eqr_fo_speech_names_separate_specialist_review(workspace):
     """AC1. First writer hit on the EQR path names a separate specialist review."""
     assert "separate specialist review" in EQR_FIRST_RUN_SPEECH.casefold()
     seq = _ready(workspace)
@@ -81,7 +81,7 @@ def test_ac1_first_eqr_fo_speech_names_separate_specialist_review(workspace):
     assert spoken.get("eqr") == "missing"
 
 
-def test_ac2_first_eqr_fo_speech_has_no_phantom_stage_confirm(workspace):
+def test_first_eqr_fo_speech_has_no_phantom_stage_confirm(workspace):
     """AC2. First-run EQR FO speech does not invent Stage N Confirm."""
     seq = _ready(workspace)
     spoken = front_office_call(
@@ -107,7 +107,7 @@ def test_ac2_first_eqr_fo_speech_has_no_phantom_stage_confirm(workspace):
 
 
 def test_ac3_build_covered_shared_fo_word_path():
-    """AC3. Build covered. One grok_bot helper; word and FO shells share it."""
+    """AC3. One grok_bot helper; word and FO shells share it."""
     word_src = (REPO / "src" / "essay_writer" / "word.py").read_text(encoding="utf-8")
     assert "attach_eqr_first_run_speech" in word_src
     assert "from essay_writer.specialists.grok_bot import attach_eqr_first_run_speech" in word_src

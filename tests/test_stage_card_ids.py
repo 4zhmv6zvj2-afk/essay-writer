@@ -12,7 +12,7 @@ from essay_writer.stage_run import essay_stage
 MODULE = ESSAY
 
 
-def test_ac1_stage1_tracking_and_card_name_sequence_id(workspace):
+def test_stage1_tracking_and_card_name_sequence_id(workspace):
     seq = open_sequence()
     look = "The task is a report on one named chain."
     draft = essay_stage(seq, "1", "preview", look)
@@ -26,7 +26,7 @@ def test_ac1_stage1_tracking_and_card_name_sequence_id(workspace):
     assert f"Sequence id: {seq}" in final
 
 
-def test_ac2_health_and_continue_show_one_card_id(workspace):
+def test_health_and_continue_show_one_card_id(workspace):
     seq = open_sequence()
     row = essay_projects("continue")["rows"][0]
     assert row["essay_id"] == seq

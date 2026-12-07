@@ -113,7 +113,7 @@ def _cited_sentences(text: str, name: str) -> list[str]:
     return [sentence for sentence in sentences(text) if name in sentence]
 
 
-def test_ac1_the_ask_is_read_and_the_length_is_kept(workspace):
+def test_the_ask_is_read_and_the_length_is_kept(workspace):
     """AC1. The length the student names is read once and kept for later stages."""
     assert parse_limit("Please shorten the cites to 1-2 sentences.") == 2
     assert parse_limit("Shorten the citations to one or two sentences, please.") == 2
@@ -139,7 +139,7 @@ def test_ac1_the_ask_is_read_and_the_length_is_kept(workspace):
     assert later["limit"] == 2
 
 
-def test_ac2_a_long_cited_stretch_is_cut_at_the_stage_door(workspace):
+def test_a_long_cited_stretch_is_cut_at_the_stage_door(workspace):
     """AC2. Four sentences on one paper become two, and the paper is still cited."""
     seq = open_sequence()
     _plant(seq)

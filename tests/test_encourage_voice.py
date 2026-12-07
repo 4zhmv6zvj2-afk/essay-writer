@@ -2,7 +2,7 @@
 
 Fixture: tests/fixtures/encourage-plan-v1.txt (encourage-plan-v1).
 Brief fixture: tests/fixtures/encourage-brief-reflection-v1.txt.
-Build covered: Cursor cursor_stage_launch and Grok Build stage_launch both
+: Cursor cursor_stage_launch and Grok Build stage_launch both
 read essay_writer.stage_llm.stage_settings, including the voice limit on
 stages 5–8 and the reviewer limit on eqr.
 """
@@ -126,7 +126,7 @@ def test_a_failed_encourage_save_asks_the_same_question(workspace, monkeypatch):
     assert reply["encourage"]["ask"]["id"] == "depth"
 
 
-def test_ac1_one_encourage_ask_after_plan_confirm(workspace):
+def test_one_encourage_ask_after_plan_confirm(workspace):
     """AC1. Fixture encourage-plan-v1. One ask, sections from the locked plan, type-own, skip."""
     assert FIXTURE_ID in (REPO / "tests" / "fixtures" / "encourage-plan-v1.txt").name
     seq, saved = _confirm_plan(workspace)
@@ -154,7 +154,7 @@ def test_ac1_one_encourage_ask_after_plan_confirm(workspace):
     assert "3" in load_pointer(seq)["saved"]
 
 
-def test_ac2_second_ask_only_after_answer_or_skip(workspace):
+def test_second_ask_only_after_answer_or_skip(workspace):
     """AC2. Silence keeps the same ask. Skip opens the next one. Never a four-ask dump."""
     seq, saved = _confirm_plan(workspace)
     assert saved["encourage"]["count"] == 1
@@ -360,7 +360,7 @@ def test_ac6_reviewer_limits_facts_structure_and_citations():
 
 
 def test_ac7_build_covered_cursor_and_grok_launch_the_same_limits():
-    """AC7. Build covered. Both mid-office shells read the same stage_settings row."""
+    """AC7. Both mid-office shells read the same stage_settings row."""
     for stage in STAGES:
         shared = stage_settings(stage)["rules"]
         build = stage_launch(stage)

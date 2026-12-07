@@ -84,7 +84,7 @@ def _torn_pointer(monkeypatch):
         monkeypatch.setattr(stage_state, "_atomic", real)
 
 
-def test_ac1_torn_confirm_keeps_the_newer_look(workspace, monkeypatch):
+def test_torn_confirm_keeps_the_newer_look(workspace, monkeypatch):
     """AC1: Confirm of the stale digest does not advance or overwrite the newer note."""
     seq = open_sequence()
     first = essay_stage(seq, "1", "preview", LOOK)
@@ -129,7 +129,7 @@ def test_ac1_torn_confirm_keeps_the_newer_look(workspace, monkeypatch):
     assert load_pointer(seq)["current"] == "2"
 
 
-def test_ac2_note_and_pointer_fields_commit_together(workspace, monkeypatch):
+def test_note_and_pointer_fields_commit_together(workspace, monkeypatch):
     """AC2: waiting_digest, saved/current, and revisit_open commit with the note."""
     seq = open_sequence()
     first = essay_stage(seq, "1", "preview", LOOK)

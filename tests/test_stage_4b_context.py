@@ -18,7 +18,7 @@ from essay_writer.stage_start import cursor_stage_launch
 REPO = Path(__file__).resolve().parents[1]
 
 
-def test_ac10a_stage_4b_context_window_is_256000():
+def test_stage_4b_context_window_is_256000():
     """AC10a. Stage 4b context is 256000. Model, reasoning, and fast stay."""
     item = stage_settings("critical-review")
     assert item["context_window"] == 256_000
@@ -27,7 +27,7 @@ def test_ac10a_stage_4b_context_window_is_256000():
     assert item["fast"] is False
 
 
-def test_ac10b_no_stage_uses_500000_context():
+def test_no_stage_uses_500000_context():
     """AC10b. No stage, including EQR, keeps a 500000 context window."""
     settings = all_stage_settings()
     assert "eqr" in settings
@@ -40,7 +40,7 @@ def test_ac10b_no_stage_uses_500000_context():
     assert "500_000" not in source
 
 
-def test_ac10c_docs_say_every_stage_context_is_256000():
+def test_docs_say_every_stage_context_is_256000():
     workflow = (REPO / "docs" / "workflow.md").read_text(encoding="utf-8")
     readme = (REPO / "README.md").read_text(encoding="utf-8")
     section = workflow.split("## Stage LLM", 1)[1].split("\n## ", 1)[0]
@@ -55,8 +55,8 @@ def test_ac10c_docs_say_every_stage_context_is_256000():
     assert "500k" not in readme.casefold()
 
 
-def test_ac10d_build_covered_cursor_and_grok_show_256000_for_4b():
-    """AC10d. Build covered. Cursor and Grok Build read the same 4b row."""
+def test_build_covered_cursor_and_grok_show_256000_for_4b():
+    """AC10d. Cursor and Grok Build read the same 4b row."""
     item = stage_settings("critical-review")
     cursor = cursor_stage_launch("critical-review")
     built = stage_launch("critical-review")
@@ -75,7 +75,7 @@ def test_ac10d_build_covered_cursor_and_grok_show_256000_for_4b():
     assert "def stage_settings" not in Path(stage_start.__file__).read_text(encoding="utf-8")
 
 
-def test_ac10e_eqr_context_window_stays_256000():
+def test_eqr_context_window_stays_256000():
     """AC10e. EQR context stays 256000. Model, reasoning, and fast stay."""
     item = stage_settings("eqr")
     assert item["context_window"] == 256_000

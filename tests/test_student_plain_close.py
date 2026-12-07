@@ -399,7 +399,7 @@ def test_a_pass_still_writes_the_saved_draft(workspace):
 
 
 def test_shared_rules_use_public_wording():
-    """AC-public-1: Public wording. Both writing shells share the same rules for this slice. Build covered."""
+    """AC-public-1: Public wording. Both writing shells share the same rules for this slice."""
     for stage in ("critical-review", "5", "10"):
         assert (
             stage_launch(stage)["settings"]["rules"]

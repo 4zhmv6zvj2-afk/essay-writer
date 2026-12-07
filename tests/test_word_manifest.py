@@ -126,7 +126,7 @@ def _spy(monkeypatch):
     return seen
 
 
-def test_ac1_stage6_render_word_uses_shared_cover_refs_door(workspace, monkeypatch):
+def test_stage6_render_word_uses_shared_cover_refs_door(workspace, monkeypatch):
     """AC1. Stage 6 render_word and Stage 10 call the same word_manifest door."""
     seen = _spy(monkeypatch)
     seq = open_sequence(MODULE)
@@ -139,7 +139,7 @@ def test_ac1_stage6_render_word_uses_shared_cover_refs_door(workspace, monkeypat
     assert prepared["essay_id"] == seq
 
 
-def test_ac2_stage7_and_stage9_use_the_same_door(workspace, monkeypatch):
+def test_stage7_and_stage9_use_the_same_door(workspace, monkeypatch):
     """AC2. Stage 7 and Stage 9 do not keep a pack builder that skips cover or refs."""
     seen = _spy(monkeypatch)
     seq = open_sequence(MODULE)

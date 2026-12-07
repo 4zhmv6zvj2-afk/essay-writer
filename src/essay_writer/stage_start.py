@@ -444,9 +444,9 @@ def opened_word_gate(essay_id: str, text: str) -> dict[str, Any] | None:
 
 
 def rewrite_vs_opened_word(*args: Any, **kwargs: Any) -> dict[str, Any]:
-    """Rewrite and EQR length pressure against the opened Word file.
+    """Rewrite and independent review length pressure against the opened Word file.
 
-    Grok Build calls this same function. Build covered.
+    Grok Build calls this same function.
     """
     from essay_writer.rewrite_baseline import rewrite_vs_opened_word as _gate
 

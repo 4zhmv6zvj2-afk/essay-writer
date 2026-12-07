@@ -39,7 +39,7 @@ def _confirm(
     )
 
 
-def test_ac1_concurrent_confirm_cannot_roll_pointer_back(workspace, monkeypatch):
+def test_concurrent_confirm_cannot_roll_pointer_back(workspace, monkeypatch):
     """AC1: a Confirm that loaded an older pointer cannot roll current or saved backward."""
     seq = open_sequence()
     draft = essay_stage(seq, "1", "preview", LOOK)
@@ -107,7 +107,7 @@ def test_ac1_concurrent_confirm_cannot_roll_pointer_back(workspace, monkeypatch)
     assert "Stage two stays." in note2
 
 
-def test_ac2_stale_pointer_write_loses(workspace):
+def test_stale_pointer_write_loses(workspace):
     """AC2: a pointer write from an older revision is skipped. The newer pointer stays."""
     seq = open_sequence()
     draft = essay_stage(seq, "1", "preview", LOOK)

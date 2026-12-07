@@ -58,7 +58,7 @@ def _write_essay_docx(workspace, payload=None, essay_id=ESSAY, *, seq=None, setu
     return written, path, seq
 
 
-def test_ac1_word_deliverables_use_heading_styles_not_markdown_hashes(workspace, tmp_path):
+def test_word_deliverables_use_heading_styles_not_markdown_hashes(workspace, tmp_path):
     payload = pack(conclusion="open")
     payload["sections"][1]["heading"] = "## Supply chain context"
     payload["sections"][1]["body"] = (
@@ -101,7 +101,7 @@ def test_ac1_word_deliverables_use_heading_styles_not_markdown_hashes(workspace,
     assert "Findings" in findings_xml
 
 
-def test_ac2_house_left_align_and_brief_mark_scheme_win(workspace):
+def test_house_left_align_and_brief_mark_scheme_win(workspace):
     folder = essay_dir(ESSAY)
     folder.mkdir(parents=True, exist_ok=True)
     assert body_is_justified(ESSAY) is False

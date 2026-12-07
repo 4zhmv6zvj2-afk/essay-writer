@@ -2,7 +2,7 @@
 
 A count stated on the assignment is the floor. When the assignment states
 no count, the floor is eight works for each 1,000 words of the stated
-length, rounded up. The citation list is still written at critical review.
+length, rounded up. The saved sources is still written at critical review.
 Nothing here invents an author, a year, a title, a DOI, or a URL.
 """
 
@@ -788,14 +788,14 @@ def saved_research_works(essay_id: str) -> bool:
 
 
 def empty_saved_gather(essay_id: str) -> bool:
-    """True when the citation list is on disk and no work was saved."""
+    """True when the saved sources is on disk and no work was saved."""
     if _read_json(_citation_path(essay_id)) is None:
         return False
     return not saved_research_works(essay_id)
 
 
 def record_empty_gather(essay_id: str) -> None:
-    """Remember an empty gather without writing a sourced citation list."""
+    """Remember an empty gather without writing a sourced saved sources."""
     path = _citation_path(essay_id)
     if path.is_file():
         return

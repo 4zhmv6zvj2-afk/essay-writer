@@ -4,7 +4,7 @@ AC1: Similarly-shaped leading transitions — gathered pass, a lone ungathered n
 AC2: Pack validate and the Word cite path read the same citation_tokens (no drift).
 AC3: A file outside the word band names the counted number beside the band.
 AC4: Thin 6→10 Word journey — cite parse, validate, stage 10 refs_from log, copy-to-mac refuse reason.
-AC5: Build covered. Cursor and Grok Build share this module. Cut-surface hashes pinned.
+AC5: Cursor and Grok Build share this module. Cut-surface hashes pinned.
 No separate harness.
 """
 
@@ -50,7 +50,7 @@ from essay_writer.word_references import cite_reference_gaps
 REPO = Path(__file__).resolve().parents[1]
 
 # Pinned dig-cut surfaces. A silent rewrite fails here before behaviour drifts.
-CITE_REFERENCE_GAPS_SHA = "102b8593e7889cec8796ed256ff81d99b5f458b2d2a23096f070d8c3acfbf426"
+CITE_REFERENCE_GAPS_SHA = "846227ec508e1cf3c9150b7a5b0add835c6d0659a9bb9e0ea474aaec979c483c"
 
 QUESTION = "How do chokepoints constrain the corridor?"
 YULIUS_QUOTE = "The Strait handles a large share of flows."
@@ -125,7 +125,7 @@ def _pin_cut_surface_hashes() -> None:
     assert "pack_path" not in inspect.getsource(log_word_step).split("del pack_path", 1)[-1]
 
 
-def test_ac1_leading_transition_is_not_the_author(workspace):
+def test_leading_transition_is_not_the_author(workspace):
     """AC1. Similarly, Yulius (2024) and Similarly, Shiu (2023) pass; prose citations are ignored."""
     yulius_line = "Yulius, A. (2024) 'Choice', Practice Journal, 1(1), pp. 1-2."
     yulius_sentence = f"Similarly, Yulius (2024) shows {YULIUS_QUOTE}"
@@ -188,7 +188,7 @@ def test_ac1_leading_transition_is_not_the_author(workspace):
     assert "similarly" not in json.dumps(flagged).casefold()
 
 
-def test_ac2_sibling_cite_sites_share_citation_tokens(workspace):
+def test_sibling_cite_sites_share_citation_tokens(workspace):
     """AC2. Prose citation reader is absent; reference gaps follow source markers."""
     assert not hasattr(textutil, "citation_tokens")
     probe = "Similarly, Yulius (2024) cites one point. Similarly, Patel (2019) cites another."
@@ -383,7 +383,7 @@ def test_ac4_stage6_to_stage10_word_journey_smoke(workspace, monkeypatch):
 
 
 def test_ac5_build_covered_cursor_and_grok_build(workspace):
-    """AC5. Build covered. One slice for Cursor and Grok Build. Fast stays off. Hashes pinned."""
+    """AC5. One slice for Cursor and Grok Build. Fast stays off. Hashes pinned."""
     _pin_cut_surface_hashes()
     assert "opened_word_gate as _gate" in inspect.getsource(cursor_opened)
     assert "opened_word_gate as _gate" in inspect.getsource(build_opened)

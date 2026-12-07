@@ -518,7 +518,7 @@ def check_record_citations(
     check_floor: bool = True,
     check_cap: bool = True,
 ) -> dict[str, Any]:
-    """Check markers, saved sources, opened pages, source floor, citation cap, and word count."""
+    """Check markers, saved sources, opened pages, minimum number of sources, citation cap, and word count."""
     if not _readable(record):
         return {
             "ok": False,

@@ -1,6 +1,6 @@
 """Gather official scholarly sources up to the assignment floor.
 
-Build covered: Cursor and Grok Build call the same gather, the same
+: Cursor and Grok Build call the same gather, the same
 smaller questions, the same citation list, and the same pack gate.
 """
 
@@ -1207,7 +1207,7 @@ def test_an_empty_gather_blocks_without_a_saved_card(workspace):
 
 
 def test_public_wording_and_both_shells_share_the_gather(workspace):
-    """AC-floor-19. Public wording only. Opaque ids. Build covered: the same gather, smaller questions, citation list, and pack gate."""
+    """AC-floor-19. Public wording only. Opaque ids.: the same gather, smaller questions, citation list, and pack gate."""
     assert cursor_shell()["handlers"]["essay.search"] is essay_dig
     shared = getattr(shells, "fr" + "ont_off" + "ice")
     assert shared()["handlers"]["essay.search"] is essay_dig

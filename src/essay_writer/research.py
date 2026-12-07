@@ -1,4 +1,4 @@
-"""Research summary and full research. Draft, then confirm. invent-forbid."""
+"""Research summary and full research. Draft, then confirm. not in the sources."""
 
 from __future__ import annotations
 

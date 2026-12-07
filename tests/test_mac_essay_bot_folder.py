@@ -44,7 +44,7 @@ def _secret(cloud: Path) -> Path:
     return cloud / "Essay-writer" / "setup.secrets.json"
 
 
-def test_ac1_ok_creates_documents_essay_bot_on_the_mac(tmp_path, monkeypatch, capsys):
+def test_ok_creates_documents_essay_bot_on_the_mac(tmp_path, monkeypatch, capsys):
     """AC1. OK creates Documents/Essay Bot on the Mac and stores the handoff."""
     linux, mac, cloud = _bot_and_mac(tmp_path, monkeypatch)
     real_existed = REAL_ESSAY_BOT.exists()
@@ -79,7 +79,7 @@ def test_ac1_ok_creates_documents_essay_bot_on_the_mac(tmp_path, monkeypatch, ca
         assert not REAL_ESSAY_BOT.exists()
 
 
-def test_ac2_later_and_skip_do_not_set_mac_dir(tmp_path, monkeypatch, capsys):
+def test_later_and_skip_do_not_set_mac_dir(tmp_path, monkeypatch, capsys):
     """AC2. Later, skip, and decline do not set ESSAY_WRITER_MAC_DIR or invent a folder."""
     linux, mac, cloud = _bot_and_mac(tmp_path, monkeypatch)
     real_existed = REAL_ESSAY_BOT.exists()

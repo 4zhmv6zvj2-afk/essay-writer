@@ -131,7 +131,7 @@ def _review(seq: str, body: dict) -> dict:
     return report
 
 
-def test_ac1_a_student_outline_is_read_as_the_plan(workspace):
+def test_a_student_outline_is_read_as_the_plan(workspace):
     """AC1. The headings are read once, and the stage reply names them."""
     seq = open_sequence()
     assert outline_primary(seq) is False
@@ -160,7 +160,7 @@ def test_ac1_a_student_outline_is_read_as_the_plan(workspace):
     assert "Your outline is the plan" in draft["next"]
 
 
-def test_ac2_the_student_heading_order_is_kept_in_the_pack(workspace):
+def test_the_student_heading_order_is_kept_in_the_pack(workspace):
     """AC2. The outline order wins, and an extra section is reported."""
     seq = open_sequence()
     _plant(seq)

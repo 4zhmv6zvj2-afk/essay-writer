@@ -136,7 +136,7 @@ def _map_future(text: str, *, has_scheme: bool) -> dict:
     }
 
 
-def test_ac1_diary_how_to_score_high_clears_word(workspace):
+def test_diary_how_to_score_high_clears_word(workspace):
     """AC1. Top column 70+ clears the findings note and the stage 6 Word path."""
     _write_brief(DIARY, DIARY_BRIEF)
     seq = _open(DIARY)
@@ -178,7 +178,7 @@ def test_ac1_diary_how_to_score_high_clears_word(workspace):
     assert preview.get("refused") != "eqr"
 
 
-def test_ac2_essay_mark_scheme_line_still_clears(workspace):
+def test_essay_mark_scheme_line_still_clears(workspace):
     """AC2. An essay line that says what the mark scheme scores still clears."""
     _write_brief(ESSAY, ESSAY_BRIEF)
     folder = essay_dir(ESSAY)

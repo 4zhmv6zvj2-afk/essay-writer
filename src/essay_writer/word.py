@@ -699,7 +699,7 @@ def intact_saved_first_draft(essay_id: str) -> str | None:
 
 
 def _cover_counted_words(docx_bytes: bytes) -> int:
-    """Read the Counted words cover line written by render_word."""
+    """Read the Word count cover line written by render_word (or a saved Counted words line)."""
     for paragraph in Document(io.BytesIO(docx_bytes)).paragraphs:
         text = paragraph.text.strip()
         if text.startswith(("Word count:", "Counted words:")):

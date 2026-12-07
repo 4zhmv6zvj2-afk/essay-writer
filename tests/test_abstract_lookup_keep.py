@@ -413,7 +413,7 @@ def test_a_later_first_draft_uses_the_kept_name_and_year(workspace, monkeypatch)
 
 
 def test_both_shells_keep_lookup_details_or_leave_them_blank(workspace, monkeypatch):
-    """AC-meta-4. Build covered. Cursor and Grok Build use the same keep rule.
+    """AC-meta-4. Cursor and Grok Build use the same keep rule.
 
     Both doors call the one look-up save. A provided field is kept. A missing
     field stays blank.

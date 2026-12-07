@@ -103,7 +103,7 @@ def _state(seq: str):
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s3-ac1"])
 @pytest.mark.parametrize("stage", ["2", "3"])
-def test_ew_hunt_s3_ac1(case_id, stage, workspace):
+def test_revise_stays_pending_when_save_is_refused(case_id, stage, workspace):
     """Revise stays pending when the following save is refused or does not store."""
     assert case_id == "ew-hunt-s3-ac1"
     child = _child_for(stage)
@@ -113,7 +113,7 @@ def test_ew_hunt_s3_ac1(case_id, stage, workspace):
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s3-ac2"])
 @pytest.mark.parametrize("stage", ["2", "3"])
-def test_ew_hunt_s3_ac2(case_id, stage, workspace):
+def test_relock_stays_pending_when_save_is_refused(case_id, stage, workspace):
     """Re-lock stays pending when the following save is refused or does not store."""
     assert case_id == "ew-hunt-s3-ac2"
     child = _child_for(stage)
@@ -123,7 +123,7 @@ def test_ew_hunt_s3_ac2(case_id, stage, workspace):
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s3-ac3"])
 @pytest.mark.parametrize("stage", ["2", "3"])
-def test_ew_hunt_s3_ac3(case_id, stage, workspace):
+def test_keep_stays_pending_when_save_is_refused(case_id, stage, workspace):
     """Keep stays pending when that save is refused or does not store."""
     assert case_id == "ew-hunt-s3-ac3"
     child = _child_for(stage)
@@ -147,7 +147,7 @@ def test_ew_hunt_s3_ac3(case_id, stage, workspace):
 @pytest.mark.parametrize("case_id", ["ew-hunt-s3-ac4"])
 @pytest.mark.parametrize("stage", ["2", "3"])
 @pytest.mark.parametrize("choice", ["revise", "relock", "keep"])
-def test_ew_hunt_s3_ac4(case_id, stage, choice, workspace):
+def test_stored_choice_resolves_inherited_lock(case_id, stage, choice, workspace):
     """A stored revise, re-lock, or keep resolves that inherited lock."""
     assert case_id == "ew-hunt-s3-ac4"
     child = _child_for(stage)
@@ -166,7 +166,7 @@ def test_ew_hunt_s3_ac4(case_id, stage, choice, workspace):
 
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s3-ac5"])
-def test_ew_hunt_s3_ac5(case_id, workspace):
+def test_damaged_confirm_record_stops_save(case_id, workspace):
     """A damaged confirm record stops the save and is not applied."""
     assert case_id == "ew-hunt-s3-ac5"
     seq = open_sequence()
@@ -220,7 +220,7 @@ def test_ew_hunt_s3_ac5(case_id, workspace):
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s3-ac6"])
 @pytest.mark.parametrize("body", ["{not json", "[]\n", "null\n", '"text"\n'])
-def test_ew_hunt_s3_ac6(case_id, body, workspace):
+def test_damaged_state_file_stops_loading_tools(case_id, body, workspace):
     """A damaged state file stops the tools that would load it."""
     assert case_id == "ew-hunt-s3-ac6"
     seq = open_sequence()
@@ -244,7 +244,7 @@ def test_ew_hunt_s3_ac6(case_id, body, workspace):
 
 
 @pytest.mark.parametrize("case_id", ["ew-hunt-s3-ac7"])
-def test_ew_hunt_s3_ac7(case_id, workspace):
+def test_missing_files_are_not_damage_and_valid_records_load(case_id, workspace):
     """Missing files are not damage. A valid torn record and a valid state still load."""
     assert case_id == "ew-hunt-s3-ac7"
     seq = open_sequence()
