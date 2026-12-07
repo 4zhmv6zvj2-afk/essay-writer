@@ -17,7 +17,7 @@ from helpers import (
 )
 
 from essay_writer.draft_length import fit_critical_reviews
-from essay_writer.first_run import attach_custom_mcp, repo_bot_share
+from essay_writer.first_run import attach_build_mcp, repo_bot_share
 from essay_writer.late_chain import FIRST_DRAFT_READY, STAGE6_OPEN
 from essay_writer.projects import essay_project_delete
 from essay_writer.research import essay_research_full, essay_research_summary
@@ -322,7 +322,7 @@ def test_bot_share_json_and_delete_lists(workspace, tmp_path):
 
     project = tmp_path / "proj"
     project.mkdir()
-    attached = attach_custom_mcp(
+    attached = attach_build_mcp(
         project, include_user=False, enable=lambda name: {"identifier": name}
     )
     written = json.loads(Path(attached["bot_share"]).read_text(encoding="utf-8"))

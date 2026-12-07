@@ -1,7 +1,7 @@
 """Single file-work launch through Grok Build.
 
 stage_command.stage_launch puts model, effort, rules, and --no-memory on
-the grok command. A stored Cursor setup choice reads that same command and
+the grok command. Any legacy setup record reads that same command and
 does not start an agent CLI.
 
 Only the local Grok Build command is started. Remote, cloud, and agent
@@ -207,7 +207,7 @@ def start_stage_mid(
             "command": command,
             "settings": settings,
             "started": False,
-            "reason": "mid-office-live",
+            "reason": "file-work-live",
             "status": [],
             "heartbeat_seconds": HEARTBEAT_SECONDS,
             "shell": str(live.get("shell") or ""),
@@ -284,20 +284,9 @@ def stage_host_launch(
     budget: int | None = None,
     essay_id: str | None = None,
 ) -> dict[str, Any]:
-    """Grok Build command from stage_command.stage_launch for any valid stored setup choice."""
-    from essay_writer.setup import (
-        SHELL_CURSOR,
-        SHELL_GROK_BUILD,
-        UnknownMidOfficeShell,
-        persisted_shell,
-    )
+    """Grok Build command from stage_command.stage_launch for one Grok Build job."""
     from essay_writer.stage_command import stage_launch
 
-    shell = persisted_shell()
-    if shell not in {SHELL_CURSOR, SHELL_GROK_BUILD}:
-        raise UnknownMidOfficeShell(
-            "The stored file-work choice is not one of the two setup choices: Cursor or Grok Build."
-        )
     return stage_launch(stage, reviews=reviews, reopens=reopens, budget=budget, essay_id=essay_id)
 
 

@@ -28,7 +28,7 @@ from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.setup import SHELL_CURSOR, SHELL_GROK_BUILD
+from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import cursor_shell, front_office
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
@@ -327,13 +327,11 @@ def test_ac7_briefing_follows_the_pointer_and_the_record():
 
 
 def test_build_covered_cursor_and_grok_share_the_word_path(workspace, monkeypatch):
-    """Both mid-office shells use one stage record and deliver the existing Word file."""
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_CURSOR)
-    cursor = stage_host_launch("10")
+    """Grok Build uses one stage record and delivers the existing Word file."""
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     grok = stage_host_launch("10")
     assert stage_host_launch("10")["settings"]["rules"] == stage_launch("10")["settings"]["rules"]
-    assert cursor["settings"]["rules"] == grok["settings"]["rules"] == stage_settings("10")["rules"]
+    assert grok["settings"]["rules"] == stage_settings("10")["rules"]
     register_mapping("fieldnote", lambda text: {})
     try:
         overlay = stage_settings("2", "fieldnote")["prompt_overlay"]

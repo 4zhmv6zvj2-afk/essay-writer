@@ -1,7 +1,6 @@
 """First-run folders. Draft writes nothing. Confirm creates the door tree.
 
-The front office says the replies. File work does not own the chat. The
-mid-office shell is a one-time setup pick, stored as mid_office_shell.
+The front office says the replies. File work stays Grok Build and does not own the chat.
 Save on the cloud computer, or on a path the user names on this computer.
 A path the user did not name is refused. Documents is not a fallback and is never labelled as the cloud.
 """
@@ -33,94 +32,30 @@ from essay_writer.prompt_loader import render_tokens, text
 from essay_writer.student_voice import speak
 
 TOOL = "essay.setup"
-SHELL_CURSOR = "cursor"
 SHELL_GROK_BUILD = "grok_build"
 
 
-def parse_shell(value: object) -> str | None:
-    """Map a setup pick onto mid_office_shell. None when it is not a pick.
-
-    Cursor stores cursor. SuperGrok stores grok_build. The stored enum
-    grok_build is accepted on a later setup. grokbuild is the binary token,
-    not a shell.
-    """
-    if not isinstance(value, str):
-        return None
-    folded = " ".join(value.strip().casefold().replace("-", " ").replace("_", " ").split())
-    if not folded:
-        return None
-    if folded == "cursor":
-        return SHELL_CURSOR
-    if folded in {"supergrok", "super grok", "grok build"}:
-        return SHELL_GROK_BUILD
-    return None
-
-
-class UnknownMidOfficeShell(ValueError):
-    """A stored file-work choice is present and is not Cursor or Grok Build."""
-
-
 def persisted_shell() -> str:
-    """Shell on the setup record later tools already read.
+    """File-work program later tools read.
 
-    A missing or blank field stays Cursor. The stored binary token grokbuild
-    stays Grok Build, because older records used that token. Any other stored
-    value fails with UnknownMidOfficeShell.
+    Setup always uses Grok Build; any legacy saved setup record is left as it
+    is on disk without selecting Cursor.
     """
-
-    saved = essay_paths.load_saved_setup()
-    if not isinstance(saved, dict) or "mid_office_shell" not in saved:
-        return SHELL_CURSOR
-    raw = saved.get("mid_office_shell")
-    if isinstance(raw, str) and not raw.strip():
-        return SHELL_CURSOR
-    parsed = parse_shell(raw)
-    if parsed is not None:
-        return parsed
-    if isinstance(raw, str) and "".join(raw.split()).casefold() == "grokbuild":
-        return SHELL_GROK_BUILD
-    raise UnknownMidOfficeShell(
-        "The stored file-work choice is not one of the two setup choices: Cursor or Grok Build."
-    )
+    return SHELL_GROK_BUILD
 
 
 def mid_office() -> str:
-    """Operator name for the persisted mid-office shell. Absent field is Cursor."""
-    shell = persisted_shell()
-    if shell == SHELL_CURSOR:
-        return "Cursor"
-    if shell == SHELL_GROK_BUILD:
-        return "Grok Build"
-    raise UnknownMidOfficeShell(
-        "The stored file-work choice is not one of the two setup choices: Cursor or Grok Build."
-    )
-
-
-def resolve_setup_shell(value: object) -> str | dict[str, object]:
-    """Blank keeps cursor. Any other unknown pick is refused."""
-    if value is None or (isinstance(value, str) and not value.strip()):
-        return SHELL_CURSOR
-    parsed = parse_shell(value)
-    if parsed is None:
-        return refuse(
-            "setup",
-            "That file-work pick is not one of the two setup choices. "
-            "Ask again, then set up with that choice. "
-            "Do not infer it from what is installed.",
-        )
-    return parsed
+    """Operator name for the file-work host."""
+    return "Grok Build"
 
 
 SETUP_PROMPT = render_tokens(text("install/operator.md", "setup_prompt")) + "\n"
 
-CURSOR_SETUP_PROMPT = render_tokens(text("install/operator.md", "cursor_setup_prompt")) + "\n"
-
 
 def setup_prompt(shell: str | None = None) -> str:
-    """Check text for the stored pick. Absent or Cursor uses the Cursor CLI prompt."""
-    if parse_shell(shell) == SHELL_GROK_BUILD:
-        return SETUP_PROMPT
-    return CURSOR_SETUP_PROMPT
+    """Check text for Grok Build setup."""
+    del shell
+    return SETUP_PROMPT
 
 
 def grokbuild_binary() -> str | None:
@@ -152,50 +87,8 @@ def grokbuild_version(binary: str) -> str | None:
     return text.splitlines()[0] if text else None
 
 
-def cursor_cli_binary() -> str | None:
-    found = shutil.which("agent")
-    if found:
-        return found
-    home = Path.home()
-    for candidate in (
-        home / ".local" / "bin" / "agent",
-        home / ".cursor" / "bin" / "agent",
-    ):
-        if candidate.is_file():
-            return str(candidate)
-    return None
-
-
-def cursor_cli_version(binary: str) -> str | None:
-    try:
-        completed = subprocess.run(
-            [binary, "--version"],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    text = (completed.stdout or completed.stderr or "").strip()
-    return text.splitlines()[0] if text else None
-
-
-def _file_work_report(shell: str, where: str) -> dict[str, object]:
-    """Version check for the stored pick. This door never installs either program."""
-    if shell == SHELL_CURSOR:
-        binary = cursor_cli_binary()
-        return {
-            "cursor_cli": {
-                "installed": binary is not None,
-                "path": binary,
-                "version": cursor_cli_version(binary) if binary else None,
-                "command": "agent --version",
-                "worker_save_root": False,
-                "ran_install": False,
-            },
-            "grokbuild": {"where": where, "ran_install": False},
-        }
+def _file_work_report(where: str) -> dict[str, object]:
+    """Version check for Grok Build. This door never installs it."""
     binary = grokbuild_binary()
     return {
         "grokbuild": {
@@ -462,7 +355,6 @@ def essay_setup(
     consensus_api_key: str | None = None,
     unpaywall_email: str | None = None,
     openalex_api_key: str | None = None,
-    mid_office_shell: str | None = None,
     acknowledge_skipped_searches: bool = False,
     consensus_plan: str | None = None,
 ) -> dict[str, object]:
@@ -473,8 +365,6 @@ def essay_setup(
     collected on the secret card and are not repeated in the reply. A skip
     writes nothing until acknowledge_skipped_searches is true on a matching
     draft and confirm.
-    mid_office_shell is the one-time file-work pick: omit or Cursor for the
-    default, or Grok Build when the user asks.
     """
     if install_grokbuild:
         return refuse(
@@ -484,9 +374,6 @@ def essay_setup(
             "Set up again without asking me to install it.",
             next="Set up again without asking me to install it.",
         )
-    shell = resolve_setup_shell(mid_office_shell)
-    if isinstance(shell, dict):
-        return shell
 
     resolved = _resolve_save_folders(app_path, kb1_path)
     if isinstance(resolved, dict):
@@ -566,7 +453,6 @@ def essay_setup(
         "openalex_key_sha256": _sha256_text(oa),
         "consensus_paid": paid or "",
         "acknowledge_skipped_searches": acked if warning else False,
-        "mid_office_shell": shell,
     }
     fingerprint = payload
     body: dict[str, object] = {
@@ -584,7 +470,6 @@ def essay_setup(
         "unpaywall_email": has_email,
         "openalex_key": has_openalex,
         "consensus_paid": paid,
-        "mid_office_shell": shell,
         "grokbuild": {"where": where, "ran_install": False},
     }
     if warning:
@@ -669,7 +554,6 @@ def essay_setup(
         "kb1": str(kb1.resolve()),
         "grokbuild": "grok",
         "where": where,
-        "mid_office_shell": shell,
         "consensus_key": has_key,
         "unpaywall_email": has_email,
         "openalex_key": has_openalex,
@@ -742,6 +626,6 @@ def essay_setup(
     body["setup"] = str(record_path.resolve())
     body["wrote"] = True
     body["stored"] = True
-    body.update(_file_work_report(shell, where))
+    body.update(_file_work_report(where))
     body["digest"] = ready["digest"]
     return speak(body)

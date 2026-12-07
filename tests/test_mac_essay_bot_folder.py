@@ -13,7 +13,7 @@ from essay_writer.first_run import (
     main,
 )
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.setup import CURSOR_SETUP_PROMPT, SETUP_PROMPT
+from essay_writer.setup import SETUP_PROMPT
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_start import stage_host_launch
 
@@ -132,11 +132,10 @@ def test_ac4_prompts_still_say_the_four_way_card():
     """AC4. First-run and both setup prompts keep the four-way card."""
     root_prompt, packaged = _prompt_copies("FIRST-RUN.txt")
     assert root_prompt == packaged == first_run_prompt()
-    for text in (root_prompt, SETUP_PROMPT, CURSOR_SETUP_PROMPT, FIRST_RUN_MAC_SPEECH):
+    for text in (root_prompt, SETUP_PROMPT, FIRST_RUN_MAC_SPEECH):
         assert MAC_FOUR_WAY_CARD in text
     assert "choose_mac_handoff" in FIRST_RUN_MAC_SPEECH
     assert FIRST_RUN_MAC_SPEECH in SETUP_PROMPT
-    assert FIRST_RUN_MAC_SPEECH in CURSOR_SETUP_PROMPT
     for fn in (stage_launch, stage_host_launch):
         source = inspect.getsource(fn)
         assert "choose_mac_handoff" not in source

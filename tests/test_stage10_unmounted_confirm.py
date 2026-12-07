@@ -23,7 +23,7 @@ from helpers import (
 )
 
 from essay_writer.paths import essay_dir, module_code, work_dir, workspace_root
-from essay_writer.setup import SHELL_CURSOR, SHELL_GROK_BUILD
+from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import cursor_shell, front_office
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stage_command import stage_launch
@@ -605,10 +605,10 @@ def test_build_covered_both_shells_share_the_last_step_write(monkeypatch):
     """Both shells share the last-step door and its rules."""
     assert cursor_shell()["handlers"]["essay.stage"] is front_office()["handlers"]["essay.stage"]
     assert cursor_shell()["handlers"]["essay.stage"] is essay_stage
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_CURSOR)
-    cursor = stage_host_launch("10")
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     build = stage_launch("10")
     assert (
-        cursor["settings"]["rules"] == build["settings"]["rules"] == stage_settings("10")["rules"]
+        stage_host_launch("10")["settings"]["rules"]
+        == build["settings"]["rules"]
+        == stage_settings("10")["rules"]
     )

@@ -4,9 +4,6 @@ from essay_writer.stage_start import unified_grok_2
 
 def office_version_line(shell: str) -> str | None:
     """The version line the stage command reads for this shell."""
-    if shell == "cursor":
-        binary = setup.cursor_cli_binary()
-        return setup.cursor_cli_version(binary) if binary else None
     if shell == "grok":
         binary = setup.grokbuild_binary()
         return setup.grokbuild_version(binary) if binary else None

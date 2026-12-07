@@ -24,7 +24,7 @@ import test_confirm_card_save as card_save
 from docx import Document
 from helpers import OTHER, open_sequence, picked, plant_gathered_source
 
-from essay_writer.setup import SHELL_CURSOR, SHELL_GROK_BUILD
+from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office_call
 from essay_writer.stage7 import _QUESTIONS
 from essay_writer.stage_run import essay_stage
@@ -269,12 +269,9 @@ def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
     assert pressed["current"] == "annotated-bibliography"
     assert load_pointer(other)["saved"] == ["1", "2", "3"]
 
-    # Cursor CLI and Grok Build share the mid-build status for a stage.
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_CURSOR)
-    cursor_status = card_save.stage_host_launch("critical-review")["status"]
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     build_status = card_save.stage_host_launch("critical-review")["status"]
-    assert cursor_status == build_status
+    assert build_status == card_save.stage_launch("critical-review")["status"]
 
     # The confirm-card checks this fix sits beside still carry their assertions.
     # The all-fine line and the questions ask sit in AC4's own ask helper, so

@@ -78,7 +78,7 @@ def test_live_mid_office_refuses_second_start_for_cursor_and_build(workspace, mo
         second = start_stage_mid(seq, "8", launch=GROK_LAUNCH)
         assert second["ok"] is True
         assert second["started"] is False
-        assert second["reason"] == "mid-office-live"
+        assert second["reason"] == "file-work-live"
         assert second["live"] is True
         assert second["status"] == []
         assert calls["n"] == 1
@@ -89,7 +89,7 @@ def test_live_mid_office_refuses_second_start_for_cursor_and_build(workspace, mo
         assert calls["n"] == 2
         fourth = start_stage_mid(seq, "6")
         assert fourth["started"] is False
-        assert fourth["reason"] == "mid-office-live"
+        assert fourth["reason"] == "file-work-live"
         assert fourth["shell"] == "grok"
         assert calls["n"] == 2
     finally:

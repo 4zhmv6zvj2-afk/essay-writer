@@ -205,13 +205,10 @@ def test_install_uses_the_cloud_folder_and_names_the_install_residual(tmp_path, 
 
     launch = mcp_launch_command()
     grok_text = (root / ".grok" / "config.toml").read_text(encoding="utf-8")
-    cursor = json.loads((root / ".cursor" / "mcp.json").read_text(encoding="utf-8"))
+    assert not (root / ".cursor" / "mcp.json").exists()
     assert "[mcp_servers.essay-writer]" in grok_text
     assert f'command = "{launch}"' in grok_text
-    assert cursor["mcpServers"]["essay-writer"]["command"] == launch
-    assert cursor["mcpServers"]["essay-writer"]["args"] == []
     assert "essay-reviewer" in grok_text
-    assert "essay-reviewer" in cursor["mcpServers"]
 
 
 def test_build_handoff_copies_word_and_zip_and_names_packing(tmp_path, monkeypatch):

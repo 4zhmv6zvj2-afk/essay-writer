@@ -32,13 +32,13 @@ from essay_writer.review import (
 )
 from essay_writer.server import INSTRUCTIONS, house_instructions
 from essay_writer.setup import (
-    CURSOR_SETUP_PROMPT,
     SETUP_PROMPT,
-    UnknownMidOfficeShell,
     essay_setup,
     mid_office,
+    persisted_shell,
     setup_prompt,
 )
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.tools import DOORS
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
@@ -194,61 +194,60 @@ def test_mid_office_shell_is_persisted_and_not_an_env_flag(tmp_path, monkeypatch
     cloud = tmp_path / "workspace"
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
-    assert mid_office() == "Cursor"
+    assert persisted_shell() == "grok_build"
+    assert mid_office() == "Grok Build"
     assert "Grok Build is the file-work host." in INSTRUCTIONS
     assert "mid_office_shell" not in INSTRUCTIONS
     assert "Grok Build" in SETUP_PROMPT
     assert "agent login" not in SETUP_PROMPT
+    assert "agent status" not in SETUP_PROMPT
     assert "Cursor" not in HONESTY
     monkeypatch.setenv("ESSAY_WRITER_CURSOR", "1")
-    assert mid_office() == "Cursor"
+    assert persisted_shell() == "grok_build"
+    assert mid_office() == "Grok Build"
     assert "grok --version" in setup_prompt(None).casefold()
 
     record_dir = cloud / "Essay-writer"
     record_dir.mkdir()
     record = record_dir / "setup.json"
     record.write_text(json.dumps({"app_path": str(tmp_path / "app")}), encoding="utf-8")
-    assert mid_office() == "Cursor"
-    assert "Cursor does not own this chat" in house_instructions(REVIEW_INSTRUCTIONS)
+    assert persisted_shell() == "grok_build"
+    assert mid_office() == "Grok Build"
+    assert "Grok Build does not own this chat" in house_instructions(REVIEW_INSTRUCTIONS)
+    assert "Cursor does not own this chat" not in house_instructions(REVIEW_INSTRUCTIONS)
     assert "grok --version" in house_instructions().casefold()
     assert "agent --version" not in house_instructions().casefold()
 
-    record.write_text(
-        json.dumps({"app_path": str(tmp_path / "app"), "mid_office_shell": "cursor"}),
-        encoding="utf-8",
-    )
+    cursor_text = json.dumps({"app_path": str(tmp_path / "app"), "mid_office_shell": "cursor"})
+    record.write_text(cursor_text, encoding="utf-8")
     monkeypatch.setenv("ESSAY_WRITER_CURSOR", "0")
-    assert mid_office() == "Cursor"
+    assert persisted_shell() == "grok_build"
+    assert mid_office() == "Grok Build"
+    assert stage_host_launch("annotated-bibliography")["command"][0] == "grok"
     writer = house_instructions()
     reviewer = house_instructions(REVIEW_INSTRUCTIONS)
+    assert record.read_text(encoding="utf-8") == cursor_text
     assert "Grok Build is the file-work host." in writer
     assert "mid_office_shell" not in writer
     assert "Cursor writes these files" not in writer
     assert "Grok Build writes these files." in writer
-    assert "Cursor does the file work and does not own the chat." in writer
+    assert "Grok Build does the file work and does not own the chat." in writer
+    assert "Cursor does the file work" not in writer
     assert "grok --version" in writer
     assert "agent login" not in writer
-    assert "Cursor does not own this chat" in reviewer
-    assert "Grok Build" not in reviewer
+    assert "agent status" not in writer
+    assert "Grok Build does not own this chat" in reviewer
     assert "Essay Bot" in reviewer
     assert "grok --version" not in reviewer
 
-    record.write_text(
-        json.dumps({"app_path": str(tmp_path / "app"), "mid_office_shell": "grokbuild"}),
-        encoding="utf-8",
-    )
-    assert mid_office() == "Grok Build"
-    record.write_text(
-        json.dumps({"app_path": str(tmp_path / "app"), "mid_office_shell": "not-a-shell"}),
-        encoding="utf-8",
-    )
-    with pytest.raises(UnknownMidOfficeShell):
-        mid_office()
-    record.write_text(
-        json.dumps({"app_path": str(tmp_path / "app"), "mid_office_shell": "grokbuild"}),
-        encoding="utf-8",
-    )
-    assert mid_office() == "Grok Build"
+    for raw in ("grokbuild", "not-a-shell"):
+        raw_text = json.dumps({"app_path": str(tmp_path / "app"), "mid_office_shell": raw})
+        record.write_text(raw_text, encoding="utf-8")
+        assert persisted_shell() == "grok_build"
+        assert mid_office() == "Grok Build"
+        assert stage_host_launch("annotated-bibliography")["command"][0] == "grok"
+        assert record.read_text(encoding="utf-8") == raw_text
+
     grok_writer = house_instructions()
     assert "Grok Build writes these files." in grok_writer
     assert "Grok Build does the file work and does not own the chat." in grok_writer
@@ -261,19 +260,17 @@ def test_setup_pick_persists_and_branches_the_prompt(tmp_path, monkeypatch):
 
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
     monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
-    assert setup_prompt(None) == CURSOR_SETUP_PROMPT
-    assert setup_prompt("Cursor") == CURSOR_SETUP_PROMPT
+    assert setup_prompt(None) == SETUP_PROMPT
+    assert setup_prompt("Cursor") == SETUP_PROMPT
     assert setup_prompt("SuperGrok") == SETUP_PROMPT
     assert setup_prompt("grok_build") == SETUP_PROMPT
     assert "grok --version" in SETUP_PROMPT.casefold()
     assert "grok login" in SETUP_PROMPT.casefold()
+    assert "grok whoami" in SETUP_PROMPT.casefold()
     assert "agent login" not in SETUP_PROMPT.casefold()
-    cursor_prompt = setup_prompt(None)
-    assert cursor_prompt == CURSOR_SETUP_PROMPT
-    assert "grok --version" in cursor_prompt
-    assert "never install grok on the mac" in cursor_prompt.casefold()
-    assert "agent --version" not in cursor_prompt.casefold()
-    assert "worker host is not a save folder" in cursor_prompt.casefold()
+    assert "agent status" not in SETUP_PROMPT.casefold()
+    assert "never install grok on the mac" in SETUP_PROMPT.casefold()
+    assert "agent --version" not in SETUP_PROMPT.casefold()
 
     spoken = say("Save on the Grok Bot cloud computer with SuperGrok, Grok Build, or Cursor.")
     assert "Grok Bot" in spoken
@@ -300,13 +297,14 @@ def test_setup_pick_persists_and_branches_the_prompt(tmp_path, monkeypatch):
     for banned in ("Grok Bot", "Grok Build", "Cursor", "SuperGrok"):
         assert banned not in refused["reason"]
 
-    bad = essay_setup(
-        app_path=str(app),
-        kb1_path=str(kb1),
-        step="preview",
-        mid_office_shell="grokbuild",
-    )
-    assert bad["ok"] is False
+    for old_pick in ("Cursor", "grokbuild"):
+        with pytest.raises(TypeError):
+            essay_setup(
+                app_path=str(app),
+                kb1_path=str(kb1),
+                step="preview",
+                mid_office_shell=old_pick,
+            )
     assert not app.exists()
     assert not (tmp_path / "setup.json").exists()
 
@@ -317,7 +315,7 @@ def test_setup_pick_persists_and_branches_the_prompt(tmp_path, monkeypatch):
         acknowledge_skipped_searches=True,
     )
     assert draft["ok"] is True
-    assert draft["mid_office_shell"] == "cursor"
+    assert "mid_office_shell" not in draft
     assert draft["wrote"] is False
     confirmed = essay_setup(
         app_path=str(app),
@@ -326,55 +324,14 @@ def test_setup_pick_persists_and_branches_the_prompt(tmp_path, monkeypatch):
         acknowledge_skipped_searches=True,
     )
     assert confirmed["ok"] is True
+    assert "mid_office_shell" not in confirmed
+    assert "cursor_cli" not in confirmed
     assert confirmed["grokbuild"]["ran_install"] is False
     record_path = tmp_path / "setup.json"
     record = json.loads(record_path.read_text(encoding="utf-8"))
-    assert record["mid_office_shell"] == "cursor"
+    assert "mid_office_shell" not in record
     assert record["grokbuild"] == "grok"
     assert record["where"] == "user-local"
-    assert confirmed["cursor_cli"]["command"] == "agent --version"
-
-    essay_setup(
-        app_path=str(app),
-        kb1_path=str(kb1),
-        step="preview",
-        mid_office_shell="SuperGrok",
-        acknowledge_skipped_searches=True,
-    )
-    again = essay_setup(
-        app_path=str(app),
-        kb1_path=str(kb1),
-        step="save",
-        mid_office_shell="SuperGrok",
-        acknowledge_skipped_searches=True,
-    )
-    assert again["ok"] is True
-    assert json.loads(record_path.read_text(encoding="utf-8"))["mid_office_shell"] == "grok_build"
-
-    essay_setup(
-        app_path=str(app),
-        kb1_path=str(kb1),
-        step="preview",
-        mid_office_shell="Cursor",
-        acknowledge_skipped_searches=True,
-    )
-    picked = essay_setup(
-        app_path=str(app),
-        kb1_path=str(kb1),
-        step="save",
-        mid_office_shell="Cursor",
-        acknowledge_skipped_searches=True,
-    )
-    assert picked["ok"] is True
-    assert picked["mid_office_shell"] == "cursor"
-    assert picked["cursor_cli"]["ran_install"] is False
-    assert picked["cursor_cli"]["worker_save_root"] is False
-    assert picked["cursor_cli"]["command"] == "agent --version"
-    assert picked["grokbuild"]["ran_install"] is False
-    stored = json.loads(record_path.read_text(encoding="utf-8"))
-    assert stored["mid_office_shell"] == "cursor"
-    assert stored["grokbuild"] == "grok"
-    assert stored["where"] == "user-local"
 
     for door in DOORS:
         for banned in ("Grok Bot", "SuperGrok", "Cursor"):

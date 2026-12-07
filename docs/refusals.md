@@ -127,7 +127,6 @@ The where column is a file name. The test owns the codes.
 | papers | choice must be keep, drop, or replace. | refuse | Send keep, drop, or replace. | new_version.py |
 | papers | This sequence has no saved papers to keep, drop, or replace. | refuse | The reason sentence names the next step. | new_version.py |
 | papers | That paper is not on this sequence. | refuse | Choose a paper that is on this sequence. | new_version.py |
-| setup | That file-work pick is not one of the two setup choices. Ask again, then call essay.setup with that choice. Do not infer it from what is installed. | refuse | The reason sentence names the next step. | setup.py |
 | setup | The file-work program stays where it is already installed. This step does not install it, and it does not install it on the Mac. Set up again without asking me to install it. | refuse | The reason sentence names the next step. | setup.py |
 | setup | Save both folders on the cloud computer, or both on this computer. A split between the two is refused. | refuse | The reason sentence names the next step. | setup.py |
 | setup | The Unpaywall email is not usable. Skip it, or give an email address. The value is not repeated here. | refuse | The reason sentence names the next step. | setup.py |

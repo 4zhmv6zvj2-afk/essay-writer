@@ -1338,7 +1338,6 @@ def _prepare_student(
     kwargs = {
         "app_path": str(student),
         "kb1_path": str(student / "KB1"),
-        "mid_office_shell": "Grok Build",
         "acknowledge_skipped_searches": True,
     }
     draft = essay_setup(step="preview", **kwargs)

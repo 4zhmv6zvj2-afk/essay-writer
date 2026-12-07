@@ -15,9 +15,7 @@ from importlib.resources import files
 
 from mcp.server.mcpserver import MCPServer
 
-from essay_writer import server as server_mod
 from essay_writer.server import (
-    _ACTIVE_HOST_LINES,
     INSTRUCTIONS,
     REVIEW_INSTRUCTIONS,
     _StatusServer,
@@ -48,6 +46,7 @@ def test_every_mounted_tool_has_a_typed_input_schema():
     for name in ("essay.search", "essay.research.summary", "essay.research.full"):
         assert "previewFingerprint" in (tools[name].input_schema.get("properties") or {}), name
     assert {"essay_id", "stage"} <= set(tools["essay.stage"].input_schema["properties"])
+    assert "mid_office_shell" not in (tools["essay.setup"].input_schema.get("properties") or {})
 
 
 def test_private_sdk_call_path_is_pinned():
@@ -61,25 +60,16 @@ def test_private_sdk_call_path_is_pinned():
     assert isinstance(build_server(), _StatusServer)
 
 
-def test_active_host_lines_are_present_and_replace():
-    """A prose edit that removes an active host line must fail here, not silently no-op."""
-    expected_in_prompts = (
-        "Grok Build does the file work and does not own the chat.",
-        "Grok Build does not own this chat.",
-    )
-    for line in expected_in_prompts:
-        assert line in INSTRUCTIONS or line in REVIEW_INSTRUCTIONS, line
-    for line in _ACTIVE_HOST_LINES:
-        replaced = house_instructions(f"Prefix. {line}")
-        assert line not in replaced
-
-
-def test_house_instructions_switches_the_active_host(monkeypatch):
-    monkeypatch.setattr(server_mod, "mid_office", lambda: "Cursor")
-    line = _ACTIVE_HOST_LINES[0]
-    replaced = house_instructions(f"Prefix. {line}")
-    assert "Grok Build does the file work" not in replaced
-    assert "Cursor does the file work" in replaced
+def test_active_host_lines_stay_grok_build():
+    """House instructions keep Grok Build wording for both writer and reviewer."""
+    assert "Grok Build does the file work and does not own the chat." in INSTRUCTIONS
+    assert "Grok Build does not own this chat." in REVIEW_INSTRUCTIONS
+    writer = house_instructions()
+    reviewer = house_instructions(REVIEW_INSTRUCTIONS)
+    assert "Grok Build does the file work and does not own the chat." in writer
+    assert "Grok Build does not own this chat." in reviewer
+    assert "Cursor does the file work" not in writer
+    assert "Cursor does not own this chat." not in reviewer
 
 
 def test_py_typed_marker_ships_with_the_package():

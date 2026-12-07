@@ -9,7 +9,6 @@ from helpers import ESSAY, open_sequence, picked
 from essay_writer.files import essay_originals
 from essay_writer.first_run import (
     attach_build_mcp,
-    attach_custom_mcp,
     mcp_launch_command,
 )
 from essay_writer.gates import essay_gates
@@ -72,13 +71,9 @@ def test_mcp_command_is_absolute_when_the_bare_name_is_off_path(tmp_path, monkey
     def enable(name):
         return {"identifier": name, "enabled": False}
 
-    cursor = attach_custom_mcp(project, enable=enable, include_user=False)
-    assert cursor["ok"] is True
-    written = json.loads((project / ".cursor" / "mcp.json").read_text(encoding="utf-8"))
-    assert written["mcpServers"]["essay-writer"]["command"] == command
-    assert written["mcpServers"]["essay-writer"]["args"] == []
-
     build = attach_build_mcp(project, reviewer=True, enable=enable, include_user=False)
+    assert build["ok"] is True
+    assert not (project / ".cursor" / "mcp.json").exists()
     text = Path(build["project_config"]).read_text(encoding="utf-8")
     assert f'command = "{command}"' in text
     assert 'command = "essay-writer"' not in text
@@ -339,12 +334,12 @@ def test_secret_card_speech_cites_the_provider_pages():
     from essay_writer.first_run import first_run_prompt
     from essay_writer.prompt_loader import text as prompt_text
     from essay_writer.server import INSTRUCTIONS
-    from essay_writer.setup import CURSOR_SETUP_PROMPT, SETUP_PROMPT
+    from essay_writer.setup import SETUP_PROMPT
     from essay_writer.tools import DOORS
 
     ordinary_setup = prompt_text("install/operator.md", "ordinary_setup")
     prompt = first_run_prompt()
-    for text in (prompt, SETUP_PROMPT, CURSOR_SETUP_PROMPT, INSTRUCTIONS):
+    for text in (prompt, SETUP_PROMPT, INSTRUCTIONS):
         assert "https://help.consensus.app/en/articles/16516328-the-consensus-api" in text
         assert "profile icon" in text
         assert "API & MCP Dashboard" in text
@@ -371,7 +366,6 @@ def test_secret_card_speech_cites_the_provider_pages():
         assert "Unpaywall's own page promised never to email" in text
     assert "Ordinary setup collects the Consensus key" in prompt
     assert ordinary_setup in SETUP_PROMPT
-    assert ordinary_setup in CURSOR_SETUP_PROMPT
     assert "secret card" in prompt
     assert "secret card" in SETUP_PROMPT
     assert "Grok Bot secret card" not in prompt

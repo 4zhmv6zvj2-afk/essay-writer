@@ -33,7 +33,7 @@ from essay_writer.search import (
     openalex_search,
 )
 from essay_writer.server import HANDLERS, INSTRUCTIONS, build_review_server, tool_names
-from essay_writer.setup import CURSOR_SETUP_PROMPT, SETUP_PROMPT, essay_setup
+from essay_writer.setup import SETUP_PROMPT, essay_setup
 from essay_writer.shells import cursor_shell, front_office
 from essay_writer.state import load_state
 from essay_writer.tools import DOORS
@@ -484,7 +484,6 @@ def test_a_stored_setup_key_turns_consensus_on_without_echoing_it(tmp_path, monk
 
 def test_consensus_rule_is_shared_by_settings_briefings_and_both_shells():
     assert CONSENSUS_RULE in SETUP_PROMPT
-    assert CONSENSUS_RULE in CURSOR_SETUP_PROMPT
     assert CONSENSUS_RULE in INSTRUCTIONS
     assert CONSENSUS_RULE in (REPO / "docs" / "workflow.md").read_text(encoding="utf-8")
     descriptions = {door["tool"]: door["description"] for door in DOORS}

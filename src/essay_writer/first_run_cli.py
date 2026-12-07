@@ -151,12 +151,11 @@ def main(argv: list[str] | None = None) -> int:
             allow_install=parsed["allow_grok_install"],
             expected_sha256=parsed["grok_sha256"],
         )
-        cursor = first_run_host.attach_custom_mcp(root, reviewer=parsed["reviewer"])
         build = first_run_host.attach_build_mcp(root, reviewer=parsed["reviewer"])
-        result = dict(cursor)
+        result = dict(build)
         result["grok_cli"] = grok_cli
         result["build"] = build
-        result["ok"] = bool(cursor.get("ok") and build.get("ok"))
+        result["ok"] = bool(build.get("ok"))
         if result["ok"]:
             health_check = first_run_install.install_self_check()
             result["health_check"] = health_check

@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from essay_writer import python_bootstrap as boot
-from essay_writer.first_run import attach_build_mcp, attach_custom_mcp
+from essay_writer.first_run import attach_build_mcp
 from essay_writer.health import essay_health
 
 
@@ -215,18 +215,14 @@ def test_attach_uses_the_chosen_interpreter(tmp_path, monkeypatch):
     def enable(name):
         return {"identifier": name, "enabled": False}
 
-    cursor = attach_custom_mcp(project, enable=enable, include_user=False)
-    assert cursor["ok"] is True
-    written = json.loads((project / ".cursor" / "mcp.json").read_text(encoding="utf-8"))
-    writer = written["mcpServers"]["essay-writer"]
-    reviewer = written["mcpServers"]["essay-reviewer"]
-    assert writer == {"command": str(python), "args": ["-m", "essay_writer"]}
-    assert reviewer == {"command": str(python), "args": ["-m", "essay_writer", "--reviewer"]}
-
     build = attach_build_mcp(project, reviewer=True, enable=enable, include_user=False)
+    assert build["ok"] is True
+    assert not (project / ".cursor" / "mcp.json").exists()
     text = Path(build["project_config"]).read_text(encoding="utf-8")
     assert f'command = "{python}"' in text
     assert 'command = "essay-writer"' not in text
+    assert 'args = ["-m", "essay_writer"]' in text
+    assert 'args = ["-m", "essay_writer", "--reviewer"]' in text
 
 
 def test_health_reports_the_interpreter(workspace):
