@@ -12,9 +12,7 @@ from pathlib import Path
 
 from helpers import open_sequence, picked, plant_gathered_source
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.encourage import (
+from essay_writer.follow_up import (
     DEPTH_PROMPT,
     EXAMPLE_PROMPT,
     SURPRISED_PROMPT,
@@ -24,16 +22,18 @@ from essay_writer.encourage import (
 from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.shells import front_office_call
-from essay_writer.specialists.eqr import REVIEW_PROMPT
+from essay_writer.specialists.reviewer import REVIEW_PROMPT
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.stage_state import load_pointer
 
 _CRAFT = prompt_sections("craft/voice.md")
 ANTI_GLUE = _CRAFT["anti_glue"]
 ENCOURAGE_FACT_RULE = _CRAFT["encourage_fact_rule"]
 VOICE_LIMIT = _CRAFT["voice_limit"]
-REVIEW_LIMIT = prompt_text("review/eqr.md", "review_limit")
+REVIEW_LIMIT = prompt_text("reviewer/review.md", "review_limit")
 
 REPO = Path(__file__).resolve().parents[1]
 FIXTURE_ID = "encourage-plan-v1"
@@ -110,7 +110,7 @@ def _rules(command: list[str]) -> str:
 
 
 def test_a_failed_encourage_save_asks_the_same_question(workspace, monkeypatch):
-    from essay_writer import encourage as encourage
+    from essay_writer import follow_up as follow_up
 
     seq, saved = _confirm_plan(workspace)
     assert saved["encourage"]["ask"]["id"] == "depth"
@@ -118,9 +118,9 @@ def test_a_failed_encourage_save_asks_the_same_question(workspace, monkeypatch):
     def fail(*_args, **_kwargs):
         raise OSError("disk full")
 
-    monkeypatch.setattr(encourage, "_save", fail)
-    reply = encourage.answer_encourage(seq, "Supply chain context")
-    stored = json.loads(encourage._record_path(seq).read_text(encoding="utf-8"))
+    monkeypatch.setattr(follow_up, "_save", fail)
+    reply = follow_up.answer_encourage(seq, "Supply chain context")
+    stored = json.loads(follow_up._record_path(seq).read_text(encoding="utf-8"))
     assert reply["accepted"] is False
     assert stored["shown"] == "depth"
     assert reply["encourage"]["ask"]["id"] == "depth"
@@ -338,7 +338,7 @@ def test_ac5_writer_voice_limits_on_stages_5_to_8():
 
 def test_ac6_reviewer_limits_facts_structure_and_citations():
     """AC6. Reviewer prompt stays on facts, structure, and citations. No elegance polish."""
-    source = (REPO / "src" / "essay_writer" / "prompts" / "review" / "eqr.md").read_text(
+    source = (REPO / "src" / "essay_writer" / "prompts" / "reviewer" / "review.md").read_text(
         encoding="utf-8"
     )
     assert REVIEW_LIMIT in REVIEW_PROMPT

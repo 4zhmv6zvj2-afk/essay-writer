@@ -7,8 +7,6 @@ from pathlib import Path
 from helpers import office_version_line
 from test_projects import MODULE, _confirm_new
 
-from essay_writer.build_office import RESIDUALS, stage_launch
-from essay_writer.cursor_office import unified_grok_2
 from essay_writer.first_run import (
     copy_deliverable_to_mac,
     grok_config_home,
@@ -17,6 +15,8 @@ from essay_writer.first_run import (
 from essay_writer.first_run_mac import MAC_NOT_MOUNTED_CHAT
 from essay_writer.projects import essay_project_delete
 from essay_writer.shells import front_office_call
+from essay_writer.stage_command import RESIDUALS, stage_launch
+from essay_writer.stage_start import unified_grok_2
 from essay_writer.student_voice import say
 
 REPO = Path(__file__).resolve().parents[1]

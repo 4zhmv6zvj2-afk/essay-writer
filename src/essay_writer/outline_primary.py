@@ -192,7 +192,7 @@ def apply_outline_primary(
     outline = pinned["outline"]
     if not isinstance(pinned["pack"], dict) or not isinstance(outline, dict):
         return {**pinned, "applied": False, "woven": 0, "shortened": []}
-    from essay_writer.short_cites import shorten_sections
+    from essay_writer.shorter_citations import shorten_sections
 
     sections = pinned["pack"].get("sections")
     shortened: list[str] = []
@@ -220,7 +220,7 @@ def weave_short_cites(
     """
     if not outline_primary(essay_id) or not outline_names_sections(essay_id):
         return text, []
-    from essay_writer.short_cites import shorten
+    from essay_writer.shorter_citations import shorten
 
     short, report = shorten(text, limit)
     return short, list(report["cut"])

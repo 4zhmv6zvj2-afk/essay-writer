@@ -38,8 +38,6 @@ from test_first_draft_save import (
 
 from essay_writer import word as word_mod
 from essay_writer.assignment_gate import assignment_requirements
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.draft_record import record_from_pack, resolve_saved_sources
 from essay_writer.paths import essay_dir, module_code, relative, work_dir
 from essay_writer.review import (
@@ -51,8 +49,10 @@ from essay_writer.review import (
 from essay_writer.server import HANDLERS, REVIEW_HANDLERS
 from essay_writer.shells import cursor_shell
 from essay_writer.specialists.writer import draft_word_count, first_draft_unreadable
-from essay_writer.stage_note import _note_look, render_tracking
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_notes import _note_look, render_tracking
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.stage_state import _note_path, _pointer_path, blank_pointer
 from essay_writer.textutil import count_words
 from essay_writer.word import (
@@ -362,7 +362,7 @@ def test_public_wording_on_the_first_draft_word_file():
     assert REVIEW_HANDLERS["essay.review"] is essay_review
     parts = [
         Path(__file__).read_text(encoding="utf-8"),
-        (REPO / "src" / "essay_writer" / "prompts" / "review" / f"{'e'}qr.md").read_text(
+        (REPO / "src" / "essay_writer" / "prompts" / "reviewer" / "review.md").read_text(
             encoding="utf-8"
         ),
         inspect.getsource(saved_first_draft_text),

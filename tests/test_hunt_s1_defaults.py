@@ -15,14 +15,14 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from helpers import open_sequence, store_confirmed_question
 
-from essay_writer.cursor_office import stage_host_launch
-from essay_writer.dig import consensus_api_key, essay_dig
 from essay_writer.first_run_install import install_uploaded_copy
 from essay_writer.first_run_mac import choose_mac_handoff, copy_deliverable_to_mac
 from essay_writer.late_chain import completed_draft_chat
 from essay_writer.paths import student_chat_path
 from essay_writer.resolvers import enrich_sources, unpaywall_email
+from essay_writer.search import consensus_api_key, essay_dig
 from essay_writer.setup import UnknownMidOfficeShell, essay_setup, mid_office, persisted_shell
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.student_voice import say, speak
 from essay_writer.user_place import chat_place
 
@@ -161,7 +161,7 @@ def test_ew_hunt_s1_ac1(case_id, tmp_path, monkeypatch):
         research_urls.append(url)
         return None
 
-    monkeypatch.setattr("essay_writer.dig._get_json", fake_get)
+    monkeypatch.setattr("essay_writer.search._get_json", fake_get)
     monkeypatch.setattr("essay_writer.resolvers._lookup_json", fake_lookup)
     seq = open_sequence()
     store_confirmed_question(seq, "chokepoints")
@@ -309,8 +309,8 @@ def test_ew_hunt_s1_ac6(case_id, tmp_path, monkeypatch):
         calls.append("grok")
         return {"command": ["grok"]}
 
-    monkeypatch.setattr("essay_writer.cursor_office.cursor_stage_launch", cursor_launch)
-    monkeypatch.setattr("essay_writer.build_office.stage_launch", grok_launch)
+    monkeypatch.setattr("essay_writer.stage_start.cursor_stage_launch", cursor_launch)
+    monkeypatch.setattr("essay_writer.stage_command.stage_launch", grok_launch)
     for raw in ("not-a-shell", "cursr", "Grok Buld"):
         calls.clear()
         _shell_record(
@@ -366,8 +366,8 @@ def test_beside_app_unknown_shell_fails_with_the_override_root(tmp_path, monkeyp
         calls.append("grok")
         return {"command": ["grok"]}
 
-    monkeypatch.setattr("essay_writer.cursor_office.cursor_stage_launch", cursor_launch)
-    monkeypatch.setattr("essay_writer.build_office.stage_launch", grok_launch)
+    monkeypatch.setattr("essay_writer.stage_start.cursor_stage_launch", cursor_launch)
+    monkeypatch.setattr("essay_writer.stage_command.stage_launch", grok_launch)
     for raw in ("not-a-shell", "cursr"):
         calls.clear()
         _beside_app_shell(

@@ -142,9 +142,9 @@ essay.files then reads those words.
 An empty or damaged photo is refused and nothing is filed.
 Uploads, the brief, and KB1 paper notes stay on the module and are shared by every sequence.
 Call essay.project.delete with step preview, the module, and that where. Show the preview. It writes nothing. The preview returns a Confirm card. Send step save only with cardAction save and previewFingerprint from that card, and only after the person picks Confirm on the card, repeating where and localPaths. A typed yes does not remove anything. Not yet does not remove anything.
-Pass sequence as a sequence id, such as MOD1004AA-2, to remove only that sequence.
-Other sequences, the brief, and uploads stay.
-Omit sequence to remove the whole module.
+Pass version as a sequence id, such as MOD1004AA-2, to remove only that version.
+Other versions, the brief, and uploads stay.
+Omit version to remove the whole module.
 localPaths are the full paths of Word and zip copies the student names.
 Do not search their computer and do not guess a Documents folder.
 For one sequence and where both, when localPaths is omitted, use the Word and zip paths already stored for that sequence and the default Mac handoff names when those files are already there.

@@ -23,9 +23,9 @@ from essay_writer.build_status import (
     session_open,
     student_inbox,
 )
-from essay_writer.cursor_office import start_stage_mid
-from essay_writer.mid_spawn import open_mid_child
 from essay_writer.setup import SHELL_CURSOR, SHELL_GROK_BUILD
+from essay_writer.stage_start import start_stage_mid
+from essay_writer.tool_process import open_mid_child
 
 _RETRY = "try this step again"
 _TTY_GUARD = """import os, sys

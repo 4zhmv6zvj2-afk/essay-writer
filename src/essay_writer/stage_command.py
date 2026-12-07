@@ -112,13 +112,13 @@ def stage_launch(
     _refuse_fast(item)
     saved_sources: list[str] = []
     if essay_id and stage in {"5", "6", "7", "8", "9"}:
-        from essay_writer.citation_list import writer_sources_lines
+        from essay_writer.saved_sources import writer_sources_lines
 
         saved_sources = writer_sources_lines(essay_id)
     if version_line is None:
         version_line = _grok_version_line()
     # Deferred: build_office and cursor_office import each other.
-    from essay_writer.cursor_office import command_for_version
+    from essay_writer.stage_start import command_for_version
 
     command = command_for_version(
         [
@@ -144,7 +144,7 @@ def stage_launch(
     if saved_sources:
         launch["saved_sources"] = saved_sources
     if stage == "5":
-        from essay_writer.context_fit import fit_critical_reviews
+        from essay_writer.draft_length import fit_critical_reviews
 
         window = item["context_window"] if budget is None else budget
         launch["context_fit"] = fit_critical_reviews(reviews, reopens=reopens, budget=window)
@@ -156,21 +156,21 @@ def stage_launch(
 
 def eqr_pass_unlock(essay_id: str) -> dict[str, Any]:
     """Submit-file pass. Cursor calls this same function."""
-    from essay_writer.specialists.eqr import submit_pass_unlocked
+    from essay_writer.specialists.reviewer import submit_pass_unlocked
 
     return submit_pass_unlocked(essay_id)
 
 
 def top_band_mark(essay_id: str, text: str) -> dict[str, Any]:
     """Top-band table rows. Cursor calls this same function."""
-    from essay_writer.specialists.eqr import mark_top_band_rows
+    from essay_writer.specialists.reviewer import mark_top_band_rows
 
     return mark_top_band_rows(essay_id, text)
 
 
 def opened_word_gate(essay_id: str, text: str) -> dict[str, Any] | None:
     """Requirement list on the opened Word file. Cursor calls this same function."""
-    from essay_writer.specialists.eqr import opened_word_gate as _gate
+    from essay_writer.specialists.reviewer import opened_word_gate as _gate
 
     return _gate(essay_id, text)
 
@@ -207,8 +207,8 @@ def spawn_grok(
     `launch` is the opener collaborator. It defaults to the real
     `mid_spawn.open_mid_child`; a test passes a fake so no CLI starts.
     """
-    from essay_writer.cursor_office import remote_cloud_argv
     from essay_writer.setup import grokbuild_binary
+    from essay_writer.stage_start import remote_cloud_argv
 
     argv = [str(part) for part in command]
     if remote_cloud_argv(argv) or not argv or argv[0] != "grok":
@@ -217,7 +217,7 @@ def spawn_grok(
     if not binary:
         return {"started": False, "reason": "grok-cli-missing", "command": argv}
     if launch is None:
-        from essay_writer.mid_spawn import open_mid_child
+        from essay_writer.tool_process import open_mid_child
 
         launch = open_mid_child
     try:

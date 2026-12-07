@@ -7,12 +7,12 @@ from __future__ import annotations
 
 import inspect
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.harvard_4a import ANNOTATION_SENTENCES, FOUR_A_FORMAT, FOUR_A_PARTS
 from essay_writer.prompt_loader import bullets
 from essay_writer.prompt_loader import sections as prompt_sections
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.writing_basics import CHECKLISTS, basics_lines
 
 STUDENT_VOICE = prompt_sections("craft/voice.md")["student_voice"]

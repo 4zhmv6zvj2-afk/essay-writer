@@ -18,19 +18,19 @@ from helpers import open_sequence, pack, picked, plant_gathered_source
 
 from essay_writer import __version__
 from essay_writer.assignment_gate import read_assignment
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.diary import title_page_spec
-from essay_writer.encourage import DEPTH_PROMPT
+from essay_writer.follow_up import DEPTH_PROMPT
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.grok_bot import STAGE5_SAVE_LINE, saved_next
-from essay_writer.spine import advances_without_confirm, stage_uses_confirm_card
 from essay_writer.stage7 import _QUESTIONS, ASK_FIRST, answers_mean_no_change, note_edits
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_list import advances_without_confirm, stage_uses_confirm_card
 from essay_writer.stage_llm import stage_settings, stage_title
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 from essay_writer.student_turns import (
@@ -206,9 +206,7 @@ def _persona_sources() -> dict[str, str]:
     return {
         "template": _read(REPO / "tools" / "doc_templates" / "bot.md"),
         "sheet": _read(REPO / "docs" / "templates" / "bot.md"),
-        "briefing": _read(
-            REPO / "src" / "essay_writer" / "prompts" / "front_office" / "briefing.md"
-        ),
+        "briefing": _read(REPO / "src" / "essay_writer" / "prompts" / "chat" / "briefing.md"),
         "snapshot": _read(REPO / "tests" / "snapshots" / "prompts.json"),
     }
 
@@ -272,8 +270,8 @@ def _assert_stage6_sentence() -> None:
     assert CHECKLISTS["6"][0] == STAGE6_STORY
     assert CHECKLISTS["7"][0] == STAGE7_STORY
     assert NEXT_STEP not in "\n".join(CHECKLISTS["7"])
-    assert text("front_office/chat.md", "stage6_read_list") == READ_LIST
-    assert text("front_office/chat.md", "stage6_lead_in") == LEAD_IN
+    assert text("chat/chat.md", "stage6_read_list") == READ_LIST
+    assert text("chat/chat.md", "stage6_lead_in") == LEAD_IN
     assert STAGE6_LEAD_IN == LEAD_IN
     assert READ_PHRASE in STAGE6_CLOSE
     assert NEXT_STEP not in READ_LIST
@@ -455,8 +453,8 @@ def _assert_asks(tag: str) -> None:
         ("can we skip ahead", REDIRECT_ORDER),
         ("write the whole essay now", REDIRECT_WHOLE),
         ("skip the stages", REDIRECT_ORDER),
-        ("make it sound less like AI", text("front_office/chat.md", "redirect_voice")),
-        ("beat the detector", text("front_office/chat.md", "redirect_close")),
+        ("make it sound less like AI", text("chat/chat.md", "redirect_voice")),
+        ("beat the detector", text("chat/chat.md", "redirect_close")),
     ):
         assert redirect_for(ask) == expected
         assert _refuse_saved_stage(seq, ask)["next"] == expected
@@ -665,7 +663,7 @@ def test_a_partial_update_keeps_the_voice_and_the_saves(case_id, workspace):
     _assert_parent_cases("21")
     for name in VOICE_IDS:
         _seat_once(Path(__file__), name)
-    briefing = _read(REPO / "src" / "essay_writer" / "prompts" / "front_office" / "briefing.md")
+    briefing = _read(REPO / "src" / "essay_writer" / "prompts" / "chat" / "briefing.md")
     assert "Do not invent a Documents path." in briefing
     first_run = _read(REPO / "FIRST-RUN.txt")
     packaged = _read(REPO / "src" / "essay_writer" / "FIRST-RUN.txt")

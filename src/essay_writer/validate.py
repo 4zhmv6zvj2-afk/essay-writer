@@ -5,10 +5,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from essay_writer.canon import digest
 from essay_writer.confirm import (
-    CONFIRM,
-    DRAFT,
+    PREVIEW,
+    SAVE,
     confirm_ready,
     now,
     phase_refusal,
@@ -22,8 +21,9 @@ from essay_writer.draft_from_review import (
     argument_blockers,
     first_draft_blockers,
 )
-from essay_writer.invent import gather_sources, load_text_for
+from essay_writer.fingerprint import digest
 from essay_writer.known_paths import guard_write_door
+from essay_writer.not_in_sources import gather_sources, load_text_for
 from essay_writer.paths import module_code, sequence_write_error
 from essay_writer.paths import work_dir as _work_dir
 from essay_writer.programme import STYLE_ID
@@ -113,7 +113,7 @@ def _short_id_source_map(essay_id: str, sources: list[dict[str, Any]]) -> dict[s
     """Map saved short ids in sources.json to matching gathered pack sources."""
     if not essay_id:
         return {}
-    from essay_writer.citation_list import list_written, load_citation_list
+    from essay_writer.saved_sources import list_written, load_citation_list
     from essay_writer.sources import same_source
 
     if not list_written(essay_id):
@@ -562,13 +562,13 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
                     "reason": f"{source['locator']} changed after research was confirmed. Research again.",
                 }
             )
-    from essay_writer.citation_list import list_written
     from essay_writer.draft_record import (
         check_record_citations,
         record_from_pack,
         render_marker_text,
         resolve_saved_sources,
     )
+    from essay_writer.saved_sources import list_written
 
     rules = word_rules_for(essay_id, pack)
     exclude_cites = bool(rules.get("exclude_in_text_citations"))
@@ -689,7 +689,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
     blockers.extend(brief_view["blockers"])
     notes.extend(brief_view["notes"])
     if clean_sections:
-        from essay_writer.mark_fit import mark_fit_notes
+        from essay_writer.mark_scheme_fit import mark_fit_notes
 
         notes.extend(mark_fit_notes(essay_id, clean_sections, sources))
     parked = decorative_citations("\n".join(section["body"] for section in clean_sections))
@@ -1043,7 +1043,7 @@ def essay_pack_validate(
             "The draft was not sent in a form I can read.",
             next="Send the draft again.",
         )
-    from essay_writer.citation_list import (
+    from essay_writer.saved_sources import (
         list_written,
         load_citation_list,
         writer_sources_lines,
@@ -1120,7 +1120,7 @@ def essay_pack_validate(
             "refuse" if any(item["code"] == "not-in-sources" for item in hard) else "pass"
         )
         return speak(body)
-    if step == DRAFT:
+    if step == PREVIEW:
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
         body["ok"] = True
         body["next"] = (
@@ -1129,7 +1129,7 @@ def essay_pack_validate(
         return speak(body)
     ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["step"] = CONFIRM
+        ready["step"] = SAVE
         ready["pack_digest"] = identity
         return speak(ready)
     state = load_state(essay_id)

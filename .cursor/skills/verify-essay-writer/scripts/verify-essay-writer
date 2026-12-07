@@ -586,7 +586,7 @@ def cmd_doctor() -> None:
 def distinct_records(card: dict[str, Any]) -> list[dict[str, str]]:
     sys.path.insert(0, str(SRC))
     os.environ["ESSAY_WRITER_ROOT"] = str(STUDENT)
-    from essay_writer.source_floor import distinct_works, title_text, year_text
+    from essay_writer.min_sources import distinct_works, title_text, year_text
     from essay_writer.sources import author_text
 
     rows: list[dict[str, Any]] = []
@@ -1008,7 +1008,7 @@ def main(argv: list[str] | None = None) -> None:
         "command",
         choices=(
             "launch",
-            "doctor",
+            "check-setup",
             "drive-research-gather",
             "cleanup",
             "scan-public",
@@ -1023,7 +1023,7 @@ def main(argv: list[str] | None = None) -> None:
         RUN_DIR = EXPLICIT_RUN_DIR
     if args.command == "launch":
         cmd_launch()
-    elif args.command == "doctor":
+    elif args.command == "check-setup":
         cmd_doctor()
     elif args.command == "drive-research-gather":
         cmd_drive()

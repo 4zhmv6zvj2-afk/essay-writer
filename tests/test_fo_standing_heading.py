@@ -25,7 +25,7 @@ from essay_writer.specialists.grok_bot import (
     front_office_call as grok_speak,
 )
 
-STANDING_HEADING = prompt_text("front_office/chat.md", "standing_heading")
+STANDING_HEADING = prompt_text("chat/chat.md", "standing_heading")
 
 REPO = Path(__file__).resolve().parents[1]
 MODULE = "MOD1004AA"
@@ -60,7 +60,7 @@ def _open_number(module: str, number: int) -> dict:
 def test_ac1_open_essay_heading_is_sequence_id_alone(workspace):
     """AC1. An open essay's FO heading is the sequence id alone, e.g. MOD1004AA-3."""
     opened = _open_number(MODULE, 3)
-    assert opened["sequence_id"] == SEQ3
+    assert opened["version_id"] == SEQ3
     assert opened["heading"] == SEQ3
     assert opened["heading"] != FORBIDDEN
     assert " · " not in opened["heading"]
@@ -79,7 +79,7 @@ def test_ac2_heading_never_prefixes_module_when_id_starts_with_it(workspace):
         {
             "heading": opened["heading"],
             "essay_id": opened.get("essay_id"),
-            "sequence_id": opened.get("sequence_id"),
+            "version_id": opened.get("version_id"),
             "next": opened.get("next"),
         }
     )
@@ -89,7 +89,7 @@ def test_ac2_heading_never_prefixes_module_when_id_starts_with_it(workspace):
 def test_ac3_heading_updates_on_open_confirm_and_switch(workspace):
     """AC3. Heading appears at open, again after stage Confirm, and when the essay changes."""
     opened = _confirm_new(MODULE)
-    seq = opened["sequence_id"]
+    seq = opened["version_id"]
     assert opened["heading"] == seq == f"{MODULE}-1"
     quiet = front_office_call("essay.files", {"essay_id": seq})
     assert quiet["ok"] is True, quiet
@@ -132,8 +132,8 @@ def test_ac4_build_covered_shared_fo_heading_path(workspace):
     shells = (REPO / "src" / "essay_writer" / "shells.py").read_text(encoding="utf-8")
     assert "def mount_handler" in shells
     assert "return front_office_call(tool, arguments)" in shells
-    build = (REPO / "src" / "essay_writer" / "build_office.py").read_text(encoding="utf-8")
-    cursor = (REPO / "src" / "essay_writer" / "cursor_office.py").read_text(encoding="utf-8")
+    build = (REPO / "src" / "essay_writer" / "stage_command.py").read_text(encoding="utf-8")
+    cursor = (REPO / "src" / "essay_writer" / "stage_start.py").read_text(encoding="utf-8")
     assert "def attach_standing_heading" not in build
     assert "def attach_standing_heading" not in cursor
     assert "standing_heading_label" not in build

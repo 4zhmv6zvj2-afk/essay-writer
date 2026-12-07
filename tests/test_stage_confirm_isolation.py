@@ -10,19 +10,19 @@ from pathlib import Path
 import pytest
 from helpers import OTHER, open_sequence, picked, plant_gathered_source
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import cursor_shell, front_office, front_office_call
-from essay_writer.spine import AUTO_START, advances_without_confirm
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_list import AUTO_START, advances_without_confirm
 from essay_writer.stage_llm import stage_settings, stage_tool_description
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.writing_basics import STAGE_ORDER
 
-STAGE_CONFIRM_EACH = prompt_text("front_office/confirm.md", "stage_confirm_each")
+STAGE_CONFIRM_EACH = prompt_text("chat/confirm.md", "stage_confirm_each")
 
 REPO = Path(__file__).resolve().parents[1]
 LOOK = "Kept."

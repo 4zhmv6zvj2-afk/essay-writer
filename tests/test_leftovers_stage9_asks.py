@@ -21,23 +21,23 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.build_office import opened_word_gate as build_gate
-from essay_writer.build_office import stage_launch
-from essay_writer.build_office import top_band_mark as build_mark
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.cursor_office import opened_word_gate as cursor_gate
-from essay_writer.cursor_office import top_band_mark as cursor_mark
 from essay_writer.paths import work_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.review import PERSON_BLOCK, essay_review, writer_clears_left
-from essay_writer.specialists.eqr import (
+from essay_writer.specialists.grok_bot import front_office_stage9
+from essay_writer.specialists.reviewer import (
     REVIEW_PROMPT,
     mark_top_band_rows,
     opened_word_gate,
     read_top_band_rows,
     submit_pass_unlocked,
 )
-from essay_writer.specialists.grok_bot import front_office_stage9
+from essay_writer.stage_command import opened_word_gate as build_gate
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_command import top_band_mark as build_mark
+from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import opened_word_gate as cursor_gate
+from essay_writer.stage_start import top_band_mark as cursor_mark
 from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate
 

@@ -3,8 +3,8 @@
 import re
 from pathlib import Path
 
-from essay_writer.doors import DOORS
 from essay_writer.server import INSTRUCTIONS
+from essay_writer.tools import DOORS
 from essay_writer.writing_basics import (
     CHECKLISTS,
     STAGE_ORDER,

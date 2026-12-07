@@ -7,7 +7,6 @@ that research. Status stays plain English and does not skip Confirm.
 import pytest
 from helpers import ESSAY, open_sequence, picked, stage_command
 
-from essay_writer.build_office import stage_launch
 from essay_writer.build_status import (
     _BANNED,
     HEARTBEAT_SECONDS,
@@ -18,21 +17,22 @@ from essay_writer.build_status import (
     reset_status,
     start_sentence,
 )
-from essay_writer.cursor_office import (
+from essay_writer.search import essay_dig
+from essay_writer.server import HANDLERS, REVIEW_HANDLERS
+from essay_writer.setup import SHELL_GROK_BUILD
+from essay_writer.shells import cursor_shell, front_office, front_office_call
+from essay_writer.specialists import researcher
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_list import advances_without_confirm, stage_uses_confirm_card
+from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import (
     REMOTE_CLOUD_BANNED,
     cursor_stage_launch,
     spawn_agent,
     stage_host_launch,
     start_4a_research,
 )
-from essay_writer.dig import essay_dig
-from essay_writer.server import HANDLERS, REVIEW_HANDLERS
-from essay_writer.setup import SHELL_GROK_BUILD
-from essay_writer.shells import cursor_shell, front_office, front_office_call
-from essay_writer.specialists import researcher
-from essay_writer.spine import advances_without_confirm, stage_uses_confirm_card
-from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import load_pointer
 
 QUESTION = "How should Inditex manage its supply chain?"
@@ -99,7 +99,7 @@ def test_ac1_stage_4a_launches_cursor_cli_not_the_front_office(workspace, monkey
         seen.append(list(command))
         return {"started": True, "reason": "", "pid": 7, "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", fake_spawn)
+    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", fake_spawn)
     seq = open_sequence()
     look = "The task is a short report."
     _save_through(seq, look, ("1", "2", "3"))
@@ -146,7 +146,7 @@ def test_ac1_stage_4a_launches_cursor_cli_not_the_front_office(workspace, monkey
     assert "url" not in kept
     assert "cursor.com" not in " ".join(kept["command"])
 
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", spawn_agent)
+    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", spawn_agent)
     monkeypatch.setattr("essay_writer.setup.cursor_cli_binary", lambda: None)
     missing = spawn_agent(["agent", "--model", "grok-4.7-high"])
     assert missing["started"] is False
@@ -155,7 +155,7 @@ def test_ac1_stage_4a_launches_cursor_cli_not_the_front_office(workspace, monkey
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     host = stage_host_launch("4a")
     assert host["command"][0] == "grok"
-    monkeypatch.setattr("essay_writer.build_office.spawn_grok", _unavailable_spawn)
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _unavailable_spawn)
     switched = start_4a_research(seq)
     assert switched["command"][0] == "grok"
     assert switched["command"] == host["command"]
@@ -206,7 +206,7 @@ def test_ac2_essay_dig_stays_the_shared_handler(workspace, monkeypatch):
     )
     assert draft["ok"] is True, draft
     assert calls["n"] == 0
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", _unavailable_spawn)
+    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _unavailable_spawn)
     start_4a_research(seq)
     assert calls["n"] == 0
 
@@ -217,7 +217,7 @@ def test_ac3_same_run_posts_start_milestone_and_heartbeat(workspace, monkeypatch
     def _started(command):
         return {"started": True, "reason": "", "pid": 11, "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", _started)
+    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _started)
     clock = {"t": 0.0}
     monkeypatch.setattr("essay_writer.build_status._now", lambda: clock["t"])
     seq = open_sequence()
@@ -261,7 +261,7 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
         calls.append(list(command))
         return {"started": True, "reason": "", "pid": 11, "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", fake_spawn)
+    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", fake_spawn)
     seq = open_sequence()
     brief = workspace / "Essay-writer" / ESSAY / "brief.md"
     brief.parent.mkdir(parents=True, exist_ok=True)

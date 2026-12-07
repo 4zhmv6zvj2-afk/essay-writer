@@ -22,29 +22,29 @@ from test_word_references_4a import NUMBER, _park_stage10
 
 from essay_writer import __version__
 from essay_writer.brief_contract import remember_registration
-from essay_writer.build_office import opened_word_gate as build_opened_word_gate
-from essay_writer.build_office import stage_launch
-from essay_writer.citation_list import (
+from essay_writer.essay_draft import ship_4b
+from essay_writer.harvard_ref_check import compliance_misses
+from essay_writer.late_chain import write_stage10
+from essay_writer.min_sources import rate_for_words
+from essay_writer.papers_to_download import PLAN_STEP, QUESTION_STEP, choose_downloads, missing_step
+from essay_writer.paths import essay_dir, work_dir
+from essay_writer.review import essay_review
+from essay_writer.saved_sources import (
     list_written,
     load_citation_list,
     match_token,
     reference_entries_for_token,
     short_in_text,
 )
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.cursor_office import opened_word_gate as cursor_opened_word_gate
-from essay_writer.download_shortlist import PLAN_STEP, QUESTION_STEP, choose_downloads, missing_step
-from essay_writer.essay_cites import cited_source_ids, essay_cite_bounds, work_is_relevant
-from essay_writer.harvard_ref_check import compliance_misses
-from essay_writer.late_chain import write_stage10
-from essay_writer.paths import essay_dir, work_dir
-from essay_writer.research_packs import ship_4b
-from essay_writer.review import essay_review
-from essay_writer.source_floor import rate_for_words
-from essay_writer.specialists.eqr import REVIEW_PROMPT
+from essay_writer.sources_cited import cited_source_ids, essay_cite_bounds, work_is_relevant
+from essay_writer.specialists.reviewer import REVIEW_PROMPT
+from essay_writer.stage_command import opened_word_gate as build_opened_word_gate
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_note import render_tracking
+from essay_writer.stage_notes import render_tracking
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import opened_word_gate as cursor_opened_word_gate
 from essay_writer.stage_state import _note_path, load_pointer
 from essay_writer.state import load_state
 from essay_writer.textutil import count_words

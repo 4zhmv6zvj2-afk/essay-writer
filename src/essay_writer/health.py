@@ -8,8 +8,7 @@ import sys
 from typing import Any
 
 from essay_writer import __version__, build_commit
-from essay_writer.doors import DOORS
-from essay_writer.originals import material_locators
+from essay_writer.files import material_locators
 from essay_writer.paths import (
     ESSAY_ID,
     essay_dir,
@@ -38,6 +37,7 @@ from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.specialists.researcher import consensus_status
 from essay_writer.stage_state import DAMAGED_COMMIT, DamagedStageCommit, load_pointer
 from essay_writer.state import DamagedState, load_state
+from essay_writer.tools import DOORS
 
 
 def health_read(payload: dict[str, Any] | object) -> dict[str, Any]:
@@ -96,7 +96,7 @@ def _pack(essay_id: str, state: dict[str, Any], sequence: str | None) -> dict[st
         "upload_dir": uploads_dir(essay_id).is_dir(),
     }
     if sequence:
-        body["sequence_id"] = sequence
+        body["version_id"] = sequence
         pointer_path = work_dir(sequence) / "tracking" / "stage.json"
         if pointer_path.is_file():
             try:
@@ -162,7 +162,7 @@ def essay_health() -> dict[str, Any]:
                 "state": "unreadable",
             }
             if sequence:
-                item["sequence_id"] = sequence
+                item["version_id"] = sequence
                 item["next"] = (
                     f"I can't read the saved state for {sequence}, "
                     "so I won't treat it as ready to continue."
@@ -171,8 +171,8 @@ def essay_health() -> dict[str, Any]:
             continue
         packs.append(_pack(essay_id, state, sequence))
     from essay_writer.debug_log import FERRY_ZIP_TIP, _known_land, ferry_tip_sha
-    from essay_writer.dig import openalex_status
     from essay_writer.resolvers import unpaywall_email
+    from essay_writer.search import openalex_status
 
     body: dict[str, Any] = {
         "ok": True,
@@ -212,7 +212,7 @@ def essay_health() -> dict[str, Any]:
         "unpaywall": {"email_present": unpaywall_email() is not None},
         "invent_forbid": True,
         "opening": ["new", "continue", "roll-forward", "archive", "unarchive", "delete"],
-        "first_turn_card": prompt_text("front_office/chat.md", "first_turn_card"),
+        "first_turn_card": prompt_text("chat/chat.md", "first_turn_card"),
         "sequence": [
             "essay.health",
             "essay.files",

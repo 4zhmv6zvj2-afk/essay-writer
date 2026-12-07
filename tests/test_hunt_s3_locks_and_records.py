@@ -20,7 +20,7 @@ from test_fo_chat_locks import (
     _save_stage,
 )
 
-from essay_writer.fo_chat_locks import inherited_lock_pending, inherited_locks
+from essay_writer.chat_rules import inherited_lock_pending, inherited_locks
 from essay_writer.health import essay_health
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.revise import essay_revise

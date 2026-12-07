@@ -14,8 +14,13 @@ from test_student_plain_close import _assert_plain, _close_pack, _final_file
 from test_word_references_4a import JONES_LINE, MODULE, QIN_LINE, _plant_stage10_pack
 
 from essay_writer import __version__
-from essay_writer.build_office import stage_launch
-from essay_writer.citation_list import (
+from essay_writer.citation_limits import apply_body_cites
+from essay_writer.essay_draft import ship_4b
+from essay_writer.harvard_4a import harvard_4a_line
+from essay_writer.late_chain import write_stage10
+from essay_writer.paths import module_code, work_dir
+from essay_writer.review import PERSON_BLOCK, essay_review, writer_clears_left
+from essay_writer.saved_sources import (
     _stored_for_part,
     attach_note,
     load_citation_list,
@@ -23,17 +28,12 @@ from essay_writer.citation_list import (
     short_in_text,
     student_list_text,
 )
-from essay_writer.cite_fit import apply_body_cites
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.dig import _open_candidates, _save_lookup_pdfs
-from essay_writer.harvard_4a import harvard_4a_line
-from essay_writer.late_chain import write_stage10
-from essay_writer.paths import module_code, work_dir
-from essay_writer.research_packs import ship_4b
-from essay_writer.review import PERSON_BLOCK, essay_review, writer_clears_left
+from essay_writer.search import _open_candidates, _save_lookup_pdfs
 from essay_writer.specialists.writer import UNREADABLE_DRAFT, first_draft_unreadable
-from essay_writer.stage_note import _note_look
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.word_references import stage10_reference_block, usable_word_reference_lines
 from essay_writer.writing_basics import STAGE_ORDER
@@ -833,7 +833,7 @@ def test_each_entry_stores_the_short_form_and_the_full_line(workspace, monkeypat
     def _rebuilt(_source: dict) -> str:
         return "A different reference line."
 
-    monkeypatch.setattr("essay_writer.citation_list.full_reference", _rebuilt)
+    monkeypatch.setattr("essay_writer.saved_sources.full_reference", _rebuilt)
     monkeypatch.setattr("essay_writer.harvard_4a.harvard_4a_line", _rebuilt)
     lines = usable_word_reference_lines(
         rows,

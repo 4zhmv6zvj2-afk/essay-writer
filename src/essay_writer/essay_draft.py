@@ -427,7 +427,7 @@ def real_4a_bibliography(essay_id: str) -> bool:
 
 
 def _gathered_texts(essay_id: str, sources: list[dict[str, Any]]) -> dict[str, str]:
-    from essay_writer.invent import read_gathered_text
+    from essay_writer.not_in_sources import read_gathered_text
 
     texts: dict[str, str] = {}
     for source in sources:
@@ -522,7 +522,7 @@ def ship_4a(essay_id: str, sources: list[dict[str, Any]], notes: dict[str, str])
         empty_note="No gathered source is on this bibliography.",
     )
     leftovers = bibliography_leftovers(bibliography, pdfs, opened)
-    from essay_writer.download_shortlist import download_hold, rows_for_download
+    from essay_writer.papers_to_download import download_hold, rows_for_download
 
     held = download_hold(essay_id, sources)
     failures = rows_for_download(essay_id, failures, sources)
@@ -561,7 +561,7 @@ def _review_body(essay_id: str, source: dict[str, Any], supplied: str | None) ->
 
     A marker already in the note stays here. The Word copy strips that line.
     """
-    from essay_writer.context_fit import trim_model_line
+    from essay_writer.draft_length import trim_model_line
 
     line = harvard_4a_line(_with_pdf_year(essay_id, source))
     if supplied:
@@ -610,21 +610,21 @@ def ship_4b(
     absent. A source already on the citation list keeps that note. Stage 4b
     confirm uses this same call. The citation list is written at the end.
     """
-    from essay_writer.citation_list import (
+    from essay_writer.known_paths import research_file
+    from essay_writer.min_sources import (
+        NO_PAPERS,
+        draft_block,
+        exhaustion_sentence,
+        record_empty_gather,
+        saved_research_works,
+    )
+    from essay_writer.saved_sources import (
         entry_among,
         matching_entry,
         note_file,
         receive_sources,
         student_list_text,
         writer_sources_lines,
-    )
-    from essay_writer.known_paths import research_file
-    from essay_writer.source_floor import (
-        NO_PAPERS,
-        draft_block,
-        exhaustion_sentence,
-        record_empty_gather,
-        saved_research_works,
     )
     from essay_writer.word import write_critical_review_docx
 
@@ -786,7 +786,7 @@ def _list_rows(essay_id: str, sources: list[dict[str, Any]]) -> list[dict[str, A
     hidden = abstract_only_ids(sources, rows, pdfs, opened)
     visible = [source for source in sources if str(source.get("id")) not in hidden]
     rows.extend(bibliography_leftovers(visible, pdfs, opened))
-    from essay_writer.download_shortlist import rows_for_download
+    from essay_writer.papers_to_download import rows_for_download
 
     return rows_for_download(essay_id, rows, sources)
 
@@ -855,7 +855,7 @@ def _refresh_4a(
         if isinstance(paper, dict):
             _append_citation(essay_id, annotation, paper)
     leftovers = bibliography_leftovers(bibliography, pdfs, opened)
-    from essay_writer.download_shortlist import rows_for_download
+    from essay_writer.papers_to_download import rows_for_download
 
     failures = rows_for_download(essay_id, failures, sources)
     leftovers = rows_for_download(essay_id, leftovers, sources)

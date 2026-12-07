@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import re
 
-from essay_writer.canon import file_sha256
 from essay_writer.confirm import (
-    CONFIRM,
-    DRAFT,
+    PREVIEW,
+    SAVE,
     confirm_ready,
     now,
     phase_refusal,
     refuse,
     save_draft,
 )
+from essay_writer.fingerprint import file_sha256
 from essay_writer.known_paths import guard_write_door
 from essay_writer.paths import (
     module_code,
@@ -133,13 +133,13 @@ def essay_shelf_put(
         "path": _shelf_card_path(essay_id, local_id),
         "same_arguments_required": True,
     }
-    if step == DRAFT:
+    if step == PREVIEW:
         body["digest"] = save_draft(essay_id, PUT, payload, fingerprint)
         body["next"] = say("Say yes to keep this step. That stores this copy on this computer.")
         return body
     ready = confirm_ready(essay_id, PUT, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["step"] = CONFIRM
+        ready["step"] = SAVE
         return ready
     target = _shelf_file(essay_id, local_id)
     record = {
@@ -224,7 +224,7 @@ def essay_shelf_get(
         "pack_digest": record.get("pack_digest"),
         "same_arguments_required": True,
     }
-    if step == DRAFT:
+    if step == PREVIEW:
         body["digest"] = save_draft(essay_id, GET, payload, fingerprint)
         body["next"] = say(
             "The preview shows the label only. Saying yes with the same id returns it."
@@ -232,7 +232,7 @@ def essay_shelf_get(
         return body
     ready = confirm_ready(essay_id, GET, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["step"] = CONFIRM
+        ready["step"] = SAVE
         return ready
     body["stored"] = True
     body["draft"] = record.get("draft") if "draft" in record else record.get("pack")

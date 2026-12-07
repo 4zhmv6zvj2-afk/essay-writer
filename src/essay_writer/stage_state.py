@@ -257,7 +257,7 @@ def rebind_cloned_confirms(folder, essay_id: str) -> None:
     still opens is the parent's. This writes the child's hash, or clears a
     waiting digest that does not belong to this sequence.
     """
-    from essay_writer.canon import digest as payload_digest
+    from essay_writer.fingerprint import digest as payload_digest
 
     root = folder / ".drafts"
     stage_map: dict[str, tuple[str, str | None]] = {}

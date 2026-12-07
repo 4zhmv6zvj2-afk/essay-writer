@@ -20,12 +20,12 @@ from helpers import (
 )
 
 from essay_writer.brief_contract import remember_registration
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research import essay_research_summary
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 
@@ -457,7 +457,7 @@ def test_ac8_withheld_line_is_matched_on_the_family_name(workspace):
     """AC8. A keyed initial does not keep a line that only covers another author."""
     import json
 
-    from essay_writer.cite_fit import _record_path
+    from essay_writer.citation_limits import _record_path
     from essay_writer.word_references import without_withheld_reference_lines
 
     essay_id = f"{MODULE}-1"

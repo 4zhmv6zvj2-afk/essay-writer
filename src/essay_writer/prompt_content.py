@@ -112,7 +112,7 @@ GENRE_ADDITIONS = {
     for genre in ("essay", "report", "diary")
     for stage in SHARED_STAGES
 }
-_SHARED = sections("front_office/chat.md")
+_SHARED = sections("chat/chat.md")
 STAGE7_AGENT = _SHARED["stage7_agent"]
 SHARED_REVISIT = _SHARED["shared_revisit"]
 REPORT_REVISIT = _SHARED["report_revisit"]
@@ -121,7 +121,7 @@ DIARY_REVISIT = _SHARED["diary_revisit"]
 
 # Non-craft rules that more than one stage file used to carry a copy of. They
 # live once here and stage_llm renders the ones a stage needs. The plain-English
-# gloss rule is already in CHECKLIST_WALK (front_office/chat.md), which every
+# gloss rule is already in CHECKLIST_WALK (chat/chat.md), which every
 # stage overlay starts with, so it has no section here.
 PRECEDENCE = _SHARED["precedence"]
 SHARED_STAGE_SECTIONS: dict[str, str] = {

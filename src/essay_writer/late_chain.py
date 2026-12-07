@@ -121,7 +121,7 @@ def next_run(essay_id: str, stage: str, *, armed: bool) -> dict[str, Any] | None
     if stage == "8":
         return {"stage": "9", "run": "references", "separate": True, "runs_in_this_step": 1}
     if stage == "9":
-        from essay_writer.spine import final_review
+        from essay_writer.stage_list import final_review
 
         text, verdict = final_review(essay_id)
         if text:
@@ -151,7 +151,7 @@ FINDINGS_UNMOUNTED = (
 QUIET_STEP = "Wait while the first draft is written."
 FIRST_DRAFT_READY = "Read the first draft in this chat."
 STAGE6_OPEN = "Your draft is saved. Start the first read in this chat."
-STAGE6_READ_LIST = prompt_text("front_office/chat.md", "stage6_read_list")
+STAGE6_READ_LIST = prompt_text("chat/chat.md", "stage6_read_list")
 _LEAKS = (
     "Essay-writer/",
     "uploads/",
@@ -170,7 +170,7 @@ _LEAKS = (
 
 
 def quiet_next(stage: str, *, armed: bool, blocked: bool, place: str) -> str | None:
-    from essay_writer.stage_next import quiet_stage_line
+    from essay_writer.next_step import quiet_stage_line
 
     return quiet_stage_line(stage, armed=armed, blocked=blocked, place=place)
 
@@ -234,7 +234,7 @@ def _stage5_shown_line(essay_id: str, line: str) -> tuple[str, int | None]:
         first_draft_below_minimum,
         first_draft_unreadable,
     )
-    from essay_writer.stage_note import _note_look
+    from essay_writer.stage_notes import _note_look
 
     saved = _note_look(essay_id, "5")
     if not isinstance(saved, str) or not saved.strip():
@@ -265,7 +265,7 @@ def quiet_stage5(body: dict[str, Any], essay_id: str) -> dict[str, Any]:
     if isinstance(counted, int):
         body["counted_words"] = counted
     quiet = mark_quiet(body, line, step="5", speak_next=False)
-    from essay_writer.stage_next import write_stage_next
+    from essay_writer.next_step import write_stage_next
 
     write_stage_next(quiet, line)
     quiet["checklist_in_chat"] = False
@@ -273,7 +273,7 @@ def quiet_stage5(body: dict[str, Any], essay_id: str) -> dict[str, Any]:
 
     quiet["read_lead"] = say(STAGE6_LEAD_IN)
     quiet["read_list"] = say(STAGE6_READ_LIST)
-    from essay_writer.cite_fit import speak_cite_ask
+    from essay_writer.citation_limits import speak_cite_ask
 
     return speak_cite_ask(quiet)
 
@@ -379,7 +379,7 @@ def _pack_sources(essay_id: str, pack: dict[str, Any]) -> list[dict[str, Any]]:
         stored = saved.get("sources")
         if isinstance(stored, list) and stored:
             return [item for item in stored if isinstance(item, dict)]
-    from essay_writer.research_packs import bibliography_sources
+    from essay_writer.essay_draft import bibliography_sources
 
     rows: list[dict[str, Any]] = []
     for item in bibliography_sources(essay_id):
@@ -669,7 +669,7 @@ def _build_pack_from_paragraphs(
 
 
 def _saved_sources_for_citation_fields(essay_id: str) -> list[dict[str, Any]]:
-    from essay_writer.citation_list import all_gathered, list_written, load_citation_list
+    from essay_writer.saved_sources import all_gathered, list_written, load_citation_list
 
     listed = load_citation_list(essay_id).get("entries") or []
     if list_written(essay_id) or listed:
@@ -752,7 +752,7 @@ def copy_final_word(
     documents: Path | None = None,
 ) -> dict[str, Any]:
     """Copy a reviewed Word file byte-for-byte only when its hash matches stored review."""
-    from essay_writer.canon import file_sha256
+    from essay_writer.fingerprint import file_sha256
     from essay_writer.review import stored_review_word_hashes
 
     source_path = Path(source)
@@ -889,7 +889,7 @@ def _stage10_pack_sha(pack: dict[str, Any]) -> str:
 def _remember_stage10(source: Path, pack: dict[str, Any], body: dict[str, Any]) -> None:
     import json
 
-    from essay_writer.canon import file_sha256
+    from essay_writer.fingerprint import file_sha256
 
     record = {
         "pack_sha256": _stage10_pack_sha(pack),
@@ -925,7 +925,7 @@ def _reuse_stage10(
         return None
     recorded_source = record.get("source_sha256")
     if isinstance(recorded_source, str) and recorded_source:
-        from essay_writer.canon import file_sha256
+        from essay_writer.fingerprint import file_sha256
 
         if file_sha256(source) != recorded_source:
             return None
@@ -1048,7 +1048,7 @@ def _draft_reference_lines(essay_id: str, text: str) -> list[str]:
     draft has no reference lines and the list has not been written.
     Nothing is invented.
     """
-    from essay_writer.citation_list import entry_for_short_id, list_written
+    from essay_writer.saved_sources import entry_for_short_id, list_written
     from essay_writer.textutil import reference_line
     from essay_writer.writer_markers import marker_ids
 
@@ -1703,7 +1703,7 @@ def write_stage10(essay_id: str, *, documents: Path | None = None) -> dict[str, 
     root = documents_root(documents)
     source = work_dir(essay_id) / "output" / f"{essay_id}.docx"
     body = _stage10_body(project=project, source=source, place=place, notes=notes)
-    from essay_writer.source_floor import draft_block
+    from essay_writer.min_sources import draft_block
 
     waiting = draft_block(essay_id)
     if waiting:
@@ -1778,7 +1778,7 @@ def write_stage10(essay_id: str, *, documents: Path | None = None) -> dict[str, 
 def _write_comments(essay_id: str, path: Path) -> None:
     from docx import Document
 
-    from essay_writer.specialists.eqr import eqr_record, eqr_verdict, student_findings_text
+    from essay_writer.specialists.reviewer import eqr_record, eqr_verdict, student_findings_text
     from essay_writer.word import (
         WORD_TITLE_LIMIT,
         _paragraph,
@@ -1907,13 +1907,13 @@ def finish_stage_reply(
         if isinstance(delivery, dict):
             body["delivery"] = delivery
     elif stage == "10" and armed and not body.get("stored"):
-        from essay_writer.spine import final_review
+        from essay_writer.stage_list import final_review
 
         blocked_text, verdict = final_review(essay_id)
         if blocked_text:
             body["blocked"] = True
             body["eqr"] = verdict
-    from essay_writer.stage_next import apply_finished_stage_next
+    from essay_writer.next_step import apply_finished_stage_next
 
     apply_finished_stage_next(
         body,
@@ -1922,7 +1922,7 @@ def finish_stage_reply(
         armed=armed,
         place=final_place(essay_id),
     )
-    from essay_writer.cite_fit import in_line, speak_cite_ask
+    from essay_writer.citation_limits import in_line, speak_cite_ask
 
     speak_cite_ask(body)
     in_line(body, "student_outline_line")
@@ -1950,7 +1950,7 @@ def _say_written_conclusion(body: dict[str, Any], essay_id: str) -> None:
     if not line:
         return
     body["conclusion_line"] = line
-    from essay_writer.stage_next import append_conclusion_next
+    from essay_writer.next_step import append_conclusion_next
 
     append_conclusion_next(body, line)
     chat = body.get("chat")

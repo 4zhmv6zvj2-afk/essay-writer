@@ -151,14 +151,14 @@ def call_essay_id(
 ) -> str | None:
     """Sequence id for per-essay operator logs. None keeps the short install log."""
     args = arguments if isinstance(arguments, dict) else {}
-    for key in ("essay_id", "sequence_id"):
+    for key in ("essay_id", "version_id"):
         found = _valid_log_essay_id(args.get(key))
         if found:
             return found
     body = _body(result)
     if isinstance(body, dict):
         return _valid_log_essay_id(body.get("essay_id")) or _valid_log_essay_id(
-            body.get("sequence_id")
+            body.get("version_id")
         )
     return None
 
@@ -331,7 +331,7 @@ def _health_run_ids() -> tuple[set[str], set[str]]:
     for item in health.get("packs") or []:
         if not isinstance(item, dict):
             continue
-        for key in ("essay_id", "sequence_id", "last_sequential_id"):
+        for key in ("essay_id", "version_id", "last_sequential_id"):
             valid = _valid_log_essay_id(item.get(key))
             if valid:
                 essay_ids.add(valid)
@@ -803,7 +803,7 @@ def _known_land() -> str | None:
 
 
 def _tool_count() -> int:
-    from essay_writer.doors import DOORS
+    from essay_writer.tools import DOORS
 
     return len(DOORS)
 

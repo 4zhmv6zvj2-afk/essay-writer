@@ -25,14 +25,14 @@ from helpers import (
 )
 
 from essay_writer import late_chain, word
-from essay_writer.build_office import stage_launch
 from essay_writer.cite_open import apply_opened_citation
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.invent import gather_source
 from essay_writer.late_chain import write_stage10
+from essay_writer.not_in_sources import gather_source
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.resolvers import crossref_lookup
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.textutil import reference_line
 from essay_writer.validate import essay_pack_validate

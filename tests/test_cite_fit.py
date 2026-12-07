@@ -15,16 +15,16 @@ from pathlib import Path
 
 from helpers import open_sequence, picked
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cite_fit import apply_body_cites, load_record
-from essay_writer.cursor_office import cursor_stage_launch
+from essay_writer.citation_limits import apply_body_cites, load_record
 from essay_writer.paths import module_code
 from essay_writer.revise import essay_revise
 from essay_writer.server import HANDLERS
 from essay_writer.shells import cursor_shell, front_office, front_office_call
 from essay_writer.specialists.writer import BODY_CITE_STAGES, land_body_cites
-from essay_writer.stage_note import _note_look
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.textutil import prepare_word_citations, reference_line
 from essay_writer.word import word_manifest
@@ -159,7 +159,7 @@ def test_ac1_a_gathered_cite_stays_and_an_ungathered_cite_stays_out(workspace):
 
     peng = _source(seq, "peng", "Peng, W.", "2018", TOPIC_ONLY)
     _write_paper(peng)
-    from essay_writer.invent import gather_sources
+    from essay_writer.not_in_sources import gather_sources
 
     gathered, issues = gather_sources(seq, [peng])
     assert issues == []
@@ -342,7 +342,7 @@ def test_ac4_gate_is_shared_writer_path_not_stage6_only(workspace):
 
 def test_excerpt_supports_a_sentence_that_does_not_repeat_it():
     """A locked excerpt can support a sentence that adds its own words."""
-    from essay_writer.cite_fit import same_idea
+    from essay_writer.citation_limits import same_idea
 
     paraphrase = (
         "Privacy risk reduces willingness to disclose personal data "

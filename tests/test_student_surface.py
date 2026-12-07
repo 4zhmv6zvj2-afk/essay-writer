@@ -16,10 +16,10 @@ from helpers import (
     write_upload,
 )
 
+from essay_writer.essay_draft import write_annotation_docx
 from essay_writer.harvard_4a import FOUR_A_PARTS
-from essay_writer.invent import check_claims
+from essay_writer.not_in_sources import check_claims
 from essay_writer.research import essay_research_summary
-from essay_writer.research_packs import write_annotation_docx
 from essay_writer.review import REVIEW_PROMPT
 from essay_writer.stage_llm import all_stage_settings, stage_settings
 from essay_writer.student_voice import (

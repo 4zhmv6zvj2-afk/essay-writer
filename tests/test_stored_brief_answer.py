@@ -25,21 +25,21 @@ from essay_writer.assignment_gate import (
     percentage_weights_only,
     read_assignment,
 )
-from essay_writer.build_office import assignment_requirements as build_record
-from essay_writer.cursor_office import assignment_requirements as cursor_record
-from essay_writer.doors import DOORS
-from essay_writer.fo_chat_locks import FO_STAGES_ROLL_FORWARD
-from essay_writer.mark_fit import mark_fit_notes
+from essay_writer.chat_rules import FO_STAGES_ROLL_FORWARD
+from essay_writer.mark_scheme_fit import mark_fit_notes
+from essay_writer.next_step import ANSWER_NEXT, CLEARED_NEXT, IGNORED_NEXT
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_project_delete
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.specialists.grok_bot import basics_pass_lines
+from essay_writer.stage_command import assignment_requirements as build_record
 from essay_writer.stage_context import StageArgs
 from essay_writer.stage_llm import stage_tool_description
-from essay_writer.stage_next import ANSWER_NEXT, CLEARED_NEXT, IGNORED_NEXT
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import assignment_requirements as cursor_record
 from essay_writer.stage_state import load_pointer
 from essay_writer.textutil import module_brief_text
+from essay_writer.tools import DOORS
 
 REPO = Path(__file__).resolve().parents[1]
 QUESTION = "Evaluate how Northwind Components could close the material loop."
@@ -271,9 +271,9 @@ def test_deleting_the_module_removes_the_stored_answer(case_id, workspace):
     second = open_sequence(module)
     essay_stage(first, "1", "preview", formatAnswer="report", questionAnswer=QUESTION)
     assert _meta(module).is_file()
-    draft = essay_project_delete(module, "preview", sequence=second)
+    draft = essay_project_delete(module, "preview", version=second)
     assert draft["ok"] is True, draft
-    deleted = essay_project_delete(module, "save", sequence=second, **picked(draft))
+    deleted = essay_project_delete(module, "save", version=second, **picked(draft))
     assert deleted["ok"] is True, deleted
     assert not (work_dir(second)).exists()
     assert (essay_dir(module) / "brief.md").is_file()
@@ -557,16 +557,16 @@ def test_the_stage_description_names_the_stored_answer(case_id):
 def test_the_host_instruction_sits_with_the_stage_paragraph(case_id):
     """essay-ask-b2: The longer instruction sits with the stage paragraph."""
     assert case_id == "essay-ask-b2"
-    briefing = (
-        REPO / "src" / "essay_writer" / "prompts" / "front_office" / "briefing.md"
-    ).read_text(encoding="utf-8")
+    briefing = (REPO / "src" / "essay_writer" / "prompts" / "chat" / "briefing.md").read_text(
+        encoding="utf-8"
+    )
     assert HOST_ASK in briefing
     assert HOST_ASK in INSTRUCTIONS
     paragraph = next(
         line for line in briefing.splitlines() if "essay.stage and essay.project.delete" in line
     )
     assert HOST_ASK in paragraph
-    tools = (REPO / "src" / "essay_writer" / "prompts" / "front_office" / "tools.json").read_text(
+    tools = (REPO / "src" / "essay_writer" / "prompts" / "chat" / "tools.json").read_text(
         encoding="utf-8"
     )
     assert "omit look" not in tools
@@ -589,7 +589,7 @@ def test_the_student_readme_says_the_answer_is_stored_beside_the_brief(case_id):
 def test_weight_notes_use_the_stored_format(case_id, workspace):
     """essay-ask-b4: Weight notes follow the stored format. The file does not set a band."""
     assert case_id == "essay-ask-b4"
-    source = (REPO / "src" / "essay_writer" / "mark_fit.py").read_text(encoding="utf-8")
+    source = (REPO / "src" / "essay_writer" / "mark_scheme_fit.py").read_text(encoding="utf-8")
     assert "genre_from_brief_text" not in source
     notes = inspect.getsource(mark_fit_notes)
     assert "read_assignment" in notes

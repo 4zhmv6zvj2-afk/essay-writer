@@ -45,18 +45,18 @@ from test_word_references_4a import (
 
 from essay_writer import __version__
 from essay_writer.brief_contract import remember_registration
-from essay_writer.build_office import stage_launch
-from essay_writer.citation_list import list_written, load_citation_list, short_in_text
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.downloads import _save_docx
+from essay_writer.essay_draft import write_annotation_docx
 from essay_writer.late_chain import _write_comments, write_stage10
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.projects import _rewrite_docx
-from essay_writer.research_packs import write_annotation_docx
-from essay_writer.specialists.eqr import NORTH_STAR, write_findings_note
+from essay_writer.saved_sources import list_written, load_citation_list, short_in_text
+from essay_writer.specialists.reviewer import NORTH_STAR, write_findings_note
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import HOUSE_MODEL
-from essay_writer.stage_note import render_tracking
+from essay_writer.stage_notes import render_tracking
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.stage_state import _note_path, blank_pointer, load_pointer
 from essay_writer.state import load_state, save_state
 from essay_writer.word import write_critical_review_docx, write_docx, write_first_draft_word
@@ -136,7 +136,7 @@ def _brief() -> None:
 
 
 def _listed(seq: str) -> str:
-    from essay_writer.research_packs import ship_4b
+    from essay_writer.essay_draft import ship_4b
 
     rows = _rows()
     note = "The opened file states the limit, and the year is the one stored on the list."
@@ -462,7 +462,7 @@ def test_an_off_list_cite_and_a_missing_line_are_still_refused(workspace):
 
     other = open_sequence(MODULE)
     rows = _rows()
-    from essay_writer.research_packs import ship_4b
+    from essay_writer.essay_draft import ship_4b
 
     note = "The opened file states the limit, and the year is the one stored on the list."
     ship_4b(other, rows, {row["id"]: note for row in rows})

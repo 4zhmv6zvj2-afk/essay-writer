@@ -21,11 +21,11 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.paths import work_dir
 from essay_writer.research import essay_research_summary
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.word import essay_pack_render_word, word_manifest, write_docx
 
 QUOTE = "The Strait handles a large share of flows."

@@ -322,7 +322,7 @@ def test_confirm_retry_keeps_the_unmounted_reason(workspace):
     assert again.get("reused") is True
     assert again.get("reason") == "mac-not-mounted"
     from essay_writer.late_chain import finish_stage_reply
-    from essay_writer.stage_next import STAGE10_UNMOUNTED
+    from essay_writer.next_step import STAGE10_UNMOUNTED
 
     finished = finish_stage_reply(
         {"ok": True, "stored": True, "final_word": dict(again)},

@@ -24,9 +24,9 @@ from helpers import (
 
 import essay_writer.shells as shells
 from essay_writer.cite_open import apply_opened_citation
-from essay_writer.dig import essay_dig, openalex_search
-from essay_writer.invent import gather_source, read_gathered_text
+from essay_writer.not_in_sources import gather_source, read_gathered_text
 from essay_writer.paths import module_code, work_dir
+from essay_writer.search import essay_dig, openalex_search
 from essay_writer.shells import cursor_shell
 from essay_writer.specialists import researcher
 
@@ -162,7 +162,7 @@ def _install(monkeypatch, *, pdf_url: str | None = None) -> dict[str, list[str]]
             return 200, "application/pdf", REAL_PDF
         return 402, "text/html", b"<html><body>paywall</body></html>"
 
-    monkeypatch.setattr("essay_writer.dig._get_json", fake)
+    monkeypatch.setattr("essay_writer.search._get_json", fake)
     monkeypatch.setattr("essay_writer.downloads.fetch_url", fetch)
     return calls
 

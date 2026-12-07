@@ -5,12 +5,12 @@ import json
 import pytest
 from helpers import open_sequence, stage_command
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import RESIDUALS, cursor_stage_launch, stage_host_launch
 from essay_writer.server import main as server_main
 from essay_writer.setup import SHELL_GROK_BUILD
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import STAGE_KEYS, stage_settings
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import RESIDUALS, cursor_stage_launch, stage_host_launch
 
 
 def test_cursor_launch_puts_model_and_effort_on_the_model_flag():
@@ -69,7 +69,7 @@ def test_cursor_launch_refuses_fast(monkeypatch):
         item["fast"] = True
         return item
 
-    monkeypatch.setattr("essay_writer.cursor_office.stage_settings", fast_on)
+    monkeypatch.setattr("essay_writer.stage_start.stage_settings", fast_on)
     with pytest.raises(RuntimeError, match="fast"):
         cursor_stage_launch("1")
 

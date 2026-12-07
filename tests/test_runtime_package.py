@@ -6,7 +6,7 @@ import hashlib
 from pathlib import Path
 
 from essay_writer.build_status import tip_sheet
-from essay_writer.handbook import read_handbook
+from essay_writer.referencing_guide import read_handbook
 from essay_writer.runtime_data import HANDBOOK, TIP_SHEET, handbook_text, tip_sheet_text
 
 REPO = Path(__file__).resolve().parents[1]
@@ -28,7 +28,7 @@ def test_packaged_runtime_files_match_the_docs_copies() -> None:
 def test_tip_sheet_and_handbook_load_without_checkout_docs(monkeypatch, tmp_path) -> None:
     """A missing checkout docs tree must not stop the packaged loaders."""
     monkeypatch.setattr(
-        "essay_writer.handbook.handbook_path",
+        "essay_writer.referencing_guide.handbook_path",
         lambda: tmp_path / "missing" / "referencing-harvard.md",
     )
     monkeypatch.setattr(

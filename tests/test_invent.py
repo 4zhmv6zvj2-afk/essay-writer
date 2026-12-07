@@ -37,7 +37,7 @@ def test_sample_study_is_not_a_source(workspace):
 
 def test_lookup_volume_pages_url_and_publisher_are_not_retyped(workspace):
     """Fields already marked lookup stay lookup. A new publisher is still invented."""
-    from essay_writer.invent import gather_source
+    from essay_writer.not_in_sources import gather_source
     from essay_writer.state import load_state, save_state
 
     write_upload(
@@ -108,7 +108,7 @@ def test_lookup_volume_pages_url_and_publisher_are_not_retyped(workspace):
 
 def test_lookup_container_issue_place_and_accessed_are_not_retyped(workspace):
     """A look-up fills a blank field. A different value is still invented."""
-    from essay_writer.invent import gather_source
+    from essay_writer.not_in_sources import gather_source
     from essay_writer.state import load_state, save_state
     from essay_writer.textutil import reference_line
 

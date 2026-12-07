@@ -5,15 +5,15 @@ from __future__ import annotations
 import inspect
 from pathlib import Path
 
-from essay_writer import build_office, cursor_office, stage_llm
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
+from essay_writer import stage_command, stage_llm, stage_start
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import (
     STAGE_KEYS,
     all_stage_settings,
     eqr_llm_note,
     stage_settings,
 )
+from essay_writer.stage_start import cursor_stage_launch
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -71,8 +71,8 @@ def test_ac10d_build_covered_cursor_and_grok_show_256000_for_4b():
     assert "500000" not in cursor["command"]
     assert "stage_settings(" in inspect.getsource(cursor_stage_launch)
     assert "stage_settings(" in inspect.getsource(stage_launch)
-    assert "def stage_settings" not in Path(build_office.__file__).read_text(encoding="utf-8")
-    assert "def stage_settings" not in Path(cursor_office.__file__).read_text(encoding="utf-8")
+    assert "def stage_settings" not in Path(stage_command.__file__).read_text(encoding="utf-8")
+    assert "def stage_settings" not in Path(stage_start.__file__).read_text(encoding="utf-8")
 
 
 def test_ac10e_eqr_context_window_stays_256000():

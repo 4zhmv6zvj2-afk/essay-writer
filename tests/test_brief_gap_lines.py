@@ -32,13 +32,13 @@ from essay_writer.assignment_gate import (
     percentage_weights_only,
     read_assignment,
 )
-from essay_writer.build_office import assignment_requirements as build_record
-from essay_writer.cursor_office import assignment_requirements as cursor_record
 from essay_writer.paths import essay_dir
 from essay_writer.specialists import grok_bot
 from essay_writer.specialists.grok_bot import basics_pass_lines
+from essay_writer.stage_command import assignment_requirements as build_record
 from essay_writer.stage_llm import brief_genre, stage_title
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import assignment_requirements as cursor_record
 
 EVALUATE = (
     "Evaluate how a named supply chain should integrate sustainability for competitive advantage."

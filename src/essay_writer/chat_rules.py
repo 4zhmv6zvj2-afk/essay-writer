@@ -61,7 +61,7 @@ def extract_final_look(note_text: str) -> str:
 
 
 def _load_roll_record(folder: Path) -> dict[str, Any]:
-    from essay_writer.roll_forward import RECORD
+    from essay_writer.new_version import RECORD
 
     path = folder / RECORD
     if not path.is_file():
@@ -74,7 +74,7 @@ def _load_roll_record(folder: Path) -> dict[str, Any]:
 
 
 def _write_roll_record(folder: Path, record: dict[str, Any]) -> None:
-    from essay_writer.roll_forward import _write_record
+    from essay_writer.new_version import _write_record
 
     _write_record(folder, record)
 
@@ -114,7 +114,7 @@ def snapshot_inherited_locks(folder: Path, parent_essay_id: str) -> None:
 
 
 def inherited_locks(essay_id: str) -> list[dict[str, Any]]:
-    from essay_writer.roll_forward import load_record
+    from essay_writer.new_version import load_record
 
     record = load_record(essay_id)
     if not isinstance(record, dict):
@@ -241,17 +241,17 @@ def delete_where_gate(
     module: str,
     where: object,
     *,
-    sequence: str | None,
+    version: str | None,
 ) -> str | dict[str, Any]:
     """Refuse a silent workspace-only delete when Mac copies may still exist."""
     if isinstance(where, str):
         text = where.strip()
         if text:
             return text  # caller still validates choices
-    if sequence is not None:
+    if version is not None:
         from essay_writer.projects import parse_sequence_id
 
-        parsed = parse_sequence_id(sequence) if isinstance(sequence, str) else None
+        parsed = parse_sequence_id(version) if isinstance(version, str) else None
         if parsed is not None and parsed[0] == module:
             return WHERE_GROKBOT
     if module_mac_deliverables_may_exist(module):

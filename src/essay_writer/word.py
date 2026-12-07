@@ -18,8 +18,8 @@ from docx.shared import Cm, Inches, Pt, RGBColor
 
 from essay_writer.assignment_gate import assignment_requirements
 from essay_writer.confirm import (
-    CONFIRM,
-    DRAFT,
+    PREVIEW,
+    SAVE,
     confirm_ready,
     now,
     phase_refusal,
@@ -178,7 +178,7 @@ def word_manifest(
         prepared = lift_missing_sections(essay_id, prepared)["pack"]
         prepared = recover_short_word_band(essay_id, prepared)
     report = inspect_pack(essay_id, prepared)
-    from essay_writer.cite_fit import withhold_body_cites
+    from essay_writer.citation_limits import withhold_body_cites
 
     kept_sources, kept_sections = withhold_body_cites(
         essay_id,
@@ -551,7 +551,7 @@ def _word_document_title(
 
 def write_critical_review_docx(path: Path, prose: str) -> None:
     """One critical-review note as Word for the student zip."""
-    from essay_writer.context_fit import student_review_text
+    from essay_writer.draft_length import student_review_text
 
     prose = student_review_text(prose)
     document = Document()
@@ -659,7 +659,7 @@ def write_docx(
 
 def saved_first_draft_text(essay_id: str) -> str | None:
     """Final stage 5 look, when that stage was saved. A working note is not saved."""
-    from essay_writer.stage_note import _note_look
+    from essay_writer.stage_notes import _note_look
     from essay_writer.stage_state import _note_path, load_pointer
 
     pointer = load_pointer(essay_id)
@@ -749,7 +749,7 @@ def _reviewer_holds_word(
 ) -> dict[str, object] | None:
     """The reviewer refusal for stage 6 or 9, or nothing when the write may continue."""
     if stage == "9":
-        from essay_writer.specialists.eqr import submit_pass_unlocked
+        from essay_writer.specialists.reviewer import submit_pass_unlocked
 
         submit = submit_pass_unlocked(essay_id)
         if submit.get("unlocked") is not True:
@@ -768,7 +768,7 @@ def _reviewer_holds_word(
                 )
             )
     elif stage == "6":
-        from essay_writer.specialists.eqr import eqr_verdict
+        from essay_writer.specialists.reviewer import eqr_verdict
 
         verdict = eqr_verdict(essay_id, stage)
         if verdict != "PASS":
@@ -853,7 +853,7 @@ def essay_pack_render_word(
             wrote=False,
             next="Send a Word .docx file.",
         )
-    from essay_writer.citation_list import (
+    from essay_writer.saved_sources import (
         list_written,
         load_citation_list,
         writer_sources_lines,
@@ -970,7 +970,7 @@ def essay_pack_render_word(
         return body
     if stage in {"6", "9"}:
         from essay_writer.gates import evaluate_gates
-        from essay_writer.specialists.eqr import eqr_verdict
+        from essay_writer.specialists.reviewer import eqr_verdict
 
         gate_report = evaluate_gates(essay_id, pack)
         body["gates"] = {"passed": gate_report["passed"], "gates": gate_report["gates"]}
@@ -979,7 +979,7 @@ def essay_pack_render_word(
         if isinstance(flagged, list) and flagged:
             body["questionable_citations"] = flagged
         if stage == "9":
-            from essay_writer.specialists.eqr import submit_pass_unlocked
+            from essay_writer.specialists.reviewer import submit_pass_unlocked
 
             submit = submit_pass_unlocked(essay_id)
             body["eqr"] = submit.get("eqr") or "missing"
@@ -998,7 +998,7 @@ def essay_pack_render_word(
             body["refused"] = "gates"
             body["reason"] = say("Mechanical gates 1–11 did not pass. Word was not written.")
             return body
-    if step == DRAFT:
+    if step == PREVIEW:
         body["ok"] = True
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
         if stage in {"6", "9"} and body.get("eqr") != "PASS":
@@ -1017,7 +1017,7 @@ def essay_pack_render_word(
         return body
     ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["step"] = CONFIRM
+        ready["step"] = SAVE
         ready["wrote"] = False
         ready["path"] = planned
         return ready
@@ -1053,7 +1053,7 @@ def essay_pack_render_word(
         # References confirm only: one look-up for a specialist source class the
         # brief names and the gathered files do not. A hit is reported, never
         # added. Finish does not run this look-up again.
-        from essay_writer.mark_fit import final_specialist_lookup
+        from essay_writer.mark_scheme_fit import final_specialist_lookup
 
         lookup_state = load_state(essay_id)
         attempt = final_specialist_lookup(essay_id, pack, identity=identity, state=lookup_state)
@@ -1071,7 +1071,7 @@ def essay_pack_render_word(
     use_render_word = _draft_has_markers(draft_record)
     try:
         if use_render_word:
-            from essay_writer.cite_fit import withhold_body_cites
+            from essay_writer.citation_limits import withhold_body_cites
 
             figures = _visual_entries(report.get("figures"))
             if figures:

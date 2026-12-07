@@ -8,10 +8,10 @@ detector chase, and edit_recheck still guards names, numbers, and cites.
 
 from pathlib import Path
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.prompt_loader import sections as prompt_sections
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_start import cursor_stage_launch
 
 _CRAFT = prompt_sections("craft/voice.md")
 DASH = _CRAFT["dash_connectors"]

@@ -11,17 +11,17 @@ from helpers import ESSAY, open_sequence, picked, plant_gathered_source
 
 from essay_writer import stage_run
 from essay_writer.assignment_gate import north_star_gate
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch, stage_host_launch
 from essay_writer.draft_from_review import argument_blockers, notes_shaped
 from essay_writer.late_chain import STAGE6_OPEN
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.server import HANDLERS
 from essay_writer.shells import cursor_shell, front_office
 from essay_writer.specialists.grok_bot import basics_pass_lines, front_office_call
-from essay_writer.spine import advances_without_confirm, stage_uses_confirm_card
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_list import advances_without_confirm, stage_uses_confirm_card
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch, stage_host_launch
 from essay_writer.stage_state import _commit_pointer, load_pointer
 
 QUESTION = "How should Inditex manage its supply chain?"
@@ -137,8 +137,8 @@ def test_ac1_digest_does_not_auto_advance(workspace):
     note = work_dir(seq) / "output" / "reviews" / "src-zara.md"
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text(NOTE, encoding="utf-8")
-    from essay_writer.citation_list import receive_sources
     from essay_writer.paths import relative
+    from essay_writer.saved_sources import receive_sources
 
     receive_sources(
         seq,

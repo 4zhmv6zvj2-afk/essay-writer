@@ -5,7 +5,6 @@ import json
 import pytest
 from helpers import ESSAY, open_sequence, picked, plant_gathered_source, stage_command, write_upload
 
-from essay_writer.build_office import stage_launch
 from essay_writer.build_status import (
     HEARTBEAT_SECONDS,
     arm_idle_clock,
@@ -20,8 +19,9 @@ from essay_writer.build_status import (
     saved_pack_status,
     start_sentence,
 )
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.shells import front_office_call
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_start import cursor_stage_launch
 
 QUESTION = "How should Inditex manage its supply chain?"
 LOOK = (
@@ -189,7 +189,7 @@ def test_front_office_posts_start_milestone_and_five_minute_line(workspace, monk
     def _started(command):
         return {"started": True, "reason": "", "pid": 5, "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", _started)
+    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _started)
     clock = {"t": 0.0}
     _clock(monkeypatch, clock)
     write_upload(workspace)
@@ -267,8 +267,8 @@ def test_stage5_draft_that_stores_says_the_first_draft_is_ready(workspace, monke
     def _unavailable(command):
         return {"started": False, "reason": "", "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", _unavailable)
-    monkeypatch.setattr("essay_writer.build_office.spawn_grok", _unavailable)
+    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _unavailable)
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _unavailable)
     write_upload(workspace)
     seq = open_sequence()
     brief = workspace / "Essay-writer" / ESSAY / "brief.md"

@@ -11,8 +11,6 @@ from pathlib import Path
 import pytest
 from helpers import ESSAY, open_sequence, plant_gathered_source, write_upload
 
-from essay_writer.build_office import report_phase as build_report_phase
-from essay_writer.build_office import spawn_grok
 from essay_writer.build_status import (
     HEARTBEAT_SECONDS,
     MID_BUILD_STATUS_ID,
@@ -31,11 +29,13 @@ from essay_writer.build_status import (
     start_sentence,
     student_inbox,
 )
-from essay_writer.cursor_office import report_phase, spawn_agent, start_stage_mid
 from essay_writer.debug_log import debug_log_path, note_mid_office
 from essay_writer.paths import work_dir, workspace_root_lock
 from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office_call
+from essay_writer.stage_command import report_phase as build_report_phase
+from essay_writer.stage_command import spawn_grok
+from essay_writer.stage_start import report_phase, spawn_agent, start_stage_mid
 
 REPO = Path(__file__).resolve().parents[1]
 QUESTION = "How should Inditex manage its supply chain?"
@@ -62,7 +62,7 @@ def _plain(line: str) -> None:
 def test_ac1_start_tip_on_cursor_cli_kickoff(workspace, monkeypatch):
     """AC1. Start tip fires when Cursor CLI mid-office kicks off."""
     monkeypatch.setattr(
-        "essay_writer.cursor_office.spawn_agent",
+        "essay_writer.stage_start.spawn_agent",
         lambda command: {
             "started": True,
             "reason": "",
@@ -127,7 +127,7 @@ def test_ac4_early_exit_surfaces_exit_reason_to_fo_and_logs(workspace, monkeypat
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     seq = open_sequence()
     monkeypatch.setattr(
-        "essay_writer.cursor_office.spawn_agent",
+        "essay_writer.stage_start.spawn_agent",
         lambda command: {"started": False, "reason": "agent-cli-missing", "command": list(command)},
     )
     missed = start_stage_mid(seq, "4a")
@@ -177,7 +177,7 @@ def test_ac4_early_exit_surfaces_exit_reason_to_fo_and_logs(workspace, monkeypat
 
     reset_status()
     monkeypatch.setattr(
-        "essay_writer.cursor_office.spawn_agent",
+        "essay_writer.stage_start.spawn_agent",
         lambda command: {
             "started": True,
             "reason": "",
@@ -196,7 +196,7 @@ def test_ac4_early_exit_surfaces_exit_reason_to_fo_and_logs(workspace, monkeypat
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     reset_status()
     monkeypatch.setattr(
-        "essay_writer.build_office.spawn_grok",
+        "essay_writer.stage_command.spawn_grok",
         lambda command: {
             "started": True,
             "reason": "",

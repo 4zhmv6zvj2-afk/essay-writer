@@ -18,15 +18,15 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.build_office import build_deliverable_handoff, stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.first_run import (
     copy_deliverable_to_mac,
     ensure_sequence_mac_folder,
     module_shared_mac_deliverables_dir,
     sequence_mac_deliverables_dir,
 )
+from essay_writer.stage_command import build_deliverable_handoff, stage_launch
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -112,7 +112,7 @@ def test_ac4_two_sequences_do_not_overwrite_fixed_deliverable_names(
     draft2 = essay_sequence_new(ESSAY, "preview")
     assert draft2["ok"] is True
     opened2 = essay_sequence_new(ESSAY, "save")
-    seq2 = opened2["sequence_id"]
+    seq2 = opened2["version_id"]
     assert seq2 != seq1
     from essay_writer.paths import sequence_number
 

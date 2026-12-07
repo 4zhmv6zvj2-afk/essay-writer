@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from essay_writer import dig, downloads, resolvers, safe_url
+from essay_writer import downloads, resolvers, safe_url, search
 
 PUBLIC_V4 = "93.184.216.34"
 PUBLIC_V6 = "2606:4700:4700::1111"
@@ -498,8 +498,8 @@ def test_downloads_map_an_oversize_paper_to_an_empty_download(monkeypatch, works
 
 
 def test_dig_maps_a_blocked_url_to_a_refusal():
-    with pytest.raises(dig.LookupRefused) as caught:
-        dig._get_json("http://169.254.169.254/latest/meta-data/")
+    with pytest.raises(search.LookupRefused) as caught:
+        search._get_json("http://169.254.169.254/latest/meta-data/")
     assert caught.value.status == 0
     assert "non-public" in caught.value.detail
 
@@ -507,10 +507,10 @@ def test_dig_maps_a_blocked_url_to_a_refusal():
 def test_dig_maps_an_oversize_lookup_to_a_refusal(monkeypatch, workspace):
     assert workspace.is_dir()
     _public_dns(monkeypatch)
-    monkeypatch.setattr(dig, "MAX_API_BYTES", 8)
+    monkeypatch.setattr(search, "MAX_API_BYTES", 8)
     _fake_open(monkeypatch, FakeRaw(b'{"results": []}'))
-    with pytest.raises(dig.LookupRefused):
-        dig._get_json("https://api.openalex.org/works?search=x")
+    with pytest.raises(search.LookupRefused):
+        search._get_json("https://api.openalex.org/works?search=x")
 
 
 def test_a_refused_lookup_keeps_its_status_and_detail(monkeypatch):
@@ -526,8 +526,8 @@ def test_a_refused_lookup_keeps_its_status_and_detail(monkeypatch):
         )
 
     monkeypatch.setattr(safe_url, "_open", refused)
-    with pytest.raises(dig.LookupRefused) as caught:
-        dig._get_json("https://api.consensus.app/v1/search?query=x")
+    with pytest.raises(search.LookupRefused) as caught:
+        search._get_json("https://api.consensus.app/v1/search?query=x")
     assert caught.value.record() == {
         "status": 401,
         "detail": "Invalid authentication credentials.",

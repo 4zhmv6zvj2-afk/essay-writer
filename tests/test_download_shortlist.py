@@ -19,25 +19,25 @@ from docx import Document
 from helpers import OTHER, card_digest_for, open_sequence, write_proof
 
 import essay_writer.shells as shells
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.dig import _open_candidates, essay_dig
-from essay_writer.download_shortlist import (
+from essay_writer.essay_draft import ship_4a
+from essay_writer.min_sources import ASK_QUESTION, confirmed_question
+from essay_writer.papers_to_download import (
     PLAN_STEP,
     QUESTION_STEP,
     choose_downloads,
     return_sentence,
     rows_for_download,
 )
-from essay_writer.essay_cites import essay_cite_bounds
 from essay_writer.paths import essay_dir, work_dir
-from essay_writer.research_packs import ship_4a
+from essay_writer.search import _open_candidates, essay_dig
 from essay_writer.shells import cursor_shell
-from essay_writer.source_floor import ASK_QUESTION, confirmed_question
 from essay_writer.source_ids import stable_source_id
+from essay_writer.sources_cited import essay_cite_bounds
 from essay_writer.specialists import researcher
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_note import render_tracking
+from essay_writer.stage_notes import render_tracking
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.stage_state import _note_path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -126,7 +126,7 @@ def _install(monkeypatch, calls: list[str]) -> None:
             return 200, "text/html", HTML
         return 200, "application/pdf", PDF
 
-    monkeypatch.setattr("essay_writer.dig._get_json", fake)
+    monkeypatch.setattr("essay_writer.search._get_json", fake)
     monkeypatch.setattr("essay_writer.downloads.fetch_url", fetch)
 
 
@@ -427,9 +427,7 @@ def test_student_download_notes_stay_plain(workspace):
     listed = _docx(work_dir(seq) / "output" / "download-list.docx")
     overlay = stage_settings("4a")["prompt_overlay"]
     helpers = (REPO / "docs" / "academic-writing-helpers.md").read_text(encoding="utf-8")
-    briefing = (REPO / "src/essay_writer/prompts/front_office/briefing.md").read_text(
-        encoding="utf-8"
-    )
+    briefing = (REPO / "src/essay_writer/prompts/chat/briefing.md").read_text(encoding="utf-8")
     question_line = return_sentence(seq, QUESTION_STEP)
     plan_line = return_sentence(seq, PLAN_STEP)
     assert _leaked(overlay) == []
@@ -558,7 +556,7 @@ def _missing(monkeypatch, *, question: bool, plan: bool):
         searched.append(str(url))
         return {"results": []}
 
-    monkeypatch.setattr("essay_writer.dig._get_json", fake)
+    monkeypatch.setattr("essay_writer.search._get_json", fake)
     saved = essay_dig(seq, "fishery closure", "preview")
     assert searched == [], searched
     assert saved["ok"] is False, saved

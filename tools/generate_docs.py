@@ -26,23 +26,23 @@ BOT = Path("docs/templates/bot.md")
 BOT_SHELL = Path("tools/doc_templates/bot.md")
 WORKFLOW = Path("docs/workflow.md")
 WORKFLOW_SHELL = Path("tools/doc_templates/workflow.md")
-SEATS = Path("src/essay_writer/prompts/seats")
+SEATS = Path("src/essay_writer/prompts/writer")
 HARVARD = Path("docs/referencing-harvard.md")
 BOT_BLOCKS = {
-    "standing_heading": ("front_office/chat.md", "standing_heading"),
-    "stage_confirm_each": ("front_office/confirm.md", "stage_confirm_each"),
-    "stage7_after_answers": ("front_office/confirm.md", "stage7_after_answers"),
-    "stage9_own_words": ("front_office/chat.md", "stage9_own_words"),
-    "first_turn_card": ("front_office/chat.md", "first_turn_card"),
-    "opening_new": ("front_office/chat.md", "opening_new"),
-    "opening_continue": ("front_office/chat.md", "opening_continue"),
-    "opening_roll": ("front_office/chat.md", "opening_roll"),
-    "redirect_whole": ("front_office/chat.md", "redirect_whole"),
-    "redirect_order": ("front_office/chat.md", "redirect_order"),
-    "redirect_voice": ("front_office/chat.md", "redirect_voice"),
-    "redirect_close": ("front_office/chat.md", "redirect_close"),
-    "stage6_lead_in": ("front_office/chat.md", "stage6_lead_in"),
-    "stage7_line": ("front_office/chat.md", "stage7_line"),
+    "standing_heading": ("chat/chat.md", "standing_heading"),
+    "stage_confirm_each": ("chat/confirm.md", "stage_confirm_each"),
+    "stage7_after_answers": ("chat/confirm.md", "stage7_after_answers"),
+    "stage9_own_words": ("chat/chat.md", "stage9_own_words"),
+    "first_turn_card": ("chat/chat.md", "first_turn_card"),
+    "opening_new": ("chat/chat.md", "opening_new"),
+    "opening_continue": ("chat/chat.md", "opening_continue"),
+    "opening_roll": ("chat/chat.md", "opening_roll"),
+    "redirect_whole": ("chat/chat.md", "redirect_whole"),
+    "redirect_order": ("chat/chat.md", "redirect_order"),
+    "redirect_voice": ("chat/chat.md", "redirect_voice"),
+    "redirect_close": ("chat/chat.md", "redirect_close"),
+    "stage6_lead_in": ("chat/chat.md", "stage6_lead_in"),
+    "stage7_line": ("chat/chat.md", "stage7_line"),
 }
 MARKER = re.compile(r"\*\*Basics checklist(?: \(([^)]+)\))?:\*\*")
 
@@ -160,7 +160,7 @@ def render_workflow() -> str:
             "",
             "Fast is off on every stage. Context is 256000 on every stage, including stage 4b, the first draft, and the independent review.",
             "",
-            "Grok Build loads this table from `essay_writer.stage_llm.stage_settings` through `essay_writer.build_office.stage_launch` (`grok --model` and `--effort`).",
+            "Grok Build loads this table from `essay_writer.stage_llm.stage_settings` through `essay_writer.stage_command.stage_launch` (`grok --model` and `--effort`).",
         ]
     )
     return shell.replace("<!-- generated:stage_llm -->", "\n".join(lines))

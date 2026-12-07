@@ -24,16 +24,16 @@ from essay_writer.brief_contract import (
     sequence_registration,
     unregister_mapping,
 )
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch, stage_host_launch
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.setup import SHELL_CURSOR, SHELL_GROK_BUILD
 from essay_writer.shells import cursor_shell, front_office
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch, stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 from essay_writer.word import empty_footer_refusal, essay_pack_render_word, write_docx
@@ -65,7 +65,7 @@ def _open(module: str) -> str:
     assert draft["ok"] is True, draft
     opened = essay_sequence_new(module, "save")
     assert opened["ok"] is True, opened
-    return opened["sequence_id"]
+    return opened["version_id"]
 
 
 def _note(seq: str, stage: str) -> str:

@@ -21,11 +21,11 @@ from helpers import (
 )
 
 from essay_writer.brief_contract import remember_registration
+from essay_writer.essay_draft import ship_4a
 from essay_writer.harvard_4a import prose_issues
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research import essay_research_summary
-from essay_writer.research_packs import ship_4a
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state

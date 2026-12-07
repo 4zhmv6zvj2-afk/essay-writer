@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from helpers import open_sequence, picked, plant_gathered_source
 
-from essay_writer.fo_chat_locks import extract_final_look
+from essay_writer.chat_rules import extract_final_look
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
 from essay_writer.specialists.grok_bot import basics_pass_lines
@@ -90,7 +90,7 @@ def _parent_with_stage2_lock() -> str:
     _brief()
     draft = essay_sequence_new(MODULE, "preview")
     assert draft["ok"] is True, draft
-    parent = essay_sequence_new(MODULE, "save")["sequence_id"]
+    parent = essay_sequence_new(MODULE, "save")["version_id"]
     _save_stage(parent, "1", _look(parent, "Task noted for the diary."))
     _save_stage(parent, "2", _look(parent, ENTRY_LOCK))
     return parent
@@ -101,7 +101,7 @@ def _child_ready(parent: str) -> tuple[str, dict]:
     assert draft["ok"] is True, draft
     opened = essay_sequence_new(MODULE, "save", parent)
     assert opened["ok"] is True, opened
-    child = opened["sequence_id"]
+    child = opened["version_id"]
     stage1 = essay_stage(child, "1", "preview", _look(child, "Child opens on stage 1."))
     assert stage1["ok"] is True, stage1
     saved = essay_stage(child, "1", "save", **picked(stage1))

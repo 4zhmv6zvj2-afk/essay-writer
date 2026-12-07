@@ -15,13 +15,13 @@ from docx import Document
 from helpers import open_sequence
 
 from essay_writer.assignment_gate import assignment_gate, read_assignment
-from essay_writer.build_office import opened_word_gate as build_gate
-from essay_writer.cursor_office import opened_word_gate as cursor_gate
 from essay_writer.diary import named_entries, title_page_spec
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.review import essay_review
-from essay_writer.specialists.eqr import REVIEW_PROMPT, opened_word_gate
+from essay_writer.specialists.reviewer import REVIEW_PROMPT, opened_word_gate
 from essay_writer.specialists.writer import document_word_band
+from essay_writer.stage_command import opened_word_gate as build_gate
+from essay_writer.stage_start import opened_word_gate as cursor_gate
 from essay_writer.state import load_state
 from essay_writer.textutil import count_words
 

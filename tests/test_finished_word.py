@@ -26,17 +26,17 @@ from helpers import (
 )
 
 from essay_writer import late_chain
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.late_chain import build_finished_word, write_stage10
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.review import essay_review
 from essay_writer.server import HANDLERS
 from essay_writer.shells import cursor_shell, front_office
-from essay_writer.specialists.eqr import read_submit_word, submit_word_path
 from essay_writer.specialists.grok_bot import basics_pass_lines
+from essay_writer.specialists.reviewer import read_submit_word, submit_word_path
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_run import _commit_pointer, essay_stage
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate
@@ -363,7 +363,7 @@ def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monk
         lookups.append(query)
         return {"called": False, "hits": [], "skipped": "test"}
 
-    monkeypatch.setattr("essay_writer.mark_fit._default_specialist_search", search)
+    monkeypatch.setattr("essay_writer.mark_scheme_fit._default_specialist_search", search)
     preview = essay_pack_render_word(seq, body, "preview", stage="9")
     assert preview["ok"] is True, preview
     assert "final Word file" not in json.dumps(preview)

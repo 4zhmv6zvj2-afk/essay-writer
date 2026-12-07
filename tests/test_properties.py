@@ -31,11 +31,10 @@ from typing import Any
 import pytest
 from helpers import open_sequence
 
-from essay_writer.cite_fit import apply_body_cites, carry_subject_gap
-from essay_writer.essay_cites import essay_cite_bounds
+from essay_writer.citation_limits import apply_body_cites, carry_subject_gap
 from essay_writer.harvard_4a import harvard_4a_line, harvard_4a_parts, in_text_uses_et_al
+from essay_writer.min_sources import cap_for_words, rate_for_words
 from essay_writer.paths import essay_dir
-from essay_writer.source_floor import cap_for_words, rate_for_words
 from essay_writer.sources import (
     author_text,
     distinct_works,
@@ -44,6 +43,7 @@ from essay_writer.sources import (
     title_text,
     year_text,
 )
+from essay_writer.sources_cited import essay_cite_bounds
 from essay_writer.specialists.writer import first_draft_unreadable
 from essay_writer.textutil import word_band_from_brief_text
 from essay_writer.word import document_title

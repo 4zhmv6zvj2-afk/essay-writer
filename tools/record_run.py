@@ -27,11 +27,11 @@ _SRC = _ROOT / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from essay_writer.build_office import stage_launch  # noqa: E402
-from essay_writer.canon import file_sha256  # noqa: E402
 from essay_writer.cite_open import open_for_citation  # noqa: E402
+from essay_writer.fingerprint import file_sha256  # noqa: E402
 from essay_writer.first_run_host import attach_build_mcp  # noqa: E402
 from essay_writer.setup import essay_setup  # noqa: E402
+from essay_writer.stage_command import stage_launch  # noqa: E402
 from essay_writer.writing_basics import STAGE_ORDER  # noqa: E402
 
 BRIEFS = (
@@ -98,7 +98,7 @@ _XML_ENCODING = {
     "utf-32-be-bom": "UTF-32BE",
 }
 _ROTATION_SUFFIX = " must be rotated"
-_TOOLS = _SRC / "essay_writer" / "prompts" / "front_office" / "tools.json"
+_TOOLS = _SRC / "essay_writer" / "prompts" / "chat" / "tools.json"
 _STAGE_PROMPT = (
     "Use the essay-writer tools for stage {stage} only. "
     "The assignment brief is loose/brief.md. "

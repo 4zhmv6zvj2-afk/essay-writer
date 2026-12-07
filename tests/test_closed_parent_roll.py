@@ -80,7 +80,7 @@ def test_ac1_closed_parent_child_is_open_with_no_writing_saved(workspace):
     _plant_closed_parent()
     parent_before = _pointer_path(MODULE, 2).read_bytes()
     opened = _confirm(PARENT)
-    assert opened["sequence_id"] == CHILD
+    assert opened["version_id"] == CHILD
     assert opened["parent"] == PARENT
     assert opened["wrote"] is True
     assert opened["stored"] is True
@@ -113,7 +113,7 @@ def test_ac2_stage1_draft_succeeds_on_closed_parent_child(workspace):
     """AC2: essay.stage stage 1 draft is accepted on that child."""
     _plant_closed_parent()
     opened = _confirm(PARENT)
-    assert opened["sequence_id"] == CHILD
+    assert opened["version_id"] == CHILD
     assert load_pointer(CHILD)["closed"] is False
     assert load_pointer(CHILD)["saved"] == []
 
@@ -136,14 +136,14 @@ def test_ac2_stage1_draft_succeeds_on_closed_parent_child(workspace):
 def test_ac3_open_parent_roll_forward_still_works(workspace):
     """AC3: an open parent rolls forward onto stage 1 and still copies research."""
     first = _confirm()
-    assert first["sequence_id"] == f"{MODULE}-1"
+    assert first["version_id"] == f"{MODULE}-1"
     state_path = sequence_dir(MODULE, 1) / "state.json"
     state = json.loads(state_path.read_text(encoding="utf-8"))
     state["research"]["summary"] = {"topic": "ports"}
     state_path.write_text(json.dumps(state), encoding="utf-8")
 
     second = _confirm()
-    assert second["sequence_id"] == f"{MODULE}-2"
+    assert second["version_id"] == f"{MODULE}-2"
     assert second["parent"] == f"{MODULE}-1"
     assert second["wrote"] is True
     copied = json.loads((sequence_dir(MODULE, 2) / "state.json").read_text(encoding="utf-8"))
@@ -171,7 +171,7 @@ def test_ac3_open_parent_roll_forward_still_works(workspace):
     _write_pointer(MODULE, 2, progress)
     parent_before = _pointer_path(MODULE, 2).read_bytes()
     third = _confirm(f"{MODULE}-2")
-    assert third["sequence_id"] == f"{MODULE}-3"
+    assert third["version_id"] == f"{MODULE}-3"
     assert third["parent"] == f"{MODULE}-2"
     assert third["wrote"] is True
     kept = load_pointer(f"{MODULE}-3")

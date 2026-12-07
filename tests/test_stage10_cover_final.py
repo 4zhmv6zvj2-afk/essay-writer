@@ -136,7 +136,7 @@ def _kick(parent: str | None = None) -> str:
         },
     )
     assert opened["ok"] is True, opened
-    return opened["sequence_id"]
+    return opened["version_id"]
 
 
 def _pack(seq: str) -> dict:

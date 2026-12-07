@@ -20,11 +20,11 @@ from essay_writer.debug_log import (
     essay_debug_wipe,
     ml_events_path,
 )
-from essay_writer.doors import DOORS
 from essay_writer.ml_events import events_enabled, note_events
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.setup import essay_setup
 from essay_writer.shells import cursor_shell, front_office, front_office_call
+from essay_writer.tools import DOORS
 from essay_writer.word import essay_pack_render_word
 
 REPO = Path(__file__).resolve().parents[1]
@@ -267,10 +267,10 @@ def test_stage10_paths_name_the_file_not_its_bytes(workspace, monkeypatch):
 def test_cursor_and_build_share_one_stream(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     sequence = open_sequence()
-    from essay_writer.cursor_office import start_stage_mid
+    from essay_writer.stage_start import start_stage_mid
 
     monkeypatch.setattr(
-        "essay_writer.cursor_office.spawn_agent",
+        "essay_writer.stage_start.spawn_agent",
         lambda command: {
             "started": True,
             "reason": "",
@@ -297,7 +297,7 @@ def test_cursor_and_build_share_one_stream(workspace, monkeypatch):
 
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: "grok_build")
     monkeypatch.setattr(
-        "essay_writer.build_office.spawn_grok",
+        "essay_writer.stage_command.spawn_grok",
         lambda command: {
             "started": True,
             "reason": "",
@@ -310,8 +310,8 @@ def test_cursor_and_build_share_one_stream(workspace, monkeypatch):
     assert built["shell"] == "grok"
     rows = _events(workspace, sequence)
     assert any(row.get("shell") == "Build" and row.get("shell_event") == "start" for row in rows)
-    build_src = (REPO / "src" / "essay_writer" / "build_office.py").read_text(encoding="utf-8")
-    cursor_src = (REPO / "src" / "essay_writer" / "cursor_office.py").read_text(encoding="utf-8")
+    build_src = (REPO / "src" / "essay_writer" / "stage_command.py").read_text(encoding="utf-8")
+    cursor_src = (REPO / "src" / "essay_writer" / "stage_start.py").read_text(encoding="utf-8")
     assert "ml-events.jsonl" not in build_src
     assert "ml-events.jsonl" not in cursor_src
     assert "ml_events" not in build_src

@@ -91,7 +91,7 @@ def _open(module: str) -> str:
     assert draft["ok"] is True, draft
     opened = essay_sequence_new(module, "save")
     assert opened["ok"] is True, opened
-    return opened["sequence_id"]
+    return opened["version_id"]
 
 
 def _write_brief(module: str, text: str) -> None:

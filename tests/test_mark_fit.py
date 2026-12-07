@@ -11,7 +11,7 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-from essay_writer.mark_fit import (
+from essay_writer.mark_scheme_fit import (
     mark_fit_notes,
     missing_weighted_sections,
     unweighted_headings,
@@ -129,7 +129,7 @@ def test_ac5_an_unweighted_heading_is_named_and_diary_stays_diary(workspace):
 
 def test_ac6_the_reviewer_prompt_names_weighted_gaps_and_invents_no_band():
     """AC6. The reviewer may name a weighted gap. It invents no band or weight."""
-    from essay_writer.specialists.eqr import REVIEW_PROMPT
+    from essay_writer.specialists.reviewer import REVIEW_PROMPT
     from essay_writer.stage_llm import stage_settings
 
     assert "may name a weighted section the draft does not carry" in REVIEW_PROMPT
@@ -141,7 +141,7 @@ def test_ac6_the_reviewer_prompt_names_weighted_gaps_and_invents_no_band():
 
 def test_ac7_a_named_supply_chain_is_required_by_the_brief(workspace):
     """AC7. The brief's chain list is read, and a generic draft gets one note."""
-    from essay_writer.mark_fit import chain_allow_list, generic_chain_note
+    from essay_writer.mark_scheme_fit import chain_allow_list, generic_chain_note
 
     names = chain_allow_list(BRIEF)
     assert names[:3] == ["Inditex", "Zara", "Toyota"]
@@ -185,7 +185,7 @@ SPECIALIST_SOURCES = [
 
 def test_ac8_a_specialist_source_class_is_read_and_flagged_softly(workspace):
     """AC8. The brief's source class is read; a generic source set gets one note."""
-    from essay_writer.mark_fit import specialist_source_classes, specialist_source_note
+    from essay_writer.mark_scheme_fit import specialist_source_classes, specialist_source_note
 
     assert specialist_source_classes(BRIEF) == [
         "Statista",
@@ -269,7 +269,7 @@ def test_ac10_target_a_one_rewrite_lifts_the_missing_weighted_sections(workspace
 
 def test_ac11_target_b_review_then_rewrite_clears_eighty_percent(workspace):
     """AC11 (Target B). The start notes are named, one rewrite clears them, strong stays clean."""
-    from essay_writer.specialists.eqr import REVIEW_PROMPT
+    from essay_writer.specialists.reviewer import REVIEW_PROMPT
     from essay_writer.specialists.writer import lift_missing_sections
 
     seq = _plant(workspace)
@@ -309,7 +309,7 @@ def _okavango_sections(name: str) -> list[dict[str, str]]:
 
 def test_ac12_target_c_named_case_generalises_to_a_second_fixture(workspace):
     """AC12 (Target C). A non-MAR named case is read, and a generic draft is noted softly."""
-    from essay_writer.mark_fit import generic_case_note, named_case_kind
+    from essay_writer.mark_scheme_fit import generic_case_note, named_case_kind
 
     assert named_case_kind(OKAVANGO_BRIEF) == "case"
     assert named_case_kind(BRIEF) is None
@@ -461,7 +461,7 @@ def test_highest_band_is_never_a_section_weight(workspace):
     import inspect
 
     from essay_writer.assignment_gate import read_assignment
-    from essay_writer.mark_fit import assignment_weight_text
+    from essay_writer.mark_scheme_fit import assignment_weight_text
 
     seq = _plant(
         workspace,
@@ -492,7 +492,7 @@ def test_highest_band_is_never_a_section_weight(workspace):
 
 def test_chain_case_and_source_notes_stay_notes(workspace):
     """The chain, named-case, and specialist-source notes stay notes."""
-    from essay_writer.mark_fit import generic_case_note
+    from essay_writer.mark_scheme_fit import generic_case_note
 
     seq = _plant(workspace)
     notes = mark_fit_notes(seq, _sections("weak"), GENERIC_SOURCES)

@@ -28,11 +28,7 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer import build_office, cursor_office, textutil
-from essay_writer.build_office import opened_word_gate as build_opened
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.cursor_office import opened_word_gate as cursor_opened
+from essay_writer import stage_command, stage_start, textutil
 from essay_writer.debug_log import debug_log_path, log_word_step, ml_events_path
 from essay_writer.first_run import main as first_run_main
 from essay_writer.gates import essay_gates
@@ -41,8 +37,12 @@ from essay_writer.ml_events import handoff_outcome, handoff_refuse_reason
 from essay_writer.paths import essay_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.server import HANDLERS
-from essay_writer.specialists.eqr import opened_word_gate, read_submit_word
+from essay_writer.specialists.reviewer import opened_word_gate, read_submit_word
 from essay_writer.specialists.writer import document_word_band
+from essay_writer.stage_command import opened_word_gate as build_opened
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import opened_word_gate as cursor_opened
 from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word_references import cite_reference_gaps
@@ -387,8 +387,8 @@ def test_ac5_build_covered_cursor_and_grok_build(workspace):
     _pin_cut_surface_hashes()
     assert "opened_word_gate as _gate" in inspect.getsource(cursor_opened)
     assert "opened_word_gate as _gate" in inspect.getsource(build_opened)
-    cursor_src = Path(cursor_office.__file__).read_text(encoding="utf-8")
-    build_src = Path(build_office.__file__).read_text(encoding="utf-8")
+    cursor_src = Path(stage_start.__file__).read_text(encoding="utf-8")
+    build_src = Path(stage_command.__file__).read_text(encoding="utf-8")
     for name in ("def citation_tokens", "def write_stage10", "def note_cli_handoff"):
         assert name not in cursor_src
         assert name not in build_src

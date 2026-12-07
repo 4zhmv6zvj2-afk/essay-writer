@@ -195,7 +195,7 @@ def same_idea(sentence: str, excerpt: str, topic: str = "") -> bool:
 
 
 def _prior_body(essay_id: str, stage: str) -> str:
-    from essay_writer.stage_note import _note_look
+    from essay_writer.stage_notes import _note_look
 
     if stage in _BODY_ORDER:
         earlier = _BODY_ORDER[: _BODY_ORDER.index(stage)]
@@ -210,7 +210,7 @@ def _prior_body(essay_id: str, stage: str) -> str:
 
 
 def _sources(essay_id: str) -> list[dict[str, Any]]:
-    from essay_writer.citation_list import usable_sources
+    from essay_writer.saved_sources import usable_sources
 
     listed = usable_sources(essay_id)
     if listed is not None:
@@ -381,7 +381,7 @@ def apply_body_cites(
     incoming = text if isinstance(text, str) else ""
     if stage not in _ACTIVE:
         return _passthrough(incoming, edited)
-    from essay_writer.citation_list import use_stored_short_form
+    from essay_writer.saved_sources import use_stored_short_form
 
     incoming = use_stored_short_form(essay_id, incoming)
     answers_text = answers if isinstance(answers, str) else ""

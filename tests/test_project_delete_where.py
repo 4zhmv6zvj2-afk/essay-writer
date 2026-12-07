@@ -9,7 +9,6 @@ from pathlib import Path
 from helpers import picked
 from test_projects import MODULE, _confirm_new
 
-from essay_writer.doors import DOORS
 from essay_writer.paths import (
     essay_dir,
     kb1_module_dir,
@@ -24,6 +23,7 @@ from essay_writer.projects import (
 )
 from essay_writer.server import HANDLERS, INSTRUCTIONS, call_local
 from essay_writer.shells import cursor_shell, front_office
+from essay_writer.tools import DOORS
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -42,7 +42,7 @@ def _file(folder: Path, name: str, payload: bytes = b"handed-copy") -> Path:
 
 
 def _seed() -> None:
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-1"
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
     upload = uploads_dir(MODULE) / "paper.md"
     upload.parent.mkdir(parents=True, exist_ok=True)
     upload.write_text("keep until confirm\n", encoding="utf-8")
@@ -62,7 +62,7 @@ def test_workspace_only_still_waits_and_leaves_computer_copies(workspace):
     assert draft["deleted_local"] is False
     assert draft["where"] == "grokbot"
     assert draft["where_label"] == "Essay workspace only"
-    assert draft["sequences"] == [f"{MODULE}-1"]
+    assert draft["versions"] == [f"{MODULE}-1"]
     assert any(item["path"] == "paper.md" for item in draft["uploads"])
     assert any(item["path"] == "brief.md" for item in draft["brief"])
     assert any(item["path"] == "paper.md" for item in draft["kb1"])
@@ -143,7 +143,7 @@ def test_local_draft_lists_paths_and_confirm_removes_only_those_files(workspace)
     assert draft["stored"] is False
     assert draft["where"] == "local"
     assert draft["where_label"] == "Copies on your computer only"
-    assert draft["sequences"] == []
+    assert draft["versions"] == []
     assert [item["path"] for item in draft["local"]] == [str(copy), str(zipped)]
     assert draft["targets"] == [f"your computer: {copy}", f"your computer: {zipped}"]
     assert LOCAL_REMOVAL_SENTENCE in draft["next"]

@@ -13,5 +13,5 @@ def seat_reading(seat: str) -> str:
     instructions.
     """
     if seat == "write":
-        return raw("seats/write.md")
+        return raw("writer/write.md")
     return ""

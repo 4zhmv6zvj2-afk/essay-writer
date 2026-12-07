@@ -15,19 +15,19 @@ from helpers import (
 )
 
 from essay_writer import stage_run
-from essay_writer.build_office import stage_launch
-from essay_writer.doors import DOORS
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import INSTRUCTIONS, build_review_server, build_server
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK, cached_approved_look
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import STAGE_ORDER, brief_genre, stage_settings, stage_title
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import _commit_pointer, load_pointer
+from essay_writer.tools import DOORS
 from essay_writer.writing_basics import CHECKLISTS, basics_lines
 
-REVISIT_DOOR = prompt_text("front_office/chat.md", "revisit_door")
-DOOR_WALK = prompt_text("front_office/chat.md", "door_walk")
+REVISIT_DOOR = prompt_text("chat/chat.md", "revisit_door")
+DOOR_WALK = prompt_text("chat/chat.md", "door_walk")
 
 REPO_DOCS = Path(__file__).resolve().parents[1]
 
@@ -544,7 +544,7 @@ def test_workflow_records_tracking_notes_for_both_shells():
     assert "switched on" in bot.casefold()
     assert "not switched on" not in bot.casefold()
     assert "tracking/" not in bot
-    dig = (REPO_DOCS / "src" / "essay_writer" / "dig.py").read_text(encoding="utf-8")
+    dig = (REPO_DOCS / "src" / "essay_writer" / "search.py").read_text(encoding="utf-8")
     assert "ESSAY_WRITER_CONSENSUS" in dig
     root = REPO_DOCS / "src" / "essay_writer"
     found: dict[str, list[str]] = {}

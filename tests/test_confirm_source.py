@@ -1,13 +1,13 @@
-"""Confirm text has one editable source: prompts/front_office/confirm.md."""
+"""Confirm text has one editable source: prompts/chat/confirm.md."""
 
 from __future__ import annotations
 
 from essay_writer.prompt_loader import raw, render_tokens, sections
 
-CONFIRM = sections("front_office/confirm.md")
-BRIEFING = raw("front_office/briefing.md")
-TOOLS = raw("front_office/tools.md")
-DOORS = raw("front_office/tools.json")
+CONFIRM = sections("chat/confirm.md")
+BRIEFING = raw("chat/briefing.md")
+TOOLS = raw("chat/tools.md")
+DOORS = raw("chat/tools.json")
 
 
 def test_confirm_values_are_not_duplicated() -> None:

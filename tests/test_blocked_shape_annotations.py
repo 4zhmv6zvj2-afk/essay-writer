@@ -10,8 +10,7 @@ import inspect
 from docx import Document
 from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, write_upload
 
-from essay_writer.build_office import stage_launch, write_stage_deliverables
-from essay_writer.cursor_office import cursor_stage_launch
+from essay_writer.essay_draft import ship_4a, write_annotation_docx
 from essay_writer.harvard_4a import (
     ANNOTATION_SENTENCES,
     FOUR_A_FORMAT,
@@ -20,11 +19,12 @@ from essay_writer.harvard_4a import (
     harvard_4a_parts,
 )
 from essay_writer.research import essay_research_summary
-from essay_writer.research_packs import ship_4a, write_annotation_docx
 from essay_writer.server import HANDLERS
 from essay_writer.shells import cursor_shell, front_office
 from essay_writer.specialists import researcher
+from essay_writer.stage_command import stage_launch, write_stage_deliverables
 from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.student_voice import (
     annotation_prose,
     prose_for_surface,
@@ -223,5 +223,5 @@ def test_ac4_build_covered_shared_annotation_path():
     assert researcher.ship_4a is ship_4a
     assert "write_annotation_docx" in inspect.getsource(ship_4a)
     assert "deliver_saved_sources" in inspect.getsource(write_stage_deliverables)
-    assert write_annotation_docx.__module__ == "essay_writer.research_packs"
-    assert ship_4a.__module__ == "essay_writer.research_packs"
+    assert write_annotation_docx.__module__ == "essay_writer.essay_draft"
+    assert ship_4a.__module__ == "essay_writer.essay_draft"

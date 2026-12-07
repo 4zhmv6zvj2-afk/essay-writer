@@ -106,7 +106,7 @@ def test_skill_names_the_student_path():
     assert "installed package version" in text
     assert essay_writer.__version__ not in text
     assert "scripts/verify-essay-writer launch" in text
-    assert "scripts/verify-essay-writer doctor" in text
+    assert "scripts/verify-essay-writer check-setup" in text
     assert "scripts/verify-essay-writer drive-research-gather" in text
     assert "scripts/verify-essay-writer cleanup" in text
     assert HELPER.is_file()
@@ -284,7 +284,7 @@ def test_cleanup_leaves_the_named_evidence():
     skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
     for command in (
         "scripts/verify-essay-writer launch",
-        "scripts/verify-essay-writer doctor",
+        "scripts/verify-essay-writer check-setup",
         "scripts/verify-essay-writer drive-research-gather",
         "scripts/verify-essay-writer cleanup",
     ):

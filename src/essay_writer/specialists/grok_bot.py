@@ -17,7 +17,7 @@ from typing import Any, NamedTuple
 
 from essay_writer import assignment_gate as essay_assignment_gate
 from essay_writer.assignment_gate import assignment_gate, mark_scheme_text
-from essay_writer.confirm import DRAFT, refuse
+from essay_writer.confirm import PREVIEW, refuse
 from essay_writer.durable import replace_text
 from essay_writer.paths import workspace_root
 from essay_writer.prompt_loader import text
@@ -33,7 +33,7 @@ LANGUAGE = (
     "titles, DOIs/URLs, Harvard cites, module ids, tool names, or file names."
 )
 
-CHECKLIST_WALK = text("front_office/chat.md", "checklist_walk")
+CHECKLIST_WALK = text("chat/chat.md", "checklist_walk")
 
 # Delete uses the same Confirm card as a stage save. A typed yes still does not remove.
 
@@ -133,10 +133,10 @@ def delete_confirm_card(
     digest: str,
     summary: str,
     *,
-    sequence: str | None = None,
+    version: str | None = None,
 ) -> dict[str, object]:
     """Delete look, then the same Confirm / Not yet card. A typed yes does not remove."""
-    label = sequence or module
+    label = version or module
     return {
         "deliver": "chat",
         "kind": "confirm",
@@ -161,9 +161,9 @@ def card_next(stage: str, title: str) -> str:
 
 
 # One sentence after the stage 9 save. Citations and the brief's person stay.
-STAGE9_OWN_WORDS = text("front_office/chat.md", "stage9_own_words")
+STAGE9_OWN_WORDS = text("chat/chat.md", "stage9_own_words")
 # The one save that happens by itself. Said when stage 5 opens. No Confirm card.
-STAGE5_SAVE_LINE = text("front_office/chat.md", "stage5_save_line")
+STAGE5_SAVE_LINE = text("chat/chat.md", "stage5_save_line")
 
 
 def saved_next(stage: str, title: str) -> str:
@@ -215,7 +215,7 @@ def wait_next() -> str:
 
 
 # First time the writer path needs EQR before Word. Spoken once per workspace.
-EQR_FIRST_RUN_SPEECH = text("front_office/chat.md", "eqr_first_run_speech")
+EQR_FIRST_RUN_SPEECH = text("chat/chat.md", "eqr_first_run_speech")
 
 
 def _eqr_first_run_marker_path() -> Path | None:
@@ -507,12 +507,12 @@ def maybe_seed_basics_on_draft(
     if stage == "5":
         return text, False, None
     opening = read_basics_opening(essay_id)
-    if minting or confirm_phase != DRAFT or not opening.active:
+    if minting or confirm_phase != PREVIEW or not opening.active:
         return text, False, opening
     lines = opening.lines
     if basics_pass_opens(text, lines) or basics_pass_replaced_wrong(text, lines):
         return text, False, opening
-    from essay_writer.fo_chat_locks import seed_inherited_look
+    from essay_writer.chat_rules import seed_inherited_look
 
     seeded = seed_basics_look(essay_id, seed_inherited_look(essay_id, stage, text), lines)
     return seeded, seeded != text, opening
@@ -686,8 +686,8 @@ def _active_sequence_label(arguments: dict[str, object], body: dict[str, object]
     module = _heading_module(arguments, body)
     candidates: list[object] = [
         arguments.get("essay_id"),
-        arguments.get("sequence"),
-        body.get("sequence_id"),
+        arguments.get("version"),
+        body.get("version_id"),
         body.get("essay_id"),
     ]
     card = body.get("card")
@@ -736,7 +736,7 @@ def attach_standing_heading(
 
 def front_office_stage9(essay_id: str) -> dict[str, object]:
     """Thin stop before the final Word. Read the submit-file pass. Do not mark again."""
-    from essay_writer.specialists.eqr import submit_pass_unlocked
+    from essay_writer.specialists.reviewer import submit_pass_unlocked
 
     report = submit_pass_unlocked(essay_id)
     unlocked = report.get("unlocked") is True

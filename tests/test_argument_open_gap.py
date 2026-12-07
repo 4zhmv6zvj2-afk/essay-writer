@@ -8,10 +8,10 @@ note. No new pass/fail gate.
 
 from pathlib import Path
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.prompt_loader import sections as prompt_sections
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.writing_basics import basics_lines
 
 OPEN_GAP = prompt_sections("craft/voice.md")["open_gap"]

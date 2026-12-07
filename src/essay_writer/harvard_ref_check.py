@@ -145,7 +145,7 @@ def reference_sources(essay_id: str) -> list[dict[str, object]]:
 
     When the citation list has been written, the reviewer reads that list.
     """
-    from essay_writer.citation_list import reviewer_sources
+    from essay_writer.saved_sources import reviewer_sources
 
     listed = reviewer_sources(essay_id)
     if listed is not None:
@@ -214,7 +214,7 @@ def _reason(misses: list[dict[str, str]]) -> str:
 
 
 def _handbook_problem() -> str | None:
-    from essay_writer.handbook import handbook_body
+    from essay_writer.referencing_guide import handbook_body
 
     loaded = handbook_body()
     if loaded is None:

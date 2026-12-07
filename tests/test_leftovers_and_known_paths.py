@@ -20,20 +20,24 @@ from helpers import (
 
 from essay_writer.brief_checks import SAFE_DEFAULT, decorative_citations, section_budgets
 from essay_writer.cite_open import open_for_citation, pdf_from_source
-from essay_writer.dig import consensus_search, essay_dig, unpaywall_lookup
-from essay_writer.doors import DOORS
+from essay_writer.copy import essay_shelf_get, essay_shelf_put
 from essay_writer.downloads import fetch_url
-from essay_writer.free_alt import essay_download_leftovers
+from essay_writer.essay_draft import (
+    _pdf_path,
+    _review_body,
+    open_critical_markdown,
+    write_annotation_docx,
+)
+from essay_writer.free_copies import essay_download_leftovers
 from essay_writer.gates import essay_gates
-from essay_writer.handbook import read_handbook
 from essay_writer.intake import essay_intake, essay_unassigned_collect
-from essay_writer.invent import read_gathered_text
 from essay_writer.known_paths import (
     RepoSaveRefused,
     repo_root,
     repo_save_refused,
     research_file,
 )
+from essay_writer.not_in_sources import read_gathered_text
 from essay_writer.pdf_year import citation_year
 from essay_writer.programme import referencing_record
 from essay_writer.projects import (
@@ -41,20 +45,16 @@ from essay_writer.projects import (
     essay_project_unarchive,
     essay_sequence_new,
 )
+from essay_writer.referencing_guide import read_handbook
 from essay_writer.research import essay_research_full, essay_research_summary
-from essay_writer.research_packs import (
-    _pdf_path,
-    _review_body,
-    open_critical_markdown,
-    write_annotation_docx,
-)
 from essay_writer.revise import essay_revise
+from essay_writer.search import consensus_search, essay_dig, unpaywall_lookup
 from essay_writer.server import HANDLERS
 from essay_writer.setup import essay_setup
-from essay_writer.shelf import essay_shelf_get, essay_shelf_put
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
 from essay_writer.student_voice import QUOTATION_HOUSE_POLICY, prose_for_surface
+from essay_writer.tools import DOORS
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word, write_docx
 
@@ -146,8 +146,8 @@ def test_leftover_door_fetches_stored_addresses_only(workspace, monkeypatch):
         calls["fetch"].append(address)
         return 200, "application/pdf", PDF
 
-    monkeypatch.setattr("essay_writer.dig.unpaywall_lookup", explode)
-    monkeypatch.setattr("essay_writer.dig.consensus_search", explode)
+    monkeypatch.setattr("essay_writer.search.unpaywall_lookup", explode)
+    monkeypatch.setattr("essay_writer.search.consensus_search", explode)
     monkeypatch.setattr("essay_writer.resolvers.unpaywall_lookup", explode)
     monkeypatch.setattr("essay_writer.downloads.fetch_url", fetch)
 
@@ -419,7 +419,7 @@ def test_endnote_and_csl_come_from_the_handbook_file(tmp_path, monkeypatch):
     named = read_handbook(book)
     assert named["endnote"] == "Example Style"
     assert named["csl"] == str(csl.resolve())
-    monkeypatch.setattr("essay_writer.handbook.handbook_path", lambda: book)
+    monkeypatch.setattr("essay_writer.referencing_guide.handbook_path", lambda: book)
     assert referencing_record()["csl"] == str(csl.resolve())
     assert referencing_record()["endnote"] == "Example Style"
 

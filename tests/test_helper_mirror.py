@@ -9,12 +9,12 @@ import importlib.util
 import inspect
 from pathlib import Path
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.doors import DOORS
 from essay_writer.prompt_content import CRAFT_BY_STAGE, SHARED_STAGE_LINES
 from essay_writer.prompt_loader import bullets, sections
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.tools import DOORS
 from essay_writer.writing_basics import CHECKLISTS
 
 REPO = Path(__file__).resolve().parents[1]
@@ -114,7 +114,7 @@ def test_case_2():
     assert voice["content_check"] in stage_settings("5")["rules"]
     assert voice["phrasebank_pointer"] in stage_settings("5")["rules"]
     assert voice["edit_recheck"] in stage_settings("8")["rules"]
-    read_list = sections("front_office/chat.md")["stage6_read_list"]
+    read_list = sections("chat/chat.md")["stage6_read_list"]
     assert read_list.startswith("Read the draft and edit it yourself.")
     assert "show the short read list once, then stop" in stage_settings("6")["rules"]
     for stage, lines in CHECKLISTS.items():

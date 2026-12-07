@@ -10,10 +10,6 @@ Cursor and Grok Build call the same function. Build covered.
 from docx import Document
 from helpers import open_sequence, source, write_upload
 
-from essay_writer.build_office import rewrite_vs_opened_word as build_gate
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.cursor_office import rewrite_vs_opened_word as cursor_gate
 from essay_writer.diary import section_plan_for
 from essay_writer.gates import essay_gates
 from essay_writer.paths import essay_dir, work_dir
@@ -21,6 +17,10 @@ from essay_writer.review import essay_review
 from essay_writer.rewrite_baseline import BUILD_COVERED_LINE, rewrite_vs_opened_word
 from essay_writer.specialists.grok_bot import confirm_gate
 from essay_writer.specialists.writer import document_word_band
+from essay_writer.stage_command import rewrite_vs_opened_word as build_gate
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_start import cursor_stage_launch
+from essay_writer.stage_start import rewrite_vs_opened_word as cursor_gate
 from essay_writer.validate import essay_pack_validate
 
 STUDY = "MOD1008AA"

@@ -13,9 +13,9 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.originals import essay_originals
+from essay_writer.copy import essay_shelf_get, essay_shelf_put
+from essay_writer.files import essay_originals
 from essay_writer.research import essay_research_summary
-from essay_writer.shelf import essay_shelf_get, essay_shelf_put
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
 

@@ -14,16 +14,16 @@ import json
 
 from helpers import open_sequence, plant_renderable_pack
 
-from essay_writer.build_office import stage_launch
 from essay_writer.confirm import save_draft
-from essay_writer.cursor_office import cursor_stage_launch, stage_host_launch
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
 from essay_writer.server import HANDLERS
 from essay_writer.setup import SHELL_CURSOR, SHELL_GROK_BUILD
 from essay_writer.shells import cursor_shell, front_office, mount_handler
 from essay_writer.specialists.grok_bot import basics_pass_lines
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch, stage_host_launch
 from essay_writer.stage_state import TOOL, load_pointer
 from essay_writer.writing_basics import STAGE_ORDER
 
@@ -299,7 +299,7 @@ def test_new_sequence_returns_the_minted_stage1_card(workspace, monkeypatch):
     assert opened["ok"] is True, opened
     assert calls == [
         {
-            "essay_id": opened["sequence_id"],
+            "essay_id": opened["version_id"],
             "stage": "1",
             "minting": True,
         }
@@ -307,11 +307,11 @@ def test_new_sequence_returns_the_minted_stage1_card(workspace, monkeypatch):
     card = opened["card"]
     assert card["kind"] == "confirm"
     assert card["stage"] == "1"
-    assert card["essay_id"] == opened["sequence_id"]
+    assert card["essay_id"] == opened["version_id"]
     assert opened["previewFingerprint"] == "ab" * 32
     assert opened["cardAction"] == "save"
     assert opened["next"] == "Open the Confirm card for Stage 1."
-    pointer = load_pointer(opened["sequence_id"])
+    pointer = load_pointer(opened["version_id"])
     assert pointer["current"] == "1"
     assert pointer["saved"] == []
     assert pointer["waiting_stage"] is None

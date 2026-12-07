@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from essay_writer.confirm import (
-    CONFIRM,
-    DRAFT,
+    PREVIEW,
+    SAVE,
     confirm_ready,
     now,
     phase_refusal,
@@ -51,7 +51,7 @@ def essay_revise(
             "revise",
             "Nothing is confirmed yet. Confirm research, or Word, before revise.",
         )
-    from essay_writer.citation_list import (
+    from essay_writer.saved_sources import (
         list_written,
         load_citation_list,
         writer_sources_lines,
@@ -87,7 +87,7 @@ def essay_revise(
     note = message.strip()
     # A revision note can carry the ask for shorter citations. The limit is
     # kept on the sequence, and a proposed draft is cut to it here.
-    from essay_writer.short_cites import apply_short_cite_request, shorten_sections
+    from essay_writer.shorter_citations import apply_short_cite_request, shorten_sections
 
     short_report = apply_short_cite_request(essay_id, note, answers=note)
     note = short_report["text"]
@@ -135,7 +135,7 @@ def essay_revise(
     _quiet_revise(essay_id, body)
     _attach_short_report(body, short_report)
     _attach_cite_report(body, cite_report)
-    if step == DRAFT:
+    if step == PREVIEW:
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
         if body.get("quiet") is not True:
             from essay_writer.build_status import begin_mid_build
@@ -145,7 +145,7 @@ def essay_revise(
         return body
     ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["step"] = CONFIRM
+        ready["step"] = SAVE
         ready["word_rewritten"] = False
         return ready
     state = load_state(essay_id)
@@ -182,8 +182,8 @@ def _attach_short_report(body: dict[str, object], report: dict[str, object] | No
     cut = raw_cut if isinstance(raw_cut, list) else []
     if report.get("applied") is not True and not cut and report.get("asked") is not True:
         return
-    from essay_writer.cite_fit import in_line
-    from essay_writer.short_cites import short_line
+    from essay_writer.citation_limits import in_line
+    from essay_writer.shorter_citations import short_line
 
     body["cite_short"] = {"limit": limit, "cut": len(cut)}
     body["cite_short_line"] = short_line(limit)
@@ -202,7 +202,7 @@ def _attach_cite_report(body: dict[str, object], report: dict[str, object] | Non
     gap = report.get("gap")
     if isinstance(gap, str) and gap.strip():
         body["cite_gap"] = gap
-    from essay_writer.cite_fit import speak_cite_ask
+    from essay_writer.citation_limits import speak_cite_ask
 
     speak_cite_ask(body)
 

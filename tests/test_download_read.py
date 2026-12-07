@@ -10,16 +10,16 @@ from docx import Document
 from helpers import ESSAY, confirm_download_words, open_sequence, picked
 
 from essay_writer.downloads import run_downloads
-from essay_writer.first_run import copy_deliverable_to_mac
-from essay_writer.pdf_read import PART_LIMIT, chop_pdf, readable_pdf
-from essay_writer.pdf_year import apply_citation_year, citation_year
-from essay_writer.quarantine import clear_mac_quarantine
-from essay_writer.research_packs import (
+from essay_writer.essay_draft import (
     open_critical_markdown,
     reconcile_before_4b,
     ship_4a,
     ship_4b,
 )
+from essay_writer.first_run import copy_deliverable_to_mac
+from essay_writer.pdf_read import PART_LIMIT, chop_pdf, readable_pdf
+from essay_writer.pdf_year import apply_citation_year, citation_year
+from essay_writer.quarantine import clear_mac_quarantine
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.stage_llm import HOUSE_MODEL, stage_settings
 from essay_writer.stage_run import essay_stage

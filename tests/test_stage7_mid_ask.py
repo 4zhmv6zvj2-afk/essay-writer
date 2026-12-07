@@ -93,8 +93,8 @@ def _ask_stage7(seq: str) -> dict:
 def test_the_stage7_ask_is_the_next_when_a_step_starts(case_id, workspace, monkeypatch):
     """essay-confirm-d1: The finished stage 7 ask names all fine, not only the wait."""
     assert case_id == "essay-confirm-d1"
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", _started)
-    monkeypatch.setattr("essay_writer.build_office.spawn_grok", _started)
+    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _started)
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
 
     seq = open_sequence()
     asked = _ask_stage7(seq)
@@ -185,8 +185,8 @@ def test_the_stage7_ask_is_the_next_when_a_step_starts(case_id, workspace, monke
 def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
     """essay-confirm-d2: Skip is refused, all fine opens Confirm, the neighbours hold."""
     assert case_id == "essay-confirm-d2"
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", _started)
-    monkeypatch.setattr("essay_writer.build_office.spawn_grok", _started)
+    monkeypatch.setattr("essay_writer.stage_start.spawn_agent", _started)
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
 
     seq = open_sequence()
     asked = _ask_stage7(seq)

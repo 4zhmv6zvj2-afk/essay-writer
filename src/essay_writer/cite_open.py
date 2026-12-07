@@ -567,8 +567,8 @@ def _surnames(author: str) -> set[str]:
 
 def _opened_year_rows(essay_id: str) -> list[tuple[set[str], str]]:
     """Publication year on each opened PDF's own cite line."""
+    from essay_writer.essay_draft import bibliography_sources
     from essay_writer.pdf_year import citation_year
-    from essay_writer.research_packs import bibliography_sources
 
     rows: list[tuple[set[str], str]] = []
     for source in bibliography_sources(essay_id):

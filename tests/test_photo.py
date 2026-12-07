@@ -9,14 +9,14 @@ import pytest
 from helpers import ESSAY, TOPIC, open_sequence, source
 from mcp.server.mcpserver.utilities.types import Image
 
-from essay_writer.build_office import photo_vision
+from essay_writer.files import essay_originals
 from essay_writer.intake import essay_intake
-from essay_writer.invent import read_gathered_text
-from essay_writer.originals import essay_originals
+from essay_writer.not_in_sources import read_gathered_text
 from essay_writer.paths import uploads_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.server import intake_with_image
 from essay_writer.server import main as server_main
+from essay_writer.stage_command import photo_vision
 from essay_writer.vision import PHOTO_PROMPT, SOURCE, prepare_photo
 
 WORDS = (

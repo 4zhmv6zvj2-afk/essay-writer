@@ -7,15 +7,15 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-import essay_writer.citation_list as citation_list
-import essay_writer.essay_cites as essay_cites
 import essay_writer.late_chain as late_chain
+import essay_writer.saved_sources as citation_list
+import essay_writer.sources_cited as essay_cites
 import essay_writer.textutil as textutil
 import essay_writer.word_references as word_references
-from essay_writer.citation_list import load_citation_list, stored_reference_lines
-from essay_writer.essay_cites import cited_source_ids
+from essay_writer.essay_draft import ship_4b
 from essay_writer.late_chain import _draft_reference_lines
-from essay_writer.research_packs import ship_4b
+from essay_writer.saved_sources import load_citation_list, stored_reference_lines
+from essay_writer.sources_cited import cited_source_ids
 from essay_writer.word_references import cite_reference_gaps, stage10_reference_block
 
 NOTE = "The opened file states the limit, and the year is the one stored on the list."

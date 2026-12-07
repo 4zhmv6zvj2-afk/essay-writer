@@ -25,7 +25,6 @@ from typing import Any
 
 from essay_writer import first_run_host, first_run_mac
 from essay_writer import paths as essay_paths
-from essay_writer.build_office import RESIDUALS
 from essay_writer.first_run_common import (
     Enable,
     PipRunner,
@@ -36,6 +35,7 @@ from essay_writer.first_run_common import (
     package_root,
     prompt_path,
 )
+from essay_writer.stage_command import RESIDUALS
 
 INSTALL_DIRNAME = "essay-writer-install"
 RUNTIME_REQUIREMENTS = "requirements-runtime.txt"

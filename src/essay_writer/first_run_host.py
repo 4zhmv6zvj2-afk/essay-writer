@@ -15,9 +15,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from essay_writer.build_office import RESIDUALS
 from essay_writer.durable import replace_text
 from essay_writer.first_run_common import Enable, package_root
+from essay_writer.stage_command import RESIDUALS
 
 MCP_RESIDUAL = (
     "Wrote the Cursor Custom MCP entry in mcp.json and enabled it with "

@@ -25,21 +25,21 @@ from helpers import (
 )
 
 import essay_writer.shells as shells
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.dig import (
+from essay_writer.late_chain import FIRST_DRAFT_READY
+from essay_writer.not_in_sources import gather_source
+from essay_writer.paths import essay_dir, module_code, work_dir
+from essay_writer.research import essay_research_summary
+from essay_writer.search import (
     _provided_details,
     _save_lookup_abstracts,
     essay_dig,
 )
-from essay_writer.invent import gather_source
-from essay_writer.late_chain import FIRST_DRAFT_READY
-from essay_writer.paths import essay_dir, module_code, work_dir
-from essay_writer.research import essay_research_summary
 from essay_writer.shells import cursor_shell
 from essay_writer.specialists import researcher
-from essay_writer.stage_note import _note_look
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.textutil import count_words, word_band_from_brief_text
 
 REPO = Path(__file__).resolve().parents[1]
@@ -139,7 +139,7 @@ def _install_lookup(monkeypatch) -> None:
     def paywall(url):
         return 402, "text/html", b"<html><body>paywall</body></html>"
 
-    monkeypatch.setattr("essay_writer.dig._get_json", fake)
+    monkeypatch.setattr("essay_writer.search._get_json", fake)
     monkeypatch.setattr("essay_writer.downloads.fetch_url", paywall)
 
 
@@ -446,7 +446,7 @@ def test_public_wording_on_the_added_save_text():
 
     The scan uses opaque ids. A match reports the id, not the hashed phrase.
     """
-    from essay_writer.dig import (
+    from essay_writer.search import (
         _abstract_text,
         _printed_name_year,
         _save_lookup_abstracts,

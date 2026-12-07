@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from essay_writer.stage_next import (
+from essay_writer.next_step import (
     confirm_in_speech,
     may_speak_confirm,
     mid_run_wait_next,
@@ -76,6 +76,6 @@ def shape_student_reply(
             if not allow_confirm and confirm_in_speech(value):
                 continue
             body[key] = sanitize_progress_line(value, allow_confirm=allow_confirm, stage=stage)
-    from essay_writer.encourage import append_encourage_speech
+    from essay_writer.follow_up import append_encourage_speech
 
     return append_encourage_speech(body)

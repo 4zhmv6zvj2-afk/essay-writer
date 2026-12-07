@@ -15,7 +15,7 @@ def _plant_saved_draft(seq: str, look: str) -> None:
     import json
 
     from essay_writer.paths import work_dir
-    from essay_writer.stage_note import render_tracking
+    from essay_writer.stage_notes import render_tracking
     from essay_writer.stage_state import _note_path, load_pointer
 
     pointer = load_pointer(seq)
@@ -35,7 +35,7 @@ def _open(module: str = ESSAY) -> str:
     essay_sequence_new(module, "preview")
     opened = essay_sequence_new(module, "save")
     assert opened["ok"] is True
-    return opened["sequence_id"]
+    return opened["version_id"]
 
 
 def test_daily_use_does_not_block_and_does_not_invent_a_band(workspace):

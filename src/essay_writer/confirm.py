@@ -23,13 +23,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from essay_writer.canon import digest, dump
+from essay_writer.fingerprint import digest, dump
 from essay_writer.paths import work_dir
 from essay_writer.records import write_json
 from essay_writer.student_voice import speak
 
-DRAFT = "preview"
-CONFIRM = "save"
+PREVIEW = "preview"
+SAVE = "save"
 NO_MATCHING_DRAFT = (
     "This step is not waiting to be saved. Ask me to show it again. "
     "If it changed, ask me to show the new draft before saving."
@@ -82,7 +82,7 @@ def refuse(code: str, reason: str, **extra: Any) -> dict[str, Any]:
 
 
 def phase_refusal(phase: object) -> dict[str, Any] | None:
-    if phase == DRAFT or phase == CONFIRM:
+    if phase == PREVIEW or phase == SAVE:
         return None
     if phase is None:
         return refuse(

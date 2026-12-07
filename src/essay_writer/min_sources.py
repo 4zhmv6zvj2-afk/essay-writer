@@ -173,7 +173,7 @@ def is_gap(record: dict[str, Any]) -> bool:
 
 def countable_upload(essay_id: str, raw: dict[str, Any]) -> dict[str, Any] | None:
     """A student file that would be kept and can be cited. The brief is not one."""
-    from essay_writer.invent import gather_source
+    from essay_writer.not_in_sources import gather_source
 
     if not isinstance(raw, dict):
         return None

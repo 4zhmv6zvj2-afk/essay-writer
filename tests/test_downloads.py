@@ -9,9 +9,9 @@ from pathlib import Path
 from docx import Document
 from helpers import ESSAY, card_digest_for, confirm_download_words, open_sequence
 
-from essay_writer.dig import essay_dig
 from essay_writer.downloads import classify_download, run_downloads
-from essay_writer.invent import gather_sources
+from essay_writer.not_in_sources import gather_sources
+from essay_writer.search import essay_dig
 
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
 HTML = (
@@ -278,7 +278,7 @@ def test_dig_confirm_saves_only_real_pdfs_and_lists_the_html_page(workspace, mon
             return 200, "application/pdf", PDF
         return 200, "text/html", HTML
 
-    monkeypatch.setattr("essay_writer.dig._get_json", fake_json)
+    monkeypatch.setattr("essay_writer.search._get_json", fake_json)
     monkeypatch.setattr("essay_writer.downloads.fetch_url", fake_fetch)
     draft = essay_dig(seq, "zara supply chain", "preview")
     assert draft["wrote"] is False

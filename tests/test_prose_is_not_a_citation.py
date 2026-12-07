@@ -12,7 +12,7 @@ import essay_writer.harvard_4a as harvard_4a
 import essay_writer.harvard_ref_check as harvard_ref_check
 import essay_writer.review as review
 import essay_writer.revise as revise
-import essay_writer.specialists.eqr as eqr
+import essay_writer.specialists.reviewer as eqr
 import essay_writer.textutil as textutil
 import essay_writer.validate as validate
 from essay_writer.harvard import _field
@@ -22,7 +22,7 @@ from essay_writer.paths import work_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.review import essay_review
 from essay_writer.revise import essay_revise
-from essay_writer.specialists.eqr import read_submit_word
+from essay_writer.specialists.reviewer import read_submit_word
 from essay_writer.textutil import reference_line, reference_parts
 from essay_writer.validate import _cited_sentences
 

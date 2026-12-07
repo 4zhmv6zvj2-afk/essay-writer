@@ -393,7 +393,7 @@ def test_new_sequence_confirm_records_no_guidance_only_incident(workspace) -> No
     opened = shell.call("essay.version.new", module=ESSAY, step="save")
     assert opened["ok"] is True, opened
     assert opened["stored"] is True
-    assert opened["sequence_id"] == SEQUENCE
+    assert opened["version_id"] == SEQUENCE
     assert opened["next"] == "Start Stage 1 — Analyse the task in this chat."
     assert opened.get("card") is None
     assert opened.get("cardAction") is None

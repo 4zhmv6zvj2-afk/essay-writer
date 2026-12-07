@@ -73,7 +73,7 @@ def open_sequence(shell: FakeShell, module: str = MODULE) -> str:
     opened = shell.call("essay.version.new", module=MODULE, step="save")
     if opened.get("ok") is not True:
         raise AssertionError(opened)
-    seq = opened.get("sequence_id")
+    seq = opened.get("version_id")
     if not isinstance(seq, str) or not seq:
         raise AssertionError(opened)
     return seq

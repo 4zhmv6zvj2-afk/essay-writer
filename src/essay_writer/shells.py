@@ -7,7 +7,7 @@ a door, and it does not point at a hosted MCP URL.
 
 Grok Bot is the front office: it says the door reply. Cursor is the other
 shell: it attaches the same handlers. Grok Build remains the mid-office file
-host beside Cursor (essay_writer.build_office). This module does not replace
+host beside Cursor (essay_writer.stage_command). This module does not replace
 that host and does not carry a second stage table.
 """
 
@@ -90,9 +90,9 @@ def bot_share_document(servers: dict[str, Any]) -> dict[str, Any]:
                 "Do not guess a path. Do not search Documents or home. "
                 "Show the computer list, including when it is empty."
             ),
-            "sequence": (
-                "Optional sequence id, such as MOD1004AA-2. "
-                "Confirm removes only that sequence. "
+            "version": (
+                "Optional version id, such as MOD1004AA-2. "
+                "Confirm removes only that version. "
                 "Omit it to remove the whole module."
             ),
             "skip_computer_list": False,
@@ -125,7 +125,7 @@ def cursor_shell() -> dict[str, Any]:
         "owns_handlers": False,
         "handlers": writer_handlers(),
         "entry": mcp_entry(),
-        "stage_launch": "essay_writer.cursor_office.cursor_stage_launch",
+        "stage_launch": "essay_writer.stage_start.cursor_stage_launch",
     }
 
 

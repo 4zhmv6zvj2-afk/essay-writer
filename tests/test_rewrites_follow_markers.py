@@ -7,10 +7,10 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-import essay_writer.cite_fit as cite_fit
-import essay_writer.short_cites as short_cites
+import essay_writer.citation_limits as cite_fit
+import essay_writer.shorter_citations as shorter_citations
 import essay_writer.textutil as textutil
-from essay_writer.cite_fit import (
+from essay_writer.citation_limits import (
     _bare,
     _claim_words,
     _write_record,
@@ -19,7 +19,7 @@ from essay_writer.cite_fit import (
     load_record,
     withhold_body_cites,
 )
-from essay_writer.short_cites import shorten
+from essay_writer.shorter_citations import shorten
 from essay_writer.specialists.writer import land_body_cites
 from essay_writer.textutil import count_words, prepare_word_citations
 
@@ -90,7 +90,7 @@ def test_prose_citations_are_ignored_by_apply_cited_pairs_and_shorten(workspace)
     assert report["cut"] == []
     assert report["applied"] is False
 
-    assert short_cites._pairs("The corridor held [@S1].") == ["@S1"]
+    assert shorter_citations._pairs("The corridor held [@S1].") == ["@S1"]
 
 
 def test_student_drop_swap_and_land_body_cites_marker_skip(workspace, monkeypatch):

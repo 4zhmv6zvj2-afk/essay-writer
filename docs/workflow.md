@@ -72,11 +72,11 @@ Grok Build writes these files. Draft writes none of these files. A quotation in 
 
 A PNG, JPEG, GIF, or WEBP file in `loose/` is read in the app. The preview shows the words from the photo. Save files the photo and those words under `uploads/<module>/` for every sequence. `essay.files` reads those words. An empty or damaged photo is refused and nothing is filed.
 
-Grok Build uses `essay_writer.vision.prepare_photo` (`essay_writer.build_office.photo_vision`).
+Grok Build uses `essay_writer.vision.prepare_photo` (`essay_writer.stage_command.photo_vision`).
 
 ## Research search, gates, and the reviewer
 
-`essay.search` is preview then save. Save writes `search-results.json` and `search-results.md` on the sequence. OpenAlex runs without a key. Keyless calls share a small daily budget with everyone on the network address and can be rate-limited; an `OPENALEX_API_KEY` value raises the budget. Unpaywall runs only when an email is already stored. A Consensus key turns Consensus on for the search. No key leaves Consensus off and the search stays on OpenAlex. `ESSAY_WRITER_CONSENSUS=0` turns Consensus off. `ESSAY_WRITER_CONSENSUS=1` turns it on when a key is present. The health report says which it is. Grok Build calls `essay_writer.dig.essay_dig`. not-in-sources: a paper appears on the results card only when the look-up returned it. A look-up that is refused (a key, a plan limit, a budget, or the network) keeps its status and reason on the results card and in `lookup_note`; it is not reported as no papers found.
+`essay.search` is preview then save. Save writes `search-results.json` and `search-results.md` on the sequence. OpenAlex runs without a key. Keyless calls share a small daily budget with everyone on the network address and can be rate-limited; an `OPENALEX_API_KEY` value raises the budget. Unpaywall runs only when an email is already stored. A Consensus key turns Consensus on for the search. No key leaves Consensus off and the search stays on OpenAlex. `ESSAY_WRITER_CONSENSUS=0` turns Consensus off. `ESSAY_WRITER_CONSENSUS=1` turns it on when a key is present. The health report says which it is. Grok Build calls `essay_writer.search.essay_dig`. not-in-sources: a paper appears on the results card only when the look-up returned it. A look-up that is refused (a key, a plan limit, a budget, or the network) keeps its status and reason on the results card and in `lookup_note`; it is not reported as no papers found.
 
 Ordinary first-run collects the Consensus key, the plan, the Unpaywall email, and the OpenAlex key on the secret card. Those `essay.setup` arguments are what Grok Build stores. It does not show a second card. Do not ask an ordinary user to edit a `.env` file. A local environment value for `CONSENSUS_API_KEY`, `ESSAY_WRITER_UNPAYWALL_EMAIL`, `ESSAY_WRITER_CONSENSUS_PAID`, or `OPENALEX_API_KEY` is specialist local development only.
 
@@ -127,7 +127,7 @@ Each Academic skills stage and the reviewer has a model, a reasoning effort, fas
 
 Fast is off on every stage. Context is 256000 on every stage, including stage 4b, the first draft, and the independent review.
 
-Grok Build loads this table from `essay_writer.stage_llm.stage_settings` through `essay_writer.build_office.stage_launch` (`grok --model` and `--effort`).
+Grok Build loads this table from `essay_writer.stage_llm.stage_settings` through `essay_writer.stage_command.stage_launch` (`grok --model` and `--effort`).
 
 ## Stage rules and tracking
 

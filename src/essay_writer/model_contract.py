@@ -269,7 +269,7 @@ def parse_findings(value: object, essay_id: str | None = None) -> FindingsNote |
         return _refuse("missing", "findings note")
     if not isinstance(value, str):
         return _refuse("malformed", "findings note")
-    from essay_writer.specialists.eqr import findings_note_clears
+    from essay_writer.specialists.reviewer import findings_note_clears
 
     if not findings_note_clears(value, essay_id):
         return _refuse("contradictory", "findings note")

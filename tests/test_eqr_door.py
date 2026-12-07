@@ -7,15 +7,15 @@ from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
 from essay_writer.review import essay_review
 from essay_writer.server import REVIEW_HANDLERS
-from essay_writer.specialists.eqr import HIGHEST_BAND, REVIEW_PROMPT
-from essay_writer.specialists.eqr import essay_review as specialist_review
+from essay_writer.specialists.reviewer import HIGHEST_BAND, REVIEW_PROMPT
+from essay_writer.specialists.reviewer import essay_review as specialist_review
 from essay_writer.word import essay_pack_render_word
 
 
 def _plant_saved_draft(seq: str, look: str) -> None:
     import json
 
-    from essay_writer.stage_note import render_tracking
+    from essay_writer.stage_notes import render_tracking
     from essay_writer.stage_state import _note_path, load_pointer
 
     pointer = load_pointer(seq)
@@ -35,7 +35,7 @@ def _open() -> str:
     essay_sequence_new(ESSAY, "preview")
     opened = essay_sequence_new(ESSAY, "save")
     assert opened["ok"] is True
-    return opened["sequence_id"]
+    return opened["version_id"]
 
 
 def test_review_without_a_word_file_does_not_invent_one(workspace):

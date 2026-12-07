@@ -14,11 +14,11 @@ from __future__ import annotations
 
 from helpers import open_sequence, picked
 
-from essay_writer.cite_fit import apply_body_cites, load_record
+from essay_writer.citation_limits import apply_body_cites, load_record
 from essay_writer.pack_backup import backups_dir, essay_pack_restore
 from essay_writer.paths import module_code
 from essay_writer.shells import front_office_call
-from essay_writer.stage_note import _note_look
+from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
 from essay_writer.textutil import prepare_word_citations, reference_line
@@ -225,7 +225,7 @@ def test_ac2_a_still_carried_cite_does_not_clear_the_withhold(workspace):
     assert "s1" in load_record(seq)["withheld"]
 
     # A negated ask is a drop, not a yes. "Do not add" carries the same verb as "add".
-    from essay_writer.cite_fit import _added_names
+    from essay_writer.citation_limits import _added_names
 
     assert _added_names("Do not add Beldad.") == set()
     assert _added_names("Do not include Beldad.") == set()
@@ -246,7 +246,7 @@ def test_ac2_a_still_carried_cite_does_not_clear_the_withhold(workspace):
 
 def test_ac3_word_door_drops_a_rejected_paper_whose_token_was_never_recorded(workspace):
     """AC3. A reject is by paper, so the exact author-year token is not the only key."""
-    from essay_writer.cite_fit import _write_record
+    from essay_writer.citation_limits import _write_record
 
     seq = open_sequence()
     _plant(seq)

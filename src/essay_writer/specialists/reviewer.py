@@ -36,10 +36,10 @@ from essay_writer.prompt_loader import text
 from essay_writer.state import load_state
 from essay_writer.textutil import count_words
 
-HIGHEST_BAND = text("review/eqr.md", "highest_band")
+HIGHEST_BAND = text("reviewer/review.md", "highest_band")
 
 # Stage prompt for the independent review. No house labels.
-REVIEW_PROMPT = text("review/eqr.md", "review_prompt")
+REVIEW_PROMPT = text("reviewer/review.md", "review_prompt")
 
 
 def finished_word_path(essay_id: str):
@@ -206,7 +206,7 @@ def claim_check_opened(essay_id: str, text: str) -> dict[str, Any]:
     if not text.strip():
         return {"ran": False, "matches": []}
     from essay_writer.gates import unquoted_exact
-    from essay_writer.invent import read_gathered_text
+    from essay_writer.not_in_sources import read_gathered_text
 
     gathered: list[str] = []
     pdfs: list[str] = []
@@ -241,9 +241,9 @@ def claim_check_opened(essay_id: str, text: str) -> dict[str, Any]:
     }
 
 
-NORTH_STAR = text("review/eqr.md", "north_star")
-CLAIM_CHECKS = text("review/eqr.md", "claim_checks")
-BOTH_PLACES = text("review/eqr.md", "both_places")
+NORTH_STAR = text("reviewer/review.md", "north_star")
+CLAIM_CHECKS = text("reviewer/review.md", "claim_checks")
+BOTH_PLACES = text("reviewer/review.md", "both_places")
 
 
 def _draft_does_assignment(record: dict[str, Any], opened_text: str) -> str:
@@ -426,7 +426,7 @@ def student_findings_text(findings: str) -> str:
     line that is only the structural marker are removed. A quoted model name
     stays. The stored note keeps the marker. A house heading is renamed.
     """
-    from essay_writer.context_fit import student_review_text
+    from essay_writer.draft_length import student_review_text
 
     cleaned = student_review_text(findings if isinstance(findings, str) else "")
     kept: list[str] = []
@@ -479,9 +479,9 @@ def write_findings_note(essay_id: str, findings: str, *, documents=None) -> dict
     project folder under the mounted root is written when that root is
     visible. The chat names the project folder.
     """
+    from essay_writer.essay_draft import chat_docx
     from essay_writer.first_run import copy_deliverable_to_mac
     from essay_writer.late_chain import documents_root, findings_place
-    from essay_writer.research_packs import chat_docx
 
     project = module_code(essay_id)
     place = findings_place(essay_id, documents=documents)

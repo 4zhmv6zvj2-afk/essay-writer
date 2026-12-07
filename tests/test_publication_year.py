@@ -12,9 +12,9 @@ from docx import Document
 from helpers import ESSAY, open_sequence
 
 from essay_writer.cite_open import cite_look, open_for_citation
+from essay_writer.essay_draft import ship_4a, ship_4b
 from essay_writer.paths import work_dir
 from essay_writer.pdf_year import apply_citation_year, citation_year, publication_year
-from essay_writer.research_packs import ship_4a, ship_4b
 from essay_writer.stage_run import essay_stage
 from essay_writer.textutil import reference_line
 

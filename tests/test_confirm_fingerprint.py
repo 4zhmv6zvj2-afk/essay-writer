@@ -21,10 +21,10 @@ from helpers import (
 )
 
 from essay_writer.confirm import latest_draft, load_draft, save_draft
-from essay_writer.dig import TOOL as DIG_TOOL
-from essay_writer.dig import essay_dig
 from essay_writer.paths import work_dir
 from essay_writer.research import SUMMARY, essay_research_summary
+from essay_writer.search import TOOL as DIG_TOOL
+from essay_writer.search import essay_dig
 from essay_writer.server import HANDLERS
 from essay_writer.shells import cursor_shell, front_office
 from essay_writer.specialists.researcher import essay_dig as researcher_dig
@@ -100,7 +100,7 @@ def _stub_lookups(monkeypatch):
         fetched.append(url)
         return 200, "application/pdf", PDF
 
-    monkeypatch.setattr("essay_writer.dig._get_json", fake_json)
+    monkeypatch.setattr("essay_writer.search._get_json", fake_json)
     monkeypatch.setattr("essay_writer.downloads.fetch_url", fake_fetch)
     return phase, calls, fetched
 
@@ -258,7 +258,7 @@ def test_ac4_essay_and_diary_use_the_same_essay_dig_handler(workspace, monkeypat
     monkeypatch.setitem(HANDLERS, "essay.search", wrapped)
     assert cursor_shell()["handlers"]["essay.search"] is wrapped
     assert front_office()["handlers"]["essay.search"] is wrapped
-    monkeypatch.setattr("essay_writer.dig._get_json", lambda url, headers=None: {"results": []})
+    monkeypatch.setattr("essay_writer.search._get_json", lambda url, headers=None: {"results": []})
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_CONSENSUS", "0")
 

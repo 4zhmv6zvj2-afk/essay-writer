@@ -8,7 +8,7 @@ from helpers import ESSAY, TOPIC, card_digest_for, open_sequence
 
 from essay_writer.cite_open import apply_opened_citation, compound_author, in_text_page_issues
 from essay_writer.harvard_4a import harvard_4a_line
-from essay_writer.invent import read_gathered_text
+from essay_writer.not_in_sources import read_gathered_text
 from essay_writer.research import essay_research_summary
 from essay_writer.stage_llm import stage_settings
 from essay_writer.textutil import reference_line

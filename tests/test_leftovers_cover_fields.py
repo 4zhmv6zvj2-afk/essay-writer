@@ -16,13 +16,13 @@ from essay_writer.assignment_gate import (
     assignment_silence_gaps,
     study_defaults_allowed,
 )
-from essay_writer.build_office import assignment_requirements as build_requirements
-from essay_writer.cursor_office import assignment_requirements as cursor_requirements
 from essay_writer.diary import section_plan_for, title_page_spec
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.specialists.grok_bot import basics_pass_lines
+from essay_writer.stage_command import assignment_requirements as build_requirements
 from essay_writer.stage_llm import brief_genre
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import assignment_requirements as cursor_requirements
 from essay_writer.textutil import (
     BRIEF_GENRE,
     BRIEF_WORD_RULES,

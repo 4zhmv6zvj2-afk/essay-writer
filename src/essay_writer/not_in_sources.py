@@ -8,7 +8,6 @@ from typing import Any
 
 from docx import Document
 
-from essay_writer.canon import file_sha256
 from essay_writer.cite_open import (
     author_kept,
     open_for_citation,
@@ -18,6 +17,7 @@ from essay_writer.cite_open import (
     printed_pages_for,
     quote_refusal,
 )
+from essay_writer.fingerprint import file_sha256
 from essay_writer.paths import TEXT_SUFFIXES, locator_target
 from essay_writer.programme import PAID_RESOLVERS
 from essay_writer.resolvers import RESOLVER_FILLABLE

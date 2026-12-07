@@ -3,7 +3,7 @@
 The shared craft rules live once in ``prompts/craft/voice.md``. Writing stages
 render them once per stage in ``stage_llm.prompt_overlay``; a stage file must not
 inline the same sentence again. Non-craft rules shared by several stages live in
-``front_office/chat.md`` and render once per relevant stage. The assembled
+``chat/chat.md`` and render once per relevant stage. The assembled
 instructions plus the door descriptions stay under a measured cap so a new copy
 fails here before it reaches the first student message.
 """
@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections import defaultdict
 from pathlib import Path
 
-from essay_writer.doors import DOORS
+from essay_writer.instructions import seat_reading
 from essay_writer.prompt_content import (
     CRAFT_BY_STAGE,
     CRAFT_SECTIONS,
@@ -22,9 +22,9 @@ from essay_writer.prompt_content import (
     SHARED_STAGE_SECTIONS,
 )
 from essay_writer.prompt_loader import sections
-from essay_writer.seats import seat_reading
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.stage_llm import stage_rules_briefing, stage_settings
+from essay_writer.tools import DOORS
 from essay_writer.writing_basics import STAGE_ORDER
 
 REPO = Path(__file__).resolve().parents[1]
@@ -36,7 +36,7 @@ GENRES = (None, "essay", "report", "diary")
 LONG_LINE = 62
 
 # Empty on purpose. Every repeated non-craft sentence now has one definition in
-# the shared prompt layer (front_office/chat.md or CHECKLIST_WALK) and renders
+# the shared prompt layer (chat/chat.md or CHECKLIST_WALK) and renders
 # once per relevant stage. A new repeated long line outside the shared layer
 # fails test_stage_files_do_not_repeat_a_long_line.
 KNOWN_SHARED_PREFIXES: tuple[str, ...] = ()

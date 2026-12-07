@@ -2,7 +2,7 @@ import json
 
 from helpers import ESSAY, TOPIC, card_digest_for, marker_pack, marker_source, write_upload
 
-from essay_writer.originals import essay_originals
+from essay_writer.files import essay_originals
 from essay_writer.projects import essay_project_archive, essay_sequence_new
 from essay_writer.research import essay_research_summary
 from essay_writer.validate import essay_pack_validate
@@ -13,7 +13,7 @@ def test_work_follows_the_sequence_and_uploads_stay_shared(workspace):
     draft = essay_sequence_new(ESSAY, "preview")
     assert draft["wrote"] is False
     opened = essay_sequence_new(ESSAY, "save")
-    sequence_id = opened["sequence_id"]
+    sequence_id = opened["version_id"]
     write_upload(workspace)
     listed = essay_originals(sequence_id, "list")
     assert listed["uploads"][0]["locator"] == f"uploads/{ESSAY}/smith.md"
@@ -47,7 +47,7 @@ def test_work_follows_the_sequence_and_uploads_stay_shared(workspace):
     assert not (workspace / "Essay-writer" / ESSAY / "output" / f"{ESSAY}.docx").exists()
 
     assert essay_sequence_new(ESSAY, "preview")["ok"] is True
-    child_id = essay_sequence_new(ESSAY, "save")["sequence_id"]
+    child_id = essay_sequence_new(ESSAY, "save")["version_id"]
     child_topic = TOPIC + " for the next sequence"
     assert essay_research_summary(child_id, child_topic, "preview", [marker_source()])["ok"] is True
     assert (
@@ -73,8 +73,8 @@ def test_work_follows_the_sequence_and_uploads_stay_shared(workspace):
 
 def test_archived_sequence_refuses_further_work(workspace):
     draft = essay_sequence_new(ESSAY, "preview")
-    sequence_id = essay_sequence_new(ESSAY, "save")["sequence_id"]
-    assert draft["sequence_id"] == sequence_id
+    sequence_id = essay_sequence_new(ESSAY, "save")["version_id"]
+    assert draft["version_id"] == sequence_id
     essay_project_archive(ESSAY, "preview")
     essay_project_archive(ESSAY, "save")
     refused = essay_originals(sequence_id, "list")

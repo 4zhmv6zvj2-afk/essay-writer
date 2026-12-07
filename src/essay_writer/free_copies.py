@@ -11,8 +11,8 @@ import json
 from typing import Any
 
 from essay_writer.confirm import (
-    CONFIRM,
-    DRAFT,
+    PREVIEW,
+    SAVE,
     confirm_ready,
     phase_refusal,
     refuse,
@@ -84,9 +84,9 @@ def leftover_addresses(essay_id: str) -> list[dict[str, str]]:
             for source in record.get("sources") or []:
                 if isinstance(source, dict):
                     add(source.get("url"), doi=source.get("doi"), title=source.get("title"))
-    from essay_writer.download_shortlist import rows_for_download
-    from essay_writer.research_packs import bibliography_sources
-    from essay_writer.roll_forward import without_keepers
+    from essay_writer.essay_draft import bibliography_sources
+    from essay_writer.new_version import without_keepers
+    from essay_writer.papers_to_download import rows_for_download
 
     works = bibliography_sources(essay_id) or found
     return without_keepers(essay_id, rows_for_download(essay_id, found, works))
@@ -129,10 +129,10 @@ def essay_download_leftovers(essay_id: str, step: str | None = None) -> dict[str
         body["next"] = say(
             "No leftover free-alternative address is already stored. Nothing was fetched."
         )
-        if step == CONFIRM:
+        if step == SAVE:
             body["ok"] = True
         return body
-    if step == DRAFT:
+    if step == PREVIEW:
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
         body["next"] = say(
             "These leftover free alternatives were already found. "
@@ -141,7 +141,7 @@ def essay_download_leftovers(essay_id: str, step: str | None = None) -> dict[str
         return body
     ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["step"] = CONFIRM
+        ready["step"] = SAVE
         ready["wrote"] = False
         return ready
     from essay_writer.downloads import run_downloads

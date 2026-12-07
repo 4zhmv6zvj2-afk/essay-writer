@@ -12,20 +12,20 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-from essay_writer.build_office import stage_launch
 from essay_writer.confirm import save_draft
-from essay_writer.cursor_office import cursor_stage_launch, stage_host_launch
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.setup import SHELL_CURSOR, SHELL_GROK_BUILD
 from essay_writer.shells import cursor_shell, front_office, mount_handler
 from essay_writer.specialists.grok_bot import basics_pass_lines
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch, stage_host_launch
 from essay_writer.stage_state import TOOL, load_pointer
 from essay_writer.writing_basics import STAGE_ORDER
 
-STAGE_CONFIRM_EACH = prompt_text("front_office/confirm.md", "stage_confirm_each")
+STAGE_CONFIRM_EACH = prompt_text("chat/confirm.md", "stage_confirm_each")
 
 REPO = Path(__file__).resolve().parents[1]
 BOT = REPO / "docs" / "templates" / "bot.md"
@@ -327,7 +327,7 @@ def test_stage5_still_stores_a_look_the_predicate_would_refuse(workspace):
 
     There is no second refusal. AUTO_START is unchanged.
     """
-    from essay_writer.spine import AUTO_START
+    from essay_writer.stage_list import AUTO_START
     from essay_writer.stage_run import look_is_confirmable
 
     assert AUTO_START == {"5": "6"}
@@ -369,7 +369,7 @@ def test_empty_look_omits_the_heading(workspace):
 
     A non-empty look still gets the heading and the student's sentence under it.
     """
-    from essay_writer.stage_note import render_tracking
+    from essay_writer.stage_notes import render_tracking
 
     for stage in ("1", "2", "5", "10"):
         for status in ("draft", "final"):
@@ -477,7 +477,7 @@ def _stage1_saved_next(body: dict) -> None:
     from essay_writer.specialists.grok_bot import saved_next
     from essay_writer.stage_llm import brief_genre, stage_title
 
-    child_id = body["sequence_id"]
+    child_id = body["version_id"]
     assert brief_genre(child_id) == "essay"
     expected = saved_next("1", stage_title("1", brief_genre(child_id)))
     assert expected == STAGE1_NEXT
@@ -501,12 +501,12 @@ def test_open_names_stage_1_and_does_not_return_a_card(workspace):
     """
     module = "MOD1011AA"
     fresh = _confirm_new_sequence(module)
-    assert fresh["sequence_id"] == f"{module}-1"
+    assert fresh["version_id"] == f"{module}-1"
     assert fresh["parent"] is None
     _stage1_saved_next(fresh)
-    child = _confirm_new_sequence(module, fresh["sequence_id"])
-    assert child["sequence_id"] == f"{module}-2"
-    assert child["parent"] == fresh["sequence_id"]
+    child = _confirm_new_sequence(module, fresh["version_id"])
+    assert child["version_id"] == f"{module}-2"
+    assert child["parent"] == fresh["version_id"]
     _stage1_saved_next(child)
 
 
@@ -534,7 +534,7 @@ def test_copied_child_parent_look_is_guidance_only(workspace):
     )
     assert saved["stored"] is True, saved
     assert cached_approved_look(parent) == parent_look
-    child = _confirm_new_sequence(module, parent)["sequence_id"]
+    child = _confirm_new_sequence(module, parent)["version_id"]
     assert load_pointer(child)["saved"] == []
     assert cached_approved_look(child) == parent_look
     drafted = _live(essay_id=child, stage="1", step="preview", look=parent_look)

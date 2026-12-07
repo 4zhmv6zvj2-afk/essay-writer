@@ -19,8 +19,8 @@ from helpers import (
 )
 
 from essay_writer.databases import database_view, names_from_brief, remember_databases
-from essay_writer.invent import gather_source
-from essay_writer.originals import essay_originals
+from essay_writer.files import essay_originals
+from essay_writer.not_in_sources import gather_source
 from essay_writer.research import essay_research_summary
 from essay_writer.review import essay_review
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK

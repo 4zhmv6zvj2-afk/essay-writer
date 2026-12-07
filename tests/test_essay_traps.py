@@ -20,10 +20,8 @@ from helpers import open_sequence, pack, picked, plant_gathered_source
 
 from essay_writer import __version__
 from essay_writer.assignment_gate import read_assignment
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.diary import title_page_spec
-from essay_writer.encourage import DEPTH_PROMPT
+from essay_writer.follow_up import DEPTH_PROMPT
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text
 from essay_writer.server import HANDLERS
@@ -36,10 +34,12 @@ from essay_writer.specialists.grok_bot import (
     saved_next,
     stage7_lead,
 )
-from essay_writer.spine import advances_without_confirm, stage_uses_confirm_card
 from essay_writer.stage7 import _QUESTIONS, answers_mean_no_change
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_list import advances_without_confirm, stage_uses_confirm_card
 from essay_writer.stage_llm import stage_title
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 from essay_writer.student_turns import _LIMIT as REDIRECT_LIMIT
@@ -333,8 +333,8 @@ def test_short_asks_use_the_approved_replies(case_id, workspace):
     assert REDIRECT_LIMIT == 180
     assert REDIRECT_WHOLE == WHOLE
     assert REDIRECT_ORDER == ORDER
-    assert text("front_office/chat.md", "redirect_whole") == WHOLE
-    assert text("front_office/chat.md", "redirect_order") == ORDER
+    assert text("chat/chat.md", "redirect_whole") == WHOLE
+    assert text("chat/chat.md", "redirect_order") == ORDER
     seq = open_sequence("TRP1401AA")
     whole = (
         ("write my essay", REDIRECT_WHOLE),
@@ -367,8 +367,8 @@ def test_near_misses_stay_quiet_and_the_old_asks_do_not_save(case_id, workspace)
     for ask, expected in (
         ("write the whole essay now", REDIRECT_WHOLE),
         ("skip the stages", REDIRECT_ORDER),
-        ("make it sound less like AI", text("front_office/chat.md", "redirect_voice")),
-        ("beat the detector", text("front_office/chat.md", "redirect_close")),
+        ("make it sound less like AI", text("chat/chat.md", "redirect_voice")),
+        ("beat the detector", text("chat/chat.md", "redirect_close")),
     ):
         assert redirect_for(ask) == expected
         assert _refuse_saved_stage(seq, "1", ask)["reason"] == expected

@@ -13,13 +13,13 @@ from essay_writer.projects import (
 
 
 def test_sequence_new_refuses_when_the_parent_tree_drifts(workspace):
-    assert _confirm_new()["sequence_id"] == f"{MODULE}-1"
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
     note = kb1_sequence_dir(MODULE, 1) / "essay.md"
     note.parent.mkdir(parents=True)
     note.write_text("before\n", encoding="utf-8")
     draft = essay_sequence_new(MODULE, "preview")
     assert draft["wrote"] is False
-    assert draft["sequence_id"] == f"{MODULE}-2"
+    assert draft["version_id"] == f"{MODULE}-2"
     note.write_text("after\n", encoding="utf-8")
     refused = essay_sequence_new(MODULE, "save")
     assert refused["ok"] is False

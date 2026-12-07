@@ -17,17 +17,17 @@ from pathlib import Path
 from helpers import mac_handoff_sequence_dir, plant_review_word_hash, with_word_references
 
 from essay_writer.brief_contract import remember_registration
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.debug_log import LOG_FILENAME, debug_log_path
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
 from essay_writer.setup import SHELL_CURSOR, SHELL_GROK_BUILD
 from essay_writer.shells import cursor_shell, front_office, front_office_call
 from essay_writer.specialists.grok_bot import basics_pass_lines
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import _commit_pointer as hold_commit
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import cursor_stage_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 from essay_writer.word import write_docx
@@ -188,7 +188,7 @@ def test_ac1_ac2_ac3_clone_then_stage10_confirm_writes_the_child_and_documents(
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
     _brief()
     parent_open = _kick()
-    parent = parent_open["sequence_id"]
+    parent = parent_open["version_id"]
     pack = _pack(parent)
     parent_path = _output(parent)
     write_docx(parent, pack, _report(pack), parent_path)
@@ -199,7 +199,7 @@ def test_ac1_ac2_ac3_clone_then_stage10_confirm_writes_the_child_and_documents(
     save_state(parent, state)
 
     child_open = _kick(parent)
-    child = child_open["sequence_id"]
+    child = child_open["version_id"]
     assert child != parent
     child_path = _output(child)
     assert child_path.is_file()
@@ -299,13 +299,13 @@ def test_ac4_missing_registration_does_not_close_or_record_the_sequence_final(
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
     _brief()
-    parent = _kick()["sequence_id"]
+    parent = _kick()["version_id"]
     pack = _pack(parent)
     write_docx(parent, pack, _report(pack), _output(parent))
     state = load_state(parent)
     state["saved_pack"] = pack
     save_state(parent, state)
-    child = _kick(parent)["sequence_id"]
+    child = _kick(parent)["version_id"]
     child_path = _output(child)
     before = child_path.read_bytes()
     _park(child)
@@ -358,7 +358,7 @@ def test_build_covered_both_shells_share_the_write_and_the_log(workspace, monkey
     from essay_writer import late_chain
 
     _brief()
-    seq = _kick()["sequence_id"]
+    seq = _kick()["version_id"]
     assert remember_registration(seq, NUMBER) == NUMBER
     seq_pack = _pack(seq)
     seq_path = _output(seq)

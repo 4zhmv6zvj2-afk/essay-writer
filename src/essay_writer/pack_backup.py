@@ -21,8 +21,8 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.confirm import (
-    CONFIRM,
-    DRAFT,
+    PREVIEW,
+    SAVE,
     confirm_ready,
     load_draft_by_digest,
     phase_refusal,
@@ -79,7 +79,7 @@ def essay_pack_restore(
     if blocked:
         return blocked
     if snapshot is None or (isinstance(snapshot, str) and not snapshot.strip()):
-        if step == CONFIRM:
+        if step == SAVE:
             return refuse(
                 "snapshot-missing",
                 "Name the snapshot to restore. Nothing was written.",
@@ -102,11 +102,11 @@ def essay_pack_restore(
         return loaded
     payload = {"essay_id": essay_id, "snapshot": snapshot.strip()}
     fingerprint = loaded["fingerprint"]
-    if step == DRAFT:
+    if step == PREVIEW:
         body = {
             "ok": True,
             "essay_id": essay_id,
-            "step": DRAFT,
+            "step": PREVIEW,
             "wrote": False,
             "stored": False,
             "snapshot_id": loaded["snapshot_id"],
@@ -119,7 +119,7 @@ def essay_pack_restore(
         return speak(body)
     ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["step"] = CONFIRM
+        ready["step"] = SAVE
         ready["wrote"] = False
         ready["stored"] = False
         return speak(ready)
@@ -136,7 +136,7 @@ def essay_pack_restore(
         {
             "ok": True,
             "essay_id": essay_id,
-            "step": CONFIRM,
+            "step": SAVE,
             "wrote": True,
             "stored": True,
             "snapshot_id": again["snapshot_id"],

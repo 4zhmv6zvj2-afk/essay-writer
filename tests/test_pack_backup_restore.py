@@ -17,10 +17,8 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer import build_office, cursor_office
-from essay_writer.build_office import _STAGE_DELIVERABLES
+from essay_writer import stage_command, stage_start
 from essay_writer.debug_log import essay_debug_wipe
-from essay_writer.doors import DOORS
 from essay_writer.draft_from_review import stored_critical_reviews
 from essay_writer.first_run import main as first_run_main
 from essay_writer.pack_backup import (
@@ -33,8 +31,10 @@ from essay_writer.paths import work_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.server import HANDLERS
 from essay_writer.shells import cursor_shell, front_office
+from essay_writer.stage_command import _STAGE_DELIVERABLES
 from essay_writer.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
+from essay_writer.tools import DOORS
 from essay_writer.validate import essay_pack_validate
 
 REVIEW_A = "Alpha critical note stays on the sequence.\n"
@@ -332,8 +332,8 @@ def test_ac5_wipe_and_copy_to_mac_leave_backups_additive(workspace, tmp_path, mo
 def test_ac6_build_covered_one_restore_door():
     """AC6. Cursor and Grok Build share essay.draft.restore. There is not a second snapshot writer."""
     assert HANDLERS["essay.draft.restore"] is essay_pack_restore
-    assert cursor_office.restore_pack is essay_pack_restore
-    assert build_office.restore_pack is essay_pack_restore
+    assert stage_start.restore_pack is essay_pack_restore
+    assert stage_command.restore_pack is essay_pack_restore
     assert cursor_shell()["handlers"]["essay.draft.restore"] is essay_pack_restore
     assert front_office()["handlers"]["essay.draft.restore"] is essay_pack_restore
     door = next(item for item in DOORS if item["tool"] == "essay.draft.restore")
