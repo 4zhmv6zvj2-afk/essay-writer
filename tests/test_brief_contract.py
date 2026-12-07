@@ -137,9 +137,9 @@ SCHEME = "High Distinction (80-100): evidenced\nPass (50-59): adequate\n"
 
 
 def _open(module: str) -> str:
-    draft = essay_sequence_new(module, "draft")
+    draft = essay_sequence_new(module, "preview")
     assert draft["ok"] is True, draft
-    opened = essay_sequence_new(module, "confirm")
+    opened = essay_sequence_new(module, "save")
     assert opened["ok"] is True, opened
     return opened["sequence_id"]
 
@@ -151,11 +151,11 @@ def _write_brief(module: str, text: str) -> None:
 
 
 def _save(seq: str, stage: str, look: str) -> dict:
-    draft = essay_stage(seq, stage, "draft", look)
+    draft = essay_stage(seq, stage, "preview", look)
     assert draft["ok"] is True, draft
     if draft.get("stored") is True:
         return draft
-    saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+    saved = essay_stage(seq, stage, "save", look, **picked(draft))
     assert saved["ok"] is True and saved.get("stored") is True, saved
     return saved
 
@@ -264,7 +264,7 @@ def test_ac_nt1_brief_record_stages_and_unnamed(workspace, monkeypatch):
     for stage in ("2", "3", "5"):
         held = stage_contract_refusal(field, stage, _look(field))
         assert held is not None and held["refused"] == "brief-mapping"
-    refused = essay_stage(field, "1", "draft", _look(field, "The task is the student's own."))
+    refused = essay_stage(field, "1", "preview", _look(field, "The task is the student's own."))
     assert refused["ok"] is False
     if refused["refused"] == "misses":
         assert any(item["code"] == "brief-mapping" for item in refused["misses"])
@@ -280,7 +280,7 @@ def test_ac_nt1_brief_record_stages_and_unnamed(workspace, monkeypatch):
     assert section_plan_for(field)["mapped"] is False
     assert section_plan_for(field)["sections"] == []
     bare = {"essay_id": field, "title": "Quay notes", "sections": _sections("A note.")}
-    word = essay_pack_render_word(field, bare, "confirm", stage="9")
+    word = essay_pack_render_word(field, bare, "save", stage="9")
     assert word["ok"] is False
     assert word["refused"] == "brief-mapping"
     assert word.get("wrote") is not True
@@ -369,13 +369,13 @@ def test_ac_nt2_named_entries_shapes(workspace, monkeypatch):
     assert plan["sections"][0]["limit"] == 500
 
     _save(seq, "1", _look(seq, "The task is the student's own."))
-    early = essay_stage(seq, "2", "draft", _entry_look(seq))
+    early = essay_stage(seq, "2", "preview", _entry_look(seq))
     assert early["ok"] is False
     assert early["refused"] == "named-parts"
     assert "Quay watch" in early["reason"]
     assert early.get("stored") is not True
     _save(seq, "2", _titles_look(seq))
-    stage3 = essay_stage(seq, "3", "draft", _entry_look(seq))
+    stage3 = essay_stage(seq, "3", "preview", _entry_look(seq))
     assert stage3["refused"] == "named-parts"
     _save(seq, "3", _titles_look(seq) + "\nThe plan names each entry.")
 
@@ -383,13 +383,13 @@ def test_ac_nt2_named_entries_shapes(workspace, monkeypatch):
     data = json.loads(pointer.read_text(encoding="utf-8"))
     data["current"] = "5"
     pointer.write_text(json.dumps(data), encoding="utf-8")
-    stage5 = essay_stage(seq, "5", "draft", _entry_look(seq))
+    stage5 = essay_stage(seq, "5", "preview", _entry_look(seq))
     assert stage5["ok"] is False
     assert stage5["refused"] == "named-parts"
     accepted = essay_stage(
         seq,
         "5",
-        "draft",
+        "preview",
         _titles_look(seq)
         + "\n# Quay watch\nOne decision was to wait, and the theory still applies.\n"
         + "# Tide log\nA later decision used the same evidence.\n"
@@ -414,7 +414,7 @@ def test_ac_nt2_named_entries_shapes(workspace, monkeypatch):
             {"heading": "Entry 4", "body": "A decision."},
         ],
     }
-    headings = essay_pack_render_word(seq, entry_pack, "confirm", stage="6")
+    headings = essay_pack_render_word(seq, entry_pack, "save", stage="6")
     assert headings["ok"] is False
     assert headings["refused"] == "named-parts"
     assert headings.get("wrote") is not True
@@ -429,7 +429,7 @@ def test_ac_nt2_named_entries_shapes(workspace, monkeypatch):
         "Each entry names one decision and critically analyses it with theory and evidence. "
         "70+."
     )
-    preview = essay_pack_render_word(seq, good, "draft", stage="6")
+    preview = essay_pack_render_word(seq, good, "preview", stage="6")
     assert preview.get("refused") not in {"named-parts", "title-page"}
     assert [heading for heading in preview.get("headings") or []] == list(TITLES)
 
@@ -482,7 +482,7 @@ def test_ac_nt4_title_page_identity(workspace, monkeypatch):
     target = work_dir(seq) / "output" / f"{seq}.docx"
     reasons = set()
     for stage in ("6", "7", "9"):
-        refused = essay_pack_render_word(seq, empty, "confirm", stage=stage)
+        refused = essay_pack_render_word(seq, empty, "save", stage=stage)
         assert refused["ok"] is False, refused
         assert refused["refused"] == "title-page"
         assert "registration number" in refused["reason"]
@@ -515,7 +515,7 @@ def test_ac_nt4_title_page_identity(workspace, monkeypatch):
     assert "student_name" in blocked_identity_keys(seq, named)
     assert "Ada Example" not in "\n".join(cover_lines(seq, named, report))
     assert f"Registration number: {NUMBER}" in "\n".join(cover_lines(seq, named, report))
-    preview = essay_pack_render_word(seq, filled, "draft", stage="6")
+    preview = essay_pack_render_word(seq, filled, "preview", stage="6")
     assert preview.get("student_fields") == "registration"
     assert f"Registration number: {NUMBER}" in "\n".join(preview["cover"])
     write_docx(seq, filled, report, target)
@@ -537,7 +537,7 @@ def test_ac_nt4_title_page_identity(workspace, monkeypatch):
         "This is an essay. How do chokepoints constrain the corridor?"
     )
     assert "student_number" in blocked_identity_keys(essay, essay_pack)
-    blocked = essay_pack_render_word(essay, essay_pack, "confirm", stage="6")
+    blocked = essay_pack_render_word(essay, essay_pack, "save", stage="6")
     assert blocked["ok"] is False
     assert blocked.get("wrote") is not True
     assert not (work_dir(essay) / "output" / f"{essay}.docx").is_file()
@@ -557,7 +557,7 @@ def test_ac_nt4_title_page_identity(workspace, monkeypatch):
     missing = dict(ask_pack)
     missing.pop("student_number")
     missing.pop("student_name")
-    missing_word = essay_pack_render_word(asked, missing, "confirm", stage="9")
+    missing_word = essay_pack_render_word(asked, missing, "save", stage="9")
     assert missing_word["refused"] == "title-page"
     assert "registration number" in missing_word["reason"]
     ask_report = {
@@ -590,7 +590,7 @@ def test_ac_nt4_title_page_identity(workspace, monkeypatch):
             "module_title": "Quay practice",
             "sections": _sections("What did the quay show on that watch? fieldnote."),
         }
-        held = essay_pack_render_word(field, note, "confirm", stage="6")
+        held = essay_pack_render_word(field, note, "save", stage="6")
         assert held["refused"] == "title-page"
         assert "registration number" in held["reason"]
         note["registration_number"] = NUMBER

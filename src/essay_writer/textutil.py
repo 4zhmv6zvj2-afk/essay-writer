@@ -346,7 +346,7 @@ def check_genre(essay_id: str, pack: dict[str, Any], headings: list[str]) -> dic
                 "code": "genre",
                 "reason": (
                     "Section headings do not match the brief section plan on this pack. "
-                    "Use the headings gathered from the brief; the door does not rename sections."
+                    "Use the headings gathered from the brief; the tool does not rename sections."
                 ),
             }
         return None

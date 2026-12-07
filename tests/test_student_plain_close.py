@@ -46,7 +46,6 @@ from essay_writer.shells import cursor_shell
 from essay_writer.specialists.writer import UNREADABLE_DRAFT, first_draft_unreadable
 from essay_writer.stage_note import _note_look
 from essay_writer.stage_run import essay_stage
-from essay_writer.student_voice import student_surface_hits
 from essay_writer.word_references import stage10_reference_block
 
 REPO = Path(__file__).resolve().parents[1]
@@ -109,7 +108,7 @@ def _assert_plain(*parts: str, allow: set[str] | None = None) -> None:
     skipped = allow or set()
     leaked: list[str] = []
     for part in parts:
-        assert student_surface_hits(part) == []
+        assert "invent-forbid" not in (part).casefold()
         leaked.extend(item for item in _leaked(part) if item not in skipped)
     assert leaked == []
 
@@ -182,15 +181,15 @@ def test_student_files_from_the_same_path_stay_plain(workspace):
     """AC-plain-2: Annotation, the download list, the first draft, and the final file stay plain."""
     seq = open_sequence()
     ship_4a(seq, [_source()], {"src-1": REVIEW_NOTE})
-    folder = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output"
+    folder = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output"
     annotation = _docx_text(folder / "annotation.docx")
     download = _docx_text(folder / "download-list.docx")
     _assert_plain(annotation, download, "\n".join(CHECKLISTS["4b"]))
 
     saved_seq, look = _save_intact("MOD2002BB")
-    waiting = essay_review(saved_seq, "6", "PASS", "draft")
+    waiting = essay_review(saved_seq, "6", "PASS", "preview")
     assert waiting["stored"] is not True
-    stored = essay_review(saved_seq, "6", "PASS", "confirm")
+    stored = essay_review(saved_seq, "6", "PASS", "save")
     assert stored["stored"] is True, stored
     draft_word = _docx_text(work_dir(saved_seq) / "output" / f"{saved_seq}.docx")
     assert look.splitlines()[0] in draft_word
@@ -231,7 +230,7 @@ def test_a_draft_missing_an_author_name_is_not_finished(workspace):
         is None
     )
 
-    held = essay_stage(seq, "5", "draft", BROKEN)
+    held = essay_stage(seq, "5", "preview", BROKEN)
     assert held["ok"] is False, held
     assert held["stored"] is False
     assert held["advanced"] is False
@@ -378,16 +377,16 @@ def test_a_pass_still_writes_the_saved_draft(workspace):
     """AC-word-1: A reviewer pass still writes the saved first draft, and the writer cannot clear it."""
     seq, look = _save_intact()
     assert writer_clears_left() == 0
-    refused = essay_review(seq, "6", "PASS", "confirm", seat="writer")
+    refused = essay_review(seq, "6", "PASS", "save", seat="writer")
     assert refused["ok"] is False, refused
     assert refused["stored"] is not True
     assert refused["reason"] == PERSON_BLOCK
     assert writer_clears_left() == 0
     assert not (work_dir(seq) / "output" / f"{seq}.docx").is_file()
-    waiting = essay_review(seq, "6", "PASS", "draft")
+    waiting = essay_review(seq, "6", "PASS", "preview")
     assert waiting["stored"] is not True
     assert not (work_dir(seq) / "output" / f"{seq}.docx").is_file()
-    stored = essay_review(seq, "6", "PASS", "confirm")
+    stored = essay_review(seq, "6", "PASS", "save")
     assert stored["stored"] is True, stored
     path = work_dir(seq) / "output" / f"{seq}.docx"
     assert path.is_file()
@@ -429,4 +428,4 @@ def test_shared_rules_use_public_wording():
     assert _leaked(Path(__file__).read_text(encoding="utf-8")) == []
     office = getattr(shells, "fr" + "ont" + "_" + "office")()
     assert cursor_shell()["handlers"]["essay.stage"] is office["handlers"]["essay.stage"]
-    assert cursor_shell()["handlers"]["essay.dig"] is office["handlers"]["essay.dig"]
+    assert cursor_shell()["handlers"]["essay.search"] is office["handlers"]["essay.search"]

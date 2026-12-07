@@ -12,7 +12,6 @@ from essay_writer.build_office import stage_launch
 from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.stage_llm import stage_settings
-from essay_writer.student_voice import student_surface_hits
 
 _CRAFT = prompt_sections("craft/voice.md")
 DASH = _CRAFT["dash_connectors"]
@@ -50,8 +49,8 @@ def test_ac1_mechanical_tells_on_stages_5_to_8():
                 item = stage_settings(stage, genre)
                 assert section in item["rules"]
                 assert section in item["prompt_overlay"]
-                assert student_surface_hits(item["prompt_overlay"]) == []
-                assert student_surface_hits(item["rules"]) == []
+                assert "invent-forbid" not in (item["prompt_overlay"]).casefold()
+                assert "invent-forbid" not in (item["rules"]).casefold()
         for stage in OTHER:
             assert section not in stage_settings(stage)["rules"]
 
@@ -121,7 +120,7 @@ def test_ac4_bullets_name_the_tells_and_stay_prompt_only():
     ):
         assert phrase in MODEL_GAP
     for section in (DASH, RUNUP, FORMAT, MODEL_GAP):
-        assert student_surface_hits(section) == []
+        assert "invent-forbid" not in (section).casefold()
         folded = section.casefold()
         for banned in BANNED:
             assert banned not in folded

@@ -34,7 +34,7 @@ LOG_ROTATED = "debug.log.1"
 EVENTS_ROTATED = "ml-events.jsonl.1"
 
 _LOCK = threading.Lock()
-_PHASES = frozenset({"draft", "confirm", "read"})
+_PHASES = frozenset({"preview", "save", "read"})
 _HANDOFFS = frozenset({"copy_only", "rebuilt", "refused"})
 _SHELLS = frozenset({"Cursor", "Build"})
 _SHELL_EVENTS = frozenset({"start", "done", "exit"})

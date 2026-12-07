@@ -169,15 +169,15 @@ def test_an_orphan_commit_temp_records_one_crash_and_leaves_the_files(workspace)
     brief = essay_dir(killed) / "brief.md"
     brief.parent.mkdir(parents=True, exist_ok=True)
     brief.write_text("Assignment task: Name the corridor.\n", encoding="utf-8")
-    draft = essay_stage(killed, "1", "draft", LOOK)
+    draft = essay_stage(killed, "1", "preview", LOOK)
     assert draft["ok"] is True, draft
     saved = essay_stage(
         killed,
         "1",
-        "confirm",
+        "save",
         None,
-        cardAction="confirm",
-        cardDigest=draft["digest"],
+        cardAction="save",
+        previewFingerprint=draft["digest"],
     )
     assert saved["ok"] is True, saved
     assert killed_temp.read_bytes() == KILLED_BYTES
@@ -280,15 +280,15 @@ def test_a_journal_beside_a_commit_temp_replays_and_keeps_the_temp(workspace) ->
     brief = essay_dir(seq) / "brief.md"
     brief.parent.mkdir(parents=True, exist_ok=True)
     brief.write_text("Assignment task: Name the corridor.\n", encoding="utf-8")
-    draft = essay_stage(seq, "3", "draft", LOOK)
+    draft = essay_stage(seq, "3", "preview", LOOK)
     assert draft["ok"] is True, draft
     saved = essay_stage(
         seq,
         "3",
-        "confirm",
+        "save",
         None,
-        cardAction="confirm",
-        cardDigest=draft["digest"],
+        cardAction="save",
+        previewFingerprint=draft["digest"],
     )
     assert saved["ok"] is True, saved
     assert temp.read_bytes() == BESIDE_BYTES

@@ -134,7 +134,12 @@ def _mount_run(workspace: Path, brief: str) -> str:
         folder = source / name
         if folder.is_dir():
             shutil.copytree(folder, workspace / name, dirs_exist_ok=True)
-    return f"{_module(brief)}-1"
+    mod = _module(brief)
+    old_seq = workspace / "Essay-writer" / mod / "sequences"
+    new_ver = workspace / "Essay-writer" / mod / "versions"
+    if old_seq.is_dir() and not new_ver.exists():
+        old_seq.rename(new_ver)
+    return f"{mod}-1"
 
 
 def _strip_saved_fields(record: dict) -> dict:

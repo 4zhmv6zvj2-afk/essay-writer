@@ -30,7 +30,7 @@ LAND = "abc123land"
 
 
 def _output(workspace: Path) -> Path:
-    return workspace / "Essay-writer" / "MOD1004AA" / "sequences" / "1" / "output"
+    return workspace / "Essay-writer" / "MOD1004AA" / "versions" / "1" / "output"
 
 
 def _rows(essay_id: str | None = None) -> list[dict]:

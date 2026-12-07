@@ -188,9 +188,9 @@ def test_stage10_close_writes_the_opening_once_after_the_cover(workspace, monkey
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
     seq, paragraphs, draft_path = _synthetic_fixture(title=STORED_TITLE)
     assert seq == STORED_TITLE
-    draft = essay_stage(seq, "10", "draft", "The final file is ready.")
+    draft = essay_stage(seq, "10", "preview", "The final file is ready.")
     assert draft["ok"] is True, draft
-    stored = essay_stage(seq, "10", "confirm", "The final file is ready.", **picked(draft))
+    stored = essay_stage(seq, "10", "save", "The final file is ready.", **picked(draft))
     assert stored["ok"] is True, stored
     assert stored["stored"] is True, stored
     assert stored["closed"] is True, stored

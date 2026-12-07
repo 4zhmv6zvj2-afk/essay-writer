@@ -127,9 +127,9 @@ def test_the_same_code_is_one_line_per_call(workspace) -> None:
         )
         return {"ok": True, "kept": "answer"}
 
-    assert traced("essay.dig", handler)()["kept"] == "answer"
+    assert traced("essay.search", handler)()["kept"] == "answer"
     assert len(_rows()) == 1
-    traced("essay.dig", handler)()
+    traced("essay.search", handler)()
     assert len(_rows()) == 2
 
 
@@ -232,8 +232,8 @@ def test_the_bundle_names_the_failure_and_hides_the_essay(workspace, monkeypatch
         raise RuntimeError(f"{ESSAY} {EMAIL} token={SECRET} /Users/student/essay.txt")
 
     with pytest.raises(RuntimeError):
-        traced("essay.pack.render_word", handler)("MOD1004AA-1", "4")
-    state = workspace / "Essay-writer" / "MOD1004AA" / "sequences" / "1" / "state.json"
+        traced("essay.draft.render_word", handler)("MOD1004AA-1", "4")
+    state = workspace / "Essay-writer" / "MOD1004AA" / "versions" / "1" / "state.json"
     state.parent.mkdir(parents=True)
     body = f'{{"look": "{ESSAY}"}}\n'.encode()
     state.write_bytes(body)
@@ -265,7 +265,7 @@ def test_the_bundle_names_the_failure_and_hides_the_essay(workspace, monkeypatch
     assert any(row["sequence"] == "MOD1004AA-1" for row in files)
     assert files[0]["state_sha256"] == hashlib.sha256(body).hexdigest()
     assert "pointer_sha256" in files[0]
-    assert '"tool": "essay.pack.render_word"' in record
+    assert '"tool": "essay.draft.render_word"' in record
     assert '"stage": "4"' in record
     assert '"code": "unhandled"' in record
     assert '"build": "build-p910"' in record

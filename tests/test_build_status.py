@@ -145,7 +145,7 @@ def test_cursor_and_build_share_the_same_sentences(workspace):
     reset_status()
     spoken = reply_status(
         "essay.stage",
-        {"essay_id": "MOD1004AA-2", "stage": "4a", "confirmPhase": "draft"},
+        {"essay_id": "MOD1004AA-2", "stage": "4a", "step": "preview"},
         {"ok": True, "essay_id": "MOD1004AA-2", "mid_started": True},
     )
     assert spoken == [start_sentence("gathering", "MOD1004AA-2")]
@@ -157,7 +157,7 @@ def test_cursor_and_build_share_the_same_sentences(workspace):
         {
             "essay_id": "MOD1004AA-2",
             "stage": "5",
-            "confirmPhase": "confirm",
+            "step": "save",
             "look": "The first draft answers the question.",
         },
         {"ok": True, "stored": True, "essay_id": "MOD1004AA-2"},
@@ -171,7 +171,7 @@ def test_cursor_and_build_share_the_same_sentences(workspace):
         {
             "essay_id": "MOD1004AA-2",
             "stage": "5",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": "The first draft answers the question.",
         },
         {"ok": True, "stored": True, "essay_id": "MOD1004AA-2", "started": {"stage": "6"}},
@@ -203,7 +203,7 @@ def test_front_office_posts_start_milestone_and_five_minute_line(workspace, monk
             {
                 "essay_id": seq,
                 "stage": stage,
-                "confirmPhase": "draft",
+                "step": "preview",
                 "look": f"{LOOK} This sentence belongs to stage {stage}.",
             },
         )
@@ -214,10 +214,10 @@ def test_front_office_posts_start_milestone_and_five_minute_line(workspace, monk
             {
                 "essay_id": seq,
                 "stage": stage,
-                "confirmPhase": "confirm",
+                "step": "save",
                 "look": LOOK,
-                "cardAction": "confirm",
-                "cardDigest": draft["digest"],
+                "cardAction": "save",
+                "previewFingerprint": draft["digest"],
             },
         )
         assert confirmed["ok"] is True, confirmed
@@ -225,7 +225,7 @@ def test_front_office_posts_start_milestone_and_five_minute_line(workspace, monk
 
     started = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "4a", "confirmPhase": "draft", "look": LOOK},
+        {"essay_id": seq, "stage": "4a", "step": "preview", "look": LOOK},
     )
     assert started["ok"] is True, started
     assert started["status"] == [start_sentence("gathering", "your report")]
@@ -241,10 +241,10 @@ def test_front_office_posts_start_milestone_and_five_minute_line(workspace, monk
         {
             "essay_id": seq,
             "stage": "4a",
-            "confirmPhase": "confirm",
+            "step": "save",
             "look": LOOK,
-            "cardAction": "confirm",
-            "cardDigest": started["digest"],
+            "cardAction": "save",
+            "previewFingerprint": started["digest"],
         },
     )
     assert finished["ok"] is True, finished
@@ -258,7 +258,7 @@ def test_front_office_posts_start_milestone_and_five_minute_line(workspace, monk
     assert isinstance(finished.get("next"), str) and finished["next"].strip()
 
     clock["t"] = HEARTBEAT_SECONDS
-    pulsed = front_office_call("essay.originals", {"essay_id": seq})
+    pulsed = front_office_call("essay.files", {"essay_id": seq})
     assert pulsed["ok"] is True
     assert "status" not in pulsed
 
@@ -279,7 +279,7 @@ def test_stage5_draft_that_stores_says_the_first_draft_is_ready(workspace, monke
             {
                 "essay_id": seq,
                 "stage": stage,
-                "confirmPhase": "draft",
+                "step": "preview",
                 "look": f"{LOOK} This sentence belongs to stage {stage}.",
             },
         )
@@ -292,7 +292,7 @@ def test_stage5_draft_that_stores_says_the_first_draft_is_ready(workspace, monke
             {
                 "essay_id": seq,
                 "stage": stage,
-                "confirmPhase": "confirm",
+                "step": "save",
                 "look": LOOK,
                 **picked(draft),
             },
@@ -302,7 +302,7 @@ def test_stage5_draft_that_stores_says_the_first_draft_is_ready(workspace, monke
 
     done = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "5", "confirmPhase": "draft", "look": LOOK},
+        {"essay_id": seq, "stage": "5", "step": "preview", "look": LOOK},
     )
     assert done["ok"] is True, done
     assert done["stored"] is True
@@ -319,7 +319,7 @@ def test_stage5_draft_that_stores_says_the_first_draft_is_ready(workspace, monke
 
     refused = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "5", "confirmPhase": "confirm", "look": LOOK},
+        {"essay_id": seq, "stage": "5", "step": "save", "look": LOOK},
     )
     assert refused["ok"] is False
     assert "status" not in refused

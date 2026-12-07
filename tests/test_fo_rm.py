@@ -114,14 +114,14 @@ def test_idle_clock_posts_a_heartbeat_without_a_door_reply(monkeypatch):
 
 def test_front_office_hides_the_launch_and_curtain_echoes(workspace):
     seq = open_sequence()
-    raw = essay_stage(seq, "1", "draft", "The task is a short report.")
+    raw = essay_stage(seq, "1", "preview", "The task is a short report.")
     assert "command" in raw["mid_office_launch"]
     spoken = front_office_call(
         "essay.stage",
         {
             "essay_id": seq,
             "stage": "1",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": "The task is a short report.",
         },
     )
@@ -134,7 +134,7 @@ def test_front_office_hides_the_launch_and_curtain_echoes(workspace):
     live = mounted(
         essay_id=seq,
         stage="1",
-        confirmPhase="draft",
+        step="preview",
         look="The task is a short report.",
     )
     assert "mid_office_launch" not in live
@@ -154,7 +154,7 @@ def test_delete_uses_a_confirm_card_and_a_typed_yes_does_not_remove(workspace):
     open_sequence()
     from helpers import ESSAY
 
-    draft = essay_project_delete(ESSAY, "draft")
+    draft = essay_project_delete(ESSAY, "preview")
     assert draft["ok"] is True
     assert draft["wrote"] is False
     assert draft["card"]["kind"] == "confirm"
@@ -164,25 +164,29 @@ def test_delete_uses_a_confirm_card_and_a_typed_yes_does_not_remove(workspace):
     ]
     assert "Confirm card" in draft["next"]
     assert "yes" not in draft["next"].casefold()
-    typed = essay_project_delete(ESSAY, "confirm", cardAction="yes", cardDigest=draft["digest"])
+    typed = essay_project_delete(
+        ESSAY, "save", cardAction="yes", previewFingerprint=draft["digest"]
+    )
     assert typed["refused"] == "confirm-card"
     assert typed["deleted"] is not True
-    held = essay_project_delete(ESSAY, "confirm", cardAction="not_yet", cardDigest=draft["digest"])
+    held = essay_project_delete(
+        ESSAY, "save", cardAction="not_yet", previewFingerprint=draft["digest"]
+    )
     assert held["refused"] == "confirm-card"
     assert held["stored"] is not True
-    removed = essay_project_delete(ESSAY, "confirm", **picked(draft))
+    removed = essay_project_delete(ESSAY, "save", **picked(draft))
     assert removed["deleted"] is True
 
 
 def test_wrong_stage_refuse_stays_a_gate_in_student_english(workspace):
     seq = open_sequence()
-    refused = essay_stage(seq, "7", "draft", "Still on the first step.")
+    refused = essay_stage(seq, "7", "preview", "Still on the first step.")
     assert refused["ok"] is False
     assert refused["refused"] == "stage"
     assert refused["stored"] is not True
     assert "current stage is 1" in refused["reason"]
     assert "Send that stage" not in refused["reason"]
-    assert "confirmPhase" not in refused["reason"]
+    assert "step" not in refused["reason"]
     assert "before stage 7" in refused["reason"]
 
 
@@ -194,11 +198,11 @@ def test_roll_forward_speech_has_no_tool_id(workspace):
     speech = row["roll_forward_next"]
     assert "essay." not in speech
     assert "roll_forward_next" not in speech
-    assert "confirmPhase" not in speech
+    assert "step" not in speech
     assert ESSAY in speech
     view = essay_projects("roll-forward", ESSAY)
     assert "essay." not in view["next"]
-    assert "confirmPhase" not in view["next"]
+    assert "step" not in view["next"]
     assert "yes" not in view["next"].casefold()
 
 
@@ -206,7 +210,7 @@ def test_stage7_draft_leads_with_questions(workspace):
     seq = open_sequence()
     for stage in ("1", "2", "3", "4a", "4b", "5", "6"):
         look = f"Kept. This sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
         if stage == "4a":
             plant_gathered_source(seq)
@@ -214,9 +218,9 @@ def test_stage7_draft_leads_with_questions(workspace):
             assert "card" not in draft
             assert draft["next"] == STAGE6_OPEN
             continue
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, saved
-    asked = essay_stage(seq, "7", "draft", "Kept. This sentence belongs to stage 7.")
+    asked = essay_stage(seq, "7", "preview", "Kept. This sentence belongs to stage 7.")
     assert asked["ok"] is True, asked
     assert asked["questions"]
     assert asked["next"].startswith(STAGE7_LINE)
@@ -226,6 +230,8 @@ def test_stage7_draft_leads_with_questions(workspace):
         {"id": "confirm", "label": "Confirm"},
         {"id": "not_yet", "label": "Not yet"},
     ]
-    refused = essay_stage(seq, "7", "confirm", look, cardAction="yes", cardDigest=asked["digest"])
+    refused = essay_stage(
+        seq, "7", "save", look, cardAction="yes", previewFingerprint=asked["digest"]
+    )
     assert refused["refused"] == "confirm-card"
     assert refused["stored"] is not True

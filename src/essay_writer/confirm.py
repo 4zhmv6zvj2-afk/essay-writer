@@ -1,16 +1,16 @@
 """Draft-then-confirm ledger.
 
-A write is stored only when confirmPhase is confirm and a draft of the same
+A write is stored only when step is save and a preview of the same
 arguments is already on disk. A changed payload is a different digest and
-cannot reuse the old draft.
+cannot reuse the old preview.
 
 The fingerprint is the student arguments and the hashes of local files.
 A live look-up body is not a fingerprint field. A drift in gathered-file
-hashes refuses confirm even when the arguments are unchanged. A door that
-acts on a shown card stores that card on the draft and binds it with
-cardDigest, so a local edit to the stored card is refused. The caller passes
-that digest back on confirm; a draft with no stored digest cannot be
-confirmed. The card digest is not a fingerprint field.
+hashes refuses save even when the arguments are unchanged. A tool that
+acts on a shown card stores that card on the preview and binds it with
+previewFingerprint, so a local edit to the stored card is refused. The caller passes
+that digest back on save; a preview with no stored digest cannot be
+saved. The preview fingerprint is not a fingerprint field.
 """
 
 from __future__ import annotations
@@ -28,8 +28,8 @@ from essay_writer.paths import work_dir
 from essay_writer.records import write_json
 from essay_writer.student_voice import speak
 
-DRAFT = "draft"
-CONFIRM = "confirm"
+DRAFT = "preview"
+CONFIRM = "save"
 NO_MATCHING_DRAFT = (
     "This step is not waiting to be saved. Ask me to show it again. "
     "If it changed, ask me to show the new draft before saving."
@@ -86,11 +86,11 @@ def phase_refusal(phase: object) -> dict[str, Any] | None:
         return None
     if phase is None:
         return refuse(
-            "confirm",
+            "preview",
             "This step has not been shown yet. Ask me to show it, then save.",
         )
     return refuse(
-        "confirm",
+        "preview",
         "That step was not shown in a form this chat can save.",
         next="Ask me to show this step again, then save.",
     )
@@ -114,7 +114,7 @@ def save_draft(
 
     fingerprint is student arguments and local file hashes. shown is the card
     the student saw, including look-up rows. shown is not part of the
-    fingerprint. A stored card carries cardDigest so confirm can prove the
+    fingerprint. A stored card carries previewFingerprint so save can prove the
     card was not edited after the draft. written_ns orders two saves that
     share a file clock. It is not a fingerprint field.
     """
@@ -130,7 +130,7 @@ def save_draft(
     }
     if shown is not None:
         record["shown"] = shown
-        record["cardDigest"] = card_digest(payload, shown)
+        record["previewFingerprint"] = card_digest(payload, shown)
     path = _draft_path(essay_id, tool, payload_digest, root)
 
     write_json(path, record, mkdir=True)
@@ -249,14 +249,14 @@ def _card_refusal(
         if card_shown
         else "Ask me to show it again, then say yes to keep the new draft."
     )
-    stored = record.get("cardDigest")
+    stored = record.get("previewFingerprint")
     if not isinstance(stored, str) or not stored.strip():
         early = (
             "This draft was saved before the card was bound to the save."
             if card_shown
             else "This draft was saved before its save step was bound."
         )
-        return refuse("confirm", early + " " + again, digest=digest(payload))
+        return refuse("preview", early + " " + again, digest=digest(payload))
     shown = record.get("shown")
     if not isinstance(shown, dict):
         missing = (
@@ -264,7 +264,7 @@ def _card_refusal(
             if card_shown
             else "The draft that was shown is no longer part of this save."
         )
-        return refuse("confirm", missing + " " + again, digest=digest(payload))
+        return refuse("preview", missing + " " + again, digest=digest(payload))
     rebuilt = card_digest(record["payload"], shown)
     if rebuilt != stored:
         changed = (
@@ -272,7 +272,7 @@ def _card_refusal(
             if card_shown
             else "The draft that was shown changed after this step was saved."
         )
-        return refuse("confirm", changed + " " + again, digest=digest(payload))
+        return refuse("preview", changed + " " + again, digest=digest(payload))
     caller = card_digest_value.strip() if isinstance(card_digest_value, str) else ""
     if not caller:
         named = (
@@ -280,14 +280,14 @@ def _card_refusal(
             if card_shown
             else "Send the draft value this step returned before it is saved."
         )
-        return refuse("confirm", named + " " + again, digest=digest(payload))
+        return refuse("preview", named + " " + again, digest=digest(payload))
     if caller != rebuilt:
         wrong = (
             "That is not the card this step showed."
             if card_shown
             else "That is not the draft this step showed."
         )
-        return refuse("confirm", wrong + " " + again, digest=digest(payload))
+        return refuse("preview", wrong + " " + again, digest=digest(payload))
     return None
 
 
@@ -315,13 +315,13 @@ def confirm_ready(
     record = load_draft(essay_id, tool, payload, root=root)
     if record is None:
         return refuse(
-            "confirm",
+            "preview",
             NO_MATCHING_DRAFT,
             digest=digest(payload),
         )
     if dump(record.get("fingerprint")) != dump(fingerprint):
         return refuse(
-            "confirm",
+            "preview",
             "The saved files changed after that step was shown. Ask me to show it again.",
             digest=digest(payload),
         )

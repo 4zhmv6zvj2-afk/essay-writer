@@ -1,35 +1,35 @@
-# How the essay door works — noted, open, and evidence
+# How the essay tool works — noted, open, and evidence
 
-Essay-writer reference for one module id at a time. It sets out the research inputs, the draft-then-confirm rule, and the noted-or-open ending.
+Essay-writer reference for one module id at a time. It sets out the research inputs, the preview-then-save rule, and the noted-or-open ending.
 
 ## research.full inputs
 
 The same inputs serve the short and the full research step, pointed at this essay's store.
 
-- `confirmPhase`: `draft` or `confirm`. Required on the write. Missing it is a refusal, not a silent confirm.
-- `topic`: the essay question. Required. The door does not invent it.
-- `clarify_context`: `objective`, `background`, `issues`, and `guidance`. Each is an answer or `{"leave_open": true}`. `leave_open` is a person's choice. The door never fills it in.
-- `packs`: optional, at most two names taken from `essay.health` `local_packs`. Those names are local subject-note markdown under `Essay-writer/<essay_id>/kb1/`. A name that is not on that list is refused. The door does not invent a pack, and a named pack is not itself a citation.
+- `step`: `preview` or `save`. Required on the write. Missing it is a refusal, not a silent save.
+- `topic`: the essay question. Required. The tool does not invent it.
+- `clarify_context`: `objective`, `background`, `issues`, and `guidance`. Each is an answer or `{"leave_open": true}`. `leave_open` is a person's choice. The tool never fills it in.
+- `packs`: optional, at most two names taken from `essay.health` `local_packs`. Those names are local subject-note markdown under `Essay-writer/<essay_id>/kb1/`. A name that is not on that list is refused. The tool does not invent a pack, and a named pack is not itself a citation.
 - `exclude_section_ids`: optional. Sections a person closed. A source in that list is not evidence.
-- `industry` and `host_voice`: optional context. They are stored on the draft so a change needs a fresh confirm. They are not evidence and they are not written into the reference list.
+- `industry` and `host_voice`: optional context. They are stored on the preview so a change needs a fresh save. They are not evidence and they are not written into the reference list.
 
-`essay.research.summary` uses the same confirm rule and the same optional `packs`, `exclude_section_ids`, `industry`, and `host_voice`. It does not require `clarify_context`.
+`essay.research.summary` uses the same save rule and the same optional `packs`, `exclude_section_ids`, `industry`, and `host_voice`. It does not require `clarify_context`.
 
-## The write-and-confirm order
+## The write-and-save order
 
 The human and the model take turns. A write is never one shot.
 
-1. `essay.health` if the door state is unclear. Do not invent that the door is up.
-2. `essay.originals` lists or reads uploads and the brief for **one** essay id.
+1. `essay.health` if the tool state is unclear. Do not invent that the tool is up.
+2. `essay.files` lists or reads uploads and the brief for **one** essay id.
 3. Research is `essay.research.summary` or `essay.research.full`.
-4. Call the write tool with `confirmPhase: "draft"`. Stop. Show that draft to the person.
-5. Confirm only after an explicit yes on **that** draft: the same arguments with `confirmPhase: "confirm"`.
-6. Never silent confirm. Never confirm a changed pack, topic, or source list. Draft again.
-7. Then `essay.pack.validate` (draft, then confirm), then `essay.pack.render_word` (draft, then confirm).
-8. `essay.revise` records feedback on the same essay. It does not write a new Word file and does not replace the Word confirm.
-9. `essay.shelf.put` / `essay.shelf.get` are a **local** shelf for that essay id. They are local to that essay id.
+4. Call the write tool with `step: "preview"`. Stop. Show that preview to the person.
+5. Save only after an explicit yes on **that** preview: the same arguments with `step: "save"`.
+6. Never silent save. Never save a changed draft, topic, or source list. Preview again.
+7. Then `essay.draft.validate` (preview, then save), then `essay.draft.render_word` (preview, then save).
+8. `essay.revise` records feedback on the same essay. It does not write a new Word file and does not replace the Word save.
+9. `essay.copy.save` / `essay.copy.open` are a **saved copy** for that essay id. They are local to that essay id.
 
-`essay.health` and `essay.originals` are read-only. Every other door above is draft-then-confirm.
+`essay.health` and `essay.files` are read-only. Every other tool above is preview-then-save.
 
 ## Enough to start is not enough to close
 
@@ -43,7 +43,7 @@ If a page, DOI, author, title, year, quotation, or journal is not in that gather
 
 ## Noted versus open — stand-back
 
-The person marks the pack `conclusion` as `noted` or `open`. The door does not choose, and it does not change `open` into `noted`.
+The person marks the draft `conclusion` as `noted` or `open`. The tool does not choose, and it does not change `open` into `noted`.
 
 ### Open
 
@@ -53,20 +53,20 @@ Open is allowed when support is thin: no gathered citation in the body, importan
 
 ### Noted
 
-**Noted** means the ending stands on gathered evidence. The door refuses noted when any of these is true:
+**Noted** means the ending stands on gathered evidence. The tool refuses noted when any of these is true:
 
 - no gathered source is cited in the body;
 - the asked ending’s important words are not in the gathered excerpt for the cited source (a confidence percent, or “I am sure”, is not support);
 - any of `objective`, `background`, `issues`, or `guidance` was left open in confirmed full research;
 - the confirmed research pack has no opened file.
 
-The asked ending must already be a sentence in the body. The door does not write a new sentence to create a finding.
+The asked ending must already be a sentence in the body. The tool does not write a new sentence to create a finding.
 
-If the asked ending fails the support test but another sentence already in the body is supported by a gathered excerpt, the asked ending stays **open**. That other sentence may be labelled as a **formed view** in the pack (`formed_views`). The label is only allowed when the sentence is already there and the quote is in the gathered file.
+If the asked ending fails the support test but another sentence already in the body is supported by a gathered excerpt, the asked ending stays **open**. That other sentence may be labelled as a **formed view** in the draft (`formed_views`). The label is only allowed when the sentence is already there and the quote is in the gathered file.
 
-Validate records the stand-back. It does not write Word and it does not write the shelf.
+Validate records the stand-back. It does not write Word and it does not write the saved copy.
 
-## invent-forbid
+## Only gathered sources (`not-in-sources`)
 
 Cite only a gathered source. Do not invent authors, titles, years, quotations, page numbers, DOIs, or journal names. If the source is missing, omit the citation.
 

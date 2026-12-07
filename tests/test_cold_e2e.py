@@ -40,7 +40,7 @@ def test_ac1_typed_confirm_saves_the_waiting_card(workspace):
         look = f"The task is a short report. Pass {index}."
         draft = front_office_call(
             "essay.stage",
-            {"essay_id": seq, "stage": "1", "confirmPhase": "draft", "look": look},
+            {"essay_id": seq, "stage": "1", "step": "preview", "look": look},
         )
         assert draft["card"]["kind"] == "confirm"
         assert draft["card"]["digest"] == draft["digest"]
@@ -51,7 +51,7 @@ def test_ac1_typed_confirm_saves_the_waiting_card(workspace):
 
         spoken = front_office_call(
             "essay.stage",
-            {"essay_id": seq, "stage": "1", "confirmPhase": "confirm", "look": typed},
+            {"essay_id": seq, "stage": "1", "step": "save", "look": typed},
         )
         assert spoken["ok"] is True, spoken
         assert spoken["stored"] is True
@@ -64,15 +64,15 @@ def test_ac2_card_confirm_still_writes_and_advances(workspace):
     """confirmPhase confirm plus the card action and digest still saves."""
     seq = open_sequence()
     look = "The task is a short report."
-    draft = essay_stage(seq, "1", "draft", look)
+    draft = essay_stage(seq, "1", "preview", look)
     saved = front_office_call(
         "essay.stage",
         {
             "essay_id": seq,
             "stage": "1",
-            "confirmPhase": "confirm",
-            "cardAction": "confirm",
-            "cardDigest": draft["digest"],
+            "step": "save",
+            "cardAction": "save",
+            "previewFingerprint": draft["digest"],
         },
     )
     assert saved["ok"] is True, saved
@@ -120,9 +120,9 @@ def _assert_stage1_pass(module: str, brief: str, question: str) -> None:
     stored_look = look + "\nThe corridor is the case."
     passed = assignment_gate(seq, look, seat="grok_bot")
     assert passed["ok"] is True, passed
-    draft = essay_stage(seq, "1", "draft", stored_look)
+    draft = essay_stage(seq, "1", "preview", stored_look)
     assert draft["ok"] is True, draft
-    saved = essay_stage(seq, "1", "confirm", **picked(draft))
+    saved = essay_stage(seq, "1", "save", **picked(draft))
     assert saved["stored"] is True, saved
     assert path.read_bytes() == before
     assert "Question:" not in path.read_text(encoding="utf-8")
@@ -131,7 +131,7 @@ def _assert_stage1_pass(module: str, brief: str, question: str) -> None:
 def _save_through(seq: str, stop: str) -> None:
     for stage in STAGE_ORDER:
         look = f"Saved from the brief. This sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
         if stage == "4a":
             plant_gathered_source(seq)
@@ -140,7 +140,7 @@ def _save_through(seq: str, stop: str) -> None:
             if stage == stop:
                 return
             continue
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, saved
         if stage == stop:
             return
@@ -190,13 +190,13 @@ def test_ac4_plan_revisit_cites_the_opened_year_only(workspace):
     assert "treated as" not in cite_look(seq, gloss).casefold()
 
     look = f"The plan still holds. {gloss} shows the corridor risk."
-    opened = essay_stage(seq, "3", "draft", look)
+    opened = essay_stage(seq, "3", "preview", look)
     assert opened["ok"] is True, opened
     body = _look_body(seq, "3")
     assert "Hasan and Sarker (2023)" in body
     assert "treated as" not in body.casefold()
     assert "2025" not in body
-    saved = essay_stage(seq, "3", "confirm", **picked(opened))
+    saved = essay_stage(seq, "3", "save", **picked(opened))
     assert saved["stored"] is True, saved
     final = _look_body(seq, "3")
     assert "Hasan and Sarker (2023)" in final

@@ -90,7 +90,7 @@ def test_cursor_stage_launch_cli_prints_the_4b_model(capsys):
 
 def test_stage_door_uses_the_cursor_model_id(workspace):
     seq = open_sequence()
-    draft = essay_stage(seq, "1", "draft", "The task asks for a short report.")
+    draft = essay_stage(seq, "1", "preview", "The task asks for a short report.")
     assert draft["ok"] is True, draft
     launch = draft["mid_office_launch"]
     assert launch["command"] == stage_command(["agent", "--model", "grok-4.7-high"], "cursor")
@@ -105,7 +105,7 @@ def test_stage_door_uses_grok_flags_when_build_is_stored(workspace, monkeypatch)
     assert command[command.index("--model") + 1] == "grok-4.7"
     assert command[command.index("--effort") + 1] == "xhigh"
     seq = open_sequence()
-    draft = essay_stage(seq, "1", "draft", "The task asks for a short report.")
+    draft = essay_stage(seq, "1", "preview", "The task asks for a short report.")
     assert draft["ok"] is True, draft
     command = draft["mid_office_launch"]["command"]
     assert command[0] == "grok"

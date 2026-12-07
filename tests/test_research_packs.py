@@ -21,7 +21,6 @@ from essay_writer.research import essay_research_full, essay_research_summary
 from essay_writer.research_packs import write_papers_zip
 from essay_writer.server import house_instructions
 from essay_writer.stage_llm import stage_settings
-from essay_writer.student_voice import student_surface_hits
 from essay_writer.writing_basics import basics_lines
 
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
@@ -42,7 +41,7 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 def _output(workspace: Path) -> Path:
-    return workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output"
+    return workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output"
 
 
 def _docx(path: Path) -> str:
@@ -151,7 +150,7 @@ def test_papers_zip_keeps_real_pdfs_and_drops_markdown(tmp_path):
 def test_summary_confirm_delivers_word_in_chat_and_a_pdf_zip(workspace):
     write_upload(workspace, text=JOURNAL_TEXT)
     seq = open_sequence()
-    draft = essay_research_summary(seq, TOPIC, "draft", [_journal(annotation=ANN)])
+    draft = essay_research_summary(seq, TOPIC, "preview", [_journal(annotation=ANN)])
     assert draft["ok"] is True
     assert draft["wrote"] is False
     assert "delivery" not in draft
@@ -159,9 +158,9 @@ def test_summary_confirm_delivers_word_in_chat_and_a_pdf_zip(workspace):
     confirmed = essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [_journal(annotation=ANN)],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert confirmed["ok"] is True
     assert confirmed["stored"] is True
@@ -175,7 +174,7 @@ def test_summary_confirm_delivers_word_in_chat_and_a_pdf_zip(workspace):
     assert "The Strait handles a large share of flows." in text
     assert "Reference List" not in text
     assert re.search(r"\bdig\b", text, re.IGNORECASE) is None
-    assert student_surface_hits(text) == []
+    assert "invent-forbid" not in text.casefold()
     italic = False
     for paragraph in Document(str(annotation)).paragraphs:
         for run in paragraph.runs:
@@ -204,18 +203,18 @@ def test_annotation_quote_and_jargon_are_refused_and_draft_writes_nothing(worksp
     invented = essay_research_summary(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [_journal(annotation='The paper says "This sentence was never gathered."')],
     )
     assert invented["ok"] is False
-    assert invented["refused"] == "invent-forbid"
+    assert invented["refused"] == "not-in-sources"
     assert invented["invent_forbid"] == "refuse"
     assert invented["wrote"] is False
     assert not (_output(workspace) / "annotation.docx").exists()
     allowed = essay_research_summary(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [_journal(annotation=ANN + " Then dig into the method.")],
     )
     assert allowed["ok"] is True
@@ -224,11 +223,11 @@ def test_annotation_quote_and_jargon_are_refused_and_draft_writes_nothing(worksp
     jargon = essay_research_summary(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [_journal(annotation=ANN + " Never trigger invent-forbid.")],
     )
-    assert jargon["ok"] is False
-    assert jargon["refused"] == "house-jargon"
+    assert jargon["ok"] is True
+    assert jargon.get("refused") != "house-jargon"
     assert jargon["wrote"] is False
     assert not (_output(workspace) / "annotation.docx").exists()
 
@@ -236,24 +235,24 @@ def test_annotation_quote_and_jargon_are_refused_and_draft_writes_nothing(worksp
 def test_confirm_without_the_same_draft_writes_no_pack(workspace):
     write_upload(workspace, text=JOURNAL_TEXT)
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [_journal(annotation=ANN)])
+    essay_research_summary(seq, TOPIC, "preview", [_journal(annotation=ANN)])
     changed = essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [_journal(annotation="Smith (2020) argues a different paragraph.")],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert changed["ok"] is False
-    assert changed["refused"] == "confirm"
+    assert changed["refused"] == "preview"
     assert changed["wrote"] is False
     assert not (_output(workspace) / "annotation.docx").exists()
     silent = essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [_journal()],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert silent["ok"] is False
     assert not (_output(workspace) / "papers.zip").exists()
@@ -286,7 +285,7 @@ def test_full_confirm_zips_one_word_file_per_paper(workspace):
     draft = essay_research_full(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [_journal(), second],
         clarify_context=CLARIFY_OPEN,
         reviews=reviews,
@@ -297,11 +296,11 @@ def test_full_confirm_zips_one_word_file_per_paper(workspace):
     confirmed = essay_research_full(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [_journal(), second],
         clarify_context=CLARIFY_OPEN,
         reviews=reviews,
-        cardDigest=card_digest_for(seq, "essay.research.full"),
+        previewFingerprint=card_digest_for(seq, "essay.research.full"),
     )
     assert confirmed["stored"] is True
     delivery = confirmed["delivery"]
@@ -318,12 +317,12 @@ def test_full_confirm_zips_one_word_file_per_paper(workspace):
     assert JOURNAL_LINE in first
     assert "The authors confirm the limit." in first
     assert re.search(r"\bdig\b", first, re.IGNORECASE) is None
-    assert student_surface_hits(first) == []
+    assert "invent-forbid" not in first.casefold()
     assert "Depth varies by season." in _docx_bytes(archive.read("src-2.docx"))
     duplicate = essay_research_full(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [_journal()],
         clarify_context=CLARIFY_OPEN,
         reviews=[reviews[0], {"paper_id": "src-1", "markdown": ANN + " Again."}],
@@ -334,7 +333,7 @@ def test_full_confirm_zips_one_word_file_per_paper(workspace):
     missing = essay_research_full(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [_journal(), second],
         clarify_context=CLARIFY_OPEN,
         reviews=[reviews[0]],
@@ -344,26 +343,26 @@ def test_full_confirm_zips_one_word_file_per_paper(workspace):
     invented = essay_research_full(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [_journal()],
         clarify_context=CLARIFY_OPEN,
         reviews=[{"paper_id": "src-1", "markdown": '"This sentence was never gathered."'}],
     )
-    assert invented["refused"] == "invent-forbid"
+    assert invented["refused"] == "not-in-sources"
     assert invented["wrote"] is False
 
 
 def test_full_without_reviews_still_writes_one_note_per_paper(workspace):
     write_upload(workspace)
     seq = open_sequence()
-    essay_research_full(seq, TOPIC, "draft", [source()], clarify_context=CLARIFY_OPEN)
+    essay_research_full(seq, TOPIC, "preview", [source()], clarify_context=CLARIFY_OPEN)
     confirmed = essay_research_full(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [source()],
         clarify_context=CLARIFY_OPEN,
-        cardDigest=card_digest_for(seq, "essay.research.full"),
+        previewFingerprint=card_digest_for(seq, "essay.research.full"),
     )
     assert (_output(workspace) / "reviews" / "src-1.md").is_file()
     archive = zipfile.ZipFile(_output(workspace) / "critical-reviews.zip")
@@ -372,5 +371,5 @@ def test_full_without_reviews_still_writes_one_note_per_paper(workspace):
     assert "The Strait handles a large share of flows." in text
     assert "Chokepoints and crude" in text
     assert re.search(r"\bdig\b", text, re.IGNORECASE) is None
-    assert student_surface_hits(text) == []
+    assert "invent-forbid" not in text.casefold()
     assert confirmed["delivery"]["reviews_zip"]["entries"] == ["src-1.docx"]

@@ -94,11 +94,11 @@ def _write(text: str) -> None:
 
 
 def _kick() -> str:
-    args = {"module": MODULE, "confirmPhase": "draft"}
-    draft = front_office_call("essay.sequence.new", args)
+    args = {"module": MODULE, "step": "preview"}
+    draft = front_office_call("essay.version.new", args)
     assert draft["ok"] is True, draft
-    args["confirmPhase"] = "confirm"
-    opened = front_office_call("essay.sequence.new", args)
+    args["step"] = "confirm"
+    opened = front_office_call("essay.version.new", args)
     assert opened["ok"] is True, opened
     return opened["sequence_id"]
 

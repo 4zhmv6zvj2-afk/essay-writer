@@ -952,7 +952,7 @@ def note_mid_office(
             payload["mid_stderr"] = short
     note_call(
         "mid-office",
-        {"essay_id": essay_id.strip(), "confirmPhase": event},
+        {"essay_id": essay_id.strip(), "step": event},
         result=payload,
     )
 

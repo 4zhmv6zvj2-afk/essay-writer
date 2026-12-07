@@ -44,7 +44,7 @@ def _gaps_for_sources(sources: list[dict[str, Any]]) -> list[str]:
 
 def _topic_error(topic: object) -> str | None:
     if not isinstance(topic, str) or not topic.strip():
-        return "topic is required. The door does not invent the essay question."
+        return "topic is required. The tool does not invent the essay question."
     return None
 
 
@@ -209,12 +209,12 @@ def _surface_refuse(issues: list[dict[str, Any]]) -> dict[str, Any]:
         if isinstance(code, str) and code not in codes:
             codes.append(code)
     if len(codes) <= 1:
-        code = codes[0] if codes else "invent-forbid"
+        code = codes[0] if codes else "not-in-sources"
         return refuse(
             code,
             str(issues[0].get("reason") or ""),
             issues=issues,
-            invent_forbid="refuse" if code == "invent-forbid" else "pass",
+            invent_forbid="refuse" if code == "not-in-sources" else "pass",
         )
     misses: list[dict[str, Any]] = []
     words: list[str] = []
@@ -230,7 +230,7 @@ def _surface_refuse(issues: list[dict[str, Any]]) -> dict[str, Any]:
     extra: dict[str, Any] = {
         "issues": issues,
         "misses": misses,
-        "invent_forbid": "refuse" if "invent-forbid" in codes else "pass",
+        "invent_forbid": "refuse" if "not-in-sources" in codes else "pass",
     }
     if words:
         extra["words"] = words
@@ -260,7 +260,7 @@ def _prepare(
         code = (
             "cross-essay"
             if any(item["code"] == "cross-essay" for item in issues)
-            else "invent-forbid"
+            else "not-in-sources"
         )
         return None, refuse(code, issues[0]["reason"], issues=issues, invent_forbid="refuse")
     kept, resolvers_called, _resolver_values = enrich_sources(kept, texts)
@@ -391,7 +391,7 @@ def _run(
     depth: str,
     essay_id: str,
     topic: str,
-    confirmPhase: str | None,
+    step: str | None,
     sources: list[Any] | None,
     claims: list[Any] | None,
     clarify_context: dict[str, Any] | None,
@@ -400,7 +400,7 @@ def _run(
     industry: dict[str, Any] | None,
     host_voice: Any,
     reviews: list[Any] | None = None,
-    cardDigest: str | None = None,
+    previewFingerprint: str | None = None,
 ) -> dict[str, Any]:
     id_error = sequence_write_error(essay_id)
     if id_error:
@@ -408,7 +408,7 @@ def _run(
     topic_error = _topic_error(topic)
     if topic_error:
         return refuse("topic", topic_error)
-    phase = phase_refusal(confirmPhase)
+    phase = phase_refusal(step)
     if phase:
         return phase
 
@@ -430,7 +430,7 @@ def _run(
     if option_refusal or options is None:
         if option_refusal is None:
             raise RuntimeError("a refused option set must carry a refusal body")
-        option_refusal["confirmPhase"] = confirmPhase
+        option_refusal["step"] = step
         return option_refusal
     payload = _payload(
         essay_id,
@@ -453,14 +453,14 @@ def _run(
     if refusal or prepared is None:
         if refusal is None:
             raise RuntimeError("a refused preparation must carry a refusal body")
-        refusal["confirmPhase"] = confirmPhase
+        refusal["step"] = step
         return refusal
     fingerprint = prepared["fingerprint"]
     body = {
         "ok": True,
         "essay_id": essay_id,
         "depth": depth,
-        "confirmPhase": confirmPhase,
+        "step": step,
         "wrote": False,
         "referencing": "harvard",
         "same_arguments_required": True,
@@ -468,10 +468,10 @@ def _run(
     }
     if depth == "full":
         body["clarify_context"] = clarify
-    if confirmPhase == DRAFT:
+    if step == DRAFT:
         draft_shown = _shown_research(prepared)
         body["digest"] = save_draft(essay_id, tool, payload, fingerprint, shown=draft_shown)
-        body["cardDigest"] = card_digest(payload, draft_shown)
+        body["previewFingerprint"] = card_digest(payload, draft_shown)
         body["stored"] = False
         # A research draft carries no card, so the student is asked to say yes.
         body["next"] = say("Say yes to keep this step.")
@@ -481,19 +481,19 @@ def _run(
         tool,
         payload,
         fingerprint,
-        card_digest=cardDigest,
+        card_digest=previewFingerprint,
         require_card=True,
         card_shown=False,
     )
     if ready.get("ok") is False:
-        ready["confirmPhase"] = CONFIRM
+        ready["step"] = CONFIRM
         return ready
     shown = _stored_research(ready)
     if shown is None:
         return refuse(
-            "confirm",
+            "preview",
             NO_MATCHING_DRAFT,
-            confirmPhase=CONFIRM,
+            step=CONFIRM,
         )
     # A second enrich may have filled a field the draft missed. The saved
     # source keeps the draft's fields. The file-hash half already matched.
@@ -524,7 +524,7 @@ def _run(
     if depth == "summary":
         delivery = ship_4a(essay_id, shown["sources"], shown["annotation_notes"])
         if delivery.get("ok") is False:
-            delivery["confirmPhase"] = CONFIRM
+            delivery["step"] = CONFIRM
             delivery["stored"] = False
             return delivery
     state["research"][depth] = record
@@ -562,7 +562,7 @@ def _run(
                 note = " " + raw_note.strip()
         body["next"] = say(
             "Research is stored for this essay. One Word file per paper is in the zip. "
-            "Next is essay.pack.validate." + note
+            "Next is essay.draft.validate." + note
         )
     return body
 
@@ -571,22 +571,22 @@ def _run(
 def essay_research_summary(
     essay_id: str,
     topic: str,
-    confirmPhase: str | None = None,
+    step: str | None = None,
     sources: list[Any] | None = None,
     claims: list[Any] | None = None,
     packs: list[str] | None = None,
     exclude_section_ids: list[str] | None = None,
     industry: dict[str, Any] | None = None,
     host_voice: Any = None,
-    cardDigest: str | None = None,
+    previewFingerprint: str | None = None,
 ) -> dict[str, Any]:
-    """Draft or confirm the summary. Confirm needs the draft reply's cardDigest."""
+    """Preview or save the summary. Save needs the preview reply's previewFingerprint."""
     return _run(
         SUMMARY,
         "summary",
         essay_id,
         topic,
-        confirmPhase,
+        step,
         sources,
         claims,
         None,
@@ -594,7 +594,7 @@ def essay_research_summary(
         exclude_section_ids,
         industry,
         host_voice,
-        cardDigest=cardDigest,
+        previewFingerprint=previewFingerprint,
     )
 
 
@@ -602,7 +602,7 @@ def essay_research_summary(
 def essay_research_full(
     essay_id: str,
     topic: str,
-    confirmPhase: str | None = None,
+    step: str | None = None,
     sources: list[Any] | None = None,
     claims: list[Any] | None = None,
     clarify_context: dict[str, Any] | None = None,
@@ -611,15 +611,15 @@ def essay_research_full(
     industry: dict[str, Any] | None = None,
     host_voice: Any = None,
     reviews: list[Any] | None = None,
-    cardDigest: str | None = None,
+    previewFingerprint: str | None = None,
 ) -> dict[str, Any]:
-    """Draft or confirm the full research. Confirm needs the draft reply's cardDigest."""
+    """Preview or save the full research. Save needs the preview reply's previewFingerprint."""
     return _run(
         FULL,
         "full",
         essay_id,
         topic,
-        confirmPhase,
+        step,
         sources,
         claims,
         clarify_context,
@@ -628,5 +628,5 @@ def essay_research_full(
         industry,
         host_voice,
         reviews,
-        cardDigest=cardDigest,
+        previewFingerprint=previewFingerprint,
     )

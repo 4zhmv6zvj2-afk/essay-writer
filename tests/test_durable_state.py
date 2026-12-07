@@ -139,7 +139,7 @@ def test_a_crash_between_the_note_and_the_pointer_loads_one_pair(workspace, monk
     brief = essay_dir(seq) / "brief.md"
     brief.parent.mkdir(parents=True, exist_ok=True)
     brief.write_text("Assignment task: Name the corridor.\n", encoding="utf-8")
-    draft = _live(essay_id=seq, stage="1", confirmPhase="draft", look=LOOK)
+    draft = _live(essay_id=seq, stage="1", step="preview", look=LOOK)
     assert draft["ok"] is True, draft
     real = os.replace
 
@@ -153,9 +153,9 @@ def test_a_crash_between_the_note_and_the_pointer_loads_one_pair(workspace, monk
         _live(
             essay_id=seq,
             stage="1",
-            confirmPhase="confirm",
-            cardAction="confirm",
-            cardDigest=draft["cardDigest"],
+            step="save",
+            cardAction="save",
+            previewFingerprint=draft["previewFingerprint"],
         )
     monkeypatch.setattr(os, "replace", real)
     pointer = load_pointer(seq)

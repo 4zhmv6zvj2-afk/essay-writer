@@ -39,7 +39,7 @@ A synthetic report rubric uses five criteria and a shared referencing row. Refer
 
 A synthetic draft appends a citation to a general sentence. The source may be real, but the sentence does not use its specific claim.
 
-**Product rule:** invent-forbid. A cite lands only when the gathered text supports the student's own sentence: the same idea, not the shared topic. Do not invent authors, titles, years, quotations, pages, DOIs, or journal names. A reference-list line is not proof that the paper was read. A cite the student rejected stays out.
+**Product rule:** no invented sources (`not-in-sources`). A cite lands only when the gathered text supports the student's own sentence: the same idea, not the shared topic. Do not invent authors, titles, years, quotations, pages, DOIs, or journal names. A reference-list line is not proof that the paper was read. A cite the student rejected stays out.
 
 ## Pattern 4 — word count belongs to the brief
 
@@ -86,6 +86,6 @@ The product checks that this note exercises:
 - word rules (`validate`)
 - Harvard stage 9 shape (`docs/referencing-harvard.md`)
 - Word shape and cover rules
-- invent-forbid
+- `not-in-sources`
 
 This note is a teaching aid, not a second product backlog and not a marking service. The brief in front of the run is the requirement.

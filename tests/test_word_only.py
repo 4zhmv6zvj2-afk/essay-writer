@@ -43,7 +43,7 @@ _STUDENT_MD = re.compile(
 
 
 def _output(workspace: Path, seq: str = "1") -> Path:
-    return workspace / "Essay-writer" / ESSAY / "sequences" / seq / "output"
+    return workspace / "Essay-writer" / ESSAY / "versions" / seq / "output"
 
 
 def _docx_text(payload: bytes) -> str:
@@ -62,16 +62,16 @@ def test_ac1_stage_4b_zip_is_word_only_one_file_per_paper(workspace):
     seq = open_sequence()
     reviews = [{"paper_id": "src-1", "markdown": ANN}]
     essay_research_full(
-        seq, TOPIC, "draft", [source()], clarify_context=CLARIFY_OPEN, reviews=reviews
+        seq, TOPIC, "preview", [source()], clarify_context=CLARIFY_OPEN, reviews=reviews
     )
     confirmed = essay_research_full(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [source()],
         clarify_context=CLARIFY_OPEN,
         reviews=reviews,
-        cardDigest=card_digest_for(seq, "essay.research.full"),
+        previewFingerprint=card_digest_for(seq, "essay.research.full"),
     )
     assert confirmed["stored"] is True
     folder = _output(workspace) / "reviews"
@@ -115,16 +115,16 @@ def test_ac3_student_speech_never_points_at_markdown_critical_reviews(workspace)
     seq = open_sequence()
     reviews = [{"paper_id": "src-1", "markdown": ANN}]
     essay_research_full(
-        seq, TOPIC, "draft", [source()], clarify_context=CLARIFY_OPEN, reviews=reviews
+        seq, TOPIC, "preview", [source()], clarify_context=CLARIFY_OPEN, reviews=reviews
     )
     confirmed = essay_research_full(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [source()],
         clarify_context=CLARIFY_OPEN,
         reviews=reviews,
-        cardDigest=card_digest_for(seq, "essay.research.full"),
+        previewFingerprint=card_digest_for(seq, "essay.research.full"),
     )
     next_line = confirmed.get("next") or ""
     assert "word file per paper" in next_line.casefold()
@@ -142,16 +142,16 @@ def test_ac4_build_office_handoff_builds_4b_word_zip(workspace, tmp_path):
     seq = open_sequence()
     reviews = [{"paper_id": "src-1", "markdown": ANN}]
     essay_research_full(
-        seq, TOPIC, "draft", [source()], clarify_context=CLARIFY_OPEN, reviews=reviews
+        seq, TOPIC, "preview", [source()], clarify_context=CLARIFY_OPEN, reviews=reviews
     )
     confirmed = essay_research_full(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [source()],
         clarify_context=CLARIFY_OPEN,
         reviews=reviews,
-        cardDigest=card_digest_for(seq, "essay.research.full"),
+        previewFingerprint=card_digest_for(seq, "essay.research.full"),
     )
     assert confirmed["stored"] is True
     mac = tmp_path / "mac"

@@ -44,8 +44,8 @@ def test_ac1_stage_1_confirm_creates_module_essay_id_folder_when_mac_remembered(
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(bot))
     write_upload(workspace)
     seq = open_sequence()
-    draft = essay_stage(seq, "1", "draft", "The task is a report.")
-    saved = essay_stage(seq, "1", "confirm", "The task is a report.", **picked(draft))
+    draft = essay_stage(seq, "1", "preview", "The task is a report.")
+    saved = essay_stage(seq, "1", "save", "The task is a report.", **picked(draft))
     assert saved["stored"] is True
     folder = mac_handoff_sequence_dir(bot, seq)
     assert folder.is_dir()
@@ -64,8 +64,8 @@ def test_ac2_stage_1_confirm_creates_module_shared_folder(workspace, tmp_path, m
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(bot))
     write_upload(workspace)
     seq = open_sequence()
-    draft = essay_stage(seq, "1", "draft", "The task is a report.")
-    saved = essay_stage(seq, "1", "confirm", "The task is a report.", **picked(draft))
+    draft = essay_stage(seq, "1", "preview", "The task is a report.")
+    saved = essay_stage(seq, "1", "save", "The task is a report.", **picked(draft))
     assert saved["stored"] is True
     shared = bot / ESSAY / "shared"
     assert shared.is_dir()
@@ -83,7 +83,7 @@ def test_ac3_handoff_copies_into_sequence_folder_not_flat_bot(workspace, tmp_pat
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(bot))
     seq = open_sequence()
     plant_gathered_source(seq)
-    out = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output"
+    out = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output"
     out.mkdir(parents=True, exist_ok=True)
     (out / "annotation.docx").write_bytes(b"ann")
     (out / "papers.zip").write_bytes(b"zip")
@@ -109,16 +109,16 @@ def test_ac4_two_sequences_do_not_overwrite_fixed_deliverable_names(
     seq1 = open_sequence()
     from essay_writer.projects import essay_sequence_new
 
-    draft2 = essay_sequence_new(ESSAY, "draft")
+    draft2 = essay_sequence_new(ESSAY, "preview")
     assert draft2["ok"] is True
-    opened2 = essay_sequence_new(ESSAY, "confirm")
+    opened2 = essay_sequence_new(ESSAY, "save")
     seq2 = opened2["sequence_id"]
     assert seq2 != seq1
     from essay_writer.paths import sequence_number
 
     for seq, tag in ((seq1, b"one"), (seq2, b"two")):
         number = sequence_number(seq)
-        out = workspace / "Essay-writer" / ESSAY / "sequences" / str(number) / "output"
+        out = workspace / "Essay-writer" / ESSAY / "versions" / str(number) / "output"
         out.mkdir(parents=True, exist_ok=True)
         (out / "annotation.docx").write_bytes(tag)
         copy_deliverable_to_mac(out / "annotation.docx")

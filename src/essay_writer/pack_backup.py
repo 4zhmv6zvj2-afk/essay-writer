@@ -3,7 +3,7 @@
 A successful stage save and a successful pack validate each write
 ``Essay-writer/<module>/backups/<essay_id>/<snapshot_id>/``. The snapshot
 holds pack.json, plus the annotation report and review markdown when those
-files or notes are already on the sequence. ``essay.pack.restore`` puts one
+files or notes are already on the sequence. ``essay.draft.restore`` puts one
 snapshot back. A missing or damaged snapshot is refused. No review text is
 created from nothing.
 """
@@ -34,7 +34,7 @@ from essay_writer.paths import essay_dir, sequence_write_error, work_dir
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import speak
 
-TOOL = "essay.pack.restore"
+TOOL = "essay.draft.restore"
 REASON_STAGE = "stage-save"
 REASON_VALIDATE = "pack-validate"
 _REASONS = frozenset({REASON_STAGE, REASON_VALIDATE})
@@ -65,13 +65,13 @@ def snapshot_after_pack_validate(essay_id: str, pack: dict[str, Any]) -> dict[st
 def essay_pack_restore(
     essay_id: str,
     snapshot: str | None = None,
-    confirmPhase: str | None = None,
+    step: str | None = None,
 ) -> dict[str, Any]:
-    """Restore one snapshot. Draft writes nothing. Confirm writes that snapshot only."""
+    """Restore one snapshot. Preview writes nothing. Save writes that snapshot only."""
     id_error = sequence_write_error(essay_id)
     if id_error:
         return refuse("essay-id", id_error)
-    phase = phase_refusal(confirmPhase)
+    phase = phase_refusal(step)
     if phase:
         return phase
 
@@ -79,7 +79,7 @@ def essay_pack_restore(
     if blocked:
         return blocked
     if snapshot is None or (isinstance(snapshot, str) and not snapshot.strip()):
-        if confirmPhase == CONFIRM:
+        if step == CONFIRM:
             return refuse(
                 "snapshot-missing",
                 "Name the snapshot to restore. Nothing was written.",
@@ -88,7 +88,7 @@ def essay_pack_restore(
             {
                 "ok": True,
                 "essay_id": essay_id,
-                "confirmPhase": confirmPhase,
+                "step": step,
                 "wrote": False,
                 "stored": False,
                 "snapshots": _snapshot_ids(essay_id),
@@ -102,11 +102,11 @@ def essay_pack_restore(
         return loaded
     payload = {"essay_id": essay_id, "snapshot": snapshot.strip()}
     fingerprint = loaded["fingerprint"]
-    if confirmPhase == DRAFT:
+    if step == DRAFT:
         body = {
             "ok": True,
             "essay_id": essay_id,
-            "confirmPhase": DRAFT,
+            "step": DRAFT,
             "wrote": False,
             "stored": False,
             "snapshot_id": loaded["snapshot_id"],
@@ -119,7 +119,7 @@ def essay_pack_restore(
         return speak(body)
     ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["confirmPhase"] = CONFIRM
+        ready["step"] = CONFIRM
         ready["wrote"] = False
         ready["stored"] = False
         return speak(ready)
@@ -136,7 +136,7 @@ def essay_pack_restore(
         {
             "ok": True,
             "essay_id": essay_id,
-            "confirmPhase": CONFIRM,
+            "step": CONFIRM,
             "wrote": True,
             "stored": True,
             "snapshot_id": again["snapshot_id"],

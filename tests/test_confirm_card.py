@@ -19,20 +19,20 @@ def _save_until(seq: str, stop: str) -> None:
         look = f"Saved from the brief. This sentence belongs to stage {stage}."
         if stage == stop:
             return
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
         if stage == "4a":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["stored"] is True, draft
             continue
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, saved
 
 
 def test_a_stage_draft_is_a_card_and_typed_words_do_not_save(workspace):
     seq = open_sequence()
-    draft = essay_stage(seq, "1", "draft", "The task is a short report.")
+    draft = essay_stage(seq, "1", "preview", "The task is a short report.")
     card = draft["card"]
     assert card["deliver"] == "chat"
     assert card["kind"] == "confirm"
@@ -50,10 +50,10 @@ def test_a_stage_draft_is_a_card_and_typed_words_do_not_save(workspace):
         refused = essay_stage(
             seq,
             "1",
-            "confirm",
+            "save",
             "The task is a short report.",
             cardAction=action,
-            cardDigest=draft["digest"],
+            previewFingerprint=draft["digest"],
         )
         assert refused["ok"] is False
         assert refused["refused"] == "confirm-card"
@@ -61,28 +61,28 @@ def test_a_stage_draft_is_a_card_and_typed_words_do_not_save(workspace):
     mismatch = essay_stage(
         seq,
         "1",
-        "confirm",
+        "save",
         "The task is a short report.",
-        cardAction="confirm",
-        cardDigest="not-the-card",
+        cardAction="save",
+        previewFingerprint="not-the-card",
     )
     assert mismatch["refused"] == "confirm-card"
     assert mismatch["stored"] is not True
     held = essay_stage(
         seq,
         "1",
-        "confirm",
+        "save",
         "The task is a short report.",
         cardAction="not_yet",
-        cardDigest=draft["digest"],
+        previewFingerprint=draft["digest"],
     )
     assert held["refused"] == "confirm-card"
-    saved = essay_stage(seq, "1", "confirm", "The task is a short report.", **picked(draft))
+    saved = essay_stage(seq, "1", "save", "The task is a short report.", **picked(draft))
     assert saved["stored"] is True
     assert saved["current"] == "2"
     assert saved["repost"] is False
     assert saved.get("card") is None
-    assert saved.get("cardDigest") is None
+    assert saved.get("previewFingerprint") is None
 
 
 def test_both_shells_speak_the_same_stage_card(workspace):
@@ -90,7 +90,7 @@ def test_both_shells_speak_the_same_stage_card(workspace):
     arguments = {
         "essay_id": seq,
         "stage": "1",
-        "confirmPhase": "draft",
+        "step": "preview",
         "look": "The task is a short report.",
     }
     spoken = front_office_call("essay.stage", arguments)
@@ -100,7 +100,7 @@ def test_both_shells_speak_the_same_stage_card(workspace):
     assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     saved_typed = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "1", "confirmPhase": "confirm", "look": "ok"},
+        {"essay_id": seq, "stage": "1", "step": "save", "look": "ok"},
     )
     assert saved_typed["ok"] is True, saved_typed
     assert saved_typed["stored"] is True
@@ -111,11 +111,11 @@ def test_stage5_starts_stage6_and_later_stages_keep_their_cards(workspace):
     seq = open_sequence()
     _save_until(seq, "5")
     assert load_pointer(seq)["current"] == "5"
-    early = essay_stage(seq, "5", "confirm", "The first draft can start.")
+    early = essay_stage(seq, "5", "save", "The first draft can start.")
     assert early["ok"] is False
     assert early["refused"] == "confirm-card"
     assert load_pointer(seq)["current"] == "5"
-    done = essay_stage(seq, "5", "draft", "The first draft can start.")
+    done = essay_stage(seq, "5", "preview", "The first draft can start.")
     assert done["stored"] is True
     assert done["advanced"] is True
     assert done["current"] == "6"
@@ -129,7 +129,7 @@ def test_stage5_starts_stage6_and_later_stages_keep_their_cards(workspace):
     from essay_writer.paths import work_dir
 
     assert not (work_dir(seq) / "tracking" / "6.md").is_file()
-    again = essay_stage(seq, "5", "confirm", "The first draft can start.", cardAction="confirm")
+    again = essay_stage(seq, "5", "save", "The first draft can start.", cardAction="save")
     assert again["ok"] is False
     assert AUTO_START == {"5": "6"}
     assert advances_without_confirm("7") is None

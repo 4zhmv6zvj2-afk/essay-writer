@@ -25,7 +25,7 @@ def test_full_refuses_an_invented_pack(workspace):
     invented = essay_research_full(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [source()],
         clarify_context=CLARIFY_OPEN,
         packs=["HKIS Valuation Standards 2024"],
@@ -44,7 +44,7 @@ def test_full_accepts_two_local_packs_and_not_three(workspace):
     opened = essay_research_full(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [source()],
         clarify_context=CLARIFY_OPEN,
         packs=[first, second],
@@ -60,7 +60,7 @@ def test_full_accepts_two_local_packs_and_not_three(workspace):
     too_many = essay_research_full(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [source()],
         clarify_context=CLARIFY_OPEN,
         packs=[first, second, third],
@@ -74,7 +74,7 @@ def test_exclude_section_blocks_the_source(workspace):
     blocked = essay_research_summary(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [source()],
         exclude_section_ids=["src-1"],
     )
@@ -90,16 +90,16 @@ def test_industry_change_needs_a_fresh_draft(workspace):
         "industry": {"lane": "oil"},
     }
     seq = open_sequence()
-    draft = essay_research_full(seq, TOPIC, "draft", **kwargs)
+    draft = essay_research_full(seq, TOPIC, "preview", **kwargs)
     assert draft["ok"] is True
     moved = essay_research_full(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         sources=kwargs["sources"],
         clarify_context=CLARIFY_OPEN,
         industry={"lane": "containers"},
-        cardDigest=card_digest_for(seq, "essay.research.full"),
+        previewFingerprint=card_digest_for(seq, "essay.research.full"),
     )
-    assert moved["refused"] == "confirm"
+    assert moved["refused"] == "preview"
     assert moved["stored"] is False

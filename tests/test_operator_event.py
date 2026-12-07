@@ -41,8 +41,8 @@ def _rows(path) -> list[dict]:
 def test_debug_on_writes_one_row_and_one_line(workspace, monkeypatch) -> None:
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     note_call(
-        "essay.dig",
-        {"confirmPhase": "read", "query": "chokepoints " + ("Q" * 100)},
+        "essay.search",
+        {"step": "read", "query": "chokepoints " + ("Q" * 100)},
         result={
             "ok": False,
             "wrote": False,
@@ -57,14 +57,14 @@ def test_debug_on_writes_one_row_and_one_line(workspace, monkeypatch) -> None:
     rows = _rows(ml_events_path())
     assert len(rows) == 1
     row = rows[0]
-    assert row["tool"] == "essay.dig"
+    assert row["tool"] == "essay.search"
     assert row["query"] == ("chokepoints " + ("Q" * 100))[:80]
     assert row["title"] == "T" * 120
     assert row["reason"] == "R" * 160
     assert row["stderr"] == "E" * 160
     assert len(_lines(debug_log_path())) == 1
     line = _lines(debug_log_path())[0]
-    assert "essay.dig" in line
+    assert "essay.search" in line
     assert f"query={row['query']}" in line
     assert f"title={row['title']}" in line
     assert f"reason={row['reason']}" in line
@@ -76,7 +76,7 @@ def test_debug_off_creates_neither_file(workspace, monkeypatch) -> None:
     monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
     assert debug_enabled() is False
     emit({"t": "", "tool": "essay.health", "phase": "read", "query": SENTINEL})
-    note_call("essay.dig", {"query": SENTINEL}, result={"ok": True, "title": SENTINEL})
+    note_call("essay.search", {"query": SENTINEL}, result={"ok": True, "title": SENTINEL})
     assert debug_enabled() is False
     assert not debug_log_path().exists()
     assert not ml_events_path().exists()
@@ -106,7 +106,7 @@ def test_debug_tail_prints_views_without_enabling_debug(workspace, monkeypatch, 
     emit(
         {
             "t": "",
-            "tool": "essay.dig",
+            "tool": "essay.search",
             "phase": "read",
             "essay_id": SEQUENCE,
             "query": "sequence-mark",
@@ -178,7 +178,7 @@ def test_tail_reads_rotated_then_live(workspace, monkeypatch, capsys) -> None:
         {"t": "2026-01-01T00:00:00+00:00", "tool": "essay.health", "query": "older-a"},
         {"t": "2026-01-01T00:00:01+00:00", "tool": "essay.health", "query": "older-b"},
     ]
-    live = {"t": "2026-01-01T00:00:02+00:00", "tool": "essay.dig", "query": "live-c"}
+    live = {"t": "2026-01-01T00:00:02+00:00", "tool": "essay.search", "query": "live-c"}
     (folder / "ml-events.jsonl.1").write_text(
         "".join(json.dumps(row, sort_keys=True) + "\n" for row in older),
         encoding="utf-8",
@@ -202,7 +202,7 @@ def test_rotation_renames_both_files_at_the_line_cap(workspace, monkeypatch) -> 
         )
     assert len(_lines(ml_events_path())) == MAX_LINES
     assert not ml_events_path().with_name("ml-events.jsonl.1").exists()
-    emit({"t": "", "tool": "essay.dig", "phase": "read", "query": "after-cap"})
+    emit({"t": "", "tool": "essay.search", "phase": "read", "query": "after-cap"})
     assert len(_lines(ml_events_path().with_name("ml-events.jsonl.1"))) == MAX_LINES
     assert len(_lines(debug_log_path().with_name("debug.log.1"))) == MAX_LINES
     live = _rows(ml_events_path())
@@ -221,7 +221,7 @@ def test_rotation_renames_both_files_at_the_byte_cap(workspace, monkeypatch) -> 
         '{"t":"2026-01-01T00:00:00+00:00","tool":"essay.health"}\n',
         encoding="utf-8",
     )
-    emit({"t": "", "tool": "essay.dig", "phase": "read", "query": "byte-cap"})
+    emit({"t": "", "tool": "essay.search", "phase": "read", "query": "byte-cap"})
     assert debug_log_path().with_name("debug.log.1").read_bytes() == b"x" * MAX_BYTES
     rotated = ml_events_path().with_name("ml-events.jsonl.1").read_text(encoding="utf-8")
     assert "essay.health" in rotated
@@ -240,7 +240,7 @@ def test_a_failed_rename_skips_the_append(workspace, monkeypatch) -> None:
         raise OSError("rename failed")
 
     monkeypatch.setattr("essay_writer.operator_event.os.replace", _fail)
-    emit({"t": "", "tool": "essay.dig", "phase": "read", "query": "skipped"})
+    emit({"t": "", "tool": "essay.search", "phase": "read", "query": "skipped"})
     assert debug_log_path().read_bytes() == b"x" * MAX_BYTES
     assert ml_events_path().read_text(encoding="utf-8") == '{"tool":"essay.health"}\n'
     assert not debug_log_path().with_name("debug.log.1").exists()
@@ -254,15 +254,15 @@ def test_one_emit_does_not_write_a_second_row(workspace, monkeypatch) -> None:
     emit(
         {
             "t": "",
-            "tool": "essay.dig",
+            "tool": "essay.search",
             "phase": "draft",
             "essay_id": SEQUENCE,
             "query": "door-once",
         }
     )
     tools = [row["tool"] for row in _rows(ml_events_path(SEQUENCE))]
-    assert tools == ["essay-writer.land", "essay.dig"]
-    assert tools.count("essay.dig") == 1
+    assert tools == ["essay-writer.land", "essay.search"]
+    assert tools.count("essay.search") == 1
     assert len(_lines(debug_log_path(SEQUENCE))) == 2
 
 
@@ -296,8 +296,8 @@ def test_export_redacts_a_home_path_and_a_secret(workspace, monkeypatch) -> None
 def test_sentinel_stays_on_the_opt_in_record(workspace, monkeypatch) -> None:
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     note_call(
-        "essay.dig",
-        {"confirmPhase": "read", "query": SENTINEL},
+        "essay.search",
+        {"step": "read", "query": SENTINEL},
         result={
             "ok": False,
             "wrote": False,
@@ -353,7 +353,7 @@ def test_guidance_only_door_fills_tool_and_stage(workspace) -> None:
         "essay.stage",
         essay_id=seq,
         stage="1",
-        confirmPhase="draft",
+        step="preview",
         look=look,
     )
     assert reply["refused"] == "guidance-only"
@@ -387,17 +387,17 @@ def test_new_sequence_confirm_records_no_guidance_only_incident(workspace) -> No
         encoding="utf-8",
     )
     shell = FakeShell()
-    draft = shell.call("essay.sequence.new", module=ESSAY, confirmPhase="draft")
+    draft = shell.call("essay.version.new", module=ESSAY, step="preview")
     assert draft["ok"] is True, draft
     assert draft["stored"] is False
-    opened = shell.call("essay.sequence.new", module=ESSAY, confirmPhase="confirm")
+    opened = shell.call("essay.version.new", module=ESSAY, step="save")
     assert opened["ok"] is True, opened
     assert opened["stored"] is True
     assert opened["sequence_id"] == SEQUENCE
     assert opened["next"] == "Start Stage 1 — Analyse the task in this chat."
     assert opened.get("card") is None
     assert opened.get("cardAction") is None
-    assert opened.get("cardDigest") is None
+    assert opened.get("previewFingerprint") is None
     minted = _rows(incident_path()) if incident_path().is_file() else []
     assert minted == []
 
@@ -406,7 +406,7 @@ def test_new_sequence_confirm_records_no_guidance_only_incident(workspace) -> No
         "essay.stage",
         essay_id=SEQUENCE,
         stage="1",
-        confirmPhase="confirm",
+        step="save",
         look=look,
     )
     assert reply["refused"] == "guidance-only"

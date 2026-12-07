@@ -156,7 +156,7 @@ _LEAKS = (
     "Essay-writer/",
     "uploads/",
     "tracking/",
-    "sequences/",
+    "versions/",
     "~/",
     "/Users/",
     "/Volumes/",
@@ -1087,7 +1087,7 @@ def _host_accepted_length(essay_id: str) -> bool:
 
     A stored pack carries that field on the pack. A pack built from the saved
     final draft reads the same field from the latest pack the host sent through
-    essay.pack.validate, including a call that did not store. This door does
+    essay.draft.validate, including a call that did not store. This tool does
     not set the field and does not store it.
     """
     from essay_writer.confirm import latest_draft

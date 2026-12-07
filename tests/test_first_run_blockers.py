@@ -42,9 +42,9 @@ def _gate(report: dict, number: int) -> dict:
 
 
 def _save(seq: str, stage: str, look: str) -> dict:
-    draft = essay_stage(seq, stage, "draft", look)
+    draft = essay_stage(seq, stage, "preview", look)
     assert draft["ok"] is True, draft
-    saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+    saved = essay_stage(seq, stage, "save", look, **picked(draft))
     assert saved["ok"] is True, saved
     return saved
 
@@ -99,8 +99,8 @@ def test_setup_confirm_names_distinct_folders_and_health_uses_the_app(tmp_path, 
     cloud = tmp_path / "cloud"
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
-    essay_setup(confirmPhase="draft", acknowledge_skipped_searches=True)
-    confirmed = essay_setup(confirmPhase="confirm", acknowledge_skipped_searches=True)
+    essay_setup(step="preview", acknowledge_skipped_searches=True)
+    confirmed = essay_setup(step="save", acknowledge_skipped_searches=True)
     assert confirmed["ok"] is True
     named = {confirmed["app"], confirmed["kb1"], confirmed["setup"]}
     assert len(named) == 3
@@ -133,15 +133,15 @@ def test_cloud_paths_stay_distinct_and_internal_volume_stays_hidden():
 
 
 def test_intake_files_brief_md_with_a_word_count_originals_can_read(workspace):
-    holding = workspace / "unassigned"
+    holding = workspace / "loose"
     holding.mkdir()
     (holding / "brief.md").write_text(BRIEF, encoding="utf-8")
-    draft = essay_intake("brief.md", "draft", MODULE)
+    draft = essay_intake("brief.md", "preview", MODULE)
     assert draft["ok"] is True
     assert draft["kind"] == "brief"
     assert draft["summary"]["current_words"] == len(BRIEF.split())
     assert draft["summary"]["current_words"] > 0
-    filed = essay_intake("brief.md", "confirm", MODULE)
+    filed = essay_intake("brief.md", "save", MODULE)
     assert filed["ok"] is True
     assert filed["path"] == f"Essay-writer/{MODULE}/brief.md"
     slot = workspace / "Essay-writer" / MODULE / "brief.md"
@@ -167,7 +167,7 @@ def test_brief_genre_and_word_band_set_one_label_and_gates(workspace):
     from essay_writer.specialists.grok_bot import basics_pass_lines
 
     prefix = "\n".join(basics_pass_lines(seq))
-    stage_one = essay_stage(seq, "1", "draft", prefix + "\nThe task is a short public report.")
+    stage_one = essay_stage(seq, "1", "preview", prefix + "\nThe task is a short public report.")
     assert stage_one["confirm_line"] == (
         "Confirm to save the final look and go to **Stage 2 — Establish purpose and scope**."
     )
@@ -176,7 +176,7 @@ def test_brief_genre_and_word_band_set_one_label_and_gates(workspace):
     stage_two = essay_stage(
         seq,
         "2",
-        "draft",
+        "preview",
         prefix
         + "\nPurpose is the recycling report. Scope is household figures an opened source states.",
     )
@@ -185,7 +185,7 @@ def test_brief_genre_and_word_band_set_one_label_and_gates(workspace):
     essay_stage(
         seq,
         "2",
-        "confirm",
+        "save",
         prefix
         + "\nPurpose is the recycling report. Scope is household figures an opened source states.",
         **picked(stage_two),
@@ -193,7 +193,7 @@ def test_brief_genre_and_word_band_set_one_label_and_gates(workspace):
     stage_three = essay_stage(
         seq,
         "3",
-        "draft",
+        "preview",
         prefix
         + "\nThe plan follows the sections named in the brief, including the recycling figure in the public report.",
     )
@@ -223,15 +223,15 @@ def test_stage_4a_confirm_needs_sources_and_4b_does_not_invent_a_download_run(wo
     ):
         _save(seq, stage, look)
     drafted = essay_stage(
-        seq, "4a", "draft", "No source has been opened. The annotated list is empty."
+        seq, "4a", "preview", "No source has been opened. The annotated list is empty."
     )
     assert drafted["ok"] is True
-    folder = workspace / "Essay-writer" / MODULE / "sequences" / "1"
+    folder = workspace / "Essay-writer" / MODULE / "versions" / "1"
     assert not (folder / "download-run.json").exists()
     refused = essay_stage(
         seq,
         "4a",
-        "confirm",
+        "save",
         "No source has been opened. The annotated list is empty.",
         **picked(drafted),
     )
@@ -247,7 +247,7 @@ def test_stage_4a_confirm_needs_sources_and_4b_does_not_invent_a_download_run(wo
     pointer["current"] = "4b"
     pointer["saved"] = ["1", "2", "3", "4a"]
     (folder / "tracking" / "stage.json").write_text(json.dumps(pointer), encoding="utf-8")
-    early = essay_stage(seq, "4b", "draft", "No paper note is written.")
+    early = essay_stage(seq, "4b", "preview", "No paper note is written.")
     assert early["ok"] is True
     assert not (folder / "download-run.json").exists()
     assert "Option C" not in early["confirm_line"]
@@ -279,12 +279,12 @@ def test_stage_4a_confirm_delivers_the_bibliography_files(workspace):
     }
     save_state(seq, state)
     look = "One gathered PDF is on the list."
-    drafted = essay_stage(seq, "4a", "draft", look)
-    saved = essay_stage(seq, "4a", "confirm", look, **picked(drafted))
+    drafted = essay_stage(seq, "4a", "preview", look)
+    saved = essay_stage(seq, "4a", "save", look, **picked(drafted))
     assert saved["ok"] is True, saved
     assert saved["advanced"] is True
     assert saved["current"] == "4b"
-    folder = workspace / "Essay-writer" / ESSAY / "sequences" / "1"
+    folder = workspace / "Essay-writer" / ESSAY / "versions" / "1"
     output = folder / "output"
     assert (output / "annotation.docx").is_file()
     assert (output / "download-list.docx").is_file()
@@ -294,7 +294,7 @@ def test_stage_4a_confirm_delivers_the_bibliography_files(workspace):
     assert saved["delivery"]["download_list"]["name"] == "download-list.docx"
     assert "paper.pdf" in saved["delivery"]["papers_zip"]["entries"]
 
-    follow = essay_stage(seq, "4b", "draft", "The read can start from the saved PDF.")
+    follow = essay_stage(seq, "4b", "preview", "The read can start from the saved PDF.")
     assert follow["ok"] is True
     assert "Stage 5" in follow["confirm_line"]
     assert "Option C: Download leftovers first." in follow["confirm_line"]
@@ -395,13 +395,13 @@ def test_skip_needs_a_warning_confirm_and_the_plan_sets_the_paid_flag(tmp_path, 
     monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
     app = tmp_path / "app"
     kb1 = tmp_path / "KB1"
-    bare = essay_setup(app_path=str(app), kb1_path=str(kb1), confirmPhase="draft")
+    bare = essay_setup(app_path=str(app), kb1_path=str(kb1), step="preview")
     assert bare["wrote"] is False
     warning = bare["search_warning"]
     assert "Consensus dig will not run" in warning
     assert "Unpaywall free PDF lookup will not run" in warning
     assert "OpenAlex still runs." in warning
-    refused = essay_setup(app_path=str(app), kb1_path=str(kb1), confirmPhase="confirm")
+    refused = essay_setup(app_path=str(app), kb1_path=str(kb1), step="save")
     assert refused["ok"] is False
     assert refused["wrote"] is False
     assert refused["search_warning"] == warning
@@ -410,13 +410,13 @@ def test_skip_needs_a_warning_confirm_and_the_plan_sets_the_paid_flag(tmp_path, 
     essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="draft",
+        step="preview",
         acknowledge_skipped_searches=True,
     )
     saved = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="confirm",
+        step="save",
         acknowledge_skipped_searches=True,
     )
     assert saved["ok"] is True
@@ -426,7 +426,7 @@ def test_skip_needs_a_warning_confirm_and_the_plan_sets_the_paid_flag(tmp_path, 
     missing_plan = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="confirm",
+        step="save",
         consensus_api_key=key,
         unpaywall_email="reader@example.com",
     )
@@ -444,7 +444,7 @@ def test_skip_needs_a_warning_confirm_and_the_plan_sets_the_paid_flag(tmp_path, 
         essay_setup(
             app_path=str(app),
             kb1_path=str(kb1),
-            confirmPhase="draft",
+            step="preview",
             consensus_api_key=key,
             unpaywall_email="reader@example.com",
             openalex_api_key="openalex-secret-value",
@@ -453,7 +453,7 @@ def test_skip_needs_a_warning_confirm_and_the_plan_sets_the_paid_flag(tmp_path, 
         kept = essay_setup(
             app_path=str(app),
             kb1_path=str(kb1),
-            confirmPhase="confirm",
+            step="save",
             consensus_api_key=key,
             unpaywall_email="reader@example.com",
             openalex_api_key="openalex-secret-value",
@@ -475,7 +475,7 @@ def test_skip_needs_a_warning_confirm_and_the_plan_sets_the_paid_flag(tmp_path, 
     email_only = essay_setup(
         app_path=str(warn_app),
         kb1_path=str(warn_kb1),
-        confirmPhase="draft",
+        step="preview",
         unpaywall_email="reader@example.com",
     )
     assert "Consensus dig will not run" in email_only["search_warning"]
@@ -483,7 +483,7 @@ def test_skip_needs_a_warning_confirm_and_the_plan_sets_the_paid_flag(tmp_path, 
     key_only = essay_setup(
         app_path=str(warn_app),
         kb1_path=str(warn_kb1),
-        confirmPhase="draft",
+        step="preview",
         consensus_api_key=key,
         consensus_plan="free",
     )
@@ -493,7 +493,7 @@ def test_skip_needs_a_warning_confirm_and_the_plan_sets_the_paid_flag(tmp_path, 
     missing_openalex = essay_setup(
         app_path=str(warn_app),
         kb1_path=str(warn_kb1),
-        confirmPhase="draft",
+        step="preview",
         consensus_api_key=key,
         unpaywall_email="reader@example.com",
         consensus_plan="free",
@@ -506,7 +506,7 @@ def test_skip_needs_a_warning_confirm_and_the_plan_sets_the_paid_flag(tmp_path, 
     refused_openalex = essay_setup(
         app_path=str(warn_app),
         kb1_path=str(warn_kb1),
-        confirmPhase="confirm",
+        step="save",
         consensus_api_key=key,
         unpaywall_email="reader@example.com",
         consensus_plan="free",
@@ -516,7 +516,7 @@ def test_skip_needs_a_warning_confirm_and_the_plan_sets_the_paid_flag(tmp_path, 
     with_openalex = essay_setup(
         app_path=str(warn_app),
         kb1_path=str(warn_kb1),
-        confirmPhase="draft",
+        step="preview",
         unpaywall_email="reader@example.com",
         openalex_api_key="openalex-secret-value",
     )

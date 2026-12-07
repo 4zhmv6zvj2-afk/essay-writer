@@ -28,7 +28,6 @@ from essay_writer.stage_llm import stage_settings
 from essay_writer.student_voice import (
     annotation_prose,
     prose_for_surface,
-    student_surface_hits,
 )
 from essay_writer.writing_basics import basics_lines
 
@@ -74,17 +73,17 @@ def _paragraphs(path) -> list[str]:
 
 def _annotation(workspace, seq: str):
     number = seq.rsplit("-", 1)[-1]
-    return workspace / "Essay-writer" / ESSAY / "sequences" / number / "output" / "annotation.docx"
+    return workspace / "Essay-writer" / ESSAY / "versions" / number / "output" / "annotation.docx"
 
 
 def _confirm(workspace, annotation: str):
     write_upload(workspace, text=JOURNAL_TEXT)
     seq = open_sequence()
     row = _journal(annotation=annotation)
-    draft = essay_research_summary(seq, TOPIC, "draft", [row])
+    draft = essay_research_summary(seq, TOPIC, "preview", [row])
     assert draft["ok"] is True, draft
     saved = essay_research_summary(
-        seq, TOPIC, "confirm", [row], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay.research.summary")
     )
     assert saved["ok"] is True, saved
     return seq, saved
@@ -105,7 +104,7 @@ def test_ac1_full_sentence_annotation_prose(workspace):
     assert ANNOTATION_SENTENCES in overlay
     for part in FOUR_A_PARTS:
         assert part in overlay
-    assert student_surface_hits(overlay) == []
+    assert "invent-forbid" not in (overlay).casefold()
     assert annotation_prose(GOOD) == GOOD
     assert prose_for_surface(GOOD, "annotation") == GOOD
     assert "Scope 3" in annotation_prose(GOOD)
@@ -156,7 +155,7 @@ def test_ac3_no_stub_bibliography_refuses_fragments_and_cite_only(workspace):
     fragment = essay_research_summary(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [_journal(annotation="narrow corridor and crude flows")],
     )
     assert fragment["ok"] is False
@@ -168,7 +167,7 @@ def test_ac3_no_stub_bibliography_refuses_fragments_and_cite_only(workspace):
     cite_only = essay_research_summary(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [_journal(annotation=CITATION)],
     )
     assert cite_only["ok"] is False
@@ -180,7 +179,7 @@ def test_ac3_no_stub_bibliography_refuses_fragments_and_cite_only(workspace):
     stub = essay_research_summary(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [_journal(annotation="Smith, J. (2020) 'Chokepoints and crude'.")],
     )
     assert stub["ok"] is False

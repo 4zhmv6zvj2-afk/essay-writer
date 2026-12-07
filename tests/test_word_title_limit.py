@@ -234,9 +234,9 @@ def test_stage10_close_writes_the_final_when_the_opening_is_long(workspace, monk
     _plant(seq, body, title=OPENING)
     draft_path = _draft_file(seq, STORED_TITLE, [OPENING, "The opened file states the limit."])
     assert _title_of(draft_path) == STORED_TITLE
-    draft = essay_stage(seq, "10", "draft", "The final file is ready.")
+    draft = essay_stage(seq, "10", "preview", "The final file is ready.")
     assert draft["ok"] is True, draft
-    stored = essay_stage(seq, "10", "confirm", "The final file is ready.", **picked(draft))
+    stored = essay_stage(seq, "10", "save", "The final file is ready.", **picked(draft))
     assert stored["ok"] is True, stored
     assert stored["stored"] is True, stored
     assert stored["closed"] is True, stored

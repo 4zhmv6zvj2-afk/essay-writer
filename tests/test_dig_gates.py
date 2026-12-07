@@ -66,16 +66,16 @@ def _ready(workspace):
         encoding="utf-8",
     )
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [marker_source()])
+    essay_research_summary(seq, TOPIC, "preview", [marker_source()])
     essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [marker_source()],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, marker_pack(), "draft")
-    essay_pack_validate(seq, marker_pack(), "confirm")
+    essay_pack_validate(seq, marker_pack(), "preview")
+    essay_pack_validate(seq, marker_pack(), "save")
     return seq
 
 
@@ -121,10 +121,10 @@ def test_dig_card_is_local_and_does_not_invent(workspace, monkeypatch):
     _lookup(monkeypatch, calls)
     monkeypatch.setenv("ESSAY_WRITER_CONSENSUS", "1")
     monkeypatch.setenv("CONSENSUS_API_KEY", "key-not-echoed")
-    draft = essay_dig(seq, "chokepoints", "draft")
+    draft = essay_dig(seq, "chokepoints", "preview")
     assert draft["wrote"] is False
-    folder = workspace / "Essay-writer" / ESSAY / "sequences" / "1"
-    assert not (folder / "dig-card.json").exists()
+    folder = workspace / "Essay-writer" / ESSAY / "versions" / "1"
+    assert not (folder / "search-results.json").exists()
     assert "key-not-echoed" not in json.dumps(draft)
     titles = [hit["title"] for hit in draft["card"]["openalex"]["hits"]]
     titles += [hit["title"] for hit in draft["card"]["consensus"]["hits"]]
@@ -133,11 +133,11 @@ def test_dig_card_is_local_and_does_not_invent(workspace, monkeypatch):
     assert draft["card"]["consensus"]["tier"] == "pro"
     assert draft["card"]["unpaywall"][0]["skipped"] == "no-email"
     confirmed = essay_dig(
-        seq, "chokepoints", "confirm", cardDigest=card_digest_for(seq, "essay.dig")
+        seq, "chokepoints", "save", previewFingerprint=card_digest_for(seq, "essay.search")
     )
     assert confirmed["wrote"] is True
-    card = json.loads((folder / "dig-card.json").read_text(encoding="utf-8"))
-    text = (folder / "dig-card.md").read_text(encoding="utf-8")
+    card = json.loads((folder / "search-results.json").read_text(encoding="utf-8"))
+    text = (folder / "search-results.md").read_text(encoding="utf-8")
     assert card["openalex"]["hits"][0]["title"] == "Returned by OpenAlex"
     assert "Returned by Consensus" in text
     assert "Invented Journal" not in text
@@ -177,12 +177,12 @@ def test_openalex_abstract_is_saved_when_there_is_no_pdf(workspace, monkeypatch)
         return None
 
     monkeypatch.setattr("essay_writer.dig._get_json", fake)
-    draft = essay_dig(seq, "chokepoints", "draft")
+    draft = essay_dig(seq, "chokepoints", "preview")
     hit = draft["card"]["openalex"]["hits"][0]
     assert hit["abstract"] == "Supply chains collaborate."
     assert _save_openalex_abstracts(seq, draft["card"], {"10.1/oa"}) == []
     confirmed = essay_dig(
-        seq, "chokepoints", "confirm", cardDigest=card_digest_for(seq, "essay.dig")
+        seq, "chokepoints", "save", previewFingerprint=card_digest_for(seq, "essay.search")
     )
     assert confirmed["wrote"] is True
     saved = confirmed["abstract_files"]
@@ -210,7 +210,7 @@ def test_consensus_free_tier_is_recorded_without_echoing_the_key(workspace, monk
         return {"results": []}
 
     monkeypatch.setattr("essay_writer.dig._get_json", fake)
-    draft = essay_dig(seq, "ports", "draft")
+    draft = essay_dig(seq, "ports", "preview")
     assert draft["wrote"] is False
     assert draft["card"]["consensus"]["tier"] == "free"
     assert draft["card"]["consensus"]["hits"][0]["title"] == "Free hit"
@@ -224,12 +224,12 @@ def test_key_present_turns_consensus_on_for_dig(workspace, monkeypatch):
     _lookup(monkeypatch, calls)
     monkeypatch.delenv("ESSAY_WRITER_CONSENSUS", raising=False)
     monkeypatch.setenv("CONSENSUS_API_KEY", "key-not-echoed")
-    draft = essay_dig(seq, "chokepoints", "draft")
-    via_cursor = cursor_shell()["handlers"]["essay.dig"](seq, "chokepoints", "draft")
-    via_bot = front_office()["handlers"]["essay.dig"](seq, "chokepoints", "draft")
-    assert HANDLERS["essay.dig"] is essay_dig
-    assert cursor_shell()["handlers"]["essay.dig"] is essay_dig
-    assert front_office()["handlers"]["essay.dig"] is essay_dig
+    draft = essay_dig(seq, "chokepoints", "preview")
+    via_cursor = cursor_shell()["handlers"]["essay.search"](seq, "chokepoints", "preview")
+    via_bot = front_office()["handlers"]["essay.search"](seq, "chokepoints", "preview")
+    assert HANDLERS["essay.search"] is essay_dig
+    assert cursor_shell()["handlers"]["essay.search"] is essay_dig
+    assert front_office()["handlers"]["essay.search"] is essay_dig
     assert draft["wrote"] is False
     assert via_cursor["wrote"] is False
     assert via_bot["wrote"] is False
@@ -243,15 +243,15 @@ def test_key_present_turns_consensus_on_for_dig(workspace, monkeypatch):
     assert draft["invent_forbid"] is True
     assert "Invented Journal" not in json.dumps(draft)
     assert "key-not-echoed" not in json.dumps(draft)
-    folder = workspace / "Essay-writer" / ESSAY / "sequences" / "1"
-    assert not (folder / "dig-card.json").exists()
+    folder = workspace / "Essay-writer" / ESSAY / "versions" / "1"
+    assert not (folder / "search-results.json").exists()
     confirmed = essay_dig(
-        seq, "chokepoints", "confirm", cardDigest=card_digest_for(seq, "essay.dig")
+        seq, "chokepoints", "save", previewFingerprint=card_digest_for(seq, "essay.search")
     )
     assert confirmed["wrote"] is True
     assert confirmed["stored"] is True
-    card = json.loads((folder / "dig-card.json").read_text(encoding="utf-8"))
-    text = (folder / "dig-card.md").read_text(encoding="utf-8")
+    card = json.loads((folder / "search-results.json").read_text(encoding="utf-8"))
+    text = (folder / "search-results.md").read_text(encoding="utf-8")
     assert card["consensus"]["hits"][0]["title"] == "Returned by Consensus"
     assert card["invent_forbid"] is True
     assert "invent-forbid: a line appears only when that look-up returned it." in text
@@ -274,7 +274,7 @@ def test_missing_key_leaves_consensus_off_for_dig(workspace, monkeypatch):
     monkeypatch.delenv("ESSAY_WRITER_CONSENSUS", raising=False)
     monkeypatch.delenv("CONSENSUS_API_KEY", raising=False)
     monkeypatch.setattr("essay_writer.dig.read_setup_secret", lambda name: None)
-    draft = essay_dig(seq, "ports", "draft")
+    draft = essay_dig(seq, "ports", "preview")
     assert draft["ok"] is True
     assert draft["wrote"] is False
     assert calls["consensus"] == 0
@@ -286,10 +286,12 @@ def test_missing_key_leaves_consensus_off_for_dig(workspace, monkeypatch):
     assert draft["card"]["consensus"]["called"] is False
     assert draft["card"]["openalex"]["hits"][0]["title"] == "Returned by OpenAlex"
     assert "Returned by Consensus" not in json.dumps(draft)
-    folder = workspace / "Essay-writer" / ESSAY / "sequences" / "1"
-    confirmed = essay_dig(seq, "ports", "confirm", cardDigest=card_digest_for(seq, "essay.dig"))
+    folder = workspace / "Essay-writer" / ESSAY / "versions" / "1"
+    confirmed = essay_dig(
+        seq, "ports", "save", previewFingerprint=card_digest_for(seq, "essay.search")
+    )
     assert confirmed["wrote"] is True
-    text = (folder / "dig-card.md").read_text(encoding="utf-8")
+    text = (folder / "search-results.md").read_text(encoding="utf-8")
     assert "Consensus was not called." in text
     assert "Returned by OpenAlex" in text
     assert "Returned by Consensus" not in text
@@ -419,14 +421,16 @@ def test_confirm_without_draft_writes_nothing_when_consensus_is_on(workspace, mo
     _lookup(monkeypatch, calls)
     monkeypatch.delenv("ESSAY_WRITER_CONSENSUS", raising=False)
     monkeypatch.setenv("CONSENSUS_API_KEY", "key-not-echoed")
-    blocked = essay_dig(seq, "chokepoints", "confirm", cardDigest=card_digest_for(seq, "essay.dig"))
+    blocked = essay_dig(
+        seq, "chokepoints", "save", previewFingerprint=card_digest_for(seq, "essay.search")
+    )
     assert blocked["ok"] is False
     assert blocked["wrote"] is False
     assert blocked["stored"] is False
-    assert blocked["refused"] == "confirm"
-    folder = workspace / "Essay-writer" / ESSAY / "sequences" / "1"
-    assert not (folder / "dig-card.json").exists()
-    assert not (folder / "dig-card.md").exists()
+    assert blocked["refused"] == "preview"
+    folder = workspace / "Essay-writer" / ESSAY / "versions" / "1"
+    assert not (folder / "search-results.json").exists()
+    assert not (folder / "search-results.md").exists()
     assert "key-not-echoed" not in json.dumps(blocked)
     assert "Invented Journal" not in json.dumps(blocked)
 
@@ -439,14 +443,14 @@ def test_a_stored_setup_key_turns_consensus_on_without_echoing_it(tmp_path, monk
     app = tmp_path / "app"
     kb1 = tmp_path / "KB1"
     key = "stored-consensus-key"
-    skipped = essay_setup(app_path=str(app), kb1_path=str(kb1), confirmPhase="draft")
+    skipped = essay_setup(app_path=str(app), kb1_path=str(kb1), step="preview")
     assert skipped["consensus"]["enabled"] is False
     assert skipped["consensus"]["key_present"] is False
-    assert "Consensus stays off for essay.dig." in skipped["next"]
+    assert "Consensus stays off for essay.search." in skipped["next"]
     draft = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="draft",
+        step="preview",
         consensus_api_key=key,
         consensus_plan="pro",
         acknowledge_skipped_searches=True,
@@ -455,12 +459,12 @@ def test_a_stored_setup_key_turns_consensus_on_without_echoing_it(tmp_path, monk
     assert draft["consensus_key"] is True
     assert draft["consensus"]["enabled"] is True
     assert draft["consensus"]["key_present"] is True
-    assert "Consensus is on for essay.dig." in draft["next"]
+    assert "Consensus is on for essay.search." in draft["next"]
     assert key not in json.dumps(draft)
     saved = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="confirm",
+        step="save",
         consensus_api_key=key,
         consensus_plan="pro",
         acknowledge_skipped_searches=True,
@@ -484,7 +488,7 @@ def test_consensus_rule_is_shared_by_settings_briefings_and_both_shells():
     assert CONSENSUS_RULE in INSTRUCTIONS
     assert CONSENSUS_RULE in (REPO / "docs" / "workflow.md").read_text(encoding="utf-8")
     descriptions = {door["tool"]: door["description"] for door in DOORS}
-    assert CONSENSUS_RULE in descriptions["essay.dig"]
+    assert CONSENSUS_RULE in descriptions["essay.search"]
     assert CONSENSUS_RULE in descriptions["essay.setup"]
     bot = (REPO / "docs" / "templates" / "bot.md").read_text(encoding="utf-8")
     assert "switched on" in bot.casefold()
@@ -516,7 +520,7 @@ def test_consensus_kill_switch_skips_the_call_and_reminds(workspace, monkeypatch
     _lookup(monkeypatch, calls)
     monkeypatch.setenv("ESSAY_WRITER_CONSENSUS", "0")
     monkeypatch.setenv("CONSENSUS_API_KEY", "secret-key")
-    result = essay_dig(seq, "ports", "draft")
+    result = essay_dig(seq, "ports", "preview")
     assert calls["consensus"] == 0
     assert result["consensus"]["enabled"] is False
     assert "ESSAY_WRITER_CONSENSUS=0" in result["consensus"]["remind"]
@@ -574,7 +578,7 @@ def test_gates_block_an_unquoted_exact_sentence(workspace):
 def test_writer_server_has_no_review_tool_and_stage_word_needs_eqr(workspace):
     assert "essay.review" not in tool_names()
     assert "essay.review" not in HANDLERS
-    assert "essay.dig" in tool_names()
+    assert "essay.search" in tool_names()
     assert "essay.gates" in tool_names()
     reviewer = build_review_server()
     names = [tool.name for tool in reviewer._tool_manager.list_tools()]
@@ -582,37 +586,37 @@ def test_writer_server_has_no_review_tool_and_stage_word_needs_eqr(workspace):
     assert names == ["essay.review"]
 
     seq = _ready(workspace)
-    blocked = essay_review(seq, "6", "PASS", "draft", seat="writer")
+    blocked = essay_review(seq, "6", "PASS", "preview", seat="writer")
     assert blocked["ok"] is False
     assert blocked["refused"] == "seat"
     assert "eqr" not in load_state(seq)
 
-    preview = essay_pack_render_word(seq, marker_pack(), "draft", stage="6")
+    preview = essay_pack_render_word(seq, marker_pack(), "preview", stage="6")
     assert preview["wrote"] is False
     assert preview["eqr"] == "missing"
-    silent = essay_pack_render_word(seq, marker_pack(), "confirm", stage="6")
+    silent = essay_pack_render_word(seq, marker_pack(), "save", stage="6")
     assert silent["ok"] is False
     assert silent["refused"] == "eqr"
-    target = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output" / f"{seq}.docx"
+    target = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / f"{seq}.docx"
     assert not target.exists()
 
     constitution = "This is a report. How do chokepoints constrain the corridor?"
     plant_saved_draft(seq, constitution)
-    draft = essay_review(seq, "6", "PASS", "draft", constitution=constitution)
+    draft = essay_review(seq, "6", "PASS", "preview", constitution=constitution)
     assert draft["wrote"] is False
     assert draft["seat"] == "reviewer"
-    stored = essay_review(seq, "6", "PASS", "confirm", constitution=constitution)
+    stored = essay_review(seq, "6", "PASS", "save", constitution=constitution)
     assert stored["stored"] is True
     assert load_state(seq)["eqr"]["6"]["verdict"] == "PASS"
-    written = essay_pack_render_word(seq, marker_pack(), "confirm", stage="6")
+    written = essay_pack_render_word(seq, marker_pack(), "save", stage="6")
     assert written["wrote"] is True
     assert target.is_file()
 
-    final_draft = essay_pack_render_word(seq, marker_pack(), "draft", stage="9")
+    final_draft = essay_pack_render_word(seq, marker_pack(), "preview", stage="9")
     assert final_draft["eqr"] == "missing"
-    final_block = essay_pack_render_word(seq, marker_pack(), "confirm", stage="9")
+    final_block = essay_pack_render_word(seq, marker_pack(), "save", stage="9")
     assert final_block["refused"] == "eqr"
-    essay_review(seq, "9", "PASS", "draft", constitution=constitution)
-    essay_review(seq, "9", "PASS", "confirm", constitution=constitution)
-    final = essay_pack_render_word(seq, marker_pack(), "confirm", stage="9")
+    essay_review(seq, "9", "PASS", "preview", constitution=constitution)
+    essay_review(seq, "9", "PASS", "save", constitution=constitution)
+    final = essay_pack_render_word(seq, marker_pack(), "save", stage="9")
     assert final["wrote"] is True

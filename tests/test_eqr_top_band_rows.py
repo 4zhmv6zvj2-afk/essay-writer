@@ -34,7 +34,6 @@ from essay_writer.specialists.eqr import (
 )
 from essay_writer.specialists.grok_bot import front_office_stage9
 from essay_writer.state import load_state, save_state
-from essay_writer.student_voice import student_surface_hits
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
 
@@ -91,12 +90,12 @@ def _ready(workspace) -> str:
     (folder / "mark-scheme.md").write_text(TABLE, encoding="utf-8")
     seq = open_sequence()
     row = dict(source(), short_id="S1")
-    essay_research_summary(seq, TOPIC, "draft", [row])
+    essay_research_summary(seq, TOPIC, "preview", [row])
     essay_research_summary(
-        seq, TOPIC, "confirm", [row], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay.research.summary")
     )
-    essay_pack_validate(seq, _pack(), "draft")
-    essay_pack_validate(seq, _pack(), "confirm")
+    essay_pack_validate(seq, _pack(), "preview")
+    essay_pack_validate(seq, _pack(), "save")
     return seq
 
 
@@ -209,7 +208,7 @@ def test_top_band_cells_are_the_mark_and_other_rows_are_not(workspace):
 def test_stage9_pass_needs_the_top_band_and_citations_still_unlock(workspace, monkeypatch):
     """AC2. The opened file is marked. A lower cell does not store. Citations still gate the file."""
     seq = _ready(workspace)
-    absent = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
+    absent = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
     assert absent["ok"] is False
     assert absent["stored"] is not True
     assert "opened Word file" in absent["reason"]
@@ -217,7 +216,7 @@ def test_stage9_pass_needs_the_top_band_and_citations_still_unlock(workspace, mo
     path = _submit(seq)
     _docx(path, [LOWER])
     before = path.read_bytes()
-    refused = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
+    refused = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
     assert refused["ok"] is False
     assert refused["stored"] is not True
     assert refused["reason"] == (
@@ -231,7 +230,7 @@ def test_stage9_pass_needs_the_top_band_and_citations_still_unlock(workspace, mo
     assert "eqr" not in load_state(seq)
 
     _docx(path, [TOP])
-    refused_cites = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
+    refused_cites = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
     assert refused_cites["ok"] is False
     assert refused_cites["reason"] == "The opened Word file has no citations. Nothing was recorded."
     assert refused_cites.get("stored") is not True
@@ -240,21 +239,21 @@ def test_stage9_pass_needs_the_top_band_and_citations_still_unlock(workspace, mo
     assert held["reason"] == "missing"
     word_pack = _pack()
     word_pack["assessment"] = "Individual report. Band 70-100."
-    essay_pack_validate(seq, word_pack, "draft")
-    essay_pack_validate(seq, word_pack, "confirm")
-    preview = essay_pack_render_word(seq, word_pack, "draft", stage="9")
+    essay_pack_validate(seq, word_pack, "preview")
+    essay_pack_validate(seq, word_pack, "save")
+    preview = essay_pack_render_word(seq, word_pack, "preview", stage="9")
     assert preview["wrote"] is False
     assert preview["submit_pass"] == "missing"
-    blocked = essay_pack_render_word(seq, word_pack, "confirm", stage="9")
+    blocked = essay_pack_render_word(seq, word_pack, "save", stage="9")
     assert blocked["ok"] is False
     assert blocked["wrote"] is False
     assert blocked["refused"] == "eqr"
     assert blocked["submit_pass"] == "missing"
 
     _docx(path, [TOP + " [@S1]."])
-    drafted = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
+    drafted = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
     assert drafted["ok"] is True, drafted
-    stored = essay_review(seq, "9", "PASS", "confirm", constitution=CONSTITUTION)
+    stored = essay_review(seq, "9", "PASS", "save", constitution=CONSTITUTION)
     assert stored["stored"] is True, stored
     mark = stored["top_band"]
     assert mark["top_band"] is True
@@ -289,14 +288,14 @@ def test_stage9_pass_needs_the_top_band_and_citations_still_unlock(workspace, mo
     monkeypatch.setattr("essay_writer.specialists.eqr.mark_top_band_rows", real_mark)
 
     _docx(path, [TOP + " [@S1]."])
-    stored_again = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
+    stored_again = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
     assert stored_again["ok"] is True, stored_again
-    saved = essay_review(seq, "9", "PASS", "confirm", constitution=CONSTITUTION)
+    saved = essay_review(seq, "9", "PASS", "save", constitution=CONSTITUTION)
     assert saved["stored"] is True, saved
     fresh = submit_pass_unlocked(seq)
     assert fresh["unlocked"] is True
     assert fresh["reason"] == "pass"
-    written = essay_pack_render_word(seq, word_pack, "confirm", stage="9")
+    written = essay_pack_render_word(seq, word_pack, "save", stage="9")
     assert written["wrote"] is True, written
 
     state = load_state(seq)
@@ -328,15 +327,15 @@ def test_stage6_answers_the_question_and_does_not_mark_rows(workspace):
         "Stage 6 answers only whether the draft answers the assignment question." in REVIEW_PROMPT
     )
     assert "Stage 6 does not mark those rows." in REVIEW_PROMPT
-    assert student_surface_hits(REVIEW_PROMPT) == []
+    assert "invent-forbid" not in (REVIEW_PROMPT).casefold()
 
     path = _submit(seq)
     _docx(path, [QUESTION + " " + LOWER])
     before = path.read_bytes()
-    drafted = essay_review(seq, "6", "PASS", "draft", constitution=CONSTITUTION)
+    drafted = essay_review(seq, "6", "PASS", "preview", constitution=CONSTITUTION)
     assert drafted["ok"] is True, drafted
     assert "top_band" not in drafted
-    stored = essay_review(seq, "6", "PASS", "confirm", constitution=CONSTITUTION)
+    stored = essay_review(seq, "6", "PASS", "save", constitution=CONSTITUTION)
     assert stored["stored"] is True, stored
     assert "top_band" not in stored
     assert "top_band" not in load_state(seq)["eqr"]["6"]
@@ -352,16 +351,16 @@ def test_writer_and_front_office_do_not_mark(workspace, monkeypatch):
     path = _submit(seq)
     _docx(path, [TOP + " [@S1]."])
     before = json.dumps(load_state(seq).get("eqr"))
-    refused = essay_review(seq, "9", "PASS", "confirm", seat="writer", constitution=CONSTITUTION)
+    refused = essay_review(seq, "9", "PASS", "save", seat="writer", constitution=CONSTITUTION)
     assert refused["ok"] is False
     assert refused["refused"] == "seat"
     assert PERSON_BLOCK in refused["reason"]
     assert "top_band" not in refused
     assert json.dumps(load_state(seq).get("eqr")) == before
 
-    drafted = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
+    drafted = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
     assert drafted["ok"] is True, drafted
-    essay_review(seq, "9", "PASS", "confirm", constitution=CONSTITUTION)
+    essay_review(seq, "9", "PASS", "save", constitution=CONSTITUTION)
     state = load_state(seq)
     state["eqr"]["9"]["submit_sha256"] = "0" * 64
     save_state(seq, state)

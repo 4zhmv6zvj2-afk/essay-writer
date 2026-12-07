@@ -83,16 +83,16 @@ def test_stage_settings_name_model_effort_and_context_not_the_doors():
     for tool in (
         "essay.research.full",
         "essay.research.summary",
-        "essay.pack.validate",
-        "essay.pack.render_word",
+        "essay.draft.validate",
+        "essay.draft.render_word",
         "essay.health",
         "essay.setup",
     ):
         assert "Stage LLM" not in by_tool[tool]
         assert "context 256000" not in by_tool[tool]
         assert "context 500000" not in by_tool[tool]
-    assert "one markdown per paper" in by_tool["essay.pack.validate"].casefold()
-    assert "one markdown per paper" in by_tool["essay.pack.render_word"].casefold()
+    assert "one markdown per paper" in by_tool["essay.draft.validate"].casefold()
+    assert "one markdown per paper" in by_tool["essay.draft.render_word"].casefold()
     assert stage_settings("4b")["reasoning"] == "xhigh"
     assert stage_settings("4b")["context_window"] == 256_000
     assert stage_settings("5")["reasoning"] == "xhigh"

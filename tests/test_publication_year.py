@@ -104,7 +104,7 @@ def test_ac1_own_cite_year_beats_a_cited_work(workspace):
     assert cite_look(seq, other) == other
 
     look = f"{narrative} {other}"
-    draft = essay_stage(seq, "1", "draft", look)
+    draft = essay_stage(seq, "1", "preview", look)
     assert draft["ok"] is True, draft
     saved = _look_body(seq, "1")
     assert "Author (2022)" in saved
@@ -113,7 +113,7 @@ def test_ac1_own_cite_year_beats_a_cited_work(workspace):
 
     ship_4a(seq, [source], {})
     annotation = _docx(
-        workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output" / "annotation.docx"
+        workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / "annotation.docx"
     )
     assert "(2022)" in annotation
     assert "(1901)" not in annotation
@@ -158,7 +158,7 @@ def test_ac2_cite_line_without_a_year_omits_the_year(workspace):
     source = _plant(seq, path.name, year="2024")
     ship_4a(seq, [source], {})
     annotation = _docx(
-        workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output" / "annotation.docx"
+        workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / "annotation.docx"
     )
     assert "Author, A." in annotation
     assert "(2024)" not in annotation
@@ -188,7 +188,7 @@ def test_ac3_another_authors_year_is_left_alone(workspace):
     _plant(seq, path.name)
     other = "Ng (1999) keeps a different claim about the same corridor."
     assert cite_look(seq, other) == other
-    draft = essay_stage(seq, "1", "draft", other)
+    draft = essay_stage(seq, "1", "preview", other)
     assert draft["ok"] is True, draft
     saved = _look_body(seq, "1")
     assert other in saved

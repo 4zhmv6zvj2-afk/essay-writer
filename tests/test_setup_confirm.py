@@ -23,9 +23,9 @@ def test_a_setup_record_in_the_checkout_is_a_refusal(tmp_path, monkeypatch):
         "kb1_path": str(kb1),
         "acknowledge_skipped_searches": True,
     }
-    draft = essay_setup(confirmPhase="draft", **kwargs)
+    draft = essay_setup(step="preview", **kwargs)
     assert draft["ok"] is True, draft
-    refused = essay_setup(confirmPhase="confirm", **kwargs)
+    refused = essay_setup(step="save", **kwargs)
     assert refused["ok"] is False
     assert refused["refused"] == "setup"
     assert "folder" in refused["reason"].casefold()
@@ -38,16 +38,16 @@ def test_setup_draft_writes_nothing_and_confirm_builds_the_door_tree(tmp_path, m
     monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
     app = cloud / "Essay-writer" / "app"
     kb1 = cloud / "Essay-writer" / "KB1"
-    draft = essay_setup(confirmPhase="draft", acknowledge_skipped_searches=True)
+    draft = essay_setup(step="preview", acknowledge_skipped_searches=True)
     assert draft["wrote"] is False
     assert draft["where"] == "grokbot-cloud-computer"
     assert not app.exists()
-    confirmed = essay_setup(confirmPhase="confirm", acknowledge_skipped_searches=True)
+    confirmed = essay_setup(step="save", acknowledge_skipped_searches=True)
     assert confirmed["wrote"] is True
     assert confirmed["where"] == "grokbot-cloud-computer"
     assert (app / "Essay-writer").is_dir()
     assert (app / "uploads").is_dir()
-    assert (app / "unassigned").is_dir()
+    assert (app / "loose").is_dir()
     assert kb1.is_dir()
     assert confirmed["wrote_notes"] is False
     record = json.loads((cloud / "Essay-writer" / "setup.json").read_text(encoding="utf-8"))
@@ -59,18 +59,18 @@ def test_no_documents_fallback_and_internal_volume_is_refused(tmp_path, monkeypa
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
     monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing")
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
-    missing = essay_setup(confirmPhase="draft")
+    missing = essay_setup(step="preview")
     assert missing["ok"] is False
     assert not (tmp_path / "Documents").exists()
     volume = tmp_path / "ResearchDrive" / "app"
     kb1 = tmp_path / "local" / "KB1"
-    refused = essay_setup(app_path=str(volume), kb1_path=str(kb1), confirmPhase="draft")
+    refused = essay_setup(app_path=str(volume), kb1_path=str(kb1), step="preview")
     assert refused["ok"] is False
     assert refused["refused"] == "setup"
     assert not volume.exists()
     documents = tmp_path / "Documents" / "Essay-writer" / "app"
     vault = tmp_path / "Documents" / "Essay-writer" / "KB1"
-    draft = essay_setup(app_path=str(documents), kb1_path=str(vault), confirmPhase="draft")
+    draft = essay_setup(app_path=str(documents), kb1_path=str(vault), step="preview")
     assert draft["ok"] is True
     assert draft["where"] == "user-local"
     assert draft["where"] != "grokbot-cloud-computer"
@@ -81,7 +81,7 @@ def test_setup_fail_closed_when_the_path_is_a_file(tmp_path, monkeypatch):
     blocker = tmp_path / "app"
     blocker.write_text("not a folder\n", encoding="utf-8")
     kb1 = tmp_path / "KB1"
-    refused = essay_setup(app_path=str(blocker), kb1_path=str(kb1), confirmPhase="confirm")
+    refused = essay_setup(app_path=str(blocker), kb1_path=str(kb1), step="save")
     assert refused["ok"] is False
     assert refused["wrote"] is False
     assert blocker.is_file()
@@ -98,7 +98,7 @@ def test_optional_secrets_are_stored_and_not_echoed(tmp_path, monkeypatch):
     draft = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="draft",
+        step="preview",
         consensus_api_key=key,
         unpaywall_email=email,
         openalex_api_key="openalex-secret-value",
@@ -111,12 +111,12 @@ def test_optional_secrets_are_stored_and_not_echoed(tmp_path, monkeypatch):
     assert draft["consensus_key"] is True
     assert draft["unpaywall_email"] is True
     assert draft["openalex_key"] is True
-    skipped = essay_setup(app_path=str(app), kb1_path=str(kb1), confirmPhase="draft")
+    skipped = essay_setup(app_path=str(app), kb1_path=str(kb1), step="preview")
     assert skipped["consensus_key"] is False
     confirmed = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="confirm",
+        step="save",
         consensus_api_key=key,
         unpaywall_email=email,
         openalex_api_key="openalex-secret-value",
@@ -154,7 +154,7 @@ def test_a_later_setup_keeps_the_secrets_it_was_not_given(tmp_path, monkeypatch)
     essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="draft",
+        step="preview",
         consensus_api_key="first-key",
         unpaywall_email="reader@example.com",
         openalex_api_key="first-openalex-key",
@@ -163,7 +163,7 @@ def test_a_later_setup_keeps_the_secrets_it_was_not_given(tmp_path, monkeypatch)
     first = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="confirm",
+        step="save",
         consensus_api_key="first-key",
         unpaywall_email="reader@example.com",
         openalex_api_key="first-openalex-key",
@@ -177,7 +177,7 @@ def test_a_later_setup_keeps_the_secrets_it_was_not_given(tmp_path, monkeypatch)
     changed = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="draft",
+        step="preview",
         consensus_api_key="second-key",
         consensus_plan="free",
     )
@@ -189,7 +189,7 @@ def test_a_later_setup_keeps_the_secrets_it_was_not_given(tmp_path, monkeypatch)
     second = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="confirm",
+        step="save",
         consensus_api_key="second-key",
         consensus_plan="free",
     )
@@ -214,7 +214,7 @@ def test_adding_only_the_openalex_key_does_not_warn(tmp_path, monkeypatch):
     essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="draft",
+        step="preview",
         consensus_api_key="consensus-key",
         unpaywall_email="reader@example.com",
         consensus_plan="pro",
@@ -223,7 +223,7 @@ def test_adding_only_the_openalex_key_does_not_warn(tmp_path, monkeypatch):
     first = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="confirm",
+        step="save",
         consensus_api_key="consensus-key",
         unpaywall_email="reader@example.com",
         consensus_plan="pro",
@@ -233,7 +233,7 @@ def test_adding_only_the_openalex_key_does_not_warn(tmp_path, monkeypatch):
     draft = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="draft",
+        step="preview",
         openalex_api_key="openalex-key",
     )
     assert draft["ok"] is True
@@ -245,7 +245,7 @@ def test_adding_only_the_openalex_key_does_not_warn(tmp_path, monkeypatch):
     confirmed = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="confirm",
+        step="save",
         openalex_api_key="openalex-key",
     )
     assert confirmed["wrote"] is True
@@ -262,7 +262,7 @@ def test_a_first_setup_with_only_the_openalex_key_still_warns(tmp_path, monkeypa
     draft = essay_setup(
         app_path=str(tmp_path / "app"),
         kb1_path=str(tmp_path / "KB1"),
-        confirmPhase="draft",
+        step="preview",
         openalex_api_key="openalex-key",
     )
     assert draft["search_warning"]
@@ -277,10 +277,10 @@ def test_setup_preview_sees_an_environment_consensus_key(tmp_path, monkeypatch):
     draft = essay_setup(
         app_path=str(tmp_path / "app"),
         kb1_path=str(tmp_path / "KB1"),
-        confirmPhase="draft",
+        step="preview",
         openalex_api_key="openalex-key",
     )
-    # essay.dig will use the environment key, so the preview says it is on.
+    # essay.search will use the environment key, so the preview says it is on.
     assert draft["consensus"]["key_present"] is True
     assert draft["consensus"]["enabled"] is True
     # It is not stored or passed, so setup does not report or record it.
@@ -305,7 +305,7 @@ def test_named_save_on_the_cloud_computer_is_the_record_later_tools_read(tmp_pat
     draft = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="draft",
+        step="preview",
         consensus_api_key=key,
         consensus_plan="pro",
         acknowledge_skipped_searches=True,
@@ -315,7 +315,7 @@ def test_named_save_on_the_cloud_computer_is_the_record_later_tools_read(tmp_pat
     confirmed = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="confirm",
+        step="save",
         consensus_api_key=key,
         consensus_plan="pro",
         acknowledge_skipped_searches=True,
@@ -337,13 +337,13 @@ def test_named_save_on_the_cloud_computer_is_the_record_later_tools_read(tmp_pat
     essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="draft",
+        step="preview",
         acknowledge_skipped_searches=True,
     )
     again = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="confirm",
+        step="save",
         acknowledge_skipped_searches=True,
     )
     assert again["ok"] is True, again
@@ -367,13 +367,13 @@ def test_a_test_root_does_not_write_the_host_cloud_setup(tmp_path, monkeypatch):
     essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="draft",
+        step="preview",
         acknowledge_skipped_searches=True,
     )
     saved = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="confirm",
+        step="save",
         acknowledge_skipped_searches=True,
     )
     assert saved["ok"] is True, saved
@@ -397,7 +397,7 @@ def test_a_named_save_without_a_cloud_workspace_is_read_later(tmp_path, monkeypa
     essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="draft",
+        step="preview",
         consensus_api_key=key,
         consensus_plan="pro",
         acknowledge_skipped_searches=True,
@@ -405,7 +405,7 @@ def test_a_named_save_without_a_cloud_workspace_is_read_later(tmp_path, monkeypa
     saved = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="confirm",
+        step="save",
         consensus_api_key=key,
         consensus_plan="pro",
         acknowledge_skipped_searches=True,

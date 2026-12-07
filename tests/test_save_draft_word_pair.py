@@ -141,7 +141,7 @@ def test_save_writes_both_files_for_recorded_brief(
 
     data = save_draft_word_pair(essay_id, draft, sources, req)
 
-    folder = workspace / "Essay-writer" / mod / "sequences" / "1"
+    folder = workspace / "Essay-writer" / mod / "versions" / "1"
     docx = folder / "output" / f"{essay_id}.docx"
     draft_file = folder / "draft.json"
     assert data == docx.read_bytes() == render_word(draft, sources, req)

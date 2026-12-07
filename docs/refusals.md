@@ -12,30 +12,30 @@ The where column is a file name. The test owns the codes.
 | named-parts | (built at the door) | refuse | The reason sentence names the next step. | brief_contract.py |
 | brief-mapping | (built at the door) | refuse | The reason sentence names the next step. | brief_contract.py |
 | title-page | (built at the door) | refuse | The reason sentence names the next step. | brief_contract.py |
-| citation-list | (built at the door) | refuse | The reason sentence names the next step. | citation_list.py |
-| citation-list | That source is not on the citation list. Nothing was written. | refuse | Add that source to the citation list, then try this step again. | citation_list.py |
-| citation-list | That list entry has no research note to point at. Nothing was written. | refuse | The reason sentence names the next step. | citation_list.py |
-| confirm | That step was not shown in a form this chat can save. | refuse | The reason sentence names the next step. | confirm.py |
-| confirm | This step has not been shown yet. Ask me to show it, then save. | refuse | The reason sentence names the next step. | confirm.py |
-| confirm | (built at the door) | refuse | The reason sentence names the next step. | confirm.py |
-| confirm | The saved files changed after that step was shown. Ask me to show it again. | refuse | The reason sentence names the next step. | confirm.py |
+| saved-sources | (built at the door) | refuse | The reason sentence names the next step. | citation_list.py |
+| saved-sources | That source is not in the saved sources. Nothing was written. | refuse | Add that source to the saved sources, then try this step again. | citation_list.py |
+| saved-sources | That saved-sources entry has no research note to point at. Nothing was written. | refuse | The reason sentence names the next step. | citation_list.py |
+| preview | That step was not shown in a form this chat can save. | refuse | The reason sentence names the next step. | confirm.py |
+| preview | This step has not been shown yet. Ask me to show it, then save. | refuse | The reason sentence names the next step. | confirm.py |
+| preview | (built at the door) | refuse | The reason sentence names the next step. | confirm.py |
+| preview | The saved files changed after that step was shown. Ask me to show it again. | refuse | The reason sentence names the next step. | confirm.py |
 | debug-export | (built at the door) | refuse | The reason sentence names the next step. | debug_log.py |
 | debug-wipe | That request does not clear the run log. | refuse | Ask again with delete the logs, or clear debug log. | debug_log.py |
 | debug-export | The export could not be written. | refuse | Ask me to export the log again. | debug_log.py |
 | debug-wipe | Say what you want cleared, such as delete the logs or clear debug log. | refuse | The reason sentence names the next step. | debug_log.py |
 | essay-id | (built at the door) | refuse | The reason sentence names the next step. | dig.py |
-| confirm | (built at the door) | refuse | The reason sentence names the next step. | dig.py |
-| dig | Name the dig query. An empty query does not invent papers. | refuse | The reason sentence names the next step. | dig.py |
-| dig | (built at the door) | refuse | The reason sentence names the next step. | dig.py |
+| preview | (built at the door) | refuse | The reason sentence names the next step. | dig.py |
+| search | Name the search query. An empty query does not invent papers. | refuse | The reason sentence names the next step. | dig.py |
+| search | (built at the door) | refuse | The reason sentence names the next step. | dig.py |
 | essay-id | (built at the door) | refuse | The reason sentence names the next step. | downloads.py |
 | lock-choice | lockChoice must be revise, keep, or relock. | refuse | The reason sentence names the next step. | fo_chat_locks.py |
-| delete | Ask whether to delete the cloud workspace only, Mac-local copies only, or both. Pass where grokbot, local, or both on essay.project.delete draft. Nothing was removed. | refuse | The reason sentence names the next step. | fo_chat_locks.py |
+| delete | Ask whether to delete the cloud workspace only, Mac-local copies only, or both. Say grokbot, local, or both. Nothing was removed. | refuse | The reason sentence names the next step. | fo_chat_locks.py |
 | essay-id | (built at the door) | refuse | The reason sentence names the next step. | free_alt.py |
 | 4a | Confirm the annotated bibliography before fetching leftovers. | refuse | The reason sentence names the next step. | free_alt.py |
 | harvard-references | The independent reviewer cannot clear without running the Harvard reference check. | refuse | Run the Harvard reference check, then clear the review. | harvard_ref_check.py |
 | harvard-references | (built at the door) | refuse | The reason sentence names the next step. | harvard_ref_check.py |
 | seat | (built at the door) | refuse | The reason sentence names the next step. | harvard_ref_check.py |
-| confirm | The latest Word file changed after the draft. Fresh draft required. | refuse | Ask me to show this step again, then save. | intake.py |
+| preview | The latest Word file changed after the draft. Fresh preview required. | refuse | Ask me to show this step again, then save. | intake.py |
 | intake | (built at the door) | refuse | The reason sentence names the next step. | intake.py |
 | intake | This is a photo, not a Word draft. Name the module and I'll file the words for every sequence. | refuse | The reason sentence names the next step. | intake.py |
 | essay-id | (built at the door) | refuse | The reason sentence names the next step. | intake.py |
@@ -46,17 +46,17 @@ The where column is a file name. The test owns the codes.
 | intake | That file isn't a Word draft, so I can't roll it forward. Name the module if you want it filed for every sequence. | refuse | The reason sentence names the next step. | intake.py |
 | intake | Name the module code for the new essay, such as MOD1008AA. | refuse | The reason sentence names the next step. | intake.py |
 | intake | A new essay from Word needs a Word file. Name the module if you want this one filed for every sequence. | refuse | The reason sentence names the next step. | intake.py |
-| sequence | (built at the door) | refuse | The reason sentence names the next step. | intake.py |
+| version | (built at the door) | refuse | The reason sentence names the next step. | intake.py |
 | intake | Show the words from this photo first. Nothing was filed. | refuse | The reason sentence names the next step. | intake.py |
 | intake | I couldn't file this photo. It is still waiting, and nothing was saved. | refuse | The reason sentence names the next step. | intake.py |
-| sequence | I couldn't finish the new sequence, so I didn't keep a partial copy. Say if you want me to try again. | refuse | The reason sentence names the next step. | intake.py |
+| version | I couldn't finish the new sequence, so I didn't keep a partial copy. Say if you want me to try again. | refuse | The reason sentence names the next step. | intake.py |
 | repo-not-save | The code checkout is not a student save. | refuse | The reason sentence names the next step. | known_paths.py |
 | essay-id | (built at the door) | refuse | The reason sentence names the next step. | originals.py |
-| originals | action must be list or read | refuse | Send action as list or read. | originals.py |
-| originals | kind must be upload or brief | refuse | The reason sentence names the next step. | originals.py |
-| originals | read needs the file name inside this essay | refuse | The reason sentence names the next step. | originals.py |
-| originals | brief read only opens brief.md, brief.txt, or brief.docx | refuse | The reason sentence names the next step. | originals.py |
-| originals | that file is not in this essay | refuse | The reason sentence names the next step. | originals.py |
+| files | action must be list or read | refuse | Send action as list or read. | originals.py |
+| files | kind must be upload or brief | refuse | The reason sentence names the next step. | originals.py |
+| files | read needs the file name inside this essay | refuse | The reason sentence names the next step. | originals.py |
+| files | brief read only opens brief.md, brief.txt, or brief.docx | refuse | The reason sentence names the next step. | originals.py |
+| files | that file is not in this essay | refuse | The reason sentence names the next step. | originals.py |
 | invented | Do not invent a student folder path. | refuse | Name a folder you chose. I will not invent one. | originals.py |
 | snapshot-corrupt | (built at the door) | refuse | The reason sentence names the next step. | pack_backup.py |
 | snapshot-missing | (built at the door) | refuse | The reason sentence names the next step. | pack_backup.py |
@@ -83,7 +83,7 @@ The where column is a file name. The test owns the codes.
 | delete | (built at the door) | refuse | The reason sentence names the next step. | projects.py |
 | delete | The confirm did not say the files on your computer will be removed. Nothing was removed. | refuse | The reason sentence names the next step. | projects.py |
 | confirm-card | That card does not match this list. Show the list again in this chat. | refuse | The reason sentence names the next step. | projects.py |
-| sequence | (built at the door) | refuse | The reason sentence names the next step. | projects.py |
+| version | (built at the door) | refuse | The reason sentence names the next step. | projects.py |
 | projects | Name the module code for roll-forward. | refuse | The reason sentence names the next step. | projects.py |
 | delete | That file changed after the draft, or this computer can no longer see it. Nothing was removed. Show the list again in this chat. | refuse | The reason sentence names the next step. | projects.py |
 | delete | Name the sequence id, such as MOD1004AA-2. Nothing was removed. | refuse | The reason sentence names the next step. | projects.py |
@@ -91,15 +91,15 @@ The where column is a file name. The test owns the codes.
 | delete | A sequence delete removes that sequence in this essay workspace. Choose the workspace, or both. Nothing was removed. | refuse | The reason sentence names the next step. | projects.py |
 | delete | The saved Word and zip copies for this sequence are not on this computer. Name the full path of each file. Nothing was removed. | refuse | The reason sentence names the next step. | projects.py |
 | delete | The saved Word and zip copies for this module are not on this computer. Name the full path of each file. Nothing was removed. | refuse | The reason sentence names the next step. | projects.py |
-| sequence | parent must be a sequence id of this module, such as MOD1011AA-5. | refuse | Name a sequence in this module, such as MOD1011AA-5. | projects.py |
+| version | parent must be a sequence id of this module, such as MOD1011AA-5. | refuse | Name a sequence in this module, such as MOD1011AA-5. | projects.py |
 | delete | I could not remove every named file. The essay workspace was left in place. | refuse | The reason sentence names the next step. | projects.py |
 | stage | (built at the door) | refuse | The reason sentence names the next step. | projects.py |
-| sequence | I couldn't finish the new sequence, so I didn't keep a partial copy. Say if you want me to try again. | refuse | The reason sentence names the next step. | projects.py |
+| version | I couldn't finish the new sequence, so I didn't keep a partial copy. Say if you want me to try again. | refuse | The reason sentence names the next step. | projects.py |
 | delete | Each path must be a Word file or a zip on your computer. Nothing was removed. | refuse | Name a Word file or a zip on this computer. | projects.py |
 | misses | (built at the door) | refuse | The reason sentence names the next step. | research.py |
 | essay-id | (built at the door) | refuse | The reason sentence names the next step. | research.py |
 | topic | (built at the door) | refuse | The reason sentence names the next step. | research.py |
-| confirm | (built at the door) | refuse | The reason sentence names the next step. | research.py |
+| preview | (built at the door) | refuse | The reason sentence names the next step. | research.py |
 | industry | industry must be an object when it is sent. It is not evidence. | refuse | The reason sentence names the next step. | research.py |
 | exclude | (built at the door) | refuse | The reason sentence names the next step. | research.py |
 | clarify | (built at the door) | refuse | The reason sentence names the next step. | research.py |
@@ -120,7 +120,7 @@ The where column is a file name. The test owns the codes.
 | review | The saved draft is not intact. Ask me to show this step again. | refuse | The reason sentence names the next step. | review.py |
 | review | The saved first draft is not intact. Nothing was recorded. | refuse | The reason sentence names the next step. | review.py |
 | essay-id | (built at the door) | refuse | The reason sentence names the next step. | revise.py |
-| revise | message says what to change. The door does not invent the revision. | refuse | The reason sentence names the next step. | revise.py |
+| revise | message says what to change. I do not invent the revision. | refuse | The reason sentence names the next step. | revise.py |
 | revise | Nothing is confirmed yet. Confirm research, or Word, before revise. | refuse | The reason sentence names the next step. | revise.py |
 | essay-id | (built at the door) | refuse | The reason sentence names the next step. | roll_forward.py |
 | papers | Name the paper and whether to keep, drop, or replace it. | refuse | The reason sentence names the next step. | roll_forward.py |
@@ -128,7 +128,7 @@ The where column is a file name. The test owns the codes.
 | papers | This sequence has no saved papers to keep, drop, or replace. | refuse | The reason sentence names the next step. | roll_forward.py |
 | papers | That paper is not on this sequence. | refuse | Choose a paper that is on this sequence. | roll_forward.py |
 | setup | That file-work pick is not one of the two setup choices. Ask again, then call essay.setup with that choice. Do not infer it from what is installed. | refuse | The reason sentence names the next step. | setup.py |
-| setup | The file-work program stays where it is already installed. This door does not install it, and it does not install it on the Mac. Call essay.setup without install_grokbuild. | refuse | The reason sentence names the next step. | setup.py |
+| setup | The file-work program stays where it is already installed. This step does not install it, and it does not install it on the Mac. Set up again without asking me to install it. | refuse | The reason sentence names the next step. | setup.py |
 | setup | Save both folders on the cloud computer, or both on this computer. A split between the two is refused. | refuse | The reason sentence names the next step. | setup.py |
 | setup | The Unpaywall email is not usable. Skip it, or give an email address. The value is not repeated here. | refuse | The reason sentence names the next step. | setup.py |
 | setup | (built at the door) | refuse | The reason sentence names the next step. | setup.py |
@@ -139,14 +139,14 @@ The where column is a file name. The test owns the codes.
 | repo-not-save | The code checkout is not a student save. | refuse | The reason sentence names the next step. | setup.py |
 | setup | Could not create the folders. Allow file access, then call essay.setup again. | refuse | The reason sentence names the next step. | setup.py |
 | essay-id | (built at the door) | refuse | The reason sentence names the next step. | shelf.py |
-| pack | pack must be an object | refuse | Send the pack as an object. | shelf.py |
-| shelf | pack_id has characters the local shelf will not store | refuse | Use a pack id this shelf can store. | shelf.py |
-| shelf | topic does not match the pack title. Confirm one title, not two. | refuse | The reason sentence names the next step. | shelf.py |
-| shelf | Shelf stores a pack only after Word confirm for that same pack. | refuse | The reason sentence names the next step. | shelf.py |
-| confirm | The pack or its gathered files changed after Word. Validate and write Word again before the shelf. | refuse | The reason sentence names the next step. | shelf.py |
-| shelf | pack_id is not a local shelf id | refuse | Choose a pack id from this shelf. | shelf.py |
-| shelf | no shelf pack for this essay id | refuse | The reason sentence names the next step. | shelf.py |
-| cross-essay | that shelf record is not this essay | refuse | The reason sentence names the next step. | shelf.py |
+| draft | The draft was not sent in a form I can read. | refuse | Send the draft again. | shelf.py |
+| copy | That id has characters the saved copy will not store. | refuse | Use an id this saved copy can store. | shelf.py |
+| copy | The topic does not match the draft title. Confirm one title, not two. | refuse | The reason sentence names the next step. | shelf.py |
+| copy | A saved copy is kept only after Word confirm for that same draft. | refuse | The reason sentence names the next step. | shelf.py |
+| preview | The draft or its gathered files changed after Word. Validate and write Word again before the saved copy. | refuse | The reason sentence names the next step. | shelf.py |
+| copy | That id is not a saved-copy id. | refuse | Choose an id from this saved copy. | shelf.py |
+| copy | No saved copy for this essay. | refuse | Choose a draft from this saved copy. | shelf.py |
+| cross-essay | That saved copy is not this essay. | refuse | Choose a draft saved for this essay. | shelf.py |
 | engagement | (built at the door) | refuse | The reason sentence names the next step. | specialists/eqr.py |
 | assignment-gate | (built at the door) | refuse | The reason sentence names the next step. | specialists/eqr.py |
 | confirm-card | A typed reply does not save this step. Pick the card in the draft reply. | refuse | The reason sentence names the next step. | specialists/grok_bot.py |
@@ -181,15 +181,15 @@ The where column is a file name. The test owns the codes.
 | state | (built at the door) | refuse | The reason sentence names the next step. | state.py |
 | stage | (built at the door) | refuse | The reason sentence names the next step. | state.py |
 | essay-id | (built at the door) | refuse | The reason sentence names the next step. | validate.py |
-| pack | pack must be an object | refuse | Send the pack as an object. | validate.py |
+| draft | The draft was not sent in a form I can read. | refuse | Send the draft again. | validate.py |
 | footer | (built at the door) | refuse | The reason sentence names the next step. | word.py |
 | essay-id | (built at the door) | refuse | The reason sentence names the next step. | word.py |
-| pack | pack must be an object | refuse | Send the pack as an object. | word.py |
+| draft | The draft was not sent in a form I can read. | refuse | Send the draft again. | word.py |
 | word-only | Word .docx is the only output. PDF is refused. | refuse | Send a Word .docx file. | word.py |
 | stage | Word stage is 6 for the first Word file, 7 after the questions and edits, or 9 for the references confirm. | refuse | The reason sentence names the next step. | word.py |
-| validate | This pack did not pass validation. Word was not written. | refuse | Fix the pack, then ask me to write the Word file again. | word.py |
-| validate | Validate this pack with draft, then confirm, before Word confirm. A changed pack needs both steps again. | refuse | The reason sentence names the next step. | word.py |
-| confirm | Gathered files changed after validation. Fresh validate draft required. | refuse | Ask me to validate again, then save. | word.py |
+| validate | This draft did not pass validation. Word was not written. | refuse | Fix the draft, then ask me to write the Word file again. | word.py |
+| validate | Validate this draft, show it, then save, before Word save. A changed draft needs both steps again. | refuse | The reason sentence names the next step. | word.py |
+| preview | Gathered files changed after validation. Fresh validate preview required. | refuse | Ask me to validate again, then save. | word.py |
 | stage | Ask, then edit from the answers, before this Word save. | refuse | The reason sentence names the next step. | word.py |
 | footer | The page number is missing. An empty footer is refused. | refuse | Add the page number, then save the Word file again. | word.py |
 | eqr | (built at the door) | refuse | The reason sentence names the next step. | word.py |

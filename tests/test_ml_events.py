@@ -168,7 +168,7 @@ def test_stage_confirm_digest_are_structured_and_leave_out_chat(workspace, monke
         {
             "essay_id": sequence,
             "stage": "1",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": CHAT,
         },
     )
@@ -178,9 +178,9 @@ def test_stage_confirm_digest_are_structured_and_leave_out_chat(workspace, monke
         {
             "essay_id": sequence,
             "stage": "1",
-            "confirmPhase": "confirm",
-            "cardAction": "confirm",
-            "cardDigest": draft["cardDigest"],
+            "step": "save",
+            "cardAction": "save",
+            "previewFingerprint": draft["previewFingerprint"],
             "look": CHAT,
         },
     )
@@ -195,7 +195,7 @@ def test_stage_confirm_digest_are_structured_and_leave_out_chat(workspace, monke
     assert len(confirm) == 1
     assert confirm[0].get("card_present") is False
     assert saved.get("card") is None
-    assert confirm[0].get("digest") == draft["cardDigest"]
+    assert confirm[0].get("digest") == draft["previewFingerprint"]
     assert len(confirm[0]["digest"]) == 64
     assert "ml-events.jsonl" not in json.dumps(saved)
 
@@ -206,9 +206,9 @@ def test_prose_digest_and_local_paths_are_not_copied(workspace, monkeypatch):
     note_events(
         "essay.project.delete",
         {
-            "confirmPhase": "confirm",
+            "step": "save",
             "module": "MOD1004AA",
-            "cardDigest": prose,
+            "previewFingerprint": prose,
             "localPaths": [prose + ".docx", "/tmp/papers.zip"],
             "look": prose,
             "query": prose,
@@ -251,7 +251,7 @@ def test_stage10_paths_name_the_file_not_its_bytes(workspace, monkeypatch):
     target.write_bytes(payload)
     note_events(
         "essay.stage",
-        {"essay_id": sequence, "stage": "10", "confirmPhase": "confirm", "look": CHAT},
+        {"essay_id": sequence, "stage": "10", "step": "save", "look": CHAT},
         result={"ok": True, "wrote": True, "stored": True, "advanced": False, "stage": "10"},
     )
     rows = [row for row in _events(workspace, sequence) if row["tool"] == "essay.stage"]

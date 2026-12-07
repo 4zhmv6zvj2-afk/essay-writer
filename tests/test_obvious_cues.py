@@ -379,7 +379,7 @@ def test_essay_cues_b1_brief_files_are_not_rewritten(case_id, workspace):
     seq = open_sequence("CUE6001AA")
     assert read_assignment(seq)["format"] == "report"
     assert read_assignment(seq)["question"] == EVALUATE
-    reply = essay_stage(seq, "1", "draft", "The corridor is the case here.")
+    reply = essay_stage(seq, "1", "preview", "The corridor is the case here.")
     assert reply["ok"] is True, reply
     for name, value in before.items():
         assert (folder / name).read_bytes() == value, name
@@ -405,7 +405,7 @@ def test_essay_cues_b2_the_chat_may_ask_and_stores_no_answer(case_id, workspace)
     folder = essay_dir("CUE7001AA")
     ask = "Which format does the brief want: an essay or a report?"
     lines = list(basics_pass_lines(seq))
-    reply = essay_stage(seq, "1", "draft", "\n".join(lines) + "\n" + ask)
+    reply = essay_stage(seq, "1", "preview", "\n".join(lines) + "\n" + ask)
     assert reply["ok"] is True, reply
     assert reply["stored"] is False
     spoken = "\n".join(str(value) for value in reply.values() if isinstance(value, str))
@@ -574,7 +574,7 @@ def test_essay_cues_d1_a_failed_update_does_not_guess_into_a_file(case_id, works
     showing = grok_bot.read_basics_opening
     monkeypatch.setattr(grok_bot, "read_basics_opening", unavailable)
     with pytest.raises(OSError, match="spoken lines are unavailable"):
-        essay_stage(seq, "1", "draft", "The corridor is the case here.")
+        essay_stage(seq, "1", "preview", "The corridor is the case here.")
     monkeypatch.setattr(grok_bot, "read_basics_opening", showing)
 
     assert brief.read_bytes() == before
@@ -608,7 +608,7 @@ def test_essay_cues_d1_a_failed_update_does_not_guess_into_a_file(case_id, works
 
     monkeypatch.setattr(stage_state, "_atomic", tearing)
     with pytest.raises(RuntimeError, match="torn before pointer"):
-        essay_stage(torn, "1", "draft", "The corridor is the case here.")
+        essay_stage(torn, "1", "preview", "The corridor is the case here.")
     monkeypatch.setattr(stage_state, "_atomic", real)
 
     assert other_brief.read_bytes() == other_before

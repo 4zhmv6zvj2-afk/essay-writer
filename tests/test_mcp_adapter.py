@@ -45,8 +45,8 @@ def test_every_mounted_tool_has_a_typed_input_schema():
         if name not in {"essay.health", "essay.debug.export"}:
             assert properties, f"{name} exposes no input properties"
     # The confirm-time card digest is part of the public dig/research schema.
-    for name in ("essay.dig", "essay.research.summary", "essay.research.full"):
-        assert "cardDigest" in (tools[name].input_schema.get("properties") or {}), name
+    for name in ("essay.search", "essay.research.summary", "essay.research.full"):
+        assert "previewFingerprint" in (tools[name].input_schema.get("properties") or {}), name
     assert {"essay_id", "stage"} <= set(tools["essay.stage"].input_schema["properties"])
 
 

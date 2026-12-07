@@ -207,13 +207,13 @@ def test_essay_intake_mount_and_front_office_share_the_no_photo_shape(workspace)
     from essay_writer.server import intake_with_image
     from essay_writer.shells import front_office_call, mount_handler
 
-    holding = workspace / "unassigned"
+    holding = workspace / "loose"
     holding.mkdir(exist_ok=True)
     (holding / "brief.md").write_text(
         "# Brief\n\nWrite a report on household recycling.\n",
         encoding="utf-8",
     )
-    arguments = {"name": "brief.md", "confirmPhase": "draft", "module": "MOD1004AA"}
+    arguments = {"name": "brief.md", "step": "preview", "module": "MOD1004AA"}
 
     mounted = mount_handler("essay.intake")
     assert mounted is intake_with_image
@@ -224,7 +224,7 @@ def test_essay_intake_mount_and_front_office_share_the_no_photo_shape(workspace)
     assert isinstance(reply, dict)
     assert isinstance(spoken, dict)
     assert set(reply) == set(spoken)
-    for key in ("ok", "essay_id", "kind", "confirmPhase", "wrote", "stored", "digest", "sha256"):
+    for key in ("ok", "essay_id", "kind", "step", "wrote", "stored", "digest", "sha256"):
         assert reply[key] == spoken[key]
     # Intended exception: the mount returns the door body verbatim, while the
     # front office cleans learner-facing speech. Only the `next` wording moves.

@@ -82,7 +82,7 @@ def test_ac1_a_band_that_cannot_be_filled_is_marked_short(workspace):
 def test_ac2_the_word_path_says_short_and_asks_for_a_source(workspace):
     """AC2. The blocker names the gap and the next step, and asks for no filler."""
     seq, body = _ready(workspace, "2,000 words (1,800 to 2,200)")
-    preview = essay_pack_render_word(seq, _pack(seq, body), "draft")
+    preview = essay_pack_render_word(seq, _pack(seq, body), "preview")
     assert preview["ok"] is True, preview
     reasons = [item["reason"] for item in preview["blockers"] if item["code"] == "word-count"]
     assert reasons

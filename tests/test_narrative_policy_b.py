@@ -134,18 +134,18 @@ def test_word_writes_a_possible_citation_and_refuses_a_hard_miss(workspace):
     brief.parent.mkdir(parents=True, exist_ok=True)
     brief.write_text(f"Genre: report\nQuestion: {QUESTION}\n", encoding="utf-8")
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [marker_source()])
+    essay_research_summary(seq, TOPIC, "preview", [marker_source()])
     essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [marker_source()],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     constitution = f"This is a report. {QUESTION}"
     plant_saved_draft(seq, constitution)
-    essay_review(seq, "6", "PASS", "draft", constitution=constitution)
-    confirmed = essay_review(seq, "6", "PASS", "confirm", constitution=constitution)
+    essay_review(seq, "6", "PASS", "preview", constitution=constitution)
+    confirmed = essay_review(seq, "6", "PASS", "save", constitution=constitution)
     assert confirmed["stored"] is True, confirmed
 
     possible = pack(conclusion="open")
@@ -155,11 +155,11 @@ def test_word_writes_a_possible_citation_and_refuses_a_hard_miss(workspace):
         "body": possible["sections"][1]["body"]
         + " Patel (2019) names one corridor beside the strait.",
     }
-    essay_pack_validate(seq, possible, "draft")
-    essay_pack_validate(seq, possible, "confirm")
-    preview = essay_pack_render_word(seq, possible, "draft", stage="6")
+    essay_pack_validate(seq, possible, "preview")
+    essay_pack_validate(seq, possible, "save")
+    preview = essay_pack_render_word(seq, possible, "preview", stage="6")
     assert preview["wrote"] is False
-    written = essay_pack_render_word(seq, possible, "confirm", stage="6")
+    written = essay_pack_render_word(seq, possible, "save", stage="6")
     assert written.get("refused") != "gates", written
     assert written["wrote"] is True
     assert not written.get("questionable_citations")
@@ -173,15 +173,15 @@ def test_word_writes_a_possible_citation_and_refuses_a_hard_miss(workspace):
         "body": hard["sections"][1]["body"]
         + " Unknown source [@S99] names one corridor beside the strait.",
     }
-    validated = essay_pack_validate(seq, hard, "draft")
+    validated = essay_pack_validate(seq, hard, "preview")
     assert validated["ok"] is False
-    assert validated["refused"] == "invent-forbid"
+    assert validated["refused"] == "not-in-sources"
     assert "@S99" in validated["reason"]
-    preview = essay_pack_render_word(seq, hard, "draft", stage="6")
-    refused = essay_pack_render_word(seq, hard, "confirm", stage="6")
+    preview = essay_pack_render_word(seq, hard, "preview", stage="6")
+    refused = essay_pack_render_word(seq, hard, "save", stage="6")
     assert preview["ok"] is False
     assert refused["ok"] is False
-    assert refused["refused"] == "invent-forbid"
+    assert refused["refused"] == "not-in-sources"
     assert refused["wrote"] is False
     assert "@S99" in refused["reason"]
 

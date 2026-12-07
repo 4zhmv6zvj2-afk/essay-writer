@@ -179,9 +179,9 @@ def test_stage10_stores_the_close_and_writes_the_final_file(workspace, monkeypat
     assert distances["2010"] >= 273 or distances["2010"] > 250
     _plant(seq, body)
     plant_reviewed_word(seq)
-    draft = essay_stage(seq, "10", "draft", "The final file is ready.")
+    draft = essay_stage(seq, "10", "preview", "The final file is ready.")
     assert draft["ok"] is True, draft
-    stored = essay_stage(seq, "10", "confirm", "The final file is ready.", **picked(draft))
+    stored = essay_stage(seq, "10", "save", "The final file is ready.", **picked(draft))
     assert stored["ok"] is True, stored
     assert stored["stored"] is True, stored
     assert stored["closed"] is True, stored

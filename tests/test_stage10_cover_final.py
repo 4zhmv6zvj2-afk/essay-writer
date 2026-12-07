@@ -124,15 +124,15 @@ def _write(text: str) -> None:
 
 
 def _kick(parent: str | None = None) -> str:
-    draft = essay_sequence_new(MODULE, "draft", parent)
+    draft = essay_sequence_new(MODULE, "preview", parent)
     assert draft["ok"] is True, draft
     opened = front_office_call(
-        "essay.sequence.new",
-        {"module": MODULE, "confirmPhase": "confirm", "parent": parent}
+        "essay.version.new",
+        {"module": MODULE, "step": "save", "parent": parent}
         if parent
         else {
             "module": MODULE,
-            "confirmPhase": "confirm",
+            "step": "save",
         },
     )
     assert opened["ok"] is True, opened
@@ -490,7 +490,7 @@ def test_ac5_stage10_confirm_refreshes_the_sequence_final(workspace, monkeypatch
     assert not child_final.exists()
     _park(child)
     look = "\n".join(basics_pass_lines(child)) + "\nThe final file is ready."
-    draft = essay_stage(child, "10", "draft", look)
+    draft = essay_stage(child, "10", "preview", look)
     assert draft["ok"] is True, draft
 
     def forbid(*_args, **_kwargs):
@@ -503,9 +503,9 @@ def test_ac5_stage10_confirm_refreshes_the_sequence_final(workspace, monkeypatch
         {
             "essay_id": child,
             "stage": "10",
-            "confirmPhase": "confirm",
-            "cardAction": "confirm",
-            "cardDigest": draft["cardDigest"],
+            "step": "save",
+            "cardAction": "save",
+            "previewFingerprint": draft["previewFingerprint"],
         },
     )
     assert saved["ok"] is True, saved

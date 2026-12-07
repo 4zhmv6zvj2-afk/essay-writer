@@ -30,7 +30,7 @@ class StageArgs:
 
     essay_id: str
     stage: str
-    confirmPhase: str | None = None
+    step: str | None = None
     look: str | None = None
     master: str | None = None
     namedFolder: str | None = None
@@ -39,7 +39,7 @@ class StageArgs:
     webCheck: dict[str, Any] | None = None
     heldFile: str | None = None
     cardAction: str | None = None
-    cardDigest: str | None = None
+    previewFingerprint: str | None = None
     card_only: bool = False
     encourageChoice: str | None = None
     paperChoice: dict[str, Any] | None = None
@@ -57,7 +57,7 @@ class ConfirmState:
     full :class:`StageContext`. A refusal never becomes one of these.
     """
 
-    confirmPhase: str | None
+    step: str | None
     text: str
     pointer: Pointer
     master: str | None
@@ -83,7 +83,7 @@ class StageContext:
     stage: str
     genre: str | None
     pointer: Pointer
-    confirmPhase: str | None
+    step: str | None
     text: str
     look: str | None
     master: str | None

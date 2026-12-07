@@ -1,6 +1,6 @@
 # Review checklist (one essay)
 
-Ordinary-English checklist for a person reviewing a draft against the **module brief** for **one essay id**. Use this before Word confirm or when giving feedback. It does not add doors, call a model, or send Slack.
+Ordinary-English checklist for a person reviewing a draft against the **module brief** for **one essay id**. Use this before Word save or when giving feedback. It does not add tools, call a model, or send Slack.
 
 Synthetic patterns in `docs/samples-study.md` inform briefs and rubrics only. **Do not** ask the writer to copy or match a sample draft or submitted answer.
 
@@ -16,15 +16,15 @@ For editing habits when the brief does not name a module writing guide, use `doc
 ## Sources and argument
 
 - [ ] Each major claim is tied to **gathered** evidence for this essay id — uploads, assignment, or a local subject note that was read — not decoration.
-- [ ] For a specific point, you can name **which source** supports it and where it appears in the gathered text (invent-forbid: no invented author, quote, page, or DOI).
+- [ ] For a specific point, you can name **which source** supports it and where it appears in the gathered text (not-in-sources: no invented author, quote, page, or DOI).
 - [ ] Where the brief asks for **alternatives** (options, scenarios, comparisons), the draft addresses them rather than a single unstated choice.
 - [ ] Clarify answers from full research are framing only; they are **not** cited as evidence (`docs/memo-how-it-works-note.md`).
 
 ## Word count
 
-- [ ] Body word count sits in the **band** named in the brief for this module (or any `word_rules` on the pack when the documents state no band).
+- [ ] Body word count sits in the **band** named in the brief for this module (or any `word_rules` on the draft when the documents state no band).
 - [ ] If the brief says whether in-text Harvard citations count toward the band, the count follows that rule.
-- [ ] If count is outside the band, a person has acknowledged it on the pack before Word confirm — the door does not waive the band by itself (`docs/workflow.md`).
+- [ ] If count is outside the band, a person has acknowledged it on the draft before Word save — the tool does not waive the band by itself (`docs/workflow.md`).
 
 ## Referencing (Harvard Referencing)
 
@@ -34,7 +34,7 @@ For editing habits when the brief does not name a module writing guide, use `doc
 
 ## Noted versus open (slice 2)
 
-- [ ] The pack `conclusion` is the person’s choice: **`noted`** or **`open`** (`docs/memo-how-it-works-note.md`).
+- [ ] The draft `conclusion` is the person’s choice: **`noted`** or **`open`** (`docs/memo-how-it-works-note.md`).
 - [ ] **Noted** is only fair when gathered excerpts support the ending; thin support should stay **open**, not be quietly closed.
 - [ ] A confidence or “percent sure” line is not proof; opened pages must carry the claim.
 - [ ] If validation refused **noted**, the reviewer does not pressure the writer to invent support — redraft or stay **open**.

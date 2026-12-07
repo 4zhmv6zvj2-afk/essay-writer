@@ -130,7 +130,7 @@ def gather_source(
     if not isinstance(raw, dict):
         return None, [
             {
-                "code": "invent-forbid",
+                "code": "not-in-sources",
                 "reason": "Part of the gathered source was not sent in a form I can read.",
             }
         ]
@@ -138,7 +138,7 @@ def gather_source(
     if origin in {"sample", "samples", "reference-list"}:
         return None, [
             {
-                "code": "invent-forbid",
+                "code": "not-in-sources",
                 "reason": f"{label} uses a sample reference list. Those lines were not gathered.",
             }
         ]
@@ -146,8 +146,8 @@ def gather_source(
     if paid:
         return None, [
             {
-                "code": "invent-forbid",
-                "reason": f"{label} names the paid resolver {paid}. This door uses free reading of gathered files only.",
+                "code": "not-in-sources",
+                "reason": f"{label} names the paid resolver {paid}. This tool uses free reading of gathered files only.",
             }
         ]
     locator = raw.get("locator")
@@ -156,14 +156,14 @@ def gather_source(
         if claimed:
             return None, [
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": (
                         f"{label} has {', '.join(claimed)} but no gathered locator. "
                         "Do not invent authors, titles, years, quotations, pages, or DOIs."
                     ),
                 }
             ]
-        return None, [{"code": "invent-forbid", "reason": f"{label} has no gathered locator"}]
+        return None, [{"code": "not-in-sources", "reason": f"{label} has no gathered locator"}]
     try:
         kind, path = locator_target(essay_id, locator)
     except ValueError as exc:
@@ -178,29 +178,32 @@ def gather_source(
         if reason == "sample-reference":
             return None, [
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": f"{label} points at the samples study. A reference-list line there is not a gathered source.",
                 }
             ]
-        return None, [{"code": "invent-forbid", "reason": f"{label}: {reason}"}]
+        return None, [{"code": "not-in-sources", "reason": f"{label}: {reason}"}]
     if origin not in {"upload", "brief", "kb1"}:
         return None, [
             {
-                "code": "invent-forbid",
+                "code": "not-in-sources",
                 "reason": f"{label} origin must be upload, brief, or kb1.",
             }
         ]
     if origin == "kb1" and kind not in {"kb1", "kb1-file"}:
         return None, [
-            {"code": "invent-forbid", "reason": f"{label} origin kb1 does not match the locator"}
+            {"code": "not-in-sources", "reason": f"{label} origin kb1 does not match the locator"}
         ]
     if origin == "upload" and kind != "upload":
         return None, [
-            {"code": "invent-forbid", "reason": f"{label} origin upload does not match the locator"}
+            {
+                "code": "not-in-sources",
+                "reason": f"{label} origin upload does not match the locator",
+            }
         ]
     if origin == "brief" and kind != "brief":
         return None, [
-            {"code": "invent-forbid", "reason": f"{label} origin brief does not match the locator"}
+            {"code": "not-in-sources", "reason": f"{label} origin brief does not match the locator"}
         ]
 
     if kind == "kb1-file":
@@ -209,7 +212,7 @@ def gather_source(
         if not path.is_file():
             return None, [
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": f"{label} KB1 note is not a file on disk: {locator}",
                 }
             ]
@@ -217,11 +220,11 @@ def gather_source(
             text = read_gathered_text(path, essay_id)
             sha = file_sha256(path)
         except ValueError as exc:
-            return None, [{"code": "invent-forbid", "reason": f"{label}: {exc}"}]
+            return None, [{"code": "not-in-sources", "reason": f"{label}: {exc}"}]
     elif kind == "kb1":
         return None, [
             {
-                "code": "invent-forbid",
+                "code": "not-in-sources",
                 "reason": (
                     f"{label} is a KB1 note without a file. "
                     "An excerpt is not a gathered source. Leave it out rather than inventing it."
@@ -234,7 +237,7 @@ def gather_source(
         if not path.is_file():
             return None, [
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": f"{label} locator is not a file on disk: {locator}",
                 }
             ]
@@ -242,7 +245,7 @@ def gather_source(
             text = read_gathered_text(path, essay_id)
             sha = file_sha256(path)
         except ValueError as exc:
-            return None, [{"code": "invent-forbid", "reason": f"{label}: {exc}"}]
+            return None, [{"code": "not-in-sources", "reason": f"{label}: {exc}"}]
 
     opened = open_for_citation(path, essay_id) if path.suffix.lower() == ".pdf" else None
     if opened is not None:
@@ -282,7 +285,7 @@ def gather_source(
                 continue
             issues.append(
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": (
                         f"{label} {field} {text_value!r} does not match "
                         f"the looked-up value {remembered!r}."
@@ -325,7 +328,7 @@ def gather_source(
         if text_value.casefold() not in folded:
             issues.append(
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": (
                         f"{label} {field} {text_value!r} is not in the gathered text. "
                         "Leave it out rather than inventing it."
@@ -343,7 +346,7 @@ def gather_source(
         elif claimed_article.casefold() not in folded:
             issues.append(
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": (
                         f"{label} article number {claimed_article!r} is not in the gathered text. "
                         "Leave it out rather than inventing it."
@@ -354,7 +357,7 @@ def gather_source(
     if quote is not None:
         missing = quote_refusal(quote not in text, opened)
         if missing:
-            issues.append({"code": "invent-forbid", "reason": f"{label} {missing}"})
+            issues.append({"code": "not-in-sources", "reason": f"{label} {missing}"})
         else:
             kept["quote"] = quote
     if field_sources:
@@ -378,7 +381,7 @@ def gather_sources(
     if sources is None:
         return [], []
     if not isinstance(sources, list):
-        return [], [{"code": "invent-forbid", "reason": "sources must be a list"}]
+        return [], [{"code": "not-in-sources", "reason": "sources must be a list"}]
     kept: list[dict[str, Any]] = []
     issues: list[dict[str, str]] = []
     seen: set[str] = set()
@@ -394,7 +397,7 @@ def gather_sources(
             if not supplied:
                 continue
             issues.append(
-                {"code": "invent-forbid", "reason": f"duplicate source id {source['id']}"}
+                {"code": "not-in-sources", "reason": f"duplicate source id {source['id']}"}
             )
             continue
         seen.add(source["id"])
@@ -445,7 +448,7 @@ def check_claims(
     if claims is None:
         return []
     if not isinstance(claims, list):
-        return [{"code": "invent-forbid", "reason": "claims must be a list"}]
+        return [{"code": "not-in-sources", "reason": "claims must be a list"}]
     by_id = {source["id"]: source for source in sources}
     issues: list[dict[str, str]] = []
     for index, claim in enumerate(claims):
@@ -453,7 +456,7 @@ def check_claims(
         if not isinstance(claim, dict):
             issues.append(
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": "Part of the gathered source was not sent in a form I can read.",
                 }
             )
@@ -462,14 +465,14 @@ def check_claims(
         if source is None:
             issues.append(
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": f"{label} cites a source that was not gathered.",
                 }
             )
             continue
         refused = _ungathered_reason(source, essay_id)
         if refused:
-            code = "cross-essay" if refused == "cross-essay" else "invent-forbid"
+            code = "cross-essay" if refused == "cross-essay" else "not-in-sources"
             issues.append({"code": code, "reason": f"{label} {refused}"})
             continue
         text = texts.get(source["locator"], "")
@@ -482,7 +485,7 @@ def check_claims(
             quote_missing = not isinstance(quote, str) or quote not in text
         missing = quote_refusal(quote_missing, opened)
         if missing:
-            issues.append({"code": "invent-forbid", "reason": f"{label} {missing}"})
+            issues.append({"code": "not-in-sources", "reason": f"{label} {missing}"})
         page = claim.get("page")
         if page is not None:
             page_text = str(page).strip()
@@ -497,7 +500,7 @@ def check_claims(
                     if printed is not None
                     else f"{label} page is not in the gathered text. Omit the page."
                 )
-                issues.append({"code": "invent-forbid", "reason": reason})
+                issues.append({"code": "not-in-sources", "reason": reason})
     return issues
 
 

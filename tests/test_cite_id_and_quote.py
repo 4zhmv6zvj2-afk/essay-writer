@@ -103,7 +103,7 @@ def _write_heading(entry: dict, text: str) -> None:
 
 
 def _save_draft(seq: str, text: str) -> str:
-    draft = essay_stage(seq, "5", "draft", text)
+    draft = essay_stage(seq, "5", "preview", text)
     assert draft["ok"] is True, draft
     assert draft.get("stored") is True, draft
     look = _note_look(seq, "5") or ""
@@ -183,7 +183,7 @@ def test_an_in_text_citation_uses_the_stored_short_form(workspace):
         "Another wording is (Keith and others, 2026). "
         "A made-up year (Keith, 1999) is not this paper."
     )
-    refused = essay_stage(seq, "5", "draft", text)
+    refused = essay_stage(seq, "5", "preview", text)
     assert refused["ok"] is False, refused
     assert refused["refused"] == "author-year"
     fitted = apply_body_cites(seq, "5", text)
@@ -208,10 +208,10 @@ def test_an_unlisted_citation_is_left_out(workspace):
         f"Closure advice was not taken {KEITH_SHORT}. "
         "A paper outside the gathered set is not used (Nobody, 1999)."
     )
-    refused = essay_stage(seq, "5", "draft", text)
+    refused = essay_stage(seq, "5", "preview", text)
     assert refused["ok"] is False, refused
     assert refused["refused"] == "author-year"
-    unknown = essay_stage(seq, "5", "draft", "Closure advice was not taken [@S1; @S99].")
+    unknown = essay_stage(seq, "5", "preview", "Closure advice was not taken [@S1; @S99].")
     assert unknown["ok"] is False, unknown
     assert unknown["refused"] == "source-marker"
     fitted = apply_body_cites(seq, "5", text)
@@ -331,10 +331,10 @@ def test_a_short_fragment_does_not_block_the_pass(workspace):
         "The harbour note uses e.g. as an example of the closure [@S1].",
     )
     assert "e.g." in look
-    preview = essay_review(seq, "6", "PASS", "draft")
+    preview = essay_review(seq, "6", "PASS", "preview")
     assert preview["ok"] is True, preview
     assert "without quotation marks" not in str(preview.get("reason") or "")
-    stored = essay_review(seq, "6", "PASS", "confirm")
+    stored = essay_review(seq, "6", "PASS", "save")
     assert stored["stored"] is True, stored
     assert eqr_verdict(seq, "6") == "PASS"
     word = work_dir(seq) / "output" / f"{seq}.docx"
@@ -349,7 +349,7 @@ def test_an_unquoted_sentence_is_refused(workspace):
     _opened_file(seq, "smith", COPIED_SENTENCE + "\n")
     look = _save_draft(seq, f"{COPIED_SENTENCE} The harbour note cites the closure [@S1].")
     assert COPIED_SENTENCE in look
-    refused = essay_review(seq, "6", "PASS", "draft")
+    refused = essay_review(seq, "6", "PASS", "preview")
     assert refused["ok"] is False
     assert refused["stored"] is False
     assert "without quotation marks" in str(refused.get("reason") or "")

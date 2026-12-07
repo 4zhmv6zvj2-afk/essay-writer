@@ -60,11 +60,9 @@ def essay_originals(
     if error:
         return refuse("essay-id", error)
     if action not in {"list", "read"}:
-        return refuse(
-            "originals", "action must be list or read", next="Send action as list or read."
-        )
+        return refuse("files", "action must be list or read", next="Send action as list or read.")
     if kind not in {"upload", "brief"}:
-        return refuse("originals", "kind must be upload or brief")
+        return refuse("files", "kind must be upload or brief")
     if action == "list":
         from essay_writer.citation_list import writer_sources_lines
         from essay_writer.databases import database_view
@@ -87,21 +85,21 @@ def essay_originals(
             body["saved_sources"] = saved_sources
         return body
     if not name:
-        return refuse("originals", "read needs the file name inside this essay")
+        return refuse("files", "read needs the file name inside this essay")
     try:
         base = uploads_dir(essay_id) if kind == "upload" else essay_dir(essay_id)
         path = confine(base, name)
     except ValueError as exc:
-        return refuse("cross-essay" if "escape" in str(exc) else "originals", str(exc))
+        return refuse("cross-essay" if "escape" in str(exc) else "files", str(exc))
     if kind == "brief" and path.name.lower() not in BRIEF_NAMES:
         return refuse(
-            "originals",
+            "files",
             "brief read only opens brief.md, brief.txt, or brief.docx",
             next="Ask for brief.md, brief.txt, or brief.docx.",
         )
     if not path.is_file():
         return refuse(
-            "originals", "that file is not in this essay", next="Name a file that is in this essay."
+            "files", "that file is not in this essay", next="Name a file that is in this essay."
         )
     try:
         from essay_writer.known_paths import research_file

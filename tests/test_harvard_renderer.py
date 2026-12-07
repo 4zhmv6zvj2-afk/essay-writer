@@ -38,7 +38,7 @@ SYNTH_DRAFT = (
     / "synth-mark-brief-v1"
     / "Essay-writer"
     / "SYN6004AA"
-    / "sequences"
+    / "versions"
     / "1"
     / "tracking"
     / "5.md"

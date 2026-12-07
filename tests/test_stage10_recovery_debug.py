@@ -197,15 +197,15 @@ def test_ac4_operator_log_names_pack_from_docx_path_and_cover_audit(
     )
     seq = open_sequence(MODULE)
     body = _report_pack(seq)
-    essay_research_summary(seq, TOPIC, "draft", body["sources"])
+    essay_research_summary(seq, TOPIC, "preview", body["sources"])
     essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         body["sources"],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, body, "confirm")
+    essay_pack_validate(seq, body, "save")
     _write_good_word(seq, body)
     _null_saved_pack(seq)
     log_path = operator_debug(seq)
@@ -268,15 +268,15 @@ def test_ac6_write_stage10_recovery_refreshes_ml_paths_sha(
     )
     seq = open_sequence(MODULE)
     body = _report_pack(seq)
-    essay_research_summary(seq, TOPIC, "draft", body["sources"])
+    essay_research_summary(seq, TOPIC, "preview", body["sources"])
     essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         body["sources"],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, body, "confirm")
+    essay_pack_validate(seq, body, "save")
     stage_path = _write_good_word(seq, body)
     stale_sha = "a0763b9f" + ("0" * 56)
     ml_path = ml_events_path(seq)
@@ -287,7 +287,7 @@ def test_ac6_write_stage10_recovery_refreshes_ml_paths_sha(
         "essay_id": seq,
         "files": [
             {
-                "display": f"Essay-writer/{MODULE}/sequences/1/output/{seq}.docx",
+                "display": f"Essay-writer/{MODULE}/versions/1/output/{seq}.docx",
                 "exists": True,
                 "sha256": stale_sha,
             }
@@ -340,15 +340,15 @@ def test_ac1_null_saved_pack_keeps_house_cover(workspace, monkeypatch, tmp_path)
     )
     seq = open_sequence(MODULE)
     body = _report_pack(seq)
-    essay_research_summary(seq, TOPIC, "draft", body["sources"])
+    essay_research_summary(seq, TOPIC, "preview", body["sources"])
     essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         body["sources"],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, body, "confirm")
+    essay_pack_validate(seq, body, "save")
     stage = _write_good_word(seq, body)
     _null_saved_pack(seq)
     final = write_stage10(seq)
@@ -386,15 +386,15 @@ def test_ac2_null_saved_pack_keeps_references_from_word_and_uploads(
     )
     seq = open_sequence(MODULE)
     body = _report_pack(seq)
-    essay_research_summary(seq, TOPIC, "draft", body["sources"])
+    essay_research_summary(seq, TOPIC, "preview", body["sources"])
     essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         body["sources"],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, body, "confirm")
+    essay_pack_validate(seq, body, "save")
     stage = _write_good_word(seq, body)
     _null_saved_pack(seq)
     final = write_stage10(seq)
@@ -427,21 +427,21 @@ def test_ac3_module_seq_null_saved_pack_matches_clear_cover_and_refs(
     )
     open_sequence(MODULE)
     parent = f"{MODULE}-1"
-    essay_sequence_new(MODULE, "draft", parent=parent)
-    essay_sequence_new(MODULE, "confirm", parent=parent)
-    essay_sequence_new(MODULE, "draft", parent=f"{MODULE}-2")
-    seq3 = essay_sequence_new(MODULE, "confirm", parent=f"{MODULE}-2")["sequence_id"]
+    essay_sequence_new(MODULE, "preview", parent=parent)
+    essay_sequence_new(MODULE, "save", parent=parent)
+    essay_sequence_new(MODULE, "preview", parent=f"{MODULE}-2")
+    seq3 = essay_sequence_new(MODULE, "save", parent=f"{MODULE}-2")["sequence_id"]
     assert seq3.endswith("-3")
     body = _report_pack(seq3)
-    essay_research_summary(seq3, TOPIC, "draft", body["sources"])
+    essay_research_summary(seq3, TOPIC, "preview", body["sources"])
     essay_research_summary(
         seq3,
         TOPIC,
-        "confirm",
+        "save",
         body["sources"],
-        cardDigest=card_digest_for(seq3, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq3, "essay.research.summary"),
     )
-    essay_pack_validate(seq3, body, "confirm")
+    essay_pack_validate(seq3, body, "save")
     stage = _write_good_word(seq3, body)
     _null_saved_pack(seq3)
     final = write_stage10(seq3)

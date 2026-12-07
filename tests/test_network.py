@@ -429,7 +429,7 @@ def test_a_repeated_cursor_stops_the_gather(workspace, monkeypatch):
         "This page repeated a cursor. The gather stops on this page. Try the look-up again."
     )
     assert marker.read_bytes() == before
-    assert (work_dir(seq) / "dig-card.json").exists() is False
+    assert (work_dir(seq) / "search-results.json").exists() is False
     assert "page-cursor-repeat" in _codes()
 
 

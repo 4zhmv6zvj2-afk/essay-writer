@@ -68,7 +68,7 @@ def _reviewed_copy(paragraphs: list[str]) -> tuple[str, Path]:
     essay_id = open_sequence()
     path = work_dir(essay_id) / "output" / f"{essay_id}.docx"
     _save_docx(path, paragraphs)
-    reviewed = essay_review(essay_id, "6", "FAIL", "draft")
+    reviewed = essay_review(essay_id, "6", "FAIL", "preview")
     assert reviewed.get("ok") is True
     return essay_id, path
 
@@ -159,7 +159,7 @@ def test_a_path_that_cannot_see_a_stored_review_says_so(tmp_path):
 
 
 def test_a_visible_store_with_no_fingerprint_says_absent(tmp_path):
-    sequence = tmp_path / "sequences" / "1"
+    sequence = tmp_path / "versions" / "1"
     output = sequence / "output"
     _save_docx(output / "essay.docx", ["One corridor moved (Smith, 2020)."])
     (sequence / ".drafts").mkdir(parents=True)
@@ -288,7 +288,7 @@ def test_the_report_keeps_public_wording():
 
 def test_a_role_marker_is_not_a_stored_review(tmp_path):
     """A card that only names a role is not an independent review."""
-    sequence = tmp_path / "sequences" / "1"
+    sequence = tmp_path / "versions" / "1"
     path = sequence / "output" / "essay.docx"
     _save_docx(path, ["One corridor moved (Smith, 2020)."])
     word = "ab" * 32
@@ -327,7 +327,7 @@ def test_a_sibling_sequence_fingerprint_stays_on_its_own_file(workspace):
     for essay_id, sentence in sentences.items():
         path = work_dir(essay_id) / "output" / f"{essay_id}.docx"
         _save_docx(path, [sentence])
-        stored = essay_review(essay_id, "6", "FAIL", "draft")
+        stored = essay_review(essay_id, "6", "FAIL", "preview")
         assert stored.get("ok") is True
         _save_docx(path, [f"{sentence} Revised."])
     own = {
@@ -338,8 +338,8 @@ def test_a_sibling_sequence_fingerprint_stays_on_its_own_file(workspace):
     sections = {
         block.splitlines()[0]: block for block in report.strip().split("\n\n") if block.strip()
     }
-    first_section = sections[f"file\tsequences/1/output/{first}.docx"]
-    second_section = sections[f"file\tsequences/2/output/{second}.docx"]
+    first_section = sections[f"file\tversions/1/output/{first}.docx"]
+    second_section = sections[f"file\tversions/2/output/{second}.docx"]
     assert f"stored-review-fingerprint\t{own[first]}" in first_section
     assert own[second] not in first_section
     assert f"stored-review-fingerprint\t{own[second]}" in second_section

@@ -185,7 +185,7 @@ class StageResult(TypedDict, total=False):
     ok: bool
     essay_id: str
     stage: str
-    confirmPhase: str | None
+    step: str | None
     noop: bool
     wrote: bool
     stored: bool

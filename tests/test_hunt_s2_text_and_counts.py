@@ -168,7 +168,7 @@ def test_ew_hunt_s2_ac3(case_id, workspace: Path):
     kept, issues = gather_sources(seq, [_source(seq, name)])
     assert kept == []
     assert issues
-    assert all(item["code"] == "invent-forbid" for item in issues)
+    assert all(item["code"] == "not-in-sources" for item in issues)
     assert any(name in item["reason"] and "UTF-8" in item["reason"] for item in issues)
     report = _scan(seq, name, SENTENCE)
     assert report["plagiarism"]["passed"] is False

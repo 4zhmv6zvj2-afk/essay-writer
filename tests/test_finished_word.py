@@ -210,11 +210,11 @@ def test_one_build_is_checked_then_copied(case_id: str, workspace, monkeypatch, 
 
     monkeypatch.setattr("essay_writer.stage_run._commit_pointer", watching)
     look = "\n".join(basics_pass_lines(seq)) + "\nThe final file is ready."
-    draft = essay_stage(seq, "10", "draft", look)
+    draft = essay_stage(seq, "10", "preview", look)
     assert draft["ok"] is True, draft
     assert seen == []
     assert copied_calls == []
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["stored"] is True
     assert "10" in load_pointer(seq)["saved"]
@@ -265,9 +265,9 @@ def test_a_failed_check_leaves_files_and_the_step_unsaved(
 
     monkeypatch.setattr("essay_writer.word.empty_footer_refusal", refuse_page)
     look = "\n".join(basics_pass_lines(seq)) + "\nThe final file is ready."
-    draft = essay_stage(seq, "10", "draft", look)
+    draft = essay_stage(seq, "10", "preview", look)
     assert draft["ok"] is True, draft
-    refused = essay_stage(seq, "10", "confirm", **picked(draft))
+    refused = essay_stage(seq, "10", "save", **picked(draft))
     assert refused["ok"] is False, refused
     assert refused.get("stored") is not True
     assert refused.get("closed") is not True
@@ -299,13 +299,13 @@ def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monk
         "Use at least one specialist industry source (Statista).\n"
     )
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "preview", [source()])
     essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [source()],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     body = pack()
     body["sources"] = [dict(body["sources"][0], short_id="S1")]
@@ -316,15 +316,15 @@ def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monk
         }
         for section in body["sections"]
     ]
-    essay_pack_validate(seq, body, "draft")
-    essay_pack_validate(seq, body, "confirm")
+    essay_pack_validate(seq, body, "preview")
+    essay_pack_validate(seq, body, "save")
     for stage in ("6", "7", "9"):
-        held = essay_pack_render_word(seq, body, "confirm", stage=stage)
+        held = essay_pack_render_word(seq, body, "save", stage=stage)
         assert held.get("wrote") is not True
         assert "final Word file" not in json.dumps(held)
         assert not _sequence_final(seq).exists()
-    preview = essay_pack_render_word(seq, body, "draft")
-    written = essay_pack_render_word(seq, body, "confirm")
+    preview = essay_pack_render_word(seq, body, "preview")
+    written = essay_pack_render_word(seq, body, "save")
     assert preview["wrote"] is False
     assert written["wrote"] is True, written
     assert _working(seq).is_file()
@@ -341,7 +341,7 @@ def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monk
         seq,
         "9",
         "PASS",
-        "draft",
+        "preview",
         constitution=f"This is a report. {QUESTION}",
     )
     assert drafted["ok"] is True, drafted
@@ -349,7 +349,7 @@ def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monk
         seq,
         "9",
         "PASS",
-        "confirm",
+        "save",
         constitution=f"This is a report. {QUESTION}",
     )
     assert stored["stored"] is True, stored
@@ -364,11 +364,11 @@ def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monk
         return {"called": False, "hits": [], "skipped": "test"}
 
     monkeypatch.setattr("essay_writer.mark_fit._default_specialist_search", search)
-    preview = essay_pack_render_word(seq, body, "draft", stage="9")
+    preview = essay_pack_render_word(seq, body, "preview", stage="9")
     assert preview["ok"] is True, preview
     assert "final Word file" not in json.dumps(preview)
     before = _working(seq).read_bytes()
-    confirmed = essay_pack_render_word(seq, body, "confirm", stage="9")
+    confirmed = essay_pack_render_word(seq, body, "save", stage="9")
     assert confirmed["wrote"] is True, confirmed
     assert "final Word file" not in json.dumps(confirmed)
     assert _working(seq).read_bytes() != before

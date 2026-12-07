@@ -60,10 +60,10 @@ def _confirm(seq: str, stage: str, digest: str) -> dict:
     return essay_stage(
         seq,
         stage,
-        "confirm",
+        "save",
         None,
-        cardAction="confirm",
-        cardDigest=digest,
+        cardAction="save",
+        previewFingerprint=digest,
     )
 
 
@@ -87,11 +87,11 @@ def _torn_pointer(monkeypatch):
 def test_ac1_torn_confirm_keeps_the_newer_look(workspace, monkeypatch):
     """AC1: Confirm of the stale digest does not advance or overwrite the newer note."""
     seq = open_sequence()
-    first = essay_stage(seq, "1", "draft", LOOK)
+    first = essay_stage(seq, "1", "preview", LOOK)
     assert first["ok"] is True, first
     with _torn_pointer(monkeypatch):
         with pytest.raises(RuntimeError, match="torn before pointer"):
-            essay_stage(seq, "1", "draft", NEWER)
+            essay_stage(seq, "1", "preview", NEWER)
     raw = _raw_pointer(seq)
     note = _note(seq, "1")
     journal = _journal(seq)
@@ -104,10 +104,10 @@ def test_ac1_torn_confirm_keeps_the_newer_look(workspace, monkeypatch):
     assert NEWER in journal["note_text"]
     stale = _confirm(seq, "1", first["digest"])
     assert stale["ok"] is False, stale
-    assert stale["refused"] == "confirm"
+    assert stale["refused"] == "preview"
     assert stale["stored"] is False
     assert stale["advanced"] is False
-    assert stale.get("cardDigest") == new_digest
+    assert stale.get("previewFingerprint") == new_digest
     assert "older draft" in stale["reason"]
     healed = load_pointer(seq)
     assert healed["current"] == "1"
@@ -132,11 +132,11 @@ def test_ac1_torn_confirm_keeps_the_newer_look(workspace, monkeypatch):
 def test_ac2_note_and_pointer_fields_commit_together(workspace, monkeypatch):
     """AC2: waiting_digest, saved/current, and revisit_open commit with the note."""
     seq = open_sequence()
-    first = essay_stage(seq, "1", "draft", LOOK)
+    first = essay_stage(seq, "1", "preview", LOOK)
     assert first["ok"] is True, first
     with _torn_pointer(monkeypatch):
         with pytest.raises(RuntimeError, match="torn before pointer"):
-            essay_stage(seq, "1", "draft", NEWER)
+            essay_stage(seq, "1", "preview", NEWER)
     journal = _journal(seq)
     assert journal["note"] == "tracking/1.md"
     assert NEWER in journal["note_text"]
@@ -194,7 +194,7 @@ def test_ac2_note_and_pointer_fields_commit_together(workspace, monkeypatch):
     pointer_path.write_text(json.dumps(planted, indent=2) + "\n", encoding="utf-8")
     with _torn_pointer(monkeypatch):
         with pytest.raises(RuntimeError, match="torn before pointer"):
-            essay_stage(revisit, "2", "draft", LOCK)
+            essay_stage(revisit, "2", "preview", LOCK)
     reopen = _journal(revisit)
     assert LOCK in reopen["note_text"]
     assert "Status: draft" in reopen["note_text"]
@@ -205,7 +205,7 @@ def test_ac2_note_and_pointer_fields_commit_together(workspace, monkeypatch):
     assert _raw_pointer(revisit)["revisit_open"] is None
     assert _raw_pointer(revisit)["current"] == "5"
     assert LOCK in _note(revisit, "2")
-    held = essay_stage(revisit, "5", "draft", "The first draft can start.")
+    held = essay_stage(revisit, "5", "preview", "The first draft can start.")
     assert held["ok"] is False, held
     assert held.get("stored") is not True
     assert "Save the plan note first" in held["reason"]
@@ -222,13 +222,13 @@ def test_ac2_note_and_pointer_fields_commit_together(workspace, monkeypatch):
 def test_damaged_stage_journal_stops_and_is_not_applied(workspace):
     """A damaged confirm record stops the save. It is not applied or set aside."""
     seq = open_sequence()
-    first = essay_stage(seq, "1", "draft", LOOK)
+    first = essay_stage(seq, "1", "preview", LOOK)
     assert first["ok"] is True, first
     note_before = _note(seq, "1")
     journal = work_dir(seq) / STAGE_COMMIT
     journal.parent.mkdir(parents=True, exist_ok=True)
     journal.write_bytes(b"{not json")
-    saved = essay_stage(seq, "1", "draft", NEWER)
+    saved = essay_stage(seq, "1", "preview", NEWER)
     assert saved["ok"] is False, saved
     assert saved["stored"] is False
     assert saved["refused"] == "stage"
@@ -239,7 +239,7 @@ def test_damaged_stage_journal_stops_and_is_not_applied(workspace):
     assert NEWER not in _note(seq, "1")
 
     journal.write_text('{"pointer": {}}\n', encoding="utf-8")
-    kept = essay_stage(seq, "1", "draft", LOOK)
+    kept = essay_stage(seq, "1", "preview", LOOK)
     assert kept["ok"] is False, kept
     assert kept["stored"] is False
     assert "damaged" in kept["reason"].casefold()
@@ -250,7 +250,7 @@ def test_damaged_stage_journal_stops_and_is_not_applied(workspace):
         '{"pointer": {"current": "1"}, "note": "nope", "note_text": "APPLIED BADLY"}\n',
         encoding="utf-8",
     )
-    noted = essay_stage(seq, "1", "draft", NEWER)
+    noted = essay_stage(seq, "1", "preview", NEWER)
     assert noted["ok"] is False, noted
     assert noted["stored"] is False
     assert "APPLIED BADLY" not in _note(seq, "1")
@@ -259,7 +259,7 @@ def test_damaged_stage_journal_stops_and_is_not_applied(workspace):
 
     journal.unlink()
     fresh = open_sequence()
-    opened = essay_stage(fresh, "1", "draft", LOOK)
+    opened = essay_stage(fresh, "1", "preview", LOOK)
     assert opened["ok"] is True, opened
     damaged = work_dir(fresh) / STAGE_COMMIT
     damaged.write_bytes(b"{not json")
@@ -274,7 +274,7 @@ def test_damaged_stage_journal_stops_and_is_not_applied(workspace):
 def test_a_damaged_journal_stays_when_rename_would_fail(workspace, monkeypatch):
     """A damaged confirm record is left in place. The save refuses without moving it."""
     seq = open_sequence()
-    first = essay_stage(seq, "1", "draft", LOOK)
+    first = essay_stage(seq, "1", "preview", LOOK)
     assert first["ok"] is True, first
     journal = work_dir(seq) / STAGE_COMMIT
     journal.parent.mkdir(parents=True, exist_ok=True)
@@ -287,7 +287,7 @@ def test_a_damaged_journal_stays_when_rename_would_fail(workspace, monkeypatch):
         return real(self, target)
 
     monkeypatch.setattr(Path, "rename", refuse_rename)
-    saved = essay_stage(seq, "1", "draft", NEWER)
+    saved = essay_stage(seq, "1", "preview", NEWER)
     assert saved["ok"] is False, saved
     assert saved["refused"] == "stage"
     assert "last confirm record was damaged" in saved["reason"].casefold()
@@ -298,11 +298,11 @@ def test_a_damaged_journal_stays_when_rename_would_fail(workspace, monkeypatch):
 def test_ac3_open_clone_cannot_publish_a_torn_pair(workspace, monkeypatch):
     """AC3: a clone during the note/pointer window publishes one generation."""
     seq = open_sequence()
-    first = essay_stage(seq, "1", "draft", LOOK)
+    first = essay_stage(seq, "1", "preview", LOOK)
     assert first["ok"] is True, first
     with _torn_pointer(monkeypatch):
         with pytest.raises(RuntimeError, match="torn before pointer"):
-            essay_stage(seq, "1", "draft", NEWER)
+            essay_stage(seq, "1", "preview", NEWER)
     assert _raw_pointer(seq)["waiting_digest"] == first["digest"]
     assert NEWER in _note(seq, "1")
     new_digest = _journal(seq)["pointer"]["waiting_digest"]
@@ -320,7 +320,7 @@ def test_ac3_open_clone_cannot_publish_a_torn_pair(workspace, monkeypatch):
 
     live = open_sequence()
     assert live == f"{ESSAY}-3"
-    older = essay_stage(live, "1", "draft", LOOK)
+    older = essay_stage(live, "1", "preview", LOOK)
     assert older["ok"] is True, older
     entered = threading.Event()
     release = threading.Event()
@@ -348,7 +348,7 @@ def test_ac3_open_clone_cannot_publish_a_torn_pair(workspace, monkeypatch):
 
     def writer():
         try:
-            box["result"] = essay_stage(live, "1", "draft", NEWER)
+            box["result"] = essay_stage(live, "1", "preview", NEWER)
         except Exception as exc:
             box["error"] = exc
 
@@ -426,9 +426,9 @@ def test_ac4_closed_parent_notes_are_not_finals(workspace):
             f"# Stage {stage}\n\nStatus: final\n\n## Final look\n\nSaved {stage}.\n",
             encoding="utf-8",
         )
-    draft = essay_sequence_new(ESSAY, "draft", parent)
+    draft = essay_sequence_new(ESSAY, "preview", parent)
     assert draft["ok"] is True, draft
-    opened = essay_sequence_new(ESSAY, "confirm", parent)
+    opened = essay_sequence_new(ESSAY, "save", parent)
     assert opened["ok"] is True, opened
     child = opened["sequence_id"]
     assert child == sequence_id(ESSAY, 3)
@@ -448,7 +448,7 @@ def test_ac4_closed_parent_notes_are_not_finals(workspace):
         assert "Status: final" in parent_note.read_text(encoding="utf-8")
     assert load_pointer(parent)["closed"] is True
     assert load_pointer(parent)["saved"] == saved
-    started = essay_stage(child, "1", "draft", LOOK)
+    started = essay_stage(child, "1", "preview", LOOK)
     assert started["ok"] is True, started
     assert started["current"] == "1"
     assert "already saved" not in str(started.get("reason", ""))

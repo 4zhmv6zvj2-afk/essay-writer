@@ -24,12 +24,12 @@ this repository is its source.
   tracking note, and the stage pointer, and the Confirm re-derives the same
   argument digest and checks the on-disk file fingerprint. Stage 5 is the
   designed exception: it stores the first draft and advances to stage 6 on its
-  draft call, with no card. `essay.dig` and the research tools bind the card
-  they showed with a `cardDigest` that confirm re-derives and requires, and
+  preview call, with no card. `essay.search` and the research tools bind the card
+  they showed with a `previewFingerprint` that save re-derives and requires, and
   `essay.setup` binds the Consensus key, Unpaywall email, and OpenAlex key by SHA-256 so the
   save call must repeat the same values. A typed yes, ok, or Confirm saves the
   waiting stage only when the host cannot send the card fields; a supplied card
-  field still has to be the Confirm action; it never saves a later stage.
+  field still has to be the Save action; it never saves a later stage.
   The full Confirm protocol is described in [Confirm](docs/workflow.md#confirm).
 - **Prompt-heavy by design.** The stage instructions, genre rules, and
   validation checks are the product. They are packaged with the code under

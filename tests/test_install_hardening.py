@@ -448,9 +448,9 @@ def test_optional_secrets_are_created_0600(tmp_path, monkeypatch):
         "openalex_api_key": "openalex-value",
         "consensus_plan": "pro",
     }
-    draft = essay_setup(confirmPhase="draft", **arguments)
+    draft = essay_setup(step="preview", **arguments)
     assert draft["ok"] is True
-    result = essay_setup(confirmPhase="confirm", **arguments)
+    result = essay_setup(step="save", **arguments)
 
     assert result["wrote"] is True
     secret = tmp_path / "setup.secrets.json"

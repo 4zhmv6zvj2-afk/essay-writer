@@ -93,17 +93,17 @@ def test_ac2_same_stage_digest_returns_waiting_card_without_another_child(worksp
     try:
         for stage in ("1", "2", "3"):
             look = f"Saved from the brief. This sentence belongs to stage {stage}."
-            draft = essay_stage(seq, stage, "draft", look)
+            draft = essay_stage(seq, stage, "preview", look)
             assert draft["ok"] is True, draft
-            saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+            saved = essay_stage(seq, stage, "save", look, **picked(draft))
             assert saved["stored"] is True, saved
         assert calls["n"] == 0
         mid = "One source is gathered."
-        first = essay_stage(seq, "4a", "draft", mid)
+        first = essay_stage(seq, "4a", "preview", mid)
         assert first["ok"] is True, first
         assert first.get("mid_started") is True
         assert calls["n"] == 1
-        second = essay_stage(seq, "4a", "draft", mid)
+        second = essay_stage(seq, "4a", "preview", mid)
         assert second["ok"] is True, second
         assert second["wrote"] is False
         assert second["digest"] == first["digest"]
@@ -131,21 +131,21 @@ def test_ac3_second_dig_confirm_is_a_noop(workspace, monkeypatch):
     seq = open_sequence()
     query = "corridor chokepoints"
     store_confirmed_question(seq, query)
-    draft = essay_dig(seq, query, "draft")
+    draft = essay_dig(seq, query, "preview")
     assert draft["ok"] is True, draft
     assert draft["wrote"] is False
-    first = essay_dig(seq, query, "confirm", cardDigest=draft["cardDigest"])
+    first = essay_dig(seq, query, "save", previewFingerprint=draft["previewFingerprint"])
     assert first["wrote"] is True, first
     assert first["stored"] is True
-    path = work_dir(seq) / "dig-card.json"
+    path = work_dir(seq) / "search-results.json"
     raw = path.read_bytes()
     assert json.loads(raw)["digest"] == first["digest"]
-    second = essay_dig(seq, query, "confirm", cardDigest=draft["cardDigest"])
+    second = essay_dig(seq, query, "save", previewFingerprint=draft["previewFingerprint"])
     assert second["wrote"] is False
     assert second["stored"] is False
     assert second["noop"] is True
     assert path.read_bytes() == raw
-    assert (work_dir(seq) / "dig-card.md").is_file()
+    assert (work_dir(seq) / "search-results.md").is_file()
     assert fetched == []
 
 
@@ -222,7 +222,7 @@ def test_ac6_multi_miss_refuse_lists_every_current_miss(workspace):
         {
             "essay_id": seq,
             "stage": "1",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": "Confirm the pack before EQR.",
         },
     )
@@ -253,7 +253,7 @@ def test_ac7_confirm_with_nothing_waiting_is_a_noop(workspace, monkeypatch):
     if drafts.is_dir():
         shutil.rmtree(drafts)
     before = load_pointer(seq)
-    reply = essay_stage(seq, "1", "confirm", "Confirm")
+    reply = essay_stage(seq, "1", "save", "Confirm")
     assert reply["ok"] is True, reply
     assert reply["noop"] is True
     assert reply["wrote"] is False

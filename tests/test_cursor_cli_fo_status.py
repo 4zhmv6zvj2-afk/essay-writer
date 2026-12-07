@@ -85,20 +85,20 @@ def test_ac2_mid_tips_only_when_mid_path_signals(workspace):
     seq = open_sequence()
     tipped = reply_status(
         "essay.stage",
-        {"essay_id": seq, "stage": "4b", "confirmPhase": "draft", "look": LOOK},
+        {"essay_id": seq, "stage": "4b", "step": "preview", "look": LOOK},
         {"ok": True, "essay_id": seq, "mid_phases": ["open_full"]},
     )
     assert any("opens in full" in line for line in tipped)
     invented = reply_status(
         "essay.stage",
-        {"essay_id": seq, "stage": "4a", "confirmPhase": "draft", "look": LOOK},
+        {"essay_id": seq, "stage": "4a", "step": "preview", "look": LOOK},
         {"ok": True, "essay_id": seq},
     )
     assert invented == []
     reset_status()
     quiet = reply_status(
         "essay.stage",
-        {"essay_id": seq, "stage": "4b", "confirmPhase": "confirm", "look": LOOK},
+        {"essay_id": seq, "stage": "4b", "step": "save", "look": LOOK},
         {"ok": True, "stored": True, "essay_id": seq},
     )
     assert not any("written a note" in line for line in quiet)
@@ -149,7 +149,7 @@ def test_ac4_early_exit_surfaces_exit_reason_to_fo_and_logs(workspace, monkeypat
             {
                 "essay_id": seq,
                 "stage": stage,
-                "confirmPhase": "draft",
+                "step": "preview",
                 "look": f"{LOOK} This sentence belongs to stage {stage}.",
             },
         )
@@ -158,15 +158,15 @@ def test_ac4_early_exit_surfaces_exit_reason_to_fo_and_logs(workspace, monkeypat
             {
                 "essay_id": seq,
                 "stage": stage,
-                "confirmPhase": "confirm",
+                "step": "save",
                 "look": LOOK,
-                **{k: draft[k] for k in ("cardAction", "cardDigest") if k in draft},
+                **{k: draft[k] for k in ("cardAction", "previewFingerprint") if k in draft},
             },
         )
     plant_gathered_source(seq)
     door = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "4a", "confirmPhase": "draft", "look": LOOK},
+        {"essay_id": seq, "stage": "4a", "step": "preview", "look": LOOK},
     )
     assert door["ok"] is True
     assert door.get("status")

@@ -14,7 +14,7 @@ from essay_writer.operator_event import OperatorEvent, emit
 from essay_writer.paths import ESSAY_ID, SEQUENCE_ID, work_dir
 
 _STAGE_IDS = frozenset({"1", "2", "3", "4a", "4b", "5", "6", "7", "8", "9", "10", "eqr"})
-_PHASES = frozenset({"draft", "confirm", "read"})
+_PHASES = frozenset({"preview", "save", "read"})
 _SHELLS = frozenset({"Cursor", "Build"})
 _SHELL_EVENTS = frozenset({"start", "done", "exit"})
 _TOKEN = re.compile(r"^[a-z][a-z0-9._-]{0,63}$")
@@ -54,9 +54,9 @@ def _id(value: object) -> str | None:
 
 
 def _phase(arguments: dict[str, object], body: dict[str, object] | None) -> str:
-    raw = arguments.get("confirmPhase")
+    raw = arguments.get("step")
     if raw not in _PHASES and isinstance(body, dict):
-        raw = body.get("confirmPhase")
+        raw = body.get("step")
     if raw in _PHASES:
         return str(raw)
     return "read"
@@ -127,14 +127,14 @@ def _sequence_sha(essay_id: str) -> str | None:
 
 
 def _digest(arguments: dict[str, object], body: dict[str, object] | None) -> str | None:
-    values: list[object] = [arguments.get("cardDigest")]
+    values: list[object] = [arguments.get("previewFingerprint")]
     if isinstance(body, dict):
-        values.append(body.get("cardDigest"))
+        values.append(body.get("previewFingerprint"))
         values.append(body.get("digest"))
         card = body.get("card")
         if isinstance(card, dict):
             values.append(card.get("digest"))
-            values.append(card.get("cardDigest"))
+            values.append(card.get("previewFingerprint"))
     for value in values:
         if isinstance(value, str) and _SHA.fullmatch(value):
             return value
@@ -230,7 +230,7 @@ def _door_event(
         if "refused" not in event:
             event["refused"] = gate or "gates"
     action = arguments.get("cardAction")
-    if phase == "confirm" or action == "confirm":
+    if phase == "save" or action == "save":
         event["card_present"] = isinstance(body, dict) and isinstance(body.get("card"), dict)
     found = _digest(arguments, body)
     if found:
@@ -238,7 +238,7 @@ def _door_event(
     if (
         name == "essay.stage"
         and stage == "10"
-        and phase == "confirm"
+        and phase == "save"
         and essay_id
         and "sha256" not in event
     ):

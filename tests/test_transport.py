@@ -51,9 +51,9 @@ def test_stdio_health(workspace):
     names = {tool.name for tool in listed.tools}
     assert names == set(HANDLERS)
     assert "essay.stage" in names
-    assert "essay.download.leftovers" in names
+    assert "essay.download.remaining" in names
     assert "essay.health" in names
-    assert "essay.pack.render_word" in names
+    assert "essay.draft.render_word" in names
     assert "essay.research.full" in names
     text = called.content[0].text
     assert json.loads(text)["alive"] is True
@@ -75,7 +75,7 @@ def test_host_catalog_keeps_stage_and_leftovers():
     names = {tool.name for tool in tools}
     assert names == set(HANDLERS)
     assert "essay.stage" in names
-    assert "essay.download.leftovers" in names
+    assert "essay.download.remaining" in names
     payload = [tool.model_dump(mode="json", by_alias=True, exclude_none=True) for tool in tools]
     assert len(json.dumps(payload).encode()) < _HOST_CATALOG_BUDGET
     files = [_HOST_FILE.sub("_", name) for name in names]

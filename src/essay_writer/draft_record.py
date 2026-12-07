@@ -525,7 +525,7 @@ def check_record_citations(
             "refusals": ["The draft record is not readable."],
             "issues": [
                 {
-                    "code": "pack",
+                    "code": "draft",
                     "kind": "unreadable",
                     "reason": "The draft record is not readable.",
                 }
@@ -584,7 +584,7 @@ def check_record_citations(
                         )
                         issues.append(
                             {
-                                "code": "invent-forbid",
+                                "code": "not-in-sources",
                                 "kind": "duplicate-source" if count > 1 else "unknown-source",
                                 "reason": f"{label}, {shown}: {reason}",
                             }
@@ -604,7 +604,7 @@ def check_record_citations(
                     ):
                         issues.append(
                             {
-                                "code": "invent-forbid",
+                                "code": "not-in-sources",
                                 "kind": "unprinted-page",
                                 "reason": (
                                     f"{label}, {shown}: that page is not printed in the opened file."

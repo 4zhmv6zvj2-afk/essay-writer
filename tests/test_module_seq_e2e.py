@@ -114,10 +114,14 @@ def _report_pack(seq: str) -> dict:
 
 def _confirm_research(seq: str, body: dict) -> None:
     sources = body["sources"]
-    draft = essay_research_summary(seq, TOPIC, "draft", sources)
+    draft = essay_research_summary(seq, TOPIC, "preview", sources)
     assert draft["ok"] is True, draft
     essay_research_summary(
-        seq, TOPIC, "confirm", sources, cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        sources,
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
 
 
@@ -147,16 +151,16 @@ def test_ac1_report_stage10_cover_has_house_fields(workspace, monkeypatch, tmp_p
     parent = open_sequence(MODULE)
     from essay_writer.projects import essay_sequence_new
 
-    draft = essay_sequence_new(MODULE, "draft", parent=parent)
+    draft = essay_sequence_new(MODULE, "preview", parent=parent)
     assert draft["ok"] is True, draft
-    seq = essay_sequence_new(MODULE, "confirm", parent=parent)["sequence_id"]
+    seq = essay_sequence_new(MODULE, "save", parent=parent)["sequence_id"]
     assert seq.endswith("-2")
 
     body = _report_pack(seq)
     _confirm_research(seq, body)
-    draft_validate = essay_pack_validate(seq, body, "draft")
+    draft_validate = essay_pack_validate(seq, body, "preview")
     assert draft_validate["ok"] is True, draft_validate
-    confirmed = essay_pack_validate(seq, body, "confirm")
+    confirmed = essay_pack_validate(seq, body, "save")
     assert confirmed["ok"] is True, confirmed
 
     report = inspect_pack(seq, body)
@@ -212,9 +216,9 @@ def test_ac2_stage10_references_follow_gathered_cites(workspace, monkeypatch, tm
     seq = open_sequence(MODULE)
     body = _report_pack(seq)
     _confirm_research(seq, body)
-    draft_validate = essay_pack_validate(seq, body, "draft")
+    draft_validate = essay_pack_validate(seq, body, "preview")
     assert draft_validate["ok"] is True, draft_validate
-    essay_pack_validate(seq, body, "confirm")
+    essay_pack_validate(seq, body, "save")
 
     report = inspect_pack(seq, body)
     stage_path = work_dir(seq) / "output" / f"{seq}.docx"
@@ -268,16 +272,16 @@ def _report_sequence_before_stage10(workspace, monkeypatch, tmp_path) -> str:
     parent = open_sequence(MODULE)
     from essay_writer.projects import essay_sequence_new
 
-    draft = essay_sequence_new(MODULE, "draft", parent=parent)
+    draft = essay_sequence_new(MODULE, "preview", parent=parent)
     assert draft["ok"] is True, draft
-    seq = essay_sequence_new(MODULE, "confirm", parent=parent)["sequence_id"]
+    seq = essay_sequence_new(MODULE, "save", parent=parent)["sequence_id"]
     assert seq.endswith("-2")
 
     body = _report_pack(seq)
     _confirm_research(seq, body)
-    draft_validate = essay_pack_validate(seq, body, "draft")
+    draft_validate = essay_pack_validate(seq, body, "preview")
     assert draft_validate["ok"] is True, draft_validate
-    confirmed = essay_pack_validate(seq, body, "confirm")
+    confirmed = essay_pack_validate(seq, body, "save")
     assert confirmed["ok"] is True, confirmed
 
     report = inspect_pack(seq, body)

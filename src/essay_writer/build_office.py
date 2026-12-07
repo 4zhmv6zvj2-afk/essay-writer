@@ -252,13 +252,13 @@ _STAGE_DELIVERABLES = (
 
 
 def essay_id_from_deliverable_path(source: Path) -> str | None:
-    """Sequence id when source sits under Essay-writer/<module>/sequences/<n>."""
+    """Sequence id when source sits under Essay-writer/<module>/versions/<n>."""
     try:
         parts = source.expanduser().resolve().parts
     except OSError:
         parts = source.expanduser().parts
     for index, part in enumerate(parts):
-        if part != "sequences" or index < 1 or index + 1 >= len(parts):
+        if part != "versions" or index < 1 or index + 1 >= len(parts):
             continue
         number = parts[index + 1]
         if number.isdigit() and int(number) >= 1:

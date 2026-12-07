@@ -113,9 +113,9 @@ def test_server_instructions_offer_the_typed_fallback():
 
 def test_typed_ok_saves_a_waiting_card(workspace):
     seq = open_sequence()
-    draft = essay_stage(seq, "1", "draft", LOOK)
+    draft = essay_stage(seq, "1", "preview", LOOK)
     assert draft["stored"] is False
-    spoken = essay_stage(seq, "1", "confirm", "ok")
+    spoken = essay_stage(seq, "1", "save", "ok")
     assert spoken["ok"] is True, spoken
     assert spoken["stored"] is True
     assert load_pointer(seq)["saved"] == ["1"]
@@ -124,9 +124,9 @@ def test_typed_ok_saves_a_waiting_card(workspace):
 
 def test_typed_fallback_does_not_override_a_supplied_card_field(workspace):
     seq = open_sequence()
-    draft = essay_stage(seq, "1", "draft", LOOK)
+    draft = essay_stage(seq, "1", "preview", LOOK)
     refused = essay_stage(
-        seq, "1", "confirm", "yes", cardAction="not_yet", cardDigest=draft["digest"]
+        seq, "1", "save", "yes", cardAction="not_yet", previewFingerprint=draft["digest"]
     )
     assert refused["ok"] is False
     assert load_pointer(seq)["saved"] == []

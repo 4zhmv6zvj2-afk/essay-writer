@@ -133,7 +133,7 @@ def test_ac7_cloud_where_keeps_logs_off_for_copy_and_export(workspace, monkeypat
     assert debug_enabled() is False
     assert events_enabled() is False
     seq = open_sequence()
-    out = workspace / "Essay-writer" / "MOD1004AA" / "sequences" / "1" / "output"
+    out = workspace / "Essay-writer" / "MOD1004AA" / "versions" / "1" / "output"
     out.mkdir(parents=True)
     (out / "annotation.docx").write_bytes(b"ann")
     mac = workspace / "mac-off"

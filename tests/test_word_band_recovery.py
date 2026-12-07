@@ -120,7 +120,7 @@ def test_short_pack_recovers_into_the_brief_band_from_gathered_files(workspace):
     prepared, report = word_manifest(seq, payload)
     assert report["word_count"]["inside"] is True
     assert 720 <= report["word_count"]["counted"] <= 880
-    preview = essay_pack_render_word(seq, payload, "draft", stage="6")
+    preview = essay_pack_render_word(seq, payload, "preview", stage="6")
     assert preview["ok"] is True, preview
     assert preview.get("refused") != "gates"
     assert preview["word_count"]["inside"] is True

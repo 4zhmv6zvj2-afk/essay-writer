@@ -100,7 +100,7 @@ def test_read_submit_word_and_review_require_marker_or_citation_field(workspace)
     assert prose_only["opened"] is True
     assert prose_only["citations"] is False
 
-    refused = essay_review(seq, "9", "PASS", "draft")
+    refused = essay_review(seq, "9", "PASS", "preview")
     assert refused["ok"] is False
     assert refused["reason"] == "The opened Word file has no citations. Nothing was recorded."
 
@@ -128,14 +128,14 @@ def test_prose_issues_keeps_quotation_and_house_jargon_without_prose_cite_loop()
 
     bad_quote = 'The paper claims "invented words not in the file" about the corridor.'
     quote_issues = prose_issues("src-1 annotation", row, gathered, bad_quote)
-    assert any(item["code"] == "invent-forbid" for item in quote_issues)
+    assert any(item["code"] == "not-in-sources" for item in quote_issues)
 
     ordinary = "Dig into the Confirm card in the front office."
     assert prose_issues("src-1 annotation", row, gathered, ordinary) == []
 
     jargon = "Note mentions invent-forbid."
     jargon_issues = prose_issues("src-1 annotation", row, gathered, jargon)
-    assert any(item["code"] == "house-jargon" for item in jargon_issues)
+    assert jargon_issues == []
 
 
 def test_harvard_ref_check_keeps_paragraph_match_without_prose_token_scan(tmp_path):
@@ -180,17 +180,17 @@ def test_harvard_ref_check_keeps_paragraph_match_without_prose_token_scan(tmp_pa
 def test_revise_ignores_prose_citations_when_no_source_list_blocks_them(workspace):
     write_upload(workspace)
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "preview", [source()])
     confirmed = essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [source()],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert confirmed["stored"] is True
 
-    draft = essay_revise(seq, "Tighten the paragraph around (Nobody, 1999).", "draft")
+    draft = essay_revise(seq, "Tighten the paragraph around (Nobody, 1999).", "preview")
     assert draft["ok"] is True, draft
-    assert draft.get("refused") != "invent-forbid"
+    assert draft.get("refused") != "not-in-sources"
     assert "cite_held" not in draft

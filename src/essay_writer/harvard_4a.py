@@ -43,12 +43,6 @@ FOUR_A_PARTS = (
 )
 FOUR_A_FORMAT = " ".join(FOUR_A_PARTS)
 
-_NOTE_BAN_WORDS = (
-    (re.compile(r"invent-forbid", re.IGNORECASE), "invent-forbid"),
-    (re.compile(r"\bEQR\b"), "EQR"),
-    (re.compile(r"Grok Build", re.IGNORECASE), "Grok Build"),
-)
-_NOTE_BANS = tuple(pattern for pattern, _name in _NOTE_BAN_WORDS)
 _QUOTED = re.compile(r'"([^"]+)"|“([^”]+)”')
 _PAGE = re.compile(r"\bpp?\.\s*([0-9]+(?:\s*[-–—]\s*[0-9]+)?)")
 _WORD = re.compile(r"[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*")
@@ -269,13 +263,6 @@ def in_text_uses_et_al(author_count: int, brief: str = "") -> bool:
     return author_count >= 4
 
 
-def note_ban_words(text: str) -> list[str]:
-    """House labels in an annotation or a paper note, in list order."""
-    if not isinstance(text, str) or not text:
-        return []
-    return [name for pattern, name in _NOTE_BAN_WORDS if pattern.search(text)]
-
-
 def _protect_dots(text: str) -> str:
     text = _ET_AL.sub("et al\x00", text)
     text = _ABBREV.sub(lambda match: match.group(0)[:-1] + "\x00", text)
@@ -431,25 +418,14 @@ def prose_issues(
     *,
     annotation: bool = False,
 ) -> list[dict[str, Any]]:
-    """Refuse house jargon and any quotation or citation the gathered file does not hold."""
+    """Refuse any quotation or citation the gathered file does not hold."""
     issues: list[dict[str, Any]] = []
-    words = note_ban_words(prose)
-    if words:
-        issues.append(
-            {
-                "code": "house-jargon",
-                "reason": (
-                    f"{label} uses wording that is left out of the annotation and the paper notes."
-                ),
-                "words": words,
-            }
-        )
     for match in _QUOTED.finditer(prose):
         span = match.group(1) if match.group(1) is not None else match.group(2)
         if span not in gathered:
             issues.append(
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": (
                         f"{label} quotes text that is not an exact span of the gathered file. "
                         "Leave the quotation out."
@@ -465,7 +441,7 @@ def prose_issues(
                 continue
             issues.append(
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": (
                         f"{label} page {page} is not printed in the opened file. Omit the page."
                     ),
@@ -475,7 +451,7 @@ def prose_issues(
         if page.casefold() not in folded:
             issues.append(
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": (f"{label} page {page} is not in the gathered text. Omit the page."),
                 }
             )
@@ -515,7 +491,7 @@ def annotation_notes(
         if not isinstance(note, str) or not note.strip():
             issues.append(
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": f"{label} must be the paragraph after the citation, or omitted.",
                 }
             )

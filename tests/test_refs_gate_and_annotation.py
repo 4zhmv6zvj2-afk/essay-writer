@@ -78,7 +78,7 @@ def _references(path: Path) -> list[str]:
 
 def _annotation_path(workspace, seq: str) -> Path:
     number = seq.rsplit("-", 1)[-1]
-    return workspace / "Essay-writer" / MODULE / "sequences" / number / "output" / "annotation.docx"
+    return workspace / "Essay-writer" / MODULE / "versions" / number / "output" / "annotation.docx"
 
 
 def _diary_pack(seq: str, *, references_markdown: str | None = None) -> dict:
@@ -133,12 +133,12 @@ def _advance_to_stage10(seq: str) -> None:
         # Stage 7 "all fine" opens Confirm. The confirm call must not send it again.
         sentence = f"{LOOK} This sentence belongs to stage {stage}."
         if stage == "7":
-            asked = essay_stage(seq, stage, "draft", sentence)
+            asked = essay_stage(seq, stage, "preview", sentence)
             assert asked["ok"] is True, (stage, asked)
         draft_kwargs = {"answers": "all fine"} if stage == "7" else {}
-        draft = essay_stage(seq, stage, "draft", sentence, **draft_kwargs)
+        draft = essay_stage(seq, stage, "preview", sentence, **draft_kwargs)
         assert draft["ok"] is True, (stage, draft)
-        saved = essay_stage(seq, stage, "confirm", LOOK, **picked(draft))
+        saved = essay_stage(seq, stage, "save", LOOK, **picked(draft))
         assert saved.get("stored") is True or stage == "5", (stage, saved)
 
 
@@ -153,9 +153,9 @@ def test_ac1_stage10_confirm_refuses_empty_references(workspace, monkeypatch, tm
     pointer = load_pointer(seq)
     assert pointer["current"] == "10"
 
-    draft = essay_stage(seq, "10", "draft", LOOK)
+    draft = essay_stage(seq, "10", "preview", LOOK)
     assert draft["ok"] is True, draft
-    refused = essay_stage(seq, "10", "confirm", LOOK, **picked(draft))
+    refused = essay_stage(seq, "10", "save", LOOK, **picked(draft))
     assert refused["ok"] is False, refused
     assert refused["refused"] == "empty-references"
     assert refused.get("closed") is False
@@ -211,9 +211,13 @@ def test_ac3_stage10_word_keeps_source_ctr_lines(workspace, monkeypatch, tmp_pat
         "doi": "10.1000/stake",
         "annotation": GOOD,
     }
-    essay_research_summary(seq, TOPIC, "draft", [source])
+    essay_research_summary(seq, TOPIC, "preview", [source])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [source],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     _advance_to_stage10(seq)
     pack = _diary_pack(seq)
@@ -259,13 +263,15 @@ def test_ac4_stage4a_confirm_refuses_surname_stub(workspace, monkeypatch, tmp_pa
     save_state(seq, state)
 
     for stage in ("1", "2", "3"):
-        draft = essay_stage(seq, stage, "draft", f"{LOOK} This sentence belongs to stage {stage}.")
-        saved = essay_stage(seq, stage, "confirm", LOOK, **picked(draft))
+        draft = essay_stage(
+            seq, stage, "preview", f"{LOOK} This sentence belongs to stage {stage}."
+        )
+        saved = essay_stage(seq, stage, "save", LOOK, **picked(draft))
         assert saved["stored"] is True, saved
 
-    draft4a = essay_stage(seq, "4a", "draft", LOOK)
+    draft4a = essay_stage(seq, "4a", "preview", LOOK)
     assert draft4a["ok"] is True, draft4a
-    refused = essay_stage(seq, "4a", "confirm", LOOK, **picked(draft4a))
+    refused = essay_stage(seq, "4a", "save", LOOK, **picked(draft4a))
     assert refused["ok"] is False, refused
     assert refused["refused"] == "annotation-prose"
     assert load_pointer(seq)["current"] == "4a"
@@ -304,18 +310,20 @@ def test_ac5_stage4a_confirm_ships_annotation_docx(workspace, monkeypatch, tmp_p
     write_upload(workspace, MODULE, "qin.md", JOURNAL_TEXT)
     seq = open_sequence(MODULE)
     row = _qin_source(annotation=GOOD)
-    essay_research_summary(seq, TOPIC, "draft", [row])
+    essay_research_summary(seq, TOPIC, "preview", [row])
     essay_research_summary(
-        seq, TOPIC, "confirm", [row], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay.research.summary")
     )
 
     for stage in ("1", "2", "3"):
-        draft = essay_stage(seq, stage, "draft", f"{LOOK} This sentence belongs to stage {stage}.")
-        saved = essay_stage(seq, stage, "confirm", LOOK, **picked(draft))
+        draft = essay_stage(
+            seq, stage, "preview", f"{LOOK} This sentence belongs to stage {stage}."
+        )
+        saved = essay_stage(seq, stage, "save", LOOK, **picked(draft))
         assert saved["stored"] is True, saved
 
-    draft4a = essay_stage(seq, "4a", "draft", LOOK)
-    saved4a = essay_stage(seq, "4a", "confirm", LOOK, **picked(draft4a))
+    draft4a = essay_stage(seq, "4a", "preview", LOOK)
+    saved4a = essay_stage(seq, "4a", "save", LOOK, **picked(draft4a))
     assert saved4a["ok"] is True, saved4a
     assert saved4a["stored"] is True, saved4a
     path = _annotation_path(workspace, seq)
@@ -333,9 +341,9 @@ def test_ac6_stage10_and_4a_surface_word_in_chat(workspace, monkeypatch, tmp_pat
     seq = open_sequence(MODULE)
     remember_registration(seq, NUMBER)
     row = _qin_source(annotation=GOOD)
-    essay_research_summary(seq, TOPIC, "draft", [row])
+    essay_research_summary(seq, TOPIC, "preview", [row])
     essay_research_summary(
-        seq, TOPIC, "confirm", [row], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay.research.summary")
     )
     delivery = ship_4a(seq, [row], {row["id"]: GOOD})
     assert delivery["annotation"]["deliver"] == "chat"

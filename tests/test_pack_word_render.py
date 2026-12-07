@@ -123,14 +123,14 @@ def _plant_marker_sources(
             "quote": "Corridor coastal routes stay seasonal.",
         },
     ]
-    draft = essay_research_summary(seq, TOPIC, "draft", research_sources)
+    draft = essay_research_summary(seq, TOPIC, "preview", research_sources)
     assert draft["ok"] is True, draft
     confirmed = essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         research_sources,
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert confirmed["ok"] is True, confirmed
 
@@ -227,10 +227,10 @@ def _marker_pack(seq: str, sources: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _validate_pack(seq: str, body: dict[str, Any]) -> None:
-    draft_val = essay_pack_validate(seq, body, "draft")
+    draft_val = essay_pack_validate(seq, body, "preview")
     assert draft_val["ok"] is True, draft_val
     assert draft_val["passed"] is True, draft_val
-    confirm_val = essay_pack_validate(seq, body, "confirm")
+    confirm_val = essay_pack_validate(seq, body, "save")
     assert confirm_val["ok"] is True, confirm_val
     assert confirm_val["passed"] is True, confirm_val
 
@@ -248,7 +248,7 @@ def test_confirmed_marker_pack_publishes_rendered_pair(
     draft_path = work_dir(seq) / "draft.json"
     word_path = work_dir(seq) / "output" / f"{seq}.docx"
 
-    preview = essay_pack_render_word(seq, pack, "draft")
+    preview = essay_pack_render_word(seq, pack, "preview")
     assert preview["ok"] is True, preview
     assert preview["wrote"] is False
     assert not draft_path.exists()
@@ -263,7 +263,7 @@ def test_confirmed_marker_pack_publishes_rendered_pair(
             gmtime=time.gmtime,
         ),
     )
-    confirmed = essay_pack_render_word(seq, pack, "confirm")
+    confirmed = essay_pack_render_word(seq, pack, "save")
     assert confirmed["ok"] is True, confirmed
     assert confirmed["wrote"] is True
     assert confirmed["stored"] is True
@@ -351,16 +351,16 @@ def test_model_supplied_reference_lines_not_copied_into_marker_file(workspace: P
             ],
         },
     ):
-        refused = essay_pack_render_word(seq, mutated, "confirm")
+        refused = essay_pack_render_word(seq, mutated, "save")
         assert refused["ok"] is False
         assert refused["wrote"] is False
         assert refused["refused"] == "references-from-model"
         assert not draft_path.exists()
         assert not word_path.exists()
 
-    preview = essay_pack_render_word(seq, base, "draft")
+    preview = essay_pack_render_word(seq, base, "preview")
     assert preview["ok"] is True, preview
-    written = essay_pack_render_word(seq, base, "confirm")
+    written = essay_pack_render_word(seq, base, "save")
     assert written["wrote"] is True, written
     text = "\n".join(p.text for p in Document(str(word_path)).paragraphs)
     assert injected not in text
@@ -374,14 +374,14 @@ def test_legacy_non_marker_pack_keeps_write_docx_and_omits_draft_json(
     write_upload(workspace, ESSAY)
     seq = open_sequence(ESSAY)
     src = legacy_source(ESSAY)
-    draft_res = essay_research_summary(seq, TOPIC, "draft", [src])
+    draft_res = essay_research_summary(seq, TOPIC, "preview", [src])
     assert draft_res["ok"] is True, draft_res
     confirm_res = essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [src],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert confirm_res["ok"] is True, confirm_res
 
@@ -402,7 +402,7 @@ def test_legacy_non_marker_pack_keeps_write_docx_and_omits_draft_json(
         ],
     )
     _validate_pack(seq, pack)
-    preview = essay_pack_render_word(seq, pack, "draft")
+    preview = essay_pack_render_word(seq, pack, "preview")
     assert preview["ok"] is True, preview
 
     write_docx_calls: list[str] = []
@@ -421,7 +421,7 @@ def test_legacy_non_marker_pack_keeps_write_docx_and_omits_draft_json(
     monkeypatch.setattr(word_mod, "write_docx", spy_write_docx)
     monkeypatch.setattr(word_mod, "save_draft_word_pair", spy_save_pair)
 
-    confirmed = essay_pack_render_word(seq, pack, "confirm")
+    confirmed = essay_pack_render_word(seq, pack, "save")
     assert confirmed["ok"] is True, confirmed
     assert confirmed["wrote"] is True
     assert write_docx_calls == [seq]
@@ -439,13 +439,13 @@ def test_marker_render_value_error_and_empty_footer_write_neither_file(
     dup_sources = _plant_marker_sources(workspace, dup_seq, duplicate_canonical_id=True)
     dup_pack = _marker_pack(dup_seq, dup_sources[:2])
     _validate_pack(dup_seq, dup_pack)
-    dup_preview = essay_pack_render_word(dup_seq, dup_pack, "draft")
+    dup_preview = essay_pack_render_word(dup_seq, dup_pack, "preview")
     assert dup_preview["ok"] is True, dup_preview
 
     dup_draft_path = work_dir(dup_seq) / "draft.json"
     dup_word_path = work_dir(dup_seq) / "output" / f"{dup_seq}.docx"
 
-    refused_val = essay_pack_render_word(dup_seq, dup_pack, "confirm")
+    refused_val = essay_pack_render_word(dup_seq, dup_pack, "save")
     assert refused_val["ok"] is False
     assert refused_val["wrote"] is False
     assert refused_val["stored"] is False
@@ -457,9 +457,9 @@ def test_marker_render_value_error_and_empty_footer_write_neither_file(
     dup_draft_path.write_bytes(b'{"prior": true}')
     dup_word_path.parent.mkdir(parents=True, exist_ok=True)
     dup_word_path.write_bytes(b"prior-docx")
-    dup_preview2 = essay_pack_render_word(dup_seq, dup_pack, "draft")
+    dup_preview2 = essay_pack_render_word(dup_seq, dup_pack, "preview")
     assert dup_preview2["ok"] is True, dup_preview2
-    refused_val2 = essay_pack_render_word(dup_seq, dup_pack, "confirm")
+    refused_val2 = essay_pack_render_word(dup_seq, dup_pack, "save")
     assert refused_val2["ok"] is False
     assert refused_val2["wrote"] is False
     assert refused_val2["stored"] is False
@@ -471,14 +471,14 @@ def test_marker_render_value_error_and_empty_footer_write_neither_file(
     footer_sources = _plant_marker_sources(workspace, footer_seq)
     footer_pack = _marker_pack(footer_seq, footer_sources[:2])
     _validate_pack(footer_seq, footer_pack)
-    footer_preview = essay_pack_render_word(footer_seq, footer_pack, "draft")
+    footer_preview = essay_pack_render_word(footer_seq, footer_pack, "preview")
     assert footer_preview["ok"] is True, footer_preview
 
     footer_draft_path = work_dir(footer_seq) / "draft.json"
     footer_word_path = work_dir(footer_seq) / "output" / f"{footer_seq}.docx"
     monkeypatch.setattr(word_mod, "_footer_has_page", lambda _doc: False)
 
-    refused_footer = essay_pack_render_word(footer_seq, footer_pack, "confirm")
+    refused_footer = essay_pack_render_word(footer_seq, footer_pack, "save")
     assert refused_footer["ok"] is False
     assert refused_footer["wrote"] is False
     assert refused_footer["stored"] is False
@@ -489,9 +489,9 @@ def test_marker_render_value_error_and_empty_footer_write_neither_file(
     footer_draft_path.write_bytes(b'{"prior": "footer"}')
     footer_word_path.parent.mkdir(parents=True, exist_ok=True)
     footer_word_path.write_bytes(b"prior-footer-docx")
-    footer_preview2 = essay_pack_render_word(footer_seq, footer_pack, "draft")
+    footer_preview2 = essay_pack_render_word(footer_seq, footer_pack, "preview")
     assert footer_preview2["ok"] is True, footer_preview2
-    refused_footer2 = essay_pack_render_word(footer_seq, footer_pack, "confirm")
+    refused_footer2 = essay_pack_render_word(footer_seq, footer_pack, "save")
     assert refused_footer2["ok"] is False
     assert refused_footer2["wrote"] is False
     assert refused_footer2["stored"] is False
@@ -510,9 +510,9 @@ def test_confirmed_marker_pack_includes_validated_figures_and_tables(workspace: 
     pack["tables"] = [{"title": "Delay summary", "source_id": "doi:10.1000/delays"}]
     _validate_pack(seq, pack)
 
-    preview = essay_pack_render_word(seq, pack, "draft")
+    preview = essay_pack_render_word(seq, pack, "preview")
     assert preview["ok"] is True, preview
-    confirmed = essay_pack_render_word(seq, pack, "confirm")
+    confirmed = essay_pack_render_word(seq, pack, "save")
     assert confirmed["ok"] is True, confirmed
     assert confirmed["wrote"] is True
 
@@ -550,8 +550,8 @@ def test_withheld_or_rejected_source_keeps_citation_field_and_omits_reference(
     )
     prose_pack = _marker_pack(seq, sources[:2])
     _validate_pack(seq, prose_pack)
-    assert essay_pack_render_word(seq, prose_pack, "draft")["ok"] is True
-    assert essay_pack_render_word(seq, prose_pack, "confirm")["ok"] is True
+    assert essay_pack_render_word(seq, prose_pack, "preview")["ok"] is True
+    assert essay_pack_render_word(seq, prose_pack, "save")["ok"] is True
     prose_word = [
         p.text.strip()
         for p in Document(str(work_dir(seq) / "output" / f"{seq}.docx")).paragraphs
@@ -567,9 +567,9 @@ def test_withheld_or_rejected_source_keeps_citation_field_and_omits_reference(
 
     pack = _marker_pack(seq, sources[:2])
     _validate_pack(seq, pack)
-    preview = essay_pack_render_word(seq, pack, "draft")
+    preview = essay_pack_render_word(seq, pack, "preview")
     assert preview["ok"] is True, preview
-    confirmed = essay_pack_render_word(seq, pack, "confirm")
+    confirmed = essay_pack_render_word(seq, pack, "save")
     assert confirmed["ok"] is True, confirmed
     assert confirmed["wrote"] is True
     assert sources_path.read_bytes() == sources_before
@@ -619,8 +619,8 @@ def test_withheld_or_rejected_source_keeps_citation_field_and_omits_reference(
     )
     rej_pack = _marker_pack(rej_seq, rej_sources[:2])
     _validate_pack(rej_seq, rej_pack)
-    assert essay_pack_render_word(rej_seq, rej_pack, "draft")["ok"] is True
-    rej_confirmed = essay_pack_render_word(rej_seq, rej_pack, "confirm")
+    assert essay_pack_render_word(rej_seq, rej_pack, "preview")["ok"] is True
+    rej_confirmed = essay_pack_render_word(rej_seq, rej_pack, "save")
     assert rej_confirmed["wrote"] is True, rej_confirmed
 
     rej_word = work_dir(rej_seq) / "output" / f"{rej_seq}.docx"

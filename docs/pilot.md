@@ -37,7 +37,7 @@ If the rendered report contains a privacy sentinel, the command prints `FAIL pri
 | 2 | The wheel, the virtualenv, or the version check could not run, or the installed package files changed during the run. |
 | 3 | A persona stopped on an unplanned product failure. The report still prints. The product is not edited. |
 
-On exit 3 the simulation prints `stopped persona=<name> step=<step>`. That line does not include door text.
+On exit 3 the simulation prints `stopped persona=<name> step=<step>`. That line does not include tool text.
 
 Evidence for each persona is `runs/<persona>/` inside the work directory. That folder holds `run.json`, `faults.jsonl`, and the copied incident files.
 
@@ -62,7 +62,7 @@ A clean run exits 0. The first line names the installed version (`tools/pilot_sc
 These four runs are simulations on installed essay-writer <version>. They are not validation with real students.
 ```
 
-Each persona line shows an incident count and `stopped=false`. The report has no essay text, no prompt, no path, and no door sentence.
+Each persona line shows an incident count and `stopped=false`. The report has no essay text, no prompt, no path, and no tool sentence.
 
 ## Recorded run on 0.9.21
 

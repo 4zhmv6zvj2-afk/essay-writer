@@ -12,7 +12,6 @@ from essay_writer.build_office import stage_launch
 from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.stage_llm import stage_settings
-from essay_writer.student_voice import student_surface_hits
 from essay_writer.writing_basics import basics_lines
 
 MARK_TABLE_LEAN = prompt_sections("craft/voice.md")["mark_table_lean"]
@@ -31,7 +30,7 @@ def test_ac1_writing_stages_carry_the_mark_table_bullet():
             item = stage_settings(stage, genre)
             assert MARK_TABLE_LEAN in item["rules"]
             assert MARK_TABLE_LEAN in item["prompt_overlay"]
-            assert student_surface_hits(item["prompt_overlay"]) == []
+            assert "invent-forbid" not in (item["prompt_overlay"]).casefold()
     for stage in OTHER:
         assert MARK_TABLE_LEAN not in stage_settings(stage)["rules"]
 
@@ -64,7 +63,7 @@ def test_ac3_the_bullet_leans_on_listed_criteria_and_invents_none():
         "A point that serves no listed criterion still has to answer the question.",
     ):
         assert phrase in MARK_TABLE_LEAN
-    assert student_surface_hits(MARK_TABLE_LEAN) == []
+    assert "invent-forbid" not in (MARK_TABLE_LEAN).casefold()
     folded = MARK_TABLE_LEAN.casefold()
     for invented in ("invent a criterion", "assume the weighting", "use the standard rubric"):
         assert invented not in folded

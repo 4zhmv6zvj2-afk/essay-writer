@@ -60,18 +60,18 @@ def _brief() -> None:
 
 
 def _kick(parent: str | None = None) -> dict:
-    args = {"module": MODULE, "confirmPhase": "draft"}
+    args = {"module": MODULE, "step": "preview"}
     if parent is not None:
         args["parent"] = parent
-    draft = essay_sequence_new(MODULE, "draft", parent)
+    draft = essay_sequence_new(MODULE, "preview", parent)
     assert draft["ok"] is True, draft
     opened = front_office_call(
-        "essay.sequence.new",
-        {"module": MODULE, "confirmPhase": "confirm", "parent": parent}
+        "essay.version.new",
+        {"module": MODULE, "step": "save", "parent": parent}
         if parent
         else {
             "module": MODULE,
-            "confirmPhase": "confirm",
+            "step": "save",
         },
     )
     assert opened["ok"] is True, opened
@@ -95,7 +95,7 @@ def _all_debug_log_text(workspace: Path) -> str:
 def _assert_sequence_log(opened: dict, line: str) -> None:
     """The rendered record matches the card the door returned on that confirm."""
     card = opened.get("card")
-    digest = opened.get("cardDigest")
+    digest = opened.get("previewFingerprint")
     if isinstance(card, dict) and isinstance(digest, str) and digest.strip() and digest != "none":
         assert card.get("digest") == digest
         assert f"digest={digest}" in line
@@ -210,7 +210,7 @@ def test_ac1_ac2_ac3_clone_then_stage10_confirm_writes_the_child_and_documents(
     plant_review_word_hash(child, child_path)
     _park(child)
     look = "\n".join(basics_pass_lines(child)) + "\nThe final file is ready."
-    draft = essay_stage(child, "10", "draft", look)
+    draft = essay_stage(child, "10", "preview", look)
     assert draft["ok"] is True, draft
     parent_before = parent_path.read_bytes()
     child_before = child_path.read_bytes()
@@ -234,9 +234,9 @@ def test_ac1_ac2_ac3_clone_then_stage10_confirm_writes_the_child_and_documents(
         {
             "essay_id": child,
             "stage": "10",
-            "confirmPhase": "confirm",
-            "cardAction": "confirm",
-            "cardDigest": draft["cardDigest"],
+            "step": "save",
+            "cardAction": "save",
+            "previewFingerprint": draft["previewFingerprint"],
         },
     )
     assert saved["ok"] is True, saved
@@ -257,14 +257,14 @@ def test_ac1_ac2_ac3_clone_then_stage10_confirm_writes_the_child_and_documents(
     log = _all_debug_log_text(workspace)
     kicks = (parent_open, child_open)
     for opened in kicks:
-        digest = opened.get("cardDigest")
+        digest = opened.get("previewFingerprint")
         card = opened.get("card")
         if not isinstance(digest, str) and isinstance(card, dict):
             digest = card.get("digest")
         candidates = [
             line
             for line in log.splitlines()
-            if "essay.sequence.new" in line and "phase=confirm" in line
+            if "essay.version.new" in line and "phase=confirm" in line
         ]
         matches = (
             [line for line in candidates if isinstance(digest, str) and digest in line]
@@ -310,7 +310,7 @@ def test_ac4_missing_registration_does_not_close_or_record_the_sequence_final(
     before = child_path.read_bytes()
     _park(child)
     look = "\n".join(basics_pass_lines(child)) + "\nThe final file is ready."
-    draft = essay_stage(child, "10", "draft", look)
+    draft = essay_stage(child, "10", "preview", look)
     assert draft["ok"] is True, draft
     note = work_dir(child) / "tracking" / "10.md"
     draft_note = note.read_bytes()
@@ -320,9 +320,9 @@ def test_ac4_missing_registration_does_not_close_or_record_the_sequence_final(
         {
             "essay_id": child,
             "stage": "10",
-            "confirmPhase": "confirm",
-            "cardAction": "confirm",
-            "cardDigest": draft["cardDigest"],
+            "step": "save",
+            "cardAction": "save",
+            "previewFingerprint": draft["previewFingerprint"],
         },
     )
     assert refused["ok"] is False, refused
@@ -351,8 +351,8 @@ def test_build_covered_both_shells_share_the_write_and_the_log(workspace, monkey
     """Build covered. Cursor and Grok Build share the stage door, write_docx, and the log."""
     assert cursor_shell()["handlers"]["essay.stage"] is front_office()["handlers"]["essay.stage"]
     assert (
-        cursor_shell()["handlers"]["essay.sequence.new"]
-        is front_office()["handlers"]["essay.sequence.new"]
+        cursor_shell()["handlers"]["essay.version.new"]
+        is front_office()["handlers"]["essay.version.new"]
     )
     assert cursor_shell()["handlers"]["essay.health"] is front_office()["handlers"]["essay.health"]
     from essay_writer import late_chain

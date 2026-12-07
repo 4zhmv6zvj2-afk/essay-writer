@@ -142,18 +142,18 @@ def test_the_word_file_does_not_announce_the_method(case_id: str, workspace) -> 
     assert case_id == "ctr-note-b2"
     write_upload(workspace)
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "preview", [source()])
     stored = essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [source()],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert stored["stored"] is True
     body = pack(conclusion="open")
-    assert essay_pack_validate(seq, body, "draft").get("ok") is True
-    assert essay_pack_validate(seq, body, "confirm").get("stored") is True
+    assert essay_pack_validate(seq, body, "preview").get("ok") is True
+    assert essay_pack_validate(seq, body, "save").get("stored") is True
     prepared, report = word_manifest(seq, with_word_references(body), product_log=False)
     target = work_dir(seq) / "output" / f"{seq}.docx"
     target.parent.mkdir(parents=True, exist_ok=True)

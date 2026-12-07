@@ -16,7 +16,7 @@ from essay_writer.assignment_gate import mark_scheme_text, question_is_answered
 from essay_writer.paths import work_dir
 
 CRITICAL_REVIEW = "critical-review"
-INVENT = "invent-forbid"
+INVENT = "not-in-sources"
 ARGUMENT = "argument"
 
 _CITE = re.compile(r"\([^)]*\d{4}[^)]*\)")

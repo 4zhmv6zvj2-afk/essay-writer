@@ -57,15 +57,15 @@ def test_ac1_upload_success_names_the_file_without_confirm(workspace, monkeypatc
         ("2", "Purpose and scope are locked."),
         ("3", "The plan holds the central theme."),
     ):
-        draft = essay_stage(seq, stage, "draft", look)
-        essay_stage(seq, stage, "confirm", look, **picked(draft))
+        draft = essay_stage(seq, stage, "preview", look)
+        essay_stage(seq, stage, "save", look, **picked(draft))
     plant_gathered_source(seq)
-    drafted_4a = essay_stage(seq, "4a", "draft", "One source is gathered.")
-    essay_stage(seq, "4a", "confirm", "One source is gathered.", **picked(drafted_4a))
+    drafted_4a = essay_stage(seq, "4a", "preview", "One source is gathered.")
+    essay_stage(seq, "4a", "save", "One source is gathered.", **picked(drafted_4a))
 
     spoken = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "4b", "confirmPhase": "draft", "look": "Continue the read."},
+        {"essay_id": seq, "stage": "4b", "step": "preview", "look": "Continue the read."},
     )
     assert spoken["ok"] is True
     assert "fresh.pdf" in spoken["next"]
@@ -76,7 +76,7 @@ def test_ac1_upload_success_names_the_file_without_confirm(workspace, monkeypatc
             "stage": "4b",
             "download_check": check,
             "card": {"kind": "confirm", "digest": digest},
-            "cardDigest": digest,
+            "previewFingerprint": digest,
         },
         tool="essay.stage",
         mid_started=False,
@@ -135,7 +135,7 @@ def test_ac4_ready_draft_still_offers_confirm_card(workspace):
         {
             "essay_id": seq,
             "stage": "1",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": "The task is a short report.",
         },
     )

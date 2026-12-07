@@ -309,7 +309,7 @@ def _through(seq: str, stop: str) -> None:
     for stage in STAGE_ORDER:
         if stage == stop:
             return
-        draft = essay_stage(seq, stage, "draft", _look(stage))
+        draft = essay_stage(seq, stage, "preview", _look(stage))
         assert draft["ok"] is True, draft
         if stage == "4a":
             plant_gathered_source(seq)
@@ -317,7 +317,7 @@ def _through(seq: str, stop: str) -> None:
             assert draft["stored"] is True, draft
             assert draft.get("card") is None
             continue
-        saved = essay_stage(seq, stage, "confirm", _look(stage), **picked(draft))
+        saved = essay_stage(seq, stage, "save", _look(stage), **picked(draft))
         assert saved["stored"] is True, saved
 
 
@@ -356,7 +356,7 @@ def _module(tag: str, number: int) -> str:
 
 
 def _refuse_saved_stage(seq: str, ask: str) -> dict:
-    refused = essay_stage(seq, "1", "draft", ask)
+    refused = essay_stage(seq, "1", "preview", ask)
     assert refused["ok"] is False, refused
     assert refused["refused"] == "turn"
     assert refused["stored"] is False
@@ -387,7 +387,7 @@ def _stage5_autosave(module: str) -> None:
     path.write_text(json.dumps(planted), encoding="utf-8")
     assert stage_uses_confirm_card("5") is False
     assert advances_without_confirm("5") == "6"
-    stored = essay_stage(seq, "5", "draft", "The first full draft names the corridor.")
+    stored = essay_stage(seq, "5", "preview", "The first full draft names the corridor.")
     assert stored["ok"] is True, stored
     assert stored["stored"] is True
     assert stored.get("card") is None
@@ -417,10 +417,10 @@ def _seat_once(path: Path, name: str) -> None:
 def _assert_refusals(tag: str) -> None:
     source = open_sequence(_module(tag, 1))
     _through(source, "4a")
-    draft = essay_stage(source, "4a", "draft", _look("4a"))
+    draft = essay_stage(source, "4a", "preview", _look("4a"))
     assert draft["ok"] is True, draft
     assert draft["card"]["kind"] == "confirm"
-    refused = essay_stage(source, "4a", "confirm", _look("4a"), **picked(draft))
+    refused = essay_stage(source, "4a", "save", _look("4a"), **picked(draft))
     assert refused["next"] == SOURCE_NEXT
     assert not refused["next"].startswith("Open the Confirm card")
     assert SOURCE_REASON in refused["reason"]
@@ -431,10 +431,10 @@ def _assert_refusals(tag: str) -> None:
 
     bibliography = open_sequence(_module(tag, 2))
     _through(bibliography, "4b")
-    drafted = essay_stage(bibliography, "4b", "draft", _look("4b"))
+    drafted = essay_stage(bibliography, "4b", "preview", _look("4b"))
     assert drafted["card"]["stage"] == "4b"
     _clear_sources(bibliography)
-    blocked = essay_stage(bibliography, "4b", "confirm", _look("4b"), **picked(drafted))
+    blocked = essay_stage(bibliography, "4b", "save", _look("4b"), **picked(drafted))
     assert blocked["next"] == BIBLIOGRAPHY_NEXT
     assert not blocked["next"].startswith("Open the Confirm card")
     assert BIBLIOGRAPHY_REASON in blocked["reason"]
@@ -466,7 +466,7 @@ def _assert_asks(tag: str) -> None:
         "skip the questions",
     ):
         assert redirect_for(near) is None
-        drafted = essay_stage(seq, "1", "draft", near)
+        drafted = essay_stage(seq, "1", "preview", near)
         assert drafted.get("refused") != "turn"
         assert drafted["stored"] is False
     assert load_pointer(seq)["saved"] == []
@@ -483,11 +483,11 @@ def _assert_all_fine(tag: str) -> None:
     document = Document()
     document.add_paragraph("The firm cut emissions in 2024.")
     document.save(str(path))
-    asked = essay_stage(seq, "7", "draft", SENTENCE)
+    asked = essay_stage(seq, "7", "preview", SENTENCE)
     assert asked["ok"] is True, asked
     assert ALL_FINE in asked["next"]
     assert asked["questions"] == list(_QUESTIONS)
-    opened = essay_stage(seq, "7", "confirm", "all fine")
+    opened = essay_stage(seq, "7", "save", "all fine")
     assert opened["ok"] is True, opened
     assert opened["stored"] is False
     assert opened["card"]["kind"] == "confirm"
@@ -500,17 +500,17 @@ def _assert_empty_plan(tag: str) -> None:
         "Genre: essay\nQuestion: How does the corridor hold?\n",
     )
     for stage in ("1", "2"):
-        draft = essay_stage(empty, stage, "draft", _look(stage))
-        saved = essay_stage(empty, stage, "confirm", _look(stage), **picked(draft))
+        draft = essay_stage(empty, stage, "preview", _look(stage))
+        saved = essay_stage(empty, stage, "save", _look(stage), **picked(draft))
         assert saved["stored"] is True, saved
-    empty_draft = essay_stage(empty, "3", "draft", EMPTY_PLAN)
+    empty_draft = essay_stage(empty, "3", "preview", EMPTY_PLAN)
     assert empty_draft["ok"] is True, empty_draft
     empty_saved = front_office_call(
         "essay.stage",
         {
             "essay_id": empty,
             "stage": "3",
-            "confirmPhase": "confirm",
+            "step": "save",
             "look": EMPTY_PLAN,
             **picked(empty_draft),
         },
@@ -551,14 +551,14 @@ def _assert_brief_stage5_and_cover(tag: str) -> None:
     before = brief.read_bytes()
     meta = folder / "brief-meta.json"
     assert not meta.exists()
-    quiet = essay_stage(seq, "1", "draft", "A sentence of my own for this stage.")
+    quiet = essay_stage(seq, "1", "preview", "A sentence of my own for this stage.")
     assert quiet["ok"] is True, quiet
     assert brief.read_bytes() == before
     assert not meta.exists()
     reply = essay_stage(
         seq,
         "1",
-        "draft",
+        "preview",
         formatAnswer="essay",
         questionAnswer=QUESTION,
     )

@@ -215,15 +215,15 @@ def essay_health() -> dict[str, Any]:
         "first_turn_card": prompt_text("front_office/chat.md", "first_turn_card"),
         "sequence": [
             "essay.health",
-            "essay.originals",
-            "essay.dig",
-            "essay.download.leftovers",
+            "essay.files",
+            "essay.search",
+            "essay.download.remaining",
             "essay.research.summary or essay.research.full",
             "essay.gates",
-            "essay.pack.validate",
-            "essay.pack.render_word",
+            "essay.draft.validate",
+            "essay.draft.render_word",
             "essay.revise",
-            "essay.shelf.put",
+            "essay.copy.save",
         ],
     }
     land = _known_land()

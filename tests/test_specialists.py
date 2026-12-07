@@ -37,12 +37,12 @@ def test_four_roles_and_the_spine():
 
 
 def test_handlers_are_the_specialist_entries_and_the_original_functions():
-    assert researcher_dig is essay_dig is HANDLERS["essay.dig"]
-    assert cursor_shell()["handlers"]["essay.dig"] is essay_dig
-    assert front_office()["handlers"]["essay.dig"] is essay_dig
+    assert researcher_dig is essay_dig is HANDLERS["essay.search"]
+    assert cursor_shell()["handlers"]["essay.search"] is essay_dig
+    assert front_office()["handlers"]["essay.search"] is essay_dig
     assert HANDLERS["essay.research.summary"] is essay_research_summary
     assert HANDLERS["essay.research.full"] is essay_research_full
-    assert essay_pack_render_word is word_render is HANDLERS["essay.pack.render_word"]
+    assert essay_pack_render_word is word_render is HANDLERS["essay.draft.render_word"]
     assert REVIEW_HANDLERS["essay.review"] is essay_review
     assert researcher_ship is ship_4a
     from essay_writer.specialists.researcher import allow_research_path as via

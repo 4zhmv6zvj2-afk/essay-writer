@@ -795,7 +795,7 @@ def in_text_page_issues(
                 continue
             issues.append(
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": (
                         f"In-text page {token} is not printed in the opened file. "
                         "Omit the page. Do not cite the PDF viewer index."

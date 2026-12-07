@@ -7,7 +7,7 @@ keep, drop, or replace. Stage 4b is skipped only when every keeper already
 has a critical note. Keepers are not dug again and are not re-listed.
 Engagement and the marking table stay as they were.
 
-Build covered: Cursor and Grok Build share essay.sequence.new, essay.stage,
+Build covered: Cursor and Grok Build share essay.version.new, essay.stage,
 and the roll-forward helpers those doors call.
 """
 
@@ -82,9 +82,9 @@ def _state(module: str, number: int, *, topic: str = "ports") -> None:
 
 
 def _open(module: str, parent: str | None = None) -> dict:
-    draft = essay_sequence_new(module, "draft", parent)
+    draft = essay_sequence_new(module, "preview", parent)
     assert draft["ok"] is True, draft
-    opened = essay_sequence_new(module, "confirm", parent)
+    opened = essay_sequence_new(module, "save", parent)
     assert opened["ok"] is True, opened
     return opened
 
@@ -262,13 +262,13 @@ def test_ac2_stages_1_to_3_rerun_from_the_first_card(workspace):
         assert not (work_dir(child) / "tracking" / f"{stage}.md").exists()
     assert load_pointer(child)["current"] == "1"
     assert load_pointer(child)["saved"] == []
-    draft = essay_stage(child, "1", "draft", LOOK)
+    draft = essay_stage(child, "1", "preview", LOOK)
     assert draft["ok"] is True, draft
     assert draft["stage"] == "1"
     assert draft["current"] == "1"
     assert draft["card"]["stage"] == "1"
     assert draft["card"]["essay_id"] == child
-    blocked = essay_stage(child, "2", "draft", LOOK)
+    blocked = essay_stage(child, "2", "preview", LOOK)
     assert blocked["ok"] is False
     assert "The current stage is 1" in str(blocked.get("reason", ""))
 
@@ -332,7 +332,7 @@ def test_ac5_stage_4a_researches_before_keep_drop_replace(workspace, monkeypatch
     opened = _open(MODULE, sequence_id(MODULE, 1))
     child = opened["sequence_id"]
     _set_stage(child, "4a", ["1", "2", "3"])
-    draft = essay_stage(child, "4a", "draft", LOOK)
+    draft = essay_stage(child, "4a", "preview", LOOK)
     assert draft["ok"] is True, draft
     assert calls[0] == "4a"
     order = draft["roll_forward"]["order"]
@@ -340,7 +340,7 @@ def test_ac5_stage_4a_researches_before_keep_drop_replace(workspace, monkeypatch
     assert draft["roll_forward"]["research_first"] is True
     assert draft["roll_forward"]["reuse_ok"] is True
     assert draft["roll_forward"]["papers"][0]["doi"] == KEEPER_DOI
-    blocked = essay_stage(child, "4a", "confirm", LOOK, **picked(draft))
+    blocked = essay_stage(child, "4a", "save", LOOK, **picked(draft))
     assert blocked["ok"] is False, blocked
     assert blocked["refused"] == "papers"
     kept = essay_stage(child, "4a", paperChoice={"paper": KEEPER_URL, "choice": "keep"})
@@ -362,7 +362,7 @@ def test_ac6_4b_skips_only_when_every_keeper_has_notes(workspace, monkeypatch):
     child = _open(MODULE, sequence_id(MODULE, 1))["sequence_id"]
     essay_stage(child, "4a", paperChoice={"paper": KEEPER_DOI, "choice": "keep"})
     _set_stage(child, "4b", ["1", "2", "3", "4a"])
-    missing = essay_stage(child, "4b", "draft", LOOK)
+    missing = essay_stage(child, "4b", "preview", LOOK)
     assert missing["ok"] is True, missing
     assert missing["roll_forward_4b"] == "research"
     assert calls == ["4b"]
@@ -376,7 +376,7 @@ def test_ac6_4b_skips_only_when_every_keeper_has_notes(workspace, monkeypatch):
     _note(ready, "keeper", f"Critical note: grok-4.7\n\n{KEEPER_TITLE}\n{KEEPER_DOI}\n")
     _set_stage(ready, "4b", ["1", "2", "3", "4a"])
     calls.clear()
-    skipped = essay_stage(ready, "4b", "draft", LOOK)
+    skipped = essay_stage(ready, "4b", "preview", LOOK)
     assert skipped["ok"] is True, skipped
     assert skipped["roll_forward_4b"] == "skip"
     assert calls == []
@@ -390,7 +390,7 @@ def test_ac6_4b_skips_only_when_every_keeper_has_notes(workspace, monkeypatch):
     _note(other, "keeper", f"Critical note: grok-4.7\n\n{KEEPER_TITLE}\n{KEEPER_DOI}\n")
     _set_stage(other, "4b", ["1", "2", "3", "4a"])
     calls.clear()
-    again = essay_stage(other, "4b", "draft", LOOK)
+    again = essay_stage(other, "4b", "preview", LOOK)
     assert again["ok"] is True, again
     assert again["roll_forward_4b"] == "research"
     assert calls == ["4b"]
@@ -451,7 +451,7 @@ def test_ac7_keepers_are_not_redug_or_relisted(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_UNPAYWALL_EMAIL", "study@example.test")
     monkeypatch.setattr("essay_writer.dig._get_json", fake)
     store_confirmed_question(child, "ports")
-    card = essay_dig(child, "ports", "draft")
+    card = essay_dig(child, "ports", "preview")
     assert card["ok"] is True, card
     hits = card["card"]["openalex"]["hits"]
     assert [hit["doi"] for hit in hits] == [OTHER_DOI]
@@ -492,8 +492,8 @@ def test_ac8_engagement_and_marking_table_stay(workspace):
 def test_ac9_build_covered_cursor_and_grok_build_share_roll_forward():
     """AC9. One roll-forward path. Cursor and Grok Build do not keep a second copy."""
     assert (
-        cursor_shell()["handlers"]["essay.sequence.new"]
-        is front_office()["handlers"]["essay.sequence.new"]
+        cursor_shell()["handlers"]["essay.version.new"]
+        is front_office()["handlers"]["essay.version.new"]
     )
     assert cursor_shell()["handlers"]["essay.stage"] is front_office()["handlers"]["essay.stage"]
     from essay_writer.projects import clone_sequence as clone

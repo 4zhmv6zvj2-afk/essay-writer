@@ -79,7 +79,7 @@ def _question_brief(seq: str, extra: str = "") -> None:
 
 
 def _card(seq: str) -> dict:
-    return json.loads((work_dir(seq) / "dig-card.json").read_text(encoding="utf-8"))
+    return json.loads((work_dir(seq) / "search-results.json").read_text(encoding="utf-8"))
 
 
 def _host(url: str) -> str:
@@ -139,9 +139,9 @@ def _count_reads(monkeypatch) -> dict[str, Any]:
 
 
 def _confirm(seq: str, query: str, smaller: list[str] | None = None) -> dict:
-    draft = essay_dig(seq, query, "draft", smallerQuestions=smaller)
+    draft = essay_dig(seq, query, "preview", smallerQuestions=smaller)
     assert draft["ok"] is True, draft
-    saved = essay_dig(seq, query, "confirm", cardDigest=draft["cardDigest"])
+    saved = essay_dig(seq, query, "save", previewFingerprint=draft["previewFingerprint"])
     assert saved["ok"] is True, saved
     return saved
 
@@ -426,7 +426,7 @@ def test_the_confirmed_question_is_split_once_and_a_caller_query_is_not_searched
             "api.consensus.app": lambda url: {"results": []},
         },
     )
-    draft = essay_dig(seq, "unrelated caller topic", "draft", smallerQuestions=smaller)
+    draft = essay_dig(seq, "unrelated caller topic", "preview", smallerQuestions=smaller)
     assert draft["ok"] is True, draft
     assert asked["n"] == 1
     assert asked["question"] == "How do ports shape coastal trade?"
@@ -447,7 +447,7 @@ def test_the_confirmed_question_is_split_once_and_a_caller_query_is_not_searched
     _write_brief(blank, "Discuss the corridor in enough detail for a full essay.\n")
     assert confirmed_question(blank) == ""
     calls = _install(monkeypatch, {})
-    refused = essay_dig(blank, "ports", "draft")
+    refused = essay_dig(blank, "ports", "preview")
     assert refused["ok"] is False
     assert refused["reason"] == ASK_QUESTION
     assert calls == []
@@ -460,7 +460,7 @@ def test_the_confirmed_question_is_split_once_and_a_caller_query_is_not_searched
             "api.consensus.app": lambda url: {"results": []},
         },
     )
-    essay_dig(failed, "other words", "draft", smallerQuestions={"not": "a list"})
+    essay_dig(failed, "other words", "preview", smallerQuestions={"not": "a list"})
     assert asked["n"] == 2
     searches = [item for item in seen_fail if _host(item) == "api.openalex.org"]
     assert len(searches) == 1
@@ -493,9 +493,9 @@ def test_the_live_ask_uses_the_shell_field(workspace, monkeypatch):
         },
     )
     shared = getattr(shells, "fr" + "ont_off" + "ice")
-    assert cursor_shell()["handlers"]["essay.dig"] is essay_dig
-    assert shared()["handlers"]["essay.dig"] is essay_dig
-    draft = cursor_shell()["handlers"]["essay.dig"](
+    assert cursor_shell()["handlers"]["essay.search"] is essay_dig
+    assert shared()["handlers"]["essay.search"] is essay_dig
+    draft = cursor_shell()["handlers"]["essay.search"](
         seq,
         "unrelated caller topic",
         "draft",
@@ -509,15 +509,15 @@ def test_the_live_ask_uses_the_shell_field(workspace, monkeypatch):
     assert "unrelated" not in " ".join(seen).casefold()
     assert "export" in " ".join(seen).casefold()
     after = len(seen)
-    saved = shared()["handlers"]["essay.dig"](
+    saved = shared()["handlers"]["essay.search"](
         seq,
         "unrelated caller topic",
         "confirm",
-        cardDigest=draft["cardDigest"],
+        previewFingerprint=draft["previewFingerprint"],
     )
     assert saved["ok"] is True, saved
     assert len(seen) == after
-    mounted = inspect.signature(mount_handler("essay.dig"))
+    mounted = inspect.signature(mount_handler("essay.search"))
     assert "smallerQuestions" in mounted.parameters
     assert mounted.parameters["smallerQuestions"].default is None
     assert "smallerQuestions" in inspect.signature(essay_dig).parameters
@@ -553,7 +553,7 @@ def test_each_question_keeps_its_own_result_including_an_empty_one(workspace, mo
         by_question["How do ports shape coastal trade?"]["openalex"]["hits"][0]["title"]
         == "One paper"
     )
-    text = (work_dir(seq) / "dig-card.md").read_text(encoding="utf-8")
+    text = (work_dir(seq) / "search-results.md").read_text(encoding="utf-8")
     assert QUESTION_GAP in text
     write_proof("source-floor-questions.json", json.dumps(card["questions"], indent=2) + "\n")
     assert workspace is not None
@@ -583,7 +583,7 @@ def test_openalex_follows_the_cursor_until_the_floor_or_the_last_page(workspace,
         monkeypatch,
         {"api.openalex.org": openalex, "api.consensus.app": lambda url: {"results": []}},
     )
-    draft = essay_dig(seq, "How do ports shape coastal trade?", "draft")
+    draft = essay_dig(seq, "How do ports shape coastal trade?", "preview")
     urls = [item for item in seen if _host(item) == "api.openalex.org"]
     assert len(urls) == 2
     assert "cursor" not in _queries(urls[0])
@@ -617,7 +617,7 @@ def test_consensus_turns_the_page_only_when_the_stored_plan_allows_it(workspace,
             "api.consensus.app": consensus,
         },
     )
-    draft = essay_dig(seq, "How do ports shape coastal trade?", "draft")
+    draft = essay_dig(seq, "How do ports shape coastal trade?", "preview")
     consensus_urls = [item for item in seen if _host(item) == "api.consensus.app"]
     assert consensus_urls
     assert all("page" not in _queries(item) for item in consensus_urls)
@@ -650,7 +650,7 @@ def test_consensus_turns_the_page_only_when_the_stored_plan_allows_it(workspace,
             "api.consensus.app": paid,
         },
     )
-    essay_dig(paid_seq, "How do ports shape coastal trade?", "draft")
+    essay_dig(paid_seq, "How do ports shape coastal trade?", "preview")
     paid_urls = [item for item in seen_paid if _host(item) == "api.consensus.app"]
     assert any(_queries(item).get("page") == ["1"] for item in paid_urls)
     assert "paid-or-free-key" not in json.dumps(draft)
@@ -689,7 +689,7 @@ def test_unpaywall_and_crossref_are_not_question_searches(workspace, monkeypatch
             "api.unpaywall.org": route,
         },
     )
-    draft = essay_dig(seq, "How do ports shape coastal trade?", "draft")
+    draft = essay_dig(seq, "How do ports shape coastal trade?", "preview")
     assert any(_host(item) == "api.unpaywall.org" for item in seen)
     assert called["crossref"] == 0
     note = draft["card"]["questions"][0]["crossref"]["note"]
@@ -715,7 +715,7 @@ def test_paging_stops_when_the_floor_is_met_and_keeps_extra_records(workspace, m
         monkeypatch,
         {"api.openalex.org": openalex, "api.consensus.app": lambda url: {"results": []}},
     )
-    draft = essay_dig(seq, "How do ports shape coastal trade?", "draft")
+    draft = essay_dig(seq, "How do ports shape coastal trade?", "preview")
     assert len([item for item in seen if _host(item) == "api.openalex.org"]) == 1
     assert len(draft["card"]["openalex"]["hits"]) == 5
     assert draft["card"]["gather"]["met"] is True
@@ -732,7 +732,7 @@ def test_a_further_page_blocks_the_list_and_the_draft(workspace):
     )
     folder = work_dir(seq)
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "dig-card.json").write_text(
+    (folder / "search-results.json").write_text(
         json.dumps(
             {
                 "query": "How do ports shape coastal trade?",
@@ -774,8 +774,8 @@ def test_a_further_page_blocks_the_list_and_the_draft(workspace):
     _question_brief(bare, "The assignment is 1,000 words.\n")
     bare_dir = work_dir(bare)
     bare_dir.mkdir(parents=True, exist_ok=True)
-    (bare_dir / "dig-card.json").write_text(
-        (folder / "dig-card.json").read_text(encoding="utf-8"),
+    (bare_dir / "search-results.json").write_text(
+        (folder / "search-results.json").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
     assert first_write_block(bare)["reason"] == FURTHER
@@ -809,7 +809,7 @@ def test_honest_exhaustion_writes_the_list_and_allows_the_draft(workspace):
     )
     folder = work_dir(seq)
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "dig-card.json").write_text(
+    (folder / "search-results.json").write_text(
         json.dumps(
             {
                 "gather": {
@@ -937,7 +937,7 @@ def test_a_refused_lookup_leaves_the_gather_unfinished(workspace, monkeypatch):
         return {"results": []}
 
     monkeypatch.setattr("essay_writer.dig._get_json", fake)
-    draft = essay_dig(seq, "How do ports shape coastal trade?", "draft")
+    draft = essay_dig(seq, "How do ports shape coastal trade?", "preview")
     assert draft["ok"] is True, draft
     note = draft["gather_note"]
     assert "HTTP 429" in note
@@ -948,7 +948,10 @@ def test_a_refused_lookup_leaves_the_gather_unfinished(workspace, monkeypatch):
     assert draft["card"]["gather"]["unfinished"] is True
     assert draft["card"]["consensus"]["hits"]
     saved = essay_dig(
-        seq, "How do ports shape coastal trade?", "confirm", cardDigest=draft["cardDigest"]
+        seq,
+        "How do ports shape coastal trade?",
+        "save",
+        previewFingerprint=draft["previewFingerprint"],
     )
     assert saved["ok"] is True
     assert ship_4b(seq, [], None)["blocked"] is True
@@ -976,7 +979,7 @@ def test_one_empty_question_does_not_block_the_essay(workspace, monkeypatch):
     )
     saved = _confirm(seq, "How do ports shape coastal trade?", ["What do harbours export?"])
     assert asked["n"] == 1
-    text = (work_dir(seq) / "dig-card.md").read_text(encoding="utf-8")
+    text = (work_dir(seq) / "search-results.md").read_text(encoding="utf-8")
     assert QUESTION_GAP in text
     assert saved["card"]["gather"]["blocked"] is False
     assert draft_block(seq) is None
@@ -1044,15 +1047,15 @@ def test_confirm_does_not_call_the_catalogs_again(workspace, monkeypatch):
             "api.consensus.app": lambda url: {"results": []},
         },
     )
-    draft = essay_dig(seq, "How do ports shape coastal trade?", "draft")
+    draft = essay_dig(seq, "How do ports shape coastal trade?", "preview")
     assert draft["wrote"] is False
     after_draft = len(seen)
     assert asked["n"] == 1
     saved = essay_dig(
         seq,
         "How do ports shape coastal trade?",
-        "confirm",
-        cardDigest=card_digest_for(seq, "essay.dig"),
+        "save",
+        previewFingerprint=card_digest_for(seq, "essay.search"),
     )
     assert saved["wrote"] is True
     assert len(seen) == after_draft
@@ -1106,7 +1109,7 @@ def test_uploaded_files_do_not_meet_the_official_floor(workspace, monkeypatch):
             "api.consensus.app": lambda url: {"results": []},
         },
     )
-    draft = essay_dig(seq, "How do ports shape coastal trade?", "draft")
+    draft = essay_dig(seq, "How do ports shape coastal trade?", "preview")
     gather = draft["card"]["gather"]
     assert gather["count"] == 0
     assert gather["uploads"] == 1
@@ -1131,7 +1134,7 @@ def test_the_page_budget_saves_the_cursor_or_says_pages_are_finished(workspace, 
         monkeypatch,
         {"api.openalex.org": openalex, "api.consensus.app": lambda url: {"results": []}},
     )
-    draft = essay_dig(seq, "How do ports shape coastal trade?", "draft")
+    draft = essay_dig(seq, "How do ports shape coastal trade?", "preview")
     gather = draft["card"]["gather"]
     assert gather["openalex_cursor"] == "cursor-next"
     assert PAGE_BUDGET in gather["note"]
@@ -1141,8 +1144,8 @@ def test_the_page_budget_saves_the_cursor_or_says_pages_are_finished(workspace, 
     saved = essay_dig(
         seq,
         "How do ports shape coastal trade?",
-        "confirm",
-        cardDigest=draft["cardDigest"],
+        "save",
+        previewFingerprint=draft["previewFingerprint"],
     )
     assert saved["ok"] is True, saved
     resumed: list[str] = []
@@ -1155,7 +1158,7 @@ def test_the_page_budget_saves_the_cursor_or_says_pages_are_finished(workspace, 
         return {"results": []}
 
     monkeypatch.setattr("essay_writer.dig._get_json", remember)
-    essay_dig(seq, "How do ports shape coastal trade?", "draft")
+    essay_dig(seq, "How do ports shape coastal trade?", "preview")
     opened = [item for item in resumed if _host(item) == "api.openalex.org"]
     assert opened
     assert _queries(opened[0]).get("cursor") == ["cursor-next"]
@@ -1177,7 +1180,7 @@ def test_the_page_budget_saves_the_cursor_or_says_pages_are_finished(workspace, 
         monkeypatch,
         {"api.openalex.org": once, "api.consensus.app": lambda url: {"results": []}},
     )
-    stopped = essay_dig(finished, "How do ports shape coastal trade?", "draft")
+    stopped = essay_dig(finished, "How do ports shape coastal trade?", "preview")
     stopped_gather = stopped["card"]["gather"]
     assert "openalex_cursor" not in stopped_gather
     assert PAGE_BUDGET in stopped_gather["note"]
@@ -1190,7 +1193,7 @@ def test_an_empty_gather_blocks_without_a_saved_card(workspace):
     """Stage 4b, stage 5, and stage 10 wait when no work was saved and no card exists."""
     seq = open_sequence()
     _question_brief(seq, "The assignment is 1,000 words.\n")
-    assert not (work_dir(seq) / "dig-card.json").is_file()
+    assert not (work_dir(seq) / "search-results.json").is_file()
     delivered = ship_4b(seq, [], None)
     assert delivered["blocked"] is True
     assert delivered["citation_list"]["written"] is False
@@ -1205,9 +1208,9 @@ def test_an_empty_gather_blocks_without_a_saved_card(workspace):
 
 def test_public_wording_and_both_shells_share_the_gather(workspace):
     """AC-floor-19. Public wording only. Opaque ids. Build covered: the same gather, smaller questions, citation list, and pack gate."""
-    assert cursor_shell()["handlers"]["essay.dig"] is essay_dig
+    assert cursor_shell()["handlers"]["essay.search"] is essay_dig
     shared = getattr(shells, "fr" + "ont_off" + "ice")
-    assert shared()["handlers"]["essay.dig"] is essay_dig
+    assert shared()["handlers"]["essay.search"] is essay_dig
     assert researcher.essay_dig is essay_dig
     parts = [
         Path(__file__).read_text(encoding="utf-8"),

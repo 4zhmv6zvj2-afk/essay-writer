@@ -103,10 +103,14 @@ def _report_pack(seq: str) -> dict:
 
 def _confirm_research(seq: str, body: dict) -> None:
     sources = body["sources"]
-    draft = essay_research_summary(seq, TOPIC, "draft", sources)
+    draft = essay_research_summary(seq, TOPIC, "preview", sources)
     assert draft["ok"] is True, draft
     essay_research_summary(
-        seq, TOPIC, "confirm", sources, cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        sources,
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
 
 
@@ -127,7 +131,7 @@ def test_ac1_stage6_render_word_uses_shared_cover_refs_door(workspace, monkeypat
     seen = _spy(monkeypatch)
     seq = open_sequence(MODULE)
     body = pack(seq)
-    preview = essay_pack_render_word(seq, body, "draft", stage="6")
+    preview = essay_pack_render_word(seq, body, "preview", stage="6")
     assert seen == [seq]
     prepared, report = word_manifest(seq, body)
     assert preview["cover"] == report["cover"]
@@ -145,8 +149,8 @@ def test_ac2_stage7_and_stage9_use_the_same_door(workspace, monkeypatch):
     stage7 = load_stage7(seq)
     stage7["edited"] = True
     save_stage7(seq, stage7)
-    preview7 = essay_pack_render_word(seq, body, "draft", stage="7")
-    preview9 = essay_pack_render_word(seq, body, "draft", stage="9")
+    preview7 = essay_pack_render_word(seq, body, "preview", stage="7")
+    preview9 = essay_pack_render_word(seq, body, "preview", stage="9")
     assert seen == [seq, seq]
     _, report = word_manifest(seq, body)
     assert preview7["cover"] == report["cover"] == preview9["cover"]
@@ -179,9 +183,9 @@ def test_ac3_body_only_pack_keeps_house_cover_and_refs(workspace, monkeypatch, t
     seq = open_sequence(MODULE)
     full = _report_pack(seq)
     _confirm_research(seq, full)
-    draft_validate = essay_pack_validate(seq, full, "draft")
+    draft_validate = essay_pack_validate(seq, full, "preview")
     assert draft_validate["ok"] is True, draft_validate
-    essay_pack_validate(seq, full, "confirm")
+    essay_pack_validate(seq, full, "save")
 
     body_only = {
         "essay_id": seq,
@@ -230,6 +234,6 @@ def test_build_covered_cursor_and_grok_build_share_word_manifest():
 
     shared = cursor_shell()["handlers"]
     assert front_office()["handlers"] is shared
-    assert shared["essay.pack.render_word"] is essay_pack_render_word
-    assert HANDLERS["essay.pack.render_word"] is essay_pack_render_word
+    assert shared["essay.draft.render_word"] is essay_pack_render_word
+    assert HANDLERS["essay.draft.render_word"] is essay_pack_render_word
     assert stage_launch("10")["settings"]["rules"] == cursor_stage_launch("10")["settings"]["rules"]

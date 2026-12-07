@@ -719,11 +719,11 @@ def first_write_block(essay_id: str) -> dict[str, Any] | None:
 
     waiting = draft_block(essay_id)
     if waiting:
-        return refuse("citation-list", waiting, stored=False, advanced=False)
+        return refuse("saved-sources", waiting, stored=False, advanced=False)
     if all_gathered(essay_id) and not list_written(essay_id):
-        return refuse("citation-list", NOT_WRITTEN, stored=False, advanced=False)
+        return refuse("saved-sources", NOT_WRITTEN, stored=False, advanced=False)
     if uncovered_notes(essay_id):
-        return refuse("citation-list", NOTE_UNLISTED, stored=False, advanced=False)
+        return refuse("saved-sources", NOTE_UNLISTED, stored=False, advanced=False)
     if list_written(essay_id):
         named = [
             _text(entry.get("conflict"))
@@ -731,7 +731,7 @@ def first_write_block(essay_id: str) -> dict[str, Any] | None:
             if _text(entry.get("conflict"))
         ]
         if named:
-            return refuse("citation-list", " ".join(named), stored=False, advanced=False)
+            return refuse("saved-sources", " ".join(named), stored=False, advanced=False)
     return None
 
 
@@ -972,18 +972,18 @@ def attach_note(essay_id: str, source_id: str, prose: str) -> dict[str, Any]:
         from essay_writer.confirm import refuse
 
         return refuse(
-            "citation-list",
-            "That source is not on the citation list. Nothing was written.",
+            "saved-sources",
+            "That source is not in the saved sources. Nothing was written.",
             wrote=False,
-            next="Add that source to the citation list, then try this step again.",
+            next="Add that source to the saved sources, then try this step again.",
         )
     note = _text(target.get("note"))
     if not note:
         from essay_writer.confirm import refuse
 
         return refuse(
-            "citation-list",
-            "That list entry has no research note to point at. Nothing was written.",
+            "saved-sources",
+            "That saved-sources entry has no research note to point at. Nothing was written.",
             wrote=False,
             next="Add a research note for that source, then try again.",
         )

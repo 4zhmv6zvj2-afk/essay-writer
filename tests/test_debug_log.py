@@ -66,21 +66,21 @@ def test_debug_log_on_writes_lines_for_delete_dig_and_setup(workspace, monkeypat
     sequence = open_sequence()
     deleted = front_office_call(
         "essay.project.delete",
-        {"module": "MOD1004AA", "confirmPhase": "draft"},
+        {"module": "MOD1004AA", "step": "preview"},
     )
     assert deleted["ok"] is True
     assert deleted["wrote"] is False
     store_confirmed_question(sequence, "chokepoints")
     dug = front_office_call(
-        "essay.dig",
-        {"essay_id": sequence, "query": "chokepoints", "confirmPhase": "draft"},
+        "essay.search",
+        {"essay_id": sequence, "query": "chokepoints", "step": "preview"},
     )
     assert dug["ok"] is True
     assert dug["wrote"] is False
     prepared = front_office_call(
         "essay.setup",
         {
-            "confirmPhase": "draft",
+            "step": "preview",
             "app_path": str(workspace / "app"),
             "kb1_path": str(workspace / "KB1"),
             "consensus_api_key": KEY,
@@ -101,7 +101,7 @@ def test_debug_log_on_writes_lines_for_delete_dig_and_setup(workspace, monkeypat
     assert "phase=draft" in text
     assert "MOD1004AA" in text
     assert "wrote=false" in text
-    assert "essay.dig" in text
+    assert "essay.search" in text
     assert sequence in text
     assert "query=chokepoints" in text
     assert "essay.setup" in text
@@ -120,7 +120,7 @@ def test_secrets_are_redacted(workspace, monkeypatch):
     note_call(
         "essay.setup",
         {
-            "confirmPhase": "confirm",
+            "step": "save",
             "consensus_api_key": KEY,
             "unpaywall_email": EMAIL,
             "authorization": f"Bearer {TOKEN}",
@@ -200,7 +200,7 @@ def test_mounted_call_writes_a_line_and_keeps_the_door_arguments(workspace, monk
         health = await server.call_tool("essay.health", {})
         review = await reviewer.call_tool(
             "essay.review",
-            {"essay_id": "MOD1004AA", "stage": "6", "verdict": "PASS", "confirmPhase": "draft"},
+            {"essay_id": "MOD1004AA", "stage": "6", "verdict": "PASS", "step": "preview"},
         )
         return tools, health, review
 
@@ -208,7 +208,7 @@ def test_mounted_call_writes_a_line_and_keeps_the_door_arguments(workspace, monk
     setup = next(tool for tool in tools if tool.name == "essay.setup")
     assert "consensus_api_key" in setup.input_schema["properties"]
     assert "openalex_api_key" in setup.input_schema["properties"]
-    assert "confirmPhase" in setup.input_schema["properties"]
+    assert "step" in setup.input_schema["properties"]
     assert "consensus_api_key" in inspect.signature(essay_setup).parameters
     assert "openalex_api_key" in inspect.signature(essay_setup).parameters
     from essay_writer.paths import work_dir
@@ -235,14 +235,14 @@ def test_setup_keeps_an_operator_flag_out_of_the_reply(workspace, monkeypatch):
     draft = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="draft",
+        step="preview",
         acknowledge_skipped_searches=True,
     )
     assert draft["ok"] is True
     confirmed = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="confirm",
+        step="save",
         acknowledge_skipped_searches=True,
     )
     assert confirmed["wrote"] is True
@@ -253,13 +253,13 @@ def test_setup_keeps_an_operator_flag_out_of_the_reply(workspace, monkeypatch):
     again = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="draft",
+        step="preview",
         acknowledge_skipped_searches=True,
     )
     saved = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="confirm",
+        step="save",
         acknowledge_skipped_searches=True,
     )
     assert saved["wrote"] is True
@@ -338,8 +338,8 @@ def test_health_reads_land_sha_from_dot_land_sha_file(workspace, monkeypatch, tm
         from essay_writer.debug_log import debug_log_path, note_call
 
         note_call(
-            "essay.dig",
-            {"essay_id": "MOD1004AA-1", "confirmPhase": "read", "query": "land"},
+            "essay.search",
+            {"essay_id": "MOD1004AA-1", "step": "read", "query": "land"},
             result={"ok": True, "wrote": False},
         )
         text = debug_log_path("MOD1004AA-1").read_text(encoding="utf-8")
@@ -366,7 +366,7 @@ def test_health_and_confirm_lines_name_the_card_and_the_land(workspace, monkeypa
         {
             "essay_id": sequence,
             "stage": "1",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": "The task is a short report.",
         },
     )
@@ -376,9 +376,9 @@ def test_health_and_confirm_lines_name_the_card_and_the_land(workspace, monkeypa
         {
             "essay_id": sequence,
             "stage": "1",
-            "confirmPhase": "confirm",
-            "cardAction": "confirm",
-            "cardDigest": draft["cardDigest"],
+            "step": "save",
+            "cardAction": "save",
+            "previewFingerprint": draft["previewFingerprint"],
         },
     )
     assert saved["stored"] is True, saved
@@ -399,7 +399,7 @@ def test_health_and_confirm_lines_name_the_card_and_the_land(workspace, monkeypa
     confirm = confirm_lines[-1]
     assert "stored=true" in confirm
     assert "wrote=true" in confirm
-    assert f"digest={draft['cardDigest']}" in confirm
+    assert f"digest={draft['previewFingerprint']}" in confirm
     assert "card_present=false" in confirm
     assert "debug.log" not in json.dumps(saved)
 

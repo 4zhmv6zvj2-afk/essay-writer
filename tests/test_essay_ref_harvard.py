@@ -340,7 +340,7 @@ def test_essay_ref_a7_gather_keeps_a_looked_up_doi(workspace):
 
     bare, bare_issues = gather_source(seq, _raw(locator, doi="10.1000/other"), 0)
     assert bare is None
-    assert bare_issues[0]["code"] == "invent-forbid"
+    assert bare_issues[0]["code"] == "not-in-sources"
     assert "10.1000/other" in bare_issues[0]["reason"]
 
 
@@ -366,7 +366,7 @@ def test_mismatched_lookup_author_year_title_and_doi_are_refused(workspace):
     for field, claimed in claims:
         kept, issues = gather_source(seq, _raw(locator, **{field: claimed}), 0)
         assert kept is None, field
-        assert issues[0]["code"] == "invent-forbid"
+        assert issues[0]["code"] == "not-in-sources"
         assert claimed in issues[0]["reason"]
 
 
@@ -420,18 +420,18 @@ def test_build_covered_cursor_and_build_share_write_docx(workspace, monkeypatch)
     seq = open_sequence()
     body = pack(conclusion="open")
     body["sources"] = [sample_source()]
-    essay_research_summary(seq, TOPIC, "draft", body["sources"])
+    essay_research_summary(seq, TOPIC, "preview", body["sources"])
     essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         body["sources"],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, body, "draft")
-    essay_pack_validate(seq, body, "confirm")
-    essay_pack_render_word(seq, body, "draft")
-    written = essay_pack_render_word(seq, body, "confirm")
+    essay_pack_validate(seq, body, "preview")
+    essay_pack_validate(seq, body, "save")
+    essay_pack_render_word(seq, body, "preview")
+    written = essay_pack_render_word(seq, body, "save")
     assert written["wrote"] is True, written
     seq_path = work_dir(seq) / "output" / f"{seq}.docx"
     assert seen == [seq_path]

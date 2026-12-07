@@ -189,7 +189,7 @@ def research_file(essay_id: str, raw: object, *, save: bool = False) -> Path | N
     return Path(text)
 
 
-_PRODUCT_ROOTS = frozenset({"Essay-writer", "uploads", "unassigned", "KB1"})
+_PRODUCT_ROOTS = frozenset({"Essay-writer", "uploads", "loose", "KB1"})
 _CODE_ROOTS = frozenset({"src", "tests", "docs"})
 
 

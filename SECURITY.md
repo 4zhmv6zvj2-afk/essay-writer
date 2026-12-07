@@ -37,10 +37,10 @@ a draft of the same arguments already on disk. A stage draft call writes that
 draft ledger, the tracking note, and the stage pointer, and the confirm
 re-derives the argument digest and the on-disk file fingerprint.
 
-What the gate does not prevent: draft calls are not inert (they change those
-files before any confirm), and stage 5 stores its first draft and advances to
-stage 6 on its draft call by design, with no card. The card a side-effect door
-showed is bound to the draft by `cardDigest`, and `essay.setup` binds the
+What the gate does not prevent: preview calls are not inert (they change those
+files before any save), and stage 5 stores its first draft and advances to
+stage 6 on its preview call by design, with no card. The card a side-effect tool
+showed is bound to the preview by `previewFingerprint`, and `essay.setup` binds the
 Consensus key, Unpaywall email, and OpenAlex key by SHA-256 instead of only their presence.
 
 Trusted: the host model and its chat transport. They are trusted to relay the
@@ -104,18 +104,18 @@ are not mistaken for protection.
 - Draft ledgers under `Essay-writer/<module>/.../.drafts/` keep the draft text
   until the workflow folder is deleted; nothing prunes them automatically.
 - Assigned file paths are validated before the tool reads or writes. A save,
-  stage advance, or deliverable write requires a draft of the same arguments
-  already on disk: the confirm re-derives the argument digest and the on-disk
-  file fingerprint. This is not "nothing is written before Confirm": a draft
+  stage advance, or deliverable write requires a preview of the same arguments
+  already on disk: the save re-derives the argument digest and the on-disk
+  file fingerprint. This is not "nothing is written before Confirm": a preview
   call writes the draft ledger under `.drafts/`, the tracking note, and the
   stage pointer, and stage 5 stores its first draft and advances to stage 6 on
-  its draft call by design, with no card. `essay.dig` and the research doors
-  store the card they showed and bind it with `cardDigest`; the confirm call
-  must send that digest, and a missing or different value is refused.
+  its preview call by design, with no card. `essay.search` and the research tools
+  store the card they showed and bind it with `previewFingerprint`; the save call
+  must send that fingerprint, and a missing or different value is refused.
   `essay.setup` includes a SHA-256 of the stripped Consensus key, Unpaywall
-  email, and OpenAlex key in the draft, so the confirm call must repeat the
+  email, and OpenAlex key in the preview, so the save call must repeat the
   same values; none of those values is echoed in a reply or written into the
-  draft record.
+  preview record.
 - Every fetch driven by model- or paper-supplied content goes through
   `safe_url` (paper downloads, research look-ups, and dig look-ups): only http
   and https, a host that resolves, every resolved address public (no loopback,

@@ -8,7 +8,7 @@ kept, dropped, or replaced. A drop removes the list row only. The PDF
 stays in uploads and on the Mac. Stage 4b is skipped only when every
 keeper already has a critical note. A keeper is not dug again and is
 not put back on the leftovers list. Cursor and Grok Build both use
-these functions through essay.sequence.new and essay.stage.
+these functions through essay.version.new and essay.stage.
 """
 
 from __future__ import annotations

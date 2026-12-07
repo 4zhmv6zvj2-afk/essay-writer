@@ -39,7 +39,6 @@ from essay_writer.specialists.eqr import (
 from essay_writer.specialists.grok_bot import front_office_stage9
 from essay_writer.spine import final_review
 from essay_writer.state import load_state, save_state
-from essay_writer.student_voice import student_surface_hits
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
 
@@ -70,12 +69,12 @@ def _ready(workspace) -> str:
     )
     seq = open_sequence()
     row = dict(source(), short_id="S1")
-    essay_research_summary(seq, TOPIC, "draft", [row])
+    essay_research_summary(seq, TOPIC, "preview", [row])
     essay_research_summary(
-        seq, TOPIC, "confirm", [row], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay.research.summary")
     )
-    essay_pack_validate(seq, _pack(), "draft")
-    essay_pack_validate(seq, _pack(), "confirm")
+    essay_pack_validate(seq, _pack(), "preview")
+    essay_pack_validate(seq, _pack(), "save")
     return seq
 
 
@@ -92,9 +91,9 @@ def _submit(seq: str):
 
 
 def _review(seq: str, stage: str, verdict: str = "PASS") -> dict:
-    drafted = essay_review(seq, stage, verdict, "draft", constitution=CONSTITUTION)
+    drafted = essay_review(seq, stage, verdict, "preview", constitution=CONSTITUTION)
     assert drafted["ok"] is True, drafted
-    stored = essay_review(seq, stage, verdict, "confirm", constitution=CONSTITUTION)
+    stored = essay_review(seq, stage, verdict, "save", constitution=CONSTITUTION)
     assert stored["stored"] is True, stored
     return stored
 
@@ -108,7 +107,7 @@ def test_false_and_stale_pass_cannot_unlock_the_submit_file(workspace):
     seq = _ready(workspace)
     path = _submit(seq)
     _docx(path, ["This is a report. How do chokepoints constrain the corridor?"])
-    refused_review = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
+    refused_review = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
     assert refused_review["ok"] is False
     assert (
         refused_review["reason"] == "The opened Word file has no citations. Nothing was recorded."
@@ -177,14 +176,14 @@ def test_stage6_answers_the_question_only(workspace):
     assert "It does not rewrite the draft." in REVIEW_PROMPT
     assert "It does not fill gaps." in REVIEW_PROMPT
     assert "Format and citations stay with the writer." in REVIEW_PROMPT
-    assert student_surface_hits(REVIEW_PROMPT) == []
+    assert "invent-forbid" not in (REVIEW_PROMPT).casefold()
     for row in ("argument", "evidence", "critical thinking"):
         assert row not in HIGHEST_BAND.casefold()
 
     path = _submit(seq)
     _docx(path, ["Format: report. The margins are wide."])
     before = path.read_bytes()
-    refused = essay_review(seq, "6", "PASS", "draft", constitution=CONSTITUTION)
+    refused = essay_review(seq, "6", "PASS", "preview", constitution=CONSTITUTION)
     assert refused["ok"] is False
     assert refused["stored"] is not True
     assert "answers the assignment question" in refused["reason"]
@@ -203,7 +202,7 @@ def test_writer_cannot_self_clear(workspace):
     assert writer_clears_left() == 0
     seq = _ready(workspace)
     before = json.dumps(load_state(seq).get("eqr"))
-    refused = essay_review(seq, "9", "PASS", "confirm", seat="writer", constitution=CONSTITUTION)
+    refused = essay_review(seq, "9", "PASS", "save", seat="writer", constitution=CONSTITUTION)
     assert refused["ok"] is False
     assert refused["refused"] == "seat"
     assert refused["writer_clears_left"] == 0

@@ -104,11 +104,11 @@ def _opening(seq: str) -> str:
 def _through(seq: str) -> None:
     for stage in ("1", "2", "3", "4a", "4b"):
         look = _opening(seq) + f"\nThis sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
         if stage == "4a":
             plant_gathered_source(seq)
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, saved
 
 
@@ -156,11 +156,11 @@ def test_ac1_digest_does_not_auto_advance(workspace):
     assert "pastes the note" in soft[0]["reason"]
     assert "source material" in soft[0]["reason"]
 
-    refused_ay = essay_stage(seq, "5", "draft", _opening(seq) + "\n" + NOTES)
+    refused_ay = essay_stage(seq, "5", "preview", _opening(seq) + "\n" + NOTES)
     assert refused_ay["ok"] is False, refused_ay
     assert refused_ay["refused"] == "author-year"
 
-    digest = essay_stage(seq, "5", "draft", _opening(seq) + "\n" + MARKER_NOTES)
+    digest = essay_stage(seq, "5", "preview", _opening(seq) + "\n" + MARKER_NOTES)
     assert digest["ok"] is False, digest
     assert digest["refused"] == "argument"
     assert digest["stored"] is False
@@ -173,7 +173,7 @@ def test_ac1_digest_does_not_auto_advance(workspace):
     assert not (work_dir(seq) / "tracking" / "5.md").is_file()
     _quiet_chat(digest)
 
-    pasted_look = essay_stage(seq, "5", "draft", _opening(seq) + "\n" + MARKER_PASTED)
+    pasted_look = essay_stage(seq, "5", "preview", _opening(seq) + "\n" + MARKER_PASTED)
     assert pasted_look["ok"] is False, pasted_look
     assert pasted_look["refused"] == "argument"
     assert pasted_look["stored"] is False
@@ -192,7 +192,7 @@ def test_ac2_failed_north_star_does_not_store_or_advance(workspace):
     assert gate["format_met"] is False
     assert gate["does_assignment"] is False
     assert gate["mark_scheme_met"] is False
-    held = essay_stage(seq, "5", "draft", MISSES)
+    held = essay_stage(seq, "5", "preview", MISSES)
     assert held["ok"] is False, held
     assert held["refused"] == "north-star"
     assert held["stored"] is False
@@ -215,7 +215,7 @@ def test_ac3_quiet_chat_still_records_the_gate(workspace):
     _through(seq)
     spoken = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "5", "confirmPhase": "draft", "look": _ready(seq)},
+        {"essay_id": seq, "stage": "5", "step": "preview", "look": _ready(seq)},
     )
     assert spoken["ok"] is True, spoken
     assert spoken["stored"] is True
@@ -240,13 +240,13 @@ def test_ac4_pass_starts_stage6_with_no_confirm_card(workspace):
     _through(seq)
     assert advances_without_confirm("5") == "6"
     assert stage_uses_confirm_card("5") is False
-    early = essay_stage(seq, "5", "confirm", _ready(seq), cardAction="confirm")
+    early = essay_stage(seq, "5", "save", _ready(seq), cardAction="save")
     assert early["ok"] is False
     assert early["refused"] == "confirm-card"
     assert early.get("advanced") is not True
     assert load_pointer(seq)["current"] == "5"
     assert "card" not in early
-    done = essay_stage(seq, "5", "draft", _ready(seq))
+    done = essay_stage(seq, "5", "preview", _ready(seq))
     assert done["stored"] is True, done
     assert done["advanced"] is True
     assert done["current"] == "6"
@@ -256,7 +256,7 @@ def test_ac4_pass_starts_stage6_with_no_confirm_card(workspace):
     final = (work_dir(seq) / "tracking" / "5.md").read_text(encoding="utf-8")
     assert "Status: final" in final
     assert "5" in load_pointer(seq)["saved"]
-    again = essay_stage(seq, "5", "confirm", _ready(seq), cardAction="confirm")
+    again = essay_stage(seq, "5", "save", _ready(seq), cardAction="save")
     assert again["ok"] is False
     assert load_pointer(seq)["current"] == "6"
 
@@ -270,7 +270,7 @@ def test_stage5_store_keeps_the_room_grant(workspace):
     granted["room_grant"] = "6"
     granted["room_lock"] = False
     assert _commit_pointer(seq, pointer, granted) is not None
-    done = essay_stage(seq, "5", "draft", _ready(seq))
+    done = essay_stage(seq, "5", "preview", _ready(seq))
     assert done["stored"] is True, done
     assert done["current"] == "6"
     kept = load_pointer(seq)
@@ -294,7 +294,7 @@ def test_a_lost_pointer_does_not_store_stage5(workspace, monkeypatch):
         return _commit_pointer(essay_id, base, proposed, note=note, note_text=note_text)
 
     monkeypatch.setattr(stage_run, "_commit_pointer", lose_the_save)
-    lost = essay_stage(seq, "5", "draft", _ready(seq))
+    lost = essay_stage(seq, "5", "preview", _ready(seq))
     assert lost["ok"] is False, lost
     assert lost["refused"] == "pointer"
     assert lost["stored"] is False

@@ -61,9 +61,9 @@ Pages: Arial, size 12. 2.5 cm margins on all sides. Page numbers in the lower ri
 
 
 def _open(module: str) -> str:
-    draft = essay_sequence_new(module, "draft")
+    draft = essay_sequence_new(module, "preview")
     assert draft["ok"] is True, draft
-    opened = essay_sequence_new(module, "confirm")
+    opened = essay_sequence_new(module, "save")
     assert opened["ok"] is True, opened
     return opened["sequence_id"]
 
@@ -113,7 +113,7 @@ def test_ac1_finished_answer_returns_the_card(workspace):
     seq = _open("MOD1004AA")
     for stage in STAGE_ORDER:
         if stage == "5":
-            done = essay_stage(seq, "5", "draft", LOOK)
+            done = essay_stage(seq, "5", "preview", LOOK)
             assert done["ok"] is True, done
             assert done["stored"] is True
             assert "card" not in done
@@ -121,15 +121,15 @@ def test_ac1_finished_answer_returns_the_card(workspace):
             continue
         sentence = f"{LOOK} This sentence belongs to stage {stage}."
         if stage == "7":
-            asked = essay_stage(seq, stage, "draft", sentence)
+            asked = essay_stage(seq, stage, "preview", sentence)
             assert asked["ok"] is True, asked
         kwargs = {"answers": "all fine"} if stage == "7" else {}
-        draft = essay_stage(seq, stage, "draft", sentence, **kwargs)
+        draft = essay_stage(seq, stage, "preview", sentence, **kwargs)
         assert draft["ok"] is True, draft
         assert draft["stored"] is False
         assert draft["card"]["kind"] == "confirm"
-        assert draft["cardAction"] == "confirm"
-        assert draft["cardDigest"] == draft["digest"]
+        assert draft["cardAction"] == "save"
+        assert draft["previewFingerprint"] == draft["digest"]
         assert isinstance(draft.get("next"), str) and draft["next"].strip()
         assert load_pointer(seq)["current"] == stage
         assert stage not in load_pointer(seq)["saved"]
@@ -139,19 +139,19 @@ def test_ac1_finished_answer_returns_the_card(workspace):
             break
         if stage == "4a":
             plant_gathered_source(seq)
-        saved = essay_stage(seq, stage, "confirm", **picked(draft))
+        saved = essay_stage(seq, stage, "save", **picked(draft))
         assert saved["stored"] is True, saved
 
 
 def test_ac2_stray_fields_do_not_change_the_card(workspace):
     """AC2. Extra confirm fields still save. No-card no-change returns a card on stage 2."""
     seq = _open("MOD1004AA")
-    essay_stage(seq, "1", "confirm", **picked(essay_stage(seq, "1", "draft", LOOK)))
-    draft = essay_stage(seq, "2", "draft", f"{LOOK} This sentence belongs to stage 2.")
+    essay_stage(seq, "1", "save", **picked(essay_stage(seq, "1", "preview", LOOK)))
+    draft = essay_stage(seq, "2", "preview", f"{LOOK} This sentence belongs to stage 2.")
     saved = essay_stage(
         seq,
         "2",
-        "confirm",
+        "save",
         look="a different look",
         answers="change the year",
         edited="A new sentence.",
@@ -166,17 +166,17 @@ def test_ac2_stray_fields_do_not_change_the_card(workspace):
     assert "change the year" not in _note(seq, "2")
 
     other = _open("RPT1008AA")
-    opened = essay_stage(other, "1", "draft", LOOK)
+    opened = essay_stage(other, "1", "preview", LOOK)
     assert opened["ok"] is True, opened
-    quiet = essay_stage(other, "2", "confirm", look="all fine")
+    quiet = essay_stage(other, "2", "save", look="all fine")
     assert quiet["ok"] is False or quiet.get("card", {}).get("stage") == "1"
     # Stage 2 is not current yet. No-change on the current stage, which is not stage 7.
-    held = essay_stage(other, "1", "confirm", look="all fine")
+    held = essay_stage(other, "1", "save", look="all fine")
     assert held["ok"] is True, held
     assert held["stored"] is False
     assert held["card"]["kind"] == "confirm"
-    assert held["cardAction"] == "confirm"
-    assert held["cardDigest"]
+    assert held["cardAction"] == "save"
+    assert held["previewFingerprint"]
     assert load_pointer(other)["current"] == "1"
     assert "1" not in load_pointer(other)["saved"]
     assert "Status: draft" in _note(other, "1")
@@ -185,8 +185,8 @@ def test_ac2_stray_fields_do_not_change_the_card(workspace):
 def test_ac3_confirm_returns_the_next_card_and_clears_waiting(workspace):
     """AC3. Confirm saves, moves current, and returns the next card. Stage 5 does not."""
     seq = _open("MOD1004AA")
-    draft = essay_stage(seq, "1", "draft", LOOK)
-    saved = essay_stage(seq, "1", "confirm", **picked(draft))
+    draft = essay_stage(seq, "1", "preview", LOOK)
+    saved = essay_stage(seq, "1", "save", **picked(draft))
     pointer = load_pointer(seq)
     assert "1" in pointer["saved"]
     assert pointer["current"] == "2"
@@ -195,18 +195,20 @@ def test_ac3_confirm_returns_the_next_card_and_clears_waiting(workspace):
     assert saved["repost"] is False
     assert saved.get("card") is None
     assert saved.get("cardAction") is None
-    assert saved.get("cardDigest") is None
+    assert saved.get("previewFingerprint") is None
 
     for stage in STAGE_ORDER:
         if stage == "5":
             break
         if stage == "1":
             continue
-        opened = essay_stage(seq, stage, "draft", f"{LOOK} This sentence belongs to stage {stage}.")
+        opened = essay_stage(
+            seq, stage, "preview", f"{LOOK} This sentence belongs to stage {stage}."
+        )
         if stage == "4a":
             plant_gathered_source(seq)
-        essay_stage(seq, stage, "confirm", **picked(opened))
-    done = essay_stage(seq, "5", "draft", LOOK)
+        essay_stage(seq, stage, "save", **picked(opened))
+    done = essay_stage(seq, "5", "preview", LOOK)
     assert done["stored"] is True, done
     assert done["explicit_end"] is True
     assert "card" not in done
@@ -217,15 +219,15 @@ def test_ac3_confirm_returns_the_next_card_and_clears_waiting(workspace):
 def test_ac4_saved_stage_does_not_replay_its_card(workspace):
     """AC4. Confirm of a saved stage is not waiting, and the card is current's."""
     seq = _open("MOD1004AA")
-    draft = essay_stage(seq, "1", "draft", LOOK)
-    essay_stage(seq, "1", "confirm", **picked(draft))
-    again = essay_stage(seq, "1", "confirm", **picked(draft))
+    draft = essay_stage(seq, "1", "preview", LOOK)
+    essay_stage(seq, "1", "save", **picked(draft))
+    again = essay_stage(seq, "1", "save", **picked(draft))
     assert again["ok"] is False, again
     assert "already saved" in again["reason"]
     assert again["waiting_confirm"] is False
     assert again.get("card") is None
     assert load_pointer(seq)["current"] == "2"
-    fresh = essay_stage(seq, "2", "draft", "Purpose stays with the brief.")
+    fresh = essay_stage(seq, "2", "preview", "Purpose stays with the brief.")
     assert fresh["ok"] is True, fresh
     assert fresh["card"]["stage"] == "2"
     assert fresh["card"]["stage"] != "1"
@@ -246,7 +248,7 @@ def test_ac5_ac6_registration_once_and_page_field(workspace, monkeypatch, tmp_pa
     empty = _pack(seq, number=None)
     reasons = set()
     for stage in ("6", "7", "9"):
-        refused = essay_pack_render_word(seq, empty, "confirm", stage=stage)
+        refused = essay_pack_render_word(seq, empty, "save", stage=stage)
         assert refused["ok"] is False, refused
         assert refused["refused"] == "title-page"
         assert "registration number" in refused["reason"]
@@ -265,7 +267,7 @@ def test_ac5_ac6_registration_once_and_page_field(workspace, monkeypatch, tmp_pa
     assert sequence_registration(seq) is None
 
     supplied = _pack(seq, number=NUMBER)
-    preview = essay_pack_render_word(seq, supplied, "draft", stage="6")
+    preview = essay_pack_render_word(seq, supplied, "preview", stage="6")
     assert preview.get("refused") != "title-page"
     assert sequence_registration(seq) == NUMBER
 

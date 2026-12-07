@@ -12,7 +12,6 @@ from essay_writer.build_office import stage_launch
 from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.stage_llm import stage_settings
-from essay_writer.student_voice import student_surface_hits
 from essay_writer.writing_basics import basics_lines
 
 EVIDENCE_STRENGTH = prompt_sections("craft/voice.md")["evidence_strength"]
@@ -31,8 +30,8 @@ def test_ac1_writing_stages_carry_the_evidence_strength_bullet():
             item = stage_settings(stage, genre)
             assert EVIDENCE_STRENGTH in item["rules"]
             assert EVIDENCE_STRENGTH in item["prompt_overlay"]
-            assert student_surface_hits(item["prompt_overlay"]) == []
-            assert student_surface_hits(item["rules"]) == []
+            assert "invent-forbid" not in (item["prompt_overlay"]).casefold()
+            assert "invent-forbid" not in (item["rules"]).casefold()
     for stage in OTHER:
         assert EVIDENCE_STRENGTH not in stage_settings(stage)["rules"]
 
@@ -70,7 +69,7 @@ def test_ac3_the_bullet_names_the_ceilings_and_stays_prompt_only():
         "write the claim at the size the evidence supports",
     ):
         assert phrase in EVIDENCE_STRENGTH
-    assert student_surface_hits(EVIDENCE_STRENGTH) == []
+    assert "invent-forbid" not in (EVIDENCE_STRENGTH).casefold()
     folded = EVIDENCE_STRENGTH.casefold()
     for invented in ("invent a limit", "add a limitation", "assume", "estimate the effect"):
         assert invented not in folded

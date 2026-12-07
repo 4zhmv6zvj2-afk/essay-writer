@@ -843,7 +843,7 @@ def test_quarantine_clearing_is_scoped_to_app_generated_deliverables(tmp_path, m
     )
     mac = tmp_path / "mac"
 
-    output = tmp_path / "Essay-writer" / "MOD1011AA" / "sequences" / "1" / "output"
+    output = tmp_path / "Essay-writer" / "MOD1011AA" / "versions" / "1" / "output"
     output.mkdir(parents=True)
     generated = output / "annotation.docx"
     generated.write_bytes(b"generated")

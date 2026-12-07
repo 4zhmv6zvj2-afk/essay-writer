@@ -63,7 +63,7 @@ def test_ac1_confirm_is_a_clickable_card_and_typed_yes_saves(workspace):
     _brief()
     seq = open_sequence()
     look = _look(seq) + "\nThe corridor is the case."
-    draft = essay_stage(seq, "1", "draft", look)
+    draft = essay_stage(seq, "1", "preview", look)
     card = draft["card"]
     assert card["deliver"] == "chat"
     assert card["kind"] == "confirm"
@@ -77,7 +77,7 @@ def test_ac1_confirm_is_a_clickable_card_and_typed_yes_saves(workspace):
     assert draft["stored"] is False
     assert load_pointer(seq)["saved"] == []
 
-    typed = essay_stage(seq, "1", "confirm", "yes")
+    typed = essay_stage(seq, "1", "save", "yes")
     assert typed["ok"] is True, typed
     assert typed["stored"] is True
     assert load_pointer(seq)["saved"] == ["1"]
@@ -87,14 +87,14 @@ def test_ac1_confirm_is_a_clickable_card_and_typed_yes_saves(workspace):
     seq2 = open_sequence()
     # This sequence copies the one just saved. The parent's look is guidance.
     look2 = _look(seq2) + "\nThe firm needs a second reading of the corridor."
-    draft2 = essay_stage(seq2, "1", "draft", look2)
+    draft2 = essay_stage(seq2, "1", "preview", look2)
     refused = essay_stage(
         seq2,
         "1",
-        "confirm",
+        "save",
         look2,
         cardAction="yes",
-        cardDigest=draft2["digest"],
+        previewFingerprint=draft2["digest"],
     )
     assert refused["refused"] == "confirm-card"
     assert load_pointer(seq2)["saved"] == []
@@ -102,9 +102,9 @@ def test_ac1_confirm_is_a_clickable_card_and_typed_yes_saves(workspace):
     mismatch = essay_stage(
         seq2,
         "1",
-        "confirm",
-        cardAction="confirm",
-        cardDigest="not-the-card",
+        "save",
+        cardAction="save",
+        previewFingerprint="not-the-card",
     )
     assert mismatch["refused"] == "confirm-card"
     assert load_pointer(seq2)["saved"] == []
@@ -112,14 +112,14 @@ def test_ac1_confirm_is_a_clickable_card_and_typed_yes_saves(workspace):
     held = essay_stage(
         seq2,
         "1",
-        "confirm",
+        "save",
         cardAction="not_yet",
-        cardDigest=draft2["digest"],
+        previewFingerprint=draft2["digest"],
     )
     assert held["refused"] == "confirm-card"
     assert load_pointer(seq2)["saved"] == []
 
-    saved = essay_stage(seq2, "1", "confirm", cardAction="confirm", cardDigest=draft2["digest"])
+    saved = essay_stage(seq2, "1", "save", cardAction="save", previewFingerprint=draft2["digest"])
     assert saved["stored"] is True, saved
     assert saved["current"] == "2"
     assert saved.get("card") is None
@@ -153,7 +153,7 @@ def test_ac2_rest_of_basics_walk_before_confirm(workspace):
         if stage == "5":
             break
         draft = essay_stage(
-            seq, stage, "draft", look + f"\nThis sentence belongs to stage {stage}."
+            seq, stage, "preview", look + f"\nThis sentence belongs to stage {stage}."
         )
         assert draft["ok"] is True, draft
         assert draft["basics_pass"] == lines
@@ -170,14 +170,14 @@ def test_ac2_rest_of_basics_walk_before_confirm(workspace):
             assert bullet not in "\n".join(draft["basics_pass"])
         assert "Walk this Basics checklist" not in speech
         typed = essay_stage(
-            seq, stage, "confirm", "yes", cardAction="yes", cardDigest=draft["digest"]
+            seq, stage, "save", "yes", cardAction="yes", previewFingerprint=draft["digest"]
         )
         assert typed["refused"] == "confirm-card"
         assert stage not in load_pointer(seq)["saved"]
         assert "Status: draft" in _tracking(seq, stage)
         if stage == "4a":
             plant_gathered_source(seq)
-        saved = essay_stage(seq, stage, "confirm", **picked(draft))
+        saved = essay_stage(seq, stage, "save", **picked(draft))
         assert saved["stored"] is True, saved
         final = _tracking(seq, stage)
         _rules, heading, final_body = final.partition("## Final look")
@@ -187,7 +187,7 @@ def test_ac2_rest_of_basics_walk_before_confirm(workspace):
             assert bullet in _rules
             assert bullet not in _student_speech(saved)
 
-    quiet = essay_stage(seq, "5", "draft", look)
+    quiet = essay_stage(seq, "5", "preview", look)
     assert quiet["stored"] is True, quiet
     assert quiet["quiet"] is True
     assert quiet["checklist_in_chat"] is False
@@ -232,7 +232,7 @@ def test_ac3_build_covered_shared_confirm_handlers(workspace):
     arguments = {
         "essay_id": seq,
         "stage": "1",
-        "confirmPhase": "draft",
+        "step": "preview",
         "look": look,
     }
     spoken = front_office_call("essay.stage", arguments)
@@ -245,10 +245,10 @@ def test_ac3_build_covered_shared_confirm_handlers(workspace):
         {
             "essay_id": seq,
             "stage": "1",
-            "confirmPhase": "confirm",
+            "step": "save",
             "look": "ok",
             "cardAction": "ok",
-            "cardDigest": spoken["digest"],
+            "previewFingerprint": spoken["digest"],
         },
     )
     assert refused["refused"] == "confirm-card"
@@ -258,9 +258,9 @@ def test_ac3_build_covered_shared_confirm_handlers(workspace):
         {
             "essay_id": seq,
             "stage": "1",
-            "confirmPhase": "confirm",
-            "cardAction": "confirm",
-            "cardDigest": spoken["digest"],
+            "step": "save",
+            "cardAction": "save",
+            "previewFingerprint": spoken["digest"],
         },
     )
     assert saved["stored"] is True, saved

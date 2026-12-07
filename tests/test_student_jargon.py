@@ -6,9 +6,9 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-from essay_writer import harvard_4a
+from essay_writer import confirm, doors, harvard_4a, server, student_voice
 from essay_writer.stage_run import essay_stage
-from essay_writer.student_voice import STUDENT_SURFACE_BANS, say, student_surface_hits
+from essay_writer.student_voice import say
 
 REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "src" / "essay_writer"
@@ -75,20 +75,55 @@ def test_spoken_literals_drop_builder_jargon() -> None:
 
 def test_ordinary_words_and_plain_sentences_are_not_refused_as_house_jargon(workspace) -> None:
     """Ordinary words in student notes and plain prose checks are not refused as jargon."""
-    ordinary = ("tip", "smoke", "door", "house", "pack", "shelf", "seat")
-    ban_names = {name for _pattern, name in STUDENT_SURFACE_BANS}
-    assert ban_names.isdisjoint(ordinary)
-    assert student_surface_hits("A tip on smoke by the door of the house pack shelf seat.") == []
+    assert not hasattr(student_voice, "student_surface_hits")
+    assert not hasattr(student_voice, "STUDENT_SURFACE_BANS")
+    assert not hasattr(harvard_4a, "note_ban_words")
+
+    expected_tools = {
+        "essay.search",
+        "essay.copy.save",
+        "essay.copy.open",
+        "essay.files",
+        "essay.files.sort",
+        "essay.download.remaining",
+        "essay.version.new",
+        "essay.draft.validate",
+        "essay.draft.restore",
+        "essay.draft.render_word",
+    }
+    prefix = "essay."
+    legacy_tools = {
+        prefix + suffix
+        for suffix in (
+            "dig",
+            "shelf.put",
+            "shelf.get",
+            "originals",
+            "unassigned.collect",
+            "download.leftovers",
+            "sequence.new",
+            "pack.validate",
+            "pack.restore",
+            "pack.render_word",
+        )
+    }
+    door_tools = {door["tool"] for door in doors.DOORS}
+    assert expected_tools <= set(server.HANDLERS)
+    assert expected_tools <= door_tools
+    assert legacy_tools.isdisjoint(server.HANDLERS)
+    assert legacy_tools.isdisjoint(door_tools)
+
+    assert confirm.phase_refusal("preview") is None
+    assert confirm.phase_refusal("save") is None
+    assert (confirm.phase_refusal("draft") or {}).get("refused") == "preview"
+    assert (confirm.phase_refusal("confirm") or {}).get("refused") == "preview"
 
     seq = open_sequence()
     note_reply = essay_stage(
-        seq, "1", "draft", "A tip on smoke by the door of the house pack shelf seat."
+        seq, "1", "preview", "A tip on smoke by the door of the house pack shelf seat."
     )
     assert note_reply["ok"] is True
     assert note_reply.get("refused") != "house-jargon"
-
-    stage_reply = essay_stage(seq, "1", "draft", "Confirm the pack before EQR.")
-    assert stage_reply.get("refused") != "house-jargon"
 
     row = {"author": "Smith, A.", "year": "2020"}
     gathered = "The strait carries a steady share of corridor flows."
@@ -97,21 +132,15 @@ def test_ordinary_words_and_plain_sentences_are_not_refused_as_house_jargon(work
             "src-1 annotation",
             row,
             gathered,
-            "Dig into the Confirm note from the front office and mid-office.",
+            "Dig into invent-forbid, EQR, Grok Build, Confirm, front office, and mid-office.",
         )
         == []
     )
     quote_issues = harvard_4a.prose_issues(
         "src-1 annotation", row, gathered, 'The paper claims "not in the file".'
     )
-    assert any(item["code"] == "invent-forbid" for item in quote_issues)
-    token_issues = harvard_4a.prose_issues(
-        "src-1 annotation", row, gathered, "Note mentions invent-forbid."
-    )
-    assert any(item["code"] == "house-jargon" for item in token_issues)
+    assert any(item["code"] == "not-in-sources" for item in quote_issues)
 
-    refusals_doc = (REPO / "docs" / "refusals.md").read_text(encoding="utf-8")
-    assert not any(
-        line.startswith("| house-jargon |") and "stage_run.py" in line
-        for line in refusals_doc.splitlines()
-    )
+    arch = (REPO / "ARCHITECTURE.md").read_text(encoding="utf-8")
+    assert "## Words used here" not in arch
+    assert not (REPO / "docs" / "GLOSSARY.md").exists()

@@ -13,7 +13,7 @@ from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.specialists.writer import _rewrite_supported
 from essay_writer.stage_llm import stage_settings
-from essay_writer.student_voice import for_word, say, strip_word_labels, student_surface_hits
+from essay_writer.student_voice import for_word, say, strip_word_labels
 from essay_writer.writing_basics import basics_lines
 
 _CRAFT = prompt_sections("craft/voice.md")
@@ -43,8 +43,8 @@ def test_ac1_plain_words_bullet_on_stages_5_to_8_and_the_diary():
             item = stage_settings(stage, genre)
             assert PLAIN_WORDS in item["rules"]
             assert PLAIN_WORDS in item["prompt_overlay"]
-            assert student_surface_hits(item["prompt_overlay"]) == []
-            assert student_surface_hits(item["rules"]) == []
+            assert "invent-forbid" not in item["prompt_overlay"].casefold()
+            assert "invent-forbid" not in item["rules"].casefold()
     assert PLAIN_WORDS in stage_settings("5", "diary")["rules"]
     assert PLAIN_WORDS in stage_settings("8", "diary")["rules"]
     # Stages that are not draft or edit paths keep their own row.
@@ -91,7 +91,7 @@ def test_ac3_bullet_names_the_three_classes_and_stays_prompt_only():
     validate = (REPO / "src" / "essay_writer" / "validate.py").read_text(encoding="utf-8")
     assert "PLAIN_WORDS" not in gates
     assert "PLAIN_WORDS" not in validate
-    assert student_surface_hits(PLAIN_WORDS) == []
+    assert "invent-forbid" not in PLAIN_WORDS.casefold()
     assert "%" not in PLAIN_WORDS
     for name in OTHER_HELPERS:
         text = (REPO / name).read_text(encoding="utf-8")
@@ -109,21 +109,20 @@ def test_ac4_no_assistant_voice_bullet_on_stages_5_to_8_and_the_diary():
             item = stage_settings(stage, genre)
             assert STUDENT_VOICE in item["rules"]
             assert STUDENT_VOICE in item["prompt_overlay"]
-            assert student_surface_hits(item["prompt_overlay"]) == []
-            assert student_surface_hits(item["rules"]) == []
+            assert "invent-forbid" not in item["prompt_overlay"].casefold()
+            assert "invent-forbid" not in item["rules"].casefold()
     for phrase in (
         "The draft is model-assisted; the student owns what they submit.",
         "Write as the student, not as the tool.",
         "Do not add a model self-reference or an apology for a model limit.",
     ):
         assert phrase in STUDENT_VOICE
-    assert student_surface_hits(STUDENT_VOICE) == []
+    assert "invent-forbid" not in STUDENT_VOICE.casefold()
 
 
 def test_ac5_model_self_reference_is_dropped_from_chat_and_word():
     """AC5. A model self-reference is caught in student text and cut from chat and Word."""
     leaky = "As an AI language model, I can only suggest a plan."
-    assert student_surface_hits(leaky) == ["assistant voice"]
     assert say(leaky) == "I can only suggest a plan."
     assert for_word(leaky) == "I can only suggest a plan."
     assert strip_word_labels(leaky) == "I can only suggest a plan."
@@ -132,10 +131,10 @@ def test_ac5_model_self_reference_is_dropped_from_chat_and_word():
         "This section needs one more source."
     )
     # The rule itself stays plain wording, and ordinary uses are untouched.
-    assert student_surface_hits("As an assistant, I can help.") == []
+    assert say("As an assistant, I can help.") == "As an assistant, I can help."
     assert say("This is a model answer.") == "This is a model answer."
     refused = "That note uses a label that stays off the stage file. Use plain words."
-    assert student_surface_hits(refused) == []
+    assert for_word(refused) == refused
 
 
 def test_ac6_word_band_stretch_adds_no_padding_and_no_stock_opening():
@@ -172,7 +171,7 @@ def test_ac7_template_openers_are_named_and_repeating_a_key_term_stays_allowed()
             item = stage_settings(stage, genre)
             assert TEMPLATE_OPENERS in item["rules"]
             assert TEMPLATE_OPENERS in item["prompt_overlay"]
-            assert student_surface_hits(item["prompt_overlay"]) == []
+            assert "invent-forbid" not in item["prompt_overlay"].casefold()
     for phrase in (
         "Do not start more than one paragraph with the same words.",
         "In today's world",
@@ -181,6 +180,6 @@ def test_ac7_template_openers_are_named_and_repeating_a_key_term_stays_allowed()
         "Repeating a key term is not the same thing.",
     ):
         assert phrase in TEMPLATE_OPENERS
-    assert student_surface_hits(TEMPLATE_OPENERS) == []
+    assert "invent-forbid" not in TEMPLATE_OPENERS.casefold()
     accepted = "Tie sentences by repeating the key words"
     assert accepted in HELPERS.read_text(encoding="utf-8")

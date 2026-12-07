@@ -152,9 +152,11 @@ def _markdown_lines() -> list[str]:
 
 def _save_basics(seq: str) -> None:
     for stage in ("1", "2", "3"):
-        draft = essay_stage(seq, stage, "draft", f"{LOOK} This sentence belongs to stage {stage}.")
+        draft = essay_stage(
+            seq, stage, "preview", f"{LOOK} This sentence belongs to stage {stage}."
+        )
         assert draft["ok"] is True, (stage, draft)
-        saved = essay_stage(seq, stage, "confirm", LOOK, **picked(draft))
+        saved = essay_stage(seq, stage, "save", LOOK, **picked(draft))
         assert saved["stored"] is True, (stage, saved)
 
 
@@ -172,9 +174,13 @@ def test_ac1_stage10_word_references_match_markdown(workspace, monkeypatch, tmp_
     seq = open_sequence(MODULE)
     remember_registration(seq, NUMBER)
     source = _qin_source(annotation=GOOD)
-    essay_research_summary(seq, TOPIC, "draft", [source])
+    essay_research_summary(seq, TOPIC, "preview", [source])
     saved = essay_research_summary(
-        seq, TOPIC, "confirm", [source], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [source],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert saved["ok"] is True, saved
     pack = _diary_pack(seq, references_markdown=MARKDOWN)
@@ -201,9 +207,9 @@ def test_ac2_stage10_close_refuses_empty_or_unmatched_references(workspace, monk
         seq, _diary_pack(seq, body="A decision, with theory, on the practice the brief names.")
     )
 
-    draft = essay_stage(seq, "10", "draft", f"{LOOK} The final file is ready.")
+    draft = essay_stage(seq, "10", "preview", f"{LOOK} The final file is ready.")
     assert draft["ok"] is True, draft
-    refused = essay_stage(seq, "10", "confirm", LOOK, **picked(draft))
+    refused = essay_stage(seq, "10", "save", LOOK, **picked(draft))
     assert refused["ok"] is False, refused
     assert refused["refused"] == "empty-references"
     assert refused.get("closed") is False
@@ -228,9 +234,9 @@ def test_ac2_stage10_close_refuses_empty_or_unmatched_references(workspace, monk
             body="One decision used [@S9] as evidence for this diary.",
         ),
     )
-    other_draft = essay_stage(other, "10", "draft", LOOK)
+    other_draft = essay_stage(other, "10", "preview", LOOK)
     assert other_draft["ok"] is True, other_draft
-    mismatched = essay_stage(other, "10", "confirm", LOOK, **picked(other_draft))
+    mismatched = essay_stage(other, "10", "save", LOOK, **picked(other_draft))
     assert mismatched["ok"] is False, mismatched
     assert mismatched["refused"] == "references-cites"
     assert mismatched.get("closed") is False
@@ -251,23 +257,23 @@ def test_ac3_stage4a_confirm_rejects_surname_stub_and_empty_body(workspace, monk
     seq = open_sequence(MODULE)
     _save_basics(seq)
     _plant_research(seq, _qin_source(annotation="Qin."))
-    draft = essay_stage(seq, "4a", "draft", LOOK)
+    draft = essay_stage(seq, "4a", "preview", LOOK)
     assert draft["ok"] is True, draft
-    refused = essay_stage(seq, "4a", "confirm", LOOK, **picked(draft))
+    refused = essay_stage(seq, "4a", "save", LOOK, **picked(draft))
     assert refused["ok"] is False, refused
     assert refused["refused"] == "annotation-prose"
     assert "surname" in str(refused.get("reason") or "").casefold()
     assert load_pointer(seq)["current"] == "4a"
     number = seq.rsplit("-", 1)[-1]
     annotation = (
-        workspace / "Essay-writer" / MODULE / "sequences" / number / "output" / "annotation.docx"
+        workspace / "Essay-writer" / MODULE / "versions" / number / "output" / "annotation.docx"
     )
     assert not annotation.exists()
 
     _plant_research(seq, _qin_source(annotation=""))
-    empty_draft = essay_stage(seq, "4a", "draft", LOOK)
+    empty_draft = essay_stage(seq, "4a", "preview", LOOK)
     assert empty_draft["ok"] is True, empty_draft
-    empty = essay_stage(seq, "4a", "confirm", LOOK, **picked(empty_draft))
+    empty = essay_stage(seq, "4a", "save", LOOK, **picked(empty_draft))
     assert empty["ok"] is False, empty
     assert empty["refused"] == "annotation-prose"
     assert "no sentences" in str(empty.get("reason") or "").casefold()
@@ -291,20 +297,20 @@ def test_ac4_basics_4a_confirm_stage10_word_journey(workspace, monkeypatch, tmp_
     remember_registration(seq, NUMBER)
     _save_basics(seq)
     _plant_research(seq, _qin_source(annotation="Qin."))
-    stub_draft = essay_stage(seq, "4a", "draft", LOOK)
-    stub = essay_stage(seq, "4a", "confirm", LOOK, **picked(stub_draft))
+    stub_draft = essay_stage(seq, "4a", "preview", LOOK)
+    stub = essay_stage(seq, "4a", "save", LOOK, **picked(stub_draft))
     assert stub["ok"] is False, stub
     assert stub["refused"] == "annotation-prose"
     assert load_pointer(seq)["current"] == "4a"
 
     _plant_research(seq, _qin_source(annotation=GOOD))
-    good_draft = essay_stage(seq, "4a", "draft", LOOK)
-    good = essay_stage(seq, "4a", "confirm", LOOK, **picked(good_draft))
+    good_draft = essay_stage(seq, "4a", "preview", LOOK)
+    good = essay_stage(seq, "4a", "save", LOOK, **picked(good_draft))
     assert good["ok"] is True, good
     assert good["stored"] is True, good
     number = seq.rsplit("-", 1)[-1]
     annotation = (
-        workspace / "Essay-writer" / MODULE / "sequences" / number / "output" / "annotation.docx"
+        workspace / "Essay-writer" / MODULE / "versions" / number / "output" / "annotation.docx"
     )
     assert annotation.is_file()
     note = "\n".join(paragraph.text for paragraph in Document(str(annotation)).paragraphs)
@@ -313,9 +319,9 @@ def test_ac4_basics_4a_confirm_stage10_word_journey(workspace, monkeypatch, tmp_
     _park_stage10(seq)
     _plant_stage10_pack(seq, _diary_pack(seq, references_markdown=MARKDOWN))
     plant_reviewed_word(seq)
-    draft = essay_stage(seq, "10", "draft", f"{LOOK} The final file is ready.")
+    draft = essay_stage(seq, "10", "preview", f"{LOOK} The final file is ready.")
     assert draft["ok"] is True, draft
-    saved = essay_stage(seq, "10", "confirm", LOOK, **picked(draft))
+    saved = essay_stage(seq, "10", "save", LOOK, **picked(draft))
     assert saved["ok"] is True, saved
     assert saved.get("stored") is True, saved
     assert saved.get("closed") is True, saved

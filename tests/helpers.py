@@ -100,7 +100,7 @@ def plant_gathered_source(seq: str) -> None:
 
 def picked(draft: dict) -> dict:
     """Arguments that pick the Confirm card on this stage draft."""
-    return {"cardAction": "confirm", "cardDigest": draft.get("digest")}
+    return {"cardAction": "save", "previewFingerprint": draft.get("digest")}
 
 
 SAMPLE_REFERENCE_LINE = (
@@ -110,13 +110,13 @@ SAMPLE_REFERENCE_LINE = (
 
 
 def card_digest_for(seq: str, tool: str) -> str | None:
-    """The cardDigest the last draft for this door returned. None when none waits."""
+    """The previewFingerprint the last preview for this tool returned. None when none waits."""
     from essay_writer.confirm import latest_draft
 
     record = latest_draft(seq, tool)
     if not isinstance(record, dict):
         return None
-    value = record.get("cardDigest")
+    value = record.get("previewFingerprint")
     return value if isinstance(value, str) else None
 
 
@@ -262,14 +262,14 @@ def plant_saved_draft(seq: str, look: str) -> None:
 
 
 def open_sequence(module=None) -> str:
-    """Draft and confirm sequence 1 (or the next id) and return its sequence id."""
+    """Preview and save sequence 1 (or the next id) and return its sequence id."""
     from essay_writer.projects import essay_sequence_new
 
     module = ESSAY if module is None else module
-    draft = essay_sequence_new(module, "draft")
+    draft = essay_sequence_new(module, "preview")
     if draft.get("ok") is not True:
         raise AssertionError(draft)
-    opened = essay_sequence_new(module, "confirm")
+    opened = essay_sequence_new(module, "save")
     if opened.get("ok") is not True:
         raise AssertionError(opened)
     return opened["sequence_id"]

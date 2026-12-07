@@ -184,9 +184,9 @@ def test_essay_ref_ctl_a1_writer_checks_before_stage10_done(workspace, monkeypat
     seq = _open(workspace, monkeypatch, tmp_path)
     bad_word = _plant_word(seq, _pack(seq, references_markdown=BAD_LINE))
     before_bad = bad_word.read_bytes()
-    draft = essay_stage(seq, "10", "draft", LOOK)
+    draft = essay_stage(seq, "10", "preview", LOOK)
     assert draft["ok"] is True, draft
-    refused = essay_stage(seq, "10", "confirm", LOOK, **picked(draft))
+    refused = essay_stage(seq, "10", "save", LOOK, **picked(draft))
     assert refused["ok"] is False, refused
     assert refused["refused"] == "harvard-references"
     assert refused.get("closed") is not True
@@ -252,9 +252,9 @@ def test_essay_ref_ctl_a1_writer_checks_before_stage10_done(workspace, monkeypat
     assert "doi:10.1000/stake" in text
     assert "99-100" not in text
     assert any("Journal of Practice" in piece for piece in _italic_journals(written))
-    again = essay_stage(seq, "10", "draft", LOOK)
+    again = essay_stage(seq, "10", "preview", LOOK)
     assert again["ok"] is True, again
-    saved = essay_stage(seq, "10", "confirm", LOOK, **picked(again))
+    saved = essay_stage(seq, "10", "save", LOOK, **picked(again))
     assert saved["ok"] is True, saved
     assert saved.get("closed") is True
     assert load_pointer(seq)["closed"] is True
@@ -323,7 +323,7 @@ def test_essay_ref_ctl_a3_reviewer_reruns_and_writer_cannot_clear(workspace, mon
         seq,
         "9",
         "PASS",
-        "draft",
+        "preview",
         constitution="This is a report. How do chokepoints constrain the corridor?",
     )
     assert blocked["ok"] is False, blocked
@@ -333,7 +333,7 @@ def test_essay_ref_ctl_a3_reviewer_reruns_and_writer_cannot_clear(workspace, mon
     assert blocked.get("stored") is not True
     assert "Journal of Practice" in str(blocked.get("reason") or "")
     assert "eqr" not in load_state(seq)
-    writer = essay_review(seq, "9", "PASS", "confirm", seat="writer")
+    writer = essay_review(seq, "9", "PASS", "save", seat="writer")
     assert writer["ok"] is False
     assert writer["refused"] == "seat"
     assert writer["writer_clears_left"] == 0
@@ -348,7 +348,7 @@ def test_essay_ref_ctl_a3_reviewer_reruns_and_writer_cannot_clear(workspace, mon
         seq,
         "9",
         "PASS",
-        "draft",
+        "preview",
         constitution="This is a report. How do chokepoints constrain the corridor?",
     )
     assert draft["ok"] is True, draft
@@ -356,7 +356,7 @@ def test_essay_ref_ctl_a3_reviewer_reruns_and_writer_cannot_clear(workspace, mon
         seq,
         "9",
         "PASS",
-        "confirm",
+        "save",
         constitution="This is a report. How do chokepoints constrain the corridor?",
     )
     assert stored["stored"] is True, stored
@@ -368,7 +368,7 @@ def test_essay_ref_ctl_a3_reviewer_reruns_and_writer_cannot_clear(workspace, mon
     assert "compliance_misses(" in inspect.getsource(clear_reference_findings)
     assert "compliance_misses(" in inspect.getsource(writer_reference_block)
     after = json.dumps(load_state(seq).get("eqr"))
-    again = essay_review(seq, "9", "PASS", "confirm", seat="writer")
+    again = essay_review(seq, "9", "PASS", "save", seat="writer")
     assert again["stored"] is not True
     assert json.dumps(load_state(seq).get("eqr")) == after
 

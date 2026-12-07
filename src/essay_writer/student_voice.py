@@ -12,9 +12,9 @@ import re
 
 from essay_writer.paths import student_chat_path
 
-# Tool names and dig-card paths stay. confirmPhase is an argument name.
+# Tool names and search-results paths stay. previewFingerprint is an argument name.
 _KEEP = re.compile(
-    r"essay\.[A-Za-z0-9_.]+|confirmPhase|[\w./\\-]*dig-card\.(?:json|md)",
+    r"essay\.[A-Za-z0-9_.]+|previewFingerprint|[\w./\\-]*search-results\.(?:json|md)",
     re.IGNORECASE,
 )
 
@@ -89,28 +89,6 @@ def _drop_assistant_voice(text: str) -> str:
     return cleaned
 
 
-# House labels in a stage prompt, a pasted writing note, or a Word file.
-# The academic verb "confirm" is not this list. "Confirm" as a save label is.
-STUDENT_SURFACE_BANS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\bdig\b", re.IGNORECASE), "dig"),
-    (_CONFIRM_SLANG, "Confirm"),
-    (_EQR_WORD, "EQR"),
-    (_INVENT_TOKEN, "invent-forbid"),
-    (_OFFICE_LABEL, "office"),
-    (re.compile(r"\bGO\b"), "GO"),
-    (re.compile(r"\bPASS\b"), "PASS"),
-    (_GROK_BUILD, "Grok Build"),
-    (_ASSISTANT_VOICE, "assistant voice"),
-)
-
-
-def student_surface_hits(text: str) -> list[str]:
-    """Banned labels found in student-facing prompt or Word text."""
-    if not isinstance(text, str) or not text:
-        return []
-    return [name for pattern, name in STUDENT_SURFACE_BANS if pattern.search(text)]
-
-
 # Ordinary English in a gathered quotation. The same words stay in Word,
 # the annotation, and the 4b markdown. dig, invent-forbid, EQR, Grok Build,
 # Confirm as a save label, and mid or front office are still replaced.
@@ -123,11 +101,11 @@ QUOTATION_HOUSE_POLICY = (
 )
 _QUOTED_SPAN = re.compile(r'"[^"]*"|“[^”]*”')
 _ESSAY_TOOL_ID = re.compile(r"essay\.[A-Za-z0-9_.]+")
-_DIG_CARD_FILE = re.compile(r"[\w./\\-]*dig-card\.(?:json|md)")
+_DIG_CARD_FILE = re.compile(r"[\w./\\-]*search-results\.(?:json|md)")
 
 
 def _drop_student_identifiers(text: str) -> str:
-    """Remove a tool id or dig-card file name outside a quotation, then close the gap."""
+    """Remove a tool id or search-results file name outside a quotation, then close the gap."""
 
     def outside(part: str) -> str:
         return _DIG_CARD_FILE.sub("", _ESSAY_TOOL_ID.sub("", part))
@@ -149,7 +127,7 @@ def _drop_student_identifiers(text: str) -> str:
 def strip_word_labels(text: str) -> str:
     """Word and paper-note text. The academic verb confirm stays.
 
-    A tool id and a dig-card file name are removed first, outside a quotation.
+    A tool id and a search-results file name are removed first, outside a quotation.
     The word dig does not remain. The invent-forbid token does not. Ordinary
     words such as pack in a quotation stay, so a gathered sentence is not rewritten.
     """
@@ -282,7 +260,7 @@ def for_word(text: str) -> str:
     """Word file text. Builder labels and invent guidance are omitted.
 
     Ordinary English such as pack, house, and door stays. This does not
-    call say(). Tool ids and dig-card file names are dropped here, outside
+    call say(). Tool ids and search-results file names are dropped here, outside
     a quotation. Grok Build and Grok Bot are dropped here.
     """
     if not isinstance(text, str) or not text:

@@ -23,7 +23,7 @@ from essay_writer.paths import sequence_write_error, work_dir
 from essay_writer.state import guard_damaged_records, load_state
 from essay_writer.student_voice import say
 
-TOOL = "essay.download.leftovers"
+TOOL = "essay.download.remaining"
 
 
 def _http(value: object) -> str | None:
@@ -62,7 +62,7 @@ def leftover_addresses(essay_id: str) -> list[dict[str, str]]:
     for item in state.get("failures") or []:
         if isinstance(item, dict):
             add(item.get("url"), doi=item.get("doi"), title=item.get("title"))
-    card_path = work_dir(essay_id) / "dig-card.json"
+    card_path = work_dir(essay_id) / "search-results.json"
     card: dict[str, Any] = {}
     if card_path.is_file():
         try:
@@ -93,14 +93,14 @@ def leftover_addresses(essay_id: str) -> list[dict[str, str]]:
 
 
 @guard_damaged_records
-def essay_download_leftovers(essay_id: str, confirmPhase: str | None = None) -> dict[str, object]:
-    """Draft lists stored leftover addresses. Confirm fetches those addresses only."""
+def essay_download_leftovers(essay_id: str, step: str | None = None) -> dict[str, object]:
+    """Preview lists stored remaining addresses. Save fetches those addresses only."""
     from essay_writer.specialists.researcher import real_4a_bibliography
 
     id_error = sequence_write_error(essay_id)
     if id_error:
         return refuse("essay-id", id_error)
-    phase = phase_refusal(confirmPhase)
+    phase = phase_refusal(step)
     if phase:
         return phase
     blocked = guard_write_door(work_dir(essay_id))
@@ -118,7 +118,7 @@ def essay_download_leftovers(essay_id: str, confirmPhase: str | None = None) -> 
     body: dict[str, Any] = {
         "ok": True,
         "essay_id": essay_id,
-        "confirmPhase": confirmPhase,
+        "step": step,
         "wrote": False,
         "stored": False,
         "leftovers": rows,
@@ -129,10 +129,10 @@ def essay_download_leftovers(essay_id: str, confirmPhase: str | None = None) -> 
         body["next"] = say(
             "No leftover free-alternative address is already stored. Nothing was fetched."
         )
-        if confirmPhase == CONFIRM:
+        if step == CONFIRM:
             body["ok"] = True
         return body
-    if confirmPhase == DRAFT:
+    if step == DRAFT:
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
         body["next"] = say(
             "These leftover free alternatives were already found. "
@@ -141,7 +141,7 @@ def essay_download_leftovers(essay_id: str, confirmPhase: str | None = None) -> 
         return body
     ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["confirmPhase"] = CONFIRM
+        ready["step"] = CONFIRM
         ready["wrote"] = False
         return ready
     from essay_writer.downloads import run_downloads

@@ -31,7 +31,7 @@ def _zip_xml(path) -> str:
 def _essay_output_path(workspace, essay_id: str, seq: str):
     number = sequence_number(seq) or 1
     return (
-        workspace / "Essay-writer" / essay_id / "sequences" / str(number) / "output" / f"{seq}.docx"
+        workspace / "Essay-writer" / essay_id / "versions" / str(number) / "output" / f"{seq}.docx"
     )
 
 
@@ -39,21 +39,21 @@ def _write_essay_docx(workspace, payload=None, essay_id=ESSAY, *, seq=None, setu
     if setup:
         write_upload(workspace, essay_id=essay_id)
         seq = open_sequence(essay_id)
-        essay_research_summary(seq, "chokepoints", "draft", [source(essay_id)])
+        essay_research_summary(seq, "chokepoints", "preview", [source(essay_id)])
         essay_research_summary(
             seq,
             "chokepoints",
-            "confirm",
+            "save",
             [source(essay_id)],
-            cardDigest=card_digest_for(seq, "essay.research.summary"),
+            previewFingerprint=card_digest_for(seq, "essay.research.summary"),
         )
     if seq is None:
         raise ValueError("seq is required when setup is false")
     body = payload or pack(essay_id, conclusion="open")
-    essay_pack_validate(seq, body, "draft")
-    essay_pack_validate(seq, body, "confirm")
-    essay_pack_render_word(seq, body, "draft")
-    written = essay_pack_render_word(seq, body, "confirm")
+    essay_pack_validate(seq, body, "preview")
+    essay_pack_validate(seq, body, "save")
+    essay_pack_render_word(seq, body, "preview")
+    written = essay_pack_render_word(seq, body, "save")
     path = _essay_output_path(workspace, essay_id, seq)
     return written, path, seq
 
@@ -157,6 +157,6 @@ def test_ac3_build_covered_shared_word_render_path():
     from essay_writer.specialists.writer import essay_pack_render_word as writer_export
     from essay_writer.word import essay_pack_render_word as word_impl
 
-    assert HANDLERS["essay.pack.render_word"] is writer_export
+    assert HANDLERS["essay.draft.render_word"] is writer_export
     assert writer_export is word_impl
-    assert TOOL == "essay.pack.render_word"
+    assert TOOL == "essay.draft.render_word"

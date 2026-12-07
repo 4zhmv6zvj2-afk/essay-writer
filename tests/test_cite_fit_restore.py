@@ -65,12 +65,12 @@ def _walk(seq: str, stop: str, *, stage3: str) -> None:
             return
         base = stage3 if stage == "3" else "Saved from the brief."
         look = f"{base} This sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, (stage, draft)
         if stage == "5":
             assert draft["stored"] is True, draft
             continue
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, (stage, saved)
 
 
@@ -112,11 +112,11 @@ def test_ac1_failed_swap_leaves_a_gap_and_snapshot_restore_does_not_put_it_back(
     state = load_state(seq)
     state["saved_pack"] = _beldad_pack(seq)
     save_state(seq, state)
-    refused = essay_stage(seq, "5", "draft", _cited("Beldad", "2019"))
+    refused = essay_stage(seq, "5", "preview", _cited("Beldad", "2019"))
     assert refused["ok"] is False, refused
     assert refused["refused"] == "author-year"
 
-    landed = essay_stage(seq, "5", "draft", f"{STUDENT.rstrip('.')} [@S1].")
+    landed = essay_stage(seq, "5", "preview", f"{STUDENT.rstrip('.')} [@S1].")
     assert landed["stored"] is True, landed
     snapshot = _newest_snapshot(seq)
 
@@ -125,7 +125,7 @@ def test_ac1_failed_swap_leaves_a_gap_and_snapshot_restore_does_not_put_it_back(
         {
             "essay_id": seq,
             "stage": "6",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": _cited("Beldad", "2019").replace(
                 "(Beldad, 2019)", "(Beldad, 2019; Yamoah, 2020)"
             ),
@@ -164,10 +164,10 @@ def test_ac1_failed_swap_leaves_a_gap_and_snapshot_restore_does_not_put_it_back(
     state = load_state(seq)
     state["saved_pack"] = None
     save_state(seq, state)
-    preview = essay_pack_restore(seq, snapshot, "draft")
+    preview = essay_pack_restore(seq, snapshot, "preview")
     assert preview["ok"] is True, preview
     assert preview["wrote"] is False
-    restored = essay_pack_restore(seq, snapshot, "confirm")
+    restored = essay_pack_restore(seq, snapshot, "save")
     assert restored["ok"] is True, restored
     assert restored["stored"] is True
     assert "Beldad" in repr(load_state(seq).get("saved_pack"))
@@ -185,11 +185,11 @@ def test_ac2_a_still_carried_cite_does_not_clear_the_withhold(workspace):
     seq = open_sequence()
     _plant(seq)
     _walk(seq, "5", stage3=f"Use Beldad. {STUDENT}")
-    refused = essay_stage(seq, "5", "draft", _cited("Beldad", "2019"))
+    refused = essay_stage(seq, "5", "preview", _cited("Beldad", "2019"))
     assert refused["ok"] is False, refused
     assert refused["refused"] == "author-year"
 
-    landed = essay_stage(seq, "5", "draft", f"{STUDENT.rstrip('.')} [@S1].")
+    landed = essay_stage(seq, "5", "preview", f"{STUDENT.rstrip('.')} [@S1].")
     assert landed["stored"] is True, landed
     assert "[@S1]" in (_note_look(seq, "5") or "")
 
@@ -198,7 +198,7 @@ def test_ac2_a_still_carried_cite_does_not_clear_the_withhold(workspace):
         {
             "essay_id": seq,
             "stage": "6",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": _cited("Beldad", "2019"),
             "answers": "Do not use Beldad.",
         },
@@ -294,13 +294,13 @@ def test_ac4_restore_preview_writes_nothing_and_keeps_the_reject(workspace):
     state = load_state(seq)
     state["saved_pack"] = _beldad_pack(seq)
     save_state(seq, state)
-    landed = essay_stage(seq, "5", "draft", f"{STUDENT.rstrip('.')} [@S1].")
+    landed = essay_stage(seq, "5", "preview", f"{STUDENT.rstrip('.')} [@S1].")
     assert landed["stored"] is True, landed
     snapshot = _newest_snapshot(seq)
     apply_body_cites(seq, "6", _cited("Beldad", "2019"), answers="drop Beldad")
     assert "beldad" in load_record(seq)["rejected"]
     before = load_record(seq)
-    preview = essay_pack_restore(seq, snapshot, "draft")
+    preview = essay_pack_restore(seq, snapshot, "preview")
     assert preview["ok"] is True, preview
     assert preview["wrote"] is False
     assert preview["stored"] is False

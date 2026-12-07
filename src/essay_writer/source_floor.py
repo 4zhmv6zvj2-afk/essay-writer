@@ -361,7 +361,7 @@ def load_gather(essay_id: str) -> dict[str, Any] | None:
     """The gather record on the saved source card. None when the card has none."""
     from essay_writer.paths import work_dir
 
-    path = work_dir(essay_id) / "dig-card.json"
+    path = work_dir(essay_id) / "search-results.json"
     if not path.is_file():
         return None
     try:

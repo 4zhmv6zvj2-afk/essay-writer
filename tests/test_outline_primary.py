@@ -111,12 +111,12 @@ def _walk(seq: str, stop: str, *, stage3: str) -> None:
             return
         base = stage3 if stage == "3" else "Saved from the brief."
         look = f"{base} This sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, (stage, draft)
         if stage == "5":
             assert draft["stored"] is True, draft
             continue
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, (stage, saved)
 
 
@@ -152,7 +152,7 @@ def test_ac1_a_student_outline_is_read_as_the_plan(workspace):
 
     _plant(seq)
     _walk(seq, "3", stage3=f"Use Beldad. {STUDENT}")
-    draft = essay_stage(seq, "3", "draft", f"Use Beldad. {STUDENT}")
+    draft = essay_stage(seq, "3", "preview", f"Use Beldad. {STUDENT}")
     assert draft["ok"] is True, draft
     assert draft["student_outline"]["headings"][0] == "Introduction"
     assert "Your outline is the plan" in draft["student_outline_line"]
@@ -232,11 +232,11 @@ def test_ac4_only_short_claim_fit_cites_and_no_outline_keeps_the_old_path(worksp
     seq = open_sequence()
     _plant(seq)
     _walk(seq, "5", stage3=f"Use Beldad. {STUDENT}")
-    refused = essay_stage(seq, "5", "draft", _cited("Beldad", "2019"))
+    refused = essay_stage(seq, "5", "preview", _cited("Beldad", "2019"))
     assert refused["ok"] is False, refused
     assert refused["refused"] == "author-year"
 
-    landed = essay_stage(seq, "5", "draft", f"{STUDENT.rstrip('.')} [@S1].")
+    landed = essay_stage(seq, "5", "preview", f"{STUDENT.rstrip('.')} [@S1].")
     assert landed["stored"] is True, landed
     mini_review = (
         f"{STUDENT.rstrip('.')} [@S1]. "
@@ -251,7 +251,7 @@ def test_ac4_only_short_claim_fit_cites_and_no_outline_keeps_the_old_path(worksp
         {
             "essay_id": seq,
             "stage": "6",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": mini_review,
         },
     )
@@ -266,7 +266,7 @@ def test_ac4_only_short_claim_fit_cites_and_no_outline_keeps_the_old_path(worksp
         {
             "essay_id": seq,
             "stage": "6",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": mini_review,
         },
     )

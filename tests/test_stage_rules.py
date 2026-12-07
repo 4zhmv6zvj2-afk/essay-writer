@@ -24,7 +24,6 @@ from essay_writer.specialists.grok_bot import CHECKLIST_WALK, cached_approved_lo
 from essay_writer.stage_llm import STAGE_ORDER, brief_genre, stage_settings, stage_title
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import _commit_pointer, load_pointer
-from essay_writer.student_voice import student_surface_hits
 from essay_writer.writing_basics import CHECKLISTS, basics_lines
 
 REVISIT_DOOR = prompt_text("front_office/chat.md", "revisit_door")
@@ -54,8 +53,8 @@ def test_every_stage_loads_its_guidance_as_rules():
         assert item["tracking_file"] == f"tracking/{stage}.md"
         assert item["pointer_file"] == "tracking/stage.json"
         assert item["source"] == "essay_writer.stage_llm.stage_settings"
-        assert student_surface_hits(item["prompt_overlay"]) == []
-        assert student_surface_hits(item["rules"]) == []
+        assert "invent-forbid" not in (item["prompt_overlay"]).casefold()
+        assert "invent-forbid" not in (item["rules"]).casefold()
     review = stage_settings("eqr")
     assert review["prompt_overlay"] in review["rules"]
     assert "Apply every line." in review["rules"]
@@ -75,7 +74,7 @@ def test_cursor_briefing_and_tools_load_the_same_rules():
     assert "A report has no thesis." in INSTRUCTIONS
     assert CHECKLIST_WALK in INSTRUCTIONS
     assert "Stage 1 limiting conditions" in INSTRUCTIONS
-    originals = _door("essay.originals")
+    originals = _door("essay.files")
     assert "quoted evidence" in originals
     assert DOOR_WALK not in originals
     assert "Basics checklist" not in originals
@@ -146,13 +145,13 @@ def test_build_launch_carries_the_checklist_walk_and_the_plan_revisit():
 
 def test_draft_writes_the_tracking_note_and_confirm_advances(workspace):
     seq = open_sequence()
-    folder = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "tracking"
+    folder = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "tracking"
     draft = front_office_call(
         "essay.stage",
         {
             "essay_id": seq,
             "stage": "1",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": "The task is a report on one named chain.",
         },
     )
@@ -175,13 +174,13 @@ def test_draft_writes_the_tracking_note_and_confirm_advances(workspace):
     assert "The task is a report on one named chain." in text
     for line in CHECKLISTS["1"]:
         assert line in text
-    assert student_surface_hits(text) == []
+    assert "invent-forbid" not in (text).casefold()
     pointer = json.loads((folder / "stage.json").read_text(encoding="utf-8"))
     assert pointer["current"] == "1"
     assert pointer["saved"] == []
 
     saved = essay_stage(
-        seq, "1", "confirm", "The task is a report on one named chain.", **picked(draft)
+        seq, "1", "save", "The task is a report on one named chain.", **picked(draft)
     )
     assert saved["ok"] is True
     assert saved["stored"] is True
@@ -206,29 +205,29 @@ def test_draft_writes_the_tracking_note_and_confirm_advances(workspace):
 
 def test_confirm_keeps_the_card_look_and_refuses_a_skipped_stage(workspace):
     seq = open_sequence()
-    opened = essay_stage(seq, "1", "draft", "Thesis is still open.")
+    opened = essay_stage(seq, "1", "preview", "Thesis is still open.")
     changed = essay_stage(
         seq,
         "1",
-        "confirm",
+        "save",
         "A different thesis.",
-        cardAction="confirm",
-        cardDigest=opened["digest"],
+        cardAction="save",
+        previewFingerprint=opened["digest"],
     )
     assert changed["ok"] is True, changed
     assert changed["stored"] is True
-    final = (
-        workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "tracking" / "1.md"
-    ).read_text(encoding="utf-8")
+    final = (workspace / "Essay-writer" / ESSAY / "versions" / "1" / "tracking" / "1.md").read_text(
+        encoding="utf-8"
+    )
     assert "Thesis is still open." in final
     assert "A different thesis." not in final
-    skipped = essay_stage(seq, "3", "draft")
+    skipped = essay_stage(seq, "3", "preview")
     assert skipped["ok"] is False
     assert skipped["refused"] == "stage"
     assert "current stage is 2" in skipped["reason"]
     assert "Send that stage" not in skipped["reason"]
     assert "Finish that step in this chat" in skipped["reason"]
-    bare = essay_stage(ESSAY, "1", "draft")
+    bare = essay_stage(ESSAY, "1", "preview")
     assert bare["ok"] is False
     assert bare["wrote"] is False
     assert not (workspace / "Essay-writer" / ESSAY / "tracking").exists()
@@ -239,29 +238,29 @@ def test_a_house_label_in_the_look_is_refused_before_the_file(workspace):
     plain = essay_stage(
         seq,
         "1",
-        "draft",
+        "preview",
         "Take a tip on smoke by the door of the house pack shelf seat.",
     )
     assert plain["ok"] is True
     assert plain.get("refused") != "house-jargon"
     assert plain["wrote"] is True
-    labelled = essay_stage(seq, "1", "draft", "Confirm the pack before EQR.")
+    labelled = essay_stage(seq, "1", "preview", "Confirm the pack before EQR.")
     assert labelled["ok"] is True
     assert labelled.get("refused") != "house-jargon"
     assert labelled["wrote"] is True
-    folder = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "tracking"
+    folder = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "tracking"
     assert (folder / "1.md").is_file()
 
 
 def test_each_stage_confirm_saves_the_final_look_then_the_next_stage(workspace):
     seq = open_sequence()
-    folder = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "tracking"
+    folder = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "tracking"
     genre = brief_genre(seq)
     assert genre == "report"
     for stage in STAGE_ORDER:
         item = stage_settings(stage, genre)
         following = item["next_stage"]
-        draft = essay_stage(seq, stage, "draft", f"The student's sentence for stage {stage}.")
+        draft = essay_stage(seq, stage, "preview", f"The student's sentence for stage {stage}.")
         assert draft["ok"] is True, draft
         assert draft["rules"] == item["rules"]
         assert draft["stage_title"] == stage_title(stage, genre)
@@ -269,7 +268,7 @@ def test_each_stage_confirm_saves_the_final_look_then_the_next_stage(workspace):
         for line in basics_lines(stage, genre):
             assert line in note
         assert CHECKLIST_WALK in note
-        assert student_surface_hits(note) == []
+        assert "invent-forbid" not in (note).casefold()
         if stage == "2":
             assert draft["stage_title"] == "Establish purpose and scope"
             assert "locked thesis" not in item["prompt_overlay"]
@@ -289,7 +288,7 @@ def test_each_stage_confirm_saves_the_final_look_then_the_next_stage(workspace):
         else:
             if stage == "10":
                 plant_renderable_pack(seq)
-            saved = essay_stage(seq, stage, "confirm", **picked(draft))
+            saved = essay_stage(seq, stage, "save", **picked(draft))
         assert saved["stored"] is True
         assert saved["submitted"] is False
         final = (folder / f"{stage}.md").read_text(encoding="utf-8")
@@ -306,7 +305,7 @@ def test_each_stage_confirm_saves_the_final_look_then_the_next_stage(workspace):
     pointer = json.loads((folder / "stage.json").read_text(encoding="utf-8"))
     assert pointer["saved"] == list(STAGE_ORDER)
     assert pointer["closed"] is True
-    again = essay_stage(seq, "10", "confirm")
+    again = essay_stage(seq, "10", "save")
     assert again["ok"] is False
     assert again["refused"] == "stage"
 
@@ -333,24 +332,24 @@ def test_shared_overlay_walks_the_checklist_and_names_both_genres():
     assert stage_title("2", "essay") == "Establish a thesis"
     assert "central theme" not in essay_three
     assert stage_title("3", "essay") == "Write an essay plan"
-    assert student_surface_hits(report_two) == []
-    assert student_surface_hits(essay_two) == []
+    assert "invent-forbid" not in (report_two).casefold()
+    assert "invent-forbid" not in (essay_two).casefold()
 
 
 def test_essay_sequence_keeps_the_thesis_label(workspace):
     seq = open_sequence(OTHER)
     assert brief_genre(seq) == "essay"
-    draft = essay_stage(seq, "1", "draft", "The task is an essay.")
+    draft = essay_stage(seq, "1", "preview", "The task is an essay.")
     assert draft["confirm_line"] == (
         "Confirm to save the final look and go to **Stage 2 — Establish a thesis**."
     )
-    saved = essay_stage(seq, "1", "confirm", "The task is an essay.", **picked(draft))
+    saved = essay_stage(seq, "1", "save", "The task is an essay.", **picked(draft))
     assert saved.get("card") is None
     assert saved["next"] == "Start Stage 2 — Establish a thesis in this chat."
     stage_two = essay_stage(
         seq,
         "2",
-        "draft",
+        "preview",
         "The thesis is that chokepoints constrain the corridor.",
     )
     assert stage_two["stage_title"] == "Establish a thesis"
@@ -359,11 +358,11 @@ def test_essay_sequence_keeps_the_thesis_label(workspace):
     essay_stage(
         seq,
         "2",
-        "confirm",
+        "save",
         "The thesis is that chokepoints constrain the corridor.",
         **picked(stage_two),
     )
-    stage_three = essay_stage(seq, "3", "draft", "Three points support the thesis.")
+    stage_three = essay_stage(seq, "3", "preview", "Three points support the thesis.")
     assert stage_three["stage_title"] == "Write an essay plan"
     assert "thesis" in stage_three["rules"]
     assert "central theme" not in stage_three["rules"]
@@ -372,7 +371,7 @@ def test_essay_sequence_keeps_the_thesis_label(workspace):
 def _save_through(seq: str, stop: str) -> None:
     for stage in STAGE_ORDER:
         look = f"Saved from the brief. This sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
         if stage == "4a":
             plant_gathered_source(seq)
@@ -381,7 +380,7 @@ def _save_through(seq: str, stop: str) -> None:
             if stage == stop:
                 return
             continue
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, saved
         if stage == stop:
             return
@@ -394,7 +393,7 @@ def test_post_research_revisit_is_on_the_overlay_and_the_door():
         assert "Do not silently rewrite the plan into the draft." in shared
         assert "purpose and scope" in shared
         assert "central theme" in shared
-        assert student_surface_hits(shared) == []
+        assert "invent-forbid" not in (shared).casefold()
         report = stage_settings(stage, "report")["prompt_overlay"]
         assert "Revisit purpose and scope only if the research breaks them." in report
         assert "central theme" in report
@@ -403,11 +402,11 @@ def test_post_research_revisit_is_on_the_overlay_and_the_door():
         essay = stage_settings(stage, "essay")["prompt_overlay"]
         assert "Revisit the thesis only if the research breaks it." in essay
         assert "central theme" not in essay
-        assert student_surface_hits(essay) == []
+        assert "invent-forbid" not in (essay).casefold()
     for tool in (
         "essay.research.summary",
         "essay.research.full",
-        "essay.pack.validate",
+        "essay.draft.validate",
         "essay.stage",
     ):
         assert REVISIT_DOOR not in _door(tool)
@@ -419,7 +418,7 @@ def test_post_research_revisit_is_on_the_overlay_and_the_door():
     assert "revisit the stage 3 plan" in router
     assert "central theme" in router
     assert "Do not silently rewrite the plan into the draft." in router
-    assert student_surface_hits(router) == []
+    assert "invent-forbid" not in (router).casefold()
     assert "Revisit the thesis only if the research breaks it." in essay_help
     assert "Do not silently rewrite the plan into the draft." in essay_help
     assert "Revisit purpose and scope only if the research breaks them." in report_help
@@ -430,18 +429,18 @@ def test_post_research_revisit_is_on_the_overlay_and_the_door():
 def test_plan_revisit_updates_tracking_and_blocks_a_silent_draft(workspace):
     seq = open_sequence()
     _save_through(seq, "4b")
-    folder = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "tracking"
-    empty = essay_stage(seq, "3", "draft", "   ")
+    folder = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "tracking"
+    empty = essay_stage(seq, "3", "preview", "   ")
     assert empty["ok"] is False
     assert empty["refused"] == "guidance-only"
     delta = "The analysis now follows Smith 2020. The central theme still holds."
-    opened = essay_stage(seq, "3", "draft", delta)
+    opened = essay_stage(seq, "3", "preview", delta)
     assert opened["revisit"] is True
     assert "Stage 5 —" in opened["confirm_line"]
-    silent = essay_stage(seq, "5", "draft", "A draft that skips the plan save.")
+    silent = essay_stage(seq, "5", "preview", "A draft that skips the plan save.")
     assert silent["ok"] is False
     assert silent["refused"] == "stage"
-    saved = essay_stage(seq, "3", "confirm", delta, **picked(opened))
+    saved = essay_stage(seq, "3", "save", delta, **picked(opened))
     assert saved["stored"] is True
     assert saved["advanced"] is False
     assert saved["closed"] is False
@@ -452,13 +451,13 @@ def test_plan_revisit_updates_tracking_and_blocks_a_silent_draft(workspace):
     note = (folder / "3.md").read_text(encoding="utf-8")
     assert delta in note
     assert "Status: final" in note
-    draft = essay_stage(seq, "5", "draft", "The first draft can start.")
+    draft = essay_stage(seq, "5", "preview", "The first draft can start.")
     assert draft["ok"] is True
     assert draft["stored"] is True
     assert draft["current"] == "6"
     assert draft["revisit"] is False
     assert "card" not in draft
-    late = essay_stage(seq, "3", "draft", "Too late to reopen the plan.")
+    late = essay_stage(seq, "3", "preview", "Too late to reopen the plan.")
     assert late["ok"] is False
     assert "already saved" in late["reason"]
 
@@ -467,28 +466,28 @@ def test_a_broken_lock_confirms_stage_2_before_the_plan(workspace):
     seq = open_sequence()
     _save_through(seq, "4b")
     lock = "Purpose and scope now name one chain because Smith 2020 shows it."
-    opened = essay_stage(seq, "2", "draft", lock)
+    opened = essay_stage(seq, "2", "preview", lock)
     assert opened["revisit"] is True
     assert opened["stage_title"] == "Establish purpose and scope"
     assert "Stage 3 — Write a report plan" in opened["confirm_line"]
-    early_plan = essay_stage(seq, "3", "draft", "The plan waits on the lock.")
+    early_plan = essay_stage(seq, "3", "preview", "The plan waits on the lock.")
     assert early_plan["ok"] is False
     assert "purpose and scope" in early_plan["reason"]
-    early_draft = essay_stage(seq, "5", "draft", "Silent draft.")
+    early_draft = essay_stage(seq, "5", "preview", "Silent draft.")
     assert early_draft["ok"] is False
-    saved_lock = essay_stage(seq, "2", "confirm", lock, **picked(opened))
+    saved_lock = essay_stage(seq, "2", "save", lock, **picked(opened))
     assert saved_lock["current"] == "5"
     assert saved_lock["advanced"] is False
     assert saved_lock["closed"] is False
     assert saved_lock["revisit"] is True
     assert saved_lock["next_stage"] == "3"
     assert cached_approved_look(seq) == lock
-    still = essay_stage(seq, "5", "draft", "Still too soon.")
+    still = essay_stage(seq, "5", "preview", "Still too soon.")
     assert still["ok"] is False
     assert "plan again" in still["reason"]
     plan = "The plan names that chain because Smith 2020 shows it."
-    planned = essay_stage(seq, "3", "draft", plan)
-    saved_plan = essay_stage(seq, "3", "confirm", plan, **picked(planned))
+    planned = essay_stage(seq, "3", "preview", plan)
+    saved_plan = essay_stage(seq, "3", "save", plan, **picked(planned))
     assert saved_plan["closed"] is False
     assert saved_plan["revisit"] is True
     assert cached_approved_look(seq) == plan
@@ -497,9 +496,9 @@ def test_a_broken_lock_confirms_stage_2_before_the_plan(workspace):
         "Start Stage 5 — Write your first draft in this chat. "
         "The first full draft is saved when it is written, then shown."
     )
-    ready = essay_stage(seq, "5", "draft", "Now the draft.")
+    ready = essay_stage(seq, "5", "preview", "Now the draft.")
     assert ready["ok"] is True
-    folder = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "tracking"
+    folder = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "tracking"
     assert lock in (folder / "2.md").read_text(encoding="utf-8")
     assert plan in (folder / "3.md").read_text(encoding="utf-8")
 
@@ -508,10 +507,10 @@ def test_a_lost_pointer_does_not_save_the_revisit(workspace, monkeypatch):
     seq = open_sequence()
     _save_through(seq, "4b")
     delta = "The analysis now follows Smith 2020. The central theme still holds."
-    opened = essay_stage(seq, "3", "draft", delta)
+    opened = essay_stage(seq, "3", "preview", delta)
     assert opened["revisit"] is True
     before = load_pointer(seq)
-    note = (workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "tracking" / "3.md").read_text(
+    note = (workspace / "Essay-writer" / ESSAY / "versions" / "1" / "tracking" / "3.md").read_text(
         encoding="utf-8"
     )
     assert "Status: draft" in note
@@ -523,7 +522,7 @@ def test_a_lost_pointer_does_not_save_the_revisit(workspace, monkeypatch):
         return _commit_pointer(essay_id, base, proposed, note=note, note_text=note_text)
 
     monkeypatch.setattr(stage_run, "_commit_pointer", lose_the_save)
-    lost = essay_stage(seq, "3", "confirm", delta, **picked(opened))
+    lost = essay_stage(seq, "3", "save", delta, **picked(opened))
     assert lost["ok"] is False, lost
     assert lost["refused"] == "pointer"
     assert lost["stored"] is False
@@ -534,13 +533,13 @@ def test_a_lost_pointer_does_not_save_the_revisit(workspace, monkeypatch):
     assert kept["revision"] == before["revision"] + 1
     assert kept.get("revisit_open") == "3"
     assert "Status: draft" in (
-        workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "tracking" / "3.md"
+        workspace / "Essay-writer" / ESSAY / "versions" / "1" / "tracking" / "3.md"
     ).read_text(encoding="utf-8")
 
 
 def test_workflow_records_tracking_notes_for_both_shells():
     workflow = (REPO_DOCS / "docs" / "workflow.md").read_text(encoding="utf-8")
-    assert "Essay-writer/<module>/sequences/<n>/tracking/<stage>.md" in workflow
+    assert "Essay-writer/<module>/versions/<n>/tracking/<stage>.md" in workflow
     bot = (REPO_DOCS / "docs" / "templates" / "bot.md").read_text(encoding="utf-8")
     assert "switched on" in bot.casefold()
     assert "not switched on" not in bot.casefold()

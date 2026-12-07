@@ -112,7 +112,7 @@ def test_a_draft_stores_the_format_and_question(case_id, workspace):
     reply = essay_stage(
         seq,
         "1",
-        "draft",
+        "preview",
         formatAnswer="report",
         questionAnswer=QUESTION,
     )
@@ -151,24 +151,24 @@ def test_labels_scheme_lines_and_cues_win(case_id, workspace):
     """essay-ask-a2: A labelled line, a scheme line, or a cue wins over a stored answer."""
     assert case_id == "essay-ask-a2"
     labelled = _plant("ASK2001AA", "Genre: essay\nStudents meet on Tuesdays in the seminar room.\n")
-    essay_stage(labelled, "1", "draft", formatAnswer="report", questionAnswer=QUESTION)
+    essay_stage(labelled, "1", "preview", formatAnswer="report", questionAnswer=QUESTION)
     assert read_assignment(labelled)["format"] == "essay"
 
     cue = _plant("ASK2002AA", "Assessment: Individual report\nStudents meet on Tuesdays.\n")
-    essay_stage(cue, "1", "draft", formatAnswer="essay")
+    essay_stage(cue, "1", "preview", formatAnswer="essay")
     assert read_assignment(cue)["format"] == "report"
 
     asked = _plant("ASK2003AA", f"Question: {OTHER_QUESTION}\nStudents meet on Tuesdays.\n")
-    essay_stage(asked, "1", "draft", questionAnswer=QUESTION)
+    essay_stage(asked, "1", "preview", questionAnswer=QUESTION)
     assert read_assignment(asked)["question"] == OTHER_QUESTION
 
     scheme = _plant("ASK2004AA", SILENT)
     (essay_dir("ASK2004AA") / "mark-scheme.md").write_text("Format: essay\n", encoding="utf-8")
-    essay_stage(scheme, "1", "draft", formatAnswer="report")
+    essay_stage(scheme, "1", "preview", formatAnswer="report")
     assert read_assignment(scheme)["format"] == "essay"
 
     task = _plant("ASK2005AA", "Evaluate how a named firm should publish the figure.\n")
-    essay_stage(task, "1", "draft", formatAnswer="report", questionAnswer=QUESTION)
+    essay_stage(task, "1", "preview", formatAnswer="report", questionAnswer=QUESTION)
     seen = read_assignment(task)
     assert seen["question"] == "Evaluate how a named firm should publish the figure."
     assert seen["format"] == "report"
@@ -184,17 +184,17 @@ def test_a_matching_file_fills_an_empty_field(case_id, workspace):
         ("ASK3103AA", "reflective diary"),
     ):
         seq = _plant(module, SILENT)
-        essay_stage(seq, "1", "draft", formatAnswer=answer, questionAnswer=QUESTION)
+        essay_stage(seq, "1", "preview", formatAnswer=answer, questionAnswer=QUESTION)
         seen = read_assignment(seq)
         assert seen["format"] == answer, module
         assert seen["question"] == QUESTION
 
     titled = _plant("ASK3201AA", SILENT)
-    essay_stage(titled, "1", "draft", formatAnswer="Report")
+    essay_stage(titled, "1", "preview", formatAnswer="Report")
     assert read_assignment(titled)["format"] == "report"
 
     ignored = _plant("ASK3202AA", SILENT)
-    essay_stage(ignored, "1", "draft", formatAnswer="novel", questionAnswer=QUESTION)
+    essay_stage(ignored, "1", "preview", formatAnswer="novel", questionAnswer=QUESTION)
     seen = read_assignment(ignored)
     assert seen["format"] is None
     assert seen["question"] == QUESTION
@@ -219,14 +219,14 @@ def test_a_matching_file_fills_an_empty_field(case_id, workspace):
     assert _meta("ASK3203AA").is_file()
 
     stale = _plant("ASK3204AA", SILENT)
-    essay_stage(stale, "1", "draft", formatAnswer="report", questionAnswer=QUESTION)
+    essay_stage(stale, "1", "preview", formatAnswer="report", questionAnswer=QUESTION)
     brief = essay_dir("ASK3204AA") / "brief.md"
     brief.write_text(CHANGED, encoding="utf-8")
     assert read_assignment(stale)["format"] is None
     assert read_assignment(stale)["question"] is None
     assert _meta("ASK3204AA").is_file()
     assert _load("ASK3204AA")["brief_sha256"] != _digest(stale)
-    essay_stage(stale, "1", "draft", formatAnswer="essay")
+    essay_stage(stale, "1", "preview", formatAnswer="essay")
     assert read_assignment(stale)["format"] == "essay"
     assert _load("ASK3204AA")["brief_sha256"] == _digest(stale)
 
@@ -236,27 +236,27 @@ def test_an_empty_answer_clears_that_field(case_id, workspace):
     """essay-ask-a4: An empty answer clears that field, and two empty answers delete the file."""
     assert case_id == "essay-ask-a4"
     seq = _plant("ASK4001AA", SILENT)
-    essay_stage(seq, "1", "draft", formatAnswer="report", questionAnswer=QUESTION)
-    essay_stage(seq, "1", "draft", formatAnswer="")
+    essay_stage(seq, "1", "preview", formatAnswer="report", questionAnswer=QUESTION)
+    essay_stage(seq, "1", "preview", formatAnswer="")
     kept = _load("ASK4001AA")
     assert "format" not in kept
     assert kept["question"] == QUESTION
     assert read_assignment(seq)["format"] is None
     assert read_assignment(seq)["question"] == QUESTION
 
-    essay_stage(seq, "1", "draft", questionAnswer="")
+    essay_stage(seq, "1", "preview", questionAnswer="")
     assert not _meta("ASK4001AA").exists()
     assert read_assignment(seq)["question"] is None
 
     again = _plant("ASK4002AA", SILENT)
-    essay_stage(again, "1", "draft", formatAnswer="essay", questionAnswer=QUESTION)
-    cleared = essay_stage(again, "1", "draft", formatAnswer="", questionAnswer="")
+    essay_stage(again, "1", "preview", formatAnswer="essay", questionAnswer=QUESTION)
+    cleared = essay_stage(again, "1", "preview", formatAnswer="", questionAnswer="")
     assert cleared["ok"] is True, cleared
     assert cleared.get("refused") != "guidance-only"
     assert not _meta("ASK4002AA").exists()
 
     empty = _plant("ASK4003AA", SILENT)
-    reply = essay_stage(empty, "1", "draft", formatAnswer="")
+    reply = essay_stage(empty, "1", "preview", formatAnswer="")
     assert reply["ok"] is True, reply
     assert reply.get("refused") != "guidance-only"
     assert not _meta("ASK4003AA").exists()
@@ -269,19 +269,19 @@ def test_deleting_the_module_removes_the_stored_answer(case_id, workspace):
     module = "ASK5001AA"
     first = _plant(module, SILENT)
     second = open_sequence(module)
-    essay_stage(first, "1", "draft", formatAnswer="report", questionAnswer=QUESTION)
+    essay_stage(first, "1", "preview", formatAnswer="report", questionAnswer=QUESTION)
     assert _meta(module).is_file()
-    draft = essay_project_delete(module, "draft", sequence=second)
+    draft = essay_project_delete(module, "preview", sequence=second)
     assert draft["ok"] is True, draft
-    deleted = essay_project_delete(module, "confirm", sequence=second, **picked(draft))
+    deleted = essay_project_delete(module, "save", sequence=second, **picked(draft))
     assert deleted["ok"] is True, deleted
     assert not (work_dir(second)).exists()
     assert (essay_dir(module) / "brief.md").is_file()
     assert _meta(module).is_file()
     assert read_assignment(first)["format"] == "report"
 
-    module_draft = essay_project_delete(module, "draft")
-    removed = essay_project_delete(module, "confirm", **picked(module_draft))
+    module_draft = essay_project_delete(module, "preview")
+    removed = essay_project_delete(module, "save", **picked(module_draft))
     assert removed["ok"] is True, removed
     assert not essay_dir(module).exists()
     assert not _meta(module).exists()
@@ -304,7 +304,7 @@ def test_no_brief_and_no_scheme_stores_nothing(case_id, workspace, monkeypatch):
 
     original = gate._read_brief_meta
     monkeypatch.setattr(gate, "_read_brief_meta", denied)
-    reply = essay_stage(seq, "1", "draft", formatAnswer="report", questionAnswer=QUESTION)
+    reply = essay_stage(seq, "1", "preview", formatAnswer="report", questionAnswer=QUESTION)
     assert reply["ok"] is False, reply
     assert reply["refused"] == "no-brief"
     assert reply["refused"] != "guidance-only"
@@ -317,7 +317,7 @@ def test_no_brief_and_no_scheme_stores_nothing(case_id, workspace, monkeypatch):
         "Presentation 20%\nAnalysis 80%\n",
         encoding="utf-8",
     )
-    allowed = essay_stage(scheme, "1", "draft", formatAnswer="report", questionAnswer=QUESTION)
+    allowed = essay_stage(scheme, "1", "preview", formatAnswer="report", questionAnswer=QUESTION)
     assert allowed["ok"] is True, allowed
     assert allowed.get("refused") != "no-brief"
     assert _meta("ASK6002AA").is_file()
@@ -333,11 +333,11 @@ def test_an_empty_look_stores_the_answer_and_does_not_advance(case_id, workspace
     seq = _plant("ASK7001AA", SILENT)
     pointer = work_dir(seq) / "tracking" / "stage.json"
     before = pointer.read_bytes() if pointer.is_file() else None
-    reply = essay_stage(seq, "1", "draft", formatAnswer="report", questionAnswer=QUESTION)
+    reply = essay_stage(seq, "1", "preview", formatAnswer="report", questionAnswer=QUESTION)
     assert reply["ok"] is True, reply
     assert reply["stored"] is False
     assert reply["next"] == STORED_NEXT
-    for key in ("card", "cardAction", "cardDigest", "refused"):
+    for key in ("card", "cardAction", "previewFingerprint", "refused"):
         assert key not in reply
     assert "guidance-only" not in reply.values()
     assert (pointer.read_bytes() if pointer.is_file() else None) == before
@@ -350,7 +350,7 @@ def test_an_empty_look_stores_the_answer_and_does_not_advance(case_id, workspace
     assert _load("ASK7001AA")["format"] == "report"
 
     meta_before = _meta("ASK7001AA").read_bytes()
-    refused = essay_stage(seq, "1", "draft")
+    refused = essay_stage(seq, "1", "preview")
     assert refused["ok"] is False
     assert refused["refused"] == "guidance-only"
     assert _meta("ASK7001AA").read_bytes() == meta_before
@@ -374,7 +374,7 @@ def test_a_confirmable_look_stores_the_answer_and_drafts(case_id, workspace, mon
         essay_stage(
             seq,
             "1",
-            "draft",
+            "preview",
             LOOK,
             formatAnswer="report",
             questionAnswer=QUESTION,
@@ -387,7 +387,7 @@ def test_a_confirmable_look_stores_the_answer_and_drafts(case_id, workspace, mon
     reply = essay_stage(
         seq,
         "1",
-        "draft",
+        "preview",
         LOOK,
         formatAnswer="report",
         questionAnswer=QUESTION,
@@ -403,13 +403,13 @@ def test_a_confirmable_look_stores_the_answer_and_drafts(case_id, workspace, mon
     confirm = essay_stage(
         quiet,
         "1",
-        "confirm",
+        "save",
         formatAnswer="report",
         questionAnswer=QUESTION,
     )
     assert confirm.get("refused") != "no-brief"
     assert not _meta("ASK8002AA").exists()
-    omitted = essay_stage(seq, "1", "draft", formatAnswer="essay")
+    omitted = essay_stage(seq, "1", "preview", formatAnswer="essay")
     assert omitted["ok"] is True, omitted
     assert "card" not in omitted
     assert _load("ASK8001AA")["format"] == "essay"
@@ -420,32 +420,32 @@ def test_the_reply_names_stored_cleared_or_ignored(case_id, workspace):
     """essay-ask-a9: The next line says stored, cleared, or ignored, and a confirm does not skip the gate."""
     assert case_id == "essay-ask-a9"
     fresh = _plant("ASK9101AA", SILENT)
-    empty = essay_stage(fresh, "1", "draft", formatAnswer="")
+    empty = essay_stage(fresh, "1", "preview", formatAnswer="")
     assert empty["ok"] is True, empty
     assert empty["next"] == IGNORED_NEXT
     assert empty["stored"] is False
     assert not _meta("ASK9101AA").exists()
 
     unused = _plant("ASK9102AA", SILENT)
-    novel = essay_stage(unused, "1", "draft", formatAnswer="novel")
+    novel = essay_stage(unused, "1", "preview", formatAnswer="novel")
     assert novel["ok"] is True, novel
     assert novel["next"] == IGNORED_NEXT
     assert read_assignment(unused)["format"] is None
     assert not _meta("ASK9102AA").exists()
 
     seq = _plant("ASK9103AA", SILENT)
-    stored = essay_stage(seq, "1", "draft", formatAnswer="report", questionAnswer=QUESTION)
+    stored = essay_stage(seq, "1", "preview", formatAnswer="report", questionAnswer=QUESTION)
     assert stored["ok"] is True, stored
     assert stored["next"] == ANSWER_NEXT
     assert _load("ASK9103AA")["format"] == "report"
-    cleared = essay_stage(seq, "1", "draft", formatAnswer="", questionAnswer="")
+    cleared = essay_stage(seq, "1", "preview", formatAnswer="", questionAnswer="")
     assert cleared["ok"] is True, cleared
     assert cleared["next"] == CLEARED_NEXT
     assert not _meta("ASK9103AA").exists()
 
     mixed = _plant("ASK9105AA", SILENT)
-    essay_stage(mixed, "1", "draft", formatAnswer="report", questionAnswer=QUESTION)
-    one_each = essay_stage(mixed, "1", "draft", formatAnswer="essay", questionAnswer="")
+    essay_stage(mixed, "1", "preview", formatAnswer="report", questionAnswer=QUESTION)
+    one_each = essay_stage(mixed, "1", "preview", formatAnswer="essay", questionAnswer="")
     assert one_each["ok"] is True, one_each
     assert one_each["next"] == (
         "I have stored the format and cleared the question beside the brief. "
@@ -455,7 +455,7 @@ def test_the_reply_names_stored_cleared_or_ignored(case_id, workspace):
     kept = _load("ASK9105AA")
     assert kept["format"] == "essay"
     assert "question" not in kept
-    other_way = essay_stage(mixed, "1", "draft", formatAnswer="", questionAnswer=QUESTION)
+    other_way = essay_stage(mixed, "1", "preview", formatAnswer="", questionAnswer=QUESTION)
     assert other_way["next"] == (
         "I have stored the question and cleared the format beside the brief. "
         "This stage still needs one sentence of your own."
@@ -466,7 +466,7 @@ def test_the_reply_names_stored_cleared_or_ignored(case_id, workspace):
 
     unused_format = _plant("ASK9106AA", SILENT)
     novel_and_question = essay_stage(
-        unused_format, "1", "draft", formatAnswer="novel", questionAnswer=QUESTION
+        unused_format, "1", "preview", formatAnswer="novel", questionAnswer=QUESTION
     )
     assert novel_and_question["ok"] is True, novel_and_question
     assert novel_and_question["next"] == (
@@ -477,7 +477,7 @@ def test_the_reply_names_stored_cleared_or_ignored(case_id, workspace):
     assert "format" not in question_only
     assert question_only["question"] == QUESTION
     cleared_unused = essay_stage(
-        unused_format, "1", "draft", formatAnswer="novel", questionAnswer=""
+        unused_format, "1", "preview", formatAnswer="novel", questionAnswer=""
     )
     assert cleared_unused["ok"] is True, cleared_unused
     assert cleared_unused["next"] == (
@@ -487,29 +487,29 @@ def test_the_reply_names_stored_cleared_or_ignored(case_id, workspace):
     assert not _meta("ASK9106AA").exists()
 
     format_only = _plant("ASK9107AA", SILENT)
-    only_format = essay_stage(format_only, "1", "draft", formatAnswer="report")
+    only_format = essay_stage(format_only, "1", "preview", formatAnswer="report")
     assert only_format["ok"] is True, only_format
     assert only_format["next"] == ANSWER_NEXT
     assert _load("ASK9107AA")["format"] == "report"
     assert "question" not in _load("ASK9107AA")
     question_only_call = _plant("ASK9108AA", SILENT)
-    only_question = essay_stage(question_only_call, "1", "draft", questionAnswer=QUESTION)
+    only_question = essay_stage(question_only_call, "1", "preview", questionAnswer=QUESTION)
     assert only_question["ok"] is True, only_question
     assert only_question["next"] == ANSWER_NEXT
     assert _load("ASK9108AA")["question"] == QUESTION
     assert "format" not in _load("ASK9108AA")
 
     waiting = _plant("ASK9104AA", SILENT)
-    draft = essay_stage(waiting, "1", "draft", LOOK)
+    draft = essay_stage(waiting, "1", "preview", LOOK)
     assert draft["ok"] is True, draft
     look = "\n".join(basics_pass_lines(waiting))
-    blocked = essay_stage(waiting, "1", "confirm", look, formatAnswer="report", **picked(draft))
+    blocked = essay_stage(waiting, "1", "save", look, formatAnswer="report", **picked(draft))
     assert blocked["ok"] is False, blocked
     assert blocked["refused"] == "guidance-only"
     assert blocked.get("stored") is not True
     assert not _meta("ASK9104AA").exists()
     assert load_pointer(waiting)["saved"] == []
-    saved = essay_stage(waiting, "1", "confirm", LOOK, formatAnswer="report", **picked(draft))
+    saved = essay_stage(waiting, "1", "save", LOOK, formatAnswer="report", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["stored"] is True
     assert not _meta("ASK9104AA").exists()
@@ -597,19 +597,19 @@ def test_weight_notes_use_the_stored_format(case_id, workspace):
 
     diary = _plant("ASK9001AA", WEIGHTS)
     assert mark_fit_notes(diary, SECTIONS, [])
-    essay_stage(diary, "1", "draft", formatAnswer="reflective diary")
+    essay_stage(diary, "1", "preview", formatAnswer="reflective diary")
     assert read_assignment(diary)["format"] == "reflective diary"
     assert mark_fit_notes(diary, SECTIONS, []) == []
 
     report = _plant("ASK9002AA", WEIGHTS)
-    essay_stage(report, "1", "draft", formatAnswer="report")
+    essay_stage(report, "1", "preview", formatAnswer="report")
     assert mark_fit_notes(report, SECTIONS, [])
 
     seq = _plant("ASK9003AA", REPORT_SECTIONS)
     before = read_assignment(seq)
     assert before["format"] is None
     assert before["lock"] is None
-    essay_stage(seq, "1", "draft", formatAnswer="report", questionAnswer=QUESTION)
+    essay_stage(seq, "1", "preview", formatAnswer="report", questionAnswer=QUESTION)
     seen = read_assignment(seq)
     assert seen["format"] == "report"
     assert seen["writing_type"] == "report"
@@ -743,7 +743,7 @@ def test_earlier_brief_cases_still_hold(case_id, workspace):
     before = (folder / "brief.md").read_bytes()
     assert percentage_weights_only(table) is True
     assert basics_pass_lines(table)[0] == PERCENTAGE_WEIGHTS
-    reply = essay_stage(table, "1", "draft", LOOK)
+    reply = essay_stage(table, "1", "preview", LOOK)
     assert reply["ok"] is True, reply
     assert (folder / "brief.md").read_bytes() == before
     assert not _meta("ASK1201AA").exists()
@@ -766,7 +766,7 @@ def test_a_failed_write_leaves_the_brief_and_invents_no_band(case_id, workspace,
     reply = essay_stage(
         seq,
         "1",
-        "draft",
+        "preview",
         LOOK,
         formatAnswer="report",
         questionAnswer=QUESTION,
@@ -775,7 +775,7 @@ def test_a_failed_write_leaves_the_brief_and_invents_no_band(case_id, workspace,
     assert reply.get("refused") != "guidance-only"
     assert "card" not in reply
     assert "cardAction" not in reply
-    assert "cardDigest" not in reply
+    assert "previewFingerprint" not in reply
     assert brief.read_bytes() == before
     assert (pointer.read_bytes() if pointer.is_file() else None) == pointer_before
     assert load_pointer(seq)["saved"] == []
@@ -831,7 +831,7 @@ def test_a_linked_answer_file_is_not_followed(case_id, workspace, tmp_path):
     seen = read_assignment(seq)
     assert seen["format"] is None
     assert seen["question"] is None
-    reply = essay_stage(seq, "1", "draft", formatAnswer="essay", questionAnswer=QUESTION)
+    reply = essay_stage(seq, "1", "preview", formatAnswer="essay", questionAnswer=QUESTION)
     assert reply["ok"] is False, reply
     assert reply["refused"] == "answer"
     assert reply["next"] != ANSWER_NEXT
@@ -854,7 +854,7 @@ def test_a_linked_answer_file_is_not_followed(case_id, workspace, tmp_path):
     seen = read_assignment(linked)
     assert seen["format"] is None
     assert seen["question"] is None
-    through = essay_stage(linked, "1", "draft", formatAnswer="essay", questionAnswer=QUESTION)
+    through = essay_stage(linked, "1", "preview", formatAnswer="essay", questionAnswer=QUESTION)
     assert through["ok"] is False, through
     assert through["refused"] == "answer"
     assert through["next"] != ANSWER_NEXT
