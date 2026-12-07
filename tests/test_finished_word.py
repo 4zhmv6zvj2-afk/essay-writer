@@ -2,8 +2,9 @@
 
 Page-number and reference checks run on that build, then those bytes are saved
 and copied. A failed check leaves the previous files. Earlier Word steps do not
-write the final-named file. The references confirm stays the submit file, and
-the specialist look-up stays there. A successful build is remembered and reused.
+write the final-named file. Stage 9 reviews the opened working Word file and
+does not write a Word file, and the Word writer no longer runs the specialist
+look-up. A successful build is remembered and reused.
 """
 
 from __future__ import annotations
@@ -298,12 +299,15 @@ def test_a_failed_check_leaves_files_and_the_step_unsaved(
     [pytest.param("AC-ew-word-3", id="AC-ew-word-3")],
 )
 def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monkeypatch) -> None:
-    """AC-ew-word-3: earlier Word steps do not write the final-named file; references confirm remains the review submit file and is not called the final Word file; specialist look-up does not run again at finish."""
+    """AC-ew-word-3: earlier Word steps write the working file only; stage 9 refuses to write a Word file and reviews the opened working file; specialist look-up does not run."""
     assert case_id == "AC-ew-word-3"
     workflow = (REPO / "docs" / "workflow.md").read_text(encoding="utf-8")
-    assert "At the references confirm (stage 9" in workflow
+    old_phrase = " ".join(("references", "confirm"))
+    old_waiting = f"The {old_phrase} is waiting on the reviewer."
+    assert old_phrase not in workflow.casefold()
     assert "At the final Word (stage 9" not in workflow
-    assert "Finish does not run that look-up again." in workflow
+    assert "stage 9 does not write a Word file" in workflow
+    assert "Finish does not run that look-up" in workflow
 
     write_upload(workspace)
     _brief(
@@ -324,9 +328,13 @@ def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monk
     body["sections"] = [
         {
             "heading": section["heading"],
-            "body": section["body"].replace("(Smith, 2020)", "[@S1]"),
+            "body": (
+                f"This is a report. {QUESTION} " + section["body"].replace("(Smith, 2020)", "[@S1]")
+                if idx == 0
+                else section["body"].replace("(Smith, 2020)", "[@S1]")
+            ),
         }
-        for section in body["sections"]
+        for idx, section in enumerate(body["sections"])
     ]
     essay_pack_validate(seq, body, "preview")
     essay_pack_validate(seq, body, "save")
@@ -335,20 +343,27 @@ def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monk
         assert held.get("wrote") is not True
         assert "final Word file" not in json.dumps(held)
         assert not _sequence_final(seq).exists()
-    preview = essay_pack_render_word(seq, body, "preview")
-    written = essay_pack_render_word(seq, body, "save")
-    assert preview["wrote"] is False
+        if stage == "9":
+            assert held["ok"] is False
+            assert held["refused"] == "stage"
+            assert held["wrote"] is False
+            assert not _working(seq).exists()
+            assert old_phrase not in json.dumps(held).casefold()
+            assert old_waiting not in json.dumps(held)
+
+    from essay_writer.stage7 import load_stage7, save_stage7
+
+    stage7 = load_stage7(seq)
+    stage7["edited"] = True
+    save_stage7(seq, stage7)
+    preview7 = essay_pack_render_word(seq, body, "preview", stage="7")
+    written = essay_pack_render_word(seq, body, "save", stage="7")
+    assert preview7["wrote"] is False
     assert written["wrote"] is True, written
+    assert written["file_work"] == "grok_build"
     assert _working(seq).is_file()
     assert not _sequence_final(seq).exists()
 
-    from docx import Document
-
-    submit = submit_word_path(seq)
-    submit.parent.mkdir(parents=True, exist_ok=True)
-    document = Document()
-    document.add_paragraph(f"This is a report. {QUESTION} [@S1].")
-    document.save(str(submit))
     drafted = essay_review(
         seq,
         "9",
@@ -377,20 +392,25 @@ def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monk
 
     monkeypatch.setattr("essay_writer.mark_scheme_fit._default_specialist_search", search)
     preview = essay_pack_render_word(seq, body, "preview", stage="9")
-    assert preview["ok"] is True, preview
+    assert preview["ok"] is False, preview
+    assert preview["refused"] == "stage"
+    assert preview["wrote"] is False
+    assert old_phrase not in json.dumps(preview).casefold()
     assert "final Word file" not in json.dumps(preview)
     before = _working(seq).read_bytes()
-    confirmed = essay_pack_render_word(seq, body, "save", stage="9")
-    assert confirmed["wrote"] is True, confirmed
-    assert "final Word file" not in json.dumps(confirmed)
-    assert _working(seq).read_bytes() != before
+    refused = essay_pack_render_word(seq, body, "save", stage="9")
+    assert refused["ok"] is False, refused
+    assert refused["refused"] == "stage"
+    assert refused["wrote"] is False
+    assert old_phrase not in json.dumps(refused).casefold()
+    assert old_waiting not in json.dumps(refused)
+    assert "final Word file" not in json.dumps(refused)
+    assert _working(seq).read_bytes() == before
     assert not _sequence_final(seq).exists()
-    assert lookups
-    held_at = len(lookups)
-    plant_review_word_hash(seq, _working(seq))
+    assert lookups == []
     finished = write_stage10(seq)
     assert finished["ok"] is True, finished
-    assert len(lookups) == held_at
+    assert lookups == []
     assert _sequence_final(seq).is_file()
 
 

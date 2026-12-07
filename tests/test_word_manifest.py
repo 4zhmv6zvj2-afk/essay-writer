@@ -140,7 +140,7 @@ def test_stage6_render_word_uses_shared_cover_refs_door(workspace, monkeypatch):
 
 
 def test_stage7_and_stage9_use_the_same_door(workspace, monkeypatch):
-    """AC2. Stage 7 and Stage 9 do not keep a pack builder that skips cover or refs."""
+    """AC2. Stage 7 uses word_manifest, and stage 9 preview is refused."""
     seen = _spy(monkeypatch)
     seq = open_sequence(MODULE)
     body = pack(seq)
@@ -153,8 +153,11 @@ def test_stage7_and_stage9_use_the_same_door(workspace, monkeypatch):
     preview9 = essay_pack_render_word(seq, body, "preview", stage="9")
     assert seen == [seq, seq]
     _, report = word_manifest(seq, body)
-    assert preview7["cover"] == report["cover"] == preview9["cover"]
-    assert preview7["references"] == report["references"] == preview9["references"]
+    assert preview7["cover"] == report["cover"]
+    assert preview7["references"] == report["references"]
+    assert preview9["ok"] is False
+    assert preview9["refused"] == "stage"
+    assert preview9["wrote"] is False
 
 
 def test_ac3_body_only_pack_keeps_house_cover_and_refs(workspace, monkeypatch, tmp_path):

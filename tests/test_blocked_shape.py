@@ -409,13 +409,15 @@ def test_word_save_rewrites_sequence_draft_note(workspace):
     essay_review(seq, "9", "PASS", "preview", constitution=note_text)
     essay_review(seq, "9", "PASS", "save", constitution=note_text)
     note.write_text("stale\n", encoding="utf-8")
-    essay_pack_render_word(seq, payload, "preview", stage="9")
+    preview9 = essay_pack_render_word(seq, payload, "preview", stage="9")
+    assert preview9["refused"] == "stage"
+    assert preview9["wrote"] is False
     written9 = essay_pack_render_word(seq, payload, "save", stage="9")
-    assert written9["wrote"] is True, {
-        key: written9.get(key) for key in ("refused", "reason", "eqr", "ok")
-    }
-    assert written9["draft_note_rewritten"] is True
-    assert "stale" not in note.read_text(encoding="utf-8")
+    assert written9["ok"] is False
+    assert written9["refused"] == "stage"
+    assert written9["wrote"] is False
+    assert " ".join(("references", "confirm")) not in json.dumps(written9).casefold()
+    assert note.read_text(encoding="utf-8") == "stale\n"
     assert "first-draft.md" not in written9["next"]
     assert "versions/" not in written9["next"]
 

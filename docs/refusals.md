@@ -185,7 +185,7 @@ The where column is a file name. The test owns the codes.
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | word.py |
 | draft | The draft was not sent in a form I can read. | refuse | Send the draft again. | word.py |
 | word-only | Word .docx is the only output. PDF is refused. | refuse | Send a Word .docx file. | word.py |
-| stage | Word stage is 6 for the first Word file, 7 after the questions and edits, or 9 for the references confirm. | refuse | The reason sentence names the next step. | word.py |
+| stage | Word stage is 6 for the first Word file or 7 after the questions and edits. | refuse | Send stage 6 or stage 7. | word.py |
 | validate | This draft did not pass validation. Word was not written. | refuse | Fix the draft, then ask me to write the Word file again. | word.py |
 | validate | Validate this draft, show it, then save, before Word save. A changed draft needs both steps again. | refuse | The reason sentence names the next step. | word.py |
 | preview | Gathered files changed after validation. Fresh validate preview required. | refuse | Ask me to validate again, then save. | word.py |

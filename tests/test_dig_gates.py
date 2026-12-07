@@ -609,10 +609,20 @@ def test_writer_server_has_no_review_tool_and_stage_word_needs_eqr(workspace):
     assert target.is_file()
 
     final_draft = essay_pack_render_word(seq, marker_pack(), "preview", stage="9")
-    assert final_draft["eqr"] == "missing"
+    assert final_draft["ok"] is False
+    assert final_draft["refused"] == "stage"
+    assert final_draft["wrote"] is False
     final_block = essay_pack_render_word(seq, marker_pack(), "save", stage="9")
-    assert final_block["refused"] == "eqr"
+    assert final_block["ok"] is False
+    assert final_block["refused"] == "stage"
+    assert final_block["wrote"] is False
     essay_review(seq, "9", "PASS", "preview", constitution=constitution)
-    essay_review(seq, "9", "PASS", "save", constitution=constitution)
+    stored9 = essay_review(seq, "9", "PASS", "save", constitution=constitution)
+    assert stored9["stored"] is True
+    assert load_state(seq)["eqr"]["9"]["verdict"] == "PASS"
+    before = target.read_bytes()
     final = essay_pack_render_word(seq, marker_pack(), "save", stage="9")
-    assert final["wrote"] is True
+    assert final["ok"] is False
+    assert final["refused"] == "stage"
+    assert final["wrote"] is False
+    assert target.read_bytes() == before

@@ -747,27 +747,8 @@ def write_first_draft_word(essay_id: str) -> dict[str, object]:
 def _reviewer_holds_word(
     essay_id: str, stage: str | None, planned: str, identity: str
 ) -> dict[str, object] | None:
-    """The reviewer refusal for stage 6 or 9, or nothing when the write may continue."""
-    if stage == "9":
-        from essay_writer.specialists.reviewer import submit_pass_unlocked
-
-        submit = submit_pass_unlocked(essay_id)
-        if submit.get("unlocked") is not True:
-            from essay_writer.specialists.grok_bot import attach_eqr_first_run_speech
-
-            return attach_eqr_first_run_speech(
-                refuse(
-                    "eqr",
-                    f"The references confirm is waiting on the reviewer. {PERSON_BLOCK}",
-                    writer_clears_left=writer_clears_left(),
-                    submit_pass=submit.get("reason") or "",
-                    path=planned,
-                    pack_digest=identity,
-                    stage=stage,
-                    eqr=submit.get("eqr") or "missing",
-                )
-            )
-    elif stage == "6":
+    """The reviewer refusal for stage 6, or nothing when the write may continue."""
+    if stage == "6":
         from essay_writer.specialists.reviewer import eqr_verdict
 
         verdict = eqr_verdict(essay_id, stage)
@@ -891,11 +872,11 @@ def essay_pack_render_word(
     blocked_gate = accept_draft(essay_id, _pack_assignment_text(pack))
     if blocked_gate:
         return blocked_gate
-    if stage is not None and stage not in {"6", "7", "9"}:
+    if stage is not None and stage not in {"6", "7"}:
         return refuse(
             "stage",
-            "Word stage is 6 for the first Word file, 7 after the questions and edits, "
-            "or 9 for the references confirm.",
+            "Word stage is 6 for the first Word file or 7 after the questions and edits.",
+            next="Send stage 6 or stage 7.",
         )
     if stage == "7":
         from essay_writer.stage7 import stage7_edited
@@ -968,7 +949,7 @@ def essay_pack_render_word(
         reason = hard[0]["reason"]
         body["reason"] = say(reason) if isinstance(reason, str) else reason
         return body
-    if stage in {"6", "9"}:
+    if stage == "6":
         from essay_writer.gates import evaluate_gates
         from essay_writer.specialists.reviewer import eqr_verdict
 
@@ -978,14 +959,7 @@ def essay_pack_render_word(
         flagged = gate_report.get("questionable_citations")
         if isinstance(flagged, list) and flagged:
             body["questionable_citations"] = flagged
-        if stage == "9":
-            from essay_writer.specialists.reviewer import submit_pass_unlocked
-
-            submit = submit_pass_unlocked(essay_id)
-            body["eqr"] = submit.get("eqr") or "missing"
-            body["submit_pass"] = submit.get("reason") or ""
-        else:
-            body["eqr"] = eqr_verdict(essay_id, stage) or "missing"
+        body["eqr"] = eqr_verdict(essay_id, stage) or "missing"
         if not gate_report["plagiarism"]["passed"]:
             body["ok"] = False
             code = gate_report["plagiarism"].get("code")
@@ -1001,10 +975,9 @@ def essay_pack_render_word(
     if step == PREVIEW:
         body["ok"] = True
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
-        if stage in {"6", "9"} and body.get("eqr") != "PASS":
-            pending = "first Word file" if stage == "6" else "references confirm"
+        if stage == "6" and body.get("eqr") != "PASS":
             body["writer_clears_left"] = writer_clears_left()
-            body["next"] = say(f"The {pending} is not written yet. {PERSON_BLOCK}")
+            body["next"] = say(f"The first Word file is not written yet. {PERSON_BLOCK}")
             from essay_writer.specialists.grok_bot import attach_eqr_first_run_speech
 
             attach_eqr_first_run_speech(body)
@@ -1049,21 +1022,6 @@ def essay_pack_render_word(
     held = _reviewer_holds_word(essay_id, stage, planned, identity)
     if held is not None:
         return held
-    if stage == "9":
-        # References confirm only: one look-up for a specialist source class the
-        # brief names and the gathered files do not. A hit is reported, never
-        # added. Finish does not run this look-up again.
-        from essay_writer.mark_scheme_fit import final_specialist_lookup
-
-        lookup_state = load_state(essay_id)
-        attempt = final_specialist_lookup(essay_id, pack, identity=identity, state=lookup_state)
-        if attempt.get("attempted"):
-            if not attempt.get("reused"):
-                save_state(essay_id, lookup_state)
-            body["specialist_lookup"] = attempt
-            body["notes"] = list(body.get("notes") or []) + [
-                {"code": "mark-fit-source", "reason": str(attempt.get("note") or "")}
-            ]
     target = work_dir(essay_id) / "output" / f"{essay_id}.docx"
     from essay_writer.draft_record import record_from_pack, resolve_saved_sources
 
@@ -1129,12 +1087,11 @@ def essay_pack_render_word(
             stored=False,
             next="Add the page number, then save the Word file again.",
         )
-    if stage in {"7", "9"}:
+    if stage == "7":
         from essay_writer.stage7 import rewrite_first_draft_md
 
         rewrite_first_draft_md(essay_id, target)
         body["draft_note_rewritten"] = True
-    if stage == "7":
         body["file_work"] = "grok_build"
     state = load_state(essay_id)
     state["word"][identity] = {

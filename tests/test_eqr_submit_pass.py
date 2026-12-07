@@ -118,12 +118,13 @@ def test_false_and_stale_pass_cannot_unlock_the_submit_file(workspace):
     assert bare["reason"] == "missing"
     assert eqr_verdict(seq, "9") is None
     preview = _word(seq, "preview")
+    assert preview["ok"] is False
     assert preview["wrote"] is False
-    assert preview["eqr"] != "PASS"
+    assert preview["refused"] == "stage"
     blocked = _word(seq, "save")
     assert blocked["ok"] is False
     assert blocked["wrote"] is False
-    assert blocked["refused"] == "eqr"
+    assert blocked["refused"] == "stage"
     assert not blocked.get("stored")
     text, verdict = final_review(seq)
     assert text == "The Word file has no citations. That block is shown before the final Word."
@@ -139,12 +140,23 @@ def test_false_and_stale_pass_cannot_unlock_the_submit_file(workspace):
     assert fresh["reason"] == "pass"
     assert eqr_verdict(seq, "9") == "PASS"
     assert final_review(seq) == (None, "PASS")
-    written = _word(seq, "save")
+    refused9 = _word(seq, "save")
+    assert refused9["ok"] is False
+    assert refused9["wrote"] is False
+    assert refused9["refused"] == "stage"
+    from essay_writer.stage7 import load_stage7, save_stage7
+
+    stage7 = load_stage7(seq)
+    stage7["edited"] = True
+    save_stage7(seq, stage7)
+    assert essay_pack_render_word(seq, _pack(), "preview", stage="7")["wrote"] is False
+    written = essay_pack_render_word(seq, _pack(), "save", stage="7")
     assert written["wrote"] is True, written
     after_write = submit_pass_unlocked(seq)
     assert after_write["unlocked"] is False
     assert after_write["reason"] == "stale"
-    assert _word(seq, "save")["wrote"] is False
+    assert final_review(seq)[1] != "PASS"
+    assert _word(seq, "save")["refused"] == "stage"
 
     state = load_state(seq)
     state["eqr"]["9"]["submit_sha256"] = ""
@@ -154,7 +166,7 @@ def test_false_and_stale_pass_cannot_unlock_the_submit_file(workspace):
     assert false_pass["unlocked"] is False
     assert false_pass["reason"] == "false"
     assert eqr_verdict(seq, "9") is None
-    assert _word(seq, "save")["submit_pass"] == "false"
+    assert _word(seq, "save")["refused"] == "stage"
     assert final_review(seq)[1] != "PASS"
 
 

@@ -242,13 +242,13 @@ def test_stage9_pass_needs_the_top_band_and_citations_still_unlock(workspace, mo
     essay_pack_validate(seq, word_pack, "preview")
     essay_pack_validate(seq, word_pack, "save")
     preview = essay_pack_render_word(seq, word_pack, "preview", stage="9")
+    assert preview["ok"] is False
     assert preview["wrote"] is False
-    assert preview["submit_pass"] == "missing"
+    assert preview["refused"] == "stage"
     blocked = essay_pack_render_word(seq, word_pack, "save", stage="9")
     assert blocked["ok"] is False
     assert blocked["wrote"] is False
-    assert blocked["refused"] == "eqr"
-    assert blocked["submit_pass"] == "missing"
+    assert blocked["refused"] == "stage"
 
     _docx(path, [TOP + " [@S1]."])
     drafted = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
@@ -295,8 +295,12 @@ def test_stage9_pass_needs_the_top_band_and_citations_still_unlock(workspace, mo
     fresh = submit_pass_unlocked(seq)
     assert fresh["unlocked"] is True
     assert fresh["reason"] == "pass"
-    written = essay_pack_render_word(seq, word_pack, "save", stage="9")
-    assert written["wrote"] is True, written
+    before = path.read_bytes()
+    refused9 = essay_pack_render_word(seq, word_pack, "save", stage="9")
+    assert refused9["ok"] is False
+    assert refused9["refused"] == "stage"
+    assert refused9["wrote"] is False
+    assert path.read_bytes() == before
 
     state = load_state(seq)
     state["eqr"]["9"]["submit_sha256"] = ""

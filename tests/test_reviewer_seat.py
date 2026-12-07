@@ -226,11 +226,14 @@ def test_ac3_verdict_only_pass_does_not_clear(workspace):
 
     assert eqr_verdict(seq, "9") is None
     assert eqr_verdict(seq, "6") is None
-    waiting = essay_pack_render_word(seq, body, "preview", stage="9")
+    waiting = essay_pack_render_word(seq, body, "preview", stage="6")
     assert waiting["wrote"] is False
-    blocked = essay_pack_render_word(seq, body, "save", stage="9")
+    blocked = essay_pack_render_word(seq, body, "save", stage="6")
     assert blocked["wrote"] is False
     assert blocked["refused"] == "eqr"
+    refused9 = essay_pack_render_word(seq, body, "save", stage="9")
+    assert refused9["wrote"] is False
+    assert refused9["refused"] == "stage"
     assert not (work_dir(seq) / "output" / f"{seq}.docx").exists()
 
 

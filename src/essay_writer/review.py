@@ -1,6 +1,6 @@
 """Reviewer seat. The writer door does not record independent review.
 
-Stage 6 is the first Word path. Stage 9 is the references confirm.
+Stage 6 is the first Word path. Stage 9 reviews the opened Word file before stage 10.
 Only seat=reviewer can store a pass or fail verdict.
 """
 
