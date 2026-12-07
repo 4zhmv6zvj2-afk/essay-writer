@@ -15,9 +15,9 @@ from essay_writer.diary import (
     section_word_plan,
 )
 from essay_writer.gates import essay_gates
-from essay_writer.harvard_4a import in_text_uses_et_al
 from essay_writer.paths import essay_dir, essay_id_error
 from essay_writer.projects import essay_sequence_new
+from essay_writer.reference_line import in_text_uses_et_al
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.specialists.writer import body_is_justified, document_word_band
 from essay_writer.stage_llm import brief_genre, stage_settings, stage_title

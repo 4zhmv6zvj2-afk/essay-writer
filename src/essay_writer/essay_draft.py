@@ -19,7 +19,6 @@ from typing import Any
 
 from essay_writer.confirm import refuse
 from essay_writer.durable import replace_bytes, replace_text
-from essay_writer.harvard_4a import harvard_4a_line, harvard_4a_parts
 from essay_writer.known_paths import (
     allow_research_path,
     is_roam_root,
@@ -28,6 +27,7 @@ from essay_writer.known_paths import (
 )
 from essay_writer.paths import relative, uploads_dir, work_dir
 from essay_writer.pdf_year import apply_citation_year
+from essay_writer.reference_line import reference_line, reference_parts
 from essay_writer.sources import TOKEN_MIN, slug, token_overlap
 from essay_writer.stage_llm import HOUSE_MODEL
 from essay_writer.state import load_state
@@ -365,7 +365,7 @@ def _entries(
         cited = _with_pdf_year(essay_id, source)
         entries.append(
             {
-                "parts": harvard_4a_parts(cited),
+                "parts": reference_parts(cited),
                 "paragraph": _kept_paragraph(source, notes),
             }
         )
@@ -465,7 +465,7 @@ def ship_annotation_issues(
     notes: dict[str, str],
 ) -> list[dict[str, str]]:
     """Same annotation bar as essay.research.summary. Refuse stubs before writing files."""
-    from essay_writer.harvard_4a import annotation_note_issue, prose_issues
+    from essay_writer.reference_line import annotation_note_issue, prose_issues
 
     texts = _gathered_texts(essay_id, sources)
     issues: list[dict[str, str]] = []
@@ -563,7 +563,7 @@ def _review_body(essay_id: str, source: dict[str, Any], supplied: str | None) ->
     """
     from essay_writer.draft_length import trim_model_line
 
-    line = harvard_4a_line(_with_pdf_year(essay_id, source))
+    line = reference_line(_with_pdf_year(essay_id, source))
     if supplied:
         body = supplied.strip()
         if line not in body:
@@ -798,7 +798,7 @@ def _append_citation(essay_id: str, annotation: Path, paper: dict[str, Any]) -> 
     from essay_writer.word import _font
 
     cited = _with_pdf_year(essay_id, paper)
-    line = harvard_4a_line(cited)
+    line = reference_line(cited)
     if annotation.is_file():
         document = Document(str(annotation))
         if any(line in (paragraph.text or "") for paragraph in document.paragraphs):
@@ -806,7 +806,7 @@ def _append_citation(essay_id: str, annotation: Path, paper: dict[str, Any]) -> 
     else:
         write_annotation_docx(
             annotation,
-            [{"parts": harvard_4a_parts(cited), "paragraph": None}],
+            [{"parts": reference_parts(cited), "paragraph": None}],
             empty_note="No gathered source is on this bibliography.",
         )
         return
@@ -1013,5 +1013,5 @@ def download_annotation(
 ) -> None:
     """Stop-path Word file. Same citation line. Failed downloads are not entries."""
     cited = [_with_pdf_year(essay_id or "", item) for item in papers]
-    entries = [{"parts": harvard_4a_parts(item), "paragraph": None} for item in cited]
+    entries = [{"parts": reference_parts(item), "paragraph": None} for item in cited]
     write_annotation_docx(path, entries, empty_note="No PDF was saved.")

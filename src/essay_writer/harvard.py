@@ -16,7 +16,7 @@ from docx.document import Document as DocumentType
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
-from essay_writer.harvard_4a import harvard_4a_line
+from essay_writer.reference_line import reference_line
 
 Form = Literal["parenthetical", "narrative"]
 _STYLE = files("essay_writer.runtime").joinpath("cite-them-right.json")
@@ -106,7 +106,7 @@ def reference_list(cited_ids: Sequence[str], sources: Sequence[Mapping[str, Any]
         listed = _list_author(source)
         if listed:
             prepared["author"] = listed
-        lines.append(harvard_4a_line(prepared))
+        lines.append(reference_line(prepared))
     return lines
 
 

@@ -830,9 +830,9 @@ def reference_parts(source: dict[str, Any]) -> list[tuple[str, bool]]:
     runs, from the gathered source, so the list is not a family name alone.
     """
     from essay_writer.cite_open import apply_opened_citation
-    from essay_writer.harvard_4a import harvard_4a_parts
+    from essay_writer.reference_line import reference_parts
 
-    return harvard_4a_parts(apply_opened_citation(source))
+    return reference_parts(apply_opened_citation(source))
 
 
 def reference_line(source: dict[str, Any]) -> str:
