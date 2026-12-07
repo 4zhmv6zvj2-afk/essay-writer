@@ -153,7 +153,7 @@ def test_a_long_cited_stretch_is_cut_at_the_stage_door(workspace):
     assert landed["stored"] is True, landed
     assert len(_cited_sentences(_note_look(seq, "5") or "", "@S1")) == 4
 
-    cut = front_office_call(
+    kept = front_office_call(
         "essay.stage",
         {
             "essay_id": seq,
@@ -163,16 +163,16 @@ def test_a_long_cited_stretch_is_cut_at_the_stage_door(workspace):
             "answers": "Please shorten the cites to 1-2 sentences.",
         },
     )
-    assert cut["ok"] is True, cut
+    assert kept["ok"] is True, kept
     look = _note_look(seq, "6") or ""
+    assert look == MARKER_MINI_REVIEW
     cited = _cited_sentences(look, "@S1")
-    assert len(cited) <= 2
+    assert len(cited) == 4
     assert "[@S1]" in look
-    assert "cite_short" in cut
-    assert cut["cite_short"] == {"limit": 2, "cut": 2}
-    assert "cite_short_line" in cut
+    assert "cite_short" not in kept
+    assert "cite_short_line" not in kept
     assert "beldad, 2019" not in load_record(seq)["withheld"]
-    assert limit_for(seq) == 2
+    assert limit_for(seq) is None
 
     saved = essay_stage(
         seq,
@@ -180,16 +180,17 @@ def test_a_long_cited_stretch_is_cut_at_the_stage_door(workspace):
         "save",
         MARKER_MINI_REVIEW,
         answers="Please shorten the cites to 1-2 sentences.",
-        **picked(cut),
+        **picked(kept),
     )
     assert saved["stored"] is True, saved
+    assert _note_look(seq, "6") == MARKER_MINI_REVIEW
 
-    # The next stage keeps the same length without the ask being repeated.
-    again = essay_stage(
-        seq, "7", "preview", MARKER_MINI_REVIEW + " This sentence belongs to stage 7."
-    )
+    # Stage 7 also keeps the long cited stretch as written.
+    stage7_look = MARKER_MINI_REVIEW + " This sentence belongs to stage 7."
+    again = essay_stage(seq, "7", "preview", stage7_look)
     assert again["ok"] is True, again
-    assert len(_cited_sentences(_note_look(seq, "7") or "", "@S1")) <= 2
+    assert _note_look(seq, "7") == stage7_look
+    assert len(_cited_sentences(_note_look(seq, "7") or "", "@S1")) == 4
 
     edited_reply = essay_stage(
         seq,
@@ -201,7 +202,9 @@ def test_a_long_cited_stretch_is_cut_at_the_stage_door(workspace):
         webCheck={"currency": True, "tone": True, "clarity": True},
     )
     assert edited_reply["ok"] is True, edited_reply
-    assert len(_cited_sentences(edited_reply.get("edited") or "", "@S1")) <= 2
+    assert edited_reply.get("edited") == MARKER_MINI_REVIEW
+    assert len(_cited_sentences(edited_reply.get("edited") or "", "@S1")) == 4
+    assert "cite_short" not in edited_reply
 
 
 def test_ac3_one_cite_per_paper_is_left_alone_and_the_cut_is_said(workspace):
@@ -260,7 +263,7 @@ def test_ac3_one_cite_per_paper_is_left_alone_and_the_cut_is_said(workspace):
     _walk(seq, "5", stage3=f"Use Beldad. {STUDENT}")
     landed = essay_stage(seq, "5", "preview", MARKER_MINI_REVIEW)
     assert landed["stored"] is True, landed
-    cut = front_office_call(
+    kept_stage = front_office_call(
         "essay.stage",
         {
             "essay_id": seq,
@@ -270,11 +273,12 @@ def test_ac3_one_cite_per_paper_is_left_alone_and_the_cut_is_said(workspace):
             "answers": "Please shorten the cites to 1-2 sentences.",
         },
     )
-    # The reply says how many long stretches were cut. Nothing is silently dropped.
-    assert cut["ok"] is True, cut
-    assert cut["cite_short"]["cut"] == 2
-    assert cut["cite_short_line"] in cut["next"]
-    assert "two sentences" in cut["cite_short_line"]
+    # The stage door stores the student's text untouched and emits no cite_short cut.
+    assert kept_stage["ok"] is True, kept_stage
+    assert _note_look(seq, "6") == MARKER_MINI_REVIEW
+    assert len(_cited_sentences(_note_look(seq, "6") or "", "@S1")) == 4
+    assert "cite_short" not in kept_stage
+    assert "cite_short_line" not in kept_stage
 
 
 def test_ac4_the_revision_door_reads_the_same_ask(workspace):

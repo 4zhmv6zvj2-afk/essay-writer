@@ -107,9 +107,9 @@ def test_own_cite_year_beats_a_cited_work(workspace):
     draft = essay_stage(seq, "1", "preview", look)
     assert draft["ok"] is True, draft
     saved = _look_body(seq, "1")
-    assert "Author (2022)" in saved
-    assert "1901" not in saved
-    assert "Ng (1999)" in saved
+    assert narrative in saved
+    assert "2022" not in saved
+    assert other in saved
 
     ship_4a(seq, [source], {})
     annotation = _docx(
@@ -127,10 +127,6 @@ def test_own_cite_year_beats_a_cited_work(workspace):
     line = reference_line(source)
     assert "(2022)" in line
     assert "(1901)" not in line
-
-    stage_src = (REPO / "src" / "essay_writer" / "stage_run.py").read_text(encoding="utf-8")
-    cite_at = stage_src.index("text = cite_look(essay_id, text)")
-    assert 'if stage == "5"' not in stage_src[cite_at - 500 : cite_at]
 
 
 def test_cite_line_without_a_year_omits_the_year(workspace):

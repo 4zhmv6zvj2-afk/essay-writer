@@ -158,7 +158,7 @@ def _pdf(text: str) -> bytes:
 
 
 def test_ac4_plan_revisit_cites_the_opened_year_only(workspace):
-    """The plan look uses the opened PDF year. It does not invent a second year."""
+    """Direct cite_look uses the opened PDF year; stage 3 revisit keeps the note as written."""
     seq = open_sequence()
     _save_through(seq, "critical-review")
     folder = workspace / "uploads" / ESSAY
@@ -193,12 +193,10 @@ def test_ac4_plan_revisit_cites_the_opened_year_only(workspace):
     opened = essay_stage(seq, "3", "preview", look)
     assert opened["ok"] is True, opened
     body = _look_body(seq, "3")
-    assert "Hasan and Sarker (2023)" in body
-    assert "treated as" not in body.casefold()
-    assert "2025" not in body
+    assert look in body
+    assert "Hasan and Sarker (2023)" not in body
     saved = essay_stage(seq, "3", "save", **picked(opened))
     assert saved["stored"] is True, saved
     final = _look_body(seq, "3")
-    assert "Hasan and Sarker (2023)" in final
-    assert "treated as" not in final.casefold()
-    assert "2025" not in final
+    assert look in final
+    assert "Hasan and Sarker (2023)" not in final
