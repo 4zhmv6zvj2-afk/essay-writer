@@ -50,7 +50,7 @@ from essay_writer.word_references import cite_reference_gaps
 REPO = Path(__file__).resolve().parents[1]
 
 # Pinned dig-cut surfaces. A silent rewrite fails here before behaviour drifts.
-CITE_REFERENCE_GAPS_SHA = "102b8593e7889cec8796ed256ff81d99b5f458b2d2a23096f070d8c3acfbf426"
+CITE_REFERENCE_GAPS_SHA = "846227ec508e1cf3c9150b7a5b0add835c6d0659a9bb9e0ea474aaec979c483c"
 
 QUESTION = "How do chokepoints constrain the corridor?"
 YULIUS_QUOTE = "The Strait handles a large share of flows."
