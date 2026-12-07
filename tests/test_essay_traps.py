@@ -56,10 +56,8 @@ REPO = Path(__file__).resolve().parents[1]
 SENTENCE = "The corridor depends on one narrow strait."
 SOURCE_NEXT = "Add a gathered source, then press Confirm."
 BIBLIOGRAPHY_NEXT = "Add a bibliography, then press Confirm."
-SOURCE_REASON = "Stage annotated bibliography stays here until a gathered source is on the list."
-BIBLIOGRAPHY_REASON = (
-    "Stage critical review stays here until stage annotated bibliography has a bibliography."
-)
+SOURCE_REASON = "Annotated bibliography stays here until a gathered source is on the list."
+BIBLIOGRAPHY_REASON = "Critical review stays here until Annotated bibliography has a bibliography."
 OLD_STAGE9 = "Do not approve a save if references are unchanged from the last saved draft bundle."
 NEW_STAGE9 = "If the list is wrong, fix it before approving. If it is right and unchanged, say so and approve."
 WHOLE = (
@@ -300,11 +298,11 @@ def test_other_confirm_refusals_still_name_the_card(case_id, workspace):
     assert case_id == "essay-traps-a3"
     fallback = missing_confirm_next("2", "Establish a thesis")
     assert fallback == (
-        "Open the Confirm card for Stage 2 — Establish a thesis in this chat. "
+        "Open the Confirm card for Establish a thesis in this chat. "
         "If you cannot use the card, type yes to save that step."
     )
     assert card_next("annotated-bibliography", "Annotated bibliography").startswith(
-        "Open the Confirm card to save Stage annotated bibliography"
+        "Open the Confirm card to save Annotated bibliography"
     )
 
     seq = open_sequence("TRP1301AA")
@@ -488,7 +486,7 @@ def test_empty_plan_does_not_ask_which_part_to_lean_on(case_id, workspace):
     assert DEPTH_PROMPT not in empty_saved["next"]
     ask = (empty_saved.get("encourage") or {}).get("ask") or {}
     assert ask.get("prompt") != DEPTH_PROMPT
-    assert empty_saved["next"].startswith("Start Stage annotated bibliography")
+    assert empty_saved["next"].startswith("Start Annotated bibliography")
     assert load_pointer(empty)["current"] == "annotated-bibliography"
     assert "3" in load_pointer(empty)["saved"]
 

@@ -147,7 +147,7 @@ def test_ac4_ready_draft_still_offers_confirm_card(workspace):
         },
     )
     assert spoken["card"]["kind"] == "confirm"
-    assert spoken["next"].startswith("Open the Confirm card to save Stage 1")
+    assert spoken["next"].startswith("Open the Confirm card to save Analyse the task")
     assert may_speak_confirm(spoken, mid_started=False) is True
 
 

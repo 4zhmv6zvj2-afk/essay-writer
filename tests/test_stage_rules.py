@@ -25,7 +25,6 @@ from essay_writer.stage_llm import (
     brief_genre,
     stage_settings,
     stage_title,
-    stage_words,
 )
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import _commit_pointer, load_pointer
@@ -52,7 +51,7 @@ def test_every_stage_loads_its_guidance_as_rules():
         bullets = "\n".join(f"- {line}" for line in lines)
         assert item["prompt_overlay"].startswith(CHECKLIST_WALK)
         assert bullets in item["prompt_overlay"]
-        assert item["rules"].startswith(f"Rules for stage {stage_words(stage)} — ")
+        assert item["rules"].startswith(f"Rules for {stage_title(stage)}. ")
         assert "Apply every line." in item["rules"]
         assert item["prompt_overlay"] in item["rules"]
         assert CHECKLIST_WALK in item["rules"]
@@ -73,8 +72,8 @@ def test_every_stage_loads_its_guidance_as_rules():
 
 
 def test_cursor_briefing_and_tools_load_the_same_rules():
-    assert ("Rules for stage 2 — Establish the focus. Apply every line.") in INSTRUCTIONS
-    assert "Rules for stage 7 — Ask for feedback. Apply every line." in INSTRUCTIONS
+    assert ("Rules for Establish the focus. Apply every line.") in INSTRUCTIONS
+    assert "Rules for Ask for feedback. Apply every line." in INSTRUCTIONS
     assert CHECKLISTS["2"][0] in INSTRUCTIONS
     assert "central theme" in INSTRUCTIONS
     assert "A report has no thesis." in INSTRUCTIONS
@@ -172,7 +171,7 @@ def test_draft_writes_the_tracking_note_and_confirm_advances(workspace):
     assert draft["source"] == "essay_writer.stage_llm.stage_settings"
     assert draft["stage_title"] == "Analyse the task"
     assert draft["confirm_line"] == (
-        "Confirm to save the final look and go to **Stage 2 — Establish purpose and scope**."
+        "Confirm to save the final look and go to **Establish purpose and scope**."
     )
     assert "Show this stage note" not in draft["next"]
     note = folder / "1.md"
@@ -233,7 +232,7 @@ def test_confirm_keeps_the_card_look_and_refuses_a_skipped_stage(workspace):
     skipped = essay_stage(seq, "3", "preview")
     assert skipped["ok"] is False
     assert skipped["refused"] == "stage"
-    assert "current stage is 2" in skipped["reason"]
+    assert "current stage is Establish purpose and scope" in skipped["reason"]
     assert "Send that stage" not in skipped["reason"]
     assert "Finish that step in this chat" in skipped["reason"]
     bare = essay_stage(ESSAY, "1", "preview")
@@ -284,7 +283,7 @@ def test_each_stage_confirm_saves_the_final_look_then_the_next_stage(workspace):
             assert "purpose and scope" in item["prompt_overlay"]
             assert "A report has no thesis." in item["prompt_overlay"]
             assert item["rules"].startswith(
-                "Rules for stage 2 — Establish purpose and scope. Apply every line."
+                "Rules for Establish purpose and scope. Apply every line."
             )
         if stage == "3":
             assert draft["stage_title"] == "Write a report plan"
@@ -350,11 +349,11 @@ def test_essay_sequence_keeps_the_thesis_label(workspace):
     assert brief_genre(seq) == "essay"
     draft = essay_stage(seq, "1", "preview", "The task is an essay.")
     assert draft["confirm_line"] == (
-        "Confirm to save the final look and go to **Stage 2 — Establish a thesis**."
+        "Confirm to save the final look and go to **Establish a thesis**."
     )
     saved = essay_stage(seq, "1", "save", "The task is an essay.", **picked(draft))
     assert saved.get("card") is None
-    assert saved["next"] == "Start Stage 2 — Establish a thesis in this chat."
+    assert saved["next"] == "Start Establish a thesis in this chat."
     stage_two = essay_stage(
         seq,
         "2",
@@ -445,7 +444,7 @@ def test_plan_revisit_updates_tracking_and_blocks_a_silent_draft(workspace):
     delta = "The analysis now follows Smith 2020. The central theme still holds."
     opened = essay_stage(seq, "3", "preview", delta)
     assert opened["revisit"] is True
-    assert "Stage 5 —" in opened["confirm_line"]
+    assert "Write your first draft" in opened["confirm_line"]
     silent = essay_stage(seq, "5", "preview", "A draft that skips the plan save.")
     assert silent["ok"] is False
     assert silent["refused"] == "stage"
@@ -478,7 +477,7 @@ def test_a_broken_lock_confirms_stage_2_before_the_plan(workspace):
     opened = essay_stage(seq, "2", "preview", lock)
     assert opened["revisit"] is True
     assert opened["stage_title"] == "Establish purpose and scope"
-    assert "Stage 3 — Write a report plan" in opened["confirm_line"]
+    assert "Write a report plan" in opened["confirm_line"]
     early_plan = essay_stage(seq, "3", "preview", "The plan waits on the lock.")
     assert early_plan["ok"] is False
     assert "purpose and scope" in early_plan["reason"]
@@ -502,7 +501,7 @@ def test_a_broken_lock_confirms_stage_2_before_the_plan(workspace):
     assert cached_approved_look(seq) == plan
     assert saved_plan["current"] == "5"
     assert saved_plan["next"] == (
-        "Start Stage 5 — Write your first draft in this chat. "
+        "Start Write your first draft in this chat. "
         "The first full draft is saved when it is written, then shown."
     )
     ready = essay_stage(seq, "5", "preview", "Now the draft.")

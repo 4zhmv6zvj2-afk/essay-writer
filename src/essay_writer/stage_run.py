@@ -53,7 +53,6 @@ from essay_writer.stage_llm import (
     next_stage,
     stage_settings,
     stage_title,
-    stage_words,
 )
 from essay_writer.stage_notes import _note_look, render_tracking
 from essay_writer.stage_state import (
@@ -72,6 +71,12 @@ from essay_writer.stage_state import (
     _waiting_digest,
     load_pointer,
 )
+
+
+def _stage_label(stage: str, genre: str | None = None) -> str:
+    if stage in STAGE_ORDER:
+        return stage_title(stage, genre)
+    return stage
 
 
 def _continues_inherited_lock(
@@ -1294,7 +1299,7 @@ def _draft_reply(context: StageContext) -> dict[str, Any]:
             body["tracking_path"] = relative(note)
         if stage == "critical-review" and not real_bib:
             line = (
-                "Stage annotated bibliography has no bibliography yet. "
+                "Annotated bibliography has no bibliography yet. "
                 "Stay on the annotated list. Do not go on to the next stage."
             )
         else:
@@ -1415,7 +1420,7 @@ def _save_confirm(
                 previewFingerprint,
                 code="stage",
                 reason=(
-                    "Stage annotated bibliography stays here until a gathered source is on the list. "
+                    "Annotated bibliography stays here until a gathered source is on the list. "
                     "Nothing was saved and the stage did not advance."
                 ),
                 lead=_MISSING_SOURCE_NEXT,
@@ -1440,7 +1445,7 @@ def _save_confirm(
             previewFingerprint,
             code="stage",
             reason=(
-                "Stage critical review stays here until stage annotated bibliography has a bibliography. "
+                "Critical review stays here until Annotated bibliography has a bibliography. "
                 "Nothing was saved and the stage did not advance."
             ),
             lead=_MISSING_BIBLIOGRAPHY_NEXT,
@@ -1458,7 +1463,7 @@ def _save_confirm(
                 previewFingerprint,
                 code="stage",
                 reason=(
-                    "Stage critical review stays here until stage annotated bibliography has a bibliography. "
+                    "Critical review stays here until Annotated bibliography has a bibliography. "
                     "Nothing was saved and the stage did not advance."
                 ),
                 lead=_MISSING_BIBLIOGRAPHY_NEXT,
@@ -2039,6 +2044,8 @@ def _confirm_path(
             ):
                 return _older_card(essay_id, stage, genre, pointer)
             if press_target is not None and press_target != stage:
+                target_label = _stage_label(press_target, genre)
+                stage_label = _stage_label(stage, genre)
                 return _reoffer_confirm(
                     essay_id,
                     stage,
@@ -2046,9 +2053,9 @@ def _confirm_path(
                     pointer,
                     previewFingerprint,
                     reason=(
-                        f"That press is for Stage {stage_words(press_target)} only. "
-                        f"It does not save Stage {stage_words(stage)}. "
-                        f"Open the Confirm card for Stage {stage_words(stage)}."
+                        f"That press is for {target_label} only. "
+                        f"It does not save {stage_label}. "
+                        f"Open the Confirm card for {stage_label}."
                     ),
                 )
             granted_here = False
@@ -2097,7 +2104,7 @@ def _confirm_path(
                         pointer,
                         previewFingerprint,
                         reason=(
-                            f"Stage {stage_words(stage)} needs its own Confirm card. "
+                            f"{_stage_label(stage, genre)} needs its own Confirm card. "
                             "The earlier card does not save this stage."
                         ),
                     )
@@ -2236,7 +2243,7 @@ def _pointer_lost(
         return _confirm_blocked(essay_id, fresh, stage, genre, blocked, open_card=open_card)
     return refuse(
         "pointer",
-        f"This step was saved in another chat. The current stage is {fresh['current']}.",
+        f"This step was saved in another chat. The current stage is {_stage_label(str(fresh['current']), genre)}.",
         current=fresh["current"],
         stage=stage,
         waiting_confirm=True,
@@ -2919,14 +2926,14 @@ def _stage_refusal(
     if stage in pointer["saved"]:
         return refuse(
             "stage",
-            f"Stage {stage_words(stage)} is already saved. The current stage is {stage_words(current)}.",
+            f"{_stage_label(stage, genre)} is already saved. The current stage is {_stage_label(current, genre)}.",
         )
     if stage != current:
         return refuse(
             "stage",
             (
-                f"The current stage is {stage_words(current)}. "
-                f"Finish that step in this chat before stage {stage_words(stage)}."
+                f"The current stage is {_stage_label(current, genre)}. "
+                f"Finish that step in this chat before {_stage_label(stage, genre)}."
             ),
         )
     return None

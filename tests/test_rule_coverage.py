@@ -8,7 +8,7 @@ from essay_writer.stage_llm import (
     STAGE_KEYS,
     stage_rules_briefing,
     stage_settings,
-    stage_words,
+    stage_title,
 )
 from essay_writer.writing_basics import STAGE_ORDER, basics_lines
 
@@ -50,7 +50,9 @@ def test_common_blocks_appear_once() -> None:
 
 def test_each_stage_has_its_own_rules() -> None:
     for stage in STAGE_ORDER:
-        assert f"Stage {stage_words(stage)} — " in BRIEFING
+        title = stage_title(stage)
+        assert f"{title}. " in BRIEFING
+        assert f"Rules for {title}. " in BRIEFING
         assert f"Tracking file: tracking/{stage}.md" in BRIEFING
 
 

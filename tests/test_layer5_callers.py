@@ -16,7 +16,7 @@ from essay_writer.stage_list import advances_without_confirm, stage_uses_confirm
 
 def test_stage_save_speech_comes_from_grok_bot():
     assert confirm_line("1", None).startswith(
-        "Confirm to save the final look and go to **Stage 2 — "
+        "Confirm to save the final look and go to **Establish the focus**"
     )
     assert confirm_line("10", None) == "Confirm to save the final look. The tool does not submit."
     assert front_office_call is grok_speak

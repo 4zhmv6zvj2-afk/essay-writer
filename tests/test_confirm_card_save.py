@@ -452,7 +452,7 @@ def test_ac4_stage7_skip_refuses_and_all_fine_opens_confirm(workspace):
     assert opened["cardAction"] == "save"
     assert opened["previewFingerprint"] == opened["digest"]
     assert len(opened["previewFingerprint"]) == 64
-    assert opened["next"].startswith("Open the Confirm card to save Stage 7")
+    assert opened["next"].startswith("Open the Confirm card to save Ask for feedback")
     assert "Please answer these questions" not in opened["next"]
     assert isinstance(opened.get("next"), str) and opened["next"].strip()
     assert "Status: draft" in _stage_note(seq, "7")

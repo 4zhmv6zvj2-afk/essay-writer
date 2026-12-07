@@ -125,7 +125,7 @@ def test_the_stage7_ask_is_the_next_when_a_step_starts(case_id, workspace, monke
     assert spoken["stored"] is False
     # After the answers the card ask stands, and the wait line does not hide it.
     assert spoken["next"] != WAIT_LINE
-    assert "Open the Confirm card to save Stage 7" in spoken["next"]
+    assert "Open the Confirm card to save Ask for feedback" in spoken["next"]
 
     # The shaping path alone, with the door's own ask and a started step.
     shaped = shape_student_reply(
@@ -228,7 +228,7 @@ def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
     assert opened["cardAction"] == "save"
     assert opened["previewFingerprint"] == opened["digest"]
     assert len(opened["previewFingerprint"]) == 64
-    assert opened["next"].startswith("Open the Confirm card to save Stage 7")
+    assert opened["next"].startswith("Open the Confirm card to save Ask for feedback")
     assert "7" not in load_pointer(seq)["saved"]
 
     saved = essay_stage(seq, "7", "save", **picked(opened))
@@ -303,7 +303,7 @@ def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
                 'assert skipped["refused"] == "stage"',
                 'assert "Skipping the questions does not save" in skipped["reason"]',
                 'assert "Please answer these questions" in skipped["next"]',
-                'assert opened["next"].startswith("Open the Confirm card to save Stage 7")',
+                'assert opened["next"].startswith("Open the Confirm card to save Ask for feedback")',
                 'assert "Status: draft" in _stage_note(seq, "7")',
                 'assert saved["stored"] is True',
             ),

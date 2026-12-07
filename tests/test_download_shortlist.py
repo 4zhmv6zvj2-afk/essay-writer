@@ -509,7 +509,7 @@ def test_both_shells_download_the_same_shortlist(workspace, monkeypatch):
         assert choice["full"]
         returned.append(str(saved.get("next")))
     assert returned[0] == returned[1]
-    assert "Stage 3" in returned[0]
+    assert "Write the plan" in returned[0]
     write_proof(
         "download-shells.txt",
         "\n".join(
@@ -625,7 +625,7 @@ def test_a_missing_plan_returns_before_any_download(workspace, monkeypatch):
     assert saved.get("download_ready") is False
     assert saved.get("download_set") == []
     assert "downloads" not in saved
-    assert "Stage 3" in str(saved.get("next"))
+    assert "Write the plan" in str(saved.get("next"))
     assert "No papers are downloaded until that plan is saved." in str(saved.get("next"))
     assert calls == []
     assert choice["ready"] is False
