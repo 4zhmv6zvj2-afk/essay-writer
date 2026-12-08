@@ -760,7 +760,11 @@ def copy_final_word(
 ) -> dict[str, Any]:
     """Copy a reviewed Word file byte-for-byte only when its hash matches stored review."""
     from essay_writer.fingerprint import file_sha256
-    from essay_writer.review import stored_review_word_hashes
+    from essay_writer.review import (
+        essay_record_fingerprint,
+        stored_review_record_hash,
+        stored_review_word_hashes,
+    )
 
     source_path = Path(source)
     if not source_path.is_file():
@@ -770,16 +774,25 @@ def copy_final_word(
             "sequence_written": False,
             "reason": "missing-source",
         }
+    folder = work_dir(essay_id)
     digest = file_sha256(source_path)
-    if digest not in stored_review_word_hashes(work_dir(essay_id)):
+    if digest not in stored_review_word_hashes(folder):
         return {
             "ok": False,
             "copied": False,
             "sequence_written": False,
             "reason": "hash-mismatch",
         }
+    stored_record = stored_review_record_hash(folder, digest)
+    if stored_record is not None and essay_record_fingerprint(folder) != stored_record:
+        return {
+            "ok": False,
+            "copied": False,
+            "sequence_written": False,
+            "reason": "record-mismatch",
+        }
     project = module_code(essay_id)
-    sequence_final = work_dir(essay_id) / "output" / f"{project}-10" / f"{project}-final.docx"
+    sequence_final = folder / "output" / f"{project}-10" / f"{project}-final.docx"
     student_final = _student_final_destination(essay_id, documents=documents)
     destinations = [sequence_final]
     if student_final is not None:
@@ -794,6 +807,17 @@ def copy_final_word(
         from essay_writer.quarantine import clear_mac_quarantine
 
         clear_mac_quarantine(student_final)
+    dest_hashes = {dest: (file_sha256(dest) if dest.is_file() else "") for dest in destinations}
+    if any(dest_hash != digest for dest_hash in dest_hashes.values()):
+        return {
+            "ok": False,
+            "sequence_written": dest_hashes.get(sequence_final) == digest,
+            "copied": False,
+            "sequence_final": str(sequence_final),
+            "student_final": str(student_final) if student_final is not None else "",
+            "sha256": digest,
+            "reason": "copy-hash-mismatch",
+        }
     return {
         "ok": True,
         "sequence_written": True,
