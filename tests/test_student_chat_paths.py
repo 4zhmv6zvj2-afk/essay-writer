@@ -77,7 +77,7 @@ def test_checklist_walk_and_instructions_carry_path_speech():
     overlay_4b = stage_settings("critical-review")["prompt_overlay"]
     assert "option C: Download leftovers first" in overlay_4b
     overlay_5 = stage_settings("5")["prompt_overlay"]
-    assert "Do not set the conclusion label" in overlay_5
+    assert "Do not set the conclusion label" not in overlay_5
     assert "independent re-review" in overlay_5.casefold()
     summary = next(
         door["description"] for door in DOORS if door["tool"] == "essay.research.summary"

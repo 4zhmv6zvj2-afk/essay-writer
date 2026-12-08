@@ -104,10 +104,10 @@ def test_load_stage10_pack_reads_no_field_docx_as_paragraphs_without_pack_from_d
     assert "(Smith, 2020)" in body["plain_citations"]
 
 
-def test_load_stage10_pack_keeps_open_and_noted_cover_conclusions(
+def test_load_stage10_pack_ignores_open_and_noted_cover_conclusions(
     workspace: Path,
 ) -> None:
-    """Cover sentences for open and noted conclusions stay, while absent stays absent."""
+    """Cover sentences for open and noted conclusions do not fill an empty pack conclusion."""
     assert callable(_reference_lines_from_docx)
 
     _write_brief()
@@ -146,7 +146,7 @@ def test_load_stage10_pack_keeps_open_and_noted_cover_conclusions(
     pack, pack_path, _saved_state, _ref_count = _load_stage10_pack(seq, source_path, body)
     assert pack is not None
     assert pack_path == "read_paragraphs"
-    assert pack["conclusion"] == "open"
+    assert "conclusion" not in pack
 
     open_para.text = "Conclusion: noted"
     doc.save(str(source_path))
@@ -157,7 +157,7 @@ def test_load_stage10_pack_keeps_open_and_noted_cover_conclusions(
     )
     assert noted_pack is not None
     assert noted_path == "read_paragraphs"
-    assert noted_pack["conclusion"] == "noted"
+    assert "conclusion" not in noted_pack
 
 
 def test_load_stage10_pack_still_uses_read_citation_fields_when_fields_exist(
@@ -253,10 +253,10 @@ def test_dead_docx_pack_recovery_functions_are_removed() -> None:
     assert callable(_reference_lines_from_docx)
 
 
-def test_reviewed_word_file_with_no_conclusion_still_delivers_and_saved_draft_keeps_noted(
+def test_reviewed_word_file_with_no_conclusion_still_delivers_and_saved_draft_omits_noted(
     workspace: Path, monkeypatch, tmp_path: Path
 ) -> None:
-    """Stage 10 delivers a reviewed file with no cover conclusion, and saved draft keeps noted."""
+    """Stage 10 delivers a reviewed file with no cover conclusion, and saved draft omits noted."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
     _write_brief()
     seq = open_sequence(ESSAY)
@@ -307,4 +307,4 @@ def test_reviewed_word_file_with_no_conclusion_still_delivers_and_saved_draft_ke
     )
     saved_draft_pack = _pack_from_saved_draft(seq)
     assert saved_draft_pack is not None
-    assert saved_draft_pack["conclusion"] == "noted"
+    assert "conclusion" not in saved_draft_pack

@@ -353,7 +353,7 @@ def test_decorative_citation_fails_validate_and_gate_7(workspace):
     assert draft["ok"] is True
     assert [item for item in draft["blockers"] if item["code"] == "decorative-citation"] == []
     report = essay_gates(seq, body)
-    assert [item["gate"] for item in report["gates"]] == list(range(1, 12))
+    assert [item["gate"] for item in report["gates"]] == list(range(1, 11))
     gate = next(item for item in report["gates"] if item["gate"] == 7)
     assert not gate["reason"].startswith("A citation is parked")
 
@@ -377,7 +377,7 @@ def test_decorative_citation_fails_validate_and_gate_7(workspace):
     assert parked
     assert parked[0]["reason"].startswith("A citation is parked on a general sentence.")
     marker_report = essay_gates(seq, marker_pack)
-    assert [item["gate"] for item in marker_report["gates"]] == list(range(1, 12))
+    assert [item["gate"] for item in marker_report["gates"]] == list(range(1, 11))
     marker_gate = next(item for item in marker_report["gates"] if item["gate"] == 7)
     assert marker_gate["passed"] is False
     assert marker_gate["reason"].startswith("A citation is parked on a general sentence.")

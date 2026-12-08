@@ -261,9 +261,8 @@ def test_formed_view_shape_error_keeps_student_words(workspace):
     body = pack()
     body["formed_views"] = ["bad"]
     reply = essay_pack_validate(seq, body, "preview")
-    assert "One formed view in the draft was not sent in a form I can read." in _person_readable(
-        reply
-    )
+    assert reply["passed"] is True
+    assert not any("formed view" in text.casefold() for text in _person_readable(reply))
     _no_builder_words(reply)
 
 

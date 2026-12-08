@@ -491,22 +491,12 @@ def _hydrate_pack_from_docx_cover(
     brief = essay_textutil.module_brief_text(essay_id)
     brief_assignment = assignment_on_cover({}, {}, brief)
     out = dict(pack)
-    # The pack field is the conclusion. A cover sentence fills it only when
-    # that field is empty, for a file written before the sentence left the cover.
-    held = out.get("conclusion") if out.get("conclusion") in {"noted", "open"} else None
-    seen_on_cover: str | None = None
     assignment_lines: list[str] = []
     for line in cover:
         text = line.strip()
         if not text:
             continue
         if text.casefold() in programme or text == essay_id:
-            continue
-        if text == "Conclusion: noted":
-            seen_on_cover = "noted"
-            continue
-        if text == "Conclusion: open — not a settled finding":
-            seen_on_cover = "open"
             continue
         match = _REGISTRATION_COVER.match(text)
         if match:
@@ -536,10 +526,6 @@ def _hydrate_pack_from_docx_cover(
         out["assessment"] = chosen
         if not _real_title(out.get("title")):
             out["title"] = chosen
-    if held:
-        out["conclusion"] = held
-    elif seen_on_cover:
-        out["conclusion"] = seen_on_cover
     return out
 
 
@@ -1148,7 +1134,6 @@ def _pack_from_saved_draft(essay_id: str) -> dict[str, Any] | None:
     pack: dict[str, Any] = {
         "essay_id": essay_id,
         "referencing": "harvard",
-        "conclusion": "noted",
         "sections": [{"heading": "Draft", "body": text.strip()}],
     }
     lines = _draft_reference_lines(essay_id, text)
@@ -1907,36 +1892,9 @@ def finish_stage_reply(
 
     speak_cite_ask(body)
     in_line(body, "student_outline_line")
-    if stage == "10" and body.get("stored"):
-        final = body.get("final_word")
-        missing = not isinstance(final, dict) or final.get("reason") == MISSING_FINAL_WORD
-        if not missing:
-            _say_written_conclusion(body, essay_id)
     return body
 
 
 def _say_written_conclusion(body: dict[str, Any], essay_id: str) -> None:
-    """One student sentence when Word is already written. It is not a cover line."""
-    from essay_writer.diary import conclusion_chat_line
-    from essay_writer.state import load_state
-    from essay_writer.student_voice import say
-
-    source = work_dir(essay_id) / "output" / f"{essay_id}.docx"
-    if not source.is_file():
-        return
-    saved = load_state(essay_id).get("saved_pack")
-    if not isinstance(saved, dict):
-        return
-    line = say(conclusion_chat_line(saved))
-    if not line:
-        return
-    body["conclusion_line"] = line
-    from essay_writer.next_step import append_conclusion_next
-
-    append_conclusion_next(body, line)
-    chat = body.get("chat")
-    if isinstance(chat, str) and chat.strip():
-        if line not in chat:
-            body["chat"] = f"{chat.rstrip()} {line}"
-    else:
-        body["chat"] = line
+    """Kept for call compatibility; conclusion chat sentences are no longer emitted."""
+    del body, essay_id

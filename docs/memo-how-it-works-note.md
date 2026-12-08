@@ -1,6 +1,6 @@
-# How the essay tool works — noted, open, and evidence
+# How the essay tool works — research and evidence
 
-Essay-writer reference for one module id at a time. It sets out the research inputs, the preview-then-save rule, and the noted-or-open ending.
+Essay-writer reference for one module id at a time. It sets out the research inputs, the preview-then-save rule, and the evidence rules.
 
 ## research.full inputs
 
@@ -33,38 +33,13 @@ The human and the model take turns. A write is never one shot.
 
 ## Enough to start is not enough to close
 
-Answering the four clarify boxes only frames the question. That is enough to **start** full research. It is not enough to **close** the essay with a settled finding.
+Answering the four clarify boxes only frames the question. That is enough to **start** full research. It is not enough to **close** the essay without gathered evidence.
 
 `essay.research.full` will not run until `clarify_context` has all four parts: `objective`, `background`, `issues`, and `guidance`. Each part is a non-empty answer or `{"leave_open": true}`.
 
-Those clarify answers are not sources. They cannot be cited. They do not authorise a noted conclusion. Evidence is still only what was gathered: an upload for this essay id, the assignment for this essay id, or a local subject note that was read, with the excerpt in hand.
+Those clarify answers are not sources. They cannot be cited. Evidence is still only what was gathered: an upload for this essay id, the assignment for this essay id, or a local subject note that was read, with the excerpt in hand.
 
 If a page, DOI, author, title, year, quotation, or journal is not in that gathered text, it stays blank. A free look-up may fill a blank bibliographic field on a source that was already gathered when the match rules pass. A look-up **miss** is an honest miss. It is not a made-up source and it is not support for a claim.
-
-## Noted versus open — stand-back
-
-The person marks the draft `conclusion` as `noted` or `open`. The tool does not choose, and it does not change `open` into `noted`.
-
-### Open
-
-**Open** means the ending is not a settled finding. Word labels it that way. Open is a real outcome, not a draft the model should quietly close.
-
-Open is allowed when support is thin: no gathered citation in the body, important words missing from the gathered excerpt, a clarify box left open, or a research pack with no opened file. The record says the ending is not a settled finding.
-
-### Noted
-
-**Noted** means the ending stands on gathered evidence. The tool refuses noted when any of these is true:
-
-- no gathered source is cited in the body;
-- the asked ending’s important words are not in the gathered excerpt for the cited source (a confidence percent, or “I am sure”, is not support);
-- any of `objective`, `background`, `issues`, or `guidance` was left open in confirmed full research;
-- the confirmed research pack has no opened file.
-
-The asked ending must already be a sentence in the body. The tool does not write a new sentence to create a finding.
-
-If the asked ending fails the support test but another sentence already in the body is supported by a gathered excerpt, the asked ending stays **open**. That other sentence may be labelled as a **formed view** in the draft (`formed_views`). The label is only allowed when the sentence is already there and the quote is in the gathered file.
-
-Validate records the stand-back. It does not write Word and it does not write the saved copy.
 
 ## Only gathered sources (`not-in-sources`)
 

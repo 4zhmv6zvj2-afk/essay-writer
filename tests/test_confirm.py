@@ -115,21 +115,21 @@ def test_file_change_after_draft_blocks_confirm(workspace):
     assert result["stored"] is False
 
 
-def test_noted_conclusion_without_evidence_is_refused(workspace):
+def test_noted_conclusion_without_evidence_is_allowed(workspace):
     write_upload(workspace)
     seq = open_sequence()
     _research(seq)
     bare = marker_pack(sections=[{"heading": "Introduction", "body": "The corridor is exposed."}])
     result = essay_pack_validate(seq, bare, "preview")
-    assert result["passed"] is False
-    assert any(item["code"] == "not-in-sources" for item in result["blockers"])
+    assert result["passed"] is True
+    assert not any(item["code"] == "conclusion" for item in result["blockers"])
 
 
 def test_open_conclusion_can_stand_without_a_citation(workspace):
     write_upload(workspace)
     seq = open_sequence()
     _research(seq)
-    # Research confirmed the source, but the pack does not cite it and stays open.
+    # Research confirmed the source, and the pack does not cite it.
     open_pack = marker_pack(
         conclusion="open",
         sections=[{"heading": "Introduction", "body": "The corridor is exposed."}],
@@ -137,18 +137,19 @@ def test_open_conclusion_can_stand_without_a_citation(workspace):
     )
     draft = essay_pack_validate(seq, open_pack, "preview")
     assert draft["passed"] is True
-    assert any(item["code"] == "conclusion" for item in draft["notes"])
+    assert not any(item["code"] == "conclusion" for item in draft["notes"])
 
 
-def test_missing_conclusion_is_not_chosen_by_the_door(workspace):
+def test_missing_conclusion_is_allowed_and_not_filled_by_the_door(workspace):
     write_upload(workspace)
     seq = open_sequence()
     _research(seq)
     body = marker_pack()
     del body["conclusion"]
     result = essay_pack_validate(seq, body, "preview")
-    assert result["passed"] is False
-    assert any(item["code"] == "conclusion" for item in result["blockers"])
+    assert result["passed"] is True
+    assert not any(item["code"] == "conclusion" for item in result["blockers"])
+    assert "conclusion" not in body
 
 
 def test_revise_does_not_write_word(workspace):
