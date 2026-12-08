@@ -430,7 +430,8 @@ def test_stage_six_copy_matches_roll_forward():
     assert "loose" in intake
     text = INSTRUCTIONS
     assert "no saved research trail" in text
-    assert "dig" in text
+    assert "Do not use an internal name." in text
+    assert "Do not say dig, door, house, EQR, or mid office." not in text
     assert "Essay Bot says these replies" in text
     assert "does not own the chat" in text
 

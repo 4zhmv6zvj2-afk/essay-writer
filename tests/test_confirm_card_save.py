@@ -40,7 +40,7 @@ from essay_writer.writing_basics import STAGE_ORDER
 REPO = Path(__file__).resolve().parents[1]
 LOOK = "Kept."
 DRAFT_SENTENCE = "The firm cut emissions in 2024."
-MID_BUILD_STATUS_SHA = "26c70f41695250daf77c5072728aa70e6d6ab73b8aed442d71d02e732968d4fd"
+MID_BUILD_STATUS_SHA = "10d74008f04790fffe889dfd6a637b66afdbb7b9963db11c525a98282409394c"
 TIP_SHEET_SHA = "fc436c203ae808d982ace75635f480e15313e273cc215812bf3cf3f0a6e7f090"
 
 
@@ -276,7 +276,7 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
     assert "not only research" in MID_BUILD_STATUS
     assert "stage 1 to 10" in MID_BUILD_STATUS
     assert "Never invent a band." in MID_BUILD_STATUS
-    assert "no mid-office path is running" in MID_BUILD_STATUS
+    assert "no file-work path is running" in MID_BUILD_STATUS
     assert "fixed clock" in MID_BUILD_STATUS
     assert MID_BUILD_STATUS in INSTRUCTIONS
     assert MID_BUILD_DOOR not in stage_tool_description()

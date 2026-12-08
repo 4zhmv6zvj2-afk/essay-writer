@@ -115,7 +115,7 @@ where grokbot is the essay workspace only (versions, uploads, the brief, and KB1
 where local is named Word and zip copies on the student's computer only.
 where both is both places.
 Say that choice in plain English: the essay workspace only, copies on your computer only, or both.
-Do not say dig, door, house, EQR, or mid office.
+Do not use an internal name.
 Start a new sequence with essay.version.new.
 Research, validation, revise, Word, and the saved copy then use that sequence id.
 A bare module code does not write state, drafts, or Word beside versions/.
