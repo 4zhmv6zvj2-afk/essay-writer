@@ -59,7 +59,7 @@ def test_google_docs_saved_fixture_drops_field_and_lists_plain_citation() -> Non
         assert result.markers == ()
         assert result.matched == ()
         assert result.unmatched == ()
-        assert result.plain_citations == ()
+        assert [item.text for item in result.plain_citations] == [VISIBLE_CITE]
         assert result.paragraphs == (VISIBLE_CITE,)
 
 

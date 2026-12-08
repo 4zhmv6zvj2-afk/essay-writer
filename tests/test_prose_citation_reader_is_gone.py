@@ -61,9 +61,11 @@ def test_word_plain_citations_plain_prose_and_convert_old_draft(tmp_path: Path):
     convert_old_draft = _load_tool("convert_old_draft")
     citation_report = _load_tool("citation_report")
 
-    assert word._find_plain_citations("(Smith, 2020)") == []
-    assert word._find_plain_citations("Smith (2020)") == []
-    assert word._find_plain_citations("Smith (2020, p. 12)") == []
+    assert word._find_plain_citations("(Smith, 2020)") == ["(Smith, 2020)"]
+    assert word._find_plain_citations("Smith (2020)") == ["Smith (2020)"]
+    assert word._find_plain_citations("Smith (2020, p. 12)") == ["Smith (2020, p. 12)"]
+    assert word._find_plain_citations("(1922)") == []
+    assert word._find_plain_citations("[@S1]") == []
     assert not hasattr(word, "_NARRATIVE_PAGE_RE")
 
     prose = draft_from_review._plain_prose("Smith (2020) argued [@S1].")

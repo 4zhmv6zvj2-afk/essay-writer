@@ -1641,8 +1641,11 @@ def _paragraph_segments(para: Any) -> list[tuple[str, Any]]:
 
 
 def _find_plain_citations(chunk: str) -> list[str]:
-    del chunk
-    return []
+    if not chunk or not chunk.strip():
+        return []
+    from essay_writer.writer_markers import _author_year_hits, mask_markers
+
+    return _author_year_hits(mask_markers(chunk), ())
 
 
 def read_citation_fields(
