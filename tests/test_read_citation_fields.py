@@ -126,7 +126,42 @@ def test_visible_citation_like_text_without_field_is_listed_not_marked() -> None
     assert result.matched == ()
     assert result.unmatched == ()
     assert all("@" not in para for para in result.paragraphs)
-    assert result.plain_citations == ()
+    assert [c.text for c in result.plain_citations] == [
+        "(Smith, 2020)",
+        "(Smith, 2020, p. 12)",
+        "Smith (2020)",
+    ]
+
+
+def test_plain_citations_exclude_field_text_bare_years_and_markers() -> None:
+    sources = [
+        {"source_id": "S3", "author": "Smith, A.", "year": "2020", "title": "First"},
+    ]
+    draft = {
+        "title": "Mixed Plain And Field",
+        "sections": [
+            {
+                "heading": "## Body",
+                "paragraphs": [
+                    "Field claim [@S3].",
+                ],
+            }
+        ],
+    }
+    raw_docx = render_word(draft, sources, {"module": "TST100"})
+    doc = Document(io.BytesIO(raw_docx))
+    refs_heading = next(p for p in doc.paragraphs if p.text.strip() == "References")
+    refs_heading.insert_paragraph_before(
+        "Plain text from Smith (2020, p. 12), a baseline (1922), and [@S1] sit outside fields."
+    )
+    buf = io.BytesIO()
+    doc.save(buf)
+
+    result = read_citation_fields(buf.getvalue(), sources)
+    assert result.markers == ("[@S3]",)
+    assert [m.source_ids for m in result.matched] == [("S3",)]
+    assert result.unmatched == ()
+    assert [c.text for c in result.plain_citations] == ["Smith (2020, p. 12)"]
 
 
 def test_unmatched_and_duplicate_field_ids_stay_unmatched_and_unmarked() -> None:

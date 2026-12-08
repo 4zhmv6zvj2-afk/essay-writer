@@ -218,8 +218,8 @@ def test_edited_word_unlinked_citation_text_is_listed_not_marked(workspace: Path
     assert "[@S4]" not in kept_body
     assert "[@S4]" not in moved_body
     assert "@S9" not in kept_body
-    assert pack["plain_citations"] == []
-    assert body["plain_citations"] == []
+    assert "(Jones, 2021)" in pack["plain_citations"]
+    assert "(Jones, 2021)" in body["plain_citations"]
 
 
 def test_edited_word_with_all_fields_removed_recovers_via_pack_from_docx(
