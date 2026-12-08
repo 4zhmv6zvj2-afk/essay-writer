@@ -1,17 +1,13 @@
-"""Claim force in the short-draft stretch. Stable ids: AC1–AC3.
-
-Word calls recover_short_word_band before it inspects the draft, so a reworded
-gathered sentence lands in the essay body. A reword keeps what that sentence
-claims: the same modal, the same negation, and no added proof or need. Prompt
-text is not involved, and no pass/fail gate is added.
-"""
+"""Submitted sentences keep their exact modals, negations, and strength words."""
 
 import re
-from pathlib import Path
 
-from essay_writer.specialists.writer import _REWRITE, _rewrite_supported
+from helpers import open_sequence
 
-REPO = Path(__file__).resolve().parents[1]
+import essay_writer.specialists.writer as writer
+from essay_writer.specialists.writer import finish_first_draft
+from essay_writer.word import word_manifest
+
 MODALS = ("can", "cannot", "could", "may", "might", "must", "ought", "should", "would")
 STRENGTH = (
     "prove",
@@ -45,40 +41,48 @@ def _strength(text: str) -> list[str]:
     return [word for word in _words(text) if word in STRENGTH]
 
 
-def test_a_reword_keeps_the_same_modal():
-    """AC1. Every variant keeps the modal words of the sentence it rewords."""
-    for sentence in PROBES:
-        before = _modals(sentence)
-        for variant in range(12):
-            line = _rewrite_supported(sentence, variant)
-            assert _modals(line) == before, (sentence, variant, line)
+def test_a_reword_keeps_the_same_modal(workspace):
+    """AC1. Stage 5 save and word_manifest keep every modal word verbatim."""
+    seq = open_sequence()
+    body = " ".join(PROBES)
+    finished = finish_first_draft(seq, body)
+    assert finished["text"] == body
+    assert _modals(finished["text"]) == _modals(body)
+    pack = {
+        "essay_id": seq,
+        "title": "Claims",
+        "referencing": "harvard",
+        "conclusion": "open",
+        "sections": [{"heading": "Analysis", "body": body}],
+    }
+    prepared, _report = word_manifest(seq, pack)
+    kept = prepared["sections"][0]["body"]
+    assert kept == body
+    assert _modals(kept) == _modals(body)
 
 
-def test_a_reword_adds_no_proof_and_drops_no_negation():
-    """AC2. No variant adds a strength word, and a negation survives."""
-    for sentence in PROBES:
-        before_strength = _strength(sentence)
-        before_not = _words(sentence).count("not")
-        for variant in range(12):
-            line = _rewrite_supported(sentence, variant)
-            added = [word for word in _strength(line) if word not in before_strength]
-            assert added == [], (sentence, variant, line)
-            assert _words(line).count("not") >= before_not, (sentence, variant, line)
+def test_a_reword_adds_no_proof_and_drops_no_negation(workspace):
+    """AC2. Stage 5 save and word_manifest add no strength word and keep every negation."""
+    seq = open_sequence()
+    body = " ".join(PROBES)
+    finished = finish_first_draft(seq, body)
+    assert _strength(finished["text"]) == _strength(body)
+    assert _words(finished["text"]).count("not") == _words(body).count("not")
+    pack = {
+        "essay_id": seq,
+        "title": "Claims",
+        "referencing": "harvard",
+        "conclusion": "open",
+        "sections": [{"heading": "Analysis", "body": body}],
+    }
+    prepared, _report = word_manifest(seq, pack)
+    kept = prepared["sections"][0]["body"]
+    assert _strength(kept) == _strength(body)
+    assert _words(kept).count("not") == _words(body).count("not")
 
 
 def test_ac3_the_table_holds_no_modal_or_strength_swap():
-    """AC3. The rewrite table never targets a modal, a negation, or a strength word."""
-    drift = {"may prove", "is not", "needs"}
-    swap = re.compile(
-        r"\b(?:" + "|".join(MODALS + STRENGTH) + r"|not|needs)\b",
-        re.IGNORECASE,
-    )
-    for pattern, replacement in _REWRITE:
-        assert replacement not in drift, pattern.pattern
-        assert swap.search(pattern.pattern) is None, pattern.pattern
-        assert swap.search(replacement) is None, replacement
-    source = (REPO / "src" / "essay_writer" / "specialists" / "writer.py").read_text(
-        encoding="utf-8"
-    )
-    for gone in ('"may prove"', '"is not"', '"needs"'):
-        assert gone not in source
+    """AC3. The stretch rewrite helpers are gone from writer."""
+    assert not hasattr(writer, "_REWRITE")
+    assert not hasattr(writer, "_rewrite_supported")
+    assert not hasattr(writer, "recover_short_word_band")

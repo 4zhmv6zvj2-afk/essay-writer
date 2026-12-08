@@ -92,7 +92,7 @@ An independent review is a separate reviewer (`essay-writer --reviewer`, tool `e
 
 ## Brief-fit notes
 
-`essay.draft.validate` and `essay.draft.render_word` return `notes` as well as `blockers`. When the brief prints section weights, names a supply chain or a case, or names a specialist source class, the notes name a draft that misses one: `mark-fit-section`, `mark-fit-heading`, `mark-fit-chain`, `mark-fit-case`, `mark-fit-source`. A note never blocks a save, and no criterion, weight, or band is invented. Before the word-band stretch, a brief-weighted section the draft lacks may be lifted from gathered claims; each lifted sentence keeps its author-year, and a section with no gathered support stays out.
+`essay.draft.validate` and `essay.draft.render_word` return `notes` as well as `blockers`. When the brief prints section weights, names a supply chain or a case, or names a specialist source class, the notes name a draft that misses one: `mark-fit-section`, `mark-fit-heading`, `mark-fit-chain`, `mark-fit-case`, `mark-fit-source`. A note never blocks a save, and no criterion, weight, or band is invented.
 
 ## Body cites, short cites, and a student outline
 
@@ -100,7 +100,7 @@ A body cite lands only when the gathered text supports the student's own sentenc
 
 A student can ask for the cites to be shortened to about one or two sentences. A stage save keeps the student's sentences, does not shorten a cited stretch, and does not store a shorten limit. A revision of a proposed draft still shortens a cited stretch when the student asks, keeps that limit at `Essay-writer/<module>/versions/<n>/short-cites.json`, cuts a sentence only when every paper it cites is still cited in the sentences that stay, leaves quoted text uncut, and the reply says how many stretches were cut.
 
-When the student puts an outline or their own prose in `Essay-writer/<module>/versions/<n>/student-outline/` (or at `student-outline.md` on the sequence), that outline is the structure for stages 3 to 6. Its headings keep the student's order, a section the outline does not name is reported rather than dropped, no section is lifted from the brief, and the body is not stretched from gathered files. Each woven cite stays to one or two sentences. With no student outline the earlier path is unchanged.
+When the student puts an outline or their own prose in `Essay-writer/<module>/versions/<n>/student-outline/` (or at `student-outline.md` on the sequence), that outline is the structure for stages 3 to 6. Its headings keep the student's order, and a section the outline does not name is reported rather than dropped. The Word file keeps the submitted sentences: it does not shorten a cited stretch, does not lift a section from the brief, and does not stretch the body, including when the student supplied no outline.
 
 ## Stage 9 review and final Word file
 

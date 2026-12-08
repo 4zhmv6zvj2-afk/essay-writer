@@ -1,18 +1,11 @@
-"""A short draft says it is short. Stable ids: AC1–AC3.
-
-When the gathered files cannot fill the word band without repeating a claim,
-the stretch stops and the pack is marked short. The Word path then says the
-draft is short and asks for another source. Nothing is invented, and no claim
-is repeated to reach the band.
-"""
+"""A short draft stays as submitted and uses the existing outside-band blocker."""
 
 from pathlib import Path
 
 from helpers import open_sequence, write_upload
 
 from essay_writer.paths import essay_dir
-from essay_writer.specialists.writer import recover_short_word_band
-from essay_writer.word import essay_pack_render_word
+from essay_writer.word import essay_pack_render_word, word_manifest
 
 MODULE = "MOD1012AA"
 SENTENCE = (
@@ -70,31 +63,43 @@ def _ready(workspace: Path, words: str) -> tuple[str, str]:
 
 
 def test_a_band_that_cannot_be_filled_is_marked_short(workspace):
-    """AC1. The stretch marks the pack short instead of inventing filler."""
+    """AC1. word_manifest keeps the submitted sentences instead of stretching or marking shortfall."""
     seq, body = _ready(workspace, "2,000 words (1,800 to 2,200)")
-    recovered = recover_short_word_band(seq, _pack(seq, body))
-    assert recovered["word_band_shortfall"]["low"] == 1800
-    assert recovered["word_band_shortfall"]["counted"] < 1800
-    text = "\n".join(section["body"] for section in recovered["sections"])
+    pack = _pack(seq, body)
+    prepared, report = word_manifest(seq, pack)
+    assert "word_band_shortfall" not in prepared
+    assert [section["body"] for section in prepared["sections"]] == [
+        section["body"] for section in pack["sections"]
+    ]
+    assert report["word_count"]["inside"] is False
+    assert report["word_count"]["counted"] < 1800
+    text = "\n".join(section["body"] for section in prepared["sections"])
     assert text.count(SENTENCE) == 12
 
 
 def test_the_word_path_says_short_and_asks_for_a_source(workspace):
-    """AC2. The blocker names the gap and the next step, and asks for no filler."""
+    """AC2. The Word preview keeps submitted sentences and uses the existing outside-band blocker."""
     seq, body = _ready(workspace, "2,000 words (1,800 to 2,200)")
-    preview = essay_pack_render_word(seq, _pack(seq, body), "preview")
+    pack = _pack(seq, body)
+    prepared, _report = word_manifest(seq, pack)
+    assert prepared["sections"][1]["body"] == body
+    preview = essay_pack_render_word(seq, pack, "preview")
     assert preview["ok"] is True, preview
+    counted = preview["word_count"]["counted"]
     reasons = [item["reason"] for item in preview["blockers"] if item["code"] == "word-count"]
-    assert reasons
-    reason = reasons[0]
-    assert reason.startswith("The draft is short:")
-    assert "Ask the student for another source." in reason
-    assert "word_count_acknowledged" not in reason
+    assert reasons == [
+        f"This draft is {counted} words. The brief allows 1800–2200. "
+        "Shorten it, or tell me you accept this length."
+    ]
+    assert "word_count_acknowledged" not in reasons[0]
 
 
 def test_ac3_a_draft_inside_the_band_is_not_marked_short(workspace):
-    """AC3. A draft already inside the band is left alone and carries no marker."""
+    """AC3. A draft already inside the band is left alone with no word-count blocker."""
     seq, body = _ready(workspace, "240 words (216 to 264)")
-    recovered = recover_short_word_band(seq, _pack(seq, body))
-    assert "word_band_shortfall" not in recovered
-    assert recovered["sections"][1]["body"] == _pack(seq, body)["sections"][1]["body"]
+    pack = _pack(seq, body)
+    prepared, report = word_manifest(seq, pack)
+    assert "word_band_shortfall" not in prepared
+    assert prepared["sections"][1]["body"] == pack["sections"][1]["body"]
+    assert report["word_count"]["inside"] is True
+    assert [item for item in report["blockers"] if item["code"] == "word-count"] == []

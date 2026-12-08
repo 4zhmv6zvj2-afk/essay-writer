@@ -8,8 +8,10 @@ pass/fail in gates.py or validate.py.
 
 from pathlib import Path
 
+from helpers import open_sequence
+
 from essay_writer.prompt_loader import sections as prompt_sections
-from essay_writer.specialists.writer import _rewrite_supported
+from essay_writer.specialists.writer import finish_first_draft
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_start import stage_host_launch
@@ -137,8 +139,11 @@ def test_ac5_model_self_reference_is_dropped_from_chat_and_word():
     assert for_word(refused) == refused
 
 
-def test_ac6_word_band_stretch_adds_no_padding_and_no_stock_opening():
-    """AC6. A short draft stretches from gathered sentences without empty padding."""
+def test_ac6_word_band_stretch_adds_no_padding_and_no_stock_opening(workspace):
+    """AC6. A short draft keeps submitted sentences untouched with no padding or stock opening."""
+    from essay_writer.word import word_manifest
+
+    seq = open_sequence()
     used = (
         "This article presents the author's development of a year-long module on "
         "Africa in Greco-Roman literature and its receptions."
@@ -149,15 +154,21 @@ def test_ac6_word_band_stretch_adds_no_padding_and_no_stock_opening():
         "committed practice of decolonizing pedagogy cannot be limited to studying "
         "Africa in Greco-Roman texts."
     )
-    for sentence in (used, unused):
-        for variant in range(12):
-            line = _rewrite_supported(sentence, variant)
-            assert "and also that" not in line
-            assert "gathered record" not in line.casefold()
-            assert sentence not in line
-    plain = _rewrite_supported("Demand rose sharply in 2019.", 0)
-    assert plain == "The text notes that demand rose sharply in 2019."
-    assert "also that" not in plain
+    for sentence in (used, unused, "Demand rose sharply in 2019."):
+        finished = finish_first_draft(seq, sentence)
+        assert finished["text"] == sentence
+        assert "and also that" not in finished["text"]
+        assert "gathered record" not in finished["text"].casefold()
+        assert "The text notes that" not in finished["text"]
+        pack = {
+            "essay_id": seq,
+            "title": "Voice",
+            "referencing": "harvard",
+            "conclusion": "open",
+            "sections": [{"heading": "Analysis", "body": sentence}],
+        }
+        prepared, _report = word_manifest(seq, pack)
+        assert prepared["sections"][0]["body"] == sentence
 
 
 def test_ac7_template_openers_are_named_and_repeating_a_key_term_stays_allowed():

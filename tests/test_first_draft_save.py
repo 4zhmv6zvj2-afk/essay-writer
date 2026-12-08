@@ -22,6 +22,7 @@ from helpers import (
     picked,
     plant_gathered_source,
     write_proof,
+    write_upload,
 )
 
 import essay_writer.shells as shells
@@ -466,6 +467,19 @@ def test_a_short_readable_draft_is_still_refused(workspace):
     """
     seq = open_sequence()
     _plant_brief(seq)
+    plant_gathered_source(seq)
+    gathered_lines = ["Smith, J. (2020). Chokepoints and crude."]
+    for index in range(90):
+        gathered_lines.append(
+            f"This study {index} presents the measured share of tanker flows "
+            f"as well as the named river allocation rule for basin {index}."
+        )
+    write_upload(
+        workspace,
+        essay_id=module_code(seq),
+        name="smith.md",
+        text="\n".join(gathered_lines) + "\n",
+    )
     short = "This essay answers whose interests count when a river allocates water."
     assert first_draft_unreadable(short) is None
     blocked = first_draft_below_minimum(seq, short)
@@ -474,7 +488,40 @@ def test_a_short_readable_draft_is_still_refused(workspace):
     assert "not the finished first draft" in blocked["reason"]
     finished = finish_first_draft(seq, short)
     assert finished["ready"] is False
+    assert finished["text"] == short
     assert finished["block"]["refused"] == "word-band"
+    assert "tanker flows" not in finished["text"]
+
+    at_min = " ".join(["water"] * 1800)
+    passed = finish_first_draft(seq, at_min)
+    assert passed["ready"] is True
+    assert passed["text"] == at_min
+
+    named_seq = open_sequence("RPT9001AA")
+    named_folder = essay_dir(module_code(named_seq))
+    named_folder.mkdir(parents=True, exist_ok=True)
+    (named_folder / "brief.md").write_text(
+        "Genre: reflective diary\n"
+        "Question: Reflect on the watch decisions.\n"
+        "Word count: 2,000 words (1,800 to 2,200).\n"
+        "Entries:\n- Quay watch\n- Tide log\n",
+        encoding="utf-8",
+    )
+    short_named = (
+        "This reflective diary reflects on the watch decisions across Quay watch and Tide log."
+    )
+    _walk(
+        named_seq,
+        "critical-review",
+        {
+            stage: f"{short_named} This sentence belongs to stage {stage}."
+            for stage in ("1", "2", "3", "annotated-bibliography", "critical-review")
+        },
+    )
+    saved_named = essay_stage(named_seq, "5", "preview", short_named)
+    assert saved_named["ok"] is True, saved_named
+    assert saved_named["stored"] is True
+    assert _note_look(named_seq, "5") == short_named
     assert workspace is not None
 
 

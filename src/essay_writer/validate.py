@@ -822,17 +822,6 @@ def _word_gate(
                         "reason": "The opened Word file already exceeds this invented band.",
                     }
                 )
-            elif counted < low and pack.get("word_band_shortfall"):
-                blockers.append(
-                    {
-                        "code": "word-count",
-                        "reason": (
-                            f"The draft is short: {counted} words against {low}–{high}. "
-                            "The gathered files do not hold another claim to add without repeating one. "
-                            "Ask the student for another source."
-                        ),
-                    }
-                )
             else:
                 blockers.append(
                     {
