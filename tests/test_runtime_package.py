@@ -41,3 +41,40 @@ def test_tip_sheet_and_handbook_load_without_checkout_docs(monkeypatch, tmp_path
     assert checked["checked"] is True
     assert checked["endnote"] == "Harvard"
     assert checked["handbook"] == "essay_writer.runtime/referencing-harvard.md"
+
+
+def test_handbook_states_alphabetical_order_and_year_letters() -> None:
+    text = handbook_text()
+    assert text == DOCS_HANDBOOK.read_text(encoding="utf-8")
+
+    for stale in (
+        "The list contains the sources you cited, in the order you first cited them.",
+        "Order: entries stay in the order you first cited them.",
+        "The tool does not sort the list, so do not describe it as alphabetical.",
+        "It also does not add `2018a` / `2018b` for a repeated year.",
+        "that is not what the Word file prints.",
+        "Entries stay in file order.",
+        "The tool does not assign `2018a` / `2018b`, does not sort",
+    ):
+        assert stale not in text
+
+    assert (
+        "The list contains the sources you cited, in alphabetical order by the first author's "
+        "family name, or by the organisation, or by the title when there is no author."
+    ) in text
+    assert (
+        "alphabetical by the first author's family name, or by the organisation, or by the "
+        "title when there is no author, then by year, then by title."
+    ) in text
+    assert (
+        "Two works with the same author and year are `2018a` and `2018b`, in title order, "
+        "in the list and in the text."
+    ) in text
+    assert (
+        "with `2018a` / `2018b` in title order in the list and in the text. "
+        "The list does not rewrite four authors as `et al.`"
+    ) in text
+    assert (
+        "Several sources in one pair of brackets, oldest first. Works from the same year go "
+        "in alphabetical order: `(Midgley, 1994; Smith, 1994; UNCHS, 1996; Gandelsonas, 2002)`."
+    ) in text
