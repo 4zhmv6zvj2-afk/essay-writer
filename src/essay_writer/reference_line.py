@@ -179,7 +179,7 @@ def reference_parts(source: dict[str, Any]) -> list[tuple[str, bool]]:
         parts.append((f"{author} ({year})", False))
     elif author:
         parts.append((author, False))
-    elif year:
+    elif year and not title:
         parts.append((f"({year})", False))
 
     def gap() -> None:
@@ -189,7 +189,10 @@ def reference_parts(source: dict[str, Any]) -> list[tuple[str, bool]]:
     if container:
         if title:
             gap()
-            parts.append((f"'{title}',", False))
+            if not author and year:
+                parts.append((f"'{title}' ({year}),", False))
+            else:
+                parts.append((f"'{title}',", False))
         gap()
         parts.append((container, True))
         detail = ""
@@ -212,6 +215,8 @@ def reference_parts(source: dict[str, Any]) -> list[tuple[str, bool]]:
     if title:
         gap()
         parts.append((title, True))
+        if not author and year:
+            parts.append((f" ({year})", False))
     extras: list[str] = []
     if edition:
         extras.append(edition)

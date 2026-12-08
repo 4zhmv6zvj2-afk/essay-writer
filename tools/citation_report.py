@@ -17,7 +17,7 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from essay_writer.fingerprint import file_sha256  # noqa: E402
-from essay_writer.harvard import _sort_name  # noqa: E402
+from essay_writer.harvard import _PARTICLES, _sort_name  # noqa: E402
 from essay_writer.harvard_ref_check import _open, _split  # noqa: E402
 from essay_writer.review import stored_review_word_hashes  # noqa: E402
 from essay_writer.textutil import (  # noqa: E402
@@ -32,8 +32,9 @@ from essay_writer.word_references import cite_reference_gaps  # noqa: E402
 _TEXT = frozenset({".md", ".txt"})
 _WORD = frozenset({".docx"})
 _SUPPORTED = _TEXT | _WORD
-_YEAR_IN_BRACKETS = re.compile(rf"\(({YEAR})\)")
+_YEAR_IN_BRACKETS = re.compile(rf"\(({YEAR}|no date(?:\s*[a-z])?)\)", re.IGNORECASE)
 _CANNOT_SEE_REVIEW = "this path cannot see a stored review"
+_NON_AUTHOR_WORDS = _PARTICLES | frozenset({"and", "et", "al"})
 
 
 def _files(target: Path) -> list[Path]:
@@ -62,31 +63,92 @@ def _author_zone(line: str) -> str:
     return norm_space(fold_name(line).split("(", 1)[0])
 
 
-def _order_key(line: str) -> tuple[str, str, str]:
-    author = _author_zone(line)
-    lead = (
-        _sort_name({"author": author}).casefold()
-        if author
-        else _YEAR_IN_BRACKETS.sub("", fold_name(line)).strip().casefold()
+def _is_quoted_title(text: str) -> bool:
+    return len(text) >= 2 and (
+        (text.startswith("'") and text.endswith("'"))
+        or (text.startswith("‘") and text.endswith("’"))
     )
+
+
+def _strip_quotes(text: str) -> str:
+    if _is_quoted_title(text):
+        return text[1:-1].strip()
+    return text
+
+
+def _looks_like_title(text: str) -> bool:
+    if _is_quoted_title(text):
+        return True
+    for raw in text.split():
+        word = raw.strip(".,:;!?\"'‘’()[]")
+        if not word or not any(ch.isalpha() for ch in word):
+            continue
+        if word.casefold() in _NON_AUTHOR_WORDS:
+            continue
+        if word[0].islower():
+            return True
+    return False
+
+
+def _paragraph_lead_is_italic(paragraph: object) -> bool:
+    runs = getattr(paragraph, "runs", None)
+    if not runs:
+        return False
+    seen = False
+    for run in runs:
+        text = getattr(run, "text", "") or ""
+        if "(" in text:
+            before = text.split("(", 1)[0]
+            if before.strip():
+                if not bool(getattr(run, "italic", False)):
+                    return False
+                seen = True
+            break
+        if text.strip():
+            if not bool(getattr(run, "italic", False)):
+                return False
+            seen = True
+    return seen
+
+
+def _order_key(line: str, *, title_first: bool = False) -> tuple[str, str, str]:
+    author = _author_zone(line)
+    if not author:
+        lead = _YEAR_IN_BRACKETS.sub("", fold_name(line)).strip().casefold()
+    elif title_first or _looks_like_title(author):
+        lead = _strip_quotes(author).casefold()
+    else:
+        lead = _sort_name({"author": author}).casefold()
     match = _YEAR_IN_BRACKETS.search(line)
-    year = match.group(1).casefold() if match else ""
+    year = norm_space(match.group(1)).casefold() if match else ""
     return lead, year, norm_space(fold_name(line)).casefold()
 
 
-def _alphabetical(lines: list[str]) -> str:
-    keys = [_order_key(line) for line in lines]
+def _alphabetical(lines: list[str], title_flags: list[bool] | None = None) -> str:
+    flags = title_flags if title_flags is not None else [False] * len(lines)
+    keys = [_order_key(line, title_first=flag) for line, flag in zip(lines, flags, strict=True)]
     return "yes" if keys == sorted(keys) else "no"
 
 
-def _lacks_letter(lines: list[str]) -> str:
+def _year_stem_and_letter(year: str) -> tuple[str, str]:
+    normed = norm_space(year).casefold()
+    if normed.startswith("no date"):
+        return "no date", normed[len("no date") :].strip()
+    return normed[:4], normed[4:]
+
+
+def _lacks_letter(lines: list[str], title_flags: list[bool] | None = None) -> str:
+    flags = title_flags if title_flags is not None else [False] * len(lines)
     parsed: list[tuple[str, str, str]] = []
-    for line in lines:
+    for line, title_first in zip(lines, flags, strict=True):
         match = _YEAR_IN_BRACKETS.search(line)
         if match is None:
             continue
-        year = match.group(1)
-        parsed.append((_author_zone(line), year[:4], year[4:]))
+        author = _author_zone(line)
+        if title_first or _looks_like_title(author):
+            continue
+        stem, letter = _year_stem_and_letter(match.group(1))
+        parsed.append((author, stem, letter))
     seen = [False] * len(parsed)
     lacks = False
     for index, (author, digits, _letter) in enumerate(parsed):
@@ -126,12 +188,14 @@ def _word_lines(path: Path, sequence: Path | None) -> list[str]:
         body, references = _split(document)
         body_text = "\n".join(paragraph.text for paragraph in body)
         opened = ["opened\tyes", *_sighting_lines(body_text)]
-        reference_lines = [
-            paragraph.text.strip() for paragraph in references if paragraph.text.strip()
-        ]
+        reference_paragraphs = [paragraph for paragraph in references if paragraph.text.strip()]
+        reference_lines = [paragraph.text.strip() for paragraph in reference_paragraphs]
+        title_flags = [_paragraph_lead_is_italic(paragraph) for paragraph in reference_paragraphs]
         if reference_lines:
-            opened.append(f"references-alphabetical\t{_alphabetical(reference_lines)}")
-            opened.append(f"same-author-same-year-lacks-letter\t{_lacks_letter(reference_lines)}")
+            opened.append(f"references-alphabetical\t{_alphabetical(reference_lines, title_flags)}")
+            opened.append(
+                f"same-author-same-year-lacks-letter\t{_lacks_letter(reference_lines, title_flags)}"
+            )
         else:
             opened.append("references-alphabetical\tabsent")
             opened.append("same-author-same-year-lacks-letter\tabsent")
