@@ -764,6 +764,109 @@ def test_skill_docs_match_the_script():
     assert "mcp==" not in helper
     assert "/proc" not in helper
     assert 'f"src-' not in helper
+    for stale in (
+        "essay.dig",
+        "essay.pack.render_word",
+        "essay.sequence.new",
+        "confirmPhase",
+        "cardDigest",
+        "unassigned",
+        "dig-card.json",
+        '"sequences"',
+    ):
+        assert stale not in helper, stale
+    for current in (
+        "essay.search",
+        "essay.health",
+        "essay.research.full",
+        "essay.draft.render_word",
+        "essay.version.new",
+        '"step"',
+        "previewFingerprint",
+        '"loose"',
+        '"versions"',
+        "search-results.json",
+        '"sequence_id"',
+    ):
+        assert current in helper, current
+    harness = _load_harness()
+    assert [door for door, _flag in harness.DOOR_FLAGS] == [
+        "essay.search",
+        "essay.health",
+        "essay.research.full",
+        "essay.draft.render_word",
+    ]
+
+    readme = (SKILL / "features" / "README.md").read_text(encoding="utf-8")
+    assert "Cursor and the Build shell" in readme
+    for needle in (
+        "essay.search",
+        "step",
+        "previewFingerprint",
+        "loose/",
+        "search-results.json",
+    ):
+        assert needle in readme, needle
+    for stale in ("essay.dig", "confirmPhase", "cardDigest", "unassigned", "dig-card.json"):
+        assert stale not in readme, stale
+
+    gather = (SKILL / "features" / "research-gather.md").read_text(encoding="utf-8")
+    for needle in (
+        "essay.version.new",
+        "essay.search",
+        "step",
+        "previewFingerprint",
+        "loose/",
+        "versions/",
+        "search-results.json",
+        "sequence_id",
+    ):
+        assert needle in gather, needle
+    for stale in (
+        "essay.dig",
+        "essay.sequence.new",
+        "confirmPhase",
+        "cardDigest",
+        "unassigned",
+        "dig-card.json",
+        "/sequences/",
+    ):
+        assert stale not in gather, stale
+
+    first_word = (SKILL / "features" / "first-draft-word.md").read_text(encoding="utf-8")
+    for needle in (
+        "essay.search",
+        "essay.draft.validate",
+        "essay.draft.render_word",
+        "step",
+        "versions/",
+    ):
+        assert needle in first_word, needle
+    for stale in (
+        "essay.dig",
+        "essay.pack.validate",
+        "essay.pack.render_word",
+        "confirmPhase",
+        "/sequences/",
+    ):
+        assert stale not in first_word, stale
+
+    stage10 = (SKILL / "features" / "stage-10-word.md").read_text(encoding="utf-8")
+    for needle in (
+        "essay.stage",
+        "step",
+        "preview",
+        "save",
+        "cardAction",
+        "previewFingerprint",
+        "versions/<n>/output",
+        "The Build shell",
+        "essay-writer --stage-launch",
+    ):
+        assert needle in stage10, needle
+    for stale in ("cardDigest", "/sequences/"):
+        assert stale not in stage10, stale
+    assert "grok" not in stage10.casefold()
 
 
 def test_ci_compiles_the_verify_script():
