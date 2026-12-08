@@ -17,6 +17,7 @@ import threading
 import uuid
 import zipfile
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -76,7 +77,11 @@ _DISALLOWED = (
     "image_to_video,reference_to_video,video_gen,XSearch,SendFeedback"
 )
 _STAGE_TIMEOUT = 1800
+_LIGHT_STAGES = frozenset({"1", "2", "3", "8", "9", "10"})
+_LIGHT_STAGE_TIMEOUT = 300
 _PROBE_TIMEOUT = 180
+_AUTH_FILES = ("auth.json", "agent_id", "sign-in-page.json")
+_PREPARE_LOCK = threading.Lock()
 _VERSION = re.compile(r"\b(\d+)\.(\d+)(?:\.\d+)*\b")
 _BARE_VERSION = re.compile(r"2\.\d+(?:\.\d+)*")
 _EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
@@ -430,7 +435,7 @@ def write_key_wrapper(student: Path, relay: SearchKeySocket) -> Path:
         "_s.close()\n"
         f"os.environ['PYTHONPATH'] = {str(_SRC)!r}\n"
         f"os.environ['ESSAY_WRITER_ROOT'] = {str(student)!r}\n"
-        "os.execv(sys.executable, [sys.executable, '-m', 'essay_writer', *sys.argv[1:]])\n",
+        f"os.execv({sys.executable!r}, [{sys.executable!r}, '-m', 'essay_writer', *sys.argv[1:]])\n",
         encoding="utf-8",
     )
     path.chmod(0o700)
@@ -676,6 +681,10 @@ def recorded_stage_argv(
     return [*launch, *args]
 
 
+def stage_timeout(stage: str) -> int:
+    return _LIGHT_STAGE_TIMEOUT if stage in _LIGHT_STAGES else _STAGE_TIMEOUT
+
+
 def stage_args(
     stage: str,
     prompt: str,
@@ -685,7 +694,14 @@ def stage_args(
     cwd: str | None = None,
     session: str | None = None,
 ) -> list[str]:
-    limit = turns or ("120" if stage in {"annotated-bibliography", "critical-review"} else "60")
+    if turns:
+        limit = turns
+    elif stage in {"annotated-bibliography", "critical-review"}:
+        limit = "120"
+    elif stage in _LIGHT_STAGES:
+        limit = "20"
+    else:
+        limit = "60"
     text = prompt
     if "Never set or export" not in text:
         text += " Never set or export an ESSAY_WRITER_ variable."
@@ -823,6 +839,7 @@ def _run(args: list[str], env: Mapping[str, str], timeout: int) -> tuple[int, st
     completed = subprocess.run(
         args,
         check=False,
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         env=dict(env),
@@ -1329,15 +1346,16 @@ def _prepare(
     binary: Path,
     relay: SearchKeySocket,
 ) -> str | None:
-    previous = os.environ.get("ESSAY_WRITER_ROOT")
-    os.environ["ESSAY_WRITER_ROOT"] = str(student)
-    try:
-        return _prepare_student(student, brief, home, env, binary, relay)
-    finally:
-        if previous is None:
-            os.environ.pop("ESSAY_WRITER_ROOT", None)
-        else:
-            os.environ["ESSAY_WRITER_ROOT"] = previous
+    with _PREPARE_LOCK:
+        previous = os.environ.get("ESSAY_WRITER_ROOT")
+        os.environ["ESSAY_WRITER_ROOT"] = str(student)
+        try:
+            return _prepare_student(student, brief, home, env, binary, relay)
+        finally:
+            if previous is None:
+                os.environ.pop("ESSAY_WRITER_ROOT", None)
+            else:
+                os.environ["ESSAY_WRITER_ROOT"] = previous
 
 
 def _prepare_student(
@@ -1403,7 +1421,7 @@ def _run_stages(
         before = _pointer(student)
         if not _stage_open(before, stage):
             return None, "The tool's stage pointer does not allow this step.\n"
-        print(f"stage {stage}", flush=True)
+        print(f"{dest.name}: stage {stage}", flush=True)
         args = stage_args(
             stage,
             _STAGE_PROMPT.format(stage=stage),
@@ -1411,7 +1429,7 @@ def _run_stages(
             cwd=str(student),
             session=str(uuid.uuid4()),
         )
-        code, output = _launch(binary, env, recorded_stage_argv(stage, args), _STAGE_TIMEOUT)
+        code, output = _launch(binary, env, recorded_stage_argv(stage, args), stage_timeout(stage))
         gate = gate_refusal(output)
         if gate:
             return gate, None
@@ -1540,6 +1558,38 @@ def _sign_in(env: Mapping[str, str], accepted: bool) -> str:
     return "saved sign-in"
 
 
+def _isolated_home(source: Path, target: Path) -> Path:
+    target.mkdir(parents=True, exist_ok=True)
+    for name in _AUTH_FILES:
+        item = source / name
+        if item.is_file():
+            shutil.copy2(item, target / name)
+    (target / "config.toml").write_text(_ISOLATION, encoding="utf-8")
+    return target
+
+
+def _record_briefs(
+    binary: Path,
+    home: Path,
+    briefs: tuple[Path, ...] | list[Path],
+    output: Path,
+    env: dict[str, str],
+    facts: dict[str, object],
+) -> int:
+    def _one(brief: Path) -> int:
+        with tempfile.TemporaryDirectory(prefix=f"record-home-{brief.stem}-") as temporary:
+            brief_home = _isolated_home(home, Path(temporary) / "home")
+            return _record_brief(binary, brief_home, brief, output / brief.stem, env, facts)
+
+    if not briefs:
+        return 0
+    status = 0
+    with ThreadPoolExecutor(max_workers=len(briefs)) as pool:
+        for code in pool.map(_one, briefs):
+            status |= code
+    return status
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Record a run on both briefs.")
     parser.add_argument("--grok-home", required=True, type=Path)
@@ -1584,10 +1634,7 @@ def main(argv: list[str] | None = None) -> int:
         "key_variables": _key_variables(parent),
         "memory": remembered,
     }
-    status = 0
-    for brief in BRIEFS:
-        status |= _record_brief(binary, home, brief, output / brief.stem, parent, facts)
-    return status
+    return _record_briefs(binary, home, BRIEFS, output, parent, facts)
 
 
 if __name__ == "__main__":

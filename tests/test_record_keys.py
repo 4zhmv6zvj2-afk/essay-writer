@@ -9,6 +9,7 @@ import json
 import os
 import re
 import socket
+import sys
 import zipfile
 from pathlib import Path
 
@@ -50,6 +51,8 @@ def test_the_wrapper_fetches_the_key_and_does_not_store_it(tmp_path, monkeypatch
         project = (student / ".grok" / "config.toml").read_text(encoding="utf-8")
         wrapper = (student / ".bin" / "essay-writer").read_text(encoding="utf-8")
         assert str(student / ".bin" / "essay-writer") in config
+        assert f"os.execv({sys.executable!r}," in wrapper
+        assert "os.execv(sys.executable," not in wrapper
         assert _VALUE not in config and _VALUE[-4:] not in config
         assert _VALUE not in project and _VALUE not in wrapper
         child = record_run.child_env({"CONSENSUS_API_KEY": _VALUE, "PATH": "/usr/bin"}, home)
