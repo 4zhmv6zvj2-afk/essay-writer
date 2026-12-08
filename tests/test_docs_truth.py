@@ -291,6 +291,10 @@ def test_short_cite_docs_and_stage6_prompt_match_stage_save() -> None:
     for rel in ("tools/doc_templates/workflow.md", "docs/workflow.md"):
         text = _read(rel)
         assert "each later save cuts a cited point" not in text, rel
+        assert "may be lifted" not in text, rel
+        assert "word-band stretch" not in text, rel
+        assert "Each woven cite stays to one or two sentences." not in text, rel
+        assert "With no student outline the earlier path is unchanged." not in text, rel
         assert (
             "A stage save keeps the student's sentences, does not shorten a cited stretch, "
             "and does not store a shorten limit."
@@ -302,7 +306,15 @@ def test_short_cite_docs_and_stage6_prompt_match_stage_save() -> None:
             "that stay, leaves quoted text uncut, and the reply says how many stretches "
             "were cut."
         ) in text, rel
-        assert "Each woven cite stays to one or two sentences." in text, rel
+        assert (
+            "Its headings keep the student's order, and a section the outline does not name "
+            "is reported rather than dropped."
+        ) in text, rel
+        assert (
+            "The Word file keeps the submitted sentences: it does not shorten a cited stretch, "
+            "does not lift a section from the brief, and does not stretch the body, "
+            "including when the student supplied no outline."
+        ) in text, rel
 
     for rel in ("src/essay_writer/prompts/stages/06.md", "docs/academic-writing-helpers.md"):
         text = _read(rel)

@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 from helpers import ESSAY, card_digest_for, open_sequence, write_proof, write_upload
 
+import essay_writer.specialists.writer as writer
 from essay_writer import shells
 from essay_writer.essay_draft import abstract_only_ids, ship_4b
 from essay_writer.gates import essay_gates
@@ -51,7 +52,6 @@ from essay_writer.search import essay_dig, openalex_search
 from essay_writer.shells import mount_handler
 from essay_writer.sources_cited import essay_cite_bounds
 from essay_writer.specialists import researcher
-from essay_writer.specialists.writer import _source_texts_with_cite
 
 _DENY = {
     "f-1": "5d2c13d6f9fa421125a9f55e56fd0e4df9319ef30087f8f4675cd6f05135f397",
@@ -1009,10 +1009,9 @@ def test_the_citation_list_stays_before_the_draft_and_uses_the_stored_short_form
             }
         ]
     }
-    before = _source_texts_with_cite(seq, pack)
-    assert before
-    assert before[0][1] == short_in_text("Smith, J.", "2020")
-    writer = Path(researcher.__file__).read_text(encoding="utf-8")
+    assert not hasattr(writer, "_source_texts_with_cite")
+    assert stored_in_text(seq, pack["sources"][0]) is None
+    writer_path = Path(researcher.__file__).read_text(encoding="utf-8")
     source = (
         Path(__file__).resolve().parents[1] / "src" / "essay_writer" / "specialists" / "writer.py"
     ).read_text(encoding="utf-8")
@@ -1026,9 +1025,23 @@ def test_the_citation_list_stays_before_the_draft_and_uses_the_stored_short_form
     assert entry["year"] == "2020"
     assert entry["title"] == "Harbour capacity and trade"
     assert stored_in_text(seq, pack["sources"][0]) == entry["in_text"]
-    after = _source_texts_with_cite(seq, pack)
-    assert after[0][1] == entry["in_text"]
-    assert "ship_4b" in writer
+    from essay_writer.word import word_manifest
+
+    prepared, _report = word_manifest(
+        seq,
+        {
+            "essay_id": seq,
+            "title": "Ports",
+            "referencing": "harvard",
+            "conclusion": "open",
+            "sections": [
+                {"heading": "Analysis", "body": "Ports shape coastal trade [@S1]."},
+            ],
+            "sources": pack["sources"],
+        },
+    )
+    assert prepared["sections"][0]["body"] == "Ports shape coastal trade [@S1]."
+    assert "ship_4b" in writer_path
     assert workspace is not None
 
 

@@ -1278,12 +1278,6 @@ def _recovered_word_count_reason(
     total = counted + _docx_reference_words(source, exclude_citations=exclude_cites)
     if low <= total <= high:
         return None
-    if total < low and pack.get("word_band_shortfall"):
-        return (
-            f"The draft is short: {total} words against {low}–{high}. "
-            "The gathered files do not hold another claim to add without repeating one. "
-            "Ask the student for another source."
-        )
     if total > high:
         from essay_writer.rewrite_baseline import rewrite_vs_opened_word, stricter_invented_max
 

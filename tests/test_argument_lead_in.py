@@ -1,14 +1,10 @@
-"""Source identity in the short-draft stretch. Stable ids: AC1–AC3.
+"""Stage 5 and Word keep the student's sentences without stock lead-ins or rewrites."""
 
-A reworded gathered sentence keeps the noun its source used for itself
-(article, paper, study) or a neutral text. The stretch does not promote a
-brief into a study, and it does not carry process words into the essay.
-Per-source author and year attribution stays a separate product call.
-"""
+from helpers import open_sequence
 
-from pathlib import Path
-
-from essay_writer.specialists.writer import _rewrite_supported
+import essay_writer.specialists.writer as writer
+from essay_writer.specialists.writer import finish_first_draft
+from essay_writer.word import word_manifest
 
 CASES = (
     ("This article presents the author's development of a module.", "The article"),
@@ -16,40 +12,47 @@ CASES = (
     ("This study compares two cohorts.", "The study"),
     ("It argues that the effect is small.", "The text"),
 )
-IDENTITY = ("article", "paper", "study", "account", "author", "journal", "report")
-SOURCE_NOUNS = ("article", "paper", "study", "account", "text")
 
 
-def test_a_source_keeps_the_noun_it_used_for_itself():
-    """AC1. Each reword keeps the source's own noun and adds no process word."""
-    for sentence, noun in CASES:
-        word = noun.split()[-1].casefold()
-        for variant in range(12):
-            line = _rewrite_supported(sentence, variant)
-            folded = line.casefold()
-            assert word in folded, (sentence, variant, line)
-            for other in SOURCE_NOUNS:
-                if other != word:
-                    assert other not in folded, (sentence, variant, line)
-            assert "gathered" not in folded, (sentence, variant, line)
+def test_a_source_keeps_the_noun_it_used_for_itself(workspace):
+    """AC1. Stage 5 save and word_manifest keep each submitted sentence verbatim."""
+    seq = open_sequence()
+    for sentence, _noun in CASES:
+        finished = finish_first_draft(seq, sentence)
+        assert finished["text"] == sentence
+        pack = {
+            "essay_id": seq,
+            "title": "Sources",
+            "referencing": "harvard",
+            "conclusion": "open",
+            "sections": [{"heading": "Analysis", "body": sentence}],
+        }
+        prepared, _report = word_manifest(seq, pack)
+        assert prepared["sections"][0]["body"] == sentence
+        assert "gathered" not in prepared["sections"][0]["body"].casefold()
 
 
-def test_the_fallback_lead_in_names_no_source_type():
-    """AC2. A sentence with no self-reference gets a neutral lead-in, not a study."""
-    line = _rewrite_supported("Demand rose sharply in 2019.", 0)
-    assert line == "The text notes that demand rose sharply in 2019."
-    lead_in = line.split("demand")[0].casefold()
-    for noun in IDENTITY:
-        assert noun not in lead_in, (noun, lead_in)
-    for word in ("gathered", "source", "file", "record"):
-        assert word not in lead_in, (word, lead_in)
+def test_the_fallback_lead_in_names_no_source_type(workspace):
+    """AC2. A plain submitted sentence keeps its exact wording with no stock lead-in."""
+    seq = open_sequence()
+    plain = "Demand rose sharply in 2019."
+    finished = finish_first_draft(seq, plain)
+    assert finished["text"] == plain
+    assert "The text notes that" not in finished["text"]
+    pack = {
+        "essay_id": seq,
+        "title": "Sources",
+        "referencing": "harvard",
+        "conclusion": "open",
+        "sections": [{"heading": "Analysis", "body": plain}],
+    }
+    prepared, _report = word_manifest(seq, pack)
+    assert prepared["sections"][0]["body"] == plain
+    assert "The text notes that" not in prepared["sections"][0]["body"]
 
 
 def test_ac3_the_stretch_names_no_source_type_it_cannot_see():
-    """AC3. The module's rewrite table holds no identity claim of its own."""
-    source = (
-        Path(__file__).resolve().parents[1] / "src" / "essay_writer" / "specialists" / "writer.py"
-    ).read_text(encoding="utf-8")
-    assert "gathered study" not in source.casefold()
-    assert "gathered account" not in source.casefold()
-    assert "The gathered record" not in source
+    """AC3. The stretch rewrite helpers are absent from writer."""
+    assert not hasattr(writer, "_rewrite_supported")
+    assert not hasattr(writer, "_REWRITE")
+    assert not hasattr(writer, "recover_short_word_band")

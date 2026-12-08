@@ -151,6 +151,13 @@ def test_a_student_outline_is_read_as_the_plan(workspace):
     assert "Base prose the student already wrote" in outline["prose"]
     assert outline["files"] == ["outline.md"]
     assert "Your outline is the plan" in (outline_speech(seq) or "")
+    assert "each cited point stays short" not in (outline_speech(seq) or "")
+
+    prose_seq = open_sequence()
+    _plant_outline(prose_seq, "Base prose written by the student alone.\n")
+    prose_speech = outline_speech(prose_seq) or ""
+    assert "Your own prose is the base" in prose_speech
+    assert "each cited point stays short" not in prose_speech
 
     _plant(seq)
     _walk(seq, "3", stage3=f"Use Beldad. {STUDENT}")
@@ -247,7 +254,8 @@ def test_ac4_only_short_claim_fit_cites_and_no_outline_keeps_the_old_path(worksp
         "Willingness to disclose personal data falls when privacy risk is high [@S1]."
     )
 
-    # No student outline yet: the earlier path, and no cite length is forced.
+    # No student outline yet: stage 6 keeps the stretch, and word_manifest keeps
+    # the cited stretch and does not lift missing sections or stretch the body.
     kept = front_office_call(
         "essay.stage",
         {
@@ -276,5 +284,47 @@ def test_ac4_only_short_claim_fit_cites_and_no_outline_keeps_the_old_path(worksp
     assert _note_look(seq, "6") == mini_review
     assert "cite_short" not in draft
     assert draft["student_outline"]["headings"][0] == "Introduction"
+
+    word_seq = open_sequence()
+    _plant(word_seq)
+    _plant_brief(word_seq)
+    for ident, author, year, quote in (
+        ("beldad", "Beldad, A.", "2019", FITS),
+        ("peng", "Peng, W.", "2018", TOPIC_ONLY),
+    ):
+        _write_paper(word_seq, _source(word_seq, ident, author, year, quote))
+
+    long_cited = (
+        f"{STUDENT.rstrip('.')} (Beldad, A., 2019). "
+        "Privacy risk also reduces willingness to disclose personal data on a public site "
+        "(Beldad, A., 2019). "
+        "Willingness to disclose personal data falls when privacy risk is high "
+        "(Beldad, A., 2019)."
+    )
+    plain_pack = {
+        "essay_id": word_seq,
+        "title": "Individual report",
+        "assessment": "Individual report",
+        "referencing": "harvard",
+        "conclusion": "noted",
+        "sections": [
+            {"heading": "Introduction", "body": "Forms ask for data."},
+            {"heading": "Where willingness breaks", "body": long_cited},
+            {"heading": "Conclusion", "body": "The form asks too much."},
+        ],
+        "sources": [_source(word_seq, "beldad", "Beldad, A.", "2019", FITS)],
+    }
+
+    no_outline_report = _review(word_seq, plain_pack)
+    no_outline_headings = [section["heading"] for section in no_outline_report["sections"]]
+    assert "Recommendations" not in no_outline_headings
+    assert "Drivers" not in no_outline_headings
+    assert no_outline_report["sections"][1]["body"] == long_cited
+
+    _plant_outline(word_seq)
+    applied_outline = apply_outline_primary(word_seq, plain_pack)
+    assert applied_outline["pack"]["sections"][1]["body"] == long_cited
+    outline_report = _review(word_seq, plain_pack)
+    assert outline_report["sections"][1]["body"] == long_cited
 
     assert not hasattr(outline_primary_module, "weave_short_cites")

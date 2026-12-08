@@ -159,24 +159,20 @@ def word_manifest(
 
     A body-only pack picks up gathered sources here, then the same house cover
     lines every stage Word file prints. Stages do not keep a second pack builder.
-    A short body is stretched from those gathered files into the document word
-    band before inspect. The house cover is unchanged.
+    Submitted sentences stay as written: no section is lifted from the brief,
+    a short body is not stretched from gathered files, and a cited stretch is
+    not shortened.
 
-    When the student supplied an outline or base prose, that structure is the
-    plan: its headings and order stay, no section is lifted from the brief, and
-    the body is not stretched. Only the short cites are woven in.
+    When the student supplied an outline or base prose, its headings and order
+    stay, and any section the outline does not name is reported.
     """
     from essay_writer.brief_contract import pack_with_registration
     from essay_writer.late_chain import _word_pack, log_word_manifest
     from essay_writer.outline_primary import apply_outline_primary
-    from essay_writer.specialists.writer import lift_missing_sections, recover_short_word_band
 
     prepared = pack_with_registration(essay_id, _word_pack(essay_id, pack))
     pinned = apply_outline_primary(essay_id, prepared)
     prepared = pinned["pack"]
-    if pinned.get("applied") is not True:
-        prepared = lift_missing_sections(essay_id, prepared)["pack"]
-        prepared = recover_short_word_band(essay_id, prepared)
     report = inspect_pack(essay_id, prepared)
     from essay_writer.citation_limits import withhold_body_cites
 

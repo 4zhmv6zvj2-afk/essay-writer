@@ -81,7 +81,7 @@ def _exact_words(total: int) -> str:
     return text
 
 
-def _written_first_draft(workspace) -> tuple[str, dict, str, int]:
+def _written_first_draft(workspace) -> tuple[str, dict, str, int, str]:
     seq = open_sequence()
     _save_through(seq, "critical-review")
     _plant_brief(seq)
@@ -91,25 +91,32 @@ def _written_first_draft(workspace) -> tuple[str, dict, str, int]:
         name="smith.md",
         text=_gathered(),
     )
-    draft = essay_stage(seq, "5", "preview", OPENER)
+    refused = essay_stage(seq, "5", "preview", OPENER)
+    assert refused["ok"] is False, refused
+    assert refused["stored"] is False
+    assert refused["advanced"] is False
+    assert refused["refused"] == "word-band"
+    assert _note_look(seq, "5") in (None, "")
+
+    submitted = _exact_words(1900)
+    draft = essay_stage(seq, "5", "preview", submitted)
     saved = _note_look(seq, "5") or ""
     counted = count_words(saved, exclude_citations=False)
-    return seq, draft, saved, counted
+    return seq, draft, saved, counted, submitted
 
 
 def test_stage_five_writes_the_first_draft_inside_the_band(workspace):
-    """AC-wd-1. Stage 5 writes the first draft inside the brief's word band.
+    """AC-wd-1. Stage 5 keeps an in-band draft as submitted and refuses a short opening.
 
-    A short opening is not stored or shown as the finished first draft.
-    The assertion message is the counted word total from this run.
+    Even when gathered files exist, stage 5 does not lengthen a short opening.
     """
-    _seq, draft, saved, counted = _written_first_draft(workspace)
+    seq, draft, saved, counted, submitted = _written_first_draft(workspace)
     assert draft["ok"] is True, draft
     assert draft["stored"] is True, draft
     assert 1800 <= counted <= 2200, counted
-    assert draft_word_count(_seq, saved) == counted
+    assert draft_word_count(seq, saved) == counted
     assert counted == draft["counted_words"]
-    assert saved.strip() != OPENER
+    assert saved == submitted
     assert draft["next"] != OPENER
     assert draft["chat"] != OPENER
     assert f"Word count: {counted}." in draft["next"]
@@ -185,8 +192,9 @@ def test_the_shown_first_draft_names_the_counted_words(workspace):
 
     The count is the product's own line for this run, not a caption beside it.
     """
-    _seq, draft, saved, counted = _written_first_draft(workspace)
+    _seq, draft, saved, counted, submitted = _written_first_draft(workspace)
     assert draft["stored"] is True, draft
+    assert saved == submitted
     assert 1800 <= counted <= 2200, counted
     assert f"Word count: {counted}." in draft["chat"]
     assert f"Word count: {counted}." in draft["next"]

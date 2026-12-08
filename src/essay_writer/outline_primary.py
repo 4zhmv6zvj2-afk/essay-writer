@@ -1,10 +1,8 @@
 """A student outline or base prose is the structure for stages 3 to 6.
 
 When the student puts an outline or their own prose on the sequence, that is
-the plan. Stages 3 to 6 keep its headings and their order, weave a short
-claim-fit cite where a gathered paper supports a line, and do not build new
-sections around whatever was gathered. A draft with no student outline keeps
-the earlier path.
+the plan. Stages 3 to 6 keep its headings and their order and keep the
+submitted sentences without shortening cited stretches or lifting sections.
 
 The outline is read, never written. A heading the student did not name is not
 invented, and a section that the outline does not name is reported rather than
@@ -25,7 +23,6 @@ _NUMBER = re.compile(r"^\s*\d+(?:\.\d+)*[.)]?\s+")
 _ATX = re.compile(r"^\s{0,3}#{1,6}\s+(?P<name>.+?)\s*#*\s*$")
 _NUMBERED = re.compile(r"^\s*\d+(?:\.\d+)*[.)]?\s+(?P<name>[A-Z][^.!?]{0,59})$")
 _HEADING_MAX_WORDS = 10
-SHORT_CITE_LIMIT = 2
 
 
 def outline_dir(essay_id: str) -> Path:
@@ -117,17 +114,6 @@ def outline_primary(essay_id: str) -> bool:
     return bool(outline and (outline["headings"] or outline["words"] >= 1))
 
 
-def outline_names_sections(essay_id: str) -> bool:
-    """True when the student's outline names headings.
-
-    Base prose alone is the student's own writing, so the pipeline does not
-    shorten a cited stretch inside it. Named headings mean the writer builds
-    the prose, and those woven cites stay short.
-    """
-    outline = read_outline(essay_id)
-    return bool(outline and outline["headings"])
-
-
 def pin_structure(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
     """Put the student's headings first, in the student's order.
 
@@ -179,34 +165,22 @@ def pin_structure(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def apply_outline_primary(
-    essay_id: str, pack: dict[str, Any], *, limit: int = SHORT_CITE_LIMIT
-) -> dict[str, Any]:
-    """Keep the student's structure and keep every woven cite short.
+def apply_outline_primary(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
+    """Keep the student's heading order and submitted sentences.
 
     ``applied`` is true when a student outline or base prose is on the
-    sequence, which is what stops the writer lifting sections and stretching
-    the body from gathered files.
+    sequence. Off-outline sections are reported rather than dropped, and cited
+    stretches are kept as submitted.
     """
     pinned = pin_structure(essay_id, pack)
     outline = pinned["outline"]
     if not isinstance(pinned["pack"], dict) or not isinstance(outline, dict):
         return {**pinned, "applied": False, "woven": 0, "shortened": []}
-    from essay_writer.shorter_citations import shorten_sections
-
-    sections = pinned["pack"].get("sections")
-    shortened: list[str] = []
-    if isinstance(sections, list) and outline.get("headings"):
-        cleaned, shortened = shorten_sections(sections, limit)
-        if shortened:
-            body = dict(pinned["pack"])
-            body["sections"] = cleaned
-            pinned = {**pinned, "pack": body}
     return {
         **pinned,
         "applied": True,
-        "woven": len(shortened),
-        "shortened": shortened,
+        "woven": 0,
+        "shortened": [],
     }
 
 
@@ -219,11 +193,5 @@ def outline_speech(essay_id: str) -> str | None:
     if headings:
         names = ", ".join(str(name) for name in headings[:6])
         tail = "" if len(headings) <= 6 else f", and {len(headings) - 6} more"
-        return (
-            f"Your outline is the plan: {names}{tail}. "
-            "These headings and this order stay, and each cited point stays short."
-        )
-    return (
-        "Your own prose is the base for these stages. Its order stays, "
-        "and each cited point stays short."
-    )
+        return f"Your outline is the plan: {names}{tail}. These headings and this order stay."
+    return "Your own prose is the base for these stages. Its order stays."
