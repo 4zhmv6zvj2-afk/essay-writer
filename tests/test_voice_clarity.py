@@ -139,7 +139,7 @@ def test_ac5_model_self_reference_is_dropped_from_chat_and_word():
     assert for_word(refused) == refused
 
 
-def test_ac6_word_band_stretch_adds_no_padding_and_no_stock_opening(workspace):
+def test_ac6_short_draft_keeps_submitted_sentences_with_no_padding(workspace):
     """AC6. A short draft keeps submitted sentences untouched with no padding or stock opening."""
     from essay_writer.word import word_manifest
 

@@ -324,4 +324,7 @@ def test_short_cite_docs_and_stage6_prompt_match_stage_save() -> None:
             "and this save keeps those sentences and does not shorten a cited stretch."
         ) in text, rel
 
-    assert "cite_look" not in _read("docs/model-contract.md")
+    contract = _read("docs/model-contract.md")
+    assert "cite_look" not in contract
+    assert "On a revision of a proposed draft" in contract
+    assert "stage saves and Word output keep submitted sentences untouched" in contract

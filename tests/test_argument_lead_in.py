@@ -32,7 +32,7 @@ def test_a_source_keeps_the_noun_it_used_for_itself(workspace):
         assert "gathered" not in prepared["sections"][0]["body"].casefold()
 
 
-def test_the_fallback_lead_in_names_no_source_type(workspace):
+def test_plain_sentence_keeps_wording_with_no_stock_lead_in(workspace):
     """AC2. A plain submitted sentence keeps its exact wording with no stock lead-in."""
     seq = open_sequence()
     plain = "Demand rose sharply in 2019."
@@ -51,7 +51,7 @@ def test_the_fallback_lead_in_names_no_source_type(workspace):
     assert "The text notes that" not in prepared["sections"][0]["body"]
 
 
-def test_ac3_the_stretch_names_no_source_type_it_cannot_see():
+def test_ac3_stretch_rewrite_helpers_are_absent_from_writer():
     """AC3. The stretch rewrite helpers are absent from writer."""
     assert not hasattr(writer, "_rewrite_supported")
     assert not hasattr(writer, "_REWRITE")

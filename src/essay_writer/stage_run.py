@@ -641,7 +641,7 @@ def _prepare_stage_text(
     text: str,
     *,
     minting: bool,
-) -> tuple[str, bool, str | None, dict[str, Any] | None, dict[str, Any] | None, object | None]:
+) -> tuple[str, bool, str | None, object | None]:
     """Seed the draft before the gates.
 
     The returned opening is the one brief read for this build. Stage 5 returns
@@ -656,7 +656,7 @@ def _prepare_stage_text(
         text,
         minting=minting,
     )
-    return text, basics_seeded, args.edited, None, None, opening
+    return text, basics_seeded, args.edited, opening
 
 
 def _stage_body_fields(
@@ -715,13 +715,11 @@ def _stage_body_fields(
 def _attach_stage_reports(
     args: StageArgs,
     body: dict[str, Any],
-    short_report: dict[str, Any] | None,
-    cite_report: dict[str, Any] | None,
     *,
     stage5_gate: dict[str, Any] | None,
     basics: object | None = None,
 ) -> None:
-    """Attach the outline, cite, basics, and host-launch report fields.
+    """Attach the outline, basics, and host-launch report fields.
 
     ``basics`` is the opening draft preparation already loaded. This does not
     read the brief again.
@@ -729,8 +727,6 @@ def _attach_stage_reports(
     essay_id = args.essay_id
     stage = args.stage
     _attach_outline_report(body, essay_id, stage)
-    _attach_short_report(body, short_report)
-    _attach_cite_report(body, cite_report)
     if stage in {"5", "6", "7", "8"}:
         from essay_writer.follow_up import student_facts
 
@@ -776,8 +772,6 @@ def _stage7_draft_body(
     genre: str | None,
     body: dict[str, Any],
     payload: dict[str, object],
-    short_report: dict[str, Any] | None,
-    cite_report: dict[str, Any] | None,
 ) -> tuple[dict[str, Any] | None, str | None, str | None, dict[str, Any] | None]:
     """Fill the stage-7 draft reply, or return the skip or edit refusal.
 
@@ -854,8 +848,6 @@ def _stage7_draft_body(
         body.update(edited_note)
         if isinstance(edited, str):
             body["edited"] = edited
-        _attach_short_report(body, short_report)
-        _attach_cite_report(body, cite_report)
     else:
         body.update(note_questions(essay_id))
     return None, answers, edited, web_check
@@ -946,7 +938,7 @@ def _build_stage_body(
                     extra["saved_sources"] = saved_sources
                 blocked_marker = refuse(issue.code, issue.reason, **extra)
                 return write_stage_next(blocked_marker, issue.reason)
-    text, basics_seeded, edited, short_report, cite_report, opening = _prepare_stage_text(
+    text, basics_seeded, edited, opening = _prepare_stage_text(
         args,
         text,
         minting=minting,
@@ -1051,8 +1043,6 @@ def _build_stage_body(
     _attach_stage_reports(
         args,
         body,
-        short_report,
-        cite_report,
         stage5_gate=stage5_gate,
         basics=opening,
     )
@@ -1077,8 +1067,6 @@ def _build_stage_body(
         genre,
         body,
         payload,
-        short_report,
-        cite_report,
     )
     if stage7_refusal is not None:
         return stage7_refusal
@@ -1528,48 +1516,6 @@ def _attach_outline_report(body: dict[str, object], essay_id: str, stage: str) -
     line = outline_speech(essay_id)
     if line:
         body["student_outline_line"] = line
-
-
-def _attach_short_report(body: dict[str, object], report: dict[str, object] | None) -> None:
-    """Say the cite length the student asked for. An untouched body stays quiet."""
-    if not isinstance(report, dict):
-        return
-    limit = report.get("limit")
-    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
-        body.pop("cite_short", None)
-        return
-    raw_cut = report.get("cut")
-    cut = raw_cut if isinstance(raw_cut, list) else []
-    if report.get("applied") is not True and not cut and report.get("asked") is not True:
-        body.pop("cite_short", None)
-        return
-    body["cite_short"] = {"limit": limit, "cut": len(cut)}
-    from essay_writer.citation_limits import in_line
-    from essay_writer.shorter_citations import short_line
-
-    body["cite_short_line"] = short_line(limit)
-    in_line(body, "cite_short_line")
-
-
-def _attach_cite_report(body: dict[str, object], report: dict[str, object] | None) -> None:
-    """Ask and held cites from the shared writer gate. Empty stays off the reply."""
-    if not isinstance(report, dict):
-        return
-    held = report.get("held")
-    if isinstance(held, list) and held:
-        body["cite_held"] = held
-    else:
-        body.pop("cite_held", None)
-    ask = report.get("ask")
-    if isinstance(ask, str) and ask.strip():
-        body["cite_ask"] = ask
-    else:
-        body.pop("cite_ask", None)
-    gap = report.get("gap")
-    if isinstance(gap, str) and gap.strip():
-        body["cite_gap"] = gap
-    else:
-        body.pop("cite_gap", None)
 
 
 class _SavedStage(NamedTuple):

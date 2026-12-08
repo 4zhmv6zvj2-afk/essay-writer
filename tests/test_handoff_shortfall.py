@@ -62,7 +62,7 @@ def _ready(workspace: Path, words: str) -> tuple[str, str]:
     return open_sequence(MODULE), "\n".join([SENTENCE] * 12)
 
 
-def test_a_band_that_cannot_be_filled_is_marked_short(workspace):
+def test_short_pack_stays_untouched_with_no_shortfall_mark(workspace):
     """AC1. word_manifest keeps the submitted sentences instead of stretching or marking shortfall."""
     seq, body = _ready(workspace, "2,000 words (1,800 to 2,200)")
     pack = _pack(seq, body)
@@ -77,7 +77,7 @@ def test_a_band_that_cannot_be_filled_is_marked_short(workspace):
     assert text.count(SENTENCE) == 12
 
 
-def test_the_word_path_says_short_and_asks_for_a_source(workspace):
+def test_word_preview_uses_outside_band_blocker_without_stretching(workspace):
     """AC2. The Word preview keeps submitted sentences and uses the existing outside-band blocker."""
     seq, body = _ready(workspace, "2,000 words (1,800 to 2,200)")
     pack = _pack(seq, body)

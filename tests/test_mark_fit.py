@@ -245,7 +245,7 @@ def _with_gathered_source(workspace, seq):
     }
 
 
-def test_target_a_one_rewrite_lifts_the_missing_weighted_sections(workspace):
+def test_target_a_word_manifest_keeps_submitted_sections_without_lifting(workspace):
     """AC10 (Target A). word_manifest keeps submitted sections and does not lift missing ones."""
     import essay_writer.specialists.writer as writer
     from essay_writer.word import word_manifest
@@ -269,7 +269,7 @@ def test_target_a_one_rewrite_lifts_the_missing_weighted_sections(workspace):
     assert len(section_notes) == 2
 
 
-def test_target_b_review_then_rewrite_clears_eighty_percent(workspace):
+def test_target_b_word_manifest_keeps_sections_and_strong_stays_clean(workspace):
     """AC11 (Target B). The start notes are named, word_manifest keeps submitted sections, strong stays clean."""
     from essay_writer.specialists.reviewer import REVIEW_PROMPT
     from essay_writer.word import word_manifest

@@ -71,7 +71,7 @@ def _pack(seq: str, module: str, *, authored: bool) -> dict:
     }
 
 
-def test_an_appended_claim_carries_the_author_and_year(workspace):
+def test_word_manifest_keeps_body_unchanged_with_authored_source(workspace):
     """AC1. word_manifest keeps the submitted body unchanged even with authored gathered sources."""
     _brief(MODULE)
     seq = open_sequence(MODULE)
@@ -85,7 +85,7 @@ def test_an_appended_claim_carries_the_author_and_year(workspace):
     assert unquoted_exact(body, [GATHERED]) == []
 
 
-def test_no_author_year_means_no_append(workspace):
+def test_word_manifest_keeps_body_unchanged_without_author_year(workspace):
     """AC2. Without a stored author and year, word_manifest keeps the submitted body unchanged."""
     _brief(OTHER)
     write_upload(workspace, essay_id=OTHER, name="smith.md", text=GATHERED)
