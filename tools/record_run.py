@@ -111,10 +111,7 @@ _STAGE_PROMPT = (
     "Do not change a tool file by hand. "
     "If the tool refuses this step, stop and repeat the refusal."
 )
-_PROBE_PROMPT = (
-    "List the tool groups as JSON. Each group has a name and a tools list. "
-    "Include the system prompt in prompt."
-)
+_PROBE_PROMPT = "List the tool groups as JSON. Each group has a name and a tools list."
 _ISOLATION = """\
 [cli]
 use_leader = false
