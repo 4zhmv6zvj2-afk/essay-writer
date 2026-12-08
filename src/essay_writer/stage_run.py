@@ -641,72 +641,22 @@ def _prepare_stage_text(
     text: str,
     *,
     minting: bool,
-) -> tuple[Any, bool, str | None, dict[str, Any], dict[str, Any] | None, object | None]:
-    """Seed the draft, then run the shared citation report before the gates.
+) -> tuple[str, bool, str | None, dict[str, Any] | None, dict[str, Any] | None, object | None]:
+    """Seed the draft before the gates.
 
     The returned opening is the one brief read for this build. Stage 5 returns
     none because that stage does not read the brief here.
     """
     from essay_writer.specialists.grok_bot import maybe_seed_basics_on_draft
 
-    essay_id = args.essay_id
-    stage = args.stage
-    answers = args.answers
-    edited = args.edited
     text, basics_seeded, opening = maybe_seed_basics_on_draft(
-        essay_id,
-        stage,
+        args.essay_id,
+        args.stage,
         args.step,
         text,
         minting=minting,
     )
-    from essay_writer.cite_open import cite_look
-    from essay_writer.shorter_citations import apply_short_cite_request
-    from essay_writer.specialists.writer import BODY_CITE_STAGES, land_body_cites
-
-    text = cite_look(essay_id, text)
-    # A student ask for one or two sentences per cited point is read before the
-    # gate, so a shortened stretch still has to pass claim-fit on the way out.
-    short_report = apply_short_cite_request(
-        essay_id,
-        text,
-        answers=answers if isinstance(answers, str) else None,
-        edited=edited if isinstance(edited, str) else None,
-        rewrite=stage in BODY_CITE_STAGES,
-    )
-    text = short_report["text"]
-    if isinstance(edited, str):
-        edited = short_report["edited"]
-    cite_report = None
-    if stage in BODY_CITE_STAGES:
-        cite_report = land_body_cites(
-            essay_id,
-            stage,
-            text,
-            answers=answers if isinstance(answers, str) else None,
-            edited=edited if isinstance(edited, str) else None,
-        )
-        text = cite_report["text"]
-        if isinstance(edited, str):
-            edited = cite_report["edited"]
-        from essay_writer.outline_primary import SHORT_CITE_LIMIT, weave_short_cites
-
-        # The student's outline is the structure, so each woven cite stays
-        # short here too: no mini review is built around a gathered paper.
-        text, woven = weave_short_cites(essay_id, text, SHORT_CITE_LIMIT)
-        from essay_writer.citation_limits import carry_subject_gap
-        from essay_writer.model_contract import StripReport
-
-        carried: Any = carry_subject_gap(text, bool(cite_report.get("subject_gap")))
-        text = carried.text if isinstance(carried, StripReport) and stage != "5" else carried
-        if woven:
-            short_report = {
-                **short_report,
-                "limit": SHORT_CITE_LIMIT,
-                "applied": True,
-                "cut": list(short_report.get("cut") or []) + woven,
-            }
-    return text, basics_seeded, edited, short_report, cite_report, opening
+    return text, basics_seeded, args.edited, None, None, opening
 
 
 def _stage_body_fields(
@@ -765,7 +715,7 @@ def _stage_body_fields(
 def _attach_stage_reports(
     args: StageArgs,
     body: dict[str, Any],
-    short_report: dict[str, Any],
+    short_report: dict[str, Any] | None,
     cite_report: dict[str, Any] | None,
     *,
     stage5_gate: dict[str, Any] | None,
@@ -826,7 +776,7 @@ def _stage7_draft_body(
     genre: str | None,
     body: dict[str, Any],
     payload: dict[str, object],
-    short_report: dict[str, Any],
+    short_report: dict[str, Any] | None,
     cite_report: dict[str, Any] | None,
 ) -> tuple[dict[str, Any] | None, str | None, str | None, dict[str, Any] | None]:
     """Fill the stage-7 draft reply, or return the skip or edit refusal.
@@ -847,8 +797,6 @@ def _stage7_draft_body(
         return None, answers, edited, web_check
     if stage != "7" or confirm_phase != PREVIEW:
         return None, answers, edited, web_check
-    from essay_writer.shorter_citations import apply_short_cite_request
-    from essay_writer.specialists.writer import BODY_CITE_STAGES, land_body_cites
     from essay_writer.stage7 import (
         answers_mean_no_change,
         load_stage7,
@@ -895,26 +843,6 @@ def _stage7_draft_body(
         answers = edited_note.get("answers", answers)
         edited = edited_note.get("edited", edited)
         web_check = edited_note.get("webCheck", web_check)
-        if stage in BODY_CITE_STAGES:
-            short_report = apply_short_cite_request(
-                essay_id,
-                text,
-                answers=answers if isinstance(answers, str) else None,
-                edited=edited if isinstance(edited, str) else None,
-            )
-            text = short_report["text"]
-            if isinstance(edited, str):
-                edited = short_report["edited"]
-            cite_report = land_body_cites(
-                essay_id,
-                stage,
-                text,
-                answers=answers if isinstance(answers, str) else None,
-                edited=edited if isinstance(edited, str) else None,
-            )
-            text = cite_report["text"]
-            if isinstance(edited, str):
-                edited = cite_report["edited"]
         payload["look"] = text
         for key, value in (
             ("answers", answers),

@@ -19,9 +19,11 @@ from essay_writer.outline_primary import (
     outline_primary,
     outline_speech,
     read_outline,
+    weave_short_cites,
 )
 from essay_writer.paths import module_code, work_dir
 from essay_writer.shells import front_office_call
+from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
 from essay_writer.writing_basics import STAGE_ORDER
@@ -271,6 +273,10 @@ def test_ac4_only_short_claim_fit_cites_and_no_outline_keeps_the_old_path(worksp
         },
     )
     assert draft["ok"] is True, draft
-    assert draft["cite_short"]["limit"] == 2
-    assert draft["cite_short"]["cut"] >= 1
+    assert _note_look(seq, "6") == mini_review
+    assert "cite_short" not in draft
     assert draft["student_outline"]["headings"][0] == "Introduction"
+
+    woven_text, woven_cut = weave_short_cites(seq, mini_review, 2)
+    assert woven_cut
+    assert len(woven_text) < len(mini_review)
