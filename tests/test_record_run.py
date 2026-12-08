@@ -145,9 +145,16 @@ def _quiet(monkeypatch, run, prepare=None) -> None:
     monkeypatch.setattr(record_run, "write_log", lambda *_a, **_k: Path("run-log.txt"))
 
 
-def _go(tmp_path: Path, brief_name: str) -> tuple[object, Path]:
+def _go(
+    tmp_path: Path, brief_name: str, facts: dict[str, object] | None = None
+) -> tuple[object, Path]:
     dest = tmp_path / Path(brief_name).stem
-    code = record_run._record_brief(Path("grok"), tmp_path, FIXTURES / brief_name, dest, {}, {})
+    brief_facts: dict[str, object] = (
+        {"mcp_sources": ["essay-writer"]} if facts is None else dict(facts)
+    )
+    code = record_run._record_brief(
+        Path("grok"), tmp_path, FIXTURES / brief_name, dest, {}, brief_facts
+    )
     return code, dest
 
 
@@ -164,12 +171,10 @@ def _advance(student: Path, stage: str) -> None:
 
 
 def _live(box: dict[str, object]):
-    """A probe that lists every essay tool, then one advancing call per stage."""
+    """One advancing call per stage."""
     cursor = {"n": 0}
 
     def run(args, _env, _timeout):
-        if args[-1].startswith("List"):
-            return 0, json.dumps(_probe_payload())
         stage = record_run.STAGE_ORDER[cursor["n"]]
         cursor["n"] += 1
         _advance(box["student"], stage)  # type: ignore[arg-type]
@@ -361,24 +366,84 @@ def test_the_probe_parses_groups_and_requires_every_essay_tool():
     assert record_run.probe_problem(foreign)
 
 
-def test_opening_probe_asks_only_for_tool_groups(monkeypatch, tmp_path):
-    """The opening probe asks for tool groups without asking for the system prompt."""
-    prompts: list[str] = []
+def test_opening_check_uses_recorded_inspect_sources(monkeypatch, tmp_path):
+    """The opening check validates recorded grok inspect sources without a tool-group prompt."""
+    expected_stages = tuple(record_run.STAGE_ORDER)
+    for inspect_text in (
+        "MCP servers:\n  essay-writer\n",
+        json.dumps({"mcp_servers": {"essay-writer": {"enabled": True}}}),
+    ):
+        prompts: list[str] = []
 
-    def run(_binary, _env, args, _timeout):
-        prompts.append(args[-1])
-        return 0, json.dumps({"groups": _probe_payload()["groups"]})
+        def run(_binary, _env, args, _timeout, *, _prompts=prompts):
+            _prompts.append(args[-1])
+            return 0, _quoted("1")
 
-    monkeypatch.setattr(record_run, "_launch", run)
-    monkeypatch.setattr(record_run, "STAGE_ORDER", ())
-    stopped, failed = record_run._run_stages(
-        Path("grok"), tmp_path, {}, tmp_path / "out", tmp_path / "home"
+        monkeypatch.setattr(record_run, "_launch", run)
+        stopped, failed = record_run._run_stages(
+            Path("grok"),
+            tmp_path,
+            {},
+            tmp_path / "out",
+            tmp_path / "home",
+            sources=record_run.mcp_sources(inspect_text),
+        )
+        assert failed is None and stopped is not None
+        assert len(prompts) == 1
+        assert "tool groups" not in prompts[0].casefold()
+        assert prompts[0].startswith("Use the essay-writer tools for stage 1 only.")
+        assert tuple(record_run.STAGE_ORDER) == expected_stages
+
+    for bad_inspect in ("", "MCP servers:\n  Composio\n  Vercel\n"):
+        called: list[object] = []
+
+        def no_launch(*args, _called=called, **_kwargs):
+            _called.append(args)
+            return 0, ""
+
+        monkeypatch.setattr(record_run, "_launch", no_launch)
+        monkeypatch.setattr(record_run, "_run", no_launch)
+        monkeypatch.setattr(record_run, "_prepare", lambda *_a, **_k: None)
+        monkeypatch.setattr(record_run, "_copy_tree", lambda *_a, **_k: None)
+        monkeypatch.setattr(record_run, "write_log", lambda *_a, **_k: Path("run-log.txt"))
+        dest = tmp_path / f"missing-{len(bad_inspect)}"
+        code = record_run._record_brief(
+            Path("grok"),
+            tmp_path,
+            FIXTURES / BRIEFS[0],
+            dest,
+            {},
+            {"mcp_sources": record_run.mcp_sources(bad_inspect)},
+        )
+        assert code == 1
+        assert called == []
+        assert "essay-writer" in (dest / "error.txt").read_text(encoding="utf-8")
+        assert not (dest / "refusal.txt").exists()
+        assert not (dest / "stages" / "1.json").exists()
+
+    brief_prompts: list[str] = []
+
+    def run_stage1(_binary, _env, args, _timeout):
+        brief_prompts.append(args[-1])
+        return 0, _quoted("1")
+
+    monkeypatch.setattr(record_run, "_launch", run_stage1)
+    monkeypatch.setattr(record_run, "_prepare", lambda *_a, **_k: None)
+    monkeypatch.setattr(record_run, "_copy_tree", lambda *_a, **_k: None)
+    monkeypatch.setattr(record_run, "write_log", lambda *_a, **_k: Path("run-log.txt"))
+    only_writer_dest = tmp_path / "only-writer"
+    code = record_run._record_brief(
+        Path("grok"),
+        tmp_path,
+        FIXTURES / BRIEFS[0],
+        only_writer_dest,
+        {},
+        {"mcp_sources": record_run.mcp_sources("MCP servers:\n  essay-writer\n")},
     )
-    assert stopped is None and failed is None
-    assert len(prompts) == 1
-    probe_prompt = prompts[0].casefold()
-    assert "tool groups" in probe_prompt
-    assert "system prompt" not in probe_prompt and "in prompt" not in probe_prompt
+    assert code == 1
+    assert len(brief_prompts) == 1
+    assert "tool groups" not in brief_prompts[0].casefold()
+    assert brief_prompts[0].startswith("Use the essay-writer tools for stage 1 only.")
 
     groups_only = {"groups": _probe_payload()["groups"]}
     assert record_run.probe_problem(groups_only) is None
@@ -566,15 +631,18 @@ def test_a_stage_that_does_not_advance_stops_the_brief(monkeypatch, tmp_path, br
     def run(args, env, _timeout):
         assert "CURSOR_SESSION" not in env and "CONSENSUS_API_KEY" not in env
         prompt = args[-1]
-        if prompt.startswith("List"):
-            return 0, json.dumps(_probe_payload())
         launched.append(prompt)
         return 0, _quoted()
 
     _quiet(monkeypatch, run)
     dest = tmp_path / Path(brief_name).stem
     code = record_run._record_brief(
-        Path("grok"), tmp_path, FIXTURES / brief_name, dest, dict(_PARENT), {}
+        Path("grok"),
+        tmp_path,
+        FIXTURES / brief_name,
+        dest,
+        dict(_PARENT),
+        {"mcp_sources": ["essay-writer"]},
     )
     saved = (dest / "refusal.txt").read_text(encoding="utf-8")
     assert (

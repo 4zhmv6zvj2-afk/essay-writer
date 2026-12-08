@@ -111,7 +111,6 @@ _STAGE_PROMPT = (
     "Do not change a tool file by hand. "
     "If the tool refuses this step, stop and repeat the refusal."
 )
-_PROBE_PROMPT = "List the tool groups as JSON. Each group has a name and a tools list."
 _ISOLATION = """\
 [cli]
 use_leader = false
@@ -522,6 +521,18 @@ def probe_problem(payload: Mapping[str, object]) -> str | None:
             if any(tool == catalog or catalog in tool for catalog in CONNECTORS):
                 return f"The probe listed {tool}."
     return None
+
+
+def inspect_problem(sources: object) -> str | None:
+    if isinstance(sources, str):
+        listed = mcp_sources(sources)
+    elif isinstance(sources, (list, tuple, set, frozenset)):
+        listed = [item for item in sources if isinstance(item, str)]
+    else:
+        listed = []
+    if any(_group_id(name) == "essay-writer" for name in listed):
+        return None
+    return "grok inspect did not list essay-writer."
 
 
 def _objects(raw: str) -> list[dict[str, object]]:
@@ -1380,23 +1391,9 @@ def _run_stages(
     home: Path,
     keys: Mapping[str, str] | None = None,
     leaks: list[str] | None = None,
+    sources: object = None,
 ) -> tuple[str | None, str | None]:
-    probe = stage_args(
-        "probe",
-        _PROBE_PROMPT,
-        home=home,
-        turns="2",
-        cwd=str(student),
-        session=str(uuid.uuid4()),
-    )
-    code, output = _launch(binary, env, probe, _PROBE_TIMEOUT)
-    gate = gate_refusal(output)
-    if gate:
-        return gate, None
-    failed = _host_error(output, code)
-    if failed:
-        return None, failed
-    problem = probe_problem(_payload(output))
+    problem = inspect_problem(sources)
     if problem:
         return None, problem if problem.endswith("\n") else problem + "\n"
     for stage in STAGE_ORDER:
@@ -1428,21 +1425,6 @@ def _run_stages(
     return None, None
 
 
-def _payload(raw: str) -> dict[str, object]:
-    for obj in reversed(_objects(raw)):
-        if "groups" in obj or "prompt" in obj:
-            return obj
-        text = obj.get("text")
-        if isinstance(text, str):
-            try:
-                inner = json.loads(text)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(inner, dict):
-                return inner
-    return {}
-
-
 def _record_brief(
     binary: Path,
     home: Path,
@@ -1471,7 +1453,16 @@ def _record_brief(
             try:
                 prepared = _prepare(student, brief, home, env, binary, relay)
                 if prepared is None:
-                    stopped, failed = _run_stages(binary, student, clean, dest, home, keys, leaks)
+                    stopped, failed = _run_stages(
+                        binary,
+                        student,
+                        clean,
+                        dest,
+                        home,
+                        keys,
+                        leaks,
+                        sources=brief_facts.get("mcp_sources"),
+                    )
                 else:
                     gate = gate_refusal(prepared)
                     stopped, failed = (gate, None) if gate else (None, prepared)
