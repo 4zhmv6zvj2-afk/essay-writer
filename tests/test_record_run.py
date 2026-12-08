@@ -361,6 +361,37 @@ def test_the_probe_parses_groups_and_requires_every_essay_tool():
     assert record_run.probe_problem(foreign)
 
 
+def test_opening_probe_asks_only_for_tool_groups(monkeypatch, tmp_path):
+    """The opening probe asks for tool groups without asking for the system prompt."""
+    prompts: list[str] = []
+
+    def run(_binary, _env, args, _timeout):
+        prompts.append(args[-1])
+        return 0, json.dumps({"groups": _probe_payload()["groups"]})
+
+    monkeypatch.setattr(record_run, "_launch", run)
+    monkeypatch.setattr(record_run, "STAGE_ORDER", ())
+    stopped, failed = record_run._run_stages(
+        Path("grok"), tmp_path, {}, tmp_path / "out", tmp_path / "home"
+    )
+    assert stopped is None and failed is None
+    assert len(prompts) == 1
+    probe_prompt = prompts[0].casefold()
+    assert "tool groups" in probe_prompt
+    assert "system prompt" not in probe_prompt and "in prompt" not in probe_prompt
+
+    groups_only = {"groups": _probe_payload()["groups"]}
+    assert record_run.probe_problem(groups_only) is None
+    without_reviewer = {
+        "groups": [
+            group
+            for group in _probe_payload()["groups"]
+            if group["name"] != "inline:essay-reviewer"
+        ]
+    }
+    assert record_run.probe_problem(without_reviewer) == "The probe did not report essay-reviewer."
+
+
 def test_session_calls_ignore_catalog_text():
     """host-session.jsonl is a shortened copy of the host session.
 
