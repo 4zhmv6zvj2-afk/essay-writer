@@ -948,14 +948,8 @@ def stored_cover_title(pack: dict[str, Any], report: dict[str, Any]) -> str:
 
 
 def conclusion_chat_line(pack: dict[str, Any]) -> str:
-    """One student sentence for the conclusion already stored on the pack."""
-    if not isinstance(pack, dict):
-        return ""
-    conclusion = pack.get("conclusion")
-    if conclusion == "noted":
-        return "The conclusion is noted."
-    if conclusion == "open":
-        return "The conclusion is open, not a settled finding."
+    """Kept for word.py compatibility; returns empty string now that conclusion chat is removed."""
+    del pack
     return ""
 
 
@@ -1186,10 +1180,6 @@ def print_cover_row(row: CoverFieldRow) -> str:
         return f"Word count: {value}" if value else "Word count:"
     if key == "stated_word_count":
         return f"Stated word count: {value}"
-    if key == "conclusion_noted":
-        return "Conclusion: noted"
-    if key == "conclusion_open":
-        return "Conclusion: open — not a settled finding"
     if key == "module_title" and not value:
         return "Module title:"
     if key == "module_code" and not value:

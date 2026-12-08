@@ -32,13 +32,6 @@ For editing habits when the brief does not name a module writing guide, use `doc
 - [ ] Reference list entries use gathered fields or honest free look-up fills on the same gathered source; missing locators stay blank rather than guessed.
 - [ ] Figure and table source lines use author–year from gathered text, not bare URLs.
 
-## Noted versus open (slice 2)
-
-- [ ] The draft `conclusion` is the person’s choice: **`noted`** or **`open`** (`docs/memo-how-it-works-note.md`).
-- [ ] **Noted** is only fair when gathered excerpts support the ending; thin support should stay **open**, not be quietly closed.
-- [ ] A confidence or “percent sure” line is not proof; opened pages must carry the claim.
-- [ ] If validation refused **noted**, the reviewer does not pressure the writer to invent support — redraft or stay **open**.
-
 ## Presentation (Word, when used)
 
 - [ ] Programme rows appear only when the brief asks. A real stored title is the first cover line. The conclusion is not printed on the cover — **no** student name and **no** student number unless the brief asks (`docs/workflow.md`).

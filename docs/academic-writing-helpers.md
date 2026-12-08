@@ -214,7 +214,6 @@ The name is the same for both genres. Essay shape is in `docs/essay-writing-help
 - Do not type author-year citations in the draft and do not supply a reference list or reference lines. If author-year text or a reference line is typed, the tool refuses the draft and you must retry with markers only; the tool does not fall back to reading prose.
 - Cite only a saved source id on `sources.json`, and cite a page only when the opened file prints that page. Dates such as `(1922)` are normal and never block. A note whose first line leaves out the year stays usable when the stored source id, DOI, author, year, and title already match.
 - Opposing views only from gathered material. Do not invent sources. Approve the draft before treating it as locked for Word.
-- Do not set the conclusion label to noted or open on the Word cover. The person chooses that on validate before Word.
 - Do not write an independent re-review or mark your own essay passed. Only the separate reviewer records a pass.
 - Chat for this step stays quiet.
 - Do not paste this checklist into the chat.

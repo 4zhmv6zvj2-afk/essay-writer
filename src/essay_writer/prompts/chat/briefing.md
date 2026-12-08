@@ -175,16 +175,7 @@ Full research needs clarify_context.
 objective, background, issues, and guidance must
 each be an answer or {"leave_open": true}.
 leave_open is the human's choice, never your default.
-Clarify answers are not evidence and cannot authorise noted.
-The pack conclusion is noted or
-open; do not choose it and do not change open into noted.
-Noted is refused without a gathered citation in the body, without the asked ending's important
-words in the gathered excerpt (a confidence percent or "I am sure" is not support), while any
-clarify box was left open, or when confirmed research has no opened file.
-Open is allowed in
-those cases and is not a settled finding.
-A formed view may label a sentence already in the body that is supported by a gathered excerpt;
-do not invent that sentence.
+Clarify answers are not evidence.
 A look-up miss is not support; the quote must be in the gathered file.
 not-in-sources: cite only a source that was gathered (upload, brief, or a KB1 passage that
 was read).

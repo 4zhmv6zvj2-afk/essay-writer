@@ -549,7 +549,7 @@ def test_gates_block_an_unquoted_exact_sentence(workspace):
     report = essay_gates(seq, copied)
     assert report["read_only"] is True
     assert report["wrote"] is False
-    assert [item["gate"] for item in report["gates"]] == list(range(1, 12))
+    assert [item["gate"] for item in report["gates"]] == list(range(1, 11))
     assert report["plagiarism"]["code"] == "unquoted-exact"
     assert report["plagiarism"]["passed"] is False
     assert LONG in report["plagiarism"]["matches"]

@@ -31,7 +31,8 @@ def test_review_sheet_covers_checklist_topics():
     assert "essay" in lowered and "report" in lowered
     assert "academic-writing-helpers.md" in text
     assert "referencing-harvard.md" in text
-    assert "noted" in lowered and "open" in lowered
+    assert "noted" not in lowered
+    assert "not-in-sources" in lowered
     assert "synthetic" in lowered
     assert "match" in lowered and "draft" in lowered
 

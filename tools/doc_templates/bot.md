@@ -94,10 +94,6 @@ Do **not** start Word or call `essay.draft.render_word` from this sheet by itsel
 
 `essay.draft.validate` reports a count outside the band as a blocker, with this student line: This draft is N words. The brief allows A–B. Shorten it, or tell me you accept this length. Say that line as given. When the student accepts that length, the host sets `word_count_acknowledged` on the draft and sends that same draft through `essay.draft.validate` again. The host sets `word_count_acknowledged` only after the student accepts. Until then a later validate of the same draft still blocks. The tool never sets the flag, and `word_count_acknowledged` never appears in the student `next` or `reason`.
 
-## Noted versus open
-
-- The person sets draft `conclusion` to `noted` or `open`. The bot does not flip `open` to `noted` or invent support (`docs/memo-how-it-works-note.md`).
-
 ## Operator run log
 
 When the operator asks to delete the logs, clear the debug log, or clearly means wipe the run logs in the app folder, call `essay.debug.wipe` with `speech` set to what they said. That one call clears the prose run log and the structured ML JSONL together. There is no settings toggle and no chat button. Student chat does not name those files.

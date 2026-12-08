@@ -62,13 +62,13 @@ def test_decide_and_refuse_callers_do_not_call_prose_citation_reader():
         (review, "essay_review"),
         (eqr, "read_submit_word"),
         (validate, "_cited_sentences"),
-        (validate, "_stand_back_noted"),
         (validate, "inspect_pack"),
         (revise, "essay_revise"),
         (ref_line_mod, "prose_issues"),
         (harvard_ref_check, "sources_the_file_accounts_for"),
         (harvard_ref_check, "compliance_misses"),
     )
+    assert not hasattr(validate, "_stand_back_noted")
     for mod, func_name in targets:
         called = _called_names(mod, func_name)
         assert "citation_tokens" not in called, f"{mod.__name__}.{func_name}"

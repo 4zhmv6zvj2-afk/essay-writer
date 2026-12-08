@@ -548,19 +548,6 @@ def evaluate_gates(
         )
     )
 
-    conclusion = pack_data.get("conclusion")
-    conclusion_ok = conclusion in {"noted", "open"}
-    gates.append(
-        _gate(
-            11,
-            "conclusion",
-            conclusion_ok,
-            "The conclusion is noted or open."
-            if conclusion_ok
-            else "The conclusion must be noted or open.",
-        )
-    )
-
     gathered, blocked, unreadable = _gathered_scan(essay_id, pack_data)
     matches = unquoted_exact(text, gathered)
     plagiarism = _plagiarism_verdict(blocked, unreadable, matches)

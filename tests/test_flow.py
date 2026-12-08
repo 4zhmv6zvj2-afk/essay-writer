@@ -67,8 +67,9 @@ def test_research_validate_word_and_local_shelf(workspace):
     assert "References" in xml
     assert "Smith, J." in xml
     assert "Conclusion: noted" not in xml
-    assert "The conclusion is noted." in written["next"]
-    assert written.get("conclusion_line") == "The conclusion is noted."
+    assert "The conclusion is noted." not in written["next"]
+    assert "The conclusion is open, not a settled finding." not in written["next"]
+    assert "conclusion_line" not in written
     assert "Student" not in xml
     assert "doi:" not in xml
 

@@ -318,7 +318,6 @@ def _prepare(
         "resolver_policy": "free-only",
         "field_provenance": {source["id"]: field_provenance(source) for source in kept},
         "clarify_is_not_evidence": True,
-        "conclusion_choices": ["noted", "open"],
     }
     named, skipped = _open_named_packs(options["packs"], options["exclude_section_ids"])
     preview["packs"] = named

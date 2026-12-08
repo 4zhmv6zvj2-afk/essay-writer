@@ -69,7 +69,8 @@ def test_docx_layout_preview_matches_file(workspace):
     assert "Conclusion: open — not a settled finding" not in xml
     assert written["wrote"] is True
     _noted_prev, noted_written, _noted_xml, _ = _confirm_pipeline(workspace)
-    assert "The conclusion is noted." in noted_written["next"]
+    assert "The conclusion is noted." not in noted_written["next"]
+    assert "conclusion_line" not in noted_written
     assert "Student" not in xml
     assert "doi:" not in xml
     assert 'w:ascii="Arial"' in xml or "Arial" in xml
@@ -89,8 +90,9 @@ def test_open_conclusion_cover_line(workspace):
     assert "Conclusion: open — not a settled finding" not in xml
     assert "Conclusion: noted" not in xml
     assert written["wrote"] is True
-    assert "The conclusion is open, not a settled finding." in written["next"]
-    assert written.get("conclusion_line") == "The conclusion is open, not a settled finding."
+    assert "The conclusion is open, not a settled finding." not in written["next"]
+    assert "The conclusion is noted." not in written["next"]
+    assert "conclusion_line" not in written
 
 
 def test_report_refuses_essay_only_headings(workspace):

@@ -340,9 +340,11 @@ def test_the_conclusion_stays_on_the_pack_and_in_chat(case_id, workspace):
     assert noted["conclusion"] == "noted"
     assert COVER_NOTED not in written["cover"]
     assert COVER_OPEN not in written["cover"]
-    assert written.get("conclusion_line") == NOTED
-    assert NOTED in written["next"]
-    assert NOTED in written["chat"]
+    assert "conclusion_line" not in written
+    assert NOTED not in written["next"]
+    assert OPEN not in written["next"]
+    assert NOTED not in written.get("chat", "")
+    assert OPEN not in written.get("chat", "")
     target = workspace / "Essay-writer" / "MOD1004AA" / "versions" / "1" / "output" / f"{seq}.docx"
     xml = zipfile.ZipFile(target).read("word/document.xml").decode("utf-8")
     assert COVER_NOTED not in xml
@@ -359,8 +361,11 @@ def test_the_conclusion_stays_on_the_pack_and_in_chat(case_id, workspace):
     assert opened["conclusion"] == "open"
     assert COVER_OPEN not in open_written["cover"]
     assert COVER_NOTED not in open_written["cover"]
-    assert open_written.get("conclusion_line") == OPEN
-    assert OPEN in open_written["next"]
+    assert "conclusion_line" not in open_written
+    assert OPEN not in open_written["next"]
+    assert NOTED not in open_written["next"]
+    assert OPEN not in open_written.get("chat", "")
+    assert NOTED not in open_written.get("chat", "")
     fresh = zipfile.ZipFile(target).read("word/document.xml").decode("utf-8")
     assert COVER_OPEN not in fresh
     assert COVER_NOTED not in fresh
@@ -384,7 +389,8 @@ def test_hydration_reads_the_pack_field(case_id, workspace):
     old_cover = [COVER_OPEN, TITLE]
     assert _hydrate_pack_from_docx_cover(seq, old_cover, noted)["conclusion"] == "noted"
     empty = {"title": "Draft", "essay_id": seq}
-    assert _hydrate_pack_from_docx_cover(seq, [COVER_OPEN], empty)["conclusion"] == "open"
+    assert "conclusion" not in _hydrate_pack_from_docx_cover(seq, [COVER_OPEN], empty)
+    assert "conclusion" not in _hydrate_pack_from_docx_cover(seq, [COVER_NOTED], empty)
     path = work_dir(seq) / "output" / f"{seq}.docx"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"PK")
@@ -393,8 +399,9 @@ def test_hydration_reads_the_pack_field(case_id, workspace):
     save_state(seq, state)
     reply = {"next": "Open the folder and keep a copy. This tool does not submit."}
     _say_written_conclusion(reply, seq)
-    assert reply["conclusion_line"] == OPEN
-    assert OPEN in reply["next"]
+    assert "conclusion_line" not in reply
+    assert OPEN not in reply["next"]
+    assert NOTED not in reply["next"]
     assert COVER_OPEN not in reply["next"]
     assert COVER_NOTED not in reply["next"]
 
