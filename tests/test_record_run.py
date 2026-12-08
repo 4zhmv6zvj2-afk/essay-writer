@@ -6,6 +6,7 @@ file passed through the saver. A stopped stage 10 line is the refusal sample.
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import importlib.util
 import json
@@ -509,33 +510,62 @@ def test_a_recorded_stage_command_carries_no_memory_once(tmp_path):
     assert unified == older
 
 
+def _mcp_matches(rules: list[str], tool_name: str) -> bool:
+    return any(
+        fnmatch.fnmatchcase(tool_name, rule[len("MCPTool(") : -1])
+        for rule in rules
+        if rule.startswith("MCPTool(") and rule.endswith(")")
+    )
+
+
 def test_source_stages_use_the_operator_rules(tmp_path):
     """The probe and every stage share one rule list. File tools stay denied."""
     home = tmp_path.resolve()
     source = record_run.stage_args("annotated-bibliography", "stay on the brief", home=home)
     short = record_run.stage_args("2", "stay on the brief", home=home)
     probe = record_run.stage_args("probe", "List the groups", home=home, turns="2")
+    recorded = record_run.recorded_stage_argv(
+        "1", record_run.stage_args("1", "stay on the brief", home=home)
+    )
     rules = record_run.session_rules(home)
     assert source[: len(rules)] == short[: len(rules)] == probe[: len(rules)] == rules
     assert source[source.index("--max-turns") + 1] == "120"
     assert short[short.index("--max-turns") + 1] == "60"
-    allows = [source[i + 1] for i, flag in enumerate(source) if flag == "--allow"]
-    denies = [source[i + 1] for i, flag in enumerate(source) if flag == "--deny"]
-    assert allows == ["MCPTool(essay-writer__*)", "MCPTool(essay-reviewer__*)"]
-    for rule in (
-        "MCPTool(user-*)",
-        "MCPTool(cursor__*)",
-        "Bash",
-        "WebFetch",
-        "WebSearch",
-        "Write",
-        "Edit",
-    ):
-        assert rule in denies
-    assert f"Read({home}/**)" in denies
-    assert f"Read({ROOT.resolve()}/**)" in denies
-    assert f"Read({Path.home().resolve()}/**)" in denies
-    assert "Read(/cursor/**)" in denies
+    for cmd in (source, recorded):
+        allows = [cmd[i + 1] for i, flag in enumerate(cmd) if flag == "--allow"]
+        denies = [cmd[i + 1] for i, flag in enumerate(cmd) if flag == "--deny"]
+        assert allows == [
+            "MCPTool(essay-writer__*)",
+            "MCPTool(essay-reviewer__*)",
+            "MCPTool(user-essay-writer-*)",
+            "MCPTool(user-essay-reviewer-*)",
+        ]
+        assert "MCPTool(user-*)" not in allows
+        assert "MCPTool(user-*)" not in denies
+        for live_name in (
+            "user-essay-writer-essay.stage",
+            "user-essay-writer-essay.health",
+            "user-essay-reviewer-essay.review",
+            "essay-writer__essay.stage",
+            "essay-reviewer__essay.review",
+        ):
+            assert _mcp_matches(allows, live_name)
+            assert not _mcp_matches(denies, live_name)
+        assert not _mcp_matches(allows, "user-other-tool")
+        for rule in (
+            "MCPTool(cursor__*)",
+            "Bash",
+            "WebFetch",
+            "WebSearch",
+            "Write",
+            "Edit",
+        ):
+            assert rule in denies
+        assert f"Read({home}/**)" in denies
+        assert f"Read({ROOT.resolve()}/**)" in denies
+        assert f"Read({Path.home().resolve()}/**)" in denies
+        assert "Read(/cursor/**)" in denies
+    assert all(name not in " ".join(rules) for name in record_run.CONNECTORS)
     assert "--always-approve" not in source
     assert "--permission-mode" in source and "dontAsk" in source
     assert "--no-subagents" in source and "--no-memory" in source
@@ -604,6 +634,18 @@ def test_a_stage_without_an_essay_call_is_an_error():
         }
     )
     assert record_run.judge(exported, before, after, "1")["kind"] == "error"
+    edited_tool = json.dumps(
+        {
+            "stopReason": "end_turn",
+            "text": "edited src/essay_writer/stage.py",
+            "num_turns": 1,
+            "name": "CallDynamicTool",
+            "input": {"namespace": "essay-writer", "toolName": "essay.stage"},
+        }
+    )
+    edited_judged = record_run.judge(edited_tool, before, after, "1")
+    assert edited_judged["kind"] == "error"
+    assert edited_judged["text"] == "The session changed the tool or ran it from the shell.\n"
     turned = json.dumps({"stopReason": "max_turn_requests", "text": "stopped", "num_turns": 60})
     named = record_run.judge(turned, before, before, "annotated-bibliography")
     assert named["kind"] == "error" and named["text"].startswith("stop: max_turn_requests")

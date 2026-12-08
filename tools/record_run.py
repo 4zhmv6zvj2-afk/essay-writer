@@ -614,7 +614,6 @@ def session_rules(home: Path) -> list[str]:
     A file-tool allow is not added for any stage.
     """
     denies = [
-        "MCPTool(user-*)",
         "MCPTool(cursor__*)",
         "Bash",
         "WebFetch",
@@ -639,6 +638,10 @@ def session_rules(home: Path) -> list[str]:
         "MCPTool(essay-writer__*)",
         "--allow",
         "MCPTool(essay-reviewer__*)",
+        "--allow",
+        "MCPTool(user-essay-writer-*)",
+        "--allow",
+        "MCPTool(user-essay-reviewer-*)",
     ]
     for rule in denies:
         args.extend(["--deny", rule])
