@@ -1,9 +1,9 @@
-"""Short cites: one or two sentences per cited point, not a mini review.
+"""Short cites: one or two sentences per cited point on proposed-draft revisions.
 
 A student can ask for the citations to be shortened to about one or two
-sentences. That ask is remembered on the sequence, so the writer keeps the
-same length on the later saves, and a cited point that already runs long is
-cut down before the body is stored.
+sentences. That ask is remembered on the sequence for revisions of a proposed
+draft, so a cited point that already runs long is cut down when a revision
+runs. Stage saves and Word output keep submitted sentences untouched.
 
 Nothing is invented and no paper is lost. A sentence is only cut when every
 paper it cites is already cited in the sentences that stay, so each paper
@@ -62,7 +62,7 @@ def limit_for(essay_id: str) -> int | None:
 
 
 def remember_limit(essay_id: str, limit: int) -> None:
-    """Keep the ask for the later stages. A shorter ask wins."""
+    """Keep the ask for later revisions on this sequence. A shorter ask wins."""
 
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
         return

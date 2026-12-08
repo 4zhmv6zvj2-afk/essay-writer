@@ -62,14 +62,14 @@ def _pack(seq: str, sections: list[dict[str, str]]) -> dict:
     }
 
 
-def test_an_essay_body_section_still_takes_the_sentence(workspace):
+def test_essay_sections_keep_submitted_bodies(workspace):
     """AC1. Essay sections keep their exact submitted bodies."""
     seq = _setup_band(workspace)
     prepared, _report = word_manifest(seq, _pack(seq, ESSAY))
     assert [section["body"] for section in prepared["sections"]] == [s["body"] for s in ESSAY]
 
 
-def test_a_report_appends_to_the_findings_not_the_method(workspace):
+def test_report_sections_keep_submitted_bodies(workspace):
     """AC2. Report findings and methodology both stay exact."""
     seq = _setup_band(workspace)
     prepared, _report = word_manifest(seq, _pack(seq, REPORT_WITH_FINDINGS))
@@ -103,7 +103,7 @@ METHODS_AND_DATA = [
 ]
 
 
-def test_ac4_a_methodological_analysis_takes_the_claim(workspace):
+def test_ac4_analysis_and_methods_sections_keep_submitted_bodies(workspace):
     """AC4. Analysis and methods packs both keep submitted sentences untouched."""
     seq = _setup_band(workspace)
     for sections in (

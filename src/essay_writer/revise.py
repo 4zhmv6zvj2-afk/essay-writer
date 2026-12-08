@@ -100,7 +100,6 @@ def essay_revise(
                 pack["sections"] = cut_sections
                 short_report["cut"] = list(short_report.get("cut") or []) + cut
                 short_report["applied"] = True
-    cite_report = None
     report = None
     if pack is not None:
         report = inspect_pack(essay_id, pack)
@@ -134,7 +133,6 @@ def essay_revise(
     }
     _quiet_revise(essay_id, body)
     _attach_short_report(body, short_report)
-    _attach_cite_report(body, cite_report)
     if step == PREVIEW:
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
         if body.get("quiet") is not True:
@@ -163,7 +161,6 @@ def essay_revise(
     body["word_stale"] = entry["word_stale"]
     body["confirmed_at"] = entry["confirmed_at"]
     _quiet_revise(essay_id, body)
-    _attach_cite_report(body, cite_report)
     if body.get("quiet") is not True:
         from essay_writer.build_status import complete_job
 
@@ -188,23 +185,6 @@ def _attach_short_report(body: dict[str, object], report: dict[str, object] | No
     body["cite_short"] = {"limit": limit, "cut": len(cut)}
     body["cite_short_line"] = short_line(limit)
     in_line(body, "cite_short_line")
-
-
-def _attach_cite_report(body: dict[str, object], report: dict[str, object] | None) -> None:
-    if not isinstance(report, dict):
-        return
-    held = report.get("held")
-    if isinstance(held, list) and held:
-        body["cite_held"] = held
-    ask = report.get("ask")
-    if isinstance(ask, str) and ask.strip():
-        body["cite_ask"] = ask
-    gap = report.get("gap")
-    if isinstance(gap, str) and gap.strip():
-        body["cite_gap"] = gap
-    from essay_writer.citation_limits import speak_cite_ask
-
-    speak_cite_ask(body)
 
 
 def _quiet_revise(essay_id: str, body: dict[str, object]) -> bool:

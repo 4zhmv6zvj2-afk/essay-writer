@@ -5,9 +5,9 @@ AC1: an outline or base prose the student puts on the sequence is read, and
 AC2: the student's headings keep their order in the Word pack. A section the
      outline does not name is reported, not dropped in silence.
 AC3: no section is lifted from the brief and the body is not stretched from
-     gathered files while the student outline is primary.
-AC4: only short claim-fit cites are woven in, and a sequence with no student
-     outline keeps the earlier path.
+     gathered files, with or without a student outline.
+AC4: cited stretches stay untouched on stage saves and Word output, with or
+     without a student outline.
 """
 
 from __future__ import annotations
@@ -236,8 +236,8 @@ def test_ac3_no_lifted_section_and_no_stretched_body_on_an_outline(workspace):
     assert headings[0] == "Introduction"
 
 
-def test_ac4_only_short_claim_fit_cites_and_no_outline_keeps_the_old_path(workspace):
-    """AC4. A long cited stretch is cut on an outline, and a plain sequence is untouched."""
+def test_ac4_cited_stretch_stays_untouched_with_or_without_outline(workspace):
+    """AC4. A long cited stretch stays untouched on stage saves and Word output, with or without an outline."""
     seq = open_sequence()
     _plant(seq)
     _walk(seq, "5", stage3=f"Use Beldad. {STUDENT}")

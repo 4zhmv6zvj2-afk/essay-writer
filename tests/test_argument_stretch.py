@@ -41,7 +41,7 @@ def _strength(text: str) -> list[str]:
     return [word for word in _words(text) if word in STRENGTH]
 
 
-def test_a_reword_keeps_the_same_modal(workspace):
+def test_submitted_sentences_keep_the_same_modals(workspace):
     """AC1. Stage 5 save and word_manifest keep every modal word verbatim."""
     seq = open_sequence()
     body = " ".join(PROBES)
@@ -61,7 +61,7 @@ def test_a_reword_keeps_the_same_modal(workspace):
     assert _modals(kept) == _modals(body)
 
 
-def test_a_reword_adds_no_proof_and_drops_no_negation(workspace):
+def test_submitted_sentences_add_no_strength_and_keep_negations(workspace):
     """AC2. Stage 5 save and word_manifest add no strength word and keep every negation."""
     seq = open_sequence()
     body = " ".join(PROBES)
@@ -81,7 +81,7 @@ def test_a_reword_adds_no_proof_and_drops_no_negation(workspace):
     assert _words(kept).count("not") == _words(body).count("not")
 
 
-def test_ac3_the_table_holds_no_modal_or_strength_swap():
+def test_ac3_stretch_rewrite_helpers_are_gone_from_writer():
     """AC3. The stretch rewrite helpers are gone from writer."""
     assert not hasattr(writer, "_REWRITE")
     assert not hasattr(writer, "_rewrite_supported")

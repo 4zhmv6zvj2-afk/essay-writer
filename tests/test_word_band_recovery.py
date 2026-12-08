@@ -81,7 +81,7 @@ def _short_pack(seq: str, repeats: int = 22) -> dict:
     }
 
 
-def test_short_pack_recovers_into_the_brief_band_from_gathered_files(workspace):
+def test_short_pack_keeps_submitted_sentences_without_stretching(workspace):
     """A short pack keeps its submitted sentences and does not stretch from gathered files."""
     _brief()
     seq = _with_source(workspace)
@@ -140,7 +140,7 @@ def _report_pack(seq: str, headings: list[str]) -> dict:
     }
 
 
-def test_stretch_skips_a_section_whose_job_is_not_a_claim(workspace):
+def test_short_report_keeps_every_section_body_untouched(workspace):
     """A short report keeps every section body untouched, including Methodology and Findings."""
     _brief()
     seq = _with_source(workspace)

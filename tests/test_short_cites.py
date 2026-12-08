@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from helpers import open_sequence, picked
 
+import essay_writer.revise as revise
+import essay_writer.stage_run as stage_run
 from essay_writer.citation_limits import load_record
 from essay_writer.revise import essay_revise
 from essay_writer.shells import front_office_call
@@ -25,6 +27,7 @@ from essay_writer.shorter_citations import (
 from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
+from essay_writer.word import word_manifest
 from essay_writer.writing_basics import STAGE_ORDER
 
 STUDENT = "Privacy risk reduces willingness to disclose personal data."
@@ -115,7 +118,7 @@ def _cited_sentences(text: str, name: str) -> list[str]:
 
 
 def test_the_ask_is_read_and_the_length_is_kept(workspace):
-    """AC1. The length the student names is read once and kept for later stages."""
+    """AC1. The length the student names is read once and kept for later revisions; stage saves do not store it."""
     assert parse_limit("Please shorten the cites to 1-2 sentences.") == 2
     assert parse_limit("Shorten the citations to one or two sentences, please.") == 2
     assert parse_limit("Keep each cite to one sentence.") == 1
@@ -135,7 +138,7 @@ def test_the_ask_is_read_and_the_length_is_kept(workspace):
     assert asked["asked"] is True
     assert asked["limit"] == 2
     assert limit_for(seq) == 2
-    # Named once, it holds on the later saves.
+    # Named once, it holds on later calls of the revision helper.
     later = apply_short_cite_request(seq, STUDENT)
     assert later["limit"] == 2
 
@@ -331,3 +334,47 @@ def test_ac4_the_revision_door_reads_the_same_ask(workspace):
         assert state_body  # the note was recorded on the sequence
     else:
         assert len(_cited_sentences(sections[0]["body"], "@S1")) <= 2
+
+
+def test_stage_and_word_keep_sentences_after_revision_sets_short_limit(workspace):
+    """Stage saves and Word output keep submitted sentences even after revise stores a limit."""
+    assert not hasattr(stage_run, "_attach_short_report")
+    assert not hasattr(stage_run, "_attach_cite_report")
+    assert not hasattr(revise, "_attach_cite_report")
+
+    seq = open_sequence()
+    _plant(seq)
+    _walk(seq, "5", stage3=f"Use Beldad. {STUDENT}")
+    landed = essay_stage(seq, "5", "preview", MARKER_MINI_REVIEW)
+    assert landed["stored"] is True, landed
+    source = _source(seq, "beldad", "Beldad, A.", "2019", FITS)
+    _write_paper(seq, source)
+
+    pack = {
+        "essay_id": seq,
+        "title": "Privacy risk",
+        "referencing": "harvard",
+        "conclusion": "noted",
+        "sections": [{"heading": "Findings", "body": MARKER_MINI_REVIEW}],
+        "sources": [source],
+    }
+    revised = essay_revise(
+        seq,
+        "Please shorten the cites to 1-2 sentences.",
+        "preview",
+        pack=pack,
+    )
+    assert revised["ok"] is True, revised
+    assert limit_for(seq) == 2
+    assert revised["cite_short"] == {"limit": 2, "cut": 2}
+
+    stage6 = essay_stage(seq, "6", "preview", MARKER_MINI_REVIEW)
+    assert stage6["ok"] is True, stage6
+    assert _note_look(seq, "6") == MARKER_MINI_REVIEW
+    assert len(_cited_sentences(_note_look(seq, "6") or "", "@S1")) == 4
+    assert "cite_short" not in stage6
+    assert "cite_short_line" not in stage6
+
+    prepared, report = word_manifest(seq, pack)
+    assert prepared["sections"][0]["body"] == MARKER_MINI_REVIEW
+    assert report["sections"][0]["body"] == MARKER_MINI_REVIEW
