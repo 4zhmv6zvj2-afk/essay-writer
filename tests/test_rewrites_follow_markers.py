@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import ast
+import inspect
 from pathlib import Path
 
 from helpers import open_sequence
 
 import essay_writer.citation_limits as cite_fit
 import essay_writer.shorter_citations as shorter_citations
+import essay_writer.specialists.writer as writer
 import essay_writer.textutil as textutil
 from essay_writer.citation_limits import (
     _bare,
@@ -20,8 +22,8 @@ from essay_writer.citation_limits import (
     withhold_body_cites,
 )
 from essay_writer.shorter_citations import shorten
-from essay_writer.specialists.writer import land_body_cites
 from essay_writer.textutil import count_words, prepare_word_citations
+from essay_writer.word import write_docx
 
 
 def _called_names(module: object, func_name: str) -> set[str]:
@@ -93,7 +95,7 @@ def test_prose_citations_are_ignored_by_apply_cited_pairs_and_shorten(workspace)
     assert shorter_citations._pairs("The corridor held [@S1].") == ["@S1"]
 
 
-def test_student_drop_swap_and_land_body_cites_marker_skip(workspace, monkeypatch):
+def test_student_drop_swap_and_land_body_cites_absent(workspace):
     del workspace
     seq = open_sequence()
 
@@ -105,14 +107,8 @@ def test_student_drop_swap_and_land_body_cites_marker_skip(workspace, monkeypatc
     assert swapped["applied"] is True
     assert "peng" in load_record(seq)["rejected"]
 
-    monkeypatch.setattr(
-        cite_fit,
-        "apply_body_cites",
-        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("apply_body_cites called")),
-    )
-    skipped = land_body_cites(seq, "5", "The corridor held [@S1].")
-    assert skipped["applied"] is False
-    assert skipped["text"] == "The corridor held [@S1]."
+    assert not hasattr(writer, "land_body_cites")
+    assert "saved_draft_lines" not in inspect.signature(write_docx).parameters
 
 
 def test_withhold_body_cites_and_prepare_word_citations_follow_short_id_and_rejected_surname(

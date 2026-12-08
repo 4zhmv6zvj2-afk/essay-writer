@@ -135,7 +135,6 @@ def note_questions(essay_id: str) -> dict[str, Any]:
         "draft_read": bool(draft_text(essay_id)),
         "file_work": "chat",
         "delta": [],
-        "chain_started": False,
     }
 
 
@@ -202,7 +201,6 @@ def note_edits(
         "draft_read": bool(draft_text(essay_id)),
         "file_work": "chat",
         "delta": delta,
-        "chain_started": False,
     }
 
 

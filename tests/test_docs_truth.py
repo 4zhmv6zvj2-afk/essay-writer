@@ -311,3 +311,5 @@ def test_short_cite_docs_and_stage6_prompt_match_stage_save() -> None:
             "When the student supplied an outline or base prose, the structure stays theirs, "
             "and this save keeps those sentences and does not shorten a cited stretch."
         ) in text, rel
+
+    assert "cite_look" not in _read("docs/model-contract.md")

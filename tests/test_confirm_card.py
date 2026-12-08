@@ -119,7 +119,7 @@ def test_stage5_starts_stage6_and_later_stages_keep_their_cards(workspace):
     assert done["advanced"] is True
     assert done["current"] == "6"
     assert done["started"]["stage"] == "6"
-    assert done["started"]["chain_started"] is False
+    assert "chain_started" not in done["started"]
     assert "card" not in done
     assert done["next"] == STAGE6_OPEN
     assert "Say yes" not in done["next"]

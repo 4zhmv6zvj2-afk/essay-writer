@@ -210,22 +210,6 @@ def apply_outline_primary(
     }
 
 
-def weave_short_cites(
-    essay_id: str, text: str, limit: int = SHORT_CITE_LIMIT
-) -> tuple[str, list[str]]:
-    """Cut long cited stretches in a stage draft, on a student outline.
-
-    Only an outline that names headings reaches here: base prose alone is the
-    student's own writing and is not cut. The returned list is what was cut.
-    """
-    if not outline_primary(essay_id) or not outline_names_sections(essay_id):
-        return text, []
-    from essay_writer.shorter_citations import shorten
-
-    short, report = shorten(text, limit)
-    return short, list(report["cut"])
-
-
 def outline_speech(essay_id: str) -> str | None:
     """One line for the stage reply. Empty when the student supplied no outline."""
     outline = read_outline(essay_id)

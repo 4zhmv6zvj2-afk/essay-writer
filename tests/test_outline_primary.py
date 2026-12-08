@@ -14,12 +14,12 @@ from __future__ import annotations
 
 from helpers import open_sequence, picked
 
+import essay_writer.outline_primary as outline_primary_module
 from essay_writer.outline_primary import (
     apply_outline_primary,
     outline_primary,
     outline_speech,
     read_outline,
-    weave_short_cites,
 )
 from essay_writer.paths import module_code, work_dir
 from essay_writer.shells import front_office_call
@@ -277,6 +277,4 @@ def test_ac4_only_short_claim_fit_cites_and_no_outline_keeps_the_old_path(worksp
     assert "cite_short" not in draft
     assert draft["student_outline"]["headings"][0] == "Introduction"
 
-    woven_text, woven_cut = weave_short_cites(seq, mini_review, 2)
-    assert woven_cut
-    assert len(woven_text) < len(mini_review)
+    assert not hasattr(outline_primary_module, "weave_short_cites")

@@ -1069,7 +1069,6 @@ def _build_stage_body(
                 place=body["place"],
                 choices=body["choices"],
                 master_ask=True,
-                chain_started=False,
             )
     stage7_refusal, answers, edited, webCheck = _stage7_draft_body(
         args,
@@ -1093,7 +1092,6 @@ def _build_stage_body(
                 eqr_blocked,
                 eqr=verdict,
                 blocked=True,
-                chain_started=False,
             )
     real_bib = True
     if stage == "critical-review":
@@ -1509,7 +1507,6 @@ def _open_stage6(
         "master_ask": fields["master_ask"],
         "choices": fields["choices"],
         "expected_draft": fields["expected_draft"],
-        "chain_started": False,
     }
     body.pop("card", None)
     return body

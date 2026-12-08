@@ -20,7 +20,7 @@ from essay_writer.citation_limits import (
     same_idea,
     withhold_body_cites,
 )
-from essay_writer.cite_open import cite_look, page_span_printed
+from essay_writer.cite_open import page_span_printed
 from essay_writer.downloads import classify_download, links_card
 from essay_writer.gates import _gathered_texts, unquoted_exact
 from essay_writer.not_in_sources import check_claims
@@ -210,17 +210,10 @@ def test_withheld_page_cite_stays_unchanged_in_the_returned_text(workspace):
     assert idle["applied"] is False
 
 
-def test_cite_look_does_not_give_a_joint_paper_year_to_one_author(workspace):
-    folder = workspace / "uploads" / ESSAY
-    folder.mkdir(parents=True)
-    path = folder / "hasan-sarker.pdf"
-    path.write_bytes(_pdf(["Hasan and Sarker (2023)", "Corridor risk"]))
-    seq = open_sequence()
-    _plant(seq, path.name)
-    solo = "Sarker (1999) found the opposite."
-    assert cite_look(seq, solo) == solo
-    both = "Hasan and Sarker (1999) found it."
-    assert cite_look(seq, both) == "Hasan and Sarker (2023) found it."
+def test_cite_look_is_absent():
+    import essay_writer.cite_open as cite_open
+
+    assert not hasattr(cite_open, "cite_look")
 
 
 def test_page_span_requires_every_page_in_the_printed_list():

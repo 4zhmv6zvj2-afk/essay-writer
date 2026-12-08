@@ -20,7 +20,6 @@ from essay_writer.assignment_gate import (
     assignment_requirements,
     mark_scheme_text,
 )
-from essay_writer.citation_limits import BODY_CITE_STAGES
 from essay_writer.confirm import refuse
 from essay_writer.diary import layout_for
 from essay_writer.known_paths import research_file
@@ -890,45 +889,6 @@ def lift_missing_sections(
     if added:
         filled["mark_fit_lift"] = {"added": added, "skipped": skipped}
     return {"pack": filled, "added": added, "skipped": skipped}
-
-
-def land_body_cites(
-    essay_id: str,
-    stage: str,
-    text: str,
-    *,
-    answers: str | None = None,
-    edited: str | None = None,
-) -> dict[str, Any]:
-    """Writer and front office. One gate for every stage that inserts a body cite.
-
-    Body stages are ``BODY_CITE_STAGES`` (5, 6, 7, and 8). A revision note uses
-    the same checks. This is not a stage-6 branch.
-    """
-    from essay_writer.citation_limits import apply_body_cites
-    from essay_writer.saved_sources import list_written
-    from essay_writer.writer_markers import has_markers
-
-    if (
-        (stage not in BODY_CITE_STAGES and stage != "revise")
-        or (isinstance(text, str) and has_markers(text))
-        or (isinstance(edited, str) and has_markers(edited))
-        or (essay_id and list_written(essay_id))
-    ):
-        return {
-            "text": text if isinstance(text, str) else "",
-            "edited": edited,
-            "ask": None,
-            "held": [],
-            "applied": False,
-        }
-    return apply_body_cites(
-        essay_id,
-        stage,
-        text,
-        answers=answers,
-        edited=edited,
-    )
 
 
 def accept_draft(essay_id: str, text: str) -> dict[str, Any] | None:
