@@ -970,7 +970,7 @@ def test_the_refresh_reads_only_the_display_author_a_gather_keeps(workspace) -> 
     assert after["empty-row"]["author"] == ""
     assert after["empty-row"]["authors"] == []
     assert after["empty-row"]["in_text"] == ""
-    assert after["empty-row"]["reference"].startswith("(2019)")
+    assert after["empty-row"]["reference"] == "A paper with no named author (2019)."
     assert "Hopper" not in after["empty-row"]["reference"]
     assert after["keith"]["short_id"] == "S2"
     assert after["keith"]["author"] == ""

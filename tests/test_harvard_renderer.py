@@ -60,6 +60,9 @@ def _expected_line(entry: dict) -> str:
     stored = str(entry.get("reference") or "").strip()
     if str(entry.get("year") or "").strip():
         return stored
+    title = str(entry.get("title") or "").strip()
+    if not str(entry.get("author") or "").strip() and title and stored.startswith(title):
+        return f"{title} (no date){stored[len(title) :]}"
     return f"(no date) {stored}"
 
 
@@ -1346,23 +1349,25 @@ def test_okavango_reference_list_sorts_untitled_authors_by_title() -> None:
     order = sorted((entry["title"] for entry in entries), key=str.casefold)
     indexes = [next(index for index, line in enumerate(lines) if title in line) for title in order]
     assert indexes == list(range(len(order)))
-    assert all(line.startswith("(no date) ") for line in lines)
+    assert all(
+        line.startswith(f"{title} (no date)") for title, line in zip(order, lines, strict=True)
+    )
 
 
 def test_lookup_works_render_in_fixture_order() -> None:
     expected = {
         "lookup-official-fields-v1": [
             "Ada Lovelace (2019) Open lane under a named limit. Available at: doi:10.1000/oa-full.",
-            "(2020) A note with no address.",
+            "A note with no address (2020).",
             "Mary Jackson (2018) A work with a file and no open page. Available at: doi:10.1000/oa-notitle.",
             "Grace Hopper (2021) 'Consensus lane with a journal line', Journal of Lanes, 4, pp. 12-18. Available at: doi:10.1000/cs-full.",
-            "(no date) Consensus paper with a title only.",
+            "Consensus paper with a title only (no date).",
         ],
         "lookup-abstract-paywall-v1": [
             "Ada Lovelace (2019) Corridor capacity under a named constraint. Available at: doi:10.1000/kept-oa.",
-            "(2020) A note with no name.",
+            "A note with no name (2020).",
             "Grace Hopper (2021) Consensus paper kept from the look-up. Available at: doi:10.1000/kept-cs.",
-            "(no date) Consensus paper with a title only.",
+            "Consensus paper with a title only (no date).",
         ],
     }
     for path in LOOKUPS:
