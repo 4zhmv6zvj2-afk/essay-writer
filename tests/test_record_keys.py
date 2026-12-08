@@ -68,18 +68,6 @@ def test_a_leaked_key_names_itself_for_rotation():
     assert record_run.key_leak("no key here", keys) is None
 
 
-def _probe_text() -> str:
-    return json.dumps(
-        {
-            "groups": [
-                {"name": "essay-writer", "tools": sorted(record_run.writer_tools())},
-                {"name": "essay-reviewer", "tools": sorted(record_run.reviewer_tools())},
-            ],
-            "prompt": "",
-        }
-    )
-
-
 def _docx_text(path: Path) -> str:
     with zipfile.ZipFile(path) as archive:
         return "\n".join(
@@ -124,12 +112,7 @@ def _split_runs(path: Path, left: str, right: str) -> None:
 
 
 def test_a_stage_message_does_not_keep_a_search_key(tmp_path, monkeypatch):
-    calls = {"n": 0}
-
     def launch(_binary, _env, _args, _timeout):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            return 0, _probe_text()
         return 0, json.dumps({"stopReason": "end_turn", "num_turns": 1, "text": f"used {_VALUE}"})
 
     monkeypatch.setattr(record_run, "_prepare", lambda *_args, **_kwargs: None)
@@ -140,7 +123,9 @@ def test_a_stage_message_does_not_keep_a_search_key(tmp_path, monkeypatch):
     brief = tmp_path / "okavango-brief-v1.md"
     brief.write_text("Question: water\n", encoding="utf-8")
     env = {"CONSENSUS_API_KEY": _VALUE, "PATH": "/usr/bin", "HOME": str(home)}
-    code = record_run._record_brief(Path("grok"), home, brief, dest, env, {})
+    code = record_run._record_brief(
+        Path("grok"), home, brief, dest, env, {"mcp_sources": ["essay-writer"]}
+    )
     saved = (dest / "stages" / "1.json").read_text(encoding="utf-8")
     assert _VALUE not in saved and _VALUE[-4:] not in saved
     assert code == 1
