@@ -39,7 +39,7 @@ from essay_writer.stage_command import stage_launch
 from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_start import stage_host_launch
-from essay_writer.textutil import count_words, word_band_from_brief_text
+from essay_writer.textutil import word_band_from_brief_text
 
 REPO = Path(__file__).resolve().parents[1]
 FIXTURE = REPO / "tests" / "fixtures" / "lookup-abstract-paywall-v1.json"
@@ -371,14 +371,50 @@ def test_a_later_first_draft_uses_the_kept_name_and_year(workspace, monkeypatch)
     assert source["title"] == KEPT_TITLE
     assert source["doi"] == KEPT_DOI
     _walk(seq, "critical-review")
-    draft = essay_stage(seq, "5", "preview", OPENER)
+    refused_opener = essay_stage(seq, "5", "preview", OPENER)
+    assert refused_opener["ok"] is False, refused_opener
+    assert refused_opener["stored"] is False
+    assert refused_opener["advanced"] is False
+    assert refused_opener["refused"] == "word-band"
+    assert refused_opener["counted"] == 11
+    assert "not the finished first draft" in refused_opener["reason"]
+    assert FIRST_DRAFT_READY not in str(refused_opener.get("next") or "")
+    assert _note_look(seq, "5") in (None, "")
+    assert f"({KEPT_AUTHOR}, {KEPT_YEAR})" not in str(refused_opener)
+
+    from essay_writer.saved_sources import load_citation_list
+    from essay_writer.specialists.writer import exact_draft_word_count
+    from essay_writer.state import load_state
+
+    kept_entry = load_citation_list(seq)["entries"][0]
+    short_id = kept_entry["short_id"]
+    assert short_id
+    assert kept_entry["author"] == KEPT_AUTHOR
+    assert kept_entry["year"] == KEPT_YEAR
+
+    student_draft = (
+        f"{OPENER} "
+        "Narrow maritime straits concentrate crude shipments along single channels where weather, "
+        "congestion, or port delays quickly reduce effective fleet capacity and raise voyage "
+        "costs across downstream refineries. When insurers reprice transit risk during a short "
+        "disruption, charterers divert vessels around longer routes, tightening regional supply "
+        "and extending delivery schedules across connected markets. Empirical shipping records "
+        f"confirm that capacity bottlenecks transmit price pressure rapidly [@{short_id}]."
+    )
+    draft = essay_stage(seq, "5", "preview", student_draft)
     assert draft["ok"] is True, draft
     assert draft["stored"] is True, draft
     note = _note_look(seq, "5") or ""
-    counted = count_words(note, exclude_citations=False)
+    assert note == student_draft
+    counted = exact_draft_word_count(seq, note)
     assert 60 <= counted <= 120, counted
-    assert f"({KEPT_AUTHOR}, {KEPT_YEAR})" in note
     assert draft.get("counted_words") == counted
+    kept_entry_after = load_citation_list(seq)["entries"][0]
+    assert kept_entry_after["author"] == KEPT_AUTHOR
+    assert kept_entry_after["year"] == KEPT_YEAR
+    kept_research_after = load_state(seq)["research"]["summary"]["sources"][0]
+    assert kept_research_after["author"] == KEPT_AUTHOR
+    assert kept_research_after["year"] == KEPT_YEAR
     write_proof(
         "abstract-first-draft-count.txt",
         f"counted: {counted}\nminimum: 60\nmaximum: 120\nstored: true\n",
