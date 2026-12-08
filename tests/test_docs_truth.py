@@ -284,3 +284,30 @@ def test_one_host_words_describe_grok_build_only() -> None:
 
     assert not (ROOT / "features" / "README.md").exists()
     assert not (ROOT / "features" / "stage-10-word.md").exists()
+
+
+def test_short_cite_docs_and_stage6_prompt_match_stage_save() -> None:
+    """Workflow docs and the stage 6 prompt match stage-save behavior."""
+    for rel in ("tools/doc_templates/workflow.md", "docs/workflow.md"):
+        text = _read(rel)
+        assert "each later save cuts a cited point" not in text, rel
+        assert (
+            "A stage save keeps the student's sentences, does not shorten a cited stretch, "
+            "and does not store a shorten limit."
+        ) in text, rel
+        assert (
+            "A revision of a proposed draft still shortens a cited stretch when the student asks, "
+            "keeps that limit at `Essay-writer/<module>/versions/<n>/short-cites.json`, "
+            "cuts a sentence only when every paper it cites is still cited in the sentences "
+            "that stay, leaves quoted text uncut, and the reply says how many stretches "
+            "were cut."
+        ) in text, rel
+        assert "Each woven cite stays to one or two sentences." in text, rel
+
+    for rel in ("src/essay_writer/prompts/stages/06.md", "docs/academic-writing-helpers.md"):
+        text = _read(rel)
+        assert "answered on this save" not in text, rel
+        assert (
+            "When the student supplied an outline or base prose, the structure stays theirs, "
+            "and this save keeps those sentences and does not shorten a cited stretch."
+        ) in text, rel

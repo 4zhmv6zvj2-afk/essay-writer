@@ -2,8 +2,8 @@
 
 AC1: the ask "shorten the cites to about one or two sentences" is read, and the
      length it names is kept on the sequence for the later stages.
-AC2: a cited point that runs long is cut to that many sentences at the stage
-     door, and the paper it cites is still cited.
+AC2: the four sentences of a long cited stretch stay at the stage door, and
+     the paper it cites is still cited.
 AC3: a cite per paper is left alone. The cut is said out loud, not silent.
 AC4: the revision door reads the same ask, and a proposed draft is cut to it.
 """
@@ -139,8 +139,8 @@ def test_the_ask_is_read_and_the_length_is_kept(workspace):
     assert later["limit"] == 2
 
 
-def test_a_long_cited_stretch_is_cut_at_the_stage_door(workspace):
-    """AC2. Four sentences on one paper become two, and the paper is still cited."""
+def test_a_long_cited_stretch_stays_at_the_stage_door(workspace):
+    """AC2. Four sentences on one paper stay, and the paper is still cited."""
     seq = open_sequence()
     _plant(seq)
     _walk(seq, "5", stage3=f"Use Beldad. {STUDENT}")
