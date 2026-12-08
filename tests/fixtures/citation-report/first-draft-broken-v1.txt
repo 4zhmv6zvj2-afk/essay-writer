@@ -1,3 +1,13 @@
 file	first-draft-broken-v1.md
 opened	yes
-sightings	none
+sighting	(2006)
+sighting	(2014)
+sighting	(2024)
+sighting	(2020)
+sighting	(2006)
+sighting	(2014)
+sighting	(2014)
+sighting	(2024)
+sighting	(2020)
+sighting	(2024)
+sighting	(2020)

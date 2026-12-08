@@ -399,7 +399,8 @@ def test_live_writing_doors_accept_marker_only_draft_and_keep_dates(
     note_path = work_dir(seq) / "tracking" / "5.md"
     report = citation_report.render(note_path)
     assert "opened\tyes" in report
-    assert "sightings\tnone" in report
+    assert "sighting\t(1922)" in report
+    assert "sightings\tnone" not in report
 
     # Every marker in the saved look resolves to sources.json.
     known_ids = {entry["short_id"] for entry in entries}

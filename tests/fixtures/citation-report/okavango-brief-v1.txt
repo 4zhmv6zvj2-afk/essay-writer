@@ -146,7 +146,108 @@ fingerprint-match	no
 
 file	Essay-writer/PHIL5001HK/versions/1/search-results.md
 opened	yes
-sightings	none
+sighting	(2001)
+sighting	(2001)
+sighting	(2023)
+sighting	(2013)
+sighting	(2021)
+sighting	(2019)
+sighting	(2009)
+sighting	(2010)
+sighting	(2024)
+sighting	(2026)
+sighting	(2016)
+sighting	(1969)
+sighting	(2015)
+sighting	(2021)
+sighting	(2003)
+sighting	(2019)
+sighting	(2009)
+sighting	(2004)
+sighting	(2022)
+sighting	(2019)
+sighting	(2000)
+sighting	(2024)
+sighting	(2022)
+sighting	(2026)
+sighting	(2024)
+sighting	(2026)
+sighting	(2021)
+sighting	(2023)
+sighting	(2021)
+sighting	(2023)
+sighting	(2023)
+sighting	(2015)
+sighting	(2024)
+sighting	(2024)
+sighting	(2021)
+sighting	(2025)
+sighting	(1995)
+sighting	(2020)
+sighting	(2022)
+sighting	(2025)
+sighting	(1985)
+sighting	(2009)
+sighting	(2026)
+sighting	(2026)
+sighting	(2011)
+sighting	(2018)
+sighting	(2017)
+sighting	(2026)
+sighting	(2021)
+sighting	(2023)
+sighting	(2024)
+sighting	(2025)
+sighting	(2023)
+sighting	(2025)
+sighting	(2024)
+sighting	(2010)
+sighting	(2023)
+sighting	(2026)
+sighting	(2019)
+sighting	(2024)
+sighting	(2022)
+sighting	(2026)
+sighting	(2020)
+sighting	(2024)
+sighting	(2025)
+sighting	(2019)
+sighting	(2022)
+sighting	(2025)
+sighting	(1986)
+sighting	(2019)
+sighting	(2025)
+sighting	(2018)
+sighting	(2019)
+sighting	(2019)
+sighting	(2021)
+sighting	(2024)
+sighting	(2018)
+sighting	(2025)
+sighting	(2020)
+sighting	(2019)
+sighting	(2021)
+sighting	(2025)
+sighting	(2026)
+sighting	(2023)
+sighting	(2022)
+sighting	(2017)
+sighting	(2023)
+sighting	(2022)
+sighting	(2025)
+sighting	(2026)
+sighting	(2016)
+sighting	(2019)
+sighting	(2026)
+sighting	(2007)
+sighting	(2019)
+sighting	(2016)
+sighting	(2013)
+sighting	(2019)
+sighting	(2023)
+sighting	(2023)
+sighting	(2020)
+sighting	(2001)
 
 file	Essay-writer/PHIL5001HK/versions/1/tracking/1.md
 opened	yes
@@ -170,11 +271,46 @@ sightings	none
 
 file	Essay-writer/PHIL5001HK/versions/1/tracking/4b.md
 opened	yes
-sightings	none
+sighting	(Smith, 2020)
+sighting	(2023)
+sighting	(2023)
+sighting	(2024)
+sighting	(2024)
+sighting	(2025)
+sighting	(2019)
+sighting	(2009)
+sighting	(2010)
+sighting	(2024)
+sighting	(Schmidt, Yackulic and Kuhn, 2023)
+sighting	(2023)
+sighting	(Grigg, 2023)
+sighting	(2023)
+sighting	(Lawless, Garcia and White, 2024)
+sighting	(2024)
+sighting	(Debaere et al., 2024)
+sighting	(2024)
+sighting	(Colby, Hansen and Sorensen, 2025)
+sighting	(2025)
+sighting	(Truong, 2019)
+sighting	(2019)
+sighting	(Sullivan, 2009)
+sighting	(2009)
+sighting	(Rodogno, 2010)
+sighting	(2010)
+sighting	(Edirisinghe and Suchet-Pearson, 2024)
+sighting	(2024)
 
 file	Essay-writer/PHIL5001HK/versions/1/tracking/5.md
 opened	yes
-sightings	none
+sighting	(2023)
+sighting	(2023)
+sighting	(2024)
+sighting	(2024)
+sighting	(2025)
+sighting	(2019)
+sighting	(2009)
+sighting	(2010)
+sighting	(2024)
 
 file	Essay-writer/PHIL5001HK/versions/1/tracking/6.md
 opened	yes
@@ -190,7 +326,34 @@ sightings	none
 
 file	Essay-writer/PHIL5001HK/versions/1/tracking/9.md
 opened	yes
-sightings	none
+sighting	(Sullivan, 2009)
+sighting	(Grigg, 2023)
+sighting	(Lawless, Garcia and White, 2024)
+sighting	(Debaere et al., 2024)
+sighting	(Colby, Hansen and Sorensen, 2025)
+sighting	(Truong, 2019)
+sighting	(Truong, 2019; Grigg, 2023; Lawless, Garcia and White, 2024; Debaere et al., 2024; Colby, Hansen and Sorensen, 2025)
+sighting	(Sullivan, 2009)
+sighting	(Sullivan, 2009)
+sighting	(Edirisinghe and Suchet-Pearson, 2024)
+sighting	(Rodogno, 2010)
+sighting	(Schmidt, Yackulic and Kuhn, 2023)
+sighting	(Grigg, 2023)
+sighting	(Sullivan, 2009)
+sighting	(Colby, Hansen and Sorensen, 2025)
+sighting	(Schmidt, Yackulic and Kuhn, 2023)
+sighting	(Debaere et al., 2024)
+sighting	(Truong, 2019)
+sighting	(Schmidt, Yackulic and Kuhn, 2023)
+sighting	(2023)
+sighting	(2023)
+sighting	(2024)
+sighting	(2024)
+sighting	(2025)
+sighting	(2019)
+sighting	(2009)
+sighting	(2010)
+sighting	(2024)
 
 file	error.txt
 opened	yes
@@ -210,316 +373,325 @@ sightings	none
 
 file	uploads/PHIL5001HK/abstract-10-1002-9781119531241-ch18.md
 opened	yes
-sightings	none
+sighting	(2021)
 
 file	uploads/PHIL5001HK/abstract-10-1002-rvr2-100.md
 opened	yes
-sightings	none
+sighting	(2024)
 
 file	uploads/PHIL5001HK/abstract-10-1002-wat2-1672.md
 opened	yes
-sightings	none
+sighting	(2023)
 
 file	uploads/PHIL5001HK/abstract-10-1007-s11098-022-01830-5.md
 opened	yes
-sightings	none
+sighting	(2022)
 
 file	uploads/PHIL5001HK/abstract-10-1007-s44204-026-00426-8.md
 opened	yes
-sightings	none
+sighting	(2026)
 
 file	uploads/PHIL5001HK/abstract-10-1016-j-ecolecon-2019-06-007.md
 opened	yes
-sightings	none
+sighting	(2019)
 
 file	uploads/PHIL5001HK/abstract-10-1016-j-geb-2026-104067.md
 opened	yes
-sightings	none
+sighting	(2026)
 
 file	uploads/PHIL5001HK/abstract-10-1016-j-jclepro-2023-136339.md
 opened	yes
-sightings	none
+sighting	(2023)
 
 file	uploads/PHIL5001HK/abstract-10-1016-j-jhydrol-2016-02-045.md
 opened	yes
-sightings	none
+sighting	(2016)
 
 file	uploads/PHIL5001HK/abstract-10-1016-j-oneear-2019-10-021.md
 opened	yes
-sightings	none
+sighting	(2019)
 
 file	uploads/PHIL5001HK/abstract-10-1017-s0963180126100085.md
 opened	yes
-sightings	none
+sighting	(2025)
 
 file	uploads/PHIL5001HK/abstract-10-1017-s2047102520000254.md
 opened	yes
-sightings	none
+sighting	(2020)
+sighting	(1973–90)
 
 file	uploads/PHIL5001HK/abstract-10-1029-2020ef001503.md
 opened	yes
-sightings	none
+sighting	(2020)
 
 file	uploads/PHIL5001HK/abstract-10-1029-2023wr036667.md
 opened	yes
-sightings	none
+sighting	(2024)
 
 file	uploads/PHIL5001HK/abstract-10-1029-2025wr042236.md
 opened	yes
-sightings	none
+sighting	(2026)
 
 file	uploads/PHIL5001HK/abstract-10-1038-s41598-021-04734-2.md
 opened	yes
-sightings	none
+sighting	(2022)
 
 file	uploads/PHIL5001HK/abstract-10-1038-s41598-022-07971-1.md
 opened	yes
-sightings	none
+sighting	(2022)
 
 file	uploads/PHIL5001HK/abstract-10-1038-s43247-024-01291-0.md
 opened	yes
-sightings	none
+sighting	(2024)
 
 file	uploads/PHIL5001HK/abstract-10-1080-02508060-2019-1615773.md
 opened	yes
-sightings	none
+sighting	(2019)
 
 file	uploads/PHIL5001HK/abstract-10-1080-02508060-2019-1643523.md
 opened	yes
-sightings	none
+sighting	(2019)
 
 file	uploads/PHIL5001HK/abstract-10-1080-02508060802677846.md
 opened	yes
-sightings	none
+sighting	(2009)
 
 file	uploads/PHIL5001HK/abstract-10-1080-03066150-2024-2349228.md
 opened	yes
-sightings	none
+sighting	(2024)
 
 file	uploads/PHIL5001HK/abstract-10-1080-07011784-2013-773767.md
 opened	yes
-sightings	none
+sighting	(2013)
 
 file	uploads/PHIL5001HK/abstract-10-1080-10383441-2020-1881304.md
 opened	yes
-sightings	none
+sighting	(2020)
 
 file	uploads/PHIL5001HK/abstract-10-1080-14616688-2023-2183249.md
 opened	yes
-sightings	none
+sighting	(2023)
+sighting	(A theory of justice. Harvard University Press; JSTOR, 1971)
 
 file	uploads/PHIL5001HK/abstract-10-1080-15715124-2023-2229802.md
 opened	yes
-sightings	none
+sighting	(2023)
 
 file	uploads/PHIL5001HK/abstract-10-1111-1752-1688-12997.md
 opened	yes
-sightings	none
+sighting	(2022)
 
 file	uploads/PHIL5001HK/abstract-10-1111-geoj-12442.md
 opened	yes
-sightings	none
+sighting	(2022)
 
 file	uploads/PHIL5001HK/abstract-10-1111-j-1465-7295-1986-tb01832-x.md
 opened	yes
-sightings	none
+sighting	(1986)
 
 file	uploads/PHIL5001HK/abstract-10-1111-j-1468-5930-2009-00475-x.md
 opened	yes
-sightings	none
+sighting	(2010)
 
 file	uploads/PHIL5001HK/abstract-10-1111-j-1752-1688-1995-tb03404-x.md
 opened	yes
-sightings	none
+sighting	(1995)
 
 file	uploads/PHIL5001HK/abstract-10-1111-rec3-12483.md
 opened	yes
-sightings	none
+sighting	(2024)
 
 file	uploads/PHIL5001HK/abstract-10-1111-reel-12529.md
 opened	yes
-sightings	none
+sighting	(2024)
 
 file	uploads/PHIL5001HK/abstract-10-1142-s2382624x24710024.md
 opened	yes
-sightings	none
+sighting	(2025)
 
 file	uploads/PHIL5001HK/abstract-10-1163-24685542-20250009.md
 opened	yes
-sightings	none
+sighting	(2025)
+sighting	(b. 1946)
+sighting	(d. 2017)
 
 file	uploads/PHIL5001HK/abstract-10-1175-bams-d-12-00228-1.md
 opened	yes
-sightings	none
+sighting	(2013)
 
 file	uploads/PHIL5001HK/abstract-10-1177-0002764219830467.md
 opened	yes
-sightings	none
+sighting	(2019)
 
 file	uploads/PHIL5001HK/abstract-10-1371-journal-pone-0280393.md
 opened	yes
-sightings	none
+sighting	(2023)
 
 file	uploads/PHIL5001HK/abstract-10-14288-1-0099166.md
 opened	yes
-sightings	none
+sighting	(2009)
 
 file	uploads/PHIL5001HK/abstract-10-15760-etd-5454.md
 opened	yes
-sightings	none
+sighting	(2000)
 
 file	uploads/PHIL5001HK/abstract-10-1641-0006-3568-2001-051-0998-rtdala-2-0-co-2.md
 opened	yes
-sightings	none
+sighting	(2001)
 
 file	uploads/PHIL5001HK/abstract-10-18848-1832-2077-cgp.md
 opened	yes
-sightings	none
+sighting	(2026)
 
 file	uploads/PHIL5001HK/abstract-10-22146-pcd-v12i2-16675.md
 opened	yes
-sightings	none
+sighting	(2025)
 
 file	uploads/PHIL5001HK/abstract-10-2298-fid2102282t.md
 opened	yes
-sightings	none
+sighting	(2021)
 
 file	uploads/PHIL5001HK/abstract-10-2305-iucn-ch-2004-wani-3-en.md
 opened	yes
-sightings	none
+sighting	(2004)
 
 file	uploads/PHIL5001HK/abstract-10-2307-jj-33506921.md
 opened	yes
-sightings	none
+sighting	(2019)
 
 file	uploads/PHIL5001HK/abstract-10-32469-10355-96968.md
 opened	yes
-sightings	none
+sighting	(2023)
 
 file	uploads/PHIL5001HK/abstract-10-3389-fenvs-2017-00004.md
 opened	yes
-sightings	none
+sighting	(2017)
 
 file	uploads/PHIL5001HK/abstract-10-3389-frwa-2024-1451854.md
 opened	yes
-sightings	none
+sighting	(2024)
 
 file	uploads/PHIL5001HK/abstract-10-3390-ani13071220.md
 opened	yes
-sightings	none
+sighting	(2023)
 
 file	uploads/PHIL5001HK/abstract-10-3390-hydrology11010005.md
 opened	yes
-sightings	none
+sighting	(2023)
 
 file	uploads/PHIL5001HK/abstract-10-3390-ijerph16101733.md
 opened	yes
-sightings	none
+sighting	(2019)
 
 file	uploads/PHIL5001HK/abstract-10-3390-w13101336.md
 opened	yes
-sightings	none
+sighting	(2021)
 
 file	uploads/PHIL5001HK/abstract-10-3390-w14010002.md
 opened	yes
-sightings	none
+sighting	(2021)
 
 file	uploads/PHIL5001HK/abstract-10-36640-mjeal-8-2-can.md
 opened	yes
-sightings	none
+sighting	(2019)
 
 file	uploads/PHIL5001HK/abstract-10-4314-wsa-v32i3-5266.md
 opened	yes
-sightings	none
+sighting	(2007)
 
 file	uploads/PHIL5001HK/abstract-10-4324-9780367479589-4.md
 opened	yes
-sightings	none
+sighting	(2021)
 
 file	uploads/PHIL5001HK/abstract-10-4324-9781315262529-15.md
 opened	yes
-sightings	none
+sighting	(2017)
 
 file	uploads/PHIL5001HK/abstract-10-4337-9781783477005-x-15.md
 opened	yes
-sightings	none
+sighting	(2021)
 
 file	uploads/PHIL5001HK/abstract-10-5194-hess-20-2135-2016.md
 opened	yes
-sightings	none
+sighting	(2016)
 
 file	uploads/PHIL5001HK/abstract-10-5281-zenodo-19369804.md
 opened	yes
-sightings	none
+sighting	(2026)
 
 file	uploads/PHIL5001HK/abstract-10-5281-zenodo-21459771.md
 opened	yes
-sightings	none
+sighting	(2026)
 
 file	uploads/PHIL5001HK/abstract-10-54097-hset-v4i-915.md
 opened	yes
-sightings	none
+sighting	(2022)
 
 file	uploads/PHIL5001HK/abstract-10-5751-es-09854-230107.md
 opened	yes
-sightings	none
+sighting	(2018)
 
 file	uploads/PHIL5001HK/abstract-10-59236-emro-v3i1a1175.md
 opened	yes
-sightings	none
+sighting	(2018)
 
 file	uploads/PHIL5001HK/abstract-10-64252-c9zygp70.md
 opened	yes
-sightings	none
+sighting	(2025)
 
 file	uploads/PHIL5001HK/abstract-10-7202-1055125ar.md
 opened	yes
-sightings	none
+sighting	(2018)
 
 file	uploads/PHIL5001HK/abstract-10-7358-rela-2025-01-mard.md
 opened	yes
-sightings	none
+sighting	(2026)
 
 file	uploads/PHIL5001HK/abstract-hit-10.md
 opened	yes
-sightings	none
+sighting	(1969)
 
 file	uploads/PHIL5001HK/abstract-hit-11.md
 opened	yes
-sightings	none
+sighting	(2015)
 
 file	uploads/PHIL5001HK/abstract-hit-13.md
 opened	yes
-sightings	none
+sighting	(2003)
 
 file	uploads/PHIL5001HK/abstract-hit-18.md
 opened	yes
-sightings	none
+sighting	(2019)
 
 file	uploads/PHIL5001HK/abstract-hit-30.md
 opened	yes
-sightings	none
+sighting	(2015)
+sighting	(Colorado River Research Group 2014)
+sighting	(U.S. Bureau of Reclamation, Lower Colorado Region 2015)
+sighting	(Colorado River Commission of Nevada 2006, Colorado River Research Group 2014)
+sighting	(Glenn et al. 1996)
+sighting	(Glenn et al. 1992, Zielinski 2010)
 
 file	uploads/PHIL5001HK/abstract-hit-39.md
 opened	yes
-sightings	none
+sighting	(1985)
 
 file	uploads/PHIL5001HK/abstract-hit-4.md
 opened	yes
-sightings	none
+sighting	(2019)
 
 file	uploads/PHIL5001HK/abstract-hit-43.md
 opened	yes
-sightings	none
+sighting	(2011)
 
 file	uploads/PHIL5001HK/abstract-hit-64.md
 opened	yes
-sightings	none
+sighting	(2019)
 
 file	uploads/PHIL5001HK/abstract-hit-85.md
 opened	yes
-sightings	none
+sighting	(2023)
 
 file	uploads/PHIL5001HK/abstract-hit-9.md
 opened	yes
-sightings	none
+sighting	(2016)
