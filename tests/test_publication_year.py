@@ -1,6 +1,6 @@
 """Publication year is the opened PDF's own cite line.
 
-The same rule feeds cite looks, 4a and 4b lines, and the reference list.
+The same rule feeds 4a and 4b lines and the reference list.
 It is not a stage rule and it does not read the file's modified time.
 """
 
@@ -11,7 +11,8 @@ from pathlib import Path
 from docx import Document
 from helpers import ESSAY, open_sequence
 
-from essay_writer.cite_open import cite_look, open_for_citation
+import essay_writer.cite_open as cite_open
+from essay_writer.cite_open import open_for_citation
 from essay_writer.essay_draft import ship_4a, ship_4b
 from essay_writer.paths import work_dir
 from essay_writer.pdf_year import apply_citation_year, citation_year, publication_year
@@ -96,12 +97,7 @@ def test_own_cite_year_beats_a_cited_work(workspace):
     source = _plant(seq, path.name)
     narrative = "Author (1901) sets the corridor limit for this task."
     other = "Ng (1999) keeps a different claim about the same corridor."
-    assert cite_look(seq, narrative) == "Author (2022) sets the corridor limit for this task."
-    assert (
-        cite_look(seq, "(Author, 1901) remains in the note.")
-        == "(Author, 2022) remains in the note."
-    )
-    assert cite_look(seq, other) == other
+    assert not hasattr(cite_open, "cite_look")
 
     look = f"{narrative} {other}"
     draft = essay_stage(seq, "1", "preview", look)
@@ -183,7 +179,6 @@ def test_ac3_another_authors_year_is_left_alone(workspace):
     seq = open_sequence()
     _plant(seq, path.name)
     other = "Ng (1999) keeps a different claim about the same corridor."
-    assert cite_look(seq, other) == other
     draft = essay_stage(seq, "1", "preview", other)
     assert draft["ok"] is True, draft
     saved = _look_body(seq, "1")

@@ -1,7 +1,8 @@
 """Short cites. Stable ids: AC1–AC4.
 
-AC1: the ask "shorten the cites to about one or two sentences" is read, and the
-     length it names is kept on the sequence for the later stages.
+AC1: the helper reads the ask "shorten the cites to about one or two sentences"
+     and keeps that length for a later call of that helper; a stage save does
+     not store it.
 AC2: the four sentences of a long cited stretch stay at the stage door, and
      the paper it cites is still cited.
 AC3: a cite per paper is left alone. The cut is said out loud, not silent.

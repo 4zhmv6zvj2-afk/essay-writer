@@ -15,12 +15,12 @@ from pathlib import Path
 
 from helpers import open_sequence, picked
 
-from essay_writer.citation_limits import apply_body_cites, load_record
+import essay_writer.specialists.writer as writer
+from essay_writer.citation_limits import BODY_CITE_STAGES, apply_body_cites, load_record
 from essay_writer.paths import module_code
 from essay_writer.revise import essay_revise
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, front_office_call
-from essay_writer.specialists.writer import BODY_CITE_STAGES, land_body_cites
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
@@ -305,11 +305,7 @@ def test_ac4_gate_is_shared_writer_path_not_stage6_only(workspace):
         reasons.append(result["held"][0]["reason"])
     assert reasons == ["claim-fit", "claim-fit", "claim-fit", "claim-fit"]
 
-    untouched = _cited("Peng", "2018")
-    for stage in ("annotated-bibliography", "critical-review", "9"):
-        skipped = land_body_cites(seq, stage, untouched)
-        assert skipped["applied"] is False
-        assert skipped["text"] == untouched
+    assert not hasattr(writer, "land_body_cites")
 
     _walk(seq, "8", stage3=STUDENT, start="5")
     refused8 = essay_stage(

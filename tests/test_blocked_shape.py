@@ -112,7 +112,7 @@ def test_user_facing_place_and_stage6_master(workspace):
     assert asked["master_ask"] is True
     assert asked["place"] == CHAT_PLACE
     assert asked["choices"] == ["renamed-draft.docx"]
-    assert asked["chain_started"] is False
+    assert "chain_started" not in asked
     assert "next_run" not in asked
     blocked = essay_stage(seq, "6", "save", "Kept.", **picked(asked))
     assert blocked["ok"] is False
@@ -127,7 +127,7 @@ def test_user_facing_place_and_stage6_master(workspace):
     kept = essay_stage(seq, "6", "save", "Kept.", master="renamed-draft.docx", **picked(named))
     assert kept["ok"] is True
     assert kept["current"] == "7"
-    assert kept["chain_started"] is False
+    assert "chain_started" not in kept
     assert "next_run" not in kept
 
 
@@ -197,7 +197,7 @@ def test_stage7_asks_then_edits_and_lists_every_claim(workspace):
     asked = essay_stage(seq, "7", "preview", "Kept.")
     assert asked["ok"] is True
     assert asked["file_work"] == "chat"
-    assert asked["chain_started"] is False
+    assert "chain_started" not in asked
     assert "next_run" not in asked
     assert len(asked["questions"]) >= 4
     output = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / f"{seq}.docx"
@@ -269,7 +269,7 @@ def test_split_chain_shows_blocked_review_then_final_word(workspace, monkeypatch
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
     seq = open_sequence()
     stage6 = _advance(seq, "7")
-    assert stage6["chain_started"] is False
+    assert "chain_started" not in stage6
     assert "next_run" not in stage6
     output = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / f"{seq}.docx"
     _write_docx(output, BEFORE + " [@S1] supports the corridor.")

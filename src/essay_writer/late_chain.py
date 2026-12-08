@@ -1792,7 +1792,6 @@ def stage6_fields(essay_id: str, *, master: str | None, named_folder: str | None
         "choices": report["choices"],
         "expected_draft": report["expected"],
         "block_confirm": report["block_confirm"],
-        "chain_started": False,
     }
 
 
@@ -1803,7 +1802,6 @@ def stage7_fields(essay_id: str) -> dict[str, Any]:
         "draft_read": bool(record.get("asked")),
         "file_work": "chat",
         "delta": record.get("delta") or [],
-        "chain_started": False,
     }
 
 
@@ -1818,7 +1816,6 @@ def finish_stage_reply(
     stops and says so. Documents left unmounted stay on the unmounted reply.
     """
 
-    body["chain_started"] = False
     body["executed_runs"] = [stage] if body.get("stored") else []
     if stage == "9":
         from essay_writer.specialists.grok_bot import front_office_stage9
@@ -1833,7 +1830,6 @@ def finish_stage_reply(
         for key, value in stage7_fields(essay_id).items():
             body.setdefault(key, value)
     if stage == "6":
-        body["chain_started"] = False
         body.pop("next_run", None)
     if body.get("stored") and stage in {"7", "8", "9"}:
         run = next_run(essay_id, stage)

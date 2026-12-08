@@ -574,7 +574,6 @@ def write_docx(
     path,
     *,
     product_log: bool = True,
-    saved_draft_lines: list[str] | None = None,
 ) -> None:
     from essay_writer.brief_contract import pack_with_registration
 
@@ -617,16 +616,11 @@ def write_docx(
         without_withheld_reference_lines,
     )
 
-    if saved_draft_lines:
-        markdown_lines = [
-            line.strip() for line in saved_draft_lines if isinstance(line, str) and line.strip()
-        ]
-    else:
-        markdown_lines = without_withheld_reference_lines(
-            essay_id,
-            references_markdown_lines(pack),
-            printed_sources,
-        )
+    markdown_lines = without_withheld_reference_lines(
+        essay_id,
+        references_markdown_lines(pack),
+        printed_sources,
+    )
 
     if markdown_lines:
         for line in markdown_lines:

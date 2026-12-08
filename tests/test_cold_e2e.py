@@ -6,8 +6,8 @@ gate reads Title and assignment ask. Plan revisit cites the opened year only.
 
 from helpers import ESSAY, OTHER, open_sequence, picked, plant_gathered_source
 
+import essay_writer.cite_open as cite_open
 from essay_writer.assignment_gate import _question_of, assignment_gate, read_assignment
-from essay_writer.cite_open import cite_look
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.shells import front_office_call
 from essay_writer.stage_run import essay_stage
@@ -158,7 +158,7 @@ def _pdf(text: str) -> bytes:
 
 
 def test_ac4_plan_revisit_cites_the_opened_year_only(workspace):
-    """Direct cite_look uses the opened PDF year; stage 3 revisit keeps the note as written."""
+    """Stage 3 revisit keeps the note as written; cite_look is absent."""
     seq = open_sequence()
     _save_through(seq, "critical-review")
     folder = workspace / "uploads" / ESSAY
@@ -181,13 +181,7 @@ def test_ac4_plan_revisit_cites_the_opened_year_only(workspace):
     save_state(seq, state)
 
     gloss = "Hasan and Sarker (2025\u2026 treated as 2023)"
-    assert cite_look(seq, f"The plan still holds. {gloss} shows the risk.") == (
-        "The plan still holds. Hasan and Sarker (2023) shows the risk."
-    )
-    assert (
-        cite_look(seq, "(Hasan and Sarker, 2025... treated as 2023)") == "(Hasan and Sarker, 2023)"
-    )
-    assert "treated as" not in cite_look(seq, gloss).casefold()
+    assert not hasattr(cite_open, "cite_look")
 
     look = f"The plan still holds. {gloss} shows the corridor risk."
     opened = essay_stage(seq, "3", "preview", look)
