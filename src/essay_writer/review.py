@@ -18,7 +18,7 @@ from essay_writer.confirm import (
     refuse,
     save_draft,
 )
-from essay_writer.paths import module_code, sequence_write_error
+from essay_writer.paths import module_code, sequence_write_error, work_dir
 from essay_writer.review_block import PERSON_BLOCK, writer_clears_left
 from essay_writer.review_block import WRITER_CLEARS_LEFT as WRITER_CLEARS_LEFT
 from essay_writer.specialists.reviewer import REVIEW_PROMPT
@@ -215,6 +215,9 @@ def essay_review(
         from essay_writer.specialists.reviewer import with_top_band_marks
 
         findings = with_top_band_marks(findings, top_band)
+    record_sha256 = (
+        essay_record_fingerprint(work_dir(essay_id)) if stage == "9" and verdict == "PASS" else ""
+    )
     payload = {"essay_id": essay_id, "stage": stage, "verdict": verdict, "seat": "reviewer"}
     fingerprint = {
         "stage": stage,
@@ -223,6 +226,8 @@ def essay_review(
         "word": opened.get("sha256") or "absent",
         "places": list(opened.get("places") or []),
     }
+    if record_sha256:
+        fingerprint["record"] = record_sha256
     if constitution is not None:
         payload["constitution"] = constitution
         fingerprint["constitution"] = constitution
@@ -308,6 +313,8 @@ def essay_review(
     }
     if isinstance(draft_text, str):
         eqr[stage]["draft_text"] = draft_text
+    if record_sha256:
+        eqr[stage]["record_sha256"] = record_sha256
     if top_band is not None:
         eqr[stage]["top_band"] = top_band
     state["eqr"] = eqr
@@ -397,6 +404,42 @@ def _review_word(fingerprint: object) -> str | None:
     word = fingerprint.get("word")
     if isinstance(word, str) and word not in {"", "absent"}:
         return word
+    return None
+
+
+def essay_record_fingerprint(folder: Path) -> str:
+    """One SHA-256 fingerprint of work-folder draft.json and sources.json."""
+    from essay_writer.fingerprint import digest, file_sha256
+
+    parts: dict[str, str] = {}
+    for name in ("draft.json", "sources.json"):
+        path = folder / name
+        parts[name] = file_sha256(path) if path.is_file() else "absent"
+    return digest(parts)
+
+
+def stored_review_record_hash(folder: Path, word_sha256: str) -> str | None:
+    """Stored draft and sources fingerprint for a stage 9 pass matching word_sha256."""
+    state_path = folder / "state.json"
+    if not state_path.is_file():
+        return None
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(state, dict):
+        return None
+    eqr = state.get("eqr")
+    if not isinstance(eqr, dict):
+        return None
+    record = eqr.get("9")
+    if not isinstance(record, dict) or record.get("seat") != "reviewer":
+        return None
+    if record.get("verdict") != "PASS" or record.get("submit_sha256") != word_sha256:
+        return None
+    stored = record.get("record_sha256")
+    if isinstance(stored, str) and stored:
+        return stored
     return None
 
 

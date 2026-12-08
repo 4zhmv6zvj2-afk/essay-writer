@@ -274,3 +274,103 @@ def test_cursor_and_grok_build_share_the_unlock(workspace):
     assert cursor_unlock(seq) == build_unlock(seq) == submit_pass_unlocked(seq)
     assert "submit_pass_unlocked" in cursor_unlock.__code__.co_names
     assert "submit_pass_unlocked" in build_unlock.__code__.co_names
+
+
+def test_stage9_pass_binds_draft_and_sources_records(workspace):
+    """Changing draft.json or sources.json locks a stage 9 pass without writing files."""
+    seq = _ready(workspace)
+    path = _submit(seq)
+    _docx(path, [f"This is a report. {QUESTION} [@S1]."])
+    folder = work_dir(seq)
+    draft_path = folder / "draft.json"
+    sources_path = folder / "sources.json"
+    initial_draft = json.dumps({"title": "Draft", "sections": []}, indent=2)
+    initial_sources = json.dumps({"written": True, "entries": [{"short_id": "S1"}]}, indent=2)
+    draft_path.write_text(initial_draft, encoding="utf-8")
+    sources_path.write_text(initial_sources, encoding="utf-8")
+
+    _review(seq, "9")
+    record = load_state(seq)["eqr"]["9"]
+    assert isinstance(record.get("record_sha256"), str)
+    assert len(record["record_sha256"]) == 64
+    assert isinstance(record.get("submit_sha256"), str) and len(record["submit_sha256"]) == 64
+    assert submit_pass_unlocked(seq)["unlocked"] is True
+
+    draft_path.write_text(
+        json.dumps({"title": "Edited draft", "sections": []}, indent=2),
+        encoding="utf-8",
+    )
+    state_before = (folder / "state.json").read_bytes()
+    word_before = path.read_bytes()
+    locked_draft = submit_pass_unlocked(seq)
+    assert locked_draft["unlocked"] is False
+    assert locked_draft["reason"] not in {"pass", "stale"}
+    assert (folder / "state.json").read_bytes() == state_before
+    assert path.read_bytes() == word_before
+    assert eqr_verdict(seq, "9") is None
+
+    draft_path.write_text(initial_draft, encoding="utf-8")
+    assert submit_pass_unlocked(seq)["unlocked"] is True
+
+    sources_path.write_text(
+        json.dumps({"written": True, "entries": [{"short_id": "S2"}]}, indent=2),
+        encoding="utf-8",
+    )
+    state_before = (folder / "state.json").read_bytes()
+    word_before = path.read_bytes()
+    locked_sources = submit_pass_unlocked(seq)
+    assert locked_sources["unlocked"] is False
+    assert locked_sources["reason"] not in {"pass", "stale"}
+    assert (folder / "state.json").read_bytes() == state_before
+    assert path.read_bytes() == word_before
+    assert eqr_verdict(seq, "9") is None
+
+    sources_path.write_text(initial_sources, encoding="utf-8")
+    assert submit_pass_unlocked(seq)["unlocked"] is True
+
+    _docx(path, [f"This is a report. {QUESTION} [@S1]. Revised."])
+    stale = submit_pass_unlocked(seq)
+    assert stale["unlocked"] is False
+    assert stale["reason"] == "stale"
+
+
+def test_stage9_pass_covers_absent_records_and_keeps_word_only_compat(workspace):
+    """Absent records at pass time stay bound, while Word-only planted passes remain unlocked."""
+    from helpers import plant_stage9_pass
+
+    seq = _ready(workspace)
+    path = _submit(seq)
+    _docx(path, [f"This is a report. {QUESTION} [@S1]."])
+    folder = work_dir(seq)
+    draft_path = folder / "draft.json"
+    sources_path = folder / "sources.json"
+    assert not draft_path.exists()
+    assert not sources_path.exists()
+
+    _review(seq, "9")
+    assert isinstance(load_state(seq)["eqr"]["9"].get("record_sha256"), str)
+    assert len(load_state(seq)["eqr"]["9"]["record_sha256"]) == 64
+    assert submit_pass_unlocked(seq)["unlocked"] is True
+
+    draft_path.write_text('{"title": "Added"}\n', encoding="utf-8")
+    locked_added_draft = submit_pass_unlocked(seq)
+    assert locked_added_draft["unlocked"] is False
+    assert locked_added_draft["reason"] not in {"pass", "stale"}
+
+    draft_path.unlink()
+    assert submit_pass_unlocked(seq)["unlocked"] is True
+
+    sources_path.write_text('{"written": true, "entries": []}\n', encoding="utf-8")
+    locked_added_sources = submit_pass_unlocked(seq)
+    assert locked_added_sources["unlocked"] is False
+    assert locked_added_sources["reason"] not in {"pass", "stale"}
+
+    legacy_seq = _ready(workspace)
+    legacy_path = _submit(legacy_seq)
+    _docx(legacy_path, [f"This is a report. {QUESTION} [@S1]."])
+    plant_stage9_pass(legacy_seq, legacy_path)
+    assert submit_pass_unlocked(legacy_seq)["unlocked"] is True
+    legacy_folder = work_dir(legacy_seq)
+    (legacy_folder / "draft.json").write_text('{"title": "Legacy"}\n', encoding="utf-8")
+    (legacy_folder / "sources.json").write_text('{"written": true}\n', encoding="utf-8")
+    assert submit_pass_unlocked(legacy_seq)["unlocked"] is True

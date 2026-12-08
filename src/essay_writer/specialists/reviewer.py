@@ -568,7 +568,7 @@ def submit_pass_unlocked(essay_id: str) -> dict[str, Any]:
     A pass with no file, or a pass whose file hash no longer matches, does not
     clear. Citations have to be on that file. This does not mark again.
     """
-    from essay_writer.review import eqr_record
+    from essay_writer.review import eqr_record, essay_record_fingerprint
 
     record = eqr_record(essay_id, "9")
     if not isinstance(record, dict):
@@ -588,6 +588,10 @@ def submit_pass_unlocked(essay_id: str) -> dict[str, Any]:
         return _locked("stale")
     if current.get("citations") is not True:
         return _locked("citations")
+    stored_record = record.get("record_sha256")
+    if isinstance(stored_record, str) and stored_record:
+        if essay_record_fingerprint(work_dir(essay_id)) != stored_record:
+            return _locked("record-changed")
     return {
         "unlocked": True,
         "reason": "pass",

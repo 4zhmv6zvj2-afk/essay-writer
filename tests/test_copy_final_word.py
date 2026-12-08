@@ -422,3 +422,116 @@ def test_stage10_hash_mismatch_writes_no_final_files_and_keeps_source(
     assert seq_final.read_bytes() == b"kept-sequence-final"
     assert mac_final.read_bytes() == b"kept-student-final"
     assert not (mac_dir / f"{module_code(seq)}-comments.docx").exists()
+
+
+def test_copy_final_word_refuses_when_draft_or_sources_change_after_pass(
+    workspace, monkeypatch, tmp_path
+) -> None:
+    documents = tmp_path / "Documents"
+    monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
+    seq = open_sequence()
+    folder = work_dir(seq)
+    draft_path = folder / "draft.json"
+    sources_path = folder / "sources.json"
+    initial_draft = '{"title": "Draft"}\n'
+    initial_sources = '{"written": true, "entries": []}\n'
+    draft_path.write_text(initial_draft, encoding="utf-8")
+    sources_path.write_text(initial_sources, encoding="utf-8")
+
+    source = folder / "output" / f"{seq}.docx"
+    expected_bytes = _save_docx(source, f"{CONSTITUTION} [@S1].")
+    _review_word(seq, source)
+
+    seq_final = _sequence_final(seq)
+    seq_final.parent.mkdir(parents=True, exist_ok=True)
+    seq_final.write_bytes(b"kept-sequence-final")
+    mac_final = mac_handoff_sequence_dir(documents, seq) / f"{module_code(seq)}-final.docx"
+    mac_final.parent.mkdir(parents=True, exist_ok=True)
+    mac_final.write_bytes(b"kept-student-final")
+
+    draft_path.write_text('{"title": "Edited"}\n', encoding="utf-8")
+    res_draft = late_chain.copy_final_word(seq, source)
+    assert res_draft["ok"] is False
+    assert res_draft["copied"] is False
+    assert res_draft["sequence_written"] is False
+    assert seq_final.read_bytes() == b"kept-sequence-final"
+    assert mac_final.read_bytes() == b"kept-student-final"
+
+    draft_path.write_text(initial_draft, encoding="utf-8")
+    sources_path.write_text(
+        '{"written": true, "entries": [{"short_id": "S1"}]}\n', encoding="utf-8"
+    )
+    res_sources = late_chain.copy_final_word(seq, source)
+    assert res_sources["ok"] is False
+    assert res_sources["copied"] is False
+    assert res_sources["sequence_written"] is False
+    assert seq_final.read_bytes() == b"kept-sequence-final"
+    assert mac_final.read_bytes() == b"kept-student-final"
+
+    sources_path.write_text(initial_sources, encoding="utf-8")
+    res_ok = late_chain.copy_final_word(seq, source)
+    assert res_ok["ok"] is True
+    assert res_ok["copied"] is True
+    assert res_ok["sequence_written"] is True
+    assert seq_final.read_bytes() == expected_bytes
+    assert mac_final.read_bytes() == expected_bytes
+
+
+def test_copy_final_word_keeps_word_only_pass_without_record_fingerprint(
+    workspace, monkeypatch, tmp_path
+) -> None:
+    documents = tmp_path / "Documents"
+    monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
+    seq = open_sequence()
+    folder = work_dir(seq)
+    source = folder / "output" / f"{seq}.docx"
+    expected_bytes = _save_docx(source, f"{CONSTITUTION} [@S1].")
+    plant_review_word_hash(seq, source)
+
+    (folder / "draft.json").write_text('{"title": "Word-only"}\n', encoding="utf-8")
+    (folder / "sources.json").write_text('{"written": true}\n', encoding="utf-8")
+
+    res = late_chain.copy_final_word(seq, source)
+    assert res["ok"] is True
+    assert res["copied"] is True
+    assert res["sequence_written"] is True
+    assert _sequence_final(seq).read_bytes() == expected_bytes
+    mac_final = mac_handoff_sequence_dir(documents, seq) / f"{module_code(seq)}-final.docx"
+    assert mac_final.read_bytes() == expected_bytes
+
+
+def test_copy_final_word_fails_when_written_destination_bytes_differ(
+    workspace, monkeypatch, tmp_path
+) -> None:
+    documents = tmp_path / "Documents"
+    monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
+    seq = open_sequence()
+    source = work_dir(seq) / "output" / f"{seq}.docx"
+    _save_docx(source, f"{CONSTITUTION} [@S1].")
+    _review_word(seq, source)
+
+    seq_final = _sequence_final(seq)
+    mac_final = mac_handoff_sequence_dir(documents, seq) / f"{module_code(seq)}-final.docx"
+    real_replace = late_chain.replace_bytes
+
+    def _tamper_mac(path: Path, data: bytes) -> None:
+        if path == mac_final:
+            real_replace(path, b"tampered-copy")
+        else:
+            real_replace(path, data)
+
+    monkeypatch.setattr(late_chain, "replace_bytes", _tamper_mac)
+    res_mac = late_chain.copy_final_word(seq, source)
+    assert res_mac["ok"] is False
+    assert res_mac["copied"] is False
+
+    def _tamper_seq(path: Path, data: bytes) -> None:
+        if path == seq_final:
+            real_replace(path, b"tampered-sequence")
+        else:
+            real_replace(path, data)
+
+    monkeypatch.setattr(late_chain, "replace_bytes", _tamper_seq)
+    res_seq = late_chain.copy_final_word(seq, source)
+    assert res_seq["ok"] is False
+    assert res_seq["sequence_written"] is False
