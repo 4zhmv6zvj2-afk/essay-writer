@@ -10,9 +10,8 @@ import argparse
 import json
 import re
 import sys
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 _ROOT = Path(__file__).resolve().parents[1]
 _SRC = _ROOT / "src"
@@ -63,8 +62,7 @@ _CANNOT_SEE_REVIEW = "this path cannot see a stored review"
 _NON_AUTHOR_WORDS = _PARTICLES | frozenset({"and", "et", "al"})
 
 
-@dataclass(frozen=True)
-class _RefInfo:
+class _RefInfo(NamedTuple):
     index: int
     line: str
     title_first: bool
