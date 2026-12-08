@@ -10,7 +10,9 @@ import fnmatch
 import hashlib
 import importlib.util
 import json
+import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -522,15 +524,30 @@ def test_source_stages_use_the_operator_rules(tmp_path):
     """The probe and every stage share one rule list. File tools stay denied."""
     home = tmp_path.resolve()
     source = record_run.stage_args("annotated-bibliography", "stay on the brief", home=home)
+    draft = record_run.stage_args("5", "stay on the brief", home=home)
     short = record_run.stage_args("2", "stay on the brief", home=home)
+    opening = record_run.stage_args("1", "stay on the brief", home=home)
     probe = record_run.stage_args("probe", "List the groups", home=home, turns="2")
     recorded = record_run.recorded_stage_argv(
         "1", record_run.stage_args("1", "stay on the brief", home=home)
     )
     rules = record_run.session_rules(home)
-    assert source[: len(rules)] == short[: len(rules)] == probe[: len(rules)] == rules
+    assert (
+        source[: len(rules)]
+        == draft[: len(rules)]
+        == short[: len(rules)]
+        == opening[: len(rules)]
+        == probe[: len(rules)]
+        == rules
+    )
     assert source[source.index("--max-turns") + 1] == "120"
-    assert short[short.index("--max-turns") + 1] == "60"
+    assert draft[draft.index("--max-turns") + 1] == "60"
+    assert short[short.index("--max-turns") + 1] == "20"
+    assert opening[opening.index("--max-turns") + 1] == "20"
+    for stage in ("1", "2", "3", "8", "9", "10"):
+        assert record_run.stage_timeout(stage) == 300
+    for stage in ("annotated-bibliography", "critical-review", "5", "6", "7"):
+        assert record_run.stage_timeout(stage) == 1800
     for cmd in (source, recorded):
         allows = [cmd[i + 1] for i, flag in enumerate(cmd) if flag == "--allow"]
         denies = [cmd[i + 1] for i, flag in enumerate(cmd) if flag == "--deny"]
@@ -693,3 +710,87 @@ def test_a_stage_that_does_not_advance_stops_the_brief(monkeypatch, tmp_path, br
         and saved.startswith("The current stage is annotated-bibliography.")
     )
     assert "9f3c" not in saved and "record-run" not in saved
+
+
+def test_run_closes_child_stdin(monkeypatch):
+    captured: dict[str, object] = {}
+
+    def fake_run(args, **kwargs):
+        captured["args"] = args
+        captured.update(kwargs)
+        return subprocess.CompletedProcess(args, 0, stdout="ok\n", stderr="")
+
+    monkeypatch.setattr(record_run.subprocess, "run", fake_run)
+    code, output = record_run._run(["echo", "ok"], {}, 5)
+    assert code == 0 and output == "ok\n"
+    assert captured["stdin"] is subprocess.DEVNULL
+
+
+def test_isolated_home_copies_only_auth_files(tmp_path):
+    src = tmp_path / "src-home"
+    src.mkdir()
+    (src / "auth.json").write_text('{"token": "ok"}\n', encoding="utf-8")
+    (src / "auth.json").chmod(0o600)
+    (src / "agent_id").write_text("agent-1\n", encoding="utf-8")
+    (src / "sign-in-page.json").write_text("{}\n", encoding="utf-8")
+    (src / "config.toml").write_text("stale = true\n", encoding="utf-8")
+    for stale in (
+        "sessions/old.jsonl",
+        "logs/unified.jsonl",
+        "agent-host/data.sqlite",
+        "memory/m.md",
+    ):
+        path = src / stale
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("stale\n", encoding="utf-8")
+
+    dst = tmp_path / "dst-home"
+    returned = record_run._isolated_home(src, dst)
+    assert returned == dst
+    assert (dst / "auth.json").read_text(encoding="utf-8") == '{"token": "ok"}\n'
+    assert (dst / "agent_id").read_text(encoding="utf-8") == "agent-1\n"
+    assert (dst / "sign-in-page.json").read_text(encoding="utf-8") == "{}\n"
+    assert (dst / "config.toml").read_text(encoding="utf-8") == record_run._ISOLATION
+    for stale_dir in ("sessions", "logs", "agent-host", "memory"):
+        assert not (dst / stale_dir).exists()
+
+
+def test_record_briefs_runs_in_parallel_with_isolated_homes(monkeypatch, tmp_path):
+    src_home = tmp_path / "source-home"
+    src_home.mkdir()
+    (src_home / "auth.json").write_text('{"token": "ok"}\n', encoding="utf-8")
+    briefs = [FIXTURES / name for name in BRIEFS]
+
+    for return_codes, expected_status in (([0, 0], 0), ([0, 1], 1)):
+        barrier = threading.Barrier(2, timeout=5)
+        seen: list[tuple[Path, Path, bool]] = []
+        lock = threading.Lock()
+
+        def fake_record(
+            _binary,
+            home,
+            brief,
+            dest,
+            _env,
+            _facts,
+            *,
+            _barrier=barrier,
+            _seen=seen,
+            _lock=lock,
+            _codes=return_codes,
+        ):
+            _barrier.wait()
+            with _lock:
+                _seen.append((home, dest, (home / "auth.json").is_file()))
+            return _codes[0] if brief == briefs[0] else _codes[1]
+
+        monkeypatch.setattr(record_run, "_record_brief", fake_record)
+        out = tmp_path / f"out-{expected_status}"
+        status = record_run._record_briefs(Path("grok"), src_home, briefs, out, {}, {})
+        assert status == expected_status
+        assert len(seen) == 2
+        homes = [item[0] for item in seen]
+        assert len(set(homes)) == 2
+        assert all(item != src_home for item in homes)
+        assert all(item[2] for item in seen)
+        assert {item[1] for item in seen} == {out / brief.stem for brief in briefs}
