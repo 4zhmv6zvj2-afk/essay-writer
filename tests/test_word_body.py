@@ -7,6 +7,7 @@ from helpers import (
     REPORT_HEADINGS,
     TOPIC,
     card_digest_for,
+    mark_stage7_edited,
     marker_pack,
     marker_source,
     open_sequence,
@@ -35,8 +36,9 @@ def _confirm_pipeline(workspace, essay_id=ESSAY, body=None, *, src=None):
     payload = body or marker_pack(essay_id)
     essay_pack_validate(seq, payload, "preview")
     essay_pack_validate(seq, payload, "save")
-    preview = essay_pack_render_word(seq, payload, "preview")
-    written = essay_pack_render_word(seq, payload, "save")
+    mark_stage7_edited(seq)
+    preview = essay_pack_render_word(seq, payload, "preview", stage="7")
+    written = essay_pack_render_word(seq, payload, "save", stage="7")
     number = seq.rsplit("-", 1)[-1]
     path = workspace / "Essay-writer" / essay_id / "versions" / number / "output" / f"{seq}.docx"
     xml = zipfile.ZipFile(path).read("word/document.xml").decode("utf-8")
@@ -117,7 +119,7 @@ def test_report_refuses_essay_only_headings(workspace):
     result = essay_pack_validate(seq, essay_only, "preview")
     assert result["passed"] is False
     assert any(item["code"] == "genre" for item in result["blockers"])
-    preview = essay_pack_render_word(seq, essay_only, "preview")
+    preview = essay_pack_render_word(seq, essay_only, "preview", stage="6")
     assert preview["wrote"] is False
 
 
@@ -205,7 +207,7 @@ def test_cross_essay_pack_refused_on_word(workspace):
         previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     foreign = pack(OTHER)
-    result = essay_pack_render_word(seq, foreign, "preview")
+    result = essay_pack_render_word(seq, foreign, "preview", stage="6")
     assert result["ok"] is False
     assert any(item["code"] == "cross-essay" for item in result["blockers"])
 
@@ -221,7 +223,7 @@ def test_pdf_request_writes_nothing(workspace):
         [source()],
         previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    result = essay_pack_render_word(seq, pack(format="pdf"), "preview")
+    result = essay_pack_render_word(seq, pack(format="pdf"), "preview", stage="6")
     assert result["refused"] == "word-only"
     assert result["wrote"] is False
     target = workspace / "Essay-writer" / ESSAY / "output" / f"{ESSAY}.docx"

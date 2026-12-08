@@ -9,6 +9,7 @@ from helpers import (
     ESSAY,
     TOPIC,
     card_digest_for,
+    mark_stage7_edited,
     marker_pack,
     marker_source,
     open_sequence,
@@ -339,8 +340,9 @@ def test_shelf_draft_names_the_sequence_shelf(workspace):
     )
     essay_pack_validate(seq, marker_pack(), "preview")
     essay_pack_validate(seq, marker_pack(), "save")
-    essay_pack_render_word(seq, marker_pack(), "preview")
-    written = essay_pack_render_word(seq, marker_pack(), "save")
+    mark_stage7_edited(seq)
+    essay_pack_render_word(seq, marker_pack(), "preview", stage="7")
+    written = essay_pack_render_word(seq, marker_pack(), "save", stage="7")
     assert written["path"] == f"Essay-writer/{ESSAY}/versions/1/output/{seq}.docx"
     assert not (essay_dir(ESSAY) / "output" / f"{ESSAY}.docx").exists()
     draft = essay_shelf_put(seq, marker_pack(), "preview")

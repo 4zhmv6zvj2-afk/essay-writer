@@ -8,6 +8,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from helpers import (
     ESSAY,
     card_digest_for,
+    mark_stage7_edited,
     open_sequence,
     pack,
     source,
@@ -52,8 +53,9 @@ def _write_essay_docx(workspace, payload=None, essay_id=ESSAY, *, seq=None, setu
     body = payload or pack(essay_id, conclusion="open")
     essay_pack_validate(seq, body, "preview")
     essay_pack_validate(seq, body, "save")
-    essay_pack_render_word(seq, body, "preview")
-    written = essay_pack_render_word(seq, body, "save")
+    mark_stage7_edited(seq)
+    essay_pack_render_word(seq, body, "preview", stage="7")
+    written = essay_pack_render_word(seq, body, "save", stage="7")
     path = _essay_output_path(workspace, essay_id, seq)
     return written, path, seq
 

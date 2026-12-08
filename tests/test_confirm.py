@@ -5,6 +5,7 @@ from helpers import (
     ESSAY,
     TOPIC,
     card_digest_for,
+    mark_stage7_edited,
     marker_pack,
     marker_source,
     open_sequence,
@@ -38,9 +39,10 @@ def test_render_without_confirm_writes_nothing(workspace):
     missing = essay_pack_render_word(seq, marker_pack(), None)
     assert missing["refused"] == "preview"
     assert missing["wrote"] is False
-    draft = essay_pack_render_word(seq, marker_pack(), "preview")
+    mark_stage7_edited(seq)
+    draft = essay_pack_render_word(seq, marker_pack(), "preview", stage="7")
     assert draft["wrote"] is False
-    silent = essay_pack_render_word(seq, marker_pack(), "save")
+    silent = essay_pack_render_word(seq, marker_pack(), "save", stage="7")
     # draft then confirm of a pack that was not validate-confirmed must not write
     assert silent["wrote"] is False
     assert not target.exists()
@@ -52,7 +54,8 @@ def test_confirm_without_draft_is_refused(workspace):
     _research(seq)
     essay_pack_validate(seq, marker_pack(), "preview")
     essay_pack_validate(seq, marker_pack(), "save")
-    result = essay_pack_render_word(seq, marker_pack(), "save")
+    mark_stage7_edited(seq)
+    result = essay_pack_render_word(seq, marker_pack(), "save", stage="7")
     assert result["refused"] == "preview"
     assert result["wrote"] is False
 
@@ -67,8 +70,9 @@ def test_changed_pack_needs_a_fresh_draft(workspace):
     moved = essay_pack_validate(seq, changed, "save")
     assert moved["refused"] == "preview"
     essay_pack_validate(seq, original, "save")
-    essay_pack_render_word(seq, original, "preview")
-    rendered = essay_pack_render_word(seq, changed, "save")
+    mark_stage7_edited(seq)
+    essay_pack_render_word(seq, original, "preview", stage="7")
+    rendered = essay_pack_render_word(seq, changed, "save", stage="7")
     assert rendered["refused"] == "preview"
     assert rendered["wrote"] is False
     assert not (workspace / "Essay-writer" / ESSAY / "output").exists()

@@ -10,6 +10,7 @@ from helpers import (
     ESSAY,
     TOPIC,
     card_digest_for,
+    mark_stage7_edited,
     marker_pack,
     marker_source,
     open_sequence,
@@ -154,8 +155,9 @@ def test_word_keeps_ordinary_english_and_drops_builder_labels(workspace):
     )
     essay_pack_validate(seq, payload, "preview")
     essay_pack_validate(seq, payload, "save")
-    essay_pack_render_word(seq, payload, "preview")
-    written = essay_pack_render_word(seq, payload, "save")
+    mark_stage7_edited(seq)
+    essay_pack_render_word(seq, payload, "preview", stage="7")
+    written = essay_pack_render_word(seq, payload, "save", stage="7")
     assert written["wrote"] is True
     path = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / f"{seq}.docx"
     xml = zipfile.ZipFile(path).read("word/document.xml").decode("utf-8")

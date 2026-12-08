@@ -18,6 +18,7 @@ from helpers import (
     open_sequence,
     pack,
     plant_review_word_hash,
+    plant_stage6_pass,
     write_upload,
 )
 from helpers import (
@@ -430,8 +431,9 @@ def test_build_covered_cursor_and_build_share_write_docx(workspace, monkeypatch)
     )
     essay_pack_validate(seq, body, "preview")
     essay_pack_validate(seq, body, "save")
-    essay_pack_render_word(seq, body, "preview")
-    written = essay_pack_render_word(seq, body, "save")
+    plant_stage6_pass(seq)
+    essay_pack_render_word(seq, body, "preview", stage="6")
+    written = essay_pack_render_word(seq, body, "save", stage="6")
     assert written["wrote"] is True, written
     seq_path = work_dir(seq) / "output" / f"{seq}.docx"
     assert seen == [seq_path]

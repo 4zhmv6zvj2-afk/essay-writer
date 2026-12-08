@@ -14,16 +14,21 @@ from docx import Document
 from helpers import (
     ESSAY,
     card_digest_for,
+    marker_pack,
     open_sequence,
     pack,
     plant_reviewed_word,
     report_sections,
     write_upload,
 )
+from helpers import (
+    TOPIC as CORRIDOR_TOPIC,
+)
 
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research import essay_research_summary
+from essay_writer.state import load_state
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word, word_manifest
 
@@ -158,6 +163,67 @@ def test_stage7_and_stage9_use_the_same_door(workspace, monkeypatch):
     assert preview9["ok"] is False
     assert preview9["refused"] == "stage"
     assert preview9["wrote"] is False
+
+
+def test_omitted_stage_is_refused_and_writes_nothing(workspace):
+    """Omitting stage returns the stage refusal, writes no Word file, and stores no pack."""
+    folder = essay_dir(MODULE)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "brief.md").write_text(
+        f"Genre: report\nQuestion: {CORRIDOR_TOPIC}\n",
+        encoding="utf-8",
+    )
+    write_upload(workspace, MODULE)
+    seq = open_sequence(MODULE)
+    body = marker_pack(MODULE)
+    assert essay_research_summary(seq, CORRIDOR_TOPIC, "preview", body["sources"])["ok"] is True
+    assert (
+        essay_research_summary(
+            seq,
+            CORRIDOR_TOPIC,
+            "save",
+            body["sources"],
+            previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        )["stored"]
+        is True
+    )
+    assert essay_pack_validate(seq, body, "preview")["passed"] is True
+    assert essay_pack_validate(seq, body, "save")["recorded_pass"] is True
+
+    target = work_dir(seq) / "output" / f"{seq}.docx"
+    assert not target.exists()
+    assert load_state(seq).get("saved_pack") is None
+
+    refused9_preview = essay_pack_render_word(seq, body, "preview", stage="9")
+    preview = essay_pack_render_word(seq, body, "preview")
+    assert preview["ok"] is False
+    assert preview["refused"] == "stage"
+    assert preview["wrote"] is False
+    assert preview["stored"] is False
+    assert preview["reason"] == refused9_preview["reason"]
+    assert preview["next"] == refused9_preview["next"]
+
+    saved = essay_pack_render_word(seq, body, "save")
+    assert saved["ok"] is False
+    assert saved["refused"] == "stage"
+    assert saved["wrote"] is False
+    assert saved["stored"] is False
+    assert not target.exists()
+    assert load_state(seq).get("saved_pack") is None
+
+    refused9_save = essay_pack_render_word(seq, body, "save", stage="9")
+    assert refused9_save["ok"] is False
+    assert refused9_save["refused"] == "stage"
+    assert refused9_save["wrote"] is False
+
+    preview6 = essay_pack_render_word(seq, body, "preview", stage="6")
+    assert preview6["wrote"] is False
+    blocked6 = essay_pack_render_word(seq, body, "save", stage="6")
+    assert blocked6["ok"] is False
+    assert blocked6["refused"] == "eqr"
+    assert blocked6["wrote"] is False
+    assert not target.exists()
+    assert load_state(seq).get("saved_pack") is None
 
 
 def test_ac3_body_only_pack_keeps_house_cover_and_refs(workspace, monkeypatch, tmp_path):

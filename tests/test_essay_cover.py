@@ -17,6 +17,7 @@ import pytest
 from docx import Document
 from helpers import (
     card_digest_for,
+    mark_stage7_edited,
     marker_pack,
     marker_source,
     open_sequence,
@@ -329,11 +330,12 @@ def test_the_conclusion_stays_on_the_pack_and_in_chat(case_id, workspace):
     noted = marker_pack()
     essay_pack_validate(seq, noted, "preview")
     essay_pack_validate(seq, noted, "save")
-    preview = essay_pack_render_word(seq, noted, "preview")
+    mark_stage7_edited(seq)
+    preview = essay_pack_render_word(seq, noted, "preview", stage="7")
     assert preview["wrote"] is False
     assert COVER_NOTED not in preview["cover"]
     assert COVER_OPEN not in preview["cover"]
-    written = essay_pack_render_word(seq, noted, "save")
+    written = essay_pack_render_word(seq, noted, "save", stage="7")
     assert written["wrote"] is True
     assert noted["conclusion"] == "noted"
     assert COVER_NOTED not in written["cover"]
@@ -349,10 +351,10 @@ def test_the_conclusion_stays_on_the_pack_and_in_chat(case_id, workspace):
     opened = pack(conclusion="open")
     essay_pack_validate(seq, opened, "preview")
     essay_pack_validate(seq, opened, "save")
-    open_preview = essay_pack_render_word(seq, opened, "preview")
+    open_preview = essay_pack_render_word(seq, opened, "preview", stage="7")
     assert open_preview["wrote"] is False
     assert COVER_OPEN not in open_preview["cover"]
-    open_written = essay_pack_render_word(seq, opened, "save")
+    open_written = essay_pack_render_word(seq, opened, "save", stage="7")
     assert open_written["wrote"] is True, open_written
     assert opened["conclusion"] == "open"
     assert COVER_OPEN not in open_written["cover"]

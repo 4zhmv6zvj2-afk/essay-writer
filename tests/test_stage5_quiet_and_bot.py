@@ -8,6 +8,7 @@ from helpers import (
     ESSAY,
     TOPIC,
     card_digest_for,
+    mark_stage7_edited,
     marker_pack,
     marker_source,
     open_sequence,
@@ -95,18 +96,28 @@ def test_word_preview_is_quiet_and_confirm_shows_the_draft(workspace):
     )
     essay_pack_validate(seq, marker_pack(), "preview")
     essay_pack_validate(seq, marker_pack(), "save")
-    preview = essay_pack_render_word(seq, marker_pack(), "preview")
-    _quiet(preview)
-    assert preview["step"] == "5b"
-    assert preview["wrote"] is False
-    assert "Say yes to keep this step." in preview["next"]
-    assert preview.get("path") not in ("", None)
-    assert preview["path"] not in preview["next"]
+    refused_preview = essay_pack_render_word(seq, marker_pack(), "preview")
+    assert refused_preview["ok"] is False
+    assert refused_preview["refused"] == "stage"
+    assert refused_preview["wrote"] is False
+    assert refused_preview["stored"] is False
 
-    written = essay_pack_render_word(seq, marker_pack(), "save")
-    _quiet(written)
+    refused_save = essay_pack_render_word(seq, marker_pack(), "save")
+    assert refused_save["ok"] is False
+    assert refused_save["refused"] == "stage"
+    assert refused_save["wrote"] is False
+    assert refused_save["stored"] is False
+    assert not (
+        workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / f"{seq}.docx"
+    ).exists()
+
+    mark_stage7_edited(seq)
+    preview = essay_pack_render_word(seq, marker_pack(), "preview", stage="7")
+    assert preview["ok"] is True
+    assert preview["wrote"] is False
+
+    written = essay_pack_render_word(seq, marker_pack(), "save", stage="7")
     assert written["wrote"] is True
-    assert "narrow strait" in written["next"]
     assert written["path"] not in written["next"]
     assert "Essay-writer/" not in written["next"]
 

@@ -304,6 +304,31 @@ def plant_saved_draft(seq: str, look: str) -> None:
     )
 
 
+def plant_stage6_pass(
+    seq: str,
+    look: str = "This is a report. How do chokepoints constrain the corridor?",
+) -> None:
+    """Record a stage 6 independent review pass on a saved draft."""
+    from essay_writer.review import essay_review
+
+    plant_saved_draft(seq, look)
+    draft = essay_review(seq, "6", "PASS", "preview", constitution=look)
+    if draft.get("ok") is not True:
+        raise AssertionError(draft)
+    stored = essay_review(seq, "6", "PASS", "save", constitution=look)
+    if stored.get("stored") is not True:
+        raise AssertionError(stored)
+
+
+def mark_stage7_edited(seq: str) -> None:
+    """Mark stage 7 as edited so stage 7 Word calls meet the stage 7 check."""
+    from essay_writer.stage7 import load_stage7, save_stage7
+
+    record = load_stage7(seq)
+    record["edited"] = True
+    save_stage7(seq, record)
+
+
 def open_sequence(module=None) -> str:
     """Preview and save sequence 1 (or the next id) and return its sequence id."""
     from essay_writer.projects import essay_sequence_new
