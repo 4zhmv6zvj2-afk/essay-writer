@@ -80,7 +80,8 @@ def test_word_plain_citations_plain_prose_and_convert_old_draft(tmp_path: Path):
     sample = tmp_path / "draft.md"
     sample.write_text("Smith (2020) argued.\n", encoding="utf-8")
     report = citation_report.render(sample)
-    assert "sightings\tnone" in report
+    assert "sighting\t(2020)" in report
+    assert "sightings\tnone" not in report
 
 
 def test_exact_short_form_matching_and_readme_citation_policy():

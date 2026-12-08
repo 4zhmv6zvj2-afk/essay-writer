@@ -1,86 +1,86 @@
 file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T180330Z-stage-save-4b/reviews/doi-10.1007-s10479-020-03640-6.md
 opened	yes
-sightings	none
+sighting	(Ivanov, 2020)
 
 file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T180330Z-stage-save-4b/reviews/doi-10.1007-s11573-022-01117-5.md
 opened	yes
-sightings	none
+sighting	(Siems, Seuring and Schilling, 2022)
 
 file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T180330Z-stage-save-4b/reviews/doi-10.1007-s12063-026-00596-x.md
 opened	yes
-sightings	none
+sighting	(Ruiz-Benítez and López, 2026)
 
 file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T180330Z-stage-save-4b/reviews/doi-10.1371-journal.pone.0147502.md
 opened	yes
-sightings	none
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
 
 file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T180330Z-stage-save-4b/reviews/doi-10.3390-su11041137.md
 opened	yes
-sightings	none
+sighting	(Saeed and Kersten, 2019)
 
 file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T180330Z-stage-save-4b/reviews/doi-10.3390-su14020818.md
 opened	yes
-sightings	none
+sighting	(Mukhsin and Suryanto, 2022)
 
 file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T180330Z-stage-save-4b/reviews/doi-10.55094-hoec.1.1.05.md
 opened	yes
-sightings	none
+sighting	(Karcıoğlu and Öztürk, 2022)
 
 file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T183404Z-stage-save-5/reviews/doi-10.1007-s10479-020-03640-6.md
 opened	yes
-sightings	none
+sighting	(Ivanov, 2020)
 
 file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T183404Z-stage-save-5/reviews/doi-10.1007-s11573-022-01117-5.md
 opened	yes
-sightings	none
+sighting	(Siems, Seuring and Schilling, 2022)
 
 file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T183404Z-stage-save-5/reviews/doi-10.1007-s12063-026-00596-x.md
 opened	yes
-sightings	none
+sighting	(Ruiz-Benítez and López, 2026)
 
 file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T183404Z-stage-save-5/reviews/doi-10.1371-journal.pone.0147502.md
 opened	yes
-sightings	none
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
 
 file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T183404Z-stage-save-5/reviews/doi-10.3390-su11041137.md
 opened	yes
-sightings	none
+sighting	(Saeed and Kersten, 2019)
 
 file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T183404Z-stage-save-5/reviews/doi-10.3390-su14020818.md
 opened	yes
-sightings	none
+sighting	(Mukhsin and Suryanto, 2022)
 
 file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T183404Z-stage-save-5/reviews/doi-10.55094-hoec.1.1.05.md
 opened	yes
-sightings	none
+sighting	(Karcıoğlu and Öztürk, 2022)
 
 file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T184415Z-stage-save-6/reviews/doi-10.1007-s10479-020-03640-6.md
 opened	yes
-sightings	none
+sighting	(Ivanov, 2020)
 
 file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T184415Z-stage-save-6/reviews/doi-10.1007-s11573-022-01117-5.md
 opened	yes
-sightings	none
+sighting	(Siems, Seuring and Schilling, 2022)
 
 file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T184415Z-stage-save-6/reviews/doi-10.1007-s12063-026-00596-x.md
 opened	yes
-sightings	none
+sighting	(Ruiz-Benítez and López, 2026)
 
 file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T184415Z-stage-save-6/reviews/doi-10.1371-journal.pone.0147502.md
 opened	yes
-sightings	none
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
 
 file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T184415Z-stage-save-6/reviews/doi-10.3390-su11041137.md
 opened	yes
-sightings	none
+sighting	(Saeed and Kersten, 2019)
 
 file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T184415Z-stage-save-6/reviews/doi-10.3390-su14020818.md
 opened	yes
-sightings	none
+sighting	(Mukhsin and Suryanto, 2022)
 
 file	Essay-writer/SYN6004AA/backups/SYN6004AA-1/20261201T184415Z-stage-save-6/reviews/doi-10.55094-hoec.1.1.05.md
 opened	yes
-sightings	none
+sighting	(Karcıoğlu and Öztürk, 2022)
 
 file	Essay-writer/SYN6004AA/brief.md
 opened	yes
@@ -110,7 +110,21 @@ fingerprint-match	no
 
 file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1007-s10479-020-03640-6-2.docx
 opened	yes
-sightings	none
+sighting	(Ivanov, 2020)
+sighting	(Saeed and Kersten, 2019)
+sighting	(2019)
+sighting	(Siems, Seuring and Schilling, 2022)
+sighting	(2022)
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
+sighting	(2016)
+sighting	(Mukhsin and Suryanto, 2022)
+sighting	(2022)
+sighting	(Karcıoğlu and ÖZTÜRK, 2022)
+sighting	(2022)
+sighting	(Dmitry Ivanov, 2020)
+sighting	(2020)
+sighting	(Ruiz‐Benítez and López, 2026)
+sighting	(2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
 citation-without-entry	none
@@ -121,7 +135,21 @@ fingerprint-match	no
 
 file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1007-s10479-020-03640-6.docx
 opened	yes
-sightings	none
+sighting	(Ivanov, 2020)
+sighting	(Saeed and Kersten, 2019)
+sighting	(2019)
+sighting	(Siems, Seuring and Schilling, 2022)
+sighting	(2022)
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
+sighting	(2016)
+sighting	(Mukhsin and Suryanto, 2022)
+sighting	(2022)
+sighting	(Karcıoğlu and ÖZTÜRK, 2022)
+sighting	(2022)
+sighting	(Dmitry Ivanov, 2020)
+sighting	(2020)
+sighting	(Ruiz‐Benítez and López, 2026)
+sighting	(2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
 citation-without-entry	none
@@ -132,11 +160,25 @@ fingerprint-match	no
 
 file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1007-s10479-020-03640-6.md
 opened	yes
-sightings	none
+sighting	(Ivanov, 2020)
 
 file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1007-s11573-022-01117-5-2.docx
 opened	yes
-sightings	none
+sighting	(Siems, Seuring and Schilling, 2022)
+sighting	(Saeed and Kersten, 2019)
+sighting	(2019)
+sighting	(Siems, Seuring and Schilling, 2022)
+sighting	(2022)
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
+sighting	(2016)
+sighting	(Mukhsin and Suryanto, 2022)
+sighting	(2022)
+sighting	(Karcıoğlu and ÖZTÜRK, 2022)
+sighting	(2022)
+sighting	(Dmitry Ivanov, 2020)
+sighting	(2020)
+sighting	(Ruiz‐Benítez and López, 2026)
+sighting	(2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
 citation-without-entry	none
@@ -147,7 +189,21 @@ fingerprint-match	no
 
 file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1007-s11573-022-01117-5.docx
 opened	yes
-sightings	none
+sighting	(Siems, Seuring and Schilling, 2022)
+sighting	(Saeed and Kersten, 2019)
+sighting	(2019)
+sighting	(Siems, Seuring and Schilling, 2022)
+sighting	(2022)
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
+sighting	(2016)
+sighting	(Mukhsin and Suryanto, 2022)
+sighting	(2022)
+sighting	(Karcıoğlu and ÖZTÜRK, 2022)
+sighting	(2022)
+sighting	(Dmitry Ivanov, 2020)
+sighting	(2020)
+sighting	(Ruiz‐Benítez and López, 2026)
+sighting	(2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
 citation-without-entry	none
@@ -158,11 +214,25 @@ fingerprint-match	no
 
 file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1007-s11573-022-01117-5.md
 opened	yes
-sightings	none
+sighting	(Siems, Seuring and Schilling, 2022)
 
 file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1007-s12063-026-00596-x-2.docx
 opened	yes
-sightings	none
+sighting	(Ruiz-Benítez and López, 2026)
+sighting	(Saeed and Kersten, 2019)
+sighting	(2019)
+sighting	(Siems, Seuring and Schilling, 2022)
+sighting	(2022)
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
+sighting	(2016)
+sighting	(Mukhsin and Suryanto, 2022)
+sighting	(2022)
+sighting	(Karcıoğlu and ÖZTÜRK, 2022)
+sighting	(2022)
+sighting	(Dmitry Ivanov, 2020)
+sighting	(2020)
+sighting	(Ruiz‐Benítez and López, 2026)
+sighting	(2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
 citation-without-entry	none
@@ -173,7 +243,21 @@ fingerprint-match	no
 
 file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1007-s12063-026-00596-x.docx
 opened	yes
-sightings	none
+sighting	(Ruiz-Benítez and López, 2026)
+sighting	(Saeed and Kersten, 2019)
+sighting	(2019)
+sighting	(Siems, Seuring and Schilling, 2022)
+sighting	(2022)
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
+sighting	(2016)
+sighting	(Mukhsin and Suryanto, 2022)
+sighting	(2022)
+sighting	(Karcıoğlu and ÖZTÜRK, 2022)
+sighting	(2022)
+sighting	(Dmitry Ivanov, 2020)
+sighting	(2020)
+sighting	(Ruiz‐Benítez and López, 2026)
+sighting	(2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
 citation-without-entry	none
@@ -184,11 +268,25 @@ fingerprint-match	no
 
 file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1007-s12063-026-00596-x.md
 opened	yes
-sightings	none
+sighting	(Ruiz-Benítez and López, 2026)
 
 file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1371-journal.pone.0147502-2.docx
 opened	yes
-sightings	none
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
+sighting	(Saeed and Kersten, 2019)
+sighting	(2019)
+sighting	(Siems, Seuring and Schilling, 2022)
+sighting	(2022)
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
+sighting	(2016)
+sighting	(Mukhsin and Suryanto, 2022)
+sighting	(2022)
+sighting	(Karcıoğlu and ÖZTÜRK, 2022)
+sighting	(2022)
+sighting	(Dmitry Ivanov, 2020)
+sighting	(2020)
+sighting	(Ruiz‐Benítez and López, 2026)
+sighting	(2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
 citation-without-entry	none
@@ -199,7 +297,21 @@ fingerprint-match	no
 
 file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1371-journal.pone.0147502.docx
 opened	yes
-sightings	none
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
+sighting	(Saeed and Kersten, 2019)
+sighting	(2019)
+sighting	(Siems, Seuring and Schilling, 2022)
+sighting	(2022)
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
+sighting	(2016)
+sighting	(Mukhsin and Suryanto, 2022)
+sighting	(2022)
+sighting	(Karcıoğlu and ÖZTÜRK, 2022)
+sighting	(2022)
+sighting	(Dmitry Ivanov, 2020)
+sighting	(2020)
+sighting	(Ruiz‐Benítez and López, 2026)
+sighting	(2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
 citation-without-entry	none
@@ -210,11 +322,25 @@ fingerprint-match	no
 
 file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.1371-journal.pone.0147502.md
 opened	yes
-sightings	none
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
 
 file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.3390-su11041137-2.docx
 opened	yes
-sightings	none
+sighting	(Saeed and Kersten, 2019)
+sighting	(Saeed and Kersten, 2019)
+sighting	(2019)
+sighting	(Siems, Seuring and Schilling, 2022)
+sighting	(2022)
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
+sighting	(2016)
+sighting	(Mukhsin and Suryanto, 2022)
+sighting	(2022)
+sighting	(Karcıoğlu and ÖZTÜRK, 2022)
+sighting	(2022)
+sighting	(Dmitry Ivanov, 2020)
+sighting	(2020)
+sighting	(Ruiz‐Benítez and López, 2026)
+sighting	(2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
 citation-without-entry	none
@@ -225,7 +351,21 @@ fingerprint-match	no
 
 file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.3390-su11041137.docx
 opened	yes
-sightings	none
+sighting	(Saeed and Kersten, 2019)
+sighting	(Saeed and Kersten, 2019)
+sighting	(2019)
+sighting	(Siems, Seuring and Schilling, 2022)
+sighting	(2022)
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
+sighting	(2016)
+sighting	(Mukhsin and Suryanto, 2022)
+sighting	(2022)
+sighting	(Karcıoğlu and ÖZTÜRK, 2022)
+sighting	(2022)
+sighting	(Dmitry Ivanov, 2020)
+sighting	(2020)
+sighting	(Ruiz‐Benítez and López, 2026)
+sighting	(2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
 citation-without-entry	none
@@ -236,11 +376,25 @@ fingerprint-match	no
 
 file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.3390-su11041137.md
 opened	yes
-sightings	none
+sighting	(Saeed and Kersten, 2019)
 
 file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.3390-su14020818-2.docx
 opened	yes
-sightings	none
+sighting	(Mukhsin and Suryanto, 2022)
+sighting	(Saeed and Kersten, 2019)
+sighting	(2019)
+sighting	(Siems, Seuring and Schilling, 2022)
+sighting	(2022)
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
+sighting	(2016)
+sighting	(Mukhsin and Suryanto, 2022)
+sighting	(2022)
+sighting	(Karcıoğlu and ÖZTÜRK, 2022)
+sighting	(2022)
+sighting	(Dmitry Ivanov, 2020)
+sighting	(2020)
+sighting	(Ruiz‐Benítez and López, 2026)
+sighting	(2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
 citation-without-entry	none
@@ -251,7 +405,21 @@ fingerprint-match	no
 
 file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.3390-su14020818.docx
 opened	yes
-sightings	none
+sighting	(Mukhsin and Suryanto, 2022)
+sighting	(Saeed and Kersten, 2019)
+sighting	(2019)
+sighting	(Siems, Seuring and Schilling, 2022)
+sighting	(2022)
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
+sighting	(2016)
+sighting	(Mukhsin and Suryanto, 2022)
+sighting	(2022)
+sighting	(Karcıoğlu and ÖZTÜRK, 2022)
+sighting	(2022)
+sighting	(Dmitry Ivanov, 2020)
+sighting	(2020)
+sighting	(Ruiz‐Benítez and López, 2026)
+sighting	(2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
 citation-without-entry	none
@@ -262,11 +430,25 @@ fingerprint-match	no
 
 file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.3390-su14020818.md
 opened	yes
-sightings	none
+sighting	(Mukhsin and Suryanto, 2022)
 
 file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.55094-hoec.1.1.05-2.docx
 opened	yes
-sightings	none
+sighting	(Karcıoğlu and Öztürk, 2022)
+sighting	(Saeed and Kersten, 2019)
+sighting	(2019)
+sighting	(Siems, Seuring and Schilling, 2022)
+sighting	(2022)
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
+sighting	(2016)
+sighting	(Mukhsin and Suryanto, 2022)
+sighting	(2022)
+sighting	(Karcıoğlu and ÖZTÜRK, 2022)
+sighting	(2022)
+sighting	(Dmitry Ivanov, 2020)
+sighting	(2020)
+sighting	(Ruiz‐Benítez and López, 2026)
+sighting	(2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
 citation-without-entry	none
@@ -277,7 +459,21 @@ fingerprint-match	no
 
 file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.55094-hoec.1.1.05.docx
 opened	yes
-sightings	none
+sighting	(Karcıoğlu and Öztürk, 2022)
+sighting	(Saeed and Kersten, 2019)
+sighting	(2019)
+sighting	(Siems, Seuring and Schilling, 2022)
+sighting	(2022)
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
+sighting	(2016)
+sighting	(Mukhsin and Suryanto, 2022)
+sighting	(2022)
+sighting	(Karcıoğlu and ÖZTÜRK, 2022)
+sighting	(2022)
+sighting	(Dmitry Ivanov, 2020)
+sighting	(2020)
+sighting	(Ruiz‐Benítez and López, 2026)
+sighting	(2026)
 references-alphabetical	absent
 same-author-same-year-lacks-letter	absent
 citation-without-entry	none
@@ -288,11 +484,110 @@ fingerprint-match	no
 
 file	Essay-writer/SYN6004AA/versions/1/output/reviews/doi-10.55094-hoec.1.1.05.md
 opened	yes
-sightings	none
+sighting	(Karcıoğlu and Öztürk, 2022)
 
 file	Essay-writer/SYN6004AA/versions/1/search-results.md
 opened	yes
-sightings	none
+sighting	(2015)
+sighting	(2016)
+sighting	(2019)
+sighting	(2022)
+sighting	(2021)
+sighting	(2024)
+sighting	(2017)
+sighting	(2024)
+sighting	(2005)
+sighting	(2023)
+sighting	(2020)
+sighting	(2009)
+sighting	(2021)
+sighting	(2011)
+sighting	(2018)
+sighting	(2020)
+sighting	(2008)
+sighting	(2014)
+sighting	(2020)
+sighting	(2020)
+sighting	(2019)
+sighting	(2025)
+sighting	(2023)
+sighting	(2021)
+sighting	(2025)
+sighting	(2020)
+sighting	(2008)
+sighting	(2016)
+sighting	(2022)
+sighting	(2018)
+sighting	(2008)
+sighting	(2017)
+sighting	(2014)
+sighting	(2012)
+sighting	(2026)
+sighting	(2024)
+sighting	(2019)
+sighting	(2023)
+sighting	(2025)
+sighting	(2023)
+sighting	(2025)
+sighting	(2024)
+sighting	(2025)
+sighting	(2024)
+sighting	(2010)
+sighting	(2024)
+sighting	(2023)
+sighting	(2022)
+sighting	(2019)
+sighting	(2026)
+sighting	(2026)
+sighting	(2019)
+sighting	(2026)
+sighting	(2026)
+sighting	(2021)
+sighting	(2023)
+sighting	(2022)
+sighting	(2018)
+sighting	(2007)
+sighting	(2010)
+sighting	(2025)
+sighting	(2023)
+sighting	(2019)
+sighting	(2020)
+sighting	(2015)
+sighting	(2011)
+sighting	(2017)
+sighting	(2025)
+sighting	(2015)
+sighting	(2021)
+sighting	(2014)
+sighting	(2002)
+sighting	(2003)
+sighting	(2021)
+sighting	(2019)
+sighting	(2005)
+sighting	(2013)
+sighting	(2008)
+sighting	(2021)
+sighting	(2009)
+sighting	(2020)
+sighting	(2021)
+sighting	(2020)
+sighting	(2026)
+sighting	(2014)
+sighting	(2022)
+sighting	(2020)
+sighting	(2024)
+sighting	(2021)
+sighting	(2022)
+sighting	(2023)
+sighting	(2022)
+sighting	(2025)
+sighting	(2025)
+sighting	(2022)
+sighting	(2020)
+sighting	(2021)
+sighting	(2020)
+sighting	(2025)
+sighting	(2023)
 
 file	Essay-writer/SYN6004AA/versions/1/tracking/1.md
 opened	yes
@@ -308,19 +603,121 @@ sightings	none
 
 file	Essay-writer/SYN6004AA/versions/1/tracking/4a.md
 opened	yes
-sightings	none
+sighting	(2019)
+sighting	(2022)
+sighting	(2016)
+sighting	(2022)
+sighting	(2022)
+sighting	(2020)
+sighting	(2026)
 
 file	Essay-writer/SYN6004AA/versions/1/tracking/4b.md
 opened	yes
-sightings	none
+sighting	(Smith, 2020)
+sighting	(2019)
+sighting	(2022)
+sighting	(2016)
+sighting	(2022)
+sighting	(2022)
+sighting	(2020)
+sighting	(2026)
+sighting	(2019)
+sighting	(2022)
+sighting	(Saeed and Kersten, 2019)
+sighting	(2019)
+sighting	(Siems, Seuring and Schilling, 2022)
+sighting	(2022)
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
+sighting	(2016)
+sighting	(Mukhsin and Suryanto, 2022)
+sighting	(2022)
+sighting	(Karcıoğlu and Öztürk, 2022)
+sighting	(2022)
+sighting	(Ivanov, 2020)
+sighting	(2020)
+sighting	(Ruiz-Benítez and López, 2026)
+sighting	(2026)
 
 file	Essay-writer/SYN6004AA/versions/1/tracking/5.md
 opened	yes
-sightings	none
+sighting	(2016)
+sighting	(2020)
+sighting	(2026)
+sighting	(2022)
+sighting	(2019)
+sighting	(2022)
+sighting	(2016)
+sighting	(2022)
+sighting	(2020)
+sighting	(2026)
+sighting	(2019)
+sighting	(Saeed and Kersten, 2019)
+sighting	(Saeed and Kersten, 2019)
+sighting	(2022)
+sighting	(Siems, Seuring and Schilling, 2022)
+sighting	(Siems, Seuring and Schilling, 2022)
+sighting	(2016)
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
+sighting	(2026)
+sighting	(2022)
+sighting	(2016)
+sighting	(2026)
+sighting	(2022)
+sighting	(2022)
+sighting	(2026)
+sighting	(2020)
+sighting	(2022)
+sighting	(Mukhsin and Suryanto, 2022)
+sighting	(2022)
+sighting	(2022)
+sighting	(2016)
+sighting	(2026)
+sighting	(2020)
+sighting	(2026)
+sighting	(2022)
+sighting	(Dmitry Ivanov, 2020)
+sighting	(Ruiz-Benítez and López, 2026)
+sighting	(Karcıoğlu and Öztürk, 2022)
+sighting	(Saeed and Kersten, 2019)
+sighting	(Siems, Seuring and Schilling, 2022)
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
+sighting	(Ruiz-Benítez and López, 2026)
+sighting	(Karcıoğlu and Öztürk, 2022)
+sighting	(Mukhsin and Suryanto, 2022)
+sighting	(2019)
+sighting	(2022)
+sighting	(2016)
+sighting	(2022)
+sighting	(2022)
+sighting	(2020)
+sighting	(2026)
 
 file	Essay-writer/SYN6004AA/versions/1/tracking/6.md
 opened	yes
-sightings	none
+sighting	(2019)
+sighting	(2022)
+sighting	(2016)
+sighting	(2022)
+sighting	(2022)
+sighting	(2020)
+sighting	(2026)
+sighting	(2019)
+sighting	(2022)
+sighting	(Saeed and Kersten, 2019)
+sighting	(2019)
+sighting	(Siems, Seuring and Schilling, 2022)
+sighting	(2022)
+sighting	(Türkay, Saraçoğlu and Arslan, 2016)
+sighting	(2016)
+sighting	(Mukhsin and Suryanto, 2022)
+sighting	(2022)
+sighting	(Karcıoğlu and Öztürk, 2022)
+sighting	(2022)
+sighting	(Dmitry Ivanov, 2020)
+sighting	(2020)
+sighting	(Ruiz-Benítez and López, 2026)
+sighting	(2026)
 
 file	Essay-writer/SYN6004AA/versions/1/tracking/7.md
 opened	yes
@@ -340,292 +737,300 @@ sightings	none
 
 file	uploads/SYN6004AA/abstract-10-1002-bse-2389.md
 opened	yes
-sightings	none
+sighting	(2019)
 
 file	uploads/SYN6004AA/abstract-10-1002-bse-2776.md
 opened	yes
-sightings	none
+sighting	(2021)
 
 file	uploads/SYN6004AA/abstract-10-1002-bse-3606.md
 opened	yes
-sightings	none
+sighting	(2023)
 
 file	uploads/SYN6004AA/abstract-10-1002-bse-3788.md
 opened	yes
-sightings	none
+sighting	(2024)
 
 file	uploads/SYN6004AA/abstract-10-1002-bse-70794.md
 opened	yes
-sightings	none
+sighting	(2026)
 
 file	uploads/SYN6004AA/abstract-10-1002-csr-207.md
 opened	yes
-sightings	none
+sighting	(2010)
 
 file	uploads/SYN6004AA/abstract-10-1002-smj-2189.md
 opened	yes
-sightings	none
+sighting	(2013)
 
 file	uploads/SYN6004AA/abstract-10-1002-smj-2422.md
 opened	yes
-sightings	none
+sighting	(2015)
 
 file	uploads/SYN6004AA/abstract-10-1002-smj-3265.md
 opened	yes
-sightings	none
+sighting	(2021)
 
 file	uploads/SYN6004AA/abstract-10-1007-s11356-022-22483-1.md
 opened	yes
-sightings	none
+sighting	(2022)
 
 file	uploads/SYN6004AA/abstract-10-1016-j-actpsy-2026-107894.md
 opened	yes
-sightings	none
+sighting	(2026)
 
 file	uploads/SYN6004AA/abstract-10-1016-j-ijresmar-2004-05-002.md
 opened	yes
-sightings	none
+sighting	(2005)
 
 file	uploads/SYN6004AA/abstract-10-1016-j-jbusres-2020-07-042.md
 opened	yes
-sightings	none
+sighting	(2020)
 
 file	uploads/SYN6004AA/abstract-10-1016-j-jclepro-2008-04-020.md
 opened	yes
-sightings	none
+sighting	(2008)
 
 file	uploads/SYN6004AA/abstract-10-1016-j-jclepro-2017-05-026.md
 opened	yes
-sightings	none
+sighting	(2017)
 
 file	uploads/SYN6004AA/abstract-10-1016-j-jclepro-2018-10-033.md
 opened	yes
-sightings	none
+sighting	(2018)
 
 file	uploads/SYN6004AA/abstract-10-1016-j-jclepro-2020-123357.md
 opened	yes
-sightings	none
+sighting	(2020)
+sighting	(2004–2019)
 
 file	uploads/SYN6004AA/abstract-10-1016-j-lrp-2021-102180.md
 opened	yes
-sightings	none
+sighting	(2021)
 
 file	uploads/SYN6004AA/abstract-10-1016-j-pursup-2023-100821.md
 opened	yes
-sightings	none
+sighting	(2023)
 
 file	uploads/SYN6004AA/abstract-10-1016-j-spc-2021-04-017.md
 opened	yes
-sightings	none
+sighting	(2021)
 
 file	uploads/SYN6004AA/abstract-10-1016-j-spc-2023-04-015.md
 opened	yes
-sightings	none
+sighting	(2023)
 
 file	uploads/SYN6004AA/abstract-10-1016-j-tre-2020-101923.md
 opened	yes
-sightings	none
+sighting	(2020)
 
 file	uploads/SYN6004AA/abstract-10-1017-s0022109024000942.md
 opened	yes
-sightings	none
+sighting	(2025)
 
 file	uploads/SYN6004AA/abstract-10-1037-a0035408.md
 opened	yes
-sightings	none
+sighting	(2014)
 
 file	uploads/SYN6004AA/abstract-10-1080-09537287-2020-1796138.md
 opened	yes
-sightings	none
+sighting	(2020)
 
 file	uploads/SYN6004AA/abstract-10-1080-0965254x-2011-581386.md
 opened	yes
-sightings	none
+sighting	(2011)
 
 file	uploads/SYN6004AA/abstract-10-1093-icc-dtz061.md
 opened	yes
-sightings	none
+sighting	(2019)
 
 file	uploads/SYN6004AA/abstract-10-1108-09600030710840859.md
 opened	yes
-sightings	none
+sighting	(2007)
 
 file	uploads/SYN6004AA/abstract-10-1108-09600030810882816.md
 opened	yes
-sightings	none
+sighting	(2008)
 
 file	uploads/SYN6004AA/abstract-10-1108-10878570310483960.md
 opened	yes
-sightings	none
+sighting	(2003)
 
 file	uploads/SYN6004AA/abstract-10-1108-10878570911001444.md
 opened	yes
-sightings	none
+sighting	(2009)
 
 file	uploads/SYN6004AA/abstract-10-1108-13598541211258573.md
 opened	yes
-sightings	none
+sighting	(2012)
 
 file	uploads/SYN6004AA/abstract-10-1108-ijlm-02-2024-0078.md
 opened	yes
-sightings	none
+sighting	(2025)
 
 file	uploads/SYN6004AA/abstract-10-1108-ijlm-07-2023-603.md
 opened	yes
-sightings	none
+sighting	(2023)
+sighting	(Ivanov, 2020)
+sighting	(Sarkis et al., 2020)
+sighting	(2020)
+sighting	(Majumdar et al., 2020)
+sighting	(Kholaif et al., 2022)
+sighting	(Kumar et al., 2021)
 
 file	uploads/SYN6004AA/abstract-10-1108-ijopm-08-2020-0568.md
 opened	yes
-sightings	none
+sighting	(2020)
 
 file	uploads/SYN6004AA/abstract-10-1108-ijopm-12-2021-0759.md
 opened	yes
-sightings	none
+sighting	(2022)
 
 file	uploads/SYN6004AA/abstract-10-1108-md-02-2024-0324.md
 opened	yes
-sightings	none
+sighting	(2025)
 
 file	uploads/SYN6004AA/abstract-10-1108-scm-02-2015-0046.md
 opened	yes
-sightings	none
+sighting	(2015)
 
 file	uploads/SYN6004AA/abstract-10-1108-scm-12-2013-0432.md
 opened	yes
-sightings	none
+sighting	(2014)
 
 file	uploads/SYN6004AA/abstract-10-1111-j-1745-493x-2010-03189-x.md
 opened	yes
-sightings	none
+sighting	(2010)
 
 file	uploads/SYN6004AA/abstract-10-1111-jbl-12332.md
 opened	yes
-sightings	none
+sighting	(2023)
 
 file	uploads/SYN6004AA/abstract-10-1111-jpim-12692.md
 opened	yes
-sightings	none
+sighting	(2023)
 
 file	uploads/SYN6004AA/abstract-10-1111-jscm-12337.md
 opened	yes
-sightings	none
+sighting	(2025)
 
 file	uploads/SYN6004AA/abstract-10-13106-jafeb-2020-vol7-no12-397.md
 opened	yes
-sightings	none
+sighting	(2020)
 
 file	uploads/SYN6004AA/abstract-10-15208-beh-2011-4.md
 opened	yes
-sightings	none
+sighting	(2011)
 
 file	uploads/SYN6004AA/abstract-10-21511-ppm-24-3--2026-44.md
 opened	yes
-sightings	none
+sighting	(2026)
 
 file	uploads/SYN6004AA/abstract-10-31387-oscm0410261.md
 opened	yes
-sightings	none
+sighting	(2020)
 
 file	uploads/SYN6004AA/abstract-10-32843-infrastruct51-22.md
 opened	yes
-sightings	none
+sighting	(2021)
 
 file	uploads/SYN6004AA/abstract-10-3389-fpubh-2022-895482.md
 opened	yes
-sightings	none
+sighting	(2022)
 
 file	uploads/SYN6004AA/abstract-10-3390-su10124399.md
 opened	yes
-sightings	none
+sighting	(2018)
 
 file	uploads/SYN6004AA/abstract-10-3390-su12166300.md
 opened	yes
-sightings	none
+sighting	(2020)
 
 file	uploads/SYN6004AA/abstract-10-3390-su13158132.md
 opened	yes
-sightings	none
+sighting	(2021)
 
 file	uploads/SYN6004AA/abstract-10-3390-su142114626.md
 opened	yes
-sightings	none
+sighting	(2022)
 
 file	uploads/SYN6004AA/abstract-10-35631-ijemp-724002.md
 opened	yes
-sightings	none
+sighting	(2024)
 
 file	uploads/SYN6004AA/abstract-10-4018-ijbsa-2020010104.md
 opened	yes
-sightings	none
+sighting	(2019)
 
 file	uploads/SYN6004AA/abstract-10-51594-estj-v4i3-546.md
 opened	yes
-sightings	none
+sighting	(2023)
 
 file	uploads/SYN6004AA/abstract-10-5465-ambpp-2017-13510abstract.md
 opened	yes
-sightings	none
+sighting	(2017)
 
 file	uploads/SYN6004AA/abstract-10-5465-amproc-2023-314bp.md
 opened	yes
-sightings	none
+sighting	(2023)
 
 file	uploads/SYN6004AA/abstract-10-5539-ijbm-v21n5p1.md
 opened	yes
-sightings	none
+sighting	(2026)
 
 file	uploads/SYN6004AA/abstract-10-5539-ijef-v7n9p287.md
 opened	yes
-sightings	none
+sighting	(2015)
 
 file	uploads/SYN6004AA/abstract-10-5539-jms-v9n1p119.md
 opened	yes
-sightings	none
+sighting	(2019)
 
 file	uploads/SYN6004AA/abstract-10-5755-j01-eis-0-3-25746.md
 opened	yes
-sightings	none
+sighting	(2009)
 
 file	uploads/SYN6004AA/abstract-10-63163-jpehss-v3i1-187.md
 opened	yes
-sightings	none
+sighting	(2025)
 
 file	uploads/SYN6004AA/abstract-10-70693-itphss-v1i1-133.md
 opened	yes
-sightings	none
+sighting	(2024)
 
 file	uploads/SYN6004AA/abstract-10-7433-s98-2015-19.md
 opened	yes
-sightings	none
+sighting	(2018)
 
 file	uploads/SYN6004AA/abstract-10-7764-tesisuc-ing-62471.md
 opened	yes
-sightings	none
+sighting	(2021)
 
 file	uploads/SYN6004AA/abstract-hit-16.md
 opened	yes
-sightings	none
+sighting	(2008)
 
 file	uploads/SYN6004AA/abstract-hit-17.md
 opened	yes
-sightings	none
+sighting	(2014)
 
 file	uploads/SYN6004AA/abstract-hit-19.md
 opened	yes
-sightings	none
+sighting	(2020)
 
 file	uploads/SYN6004AA/abstract-hit-71.md
 opened	yes
-sightings	none
+sighting	(2002)
+sighting	(1982-99)
 
 file	uploads/SYN6004AA/abstract-hit-77.md
 opened	yes
-sightings	none
+sighting	(2008)
 
 file	uploads/SYN6004AA/abstract-hit-8.md
 opened	yes
-sightings	none
+sighting	(2005)
 
 file	uploads/SYN6004AA/abstract-hit-84.md
 opened	yes
-sightings	none
+sighting	(2014)
