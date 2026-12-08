@@ -862,7 +862,7 @@ def essay_pack_render_word(
     blocked_gate = accept_draft(essay_id, _pack_assignment_text(pack))
     if blocked_gate:
         return blocked_gate
-    if stage is not None and stage not in {"6", "7"}:
+    if stage not in {"6", "7"}:
         return refuse(
             "stage",
             "Word stage is 6 for the first Word file or 7 after the questions and edits.",

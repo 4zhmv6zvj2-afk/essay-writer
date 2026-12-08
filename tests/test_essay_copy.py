@@ -10,6 +10,7 @@ from helpers import (
     ESSAY,
     OTHER,
     TOPIC,
+    mark_stage7_edited,
     marker_pack,
     open_sequence,
     pack,
@@ -239,11 +240,12 @@ def test_essay_copy_b1_student_lines_name_the_save(workspace, monkeypatch):
     _clean(checked["next"])
     validated = essay_pack_validate(seq, marker_pack(), "save")
     assert validated["ok"] is True, validated
-    preview = essay_pack_render_word(seq, marker_pack(), "preview")
+    mark_stage7_edited(seq)
+    preview = essay_pack_render_word(seq, marker_pack(), "preview", stage="7")
     assert preview["ok"] is True, preview
     assert "No file has been written yet. Say yes to keep this step." in preview["next"]
     _clean(preview["next"])
-    written = essay_pack_render_word(seq, marker_pack(), "save")
+    written = essay_pack_render_word(seq, marker_pack(), "save", stage="7")
     assert written["ok"] is True, written
     stored = essay_shelf_put(seq, marker_pack(), "preview")
     assert stored["ok"] is True, stored

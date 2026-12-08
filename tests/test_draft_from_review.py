@@ -3,6 +3,7 @@
 from helpers import (
     TOPIC,
     card_digest_for,
+    mark_stage7_edited,
     marker_pack,
     marker_source,
     open_sequence,
@@ -198,6 +199,7 @@ def test_reopen_is_allowed_only_for_a_gap_and_word_is_not_written(workspace):
     draft = essay_pack_validate(seq, body, "preview")
     assert draft["passed"] is True
     assert draft["wrote"] is False
-    preview = essay_pack_render_word(seq, body, "preview")
+    mark_stage7_edited(seq)
+    preview = essay_pack_render_word(seq, body, "preview", stage="7")
     assert preview["wrote"] is False
     assert preview["ok"] is True

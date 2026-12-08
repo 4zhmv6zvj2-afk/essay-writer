@@ -1,6 +1,14 @@
 import json
 
-from helpers import ESSAY, TOPIC, card_digest_for, marker_pack, marker_source, write_upload
+from helpers import (
+    ESSAY,
+    TOPIC,
+    card_digest_for,
+    mark_stage7_edited,
+    marker_pack,
+    marker_source,
+    write_upload,
+)
 
 from essay_writer.files import essay_originals
 from essay_writer.projects import essay_project_archive, essay_sequence_new
@@ -39,8 +47,11 @@ def test_work_follows_the_sequence_and_uploads_stay_shared(workspace):
 
     assert essay_pack_validate(sequence_id, marker_pack(), "preview")["passed"] is True
     assert essay_pack_validate(sequence_id, marker_pack(), "save")["recorded_pass"] is True
-    assert essay_pack_render_word(sequence_id, marker_pack(), "preview")["wrote"] is False
-    written = essay_pack_render_word(sequence_id, marker_pack(), "save")
+    mark_stage7_edited(sequence_id)
+    assert (
+        essay_pack_render_word(sequence_id, marker_pack(), "preview", stage="7")["wrote"] is False
+    )
+    written = essay_pack_render_word(sequence_id, marker_pack(), "save", stage="7")
     assert written["wrote"] is True
     assert written["path"] == f"Essay-writer/{ESSAY}/versions/1/output/{sequence_id}.docx"
     assert (workspace / written["path"]).is_file()

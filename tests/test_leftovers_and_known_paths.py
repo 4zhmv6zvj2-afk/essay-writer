@@ -10,6 +10,7 @@ from helpers import (
     TOPIC,
     card_digest_for,
     confirm_download_words,
+    mark_stage7_edited,
     marker_pack,
     open_sequence,
     pack,
@@ -186,11 +187,12 @@ def test_section_budgets_block_before_word_and_are_not_invented(workspace):
     assert draft["passed"] is False
     assert draft["ok"] is True
     assert draft["section_budgets"]
-    preview = essay_pack_render_word(seq, body, "preview")
+    mark_stage7_edited(seq)
+    preview = essay_pack_render_word(seq, body, "preview", stage="7")
     assert preview["wrote"] is False
     assert "section-budget" in _codes(preview["blockers"])
     assert preview["section_budgets"]
-    blocked = essay_pack_render_word(seq, body, "save")
+    blocked = essay_pack_render_word(seq, body, "save", stage="7")
     assert blocked["refused"] == "validate"
     assert blocked["wrote"] is False
     target = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / f"{seq}.docx"
@@ -209,7 +211,8 @@ def test_brief_contradiction_is_shown_before_word(workspace):
     assert "brief-contradiction" in _codes(draft["blockers"])
     assert draft["safe_default"] == SAFE_DEFAULT
     assert "task headings and the rubric" in draft["safe_default"]
-    preview = essay_pack_render_word(seq, body, "preview")
+    mark_stage7_edited(seq)
+    preview = essay_pack_render_word(seq, body, "preview", stage="7")
     assert preview["wrote"] is False
     assert preview["safe_default"] == SAFE_DEFAULT
     assert "brief-contradiction" in _codes(preview["blockers"])
@@ -227,7 +230,8 @@ def test_simulation_events_are_noticed_and_not_invented(workspace):
     assert draft["simulation_events"]["noticed"] is True
     assert "simulation-events" in _codes(draft["blockers"])
     assert "not-in-sources" not in _codes(draft["blockers"])
-    preview = essay_pack_render_word(seq, noticed, "preview")
+    mark_stage7_edited(seq)
+    preview = essay_pack_render_word(seq, noticed, "preview", stage="7")
     assert preview["wrote"] is False
     assert preview["simulation_events"]["noticed"] is True
 
@@ -251,7 +255,7 @@ def test_simulation_events_are_noticed_and_not_invented(workspace):
     blocked = essay_pack_validate(seq, invented, "preview")
     assert blocked["ok"] is False
     assert blocked["refused"] == "not-in-sources"
-    word = essay_pack_render_word(seq, invented, "preview")
+    word = essay_pack_render_word(seq, invented, "preview", stage="7")
     assert word["wrote"] is False
     assert word["refused"] == "not-in-sources"
 

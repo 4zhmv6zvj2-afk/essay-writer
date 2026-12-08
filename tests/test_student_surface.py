@@ -8,6 +8,7 @@ from helpers import (
     ESSAY,
     TOPIC,
     card_digest_for,
+    mark_stage7_edited,
     marker_pack,
     marker_source,
     open_sequence,
@@ -123,9 +124,10 @@ def test_word_bytes_omit_house_labels(workspace):
     )
     essay_pack_validate(seq, marker_pack(), "preview")
     essay_pack_validate(seq, marker_pack(), "save")
-    preview = essay_pack_render_word(seq, marker_pack(), "preview")
+    mark_stage7_edited(seq)
+    preview = essay_pack_render_word(seq, marker_pack(), "preview", stage="7")
     assert preview["wrote"] is False
-    written = essay_pack_render_word(seq, marker_pack(), "save")
+    written = essay_pack_render_word(seq, marker_pack(), "save", stage="7")
     assert written["wrote"] is True, written.get("reason")
     folder = workspace / "Essay-writer" / ESSAY / "versions" / "2" / "output"
     essay_xml = _zip_text(folder / f"{seq}.docx")

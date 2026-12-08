@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from helpers import open_sequence, write_upload
+from helpers import mark_stage7_edited, open_sequence, write_upload
 
 from essay_writer.paths import essay_dir
 from essay_writer.word import essay_pack_render_word, word_manifest
@@ -83,7 +83,8 @@ def test_word_preview_uses_outside_band_blocker_without_stretching(workspace):
     pack = _pack(seq, body)
     prepared, _report = word_manifest(seq, pack)
     assert prepared["sections"][1]["body"] == body
-    preview = essay_pack_render_word(seq, pack, "preview")
+    mark_stage7_edited(seq)
+    preview = essay_pack_render_word(seq, pack, "preview", stage="7")
     assert preview["ok"] is True, preview
     counted = preview["word_count"]["counted"]
     reasons = [item["reason"] for item in preview["blockers"] if item["code"] == "word-count"]

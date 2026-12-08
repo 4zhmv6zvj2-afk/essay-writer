@@ -5,6 +5,7 @@ from helpers import (
     OTHER,
     TOPIC,
     card_digest_for,
+    mark_stage7_edited,
     marker_pack,
     marker_source,
     open_sequence,
@@ -49,7 +50,8 @@ def test_research_validate_word_and_local_shelf(workspace):
     recorded = essay_pack_validate(seq, marker_pack(), "save")
     assert recorded["recorded_pass"] is True
 
-    preview = essay_pack_render_word(seq, marker_pack(), "preview")
+    mark_stage7_edited(seq)
+    preview = essay_pack_render_word(seq, marker_pack(), "preview", stage="7")
     assert preview["wrote"] is False
     assert "Conclusion: noted" not in preview["cover"]
     assert "Conclusion: open — not a settled finding" not in preview["cover"]
@@ -58,7 +60,7 @@ def test_research_validate_word_and_local_shelf(workspace):
     assert not target.exists()
     assert not (workspace / "Essay-writer" / ESSAY / "output" / f"{ESSAY}.docx").exists()
 
-    written = essay_pack_render_word(seq, marker_pack(), "save")
+    written = essay_pack_render_word(seq, marker_pack(), "save", stage="7")
     assert written["wrote"] is True
     assert target.is_file()
     xml = zipfile.ZipFile(target).read("word/document.xml").decode("utf-8")
