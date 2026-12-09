@@ -14,14 +14,14 @@ from __future__ import annotations
 
 from helpers import open_sequence, picked
 
-from essay_writer.citation_limits import apply_body_cites, load_record
+from essay_writer.citation_limits import apply_body_cites, load_record, withhold_body_cites
 from essay_writer.pack_backup import backups_dir, essay_pack_restore
 from essay_writer.paths import module_code
 from essay_writer.shells import front_office_call
 from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
-from essay_writer.textutil import prepare_word_citations, reference_line
+from essay_writer.textutil import reference_line
 from essay_writer.writing_basics import STAGE_ORDER
 
 STUDENT = "Privacy risk reduces willingness to disclose personal data."
@@ -253,7 +253,7 @@ def test_ac3_word_door_drops_a_rejected_paper_whose_token_was_never_recorded(wor
     # The student dropped Beldad before any body carried the year. Only the
     # surname is on the record, which is what a restore-then-reland hits.
     _write_record(seq, {"ok": [], "rejected": ["beldad"], "withheld": []})
-    sources, sections = prepare_word_citations(
+    sources, sections = withhold_body_cites(
         seq,
         [_source(seq, "beldad", "Beldad, A.", "2019", FITS)],
         [{"heading": "Findings", "body": _cited("Beldad", "2019")}],
@@ -263,7 +263,7 @@ def test_ac3_word_door_drops_a_rejected_paper_whose_token_was_never_recorded(wor
 
     # A year the student never rejected does not slip past the same record.
     other_year = _source(seq, "beldad", "Beldad, A.", "2021", FITS)
-    sources, sections = prepare_word_citations(
+    sources, sections = withhold_body_cites(
         seq,
         [other_year],
         [{"heading": "Findings", "body": _cited("Beldad", "2021")}],

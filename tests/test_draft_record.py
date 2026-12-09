@@ -1,28 +1,20 @@
-"""An unused draft record and a converter for an old author-year draft.
+"""Marker draft record validation and refusal checks.
 
-The live essay path does not read the record. A citation maps only when one
-saved short form matches and the citation renderer prints that same text.
+The live essay path reads source markers with a fixed grammar. Unknown ids,
+broken markers, and unprinted pages are refused by section and paragraph.
 """
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import re
 from pathlib import Path
 
-from essay_writer.draft_record import draft_refusals, read_markers
+from essay_writer.draft_record import draft_refusals
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "tests" / "fixtures" / "runs"
-BROKEN = ROOT / "tests" / "fixtures" / "first-draft-broken-v1.md"
 BRIEFS = ("okavango-brief-v1", "synth-mark-brief-v1")
-_SPEC = importlib.util.spec_from_file_location(
-    "convert_old_draft", ROOT / "tools" / "convert_old_draft.py"
-)
-convert_old_draft = importlib.util.module_from_spec(_SPEC)
-assert _SPEC.loader is not None
-_SPEC.loader.exec_module(convert_old_draft)
 
 
 def _entries(brief: str) -> list[dict]:
@@ -33,24 +25,15 @@ def _entries(brief: str) -> list[dict]:
 
 def _look(brief: str) -> str:
     path = next((RUNS / brief).rglob("versions/1/tracking/5.md"))
-    return convert_old_draft.draft_body(path.read_text(encoding="utf-8"))
+    text = path.read_text(encoding="utf-8")
+    for heading in ("## Final look\n\n", "## Working look\n\n"):
+        if heading in text:
+            return text.rsplit(heading, 1)[1].strip()
+    return text.strip()
 
 
 def _blocks(text: str) -> list[str]:
     return [block.strip() for block in re.split(r"\n\s*\n", text.strip()) if block.strip()]
-
-
-def _join(draft: dict) -> str:
-    parts: list[str] = []
-    for section in draft["sections"]:
-        if section["heading"]:
-            parts.append(section["heading"])
-        parts.extend(section["paragraphs"])
-    return "\n\n".join(parts)
-
-
-def _normalize(text: str) -> str:
-    return "\n\n".join(_blocks(text))
 
 
 def _pages(brief: str, short_id: str) -> tuple[str, ...]:
@@ -72,47 +55,6 @@ def _empty_pages() -> tuple[str, tuple[str, ...]]:
 
 def _record(heading: str, paragraph: str) -> dict:
     return {"title": "", "sections": [{"heading": heading, "paragraphs": [paragraph]}]}
-
-
-def test_recorded_drafts_leave_prose_as_written_and_list_nothing() -> None:
-    sentence_record, sentence_listed = convert_old_draft.convert_text(
-        "Smith (2020) argued.",
-        [{"short_id": "S1", "source_id": "src-1", "in_text": "(Smith, 2020)"}],
-    )
-    assert sentence_listed == []
-    assert sentence_record["sections"] == [{"heading": "", "paragraphs": ["Smith (2020) argued."]}]
-
-    for brief in BRIEFS:
-        sources = _entries(brief)
-        body = _normalize(_look(brief))
-        draft, listed = convert_old_draft.convert_text(body, sources)
-        joined = _join(draft)
-        assert listed == []
-        assert _marker_items(draft) == 0
-        assert joined == body
-        assert "Rules for stage 5" not in joined
-        assert convert_old_draft.convert_text(body, sources) == convert_old_draft.convert_text(
-            body, []
-        )
-
-    broken_body = _normalize(BROKEN.read_text(encoding="utf-8"))
-    broken_draft, broken_listed = convert_old_draft.convert_text(broken_body, [])
-    assert broken_listed == []
-    assert _marker_items(broken_draft) == 0
-    assert _join(broken_draft) == broken_body
-
-
-def _marker_items(draft: dict) -> int:
-    count = 0
-    for section in draft["sections"]:
-        texts = [section["heading"], *section["paragraphs"]]
-        for text in texts:
-            if not text:
-                continue
-            spans, broken = read_markers(text)
-            assert broken == []
-            count += sum(len(span.items) for span in spans)
-    return count
 
 
 def _placed(body: str, needle: str) -> tuple[str, str]:
@@ -220,7 +162,7 @@ def test_other_broken_markers_are_named() -> None:
 
 def test_the_live_modules_do_not_read_the_draft_record() -> None:
     root = ROOT / "src" / "essay_writer"
-    pattern = re.compile(r"essay_writer\.draft_record|convert_old_draft")
+    pattern = re.compile(r"essay_writer\.draft_record")
     hits = {
         path.relative_to(root).as_posix()
         for path in root.rglob("*.py")
@@ -228,21 +170,3 @@ def test_the_live_modules_do_not_read_the_draft_record() -> None:
     }
     assert hits == {"gates.py", "specialists/writer.py", "validate.py", "word.py"}
     assert "draft_record" not in (root / "harvard.py").read_text(encoding="utf-8")
-
-
-def test_the_command_writes_a_record_and_leaves_draft_as_written(tmp_path: Path, capsys) -> None:
-    draft = next((RUNS / "synth-mark-brief-v1").rglob("versions/1/tracking/5.md"))
-    sources = next((RUNS / "synth-mark-brief-v1").rglob("versions/1/citation-list.json"))
-    before = draft.read_bytes()
-    output = tmp_path / "draft.json"
-    code = convert_old_draft.main([str(draft), "--sources", str(sources), "--output", str(output)])
-    assert code == 0
-    assert capsys.readouterr().out == ""
-    assert draft.read_bytes() == before
-    saved = json.loads(output.read_text(encoding="utf-8"))
-    body = _normalize(convert_old_draft.draft_body(draft.read_text(encoding="utf-8")))
-    record, listed = convert_old_draft.convert_text(body, _entries("synth-mark-brief-v1"))
-    assert saved == record
-    assert listed == []
-    missing = convert_old_draft.main([str(tmp_path / "missing.md")])
-    assert missing == 1

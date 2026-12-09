@@ -30,13 +30,10 @@ def test_strip_citations_does_not_call_citation_tokens_in_source():
         "in_text_forms",
         "token_allowed",
         "without_narrative_citations",
-    ):
-        assert not hasattr(textutil, name), name
-    for name in (
         "prepare_word_citations",
         "_strip_counted_citations",
     ):
-        assert hasattr(textutil, name), name
+        assert not hasattr(textutil, name), name
 
 
 def test_strip_citations_removes_parentheses_and_markers_without_reading_prose():

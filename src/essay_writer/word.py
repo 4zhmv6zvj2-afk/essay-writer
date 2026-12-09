@@ -52,8 +52,12 @@ from essay_writer.student_voice import (
     say,
     strip_word_labels,
 )
-from essay_writer.textutil import prepare_word_citations, reference_parts
-from essay_writer.validate import inspect_pack, pack_identity
+from essay_writer.textutil import (
+    complete_citation_sources,
+    reference_parts,
+    without_surname_stub_lists,
+)
+from essay_writer.validate import inspect_pack, pack_identity, research_index
 
 if TYPE_CHECKING:
     from docx.document import Document as DocumentType
@@ -572,11 +576,13 @@ def write_docx(
     product_log: bool = True,
 ) -> None:
     from essay_writer.brief_contract import pack_with_registration
+    from essay_writer.citation_limits import withhold_body_cites
 
     pack = pack_with_registration(essay_id, pack)
-    printed_sources, printed_sections = prepare_word_citations(
-        essay_id, list(report["sources"]), list(report["sections"])
-    )
+    allowed, _digests = research_index(load_state(essay_id))
+    completed = complete_citation_sources(list(report["sources"]), allowed)
+    prepared_sections = without_surname_stub_lists(list(report["sections"]), completed)
+    printed_sources, printed_sections = withhold_body_cites(essay_id, completed, prepared_sections)
     refuse_repo_write(Path(path))
     from essay_writer.specialists.writer import body_is_justified
 
@@ -596,8 +602,10 @@ def write_docx(
         _paragraph(document, line, center=True, size=16 if index == 0 else 14, bold=True)
     document.add_page_break()
     for section in printed_sections:
+        if not isinstance(section, Mapping):
+            continue
         _add_heading(document, str(section["heading"]), size=heading_size)
-        _write_body(document, section["body"], justify=justify, heading_size=heading_size)
+        _write_body(document, str(section["body"]), justify=justify, heading_size=heading_size)
     for visual in list(report["figures"]) + list(report["tables"]):
         _paragraph(document, visual["label"], bold=True)
         if visual.get("source_line"):

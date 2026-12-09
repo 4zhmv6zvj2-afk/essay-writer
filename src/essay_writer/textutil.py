@@ -14,7 +14,6 @@ from typing import Any
 
 from essay_writer.paths import BRIEF_NAMES, essay_dir, module_code
 from essay_writer.programme import MODULE_EXAMPLES
-from essay_writer.state import load_state
 
 # Word-count bands and citation counting from synthetic module briefs (`docs/samples-study.md`).
 # Document and record rules win when stated; pack `word_rules` fill in only what the documents leave silent.
@@ -786,40 +785,11 @@ def without_surname_stub_lists(sections: list[Any], sources: list[Any]) -> list[
     return kept
 
 
-def prepare_word_citations(
-    essay_id: str, sources: list[Any], sections: list[Any]
-) -> tuple[list[Any], list[Any]]:
-    """Full CTR rows and matching in-text cites for the student Word file."""
-    from essay_writer.validate import research_index
-
-    allowed, _digests = research_index(load_state(essay_id))
-    completed = complete_citation_sources(sources, allowed)
-    prepared = without_surname_stub_lists(sections, completed)
-    aligned: list[Any] = []
-    for section in prepared:
-        if not isinstance(section, dict):
-            aligned.append(section)
-            continue
-        body = section.get("body")
-        row = dict(section)
-        if isinstance(body, str):
-            row["body"] = body
-        aligned.append(row)
-    from essay_writer.citation_limits import withhold_body_cites
-
-    return withhold_body_cites(essay_id, completed, aligned)
-
-
-def _strip_counted_citations(text: str) -> str:
-    """Mask source-marker citation spans when excluding in-text citations from word counts."""
-    from essay_writer.writer_markers import mask_markers
-
-    return mask_markers(text)
-
-
 def count_words(text: str, *, exclude_citations: bool) -> int:
     if exclude_citations:
-        text = _strip_counted_citations(text)
+        from essay_writer.writer_markers import mask_markers
+
+        text = mask_markers(text)
     return len(WORD.findall(text))
 
 

@@ -13,12 +13,12 @@ from helpers import (
 )
 
 import essay_writer.textutil as textutil
+from essay_writer.citation_limits import withhold_body_cites
 from essay_writer.research import essay_research_summary
-from essay_writer.textutil import prepare_word_citations
 from essay_writer.validate import inspect_pack
 
 
-def test_unused_align_and_prose_reader_are_removed_and_word_prep_remains():
+def test_unused_align_and_prose_reader_are_removed():
     for name in (
         "align_in_text_cites",
         "cite_sightings",
@@ -27,16 +27,13 @@ def test_unused_align_and_prose_reader_are_removed_and_word_prep_remains():
         "in_text_forms",
         "token_allowed",
         "without_narrative_citations",
-    ):
-        assert not hasattr(textutil, name), name
-    for name in (
         "prepare_word_citations",
         "_strip_counted_citations",
     ):
-        assert hasattr(textutil, name), name
+        assert not hasattr(textutil, name), name
 
 
-def test_prepare_word_citations_and_validate_keep_bare_surname_unchanged(workspace):
+def test_withhold_body_cites_and_validate_keep_bare_surname_unchanged(workspace):
     write_upload(workspace)
     seq = open_sequence()
     saved_source = source()
@@ -53,7 +50,7 @@ def test_prepare_word_citations_and_validate_keep_bare_surname_unchanged(workspa
     assert confirmed["ok"] is True, confirmed
 
     body = "See (Smith), (Smith, 2020), and [@S3]."
-    _sources, sections = prepare_word_citations(
+    _sources, sections = withhold_body_cites(
         seq,
         [saved_source],
         [{"heading": "Findings", "body": body}],

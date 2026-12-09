@@ -81,13 +81,10 @@ def test_decide_and_refuse_callers_do_not_call_prose_citation_reader():
         "in_text_forms",
         "token_allowed",
         "without_narrative_citations",
-    ):
-        assert not hasattr(textutil, name), name
-    for name in (
         "prepare_word_citations",
         "_strip_counted_citations",
     ):
-        assert hasattr(textutil, name), name
+        assert not hasattr(textutil, name), name
 
 
 def test_read_submit_word_and_review_require_marker_or_citation_field(workspace):
