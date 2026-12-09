@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tools" / "release_acceptance.py"
@@ -17,7 +20,14 @@ def _load_release_acceptance():
     return module
 
 
-def test_open_sequence_uses_essay_id_and_probe_main_passes(workspace: Path) -> None:
+def test_open_sequence_uses_essay_id_and_probe_main_passes(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = str(ROOT / "src")
+    existing = os.environ.get("PYTHONPATH", "")
+    pythonpath = f"{src}{os.pathsep}{existing}" if existing else src
+    monkeypatch.setenv("PYTHONPATH", pythonpath)
+
     acceptance = _load_release_acceptance()
     seq = acceptance.open_sequence()
     assert seq == "MOD1004AA-1"
