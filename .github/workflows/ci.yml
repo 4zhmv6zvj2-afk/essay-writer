@@ -60,8 +60,13 @@ jobs:
           get_groups = getattr(ctx, "get_groups", None)
           if callable(get_groups):
               wanted = {"x25519mlkem768", "secp256r1mlkem768", "secp384r1mlkem1024"}
-              pq = [g for g in get_groups() if isinstance(g, str) and g.casefold() in wanted]
-              print("PQ groups:", ", ".join(pq) if pq else "none")
+              try:
+                  groups = get_groups()
+              except NotImplementedError:
+                  print("PQ groups: unavailable (hybrid groups require OpenSSL 3.5 or later)")
+              else:
+                  pq = [g for g in groups if isinstance(g, str) and g.casefold() in wanted]
+                  print("PQ groups:", ", ".join(pq) if pq else "none")
           else:
               print("PQ groups: unavailable (no SSLContext.get_groups)")
           PY
@@ -273,8 +278,13 @@ jobs:
           get_groups = getattr(ctx, "get_groups", None)
           if callable(get_groups):
               wanted = {"x25519mlkem768", "secp256r1mlkem768", "secp384r1mlkem1024"}
-              pq = [g for g in get_groups() if isinstance(g, str) and g.casefold() in wanted]
-              print("PQ groups:", ", ".join(pq) if pq else "none")
+              try:
+                  groups = get_groups()
+              except NotImplementedError:
+                  print("PQ groups: unavailable (hybrid groups require OpenSSL 3.5 or later)")
+              else:
+                  pq = [g for g in groups if isinstance(g, str) and g.casefold() in wanted]
+                  print("PQ groups:", ", ".join(pq) if pq else "none")
           else:
               print("PQ groups: unavailable (no SSLContext.get_groups)")
           PY

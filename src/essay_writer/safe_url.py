@@ -408,7 +408,7 @@ def _configure_tls_context(context: ssl.SSLContext) -> ssl.SSLContext:
     if callable(get_groups) and callable(set_groups):
         try:
             raw_groups = get_groups()
-        except (ssl.SSLError, OSError, ValueError):
+        except (NotImplementedError, ssl.SSLError, OSError, ValueError):
             raw_groups = ()
         if isinstance(raw_groups, (list, tuple, set)):
             supported = {group.casefold(): group for group in raw_groups if isinstance(group, str)}
@@ -420,7 +420,7 @@ def _configure_tls_context(context: ssl.SSLContext) -> ssl.SSLContext:
             if chosen:
                 try:
                     set_groups(":".join(chosen))
-                except (ssl.SSLError, ValueError):
+                except (NotImplementedError, ssl.SSLError, ValueError):
                     pass
     return context
 

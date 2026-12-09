@@ -418,6 +418,34 @@ def test_configure_tls_context_handles_missing_or_failing_set_groups():
     assert failing.minimum_version == ssl.TLSVersion.TLSv1_2
 
 
+def test_configure_tls_context_handles_not_implemented_groups():
+    class _NotImplementedGetGroups:
+        minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+
+        def get_groups(self) -> list[str]:
+            raise NotImplementedError("Getting implemented groups requires OpenSSL 3.5 or later")
+
+        def set_groups(self, spec: str) -> None:
+            raise AssertionError("set_groups should not be called when get_groups is unimplemented")
+
+    ctx_get = _NotImplementedGetGroups()
+    assert safe_url._configure_tls_context(ctx_get) is ctx_get  # type: ignore[arg-type]
+    assert ctx_get.minimum_version == ssl.TLSVersion.TLSv1_2
+
+    class _NotImplementedSetGroups:
+        minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+
+        def get_groups(self) -> list[str]:
+            return ["X25519MLKEM768", "x25519"]
+
+        def set_groups(self, spec: str) -> None:
+            raise NotImplementedError("Setting groups requires OpenSSL 3.5 or later")
+
+    ctx_set = _NotImplementedSetGroups()
+    assert safe_url._configure_tls_context(ctx_set) is ctx_set  # type: ignore[arg-type]
+    assert ctx_set.minimum_version == ssl.TLSVersion.TLSv1_2
+
+
 class _ScriptedSocket:
     """A local socket double. It records the request and returns one HTTP response."""
 
