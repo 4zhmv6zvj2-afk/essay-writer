@@ -2,7 +2,7 @@
 
 This directory is the source for verifying Essay Writer the way a student uses it. Read this index, then use the matching feature file.
 
-The surface is the writer MCP server. The command is `essay-writer` with no arguments (`placeholders/mcp.config.json`). Cursor and the Build shell mount the same handlers. The reviewer is a second process, `essay-writer --reviewer`, and it only adds `essay.review`.
+The surface is the writer MCP server. The command is `essay-writer` with no arguments (`placeholders/mcp.config.json`). The Build shell mounts those handlers. The reviewer is a second process, `essay-writer --reviewer`, and it only adds `essay.review`.
 
 ## Baseline preconditions
 

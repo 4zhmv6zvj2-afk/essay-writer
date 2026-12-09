@@ -734,7 +734,7 @@ def finish_step(essay_id: str, kind: str) -> list[str]:
 def spawn_exit_status(essay_id: str, spawn_reason: str) -> list[str]:
     """A failed mid-office start. No session is opened."""
     reason = spawn_reason.strip()
-    if not reason or reason in {"no-mid-stage", "not-cursor-cli", "not-grok-build"}:
+    if not reason or reason in {"no-mid-stage", "not-grok-build"}:
         return []
     line = exit_reason_sentence(subject_for(essay_id), spawn_reason=reason)
     return [line] if line else []
@@ -761,7 +761,7 @@ def _note_exit_on_bound_folder(
     stderr_line: str,
 ) -> None:
     """Write the exit on the folder this reader started with. Do not touch the new one."""
-    office = {"grok": "Build", "cursor": "Cursor"}.get(str(shell or ""))
+    office = "Build" if str(shell or "") == "grok" else None
     if not office:
         return
     from essay_writer.debug_log import note_mid_office
@@ -869,7 +869,7 @@ def _finish_mid_process(
         else:
             stage = ""
             subject = subject_for(essay_id)
-    office = {"grok": "Build", "cursor": "Cursor"}.get(str(shell or ""))
+    office = "Build" if str(shell or "") == "grok" else None
     if session is not None and not _mark_closed(essay_id, reader_token=reader_token):
         return []
     if office:

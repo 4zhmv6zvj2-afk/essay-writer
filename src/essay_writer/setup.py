@@ -39,7 +39,7 @@ def persisted_shell() -> str:
     """File-work program later tools read.
 
     Setup always uses Grok Build; any legacy saved setup record is left as it
-    is on disk without selecting Cursor.
+    is on disk while using Grok Build.
     """
     return SHELL_GROK_BUILD
 
