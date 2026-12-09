@@ -103,7 +103,7 @@ def reference_list(cited_ids: Sequence[str], sources: Sequence[Mapping[str, Any]
         prepared["year"] = _with_letter(
             _base_year(source, style), letters.get(_record_id(source), "")
         )
-        listed = _list_author(source)
+        listed = _list_author(source, style)
         if listed:
             prepared["author"] = listed
         lines.append(reference_line(prepared))
@@ -290,8 +290,45 @@ def _structured_name(record: Mapping[str, Any]) -> str:
     return _clean(record.get("family")) or ""
 
 
-def _list_author(source: Mapping[str, Any]) -> str:
-    """Author text for the list and the lettering key when a structured list is stored."""
+def _given_initials(given: str) -> str:
+    """Initials for a given-name string, preserving hyphenated initials."""
+    parts: list[str] = []
+    for token in given.split():
+        if "-" in token:
+            subparts: list[str] = []
+            for sub in token.split("-"):
+                letters = [
+                    f"{ch.upper()}."
+                    for piece in sub.split(".")
+                    if (ch := next((c for c in piece if c.isalpha()), ""))
+                ]
+                if letters:
+                    subparts.append("".join(letters))
+            if subparts:
+                parts.append("-".join(subparts))
+            continue
+        for piece in token.split("."):
+            ch = next((c for c in piece if c.isalpha()), "")
+            if ch:
+                parts.append(f"{ch.upper()}.")
+    return "".join(parts)
+
+
+def _join_authors(parts: Sequence[str], style: Mapping[str, Any] | None = None) -> str:
+    """Join formatted authors with commas and a final conjunction."""
+    if not parts:
+        return ""
+    if len(parts) == 1:
+        return parts[0]
+    and_word = str(style["author_and"]) if style is not None else "and"
+    comma = str(style["author_comma"]) if style is not None else ", "
+    if len(parts) == 2:
+        return f"{parts[0]} {and_word} {parts[1]}"
+    return comma.join(parts[:-1]) + f" {and_word} " + parts[-1]
+
+
+def _list_author(source: Mapping[str, Any], style: Mapping[str, Any] | None = None) -> str:
+    """Author text for the reference list when a structured list is stored."""
     records = source.get("authors")
     if not isinstance(records, (list, tuple)) or not records:
         return ""
@@ -305,7 +342,7 @@ def _list_author(source: Mapping[str, Any]) -> str:
             continue
         if piece:
             parts.append(piece)
-    return " and ".join(parts)
+    return _join_authors(parts, style)
 
 
 def _record_text(record: Mapping[str, Any]) -> str:
@@ -315,8 +352,44 @@ def _record_text(record: Mapping[str, Any]) -> str:
     family = _clean(record.get("family"))
     given = _clean(record.get("given"))
     if given and family:
-        return f"{given} {family}"
+        initials = _given_initials(given)
+        return f"{family}, {initials}" if initials else family
     return family or ""
+
+
+def _normalize_person_string(text: str) -> str:
+    cleaned = text.strip()
+    if not cleaned or _CONJUNCTION.search(cleaned) or ";" in cleaned or cleaned.count(",") != 1:
+        return cleaned
+    family, given = (part.strip() for part in cleaned.split(",", 1))
+    if family and given:
+        return f"{given} {family}"
+    return cleaned
+
+
+def _identity_author(source: Mapping[str, Any]) -> str:
+    """Author identity key text so structured and string forms match for lettering."""
+    records = source.get("authors")
+    if isinstance(records, (list, tuple)) and records:
+        parts: list[str] = []
+        for record in records:
+            if isinstance(record, str):
+                piece = _normalize_person_string(record)
+            elif isinstance(record, Mapping):
+                organisation = record.get("organisation")
+                if isinstance(organisation, str) and organisation.strip():
+                    piece = organisation.strip()
+                else:
+                    family = _clean(record.get("family"))
+                    given = _clean(record.get("given"))
+                    piece = f"{given} {family}" if given and family else (family or "")
+            else:
+                continue
+            if piece:
+                parts.append(piece)
+        return " and ".join(parts)
+    author = _clean(source.get("author")) or ""
+    return _normalize_person_string(author) if author else ""
 
 
 def _parse_authors(text: str) -> list[str]:
@@ -466,12 +539,9 @@ def _author_key(source: Mapping[str, Any]) -> str:
     organisation = _organisation_name(source)
     if organisation:
         return "org:" + organisation.casefold()
-    listed = _list_author(source)
-    if listed:
-        return "person:" + listed.casefold()
-    author = _clean(source.get("author")) or ""
-    if author:
-        return "person:" + author.casefold()
+    identity = _identity_author(source)
+    if identity:
+        return "person:" + identity.casefold()
     return "title:" + (_clean(source.get("title")) or "").casefold()
 
 
@@ -494,7 +564,7 @@ def _organisation_name(source: Mapping[str, Any]) -> str:
             if _clean(record.get("family")) or _clean(record.get("given")):
                 return ""
         if names:
-            return " and ".join(names)
+            return _join_authors(names)
     if source.get("organisation") is True:
         return _clean(source.get("author")) or ""
     return ""

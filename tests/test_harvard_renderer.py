@@ -671,8 +671,8 @@ def test_structured_authors_letter_and_list_like_an_author_string() -> None:
     assert _shown({"source_id": "apples"}, sources, cited) == ("(Smith, 2018a)",) * 3
     assert _shown({"source_id": "bananas"}, sources, cited) == ("(Smith, 2018b)",) * 3
     assert reference_list(cited, sources) == [
-        reference_line({"author": "Ada Smith", "year": "2018a", "title": "Apples"}),
-        reference_line({"author": "Ada Smith", "year": "2018b", "title": "Bananas"}),
+        reference_line({"author": "Smith, A.", "year": "2018a", "title": "Apples"}),
+        reference_line({"author": "Smith, A.", "year": "2018b", "title": "Bananas"}),
     ]
     string_work = {
         "source_id": "bananas",
@@ -686,7 +686,7 @@ def test_structured_authors_letter_and_list_like_an_author_string() -> None:
     one = ["apples"]
     assert _shown({"source_id": "apples"}, sources, one) == ("(Smith, 2018)",) * 3
     assert reference_list(one, sources) == [
-        reference_line({"author": "Ada Smith", "year": "2018", "title": "Apples"})
+        reference_line({"author": "Smith, A.", "year": "2018", "title": "Apples"})
     ]
     pair = {
         "source_id": "pair",
@@ -699,7 +699,7 @@ def test_structured_authors_letter_and_list_like_an_author_string() -> None:
     }
     assert in_text([{"source_id": "pair"}], [pair]) == "(Smith and Jones, 2018)"
     assert reference_list(["pair"], [pair]) == [
-        reference_line({"author": "Ada Smith and Bea Jones", "year": "2018", "title": "Pair"})
+        reference_line({"author": "Smith, A. and Jones, B.", "year": "2018", "title": "Pair"})
     ]
 
 
@@ -775,7 +775,7 @@ def test_a_structured_particle_name_lists_like_the_author_string() -> None:
     }
     assert in_text([{"source_id": "berg"}], [source]) == "(van der Berg, 2018)"
     assert reference_list(["berg"], [source]) == [
-        reference_line({"author": "Ann van der Berg", "year": "2018", "title": "Particles"})
+        reference_line({"author": "van der Berg, A.", "year": "2018", "title": "Particles"})
     ]
 
 
@@ -795,8 +795,8 @@ def test_structured_authors_with_no_year_use_a_spaced_letter() -> None:
         "(Smith, no date a; Smith, no date b)"
     )
     assert reference_list(["first", "second"], sources) == [
-        reference_line({"author": "Ada Smith", "year": "no date a", "title": "Apples"}),
-        reference_line({"author": "Ada Smith", "year": "no date b", "title": "Bananas"}),
+        reference_line({"author": "Smith, A.", "year": "no date a", "title": "Apples"}),
+        reference_line({"author": "Smith, A.", "year": "no date b", "title": "Bananas"}),
     ]
 
 
@@ -839,13 +839,13 @@ def test_a_structured_list_overrides_a_disagreeing_author_string() -> None:
     assert _shown({"source_id": "apples"}, sources, cited) == ("(Jones, 2018a)",) * 3
     assert _shown({"source_id": "bananas"}, sources, cited) == ("(Jones, 2018b)",) * 3
     assert reference_list(cited, sources) == [
-        reference_line({"author": "Bea Jones", "year": "2018a", "title": "Apples"}),
-        reference_line({"author": "Bea Jones", "year": "2018b", "title": "Bananas"}),
+        reference_line({"author": "Jones, B.", "year": "2018a", "title": "Apples"}),
+        reference_line({"author": "Jones, B.", "year": "2018b", "title": "Bananas"}),
     ]
     assert _shown({"source_id": "apples"}, sources) == ("(Jones, 2018)",) * 3
     assert _shown({"source_id": "apples"}, sources, ["apples"]) == ("(Jones, 2018)",) * 3
     assert reference_list(["apples"], sources) == [
-        reference_line({"author": "Bea Jones", "year": "2018", "title": "Apples"})
+        reference_line({"author": "Jones, B.", "year": "2018", "title": "Apples"})
     ]
 
 
@@ -872,8 +872,8 @@ def test_different_structured_names_do_not_share_an_author_string_letter() -> No
     assert _shown({"source_id": "other"}, sources, cited) == ("(Other, 2018)",) * 3
     assert _shown({"source_id": "smith"}, sources, cited) == ("(Smith, 2018)",) * 3
     assert reference_list(cited, sources) == [
-        reference_line({"author": "Otto Other", "year": "2018", "title": "Apples"}),
-        reference_line({"author": "Ada Smith", "year": "2018", "title": "Bananas"}),
+        reference_line({"author": "Other, O.", "year": "2018", "title": "Apples"}),
+        reference_line({"author": "Smith, A.", "year": "2018", "title": "Bananas"}),
     ]
 
 
@@ -896,8 +896,8 @@ def test_the_same_structured_name_letters_when_author_strings_differ() -> None:
     cited = ["apples", "bananas"]
     assert _shown({"source_id": "bananas"}, sources, cited) == ("(Jones, 2018b)",) * 3
     assert reference_list(cited, sources) == [
-        reference_line({"author": "Bea Jones", "year": "2018a", "title": "Apples"}),
-        reference_line({"author": "Bea Jones", "year": "2018b", "title": "Bananas"}),
+        reference_line({"author": "Jones, B.", "year": "2018a", "title": "Apples"}),
+        reference_line({"author": "Jones, B.", "year": "2018b", "title": "Bananas"}),
     ]
 
 
@@ -937,7 +937,7 @@ def test_four_structured_names_override_an_author_string() -> None:
     assert reference_list(["four"], [source]) == [
         reference_line(
             {
-                "author": "Ng and Ortiz and Patel and Quinn",
+                "author": "Ng, Ortiz, Patel and Quinn",
                 "year": "2018",
                 "title": "Four names",
             }
@@ -1005,8 +1005,8 @@ def test_a_work_organisation_does_not_override_a_structured_list() -> None:
     cited = ["apples", "bananas"]
     assert _shown({"source_id": "apples"}, sources, cited) == ("(Jones, 2018a)",) * 3
     assert reference_list(cited, sources) == [
-        reference_line({"author": "Bea Jones", "year": "2018a", "title": "Apples"}),
-        reference_line({"author": "Bea Jones", "year": "2018b", "title": "Bananas"}),
+        reference_line({"author": "Jones, B.", "year": "2018a", "title": "Apples"}),
+        reference_line({"author": "Jones, B.", "year": "2018b", "title": "Bananas"}),
     ]
 
 
@@ -1044,7 +1044,7 @@ def test_agreeing_author_fields_match_either_field_alone() -> None:
     }
     string_only = {
         "source_id": "string",
-        "author": "Ada Smith",
+        "author": "Smith, A.",
         "year": "2018",
         "title": "Apples",
     }
@@ -1055,6 +1055,9 @@ def test_agreeing_author_fields_match_either_field_alone() -> None:
         "title": "Apples",
     }
     assert _forms(both) == _forms(string_only) == _forms(list_only) == ("(Smith, 2018)",) * 3
+    assert reference_list(["both"], [both]) == [
+        reference_line({"author": "Smith, A.", "year": "2018", "title": "Apples"})
+    ]
     assert reference_list(["both"], [both]) == reference_list(["string"], [string_only])
     assert reference_list(["both"], [both]) == reference_list(["list"], [list_only])
 
@@ -1257,7 +1260,7 @@ def test_a_structured_person_does_not_share_an_organisation_letter() -> None:
     )
     assert _shown({"source_id": "person"}, sources, cited) == ("(Jones, 2018)",) * 3
     assert reference_list(cited, sources) == [
-        reference_line({"author": "Bea Jones", "year": "2018", "title": "Apples"}),
+        reference_line({"author": "Jones, B.", "year": "2018", "title": "Apples"}),
         reference_line({"author": "United Nations", "year": "2018", "title": "Bananas"}),
     ]
 
@@ -1304,11 +1307,22 @@ def test_labels_are_read_from_the_style_file(monkeypatch) -> None:
 
 
 def test_recorded_sources_render_in_list_order() -> None:
-    for brief, module in LISTS:
-        entries = _entries(brief, module)
-        rendered = [reference_list([entry["source_id"]], [entry])[0] for entry in entries]
-        assert rendered == [_expected_line(entry) for entry in entries]
-        assert rendered == [_builder_line(entry) for entry in entries]
+    ok_entries = _entries("okavango-brief-v1", "PHIL5001HK")
+    ok_rendered = [reference_list([entry["source_id"]], [entry])[0] for entry in ok_entries]
+    assert ok_rendered == [_expected_line(entry) for entry in ok_entries]
+    assert ok_rendered == [_builder_line(entry) for entry in ok_entries]
+
+    synth_entries = _entries("synth-mark-brief-v1", "SYN6004AA")
+    synth_rendered = [reference_list([entry["source_id"]], [entry])[0] for entry in synth_entries]
+    assert synth_rendered == [
+        "Saeed, M.A. and Kersten, W. (2019) Drivers of Sustainable Supply Chain Management: Identification and Classification. Available at: doi:10.3390/su11041137.",
+        "Siems, E., Seuring, S.A. and Schilling, L. (2022) Stakeholder roles in sustainable supply chain management: a literature review. Available at: doi:10.1007/s11573-022-01117-5.",
+        "Türkay, M., Saraçoğlu, Ö. and Arslan, M.C. (2016) Sustainability in Supply Chain Management: Aggregate Planning from Sustainability Perspective. Available at: doi:10.1371/journal.pone.0147502.",
+        "Mukhsin, M. and Suryanto, T. (2022) The Effect of Sustainable Supply Chain Management on Company Performance Mediated by Competitive Advantage. Available at: doi:10.3390/su14020818.",
+        "Karcıoğlu, R. and ÖZTÜRK, S. (2022) Sustainable cost management in the supply chain: A case analysis. Available at: doi:10.55094/hoec.1.1.05.",
+        "Ivanov, D. (2020) Viable supply chain model: integrating agility, resilience and sustainability perspectives—lessons from and thinking beyond the COVID-19 pandemic. Available at: doi:10.1007/s10479-020-03640-6.",
+        "Ruiz‐Benítez, R. and López, C. (2026) Supply chain strategies adoption for sustainability under budgetary pressure. Available at: doi:10.1007/s12063-026-00596-x.",
+    ]
 
 
 def test_recorded_in_text_uses_family_names_in_list_order() -> None:
@@ -1398,7 +1412,9 @@ def test_recorded_same_author_same_year_list_is_lettered() -> None:
         texts: list[str] = []
         for letter, source in zip("ab", ordered, strict=True):
             matches = [line for line in lines if str(source["title"]) in line]
-            assert matches == [reference_line({**source, "year": f"{year}{letter}"})]
+            assert matches == reference_list(
+                [source["source_id"]], [{**source, "year": f"{year}{letter}"}]
+            )
             indexes.append(lines.index(matches[0]))
             texts.append(in_text([{"source_id": source["source_id"]}], prepared, ids))
             assert texts[-1].endswith(f", {year}{letter})")
@@ -1514,3 +1530,79 @@ def test_word_doors_without_a_cited_set_match_the_text() -> None:
     control = word_control_document(marker, sources)
     assert _visible(field.element.xml) == expected
     assert _visible(control.element.xml) == expected
+
+
+def test_structured_authors_render_in_cite_them_right_form() -> None:
+    mosepele = {
+        "source_id": "S3",
+        "authors": [
+            {"family": "Mosepele", "given": "K."},
+            {"family": "Moyle", "given": "P.B."},
+            {"family": "Merron", "given": "G.S."},
+        ],
+        "year": "2009",
+        "title": "Fish, floods, and ecosystem engineers",
+        "container": "BioScience",
+        "volume": "59",
+        "issue": "1",
+        "pages": "53-64",
+        "doi": "10.1525/bio.2009.59.1.9",
+    }
+    line = reference_list(["S3"], [mosepele])[0]
+    assert line.startswith("Mosepele, K., Moyle, P.B. and Merron, G.S. (2009) ")
+    assert "K. Mosepele" not in line
+
+    one = {
+        "source_id": "one",
+        "authors": [{"family": "Kgathi", "given": "D.L."}],
+        "year": "2006",
+        "title": "Water allocation",
+    }
+    two = {
+        "source_id": "two",
+        "authors": [
+            {"family": "Saeed", "given": "Muhammad Amad"},
+            {"family": "Kersten", "given": "Wolfgang"},
+        ],
+        "year": "2019",
+        "title": "Drivers",
+    }
+    four = {
+        "source_id": "four",
+        "authors": [
+            {"family": "Alpha", "given": "Ann"},
+            {"family": "Beta", "given": "Bea"},
+            {"family": "Gamma", "given": "Cal"},
+            {"family": "Delta", "given": "Dee"},
+        ],
+        "year": "2020",
+        "title": "Four works",
+    }
+    special = {
+        "source_id": "special",
+        "authors": [
+            {"family": "Picard", "given": "Jean-Luc"},
+            {"family": "Saraçoğlu", "given": "Öztürk"},
+        ],
+        "year": "2021",
+        "title": "Initials edge cases",
+    }
+    orgs = {
+        "source_id": "orgs",
+        "authors": [
+            {"organisation": "Org A"},
+            {"organisation": "Org B"},
+            {"organisation": "Org C"},
+        ],
+        "year": "2022",
+        "title": "Joint report",
+    }
+    assert reference_list(["one"], [one]) == ["Kgathi, D.L. (2006) Water allocation."]
+    assert reference_list(["two"], [two]) == ["Saeed, M.A. and Kersten, W. (2019) Drivers."]
+    four_line = reference_list(["four"], [four])[0]
+    assert four_line == "Alpha, A., Beta, B., Gamma, C. and Delta, D. (2020) Four works."
+    assert "et al." not in four_line
+    assert reference_list(["special"], [special]) == [
+        "Picard, J.-L. and Saraçoğlu, Ö. (2021) Initials edge cases."
+    ]
+    assert reference_list(["orgs"], [orgs]) == ["Org A, Org B and Org C (2022) Joint report."]

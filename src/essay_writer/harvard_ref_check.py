@@ -396,6 +396,40 @@ def _norm_name(value: str) -> str:
     return re.sub(r"\s+", " ", fold_name(value)).strip().casefold()
 
 
+def _given_initials(given: str) -> str:
+    """Initials for a given-name string, preserving hyphenated initials."""
+    parts: list[str] = []
+    for token in given.split():
+        if "-" in token:
+            subparts: list[str] = []
+            for sub in token.split("-"):
+                letters = [
+                    f"{ch.upper()}."
+                    for piece in sub.split(".")
+                    if (ch := next((c for c in piece if c.isalpha()), ""))
+                ]
+                if letters:
+                    subparts.append("".join(letters))
+            if subparts:
+                parts.append("-".join(subparts))
+            continue
+        for piece in token.split("."):
+            ch = next((c for c in piece if c.isalpha()), "")
+            if ch:
+                parts.append(f"{ch.upper()}.")
+    return "".join(parts)
+
+
+def _join_authors(parts: list[str]) -> str:
+    if not parts:
+        return ""
+    if len(parts) == 1:
+        return parts[0]
+    if len(parts) == 2:
+        return f"{parts[0]} and {parts[1]}"
+    return ", ".join(parts[:-1]) + f" and {parts[-1]}"
+
+
 def _structured_author_text(source: dict[str, object]) -> str:
     """Joined author string matching how structured ``authors`` lists are formatted."""
     records = source.get("authors")
@@ -412,12 +446,16 @@ def _structured_author_text(source: dict[str, object]) -> str:
             else:
                 family = _text(record.get("family"))
                 given = _text(record.get("given"))
-                piece = f"{given} {family}" if given and family else family
+                if given and family:
+                    initials = _given_initials(given)
+                    piece = f"{family}, {initials}" if initials else family
+                else:
+                    piece = family
         else:
             continue
         if piece:
             parts.append(piece)
-    return " and ".join(parts)
+    return _join_authors(parts)
 
 
 def _source_misses(paragraph, source: dict[str, object]) -> list[dict[str, str]]:
@@ -439,7 +477,7 @@ def _source_misses(paragraph, source: dict[str, object]) -> list[dict[str, str]]
                 "detail": f"Reference for {label} should show {author}, not a surname alone.",
             }
         )
-    entry_surname = surname(author)
+    entry_surname = surname(author or listed_author)
     if year and entry_surname and not author_year_present(text, entry_surname, year):
         misses.append(
             {
