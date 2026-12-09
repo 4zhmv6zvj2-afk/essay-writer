@@ -452,9 +452,10 @@ def test_mid_office_logs_start_and_done_only_when_the_process_did(workspace, mon
 
     note_mid_office("start", sequence, "neither")
     begin_mid_build(sequence, "work")
-    bind_job(sequence, pid=os.getpid(), stage="6", shell="cursor")
+    bind_job(sequence, pid=os.getpid(), stage="6", shell="grok")
     finish_mid_process(sequence)
     text = seq_log().read_text(encoding="utf-8")
-    assert "shell=Cursor" in text
+    assert "shell=Build" in text
+    assert "shell=Cursor" not in text
     assert "shell_event=done" in text
     assert "neither" not in text

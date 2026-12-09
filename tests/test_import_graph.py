@@ -59,11 +59,9 @@ CYCLE_BREAKERS: frozenset[tuple[str, str]] = frozenset(
         ("stage_command", "first_run"),
         ("state", "stage_state"),
         ("textutil", "assignment_gate"),
-        ("textutil", "citation_limits"),
         ("textutil", "diary"),
         ("textutil", "reference_line"),
         ("textutil", "specialists.writer"),
-        ("textutil", "validate"),
         ("tools", "server"),
         ("user_place", "late_chain"),
     }
@@ -81,7 +79,6 @@ MUTUAL_PAIRS: frozenset[tuple[str, str]] = frozenset(
         ("brief_contract", "validate"),
         ("build_status", "specialists.grok_bot"),
         ("chat_rules", "projects"),
-        ("citation_limits", "textutil"),
         ("cite_open", "pdf_year"),
         ("debug_log", "health"),
         ("debug_log", "ml_events"),
@@ -113,7 +110,6 @@ MUTUAL_PAIRS: frozenset[tuple[str, str]] = frozenset(
         ("specialists.writer", "textutil"),
         ("specialists.writer", "word"),
         ("stage_command", "stage_start"),
-        ("textutil", "validate"),
     }
 )
 
