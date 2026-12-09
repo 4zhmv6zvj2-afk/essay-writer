@@ -41,13 +41,17 @@ def test_reasoning_follows_the_locks():
         "3": "high",
         "annotated-bibliography": "high",
         "critical-review": "xhigh",
-        "5": "xhigh",
+        "5": "high",
         "6": "high",
         "7": "high",
         "8": "high",
         "9": "high",
         "10": "medium",
         "eqr": "xhigh",
+    }
+    assert {stage for stage, level in reasoning.items() if level == "xhigh"} == {
+        "critical-review",
+        "eqr",
     }
 
 
@@ -70,6 +74,11 @@ def test_writer_and_reviewer_briefings_carry_the_settings():
     assert "Fast is off" in INSTRUCTIONS
     assert "one markdown per paper" in INSTRUCTIONS.casefold()
     assert "xhigh" in INSTRUCTIONS
+    assert "Reasoning is xhigh for critical review and EQR." in INSTRUCTIONS
+    assert (
+        "Reasoning is high for the first draft (stage 5), feedback, and edit (stages 6, 7, and 8)."
+        in INSTRUCTIONS
+    )
     reviewer = house_instructions(REVIEW_INSTRUCTIONS)
     assert "reasoning xhigh" in reviewer
     assert "context 256000" in reviewer
@@ -95,7 +104,7 @@ def test_stage_settings_name_model_effort_and_context_not_the_doors():
     assert "one markdown per paper" in by_tool["essay.draft.render_word"].casefold()
     assert stage_settings("critical-review")["reasoning"] == "xhigh"
     assert stage_settings("critical-review")["context_window"] == 256_000
-    assert stage_settings("5")["reasoning"] == "xhigh"
+    assert stage_settings("5")["reasoning"] == "high"
     assert stage_settings("5")["context_window"] == 256_000
     assert "256000" in INSTRUCTIONS
     assert "500000" not in INSTRUCTIONS

@@ -3,8 +3,8 @@ Per-stage LLM settings live in essay_writer.stage_llm.
 The model is grok-4.7 on every stage.
 Fast is off on every stage (no-fast).
 Context is 256000 on every stage, including critical review, the first draft, and EQR.
-Reasoning is xhigh for critical review, the first draft (stage 5), and EQR.
-Reasoning is high for feedback and edit (stages 6, 7, and 8).
+Reasoning is xhigh for critical review and EQR.
+Reasoning is high for the first draft (stage 5), feedback, and edit (stages 6, 7, and 8).
 Stages 1, 2, and 3 are high: the brief, the essay thesis Confirm or the report purpose and scope, and the plan Confirm set the later locks.
 A report has no thesis.
 A report plan holds the central theme.

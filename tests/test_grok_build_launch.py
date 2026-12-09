@@ -37,8 +37,12 @@ def test_effort_flags_match_the_stage_locks():
         command = stage_launch(stage)["command"]
         effort[stage] = command[command.index("--effort") + 1]
     assert effort["critical-review"] == "xhigh"
-    assert effort["5"] == "xhigh"
+    assert effort["5"] == "high"
     assert effort["eqr"] == "xhigh"
+    assert {stage for stage, level in effort.items() if level == "xhigh"} == {
+        "critical-review",
+        "eqr",
+    }
     assert effort["10"] == "medium"
     assert effort["1"] == "high"
     assert all(effort[stage] == "high" for stage in ("6", "7", "8"))
@@ -80,7 +84,7 @@ def test_stage_door_always_uses_grok_build_command(workspace, monkeypatch):
     command = stage_host_launch("5")["command"]
     assert command[0] == "grok"
     assert command[command.index("--model") + 1] == "grok-4.7"
-    assert command[command.index("--effort") + 1] == "xhigh"
+    assert command[command.index("--effort") + 1] == "high"
     assert command[-1] == "--no-memory"
 
     seq = open_sequence()

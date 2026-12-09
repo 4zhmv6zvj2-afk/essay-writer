@@ -60,7 +60,7 @@ def test_effort_on_the_launch_matches_the_locks():
         "3": "high",
         "annotated-bibliography": "high",
         "critical-review": "xhigh",
-        "5": "xhigh",
+        "5": "high",
         "6": "high",
         "7": "high",
         "8": "high",
@@ -70,10 +70,9 @@ def test_effort_on_the_launch_matches_the_locks():
     }
     assert {stage for stage, level in effort.items() if level == "xhigh"} == {
         "critical-review",
-        "5",
         "eqr",
     }
-    assert all(effort[stage] == "high" for stage in ("6", "7", "8"))
+    assert all(effort[stage] == "high" for stage in ("5", "6", "7", "8"))
 
 
 def test_prompt_overlay_on_the_launch_is_the_existing_stage_prompt():
