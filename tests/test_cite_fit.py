@@ -16,7 +16,12 @@ from pathlib import Path
 from helpers import open_sequence, picked
 
 import essay_writer.specialists.writer as writer
-from essay_writer.citation_limits import BODY_CITE_STAGES, apply_body_cites, load_record
+from essay_writer.citation_limits import (
+    BODY_CITE_STAGES,
+    apply_body_cites,
+    load_record,
+    withhold_body_cites,
+)
 from essay_writer.paths import module_code
 from essay_writer.revise import essay_revise
 from essay_writer.server import HANDLERS
@@ -26,7 +31,7 @@ from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
-from essay_writer.textutil import prepare_word_citations, reference_line
+from essay_writer.textutil import reference_line
 from essay_writer.word import word_manifest
 from essay_writer.writing_basics import STAGE_ORDER
 
@@ -164,7 +169,7 @@ def test_a_gathered_cite_stays_and_an_ungathered_cite_stays_out(workspace):
     gathered, issues = gather_sources(seq, [peng])
     assert issues == []
     assert gathered[0]["author"] == "Peng, W."
-    sources, sections = prepare_word_citations(
+    sources, sections = withhold_body_cites(
         seq,
         [peng],
         [{"heading": "Findings", "body": look_in}],
@@ -231,7 +236,7 @@ def test_a_gathered_cite_stays_without_waiting_for_a_yes(workspace):
     assert "[@S2]" in landed
     assert "cite_ask" not in again
     assert "o'connor, 2021" not in load_record(seq)["withheld"]
-    sources, sections = prepare_word_citations(
+    sources, sections = withhold_body_cites(
         seq,
         [_source(seq, "oconnor", "O'Connor, C.", "2021", FITS)],
         [{"heading": "Findings", "body": _cited("O'Connor", "2021")}],
@@ -263,7 +268,7 @@ def test_ac3_failed_swap_does_not_restore_rejected_cite(workspace):
     withheld = set(load_record(seq)["withheld"])
     assert "s3" in withheld
     assert "s4" not in withheld
-    sources, sections = prepare_word_citations(
+    sources, sections = withhold_body_cites(
         seq,
         [
             _source(seq, "beldad", "Beldad, A.", "2019", FITS, short_id="S3"),

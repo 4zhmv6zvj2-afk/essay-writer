@@ -22,7 +22,7 @@ from essay_writer.citation_limits import (
     withhold_body_cites,
 )
 from essay_writer.shorter_citations import shorten
-from essay_writer.textutil import count_words, prepare_word_citations
+from essay_writer.textutil import count_words
 from essay_writer.word import write_docx
 
 
@@ -52,7 +52,7 @@ def test_rewrite_and_word_count_functions_do_not_call_prose_citation_reader():
         assert "citation_records" not in called, func_name
 
     assert "without_narrative_citations" not in _called_names(cite_fit, "_bare")
-    assert "without_narrative_citations" not in _called_names(textutil, "_strip_counted_citations")
+    assert "without_narrative_citations" not in _called_names(textutil, "count_words")
 
     for name in (
         "cite_sightings",
@@ -61,13 +61,10 @@ def test_rewrite_and_word_count_functions_do_not_call_prose_citation_reader():
         "in_text_forms",
         "token_allowed",
         "without_narrative_citations",
-    ):
-        assert not hasattr(textutil, name), name
-    for name in (
         "prepare_word_citations",
         "_strip_counted_citations",
     ):
-        assert hasattr(textutil, name), name
+        assert not hasattr(textutil, name), name
 
 
 def test_prose_citations_are_ignored_by_apply_cited_pairs_and_shorten(workspace):
@@ -111,7 +108,7 @@ def test_student_drop_swap_and_land_body_cites_absent(workspace):
     assert "saved_draft_lines" not in inspect.signature(write_docx).parameters
 
 
-def test_withhold_body_cites_and_prepare_word_citations_follow_short_id_and_rejected_surname(
+def test_withhold_body_cites_follows_short_id_and_rejected_surname(
     workspace,
 ):
     del workspace
@@ -137,10 +134,6 @@ def test_withhold_body_cites_and_prepare_word_citations_follow_short_id_and_reje
     kept, out_sections = withhold_body_cites(seq, [s1, s2, s3], sections)
     assert [row["id"] for row in kept] == ["src-3"]
     assert out_sections[0]["body"] == sections[0]["body"]
-
-    prep_sources, prep_sections = prepare_word_citations(seq, [s1, s2, s3], sections)
-    assert [row["id"] for row in prep_sources] == ["src-3"]
-    assert prep_sections[0]["body"] == sections[0]["body"]
 
 
 def test_count_words_and_bare_leave_prose_names_and_strip_only_markers():

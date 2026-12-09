@@ -26,6 +26,7 @@ from essay_writer.first_run import (
     GROK_INSTALL_SHA256_ENV,
     GROK_INSTALL_URL,
     GROK_MANUAL_INSTALL,
+    GROK_VERSION_NOT_UNIFIED,
     ensure_grok,
     grok_install_consent,
     package_root,
@@ -324,6 +325,36 @@ def test_mac_is_refused_even_with_consent_and_hash(monkeypatch):
     result = ensure_grok(expected_sha256=INSTALLER_SHA)
     assert result["reason"] == "mac-no-install"
     assert result["ran_install"] is False
+
+
+@pytest.mark.parametrize(
+    "version_line",
+    ["grok 1.9.0 [unified]", "grok 2.0.15", "cursor-agent 0.9.0"],
+)
+def test_non_unified_or_pre_2_grok_version_is_refused(monkeypatch, version_line):
+    """Setup requires a version line containing both `grok 2.` and `[unified]`."""
+    monkeypatch.setattr("essay_writer.first_run_mac._on_mac", lambda: False)
+    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: "/opt/grok")
+    monkeypatch.setattr("essay_writer.setup.grokbuild_version", lambda _path: version_line)
+
+    existing = ensure_grok()
+    assert existing["ok"] is False
+    assert existing["installed"] is True
+    assert existing["ran_install"] is False
+    assert existing["reason"] == GROK_VERSION_NOT_UNIFIED
+    assert existing["version"] == version_line
+
+    state = {"binary": None}
+    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: state["binary"])
+
+    def fake_installer():
+        state["binary"] = "/opt/grok"
+        return {"returncode": 0}
+
+    installed = ensure_grok(installer=fake_installer, allow_install=True)
+    assert installed["ok"] is False
+    assert installed["ran_install"] is True
+    assert installed["reason"] == GROK_VERSION_NOT_UNIFIED
 
 
 def test_install_uploaded_copy_plumbs_the_expected_hash(monkeypatch, tmp_path):

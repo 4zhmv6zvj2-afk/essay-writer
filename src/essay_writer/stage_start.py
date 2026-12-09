@@ -5,7 +5,7 @@ the grok command. Any legacy setup record reads that same command and
 does not start an agent CLI.
 
 Only the local Grok Build command is started. Remote, cloud, and agent
-commands are refused. The chat says the door reply and the status sentences.
+commands are refused and not started. The chat says the door reply and the status sentences.
 It does not run essay.search, and it does not start a shell, as the annotated
 bibliography research runner. essay.search stays the one look-up on
 essay_writer.server.HANDLERS.
@@ -115,11 +115,10 @@ def start_4a_research(
 ) -> dict[str, Any]:
     """Annotated bibliography research runner. Starts only the local Grok Build command.
 
-    A disallowed or remote command is replaced with the local Grok Build command
-    and is not started. Status is the shared tip sheet: a start line only when
-    this process starts, a mid tip when it prints a phase, and one calm
-    still-working line if it stays silent for about five minutes.
-    No watch card.
+    A disallowed or remote command is refused and is not started. Status is the
+    shared tip sheet: a start line only when this process starts, a mid tip when
+    it prints a phase, and one calm still-working line if it stays silent for
+    about five minutes. No watch card.
     """
     return start_stage_mid(essay_id, "annotated-bibliography", launch=launch)
 
@@ -146,20 +145,20 @@ _MID_ACTIVITY = {
 def _resolved_launch(
     stage: str,
     launch: dict[str, Any] | None,
-) -> tuple[list[str], Any, str]:
-    """Local Grok Build command for this stage."""
+) -> tuple[list[str], Any, str, str | None]:
+    """Local Grok Build command for this stage, or a refusal reason when disallowed."""
     from essay_writer.stage_command import valid_grok_argv
 
-    host = launch if isinstance(launch, dict) and isinstance(launch.get("command"), list) else None
-    if host is None:
+    if launch is None:
         host = stage_host_launch(stage)
-    command = [str(part) for part in host["command"]]
-    settings = host.get("settings")
+        return [str(part) for part in host["command"]], host.get("settings"), "grok", None
+    raw_cmd = launch.get("command") if isinstance(launch, dict) else None
+    command = [str(part) for part in raw_cmd] if isinstance(raw_cmd, list) else []
+    settings = launch.get("settings") if isinstance(launch, dict) else None
     if valid_grok_argv(command):
-        return command, settings, "grok"
-    local = stage_host_launch(stage)
-    local_command = [str(part) for part in local["command"]]
-    return local_command, local.get("settings"), "grok"
+        return command, settings, "grok", None
+    reason = REMOTE_CLOUD_BANNED if remote_cloud_argv(command) else "not-grok-build"
+    return command, settings, "", reason
 
 
 def start_stage_mid(
@@ -197,7 +196,20 @@ def start_stage_mid(
             "heartbeat_seconds": HEARTBEAT_SECONDS,
             "shell": "",
         }
-    command, settings, shell = _resolved_launch(stage, launch)
+    command, settings, shell, refusal = _resolved_launch(stage, launch)
+    if refusal is not None:
+        return {
+            "ok": False,
+            "stage": stage,
+            "runner": "",
+            "command": command,
+            "settings": settings,
+            "started": False,
+            "reason": refusal,
+            "status": [],
+            "heartbeat_seconds": HEARTBEAT_SECONDS,
+            "shell": "",
+        }
     live = live_mid_job(essay_id)
     if live is not None:
         return {

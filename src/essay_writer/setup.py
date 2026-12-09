@@ -39,7 +39,7 @@ def persisted_shell() -> str:
     """File-work program later tools read.
 
     Setup always uses Grok Build; any legacy saved setup record is left as it
-    is on disk without selecting Cursor.
+    is on disk while using Grok Build.
     """
     return SHELL_GROK_BUILD
 
@@ -89,12 +89,16 @@ def grokbuild_version(binary: str) -> str | None:
 
 def _file_work_report(where: str) -> dict[str, object]:
     """Version check for Grok Build. This door never installs it."""
+    from essay_writer.stage_start import unified_grok_2
+
     binary = grokbuild_binary()
+    version = grokbuild_version(binary) if binary else None
     return {
         "grokbuild": {
             "installed": binary is not None,
             "path": binary,
-            "version": grokbuild_version(binary) if binary else None,
+            "version": version,
+            "unified": unified_grok_2(version),
             "where": where,
             "ran_install": False,
         }

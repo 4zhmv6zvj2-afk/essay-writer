@@ -87,13 +87,10 @@ def test_reference_line_matchers_do_not_call_prose_citation_reader():
         "in_text_forms",
         "token_allowed",
         "without_narrative_citations",
-    ):
-        assert not hasattr(textutil, name), name
-    for name in (
         "prepare_word_citations",
         "_strip_counted_citations",
     ):
-        assert hasattr(textutil, name), name
+        assert not hasattr(textutil, name), name
 
 
 def test_prose_only_selects_no_line_gap_or_source_id(workspace):

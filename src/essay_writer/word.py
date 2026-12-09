@@ -52,8 +52,12 @@ from essay_writer.student_voice import (
     say,
     strip_word_labels,
 )
-from essay_writer.textutil import prepare_word_citations, reference_parts
-from essay_writer.validate import inspect_pack, pack_identity
+from essay_writer.textutil import (
+    complete_citation_sources,
+    reference_parts,
+    without_surname_stub_lists,
+)
+from essay_writer.validate import inspect_pack, pack_identity, research_index
 
 if TYPE_CHECKING:
     from docx.document import Document as DocumentType
@@ -572,11 +576,13 @@ def write_docx(
     product_log: bool = True,
 ) -> None:
     from essay_writer.brief_contract import pack_with_registration
+    from essay_writer.citation_limits import withhold_body_cites
 
     pack = pack_with_registration(essay_id, pack)
-    printed_sources, printed_sections = prepare_word_citations(
-        essay_id, list(report["sources"]), list(report["sections"])
-    )
+    allowed, _digests = research_index(load_state(essay_id))
+    completed = complete_citation_sources(list(report["sources"]), allowed)
+    prepared_sections = without_surname_stub_lists(list(report["sections"]), completed)
+    printed_sources, printed_sections = withhold_body_cites(essay_id, completed, prepared_sections)
     refuse_repo_write(Path(path))
     from essay_writer.specialists.writer import body_is_justified
 
@@ -596,8 +602,10 @@ def write_docx(
         _paragraph(document, line, center=True, size=16 if index == 0 else 14, bold=True)
     document.add_page_break()
     for section in printed_sections:
+        if not isinstance(section, Mapping):
+            continue
         _add_heading(document, str(section["heading"]), size=heading_size)
-        _write_body(document, section["body"], justify=justify, heading_size=heading_size)
+        _write_body(document, str(section["body"]), justify=justify, heading_size=heading_size)
     for visual in list(report["figures"]) + list(report["tables"]):
         _paragraph(document, visual["label"], bold=True)
         if visual.get("source_line"):
@@ -776,22 +784,6 @@ def _visual_entries(items: object) -> list[dict[str, str]]:
             entry["source_line"] = source_line.strip()
         entries.append(entry)
     return entries
-
-
-def _draft_has_markers(draft: Mapping[str, Any]) -> bool:
-    """True when any section heading or paragraph carries a source marker."""
-    from essay_writer.draft_record import read_markers
-
-    for section in draft.get("sections") or ():
-        if not isinstance(section, Mapping):
-            continue
-        head = section.get("heading")
-        if isinstance(head, str) and "@S" in head and read_markers(head)[0]:
-            return True
-        for para in section.get("paragraphs") or ():
-            if isinstance(para, str) and "@S" in para and read_markers(para)[0]:
-                return True
-    return False
 
 
 @guard_damaged_records
@@ -1016,47 +1008,53 @@ def essay_pack_render_word(
     from essay_writer.draft_record import record_from_pack, resolve_saved_sources
 
     draft_record = record_from_pack(pack)
-    use_render_word = _draft_has_markers(draft_record)
     try:
-        if use_render_word:
-            from essay_writer.citation_limits import withhold_body_cites
+        from essay_writer.citation_limits import withhold_body_cites
 
-            figures = _visual_entries(report.get("figures"))
-            if figures:
-                draft_record["figures"] = figures
-            tables = _visual_entries(report.get("tables"))
-            if tables:
-                draft_record["tables"] = tables
-            if written:
-                base_sources = resolve_saved_sources(essay_id, None)
-            else:
-                kept_map = {
-                    str(item.get("locator") or item.get("id") or ""): dict(item)
-                    for item in (report.get("sources") or ())
-                    if isinstance(item, Mapping)
-                }
-                raw_sources: list[dict[str, Any]] = []
-                for item in pack.get("sources") or ():
-                    if not isinstance(item, Mapping):
-                        continue
-                    key = str(item.get("locator") or item.get("id") or "")
-                    raw_sources.append(kept_map.get(key, dict(item)))
-                base_sources = resolve_saved_sources(essay_id, raw_sources)
-            sources_arg: list[object] = list(base_sources)
-            kept_for_refs, _ = withhold_body_cites(essay_id, sources_arg, [])
-            kept_ids = {id(item) for item in kept_for_refs}
-            render_sources = [
-                {**source, "omit_reference": True} if id(source) not in kept_ids else dict(source)
-                for source in base_sources
-            ]
-            save_draft_word_pair(
-                essay_id,
-                draft_record,
-                render_sources,
-                assignment_requirements(essay_id),
-            )
+        figures = _visual_entries(report.get("figures"))
+        if figures:
+            draft_record["figures"] = figures
+        tables = _visual_entries(report.get("tables"))
+        if tables:
+            draft_record["tables"] = tables
+        if written:
+            base_sources = resolve_saved_sources(essay_id, None)
         else:
-            write_docx(essay_id, pack, report, target)
+            kept_map = {
+                str(item.get("locator") or item.get("id") or ""): dict(item)
+                for item in (report.get("sources") or ())
+                if isinstance(item, Mapping)
+            }
+            raw_sources: list[dict[str, Any]] = []
+            for item in pack.get("sources") or ():
+                if not isinstance(item, Mapping):
+                    continue
+                key = str(item.get("locator") or item.get("id") or "")
+                raw_sources.append(kept_map.get(key, dict(item)))
+            base_sources = resolve_saved_sources(essay_id, raw_sources)
+        sources_arg: list[object] = list(base_sources)
+        kept_for_refs, _ = withhold_body_cites(essay_id, sources_arg, [])
+        kept_ids = {id(item) for item in kept_for_refs}
+        render_sources = [
+            {**source, "omit_reference": True} if id(source) not in kept_ids else dict(source)
+            for source in base_sources
+        ]
+        requirements = dict(assignment_requirements(essay_id))
+        from essay_writer.specialists.writer import body_is_justified
+
+        merged_layout = dict(layout_for(essay_id))
+        raw_req_layout = requirements.get("page_layout")
+        if isinstance(raw_req_layout, Mapping):
+            merged_layout.update(raw_req_layout)
+        if "justify" not in merged_layout:
+            merged_layout["justify"] = body_is_justified(essay_id)
+        requirements["page_layout"] = merged_layout
+        save_draft_word_pair(
+            essay_id,
+            draft_record,
+            render_sources,
+            requirements,
+        )
     except ValueError as exc:
         reason = str(exc).strip() or "The draft record could not be rendered."
         return refuse(
@@ -1067,8 +1065,6 @@ def essay_pack_render_word(
             stored=False,
         )
     except EmptyFooter:
-        if not use_render_word and target.is_file():
-            target.unlink()
         return refuse(
             "footer",
             "The page number is missing. An empty footer is refused.",
@@ -1329,16 +1325,29 @@ def render_word(
     for sec in sections:
         if sec["heading"].strip():
             level, htext = _heading_parts(sec["heading"])
-            hpara = document.add_heading("", level=level)
-            hpara.alignment, hpara.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
-            _render_span_text(hpara, htext, by_lookup, prepared, cited_ids, head_pt, bold=True)
+            cleaned_head = prose_for_surface(htext, "word")
+            if cleaned_head.strip():
+                hpara = document.add_heading("", level=level)
+                hpara.alignment, hpara.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
+                _render_span_text(
+                    hpara, cleaned_head, by_lookup, prepared, cited_ids, head_pt, bold=True
+                )
         for ptext in sec["paragraphs"]:
             if not ptext.strip():
+                continue
+            cleaned_para = prose_for_surface(ptext, "word")
+            if not cleaned_para.strip():
+                continue
+            if _HASH_HEADING.match(cleaned_para.strip()):
+                level, htext = _heading_parts(cleaned_para)
+                hpara = document.add_heading("", level=level)
+                hpara.alignment, hpara.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
+                _render_span_text(hpara, htext, by_lookup, prepared, cited_ids, head_pt, bold=True)
                 continue
             para = document.add_paragraph()
             para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY if justify else WD_ALIGN_PARAGRAPH.LEFT
             para.paragraph_format.line_spacing = 1.5
-            _render_span_text(para, ptext, by_lookup, prepared, cited_ids, body_pt)
+            _render_span_text(para, cleaned_para, by_lookup, prepared, cited_ids, body_pt)
 
     for visual in visuals:
         _paragraph(document, visual["label"], size=body_pt, bold=True)

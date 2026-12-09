@@ -278,7 +278,7 @@ def _no_stop_line(seq: str) -> None:
 
 
 def test_reader_log_stays_on_the_workspace_that_started_it(workspace, monkeypatch):
-    """essay-midlog-a1. A Cursor reader keeps its log on the folder that started it.
+    """essay-midlog-a1. A Grok Build reader keeps its log on the folder that started it.
 
     The reader finishes only after ESSAY_WRITER_ROOT points at another folder.
     Its debug log and exit line stay on the first folder. The new folder gets
@@ -291,13 +291,13 @@ def test_reader_log_stays_on_the_workspace_that_started_it(workspace, monkeypatc
     original = debug_log_path(seq)
     assert not original.exists()
 
-    hold, thread = _hold_reader(seq, "cursor")
+    hold, thread = _hold_reader(seq, "grok")
     later = _move_root(workspace, monkeypatch)
     _finish_reader(hold, thread)
 
     assert original.is_file()
     original_text = original.read_text(encoding="utf-8")
-    assert "shell=Cursor" in original_text and "shell_event=exit" in original_text
+    assert "shell=Build" in original_text and "shell_event=exit" in original_text
     assert "exit_code=2" in original_text
     assert not (later / "Essay-writer" / ESSAY).exists()
     assert list(later.rglob("debug.log")) == []
@@ -309,11 +309,11 @@ def test_reader_log_stays_on_the_workspace_that_started_it(workspace, monkeypatc
     assert not debug_log_path(opened).exists()
 
     later_log = debug_log_path(opened)
-    hold, thread = _hold_reader(opened, "cursor")
+    hold, thread = _hold_reader(opened, "grok")
     _finish_reader(hold, thread)
     assert later_log.is_file()
     later_text = later_log.read_text(encoding="utf-8")
-    assert "shell=Cursor" in later_text and "shell_event=exit" in later_text
+    assert "shell=Build" in later_text and "shell_event=exit" in later_text
     assert original_text == original.read_text(encoding="utf-8")
 
 
@@ -346,11 +346,11 @@ def test_a_reader_does_not_close_the_session_opened_after_reset(workspace):
     del workspace
     seq = open_sequence()
     begin_mid_build(seq, "work")
-    bind_job(seq, pid=os.getpid(), stage="6", shell="cursor")
-    hold, thread = _hold_reader(seq, "cursor")
+    bind_job(seq, pid=os.getpid(), stage="6", shell="grok")
+    hold, thread = _hold_reader(seq, "grok")
     reset_status()
     begin_mid_build(seq, "work")
-    bind_job(seq, pid=os.getpid(), stage="7", shell="cursor")
+    bind_job(seq, pid=os.getpid(), stage="7", shell="grok")
 
     _finish_reader(hold, thread)
 
@@ -369,12 +369,12 @@ def test_a_finishing_reader_leaves_a_newer_session_open(workspace, monkeypatch):
     """
     seq = open_sequence()
     begin_mid_build(seq, "work")
-    bind_job(seq, pid=os.getpid(), stage="6", shell="cursor")
-    hold, thread = _hold_reader(seq, "cursor")
+    bind_job(seq, pid=os.getpid(), stage="6", shell="grok")
+    hold, thread = _hold_reader(seq, "grok")
     _move_root(workspace, monkeypatch)
     reset_status()
     begin_mid_build(seq, "work")
-    bind_job(seq, pid=os.getpid(), stage="7", shell="cursor")
+    bind_job(seq, pid=os.getpid(), stage="7", shell="grok")
 
     _finish_reader(hold, thread)
 
@@ -390,12 +390,12 @@ def test_reader_log_stays_put_when_the_folder_does_not_move(workspace, monkeypat
     seq = open_sequence()
     log_path = debug_log_path(seq)
 
-    hold, thread = _hold_reader(seq, "cursor")
+    hold, thread = _hold_reader(seq, "grok")
     _finish_reader(hold, thread)
 
     assert log_path.is_file()
     text = log_path.read_text(encoding="utf-8")
-    assert "shell=Cursor" in text and "shell_event=exit" in text
+    assert "shell=Build" in text and "shell_event=exit" in text
     assert "exit_code=2" in text
     assert student_inbox(seq)
 
@@ -409,7 +409,7 @@ def test_reader_that_cannot_log_still_leaves_the_new_folder_clean(workspace, mon
     blocked.mkdir(parents=True)
     assert blocked.is_dir()
 
-    hold, thread = _hold_reader(seq, "cursor")
+    hold, thread = _hold_reader(seq, "grok")
     later = _move_root(workspace, monkeypatch)
     _finish_reader(hold, thread)
 
@@ -441,10 +441,10 @@ def test_bound_reader_closes_its_session_where_it_started(workspace, monkeypatch
     original_log = debug_log_path(seq)
     original_session = work_dir(seq) / "mid-session.json"
     begin_mid_build(seq, "gathering", subject="The earlier subject")
-    bind_job(seq, pid=os.getpid(), stage="6", shell="cursor")
+    bind_job(seq, pid=os.getpid(), stage="6", shell="grok")
     assert original_session.is_file()
 
-    hold, thread = _hold_reader(seq, "cursor")
+    hold, thread = _hold_reader(seq, "grok")
     later = _move_root(workspace, monkeypatch)
     _finish_reader(hold, thread)
 
@@ -455,7 +455,7 @@ def test_bound_reader_closes_its_session_where_it_started(workspace, monkeypatch
 
     assert original_log.is_file()
     moved = original_log.read_text(encoding="utf-8")
-    assert "shell=Cursor" in moved and "shell_event=exit" in moved
+    assert "shell=Build" in moved and "shell_event=exit" in moved
     assert not (later / "Essay-writer" / ESSAY).exists()
     assert list(later.rglob("debug.log")) == []
     _no_stop_line(seq)
@@ -481,13 +481,13 @@ def test_bound_session_closes_with_no_move_and_unknown_shell(workspace, monkeypa
     begin_mid_build(seq, "gathering", subject=QUESTION)
     assert session_file.is_file()
 
-    hold, thread = _hold_reader(seq, "cursor")
+    hold, thread = _hold_reader(seq, "grok")
     _finish_reader(hold, thread)
     assert seq not in build_status._sessions
     assert session_open(seq) is False
     assert session_file.is_file() is False
     bound = debug_log_path(seq).read_text(encoding="utf-8")
-    assert "shell=Cursor" in bound and "shell_event=exit" in bound
+    assert "shell=Build" in bound and "shell_event=exit" in bound
 
     reset_status()
     begin_mid_build(seq, "gathering", subject=QUESTION)
@@ -504,7 +504,7 @@ def test_bound_session_closes_with_no_move_and_unknown_shell(workspace, monkeypa
     assert session_file.is_file() is False
     now = unknown_log.read_text(encoding="utf-8") if unknown_log.is_file() else ""
     assert now == before
-    assert "shell=Build" not in now
+    assert "shell=Cursor" not in now
     assert not (later / "Essay-writer" / ESSAY).exists()
     assert list(later.rglob("debug.log")) == []
     assert list(later.rglob("mid-session.json")) == []

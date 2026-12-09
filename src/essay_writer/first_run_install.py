@@ -53,6 +53,7 @@ GROK_INSTALL_SHA256_ENV = "ESSAY_WRITER_GROK_INSTALL_SHA256"
 GROK_INSTALL_NEEDS_CONSENT = "grok-install-needs-consent"
 GROK_INSTALL_NEEDS_HASH = "grok-install-needs-hash"
 GROK_INSTALL_HASH_MISMATCH = "grok-install-hash-mismatch"
+GROK_VERSION_NOT_UNIFIED = "grok-version-not-unified"
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 GROK_MANUAL_INSTALL = (
     f"curl -fsS {GROK_INSTALL_URL} -o grok-install.sh\n"
@@ -554,18 +555,32 @@ def ensure_grok(
     says grok-install-needs-hash and reports the downloaded file's hash.
     """
     from essay_writer.setup import grokbuild_binary, grokbuild_version
+    from essay_writer.stage_start import unified_grok_2
 
     binary = grokbuild_binary()
     if binary:
         version = grokbuild_version(binary)
-        return {
-            "ok": bool(version),
+        if not version:
+            reason: str | None = "grok-version-missing"
+        elif not unified_grok_2(version):
+            reason = GROK_VERSION_NOT_UNIFIED
+        else:
+            reason = None
+        result: dict[str, Any] = {
+            "ok": reason is None,
             "installed": True,
             "ran_install": False,
             "path": binary,
             "version": version,
-            "reason": None if version else "grok-version-missing",
+            "reason": reason,
         }
+        if reason == GROK_VERSION_NOT_UNIFIED:
+            result["residual"] = (
+                "Grok Build requires a unified grok 2.x CLI (`grok 2.` and `[unified]`). "
+                "Update with `cursor-agent update --channel grok` or install from "
+                f"{GROK_INSTALL_URL}."
+            )
+        return result
     if first_run_mac._on_mac():
         return {
             "ok": False,
@@ -610,6 +625,8 @@ def ensure_grok(
             reason = "grok-cli-missing"
     elif not version:
         reason = "grok-version-missing"
+    elif not unified_grok_2(version):
+        reason = GROK_VERSION_NOT_UNIFIED
     elif report.get("returncode") != 0:
         reason = "grok-install-failed"
     else:

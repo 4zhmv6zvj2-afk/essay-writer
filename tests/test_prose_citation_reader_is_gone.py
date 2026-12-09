@@ -39,6 +39,8 @@ def test_prose_citation_reader_and_word_lists_are_deleted():
         "_narrative_attempts",
         "CiteSighting",
         "CitationRecord",
+        "prepare_word_citations",
+        "_strip_counted_citations",
     ):
         assert not hasattr(textutil, name), name
 
@@ -47,18 +49,17 @@ def test_prose_citation_reader_and_word_lists_are_deleted():
         "YEAR",
         "fold_name",
         "family_name",
-        "prepare_word_citations",
-        "_strip_counted_citations",
         "sentences",
         "norm_space",
     ):
         assert hasattr(textutil, name), name
 
-    assert textutil._strip_counted_citations("Smith (2020) [@S1]") == "Smith (2020)      "
+    assert not (ROOT / "tools" / "convert_old_draft.py").exists()
+    assert not (ROOT / "tests" / "test_narrative_policy_b.py").exists()
+    assert textutil.count_words("Smith (2020) [@S1]", exclude_citations=True) == 2
 
 
-def test_word_plain_citations_plain_prose_and_convert_old_draft(tmp_path: Path):
-    convert_old_draft = _load_tool("convert_old_draft")
+def test_word_plain_citations_and_plain_prose_checks(tmp_path: Path):
     citation_report = _load_tool("citation_report")
 
     assert word._find_plain_citations("(Smith, 2020)") == ["(Smith, 2020)"]
@@ -71,13 +72,6 @@ def test_word_plain_citations_plain_prose_and_convert_old_draft(tmp_path: Path):
     prose = draft_from_review._plain_prose("Smith (2020) argued [@S1].")
     assert "smith" in prose
     assert "s1" not in prose
-
-    record, listed = convert_old_draft.convert_text(
-        "Smith (2020) argued.",
-        [{"short_id": "S1", "source_id": "src-1", "in_text": "(Smith, 2020)"}],
-    )
-    assert listed == []
-    assert record["sections"] == [{"heading": "", "paragraphs": ["Smith (2020) argued."]}]
 
     sample = tmp_path / "draft.md"
     sample.write_text("Smith (2020) argued.\n", encoding="utf-8")

@@ -152,6 +152,13 @@ def test_ac3_installer_runs_only_when_agent_is_absent(monkeypatch):
     report = _file_work_report("cloud")
     assert "cursor_cli" not in report
     assert report["grokbuild"]["ran_install"] is False
+    assert "unified" in report["grokbuild"]
+
+    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: "/opt/grok")
+    monkeypatch.setattr("essay_writer.setup.grokbuild_version", lambda _p: "grok 2.0.15 [unified]")
+    assert _file_work_report("cloud")["grokbuild"]["unified"] is True
+    monkeypatch.setattr("essay_writer.setup.grokbuild_version", lambda _p: "grok 1.9.0")
+    assert _file_work_report("cloud")["grokbuild"]["unified"] is False
     assert "https://x.ai/cli/unified/install.sh" in SETUP_PROMPT
     assert "cursor-agent update --channel grok" in SETUP_PROMPT
     assert "Never install grok on the Mac." in SETUP_PROMPT

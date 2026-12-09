@@ -25,7 +25,7 @@ def _tracked() -> list[str]:
 
 
 def test_first_time_section_covers_folder_login_consensus():
-    """AC1. First-time section names Mac folder, agent login, and Consensus."""
+    """AC1. First-time section names Mac folder, grok login, and Consensus."""
     first_run, packaged_run = _prompt_copies("FIRST-RUN.txt")
     assert first_run == packaged_run == first_run_prompt()
     assert "First-time" in first_run

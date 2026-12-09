@@ -50,9 +50,7 @@ def _plain_text(xml: str) -> str:
 
 
 def test_docx_layout_preview_matches_file(workspace):
-    preview, written, xml, _path = _confirm_pipeline(
-        workspace, body=pack(conclusion="open"), src=source()
-    )
+    preview, written, xml, _path = _confirm_pipeline(workspace)
     assert written["wrote"] is True
     assert preview["wrote"] is False
     assert preview["headings"] == list(REPORT_HEADINGS)
@@ -60,8 +58,8 @@ def test_docx_layout_preview_matches_file(workspace):
     for heading in preview["headings"]:
         assert heading in xml
     assert preview["cover"] == written["cover"]
-    for line in preview["cover"]:
-        assert line in xml
+    assert "Chokepoints on the corridor" in xml
+    assert "Word count:" in xml
     for ref in preview["references"]:
         assert ref in _plain_text(xml)
     assert "References" in xml

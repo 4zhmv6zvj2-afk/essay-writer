@@ -798,7 +798,8 @@ def test_skill_docs_match_the_script():
     ]
 
     readme = (SKILL / "features" / "README.md").read_text(encoding="utf-8")
-    assert "Cursor and the Build shell" in readme
+    assert "The Build shell mounts" in readme
+    assert "Cursor" not in readme
     for needle in (
         "essay.search",
         "step",

@@ -37,6 +37,7 @@ from essay_writer.first_run_install import (
     GROK_INSTALL_SHA256_ENV,
     GROK_INSTALL_URL,
     GROK_MANUAL_INSTALL,
+    GROK_VERSION_NOT_UNIFIED,
     ensure_grok,
     grok_install_consent,
     install_self_check,
@@ -81,6 +82,7 @@ __all__ = [
     "GROK_INSTALL_NEEDS_CONSENT",
     "GROK_INSTALL_NEEDS_HASH",
     "GROK_INSTALL_SHA256_ENV",
+    "GROK_VERSION_NOT_UNIFIED",
     # Host config and attach.
     "attach_build_mcp",
     "enable_build_mcp",

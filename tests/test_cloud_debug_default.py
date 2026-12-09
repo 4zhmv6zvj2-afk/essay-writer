@@ -35,7 +35,19 @@ from essay_writer.stage_start import start_stage_mid
 
 REPO = Path(__file__).resolve().parents[1]
 CURSOR_LAUNCH = {"command": ["agent", "--print", "stage"], "settings": None}
-GROK_LAUNCH = {"command": ["grok", "--print", "stage"], "settings": None}
+GROK_LAUNCH = {
+    "command": [
+        "grok",
+        "--model",
+        "grok-4.7",
+        "--effort",
+        "high",
+        "--rules",
+        "Apply.",
+        "--no-memory",
+    ],
+    "settings": None,
+}
 
 
 def _started(command):
@@ -176,11 +188,11 @@ def test_ac3_build_covered_cursor_and_grok_build_share_debug_default(workspace, 
         monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
 
         cursor_off = start_stage_mid(sequence, "6", launch=CURSOR_LAUNCH)
-        finish_mid_process(sequence)
         grok_off = start_stage_mid(sequence, "8", launch=GROK_LAUNCH)
         finish_mid_process(sequence)
-        assert cursor_off["started"] is True
-        assert cursor_off["shell"] == "grok"
+        assert cursor_off["ok"] is False
+        assert cursor_off["started"] is False
+        assert cursor_off["reason"] == "not-grok-build"
         assert grok_off["started"] is True
         assert grok_off["shell"] == "grok"
         note_mid_office("start", sequence, "Build")
@@ -190,9 +202,10 @@ def test_ac3_build_covered_cursor_and_grok_build_share_debug_default(workspace, 
         assert debug_enabled() is True
         assert events_enabled() is True
         cursor_on = start_stage_mid(sequence, "6", launch=CURSOR_LAUNCH)
-        finish_mid_process(sequence)
         grok_on = start_stage_mid(sequence, "8", launch=GROK_LAUNCH)
-        assert cursor_on["started"] is True
+        assert cursor_on["ok"] is False
+        assert cursor_on["started"] is False
+        assert cursor_on["reason"] == "not-grok-build"
         assert grok_on["started"] is True
         text = debug_log_path(sequence).read_text(encoding="utf-8")
         assert "shell=Build" in text and "shell_event=start" in text

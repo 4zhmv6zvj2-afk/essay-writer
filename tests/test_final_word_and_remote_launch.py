@@ -307,8 +307,15 @@ def test_a_remote_or_disallowed_launch_target_is_still_refused(monkeypatch):
         ["cloud", "--model", "grok-4.7", "--effort", "high", "--rules", "Apply.", "--no-memory"],
         ["grok", "--model", "grok-4.7", "--effort", "high", "--rules", "Apply."],
     ]
+    seq = open_sequence()
     for command in bad_targets:
         refused = spawn_grok(command, launch=launch)
         assert refused["started"] is False, command
         assert refused["reason"] == "not-grok-build"
+        mid_refused = start_stage_mid(
+            seq, "8", launch={"command": command, "settings": stage_settings("8")}
+        )
+        assert mid_refused["ok"] is False, command
+        assert mid_refused["started"] is False, command
+        assert mid_refused["reason"] in {REMOTE_CLOUD_BANNED, "not-grok-build"}
     assert launch.calls == []

@@ -282,6 +282,10 @@ def test_one_host_words_describe_grok_build_only() -> None:
     assert "Cursor and the Build shell" not in skill
     assert ".cursor/mcp.json" not in skill
 
+    features_readme = _read(".cursor/skills/verify-essay-writer/features/README.md")
+    assert "Cursor and the Build shell" not in features_readme
+    assert "Cursor" not in features_readme
+
     assert not (ROOT / "features" / "README.md").exists()
     assert not (ROOT / "features" / "stage-10-word.md").exists()
 

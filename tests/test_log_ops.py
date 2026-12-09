@@ -173,10 +173,10 @@ def test_ac9_mid_office_start_logs_stage_settings(workspace, monkeypatch):
         sequence = open_sequence()
         assert debug_enabled() is False
         cursor_off = start_stage_mid(sequence, "critical-review", launch=_CURSOR)
-        finish_mid_process(sequence)
         build_off = start_stage_mid(sequence, "6", launch=_GROK)
         finish_mid_process(sequence)
-        assert cursor_off["started"] is True and cursor_off["shell"] == "grok"
+        assert cursor_off["ok"] is False and cursor_off["started"] is False
+        assert cursor_off["reason"] == "not-grok-build"
         assert build_off["started"] is True and build_off["shell"] == "grok"
         assert not debug_log_path().exists()
         assert not ml_events_path().exists()
@@ -184,9 +184,12 @@ def test_ac9_mid_office_start_logs_stage_settings(workspace, monkeypatch):
         monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
         assert debug_enabled() is True
         cursor_on = start_stage_mid(sequence, "critical-review", launch=_CURSOR)
+        build_first = start_stage_mid(sequence, "critical-review", launch=_GROK)
         reset_status()
         build_on = start_stage_mid(sequence, "6", launch=_GROK)
-        assert cursor_on["started"] is True and cursor_on["shell"] == "grok"
+        assert cursor_on["ok"] is False and cursor_on["started"] is False
+        assert cursor_on["reason"] == "not-grok-build"
+        assert build_first["started"] is True and build_first["shell"] == "grok"
         assert build_on["started"] is True and build_on["shell"] == "grok"
         starts = [row for row in _rows(sequence) if row.get("shell_event") == "start"]
         assert [(row["shell"], row["stage"]) for row in starts] == [
@@ -240,7 +243,19 @@ def _started(command):
 
 
 _CURSOR = {"command": ["agent", "--print", "stage"], "settings": None}
-_GROK = {"command": ["grok", "--print", "stage"], "settings": None}
+_GROK = {
+    "command": [
+        "grok",
+        "--model",
+        "grok-4.7",
+        "--effort",
+        "high",
+        "--rules",
+        "Apply.",
+        "--no-memory",
+    ],
+    "settings": None,
+}
 
 
 def _assert_launch_fields(row: dict, stage: str, sequence: str) -> None:
