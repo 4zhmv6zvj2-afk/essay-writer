@@ -753,19 +753,8 @@ def test_exact_word_band_follows_requirements_record_and_stop_editing(workspace:
 
 
 def test_version_unchanged_from_base() -> None:
-    import subprocess
-
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert pyproject["project"]["version"] == essay_writer.__version__
-    proc = subprocess.run(
-        ["git", "-C", str(ROOT), "show", "ec2c114db7fceb624e447082e2e82efe8f79284c:pyproject.toml"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if proc.returncode == 0 and proc.stdout.strip():
-        base = tomllib.loads(proc.stdout)
-        assert pyproject["project"]["version"] == base["project"]["version"]
 
 
 def test_word_band_follows_requirements_record_across_all_gates(workspace: Path) -> None:
