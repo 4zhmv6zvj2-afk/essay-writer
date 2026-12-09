@@ -375,6 +375,7 @@ def _entries(
 def bibliography_sources(essay_id: str) -> list[dict[str, Any]]:
     """Gathered sources already stored for this sequence. Nothing is invented."""
     from essay_writer.downloads import _load_state
+    from essay_writer.lookup_fields import abstract_lookup_fields
 
     found: list[dict[str, Any]] = []
     research = load_state(essay_id).get("research") or {}
@@ -404,17 +405,23 @@ def bibliography_sources(essay_id: str) -> list[dict[str, Any]]:
                 row[key] = value.strip()
         if isinstance(paper.get("path"), str):
             row["locator"] = paper["path"]
+            for key, value in abstract_lookup_fields(essay_id, paper["path"]).items():
+                if value and not row.get(key):
+                    row[key] = value
         found.append(row)
     if found:
         return found
     for pdf in gathered_pdfs(essay_id, []):
-        found.append(
-            {
-                "id": pdf.stem,
-                "title": pdf.stem,
-                "locator": relative(pdf),
-            }
-        )
+        locator = relative(pdf)
+        row = {
+            "id": pdf.stem,
+            "title": pdf.stem,
+            "locator": locator,
+        }
+        for key, value in abstract_lookup_fields(essay_id, locator).items():
+            if value and (not row.get(key) or (key == "title" and row[key] == pdf.stem)):
+                row[key] = value
+        found.append(row)
     return found
 
 

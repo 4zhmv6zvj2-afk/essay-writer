@@ -826,14 +826,20 @@ def _cover_line_shown(folded: str, line: str) -> bool:
     return any(_phrase_in(folded, phrase) for phrase in phrases)
 
 
+_COVER_WORD_COUNT = re.compile(r"(?i)^(?:word count|counted words)\s*:\s*\d+\s*$")
+
+
 def _body_for_word_band(text: str) -> str:
     """Opened body for a word-count ask. Cover lines and the reference list stay out."""
 
+    non_empty = [line.strip() for line in text.splitlines() if line.strip()]
+    start = 0
+    for idx, line in enumerate(non_empty[:10]):
+        if _COVER_WORD_COUNT.match(line):
+            start = idx + 1
+            break
     kept: list[str] = []
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped:
-            continue
+    for stripped in non_empty[start:]:
         if stripped.casefold() == "references":
             break
         if cover_residue_line(stripped):
