@@ -369,6 +369,53 @@ def test_the_https_context_still_verifies_certificates(monkeypatch):
     context = safe_url._ssl_context()
     assert context.verify_mode == ssl.CERT_REQUIRED
     assert context.check_hostname is True
+    assert context.minimum_version == ssl.TLSVersion.TLSv1_2
+
+
+def test_configure_tls_context_prefers_pq_groups_with_classical_fallbacks():
+    class _FakeContext:
+        minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+        configured: str | None = None
+
+        def get_groups(self) -> list[str]:
+            return [
+                "sect163k1",
+                "secp256r1",
+                "secp384r1",
+                "x25519",
+                "X25519MLKEM768",
+            ]
+
+        def set_groups(self, spec: str) -> None:
+            self.configured = spec
+
+    fake = _FakeContext()
+    result = safe_url._configure_tls_context(fake)  # type: ignore[arg-type]
+    assert result is fake
+    assert fake.minimum_version == ssl.TLSVersion.TLSv1_2
+    assert fake.configured == "X25519MLKEM768:x25519:secp384r1:secp256r1"
+
+
+def test_configure_tls_context_handles_missing_or_failing_set_groups():
+    class _LegacyContext:
+        minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+
+    legacy = _LegacyContext()
+    assert safe_url._configure_tls_context(legacy) is legacy  # type: ignore[arg-type]
+    assert legacy.minimum_version == ssl.TLSVersion.TLSv1_2
+
+    class _FailingGroupContext:
+        minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+
+        def get_groups(self) -> list[str]:
+            return ["X25519MLKEM768", "x25519"]
+
+        def set_groups(self, spec: str) -> None:
+            raise ssl.SSLError("unsupported group")
+
+    failing = _FailingGroupContext()
+    assert safe_url._configure_tls_context(failing) is failing  # type: ignore[arg-type]
+    assert failing.minimum_version == ssl.TLSVersion.TLSv1_2
 
 
 class _ScriptedSocket:

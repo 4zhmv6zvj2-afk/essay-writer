@@ -127,7 +127,9 @@ are not mistaken for protection.
   empty-download or `None` result instead of an exception to the MCP tool. The
   connection is opened to an address from that check, while TLS SNI and the
   HTTP Host header stay the original hostname, including for a trusted
-  fake-IP address in `198.18.0.0/15`. Two fetches are outside that opener, both in the setup CLI and
+  fake-IP address in `198.18.0.0/15`. HTTPS connections require TLS 1.2 or
+  newer and prefer hybrid post-quantum key exchange groups when supported by the
+  host OpenSSL and Python build. Two fetches are outside that opener, both in the setup CLI and
   not reachable from the MCP tools: the Grok Build installer is downloaded with
   `curl` from the fixed vendor URL `https://x.ai/cli/unified/install.sh` and is
   hash-gated before execution, and `pip`/`uv` fetch the pinned packages at
@@ -147,8 +149,11 @@ are not mistaken for protection.
 - `essay-writer --update` downloads a release asset only over https from
   `github.com`, `release-assets.githubusercontent.com`, or
   `objects.githubusercontent.com`. It verifies the release archive against
-  `SHA256SUMS`. It does not verify the Sigstore signature. That check remains
-  the manual one in the "Verify a release" section of [README.md](README.md). A conflicting
+  `SHA256SUMS`. By default it does not require `cosign` or check the Sigstore
+  signature; pass `--verify-signature` (with `cosign` on `PATH`) to also
+  verify `SHA256SUMS.sigstore.json` against the pinned release workflow OIDC
+  identity before installing. Manual verification instructions remain in the
+  "Verify a release" section of [README.md](README.md). A conflicting
   or non-hex checksum entry refuses the update. If the requirements install
   succeeds and a later step fails, the result says the environment changed and
   was not rolled back.

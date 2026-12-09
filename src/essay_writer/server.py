@@ -297,10 +297,17 @@ def main(argv: list[str] | None = None) -> None:
         if payload.get("ok") is not True:
             raise SystemExit(1)
         return
-    if args in (["--update"], ["--update", "--force"]):
+    if (
+        args[:1] == ["--update"]
+        and set(args[1:]) <= {"--force", "--verify-signature"}
+        and len(args[1:]) == len(set(args[1:]))
+    ):
         from essay_writer.update import apply_update
 
-        payload = apply_update(force=args[-1] == "--force")
+        payload = apply_update(
+            force="--force" in args[1:],
+            verify_signature="--verify-signature" in args[1:],
+        )
         json.dump(payload, sys.stdout, indent=2)
         sys.stdout.write("\n")
         if payload.get("ok") is not True:
@@ -359,7 +366,7 @@ def main(argv: list[str] | None = None) -> None:
         return
     if args:
         raise SystemExit(
-            "usage: essay-writer [--health | --check-update | --update [--force] | "
+            "usage: essay-writer [--health | --check-update | --update [--force] [--verify-signature] | "
             "--debug-export | --debug-tail [SEQUENCE] | --support-bundle | "
             "--reviewer | --stage-launch STAGE | "
             "--read-photo PATH | --install-upload ZIP [--upload-sha256 SHA256] [--no-reviewer] "
