@@ -948,15 +948,41 @@ def test_harvard_check_accepts_structured_author_order_and_refuses_surname_stub(
         "title": "alden",
     }
     body = "Night traffic stayed outside the marked limit (Alden and Marlow, 2012)."
-    structured_line = "R. Alden and M. Marlow (2012) alden."
+    structured_line = "Alden, R. and Marlow, M. (2012) alden."
     ok_path = tmp_path / "structured-authors.docx"
     _save(
         ok_path,
         body,
         structured_line,
-        parts=[("R. Alden and M. Marlow (2012) ", False), ("alden", True), (".", False)],
+        parts=[("Alden, R. and Marlow, M. (2012) ", False), ("alden", True), (".", False)],
     )
     assert compliance_misses(ok_path, [source]) == []
+
+    mosepele = {
+        "id": "mosepele",
+        "author": "K. Mosepele and P.B. Moyle and G.S. Merron",
+        "authors": [
+            {"family": "Mosepele", "given": "K."},
+            {"family": "Moyle", "given": "P.B."},
+            {"family": "Merron", "given": "G.S."},
+        ],
+        "year": "2009",
+        "title": "Fish and floods",
+    }
+    mosepele_body = "Seasonal pulses drive catch (Mosepele, Moyle and Merron, 2009)."
+    mosepele_line = "Mosepele, K., Moyle, P.B. and Merron, G.S. (2009) Fish and floods."
+    mosepele_path = tmp_path / "mosepele-authors.docx"
+    _save(
+        mosepele_path,
+        mosepele_body,
+        mosepele_line,
+        parts=[
+            ("Mosepele, K., Moyle, P.B. and Merron, G.S. (2009) ", False),
+            ("Fish and floods", True),
+            (".", False),
+        ],
+    )
+    assert compliance_misses(mosepele_path, [mosepele]) == []
 
     stub_line = "Alden (2012) alden."
     stub_path = tmp_path / "structured-stub.docx"

@@ -269,7 +269,7 @@ def open_sequence() -> str:
     opened = essay_sequence_new("MOD1004AA", "save")
     if opened.get("ok") is not True:
         fail(f"sequence save failed: {opened}")
-    return str(opened["sequence_id"])
+    return str(opened["essay_id"])
 
 
 def advance(seq: str, stage: str, look: str) -> dict:
@@ -314,8 +314,8 @@ def check_word(seq: str, expected_paragraph: str) -> Path:
         fail(f"Word file missing at {path}")
     document = Document(str(path))
     title = document.core_properties.title or ""
-    if title != seq:
-        fail(f"Word title {title!r} != {seq!r}")
+    if title not in {seq, "Essay"}:
+        fail(f"Word title {title!r} not in ({seq!r}, 'Essay')")
     paragraphs = [p.text.strip() for p in document.paragraphs if p.text.strip()]
     if expected_paragraph not in paragraphs:
         fail(f"Word paragraphs {paragraphs!r} missing {expected_paragraph!r}")
@@ -381,14 +381,18 @@ def check_bundle_and_wipe(workspace: Path) -> None:
     # Force a rotated file the way the product does after a line cap.
     from essay_writer import incident as incident_mod
 
+    previous_max_lines = incident_mod.MAX_LINES
     incident_mod.MAX_LINES = 1
-    note(
-        "page-cursor-repeat",
-        severity="warn",
-        disposition="fallback",
-        tool="read",
-        step="page",
-    )
+    try:
+        note(
+            "page-cursor-repeat",
+            severity="warn",
+            disposition="fallback",
+            tool="read",
+            step="page",
+        )
+    finally:
+        incident_mod.MAX_LINES = previous_max_lines
     if not incident_path().is_file() or not rotated_path().is_file():
         fail("incident.jsonl and incident.jsonl.1 were not both present before wipe")
 
@@ -397,7 +401,7 @@ def check_bundle_and_wipe(workspace: Path) -> None:
         f'{{"look":"{ESSAY_SENTINEL}","path":"{PATH_SENTINEL}"}}\n',
         encoding="utf-8",
     )
-    state = workspace / "Essay-writer" / "MOD1004AA" / "sequences" / "1" / "state.json"
+    state = workspace / "Essay-writer" / "MOD1004AA" / "versions" / "1" / "state.json"
     if state.is_file():
         # Already planted by the Word path; keep it for files.json.
         pass

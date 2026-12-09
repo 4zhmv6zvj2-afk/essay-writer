@@ -628,7 +628,7 @@ def test_withheld_or_rejected_source_keeps_citation_field_and_omits_reference(
 
     ref_idx = paragraphs.index("References")
     refs = paragraphs[ref_idx + 1 :]
-    assert any("Jones (2021)" in line and "Maritime delays" in line for line in refs)
+    assert any("Jones, A. (2021)" in line and "Maritime delays" in line for line in refs)
     assert all("Smith" not in line for line in refs)
     assert all("Chokepoints and crude" not in line for line in refs)
 
@@ -649,7 +649,7 @@ def test_withheld_or_rejected_source_keeps_citation_field_and_omits_reference(
     rej_word = work_dir(rej_seq) / "output" / f"{rej_seq}.docx"
     rej_paras = [p.text.strip() for p in Document(str(rej_word)).paragraphs if p.text.strip()]
     rej_refs = rej_paras[rej_paras.index("References") + 1 :]
-    assert any("Smith (2020)" in line and "Chokepoints and crude" in line for line in rej_refs)
+    assert any("Smith, J. (2020)" in line and "Chokepoints and crude" in line for line in rej_refs)
     assert all("Jones" not in line for line in rej_refs)
     assert [field["items"] for field in docx_citation_fields(rej_word)] == [
         [("doi:10.1000/strait", "12")],
