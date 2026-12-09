@@ -27,6 +27,7 @@ from essay_writer.stage_list import advances_without_confirm, stage_uses_confirm
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_start import (
+    REMOTE_CLOUD_BANNED,
     stage_host_launch,
     start_4a_research,
 )
@@ -151,17 +152,29 @@ def test_stage_4a_launches_grok_build_not_the_front_office(workspace, monkeypatc
         refused = spawn_grok(command)
         assert refused["started"] is False
         assert refused["reason"] == "not-grok-build"
-    kept = start_4a_research(
+    refused_cloud = start_4a_research(
         seq,
         launch={
             "command": ["agent", "--cloud", "https://cursor.com/agents/bc-1"],
             "settings": stage_settings("annotated-bibliography"),
         },
     )
-    assert kept["command"] == grok_4a
-    assert kept["runner"] == "grok-build"
-    assert "url" not in kept
-    assert "cursor.com" not in " ".join(kept["command"])
+    assert refused_cloud["ok"] is False
+    assert refused_cloud["started"] is False
+    assert refused_cloud["reason"] == REMOTE_CLOUD_BANNED
+    assert refused_cloud["runner"] == ""
+
+    refused_shape = start_4a_research(
+        seq,
+        launch={
+            "command": ["grok", "cloud", "send"],
+            "settings": stage_settings("annotated-bibliography"),
+        },
+    )
+    assert refused_shape["ok"] is False
+    assert refused_shape["started"] is False
+    assert refused_shape["reason"] == "not-grok-build"
+    assert refused_shape["runner"] == ""
 
     monkeypatch.setattr("essay_writer.stage_command.spawn_grok", spawn_grok)
     monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: None)

@@ -47,7 +47,19 @@ PACK = "Essay-writer/MOD1004AA/versions/1/pack.json"
 TAIL = b"FERRY-TAIL-PAST-32KB\n"
 HEAD = b"FERRY-HEAD\n"
 CURSOR_LAUNCH = {"command": ["agent", "--print", "stage"], "settings": None}
-GROK_LAUNCH = {"command": ["grok", "--print", "stage"], "settings": None}
+GROK_LAUNCH = {
+    "command": [
+        "grok",
+        "--model",
+        "grok-4.7",
+        "--effort",
+        "high",
+        "--rules",
+        "Apply.",
+        "--no-memory",
+    ],
+    "settings": None,
+}
 
 
 def _started(command):
@@ -293,10 +305,10 @@ def test_ac5_mid_office_export_zip_opens_both_logs(workspace, monkeypatch):
         sequence = open_sequence()
         assert debug_enabled() is False
         cursor_off = start_stage_mid(sequence, "critical-review", launch=CURSOR_LAUNCH)
-        finish_mid_process(sequence)
         build_off = start_stage_mid(sequence, "6", launch=GROK_LAUNCH)
         finish_mid_process(sequence)
-        assert cursor_off["started"] is True and cursor_off["shell"] == "grok"
+        assert cursor_off["ok"] is False and cursor_off["started"] is False
+        assert cursor_off["reason"] == "not-grok-build"
         assert build_off["started"] is True and build_off["shell"] == "grok"
         assert not debug_log_path(sequence).exists()
         assert not ml_events_path(sequence).exists()
@@ -304,10 +316,10 @@ def test_ac5_mid_office_export_zip_opens_both_logs(workspace, monkeypatch):
         monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
         assert debug_enabled() is True
         cursor_on = start_stage_mid(sequence, "critical-review", launch=CURSOR_LAUNCH)
-        finish_mid_process(sequence)
         build_on = start_stage_mid(sequence, "6", launch=GROK_LAUNCH)
         finish_mid_process(sequence)
-        assert cursor_on["started"] is True and cursor_on["shell"] == "grok"
+        assert cursor_on["ok"] is False and cursor_on["started"] is False
+        assert cursor_on["reason"] == "not-grok-build"
         assert build_on["started"] is True and build_on["shell"] == "grok"
         log_word_step("render", sequence, stage="critical-review")
         pack = workspace / PACK
