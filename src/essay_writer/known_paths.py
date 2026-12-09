@@ -1,6 +1,6 @@
 """Known paths for the research stages.
 
-Mid-office Cursor opens a research file only when that path is already
+Mid-office Grok Build opens a research file only when that path is already
 allowed. The repo checkout is code. It is not a student save. Research
 does not search home, whole Documents, or whole Volumes, and it does not
 invent a student folder.
@@ -21,7 +21,7 @@ from essay_writer.paths import (
     workspace_root,
 )
 
-RESEARCH_STAGES = ("4a", "4b")
+RESEARCH_STAGES = ("annotated-bibliography", "critical-review")
 
 KNOWN_PATHS_LINE = "\n".join(
     (
@@ -189,7 +189,7 @@ def research_file(essay_id: str, raw: object, *, save: bool = False) -> Path | N
     return Path(text)
 
 
-_PRODUCT_ROOTS = frozenset({"Essay-writer", "uploads", "unassigned", "KB1"})
+_PRODUCT_ROOTS = frozenset({"Essay-writer", "uploads", "loose", "KB1"})
 _CODE_ROOTS = frozenset({"src", "tests", "docs"})
 
 

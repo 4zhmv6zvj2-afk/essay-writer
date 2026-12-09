@@ -6,8 +6,8 @@ gate reads Title and assignment ask. Plan revisit cites the opened year only.
 
 from helpers import ESSAY, OTHER, open_sequence, picked, plant_gathered_source
 
+import essay_writer.cite_open as cite_open
 from essay_writer.assignment_gate import _question_of, assignment_gate, read_assignment
-from essay_writer.cite_open import cite_look
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.shells import front_office_call
 from essay_writer.stage_run import essay_stage
@@ -33,14 +33,14 @@ def _look_body(seq: str, stage: str) -> str:
     return body
 
 
-def test_ac1_typed_confirm_saves_the_waiting_card(workspace):
+def test_typed_confirm_saves_the_waiting_card(workspace):
     """A typed Confirm, yes, or ok on a waiting card saves it and advances."""
     for index, typed in enumerate(("Confirm", "yes", "ok", "Yes", "OK"), start=1):
         seq = open_sequence()
         look = f"The task is a short report. Pass {index}."
         draft = front_office_call(
             "essay.stage",
-            {"essay_id": seq, "stage": "1", "confirmPhase": "draft", "look": look},
+            {"essay_id": seq, "stage": "1", "step": "preview", "look": look},
         )
         assert draft["card"]["kind"] == "confirm"
         assert draft["card"]["digest"] == draft["digest"]
@@ -51,7 +51,7 @@ def test_ac1_typed_confirm_saves_the_waiting_card(workspace):
 
         spoken = front_office_call(
             "essay.stage",
-            {"essay_id": seq, "stage": "1", "confirmPhase": "confirm", "look": typed},
+            {"essay_id": seq, "stage": "1", "step": "save", "look": typed},
         )
         assert spoken["ok"] is True, spoken
         assert spoken["stored"] is True
@@ -60,19 +60,19 @@ def test_ac1_typed_confirm_saves_the_waiting_card(workspace):
         assert _pointer_bytes(seq) != before
 
 
-def test_ac2_card_confirm_still_writes_and_advances(workspace):
+def test_card_confirm_still_writes_and_advances(workspace):
     """confirmPhase confirm plus the card action and digest still saves."""
     seq = open_sequence()
     look = "The task is a short report."
-    draft = essay_stage(seq, "1", "draft", look)
+    draft = essay_stage(seq, "1", "preview", look)
     saved = front_office_call(
         "essay.stage",
         {
             "essay_id": seq,
             "stage": "1",
-            "confirmPhase": "confirm",
-            "cardAction": "confirm",
-            "cardDigest": draft["digest"],
+            "step": "save",
+            "cardAction": "save",
+            "previewFingerprint": draft["digest"],
         },
     )
     assert saved["ok"] is True, saved
@@ -120,9 +120,9 @@ def _assert_stage1_pass(module: str, brief: str, question: str) -> None:
     stored_look = look + "\nThe corridor is the case."
     passed = assignment_gate(seq, look, seat="grok_bot")
     assert passed["ok"] is True, passed
-    draft = essay_stage(seq, "1", "draft", stored_look)
+    draft = essay_stage(seq, "1", "preview", stored_look)
     assert draft["ok"] is True, draft
-    saved = essay_stage(seq, "1", "confirm", **picked(draft))
+    saved = essay_stage(seq, "1", "save", **picked(draft))
     assert saved["stored"] is True, saved
     assert path.read_bytes() == before
     assert "Question:" not in path.read_text(encoding="utf-8")
@@ -131,16 +131,16 @@ def _assert_stage1_pass(module: str, brief: str, question: str) -> None:
 def _save_through(seq: str, stop: str) -> None:
     for stage in STAGE_ORDER:
         look = f"Saved from the brief. This sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["stored"] is True, draft
             if stage == stop:
                 return
             continue
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, saved
         if stage == stop:
             return
@@ -158,9 +158,9 @@ def _pdf(text: str) -> bytes:
 
 
 def test_ac4_plan_revisit_cites_the_opened_year_only(workspace):
-    """The plan look uses the opened PDF year. It does not invent a second year."""
+    """Stage 3 revisit keeps the note as written; cite_look is absent."""
     seq = open_sequence()
-    _save_through(seq, "4b")
+    _save_through(seq, "critical-review")
     folder = workspace / "uploads" / ESSAY
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "hasan-sarker.pdf").write_bytes(_pdf("Hasan and Sarker (2023) Corridor risk"))
@@ -181,24 +181,16 @@ def test_ac4_plan_revisit_cites_the_opened_year_only(workspace):
     save_state(seq, state)
 
     gloss = "Hasan and Sarker (2025\u2026 treated as 2023)"
-    assert cite_look(seq, f"The plan still holds. {gloss} shows the risk.") == (
-        "The plan still holds. Hasan and Sarker (2023) shows the risk."
-    )
-    assert (
-        cite_look(seq, "(Hasan and Sarker, 2025... treated as 2023)") == "(Hasan and Sarker, 2023)"
-    )
-    assert "treated as" not in cite_look(seq, gloss).casefold()
+    assert not hasattr(cite_open, "cite_look")
 
     look = f"The plan still holds. {gloss} shows the corridor risk."
-    opened = essay_stage(seq, "3", "draft", look)
+    opened = essay_stage(seq, "3", "preview", look)
     assert opened["ok"] is True, opened
     body = _look_body(seq, "3")
-    assert "Hasan and Sarker (2023)" in body
-    assert "treated as" not in body.casefold()
-    assert "2025" not in body
-    saved = essay_stage(seq, "3", "confirm", **picked(opened))
+    assert look in body
+    assert "Hasan and Sarker (2023)" not in body
+    saved = essay_stage(seq, "3", "save", **picked(opened))
     assert saved["stored"] is True, saved
     final = _look_body(seq, "3")
-    assert "Hasan and Sarker (2023)" in final
-    assert "treated as" not in final.casefold()
-    assert "2025" not in final
+    assert look in final
+    assert "Hasan and Sarker (2023)" not in final

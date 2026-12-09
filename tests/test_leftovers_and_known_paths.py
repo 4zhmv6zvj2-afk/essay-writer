@@ -10,6 +10,8 @@ from helpers import (
     TOPIC,
     card_digest_for,
     confirm_download_words,
+    mark_stage7_edited,
+    marker_pack,
     open_sequence,
     pack,
     plant_gathered_source,
@@ -17,22 +19,26 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.brief_checks import SAFE_DEFAULT, section_budgets
+from essay_writer.brief_checks import SAFE_DEFAULT, decorative_citations, section_budgets
 from essay_writer.cite_open import open_for_citation, pdf_from_source
-from essay_writer.dig import consensus_search, essay_dig, unpaywall_lookup
-from essay_writer.doors import DOORS
+from essay_writer.copy import essay_shelf_get, essay_shelf_put
 from essay_writer.downloads import fetch_url
-from essay_writer.free_alt import essay_download_leftovers
+from essay_writer.essay_draft import (
+    _pdf_path,
+    _review_body,
+    open_critical_markdown,
+    write_annotation_docx,
+)
+from essay_writer.free_copies import essay_download_leftovers
 from essay_writer.gates import essay_gates
-from essay_writer.handbook import read_handbook
 from essay_writer.intake import essay_intake, essay_unassigned_collect
-from essay_writer.invent import read_gathered_text
 from essay_writer.known_paths import (
     RepoSaveRefused,
     repo_root,
     repo_save_refused,
     research_file,
 )
+from essay_writer.not_in_sources import read_gathered_text
 from essay_writer.pdf_year import citation_year
 from essay_writer.programme import referencing_record
 from essay_writer.projects import (
@@ -40,20 +46,16 @@ from essay_writer.projects import (
     essay_project_unarchive,
     essay_sequence_new,
 )
+from essay_writer.referencing_guide import read_handbook
 from essay_writer.research import essay_research_full, essay_research_summary
-from essay_writer.research_packs import (
-    _pdf_path,
-    _review_body,
-    open_critical_markdown,
-    write_annotation_docx,
-)
 from essay_writer.revise import essay_revise
+from essay_writer.search import consensus_search, essay_dig, unpaywall_lookup
 from essay_writer.server import HANDLERS
 from essay_writer.setup import essay_setup
-from essay_writer.shelf import essay_shelf_get, essay_shelf_put
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
 from essay_writer.student_voice import QUOTATION_HOUSE_POLICY, prose_for_surface
+from essay_writer.tools import DOORS
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word, write_docx
 
@@ -93,9 +95,13 @@ def _ready(
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "brief.md").write_text(brief, encoding="utf-8")
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "preview", [source()])
     saved = essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [source()],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert saved["stored"] is True
     return seq
@@ -112,21 +118,21 @@ def _plant_4a(workspace, seq, url=None):
         source_row["doi"] = "10.1000/left"
         source_row["url"] = url
         save_state(seq, state)
-    folder = workspace / "Essay-writer" / ESSAY / "sequences" / "1"
+    folder = workspace / "Essay-writer" / ESSAY / "versions" / "1"
     output = folder / "output"
     output.mkdir(parents=True, exist_ok=True)
     (output / "annotation.docx").write_bytes(b"PK annotated bibliography")
     card = {"unpaywall": []}
     if url:
         card["unpaywall"] = [{"doi": "10.1000/left", "oa_url": url}]
-    (folder / "dig-card.json").write_text(json.dumps(card), encoding="utf-8")
+    (folder / "search-results.json").write_text(json.dumps(card), encoding="utf-8")
 
 
 def test_leftover_door_fetches_stored_addresses_only(workspace, monkeypatch):
     seq = open_sequence()
-    early = essay_download_leftovers(seq, "draft")
+    early = essay_download_leftovers(seq, "preview")
     assert early["ok"] is False
-    assert early["refused"] == "4a"
+    assert early["refused"] == "annotated-bibliography"
     assert early["wrote"] is False
 
     url = "https://example.test/leftover.pdf"
@@ -141,12 +147,12 @@ def test_leftover_door_fetches_stored_addresses_only(workspace, monkeypatch):
         calls["fetch"].append(address)
         return 200, "application/pdf", PDF
 
-    monkeypatch.setattr("essay_writer.dig.unpaywall_lookup", explode)
-    monkeypatch.setattr("essay_writer.dig.consensus_search", explode)
+    monkeypatch.setattr("essay_writer.search.unpaywall_lookup", explode)
+    monkeypatch.setattr("essay_writer.search.consensus_search", explode)
     monkeypatch.setattr("essay_writer.resolvers.unpaywall_lookup", explode)
     monkeypatch.setattr("essay_writer.downloads.fetch_url", fetch)
 
-    draft = essay_download_leftovers(seq, "draft")
+    draft = essay_download_leftovers(seq, "preview")
     assert draft["ok"] is True
     assert draft["wrote"] is False
     assert draft["lookup"] is False
@@ -154,7 +160,7 @@ def test_leftover_door_fetches_stored_addresses_only(workspace, monkeypatch):
     assert [item["url"] for item in draft["leftovers"]] == [url]
     assert not list((workspace / "uploads" / ESSAY).glob("*.pdf"))
 
-    confirmed = essay_download_leftovers(seq, "confirm")
+    confirmed = essay_download_leftovers(seq, "save")
     assert confirmed["ok"] is True
     assert confirmed["wrote"] is True
     assert calls["fetch"] == [url]
@@ -165,34 +171,35 @@ def test_leftover_door_fetches_stored_addresses_only(workspace, monkeypatch):
     assert unpaywall_lookup is not fetch_url
     assert consensus_search is not fetch_url
 
-    overlay = stage_settings("4a")["prompt_overlay"]
+    overlay = stage_settings("annotated-bibliography")["prompt_overlay"]
     assert "speech only" in overlay
     assert "later download step can fetch leftover free alternatives already found" in overlay
-    assert any(door["tool"] == "essay.download.leftovers" for door in DOORS)
-    assert HANDLERS["essay.download.leftovers"] is essay_download_leftovers
+    assert any(door["tool"] == "essay.download.remaining" for door in DOORS)
+    assert HANDLERS["essay.download.remaining"] is essay_download_leftovers
 
 
 def test_section_budgets_block_before_word_and_are_not_invented(workspace):
     assert section_budgets("Write about corridors.\n") == []
     seq = _ready(workspace, BUDGETS)
-    body = pack()
-    draft = essay_pack_validate(seq, body, "draft")
+    body = marker_pack()
+    draft = essay_pack_validate(seq, body, "preview")
     assert "section-budget" in _codes(draft["blockers"])
     assert draft["passed"] is False
     assert draft["ok"] is True
     assert draft["section_budgets"]
-    preview = essay_pack_render_word(seq, body, "draft")
+    mark_stage7_edited(seq)
+    preview = essay_pack_render_word(seq, body, "preview", stage="7")
     assert preview["wrote"] is False
     assert "section-budget" in _codes(preview["blockers"])
     assert preview["section_budgets"]
-    blocked = essay_pack_render_word(seq, body, "confirm")
+    blocked = essay_pack_render_word(seq, body, "save", stage="7")
     assert blocked["refused"] == "validate"
     assert blocked["wrote"] is False
-    target = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output" / f"{seq}.docx"
+    target = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / f"{seq}.docx"
     assert not target.exists()
 
-    acked = pack(section_words_acknowledged=True)
-    noted = essay_pack_validate(seq, acked, "draft")
+    acked = marker_pack(section_words_acknowledged=True)
+    noted = essay_pack_validate(seq, acked, "preview")
     assert "section-budget" not in _codes(noted["blockers"])
     assert "section-budget" in _codes(noted["notes"])
 
@@ -200,16 +207,17 @@ def test_section_budgets_block_before_word_and_are_not_invented(workspace):
 def test_brief_contradiction_is_shown_before_word(workspace):
     seq = _ready(workspace, CLASH)
     body = pack()
-    draft = essay_pack_validate(seq, body, "draft")
+    draft = essay_pack_validate(seq, body, "preview")
     assert "brief-contradiction" in _codes(draft["blockers"])
     assert draft["safe_default"] == SAFE_DEFAULT
     assert "task headings and the rubric" in draft["safe_default"]
-    preview = essay_pack_render_word(seq, body, "draft")
+    mark_stage7_edited(seq)
+    preview = essay_pack_render_word(seq, body, "preview", stage="7")
     assert preview["wrote"] is False
     assert preview["safe_default"] == SAFE_DEFAULT
     assert "brief-contradiction" in _codes(preview["blockers"])
     acked = pack(contradiction_acknowledged=True)
-    noted = essay_pack_validate(seq, acked, "draft")
+    noted = essay_pack_validate(seq, acked, "preview")
     assert "brief-contradiction" not in _codes(noted["blockers"])
     assert "brief-contradiction" in _codes(noted["notes"])
     assert noted["safe_default"] == SAFE_DEFAULT
@@ -217,38 +225,39 @@ def test_brief_contradiction_is_shown_before_word(workspace):
 
 def test_simulation_events_are_noticed_and_not_invented(workspace):
     seq = _ready(workspace, SIMULATION)
-    noticed = pack()
-    draft = essay_pack_validate(seq, noticed, "draft")
+    noticed = marker_pack()
+    draft = essay_pack_validate(seq, noticed, "preview")
     assert draft["simulation_events"]["noticed"] is True
     assert "simulation-events" in _codes(draft["blockers"])
-    assert "invent-forbid" not in _codes(draft["blockers"])
-    preview = essay_pack_render_word(seq, noticed, "draft")
+    assert "not-in-sources" not in _codes(draft["blockers"])
+    mark_stage7_edited(seq)
+    preview = essay_pack_render_word(seq, noticed, "preview", stage="7")
     assert preview["wrote"] is False
     assert preview["simulation_events"]["noticed"] is True
 
-    copied = pack()
+    copied = marker_pack()
     copied["sections"] = list(copied["sections"])
     copied["sections"][0] = {
         "heading": "Introduction",
-        "body": "The module names simulation events. The corridor depends on a narrow strait (Smith, 2020).",
+        "body": "The module names simulation events. The corridor depends on a narrow strait [@S1].",
     }
     copied["simulation_acknowledged"] = True
-    allowed = essay_pack_validate(seq, copied, "draft")
-    assert "invent-forbid" not in _codes(allowed["blockers"])
+    allowed = essay_pack_validate(seq, copied, "preview")
+    assert "not-in-sources" not in _codes(allowed["blockers"])
     assert "simulation-events" in _codes(allowed["notes"])
 
-    invented = pack(simulation_acknowledged=True)
+    invented = marker_pack(simulation_acknowledged=True)
     invented["sections"] = list(invented["sections"])
     invented["sections"][0] = {
         "heading": "Introduction",
         "body": "The simulation closed the strait for nine whole days (Smith, 2020).",
     }
-    blocked = essay_pack_validate(seq, invented, "draft")
+    blocked = essay_pack_validate(seq, invented, "preview")
     assert blocked["ok"] is False
-    assert blocked["refused"] == "invent-forbid"
-    word = essay_pack_render_word(seq, invented, "draft")
+    assert blocked["refused"] == "not-in-sources"
+    word = essay_pack_render_word(seq, invented, "preview", stage="7")
     assert word["wrote"] is False
-    assert word["refused"] == "invent-forbid"
+    assert word["refused"] == "not-in-sources"
 
 
 def test_research_opens_go_through_allow_research_path(workspace, tmp_path):
@@ -287,7 +296,7 @@ def test_repo_save_is_refused_on_write_doors(workspace, monkeypatch):
     refused = essay_setup(
         app_path=str(root / "src"),
         kb1_path=str(root / "docs"),
-        confirmPhase="draft",
+        step="preview",
     )
     assert refused["refused"] == "repo-not-save"
     assert refused["wrote"] is False
@@ -309,24 +318,24 @@ def test_repo_save_is_refused_on_write_doors(workspace, monkeypatch):
 
     monkeypatch.setattr("essay_writer.known_paths.repo_save_refused", lambda _path: True)
     doors = [
-        essay_research_summary(seq, TOPIC, "draft"),
-        essay_research_full(seq, TOPIC, "draft"),
-        essay_pack_validate(seq, pack(), "draft"),
-        essay_pack_render_word(seq, pack(), "draft"),
-        essay_stage(seq, "1", "draft"),
-        essay_revise(seq, "A note.", "draft"),
-        essay_shelf_put(seq, pack(), "draft"),
-        essay_shelf_get(seq, "local", "draft"),
+        essay_research_summary(seq, TOPIC, "preview"),
+        essay_research_full(seq, TOPIC, "preview"),
+        essay_pack_validate(seq, pack(), "preview"),
+        essay_pack_render_word(seq, pack(), "preview"),
+        essay_stage(seq, "1", "preview"),
+        essay_revise(seq, "A note.", "preview"),
+        essay_shelf_put(seq, pack(), "preview"),
+        essay_shelf_get(seq, "local", "preview"),
         essay_setup(
-            app_path=str(workspace / "app"), kb1_path=str(workspace / "KB1"), confirmPhase="draft"
+            app_path=str(workspace / "app"), kb1_path=str(workspace / "KB1"), step="preview"
         ),
-        essay_project_archive(ESSAY, "draft"),
-        essay_project_unarchive(ESSAY, "draft"),
-        essay_sequence_new(ESSAY, "draft"),
-        essay_unassigned_collect("draft"),
-        essay_dig(seq, "chokepoints", "draft"),
-        essay_intake("notes.docx", "draft"),
-        essay_download_leftovers(seq, "draft"),
+        essay_project_archive(ESSAY, "preview"),
+        essay_project_unarchive(ESSAY, "preview"),
+        essay_sequence_new(ESSAY, "preview"),
+        essay_unassigned_collect("preview"),
+        essay_dig(seq, "chokepoints", "preview"),
+        essay_intake("notes.docx", "preview"),
+        essay_download_leftovers(seq, "preview"),
     ]
     assert [item["refused"] for item in doors] == ["repo-not-save"] * len(doors)
     assert all(item["wrote"] is False for item in doors)
@@ -334,24 +343,52 @@ def test_repo_save_is_refused_on_write_doors(workspace, monkeypatch):
 
 def test_decorative_citation_fails_validate_and_gate_7(workspace):
     seq = _ready(workspace)
-    body = pack()
+    body = pack(conclusion="open")
     body["sections"] = list(body["sections"])
     body["sections"][0] = {
         "heading": "Introduction",
         "body": "It is widely known that corridors matter (Smith, 2020).",
     }
-    draft = essay_pack_validate(seq, body, "draft")
+    draft = essay_pack_validate(seq, body, "preview")
     assert draft["ok"] is True
-    assert draft["passed"] is False
-    parked = [item for item in draft["blockers"] if item["code"] == "decorative-citation"]
+    assert [item for item in draft["blockers"] if item["code"] == "decorative-citation"] == []
+    report = essay_gates(seq, body)
+    assert [item["gate"] for item in report["gates"]] == list(range(1, 11))
+    gate = next(item for item in report["gates"] if item["gate"] == 7)
+    assert not gate["reason"].startswith("A citation is parked")
+
+    marker_pack = pack()
+    marker_pack["sources"] = [dict(marker_pack["sources"][0], short_id="S1")]
+    marker_pack["sections"] = [
+        {
+            "heading": section["heading"],
+            "body": section["body"].replace("(Smith, 2020)", "[@S1]"),
+        }
+        for section in marker_pack["sections"]
+    ]
+    marker_pack["sections"][0] = {
+        "heading": "Introduction",
+        "body": "It is widely known that corridors matter [@S1].",
+    }
+    marker_draft = essay_pack_validate(seq, marker_pack, "preview")
+    assert marker_draft["ok"] is True
+    assert marker_draft["passed"] is False
+    parked = [item for item in marker_draft["blockers"] if item["code"] == "decorative-citation"]
     assert parked
     assert parked[0]["reason"].startswith("A citation is parked on a general sentence.")
-    report = essay_gates(seq, body)
-    assert [item["gate"] for item in report["gates"]] == list(range(1, 12))
-    gate = next(item for item in report["gates"] if item["gate"] == 7)
-    assert gate["passed"] is False
-    assert gate["reason"].startswith("A citation is parked on a general sentence.")
-    assert report["passed"] is False
+    marker_report = essay_gates(seq, marker_pack)
+    assert [item["gate"] for item in marker_report["gates"]] == list(range(1, 11))
+    marker_gate = next(item for item in marker_report["gates"] if item["gate"] == 7)
+    assert marker_gate["passed"] is False
+    assert marker_gate["reason"].startswith("A citation is parked on a general sentence.")
+    assert marker_report["passed"] is False
+
+
+def test_decorative_citations_do_not_read_prose():
+    assert decorative_citations("It is widely known that corridors matter (Smith, 2020).") == []
+    assert decorative_citations("It is widely known that corridors matter [@S3].") == [
+        "It is widely known that corridors matter [@S3]."
+    ]
 
 
 def test_endnote_and_csl_come_from_the_handbook_file(tmp_path, monkeypatch):
@@ -386,7 +423,7 @@ def test_endnote_and_csl_come_from_the_handbook_file(tmp_path, monkeypatch):
     named = read_handbook(book)
     assert named["endnote"] == "Example Style"
     assert named["csl"] == str(csl.resolve())
-    monkeypatch.setattr("essay_writer.handbook.handbook_path", lambda: book)
+    monkeypatch.setattr("essay_writer.referencing_guide.handbook_path", lambda: book)
     assert referencing_record()["csl"] == str(csl.resolve())
     assert referencing_record()["endnote"] == "Example Style"
 
@@ -394,7 +431,7 @@ def test_endnote_and_csl_come_from_the_handbook_file(tmp_path, monkeypatch):
 def test_quotation_house_words_stay_on_every_surface(workspace):
     assert "Word" in QUOTATION_HOUSE_POLICY
     assert "annotation" in QUOTATION_HOUSE_POLICY
-    assert "4b markdown" in QUOTATION_HOUSE_POLICY
+    assert "critical review markdown" in QUOTATION_HOUSE_POLICY
     quoted = f'"The dig {QUOTE}"'
     for surface in ("word", "annotation", "review"):
         text = prose_for_surface(quoted, surface)
@@ -469,7 +506,7 @@ def test_finished_essay_keeps_ordinary_english(workspace):
         ],
         "figures": [
             {
-                "label": "Figure 1. EQR from the mid office uses essay.dig",
+                "label": "Figure 1. EQR from the mid office uses essay.search",
                 "source_line": "Source: House (2020)",
             }
         ],
@@ -493,4 +530,4 @@ def test_finished_essay_keeps_ordinary_english(workspace):
     assert "essay." not in text
     assert "EQR" not in text
     assert "mid office" not in text.casefold()
-    assert "essay.dig" not in text
+    assert "essay.search" not in text

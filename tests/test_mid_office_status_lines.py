@@ -1,6 +1,6 @@
 """Mid-office status lines. Stable ids: AC1–AC6.
 
-Live Cursor CLI and Grok Build can signal a phase. A five-minute silence
+Live Grok Build can signal a phase. A five-minute silence
 delivers one still-working line without another tool call. Mid-office stages
 arm when the job starts. A failed start leaves no session. Stored confirm
 does not ask for the Confirm card. Copy-to-mac does not invent phases.
@@ -15,8 +15,6 @@ import sys
 import pytest
 from helpers import ESSAY, open_sequence, picked, plant_gathered_source, write_upload
 
-from essay_writer.build_office import report_phase as build_report_phase
-from essay_writer.build_office import spawn_grok
 from essay_writer.build_status import (
     HEARTBEAT_SECONDS,
     begin_mid_build,
@@ -40,7 +38,6 @@ from essay_writer.build_status import (
     start_sentence,
     student_inbox,
 )
-from essay_writer.cursor_office import report_phase, spawn_agent, start_stage_mid
 from essay_writer.late_chain import STAGE6_OPEN
 from essay_writer.paths import work_dir
 from essay_writer.review import essay_review
@@ -49,6 +46,9 @@ from essay_writer.server import INSTRUCTIONS
 from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.writer import FIRST_DRAFT_NOTE
+from essay_writer.stage_command import report_phase as build_report_phase
+from essay_writer.stage_command import spawn_grok
+from essay_writer.stage_start import start_stage_mid
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 
@@ -86,8 +86,8 @@ def _unavailable(command):
     return {"started": False, "reason": "", "command": list(command)}
 
 
-def test_ac1_live_stdout_signals_a_real_phase_for_both_shells(requires_pty, workspace, monkeypatch):
-    """AC1: Cursor CLI and Grok Build can signal a tip-sheet phase. Absent names are not invented."""
+def test_live_stdout_signals_a_real_phase_for_both_shells(requires_pty, workspace, monkeypatch):
+    """AC1: Grok Build can signal a tip-sheet phase. Absent names are not invented."""
     seq = open_sequence()
     real_popen = subprocess.Popen
     seen: list[str] = []
@@ -109,19 +109,14 @@ def test_ac1_live_stdout_signals_a_real_phase_for_both_shells(requires_pty, work
     monkeypatch.setattr(subprocess, "Popen", popen)
     monkeypatch.setattr(
         "shutil.which",
-        lambda name: sys.executable if name in {"agent", "grok"} else None,
+        lambda name: sys.executable if name == "grok" else None,
     )
-
-    def cursor_report(essay_id, kind):
-        seen.append(f"cursor:{kind}")
-        return report_phase(essay_id, kind)
 
     def grok_report(essay_id, kind):
         seen.append(f"grok:{kind}")
         return build_report_phase(essay_id, kind)
 
-    monkeypatch.setattr("essay_writer.cursor_office.report_phase", cursor_report)
-    monkeypatch.setattr("essay_writer.build_office.report_phase", grok_report)
+    monkeypatch.setattr("essay_writer.stage_command.report_phase", grok_report)
 
     for shell in ("cursor", "grok"):
         reset_status()
@@ -130,11 +125,11 @@ def test_ac1_live_stdout_signals_a_real_phase_for_both_shells(requires_pty, work
             monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
         else:
             monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: "cursor")
-        started = start_stage_mid(seq, "4a")
+        started = start_stage_mid(seq, "annotated-bibliography")
         join_mid_readers(3)
         assert started["started"] is True, started
-        assert started["shell"] == shell
-        assert started["command"][0] == ("grok" if shell == "grok" else "agent")
+        assert started["shell"] == "grok"
+        assert started["command"][0] == "grok"
         inbox = " ".join(student_inbox(seq))
         assert "opens in full" in inbox
         assert "not_a_real_phase" not in inbox
@@ -144,14 +139,14 @@ def test_ac1_live_stdout_signals_a_real_phase_for_both_shells(requires_pty, work
     reset_status()
     absent = reply_status(
         "essay.stage",
-        {"essay_id": seq, "stage": "8", "confirmPhase": "draft"},
+        {"essay_id": seq, "stage": "8", "step": "preview"},
         {"ok": True, "essay_id": seq},
     )
     assert absent == []
     assert "opens in full" not in " ".join(absent)
 
 
-def test_ac2_stale_line_is_delivered_without_a_tool_poke(monkeypatch):
+def test_stale_line_is_delivered_without_a_tool_poke(monkeypatch):
     """AC2: after about five minutes, the still-working line is pushed with no door call."""
     clock = {"t": 0.0}
     _clock(monkeypatch, clock)
@@ -186,15 +181,14 @@ def test_ac3_mid_stages_arm_when_the_job_starts_and_4b_does_not_fake_it(workspac
     clock = {"t": 0.0}
     _clock(monkeypatch, clock)
     seq = open_sequence()
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", _started)
-    monkeypatch.setattr("essay_writer.build_office.spawn_grok", _started)
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
 
-    for stage in ("4a", "4b", "5", "6", "7", "8", "9", "10"):
+    for stage in ("annotated-bibliography", "critical-review", "5", "6", "7", "8", "9", "10"):
         reset_status()
         clock["t"] = 0.0
         started = start_stage_mid(seq, stage)
         assert started["started"] is True, started
-        assert started["runner"] == "cursor-cli"
+        assert started["runner"] == "grok-build"
         assert started["status"]
         assert started["status"][0].startswith("I have started ")
         assert session_open(seq)
@@ -228,11 +222,11 @@ def test_ac3_mid_stages_arm_when_the_job_starts_and_4b_does_not_fake_it(workspac
     assert session_open(seq)
     complete_job(seq)
 
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", _unavailable)
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _unavailable)
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: "cursor")
     reset_status()
     clock["t"] = 0.0
-    idle = start_stage_mid(seq, "4b")
+    idle = start_stage_mid(seq, "critical-review")
     assert idle["started"] is False
     assert idle["status"] == []
     assert session_open(seq) is False
@@ -242,13 +236,13 @@ def test_ac3_mid_stages_arm_when_the_job_starts_and_4b_does_not_fake_it(workspac
 
     reset_status()
     clock["t"] = 0.0
-    reviewed = essay_review(seq, "6", "FAIL", "draft", seat="reviewer")
+    reviewed = essay_review(seq, "6", "FAIL", "preview", seat="reviewer")
     assert reviewed["ok"] is True, reviewed
     assert any(line.startswith("I have started work on ") for line in reviewed["status"])
     assert session_open(seq)
     clock["t"] = HEARTBEAT_SECONDS
     assert due_lines(seq)
-    stored = essay_review(seq, "6", "FAIL", "confirm", seat="reviewer")
+    stored = essay_review(seq, "6", "FAIL", "save", seat="reviewer")
     assert stored["ok"] is True, stored
     assert stored["stored"] is True
     assert any(line.endswith("is saved.") for line in stored["status"])
@@ -258,12 +252,12 @@ def test_ac3_mid_stages_arm_when_the_job_starts_and_4b_does_not_fake_it(workspac
     state = load_state(seq)
     state["word"] = {"name": f"{seq}.docx"}
     save_state(seq, state)
-    edited = essay_revise(seq, "Tighten the opening. Do not add sources.", "draft")
+    edited = essay_revise(seq, "Tighten the opening. Do not add sources.", "preview")
     assert edited["ok"] is True, edited
     assert edited.get("quiet") is not True
     assert any(line.startswith("I have started work on ") for line in edited["status"])
     assert session_open(seq)
-    saved = essay_revise(seq, "Tighten the opening. Do not add sources.", "confirm")
+    saved = essay_revise(seq, "Tighten the opening. Do not add sources.", "save")
     assert saved["ok"] is True, saved
     assert any(line.endswith("is saved.") for line in saved["status"])
     assert session_open(seq) is False
@@ -274,8 +268,8 @@ def test_ac4_failed_spawn_does_not_stick_and_exit_clears_the_session(workspace, 
     seq = open_sequence()
     clock = {"t": 0.0}
     _clock(monkeypatch, clock)
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", _unavailable)
-    failed = start_stage_mid(seq, "4a")
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _unavailable)
+    failed = start_stage_mid(seq, "annotated-bibliography")
     assert failed["started"] is False
     assert failed["status"] == []
     assert session_open(seq) is False
@@ -283,8 +277,7 @@ def test_ac4_failed_spawn_does_not_stick_and_exit_clears_the_session(workspace, 
     assert due_lines(seq) == []
 
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
-    monkeypatch.setattr("essay_writer.build_office.spawn_grok", _unavailable)
-    grok_failed = start_stage_mid(seq, "4a")
+    grok_failed = start_stage_mid(seq, "annotated-bibliography")
     assert grok_failed["command"][0] == "grok"
     assert grok_failed["command"][0] != "agent"
     assert grok_failed["started"] is False
@@ -292,9 +285,9 @@ def test_ac4_failed_spawn_does_not_stick_and_exit_clears_the_session(workspace, 
     assert session_open(seq) is False
 
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: "cursor")
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", _started)
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
     clock["t"] = 0.0
-    running = start_stage_mid(seq, "4a")
+    running = start_stage_mid(seq, "annotated-bibliography")
     assert running["status"]
     assert session_open(seq)
     finish_mid_process(seq)
@@ -303,7 +296,7 @@ def test_ac4_failed_spawn_does_not_stick_and_exit_clears_the_session(workspace, 
     assert due_lines(seq) == []
     assert not any("still working" in line.casefold() for line in student_inbox(seq))
 
-    monkeypatch.setattr("essay_writer.build_office.spawn_grok", _started)
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     clock["t"] = 0.0
     grok_running = start_stage_mid(seq, "8")
@@ -317,12 +310,14 @@ def test_ac4_failed_spawn_does_not_stick_and_exit_clears_the_session(workspace, 
 def test_ac5_stored_confirm_and_stage5_quiet_use_the_done_line(workspace, monkeypatch):
     """AC5: after the save, do not say to open the Confirm card. Stage 5 quiet does not also say a start."""
     seq = open_sequence()
-    for stage in ("4a", "4b"):
+    for stage in ("annotated-bibliography", "critical-review"):
         reset_status()
-        begin_mid_build(seq, "gathering" if stage == "4a" else "notes", subject=QUESTION)
+        begin_mid_build(
+            seq, "gathering" if stage == "annotated-bibliography" else "notes", subject=QUESTION
+        )
         done = reply_status(
             "essay.stage",
-            {"essay_id": seq, "stage": stage, "confirmPhase": "confirm", "look": LOOK},
+            {"essay_id": seq, "stage": stage, "step": "save", "look": LOOK},
             {"ok": True, "stored": True, "essay_id": seq},
         )
         assert done == [saved_sentence(QUESTION)]
@@ -337,7 +332,7 @@ def test_ac5_stored_confirm_and_stage5_quiet_use_the_done_line(workspace, monkey
     reset_status()
     finished = reply_status(
         "essay.stage",
-        {"essay_id": seq, "stage": "5", "confirmPhase": "draft", "look": LOOK},
+        {"essay_id": seq, "stage": "5", "step": "preview", "look": LOOK},
         {"ok": True, "stored": True, "essay_id": seq, "started": {"stage": "6"}},
     )
     assert finished == [milestone_sentence("draft", "your report")]
@@ -353,18 +348,18 @@ def test_ac5_stored_confirm_and_stage5_quiet_use_the_done_line(workspace, monkey
 
     write_upload(workspace)
     fresh = open_sequence()
-    for stage in ("1", "2", "3", "4a", "4b"):
+    for stage in ("1", "2", "3", "annotated-bibliography", "critical-review"):
         draft = front_office_call(
             "essay.stage",
             {
                 "essay_id": fresh,
                 "stage": stage,
-                "confirmPhase": "draft",
+                "step": "preview",
                 "look": f"{LOOK} This sentence belongs to stage {stage}.",
             },
         )
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(fresh)
         if stage == "5":
             continue
@@ -373,7 +368,7 @@ def test_ac5_stored_confirm_and_stage5_quiet_use_the_done_line(workspace, monkey
             {
                 "essay_id": fresh,
                 "stage": stage,
-                "confirmPhase": "confirm",
+                "step": "save",
                 "look": LOOK,
                 **picked(draft),
             },
@@ -381,7 +376,7 @@ def test_ac5_stored_confirm_and_stage5_quiet_use_the_done_line(workspace, monkey
         assert saved["ok"] is True, saved
     stage5 = front_office_call(
         "essay.stage",
-        {"essay_id": fresh, "stage": "5", "confirmPhase": "draft", "look": LOOK},
+        {"essay_id": fresh, "stage": "5", "step": "preview", "look": LOOK},
     )
     assert stage5["ok"] is True, stage5
     assert stage5["quiet"] is True
@@ -440,7 +435,7 @@ def test_ac6_copy_repeat_unknown_and_session_file(workspace, monkeypatch):
     try:
         from essay_writer.build_status import bind_job
 
-        bind_job(seq, pid=holder.pid, stage="4a", shell="cursor")
+        bind_job(seq, pid=holder.pid, stage="annotated-bibliography", shell="cursor")
         holder.kill()
         holder.wait(timeout=5)
         forget_process_memory()
@@ -450,16 +445,14 @@ def test_ac6_copy_repeat_unknown_and_session_file(workspace, monkeypatch):
             holder.kill()
 
 
-def test_spawn_keeps_stdout_for_both_shells():
-    """The live reader is attached by both spawn paths. Stdout is not discarded."""
+def test_spawn_keeps_stdout_for_grok_build():
+    """The live reader is attached by the Grok Build spawn path. Stdout is not discarded."""
     import inspect
 
-    from essay_writer.mid_spawn import open_mid_child
+    from essay_writer.tool_process import open_mid_child
 
-    cursor = inspect.getsource(spawn_agent)
     grok = inspect.getsource(spawn_grok)
     spawn = inspect.getsource(open_mid_child)
-    assert "open_mid_child" in cursor
     assert "open_mid_child" in grok
     assert "stdin=subprocess.DEVNULL" not in spawn
     assert "stderr=subprocess.DEVNULL" not in spawn

@@ -2,7 +2,7 @@
 
 ## Opt-in record
 
-Operators and shells use these files. End users do not. Essay Bot, Cursor, and Grok Build read them when they diagnose a run. Students do not use them. They are not shown in chat and they are not written into Word.
+Operators and shells use these files. End users do not. Essay Bot, Grok Bot, and Grok Build read them when they diagnose a run. Students do not use them. They are not shown in chat and they are not written into Word.
 
 Student installs leave it off. A shell turns it on by setting `ESSAY_WRITER_DEBUG=1` on the `essay-writer` process (`true`, `on`, and `yes` do the same). `ESSAY_WRITER_DEBUG=0` keeps it off (`false`, `off`, and `no` do the same) and wins over the operator default. When that variable is unset, `"debug": true` in the setup record the server already reads also turns it on. Setup `where` `grokbot-cloud-computer` does not turn it on by itself. An operator end-to-end test flag in the setup record turns it on when that record marks operator e2e on. A student save (`where` `user-local`, or no setup record) stays off. `essay.setup` does not ask for this and does not repeat it. A later setup leaves an existing `debug` flag in place.
 
@@ -10,7 +10,7 @@ One module writes one record per call. The record is one JSON object in `ml-even
 
 The app folder is `ESSAY_WRITER_ROOT` when it is set, otherwise the app folder stored at setup, otherwise the folder that contains this package. When `ESSAY_WRITER_ROOT` is set, the setup record is not consulted, so use `ESSAY_WRITER_DEBUG`. A sequence id writes under that sequence's work folder. The log is not given its own separate path.
 
-A record has the UTC time and the tool. It may also have the phase (`draft`, `confirm`, or `read`), the sequence id, the stage, and the other set fields. `query`, `title`, `reason`, and `stderr` are stored only on this opt-in record, and only when the call supplied them. They are clipped and scrubbed before they are stored. The record has no path field. A checksum may be stored.
+A record has the UTC time and the tool. It may also have the phase (`preview`, `save`, or `read`), the sequence id, the stage, and the other set fields. `query`, `title`, `reason`, and `stderr` are stored only on this opt-in record, and only when the call supplied them. They are clipped and scrubbed before they are stored. The record has no path field. A checksum may be stored.
 
 The first line of a new sequence file is a land record (`essay-writer.land`, the land sha, and the sequence id). That line is its own record.
 
@@ -30,9 +30,9 @@ Each line is one JSON object. It has the UTC time, the build commit, a prompt ha
 
 A `guidance-only` line is severity `error` and disposition `refuse`. The look was only the checklist. That row is expected friction. It is not a product fault and it is not a harness fault.
 
-`crash-recovered` is severity `warn` and disposition `fallback`. A load records it when a temp named `..stage.commit.*.tmp` or `.stage.commit.*.tmp` is present and the commit journal is absent or valid. The temp stays. `state.json` is not rewritten. The student is not stopped. One line is stored for each sequence in a process. When the journal is absent, `tracking/stage.json` is not rewritten and the load result is unchanged. When `tracking/.stage.commit` is a valid journal beside that temp, the load replays the journal and leaves the temp. `tracking/stage.json` changes only by that replay. A damaged journal still stops the load, both files stay, and `crash-recovered` is not recorded. When `tracking/.stage.lock` exists, the load takes that exclusive lock before it classifies. A live save holds the lock from before it creates the temp until replace finishes. When the lock file is absent, the load looks again after it sees the temp. It records the line only if the lock file is still absent, and it does not create the lock file.
+`crash-recovered` is severity `warn` and disposition `fallback`. A load records it when a temp named `..stage.commit.*.tmp` or `.stage.commit.*.tmp` is present and the save log is absent or valid. The temp stays. `state.json` is not rewritten. The student is not stopped. One line is stored for each sequence in a process. When the save log is absent, `tracking/stage.json` is not rewritten and the load result is unchanged. When `tracking/.stage.commit` is a valid save log beside that temp, the load replays the save log and leaves the temp. `tracking/stage.json` changes only by that replay. A damaged save log still stops the load, both files stay, and `crash-recovered` is not recorded. When `tracking/.stage.lock` exists, the load takes that exclusive lock before it classifies. A live save holds the lock from before it creates the temp until replace finishes. When the lock file is absent, the load looks again after it sees the temp. It records the line only if the lock file is still absent, and it does not create the lock file.
 
-`essay-writer --support-bundle` writes `support.zip` in the app folder. The zip contains the incident lines, `health.json` (version, build commit, prompt hash, and door names), `files.json` (sequence ids and SHA-256 values of state files, not the file contents), and `manifest.json` (counts, including soft incidents by code). `debug.log`, `debug.log.1`, `ml-events.jsonl`, and `ml-events.jsonl.1` are not members. A logging failure does not stop the student.
+`essay-writer --support-bundle` writes `support.zip` in the app folder. The zip contains the incident lines, `health.json` (version, build commit, prompt hash, and tool names), `files.json` (sequence ids and SHA-256 values of state files, not the file contents), and `manifest.json` (counts, including soft incidents by code). `debug.log`, `debug.log.1`, `ml-events.jsonl`, and `ml-events.jsonl.1` are not members. A logging failure does not stop the student.
 
 ## Environment overrides (operators and tests)
 

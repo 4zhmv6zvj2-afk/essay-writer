@@ -9,14 +9,14 @@ import pytest
 from helpers import ESSAY, TOPIC, open_sequence, source
 from mcp.server.mcpserver.utilities.types import Image
 
-from essay_writer.build_office import photo_vision
+from essay_writer.files import essay_originals
 from essay_writer.intake import essay_intake
-from essay_writer.invent import read_gathered_text
-from essay_writer.originals import essay_originals
+from essay_writer.not_in_sources import read_gathered_text
 from essay_writer.paths import uploads_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.server import intake_with_image
 from essay_writer.server import main as server_main
+from essay_writer.stage_command import photo_vision
 from essay_writer.vision import PHOTO_PROMPT, SOURCE, prepare_photo
 
 WORDS = (
@@ -59,7 +59,7 @@ def _webp() -> bytes:
 
 
 def _drop(workspace, name: str, data: bytes):
-    folder = workspace / "unassigned"
+    folder = workspace / "loose"
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / name
     path.write_bytes(data)
@@ -78,7 +78,7 @@ def _quiet(body: dict) -> None:
 def test_photo_words_are_filed_and_the_essay_can_use_them(workspace):
     png = _png()
     _drop(workspace, "brief.png", png)
-    seen = essay_intake("brief.png", "draft", ESSAY)
+    seen = essay_intake("brief.png", "preview", ESSAY)
     assert seen["ok"] is True
     assert seen["needs_reading"] is True
     assert seen["wrote"] is False
@@ -87,7 +87,7 @@ def test_photo_words_are_filed_and_the_essay_can_use_them(workspace):
     assert seen["media_type"] == "image/png"
     assert "digest" not in seen
     _quiet(seen)
-    shown = intake_with_image("brief.png", "draft", ESSAY)
+    shown = intake_with_image("brief.png", "preview", ESSAY)
     assert isinstance(shown, list)
     body, image = shown
     assert body["needs_reading"] is True
@@ -96,15 +96,15 @@ def test_photo_words_are_filed_and_the_essay_can_use_them(workspace):
     assert content.mime_type == "image/png"
     assert base64.b64decode(content.data) == png
 
-    preview = essay_intake("brief.png", "draft", ESSAY, reading=WORDS)
+    preview = essay_intake("brief.png", "preview", ESSAY, reading=WORDS)
     assert preview["wrote"] is False
     assert preview["needs_reading"] is False
     assert preview["reading"] == WORDS.strip()
     assert "door" in preview["reading"]
     _quiet(preview)
-    assert (workspace / "unassigned" / "brief.png").is_file()
+    assert (workspace / "loose" / "brief.png").is_file()
 
-    filed = essay_intake("brief.png", "confirm", ESSAY, reading=WORDS)
+    filed = essay_intake("brief.png", "save", ESSAY, reading=WORDS)
     assert filed["ok"] is True
     assert filed["stored"] is True
     assert filed["wrote"] is True
@@ -114,7 +114,7 @@ def test_photo_words_are_filed_and_the_essay_can_use_them(workspace):
     text_path = uploads_dir(ESSAY) / "brief.png.txt"
     assert image_path.read_bytes() == png
     assert "The door of the warehouse is on the brief." in text_path.read_text(encoding="utf-8")
-    assert not (workspace / "unassigned" / "brief.png").exists()
+    assert not (workspace / "loose" / "brief.png").exists()
 
     read_image = essay_originals(ESSAY, "read", "brief.png")
     read_text = essay_originals(ESSAY, "read", "brief.png.txt")
@@ -125,61 +125,61 @@ def test_photo_words_are_filed_and_the_essay_can_use_them(workspace):
     seq = open_sequence()
     item = source()
     item["locator"] = f"uploads/{ESSAY}/brief.png"
-    draft = essay_research_summary(seq, TOPIC, "draft", [item])
+    draft = essay_research_summary(seq, TOPIC, "preview", [item])
     assert draft["ok"] is True
     assert draft["sources"][0]["quote"] == "The Strait handles a large share of flows."
 
 
 def test_empty_and_bad_photos_are_refused(workspace):
     _drop(workspace, "blank.png", b"")
-    empty = essay_intake("blank.png", "draft", ESSAY, reading=WORDS)
+    empty = essay_intake("blank.png", "preview", ESSAY, reading=WORDS)
     assert empty["ok"] is False
     assert empty["wrote"] is False
     assert "empty" in empty["reason"]
     _quiet(empty)
-    assert (workspace / "unassigned" / "blank.png").is_file()
+    assert (workspace / "loose" / "blank.png").is_file()
     assert not uploads_dir(ESSAY).exists() or not any(uploads_dir(ESSAY).glob("*"))
 
     _drop(workspace, "zero.png", _png(width=0, height=1))
-    zero = essay_intake("zero.png", "confirm", ESSAY, reading="invented words")
+    zero = essay_intake("zero.png", "save", ESSAY, reading="invented words")
     assert zero["ok"] is False
     assert "empty" in zero["reason"]
-    assert (workspace / "unassigned" / "zero.png").is_file()
+    assert (workspace / "loose" / "zero.png").is_file()
 
     _drop(workspace, "notes.png", b"this is not a photo")
-    bad = essay_intake("notes.png", "draft", ESSAY)
+    bad = essay_intake("notes.png", "preview", ESSAY)
     assert bad["ok"] is False
     assert "isn't a photo" in bad["reason"]
     _quiet(bad)
-    assert (workspace / "unassigned" / "notes.png").is_file()
+    assert (workspace / "loose" / "notes.png").is_file()
 
     _drop(workspace, "torn.png", b"\x89PNG\r\n\x1a\n")
-    torn = essay_intake("torn.png", "draft", ESSAY)
+    torn = essay_intake("torn.png", "preview", ESSAY)
     assert torn["ok"] is False
     assert "damaged" in torn["reason"]
 
     _drop(workspace, "scan.heic", b"not-really-heic")
-    heic = essay_intake("scan.heic", "draft", ESSAY, reading=WORDS)
+    heic = essay_intake("scan.heic", "preview", ESSAY, reading=WORDS)
     assert heic["ok"] is False
     assert heic["stored"] is False
 
     _drop(workspace, "real.png", _png())
-    blank_words = essay_intake("real.png", "draft", ESSAY, reading="  \n\t ")
+    blank_words = essay_intake("real.png", "preview", ESSAY, reading="  \n\t ")
     assert blank_words["ok"] is False
     assert "couldn't read any words" in blank_words["reason"]
-    assert (workspace / "unassigned" / "real.png").is_file()
-    skipped = essay_intake("real.png", "confirm", ESSAY)
+    assert (workspace / "loose" / "real.png").is_file()
+    skipped = essay_intake("real.png", "save", ESSAY)
     assert skipped["ok"] is False
     assert "Nothing was filed" in skipped["reason"]
 
 
 def test_a_changed_reading_cannot_reuse_the_draft(workspace):
     _drop(workspace, "brief.png", _png())
-    essay_intake("brief.png", "draft", ESSAY, reading="First reading of the brief.")
-    refused = essay_intake("brief.png", "confirm", ESSAY, reading="A different reading.")
+    essay_intake("brief.png", "preview", ESSAY, reading="First reading of the brief.")
+    refused = essay_intake("brief.png", "save", ESSAY, reading="A different reading.")
     assert refused["ok"] is False
     assert refused["wrote"] is False
-    assert (workspace / "unassigned" / "brief.png").is_file()
+    assert (workspace / "loose" / "brief.png").is_file()
 
 
 def test_build_photo_vision_is_the_shared_helper(tmp_path, capsys):

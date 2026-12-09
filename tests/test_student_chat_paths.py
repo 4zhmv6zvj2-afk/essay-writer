@@ -13,7 +13,6 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.doors import DOORS
 from essay_writer.paths import student_chat_path
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.research import essay_research_summary
@@ -21,8 +20,9 @@ from essay_writer.server import INSTRUCTIONS
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK
 from essay_writer.stage_llm import stage_settings
 from essay_writer.student_voice import say, speak
+from essay_writer.tools import DOORS
 
-MCP_DOWN_SPEECH = prompt_text("front_office/chat.md", "mcp_down_speech")
+MCP_DOWN_SPEECH = prompt_text("chat/chat.md", "mcp_down_speech")
 
 JOURNAL_TEXT = (
     "Smith, J. (2020) Chokepoints and crude. Maritime Policy 12(3) pp. 4-9. doi:10.1000/strait\n"
@@ -71,13 +71,13 @@ def test_checklist_walk_and_instructions_carry_path_speech():
     assert MCP_DOWN_SPEECH in INSTRUCTIONS
     assert "hand-write annotation.docx" in INSTRUCTIONS
     assert "option C: Download leftovers first" in INSTRUCTIONS
-    overlay_4a = stage_settings("4a")["prompt_overlay"]
+    overlay_4a = stage_settings("annotated-bibliography")["prompt_overlay"]
     assert "leftovers only" in overlay_4a.casefold()
     assert "speech only" in overlay_4a
-    overlay_4b = stage_settings("4b")["prompt_overlay"]
+    overlay_4b = stage_settings("critical-review")["prompt_overlay"]
     assert "option C: Download leftovers first" in overlay_4b
     overlay_5 = stage_settings("5")["prompt_overlay"]
-    assert "Do not set the conclusion label" in overlay_5
+    assert "Do not set the conclusion label" not in overlay_5
     assert "independent re-review" in overlay_5.casefold()
     summary = next(
         door["description"] for door in DOORS if door["tool"] == "essay.research.summary"
@@ -95,12 +95,12 @@ def test_4a_download_list_is_leftovers_not_annotation_repeat(workspace):
     row = source()
     row["annotation"] = ann
     confirm_download_words(seq, "Chokepoints crude")
-    essay_research_summary(seq, TOPIC, "draft", [row])
+    essay_research_summary(seq, TOPIC, "preview", [row])
     confirmed = essay_research_summary(
-        seq, TOPIC, "confirm", [row], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay.research.summary")
     )
     assert confirmed["stored"] is True
-    folder = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output"
+    folder = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output"
     listed = _docx(folder / "download-list.docx")
     assert "Leftovers only" in listed
     assert "Still needs a PDF" in listed

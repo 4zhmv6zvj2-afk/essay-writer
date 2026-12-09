@@ -23,7 +23,7 @@ APA is not this style.
 
 ## What the tutorial requires
 
-Harvard here is an author-date system. Two parts: a citation in the text, and a full entry in a list headed **References**. The list contains the sources you cited, in the order you first cited them. A reader must be able to find the source from the entry.
+Harvard here is an author-date system. Two parts: a citation in the text, and a full entry in a list headed **References**. The list contains the sources you cited, in alphabetical order by the first author's family name, or by the organisation, or by the title when there is no author. A reader must be able to find the source from the entry.
 
 ### In the text
 
@@ -46,7 +46,7 @@ Harvard here is an author-date system. Two parts: a citation in the text, and a 
 The later tutorial page is the one to follow. An earlier page in the same file still says `et al.` in the list after three authors, and `6th ed.` Ignore that earlier page.
 
 - Heading: **References**.
-- Order: entries stay in the order you first cited them. The tool does not sort the list, so do not describe it as alphabetical. It also does not add `2018a` / `2018b` for a repeated year. The tutorial sorts the list by family name; that is not what the Word file prints.
+- Order: alphabetical by the first author's family name, or by the organisation, or by the title when there is no author, then by year, then by title. Two works with the same author and year are `2018a` and `2018b`, in title order, in the list and in the text.
 - Every author, in the order the source gives them.
 - A second or later edition is written `2nd edn.`
 - Italicise the title of a book, a report, or conference proceedings. An article title is in single quotation marks and is not italic. The journal title is italic, with the main words capitalised.
@@ -72,7 +72,7 @@ The printer in `src/essay_writer/textutil.py` and `src/essay_writer/word.py` emi
 - A journal title is italic. A report title or a book title is italic. An article title is in single quotation marks and is not italic.
 - A gathered DOI is `Available at: doi:` plus that DOI. A gathered web address is `Available at:` plus the address. A web page access date, when gathered, is `(Accessed: date)`.
 - An article number stays in the article-number slot, after the volume and issue. A page from a matching look-up stays: a range is `pp. start-end` and a single page is `p. N`, even when the opened PDF has no lone printed page lines. A page value with no look-up mark that the opened file does not print stays blank. A look-up page value that is an article number, not a page, is stored and printed in the article-number slot. When neither a page nor an article number is on the opened file or the look-up, the page field stays blank. The PDF viewer index is not a page.
-- Entries stay in file order. The tool does not assign `2018a` / `2018b`, does not sort, and does not rewrite four authors as `et al.`
+- Entries follow the same alphabetical order by the first author's family name, or by the organisation, or by the title when there is no author, then by year, then by title, with `2018a` / `2018b` in title order in the list and in the text. The list does not rewrite four authors as `et al.`
 - A missing page, DOI, volume, or journal stays blank. Do not invent it. A blank is an honest gap, not a guess.
 - A figure or table source line is the gathered author and year. It is never a web address.
 

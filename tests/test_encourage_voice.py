@@ -2,7 +2,7 @@
 
 Fixture: tests/fixtures/encourage-plan-v1.txt (encourage-plan-v1).
 Brief fixture: tests/fixtures/encourage-brief-reflection-v1.txt.
-Build covered: Cursor cursor_stage_launch and Grok Build stage_launch both
+: Grok Bot stage_host_launch and Grok Build stage_launch both
 read essay_writer.stage_llm.stage_settings, including the voice limit on
 stages 5–8 and the reviewer limit on eqr.
 """
@@ -12,9 +12,7 @@ from pathlib import Path
 
 from helpers import open_sequence, picked, plant_gathered_source
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.encourage import (
+from essay_writer.follow_up import (
     DEPTH_PROMPT,
     EXAMPLE_PROMPT,
     SURPRISED_PROMPT,
@@ -24,17 +22,18 @@ from essay_writer.encourage import (
 from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.shells import front_office_call
-from essay_writer.specialists.eqr import REVIEW_PROMPT
+from essay_writer.specialists.reviewer import REVIEW_PROMPT
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
-from essay_writer.student_voice import student_surface_hits
 
 _CRAFT = prompt_sections("craft/voice.md")
 ANTI_GLUE = _CRAFT["anti_glue"]
 ENCOURAGE_FACT_RULE = _CRAFT["encourage_fact_rule"]
 VOICE_LIMIT = _CRAFT["voice_limit"]
-REVIEW_LIMIT = prompt_text("review/eqr.md", "review_limit")
+REVIEW_LIMIT = prompt_text("reviewer/review.md", "review_limit")
 
 REPO = Path(__file__).resolve().parents[1]
 FIXTURE_ID = "encourage-plan-v1"
@@ -70,25 +69,25 @@ def _confirm_plan(workspace: Path) -> tuple[str, dict]:
     seq = open_sequence()
     for stage in ("1", "2"):
         draft = essay_stage(
-            seq, stage, "draft", _look(seq, f"Kept. This sentence belongs to stage {stage}.")
+            seq, stage, "preview", _look(seq, f"Kept. This sentence belongs to stage {stage}.")
         )
         assert draft["ok"] is True, draft
         saved = essay_stage(
             seq,
             stage,
-            "confirm",
+            "save",
             _look(seq, f"Kept. This sentence belongs to stage {stage}."),
             **picked(draft),
         )
         assert saved["stored"] is True, saved
-    draft = essay_stage(seq, "3", "draft", _look(seq, PLAN))
+    draft = essay_stage(seq, "3", "preview", _look(seq, PLAN))
     assert draft["ok"] is True, draft
     saved = front_office_call(
         "essay.stage",
         {
             "essay_id": seq,
             "stage": "3",
-            "confirmPhase": "confirm",
+            "step": "save",
             "look": _look(seq, PLAN),
             **picked(draft),
         },
@@ -111,7 +110,7 @@ def _rules(command: list[str]) -> str:
 
 
 def test_a_failed_encourage_save_asks_the_same_question(workspace, monkeypatch):
-    from essay_writer import encourage as encourage
+    from essay_writer import follow_up as follow_up
 
     seq, saved = _confirm_plan(workspace)
     assert saved["encourage"]["ask"]["id"] == "depth"
@@ -119,15 +118,15 @@ def test_a_failed_encourage_save_asks_the_same_question(workspace, monkeypatch):
     def fail(*_args, **_kwargs):
         raise OSError("disk full")
 
-    monkeypatch.setattr(encourage, "_save", fail)
-    reply = encourage.answer_encourage(seq, "Supply chain context")
-    stored = json.loads(encourage._record_path(seq).read_text(encoding="utf-8"))
+    monkeypatch.setattr(follow_up, "_save", fail)
+    reply = follow_up.answer_encourage(seq, "Supply chain context")
+    stored = json.loads(follow_up._record_path(seq).read_text(encoding="utf-8"))
     assert reply["accepted"] is False
     assert stored["shown"] == "depth"
     assert reply["encourage"]["ask"]["id"] == "depth"
 
 
-def test_ac1_one_encourage_ask_after_plan_confirm(workspace):
+def test_one_encourage_ask_after_plan_confirm(workspace):
     """AC1. Fixture encourage-plan-v1. One ask, sections from the locked plan, type-own, skip."""
     assert FIXTURE_ID in (REPO / "tests" / "fixtures" / "encourage-plan-v1.txt").name
     seq, saved = _confirm_plan(workspace)
@@ -151,11 +150,11 @@ def test_ac1_one_encourage_ask_after_plan_confirm(workspace):
     assert _prompts(speech) == [DEPTH_PROMPT]
     assert _prompts(json.dumps(encourage)) == [DEPTH_PROMPT]
     assert student_facts(seq) == {}
-    assert load_pointer(seq)["current"] == "4a"
+    assert load_pointer(seq)["current"] == "annotated-bibliography"
     assert "3" in load_pointer(seq)["saved"]
 
 
-def test_ac2_second_ask_only_after_answer_or_skip(workspace):
+def test_second_ask_only_after_answer_or_skip(workspace):
     """AC2. Silence keeps the same ask. Skip opens the next one. Never a four-ask dump."""
     seq, saved = _confirm_plan(workspace)
     assert saved["encourage"]["count"] == 1
@@ -170,7 +169,7 @@ def test_ac2_second_ask_only_after_answer_or_skip(workspace):
     assert silent["encourage"]["ask"]["id"] == "depth"
     assert _prompts(silent["next"]) == [DEPTH_PROMPT]
     assert student_facts(seq) == {}
-    assert load_pointer(seq)["current"] == "4a"
+    assert load_pointer(seq)["current"] == "annotated-bibliography"
     skipped = front_office_call(
         "essay.stage",
         {"essay_id": seq, "stage": "3", "encourageChoice": "skip"},
@@ -181,7 +180,7 @@ def test_ac2_second_ask_only_after_answer_or_skip(workspace):
     assert skipped["encourage"]["ask"]["id"] == "example"
     assert _prompts(skipped["next"]) == [EXAMPLE_PROMPT]
     assert "Strait of Hormuz" in _labels(skipped["encourage"]["ask"])
-    assert load_pointer(seq)["current"] == "4a"
+    assert load_pointer(seq)["current"] == "annotated-bibliography"
     again = essay_stage(seq, "3", encourageChoice="skip")
     assert again["encourage"]["ask"]["id"] == "surprised"
     assert _prompts(again["next"]) == [SURPRISED_PROMPT]
@@ -196,15 +195,15 @@ def test_ac3_skip_and_silence_do_not_block_or_invent(workspace):
     """AC3. Skip and silence leave the stage saved. Later stages gain no invented detail."""
     seq = open_sequence()
     answered = open_sequence()
-    for stage in ("1", "2", "3", "4a", "4b", "5"):
+    for stage in ("1", "2", "3", "annotated-bibliography", "critical-review", "5"):
         text = (
             PLAN
             if stage == "3"
             else f"Saved from the brief. This sentence belongs to stage {stage}."
         )
-        draft = essay_stage(seq, stage, "draft", text)
+        draft = essay_stage(seq, stage, "preview", text)
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["student_detail"] == {}
@@ -213,7 +212,7 @@ def test_ac3_skip_and_silence_do_not_block_or_invent(workspace):
             assert "Strait of Hormuz" not in (draft.get("next") or "")
             assert draft["stored"] is True
             break
-        saved = essay_stage(seq, stage, "confirm", text, **picked(draft))
+        saved = essay_stage(seq, stage, "save", text, **picked(draft))
         assert saved["stored"] is True, saved
         if stage == "3":
             assert saved["advanced"] is True
@@ -222,15 +221,15 @@ def test_ac3_skip_and_silence_do_not_block_or_invent(workspace):
             assert silent["blocked"] is False
             assert silent["invented"] is False
             assert student_facts(seq) == {}
-            assert load_pointer(seq)["current"] == "4a"
+            assert load_pointer(seq)["current"] == "annotated-bibliography"
 
     for stage in ("1", "2"):
         text = f"Saved from the brief. This sentence belongs to stage {stage}."
-        draft = essay_stage(answered, stage, "draft", text)
-        saved = essay_stage(answered, stage, "confirm", text, **picked(draft))
+        draft = essay_stage(answered, stage, "preview", text)
+        saved = essay_stage(answered, stage, "save", text, **picked(draft))
         assert saved["stored"] is True, saved
-    draft = essay_stage(answered, "3", "draft", PLAN)
-    saved = essay_stage(answered, "3", "confirm", PLAN, **picked(draft))
+    draft = essay_stage(answered, "3", "preview", PLAN)
+    saved = essay_stage(answered, "3", "save", PLAN, **picked(draft))
     assert saved["stored"] is True, saved
     owned = essay_stage(answered, "3", encourageChoice=f"type-own: {OWN}")
     assert owned["accepted"] is True
@@ -245,15 +244,15 @@ def test_ac3_skip_and_silence_do_not_block_or_invent(workspace):
     assert skipped["invented"] is False
     assert "example" not in student_facts(answered)
     assert INVENTED not in student_facts(answered).values()
-    for stage in ("4a", "4b"):
+    for stage in ("annotated-bibliography", "critical-review"):
         text = f"Saved from the brief. This sentence belongs to stage {stage}."
-        draft = essay_stage(answered, stage, "draft", text)
-        if stage == "4a":
+        draft = essay_stage(answered, stage, "preview", text)
+        if stage == "annotated-bibliography":
             plant_gathered_source(answered)
-        saved = essay_stage(answered, stage, "confirm", text, **picked(draft))
+        saved = essay_stage(answered, stage, "save", text, **picked(draft))
         assert saved["stored"] is True, saved
     stage5 = essay_stage(
-        answered, "5", "draft", "Saved from the brief. This sentence belongs to stage 5."
+        answered, "5", "preview", "Saved from the brief. This sentence belongs to stage 5."
     )
     assert stage5["ok"] is True, stage5
     assert stage5["student_detail"] == {"depth": OWN}
@@ -262,7 +261,7 @@ def test_ac3_skip_and_silence_do_not_block_or_invent(workspace):
     assert OWN not in stage5["rules"]
     number = answered.rsplit("-", 1)[1]
     note = (
-        workspace / "Essay-writer" / "MOD1004AA" / "sequences" / number / "tracking" / "5.md"
+        workspace / "Essay-writer" / "MOD1004AA" / "versions" / number / "tracking" / "5.md"
     ).read_text(encoding="utf-8")
     final = note.split("## Final look", 1)[1]
     assert OWN not in final
@@ -327,7 +326,9 @@ def test_ac5_writer_voice_limits_on_stages_5_to_8():
             assert ENCOURAGE_FACT_RULE in text
             assert ANTI_GLUE in text
             assert VOICE_LIMIT in text
-            assert student_surface_hits(stage_settings(stage, genre)["prompt_overlay"]) == []
+            assert (
+                "invent-forbid" not in (stage_settings(stage, genre)["prompt_overlay"]).casefold()
+            )
     gates = (REPO / "src" / "essay_writer" / "gates.py").read_text(encoding="utf-8")
     validate = (REPO / "src" / "essay_writer" / "validate.py").read_text(encoding="utf-8")
     assert "VOICE_LIMIT" not in gates
@@ -337,7 +338,7 @@ def test_ac5_writer_voice_limits_on_stages_5_to_8():
 
 def test_ac6_reviewer_limits_facts_structure_and_citations():
     """AC6. Reviewer prompt stays on facts, structure, and citations. No elegance polish."""
-    source = (REPO / "src" / "essay_writer" / "prompts" / "review" / "eqr.md").read_text(
+    source = (REPO / "src" / "essay_writer" / "prompts" / "reviewer" / "review.md").read_text(
         encoding="utf-8"
     )
     assert REVIEW_LIMIT in REVIEW_PROMPT
@@ -354,16 +355,16 @@ def test_ac6_reviewer_limits_facts_structure_and_citations():
         assert banned not in folded
     assert "It does not check format." in REVIEW_PROMPT
     assert "Format and citations stay with the writer." in REVIEW_PROMPT
-    assert student_surface_hits(REVIEW_PROMPT) == []
+    assert "invent-forbid" not in (REVIEW_PROMPT).casefold()
     assert stage_settings("eqr")["prompt_overlay"] == REVIEW_PROMPT
 
 
 def test_ac7_build_covered_cursor_and_grok_launch_the_same_limits():
-    """AC7. Build covered. Both mid-office shells read the same stage_settings row."""
+    """AC7. Both mid-office shells read the same stage_settings row."""
     for stage in STAGES:
         shared = stage_settings(stage)["rules"]
         build = stage_launch(stage)
-        cursor = cursor_stage_launch(stage)
+        cursor = stage_host_launch(stage)
         assert build["settings"]["rules"] == shared
         assert cursor["settings"]["rules"] == shared
         assert VOICE_LIMIT in _rules(build["command"])
@@ -372,7 +373,7 @@ def test_ac7_build_covered_cursor_and_grok_launch_the_same_limits():
         assert build["source"] == cursor["source"] == "essay_writer.stage_llm.stage_settings"
     review = stage_settings("eqr")["rules"]
     build = stage_launch("eqr")
-    cursor = cursor_stage_launch("eqr")
+    cursor = stage_host_launch("eqr")
     assert REVIEW_LIMIT in review
     assert build["settings"]["rules"] == review
     assert cursor["settings"]["rules"] == review

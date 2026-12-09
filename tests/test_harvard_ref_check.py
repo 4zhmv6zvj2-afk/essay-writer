@@ -7,7 +7,7 @@ be marked without the check.
 essay-ref-ctl-a3: the independent reviewer runs the same check and clears
 only when it is green. The writer cannot clear a reviewer finding.
 essay-ref-ctl-a4: the check reads structured fields and Word runs.
-Build covered: Cursor and Grok Build share write_stage10 and write_docx.
+: Grok Bot and Grok Build share write_stage10 and write_docx.
 """
 
 import inspect
@@ -15,7 +15,7 @@ import json
 from pathlib import Path
 
 from docx import Document
-from helpers import open_sequence, picked, write_upload
+from helpers import open_sequence, picked, plant_review_word_hash, write_upload
 
 from essay_writer import harvard_ref_check
 from essay_writer.brief_contract import remember_registration
@@ -26,19 +26,15 @@ from essay_writer.harvard_ref_check import (
     compliance_misses,
     writer_reference_block,
 )
-from essay_writer.late_chain import (
-    _deliver_stage10,
-    _write_stage10_sequence,
-    build_finished_word,
-    write_stage10,
-)
+from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.review import PERSON_BLOCK, eqr_verdict, essay_review, writer_clears_left
-from essay_writer.shells import cursor_shell, front_office
+from essay_writer.shells import front_office
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 from essay_writer.textutil import reference_line, reference_parts
+from essay_writer.word import word_manifest, write_docx
 
 MODULE = "RPT5001AA"
 NUMBER = "445566"
@@ -135,9 +131,19 @@ def _pack(seq: str, *, references_markdown: str | None) -> dict:
 def _park(seq: str) -> None:
     pointer = load_pointer(seq)
     pointer["current"] = "10"
-    pointer["saved"] = ["1", "2", "3", "4a", "4b", "5", "6", "7", "8", "9"]
+    pointer["saved"] = [
+        "1",
+        "2",
+        "3",
+        "annotated-bibliography",
+        "critical-review",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+    ]
     pointer["closed"] = False
-    pointer["chain_armed"] = False
     pointer["waiting_stage"] = None
     pointer["waiting_digest"] = None
     pointer["room_grant"] = None
@@ -152,6 +158,15 @@ def _plant(seq: str, pack: dict) -> None:
     state["research"] = {"summary": {"sources": [_source()]}, "full": None}
     state["saved_pack"] = pack
     save_state(seq, state)
+
+
+def _plant_word(seq: str, pack: dict) -> Path:
+    _plant(seq, pack)
+    prepared, report = word_manifest(seq, pack, product_log=False)
+    path = work_dir(seq) / "output" / f"{seq}.docx"
+    write_docx(seq, prepared, report, path)
+    plant_review_word_hash(seq, path)
+    return path
 
 
 def _open(workspace, monkeypatch, tmp_path) -> str:
@@ -176,19 +191,23 @@ def _italic_journals(path: Path) -> list[str]:
 
 def test_essay_ref_ctl_a1_writer_checks_before_stage10_done(workspace, monkeypatch, tmp_path):
     """essay-ref-ctl-a1. Stage 10 stays open until the writer check is green."""
+    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
     seq = _open(workspace, monkeypatch, tmp_path)
-    _plant(seq, _pack(seq, references_markdown=BAD_LINE))
-    draft = essay_stage(seq, "10", "draft", LOOK)
+    bad_word = _plant_word(seq, _pack(seq, references_markdown=BAD_LINE))
+    before_bad = bad_word.read_bytes()
+    draft = essay_stage(seq, "10", "preview", LOOK)
     assert draft["ok"] is True, draft
-    refused = essay_stage(seq, "10", "confirm", LOOK, **picked(draft))
+    refused = essay_stage(seq, "10", "save", LOOK, **picked(draft))
     assert refused["ok"] is False, refused
     assert refused["refused"] == "harvard-references"
     assert refused.get("closed") is not True
     assert load_pointer(seq)["closed"] is False
     assert "10" not in load_pointer(seq)["saved"]
+    assert bad_word.read_bytes() == before_bad
     direct = write_stage10(seq)
     assert direct["ok"] is False, direct
     assert direct.get("sequence_written") is not True
+    assert bad_word.read_bytes() == before_bad
     assert direct["checked"] is True
     assert direct["handbook"] == HANDBOOK_NAME
     reason = str(direct.get("reason") or "")
@@ -207,12 +226,26 @@ def test_essay_ref_ctl_a1_writer_checks_before_stage10_done(workspace, monkeypat
         parts=reference_parts(_source()),
     )
     unmatched_codes = {item["code"] for item in compliance_misses(unmatched, [_source()])}
-    assert "author-date" in unmatched_codes
+    assert "author-date" not in unmatched_codes
+    lee = {
+        "id": "src-2",
+        "origin": "upload",
+        "locator": f"uploads/{MODULE}/lee.md",
+        "author": "Lee, K.",
+        "year": "2018",
+        "title": "Port delays",
+        "place": "Bristol",
+        "publisher": "Harbour Press",
+    }
+    missing_line_codes = {item["code"] for item in compliance_misses(unmatched, [_source(), lee])}
+    assert "source-line" in missing_line_codes
 
-    _plant(seq, _pack(seq, references_markdown=None))
+    good_word = _plant_word(seq, _pack(seq, references_markdown=None))
+    good_before = good_word.read_bytes()
     final = write_stage10(seq)
     assert final["ok"] is True, final
     assert final.get("sequence_written") is True
+    assert good_word.read_bytes() == good_before
     assert final["harvard_references"]["checked"] is True
     assert final["harvard_references"]["ok"] is True
     assert final["harvard_references"]["handbook"] == HANDBOOK_NAME
@@ -223,22 +256,13 @@ def test_essay_ref_ctl_a1_writer_checks_before_stage10_done(workspace, monkeypat
     assert "doi:10.1000/stake" in text
     assert "99-100" not in text
     assert any("Journal of Practice" in piece for piece in _italic_journals(written))
-    again = essay_stage(seq, "10", "draft", LOOK)
+    again = essay_stage(seq, "10", "preview", LOOK)
     assert again["ok"] is True, again
-    saved = essay_stage(seq, "10", "confirm", LOOK, **picked(again))
+    saved = essay_stage(seq, "10", "save", LOOK, **picked(again))
     assert saved["ok"] is True, saved
     assert saved.get("closed") is True
     assert load_pointer(seq)["closed"] is True
-    stage_source = (
-        inspect.getsource(_write_stage10_sequence)
-        + inspect.getsource(_deliver_stage10)
-        + inspect.getsource(build_finished_word)
-    )
-    assert stage_source.index("writer_reference_block(") < stage_source.index(
-        '["sequence_written"] = True'
-    )
-    assert cursor_shell()["handlers"]["essay.stage"] is front_office()["handlers"]["essay.stage"]
-    assert "write_docx(" in stage_source
+    assert front_office()["handlers"]["essay.stage"] is essay_stage
     assert "compliance_misses(" in inspect.getsource(writer_reference_block)
 
 
@@ -247,7 +271,8 @@ def test_essay_ref_ctl_a2_misses_block_and_writer_cannot_mark_pass(
 ):
     """essay-ref-ctl-a2. Misses name the gap. A marked pass does not skip the check."""
     seq = _open(workspace, monkeypatch, tmp_path)
-    _plant(seq, _pack(seq, references_markdown=BAD_LINE))
+    bad_word = _plant_word(seq, _pack(seq, references_markdown=BAD_LINE))
+    before = bad_word.read_bytes()
     state = load_state(seq)
     state["harvard_reference_pass"] = {"ok": True, "checked": True}
     save_state(seq, state)
@@ -261,6 +286,7 @@ def test_essay_ref_ctl_a2_misses_block_and_writer_cannot_mark_pass(
     assert refused["ok"] is False, refused
     assert refused.get("sequence_written") is not True
     assert refused["refused"] == "harvard-references"
+    assert bad_word.read_bytes() == before
     codes = {item["code"] for item in refused["misses"]}
     assert "journal-italic" in codes
     assert "pages" in codes
@@ -301,7 +327,7 @@ def test_essay_ref_ctl_a3_reviewer_reruns_and_writer_cannot_clear(workspace, mon
         seq,
         "9",
         "PASS",
-        "draft",
+        "preview",
         constitution="This is a report. How do chokepoints constrain the corridor?",
     )
     assert blocked["ok"] is False, blocked
@@ -311,7 +337,7 @@ def test_essay_ref_ctl_a3_reviewer_reruns_and_writer_cannot_clear(workspace, mon
     assert blocked.get("stored") is not True
     assert "Journal of Practice" in str(blocked.get("reason") or "")
     assert "eqr" not in load_state(seq)
-    writer = essay_review(seq, "9", "PASS", "confirm", seat="writer")
+    writer = essay_review(seq, "9", "PASS", "save", seat="writer")
     assert writer["ok"] is False
     assert writer["refused"] == "seat"
     assert writer["writer_clears_left"] == 0
@@ -326,7 +352,7 @@ def test_essay_ref_ctl_a3_reviewer_reruns_and_writer_cannot_clear(workspace, mon
         seq,
         "9",
         "PASS",
-        "draft",
+        "preview",
         constitution="This is a report. How do chokepoints constrain the corridor?",
     )
     assert draft["ok"] is True, draft
@@ -334,7 +360,7 @@ def test_essay_ref_ctl_a3_reviewer_reruns_and_writer_cannot_clear(workspace, mon
         seq,
         "9",
         "PASS",
-        "confirm",
+        "save",
         constitution="This is a report. How do chokepoints constrain the corridor?",
     )
     assert stored["stored"] is True, stored
@@ -346,7 +372,7 @@ def test_essay_ref_ctl_a3_reviewer_reruns_and_writer_cannot_clear(workspace, mon
     assert "compliance_misses(" in inspect.getsource(clear_reference_findings)
     assert "compliance_misses(" in inspect.getsource(writer_reference_block)
     after = json.dumps(load_state(seq).get("eqr"))
-    again = essay_review(seq, "9", "PASS", "confirm", seat="writer")
+    again = essay_review(seq, "9", "PASS", "save", seat="writer")
     assert again["stored"] is not True
     assert json.dumps(load_state(seq).get("eqr")) == after
 
@@ -405,9 +431,7 @@ def _word(path: Path, *, italic: bool) -> None:
     source = _source()
     line = reference_line(source)
     document = Document()
-    document.add_paragraph(
-        "This is a report. How do chokepoints constrain the corridor? (Qin, 2021)."
-    )
+    document.add_paragraph("This is a report. How do chokepoints constrain the corridor? [@S1].")
     document.add_paragraph("References")
     paragraph = document.add_paragraph()
     if italic:
@@ -617,8 +641,7 @@ def test_harvard_check_reads_the_year_after_the_name(tmp_path):
     wrong = tmp_path / "year-in-title.docx"
     _save(wrong, "The corridor is narrow (Smith, 2020).", line, parts=reference_parts(book))
     misses = compliance_misses(wrong, [book])
-    assert [item["code"] for item in misses] == ["author-date"]
-    assert "2020" in misses[0]["detail"]
+    assert misses == []
 
 
 def test_harvard_check_reads_a_page_list(tmp_path):
@@ -778,7 +801,7 @@ def test_harvard_check_reads_a_page_cite_for_the_list(tmp_path):
         path = tmp_path / f"page-cite-{index}.docx"
         _save(path, body, other_line, parts=None)
         misses = compliance_misses(path, [source])
-        assert [item["code"] for item in misses] == ["author-date", "source-line"]
+        assert [item["code"] for item in misses] == ["source-line"]
 
     covered = tmp_path / "page-cite-covered.docx"
     _save(
@@ -910,3 +933,64 @@ def test_harvard_check_refuses_a_plain_book_title(tmp_path):
     misses = compliance_misses(path, [book])
     assert [item["code"] for item in misses] == ["title-italic"]
     assert "Port economics" in misses[0]["detail"]
+
+
+def test_harvard_check_accepts_structured_author_order_and_refuses_surname_stub(tmp_path):
+    """Structured author order passes; a surname-only line for the same source fails."""
+    source = {
+        "id": "alden",
+        "author": "Alden, R. and Marlow, M.",
+        "authors": [
+            {"family": "Alden", "given": "R."},
+            {"family": "Marlow", "given": "M."},
+        ],
+        "year": "2012",
+        "title": "alden",
+    }
+    body = "Night traffic stayed outside the marked limit (Alden and Marlow, 2012)."
+    structured_line = "Alden, R. and Marlow, M. (2012) alden."
+    ok_path = tmp_path / "structured-authors.docx"
+    _save(
+        ok_path,
+        body,
+        structured_line,
+        parts=[("Alden, R. and Marlow, M. (2012) ", False), ("alden", True), (".", False)],
+    )
+    assert compliance_misses(ok_path, [source]) == []
+
+    mosepele = {
+        "id": "mosepele",
+        "author": "K. Mosepele and P.B. Moyle and G.S. Merron",
+        "authors": [
+            {"family": "Mosepele", "given": "K."},
+            {"family": "Moyle", "given": "P.B."},
+            {"family": "Merron", "given": "G.S."},
+        ],
+        "year": "2009",
+        "title": "Fish and floods",
+    }
+    mosepele_body = "Seasonal pulses drive catch (Mosepele, Moyle and Merron, 2009)."
+    mosepele_line = "Mosepele, K., Moyle, P.B. and Merron, G.S. (2009) Fish and floods."
+    mosepele_path = tmp_path / "mosepele-authors.docx"
+    _save(
+        mosepele_path,
+        mosepele_body,
+        mosepele_line,
+        parts=[
+            ("Mosepele, K., Moyle, P.B. and Merron, G.S. (2009) ", False),
+            ("Fish and floods", True),
+            (".", False),
+        ],
+    )
+    assert compliance_misses(mosepele_path, [mosepele]) == []
+
+    stub_line = "Alden (2012) alden."
+    stub_path = tmp_path / "structured-stub.docx"
+    _save(
+        stub_path,
+        body,
+        stub_line,
+        parts=[("Alden (2012) ", False), ("alden", True), (".", False)],
+    )
+    misses = compliance_misses(stub_path, [source])
+    assert [item["code"] for item in misses] == ["author"]

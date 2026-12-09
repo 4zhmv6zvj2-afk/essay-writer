@@ -15,16 +15,15 @@ from docx import Document
 from helpers import ESSAY, open_sequence, write_upload
 
 from essay_writer import safe_url
-from essay_writer.cite_fit import (
+from essay_writer.citation_limits import (
     apply_body_cites,
     same_idea,
-    strip_token,
     withhold_body_cites,
 )
-from essay_writer.cite_open import cite_look, page_span_printed
+from essay_writer.cite_open import page_span_printed
 from essay_writer.downloads import classify_download, links_card
 from essay_writer.gates import _gathered_texts, unquoted_exact
-from essay_writer.invent import check_claims
+from essay_writer.not_in_sources import check_claims
 from essay_writer.pdf_year import citation_year, publication_year
 from essay_writer.resolvers import doi_org_lookup
 
@@ -178,43 +177,43 @@ def test_same_idea_needs_most_claim_words_not_half():
     assert same_idea(sentence, supported) is True
 
 
-def test_withheld_page_cite_is_removed_from_the_returned_text(workspace):
-    from essay_writer.cite_fit import _write_record
+def test_withheld_page_cite_stays_unchanged_in_the_returned_text(workspace):
+    """apply_body_cites and withhold_body_cites leave draft prose untouched."""
+    from essay_writer.citation_limits import _write_record
 
-    page = strip_token("The claim (Peng, 2018, p. 12) stands.", "peng, 2018")
-    assert "Peng" not in page.text
-    assert "stands" in page.text
-    et_al = strip_token("Peng et al. (2018) found the same.", "peng, 2018")
-    assert "Peng" not in et_al.text
+    page_text = "The claim (Peng, 2018, p. 12) stands."
+    et_al_text = "Peng et al. (2018) found the same."
     seq = open_sequence()
     _write_record(seq, {"ok": [], "rejected": [], "withheld": ["peng, 2018"]})
-    applied = apply_body_cites(seq, "5", "The claim (Peng, 2018, p. 12) stands.")
-    assert "Peng" not in applied["text"]
-    assert "stands" in applied["text"]
+    applied = apply_body_cites(seq, "5", page_text)
+    assert applied["text"] == page_text
+    assert applied["applied"] is False
+    applied_et_al = apply_body_cites(seq, "5", et_al_text)
+    assert applied_et_al["text"] == et_al_text
+    assert applied_et_al["applied"] is False
+    assert applied_et_al["held"] == []
+    marker_text = "The claim [@S9, p. 12] stands."
+    applied_marker = apply_body_cites(seq, "5", marker_text)
+    assert applied_marker["text"] == marker_text
+    assert applied_marker["applied"] is True
+    assert applied_marker["held"] == [{"token": "s9", "reason": "claim-fit", "label": "[@S9]"}]
     _kept, sections = withhold_body_cites(
         seq,
         [],
         [{"body": "The claim (Peng, 2018, p. 4; Yamoah, 2020) stands."}],
     )
     body = sections[0]["body"]
-    assert "Peng" not in body
+    assert body == "The claim (Peng, 2018, p. 4; Yamoah, 2020) stands."
     assert "Yamoah" in body
-    idle = apply_body_cites(seq, "4a", "The claim (Peng, 2018, p. 12) stands.")
+    idle = apply_body_cites(seq, "annotated-bibliography", "The claim (Peng, 2018, p. 12) stands.")
     assert "Peng" in idle["text"]
     assert idle["applied"] is False
 
 
-def test_cite_look_does_not_give_a_joint_paper_year_to_one_author(workspace):
-    folder = workspace / "uploads" / ESSAY
-    folder.mkdir(parents=True)
-    path = folder / "hasan-sarker.pdf"
-    path.write_bytes(_pdf(["Hasan and Sarker (2023)", "Corridor risk"]))
-    seq = open_sequence()
-    _plant(seq, path.name)
-    solo = "Sarker (1999) found the opposite."
-    assert cite_look(seq, solo) == solo
-    both = "Hasan and Sarker (1999) found it."
-    assert cite_look(seq, both) == "Hasan and Sarker (2023) found it."
+def test_cite_look_is_absent():
+    import essay_writer.cite_open as cite_open
+
+    assert not hasattr(cite_open, "cite_look")
 
 
 def test_page_span_requires_every_page_in_the_printed_list():

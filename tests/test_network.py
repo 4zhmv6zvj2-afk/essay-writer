@@ -16,7 +16,7 @@ import urllib.request
 import pytest
 from helpers import open_sequence
 
-from essay_writer import dig, safe_url, update
+from essay_writer import safe_url, search, update
 from essay_writer.incident import incident_path
 from essay_writer.paths import essay_dir, work_dir
 
@@ -264,8 +264,8 @@ def test_malformed_json_names_the_next_step_and_writes_nothing(workspace, monkey
         return FakeRaw(body, {"Content-Type": "application/json"})
 
     monkeypatch.setattr(safe_url, "_open", transport)
-    with pytest.raises(dig.LookupRefused) as caught:
-        dig._get_json("https://api.example.org/works")
+    with pytest.raises(search.LookupRefused) as caught:
+        search._get_json("https://api.example.org/works")
     assert str(caught.value) == "The look-up did not return JSON. Try this look-up again."
     assert marker.read_bytes() == before
     assert "read-bad-json" in _codes()
@@ -423,20 +423,20 @@ def test_a_repeated_cursor_stops_the_gather(workspace, monkeypatch):
         return FakeRaw(body, {"Content-Type": "application/json"})
 
     monkeypatch.setattr(safe_url, "_open", transport)
-    card = dig._build_floor_card("How do ports shape coastal trade?", seq)
+    card = search._build_floor_card("How do ports shape coastal trade?", seq)
     assert len(calls) == 2
     assert card["openalex"]["page_stop"] == (
         "This page repeated a cursor. The gather stops on this page. Try the look-up again."
     )
     assert marker.read_bytes() == before
-    assert (work_dir(seq) / "dig-card.json").exists() is False
+    assert (work_dir(seq) / "search-results.json").exists() is False
     assert "page-cursor-repeat" in _codes()
 
 
 def test_a_page_cap_stops_a_cursor_that_keeps_changing(workspace, monkeypatch):
     _public(monkeypatch)
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
-    monkeypatch.setattr(dig, "_PAGE_CAP", 1)
+    monkeypatch.setattr(search, "_PAGE_CAP", 1)
     seq = open_sequence()
     folder = essay_dir(seq)
     folder.mkdir(parents=True, exist_ok=True)
@@ -462,6 +462,6 @@ def test_a_page_cap_stops_a_cursor_that_keeps_changing(workspace, monkeypatch):
         return FakeRaw(body, {"Content-Type": "application/json"})
 
     monkeypatch.setattr(safe_url, "_open", transport)
-    card = dig._build_floor_card("How do ports shape coastal trade?", seq)
+    card = search._build_floor_card("How do ports shape coastal trade?", seq)
     assert calls["n"] == 2
     assert "page_stop" not in card["openalex"]

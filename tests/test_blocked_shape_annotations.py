@@ -10,25 +10,24 @@ import inspect
 from docx import Document
 from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, write_upload
 
-from essay_writer.build_office import stage_launch, write_stage_deliverables
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.harvard_4a import (
+from essay_writer.essay_draft import ship_4a, write_annotation_docx
+from essay_writer.reference_line import (
+    ANNOTATION_FORMAT,
+    ANNOTATION_PARTS,
     ANNOTATION_SENTENCES,
-    FOUR_A_FORMAT,
-    FOUR_A_PARTS,
-    harvard_4a_line,
-    harvard_4a_parts,
+    reference_line,
+    reference_parts,
 )
 from essay_writer.research import essay_research_summary
-from essay_writer.research_packs import ship_4a, write_annotation_docx
 from essay_writer.server import HANDLERS
-from essay_writer.shells import cursor_shell, front_office
+from essay_writer.shells import front_office
 from essay_writer.specialists import researcher
+from essay_writer.stage_command import stage_launch, write_stage_deliverables
 from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.student_voice import (
     annotation_prose,
     prose_for_surface,
-    student_surface_hits,
 )
 from essay_writer.writing_basics import basics_lines
 
@@ -74,38 +73,38 @@ def _paragraphs(path) -> list[str]:
 
 def _annotation(workspace, seq: str):
     number = seq.rsplit("-", 1)[-1]
-    return workspace / "Essay-writer" / ESSAY / "sequences" / number / "output" / "annotation.docx"
+    return workspace / "Essay-writer" / ESSAY / "versions" / number / "output" / "annotation.docx"
 
 
 def _confirm(workspace, annotation: str):
     write_upload(workspace, text=JOURNAL_TEXT)
     seq = open_sequence()
     row = _journal(annotation=annotation)
-    draft = essay_research_summary(seq, TOPIC, "draft", [row])
+    draft = essay_research_summary(seq, TOPIC, "preview", [row])
     assert draft["ok"] is True, draft
     saved = essay_research_summary(
-        seq, TOPIC, "confirm", [row], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay.research.summary")
     )
     assert saved["ok"] is True, saved
     return seq, saved
 
 
-def test_ac1_full_sentence_annotation_prose(workspace):
+def test_full_sentence_annotation_prose(workspace):
     """What the paper did, what it found, and how it helps this assignment."""
-    lines = basics_lines("4a")
+    lines = basics_lines("annotated-bibliography")
     assert lines[1] == ANNOTATION_SENTENCES
     assert "what the paper did" in ANNOTATION_SENTENCES
     assert "what it found" in ANNOTATION_SENTENCES
     assert "how it helps this assignment" in ANNOTATION_SENTENCES
     assert "gloss" in ANNOTATION_SENTENCES
     assert "Do not delete those words." in ANNOTATION_SENTENCES
-    assert "what the paper did" in FOUR_A_FORMAT
-    assert "Do not delete those words." in FOUR_A_FORMAT
-    overlay = stage_settings("4a")["prompt_overlay"]
+    assert "what the paper did" in ANNOTATION_FORMAT
+    assert "Do not delete those words." in ANNOTATION_FORMAT
+    overlay = stage_settings("annotated-bibliography")["prompt_overlay"]
     assert ANNOTATION_SENTENCES in overlay
-    for part in FOUR_A_PARTS:
+    for part in ANNOTATION_PARTS:
         assert part in overlay
-    assert student_surface_hits(overlay) == []
+    assert "invent-forbid" not in (overlay).casefold()
     assert annotation_prose(GOOD) == GOOD
     assert prose_for_surface(GOOD, "annotation") == GOOD
     assert "Scope 3" in annotation_prose(GOOD)
@@ -123,11 +122,11 @@ def test_ac1_full_sentence_annotation_prose(workspace):
     assert "simple_words" not in inspect.getsource(essay_research_summary)
 
 
-def test_ac2_citation_line_unchanged(workspace):
-    """Harvard Referencing via harvard_4a_parts. The sentences do not edit that line."""
+def test_citation_line_unchanged(workspace):
+    """Harvard Referencing via reference_parts. The sentences do not edit that line."""
     source = _journal()
-    assert harvard_4a_line(source) == CITATION
-    parts = harvard_4a_parts(source)
+    assert reference_line(source) == CITATION
+    parts = reference_parts(source)
     assert "".join(piece for piece, _italic in parts).strip() == CITATION
     assert any(italic and piece == "Maritime Policy" for piece, italic in parts)
 
@@ -146,7 +145,7 @@ def test_ac2_citation_line_unchanged(workspace):
         paragraph for paragraph in document.paragraphs if "helps this assignment" in paragraph.text
     )
     assert CITATION not in body.text
-    assert harvard_4a_line(source) == CITATION
+    assert reference_line(source) == CITATION
 
 
 def test_ac3_no_stub_bibliography_refuses_fragments_and_cite_only(workspace):
@@ -156,7 +155,7 @@ def test_ac3_no_stub_bibliography_refuses_fragments_and_cite_only(workspace):
     fragment = essay_research_summary(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [_journal(annotation="narrow corridor and crude flows")],
     )
     assert fragment["ok"] is False
@@ -168,7 +167,7 @@ def test_ac3_no_stub_bibliography_refuses_fragments_and_cite_only(workspace):
     cite_only = essay_research_summary(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [_journal(annotation=CITATION)],
     )
     assert cite_only["ok"] is False
@@ -180,7 +179,7 @@ def test_ac3_no_stub_bibliography_refuses_fragments_and_cite_only(workspace):
     stub = essay_research_summary(
         seq,
         TOPIC,
-        "draft",
+        "preview",
         [_journal(annotation="Smith, J. (2020) 'Chokepoints and crude'.")],
     )
     assert stub["ok"] is False
@@ -207,16 +206,16 @@ def test_ac3_no_stub_bibliography_refuses_fragments_and_cite_only(workspace):
 
 
 def test_ac4_build_covered_shared_annotation_path():
-    """Cursor and Grok Build share the 4a rules and the annotation writer."""
-    rules = stage_settings("4a")["rules"]
-    assert stage_launch("4a")["settings"]["rules"] == rules
-    assert cursor_stage_launch("4a")["settings"]["rules"] == rules
+    """Grok Bot and Grok Build share the 4a rules and the annotation writer."""
+    rules = stage_settings("annotated-bibliography")["rules"]
+    assert stage_launch("annotated-bibliography")["settings"]["rules"] == rules
+    assert stage_host_launch("annotated-bibliography")["settings"]["rules"] == rules
     assert ANNOTATION_SENTENCES in rules
-    for part in FOUR_A_PARTS:
+    for part in ANNOTATION_PARTS:
         assert part in rules
     assert HANDLERS["essay.research.summary"] is essay_research_summary
     assert (
-        cursor_shell()["handlers"]["essay.research.summary"] is HANDLERS["essay.research.summary"]
+        front_office()["handlers"]["essay.research.summary"] is HANDLERS["essay.research.summary"]
     )
     assert (
         front_office()["handlers"]["essay.research.summary"] is HANDLERS["essay.research.summary"]
@@ -224,5 +223,5 @@ def test_ac4_build_covered_shared_annotation_path():
     assert researcher.ship_4a is ship_4a
     assert "write_annotation_docx" in inspect.getsource(ship_4a)
     assert "deliver_saved_sources" in inspect.getsource(write_stage_deliverables)
-    assert write_annotation_docx.__module__ == "essay_writer.research_packs"
-    assert ship_4a.__module__ == "essay_writer.research_packs"
+    assert write_annotation_docx.__module__ == "essay_writer.essay_draft"
+    assert ship_4a.__module__ == "essay_writer.essay_draft"

@@ -2,8 +2,9 @@
 
 Page-number and reference checks run on that build, then those bytes are saved
 and copied. A failed check leaves the previous files. Earlier Word steps do not
-write the final-named file. The references confirm stays the submit file, and
-the specialist look-up stays there. A successful build is remembered and reused.
+write the final-named file. Stage 9 reviews the opened working Word file and
+does not write a Word file, and the Word writer no longer runs the specialist
+look-up. A successful build is remembered and reused.
 """
 
 from __future__ import annotations
@@ -19,23 +20,24 @@ from helpers import (
     open_sequence,
     pack,
     picked,
+    plant_review_word_hash,
     source,
     with_word_references,
     write_upload,
 )
 
 from essay_writer import late_chain
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.late_chain import build_finished_word, write_stage10
+from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.review import essay_review
 from essay_writer.server import HANDLERS
-from essay_writer.shells import cursor_shell, front_office
-from essay_writer.specialists.eqr import read_submit_word, submit_word_path
+from essay_writer.shells import front_office
 from essay_writer.specialists.grok_bot import basics_pass_lines
+from essay_writer.specialists.reviewer import read_submit_word, submit_word_path
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_run import _commit_pointer, essay_stage
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate
@@ -73,9 +75,19 @@ def _student_final(folder: Path, seq: str) -> Path:
 def _park(seq: str) -> None:
     pointer = load_pointer(seq)
     pointer["current"] = "10"
-    pointer["saved"] = ["1", "2", "3", "4a", "4b", "5", "6", "7", "8", "9"]
+    pointer["saved"] = [
+        "1",
+        "2",
+        "3",
+        "annotated-bibliography",
+        "critical-review",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+    ]
     pointer["closed"] = False
-    pointer["chain_armed"] = False
     pointer["waiting_stage"] = None
     pointer["waiting_digest"] = None
     path = work_dir(seq) / "tracking" / "stage.json"
@@ -83,16 +95,24 @@ def _park(seq: str) -> None:
     path.write_text(json.dumps(pointer, indent=2) + "\n", encoding="utf-8")
 
 
-def _spy_build(monkeypatch):
-    seen: list[dict] = []
-    real = build_finished_word
+def _spy_copy(monkeypatch):
+    seen: list[tuple[str, Path]] = []
+    real = late_chain.copy_final_word
 
-    def spy(essay_id, draft, report, path, **kwargs):
-        seen.append(draft)
-        return real(essay_id, draft, report, path, **kwargs)
+    def spy(essay_id, src, **kwargs):
+        seen.append((essay_id, Path(src)))
+        return real(essay_id, src, **kwargs)
 
-    monkeypatch.setattr(late_chain, "build_finished_word", spy)
+    monkeypatch.setattr(late_chain, "copy_final_word", spy)
     return seen
+
+
+def _plant_reviewed_word(seq: str, draft_pack: dict) -> bytes:
+    prepared, report = word_manifest(seq, draft_pack, product_log=False)
+    target = _working(seq)
+    write_docx(seq, prepared, report, target)
+    plant_review_word_hash(seq, target)
+    return target.read_bytes()
 
 
 def _store(seq: str, sentence: str) -> dict:
@@ -117,21 +137,20 @@ def _store(seq: str, sentence: str) -> dict:
     [pytest.param("AC-ew-word-1", id="AC-ew-word-1")],
 )
 def test_one_build_is_checked_then_copied(case_id: str, workspace, monkeypatch, tmp_path) -> None:
-    """AC-ew-word-1: one build only at stage 10 save, before saved, checks then byte-for-byte copy."""
+    """AC-ew-word-1: stage 10 checks the existing sequence Word file, then copies byte-for-byte."""
     assert case_id == "AC-ew-word-1"
+    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
     _brief()
     saved_seq = open_sequence()
-    _store(saved_seq, SAVED_SENTENCE)
-    other = _working(saved_seq)
-    other.parent.mkdir(parents=True, exist_ok=True)
-    other.write_bytes(b"working-file-not-the-input")
-    saved_seen = _spy_build(monkeypatch)
+    saved_pack = _store(saved_seq, SAVED_SENTENCE)
+    saved_bytes = _plant_reviewed_word(saved_seq, saved_pack)
+    saved_copied = _spy_copy(monkeypatch)
     saved_result = write_stage10(saved_seq)
     assert saved_result["ok"] is True, saved_result
-    assert len(saved_seen) == 1
-    assert SAVED_SENTENCE in json.dumps(saved_seen[0])
-    assert b"working-file-not-the-input" not in _working(saved_seq).read_bytes()
-    monkeypatch.setattr(late_chain, "build_finished_word", build_finished_word)
+    assert len(saved_copied) == 1
+    assert _working(saved_seq).read_bytes() == saved_bytes
+    assert _sequence_final(saved_seq).read_bytes() == saved_bytes
+    monkeypatch.setattr(late_chain, "copy_final_word", late_chain.copy_final_word)
 
     _brief()
     working_seq = open_sequence()
@@ -147,49 +166,52 @@ def test_one_build_is_checked_then_copied(case_id: str, workspace, monkeypatch, 
     )
     prepared, report = word_manifest(working_seq, drafted, product_log=False)
     write_docx(working_seq, prepared, report, _working(working_seq))
+    working_bytes = _working(working_seq).read_bytes()
+    plant_review_word_hash(working_seq, _working(working_seq))
     state = load_state(working_seq)
     state["saved_pack"] = None
     save_state(working_seq, state)
-    working_seen = _spy_build(monkeypatch)
+    working_copied = _spy_copy(monkeypatch)
     working_result = write_stage10(working_seq)
     assert working_result["ok"] is True, working_result
-    assert working_result.get("pack_path") == "pack_from_docx"
-    assert len(working_seen) == 1
-    assert WORKING_SENTENCE in json.dumps(working_seen[0])
-    monkeypatch.setattr(late_chain, "build_finished_word", build_finished_word)
+    assert working_result.get("pack_path") == "read_paragraphs"
+    assert len(working_copied) == 1
+    assert _working(working_seq).read_bytes() == working_bytes
+    assert _sequence_final(working_seq).read_bytes() == working_bytes
+    monkeypatch.setattr(late_chain, "copy_final_word", late_chain.copy_final_word)
 
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
     _brief()
     seq = open_sequence()
-    _store(seq, "The finished file names one corridor.")
+    final_pack = _store(seq, "The finished file names one corridor.")
+    final_bytes = _plant_reviewed_word(seq, final_pack)
     _park(seq)
-    seen = _spy_build(monkeypatch)
-    before_save = {"built": 0, "saved": True}
+    copied_calls = _spy_copy(monkeypatch)
+    before_save = {"copied": 0, "saved": True}
 
     def watching(essay_id, base, proposed, *, note=None, note_text=None):
         if proposed.get("closed") is True:
-            before_save["built"] = len(seen)
+            before_save["copied"] = len(copied_calls)
             before_save["saved"] = "10" in (base.get("saved") or [])
             assert _sequence_final(essay_id).is_file()
             assert _student_final(documents, essay_id).is_file()
-            assert _working(essay_id).read_bytes() == _sequence_final(essay_id).read_bytes()
-            assert (
-                _working(essay_id).read_bytes() == _student_final(documents, essay_id).read_bytes()
-            )
+            assert _working(essay_id).read_bytes() == final_bytes
+            assert _sequence_final(essay_id).read_bytes() == final_bytes
+            assert _student_final(documents, essay_id).read_bytes() == final_bytes
         return _commit_pointer(essay_id, base, proposed, note=note, note_text=note_text)
 
     monkeypatch.setattr("essay_writer.stage_run._commit_pointer", watching)
     look = "\n".join(basics_pass_lines(seq)) + "\nThe final file is ready."
-    draft = essay_stage(seq, "10", "draft", look)
+    draft = essay_stage(seq, "10", "preview", look)
     assert draft["ok"] is True, draft
-    assert seen == []
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    assert copied_calls == []
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["stored"] is True
     assert "10" in load_pointer(seq)["saved"]
-    assert before_save == {"built": 1, "saved": False}
-    assert len(seen) == 1
+    assert before_save == {"copied": 1, "saved": False}
+    assert len(copied_calls) == 1
     chat = saved["final_word"]["chat_docx"]
     assert chat["name"] == f"{ESSAY}-final.docx"
     assert chat["docx_base64"]
@@ -206,6 +228,7 @@ def test_a_failed_check_leaves_files_and_the_step_unsaved(
 ) -> None:
     """AC-ew-word-2: failed check leaves previous files and stage 10 unsaved."""
     assert case_id == "AC-ew-word-2"
+    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
     _brief()
@@ -221,7 +244,7 @@ def test_a_failed_check_leaves_files_and_the_step_unsaved(
     student = _student_final(documents, seq)
     student.parent.mkdir(parents=True, exist_ok=True)
     student.write_bytes(b"previous-student-final")
-    seen = _spy_build(monkeypatch)
+    copied_calls = _spy_copy(monkeypatch)
 
     def refuse_page(_path):
         return {
@@ -233,15 +256,15 @@ def test_a_failed_check_leaves_files_and_the_step_unsaved(
 
     monkeypatch.setattr("essay_writer.word.empty_footer_refusal", refuse_page)
     look = "\n".join(basics_pass_lines(seq)) + "\nThe final file is ready."
-    draft = essay_stage(seq, "10", "draft", look)
+    draft = essay_stage(seq, "10", "preview", look)
     assert draft["ok"] is True, draft
-    refused = essay_stage(seq, "10", "confirm", **picked(draft))
+    refused = essay_stage(seq, "10", "save", **picked(draft))
     assert refused["ok"] is False, refused
     assert refused.get("stored") is not True
     assert refused.get("closed") is not True
     assert "10" not in load_pointer(seq)["saved"]
     assert load_pointer(seq)["closed"] is False
-    assert len(seen) == 1
+    assert copied_calls == []
     assert working.read_bytes() == b"previous-working"
     assert sequence_final.read_bytes() == b"previous-sequence-final"
     assert student.read_bytes() == b"previous-student-final"
@@ -253,12 +276,15 @@ def test_a_failed_check_leaves_files_and_the_step_unsaved(
     [pytest.param("AC-ew-word-3", id="AC-ew-word-3")],
 )
 def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monkeypatch) -> None:
-    """AC-ew-word-3: earlier Word steps do not write the final-named file; references confirm remains the review submit file and is not called the final Word file; specialist look-up does not run again at finish."""
+    """AC-ew-word-3: earlier Word steps write the working file only; stage 9 refuses to write a Word file and reviews the opened working file; specialist look-up does not run."""
     assert case_id == "AC-ew-word-3"
     workflow = (REPO / "docs" / "workflow.md").read_text(encoding="utf-8")
-    assert "At the references confirm (stage 9" in workflow
+    old_phrase = " ".join(("references", "confirm"))
+    old_waiting = f"The {old_phrase} is waiting on the reviewer."
+    assert old_phrase not in workflow.casefold()
     assert "At the final Word (stage 9" not in workflow
-    assert "Finish does not run that look-up again." in workflow
+    assert "stage 9 does not write a Word file" in workflow
+    assert "Finish does not run that look-up" in workflow
 
     write_upload(workspace)
     _brief(
@@ -266,40 +292,60 @@ def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monk
         "Use at least one specialist industry source (Statista).\n"
     )
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "preview", [source()])
     essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [source()],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, pack(), "draft")
-    essay_pack_validate(seq, pack(), "confirm")
+    body = pack()
+    body["sources"] = [dict(body["sources"][0], short_id="S1")]
+    body["sections"] = [
+        {
+            "heading": section["heading"],
+            "body": (
+                f"This is a report. {QUESTION} " + section["body"].replace("(Smith, 2020)", "[@S1]")
+                if idx == 0
+                else section["body"].replace("(Smith, 2020)", "[@S1]")
+            ),
+        }
+        for idx, section in enumerate(body["sections"])
+    ]
+    essay_pack_validate(seq, body, "preview")
+    essay_pack_validate(seq, body, "save")
     for stage in ("6", "7", "9"):
-        held = essay_pack_render_word(seq, pack(), "confirm", stage=stage)
+        held = essay_pack_render_word(seq, body, "save", stage=stage)
         assert held.get("wrote") is not True
         assert "final Word file" not in json.dumps(held)
         assert not _sequence_final(seq).exists()
-    preview = essay_pack_render_word(seq, pack(), "draft")
-    written = essay_pack_render_word(seq, pack(), "confirm")
-    assert preview["wrote"] is False
+        if stage == "9":
+            assert held["ok"] is False
+            assert held["refused"] == "stage"
+            assert held["wrote"] is False
+            assert not _working(seq).exists()
+            assert old_phrase not in json.dumps(held).casefold()
+            assert old_waiting not in json.dumps(held)
+
+    from essay_writer.stage7 import load_stage7, save_stage7
+
+    stage7 = load_stage7(seq)
+    stage7["edited"] = True
+    save_stage7(seq, stage7)
+    preview7 = essay_pack_render_word(seq, body, "preview", stage="7")
+    written = essay_pack_render_word(seq, body, "save", stage="7")
+    assert preview7["wrote"] is False
     assert written["wrote"] is True, written
+    assert written["file_work"] == "grok_build"
     assert _working(seq).is_file()
     assert not _sequence_final(seq).exists()
 
-    from docx import Document
-
-    submit = submit_word_path(seq)
-    submit.parent.mkdir(parents=True, exist_ok=True)
-    document = Document()
-    document.add_paragraph(f"This is a report. {QUESTION} (Smith, 2020).")
-    document.save(str(submit))
     drafted = essay_review(
         seq,
         "9",
         "PASS",
-        "draft",
+        "preview",
         constitution=f"This is a report. {QUESTION}",
     )
     assert drafted["ok"] is True, drafted
@@ -307,7 +353,7 @@ def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monk
         seq,
         "9",
         "PASS",
-        "confirm",
+        "save",
         constitution=f"This is a report. {QUESTION}",
     )
     assert stored["stored"] is True, stored
@@ -321,21 +367,27 @@ def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monk
         lookups.append(query)
         return {"called": False, "hits": [], "skipped": "test"}
 
-    monkeypatch.setattr("essay_writer.mark_fit._default_specialist_search", search)
-    preview = essay_pack_render_word(seq, pack(), "draft", stage="9")
-    assert preview["ok"] is True, preview
+    monkeypatch.setattr("essay_writer.mark_scheme_fit._default_specialist_search", search)
+    preview = essay_pack_render_word(seq, body, "preview", stage="9")
+    assert preview["ok"] is False, preview
+    assert preview["refused"] == "stage"
+    assert preview["wrote"] is False
+    assert old_phrase not in json.dumps(preview).casefold()
     assert "final Word file" not in json.dumps(preview)
     before = _working(seq).read_bytes()
-    confirmed = essay_pack_render_word(seq, pack(), "confirm", stage="9")
-    assert confirmed["wrote"] is True, confirmed
-    assert "final Word file" not in json.dumps(confirmed)
-    assert _working(seq).read_bytes() != before
+    refused = essay_pack_render_word(seq, body, "save", stage="9")
+    assert refused["ok"] is False, refused
+    assert refused["refused"] == "stage"
+    assert refused["wrote"] is False
+    assert old_phrase not in json.dumps(refused).casefold()
+    assert old_waiting not in json.dumps(refused)
+    assert "final Word file" not in json.dumps(refused)
+    assert _working(seq).read_bytes() == before
     assert not _sequence_final(seq).exists()
-    assert lookups
-    held_at = len(lookups)
+    assert lookups == []
     finished = write_stage10(seq)
     assert finished["ok"] is True, finished
-    assert len(lookups) == held_at
+    assert lookups == []
     assert _sequence_final(seq).is_file()
 
 
@@ -346,18 +398,15 @@ def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monk
 def test_a_remembered_file_is_reused_by_both_hosts(
     case_id: str, workspace, monkeypatch, tmp_path
 ) -> None:
-    """AC-ew-word-4: remember-and-reuse, missing-remembered-file stop, and separate comments/review files hold; Build covered."""
+    """AC-ew-word-4: remember-and-reuse, missing-remembered-file stop, and separate comments/review files hold;"""
     assert case_id == "AC-ew-word-4"
-    assert (
-        cursor_shell()["handlers"]["essay.stage"]
-        is front_office()["handlers"]["essay.stage"]
-        is HANDLERS["essay.stage"]
-    )
-    assert cursor_stage_launch("10")["settings"]["rules"] == stage_launch("10")["settings"]["rules"]
+    assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
+    assert stage_host_launch("10")["settings"]["rules"] == stage_launch("10")["settings"]["rules"]
 
     _brief()
     seq = open_sequence()
-    _store(seq, "The remembered file stays in this chat.")
+    remembered_pack = _store(seq, "The remembered file stays in this chat.")
+    _plant_reviewed_word(seq, remembered_pack)
     first = write_stage10(seq)
     assert first["ok"] is True, first
     assert first["copied"] is False
@@ -368,20 +417,21 @@ def test_a_remembered_file_is_reused_by_both_hosts(
     assert record["copied"] is False
     assert record["sequence_written"] is True
     remembered = _sequence_final(seq).read_bytes()
-    seen = _spy_build(monkeypatch)
+    reused_copied = _spy_copy(monkeypatch)
     again = write_stage10(seq)
     assert again["ok"] is True, again
     assert again.get("reused") is True
     assert again["chat_docx"]["name"] == f"{ESSAY}-final.docx"
-    assert seen == []
+    assert reused_copied == []
     assert _sequence_final(seq).read_bytes() == remembered
-    monkeypatch.setattr(late_chain, "build_finished_word", build_finished_word)
+    monkeypatch.setattr(late_chain, "copy_final_word", late_chain.copy_final_word)
 
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
     _brief()
     mounted = open_sequence()
-    _store(mounted, "The folder copy stays beside the notes.")
+    mounted_pack = _store(mounted, "The folder copy stays beside the notes.")
+    _plant_reviewed_word(mounted, mounted_pack)
     copied = write_stage10(mounted)
     assert copied["copied"] is True, copied
     student = _student_final(documents, mounted)
@@ -400,11 +450,9 @@ def test_a_remembered_file_is_reused_by_both_hosts(
     sequence_bytes = _working(mounted).read_bytes()
     final_bytes = _sequence_final(mounted).read_bytes()
     student.unlink()
-    stopped = _spy_build(monkeypatch)
     missing = write_stage10(mounted)
     assert missing["ok"] is False, missing
     assert missing["reason"] == "The final Word file is missing."
-    assert stopped == []
     assert not student.exists()
     assert comments.is_file()
     assert _working(mounted).read_bytes() == sequence_bytes

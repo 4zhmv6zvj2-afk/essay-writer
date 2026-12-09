@@ -1,13 +1,12 @@
 """Student proof docs in chat and Mac. Stable ids: AC1–AC8.
 
-Build covered: Cursor and Grok Build share ship_4b, write_findings_note,
+: Grok Bot and Grok Build share ship_4b, write_findings_note,
 essay.stage Stage 4b Confirm, and essay.review for stages 6 and 9.
 """
 
 from __future__ import annotations
 
 import base64
-import inspect
 from pathlib import Path
 
 from docx import Document
@@ -22,7 +21,7 @@ from helpers import (
 from essay_writer.paths import work_dir
 from essay_writer.review import essay_review
 from essay_writer.shells import front_office_call
-from essay_writer.specialists.eqr import CLAIM_CHECKS, NORTH_STAR, write_findings_note
+from essay_writer.specialists.reviewer import CLAIM_CHECKS, NORTH_STAR, write_findings_note
 from essay_writer.stage_run import essay_stage
 from essay_writer.student_voice import speak
 
@@ -49,7 +48,7 @@ def _student_word(seq: str) -> None:
     path = work_dir(seq) / "output" / f"{seq}.docx"
     path.parent.mkdir(parents=True, exist_ok=True)
     document = Document()
-    document.add_paragraph(CONSTITUTION + " (Smith, 2020).")
+    document.add_paragraph(CONSTITUTION + " [@S1].")
     document.save(str(path))
 
 
@@ -59,22 +58,24 @@ def _through_4a(seq: str) -> None:
         ("2", "Purpose and scope are locked."),
         ("3", "The plan holds the central theme."),
     ):
-        draft = essay_stage(seq, stage, "draft", look)
-        essay_stage(seq, stage, "confirm", look, **picked(draft))
+        draft = essay_stage(seq, stage, "preview", look)
+        essay_stage(seq, stage, "save", look, **picked(draft))
     plant_gathered_source(seq)
-    drafted_4a = essay_stage(seq, "4a", "draft", "One source is gathered.")
-    essay_stage(seq, "4a", "confirm", "One source is gathered.", **picked(drafted_4a))
+    drafted_4a = essay_stage(seq, "annotated-bibliography", "preview", "One source is gathered.")
+    essay_stage(
+        seq, "annotated-bibliography", "save", "One source is gathered.", **picked(drafted_4a)
+    )
 
 
-def test_ac1_stage_4b_zip_delivers_in_chat_and_mac(workspace, tmp_path, monkeypatch):
+def test_stage_4b_zip_delivers_in_chat_and_mac(workspace, tmp_path, monkeypatch):
     """AC1. critical-reviews.zip is in the chat payload and the Mac Essay Bot folder."""
     bot = _essay_bot(tmp_path)
     bot.mkdir(parents=True)
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(bot))
     seq = open_sequence()
     _through_4a(seq)
-    drafted = essay_stage(seq, "4b", "draft", "The read can start.")
-    saved = essay_stage(seq, "4b", "confirm", "The read can start.", **picked(drafted))
+    drafted = essay_stage(seq, "critical-review", "preview", "The read can start.")
+    saved = essay_stage(seq, "critical-review", "save", "The read can start.", **picked(drafted))
     assert saved["stored"] is True
     chat = saved["delivery"]["reviews_zip"]["chat"]
     assert chat["deliver"] == "chat"
@@ -85,20 +86,20 @@ def test_ac1_stage_4b_zip_delivers_in_chat_and_mac(workspace, tmp_path, monkeypa
     assert (mac_handoff_sequence_dir(bot, seq) / "critical-reviews.zip").is_file()
 
 
-def test_ac2_fo_speech_names_4b_zip_in_chat(workspace, tmp_path, monkeypatch):
+def test_fo_speech_names_4b_zip_in_chat(workspace, tmp_path, monkeypatch):
     """AC2. Front-office speech points at critical-reviews.zip after Stage 4b save."""
     bot = _essay_bot(tmp_path)
     bot.mkdir(parents=True)
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(bot))
     seq = open_sequence()
     _through_4a(seq)
-    drafted = essay_stage(seq, "4b", "draft", "The read can start.")
+    drafted = essay_stage(seq, "critical-review", "preview", "The read can start.")
     spoken = front_office_call(
         "essay.stage",
         {
             "essay_id": seq,
-            "stage": "4b",
-            "confirmPhase": "confirm",
+            "stage": "critical-review",
+            "step": "save",
             "look": "The read can start.",
             **picked(drafted),
         },
@@ -115,8 +116,8 @@ def test_ac3_stage_6_findings_word_delivers_in_chat_and_mac(workspace, monkeypat
     _brief()
     seq = open_sequence()
     _student_word(seq)
-    essay_review(seq, "6", "PASS", "draft", constitution=CONSTITUTION)
-    stored = essay_review(seq, "6", "PASS", "confirm", constitution=CONSTITUTION)
+    essay_review(seq, "6", "PASS", "preview", constitution=CONSTITUTION)
+    stored = essay_review(seq, "6", "PASS", "save", constitution=CONSTITUTION)
     assert stored["stored"] is True
     chat = stored["delivery"]["findings"]
     assert chat["name"] == f"{ESSAY}-findings.docx"
@@ -134,8 +135,8 @@ def test_ac4_fo_speech_names_stage_6_findings_in_chat(workspace, monkeypatch, tm
     _brief()
     seq = open_sequence()
     _student_word(seq)
-    essay_review(seq, "6", "PASS", "draft", constitution=CONSTITUTION)
-    spoken = speak(essay_review(seq, "6", "PASS", "confirm", constitution=CONSTITUTION))
+    essay_review(seq, "6", "PASS", "preview", constitution=CONSTITUTION)
+    spoken = speak(essay_review(seq, "6", "PASS", "save", constitution=CONSTITUTION))
     assert f"{ESSAY}-findings.docx" in (spoken.get("next") or "")
     assert "attached" in (spoken.get("next") or "").casefold()
 
@@ -147,12 +148,12 @@ def test_ac5_stage_6_uses_write_findings_note_chat_docx(workspace, monkeypatch, 
     _brief()
     seq = open_sequence()
     _student_word(seq)
-    draft = essay_review(seq, "6", "PASS", "draft", constitution=CONSTITUTION)
+    draft = essay_review(seq, "6", "PASS", "preview", constitution=CONSTITUTION)
     findings = draft["findings"]
     direct = write_findings_note(seq, findings, documents=documents)
     assert "chat_docx" in direct
     assert direct["chat_docx"]["name"] == f"{ESSAY}-findings.docx"
-    stored = essay_review(seq, "6", "PASS", "confirm", constitution=CONSTITUTION)
+    stored = essay_review(seq, "6", "PASS", "save", constitution=CONSTITUTION)
     assert stored["findings_file"]["chat_docx"]["name"] == f"{ESSAY}-findings.docx"
 
 
@@ -166,7 +167,7 @@ def test_ac6_stage_6_mac_fold_from_write_findings_note(workspace, monkeypatch, t
     _brief()
     seq = open_sequence()
     _student_word(seq)
-    draft = essay_review(seq, "6", "PASS", "draft", constitution=CONSTITUTION)
+    draft = essay_review(seq, "6", "PASS", "preview", constitution=CONSTITUTION)
     written = write_findings_note(seq, draft["findings"], documents=documents)
     assert written["mac_copy"]["copied"] is True
     assert (mac_handoff_sequence_dir(bot, seq) / f"{ESSAY}-findings.docx").is_file()
@@ -181,10 +182,10 @@ def test_ac7_stage_9_findings_word_delivers_in_chat_and_mac(workspace, monkeypat
     _brief()
     seq = open_sequence()
     _student_word(seq)
-    draft = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
+    draft = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
     assert NORTH_STAR in draft["findings"]
     assert CLAIM_CHECKS in draft["findings"]
-    stored = essay_review(seq, "9", "PASS", "confirm", constitution=CONSTITUTION)
+    stored = essay_review(seq, "9", "PASS", "save", constitution=CONSTITUTION)
     assert stored["delivery"]["findings"]["name"] == f"{ESSAY}-findings.docx"
     assert (mac_handoff_sequence_dir(documents, seq) / f"{ESSAY}-findings.docx").is_file()
 
@@ -196,23 +197,30 @@ def test_ac8_fo_speech_names_stage_9_findings_in_chat(workspace, monkeypatch, tm
     _brief()
     seq = open_sequence()
     _student_word(seq)
-    essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
-    spoken = speak(essay_review(seq, "9", "PASS", "confirm", constitution=CONSTITUTION))
+    essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
+    spoken = speak(essay_review(seq, "9", "PASS", "save", constitution=CONSTITUTION))
     assert f"{ESSAY}-findings.docx" in (spoken.get("next") or "")
     assert "attached" in (spoken.get("next") or "").casefold()
 
 
-def test_build_covered_shared_delivery_helpers():
-    """Build covered: one ship_4b and one write_findings_note path for Cursor and Build."""
-    from essay_writer import research_packs
-    from essay_writer.specialists import eqr, researcher
+def test_build_covered_shared_delivery_helpers(workspace, monkeypatch, tmp_path):
+    """: one ship_4b and one write_findings_note path for Grok Bot and Grok Build."""
+    from essay_writer.specialists import researcher
 
-    ship_src = inspect.getsource(research_packs.ship_4b)
-    assert "chat_zip" in ship_src
-    assert "copy_deliverable_to_mac" in ship_src
-    findings_src = inspect.getsource(eqr.write_findings_note)
-    assert "chat_docx" in findings_src
-    assert "copy_deliverable_to_mac" in findings_src
-    assert "ship_4b(essay_id, sources, None)" in inspect.getsource(
-        researcher.deliver_critical_reviews
-    )
+    bot = _essay_bot(tmp_path)
+    bot.mkdir(parents=True)
+    monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(bot))
+    _brief()
+    seq = open_sequence()
+    plant_gathered_source(seq)
+    delivered = researcher.deliver_critical_reviews(seq)
+    assert delivered["reviews_zip"]["chat"]["deliver"] == "chat"
+    assert delivered["reviews_zip"]["chat"]["name"] == "critical-reviews.zip"
+    assert (mac_handoff_sequence_dir(bot, seq) / "critical-reviews.zip").is_file()
+    assert delivered["citation_list"]["writer_sources"]
+    _student_word(seq)
+    draft = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
+    findings = write_findings_note(seq, draft["findings"])
+    assert findings["chat_docx"]["name"] == f"{ESSAY}-findings.docx"
+    assert findings["chat_docx"]["deliver"] == "chat"
+    assert (mac_handoff_sequence_dir(bot, seq) / f"{ESSAY}-findings.docx").is_file()

@@ -5,7 +5,7 @@ AC2: PBS-style diary with polluted stored labels does not miss consistent when
 registration is set.
 AC3: A real brief field (Student address) stays required when empty.
 
-Build covered: assignment_requirements and cover_label_kept are shared; Cursor and
+: assignment_requirements and cover_label_kept are shared; Grok Bot and
 Grok Build delegate to assignment_gate.assignment_requirements.
 """
 
@@ -17,14 +17,14 @@ from essay_writer.brief_contract import (
     pack_with_registration,
     remember_registration,
 )
-from essay_writer.build_office import assignment_requirements as build_requirements
-from essay_writer.cursor_office import assignment_requirements as cursor_requirements
 from essay_writer.diary import (
     cover_label_kept,
     scrub_title_page_labels,
     title_page_spec,
 )
 from essay_writer.paths import essay_dir
+from essay_writer.stage_command import assignment_requirements as build_requirements
+from essay_writer.stage_start import assignment_requirements as cursor_requirements
 from essay_writer.word import cover_lines
 
 MODULE = "RPT5001AA"
@@ -79,7 +79,7 @@ def _report(pack: dict) -> dict:
     }
 
 
-def test_ac1_cover_prints_asked_custom_label_not_band_crumbs(workspace):
+def test_cover_prints_asked_custom_label_not_band_crumbs(workspace):
     """AC1. Student address is an empty asked row; Consistent band crumbs stay off the cover."""
     _write(BRIEF)
     seq = open_sequence(MODULE)
@@ -89,7 +89,7 @@ def test_ac1_cover_prints_asked_custom_label_not_band_crumbs(workspace):
     assert all("consistent" not in line.casefold() for line in lines)
 
 
-def test_ac1_band_crumbs_are_not_kept_cover_labels():
+def test_band_crumbs_are_not_kept_cover_labels():
     """AC1. Mark-scheme band words are crumbs, not cover fields."""
     for crumb in ("Consistent", "clear", "exact", "sound"):
         assert cover_label_kept(crumb) is False
@@ -97,7 +97,7 @@ def test_ac1_band_crumbs_are_not_kept_cover_labels():
     assert title_page_spec(BRIEF)["labels"] == ["Student address"]
 
 
-def test_ac2_polluted_assignment_labels_scrub_on_read(workspace, monkeypatch):
+def test_polluted_assignment_labels_scrub_on_read(workspace, monkeypatch):
     """AC2. Stored Consistent crumb does not block when registration is set."""
     _write(BRIEF)
     seq = open_sequence(MODULE)
@@ -145,7 +145,7 @@ def test_ac3_real_cover_field_still_required_when_empty(workspace):
 
 
 def test_build_and_cursor_share_scrubbed_assignment_requirements(workspace):
-    """Build covered: both shells read the same scrubbed assignment record."""
+    """: both shells read the same scrubbed assignment record."""
     _write(BRIEF)
     seq = open_sequence(MODULE)
     shared = read_assignment(seq)

@@ -51,23 +51,20 @@ def test_docs_have_no_stale_test_counts() -> None:
 
 
 def test_architecture_glossary_link_resolves() -> None:
+    assert not (ROOT / "docs/GLOSSARY.md").exists()
     architecture = _read("ARCHITECTURE.md")
-    match = re.search(r"\[docs/GLOSSARY\.md\]\(([^)]+)\)", architecture)
-    assert match, "the docs/GLOSSARY.md link is missing"
-    assert match.group(1) == "docs/GLOSSARY.md"
-    assert (ROOT / match.group(1)).is_file()
+    assert "docs/GLOSSARY.md" not in architecture
+    assert "docs/GLOSSARY.md" not in _read("README.md")
+    assert "docs/GLOSSARY.md" not in _read("CONTRIBUTING.md")
+    assert "are not being renamed" not in architecture
 
 
 def test_glossary_student_section_is_linked() -> None:
-    """The student terms stay on the glossary page and both docs link to them."""
-    glossary = _read("docs/GLOSSARY.md")
-    assert "## Student-facing terms" in glossary
-    assert "A stage needs one sentence of your own." in glossary
-    assert "is refused" in glossary.split("## Student-facing terms", 1)[1]
+    """The glossary is removed and neither README nor ARCHITECTURE links to it."""
+    assert not (ROOT / "docs/GLOSSARY.md").exists()
     anchor = "docs/GLOSSARY.md#student-facing-terms"
-    assert anchor in _read("README.md")
-    assert anchor in _read("ARCHITECTURE.md")
-    assert (ROOT / "docs/GLOSSARY.md").is_file()
+    assert anchor not in _read("README.md")
+    assert anchor not in _read("ARCHITECTURE.md")
 
 
 def test_student_readme_tour_names_the_run_and_the_real_word_places() -> None:
@@ -77,7 +74,7 @@ def test_student_readme_tour_names_the_run_and_the_real_word_places() -> None:
     )
     assert "docs/workflow.md" in student
     assert "docs/academic-writing-helpers.md" in student
-    assert "docs/GLOSSARY.md#student-facing-terms" in student
+    assert "docs/GLOSSARY.md" not in student
     assert "The first full draft is saved when it is written, then shown." in student
     assert "Finish the Word file" in student
     assert "Write an essay plan" in student
@@ -89,7 +86,6 @@ def test_student_readme_tour_names_the_run_and_the_real_word_places() -> None:
     for name in (
         "docs/workflow.md",
         "docs/academic-writing-helpers.md",
-        "docs/GLOSSARY.md",
         "docs/referencing-harvard.md",
     ):
         assert (ROOT / name).is_file(), name
@@ -136,49 +132,16 @@ def test_the_package_module_list_matches_the_tree() -> None:
 
 
 def test_glossary_paths_exist_and_the_student_words_stay() -> None:
-    """Private-table paths are real. Shared student words stay in both tables.
-
-    Student-only words are not module names, so they are not required in the
-    private table: Basics pass, final look, lock, central theme, EQR, MCP,
-    4a and 4b, references confirm, Counted words. Shared words name a private
-    term the student also hears: shelf, dig, pack, front office, mid-office.
-    Dropping a shared word from either table fails. A renamed path fails.
-    """
-    glossary = _read("docs/GLOSSARY.md")
-    private, student = glossary.split("## Student-facing terms", 1)
-    for raw in re.findall(r"`([^`]+)`", private):
-        if not (
-            raw.startswith("src/")
-            or raw.startswith("docs/")
-            or raw.startswith("tests/")
-            or raw == "FIRST-RUN.txt"
-        ):
-            continue
-        if "*" in raw:
-            assert any(ROOT.glob(raw)), raw
-            continue
-        path = ROOT / raw.rstrip("/")
-        if raw.endswith("/"):
-            assert path.is_dir(), raw
-        else:
-            assert path.is_file(), raw
-    shared = ("shelf", "dig", "pack", "front office", "mid-office")
-    student_only = (
-        "Basics pass",
-        "final look",
-        "lock",
-        "central theme",
-        "EQR",
-        "MCP",
-        "4a and 4b",
-        "references confirm",
-        "Counted words",
-    )
-    for word in shared:
-        assert re.search(rf"\b{re.escape(word)}\b", private), word
-        assert re.search(rf"\b{re.escape(word)}\b", student), word
-    for word in student_only:
-        assert word in student, word
+    """The glossary is deleted while the core docs and first-run guide remain."""
+    assert not (ROOT / "docs/GLOSSARY.md").exists()
+    assert "docs/GLOSSARY.md" not in _read("CONTRIBUTING.md")
+    for name in (
+        "docs/workflow.md",
+        "docs/academic-writing-helpers.md",
+        "docs/referencing-harvard.md",
+        "FIRST-RUN.txt",
+    ):
+        assert (ROOT / name).is_file(), name
 
 
 def test_the_mark_column_is_the_rule_and_the_one_ask_is_best_effort() -> None:
@@ -206,3 +169,166 @@ def test_the_docs_cover_a_checksum_file_that_omits_the_zip() -> None:
         assert "unverified" in paragraph, name
         # A missing entry is not the same as a missing file.
         assert "rather than" in paragraph or "not the same as no" in paragraph, name
+
+
+def test_one_host_words_describe_grok_build_only() -> None:
+    """Setup and workflow prose describe Grok Build only and stop offering Cursor."""
+    targets = (
+        "FIRST-RUN.txt",
+        "src/essay_writer/FIRST-RUN.txt",
+        "README.md",
+        "tools/doc_templates/workflow.md",
+        "docs/workflow.md",
+        "tools/doc_templates/bot.md",
+        "docs/templates/bot.md",
+        "docs/templates/mid-status.md",
+        "src/essay_writer/runtime/mid-status.md",
+        "src/essay_writer/prompts/status/working.md",
+        "src/essay_writer/prompts/install/operator.md",
+        "src/essay_writer/prompts/chat/briefing.md",
+        "SECURITY.md",
+        ".cursor/skills/verify-essay-writer/SKILL.md",
+    )
+    for rel in targets:
+        text = _read(rel)
+        assert "https://cursor.com/install" not in text, rel
+        assert "agent login" not in text, rel
+        assert "mid_office_shell" not in text, rel
+
+    first_run = _read("FIRST-RUN.txt")
+    assert first_run == _read("src/essay_writer/FIRST-RUN.txt")
+    for required in (
+        "grok --version",
+        "grok 2.",
+        "[unified]",
+        "https://x.ai/cli/unified/install.sh",
+        "cursor-agent update --channel grok",
+        "grok login",
+        "grok whoami",
+        "grok mcp enable essay-writer",
+        "grok mcp enable essay-reviewer",
+        "Never install grok on the Mac.",
+        "Do not put a login URL in chat.",
+        "Open computer → Take over → I'm done",
+        "--install-grok",
+        "--grok-sha256",
+        "ESSAY_WRITER_ALLOW_GROK_INSTALL=1",
+        "ESSAY_WRITER_GROK_INSTALL_SHA256",
+        "grok-install-needs-consent",
+        "grok-install-needs-hash",
+        "grok-install-hash-mismatch",
+    ):
+        assert required in first_run, required
+
+    readme = " ".join(_read("README.md").split())
+    for required in (
+        "https://x.ai/cli/unified/install.sh",
+        "cursor-agent update --channel grok",
+        "grok login",
+        "grok --version",
+        "Never install grok on the Mac.",
+        "--install-grok",
+        "--grok-sha256",
+        "ESSAY_WRITER_GROK_INSTALL_SHA256",
+        "grok-install-needs-hash",
+        "grok-install-hash-mismatch",
+    ):
+        assert required in readme, required
+
+    security = " ".join(_read("SECURITY.md").split())
+    for required in (
+        "https://x.ai/cli/unified/install.sh",
+        "--install-grok",
+        "--grok-sha256",
+        "ESSAY_WRITER_ALLOW_GROK_INSTALL=1",
+        "ESSAY_WRITER_GROK_INSTALL_SHA256",
+        "grok-install-needs-hash",
+        "grok-install-hash-mismatch",
+    ):
+        assert required in security, required
+
+    for rel in ("FIRST-RUN.txt", "src/essay_writer/FIRST-RUN.txt", "README.md", "SECURITY.md"):
+        doc = _read(rel)
+        for old in (
+            "--install-cursor",
+            "--no-install-cursor",
+            "--cursor-sha256",
+            "ESSAY_WRITER_ALLOW_CURSOR_INSTALL",
+            "ESSAY_WRITER_CURSOR_INSTALL_SHA256",
+            "cursor-install-",
+        ):
+            assert old not in doc, (rel, old)
+
+    workflow = _read("docs/workflow.md")
+    assert "grok --model" in workflow
+    assert "--effort" in workflow
+    assert "cursor_stage_launch" not in workflow
+    assert "agent --model" not in workflow
+
+    architecture = _read("ARCHITECTURE.md")
+    assert "- `stage_start.py`" in architecture
+    collapsed_arch = " ".join(architecture.split())
+    assert "Grok Build installer" in collapsed_arch
+    assert "Grok Build config attach" in collapsed_arch
+    assert "Cursor installer" not in collapsed_arch
+    assert "Cursor/Grok config attach" not in collapsed_arch
+
+    mid_status = _read("docs/templates/mid-status.md")
+    assert mid_status == _read("src/essay_writer/runtime/mid-status.md")
+    assert "Cursor CLI or Grok Build" not in mid_status
+
+    skill = _read(".cursor/skills/verify-essay-writer/SKILL.md")
+    assert "The Build shell mounts" in skill
+    assert "Cursor and the Build shell" not in skill
+    assert ".cursor/mcp.json" not in skill
+
+    features_readme = _read(".cursor/skills/verify-essay-writer/features/README.md")
+    assert "Cursor and the Build shell" not in features_readme
+    assert "Cursor" not in features_readme
+
+    assert not (ROOT / "features" / "README.md").exists()
+    assert not (ROOT / "features" / "stage-10-word.md").exists()
+
+
+def test_short_cite_docs_and_stage6_prompt_match_stage_save() -> None:
+    """Workflow docs and the stage 6 prompt match stage-save behavior."""
+    for rel in ("tools/doc_templates/workflow.md", "docs/workflow.md"):
+        text = _read(rel)
+        assert "each later save cuts a cited point" not in text, rel
+        assert "may be lifted" not in text, rel
+        assert "word-band stretch" not in text, rel
+        assert "Each woven cite stays to one or two sentences." not in text, rel
+        assert "With no student outline the earlier path is unchanged." not in text, rel
+        assert (
+            "A stage save keeps the student's sentences, does not shorten a cited stretch, "
+            "and does not store a shorten limit."
+        ) in text, rel
+        assert (
+            "A revision of a proposed draft still shortens a cited stretch when the student asks, "
+            "keeps that limit at `Essay-writer/<module>/versions/<n>/short-cites.json`, "
+            "cuts a sentence only when every paper it cites is still cited in the sentences "
+            "that stay, leaves quoted text uncut, and the reply says how many stretches "
+            "were cut."
+        ) in text, rel
+        assert (
+            "Its headings keep the student's order, and a section the outline does not name "
+            "is reported rather than dropped."
+        ) in text, rel
+        assert (
+            "The Word file keeps the submitted sentences: it does not shorten a cited stretch, "
+            "does not lift a section from the brief, and does not stretch the body, "
+            "including when the student supplied no outline."
+        ) in text, rel
+
+    for rel in ("src/essay_writer/prompts/stages/06.md", "docs/academic-writing-helpers.md"):
+        text = _read(rel)
+        assert "answered on this save" not in text, rel
+        assert (
+            "When the student supplied an outline or base prose, the structure stays theirs, "
+            "and this save keeps those sentences and does not shorten a cited stretch."
+        ) in text, rel
+
+    contract = _read("docs/model-contract.md")
+    assert "cite_look" not in contract
+    assert "On a revision of a proposed draft" in contract
+    assert "stage saves and Word output keep submitted sentences untouched" in contract

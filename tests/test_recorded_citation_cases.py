@@ -10,6 +10,7 @@ report is part of those behaviour checks so the current result is visible.
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import re
 import shutil
@@ -17,16 +18,16 @@ from pathlib import Path
 
 import pytest
 from docx import Document
+from helpers import docx_citation_fields, recorded_marker_draft
 
 from essay_writer.gates import evaluate_gates
-from essay_writer.source_floor import cap_for_words
+from essay_writer.harvard import _author_key
+from essay_writer.min_sources import cap_for_words
+from essay_writer.saved_sources import _source_lookup, stored_authors
 from essay_writer.specialists.writer import finish_first_draft
-from essay_writer.textutil import (
-    align_in_text_cites,
-    citation_tokens,
-    count_words,
-)
-from essay_writer.word_references import readable_cite_text, source_reference_lines
+from essay_writer.textutil import count_words
+from essay_writer.word import render_word
+from essay_writer.writer_markers import marker_ids
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "tests" / "fixtures" / "runs"
@@ -138,7 +139,7 @@ def _page_is_recorded(brief: str, note: dict[str, str]) -> None:
 
 def _saeed_source(brief: str) -> dict[str, object]:
     data = json.loads(
-        _recorded(brief, f"Essay-writer/{_module(brief)}/sequences/1/citation-list.json").read_text(
+        _recorded(brief, f"Essay-writer/{_module(brief)}/versions/1/citation-list.json").read_text(
             encoding="utf-8"
         )
     )
@@ -165,6 +166,32 @@ def _reference_sources(text: str) -> list[dict[str, str]]:
         sources.append({"author": author, "year": year, "title": title})
     assert len(sources) >= 2
     return sources
+
+
+def _shared_authors(
+    receiver: dict[str, object], donor: dict[str, object]
+) -> list[dict[str, str]] | None:
+    """The stored author list that goes with the changed display author.
+
+    The renderer letters a list from the structured authors first and the
+    display string second. A recorded entry that already carries a non-empty
+    list keeps it through a save, so the changed entry takes the donor's list
+    and both entries reach the same lettering key. An entry saved without a
+    list, or with an empty one, keeps what it has: the display string is its
+    key, as stored, and no authors are invented for it.
+    """
+    stored: list[list[object]] = []
+    for side in (receiver, donor):
+        records = side.get("authors")
+        if not isinstance(records, list) or not records:
+            return None
+        stored.append(records)
+    copied: list[dict[str, str]] = []
+    for record in stored[1]:
+        if not isinstance(record, dict):
+            return None
+        copied.append({str(key): str(value) for key, value in record.items()})
+    return copied
 
 
 def _same_year_sources(brief: str) -> tuple[list[dict[str, object]], list[dict[str, object]], str]:
@@ -201,14 +228,18 @@ def _same_year_sources(brief: str) -> tuple[list[dict[str, object]], list[dict[s
     donors = [source for source in before if source.get("author") == note["new"]]
     assert len(donors) == 1
     assert donors[0].get("year") == receiver.get("year")
+    shared = _shared_authors(receiver, donors[0])
+    if shared is not None:
+        after_item = next(item for item in after if selected(item))
+        after_item["authors"] = shared
     folded = draft.casefold()
     assert _first_family(note["old"]) in folded
     assert _first_family(note["new"]) in folded
     return before, after, draft.split("\nReferences\n", 1)[0]
 
 
-def _over(text: str) -> bool:
-    distinct = len(set(citation_tokens(readable_cite_text(text))))
+def _over(brief: str, text: str) -> bool:
+    distinct = len(set(marker_ids(_replace_over_cap_cites(brief, text))))
     cap = cap_for_words(count_words(text, exclude_citations=False))
     return cap is not None and distinct > cap
 
@@ -219,14 +250,14 @@ def _cap_paragraph(brief: str) -> str:
     return _one_paragraph(recorded, note["start"])
 
 
-def _repeated(paragraph: str) -> str:
+def _repeated(brief: str, paragraph: str) -> str:
     count = 1
-    while _over("\n\n".join([paragraph] * (count + 1))):
+    while _over(brief, "\n\n".join([paragraph] * (count + 1))):
         count += 1
         assert count < 20
     text = "\n\n".join([paragraph] * count)
-    assert _over(text)
-    assert not _over("\n\n".join([paragraph] * (count + 1)))
+    assert _over(brief, text)
+    assert not _over(brief, "\n\n".join([paragraph] * (count + 1)))
     return text
 
 
@@ -242,7 +273,7 @@ def test_invented_page_copy_is_one_recorded_change() -> None:
     _changed_paragraph(_PAGE_BRIEF, "invented-page")
     draft = _recorded(_PAGE_BRIEF, note["recorded"]).read_text(encoding="utf-8")
     saved = _recorded(
-        _PAGE_BRIEF, f"Essay-writer/{_module(_PAGE_BRIEF)}/sequences/1/citation-list.json"
+        _PAGE_BRIEF, f"Essay-writer/{_module(_PAGE_BRIEF)}/versions/1/citation-list.json"
     ).read_text(encoding="utf-8")
     assert note["name"] not in draft
     assert note["name"] not in saved
@@ -265,10 +296,65 @@ def test_same_year_change_is_one_recorded_change(brief: str) -> None:
     assert sum(left != right for left, right in zip(before, after, strict=True)) == 1
 
 
+def _same_year_pair(brief: str) -> tuple[dict[str, object], dict[str, object]]:
+    note = _note(brief, "same-year-change.txt")
+    _before, after, _draft = _same_year_sources(brief)
+    receiver = next(
+        row
+        for row in after
+        if row.get("source_id") == note.get("source_id") or row.get("title") == note.get("title")
+    )
+    donor = next(row for row in after if row is not receiver and row.get("author") == note["new"])
+    return receiver, donor
+
+
+def test_changed_entry_shares_the_donor_lettering_authors() -> None:
+    """A structured citation list plants the donor's stored authors on the changed entry."""
+    receiver, donor = _same_year_pair("synth-mark-brief-v1")
+    assert isinstance(donor.get("authors"), list) and donor["authors"]
+    assert receiver["authors"] == donor["authors"]
+    assert _author_key(receiver) == _author_key(donor)
+    assert receiver.get("year") == donor.get("year")
+
+
+def test_markdown_list_entries_keep_their_display_author_key() -> None:
+    """The markdown path carries no authors list, so the display string is not rewritten."""
+    note = _note("okavango-brief-v1", "same-year-change.txt")
+    receiver, donor = _same_year_pair("okavango-brief-v1")
+    assert "authors" not in receiver and "authors" not in donor
+    assert _author_key(receiver) == _author_key({"author": note["new"]})
+    assert _author_key(receiver) == _author_key(donor)
+
+
+def test_an_empty_author_list_is_left_alone() -> None:
+    """An empty list is not finished, so no authors are planted on it."""
+    donor = {"author": "Schmidt, J.C.", "year": "2019", "title": "River", "authors": []}
+    empty = {
+        "author": "Grigg, N.S.",
+        "year": "2019",
+        "title": "Colorado River Basin",
+        "authors": [],
+    }
+    assert _shared_authors(empty, donor) is None
+    bare = {"author": "Grigg, N.S.", "year": "2019", "title": "Colorado River Basin"}
+    assert _shared_authors(bare, donor) is None
+
+
+def test_shared_authors_survive_the_list_save_door() -> None:
+    """The planted list is the list a save would keep for that entry."""
+    receiver, donor = _same_year_pair("synth-mark-brief-v1")
+    shared = _shared_authors(receiver, donor)
+    assert shared is not None
+    planted = {**receiver, "authors": shared}
+    kept = stored_authors(planted, _source_lookup(planted))
+    assert kept == planted["authors"]
+    assert kept is not donor["authors"]
+
+
 @pytest.mark.parametrize("brief", BRIEFS)
 def test_over_cap_copy_repeats_one_recorded_paragraph(brief: str) -> None:
     paragraph = _cap_paragraph(brief)
-    expected = _repeated(paragraph)
+    expected = _repeated(brief, paragraph)
     copy = (CASES / brief / "over-cap.txt").read_text(encoding="utf-8").strip()
     assert copy == expected
     assert copy.split("\n\n")[0] == paragraph
@@ -276,7 +362,7 @@ def test_over_cap_copy_repeats_one_recorded_paragraph(brief: str) -> None:
 
 def test_okavango_opened_abstracts_print_no_page() -> None:
     brief = "okavango-brief-v1"
-    draft = _recorded(brief, f"Essay-writer/{_module(brief)}/sequences/1/tracking/9.md").read_text(
+    draft = _recorded(brief, f"Essay-writer/{_module(brief)}/versions/1/tracking/9.md").read_text(
         encoding="utf-8"
     )
     uploads = RUNS / brief / "uploads" / _module(brief)
@@ -311,39 +397,107 @@ def test_product_code_does_not_repeat_the_briefs() -> None:
         assert phrase not in source
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="A page citation is not read, so the reference list is not required.",
-)
+def _escape_pdf_text(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _minimal_pdf(pages: list[str]) -> bytes:
+    objects: dict[int, bytes] = {}
+    kids: list[str] = []
+    next_id = 3
+    for text in pages:
+        page_id = next_id
+        content_id = next_id + 1
+        next_id += 2
+        stream = f"BT /F1 12 Tf 72 720 Td ({_escape_pdf_text(text)}) Tj ET".encode()
+        objects[content_id] = (
+            b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream"
+        )
+        objects[page_id] = f"<< /Type /Page /Parent 2 0 R /Contents {content_id} 0 R >>".encode()
+        kids.append(f"{page_id} 0 R")
+    objects[1] = b"<< /Type /Catalog /Pages 2 0 R >>"
+    objects[2] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(pages)} >>".encode()
+    chunks = [b"%PDF-1.4\n"]
+    for number in sorted(objects):
+        chunks.append(f"{number} 0 obj\n".encode() + objects[number] + b"\nendobj\n")
+    chunks.append(b"%%EOF\n")
+    return b"".join(chunks)
+
+
+def _plant_saeed_pdf(workspace: Path, printed_pages: list[str]) -> Path:
+    entry = _saeed_source(_PAGE_BRIEF)
+    target = workspace / str(entry["locator"])
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(_minimal_pdf(printed_pages))
+    return target
+
+
+def _replace_over_cap_cites(brief: str, text: str) -> str:
+    if brief == "okavango-brief-v1":
+        return text.replace(
+            "(Truong, 2019; Grigg, 2023; Lawless, Garcia and White, 2024; Debaere et al., 2024; Colby, Hansen and Sorensen, 2025)",
+            "[@S1; @S2; @S3; @S4; @S5]",
+        )
+    replacements = (
+        ("Saeed and Kersten (2019)", "@S1"),
+        ("Siems, Seuring and Schilling (2022)", "@S2"),
+        ("Türkay, Saraçoğlu and Arslan (2016)", "@S3"),
+        ("Karcıoğlu and Öztürk (2022)", "@S4"),
+        ("Ivanov (2020)", "@S5"),
+        ("Ruiz-Benítez and López (2026)", "@S6"),
+    )
+    for old, new in replacements:
+        text = text.replace(old, new)
+    return text
+
+
+def _marker_over_cap_text(brief: str) -> str:
+    text = (CASES / brief / "over-cap.txt").read_text(encoding="utf-8").strip()
+    return _replace_over_cap_cites(brief, text)
+
+
 def test_a_page_citation_is_read_and_the_reference_list_is_required(tmp_path, workspace) -> None:
     _mount(workspace, _PAGE_BRIEF)
-    text = _changed_paragraph(_PAGE_BRIEF, "page-form")
-    report = _text_report(tmp_path, "page-form.md", text)
-    gates = _gates(_essay_id(_PAGE_BRIEF), text, [_saeed_source(_PAGE_BRIEF)])
-    tokens = citation_tokens(text)
-    detail = report + "\n" + gates["references"]["reason"]
-    assert "saeed and kersten, 2019" in tokens, detail
+    sidecar = json.loads(
+        _recorded(_PAGE_BRIEF, "papers/10.3390_su11041137.pdf.json").read_text(encoding="utf-8")
+    )
+    _plant_saeed_pdf(workspace, [str(p) for p in sidecar["printed_pages"]])
+    raw = _changed_paragraph(_PAGE_BRIEF, "page-form")
+    marker_text = raw.replace("(Saeed and Kersten, 2019, p. 23)", "[@S1, p. 23]")
+    report = _text_report(tmp_path, "page-form.md", marker_text)
+    gates = _gates(_essay_id(_PAGE_BRIEF), marker_text, [_saeed_source(_PAGE_BRIEF)])
+    detail = report + "\n" + gates["references"]["reason"] + "\n" + gates["citations"]["reason"]
+    assert "No source markers in the body." not in gates["references"]["reason"], detail
     assert gates["references"]["reason"] != _NOT_REQUIRED, detail
     assert gates["references"]["passed"] is True, detail
     assert gates["citations"]["passed"] is True, detail
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="An invented page citation is not refused, and the paragraph is not named.",
-)
 def test_an_invented_page_citation_is_refused(tmp_path, workspace) -> None:
     _mount(workspace, _PAGE_BRIEF)
-    text = _changed_paragraph(_PAGE_BRIEF, "invented-page")
-    report = _text_report(tmp_path, "invented-page.md", text)
-    gates = _gates(_essay_id(_PAGE_BRIEF), text, [_saeed_source(_PAGE_BRIEF)])
-    reason = gates["citations"]["reason"]
-    detail = report + "\n" + reason
-    assert gates["citations"]["passed"] is False, detail
-    assert "Country and industry change which drivers matter" in reason, detail
+    sidecar = json.loads(
+        _recorded(_PAGE_BRIEF, "papers/10.3390_su11041137.pdf.json").read_text(encoding="utf-8")
+    )
+    _plant_saeed_pdf(workspace, [str(p) for p in sidecar["printed_pages"]])
+    raw = _changed_paragraph(_PAGE_BRIEF, "invented-page")
+    unknown_marker = raw.replace("(Quill, 2019, p. 23)", "[@S99, p. 23]")
+    report_unknown = _text_report(tmp_path, "invented-page-unknown.md", unknown_marker)
+    gates_unknown = _gates(_essay_id(_PAGE_BRIEF), unknown_marker, [_saeed_source(_PAGE_BRIEF)])
+    reason_unknown = gates_unknown["citations"]["reason"]
+    detail_unknown = report_unknown + "\n" + reason_unknown
+    assert gates_unknown["citations"]["passed"] is False, detail_unknown
+    assert "Country and industry change which drivers matter" in reason_unknown, detail_unknown
+
+    unprinted_marker = raw.replace("(Quill, 2019, p. 23)", "[@S1, p. 999]")
+    report_unprinted = _text_report(tmp_path, "invented-page-unprinted.md", unprinted_marker)
+    gates_unprinted = _gates(_essay_id(_PAGE_BRIEF), unprinted_marker, [_saeed_source(_PAGE_BRIEF)])
+    reason_unprinted = gates_unprinted["citations"]["reason"]
+    detail_unprinted = report_unprinted + "\n" + reason_unprinted
+    assert gates_unprinted["citations"]["passed"] is False, detail_unprinted
+    assert "Country and industry change which drivers matter" in reason_unprinted, detail_unprinted
+    assert "not printed in the opened file" in reason_unprinted, detail_unprinted
 
 
-@pytest.mark.xfail(strict=True, reason="A place name with a year is refused.")
 @pytest.mark.parametrize("brief", BRIEFS)
 def test_a_place_name_with_a_year_is_not_refused(tmp_path, workspace, brief: str) -> None:
     _mount(workspace, brief)
@@ -354,21 +508,53 @@ def test_a_place_name_with_a_year_is_not_refused(tmp_path, workspace, brief: str
     assert gates["citations"]["passed"] is True, detail
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Two works by the same author in the same year are not listed with a and b, "
-        "and the in-text citations do not carry the letter."
-    ),
-)
 @pytest.mark.parametrize("brief", BRIEFS)
 def test_same_author_same_year_sources_are_lettered(tmp_path, brief: str) -> None:
-    _before, sources, body = _same_year_sources(brief)
-    lines = source_reference_lines(sources)
-    prepared = align_in_text_cites(body, sources)
-    report = _word_report(tmp_path, prepared, lines)
+    _before, sources, _body = _same_year_sources(brief)
+    prepared_sources = []
+    for index, source in enumerate(sources, start=1):
+        row = dict(source)
+        if not row.get("short_id"):
+            row["short_id"] = f"S{index}"
+        if not row.get("source_id"):
+            row["source_id"] = str(row.get("title") or f"{brief}-{index}")
+        prepared_sources.append(row)
+
+    draft = recorded_marker_draft(brief)
+    data = render_word(draft, prepared_sources, {"module": _module(brief)})
+    docx_path = tmp_path / f"{brief}-same-year.docx"
+    docx_path.write_bytes(data)
+
+    doc = Document(io.BytesIO(data))
+    paragraphs = list(doc.paragraphs)
+    ref_index = next(i for i, p in enumerate(paragraphs) if p.text.strip() == "References")
+    lines = [p.text.strip() for p in paragraphs[ref_index + 1 :] if p.text.strip()]
+
+    swapped_sections = [
+        {**sec, "paragraphs": list(reversed(sec["paragraphs"]))}
+        for sec in reversed(draft["sections"])
+    ]
+    swapped_doc = Document(
+        io.BytesIO(
+            render_word(
+                {**draft, "sections": swapped_sections},
+                prepared_sources,
+                {"module": _module(brief)},
+            )
+        )
+    )
+    swapped_paras = list(swapped_doc.paragraphs)
+    swapped_ref_index = next(
+        i for i, p in enumerate(swapped_paras) if p.text.strip() == "References"
+    )
+    swapped_lines = [
+        p.text.strip() for p in swapped_paras[swapped_ref_index + 1 :] if p.text.strip()
+    ]
+    assert swapped_lines == lines
+
+    report = citation_report.render(docx_path)
     note = _note(brief, "same-year-change.txt")
-    paired = [source for source in sources if source.get("author") == note["new"]]
+    paired = [source for source in prepared_sources if source.get("author") == note["new"]]
     assert len(paired) == 2
     year = str(paired[0]["year"])
     ordered = sorted(paired, key=lambda source: str(source["title"]).casefold())
@@ -380,34 +566,35 @@ def test_same_author_same_year_sources_are_lettered(tmp_path, brief: str) -> Non
         assert f"({year}{letter})" in matches[0], report
         indexes.append(next(index for index, line in enumerate(lines) if title in line))
     assert indexes == sorted(indexes), report
-    reads = [line for line in report.splitlines() if line.startswith("reads\t")]
-    assert any(f"{year}a" in line for line in reads), report
-    assert any(f"{year}b" in line for line in reads), report
+    visibles = [field["visible"] for field in docx_citation_fields(docx_path)]
+    assert any(f"{year}a" in visible for visible in visibles), visibles
+    assert any(f"{year}b" in visible for visible in visibles), visibles
+    assert "sightings\tnone" in report
     assert "references-alphabetical\tyes" in report
     assert "same-author-same-year-lacks-letter\tno" in report
+    assert "citation-without-entry\tnone" in report
+    assert "entry-without-citation\tnone" in report
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="A draft over the citation cap is not refused with the paragraph named.",
-)
 @pytest.mark.parametrize("brief", BRIEFS)
 def test_the_draft_is_not_edited_to_meet_the_cap(tmp_path, workspace, brief: str) -> None:
     _mount(workspace, brief)
-    text = (CASES / brief / "over-cap.txt").read_text(encoding="utf-8").strip()
+    raw = (CASES / brief / "over-cap.txt").read_text(encoding="utf-8").strip()
+    marker_text = _marker_over_cap_text(brief)
     opening = _note(brief, "over-cap-change.txt")["start"]
-    result = finish_first_draft(_essay_id(brief), text)
+    result = finish_first_draft(_essay_id(brief), marker_text)
     returned = result.get("text")
     block = result.get("block")
     reason = block.get("reason") if isinstance(block, dict) else ""
     reason = reason if isinstance(reason, str) else ""
     detail = (
-        _text_report(tmp_path, "over-cap-in.md", text)
+        _text_report(tmp_path, "over-cap-in.md", raw)
         + "\n--- returned ---\n"
         + _text_report(tmp_path, "over-cap-out.md", returned if isinstance(returned, str) else "")
         + "\n--- refusal ---\n"
         + reason
     )
-    assert returned == text, detail
+    assert returned == marker_text, detail
     assert result.get("ready") is False, detail
+    assert isinstance(block, dict) and block.get("refused") == "citation-cap", detail
     assert opening in reason, detail

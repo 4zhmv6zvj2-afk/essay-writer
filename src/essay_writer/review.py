@@ -1,7 +1,7 @@
-"""Reviewer seat. The writer door does not record EQR.
+"""Reviewer seat. The writer door does not record independent review.
 
-Stage 6 is the first Word path. Stage 9 is the references confirm.
-Only seat=reviewer can store PASS or FAIL.
+Stage 6 is the first Word path. Stage 9 reviews the opened Word file before stage 10.
+Only seat=reviewer can store a pass or fail verdict.
 """
 
 from __future__ import annotations
@@ -10,18 +10,18 @@ import json
 from pathlib import Path
 
 from essay_writer.confirm import (
-    CONFIRM,
-    DRAFT,
+    PREVIEW,
+    SAVE,
     confirm_ready,
     now,
     phase_refusal,
     refuse,
     save_draft,
 )
-from essay_writer.paths import module_code, sequence_write_error
+from essay_writer.paths import module_code, sequence_write_error, work_dir
 from essay_writer.review_block import PERSON_BLOCK, writer_clears_left
 from essay_writer.review_block import WRITER_CLEARS_LEFT as WRITER_CLEARS_LEFT
-from essay_writer.specialists.eqr import REVIEW_PROMPT
+from essay_writer.specialists.reviewer import REVIEW_PROMPT
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import say
 
@@ -48,7 +48,7 @@ def eqr_verdict(essay_id: str, stage: str) -> str | None:
         return None
     if verdict == "PASS":
         from essay_writer.model_contract import ContractRefusal, parse_draft_tie, parse_findings
-        from essay_writer.specialists.eqr import submit_pass_unlocked
+        from essay_writer.specialists.reviewer import submit_pass_unlocked
 
         if isinstance(parse_findings(record.get("findings"), essay_id), ContractRefusal):
             return None
@@ -68,11 +68,11 @@ def essay_review(
     essay_id: str,
     stage: str,
     verdict: str,
-    confirmPhase: str | None = None,
+    step: str | None = None,
     seat: str = "reviewer",
     constitution: str | None = None,
 ) -> dict[str, object]:
-    """Draft an EQR verdict. Confirm stores it. The writer seat is refused."""
+    """Draft an independent review verdict. Confirm stores it. The writer seat is refused."""
     if seat != "reviewer":
         return refuse(
             "seat",
@@ -95,7 +95,7 @@ def essay_review(
     if isinstance(parsed_verdict, ContractRefusal):
         return refuse("review", parsed_verdict.reason)
     verdict = parsed_verdict.verdict
-    from essay_writer.specialists.eqr import (
+    from essay_writer.specialists.reviewer import (
         build_findings,
         claim_check_opened,
         open_finished_word,
@@ -139,7 +139,7 @@ def essay_review(
         if opened.get("opened") is not True:
             return refuse(
                 "review",
-                "Stage 9 checks the opened Word file. Nothing was recorded.",
+                "References and citations checks the opened Word file. Nothing was recorded.",
                 next="Open the Word file, then ask for this check again.",
             )
         blocked_gate = opened_word_gate(
@@ -148,7 +148,7 @@ def essay_review(
         if blocked_gate:
             return blocked_gate
     if verdict == "PASS" and stage == "6":
-        from essay_writer.specialists.eqr import answers_assignment_question
+        from essay_writer.specialists.reviewer import answers_assignment_question
         from essay_writer.word import intact_saved_first_draft
 
         if opened.get("opened"):
@@ -165,12 +165,12 @@ def essay_review(
         if not answers_assignment_question(essay_id, judged):
             return refuse(
                 "review",
-                "Stage 6 only checks whether the draft answers the assignment question. Nothing was recorded.",
+                "Re-read and make changes only checks whether the draft answers the assignment question. Nothing was recorded.",
                 next="Ask the question check again. Nothing was recorded.",
             )
     top_band = None
     if verdict == "PASS" and stage == "9":
-        from essay_writer.specialists.eqr import mark_top_band_rows
+        from essay_writer.specialists.reviewer import mark_top_band_rows
 
         opened_text = opened.get("text") if opened.get("opened") else ""
         if not isinstance(opened_text, str):
@@ -183,9 +183,9 @@ def essay_review(
                 f"The review marks the top band for {missed}. Nothing was recorded.",
                 top_band=top_band,
             )
-        from essay_writer.textutil import citation_tokens
+        from essay_writer.writer_markers import has_markers
 
-        if not citation_tokens(opened_text):
+        if not has_markers(opened_text) and not opened.get("has_citation_fields"):
             return refuse(
                 "review",
                 "The opened Word file has no citations. Nothing was recorded.",
@@ -194,7 +194,7 @@ def essay_review(
             )
     if verdict == "PASS" and opened.get("opened") is True:
         from essay_writer.harvard_ref_check import clear_reference_findings
-        from essay_writer.specialists.eqr import finished_word_path
+        from essay_writer.specialists.reviewer import finished_word_path
 
         reviewed = clear_reference_findings(
             essay_id,
@@ -203,7 +203,7 @@ def essay_review(
         )
         if reviewed.get("cleared") is not True:
             return reviewed
-    phase = phase_refusal(confirmPhase)
+    phase = phase_refusal(step)
     if phase:
         return phase
     findings_opened = opened
@@ -212,9 +212,12 @@ def essay_review(
         findings_opened["text"] = saved_look
     findings = build_findings(essay_id, findings_opened, claim)
     if top_band is not None:
-        from essay_writer.specialists.eqr import with_top_band_marks
+        from essay_writer.specialists.reviewer import with_top_band_marks
 
         findings = with_top_band_marks(findings, top_band)
+    record_sha256 = (
+        essay_record_fingerprint(work_dir(essay_id)) if stage == "9" and verdict == "PASS" else ""
+    )
     payload = {"essay_id": essay_id, "stage": stage, "verdict": verdict, "seat": "reviewer"}
     fingerprint = {
         "stage": stage,
@@ -223,6 +226,8 @@ def essay_review(
         "word": opened.get("sha256") or "absent",
         "places": list(opened.get("places") or []),
     }
+    if record_sha256:
+        fingerprint["record"] = record_sha256
     if constitution is not None:
         payload["constitution"] = constitution
         fingerprint["constitution"] = constitution
@@ -232,7 +237,7 @@ def essay_review(
         "stage": stage,
         "verdict": verdict,
         "seat": "reviewer",
-        "confirmPhase": confirmPhase,
+        "step": step,
         "wrote": False,
         "stored": False,
         "word_opened": bool(opened.get("opened")),
@@ -240,7 +245,7 @@ def essay_review(
     }
     if top_band is not None:
         body["top_band"] = top_band
-    if confirmPhase == DRAFT:
+    if step == PREVIEW:
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
         from essay_writer.build_status import begin_mid_build
 
@@ -259,7 +264,7 @@ def essay_review(
         return body
     ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["confirmPhase"] = CONFIRM
+        ready["step"] = SAVE
         return ready
     draft_text = None
     first_draft_word = None
@@ -308,6 +313,8 @@ def essay_review(
     }
     if isinstance(draft_text, str):
         eqr[stage]["draft_text"] = draft_text
+    if record_sha256:
+        eqr[stage]["record_sha256"] = record_sha256
     if top_band is not None:
         eqr[stage]["top_band"] = top_band
     state["eqr"] = eqr
@@ -359,7 +366,7 @@ def place_findings_note(essay_id: str, *, documents=None) -> dict[str, object]:
 
     This does not record a new verdict. A one-line pass is not a findings file.
     """
-    from essay_writer.specialists.eqr import (
+    from essay_writer.specialists.reviewer import (
         findings_note_clears,
         open_finished_word,
         with_opened_places,
@@ -400,6 +407,42 @@ def _review_word(fingerprint: object) -> str | None:
     return None
 
 
+def essay_record_fingerprint(folder: Path) -> str:
+    """One SHA-256 fingerprint of work-folder draft.json and sources.json."""
+    from essay_writer.fingerprint import digest, file_sha256
+
+    parts: dict[str, str] = {}
+    for name in ("draft.json", "sources.json"):
+        path = folder / name
+        parts[name] = file_sha256(path) if path.is_file() else "absent"
+    return digest(parts)
+
+
+def stored_review_record_hash(folder: Path, word_sha256: str) -> str | None:
+    """Stored draft and sources fingerprint for a stage 9 pass matching word_sha256."""
+    state_path = folder / "state.json"
+    if not state_path.is_file():
+        return None
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(state, dict):
+        return None
+    eqr = state.get("eqr")
+    if not isinstance(eqr, dict):
+        return None
+    record = eqr.get("9")
+    if not isinstance(record, dict) or record.get("seat") != "reviewer":
+        return None
+    if record.get("verdict") != "PASS" or record.get("submit_sha256") != word_sha256:
+        return None
+    stored = record.get("record_sha256")
+    if isinstance(stored, str) and stored:
+        return stored
+    return None
+
+
 def stored_review_word_hashes(folder: Path) -> set[str]:
     """Word hashes stored for the independent review on this sequence."""
     found: set[str] = set()
@@ -422,5 +465,5 @@ def stored_review_word_hashes(folder: Path) -> set[str]:
 # Operator briefing. The stage prompt is REVIEW_PROMPT. This tail is not that prompt.
 REVIEW_INSTRUCTIONS = (
     REVIEW_PROMPT
-    + "\nGrok Bot may relay your verdict to the user. Grok Build does not own this chat."
+    + "\nEssay Bot may relay your verdict to the user. Grok Build does not own this chat."
 )

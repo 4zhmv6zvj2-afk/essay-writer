@@ -20,11 +20,11 @@ from essay_writer.debug_log import (
     essay_debug_wipe,
     ml_events_path,
 )
-from essay_writer.doors import DOORS
 from essay_writer.ml_events import events_enabled, note_events
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.setup import essay_setup
-from essay_writer.shells import cursor_shell, front_office, front_office_call
+from essay_writer.shells import front_office, front_office_call
+from essay_writer.tools import DOORS
 from essay_writer.word import essay_pack_render_word
 
 REPO = Path(__file__).resolve().parents[1]
@@ -64,7 +64,6 @@ _KEYS = {
     "module",
     "parent",
     "saved_pack",
-    "chain_armed",
     "cover_n",
     "cover_sequence_id",
     "cover_title_line",
@@ -168,7 +167,7 @@ def test_stage_confirm_digest_are_structured_and_leave_out_chat(workspace, monke
         {
             "essay_id": sequence,
             "stage": "1",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": CHAT,
         },
     )
@@ -178,9 +177,9 @@ def test_stage_confirm_digest_are_structured_and_leave_out_chat(workspace, monke
         {
             "essay_id": sequence,
             "stage": "1",
-            "confirmPhase": "confirm",
-            "cardAction": "confirm",
-            "cardDigest": draft["cardDigest"],
+            "step": "save",
+            "cardAction": "save",
+            "previewFingerprint": draft["previewFingerprint"],
             "look": CHAT,
         },
     )
@@ -191,11 +190,11 @@ def test_stage_confirm_digest_are_structured_and_leave_out_chat(workspace, monke
     rows = _events(workspace, sequence)
     door = [row for row in rows if row["tool"] == "essay.stage"]
     assert len(door) == 2
-    confirm = [row for row in door if row.get("phase") == "confirm"]
+    confirm = [row for row in door if row.get("phase") == "save"]
     assert len(confirm) == 1
     assert confirm[0].get("card_present") is False
     assert saved.get("card") is None
-    assert confirm[0].get("digest") == draft["cardDigest"]
+    assert confirm[0].get("digest") == draft["previewFingerprint"]
     assert len(confirm[0]["digest"]) == 64
     assert "ml-events.jsonl" not in json.dumps(saved)
 
@@ -206,9 +205,9 @@ def test_prose_digest_and_local_paths_are_not_copied(workspace, monkeypatch):
     note_events(
         "essay.project.delete",
         {
-            "confirmPhase": "confirm",
+            "step": "save",
             "module": "MOD1004AA",
-            "cardDigest": prose,
+            "previewFingerprint": prose,
             "localPaths": [prose + ".docx", "/tmp/papers.zip"],
             "look": prose,
             "query": prose,
@@ -251,7 +250,7 @@ def test_stage10_paths_name_the_file_not_its_bytes(workspace, monkeypatch):
     target.write_bytes(payload)
     note_events(
         "essay.stage",
-        {"essay_id": sequence, "stage": "10", "confirmPhase": "confirm", "look": CHAT},
+        {"essay_id": sequence, "stage": "10", "step": "save", "look": CHAT},
         result={"ok": True, "wrote": True, "stored": True, "advanced": False, "stage": "10"},
     )
     rows = [row for row in _events(workspace, sequence) if row["tool"] == "essay.stage"]
@@ -267,10 +266,10 @@ def test_stage10_paths_name_the_file_not_its_bytes(workspace, monkeypatch):
 def test_cursor_and_build_share_one_stream(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     sequence = open_sequence()
-    from essay_writer.cursor_office import start_stage_mid
+    from essay_writer.stage_start import start_stage_mid
 
     monkeypatch.setattr(
-        "essay_writer.cursor_office.spawn_agent",
+        "essay_writer.stage_command.spawn_grok",
         lambda command: {
             "started": True,
             "reason": "",
@@ -289,15 +288,14 @@ def test_cursor_and_build_share_one_stream(workspace, monkeypatch):
     assert rules[40:140] not in text
     assert CHAT not in text
     rows = _events(workspace, sequence)
-    assert any(row.get("shell") == "Cursor" and row.get("shell_event") == "start" for row in rows)
-    assert not any(row.get("shell") == "Build" for row in rows)
+    assert any(row.get("shell") == "Build" and row.get("shell_event") == "start" for row in rows)
     from essay_writer.build_status import finish_mid_process
 
     finish_mid_process(sequence)
 
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: "grok_build")
     monkeypatch.setattr(
-        "essay_writer.build_office.spawn_grok",
+        "essay_writer.stage_command.spawn_grok",
         lambda command: {
             "started": True,
             "reason": "",
@@ -310,17 +308,13 @@ def test_cursor_and_build_share_one_stream(workspace, monkeypatch):
     assert built["shell"] == "grok"
     rows = _events(workspace, sequence)
     assert any(row.get("shell") == "Build" and row.get("shell_event") == "start" for row in rows)
-    build_src = (REPO / "src" / "essay_writer" / "build_office.py").read_text(encoding="utf-8")
-    cursor_src = (REPO / "src" / "essay_writer" / "cursor_office.py").read_text(encoding="utf-8")
+    build_src = (REPO / "src" / "essay_writer" / "stage_command.py").read_text(encoding="utf-8")
+    cursor_src = (REPO / "src" / "essay_writer" / "stage_start.py").read_text(encoding="utf-8")
     assert "ml-events.jsonl" not in build_src
     assert "ml-events.jsonl" not in cursor_src
     assert "ml_events" not in build_src
     assert "ml_events" not in cursor_src
-    assert (
-        cursor_shell()["handlers"]["essay.debug.wipe"]
-        is front_office()["handlers"]["essay.debug.wipe"]
-    )
-    assert cursor_shell()["handlers"]["essay.debug.wipe"] is HANDLERS["essay.debug.wipe"]
+    assert front_office()["handlers"]["essay.debug.wipe"] is HANDLERS["essay.debug.wipe"]
     assert HANDLERS["essay.debug.wipe"] is essay_debug_wipe
 
 

@@ -9,12 +9,12 @@ import importlib.util
 import inspect
 from pathlib import Path
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.doors import DOORS
 from essay_writer.prompt_content import CRAFT_BY_STAGE, SHARED_STAGE_LINES
 from essay_writer.prompt_loader import bullets, sections
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_start import stage_host_launch
+from essay_writer.tools import DOORS
 from essay_writer.writing_basics import CHECKLISTS
 
 REPO = Path(__file__).resolve().parents[1]
@@ -36,7 +36,7 @@ def test_case_1():
 
     The checklist blocks stay the stage checklists. Stages that already render
     shared craft, or a shared stage line, list that text under Shared rules.
-    Cursor and Grok Build still read the same stage rules. The generator check
+    Grok Bot and Grok Build still read the same stage rules. The generator check
     matches the file.
     """
     helper = HELPERS.read_text(encoding="utf-8")
@@ -74,7 +74,7 @@ def test_case_1():
     for stage in ("5", "6", "7", "8"):
         rules = stage_settings(stage)["rules"]
         assert stage_launch(stage)["settings"]["rules"] == rules
-        assert cursor_stage_launch(stage)["settings"]["rules"] == rules
+        assert stage_host_launch(stage)["settings"]["rules"] == rules
     assert "The tool drafts." in helper
     assert "Stage 6 is the student's read-through and feedback, not a tool rewrite." in helper
     assert "Stage 7 asks questions and edits from the student's answers." in helper
@@ -114,7 +114,7 @@ def test_case_2():
     assert voice["content_check"] in stage_settings("5")["rules"]
     assert voice["phrasebank_pointer"] in stage_settings("5")["rules"]
     assert voice["edit_recheck"] in stage_settings("8")["rules"]
-    read_list = sections("front_office/chat.md")["stage6_read_list"]
+    read_list = sections("chat/chat.md")["stage6_read_list"]
     assert read_list.startswith("Read the draft and edit it yourself.")
     assert "show the short read list once, then stop" in stage_settings("6")["rules"]
     for stage, lines in CHECKLISTS.items():
@@ -129,8 +129,8 @@ def _file(stage: str) -> str:
         "1": "01.md",
         "2": "02.md",
         "3": "03.md",
-        "4a": "04a.md",
-        "4b": "04b.md",
+        "annotated-bibliography": "annotated-bibliography.md",
+        "critical-review": "critical-review.md",
         "5": "05.md",
         "6": "06.md",
         "7": "07.md",

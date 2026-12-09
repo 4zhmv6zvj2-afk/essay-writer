@@ -11,15 +11,15 @@ import pytest
 from docx import Document
 from helpers import mac_handoff_sequence_dir, open_sequence, plant_gathered_source
 
-from essay_writer import build_office, cursor_office
+from essay_writer import stage_command, stage_start
+from essay_writer.essay_draft import bibliography_sources, ship_4b
 from essay_writer.first_run import main as first_run_main
-from essay_writer.harvard_4a import harvard_4a_line
-from essay_writer.research_packs import bibliography_sources, ship_4b
+from essay_writer.reference_line import reference_line
 from essay_writer.server import HANDLERS
 from essay_writer.server import main as server_main
-from essay_writer.shells import cursor_shell, front_office
+from essay_writer.shells import front_office
 from essay_writer.specialists import researcher
-from essay_writer.spine import stage_critical_reviews
+from essay_writer.stage_list import stage_critical_reviews
 
 LONG = (
     "The corridor limit is argued across several pages, not as a citation line alone.\n"
@@ -36,7 +36,7 @@ SOURCE = {
 
 
 def _output(workspace: Path) -> Path:
-    return workspace / "Essay-writer" / "MOD1004AA" / "sequences" / "1" / "output"
+    return workspace / "Essay-writer" / "MOD1004AA" / "versions" / "1" / "output"
 
 
 def _docx_text(payload: bytes) -> str:
@@ -52,13 +52,13 @@ def _refuse_writers(monkeypatch) -> None:
     def boom(*_args, **_kwargs):
         raise AssertionError("sequence copy must not write stage files")
 
-    monkeypatch.setattr(build_office, "write_stage_deliverables", boom)
+    monkeypatch.setattr(stage_command, "write_stage_deliverables", boom)
     monkeypatch.setattr(researcher, "deliver_saved_sources", boom)
-    monkeypatch.setattr("essay_writer.research_packs.ship_4b", boom)
-    monkeypatch.setattr("essay_writer.research_packs.ship_4a", boom)
+    monkeypatch.setattr("essay_writer.essay_draft.ship_4b", boom)
+    monkeypatch.setattr("essay_writer.essay_draft.ship_4a", boom)
 
 
-def test_ac1_copy_to_mac_copies_existing_files_only(workspace, tmp_path, monkeypatch, capsys):
+def test_copy_to_mac_copies_existing_files_only(workspace, tmp_path, monkeypatch, capsys):
     """AC1. Sequence --copy-to-mac does not write stage files. It copies the four that exist."""
     mac = tmp_path / "mac"
     mac.mkdir()
@@ -94,7 +94,7 @@ def test_ac1_copy_to_mac_copies_existing_files_only(workspace, tmp_path, monkeyp
     assert not (copied / "other.docx").exists()
 
 
-def test_ac2_ship_4b_keeps_existing_long_review(workspace):
+def test_ship_4b_keeps_existing_long_review(workspace):
     """AC2. ship_4b(supplied=None) leaves a long review markdown and its zip body."""
     seq = open_sequence()
     review = _output(workspace) / "reviews" / "src-1.md"
@@ -121,7 +121,7 @@ def test_ac3_ship_4b_stubs_only_when_review_is_absent(workspace):
     assert not review.exists()
     delivered = ship_4b(seq, [SOURCE], None)
     text = review.read_text(encoding="utf-8")
-    line = harvard_4a_line(SOURCE)
+    line = reference_line(SOURCE)
     assert line in text
     assert "Critical note:" not in text
     assert "UNIQUE-KEEP-4B-REVIEW" not in text
@@ -135,7 +135,7 @@ def test_ac3_ship_4b_stubs_only_when_review_is_absent(workspace):
 def test_ac4_build_covered_copy_only_handoff_and_keep_existing_ship_4b(
     workspace, tmp_path, monkeypatch
 ):
-    """AC4. Build covered. Cursor and Grok Build / first_run share the copy-only handoff and ship_4b."""
+    """AC4. Grok Bot and Grok Build / first_run share the copy-only handoff and ship_4b."""
     assert researcher.ship_4b is ship_4b
 
     mac = tmp_path / "mac"
@@ -165,10 +165,10 @@ def test_ac4_build_covered_copy_only_handoff_and_keep_existing_ship_4b(
         ship_calls.append((essay_id, list(sources), supplied))
         return ship_4b(essay_id, sources, supplied)
 
-    monkeypatch.setattr("essay_writer.research_packs.ship_4b", spy_ship_4b)
+    monkeypatch.setattr("essay_writer.essay_draft.ship_4b", spy_ship_4b)
     researcher.deliver_critical_reviews(seq)
     assert ship_calls == [(seq, expected_sources, None)]
-    monkeypatch.setattr("essay_writer.research_packs.ship_4b", ship_4b)
+    monkeypatch.setattr("essay_writer.essay_draft.ship_4b", ship_4b)
 
     deliver_calls: list[str] = []
     real_deliver = researcher.deliver_critical_reviews
@@ -184,14 +184,12 @@ def test_ac4_build_covered_copy_only_handoff_and_keep_existing_ship_4b(
     stage_critical_reviews(seq)
     assert deliver_calls == [seq]
 
-    cursor_src = Path(cursor_office.__file__).read_text(encoding="utf-8")
-    build_src = Path(build_office.__file__).read_text(encoding="utf-8")
+    cursor_src = Path(stage_start.__file__).read_text(encoding="utf-8")
+    build_src = Path(stage_command.__file__).read_text(encoding="utf-8")
     assert "def ship_4b" not in cursor_src
     assert "def ship_4b" not in build_src
     assert "def build_deliverable_handoff" not in cursor_src
     assert build_src.count("def build_deliverable_handoff") == 1
 
-    assert cursor_shell()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
-    assert cursor_shell()["handlers"]["essay.research.full"] is HANDLERS["essay.research.full"]
     assert front_office()["handlers"]["essay.research.full"] is HANDLERS["essay.research.full"]

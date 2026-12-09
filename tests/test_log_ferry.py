@@ -4,7 +4,7 @@ AC1: export zip holds the full debug.log and ml-events.jsonl for a fixture run.
 AC2: those members are the whole files, not a 32KB stub, and a clipped write is refused.
 AC3: default debug stays off unless setup or ESSAY_WRITER_DEBUG turns it on.
 AC4: FO, docs, and health name zip-for-ferry and say not to paste.
-AC5: a mid-office run with debug on exports a zip Cursor can open.
+AC5: a mid-office run with debug on exports a zip Grok Build can open.
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ from pathlib import Path
 from helpers import open_sequence
 
 from essay_writer import debug_log
-from essay_writer.cursor_office import start_stage_mid
 from essay_writer.debug_log import (
     CHAT_PASTE_CEILING,
     EXPORT_FILENAME,
@@ -37,17 +36,30 @@ from essay_writer.debug_log import (
     note_call,
     operator_debug_default,
 )
-from essay_writer.doors import DOORS
 from essay_writer.health import essay_health
 from essay_writer.server import HANDLERS, INSTRUCTIONS
-from essay_writer.shells import cursor_shell, front_office, front_office_call
+from essay_writer.shells import front_office, front_office_call
+from essay_writer.stage_start import start_stage_mid
+from essay_writer.tools import DOORS
 
 REPO = Path(__file__).resolve().parents[1]
-PACK = "Essay-writer/MOD1004AA/sequences/1/pack.json"
+PACK = "Essay-writer/MOD1004AA/versions/1/pack.json"
 TAIL = b"FERRY-TAIL-PAST-32KB\n"
 HEAD = b"FERRY-HEAD\n"
 CURSOR_LAUNCH = {"command": ["agent", "--print", "stage"], "settings": None}
-GROK_LAUNCH = {"command": ["grok", "--print", "stage"], "settings": None}
+GROK_LAUNCH = {
+    "command": [
+        "grok",
+        "--model",
+        "grok-4.7",
+        "--effort",
+        "high",
+        "--rules",
+        "Apply.",
+        "--no-memory",
+    ],
+    "settings": None,
+}
 
 
 def _started(command):
@@ -104,7 +116,7 @@ def _assert_log_members_match_disk(archive: zipfile.ZipFile, workspace: Path) ->
         assert info.file_size == len(payload)
 
 
-def test_ac1_export_zip_contains_full_debug_log_and_ml_events(workspace, monkeypatch):
+def test_export_zip_contains_full_debug_log_and_ml_events(workspace, monkeypatch):
     """AC1. One export packs the full debug.log and ml-events.jsonl for a fixture run."""
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     sequence = open_sequence()
@@ -114,10 +126,10 @@ def test_ac1_export_zip_contains_full_debug_log_and_ml_events(workspace, monkeyp
     front_office_call("essay.health", {})
     note_call(
         "essay.stage",
-        {"essay_id": sequence, "stage": "4b", "confirmPhase": "read"},
+        {"essay_id": sequence, "stage": "critical-review", "step": "read"},
         result={"ok": True, "essay_id": sequence, "wrote": False, "pack_path": PACK},
     )
-    log_word_step("render", sequence, stage="4b")
+    log_word_step("render", sequence, stage="critical-review")
     exported = essay_debug_export()
     assert exported["ok"] is True
     assert exported["complete"] is True
@@ -137,8 +149,8 @@ def test_ac1_export_zip_contains_full_debug_log_and_ml_events(workspace, monkeyp
         assert manifest["ferry"] == "zip"
         assert sequence in manifest["essay_ids"]
         assert PACK in manifest["pack_paths"]
-        sequence_log = archive.read(f"Essay-writer/MOD1004AA/sequences/1/{LOG_FILENAME}")
-        sequence_events = archive.read(f"Essay-writer/MOD1004AA/sequences/1/{ML_EVENTS_FILENAME}")
+        sequence_log = archive.read(f"Essay-writer/MOD1004AA/versions/1/{LOG_FILENAME}")
+        sequence_events = archive.read(f"Essay-writer/MOD1004AA/versions/1/{ML_EVENTS_FILENAME}")
     assert sequence.encode() in sequence_log
     assert PACK.encode() not in sequence_log
     assert sequence.encode() in sequence_events
@@ -146,12 +158,10 @@ def test_ac1_export_zip_contains_full_debug_log_and_ml_events(workspace, monkeyp
     assert b"FERRY-TAIL" not in json.dumps(exported).encode()
 
 
-def test_ac2_zip_contents_are_complete_not_a_truncated_stub(workspace, monkeypatch):
+def test_zip_contents_are_complete_not_a_truncated_stub(workspace, monkeypatch):
     """AC2. Zip members are the whole logs. A write clipped at the paste ceiling is refused."""
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
-    line = (
-        b"ferry-pad essay_id=MOD1004AA-1 pack_path=Essay-writer/MOD1004AA/sequences/1/pack.json\n"
-    )
+    line = b"ferry-pad essay_id=MOD1004AA-1 pack_path=Essay-writer/MOD1004AA/versions/1/pack.json\n"
     blob = HEAD + (line * 800) + TAIL
     assert len(blob) > CHAT_PASTE_CEILING
     assert TAIL in blob[CHAT_PASTE_CEILING:]
@@ -264,7 +274,7 @@ def test_ac4_fo_docs_health_tip_names_zip_for_ferry(workspace, monkeypatch):
     assert "private-name-marker" not in FERRY_ZIP_TIP
     assert FERRY_ZIP_TIP in INSTRUCTIONS
     assert "debug.log" not in INSTRUCTIONS
-    assert "ferry_tip on essay.health is operator-only" in INSTRUCTIONS
+    assert "ferry_tip on essay.health is only for the person installing the tool" in INSTRUCTIONS
     assert "Do not say it in student chat." in INSTRUCTIONS
     bot = (REPO / "docs" / "templates" / "bot.md").read_text(encoding="utf-8")
     assert FERRY_ZIP_TIP in bot
@@ -285,34 +295,33 @@ def test_ac4_fo_docs_health_tip_names_zip_for_ferry(workspace, monkeypatch):
 
 
 def test_ac5_mid_office_export_zip_opens_both_logs(workspace, monkeypatch):
-    """AC5. Mid-office with debug on exports a zip. Cursor opens both logs. No paste."""
+    """AC5. Mid-office with debug on exports a zip. Grok Build opens both logs. No paste."""
     from essay_writer.build_status import finish_mid_process, reset_status
 
     reset_status()
     try:
         _cloud_setup(workspace, monkeypatch)
-        monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", _started)
-        monkeypatch.setattr("essay_writer.build_office.spawn_grok", _started)
+        monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
         sequence = open_sequence()
         assert debug_enabled() is False
-        cursor_off = start_stage_mid(sequence, "4b", launch=CURSOR_LAUNCH)
-        finish_mid_process(sequence)
+        cursor_off = start_stage_mid(sequence, "critical-review", launch=CURSOR_LAUNCH)
         build_off = start_stage_mid(sequence, "6", launch=GROK_LAUNCH)
         finish_mid_process(sequence)
-        assert cursor_off["started"] is True and cursor_off["shell"] == "cursor"
+        assert cursor_off["ok"] is False and cursor_off["started"] is False
+        assert cursor_off["reason"] == "not-grok-build"
         assert build_off["started"] is True and build_off["shell"] == "grok"
         assert not debug_log_path(sequence).exists()
         assert not ml_events_path(sequence).exists()
 
         monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
         assert debug_enabled() is True
-        cursor_on = start_stage_mid(sequence, "4b", launch=CURSOR_LAUNCH)
-        finish_mid_process(sequence)
+        cursor_on = start_stage_mid(sequence, "critical-review", launch=CURSOR_LAUNCH)
         build_on = start_stage_mid(sequence, "6", launch=GROK_LAUNCH)
         finish_mid_process(sequence)
-        assert cursor_on["started"] is True and cursor_on["shell"] == "cursor"
+        assert cursor_on["ok"] is False and cursor_on["started"] is False
+        assert cursor_on["reason"] == "not-grok-build"
         assert build_on["started"] is True and build_on["shell"] == "grok"
-        log_word_step("render", sequence, stage="4b")
+        log_word_step("render", sequence, stage="critical-review")
         pack = workspace / PACK
         pack.parent.mkdir(parents=True, exist_ok=True)
         pack.write_text("{}\n", encoding="utf-8")
@@ -334,8 +343,8 @@ def test_ac5_mid_office_export_zip_opens_both_logs(workspace, monkeypatch):
         assert b"ferry-pad" not in reply
 
         archive_path = workspace / EXPORT_FILENAME
-        sequence_debug = f"Essay-writer/MOD1004AA/sequences/1/{LOG_FILENAME}"
-        sequence_events = f"Essay-writer/MOD1004AA/sequences/1/{ML_EVENTS_FILENAME}"
+        sequence_debug = f"Essay-writer/MOD1004AA/versions/1/{LOG_FILENAME}"
+        sequence_events = f"Essay-writer/MOD1004AA/versions/1/{ML_EVENTS_FILENAME}"
         with zipfile.ZipFile(archive_path) as archive:
             _assert_log_members_match_disk(archive, workspace)
             debug_bytes = archive.read(sequence_debug)
@@ -343,7 +352,6 @@ def test_ac5_mid_office_export_zip_opens_both_logs(workspace, monkeypatch):
             assert archive.getinfo(sequence_debug).file_size > CHAT_PASTE_CEILING
             assert archive.getinfo(sequence_events).file_size > CHAT_PASTE_CEILING
             manifest = json.loads(archive.read(FERRY_FILENAME))
-        assert b"shell=Cursor" in debug_bytes
         assert b"shell=Build" in debug_bytes
         assert b"shell_event=start" in debug_bytes
         assert PACK.encode() not in debug_bytes
@@ -359,12 +367,9 @@ def test_ac5_mid_office_export_zip_opens_both_logs(workspace, monkeypatch):
         assert logged[sequence_events] == len(event_bytes)
 
         assert HANDLERS["essay.debug.export"] is essay_debug_export
-        assert cursor_shell()["handlers"]["essay.debug.export"] is essay_debug_export
         assert front_office()["handlers"]["essay.debug.export"] is essay_debug_export
-        build_src = (REPO / "src" / "essay_writer" / "build_office.py").read_text(encoding="utf-8")
-        cursor_src = (REPO / "src" / "essay_writer" / "cursor_office.py").read_text(
-            encoding="utf-8"
-        )
+        build_src = (REPO / "src" / "essay_writer" / "stage_command.py").read_text(encoding="utf-8")
+        cursor_src = (REPO / "src" / "essay_writer" / "stage_start.py").read_text(encoding="utf-8")
         assert "def essay_debug_export" not in build_src
         assert "def essay_debug_export" not in cursor_src
     finally:
@@ -399,7 +404,7 @@ def test_ac6_export_redacts_paths_emails_and_tokens(workspace, monkeypatch):
     sensitive = _sensitive_log_lines()
     debug_log_path().write_text(sensitive, encoding="utf-8")
     ml_events_path().write_text(
-        '{"tool":"essay.dig","note":"mail reader@example.com from /home/bob/paper.md"}\n',
+        '{"tool":"essay.search","note":"mail reader@example.com from /home/bob/paper.md"}\n',
         encoding="utf-8",
     )
 

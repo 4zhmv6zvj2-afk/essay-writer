@@ -43,7 +43,7 @@ _GATE_TIPS = (
 )
 
 
-def test_ac1_gate_tip_phrases_are_not_cover_assignment_titles():
+def test_gate_tip_phrases_are_not_cover_assignment_titles():
     """AC1. Gate and genre tip lines are rejected for the cover assignment title."""
     for tip in _GATE_TIPS:
         assert gate_tip_cover_title(tip) is True
@@ -53,7 +53,7 @@ def test_ac1_gate_tip_phrases_are_not_cover_assignment_titles():
         )
 
 
-def test_ac2_diary_cover_uses_brief_title_when_pack_carries_gate_tip(workspace, monkeypatch):
+def test_diary_cover_uses_brief_title_when_pack_carries_gate_tip(workspace, monkeypatch):
     """AC2. Diary cover prints the brief assignment title when pack/report hold a gate tip."""
     saved = {
         "essay_id": SEQ,

@@ -1,6 +1,6 @@
 """Open-copy downloads on a sequence.
 
-essay.dig confirm calls this with OpenAlex and Unpaywall PDF or open-access
+essay.search save calls this with OpenAlex and Unpaywall PDF or open-access
 addresses. A file is kept only when the response is a real PDF: the content-type
 is not HTML, and the bytes carry the %PDF- magic. An HTML abstract page, a 404,
 a paywall, or an empty body is classified onto download-list.docx. It is not
@@ -350,7 +350,7 @@ def _partition_download_list(
     pdfs: list[Path] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Cannot-open rows only. A saved PDF is not a leftover."""
-    from essay_writer.research_packs import record_is_opened
+    from essay_writer.essay_draft import record_is_opened
     from essay_writer.sources import token_overlap
 
     opened_rows = [item for item in (opened or []) if isinstance(item, dict)]
@@ -539,7 +539,7 @@ def _write_download_list(
     opened: list[dict[str, Any]] | None = None,
     pdfs: list[Path] | None = None,
 ) -> str:
-    from essay_writer.roll_forward import without_keepers
+    from essay_writer.new_version import without_keepers
 
     failures = without_keepers(essay_id, failures)
     skipped = without_keepers(essay_id, skipped)
@@ -577,7 +577,7 @@ def _write_download_list(
 
 
 def _write_annotation(essay_id: str, papers: list[dict[str, Any]]) -> str:
-    from essay_writer.research_packs import download_annotation
+    from essay_writer.essay_draft import download_annotation
 
     path = work_dir(essay_id) / "output" / ANNOTATION_NAME
     download_annotation(path, papers, essay_id)
@@ -585,7 +585,7 @@ def _write_annotation(essay_id: str, papers: list[dict[str, Any]]) -> str:
 
 
 def _write_papers_zip(essay_id: str, papers: list[dict[str, Any]]) -> str | None:
-    from essay_writer.research_packs import write_papers_zip
+    from essay_writer.essay_draft import write_papers_zip
 
     paths = []
     for item in papers:
@@ -695,7 +695,7 @@ def _annotation_chat(annotation: str | None) -> dict[str, Any] | None:
     path = workspace_root() / annotation
     if not path.is_file():
         return None
-    from essay_writer.research_packs import chat_docx
+    from essay_writer.essay_draft import chat_docx
 
     return chat_docx(path)
 

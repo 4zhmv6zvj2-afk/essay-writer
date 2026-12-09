@@ -1,6 +1,6 @@
 """Read words from a photo inside the essay flow.
 
-Cursor and Grok Build both call prepare_photo. The running model sees the
+Grok Bot and Grok Build both call prepare_photo. The running model sees the
 image and returns the words. This module does not shell out to a separate
 reader, and it does not invent words for an empty or damaged photo.
 """
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from essay_writer.canon import file_sha256
+from essay_writer.fingerprint import file_sha256
 
 SOURCE = "essay_writer.vision.prepare_photo"
 MAX_PHOTO_BYTES = 2_000_000

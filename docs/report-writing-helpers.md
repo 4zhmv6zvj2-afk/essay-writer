@@ -6,7 +6,7 @@
 
 The module brief, do not invent sources, approve the save, and Harvard Referencing still win. Shared checklists, clue words, source use, academic style, reflective writing, and editing habits are in `docs/academic-writing-helpers.md`. Citations are in `docs/referencing-harvard.md`.
 
-Essay Bot and Cursor walk the Basics checklist internally, in tracking and in the stage prompts. Answers are saved in the tracking md. Never dump the checklist on the user. Student-facing chat is only what the person must know: warm, concise helper prose, and a clean Confirm. Bullets or a table are fine when the content is long. Limits the person must know, such as Stage 1 limiting conditions, always appear in that prose.
+Essay Bot and Grok Build walk the stage checklist internally, in tracking and in the stage prompts. Answers are saved in the tracking md. Never dump the checklist on the user. Student-facing chat is only what the person must know: warm, concise helper prose, and a clean Confirm. Bullets or a table are fine when the content is long. Limits the person must know, such as Stage 1 limiting conditions, always appear in that prose.
 
 The Business School *Writing a report* PDF is the primary report voice. Engineering and science pages do not override that voice. Engineering author-date advice, and the Business PDF’s statement that most courses require Harvard, do not switch the style.
 
@@ -16,7 +16,7 @@ Open this file when the brief says report, case, or a named report module. A bus
 
 ## Genre from the brief
 
-`MOD1004AA` is an individual business report. Prose and section jobs come from the Business PDF. Use headed sections and **one named supply chain**. Stage 2 locks purpose and scope. The front matter is an executive summary.
+`MOD1004AA` is an individual business report. Prose and section jobs come from the Business PDF. Use headed sections and **one named supply chain**. Stage 2's kept decision is purpose and scope. The front matter is an executive summary.
 
 `RPT1008AA` is **out of product scope** until a brief and marking sample exist for that module (`docs/samples-study.md`). Do not default essay or MOD1004 report shape onto it. When a brief arrives, take the empirical quantitative shape from that brief only — not from the synthetic samples in `samples-study.md`.
 
@@ -30,14 +30,14 @@ Do not restate this stage. Use the checklist in `docs/academic-writing-helpers.m
 
 ## 2. Establish purpose and scope
 
-The step id stays 2. Lock purpose and scope in the Business PDF’s sense: purpose and scope, stated so a section can stand alone. A report has no thesis. Do not use an engineering aim line for this lock.
+The step id stays 2. A report's kept decision is purpose and scope in the Business PDF’s sense: purpose and scope, stated so a section can stand alone. A report has no thesis. Do not use an engineering aim line for this kept decision.
 
-- Record an initial response, possible answers, opinions, and what you already know, including related topics or frameworks, before purpose and scope are locked.
+- Record an initial response, possible answers, opinions, and what you already know, including related topics or frameworks, before purpose and scope are saved.
 - Question the terms. Is there an agreed approach? If not, how the approaches differ, which one you will use, and how the key concepts relate. Those terms apply to purpose and scope.
-- Broaden first (brainstorm, keep the ideas), then narrow. The locked purpose and scope is the narrowed claim.
-- The lock is purpose and scope.
+- Broaden first (brainstorm, keep the ideas), then narrow. The kept purpose and scope is the narrowed claim.
+- The kept decision is purpose and scope.
 
-Approve the save before purpose and scope are treated as locked. `MOD1004AA` uses this label for one named supply chain.
+Approve the save before purpose and scope are treated as saved. `MOD1004AA` uses this label for one named supply chain.
 
 ## 3. Write a report plan
 
@@ -50,11 +50,11 @@ The step id stays 3. Plan the brief’s headed sections. Each section should be 
 
 Approve the save before the plan is locked.
 
-## 4a. Annotated bibliography
+## Annotated bibliography
 
 Do not restate this stage. Use the checklist in `docs/academic-writing-helpers.md`.
 
-## 4b. Critical review
+## Critical review
 
 Do not restate this stage. Use the checklist in `docs/academic-writing-helpers.md`.
 
@@ -219,4 +219,4 @@ The organising page says a marker looks for a clear and well-supported analysis,
 
 ## What this file does not contain
 
-Stage 2 locks purpose and scope. Stage 3 holds the central theme. No essay thesis lock, and no general-to-specific essay introduction as the default draft. No science or engineering voice, lab-report habits, or engineering-marker framing as the default report helper.
+Stage 2's kept decision is purpose and scope. Stage 3 holds the central theme. No essay thesis kept decision, and no general-to-specific essay introduction as the default draft. No science or engineering voice, lab-report habits, or engineering-marker framing as the default report helper.

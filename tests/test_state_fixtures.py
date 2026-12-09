@@ -17,7 +17,7 @@ from helpers import open_sequence, picked
 from essay_writer.incident import incident_path
 from essay_writer.paths import work_dir
 from essay_writer.stage_llm import STAGE_ORDER
-from essay_writer.stage_note import _note_look
+from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import blank_pointer, load_pointer
 from essay_writer.state import load_state, record_damage_refusal
@@ -49,18 +49,18 @@ def _codes() -> list[str]:
 
 
 def _advance(seq: str, stage: str, look: str) -> dict:
-    draft = essay_stage(seq, stage, "draft", look)
+    draft = essay_stage(seq, stage, "preview", look)
     assert draft.get("ok") is True, draft
-    saved = essay_stage(seq, stage, "confirm", **picked(draft))
+    saved = essay_stage(seq, stage, "save", **picked(draft))
     if saved.get("stored") is True:
         return saved
-    pressed = essay_stage(seq, stage, "confirm", look=look)
+    pressed = essay_stage(seq, stage, "save", look=look)
     saved = essay_stage(
         seq,
         stage,
-        "confirm",
+        "save",
         cardAction=pressed.get("cardAction"),
-        cardDigest=pressed.get("cardDigest"),
+        previewFingerprint=pressed.get("previewFingerprint"),
     )
     return saved
 

@@ -17,6 +17,7 @@ from helpers import (
     mac_handoff_sequence_dir,
     open_sequence,
     pack,
+    plant_review_word_hash,
     report_sections,
     write_upload,
 )
@@ -76,8 +77,8 @@ def _references_body(path: Path) -> list[str]:
 
 
 def _report_pack(seq: str) -> dict:
-    cite_hasan = "(Hasan and Sarker, 2023)"
-    cite_imma = "(Immadisetty, 2022)"
+    cite_hasan = "[@S1]"
+    cite_imma = "[@S2]"
     body = pack(seq)
     body["assessment"] = ASSIGNMENT
     body["sections"] = report_sections(
@@ -89,6 +90,7 @@ def _report_pack(seq: str) -> dict:
     body["sources"] = [
         {
             "id": "src-hasan",
+            "short_id": "S1",
             "origin": "upload",
             "locator": f"uploads/{MODULE}/hasan.md",
             "author": "Hasan and Sarker",
@@ -98,6 +100,7 @@ def _report_pack(seq: str) -> dict:
         },
         {
             "id": "src-imma",
+            "short_id": "S2",
             "origin": "upload",
             "locator": f"uploads/{MODULE}/immadisetty.md",
             "author": "Immadisetty",
@@ -111,14 +114,18 @@ def _report_pack(seq: str) -> dict:
 
 def _confirm_research(seq: str, body: dict) -> None:
     sources = body["sources"]
-    draft = essay_research_summary(seq, TOPIC, "draft", sources)
+    draft = essay_research_summary(seq, TOPIC, "preview", sources)
     assert draft["ok"] is True, draft
     essay_research_summary(
-        seq, TOPIC, "confirm", sources, cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        sources,
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
 
 
-def test_ac1_report_stage10_cover_has_house_fields(workspace, monkeypatch, tmp_path):
+def test_report_stage10_cover_has_house_fields(workspace, monkeypatch, tmp_path):
     """AC1. Silent title-page brief still prints id, assignment title, and counted words."""
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
@@ -144,26 +151,27 @@ def test_ac1_report_stage10_cover_has_house_fields(workspace, monkeypatch, tmp_p
     parent = open_sequence(MODULE)
     from essay_writer.projects import essay_sequence_new
 
-    draft = essay_sequence_new(MODULE, "draft", parent=parent)
+    draft = essay_sequence_new(MODULE, "preview", parent=parent)
     assert draft["ok"] is True, draft
-    seq = essay_sequence_new(MODULE, "confirm", parent=parent)["sequence_id"]
+    seq = essay_sequence_new(MODULE, "save", parent=parent)["version_id"]
     assert seq.endswith("-2")
 
     body = _report_pack(seq)
     _confirm_research(seq, body)
-    draft_validate = essay_pack_validate(seq, body, "draft")
+    draft_validate = essay_pack_validate(seq, body, "preview")
     assert draft_validate["ok"] is True, draft_validate
-    confirmed = essay_pack_validate(seq, body, "confirm")
+    confirmed = essay_pack_validate(seq, body, "save")
     assert confirmed["ok"] is True, confirmed
 
     report = inspect_pack(seq, body)
     cover = cover_lines(seq, body, report)
     assert seq in cover
     assert ASSIGNMENT in cover
-    assert any(line.startswith("Counted words:") for line in cover)
+    assert any(line.startswith("Word count:") for line in cover)
 
     stage_path = work_dir(seq) / "output" / f"{seq}.docx"
     write_docx(seq, body, report, stage_path)
+    plant_review_word_hash(seq, stage_path)
     from essay_writer.state import load_state, save_state
 
     state = load_state(seq)
@@ -179,10 +187,10 @@ def test_ac1_report_stage10_cover_has_house_fields(workspace, monkeypatch, tmp_p
         lines = _cover(path)
         assert seq in lines
         assert ASSIGNMENT in lines
-        assert any(item.startswith("Counted words:") for item in lines)
+        assert any(item.startswith("Word count:") for item in lines)
 
 
-def test_ac2_stage10_references_follow_gathered_cites(workspace, monkeypatch, tmp_path):
+def test_stage10_references_follow_gathered_cites(workspace, monkeypatch, tmp_path):
     """AC2. Harvard entries print when the pack body was recovered without sources."""
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
@@ -208,13 +216,14 @@ def test_ac2_stage10_references_follow_gathered_cites(workspace, monkeypatch, tm
     seq = open_sequence(MODULE)
     body = _report_pack(seq)
     _confirm_research(seq, body)
-    draft_validate = essay_pack_validate(seq, body, "draft")
+    draft_validate = essay_pack_validate(seq, body, "preview")
     assert draft_validate["ok"] is True, draft_validate
-    essay_pack_validate(seq, body, "confirm")
+    essay_pack_validate(seq, body, "save")
 
     report = inspect_pack(seq, body)
     stage_path = work_dir(seq) / "output" / f"{seq}.docx"
     write_docx(seq, body, report, stage_path)
+    plant_review_word_hash(seq, stage_path)
 
     from essay_writer.state import load_state, save_state
 
@@ -263,26 +272,27 @@ def _report_sequence_before_stage10(workspace, monkeypatch, tmp_path) -> str:
     parent = open_sequence(MODULE)
     from essay_writer.projects import essay_sequence_new
 
-    draft = essay_sequence_new(MODULE, "draft", parent=parent)
+    draft = essay_sequence_new(MODULE, "preview", parent=parent)
     assert draft["ok"] is True, draft
-    seq = essay_sequence_new(MODULE, "confirm", parent=parent)["sequence_id"]
+    seq = essay_sequence_new(MODULE, "save", parent=parent)["version_id"]
     assert seq.endswith("-2")
 
     body = _report_pack(seq)
     _confirm_research(seq, body)
-    draft_validate = essay_pack_validate(seq, body, "draft")
+    draft_validate = essay_pack_validate(seq, body, "preview")
     assert draft_validate["ok"] is True, draft_validate
-    confirmed = essay_pack_validate(seq, body, "confirm")
+    confirmed = essay_pack_validate(seq, body, "save")
     assert confirmed["ok"] is True, confirmed
 
     report = inspect_pack(seq, body)
     cover = cover_lines(seq, body, report)
     assert seq in cover
     assert ASSIGNMENT in cover
-    assert any(line.startswith("Counted words:") for line in cover)
+    assert any(line.startswith("Word count:") for line in cover)
 
     stage_path = work_dir(seq) / "output" / f"{seq}.docx"
     write_docx(seq, body, report, stage_path)
+    plant_review_word_hash(seq, stage_path)
     from essay_writer.state import load_state, save_state
 
     state = load_state(seq)
@@ -292,17 +302,20 @@ def _report_sequence_before_stage10(workspace, monkeypatch, tmp_path) -> str:
 
 
 def test_ac3_build_covered_on_shared_stage10_path(workspace, monkeypatch, tmp_path):
-    """AC3. Stage 10 calls write_docx, word_manifest, and cover_lines for this sequence."""
-    seq = _report_sequence_before_stage10(workspace, monkeypatch, tmp_path)
+    """AC3. write_docx and cover_lines build the sequence file; stage 10 runs word_manifest and copies."""
+    import sys
 
     import essay_writer.word as word_module
+    from essay_writer import late_chain
 
     real_write_docx = word_module.write_docx
     real_word_manifest = word_module.word_manifest
     real_cover_lines = word_module.cover_lines
+    real_copy = late_chain.copy_final_word
     seen_write_docx: list[str] = []
     seen_word_manifest: list[str] = []
     seen_cover_lines: list[str] = []
+    seen_copy: list[str] = []
 
     def write_docx_spy(essay_id, *args, **kwargs):
         seen_write_docx.append(str(essay_id))
@@ -316,14 +329,30 @@ def test_ac3_build_covered_on_shared_stage10_path(workspace, monkeypatch, tmp_pa
         seen_cover_lines.append(str(essay_id))
         return real_cover_lines(essay_id, *args, **kwargs)
 
+    def copy_spy(essay_id, source, **kwargs):
+        seen_copy.append(str(essay_id))
+        return real_copy(essay_id, source, **kwargs)
+
+    this_mod = sys.modules[__name__]
+    monkeypatch.setattr(this_mod, "write_docx", write_docx_spy)
+    monkeypatch.setattr(this_mod, "cover_lines", cover_lines_spy)
     monkeypatch.setattr("essay_writer.word.write_docx", write_docx_spy)
-    monkeypatch.setattr("essay_writer.word.word_manifest", word_manifest_spy)
     monkeypatch.setattr("essay_writer.word.cover_lines", cover_lines_spy)
+    seq = _report_sequence_before_stage10(workspace, monkeypatch, tmp_path)
+    assert seq in seen_write_docx
+    assert seq in seen_cover_lines
+
+    seen_write_docx.clear()
+    monkeypatch.setattr("essay_writer.word.word_manifest", word_manifest_spy)
+    monkeypatch.setattr(late_chain, "copy_final_word", copy_spy)
+    stage_path = work_dir(seq) / "output" / f"{seq}.docx"
+    before = stage_path.read_bytes()
 
     final = write_stage10(seq)
     assert final.get("refused") != "title-page", final
     assert final["sequence_written"] is True, final
     assert final["copied"] is True, final
-    assert seq in seen_write_docx, seen_write_docx
+    assert seen_write_docx == []
     assert seq in seen_word_manifest, seen_word_manifest
-    assert seq in seen_cover_lines, seen_cover_lines
+    assert seq in seen_copy, seen_copy
+    assert stage_path.read_bytes() == before

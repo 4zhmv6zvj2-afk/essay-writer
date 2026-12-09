@@ -5,10 +5,10 @@ The acceptance label for each case is in the docstring.
 
 from __future__ import annotations
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.prompt_loader import bullets, sections
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_start import stage_host_launch
 
 TOOL_DRAFTS = "The tool drafts."
 STUDENT_DIRECTS = "The student directs and confirms."
@@ -18,7 +18,7 @@ GENRES = (None, "essay", "report", "diary")
 
 
 def test_case_1():
-    """AC1: Stage 6 and 7 match the locked story on Cursor and Grok Build.
+    """AC1: Stage 6 and 7 match the locked story on Grok Bot and Grok Build.
 
     The tool drafts. The student directs and confirms. Stage 6 is the student's
     read-through and feedback, not a tool rewrite. Stage 7 asks questions and
@@ -32,7 +32,7 @@ def test_case_1():
             assert STUDENT_DIRECTS in rules
             assert sentence in rules
             assert stage_launch(stage)["settings"]["rules"] == stage_settings(stage)["rules"]
-            assert cursor_stage_launch(stage)["settings"]["rules"] == stage_settings(stage)["rules"]
+            assert stage_host_launch(stage)["settings"]["rules"] == stage_settings(stage)["rules"]
     stage6 = bullets("stages/06.md", "shared")
     stage7 = bullets("stages/07.md", "shared")
     assert STAGE6 in stage6[0]
@@ -51,6 +51,6 @@ def test_case_2():
     assert voice["content_check"] in stage_settings("5")["rules"]
     assert voice["phrasebank_pointer"] in stage_settings("5")["rules"]
     assert voice["edit_recheck"] in stage_settings("8")["rules"]
-    read_list = sections("front_office/chat.md")["stage6_read_list"]
+    read_list = sections("chat/chat.md")["stage6_read_list"]
     assert read_list.startswith("Read the draft and edit it yourself.")
     assert "show the short read list once, then stop" in stage_settings("6")["rules"]

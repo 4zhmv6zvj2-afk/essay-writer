@@ -124,7 +124,7 @@ def answers_mean_skip(answers: str | None) -> bool:
 
 
 def note_questions(essay_id: str) -> dict[str, Any]:
-    """Grok Bot has read the stage 6 draft and asked. No edit yet."""
+    """Essay Bot has read the stage 6 draft and asked. No edit yet."""
     record = load_stage7(essay_id)
     record["asked"] = True
     record["questions"] = questions_for(essay_id)
@@ -135,7 +135,6 @@ def note_questions(essay_id: str) -> dict[str, Any]:
         "draft_read": bool(draft_text(essay_id)),
         "file_work": "chat",
         "delta": [],
-        "chain_started": False,
     }
 
 
@@ -202,7 +201,6 @@ def note_edits(
         "draft_read": bool(draft_text(essay_id)),
         "file_work": "chat",
         "delta": delta,
-        "chain_started": False,
     }
 
 

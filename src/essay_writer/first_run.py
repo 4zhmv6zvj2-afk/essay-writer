@@ -4,8 +4,8 @@ The stage-3 split keeps the behaviour and the importable entry points here
 while the implementation lives in four modules along the existing seams:
 
 - ``first_run_install``: unpack an uploaded zip, verify its optional checksum,
-  run the hash-pinned install, and install the consent-gated Cursor CLI.
-- ``first_run_host``: write and enable the Cursor/Grok Build MCP config.
+  run the hash-pinned install, and install the consent-gated Grok Build CLI.
+- ``first_run_host``: write and enable the Grok Build MCP config.
 - ``first_run_mac``: the friend's Mac handoff folder and deliverable copies.
 - ``first_run_cli``: argument parsing, usage text, and ``main``.
 
@@ -20,9 +20,7 @@ from essay_writer.first_run_cli import main
 from essay_writer.first_run_common import first_run_prompt, package_root
 from essay_writer.first_run_host import (
     attach_build_mcp,
-    attach_custom_mcp,
     enable_build_mcp,
-    enable_mcp_server,
     expose_writer_on_path,
     grok_config_home,
     mcp_launch_command,
@@ -30,18 +28,18 @@ from essay_writer.first_run_host import (
     render_server_table,
     repo_bot_share,
     resolve_build_config,
-    resolve_user_config,
     write_bot_share,
 )
 from essay_writer.first_run_install import (
-    CURSOR_AGENT_INSTALL_URL,
-    CURSOR_AGENT_MANUAL_INSTALL,
-    CURSOR_INSTALL_HASH_MISMATCH,
-    CURSOR_INSTALL_NEEDS_CONSENT,
-    CURSOR_INSTALL_NEEDS_HASH,
-    CURSOR_INSTALL_SHA256_ENV,
-    cursor_install_consent,
-    ensure_cursor_agent,
+    GROK_INSTALL_HASH_MISMATCH,
+    GROK_INSTALL_NEEDS_CONSENT,
+    GROK_INSTALL_NEEDS_HASH,
+    GROK_INSTALL_SHA256_ENV,
+    GROK_INSTALL_URL,
+    GROK_MANUAL_INSTALL,
+    GROK_VERSION_NOT_UNIFIED,
+    ensure_grok,
+    grok_install_consent,
     install_self_check,
     install_uploaded_copy,
 )
@@ -76,19 +74,18 @@ __all__ = [
     "main",
     "install_uploaded_copy",
     "install_self_check",
-    "ensure_cursor_agent",
-    "cursor_install_consent",
-    "CURSOR_AGENT_INSTALL_URL",
-    "CURSOR_AGENT_MANUAL_INSTALL",
-    "CURSOR_INSTALL_HASH_MISMATCH",
-    "CURSOR_INSTALL_NEEDS_CONSENT",
-    "CURSOR_INSTALL_NEEDS_HASH",
-    "CURSOR_INSTALL_SHA256_ENV",
+    "ensure_grok",
+    "grok_install_consent",
+    "GROK_INSTALL_URL",
+    "GROK_MANUAL_INSTALL",
+    "GROK_INSTALL_HASH_MISMATCH",
+    "GROK_INSTALL_NEEDS_CONSENT",
+    "GROK_INSTALL_NEEDS_HASH",
+    "GROK_INSTALL_SHA256_ENV",
+    "GROK_VERSION_NOT_UNIFIED",
     # Host config and attach.
     "attach_build_mcp",
-    "attach_custom_mcp",
     "enable_build_mcp",
-    "enable_mcp_server",
     "expose_writer_on_path",
     "grok_config_home",
     "mcp_launch_command",
@@ -96,7 +93,6 @@ __all__ = [
     "render_server_table",
     "repo_bot_share",
     "resolve_build_config",
-    "resolve_user_config",
     "write_bot_share",
     # Mac handoff helpers and their stable constants.
     "DELIVERABLE_SUFFIXES",

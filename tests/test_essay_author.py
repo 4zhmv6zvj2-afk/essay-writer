@@ -91,7 +91,7 @@ KEPT_BULLETS = (
     "- After a save, the next stage's card appears only when",
     "- Student chat keeps ordinary English",
     "- Research summary and full research drafts carry no card",
-    "- The host sheet and the `essay.pack.validate` description",
+    "- The host sheet and the ",
     '- The leftover free-alternative reply keeps "Nothing was fetched."',
     "- The spoken Basics pass stops calling a brief silent",
     "- An obvious cue fills a format or a question the brief left empty.",

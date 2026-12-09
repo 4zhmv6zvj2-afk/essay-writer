@@ -11,18 +11,12 @@ def test_fabricated_source_is_refused(workspace):
         "year": "1999",
         "doi": "10.0000/not-real",
     }
-    result = essay_research_summary(seq, TOPIC, "draft", [fake])
+    result = essay_research_summary(seq, TOPIC, "preview", [fake])
     assert result["ok"] is False
-    assert result["refused"] == "invent-forbid"
+    assert result["refused"] == "not-in-sources"
     assert result["stored"] is False
     research = (
-        workspace
-        / "Essay-writer"
-        / ESSAY
-        / "sequences"
-        / "1"
-        / ".drafts"
-        / "essay.research.summary"
+        workspace / "Essay-writer" / ESSAY / "versions" / "1" / ".drafts" / "essay.research.summary"
     )
     assert not research.exists()
 
@@ -36,14 +30,14 @@ def test_sample_study_is_not_a_source(workspace):
         "title": "Chokepoints and crude",
     }
     seq = open_sequence()
-    result = essay_research_summary(seq, TOPIC, "draft", [sample])
-    assert result["refused"] == "invent-forbid"
+    result = essay_research_summary(seq, TOPIC, "preview", [sample])
+    assert result["refused"] == "not-in-sources"
     assert result["stored"] is False
 
 
 def test_lookup_volume_pages_url_and_publisher_are_not_retyped(workspace):
     """Fields already marked lookup stay lookup. A new publisher is still invented."""
-    from essay_writer.invent import gather_source
+    from essay_writer.not_in_sources import gather_source
     from essay_writer.state import load_state, save_state
 
     write_upload(
@@ -108,13 +102,13 @@ def test_lookup_volume_pages_url_and_publisher_are_not_retyped(workspace):
     invented["publisher"] = "Invented Press"
     rejected, bad = gather_source(seq, invented, 0)
     assert rejected is None
-    assert bad[0]["code"] == "invent-forbid"
+    assert bad[0]["code"] == "not-in-sources"
     assert "publisher" in bad[0]["reason"]
 
 
 def test_lookup_container_issue_place_and_accessed_are_not_retyped(workspace):
     """A look-up fills a blank field. A different value is still invented."""
-    from essay_writer.invent import gather_source
+    from essay_writer.not_in_sources import gather_source
     from essay_writer.state import load_state, save_state
     from essay_writer.textutil import reference_line
 
@@ -178,7 +172,7 @@ def test_lookup_container_issue_place_and_accessed_are_not_retyped(workspace):
     invented["place"] = "Bristol"
     rejected, bad = gather_source(seq, invented, 0)
     assert rejected is None
-    assert bad[0]["code"] == "invent-forbid"
+    assert bad[0]["code"] == "not-in-sources"
     assert "place" in bad[0]["reason"]
 
 
@@ -187,14 +181,14 @@ def test_quote_must_be_in_the_file(workspace):
     seq = open_sequence()
     bad = source()
     bad["quote"] = "This sentence was not in the upload."
-    result = essay_research_summary(seq, TOPIC, "draft", [bad])
-    assert result["refused"] == "invent-forbid"
+    result = essay_research_summary(seq, TOPIC, "preview", [bad])
+    assert result["refused"] == "not-in-sources"
 
 
 def test_cross_essay_source_is_refused(workspace):
     write_upload(workspace, "MOD1011AA")
     seq = open_sequence()
-    result = essay_research_summary(seq, TOPIC, "draft", [source("MOD1011AA")])
+    result = essay_research_summary(seq, TOPIC, "preview", [source("MOD1011AA")])
     assert result["ok"] is False
     assert result["refused"] == "cross-essay"
 
@@ -215,7 +209,7 @@ def test_matched_crossref_sample_adds_doi(workspace, monkeypatch):
         "title": FIXTURE_TITLE,
         "quote": "Evidence line for the corridor.",
     }
-    draft = essay_research_summary(seq, TOPIC, "draft", [item])
+    draft = essay_research_summary(seq, TOPIC, "preview", [item])
     assert draft["ok"] is True
     assert draft["sources"][0]["doi"] == "10.5555/fixture-chokepoint"
     assert draft["resolvers_called"]

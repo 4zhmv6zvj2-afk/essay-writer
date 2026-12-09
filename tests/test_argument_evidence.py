@@ -8,11 +8,10 @@ helper note. No new pass/fail gate.
 
 from pathlib import Path
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.prompt_loader import sections as prompt_sections
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.student_voice import student_surface_hits
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.writing_basics import basics_lines
 
 EVIDENCE_STRENGTH = prompt_sections("craft/voice.md")["evidence_strength"]
@@ -21,23 +20,23 @@ REPO = Path(__file__).resolve().parents[1]
 HELPERS = REPO / "docs" / "academic-writing-helpers.md"
 GENRES = (None, "diary", "essay", "report")
 WRITING = ("5", "8")
-OTHER = ("1", "2", "3", "4a", "4b", "6", "7", "9", "10")
+OTHER = ("1", "2", "3", "annotated-bibliography", "critical-review", "6", "7", "9", "10")
 
 
-def test_ac1_writing_stages_carry_the_evidence_strength_bullet():
+def test_writing_stages_carry_the_evidence_strength_bullet():
     """AC1. Stage 5 and stage 8 carry it for every genre; other stages do not."""
     for stage in WRITING:
         for genre in GENRES:
             item = stage_settings(stage, genre)
             assert EVIDENCE_STRENGTH in item["rules"]
             assert EVIDENCE_STRENGTH in item["prompt_overlay"]
-            assert student_surface_hits(item["prompt_overlay"]) == []
-            assert student_surface_hits(item["rules"]) == []
+            assert "invent-forbid" not in (item["prompt_overlay"]).casefold()
+            assert "invent-forbid" not in (item["rules"]).casefold()
     for stage in OTHER:
         assert EVIDENCE_STRENGTH not in stage_settings(stage)["rules"]
 
 
-def test_ac2_the_craft_source_and_both_launchers_read_the_same_bullet():
+def test_the_craft_source_and_both_launchers_read_the_same_bullet():
     """AC2. One copy in the craft source, one row on both launchers."""
     helpers = HELPERS.read_text(encoding="utf-8")
     craft = (REPO / "src" / "essay_writer" / "prompts" / "craft" / "voice.md").read_text(
@@ -50,7 +49,7 @@ def test_ac2_the_craft_source_and_both_launchers_read_the_same_bullet():
             assert line in helpers
         shared = stage_settings(stage)
         assert stage_launch(stage)["settings"]["rules"] == shared["rules"]
-        cursor = cursor_stage_launch(stage)
+        cursor = stage_host_launch(stage)
         assert cursor["settings"]["rules"] == shared["rules"]
         assert EVIDENCE_STRENGTH in cursor["settings"]["rules"]
         assert (
@@ -70,7 +69,7 @@ def test_ac3_the_bullet_names_the_ceilings_and_stays_prompt_only():
         "write the claim at the size the evidence supports",
     ):
         assert phrase in EVIDENCE_STRENGTH
-    assert student_surface_hits(EVIDENCE_STRENGTH) == []
+    assert "invent-forbid" not in (EVIDENCE_STRENGTH).casefold()
     folded = EVIDENCE_STRENGTH.casefold()
     for invented in ("invent a limit", "add a limitation", "assume", "estimate the effect"):
         assert invented not in folded

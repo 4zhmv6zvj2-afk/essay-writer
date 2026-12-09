@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -36,6 +37,10 @@ JSON_BYTES = 1024 * 1024
 FEED_BYTES = 2 * 1024 * 1024
 ARCHIVE_BYTES = 32 * 1024 * 1024
 PIP_TIMEOUT = 600
+COSIGN_TIMEOUT = 120
+SIGSTORE_BUNDLE_NAME = "SHA256SUMS.sigstore.json"
+CERTIFICATE_IDENTITY = f"https://github.com/{REPO}/.github/workflows/release.yml@refs/heads/main"
+CERTIFICATE_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
 _VERSION = re.compile(r"^v?(\d+(?:\.\d+)*)$")
 _PLAIN_VERSION = re.compile(r"^v?(\d+\.\d+\.\d+)$")
 _ASSET_HOSTS = frozenset(
@@ -179,6 +184,7 @@ def _release_from_tag(latest: str) -> dict[str, Any]:
         "assets": [
             {"name": _archive_name(latest), "url": f"{base}/{_archive_name(latest)}"},
             {"name": "SHA256SUMS", "url": f"{base}/SHA256SUMS"},
+            {"name": SIGSTORE_BUNDLE_NAME, "url": f"{base}/{SIGSTORE_BUNDLE_NAME}"},
         ],
     }
 
@@ -442,11 +448,45 @@ def _health_report() -> dict[str, Any]:
     return payload
 
 
+def _verify_cosign_bundle(artifact: Path, bundle: Path) -> None:
+    """Verify artifact against its Sigstore bundle using the pinned release workflow identity."""
+    cosign = shutil.which("cosign")
+    if not cosign:
+        raise UpdateError("cosign is not on PATH; install cosign or omit --verify-signature")
+    try:
+        completed = subprocess.run(
+            [
+                cosign,
+                "verify-blob",
+                "--bundle",
+                str(bundle),
+                "--certificate-identity",
+                CERTIFICATE_IDENTITY,
+                "--certificate-oidc-issuer",
+                CERTIFICATE_OIDC_ISSUER,
+                str(artifact),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=COSIGN_TIMEOUT,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise UpdateError(f"cosign signature verification did not finish: {exc}") from None
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "").strip()[-400:]
+        if detail:
+            raise UpdateError(f"cosign did not verify {artifact.name}: {detail}")
+        raise UpdateError(f"cosign did not verify {artifact.name}")
+
+
 def apply_update(
     force: bool = False,
     *,
+    verify_signature: bool = False,
     fetcher: Callable[[str], dict[str, Any]] | None = None,
     downloader: Callable[[str, Path], None] | None = None,
+    signature_verifier: Callable[[Path, Path], None] | None = None,
     pip_runner: Callable[[list[str], Path], dict[str, Any]] | None = None,
     health_runner: Callable[[], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -488,7 +528,17 @@ def apply_update(
             "reason": f"the release has no {wanted} or SHA256SUMS asset",
             "url": check["url"],
         }
+    if verify_signature and SIGSTORE_BUNDLE_NAME not in assets:
+        return {
+            "ok": False,
+            "updated": False,
+            "current": current,
+            "latest": latest,
+            "reason": f"the release has no {SIGSTORE_BUNDLE_NAME} asset",
+            "url": check["url"],
+        }
     download = downloader or _download
+    verify_sig = signature_verifier or _verify_cosign_bundle
     run_pip = pip_runner or _pip
     run_health = health_runner or _health_report
     with tempfile.TemporaryDirectory(prefix="essay-writer-update-") as temporary:
@@ -498,6 +548,10 @@ def apply_update(
         try:
             download(assets[wanted], archive)
             download(assets["SHA256SUMS"], sums)
+            if verify_signature:
+                bundle_path = folder / SIGSTORE_BUNDLE_NAME
+                download(assets[SIGSTORE_BUNDLE_NAME], bundle_path)
+                verify_sig(sums, bundle_path)
             expected = _sum_for(sums.read_text(encoding="utf-8"), wanted)
         except (UpdateError, OSError, UnicodeDecodeError) as exc:
             return {
@@ -626,6 +680,7 @@ def apply_update(
         "updated": True,
         "from": current,
         "to": latest,
+        "signature_verified": verify_signature,
         "pip": steps,
         "health": health,
         "restart_required": True,

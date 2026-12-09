@@ -32,19 +32,19 @@ def _student_word(seq: str) -> None:
     path = work_dir(seq) / "output" / f"{seq}.docx"
     path.parent.mkdir(parents=True, exist_ok=True)
     document = Document()
-    document.add_paragraph(CONSTITUTION + " (Smith, 2020).")
+    document.add_paragraph(CONSTITUTION + " [@S1].")
     document.add_paragraph("Student copy of the finished draft.")
     document.save(str(path))
 
 
 def _pass_review(seq: str) -> None:
-    draft = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
+    draft = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
     assert draft["ok"] is True, draft
-    stored = essay_review(seq, "9", "PASS", "confirm", constitution=CONSTITUTION)
+    stored = essay_review(seq, "9", "PASS", "save", constitution=CONSTITUTION)
     assert stored["stored"] is True, stored
 
 
-def test_ac1_configured_handoff_names_the_essay_bot_folder(workspace, monkeypatch, tmp_path):
+def test_configured_handoff_names_the_essay_bot_folder(workspace, monkeypatch, tmp_path):
     """AC1. The sequence folder keeps a findings copy. The chat names the project file."""
     handoff = tmp_path / "Documents" / "Essay Bot"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(handoff))
@@ -73,7 +73,7 @@ def test_ac1_configured_handoff_names_the_essay_bot_folder(workspace, monkeypatc
     assert findings_place(seq) != f"Documents/{ESSAY}/{ESSAY}-findings.docx"
 
 
-def test_ac2_fallback_uses_project_10_when_no_handoff(workspace, monkeypatch, tmp_path):
+def test_fallback_uses_project_10_when_no_handoff(workspace, monkeypatch, tmp_path):
     """AC2. With no Mac handoff, Documents/<project>-10/ is the folder the tool returns."""
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     monkeypatch.setattr("essay_writer.first_run_mac.mac_deliverables_dir", lambda **_kwargs: None)

@@ -5,7 +5,12 @@ from __future__ import annotations
 import json
 
 from docx import Document
-from helpers import open_sequence
+from helpers import (
+    add_page_number_footer,
+    open_sequence,
+    plant_review_word_hash,
+    plant_reviewed_word,
+)
 
 from essay_writer.diary import top_column_quote
 from essay_writer.late_chain import write_stage10
@@ -85,6 +90,7 @@ def test_word_count_outside_the_brief_band_is_not_written(workspace):
 
     saved["word_count_acknowledged"] = True
     _save(seq, saved)
+    plant_reviewed_word(seq, saved)
     allowed = write_stage10(seq)
     assert allowed["sequence_written"] is True, allowed
     assert source.is_file()
@@ -94,7 +100,7 @@ def test_word_count_outside_the_brief_band_is_not_written(workspace):
 
 
 def test_withheld_cite_leaves_the_body_and_the_reference_list(workspace):
-    """A cite the gate already withheld is not printed in Word."""
+    """A cite the gate already withheld leaves the reference list while section prose stays untouched."""
     _brief(
         "Genre: report\n"
         "Assignment title: Individual report\n"
@@ -132,6 +138,7 @@ def test_withheld_cite_leaves_the_body_and_the_reference_list(workspace):
         "sources": [
             {
                 "id": "src-smith",
+                "short_id": "S1",
                 "origin": "upload",
                 "locator": f"uploads/{MODULE}/smith.md",
                 "author": "Smith, J.",
@@ -141,6 +148,7 @@ def test_withheld_cite_leaves_the_body_and_the_reference_list(workspace):
             },
             {
                 "id": "src-jones",
+                "short_id": "S2",
                 "origin": "upload",
                 "locator": f"uploads/{MODULE}/jones.md",
                 "author": "Jones, A.",
@@ -150,13 +158,19 @@ def test_withheld_cite_leaves_the_body_and_the_reference_list(workspace):
             },
         ],
     }
+    _prose_prepared, prose_report = word_manifest(seq, pack)
+    assert any("Smith" in line for line in prose_report["references"])
+
+    record.write_text(
+        json.dumps({"ok": [], "rejected": [], "withheld": ["s1"]}) + "\n",
+        encoding="utf-8",
+    )
     _prepared, report = word_manifest(seq, pack)
-    assert "Smith, 2020" not in " ".join(section["body"] for section in report["sections"])
+    assert "(Smith, 2020)" in " ".join(section["body"] for section in report["sections"])
     assert all("Smith" not in line for line in report["references"])
     path = work_dir(seq) / "output" / f"{seq}.docx"
     write_docx(seq, _prepared, report, path)
     body = "\n".join(_paragraphs(path))
-    assert "(Smith, 2020)" not in body
     assert "Smith, J. (2020)" not in body
     assert "(Jones, 2021)" in body
     refs = _references(path)
@@ -200,17 +214,25 @@ def test_recovery_keeps_file_lines_and_does_not_invent(workspace):
     document.add_paragraph(BERRY_LINE)
     table = document.add_table(rows=1, cols=1)
     table.cell(0, 0).text = ALDEN_LINE
+    add_page_number_footer(document)
     document.save(str(source))
     before = source.read_bytes()
+    plant_review_word_hash(seq, source)
 
     final = write_stage10(seq)
     assert final["sequence_written"] is True, final
-    refs = _references(source)
+    final_docx = (
+        work_dir(seq) / "output" / f"{module_code(seq)}-10" / f"{module_code(seq)}-final.docx"
+    )
+    from essay_writer.late_chain import _reference_lines_from_docx
+
+    refs = _reference_lines_from_docx(Document(str(final_docx)))
     joined = "\n".join(refs)
     assert BERRY_LINE in joined
     assert ALDEN_LINE in joined
     assert "Smith" not in joined
-    assert source.read_bytes() != before
+    assert source.read_bytes() == before
+    assert final_docx.read_bytes() == before
 
 
 def test_blank_registration_does_not_record_the_final(workspace):
@@ -263,6 +285,7 @@ def test_unmounted_documents_is_not_created(workspace):
         "sections": [{"heading": "Notes", "body": "The corridor depends on a narrow strait."}],
     }
     _save(seq, pack)
+    plant_reviewed_word(seq, pack)
     missing = workspace / "Documents"
     result = write_stage10(seq, documents=missing)
     assert result["copied"] is False
@@ -290,6 +313,7 @@ def test_confirm_retry_keeps_the_unmounted_reason(workspace):
         "sections": [{"heading": "Notes", "body": "The corridor depends on a narrow strait."}],
     }
     _save(seq, pack)
+    plant_reviewed_word(seq, pack)
     missing = workspace / "Documents"
     built = write_stage10(seq, documents=missing)
     assert built.get("reason") == "mac-not-mounted"
@@ -298,13 +322,12 @@ def test_confirm_retry_keeps_the_unmounted_reason(workspace):
     assert again.get("reused") is True
     assert again.get("reason") == "mac-not-mounted"
     from essay_writer.late_chain import finish_stage_reply
-    from essay_writer.stage_next import STAGE10_UNMOUNTED
+    from essay_writer.next_step import STAGE10_UNMOUNTED
 
     finished = finish_stage_reply(
         {"ok": True, "stored": True, "final_word": dict(again)},
         seq,
         "10",
-        armed=True,
     )
     spoken = str(finished.get("next") or "")
     assert spoken.startswith(STAGE10_UNMOUNTED)
@@ -341,7 +364,7 @@ def test_rewritten_sequence_file_refreshes_the_final(workspace):
         "sections": [{"heading": "Notes", "body": "The corridor depends on a narrow strait."}],
     }
     _save(seq, pack)
-    source = work_dir(seq) / "output" / f"{seq}.docx"
+    source = plant_reviewed_word(seq, pack)
     final = work_dir(seq) / "output" / f"{MODULE}-10" / f"{MODULE}-final.docx"
     final.parent.mkdir(parents=True, exist_ok=True)
     stale = Document()
@@ -373,7 +396,7 @@ def test_empty_footer_does_not_record_the_sequence_final(workspace, monkeypatch)
         "sections": [{"heading": "Notes", "body": "The corridor depends on a narrow strait."}],
     }
     _save(seq, pack)
-    source = work_dir(seq) / "output" / f"{seq}.docx"
+    source = plant_reviewed_word(seq, pack)
     final = work_dir(seq) / "output" / f"{MODULE}-10" / f"{MODULE}-final.docx"
     source.parent.mkdir(parents=True, exist_ok=True)
     planted = Document()

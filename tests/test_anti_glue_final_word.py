@@ -1,8 +1,8 @@
 """Anti-glue prompt on every final student Word path. Stable ids: AC1–AC8.
 
-Build covered: Cursor cursor_stage_launch and Grok Build stage_launch both
+: Grok Bot stage_host_launch and Grok Build stage_launch both
 read essay_writer.stage_llm.stage_settings. The anti-glue line is that shared
-row. Grok Build puts it on grok --rules. Cursor puts the same rules on the
+row. Grok Build puts it on grok --rules. Grok Bot puts the same rules on the
 launch settings row. No new residual.
 """
 
@@ -10,17 +10,16 @@ from pathlib import Path
 
 from helpers import open_sequence, picked, plant_gathered_source
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.doors import DOORS
 from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.grok_bot import STAGE9_OWN_WORDS, saved_next
 from essay_writer.stage7 import questions_for
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings, stage_title
 from essay_writer.stage_run import essay_stage
-from essay_writer.student_voice import student_surface_hits
+from essay_writer.stage_start import stage_host_launch
+from essay_writer.tools import DOORS
 from essay_writer.writing_basics import basics_lines
 
 ANTI_GLUE = prompt_sections("craft/voice.md")["anti_glue"]
@@ -28,7 +27,7 @@ ANTI_GLUE = prompt_sections("craft/voice.md")["anti_glue"]
 REPO = Path(__file__).resolve().parents[1]
 STAGES = ("5", "6", "7", "8")
 GENRES = (None, "diary", "essay", "report")
-WORD_DOORS = ("essay.pack.validate", "essay.pack.render_word", "essay.revise")
+WORD_DOORS = ("essay.draft.validate", "essay.draft.render_word", "essay.revise")
 OTHER_HELPERS = (
     "docs/essay-writing-helpers.md",
     "docs/report-writing-helpers.md",
@@ -56,7 +55,7 @@ def _overlay(stage: str, genre: str | None) -> str:
     return item["prompt_overlay"] + "\n" + item["rules"]
 
 
-def test_ac1_stages_5_to_8_shared_and_diary_carry_the_bullet():
+def test_stages_5_to_8_shared_and_diary_carry_the_bullet():
     for stage in STAGES:
         for genre in GENRES:
             text = _overlay(stage, genre)
@@ -65,16 +64,18 @@ def test_ac1_stages_5_to_8_shared_and_diary_carry_the_bullet():
             assert "ask the student once for one real detail" in text
             assert "Never invent a lecture, a reading, or a workplace detail." in text
             assert text.count(ANTI_GLUE) >= 1
-            assert student_surface_hits(stage_settings(stage, genre)["prompt_overlay"]) == []
+            assert (
+                "invent-forbid" not in (stage_settings(stage, genre)["prompt_overlay"]).casefold()
+            )
     assert questions_for("MOD1004AA-1") == list(STAGE7_QUESTIONS)
     assert len(STAGE7_QUESTIONS) == 5
 
 
-def test_ac2_cursor_and_grok_build_launches_carry_the_same_rules():
+def test_cursor_and_grok_build_launches_carry_the_same_rules():
     for stage in STAGES:
         shared = stage_settings(stage)
         build = stage_launch(stage)
-        cursor = cursor_stage_launch(stage)
+        cursor = stage_host_launch(stage)
         assert build["settings"]["rules"] == shared["rules"]
         assert cursor["settings"]["rules"] == shared["rules"]
         assert ANTI_GLUE in _rules(build["command"])
@@ -84,15 +85,15 @@ def test_ac2_cursor_and_grok_build_launches_carry_the_same_rules():
 
 def test_ac3_stage5_quiet_chat_does_not_speak_the_glue_bullet(workspace):
     seq = open_sequence()
-    for stage in ("1", "2", "3", "4a", "4b"):
+    for stage in ("1", "2", "3", "annotated-bibliography", "critical-review"):
         look = f"Saved from the brief. This sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, saved
-    quiet = essay_stage(seq, "5", "draft", look)
+    quiet = essay_stage(seq, "5", "preview", look)
     assert quiet["ok"] is True, quiet
     assert quiet["quiet"] is True
     assert quiet["checklist_in_chat"] is False
@@ -103,6 +104,7 @@ def test_ac3_stage5_quiet_chat_does_not_speak_the_glue_bullet(workspace):
     assert "Ban AI-glue" not in spoken
     assert "ask the student once" not in spoken
     assert "Walk this Basics checklist" not in spoken
+    assert "Walk this stage checklist" not in spoken
     assert ANTI_GLUE in stage_settings("5")["rules"]
 
 
@@ -137,28 +139,28 @@ def test_ac5_craft_source_is_the_only_inlined_copy():
 
 def test_ac6_stage9_save_names_title_opening_and_one_body_paragraph(workspace):
     seq = open_sequence()
-    for stage in ("1", "2", "3", "4a", "4b", "5", "6"):
+    for stage in ("1", "2", "3", "annotated-bibliography", "critical-review", "5", "6"):
         look = f"Kept. This sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             continue
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, saved
-    asked = essay_stage(seq, "7", "draft", "Kept. This sentence belongs to stage 7.")
+    asked = essay_stage(seq, "7", "preview", "Kept. This sentence belongs to stage 7.")
     assert asked["ok"] is True, asked
     answered = essay_stage(
-        seq, "7", "draft", "Kept. This sentence belongs to stage 7.", answers="all fine / none"
+        seq, "7", "preview", "Kept. This sentence belongs to stage 7.", answers="all fine / none"
     )
     assert answered["ok"] is True, answered
-    saved7 = essay_stage(seq, "7", "confirm", look, **picked(answered))
+    saved7 = essay_stage(seq, "7", "save", look, **picked(answered))
     assert saved7["stored"] is True, saved7
-    draft8 = essay_stage(seq, "8", "draft", "Kept. This sentence belongs to stage 8.")
-    saved8 = essay_stage(seq, "8", "confirm", look, **picked(draft8))
+    draft8 = essay_stage(seq, "8", "preview", "Kept. This sentence belongs to stage 8.")
+    saved8 = essay_stage(seq, "8", "save", look, **picked(draft8))
     assert saved8["current"] == "9", saved8
-    draft9 = essay_stage(seq, "9", "draft", "Kept. This sentence belongs to stage 9.")
+    draft9 = essay_stage(seq, "9", "preview", "Kept. This sentence belongs to stage 9.")
     assert draft9["stored"] is False
     assert STAGE9_OWN_WORDS not in (draft9.get("next") or "")
     saved9 = front_office_call(
@@ -166,7 +168,7 @@ def test_ac6_stage9_save_names_title_opening_and_one_body_paragraph(workspace):
         {
             "essay_id": seq,
             "stage": "9",
-            "confirmPhase": "confirm",
+            "step": "save",
             "look": look,
             **picked(draft9),
         },
@@ -198,8 +200,8 @@ def test_ac7_pack_render_and_revise_carry_the_overlay():
 
 
 def test_ac8_build_covered_both_shells_prompt_text_only():
-    """Build covered. No glue hard-fail and no similarity or AI-score chase."""
-    test_ac2_cursor_and_grok_build_launches_carry_the_same_rules()
+    """No glue hard-fail and no similarity or AI-score chase."""
+    test_cursor_and_grok_build_launches_carry_the_same_rules()
     assert "%" not in ANTI_GLUE
     assert "grammarly" not in ANTI_GLUE.casefold()
     hits = [

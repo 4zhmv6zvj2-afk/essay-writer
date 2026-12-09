@@ -39,7 +39,7 @@ A synthetic report rubric uses five criteria and a shared referencing row. Refer
 
 A synthetic draft appends a citation to a general sentence. The source may be real, but the sentence does not use its specific claim.
 
-**Product rule:** invent-forbid. A cite lands only when the gathered text supports the student's own sentence: the same idea, not the shared topic. Do not invent authors, titles, years, quotations, pages, DOIs, or journal names. A reference-list line is not proof that the paper was read. A cite the student rejected stays out.
+**Product rule:** no invented sources (`not-in-sources`). A cite lands only when the gathered text supports the student's own sentence: the same idea, not the shared topic. Do not invent authors, titles, years, quotations, pages, DOIs, or journal names. A reference-list line is not proof that the paper was read. A cite the student rejected stays out.
 
 ## Pattern 4 — word count belongs to the brief
 
@@ -47,15 +47,15 @@ One synthetic brief counts 3,000 words ±10% and excludes in-text Harvard refere
 
 **Product rule:** the band, the exclusions, and the section budgets come from the brief for that essay id. A count outside the band blocks Word unless a person acknowledges it. A section budget is a note, not a block.
 
-## Pattern 5 — Harvard comes from the handbook, not memory
+## Pattern 5 — Harvard comes from the referencing guide, not memory
 
-Both synthetic briefs require Harvard. The product uses the checked handbook shape in `docs/referencing-harvard.md`. Missing pages, DOIs, volumes, access dates, and journal titles stay blank.
+Both synthetic briefs require Harvard. The product uses the checked referencing guide shape in `docs/referencing-harvard.md`. Missing pages, DOIs, volumes, access dates, and journal titles stay blank.
 
-**Product rule:** do not fill a blank from memory. A free look-up may fill a blank bibliographic field on a source already gathered when the match rules pass; it may not invent a paper. A local handbook export replaces the generic shape when one is present.
+**Product rule:** do not fill a blank from memory. A free look-up may fill a blank bibliographic field on a source already gathered when the match rules pass; it may not invent a paper. A local referencing guide export replaces the generic shape when one is present.
 
 ## Pattern 6 — Word shape is shared, with brief overrides
 
-The synthetic examples share a cover shape: module code and counted words, and programme rows only when the brief asks. A real stored title is the first line. The conclusion stays on the pack, not on the cover. Body text is Arial 12, 1.5 line spacing, justified, with a page number where the brief says. Figures and tables are numbered, mentioned in the text, titled, and sourced. The reference list follows the body; appendices follow that.
+The synthetic examples share a cover shape: module code and word count, and programme rows only when the brief asks. A real stored title is the first line. The conclusion stays on the pack, not on the cover. Body text is Arial 12, 1.5 line spacing, justified, with a page number where the brief says. Figures and tables are numbered, mentioned in the text, titled, and sourced. The reference list follows the body; appendices follow that.
 
 **Product rule:** the brief overrides the shared shape. No student name unless the brief requires one. The student owns what they submit and must follow their school's rules.
 
@@ -86,6 +86,6 @@ The product checks that this note exercises:
 - word rules (`validate`)
 - Harvard stage 9 shape (`docs/referencing-harvard.md`)
 - Word shape and cover rules
-- invent-forbid
+- `not-in-sources`
 
 This note is a teaching aid, not a second product backlog and not a marking service. The brief in front of the run is the requirement.

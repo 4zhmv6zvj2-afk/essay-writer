@@ -53,7 +53,7 @@ def abstract_lookup_fields(essay_id: str, locator: str) -> dict[str, str]:
     if not isinstance(locator, str) or not locator.strip():
         return {}
     wanted = locator.strip().replace("\\", "/")
-    path = work_dir(essay_id) / "dig-card.json"
+    path = work_dir(essay_id) / "search-results.json"
     if not path.is_file():
         return {}
     try:

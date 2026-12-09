@@ -25,22 +25,21 @@ from helpers import (
 )
 
 import essay_writer.shells as shells
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.dig import (
+from essay_writer.late_chain import FIRST_DRAFT_READY
+from essay_writer.not_in_sources import gather_source
+from essay_writer.paths import essay_dir, module_code, work_dir
+from essay_writer.research import essay_research_summary
+from essay_writer.search import (
     _provided_details,
     _save_lookup_abstracts,
     essay_dig,
 )
-from essay_writer.invent import gather_source
-from essay_writer.late_chain import FIRST_DRAFT_READY
-from essay_writer.paths import essay_dir, module_code, work_dir
-from essay_writer.research import essay_research_summary
-from essay_writer.shells import cursor_shell
 from essay_writer.specialists import researcher
-from essay_writer.stage_note import _note_look
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
-from essay_writer.textutil import count_words, word_band_from_brief_text
+from essay_writer.stage_start import stage_host_launch
+from essay_writer.textutil import word_band_from_brief_text
 
 REPO = Path(__file__).resolve().parents[1]
 FIXTURE = REPO / "tests" / "fixtures" / "lookup-abstract-paywall-v1.json"
@@ -139,17 +138,19 @@ def _install_lookup(monkeypatch) -> None:
     def paywall(url):
         return 402, "text/html", b"<html><body>paywall</body></html>"
 
-    monkeypatch.setattr("essay_writer.dig._get_json", fake)
+    monkeypatch.setattr("essay_writer.search._get_json", fake)
     monkeypatch.setattr("essay_writer.downloads.fetch_url", paywall)
 
 
 def _confirm(seq: str, door, monkeypatch) -> dict:
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     store_confirmed_question(seq, "corridor capacity")
-    draft = door(seq, "corridor capacity", "draft")
+    draft = door(seq, "corridor capacity", "preview")
     assert draft["ok"] is True, draft
     assert draft["wrote"] is False
-    saved = door(seq, "corridor capacity", "confirm", cardDigest=card_digest_for(seq, "essay.dig"))
+    saved = door(
+        seq, "corridor capacity", "save", previewFingerprint=card_digest_for(seq, "essay.search")
+    )
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
     return saved
@@ -177,14 +178,14 @@ def _shared_office():
 def _research(seq: str, locator: str, ident: str, monkeypatch) -> dict:
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "off")
     raw = {"id": ident, "origin": "upload", "locator": locator}
-    draft = essay_research_summary(seq, TOPIC, "draft", [raw])
+    draft = essay_research_summary(seq, TOPIC, "preview", [raw])
     assert draft["ok"] is True, draft
     saved = essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [raw],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert saved["ok"] is True, saved
     assert saved["stored"] is True, saved
@@ -196,17 +197,17 @@ def _walk(seq: str, stop: str) -> None:
 
     for stage in STAGE_ORDER:
         look = f"Saved from the brief. This sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
         if stage == "5":
             return
         saved = essay_stage(
             seq,
             stage,
-            "confirm",
+            "save",
             look,
-            cardAction="confirm",
-            cardDigest=draft.get("digest"),
+            cardAction="save",
+            previewFingerprint=draft.get("digest"),
         )
         assert saved["stored"] is True, saved
         if stage == stop:
@@ -262,7 +263,7 @@ def test_lookup_details_stay_on_the_saved_abstract(workspace, monkeypatch):
     assert hopper["title"] == "Consensus paper kept from the look-up"
     hopper_text = (workspace / hopper["locator"]).read_text(encoding="utf-8")
     assert hopper_text.startswith("Grace Hopper (2021)\n\n")
-    card = json.loads((work_dir(seq) / "dig-card.json").read_text(encoding="utf-8"))
+    card = json.loads((work_dir(seq) / "search-results.json").read_text(encoding="utf-8"))
     stored = _by_doi(card["abstract_files"])[KEPT_DOI]
     assert stored["author"] == KEPT_AUTHOR
     assert stored["year"] == KEPT_YEAR
@@ -334,7 +335,7 @@ def test_a_missing_lookup_field_stays_blank(workspace, monkeypatch):
     )
     assert invented is None
     assert issues
-    assert all(item["code"] == "invent-forbid" for item in issues)
+    assert all(item["code"] == "not-in-sources" for item in issues)
     kept, clean = gather_source(
         seq,
         {"id": "src-blank", "origin": "upload", "locator": title_only["locator"]},
@@ -369,15 +370,51 @@ def test_a_later_first_draft_uses_the_kept_name_and_year(workspace, monkeypatch)
     assert source["year"] == KEPT_YEAR
     assert source["title"] == KEPT_TITLE
     assert source["doi"] == KEPT_DOI
-    _walk(seq, "4b")
-    draft = essay_stage(seq, "5", "draft", OPENER)
+    _walk(seq, "critical-review")
+    refused_opener = essay_stage(seq, "5", "preview", OPENER)
+    assert refused_opener["ok"] is False, refused_opener
+    assert refused_opener["stored"] is False
+    assert refused_opener["advanced"] is False
+    assert refused_opener["refused"] == "word-band"
+    assert refused_opener["counted"] == 11
+    assert "not the finished first draft" in refused_opener["reason"]
+    assert FIRST_DRAFT_READY not in str(refused_opener.get("next") or "")
+    assert _note_look(seq, "5") in (None, "")
+    assert f"({KEPT_AUTHOR}, {KEPT_YEAR})" not in str(refused_opener)
+
+    from essay_writer.saved_sources import load_citation_list
+    from essay_writer.specialists.writer import exact_draft_word_count
+    from essay_writer.state import load_state
+
+    kept_entry = load_citation_list(seq)["entries"][0]
+    short_id = kept_entry["short_id"]
+    assert short_id
+    assert kept_entry["author"] == KEPT_AUTHOR
+    assert kept_entry["year"] == KEPT_YEAR
+
+    student_draft = (
+        f"{OPENER} "
+        "Narrow maritime straits concentrate crude shipments along single channels where weather, "
+        "congestion, or port delays quickly reduce effective fleet capacity and raise voyage "
+        "costs across downstream refineries. When insurers reprice transit risk during a short "
+        "disruption, charterers divert vessels around longer routes, tightening regional supply "
+        "and extending delivery schedules across connected markets. Empirical shipping records "
+        f"confirm that capacity bottlenecks transmit price pressure rapidly [@{short_id}]."
+    )
+    draft = essay_stage(seq, "5", "preview", student_draft)
     assert draft["ok"] is True, draft
     assert draft["stored"] is True, draft
     note = _note_look(seq, "5") or ""
-    counted = count_words(note, exclude_citations=False)
+    assert note == student_draft
+    counted = exact_draft_word_count(seq, note)
     assert 60 <= counted <= 120, counted
-    assert f"({KEPT_AUTHOR}, {KEPT_YEAR})" in note
     assert draft.get("counted_words") == counted
+    kept_entry_after = load_citation_list(seq)["entries"][0]
+    assert kept_entry_after["author"] == KEPT_AUTHOR
+    assert kept_entry_after["year"] == KEPT_YEAR
+    kept_research_after = load_state(seq)["research"]["summary"]["sources"][0]
+    assert kept_research_after["author"] == KEPT_AUTHOR
+    assert kept_research_after["year"] == KEPT_YEAR
     write_proof(
         "abstract-first-draft-count.txt",
         f"counted: {counted}\nminimum: 60\nmaximum: 120\nstored: true\n",
@@ -391,8 +428,8 @@ def test_a_later_first_draft_uses_the_kept_name_and_year(workspace, monkeypatch)
     blank = short_research["sources"][0]
     assert "author" not in blank
     assert "year" not in blank
-    _walk(short, "4b")
-    refused = essay_stage(short, "5", "draft", OPENER)
+    _walk(short, "critical-review")
+    refused = essay_stage(short, "5", "preview", OPENER)
     assert refused["ok"] is False, refused
     assert refused["stored"] is False
     assert refused["advanced"] is False
@@ -411,19 +448,20 @@ def test_a_later_first_draft_uses_the_kept_name_and_year(workspace, monkeypatch)
 
 
 def test_both_shells_keep_lookup_details_or_leave_them_blank(workspace, monkeypatch):
-    """AC-meta-4. Build covered. Cursor and Grok Build use the same keep rule.
+    """AC-meta-4. Grok Bot and Grok Build use the same keep rule.
 
     Both doors call the one look-up save. A provided field is kept. A missing
     field stays blank.
     """
-    assert cursor_shell()["handlers"]["essay.dig"] is essay_dig
-    assert _shared_office()["handlers"]["essay.dig"] is essay_dig
+    assert _shared_office()["handlers"]["essay.search"] is essay_dig
     assert researcher.essay_dig is essay_dig
-    assert stage_launch("5")["settings"]["rules"] == cursor_stage_launch("5")["settings"]["rules"]
+    assert stage_launch("5")["settings"]["rules"] == stage_host_launch("5")["settings"]["rules"]
     office = Path(researcher.__file__).read_text(encoding="utf-8")
     assert "There is not a second dig." in office
     _install_lookup(monkeypatch)
-    via_cursor = _confirm(open_sequence(), cursor_shell()["handlers"]["essay.dig"], monkeypatch)
+    via_cursor = _confirm(
+        open_sequence(), _shared_office()["handlers"]["essay.search"], monkeypatch
+    )
     via_build = _confirm(open_sequence(), researcher.essay_dig, monkeypatch)
     for saved in (via_cursor, via_build):
         rows = saved["abstract_files"]
@@ -444,7 +482,7 @@ def test_public_wording_on_the_added_save_text():
 
     The scan uses opaque ids. A match reports the id, not the hashed phrase.
     """
-    from essay_writer.dig import (
+    from essay_writer.search import (
         _abstract_text,
         _printed_name_year,
         _save_lookup_abstracts,

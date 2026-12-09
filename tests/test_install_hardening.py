@@ -1,6 +1,6 @@
 """Install hardening: consent only authorises the download, not execution.
 
-The reviewed behavior piped the downloaded Cursor install script straight into
+The reviewed behavior piped the downloaded installer script straight into
 bash from setup with no consent. These tests pin the replacement: no consent
 changes nothing, consent downloads and reports SHA-256 without running, and
 execution needs a matching expected SHA-256 with a fixed argv. The same file
@@ -20,31 +20,32 @@ import pytest
 
 from essay_writer import first_run, first_run_cli, first_run_install
 from essay_writer.first_run import (
-    CURSOR_AGENT_INSTALL_URL,
-    CURSOR_AGENT_MANUAL_INSTALL,
-    CURSOR_INSTALL_HASH_MISMATCH,
-    CURSOR_INSTALL_NEEDS_CONSENT,
-    CURSOR_INSTALL_NEEDS_HASH,
-    CURSOR_INSTALL_SHA256_ENV,
-    cursor_install_consent,
-    ensure_cursor_agent,
+    GROK_INSTALL_HASH_MISMATCH,
+    GROK_INSTALL_NEEDS_CONSENT,
+    GROK_INSTALL_NEEDS_HASH,
+    GROK_INSTALL_SHA256_ENV,
+    GROK_INSTALL_URL,
+    GROK_MANUAL_INSTALL,
+    GROK_VERSION_NOT_UNIFIED,
+    ensure_grok,
+    grok_install_consent,
     package_root,
 )
 from essay_writer.server import first_run_request
 
-INSTALLER_PAYLOAD = b"#!/bin/sh\necho fake-cursor-install\n"
+INSTALLER_PAYLOAD = b"#!/bin/sh\necho fake-grok-install\n"
 INSTALLER_SHA = hashlib.sha256(INSTALLER_PAYLOAD).hexdigest()
 
 CURL = "/usr/bin/curl"
 BASH = "/usr/bin/bash"
 
 
-def _missing_agent(monkeypatch) -> None:
-    """No agent on disk and not the Mac, so the consent branch is reachable."""
+def _missing_grok(monkeypatch) -> None:
+    """No grok on disk and not the Mac, so the consent branch is reachable."""
     monkeypatch.setattr("essay_writer.first_run_mac._on_mac", lambda: False)
-    monkeypatch.setattr("essay_writer.setup.cursor_cli_binary", lambda: None)
-    monkeypatch.delenv("ESSAY_WRITER_ALLOW_CURSOR_INSTALL", raising=False)
-    monkeypatch.delenv(CURSOR_INSTALL_SHA256_ENV, raising=False)
+    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: None)
+    monkeypatch.delenv("ESSAY_WRITER_ALLOW_GROK_INSTALL", raising=False)
+    monkeypatch.delenv(GROK_INSTALL_SHA256_ENV, raising=False)
 
 
 def _fixed_which(monkeypatch) -> None:
@@ -62,7 +63,7 @@ def _downloader(monkeypatch, state: dict, ran: list[dict]) -> None:
         if Path(str(argv[0])).name == "curl":
             Path(str(argv[argv.index("-o") + 1])).write_bytes(INSTALLER_PAYLOAD)
         else:
-            state["binary"] = "/opt/cursor-agent"
+            state["binary"] = "/opt/grok"
 
         class Completed:
             returncode = 0
@@ -74,14 +75,16 @@ def _downloader(monkeypatch, state: dict, ran: list[dict]) -> None:
     monkeypatch.setattr("essay_writer.first_run_install.subprocess.run", fake_run)
 
 
-def _working_agent(monkeypatch, state: dict) -> None:
-    monkeypatch.setattr("essay_writer.setup.cursor_cli_binary", lambda: state["binary"])
-    monkeypatch.setattr("essay_writer.setup.cursor_cli_version", lambda _path: "agent 1.2.3")
+def _working_grok(monkeypatch, state: dict) -> None:
+    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: state["binary"])
+    monkeypatch.setattr(
+        "essay_writer.setup.grokbuild_version", lambda _path: "grok 2.0.0 [unified]"
+    )
 
 
 def test_no_consent_downloads_nothing_and_changes_nothing(monkeypatch, tmp_path):
     """No consent: no download, no exec, no temp file, and manual install guidance."""
-    _missing_agent(monkeypatch)
+    _missing_grok(monkeypatch)
     monkeypatch.setattr(
         "essay_writer.first_run_install.subprocess.run",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("no exec without consent")),
@@ -94,64 +97,67 @@ def test_no_consent_downloads_nothing_and_changes_nothing(monkeypatch, tmp_path)
     )
     monkeypatch.setenv("TMPDIR", str(tmp_path))
 
-    result = ensure_cursor_agent()
+    result = ensure_grok()
 
-    assert result["reason"] == CURSOR_INSTALL_NEEDS_CONSENT
+    assert result["reason"] == GROK_INSTALL_NEEDS_CONSENT
     assert result["consent_required"] is True
     assert result["ran_install"] is False
     assert result["downloaded"] is False
-    assert result["manual_install"] == CURSOR_AGENT_MANUAL_INSTALL
+    assert result["manual_install"] == GROK_MANUAL_INSTALL
     assert "curl -fsS " in result["manual_install"]
     assert "| bash" not in result["manual_install"]
-    assert "--cursor-sha256" in result["residual"]
+    assert "a grok build install was not attempted" in result["residual"].casefold()
+    assert "--install-grok" in result["residual"]
+    assert "--grok-sha256" in result["residual"]
     assert list(tmp_path.iterdir()) == []
 
 
 def test_consent_flag_env_and_hash_flag_are_parsed(monkeypatch):
-    """--install-cursor, the env consent, and --cursor-sha256 are the documented switches."""
-    monkeypatch.delenv("ESSAY_WRITER_ALLOW_CURSOR_INSTALL", raising=False)
-    assert cursor_install_consent() is False
-    assert first_run_cli._parse(["--install-cursor"])["allow_cursor_install"] is True
-    assert first_run_cli._parse(["--no-install-cursor"])["allow_cursor_install"] is False
-    assert first_run_request(["--install-cursor"]) is True
-    assert first_run_request(["--cursor-sha256", "a" * 64]) is True
+    """--install-grok, the env consent, and --grok-sha256 are the documented switches."""
+    monkeypatch.delenv("ESSAY_WRITER_ALLOW_GROK_INSTALL", raising=False)
+    assert grok_install_consent() is False
+    assert first_run_cli._parse(["--install-grok"])["allow_grok_install"] is True
+    assert first_run_cli._parse(["--no-install-grok"])["allow_grok_install"] is False
+    assert first_run_request(["--install-grok"]) is True
+    assert first_run_request(["--no-install-grok"]) is True
+    assert first_run_request(["--grok-sha256", "a" * 64]) is True
 
-    parsed = first_run_cli._parse(["--install-cursor", "--cursor-sha256", "A" * 64])
-    assert parsed["cursor_sha256"] == "a" * 64
-    assert parsed["allow_cursor_install"] is True
+    parsed = first_run_cli._parse(["--install-grok", "--grok-sha256", "A" * 64])
+    assert parsed["grok_sha256"] == "a" * 64
+    assert parsed["allow_grok_install"] is True
 
     for bad in ("not-a-hash", "a" * 63, "g" * 64):
         with pytest.raises(ValueError):
-            first_run_cli._parse(["--cursor-sha256", bad])
+            first_run_cli._parse(["--grok-sha256", bad])
     with pytest.raises(ValueError):
-        first_run_cli._parse(["--cursor-sha256"])
+        first_run_cli._parse(["--grok-sha256"])
 
     for value in ("1", "true", "TRUE", "yes", "on"):
-        monkeypatch.setenv("ESSAY_WRITER_ALLOW_CURSOR_INSTALL", value)
-        assert cursor_install_consent() is True
+        monkeypatch.setenv("ESSAY_WRITER_ALLOW_GROK_INSTALL", value)
+        assert grok_install_consent() is True
     for value in ("", "0", "false", "no"):
-        monkeypatch.setenv("ESSAY_WRITER_ALLOW_CURSOR_INSTALL", value)
-        assert cursor_install_consent() is False
+        monkeypatch.setenv("ESSAY_WRITER_ALLOW_GROK_INSTALL", value)
+        assert grok_install_consent() is False
 
 
 def test_env_consent_runs_the_injected_installer_without_shell(monkeypatch):
     """Env consent is enough for the test seam; the fake installer records that it ran."""
-    _missing_agent(monkeypatch)
-    monkeypatch.setenv("ESSAY_WRITER_ALLOW_CURSOR_INSTALL", "1")
+    _missing_grok(monkeypatch)
+    monkeypatch.setenv("ESSAY_WRITER_ALLOW_GROK_INSTALL", "1")
     monkeypatch.setattr(
-        "essay_writer.first_run_install._run_cursor_installer", _forbidden("no real download")
+        "essay_writer.first_run_install._run_grok_installer", _forbidden("no real download")
     )
     ran: list[str] = []
     state = {"binary": None}
 
     def fake():
         ran.append("installer")
-        state["binary"] = "/opt/agent"
+        state["binary"] = "/opt/grok"
         return {"returncode": 0}
 
-    _working_agent(monkeypatch, state)
+    _working_grok(monkeypatch, state)
 
-    result = ensure_cursor_agent(installer=fake)
+    result = ensure_grok(installer=fake)
     assert ran == ["installer"]
     assert result["ok"] is True
     assert result["ran_install"] is True
@@ -159,25 +165,26 @@ def test_env_consent_runs_the_injected_installer_without_shell(monkeypatch):
 
 def test_consent_without_expected_hash_downloads_but_never_executes(monkeypatch):
     """Consent downloads and reports the hash; without a pin it stops needs-hash."""
-    _missing_agent(monkeypatch)
+    _missing_grok(monkeypatch)
     _fixed_which(monkeypatch)
     state = {"binary": None}
     ran: list[dict] = []
     _downloader(monkeypatch, state, ran)
-    monkeypatch.setattr("essay_writer.setup.cursor_cli_binary", lambda: None)
+    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: None)
 
-    result = ensure_cursor_agent(allow_install=True)
+    result = ensure_grok(allow_install=True)
 
     assert result["ok"] is False
-    assert result["reason"] == CURSOR_INSTALL_NEEDS_HASH
+    assert result["reason"] == GROK_INSTALL_NEEDS_HASH
     installer = result["installer"]
-    assert installer["reason"] == CURSOR_INSTALL_NEEDS_HASH
+    assert installer["reason"] == GROK_INSTALL_NEEDS_HASH
     assert installer["executed"] is False
     assert installer["sha256"] == INSTALLER_SHA
     assert installer["bytes"] == len(INSTALLER_PAYLOAD)
     assert INSTALLER_SHA in installer["instruction"]
-    assert "--cursor-sha256" in installer["instruction"]
+    assert "--grok-sha256" in installer["instruction"]
     script = Path(str(installer["path"]))
+    assert script.name == "grok-install.sh"
     assert script.is_file()
     assert script.read_bytes() == INSTALLER_PAYLOAD
     assert [run["argv"][0] for run in ran] == [CURL]
@@ -185,27 +192,27 @@ def test_consent_without_expected_hash_downloads_but_never_executes(monkeypatch)
 
 
 def test_matching_expected_hash_runs_the_downloaded_file_with_fixed_argv(monkeypatch):
-    """A matching --cursor-sha256 runs the downloaded file with no shell."""
-    _missing_agent(monkeypatch)
+    """A matching --grok-sha256 runs the downloaded file with no shell."""
+    _missing_grok(monkeypatch)
     _fixed_which(monkeypatch)
     state = {"binary": None}
     ran: list[dict] = []
     _downloader(monkeypatch, state, ran)
-    _working_agent(monkeypatch, state)
+    _working_grok(monkeypatch, state)
 
-    result = ensure_cursor_agent(allow_install=True, expected_sha256=INSTALLER_SHA)
+    result = ensure_grok(allow_install=True, expected_sha256=INSTALLER_SHA)
 
     assert result["ok"] is True
     assert result["ran_install"] is True
-    assert result["version"] == "agent 1.2.3"
+    assert result["version"] == "grok 2.0.0 [unified]"
     installer = result["installer"]
     assert installer["sha256"] == INSTALLER_SHA
     assert installer["expected_sha256"] == INSTALLER_SHA
     assert installer["executed"] is True
-    assert installer["url"] == CURSOR_AGENT_INSTALL_URL
+    assert installer["url"] == GROK_INSTALL_URL
     assert installer["returncode"] == 0
     script = Path(str(installer["path"]))
-    assert script.name == "cursor-agent-install.sh"
+    assert script.name == "grok-install.sh"
     assert script.read_bytes() == INSTALLER_PAYLOAD
 
     assert [run["argv"][0] for run in ran] == [CURL, BASH]
@@ -215,9 +222,12 @@ def test_matching_expected_hash_runs_the_downloaded_file_with_fixed_argv(monkeyp
         "-fsS",
         "--proto",
         "=https",
+        "--proto-redir",
+        "=https",
+        "--tlsv1.2",
         "--max-time",
         "60",
-        CURSOR_AGENT_INSTALL_URL,
+        GROK_INSTALL_URL,
         "-o",
         str(script),
     ]
@@ -230,16 +240,16 @@ def test_matching_expected_hash_runs_the_downloaded_file_with_fixed_argv(monkeyp
 
 
 def test_env_hash_pin_also_authorises_execution(monkeypatch):
-    """ESSAY_WRITER_CURSOR_INSTALL_SHA256 is the documented env form of the pin."""
-    _missing_agent(monkeypatch)
-    monkeypatch.setenv(CURSOR_INSTALL_SHA256_ENV, INSTALLER_SHA)
+    """ESSAY_WRITER_GROK_INSTALL_SHA256 is the documented env form of the pin."""
+    _missing_grok(monkeypatch)
+    monkeypatch.setenv(GROK_INSTALL_SHA256_ENV, INSTALLER_SHA)
     _fixed_which(monkeypatch)
     state = {"binary": None}
     ran: list[dict] = []
     _downloader(monkeypatch, state, ran)
-    _working_agent(monkeypatch, state)
+    _working_grok(monkeypatch, state)
 
-    result = ensure_cursor_agent(allow_install=True)
+    result = ensure_grok(allow_install=True)
 
     assert result["ok"] is True
     assert result["installer"]["executed"] is True
@@ -248,7 +258,7 @@ def test_env_hash_pin_also_authorises_execution(monkeypatch):
 
 def test_mismatched_expected_hash_does_not_execute(monkeypatch):
     """A wrong expected SHA-256 reports the mismatch and runs nothing."""
-    _missing_agent(monkeypatch)
+    _missing_grok(monkeypatch)
     _fixed_which(monkeypatch)
 
     def fake_run(argv, **_kwargs):
@@ -264,13 +274,13 @@ def test_mismatched_expected_hash_does_not_execute(monkeypatch):
         raise AssertionError("a hash mismatch must not run")
 
     monkeypatch.setattr("essay_writer.first_run_install.subprocess.run", fake_run)
-    monkeypatch.setattr("essay_writer.setup.cursor_cli_binary", lambda: None)
+    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: None)
 
-    result = ensure_cursor_agent(allow_install=True, expected_sha256="0" * 64)
+    result = ensure_grok(allow_install=True, expected_sha256="0" * 64)
 
     assert result["ok"] is False
-    assert result["reason"] == CURSOR_INSTALL_HASH_MISMATCH
-    assert result["installer"]["reason"] == CURSOR_INSTALL_HASH_MISMATCH
+    assert result["reason"] == GROK_INSTALL_HASH_MISMATCH
+    assert result["installer"]["reason"] == GROK_INSTALL_HASH_MISMATCH
     assert result["installer"]["executed"] is False
     assert result["installer"]["expected_sha256"] == "0" * 64
     assert result["installer"]["sha256"] == INSTALLER_SHA
@@ -279,57 +289,87 @@ def test_mismatched_expected_hash_does_not_execute(monkeypatch):
 
 def test_an_invalid_expected_hash_is_not_a_pin(monkeypatch):
     """A malformed pin is ignored, so execution still waits for a real hash."""
-    _missing_agent(monkeypatch)
+    _missing_grok(monkeypatch)
     _fixed_which(monkeypatch)
     state = {"binary": None}
     ran: list[dict] = []
     _downloader(monkeypatch, state, ran)
-    monkeypatch.setattr("essay_writer.setup.cursor_cli_binary", lambda: None)
+    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: None)
 
-    result = ensure_cursor_agent(allow_install=True, expected_sha256="not-a-sha")
+    result = ensure_grok(allow_install=True, expected_sha256="not-a-sha")
 
-    assert result["reason"] == CURSOR_INSTALL_NEEDS_HASH
+    assert result["reason"] == GROK_INSTALL_NEEDS_HASH
     assert [run["argv"][0] for run in ran] == [CURL]
 
 
 def test_missing_curl_refuses_without_running_anything(monkeypatch):
     """No curl means no download, no exec, and a named reason."""
-    _missing_agent(monkeypatch)
+    _missing_grok(monkeypatch)
     monkeypatch.setattr("essay_writer.first_run_install.shutil.which", lambda _name: None)
     monkeypatch.setattr(
         "essay_writer.first_run_install.subprocess.run",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("must not run")),
     )
-    result = ensure_cursor_agent(allow_install=True)
+    result = ensure_grok(allow_install=True)
     assert result["ok"] is False
-    assert result["installer"]["reason"] == "cursor-install-curl-missing"
+    assert result["installer"]["reason"] == "grok-install-curl-missing"
     assert result["ran_install"] is True
 
 
 def test_mac_is_refused_even_with_consent_and_hash(monkeypatch):
-    """Consent and a hash never install the Cursor CLI on the Mac."""
-    _missing_agent(monkeypatch)
-    monkeypatch.setenv("ESSAY_WRITER_ALLOW_CURSOR_INSTALL", "1")
+    """Consent and a hash never install Grok Build on the Mac."""
+    _missing_grok(monkeypatch)
+    monkeypatch.setenv("ESSAY_WRITER_ALLOW_GROK_INSTALL", "1")
     monkeypatch.setattr("essay_writer.first_run_mac._on_mac", lambda: True)
     monkeypatch.setattr(
-        "essay_writer.first_run_install._run_cursor_installer",
+        "essay_writer.first_run_install._run_grok_installer",
         _forbidden("never install on the Mac"),
     )
-    result = ensure_cursor_agent(expected_sha256=INSTALLER_SHA)
+    result = ensure_grok(expected_sha256=INSTALLER_SHA)
     assert result["reason"] == "mac-no-install"
     assert result["ran_install"] is False
 
 
+@pytest.mark.parametrize(
+    "version_line",
+    ["grok 1.9.0 [unified]", "grok 2.0.15", "cursor-agent 0.9.0"],
+)
+def test_non_unified_or_pre_2_grok_version_is_refused(monkeypatch, version_line):
+    """Setup requires a version line containing both `grok 2.` and `[unified]`."""
+    monkeypatch.setattr("essay_writer.first_run_mac._on_mac", lambda: False)
+    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: "/opt/grok")
+    monkeypatch.setattr("essay_writer.setup.grokbuild_version", lambda _path: version_line)
+
+    existing = ensure_grok()
+    assert existing["ok"] is False
+    assert existing["installed"] is True
+    assert existing["ran_install"] is False
+    assert existing["reason"] == GROK_VERSION_NOT_UNIFIED
+    assert existing["version"] == version_line
+
+    state = {"binary": None}
+    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: state["binary"])
+
+    def fake_installer():
+        state["binary"] = "/opt/grok"
+        return {"returncode": 0}
+
+    installed = ensure_grok(installer=fake_installer, allow_install=True)
+    assert installed["ok"] is False
+    assert installed["ran_install"] is True
+    assert installed["reason"] == GROK_VERSION_NOT_UNIFIED
+
+
 def test_install_uploaded_copy_plumbs_the_expected_hash(monkeypatch, tmp_path):
-    """The first-run install path hands --cursor-sha256 to the installer."""
+    """The first-run install path hands --grok-sha256 to the installer."""
     seen: dict[str, object] = {}
 
     def fake_ensure(installer=None, *, allow_install=None, expected_sha256=None):
         seen["allow_install"] = allow_install
         seen["expected_sha256"] = expected_sha256
-        return {"ok": False, "reason": CURSOR_INSTALL_NEEDS_HASH}
+        return {"ok": False, "reason": GROK_INSTALL_NEEDS_HASH}
 
-    monkeypatch.setattr("essay_writer.first_run_install.ensure_cursor_agent", fake_ensure)
+    monkeypatch.setattr("essay_writer.first_run_install.ensure_grok", fake_ensure)
     monkeypatch.setattr("essay_writer.first_run_host.expose_writer_on_path", lambda: None)
     monkeypatch.setattr(
         "essay_writer.first_run_install.install_self_check",
@@ -353,9 +393,9 @@ def test_install_uploaded_copy_plumbs_the_expected_hash(monkeypatch, tmp_path):
         source,
         pip_runner=lambda _command, _cwd: {"returncode": 0, "stdout": "", "stderr": ""},
         attach=False,
-        cursor_installer=lambda: {"returncode": 0},
-        allow_cursor_install=True,
-        cursor_sha256=INSTALLER_SHA,
+        grok_installer=lambda: {"returncode": 0},
+        allow_grok_install=True,
+        grok_sha256=INSTALLER_SHA,
     )
 
     assert result["ok"] is True
@@ -364,12 +404,11 @@ def test_install_uploaded_copy_plumbs_the_expected_hash(monkeypatch, tmp_path):
 
 def test_pip_install_report_keeps_the_needs_consent_reason(monkeypatch, tmp_path):
     """The install report carries the structured reason instead of installing silently."""
-    _missing_agent(monkeypatch)
+    _missing_grok(monkeypatch)
     monkeypatch.setattr(
         "essay_writer.first_run_install._run_pip", lambda _cmd, _cwd: {"returncode": 0}
     )
     monkeypatch.setattr("essay_writer.first_run_host.expose_writer_on_path", lambda: None)
-    monkeypatch.setattr("essay_writer.first_run_host.attach_custom_mcp", lambda *a, **k: None)
     monkeypatch.setattr("essay_writer.first_run_host.attach_build_mcp", lambda *a, **k: None)
     monkeypatch.setattr(
         "essay_writer.first_run_install.install_self_check",
@@ -396,9 +435,9 @@ def test_pip_install_report_keeps_the_needs_consent_reason(monkeypatch, tmp_path
     )
 
     assert result["ok"] is True
-    assert result["cursor_cli"]["reason"] == CURSOR_INSTALL_NEEDS_CONSENT
-    assert result["cursor_cli"]["ran_install"] is False
-    assert result["cursor_cli"]["manual_install"] == CURSOR_AGENT_MANUAL_INSTALL
+    assert result["grok_cli"]["reason"] == GROK_INSTALL_NEEDS_CONSENT
+    assert result["grok_cli"]["ran_install"] is False
+    assert result["grok_cli"]["manual_install"] == GROK_MANUAL_INSTALL
 
 
 def test_secret_file_helper_creates_0600_before_writing(tmp_path, monkeypatch):
@@ -442,9 +481,9 @@ def test_optional_secrets_are_created_0600(tmp_path, monkeypatch):
         "openalex_api_key": "openalex-value",
         "consensus_plan": "pro",
     }
-    draft = essay_setup(confirmPhase="draft", **arguments)
+    draft = essay_setup(step="preview", **arguments)
     assert draft["ok"] is True
-    result = essay_setup(confirmPhase="confirm", **arguments)
+    result = essay_setup(step="save", **arguments)
 
     assert result["wrote"] is True
     secret = tmp_path / "setup.secrets.json"
@@ -518,7 +557,7 @@ def test_upload_zip_checks_a_sha256_when_present_and_reports_when_absent(tmp_pat
         dest=tmp_path / "dest-none",
         pip_runner=lambda command, _cwd: calls.append(command) or {"returncode": 0},
         attach=False,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert unverified["ok"] is True, unverified
     assert unverified["upload_verified"] is False
@@ -545,7 +584,7 @@ def test_upload_zip_checks_a_sha256_when_present_and_reports_when_absent(tmp_pat
         pip_runner=lambda command, _cwd: calls.append(command) or {"returncode": 0},
         attach=False,
         upload_sha256=digest,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert verified["ok"] is True
     assert verified["upload_verified"] is True
@@ -564,7 +603,7 @@ def test_upload_zip_rejects_a_broken_sidecar(tmp_path, monkeypatch):
         dest=tmp_path / "dest-broken",
         pip_runner=lambda command, _cwd: {"returncode": 0},
         attach=False,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert broken["ok"] is False
     assert "not a usable SHA-256 file" in broken["reason"]
@@ -576,7 +615,7 @@ def test_upload_zip_rejects_a_broken_sidecar(tmp_path, monkeypatch):
         dest=tmp_path / "dest-wrong",
         pip_runner=lambda command, _cwd: {"returncode": 0},
         attach=False,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert wrong["ok"] is False
     assert wrong["expected_sha256"] == "0" * 64
@@ -595,7 +634,7 @@ def test_upload_zip_sibling_checksum_verifies_without_a_flag(tmp_path, monkeypat
         dest=tmp_path / "dest",
         pip_runner=lambda command, _cwd: {"returncode": 0},
         attach=False,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert verified["ok"] is True, verified
     assert verified["upload_verified"] is True
@@ -612,7 +651,7 @@ def test_upload_zip_reports_a_checksum_file_that_omits_the_zip(tmp_path, monkeyp
         dest=tmp_path / "dest",
         pip_runner=lambda command, _cwd: {"returncode": 0},
         attach=False,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert result["ok"] is True, result
     assert result["upload_verified"] is False
@@ -643,7 +682,7 @@ def test_the_checksum_omit_notice_is_one_constant_used_at_every_site(tmp_path, m
         dest=tmp_path / "dest",
         pip_runner=lambda command, _cwd: {"returncode": 0},
         attach=False,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert result["upload_verified"] is False
     assert result["upload_checksum"] == sentinel
@@ -658,3 +697,28 @@ def test_python_bootstrap_refuses_a_missing_requirements_file(tmp_path):
     assert report["ok"] is False
     assert report["reason"] == "requirements_missing"
     assert boot._SPEC.requirements == (boot.REQUIREMENTS_FILE,)
+
+
+def test_grok_installer_public_names_and_no_old_aliases():
+    """Public names use Grok Build; old Cursor installer names and flags are gone."""
+    for module in (first_run, first_run_cli, first_run_install):
+        names = dir(module)
+        assert not any(name.startswith(("CURSOR_AGENT_", "CURSOR_INSTALL_")) for name in names), (
+            module.__name__
+        )
+    assert hasattr(first_run, "grok_install_consent")
+    assert hasattr(first_run, "ensure_grok")
+    assert not hasattr(first_run, "cursor_install_consent")
+    assert not hasattr(first_run, "ensure_cursor_agent")
+    assert first_run_request(["--install-grok"]) is True
+    assert first_run_request(["--no-install-grok"]) is True
+    assert first_run_request(["--grok-sha256", "a" * 64]) is True
+    assert first_run_request(["--install-cursor"]) is False
+    assert first_run_request(["--no-install-cursor"]) is False
+    assert first_run_request(["--cursor-sha256", "a" * 64]) is False
+    with pytest.raises(ValueError):
+        first_run_cli._parse(["--install-cursor"])
+    with pytest.raises(ValueError):
+        first_run_cli._parse(["--no-install-cursor"])
+    with pytest.raises(ValueError):
+        first_run_cli._parse(["--cursor-sha256", "a" * 64])

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 import zlib
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -390,6 +391,71 @@ def printed_pages_for(
     return open_for_citation(path, essay_id or _essay_from_source(source)).printed_pages
 
 
+def source_by_short_id(
+    short_id: str, sources: Sequence[Mapping[str, Any]]
+) -> Mapping[str, Any] | None:
+    """Return the unique source matching ``short_id``, or None if missing or duplicated."""
+    if not isinstance(short_id, str) or not short_id.strip():
+        return None
+    target = short_id.strip()
+    matches = [
+        source
+        for source in sources
+        if isinstance(source.get("short_id"), str) and source["short_id"].strip() == target
+    ]
+    if len(matches) != 1:
+        return None
+    return matches[0]
+
+
+def printed_pages_by_id(
+    short_id: str,
+    sources: Sequence[Mapping[str, Any]],
+    essay_id: str | None = None,
+    *,
+    opened_pages: Mapping[str, Sequence[object]] | None = None,
+) -> tuple[str, ...] | None:
+    """Printed pages for ``short_id``, checking explicit opened pages then the opened file."""
+    key = short_id.strip() if isinstance(short_id, str) else ""
+    if not key:
+        return None
+    if opened_pages is not None and key in opened_pages:
+        return tuple(str(page).strip() for page in opened_pages[key] if str(page).strip())
+    source = source_by_short_id(key, sources)
+    if source is None:
+        return None
+    opened = printed_pages_for(dict(source), essay_id)
+    if opened is not None:
+        return opened
+    stored = source.get("printed_pages")
+    if isinstance(stored, (list, tuple)):
+        return tuple(str(page).strip() for page in stored if str(page).strip())
+    return ()
+
+
+def page_printed_for_id(
+    short_id: str,
+    page: str,
+    sources: Sequence[Mapping[str, Any]],
+    essay_id: str | None = None,
+    *,
+    opened_pages: Mapping[str, Sequence[object]] | None = None,
+) -> bool:
+    """True when ``page`` is printed in the opened file for ``short_id``."""
+    if not isinstance(page, str) or not page.strip():
+        return False
+    token = re.sub(r"\s+", "", page)
+    source = source_by_short_id(short_id, sources)
+    printed = printed_pages_by_id(short_id, sources, essay_id, opened_pages=opened_pages)
+    if printed is None:
+        return False
+    if printed and page_span_printed(token, printed):
+        return True
+    if not printed and source is not None and lookup_page_covers(dict(source), token):
+        return True
+    return False
+
+
 _PAGE_RANGE = re.compile(r"^\d+\s*[-–—]\s*\d+$")
 # A lone printed page line is 1–4 digits. A longer number, or a letter
 # plus digits, is an article id that Crossref often puts in the page field.
@@ -464,106 +530,6 @@ def author_kept(claimed: str, opened: OpenedPaper) -> str | None:
     if claimed.casefold() == opened.author.casefold() or _is_inverted_claim(claimed, opened.author):
         return opened.author
     return None
-
-
-_CITE_YEAR = r"(?:1[6-9]\d{2}|20\d{2})"
-_CITE_NAME = r"[A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+)*"
-_CITE_NAMES = rf"{_CITE_NAME}(?:\s+(?:and|&)\s+{_CITE_NAME})*"
-_YEAR_GLOSS = rf"(?:(?:\s*(?:…|\.{{2,}})\s*|\s*,\s*|\s+)treated\s+as\s+{_CITE_YEAR})"
-_NARRATIVE_CITE = re.compile(
-    rf"\b(?P<names>{_CITE_NAMES})\s*\(\s*(?P<year>{_CITE_YEAR})(?P<gloss>{_YEAR_GLOSS})?\s*\)",
-    re.IGNORECASE,
-)
-_PAREN_CITE = re.compile(
-    rf"\(\s*(?P<names>{_CITE_NAMES})\s*,\s*(?P<year>{_CITE_YEAR})(?P<gloss>{_YEAR_GLOSS})?\s*\)",
-    re.IGNORECASE,
-)
-_LEFTOVER_GLOSS = re.compile(
-    rf"\s*(?:…|\.{{2,}})?\s*,?\s*treated\s+as\s+{_CITE_YEAR}",
-    re.IGNORECASE,
-)
-
-
-def _surnames(author: str) -> set[str]:
-    parts = re.split(r"\s+and\s+|\s*&\s*", author.strip(), flags=re.IGNORECASE)
-    names: set[str] = set()
-    for part in parts:
-        part = part.strip()
-        if not part:
-            continue
-        if "," in part:
-            part = part.split(",", 1)[0].strip()
-        tokens = [token.strip(".") for token in part.split() if token.strip(".")]
-        if tokens:
-            names.add(tokens[-1].casefold())
-    return names
-
-
-def _opened_year_rows(essay_id: str) -> list[tuple[set[str], str]]:
-    """Publication year on each opened PDF's own cite line."""
-    from essay_writer.pdf_year import citation_year
-    from essay_writer.research_packs import bibliography_sources
-
-    rows: list[tuple[set[str], str]] = []
-    for source in bibliography_sources(essay_id):
-        author = source.get("author")
-        if not isinstance(author, str) or not author.strip():
-            continue
-        path = pdf_from_source(source, essay_id)
-        if path is None:
-            continue
-        year = citation_year(path, essay_id)
-        if not year:
-            continue
-        names = _surnames(author)
-        if names:
-            rows.append((names, year))
-    return rows
-
-
-def _year_for(names: set[str], rows: list[tuple[set[str], str]]) -> str | None:
-    """Year for this author set. One surname of a joint paper is a different author."""
-    exact = [year for surnames, year in rows if surnames == names]
-    if exact:
-        return exact[0]
-    return None
-
-
-def _rewrite_cites(
-    text: str, rows: list[tuple[set[str], str]], pattern: re.Pattern[str], *, paren: bool
-) -> str:
-    def replace(match: re.Match[str]) -> str:
-        names = match.group("names")
-        year = match.group("year")
-        gloss = match.group("gloss")
-        opened = _year_for(_surnames(names), rows)
-        kept = opened or year
-        if opened is None and not gloss:
-            return match.group(0)
-        if paren:
-            return f"({names}, {kept})"
-        return f"{names} ({kept})"
-
-    return pattern.sub(replace, text)
-
-
-def cite_look(essay_id: str, text: str) -> str:
-    """Plan and cite looks use the opened PDF's publication year.
-
-    A line such as '2025 treated as 2023' is not written. When the opened
-    PDF's own cite line prints a year, a look that cites that author with
-    another year is rewritten to it before the stage file is saved. A look
-    that cites some other author is left as written. No second year is
-    invented when the cite line does not print one.
-    """
-    if not isinstance(text, str) or not text:
-        return text
-    if not re.search(rf"\b{_CITE_YEAR}\b", text) and "treated as" not in text.casefold():
-        return text
-    rows = _opened_year_rows(essay_id) if essay_id else []
-    rewritten = _rewrite_cites(text, rows, _NARRATIVE_CITE, paren=False)
-    rewritten = _rewrite_cites(rewritten, rows, _PAREN_CITE, paren=True)
-    return _LEFTOVER_GLOSS.sub("", rewritten)
 
 
 def _pages_marked_lookup(source: dict[str, Any], value: str) -> bool:
@@ -729,7 +695,7 @@ def in_text_page_issues(
                 continue
             issues.append(
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": (
                         f"In-text page {token} is not printed in the opened file. "
                         "Omit the page. Do not cite the PDF viewer index."

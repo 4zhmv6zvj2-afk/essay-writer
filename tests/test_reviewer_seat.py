@@ -12,26 +12,26 @@ from helpers import (
     card_digest_for,
     ensure_word_refs,
     mac_handoff_sequence_dir,
+    marker_pack,
+    marker_source,
     open_sequence,
-    pack,
-    source,
     write_upload,
 )
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.late_chain import findings_place, write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.review import essay_review, writer_clears_left
 from essay_writer.server import HANDLERS, REVIEW_HANDLERS, build_review_server
-from essay_writer.specialists.eqr import (
+from essay_writer.specialists.reviewer import (
     BOTH_PLACES,
     CLAIM_CHECKS,
     NORTH_STAR,
     REVIEW_PROMPT,
     findings_note_clears,
 )
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
@@ -98,16 +98,16 @@ def _student_word(seq: str, paragraphs: list[str]) -> Path:
     return path
 
 
-def test_ac1_findings_docx_under_project_folder_not_stage10(workspace, monkeypatch, tmp_path):
+def test_findings_docx_under_project_folder_not_stage10(workspace, monkeypatch, tmp_path):
     """Findings Word is Documents/<project>/, not Documents/<project>-10/."""
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
     _brief()
     seq = open_sequence()
-    _student_word(seq, [CONSTITUTION + " (Smith, 2020).", "Student copy of the finished draft."])
-    draft = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
+    _student_word(seq, [CONSTITUTION + " [@S1].", "Student copy of the finished draft."])
+    draft = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
     assert draft["ok"] is True, draft
-    stored = essay_review(seq, "9", "PASS", "confirm", constitution=CONSTITUTION)
+    stored = essay_review(seq, "9", "PASS", "save", constitution=CONSTITUTION)
     assert stored["stored"] is True, stored
     note = documents / ESSAY / f"{ESSAY}-findings.docx"
     assert note.is_file()
@@ -132,7 +132,7 @@ def test_ac1_findings_docx_under_project_folder_not_stage10(workspace, monkeypat
     assert "the saved Word file" in text
 
 
-def test_ac2_review_opens_student_word_documents_copy_and_pdfs(workspace, monkeypatch, tmp_path):
+def test_review_opens_student_word_documents_copy_and_pdfs(workspace, monkeypatch, tmp_path):
     """Review opens both Word files, claim-checks opened PDFs, and writes the note."""
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
@@ -145,17 +145,17 @@ def test_ac2_review_opens_student_word_documents_copy_and_pdfs(workspace, monkey
         STOLEN,
     ]
     _student_word(seq, student)
-    copied = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
+    copied = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
     assert copied["ok"] is False, copied
     assert copied["stored"] is not True
     assert STOLEN in " ".join(copied.get("matches") or [])
 
-    _student_word(seq, ["Student copy of the finished draft.", CONSTITUTION + " (Smith, 2020)."])
+    _student_word(seq, ["Student copy of the finished draft.", CONSTITUTION + " [@S1]."])
     _docx(
         mac_handoff_sequence_dir(documents, seq) / f"{ESSAY}-final.docx",
         ["Harbour copy of the finished draft.", CONSTITUTION],
     )
-    draft = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
+    draft = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
     assert draft["ok"] is True, draft
     assert draft["word_opened"] is True
     findings = draft["findings"]
@@ -172,7 +172,7 @@ def test_ac2_review_opens_student_word_documents_copy_and_pdfs(workspace, monkey
     assert BOTH_PLACES in findings
     assert "Opened PDF paper.pdf." in findings
     assert "Claim checks against the opened PDFs." in findings
-    stored = essay_review(seq, "9", "PASS", "confirm", constitution=CONSTITUTION)
+    stored = essay_review(seq, "9", "PASS", "save", constitution=CONSTITUTION)
     assert stored["stored"] is True, stored
     note = documents / ESSAY / f"{ESSAY}-findings.docx"
     assert note.is_file()
@@ -200,17 +200,17 @@ def test_ac3_verdict_only_pass_does_not_clear(workspace):
     seq = open_sequence()
     from essay_writer.research import essay_research_summary
 
-    essay_research_summary(seq, "chokepoints", "draft", [source()])
+    essay_research_summary(seq, "chokepoints", "preview", [marker_source()])
     essay_research_summary(
         seq,
         "chokepoints",
-        "confirm",
-        [source()],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        "save",
+        [marker_source()],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    body = pack()
-    assert essay_pack_validate(seq, body, "draft")["ok"] is True
-    assert essay_pack_validate(seq, body, "confirm")["stored"] is True
+    body = marker_pack()
+    assert essay_pack_validate(seq, body, "preview")["ok"] is True
+    assert essay_pack_validate(seq, body, "save")["stored"] is True
     state = load_state(seq)
     state["eqr"] = {
         "9": {"verdict": "PASS", "seat": "reviewer", "stage": "9", "findings": "PASS"},
@@ -226,11 +226,14 @@ def test_ac3_verdict_only_pass_does_not_clear(workspace):
 
     assert eqr_verdict(seq, "9") is None
     assert eqr_verdict(seq, "6") is None
-    waiting = essay_pack_render_word(seq, body, "draft", stage="9")
+    waiting = essay_pack_render_word(seq, body, "preview", stage="6")
     assert waiting["wrote"] is False
-    blocked = essay_pack_render_word(seq, body, "confirm", stage="9")
+    blocked = essay_pack_render_word(seq, body, "save", stage="6")
     assert blocked["wrote"] is False
     assert blocked["refused"] == "eqr"
+    refused9 = essay_pack_render_word(seq, body, "save", stage="9")
+    assert refused9["wrote"] is False
+    assert refused9["refused"] == "stage"
     assert not (work_dir(seq) / "output" / f"{seq}.docx").exists()
 
 
@@ -239,11 +242,11 @@ def test_ac4_documents_unmounted_refuses_without_inventing_a_file(workspace, mon
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     _brief()
     seq = open_sequence()
-    _student_word(seq, [CONSTITUTION + " (Smith, 2020)."])
-    drafted = essay_review(seq, "9", "PASS", "draft", constitution=CONSTITUTION)
+    _student_word(seq, [CONSTITUTION + " [@S1]."])
+    drafted = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
     assert drafted["ok"] is True, drafted
     assert drafted["word_opened"] is True
-    stored = essay_review(seq, "9", "PASS", "confirm", constitution=CONSTITUTION)
+    stored = essay_review(seq, "9", "PASS", "save", constitution=CONSTITUTION)
     assert stored["stored"] is True, stored
     findings_file = stored["findings_file"]
     assert findings_file["wrote"] is False
@@ -265,7 +268,7 @@ def test_ac4_documents_unmounted_refuses_without_inventing_a_file(workspace, mon
 
 
 def test_ac5_build_covered_reviewer_seat_writer_cannot_self_pass(workspace):
-    """Build covered. The writer server cannot self-pass. essay.review stays the reviewer seat."""
+    """The writer server cannot self-pass. essay.review stays the reviewer seat."""
     assert "essay.review" not in HANDLERS
     assert set(REVIEW_HANDLERS).isdisjoint(HANDLERS)
     assert REVIEW_HANDLERS["essay.review"] is essay_review
@@ -278,7 +281,7 @@ def test_ac5_build_covered_reviewer_seat_writer_cannot_self_pass(workspace):
     )
     assert settings["fast"] is False
     grok = stage_launch("eqr")
-    cursor = cursor_stage_launch("eqr")
+    cursor = stage_host_launch("eqr")
     assert grok["source"] == cursor["source"]
     assert "the place the tool returns, in the project folder, not the stage 10 folder" in " ".join(
         grok["command"]
@@ -292,7 +295,7 @@ def test_ac5_build_covered_reviewer_seat_writer_cannot_self_pass(workspace):
         in tools[0].description
     )
     seq = open_sequence()
-    refused = essay_review(seq, "9", "PASS", "confirm", seat="writer")
+    refused = essay_review(seq, "9", "PASS", "save", seat="writer")
     assert refused["ok"] is False
     assert refused["refused"] == "seat"
     assert refused.get("stored") is not True

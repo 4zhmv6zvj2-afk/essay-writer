@@ -4,8 +4,6 @@ import inspect
 import json
 from pathlib import Path
 
-from essay_writer.build_office import build_deliverable_handoff
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.first_run import (
     UPGRADE_REREAD_MARKER,
     UPGRADE_REREAD_SPEECH,
@@ -20,7 +18,9 @@ from essay_writer.first_run import (
     visible_canonical_mac_handoff_dir,
 )
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.setup import CURSOR_SETUP_PROMPT, SETUP_PROMPT
+from essay_writer.setup import SETUP_PROMPT
+from essay_writer.stage_command import build_deliverable_handoff
+from essay_writer.stage_start import stage_host_launch
 
 FIRST_RUN_MAC_SPEECH = prompt_text("install/operator.md", "first_run_mac")
 
@@ -42,7 +42,7 @@ def _bot_and_mac(tmp_path, monkeypatch):
     return linux, mac, cloud
 
 
-def test_ac1_canonical_essay_bot_handoff_without_remember(tmp_path, monkeypatch):
+def test_canonical_essay_bot_handoff_without_remember(tmp_path, monkeypatch):
     """AC1. Visible Documents/Essay Bot is used for copy without --remember-mac-dir."""
     linux, mac, cloud = _bot_and_mac(tmp_path, monkeypatch)
     folder = mac / "Documents" / "Essay Bot"
@@ -60,7 +60,7 @@ def test_ac1_canonical_essay_bot_handoff_without_remember(tmp_path, monkeypatch)
     assert not secret.exists()
 
 
-def test_ac2_unmounted_leaves_mac_file_and_returns_mac_not_mounted(tmp_path, monkeypatch):
+def test_unmounted_leaves_mac_file_and_returns_mac_not_mounted(tmp_path, monkeypatch):
     """AC2. Unmounted copy returns mac-not-mounted and leaves the source file alone."""
     linux, mac, _cloud = _bot_and_mac(tmp_path, monkeypatch)
     monkeypatch.delenv("ESSAY_WRITER_MAC_HOME", raising=False)
@@ -83,10 +83,10 @@ def test_ac3_four_way_card_still_required_for_setup():
     """AC3. Four-way Mac card stays on first-run and setup prompts (card still required)."""
     text = first_run_prompt()
     assert MAC_CARD in text or "OK, another folder, later, or skip" in text
-    for prompt in (text, SETUP_PROMPT, CURSOR_SETUP_PROMPT, FIRST_RUN_MAC_SPEECH):
+    for prompt in (text, SETUP_PROMPT, FIRST_RUN_MAC_SPEECH):
         assert "OK, another folder, later, or skip" in prompt
     assert "choose_mac_handoff" in FIRST_RUN_MAC_SPEECH
-    for fn in (cursor_stage_launch,):
+    for fn in (stage_host_launch,):
         source = inspect.getsource(fn)
         assert "choose_mac_handoff" not in source
 
@@ -123,7 +123,7 @@ def test_ac5_install_self_checks_essay_health(tmp_path):
         pip_runner=pip_ok,
         attach=False,
         path_exposer=lambda: None,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert installed["ok"] is True
     check = installed["health_check"]
@@ -173,16 +173,8 @@ def test_ac7_attach_mcp_upgrade_path_self_checks_and_fo_card(tmp_path, monkeypat
     assert not marker.exists()
     monkeypatch.setattr("essay_writer.first_run_common.package_root", lambda: tmp_path)
     monkeypatch.setattr(
-        "essay_writer.first_run_install.ensure_cursor_agent",
+        "essay_writer.first_run_install.ensure_grok",
         lambda **kwargs: {"ok": True, "installed": False},
-    )
-    monkeypatch.setattr(
-        "essay_writer.first_run_host.attach_custom_mcp",
-        lambda root, **kwargs: {
-            "ok": True,
-            "servers": ["essay-writer"],
-            "reviewer": kwargs.get("reviewer"),
-        },
     )
     monkeypatch.setattr(
         "essay_writer.first_run_host.attach_build_mcp",

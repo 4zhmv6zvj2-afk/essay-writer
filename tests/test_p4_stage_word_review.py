@@ -8,14 +8,14 @@ from docx import Document
 from helpers import open_sequence
 from test_first_draft_word import _first_draft_word, _note_path, _save_intact
 
-from essay_writer.cite_fit import strip_token
-from essay_writer.context_fit import MODEL_LINE, student_review_text
+from essay_writer.citation_limits import apply_body_cites
+from essay_writer.draft_length import MODEL_LINE, student_review_text
 from essay_writer.harvard_ref_check import compliance_misses
 from essay_writer.late_chain import _write_comments
+from essay_writer.new_version import has_critical_note
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.review import eqr_record, eqr_verdict, essay_review
-from essay_writer.roll_forward import has_critical_note
-from essay_writer.specialists.eqr import student_findings_text
+from essay_writer.specialists.reviewer import student_findings_text
 from essay_writer.specialists.writer import (
     UNREADABLE_DRAFT,
     finish_first_draft,
@@ -39,7 +39,7 @@ def test_the_pass_is_recorded_only_after_the_word_write(workspace, monkeypatch):
 
     real_write = word_mod.write_first_draft_word
     seq, look = _save_intact()
-    shown = essay_review(seq, "6", "PASS", "draft")
+    shown = essay_review(seq, "6", "PASS", "preview")
     assert shown.get("stored") is not True
     seen: list[str | None] = []
 
@@ -48,7 +48,7 @@ def test_the_pass_is_recorded_only_after_the_word_write(workspace, monkeypatch):
         return {"wrote": False, "path": "", "reason": "disk-full"}
 
     monkeypatch.setattr(word_mod, "write_first_draft_word", fail_write)
-    refused = essay_review(seq, "6", "PASS", "confirm")
+    refused = essay_review(seq, "6", "PASS", "save")
     assert seen == [None]
     assert refused.get("stored") is not True
     assert refused.get("reason") == "disk-full"
@@ -57,7 +57,7 @@ def test_the_pass_is_recorded_only_after_the_word_write(workspace, monkeypatch):
     assert not _first_draft_word(seq).is_file()
 
     saved_seq, saved_look = _save_intact("MOD2002BB")
-    preview = essay_review(saved_seq, "6", "PASS", "draft")
+    preview = essay_review(saved_seq, "6", "PASS", "preview")
     assert preview.get("stored") is not True
     during: list[str | None] = []
 
@@ -66,7 +66,7 @@ def test_the_pass_is_recorded_only_after_the_word_write(workspace, monkeypatch):
         return real_write(essay_id)
 
     monkeypatch.setattr(word_mod, "write_first_draft_word", watch_write)
-    stored = essay_review(saved_seq, "6", "PASS", "confirm")
+    stored = essay_review(saved_seq, "6", "PASS", "save")
     assert stored.get("stored") is True, stored
     assert during == [None]
     record = eqr_record(saved_seq, "6")
@@ -112,35 +112,29 @@ def test_a_name_only_markdown_is_not_a_critical_note(workspace):
     assert workspace is not None
 
 
-def test_a_stripped_name_reports_the_gap_and_a_can_do_phrase_stays(workspace):
-    """Narrative cites that were the subject leave a gap. A can-do attitude stays readable."""
-    del workspace
-    earlier = strip_token("Earlier work by Ada (2020) found the same pattern.", "ada, 2020")
-    counted = strip_token("The count from Ada (2020) stays in the table.", "ada, 2020")
-    joint = strip_token("Ada (2020) and Jones (2021) argue for the same limit.", "ada, 2020")
-    for report, leftover in (
-        (earlier, "Earlier work by found"),
-        (counted, "The count from stays"),
-        (joint, "and Jones (2021) argue"),
-    ):
-        assert leftover in report.text
-        assert report.removed
-        assert any("2020" in span for span in report.removed)
-        assert report.subject_gap is True
-        assert first_draft_unreadable(report) is not None
-    kept = strip_token("A can-do attitude (Ada, 2020) keeps the work moving.", "ada, 2020")
-    assert "can-do attitude" in kept.text
-    assert kept.removed
-    assert kept.subject_gap is False
-    assert first_draft_unreadable(kept) is None
+def test_body_cite_gate_leaves_draft_intact_and_readable(workspace):
+    """apply_body_cites leaves draft text untouched and readable."""
+    seq = open_sequence()
+    samples = (
+        "Earlier work by Ada (2020) found the same pattern.",
+        "The count from Ada (2020) stays in the table.",
+        "Ada (2020) and Jones (2021) argue for the same limit.",
+        "A can-do attitude (Ada, 2020) keeps the work moving.",
+    )
+    for raw in samples:
+        kept = apply_body_cites(seq, "5", raw)["text"]
+        assert kept == raw
+        assert first_draft_unreadable(kept) is None
     assert first_draft_unreadable("A can-do attitude keeps the work moving.") is None
+    assert workspace is not None
 
 
 def test_stage_5_refuses_a_draft_that_loses_its_subject(workspace):
-    """Stage 5 strips a narrative cite that was the subject and does not store the draft."""
+    """Stage 5 leaves author-year drafts unedited, refuses author-year text, and refuses unreadable fragments."""
     from test_citation_list import _plant, _source, _walk, _word_path
 
-    from essay_writer.stage_note import _note_look
+    from essay_writer.citation_limits import apply_body_cites, carry_subject_gap
+    from essay_writer.stage_notes import _note_look
     from essay_writer.stage_run import essay_stage
 
     seq = open_sequence()
@@ -160,10 +154,26 @@ def test_stage_5_refuses_a_draft_that_loses_its_subject(workspace):
     _walk(seq)
     draft = "Earlier work by Ada (2020) found the same pattern."
     assert first_draft_unreadable(draft) is None
-    held = essay_stage(seq, "5", "draft", draft)
+    held = essay_stage(seq, "5", "preview", draft)
     assert held["ok"] is False, held
+    assert held["refused"] == "author-year"
     assert held["stored"] is False
-    assert held["reason"] == UNREADABLE_DRAFT
+    assert _note_look(seq, "5") in (None, "")
+    assert not _word_path(seq).is_file()
+
+    fitted = apply_body_cites(seq, "5", draft)
+    assert fitted["text"] == draft
+    assert fitted["subject_gap"] is False
+    assert (
+        first_draft_unreadable(carry_subject_gap(fitted["text"], True))["reason"]
+        == UNREADABLE_DRAFT
+    )
+
+    unreadable_marker = "compares the same pattern [@S1]."
+    blocked = essay_stage(seq, "5", "preview", unreadable_marker)
+    assert blocked["ok"] is False, blocked
+    assert blocked["stored"] is False
+    assert blocked["reason"] == UNREADABLE_DRAFT
     assert _note_look(seq, "5") in (None, "")
     assert not _word_path(seq).is_file()
     assert workspace is not None

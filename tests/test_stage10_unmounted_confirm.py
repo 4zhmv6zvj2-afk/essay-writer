@@ -2,7 +2,7 @@
 
 The waiting card already keeps the file in this chat. A missing Mac Documents
 folder must not refuse the save and leave the sequence without that Word file.
-Build covered: both shells share essay.stage and the stage 10 write.
+: both shells share essay.stage and the stage 10 write.
 """
 
 import json
@@ -12,28 +12,30 @@ from docx import Document
 from helpers import (
     ESSAY,
     mac_handoff_sequence_dir,
+    marker_source,
     open_sequence,
     picked,
     plant_gathered_source,
     plant_saved_draft,
+    plant_stage9_pass,
     source,
     write_upload,
 )
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.paths import essay_dir, module_code, work_dir, workspace_root
-from essay_writer.setup import SHELL_CURSOR, SHELL_GROK_BUILD
-from essay_writer.shells import cursor_shell, front_office
+from essay_writer.setup import SHELL_GROK_BUILD
+from essay_writer.shells import front_office
 from essay_writer.specialists.grok_bot import basics_pass_lines
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
-from essay_writer.state import load_state
-from essay_writer.textutil import count_words
+from essay_writer.state import load_state, save_state
+from essay_writer.textutil import count_words, reference_line
 from essay_writer.validate import essay_pack_validate
 
-DRAFT = "The corridor depends on a narrow strait (Smith, 2020)."
+DRAFT = "The corridor depends on a narrow strait [@S1]."
 DRAFT_REFERENCE = "Smith, J. (2020) 'Chokepoints and crude'."
 # The host sets this field on a pack. Student next and reason never name it.
 _ACCEPTED = "word_count_acknowledged"
@@ -105,13 +107,13 @@ def _host_pack(seq: str, body: str, *, accepted: bool) -> dict:
 
 
 def _host_validate(seq: str, body: str, *, accepted: bool) -> None:
-    """The host sends the pack through essay.pack.validate. The door does not set the flag."""
+    """The host sends the draft through essay.draft.validate. The tool does not set the flag."""
     write_upload(workspace_root(), ESSAY)
     pack = _host_pack(seq, body, accepted=accepted)
-    pack["sources"] = [source(ESSAY)]
-    drafted = essay_pack_validate(seq, pack, "draft")
+    pack["sources"] = [marker_source(ESSAY)]
+    drafted = essay_pack_validate(seq, pack, "preview")
     assert drafted.get("ok") is True, drafted
-    stored = essay_pack_validate(seq, pack, "confirm")
+    stored = essay_pack_validate(seq, pack, "save")
     assert stored.get("stored") is True, stored
     assert load_state(seq).get(_ACCEPTED) is not True
     assert load_state(seq).get("saved_pack") is None
@@ -120,8 +122,8 @@ def _host_validate(seq: str, body: str, *, accepted: bool) -> None:
 def _host_validate_unstored(seq: str, body: str, *, accepted: bool) -> None:
     """The host sends the pack, and another gate keeps that validate from storing."""
     pack = _host_pack(seq, body, accepted=accepted)
-    pack["sources"] = [source(ESSAY)]
-    checked = essay_pack_validate(seq, pack, "draft")
+    pack["sources"] = [marker_source(ESSAY)]
+    checked = essay_pack_validate(seq, pack, "preview")
     assert checked.get("ok") is False, checked
     assert checked.get("stored") is not True, checked
     assert checked.get("refused") not in (None, "word-count"), checked
@@ -133,9 +135,19 @@ def _host_validate_unstored(seq: str, body: str, *, accepted: bool) -> None:
 def _park(seq: str) -> None:
     pointer = load_pointer(seq)
     pointer["current"] = "10"
-    pointer["saved"] = ["1", "2", "3", "4a", "4b", "5", "6", "7", "8", "9"]
+    pointer["saved"] = [
+        "1",
+        "2",
+        "3",
+        "annotated-bibliography",
+        "critical-review",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+    ]
     pointer["closed"] = False
-    pointer["chain_armed"] = False
     pointer["waiting_stage"] = "10"
     pointer["waiting_digest"] = None
     pointer["room_grant"] = None
@@ -190,7 +202,7 @@ def _ready(
     assert _docx_names(seq) == ["annotation.docx", "download-list.docx"]
     assert not (work_dir(seq) / "output" / f"{seq}.docx").is_file()
     look = "\n".join(basics_pass_lines(seq)) + "\nThe final file is ready."
-    draft = essay_stage(seq, "10", "draft", look)
+    draft = essay_stage(seq, "10", "preview", look)
     assert draft["ok"] is True, draft
     card = draft["card"]
     assert card["deliver"] == "chat"
@@ -198,10 +210,26 @@ def _ready(
     return seq, draft
 
 
-def test_ac1_unmounted_confirm_writes_the_essay_into_the_sequence(workspace, monkeypatch):
-    """No Documents folder: Confirm still writes the essay Word file into the sequence."""
+def _plant_draft_word(seq: str) -> Path:
+    """Render the saved first draft into output/<seq>.docx and store its review hash."""
+    from essay_writer.late_chain import _pack_from_saved_draft, _report_for_saved_draft_write
+    from essay_writer.word import word_manifest, write_docx
+
+    pack = _pack_from_saved_draft(seq)
+    assert pack is not None
+    prepared, report = word_manifest(seq, pack, product_log=False)
+    report = _report_for_saved_draft_write(report)
+    essay = work_dir(seq) / "output" / f"{seq}.docx"
+    write_docx(seq, prepared, report, essay)
+    plant_stage9_pass(seq, essay)
+    return essay
+
+
+def test_unmounted_confirm_writes_the_essay_into_the_sequence(workspace, monkeypatch):
+    """No Documents folder: Confirm still delivers the sequence Word file without Mac mount."""
     seq, draft = _ready(monkeypatch, None)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    _plant_draft_word(seq)
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
     assert saved["stored"] is True
@@ -237,7 +265,8 @@ def test_host_accepted_length_writes_the_unmounted_draft(workspace, monkeypatch)
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
     _host_validate(seq, look, accepted=False)
     _host_validate(seq, look, accepted=True)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    _plant_draft_word(seq)
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
     assert saved["stored"] is True
@@ -259,7 +288,8 @@ def test_unstored_host_validate_still_writes_the_unmounted_draft(workspace, monk
     look = _over_band()
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
     _host_validate_unstored(seq, look, accepted=True)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    _plant_draft_word(seq)
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
     assert saved["stored"] is True
@@ -276,10 +306,11 @@ def test_unstored_host_validate_still_writes_the_unmounted_draft(workspace, monk
 
 def test_unstored_validate_without_acceptance_still_blocks(workspace, monkeypatch):
     """The same unstored validate without an accepted length still stops on word count."""
+    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
     look = _over_band()
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
     _host_validate_unstored(seq, look, accepted=False)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is False, saved
     assert saved["wrote"] is False
     assert saved["stored"] is False
@@ -313,7 +344,7 @@ def _citation_list_without_the_draft_cite(seq: str) -> None:
             }
         ],
     }
-    path = work_dir(seq) / "citation-list.json"
+    path = work_dir(seq) / "sources.json"
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
@@ -344,20 +375,25 @@ def _official_reference_lines(rows: list[tuple[int, str, bool]]) -> list[str]:
 
 
 def test_draft_reference_lines_write_when_the_citation_list_has_no_match(workspace, monkeypatch):
-    """Reference lines already on the saved draft are written when the list has no match."""
+    """Model-supplied reference lines on the draft are refused, not adopted into Word."""
+    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
     look = _with_draft_references(_over_band())
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
+    checked = essay_pack_validate(
+        seq,
+        {**_host_pack(seq, look, accepted=True), "sources": [source(ESSAY)]},
+        "preview",
+    )
+    assert checked["ok"] is False, checked
+    assert checked["refused"] == "references-from-model"
+    _host_validate_unstored(seq, _over_band(), accepted=True)
     _citation_list_without_the_draft_cite(seq)
-    _host_validate_unstored(seq, look, accepted=True)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
-    assert saved["ok"] is True, saved
-    assert saved["wrote"] is True
-    assert saved["stored"] is True
-    assert saved.get("refused") != "empty-references"
-    essay = work_dir(seq) / "output" / f"{seq}.docx"
-    assert essay.is_file()
-    assert DRAFT_REFERENCE in _official_reference_lines(_paragraph_rows(essay))
-    assert "narrow strait" in _text(essay)
+    saved = essay_stage(seq, "10", "save", **picked(draft))
+    assert saved["ok"] is False, saved
+    assert saved["wrote"] is False
+    assert saved["stored"] is False
+    assert saved.get("refused") == "empty-references"
+    assert not (work_dir(seq) / "output" / f"{seq}.docx").is_file()
     assert not (workspace / "Documents").exists()
     assert _ACCEPTED not in _student_lines(saved)
     assert load_state(seq).get(_ACCEPTED) is not True
@@ -374,21 +410,26 @@ def _withhold(seq: str, names: list[str]) -> None:
 
 
 def test_draft_reference_lines_stay_when_the_withheld_record_lists_them(workspace, monkeypatch):
-    """Draft reference lines stay in Word when the withheld record lists those names."""
+    """Model-supplied reference lines are refused even when the withheld record lists those names."""
+    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
     look = _with_draft_references(_over_band())
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
+    checked = essay_pack_validate(
+        seq,
+        {**_host_pack(seq, look, accepted=True), "sources": [source(ESSAY)]},
+        "preview",
+    )
+    assert checked["ok"] is False, checked
+    assert checked["refused"] == "references-from-model"
+    _host_validate_unstored(seq, _over_band(), accepted=True)
     _citation_list_without_the_draft_cite(seq)
     _withhold(seq, ["smith, 2020"])
-    _host_validate_unstored(seq, look, accepted=True)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
-    assert saved["ok"] is True, saved
-    assert saved["wrote"] is True
-    assert saved["stored"] is True
-    assert saved.get("refused") != "empty-references"
-    essay = work_dir(seq) / "output" / f"{seq}.docx"
-    assert essay.is_file()
-    assert DRAFT_REFERENCE in _official_reference_lines(_paragraph_rows(essay))
-    assert "narrow strait" in _text(essay)
+    saved = essay_stage(seq, "10", "save", **picked(draft))
+    assert saved["ok"] is False, saved
+    assert saved["wrote"] is False
+    assert saved["stored"] is False
+    assert saved.get("refused") == "empty-references"
+    assert not (work_dir(seq) / "output" / f"{seq}.docx").is_file()
     assert not (workspace / "Documents").exists()
     assert _ACCEPTED not in _student_lines(saved)
     assert load_state(seq).get(_ACCEPTED) is not True
@@ -396,26 +437,19 @@ def test_draft_reference_lines_stay_when_the_withheld_record_lists_them(workspac
 
 
 def test_draft_reference_lines_are_printed_once(workspace, monkeypatch):
-    """A References list already on the saved draft is printed once, at the end."""
+    """Model-supplied reference lines are not printed into Word when sources.json has no match."""
+    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
     look = _with_draft_references(_over_band())
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
+    _host_validate_unstored(seq, _over_band(), accepted=True)
     _citation_list_without_the_draft_cite(seq)
     _withhold(seq, ["smith, 2020"])
-    _host_validate_unstored(seq, look, accepted=True)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
-    assert saved["ok"] is True, saved
-    assert saved["wrote"] is True
-    assert saved["stored"] is True
-    essay = work_dir(seq) / "output" / f"{seq}.docx"
-    assert essay.is_file()
-    rows = _paragraph_rows(essay)
-    labels = [(index, heading) for index, text, heading in rows if text.casefold() == "references"]
-    copies = [index for index, text, _heading in rows if text == DRAFT_REFERENCE]
-    assert len(labels) == 1, labels
-    assert len(copies) == 1, copies
-    assert copies[0] > labels[0][0]
-    assert labels[0][1] is True
-    assert "narrow strait" in _text(essay)
+    saved = essay_stage(seq, "10", "save", **picked(draft))
+    assert saved["ok"] is False, saved
+    assert saved["wrote"] is False
+    assert saved["stored"] is False
+    assert saved.get("refused") == "empty-references"
+    assert not (work_dir(seq) / "output" / f"{seq}.docx").is_file()
     assert not (workspace / "Documents").exists()
     assert _ACCEPTED not in _student_lines(saved)
     assert load_state(seq).get(_ACCEPTED) is not True
@@ -423,12 +457,34 @@ def test_draft_reference_lines_are_printed_once(workspace, monkeypatch):
 
 
 def test_unaccepted_in_band_count_includes_the_reference_lines(workspace, monkeypatch):
-    """Reference lines still count, so a draft inside the band is written."""
+    """In-band draft uses the tool-built reference line from gathered sources, not model prose."""
     look = _draft_with_reference_lines(1790, 50)
     assert count_words(look.split("\n\nReferences\n", 1)[0], exclude_citations=False) == 1790
     assert count_words(look, exclude_citations=False) == 1841
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    state = load_state(seq)
+    gathered = state["research"]["summary"]["sources"][0]
+    gathered["edition"] = "2nd"
+    gathered["place"] = "London"
+    gathered["publisher"] = "International Maritime Corridor Energy Policy Research Press"
+    save_state(seq, state)
+    printed_words = count_words(reference_line(gathered), exclude_citations=False)
+    assert printed_words >= 15
+    planted = _plant_draft_word(seq)
+    ref_started = False
+    planted_refs: list[str] = []
+    for paragraph in Document(str(planted)).paragraphs:
+        text = paragraph.text.strip()
+        style = paragraph.style.name if paragraph.style is not None else ""
+        if style.startswith("Heading") and text.casefold() == "references":
+            ref_started = True
+            continue
+        if ref_started and text:
+            planted_refs.append(text)
+    assert count_words("\n".join(planted_refs), exclude_citations=False) == printed_words
+    assert count_words("\n".join(planted_refs), exclude_citations=False) >= 15
+    assert 1800 <= 1790 + printed_words <= 2200
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
     assert saved["stored"] is True
@@ -436,7 +492,9 @@ def test_unaccepted_in_band_count_includes_the_reference_lines(workspace, monkey
     assert saved.get("refused") != "word-count"
     essay = work_dir(seq) / "output" / f"{seq}.docx"
     assert essay.is_file()
-    assert DRAFT_REFERENCE in _text(essay)
+    rendered = _text(essay)
+    assert "Smith, J. (2020) Chokepoints and crude." in rendered
+    assert DRAFT_REFERENCE not in rendered
     assert not (workspace / "Documents").exists()
     assert _ACCEPTED not in _student_lines(saved)
     assert load_state(seq).get(_ACCEPTED) is not True
@@ -445,11 +503,12 @@ def test_unaccepted_in_band_count_includes_the_reference_lines(workspace, monkey
 
 def test_unaccepted_over_band_count_includes_the_reference_lines(workspace, monkeypatch):
     """Reference lines still count, so a draft past the band still stops."""
+    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
     look = _draft_with_reference_lines(2195, 24)
     assert count_words(look.split("\n\nReferences\n", 1)[0], exclude_citations=False) == 2195
     assert count_words(look, exclude_citations=False) == 2220
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is False, saved
     assert saved["wrote"] is False
     assert saved["stored"] is False
@@ -464,14 +523,13 @@ def test_unaccepted_over_band_count_includes_the_reference_lines(workspace, monk
 
 
 def test_text_after_the_reference_list_stays_in_the_word_file(workspace, monkeypatch):
-    """Text after the saved draft's reference list is still in the Word file."""
+    """Text after a planted References heading stays in Word while tool-built refs are used."""
     note = "The annex keeps the later corridor note."
     look = f"{_with_draft_references(_over_band())}\n# Appendix\n{note}\n"
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
-    _citation_list_without_the_draft_cite(seq)
-    _withhold(seq, ["smith, 2020"])
-    _host_validate_unstored(seq, look, accepted=True)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    _host_validate_unstored(seq, _over_band(), accepted=True)
+    _plant_draft_word(seq)
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
     assert saved["stored"] is True
@@ -480,7 +538,8 @@ def test_text_after_the_reference_list_stays_in_the_word_file(workspace, monkeyp
     text = _text(essay)
     assert note in text
     assert text.index(note) < text.casefold().rindex("references")
-    assert text.count(DRAFT_REFERENCE) == 1
+    assert DRAFT_REFERENCE not in text
+    assert "Smith, J. (2020) Chokepoints and crude." in text
     assert not (workspace / "Documents").exists()
     assert _ACCEPTED not in _student_lines(saved)
     assert load_state(seq).get(_ACCEPTED) is not True
@@ -489,11 +548,12 @@ def test_text_after_the_reference_list_stays_in_the_word_file(workspace, monkeyp
 
 def test_draft_without_reference_lines_still_blocks_on_empty_references(workspace, monkeypatch):
     """A saved draft with no reference lines still stops on the existing empty-references line."""
+    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
     look = _over_band()
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
-    _citation_list_without_the_draft_cite(seq)
     _host_validate_unstored(seq, look, accepted=True)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    _citation_list_without_the_draft_cite(seq)
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is False, saved
     assert saved["wrote"] is False
     assert saved["stored"] is False
@@ -511,10 +571,11 @@ def test_draft_without_reference_lines_still_blocks_on_empty_references(workspac
 
 def test_unaccepted_length_still_blocks_the_unmounted_draft(workspace, monkeypatch):
     """Without a host-set accepted length, the existing word-count stop still holds."""
+    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
     look = _over_band()
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
     _host_validate(seq, look, accepted=False)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is False, saved
     assert saved["wrote"] is False
     assert saved["stored"] is False
@@ -527,11 +588,12 @@ def test_unaccepted_length_still_blocks_the_unmounted_draft(workspace, monkeypat
     assert not (workspace / "Documents").exists()
 
 
-def test_ac2_mounted_documents_still_copies_the_final(workspace, monkeypatch, tmp_path):
+def test_mounted_documents_still_copies_the_final(workspace, monkeypatch, tmp_path):
     """A Documents folder that is already here still receives the Mac copy."""
     documents = tmp_path / "Documents"
     seq, draft = _ready(monkeypatch, documents)
-    saved = essay_stage(seq, "10", "confirm", **picked(draft))
+    _plant_draft_word(seq)
+    saved = essay_stage(seq, "10", "save", **picked(draft))
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
     assert saved["stored"] is True
@@ -546,13 +608,13 @@ def test_ac2_mounted_documents_still_copies_the_final(workspace, monkeypatch, tm
 
 
 def test_build_covered_both_shells_share_the_last_step_write(monkeypatch):
-    """Build covered. Both shells share the last-step door and its rules."""
-    assert cursor_shell()["handlers"]["essay.stage"] is front_office()["handlers"]["essay.stage"]
-    assert cursor_shell()["handlers"]["essay.stage"] is essay_stage
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_CURSOR)
-    cursor = cursor_stage_launch("10")
+    """Both shells share the last-step door and its rules."""
+    assert front_office()["handlers"]["essay.stage"] is essay_stage
+    assert front_office()["entry"]["command"] == "essay-writer"
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     build = stage_launch("10")
     assert (
-        cursor["settings"]["rules"] == build["settings"]["rules"] == stage_settings("10")["rules"]
+        stage_host_launch("10")["settings"]["rules"]
+        == build["settings"]["rules"]
+        == stage_settings("10")["rules"]
     )

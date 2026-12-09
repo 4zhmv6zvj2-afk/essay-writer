@@ -1,4 +1,4 @@
-"""Golden conversations. Synthetic fixtures, a fake shell, the real doors.
+"""Expected-output conversations. Synthetic fixtures, a fake shell, the real doors.
 
 The five paths are the gather and citation list, the first draft, the review
 pass and first-draft Word file, the final Word file, and the two refusals
@@ -25,7 +25,7 @@ from conversations.drive import (
 )
 from conversations.fixtures import DRAFT, FINAL_SENTENCE, SHORT
 from conversations.shell import FakeShell
-from essay_writer.source_floor import ASK_QUESTION
+from essay_writer.min_sources import ASK_QUESTION
 from essay_writer.specialists.writer import UNREADABLE_DRAFT
 
 

@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from essay_writer import dig, downloads, resolvers, safe_url
+from essay_writer import downloads, resolvers, safe_url, search
 
 PUBLIC_V4 = "93.184.216.34"
 PUBLIC_V6 = "2606:4700:4700::1111"
@@ -369,6 +369,81 @@ def test_the_https_context_still_verifies_certificates(monkeypatch):
     context = safe_url._ssl_context()
     assert context.verify_mode == ssl.CERT_REQUIRED
     assert context.check_hostname is True
+    assert context.minimum_version == ssl.TLSVersion.TLSv1_2
+
+
+def test_configure_tls_context_prefers_pq_groups_with_classical_fallbacks():
+    class _FakeContext:
+        minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+        configured: str | None = None
+
+        def get_groups(self) -> list[str]:
+            return [
+                "sect163k1",
+                "secp256r1",
+                "secp384r1",
+                "x25519",
+                "X25519MLKEM768",
+            ]
+
+        def set_groups(self, spec: str) -> None:
+            self.configured = spec
+
+    fake = _FakeContext()
+    result = safe_url._configure_tls_context(fake)  # type: ignore[arg-type]
+    assert result is fake
+    assert fake.minimum_version == ssl.TLSVersion.TLSv1_2
+    assert fake.configured == "X25519MLKEM768:x25519:secp384r1:secp256r1"
+
+
+def test_configure_tls_context_handles_missing_or_failing_set_groups():
+    class _LegacyContext:
+        minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+
+    legacy = _LegacyContext()
+    assert safe_url._configure_tls_context(legacy) is legacy  # type: ignore[arg-type]
+    assert legacy.minimum_version == ssl.TLSVersion.TLSv1_2
+
+    class _FailingGroupContext:
+        minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+
+        def get_groups(self) -> list[str]:
+            return ["X25519MLKEM768", "x25519"]
+
+        def set_groups(self, spec: str) -> None:
+            raise ssl.SSLError("unsupported group")
+
+    failing = _FailingGroupContext()
+    assert safe_url._configure_tls_context(failing) is failing  # type: ignore[arg-type]
+    assert failing.minimum_version == ssl.TLSVersion.TLSv1_2
+
+
+def test_configure_tls_context_handles_not_implemented_groups():
+    class _NotImplementedGetGroups:
+        minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+
+        def get_groups(self) -> list[str]:
+            raise NotImplementedError("Getting implemented groups requires OpenSSL 3.5 or later")
+
+        def set_groups(self, spec: str) -> None:
+            raise AssertionError("set_groups should not be called when get_groups is unimplemented")
+
+    ctx_get = _NotImplementedGetGroups()
+    assert safe_url._configure_tls_context(ctx_get) is ctx_get  # type: ignore[arg-type]
+    assert ctx_get.minimum_version == ssl.TLSVersion.TLSv1_2
+
+    class _NotImplementedSetGroups:
+        minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+
+        def get_groups(self) -> list[str]:
+            return ["X25519MLKEM768", "x25519"]
+
+        def set_groups(self, spec: str) -> None:
+            raise NotImplementedError("Setting groups requires OpenSSL 3.5 or later")
+
+    ctx_set = _NotImplementedSetGroups()
+    assert safe_url._configure_tls_context(ctx_set) is ctx_set  # type: ignore[arg-type]
+    assert ctx_set.minimum_version == ssl.TLSVersion.TLSv1_2
 
 
 class _ScriptedSocket:
@@ -498,8 +573,8 @@ def test_downloads_map_an_oversize_paper_to_an_empty_download(monkeypatch, works
 
 
 def test_dig_maps_a_blocked_url_to_a_refusal():
-    with pytest.raises(dig.LookupRefused) as caught:
-        dig._get_json("http://169.254.169.254/latest/meta-data/")
+    with pytest.raises(search.LookupRefused) as caught:
+        search._get_json("http://169.254.169.254/latest/meta-data/")
     assert caught.value.status == 0
     assert "non-public" in caught.value.detail
 
@@ -507,10 +582,10 @@ def test_dig_maps_a_blocked_url_to_a_refusal():
 def test_dig_maps_an_oversize_lookup_to_a_refusal(monkeypatch, workspace):
     assert workspace.is_dir()
     _public_dns(monkeypatch)
-    monkeypatch.setattr(dig, "MAX_API_BYTES", 8)
+    monkeypatch.setattr(search, "MAX_API_BYTES", 8)
     _fake_open(monkeypatch, FakeRaw(b'{"results": []}'))
-    with pytest.raises(dig.LookupRefused):
-        dig._get_json("https://api.openalex.org/works?search=x")
+    with pytest.raises(search.LookupRefused):
+        search._get_json("https://api.openalex.org/works?search=x")
 
 
 def test_a_refused_lookup_keeps_its_status_and_detail(monkeypatch):
@@ -526,8 +601,8 @@ def test_a_refused_lookup_keeps_its_status_and_detail(monkeypatch):
         )
 
     monkeypatch.setattr(safe_url, "_open", refused)
-    with pytest.raises(dig.LookupRefused) as caught:
-        dig._get_json("https://api.consensus.app/v1/search?query=x")
+    with pytest.raises(search.LookupRefused) as caught:
+        search._get_json("https://api.consensus.app/v1/search?query=x")
     assert caught.value.record() == {
         "status": 401,
         "detail": "Invalid authentication credentials.",

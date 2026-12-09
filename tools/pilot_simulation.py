@@ -385,13 +385,13 @@ def _stages_short(shell: Any, seq: str) -> dict[str, Any]:
     from conversations.fixtures import SHORT, STAGE_LOOK
 
     last: dict[str, Any] = {}
-    for stage in ("1", "2", "3", "4a", "4b"):
+    for stage in ("1", "2", "3", "annotated-bibliography", "critical-review"):
         look = f"{STAGE_LOOK} Stage {stage} I write short."
         draft = shell.call(
             "essay.stage",
             essay_id=seq,
             stage=stage,
-            confirmPhase="draft",
+            step="preview",
             look=look,
         )
         if draft.get("ok") is not True:
@@ -400,10 +400,10 @@ def _stages_short(shell: Any, seq: str) -> dict[str, Any]:
             "essay.stage",
             essay_id=seq,
             stage=stage,
-            confirmPhase="confirm",
+            step="save",
             look=look,
-            cardAction="confirm",
-            cardDigest=draft.get("digest"),
+            cardAction="save",
+            previewFingerprint=draft.get("digest"),
         )
         if last.get("stored") is not True:
             return last
@@ -415,7 +415,7 @@ def _stages_short(shell: Any, seq: str) -> dict[str, Any]:
         "essay.stage",
         essay_id=seq,
         stage="5",
-        confirmPhase="draft",
+        step="preview",
         look=look5,
     )
 
@@ -444,7 +444,7 @@ def _fault_malformed(shell: Any, seq: str, root: Path, persona: PersonaName) -> 
         "essay.stage",
         essay_id=seq,
         stage=stage,
-        confirmPhase="draft",
+        step="preview",
         look="",
     )
     if "state-damaged" in _added(before, _incident_codes(root)):
@@ -459,19 +459,19 @@ def _fault_refused_save(
 ) -> FaultResult | Stop:
     from conversations.fixtures import STAGE_LOOK
 
-    stage = _current_stage(seq) or "4b"
-    look = f"{STAGE_LOOK} Stage 4b keeps this sentence."
+    stage = _current_stage(seq) or "critical-review"
+    look = f"{STAGE_LOOK} Stage critical review keeps this sentence."
     before = _incident_codes(root)
     result = shell.call(
         "essay.stage",
         essay_id=seq,
         stage=stage,
-        confirmPhase="nope",
+        step="nope",
         look=look,
     )
-    if isinstance(result, dict) and result.get("refused") == "confirm":
+    if isinstance(result, dict) and result.get("refused") == "preview":
         return make_fault(persona, "refused_save", "refused")
-    if "confirm" in _added(before, _incident_codes(root)):
+    if "preview" in _added(before, _incident_codes(root)):
         return make_fault(persona, "refused_save", "noted")
     return _normal_outcome(result) or Stop(UNEXPECTED)
 
@@ -496,7 +496,7 @@ def _fault_timeout(shell: Any, seq: str, root: Path, persona: PersonaName) -> Fa
         "os.environ['ESSAY_WRITER_RESOLVERS'] = 'off'\n"
         "from conversations.fixtures import QUESTION\n"
         "from essay_writer.server import HANDLERS\n"
-        "HANDLERS['essay.dig'](essay_id=sys.argv[1], query=QUESTION, confirmPhase='draft')\n"
+        "HANDLERS['essay.search'](essay_id=sys.argv[1], query=QUESTION, step='preview')\n"
     )
     before = _line_count(root)
     proc = subprocess.Popen(
@@ -588,7 +588,7 @@ def _run_persona(spec: PersonaSpec, workspace: Path, runs: Path, version: str) -
         return walk_through(active, sequence, "2")
 
     def walk_4b(active: FakeShell, sequence: str) -> dict[str, Any]:
-        return walk_through(active, sequence, "4b")
+        return walk_through(active, sequence, "critical-review")
 
     normals = {
         "gather": gather_and_list,

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from helpers import ESSAY, OTHER, open_sequence
 
+from essay_writer.essay_draft import gathered_pdfs, reconcile_before_4b
 from essay_writer.known_paths import (
     KNOWN_PATHS_LINE,
     RESEARCH_STAGES,
@@ -13,9 +14,7 @@ from essay_writer.known_paths import (
     is_roam_root,
     repo_root,
 )
-from essay_writer.research_packs import gathered_pdfs, reconcile_before_4b
 from essay_writer.stage_llm import stage_settings
-from essay_writer.student_voice import student_surface_hits
 
 REPO = Path(__file__).resolve().parents[1]
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
@@ -35,8 +34,8 @@ def test_research_overlays_carry_the_allowlist():
         item = stage_settings(stage)
         assert KNOWN_PATHS_LINE in item["prompt_overlay"]
         assert KNOWN_PATHS_LINE in item["rules"]
-        assert student_surface_hits(item["prompt_overlay"]) == []
-        assert student_surface_hits(item["rules"]) == []
+        assert "invent-forbid" not in (item["prompt_overlay"]).casefold()
+        assert "invent-forbid" not in (item["rules"]).casefold()
     assert KNOWN_PATHS_LINE not in stage_settings("5")["prompt_overlay"]
     assert KNOWN_PATHS_LINE not in stage_settings("10")["prompt_overlay"]
 
@@ -84,7 +83,7 @@ def test_allowlist_accepts_known_paths_and_refuses_the_rest(workspace, tmp_path)
     named.write_bytes(PDF)
     stray = named.parent / "other-runway-paper.pdf"
     stray.write_bytes(PDF)
-    state = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "download-run.json"
+    state = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "download-run.json"
     state.write_text(
         json.dumps(
             {

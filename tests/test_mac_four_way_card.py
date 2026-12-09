@@ -3,8 +3,6 @@
 import inspect
 import json
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.first_run import (
     MAC_FOUR_WAY_CARD,
     choose_mac_handoff,
@@ -15,7 +13,9 @@ from essay_writer.first_run import (
     visible_canonical_mac_handoff_dir,
 )
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.setup import CURSOR_SETUP_PROMPT, SETUP_PROMPT
+from essay_writer.setup import SETUP_PROMPT
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_start import stage_host_launch
 
 FIRST_RUN_MAC_SPEECH = prompt_text("install/operator.md", "first_run_mac")
 
@@ -42,16 +42,16 @@ def _prompt_copies(name: str) -> tuple[str, str]:
     return disk, packaged
 
 
-def test_ac1_first_run_shows_four_way_card():
+def test_first_run_shows_four_way_card():
     """AC1. FIRST-RUN shows OK / another / later / skip."""
     root_run, packaged_run = _prompt_copies("FIRST-RUN.txt")
     assert root_run == packaged_run == first_run_prompt()
-    for text in (root_run, SETUP_PROMPT, CURSOR_SETUP_PROMPT, FIRST_RUN_MAC_SPEECH):
+    for text in (root_run, SETUP_PROMPT, FIRST_RUN_MAC_SPEECH):
         assert MAC_FOUR_WAY_CARD in text
     assert "do not say the mac folder is ready" in root_run.casefold()
 
 
-def test_ac2_ok_creates_essay_bot_consistent_with_canonical_handoff(tmp_path, monkeypatch, capsys):
+def test_ok_creates_essay_bot_consistent_with_canonical_handoff(tmp_path, monkeypatch, capsys):
     """AC2. OK creates Documents/Essay Bot and matches the copy handoff."""
     _linux, mac, cloud = _bot_and_mac(tmp_path, monkeypatch)
     code = main(["--remember-mac-dir", "ok"])
@@ -108,7 +108,7 @@ def test_ac4_another_without_path_does_not_break_setup(tmp_path, monkeypatch):
 
 def test_ac5_mid_office_does_not_auto_pick_mac_handoff():
     """AC5. stage launch paths do not bypass the four-way card."""
-    for fn in (stage_launch, cursor_stage_launch):
+    for fn in (stage_launch, stage_host_launch):
         source = inspect.getsource(fn)
         assert "choose_mac_handoff" not in source
         assert "remember_mac" not in source

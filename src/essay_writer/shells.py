@@ -1,13 +1,12 @@
-"""One core product. Cursor and Grok Bot are shells.
+"""One core product and one chat shell: Grok Bot with Essay Bot as the student voice.
 
 Door functions live in this package. The writer seat mounts them once, from
-essay_writer.server.HANDLERS. A shell runs the local essay-writer command
+essay_writer.server.HANDLERS. The shell runs the local essay-writer command
 taken from placeholders/mcp.config.json. It does not keep a second copy of
 a door, and it does not point at a hosted MCP URL.
 
-Grok Bot is the front office: it says the door reply. Cursor is the other
-shell: it attaches the same handlers. Grok Build remains the mid-office file
-host beside Cursor (essay_writer.build_office). This module does not replace
+Essay Bot is the front office: it says the door reply. Grok Build is the
+file-work host (essay_writer.stage_command). This module does not replace
 that host and does not carry a second stage table.
 """
 
@@ -17,9 +16,8 @@ from typing import Any, cast
 
 from essay_writer.specialists.grok_bot import LANGUAGE, front_office_call
 
-SHELL_CURSOR = "cursor"
 SHELL_GROK_BOT = "grok_bot"
-SHELLS = (SHELL_CURSOR, SHELL_GROK_BOT)
+SHELLS = (SHELL_GROK_BOT,)
 
 CORE_COMMAND = "essay-writer"
 ENTRY_SOURCE = "placeholders/mcp.config.json"
@@ -67,7 +65,7 @@ def bot_share_document(servers: dict[str, Any]) -> dict[str, Any]:
     return {
         "name": "Essay Bot",
         "host_note": (
-            "Template for Essay Bot. An operator publishes docs/templates/essay-bot.share.json "
+            "Template for Essay Bot. The person installing the tool publishes docs/templates/essay-bot.share.json "
             "through the host share tool on this computer."
         ),
         "switched_on": True,
@@ -78,7 +76,7 @@ def bot_share_document(servers: dict[str, Any]) -> dict[str, Any]:
         "mcpServers": servers,
         "delete": {
             "tool": "essay.project.delete",
-            "confirmPhase": ["draft", "confirm"],
+            "step": ["preview", "save"],
             "where": ["grokbot", "local", "both"],
             "localPaths": (
                 "where local needs each Word or zip path the student names. "
@@ -90,9 +88,9 @@ def bot_share_document(servers: dict[str, Any]) -> dict[str, Any]:
                 "Do not guess a path. Do not search Documents or home. "
                 "Show the computer list, including when it is empty."
             ),
-            "sequence": (
-                "Optional sequence id, such as MOD1004AA-2. "
-                "Confirm removes only that sequence. "
+            "version": (
+                "Optional version id, such as MOD1004AA-2. "
+                "Confirm removes only that version. "
                 "Omit it to remove the whole module."
             ),
             "skip_computer_list": False,
@@ -101,7 +99,7 @@ def bot_share_document(servers: dict[str, Any]) -> dict[str, Any]:
 
 
 def front_office() -> dict[str, Any]:
-    """Grok Bot shell. It speaks. The functions are the writer handlers."""
+    """Essay Bot shell. It speaks. The functions are the writer handlers."""
     from essay_writer.server import INSTRUCTIONS
 
     return {
@@ -111,21 +109,6 @@ def front_office() -> dict[str, Any]:
         "handlers": writer_handlers(),
         "briefing": INSTRUCTIONS,
         "entry": mcp_entry(),
-    }
-
-
-def cursor_shell() -> dict[str, Any]:
-    """Cursor shell. Same handlers and the same local command as Grok Bot.
-
-    Stage model and reasoning are cursor_stage_launch, not a second table.
-    """
-    return {
-        "shell": SHELL_CURSOR,
-        "role": "shell",
-        "owns_handlers": False,
-        "handlers": writer_handlers(),
-        "entry": mcp_entry(),
-        "stage_launch": "essay_writer.cursor_office.cursor_stage_launch",
     }
 
 

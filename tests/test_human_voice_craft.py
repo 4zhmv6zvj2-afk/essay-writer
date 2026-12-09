@@ -1,6 +1,6 @@
 """Human-voice craft on the shared stage row. Stable ids: AC1–AC5.
 
-Build covered: Cursor cursor_stage_launch and Grok Build stage_launch both
+: Grok Bot stage_host_launch and Grok Build stage_launch both
 read essay_writer.stage_llm.stage_settings. The eight craft rules, the
 thickened anti-glue and voice limits, the stage 8 tone line, and the
 reviewer's stock-line note are that shared row. Prompt text only. No similarity or
@@ -10,18 +10,18 @@ AI score, and no new pass/fail in gates.py or validate.py.
 import inspect
 from pathlib import Path
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.specialists.eqr import (
+from essay_writer.specialists.reviewer import (
     CLAIM_CHECKS,
     NORTH_STAR,
     REVIEW_PROMPT,
     findings_note_clears,
 )
 from essay_writer.stage7 import questions_for
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_start import stage_host_launch
 
 _CRAFT = prompt_sections("craft/voice.md")
 ANTI_GLUE = _CRAFT["anti_glue"]
@@ -31,7 +31,7 @@ CRAFT_REFUSAL = _CRAFT["craft_refusal"]
 CRAFT_REVISE = _CRAFT["craft_revise"]
 CRAFT_SOURCES = _CRAFT["craft_sources"]
 VOICE_LIMIT = _CRAFT["voice_limit"]
-REVIEW_LIMIT = prompt_text("review/eqr.md", "review_limit")
+REVIEW_LIMIT = prompt_text("reviewer/review.md", "review_limit")
 
 REPO = Path(__file__).resolve().parents[1]
 HELPERS = REPO / "docs" / "academic-writing-helpers.md"
@@ -88,7 +88,7 @@ def _clear_findings(extra: str = "") -> str:
     return "\n".join(lines)
 
 
-def test_ac1_stage5_carries_the_eight_craft_rules():
+def test_stage5_carries_the_eight_craft_rules():
     """AC1. Stage 5 renders the eight rules once from craft/voice.md. No planted-error instruction."""
     rules = stage_settings("5")["rules"]
     overlay = stage_settings("5")["prompt_overlay"]
@@ -117,7 +117,7 @@ def test_ac1_stage5_carries_the_eight_craft_rules():
     assert "grammarly" not in ANTI_GLUE.casefold()
 
 
-def test_ac2_stages_5_to_8_thicken_glue_and_voice_without_a_gate():
+def test_stages_5_to_8_thicken_glue_and_voice_without_a_gate():
     """AC2. Rules 3–5 sit on the shared limits for stages 5–8, including a diary. Not a hard fail."""
     for stage in STAGES:
         for genre in GENRES:
@@ -184,11 +184,11 @@ def test_ac4_review_may_name_stock_lines_without_a_new_fail():
 
 
 def test_ac5_build_covered_cursor_and_grok_read_the_same_row():
-    """AC5. Build covered. Both shells read the same stage_settings row."""
+    """AC5. Both shells read the same stage_settings row."""
     for stage in STAGES:
         shared = stage_settings(stage)
         build = stage_launch(stage)
-        cursor = cursor_stage_launch(stage)
+        cursor = stage_host_launch(stage)
         assert build["settings"]["rules"] == shared["rules"]
         assert cursor["settings"]["rules"] == shared["rules"]
         assert build["settings"]["prompt_overlay"] == shared["prompt_overlay"]
@@ -204,10 +204,10 @@ def test_ac5_build_covered_cursor_and_grok_read_the_same_row():
         shared = stage_settings(stage)["rules"]
         assert CRAFT_REFUSAL in shared
         assert CRAFT_REFUSAL in _rules(stage_launch(stage)["command"])
-        assert CRAFT_REFUSAL in cursor_stage_launch(stage)["settings"]["rules"]
+        assert CRAFT_REFUSAL in stage_host_launch(stage)["settings"]["rules"]
     review = stage_settings("eqr")["rules"]
     build = stage_launch("eqr")
-    cursor = cursor_stage_launch("eqr")
+    cursor = stage_host_launch("eqr")
     assert STOCK_NOTE in review
     assert build["settings"]["rules"] == review
     assert cursor["settings"]["rules"] == review

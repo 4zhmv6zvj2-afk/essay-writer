@@ -42,15 +42,15 @@ def _outside(workspace: Path) -> Path:
 
 
 def _open(module: str, parent: str | None = None) -> dict:
-    draft = essay_sequence_new(module, "draft", parent)
+    draft = essay_sequence_new(module, "preview", parent)
     assert draft["ok"] is True, draft
-    opened = essay_sequence_new(module, "confirm", parent)
+    opened = essay_sequence_new(module, "save", parent)
     assert opened["ok"] is True, opened
     return opened
 
 
 def _seed_module() -> None:
-    assert _open(MODULE)["sequence_id"] == f"{MODULE}-1"
+    assert _open(MODULE)["version_id"] == f"{MODULE}-1"
     upload = uploads_dir(MODULE) / "paper.md"
     upload.parent.mkdir(parents=True, exist_ok=True)
     upload.write_text("shared\n", encoding="utf-8")
@@ -67,13 +67,13 @@ def test_draft_lists_a_module_folder_kb1_note_before_it_can_be_removed(workspace
     note = essay_dir(MODULE) / "kb1" / "extra.md"
     note.parent.mkdir(parents=True)
     note.write_text("paper note\n", encoding="utf-8")
-    draft = essay_project_delete(MODULE, "draft")
+    draft = essay_project_delete(MODULE, "preview")
     assert draft["wrote"] is False
     assert note.is_file()
     paths = [item["path"] for item in draft["kb1"]]
     assert "kb1/extra.md" in paths
     assert any("kb1/extra.md" in row for row in draft["targets"])
-    deleted = essay_project_delete(MODULE, "confirm", **picked(draft))
+    deleted = essay_project_delete(MODULE, "save", **picked(draft))
     assert deleted["deleted"] is True
     assert not note.exists()
 
@@ -82,14 +82,14 @@ def test_confirm_does_not_remove_a_kb1_note_absent_from_the_draft(workspace):
     """A note created after the draft is not on that list, so it stays."""
     del workspace
     _seed_module()
-    draft = essay_project_delete(MODULE, "draft")
+    draft = essay_project_delete(MODULE, "preview")
     assert draft["wrote"] is False
     listed = [item["path"] for item in draft["kb1"]]
     note = essay_dir(MODULE) / "kb1" / "sneak.md"
     note.parent.mkdir(parents=True)
     note.write_text("not on the draft\n", encoding="utf-8")
     assert "kb1/sneak.md" not in listed
-    deleted = essay_project_delete(MODULE, "confirm", **picked(draft))
+    deleted = essay_project_delete(MODULE, "save", **picked(draft))
     assert deleted["ok"] is False
     assert note.read_text(encoding="utf-8") == "not on the draft\n"
     assert sequence_dir(MODULE, 1).is_dir()
@@ -99,7 +99,7 @@ def test_confirm_does_not_remove_a_kb1_note_absent_from_the_draft(workspace):
 
 def test_new_sequence_restarts_at_stage_1_and_does_not_keep_parent_mac_paths(workspace):
     """Research stays. The parent's computer-path record does not."""
-    parent = _open(MODULE)["sequence_id"]
+    parent = _open(MODULE)["version_id"]
     state_path = sequence_dir(MODULE, 1) / "state.json"
     state = json.loads(state_path.read_text(encoding="utf-8"))
     state["research"] = {"summary": {"topic": "ports", "sources": []}, "full": None}
@@ -123,7 +123,7 @@ def test_new_sequence_restarts_at_stage_1_and_does_not_keep_parent_mac_paths(wor
     parent_final = final.read_bytes()
 
     opened = _open(MODULE, parent)
-    child = opened["sequence_id"]
+    child = opened["version_id"]
     assert child == f"{MODULE}-2"
     child_record = sequence_dir(MODULE, 2) / "mac-deliverables.json"
     assert not child_record.exists()
@@ -178,20 +178,20 @@ def test_changed_word_rolls_forward_and_unchanged_word_stays_unassigned(workspac
             "shelf": {},
         },
     )
-    same = workspace / "unassigned" / "same.docx"
+    same = workspace / "loose" / "same.docx"
     same.parent.mkdir(parents=True, exist_ok=True)
     same.write_bytes(parent_bytes)
-    draft = essay_intake("same.docx", "draft", MODULE)
+    draft = essay_intake("same.docx", "preview", MODULE)
     assert draft["wrote"] is False
     assert draft["unchanged"] is True
-    assert draft.get("stays") == "unassigned"
-    filed = essay_intake("same.docx", "confirm", MODULE)
+    assert draft.get("stays") == "loose"
+    filed = essay_intake("same.docx", "save", MODULE)
     assert filed["wrote"] is False
     assert same.is_file()
     assert not sequence_dir(MODULE, 2).exists()
     assert output.read_bytes() == parent_bytes
 
-    changed = workspace / "unassigned" / "changed.docx"
+    changed = workspace / "loose" / "changed.docx"
     _docx(
         changed,
         [
@@ -201,11 +201,11 @@ def test_changed_word_rolls_forward_and_unchanged_word_stays_unassigned(workspac
             "Smith, A. (2020) Port pricing. Journal of Ports.",
         ],
     )
-    word_draft = essay_intake("changed.docx", "draft", MODULE)
+    word_draft = essay_intake("changed.docx", "preview", MODULE)
     assert word_draft["wrote"] is False
     assert word_draft["kind"] == "output"
     assert word_draft["essay_id"] == f"{MODULE}-2"
-    word_filed = essay_intake("changed.docx", "confirm", MODULE)
+    word_filed = essay_intake("changed.docx", "save", MODULE)
     assert word_filed["ok"] is True, word_filed
     assert word_filed["essay_id"] == f"{MODULE}-2"
     assert word_filed["research_started"] is False
@@ -217,7 +217,7 @@ def test_changed_word_rolls_forward_and_unchanged_word_stays_unassigned(workspac
 
 def test_pack_restore_draft_writes_nothing_and_a_linked_review_is_refused(workspace):
     """Review text has to be bytes stored in the snapshot, not a link elsewhere."""
-    seq = _open(MODULE)["sequence_id"]
+    seq = _open(MODULE)["version_id"]
     outside = workspace / "outside-review.md"
     outside.write_text("Invented outside the snapshot.\n", encoding="utf-8")
     snap = backups_dir(seq) / "linked-review"
@@ -227,7 +227,7 @@ def test_pack_restore_draft_writes_nothing_and_a_linked_review_is_refused(worksp
         "essay_id": seq,
         "snapshot_id": "linked-review",
         "reason": "stage-save",
-        "stage": "4b",
+        "stage": "critical-review",
         "created_at": "2026-01-01T00:00:00+00:00",
         "pack": "pack.json",
         "annotation_report": None,
@@ -242,13 +242,13 @@ def test_pack_restore_draft_writes_nothing_and_a_linked_review_is_refused(worksp
     live.parent.mkdir(parents=True)
     live.write_text("Already on the sequence.\n", encoding="utf-8")
     before = live.read_bytes()
-    draft = essay_pack_restore(seq, "linked-review", "draft")
+    draft = essay_pack_restore(seq, "linked-review", "preview")
     assert draft["ok"] is False
     assert draft["wrote"] is False
     assert draft["stored"] is False
     assert live.read_bytes() == before
     assert not (live.parent / "paper-a.md").exists()
-    restored = essay_pack_restore(seq, "linked-review", "confirm")
+    restored = essay_pack_restore(seq, "linked-review", "save")
     assert restored["ok"] is False
     assert restored["wrote"] is False
     assert restored.get("refused") == "snapshot-corrupt"

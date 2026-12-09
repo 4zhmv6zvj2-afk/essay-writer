@@ -24,13 +24,13 @@ from essay_writer.first_run import main as first_run_main
 from essay_writer.ml_events import handoff_outcome
 from essay_writer.server import HANDLERS
 from essay_writer.server import main as server_main
-from essay_writer.shells import cursor_shell, front_office, front_office_call
+from essay_writer.shells import front_office, front_office_call
 
 LAND = "abc123land"
 
 
 def _output(workspace: Path) -> Path:
-    return workspace / "Essay-writer" / "MOD1004AA" / "sequences" / "1" / "output"
+    return workspace / "Essay-writer" / "MOD1004AA" / "versions" / "1" / "output"
 
 
 def _rows(essay_id: str | None = None) -> list[dict]:
@@ -139,9 +139,8 @@ def test_ac6_copy_to_mac_writes_one_ml_events_row(workspace, tmp_path, monkeypat
 
 
 def test_ac8_build_covered_debug_export_cli_and_mcp():
-    """AC8. Build covered. CLI and MCP share essay_debug_export and the handoff row."""
+    """AC8. CLI and MCP share essay_debug_export and the handoff row."""
     assert HANDLERS["essay.debug.export"] is essay_debug_export
-    assert cursor_shell()["handlers"]["essay.debug.export"] is HANDLERS["essay.debug.export"]
     assert front_office()["handlers"]["essay.debug.export"] is HANDLERS["essay.debug.export"]
     assert handoff_outcome({"ok": True, "copied": True, "rebuilt": True}) == "rebuilt"
     assert handoff_outcome({"ok": True, "copied": True}) == "copy_only"
@@ -149,11 +148,11 @@ def test_ac8_build_covered_debug_export_cli_and_mcp():
 
 
 def test_ac9_mid_office_start_logs_stage_settings(workspace, monkeypatch):
-    """AC9. Each Cursor and Build start row records that launch's stage settings."""
+    """AC9. Each Grok Bot and Grok Build start row records that launch's stage settings."""
     from essay_writer.build_status import finish_mid_process, reset_status
-    from essay_writer.cursor_office import start_stage_mid
     from essay_writer.debug_log import debug_enabled, debug_log_path
     from essay_writer.stage_llm import stage_settings
+    from essay_writer.stage_start import start_stage_mid
 
     reset_status()
     try:
@@ -170,37 +169,39 @@ def test_ac9_mid_office_start_logs_stage_settings(workspace, monkeypatch):
         monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
         monkeypatch.delenv("ESSAY_WRITER_OPERATOR_E2E", raising=False)
         monkeypatch.setattr("essay_writer.paths.saved_setup_path", lambda: setup)
-        monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", _started)
-        monkeypatch.setattr("essay_writer.build_office.spawn_grok", _started)
+        monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
         sequence = open_sequence()
         assert debug_enabled() is False
-        cursor_off = start_stage_mid(sequence, "4b", launch=_CURSOR)
-        finish_mid_process(sequence)
+        cursor_off = start_stage_mid(sequence, "critical-review", launch=_CURSOR)
         build_off = start_stage_mid(sequence, "6", launch=_GROK)
         finish_mid_process(sequence)
-        assert cursor_off["started"] is True and cursor_off["shell"] == "cursor"
+        assert cursor_off["ok"] is False and cursor_off["started"] is False
+        assert cursor_off["reason"] == "not-grok-build"
         assert build_off["started"] is True and build_off["shell"] == "grok"
         assert not debug_log_path().exists()
         assert not ml_events_path().exists()
 
         monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
         assert debug_enabled() is True
-        cursor_on = start_stage_mid(sequence, "4b", launch=_CURSOR)
+        cursor_on = start_stage_mid(sequence, "critical-review", launch=_CURSOR)
+        build_first = start_stage_mid(sequence, "critical-review", launch=_GROK)
         reset_status()
         build_on = start_stage_mid(sequence, "6", launch=_GROK)
-        assert cursor_on["started"] is True and cursor_on["shell"] == "cursor"
+        assert cursor_on["ok"] is False and cursor_on["started"] is False
+        assert cursor_on["reason"] == "not-grok-build"
+        assert build_first["started"] is True and build_first["shell"] == "grok"
         assert build_on["started"] is True and build_on["shell"] == "grok"
         starts = [row for row in _rows(sequence) if row.get("shell_event") == "start"]
         assert [(row["shell"], row["stage"]) for row in starts] == [
-            ("Cursor", "4b"),
+            ("Build", "critical-review"),
             ("Build", "6"),
         ]
-        _assert_launch_fields(starts[0], "4b", sequence)
+        _assert_launch_fields(starts[0], "critical-review", sequence)
         _assert_launch_fields(starts[1], "6", sequence)
 
         raw = ml_events_path(sequence).read_text(encoding="utf-8")
         log = debug_log_path(sequence).read_text(encoding="utf-8")
-        for stage in ("4b", "6"):
+        for stage in ("critical-review", "6"):
             item = stage_settings(stage)
             overlay = " ".join(item["prompt_overlay"].split())
             rules = " ".join(item["rules"].split())
@@ -242,7 +243,19 @@ def _started(command):
 
 
 _CURSOR = {"command": ["agent", "--print", "stage"], "settings": None}
-_GROK = {"command": ["grok", "--print", "stage"], "settings": None}
+_GROK = {
+    "command": [
+        "grok",
+        "--model",
+        "grok-4.7",
+        "--effort",
+        "high",
+        "--rules",
+        "Apply.",
+        "--no-memory",
+    ],
+    "settings": None,
+}
 
 
 def _assert_launch_fields(row: dict, stage: str, sequence: str) -> None:

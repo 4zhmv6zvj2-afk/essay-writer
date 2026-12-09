@@ -10,7 +10,7 @@ import hashlib
 from pathlib import Path
 
 from docx import Document
-from helpers import mac_handoff_sequence_dir, with_word_references
+from helpers import mac_handoff_sequence_dir, plant_reviewed_word, with_word_references
 
 from essay_writer.brief_contract import pack_with_registration, remember_registration
 from essay_writer.diary import diary_cover_lines, named_entries, title_page_spec
@@ -27,7 +27,7 @@ ADDRESS = "12 Quay Road"
 ASSIGNMENT = "Individual reflective diary – Sustainability in business practice"
 MODULE_TITLE = "The Challenge Module – Sustainable Business"
 ENTRIES = ("North workshop", "South workshop", "East workshop", "West workshop")
-COVER_SHA = "77f891455fdfc4ecd5108ba0e4c84ce8a40c43c671e87f3ffa96ef54164df047"
+COVER_SHA = "4e879358e6b2b11608b67b880db9c4014bdb58158cee89af8d583b3debd853be"
 
 BRIEF = f"""
 Assignment title: {ASSIGNMENT}
@@ -94,13 +94,13 @@ def _write(text: str) -> None:
 
 
 def _kick() -> str:
-    args = {"module": MODULE, "confirmPhase": "draft"}
-    draft = front_office_call("essay.sequence.new", args)
+    args = {"module": MODULE, "step": "preview"}
+    draft = front_office_call("essay.version.new", args)
     assert draft["ok"] is True, draft
-    args["confirmPhase"] = "confirm"
-    opened = front_office_call("essay.sequence.new", args)
+    args["step"] = "save"
+    opened = front_office_call("essay.version.new", args)
     assert opened["ok"] is True, opened
-    return opened["sequence_id"]
+    return opened["version_id"]
 
 
 def _pack(seq: str) -> dict:
@@ -147,11 +147,11 @@ def _cover(path: Path) -> list[str]:
 
 
 def _stable(lines: list[str]) -> str:
-    shown = ["Counted words:" if line.startswith("Counted words:") else line for line in lines]
+    shown = ["Word count:" if line.startswith("Word count:") else line for line in lines]
     return "\n".join(shown)
 
 
-def test_ac2_instruction_prose_is_not_a_cover_line():
+def test_instruction_prose_is_not_a_cover_line():
     """AC2. Instruction prose, a sample Draft page, and marking comments are not fields."""
     spec = title_page_spec(BRIEF)
     assert spec["labels"] == ["Student address"]
@@ -195,14 +195,14 @@ def test_ac4_registration_module_assignment_and_word_count(workspace):
         MODULE,
         ASSIGNMENT,
         f"Registration number: {NUMBER}",
-        "Counted words: 40",
+        "Word count: 40",
         "Student address:",
     ]
     assert lines.count(ASSIGNMENT) == 1
     assert "Draft" not in lines
 
 
-def test_ac1_stage10_word_has_one_cover_block(workspace, monkeypatch, tmp_path):
+def test_stage10_word_has_one_cover_block(workspace, monkeypatch, tmp_path):
     """AC1. Stage 10 Word has one cover. The assignment title is on that cover, once."""
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
@@ -224,6 +224,7 @@ def test_ac1_stage10_word_has_one_cover_block(workspace, monkeypatch, tmp_path):
     complete["word_count_acknowledged"] = True
     state["saved_pack"] = with_word_references(complete)
     save_state(seq, state)
+    plant_reviewed_word(seq, state["saved_pack"])
     final = write_stage10(seq)
     assert final["copied"] is True, final
     final_path = mac_handoff_sequence_dir(documents, seq) / f"{MODULE}-final.docx"
@@ -237,7 +238,7 @@ def test_ac1_stage10_word_has_one_cover_block(workspace, monkeypatch, tmp_path):
                 MODULE,
                 ASSIGNMENT,
                 f"Registration number: {NUMBER}",
-                "Counted words:",
+                "Word count:",
                 ADDRESS,
                 f"{MODULE}-1",
             ]

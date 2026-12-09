@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-from essay_writer.doors import DOORS
 from essay_writer.review import REVIEW_INSTRUCTIONS, REVIEW_PROMPT
 from essay_writer.server import INSTRUCTIONS, house_instructions
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK
@@ -12,6 +11,7 @@ from essay_writer.stage_llm import (
     all_stage_settings,
     stage_settings,
 )
+from essay_writer.tools import DOORS
 from essay_writer.writing_basics import CHECKLISTS, STAGE_ORDER
 
 REPO = Path(__file__).resolve().parents[1]
@@ -39,8 +39,8 @@ def test_reasoning_follows_the_locks():
         "1": "high",
         "2": "high",
         "3": "high",
-        "4a": "high",
-        "4b": "xhigh",
+        "annotated-bibliography": "high",
+        "critical-review": "xhigh",
         "5": "xhigh",
         "6": "high",
         "7": "high",
@@ -57,7 +57,7 @@ def test_prompt_overlay_is_the_existing_stage_prompt():
         bullets = "\n".join(f"- {line}" for line in lines)
         assert overlay.startswith(CHECKLIST_WALK)
         assert bullets in overlay
-        assert "Do not paste the rest of the Basics checklist into the chat." in overlay
+        assert "Do not paste the rest of the stage checklist into the chat." in overlay
     assert "purpose and scope" in stage_settings("2")["prompt_overlay"]
     assert "central theme" in stage_settings("3")["prompt_overlay"]
     assert stage_settings("eqr")["prompt_overlay"] == REVIEW_PROMPT
@@ -83,18 +83,18 @@ def test_stage_settings_name_model_effort_and_context_not_the_doors():
     for tool in (
         "essay.research.full",
         "essay.research.summary",
-        "essay.pack.validate",
-        "essay.pack.render_word",
+        "essay.draft.validate",
+        "essay.draft.render_word",
         "essay.health",
         "essay.setup",
     ):
         assert "Stage LLM" not in by_tool[tool]
         assert "context 256000" not in by_tool[tool]
         assert "context 500000" not in by_tool[tool]
-    assert "one markdown per paper" in by_tool["essay.pack.validate"].casefold()
-    assert "one markdown per paper" in by_tool["essay.pack.render_word"].casefold()
-    assert stage_settings("4b")["reasoning"] == "xhigh"
-    assert stage_settings("4b")["context_window"] == 256_000
+    assert "one markdown per paper" in by_tool["essay.draft.validate"].casefold()
+    assert "one markdown per paper" in by_tool["essay.draft.render_word"].casefold()
+    assert stage_settings("critical-review")["reasoning"] == "xhigh"
+    assert stage_settings("critical-review")["context_window"] == 256_000
     assert stage_settings("5")["reasoning"] == "xhigh"
     assert stage_settings("5")["context_window"] == 256_000
     assert "256000" in INSTRUCTIONS

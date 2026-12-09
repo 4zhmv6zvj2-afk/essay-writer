@@ -16,15 +16,16 @@ from helpers import (
     open_sequence,
     picked,
     plant_gathered_source,
+    plant_reviewed_word,
     write_upload,
 )
 
 from essay_writer.brief_contract import remember_registration
-from essay_writer.harvard_4a import prose_issues
+from essay_writer.essay_draft import ship_4a
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
+from essay_writer.reference_line import prose_issues
 from essay_writer.research import essay_research_summary
-from essay_writer.research_packs import ship_4a
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
@@ -77,7 +78,7 @@ def _references(path: Path) -> list[str]:
 
 def _annotation_path(workspace, seq: str) -> Path:
     number = seq.rsplit("-", 1)[-1]
-    return workspace / "Essay-writer" / MODULE / "sequences" / number / "output" / "annotation.docx"
+    return workspace / "Essay-writer" / MODULE / "versions" / number / "output" / "annotation.docx"
 
 
 def _diary_pack(seq: str, *, references_markdown: str | None = None) -> dict:
@@ -108,9 +109,19 @@ def _brief() -> None:
 def _park_stage10(seq: str) -> None:
     pointer = load_pointer(seq)
     pointer["current"] = "10"
-    pointer["saved"] = ["1", "2", "3", "4a", "4b", "5", "6", "7", "8", "9"]
+    pointer["saved"] = [
+        "1",
+        "2",
+        "3",
+        "annotated-bibliography",
+        "critical-review",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+    ]
     pointer["closed"] = False
-    pointer["chain_armed"] = False
     pointer["waiting_stage"] = None
     pointer["waiting_digest"] = None
     pointer["room_grant"] = None
@@ -128,22 +139,34 @@ def _plant_stage10_pack(seq: str, pack: dict) -> None:
 
 def _advance_to_stage10(seq: str) -> None:
     plant_gathered_source(seq)
-    for stage in ("1", "2", "3", "4a", "4b", "5", "6", "7", "8", "9"):
+    for stage in (
+        "1",
+        "2",
+        "3",
+        "annotated-bibliography",
+        "critical-review",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+    ):
         # Stage 7 "all fine" opens Confirm. The confirm call must not send it again.
         sentence = f"{LOOK} This sentence belongs to stage {stage}."
         if stage == "7":
-            asked = essay_stage(seq, stage, "draft", sentence)
+            asked = essay_stage(seq, stage, "preview", sentence)
             assert asked["ok"] is True, (stage, asked)
         draft_kwargs = {"answers": "all fine"} if stage == "7" else {}
-        draft = essay_stage(seq, stage, "draft", sentence, **draft_kwargs)
+        draft = essay_stage(seq, stage, "preview", sentence, **draft_kwargs)
         assert draft["ok"] is True, (stage, draft)
-        saved = essay_stage(seq, stage, "confirm", LOOK, **picked(draft))
+        saved = essay_stage(seq, stage, "save", LOOK, **picked(draft))
         assert saved.get("stored") is True or stage == "5", (stage, saved)
 
 
-def test_ac1_stage10_confirm_refuses_empty_references(workspace, monkeypatch, tmp_path):
+def test_stage10_confirm_refuses_empty_references(workspace, monkeypatch, tmp_path):
     """AC1. No sources and no references_markdown: stage 10 does not close or write heading-only refs."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
+    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
     _brief()
     seq = open_sequence(MODULE)
     remember_registration(seq, NUMBER)
@@ -152,9 +175,9 @@ def test_ac1_stage10_confirm_refuses_empty_references(workspace, monkeypatch, tm
     pointer = load_pointer(seq)
     assert pointer["current"] == "10"
 
-    draft = essay_stage(seq, "10", "draft", LOOK)
+    draft = essay_stage(seq, "10", "preview", LOOK)
     assert draft["ok"] is True, draft
-    refused = essay_stage(seq, "10", "confirm", LOOK, **picked(draft))
+    refused = essay_stage(seq, "10", "save", LOOK, **picked(draft))
     assert refused["ok"] is False, refused
     assert refused["refused"] == "empty-references"
     assert refused.get("closed") is False
@@ -170,7 +193,7 @@ def test_ac1_stage10_confirm_refuses_empty_references(workspace, monkeypatch, tm
     assert direct.get("sequence_written") is not True
 
 
-def test_ac2_stage10_word_uses_references_markdown(workspace, monkeypatch, tmp_path):
+def test_stage10_word_uses_references_markdown(workspace, monkeypatch, tmp_path):
     """AC2. Pack references_markdown prints under References when sources are empty."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
     seq = open_sequence(MODULE)
@@ -179,6 +202,7 @@ def test_ac2_stage10_word_uses_references_markdown(workspace, monkeypatch, tmp_p
         [SAMPLE_REFERENCE_LINE, "Jones, A. (2019) 'Second line', Practice, 1(1), pp. 1-2."]
     )
     _plant_stage10_pack(seq, _diary_pack(seq, references_markdown=lines))
+    plant_reviewed_word(seq)
 
     final = write_stage10(seq)
     assert final["ok"] is True, final
@@ -209,14 +233,19 @@ def test_ac3_stage10_word_keeps_source_ctr_lines(workspace, monkeypatch, tmp_pat
         "doi": "10.1000/stake",
         "annotation": GOOD,
     }
-    essay_research_summary(seq, TOPIC, "draft", [source])
+    essay_research_summary(seq, TOPIC, "preview", [source])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [source],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     _advance_to_stage10(seq)
     pack = _diary_pack(seq)
     pack["sources"] = [source]
     _plant_stage10_pack(seq, pack)
+    plant_reviewed_word(seq, pack)
 
     final = write_stage10(seq)
     assert final["ok"] is True, final
@@ -256,16 +285,18 @@ def test_ac4_stage4a_confirm_refuses_surname_stub(workspace, monkeypatch, tmp_pa
     save_state(seq, state)
 
     for stage in ("1", "2", "3"):
-        draft = essay_stage(seq, stage, "draft", f"{LOOK} This sentence belongs to stage {stage}.")
-        saved = essay_stage(seq, stage, "confirm", LOOK, **picked(draft))
+        draft = essay_stage(
+            seq, stage, "preview", f"{LOOK} This sentence belongs to stage {stage}."
+        )
+        saved = essay_stage(seq, stage, "save", LOOK, **picked(draft))
         assert saved["stored"] is True, saved
 
-    draft4a = essay_stage(seq, "4a", "draft", LOOK)
+    draft4a = essay_stage(seq, "annotated-bibliography", "preview", LOOK)
     assert draft4a["ok"] is True, draft4a
-    refused = essay_stage(seq, "4a", "confirm", LOOK, **picked(draft4a))
+    refused = essay_stage(seq, "annotated-bibliography", "save", LOOK, **picked(draft4a))
     assert refused["ok"] is False, refused
     assert refused["refused"] == "annotation-prose"
-    assert load_pointer(seq)["current"] == "4a"
+    assert load_pointer(seq)["current"] == "annotated-bibliography"
     assert not _annotation_path(workspace, seq).exists()
 
 
@@ -284,7 +315,7 @@ def test_annotation_page_range_with_an_em_dash_is_checked():
 
 
 def test_annotation_reads_a_page_cite():
-    """A page-bearing cite for another author is not gathered for this source."""
+    """Prose author-year citations do not fail prose_issues while printed pages still check."""
     source = {"author": "Qin, Y.", "year": "2021"}
     gathered = "The paper maps stakeholders for one corridor decision on page 4."
     prose = (
@@ -292,7 +323,7 @@ def test_annotation_reads_a_page_cite():
         "The paper explains the strait and the corridor decision."
     )
     issues = prose_issues("src-1 annotation", source, gathered, prose, annotation=True)
-    assert any("jones, 2021" in item["reason"].casefold() for item in issues)
+    assert issues == []
 
 
 def test_ac5_stage4a_confirm_ships_annotation_docx(workspace, monkeypatch, tmp_path):
@@ -301,18 +332,20 @@ def test_ac5_stage4a_confirm_ships_annotation_docx(workspace, monkeypatch, tmp_p
     write_upload(workspace, MODULE, "qin.md", JOURNAL_TEXT)
     seq = open_sequence(MODULE)
     row = _qin_source(annotation=GOOD)
-    essay_research_summary(seq, TOPIC, "draft", [row])
+    essay_research_summary(seq, TOPIC, "preview", [row])
     essay_research_summary(
-        seq, TOPIC, "confirm", [row], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay.research.summary")
     )
 
     for stage in ("1", "2", "3"):
-        draft = essay_stage(seq, stage, "draft", f"{LOOK} This sentence belongs to stage {stage}.")
-        saved = essay_stage(seq, stage, "confirm", LOOK, **picked(draft))
+        draft = essay_stage(
+            seq, stage, "preview", f"{LOOK} This sentence belongs to stage {stage}."
+        )
+        saved = essay_stage(seq, stage, "save", LOOK, **picked(draft))
         assert saved["stored"] is True, saved
 
-    draft4a = essay_stage(seq, "4a", "draft", LOOK)
-    saved4a = essay_stage(seq, "4a", "confirm", LOOK, **picked(draft4a))
+    draft4a = essay_stage(seq, "annotated-bibliography", "preview", LOOK)
+    saved4a = essay_stage(seq, "annotated-bibliography", "save", LOOK, **picked(draft4a))
     assert saved4a["ok"] is True, saved4a
     assert saved4a["stored"] is True, saved4a
     path = _annotation_path(workspace, seq)
@@ -330,9 +363,9 @@ def test_ac6_stage10_and_4a_surface_word_in_chat(workspace, monkeypatch, tmp_pat
     seq = open_sequence(MODULE)
     remember_registration(seq, NUMBER)
     row = _qin_source(annotation=GOOD)
-    essay_research_summary(seq, TOPIC, "draft", [row])
+    essay_research_summary(seq, TOPIC, "preview", [row])
     essay_research_summary(
-        seq, TOPIC, "confirm", [row], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay.research.summary")
     )
     delivery = ship_4a(seq, [row], {row["id"]: GOOD})
     assert delivery["annotation"]["deliver"] == "chat"
@@ -341,6 +374,7 @@ def test_ac6_stage10_and_4a_surface_word_in_chat(workspace, monkeypatch, tmp_pat
     _park_stage10(seq)
     lines = SAMPLE_REFERENCE_LINE
     _plant_stage10_pack(seq, _diary_pack(seq, references_markdown=lines))
+    plant_reviewed_word(seq)
     final = write_stage10(seq)
     assert final["ok"] is True, final
     chat = final["delivery"]["word"]
@@ -358,6 +392,7 @@ def test_ac7_unmounted_mac_still_delivers_word_in_chat(workspace, monkeypatch):
     remember_registration(seq, NUMBER)
     _park_stage10(seq)
     _plant_stage10_pack(seq, _diary_pack(seq, references_markdown=SAMPLE_REFERENCE_LINE))
+    plant_reviewed_word(seq)
     final = write_stage10(seq)
     assert final["ok"] is True, final
     assert final.get("copied") is False

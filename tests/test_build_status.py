@@ -3,9 +3,8 @@
 import json
 
 import pytest
-from helpers import ESSAY, open_sequence, picked, plant_gathered_source, stage_command, write_upload
+from helpers import ESSAY, open_sequence, picked, plant_gathered_source, write_upload
 
-from essay_writer.build_office import stage_launch
 from essay_writer.build_status import (
     HEARTBEAT_SECONDS,
     arm_idle_clock,
@@ -20,8 +19,9 @@ from essay_writer.build_status import (
     saved_pack_status,
     start_sentence,
 )
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.shells import front_office_call
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_start import stage_host_launch
 
 QUESTION = "How should Inditex manage its supply chain?"
 LOOK = (
@@ -104,7 +104,7 @@ def note_finished():
 
 
 def test_jargon_in_the_subject_stays_off_the_sentence():
-    hostile = "Cursor CLI path /tmp/review"
+    hostile = "cursor cli path /tmp/review"
     for line in (
         start_sentence("gathering", hostile),
         milestone_sentence("sources", hostile),
@@ -115,17 +115,19 @@ def test_jargon_in_the_subject_stays_off_the_sentence():
         assert "tmp" not in line.casefold()
 
 
-def test_cursor_and_build_share_the_same_sentences(workspace):
-    launch = stage_launch("4a")
-    cursor = cursor_stage_launch("4a")
+def test_host_and_build_share_the_same_sentences(workspace):
+    launch = stage_launch("annotated-bibliography")
+    hosted = stage_host_launch("annotated-bibliography")
     assert launch["command"][0] == "grok"
     assert "--rules" in launch["command"]
-    assert cursor["command"] == stage_command(["agent", "--model", "grok-4.7-high"], "cursor")
-    assert launch["status"] == launch_status("4a")
-    assert cursor["status"] == launch["status"]
-    assert "status" not in cursor_stage_launch("6")
-    assert launch_status("4a") == [start_sentence("gathering", "your assignment")]
-    assert launch_status("4b") == [start_sentence("notes", "your assignment")]
+    assert hosted["command"] == launch["command"]
+    assert launch["status"] == launch_status("annotated-bibliography")
+    assert hosted["status"] == launch["status"]
+    assert "status" not in stage_host_launch("6")
+    assert launch_status("annotated-bibliography") == [
+        start_sentence("gathering", "your assignment")
+    ]
+    assert launch_status("critical-review") == [start_sentence("notes", "your assignment")]
     assert launch_status("5") == [start_sentence("drafting", "your assignment")]
     assert launch_status("1") == []
     assert "status" not in stage_launch("6")
@@ -145,7 +147,7 @@ def test_cursor_and_build_share_the_same_sentences(workspace):
     reset_status()
     spoken = reply_status(
         "essay.stage",
-        {"essay_id": "MOD1004AA-2", "stage": "4a", "confirmPhase": "draft"},
+        {"essay_id": "MOD1004AA-2", "stage": "annotated-bibliography", "step": "preview"},
         {"ok": True, "essay_id": "MOD1004AA-2", "mid_started": True},
     )
     assert spoken == [start_sentence("gathering", "MOD1004AA-2")]
@@ -157,7 +159,7 @@ def test_cursor_and_build_share_the_same_sentences(workspace):
         {
             "essay_id": "MOD1004AA-2",
             "stage": "5",
-            "confirmPhase": "confirm",
+            "step": "save",
             "look": "The first draft answers the question.",
         },
         {"ok": True, "stored": True, "essay_id": "MOD1004AA-2"},
@@ -171,7 +173,7 @@ def test_cursor_and_build_share_the_same_sentences(workspace):
         {
             "essay_id": "MOD1004AA-2",
             "stage": "5",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": "The first draft answers the question.",
         },
         {"ok": True, "stored": True, "essay_id": "MOD1004AA-2", "started": {"stage": "6"}},
@@ -189,7 +191,7 @@ def test_front_office_posts_start_milestone_and_five_minute_line(workspace, monk
     def _started(command):
         return {"started": True, "reason": "", "pid": 5, "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", _started)
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
     clock = {"t": 0.0}
     _clock(monkeypatch, clock)
     write_upload(workspace)
@@ -203,7 +205,7 @@ def test_front_office_posts_start_milestone_and_five_minute_line(workspace, monk
             {
                 "essay_id": seq,
                 "stage": stage,
-                "confirmPhase": "draft",
+                "step": "preview",
                 "look": f"{LOOK} This sentence belongs to stage {stage}.",
             },
         )
@@ -214,10 +216,10 @@ def test_front_office_posts_start_milestone_and_five_minute_line(workspace, monk
             {
                 "essay_id": seq,
                 "stage": stage,
-                "confirmPhase": "confirm",
+                "step": "save",
                 "look": LOOK,
-                "cardAction": "confirm",
-                "cardDigest": draft["digest"],
+                "cardAction": "save",
+                "previewFingerprint": draft["digest"],
             },
         )
         assert confirmed["ok"] is True, confirmed
@@ -225,7 +227,7 @@ def test_front_office_posts_start_milestone_and_five_minute_line(workspace, monk
 
     started = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "4a", "confirmPhase": "draft", "look": LOOK},
+        {"essay_id": seq, "stage": "annotated-bibliography", "step": "preview", "look": LOOK},
     )
     assert started["ok"] is True, started
     assert started["status"] == [start_sentence("gathering", "your report")]
@@ -240,11 +242,11 @@ def test_front_office_posts_start_milestone_and_five_minute_line(workspace, monk
         "essay.stage",
         {
             "essay_id": seq,
-            "stage": "4a",
-            "confirmPhase": "confirm",
+            "stage": "annotated-bibliography",
+            "step": "save",
             "look": LOOK,
-            "cardAction": "confirm",
-            "cardDigest": started["digest"],
+            "cardAction": "save",
+            "previewFingerprint": started["digest"],
         },
     )
     assert finished["ok"] is True, finished
@@ -258,7 +260,7 @@ def test_front_office_posts_start_milestone_and_five_minute_line(workspace, monk
     assert isinstance(finished.get("next"), str) and finished["next"].strip()
 
     clock["t"] = HEARTBEAT_SECONDS
-    pulsed = front_office_call("essay.originals", {"essay_id": seq})
+    pulsed = front_office_call("essay.files", {"essay_id": seq})
     assert pulsed["ok"] is True
     assert "status" not in pulsed
 
@@ -267,32 +269,31 @@ def test_stage5_draft_that_stores_says_the_first_draft_is_ready(workspace, monke
     def _unavailable(command):
         return {"started": False, "reason": "", "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", _unavailable)
-    monkeypatch.setattr("essay_writer.build_office.spawn_grok", _unavailable)
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _unavailable)
     write_upload(workspace)
     seq = open_sequence()
     brief = workspace / "Essay-writer" / ESSAY / "brief.md"
     brief.write_text(f"Format: report\nQuestion: {QUESTION}\n", encoding="utf-8")
-    for stage in ("1", "2", "3", "4a", "4b"):
+    for stage in ("1", "2", "3", "annotated-bibliography", "critical-review"):
         draft = front_office_call(
             "essay.stage",
             {
                 "essay_id": seq,
                 "stage": stage,
-                "confirmPhase": "draft",
+                "step": "preview",
                 "look": f"{LOOK} This sentence belongs to stage {stage}.",
             },
         )
         assert draft["ok"] is True, draft
         assert "card" in draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         saved = front_office_call(
             "essay.stage",
             {
                 "essay_id": seq,
                 "stage": stage,
-                "confirmPhase": "confirm",
+                "step": "save",
                 "look": LOOK,
                 **picked(draft),
             },
@@ -302,7 +303,7 @@ def test_stage5_draft_that_stores_says_the_first_draft_is_ready(workspace, monke
 
     done = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "5", "confirmPhase": "draft", "look": LOOK},
+        {"essay_id": seq, "stage": "5", "step": "preview", "look": LOOK},
     )
     assert done["ok"] is True, done
     assert done["stored"] is True
@@ -319,7 +320,7 @@ def test_stage5_draft_that_stores_says_the_first_draft_is_ready(workspace, monke
 
     refused = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "5", "confirmPhase": "confirm", "look": LOOK},
+        {"essay_id": seq, "stage": "5", "step": "save", "look": LOOK},
     )
     assert refused["ok"] is False
     assert "status" not in refused

@@ -15,11 +15,11 @@ from essay_writer.debug_log import (
     debug_log_path,
     traced,
 )
-from essay_writer.doors import DOORS
 from essay_writer.paths import workspace_root
 from essay_writer.server import INSTRUCTIONS, build_review_server, build_server
 from essay_writer.setup import essay_setup
 from essay_writer.shells import front_office_call
+from essay_writer.tools import DOORS
 from essay_writer.word import essay_pack_render_word
 
 REPO = Path(__file__).resolve().parents[1]
@@ -66,21 +66,21 @@ def test_debug_log_on_writes_lines_for_delete_dig_and_setup(workspace, monkeypat
     sequence = open_sequence()
     deleted = front_office_call(
         "essay.project.delete",
-        {"module": "MOD1004AA", "confirmPhase": "draft"},
+        {"module": "MOD1004AA", "step": "preview"},
     )
     assert deleted["ok"] is True
     assert deleted["wrote"] is False
     store_confirmed_question(sequence, "chokepoints")
     dug = front_office_call(
-        "essay.dig",
-        {"essay_id": sequence, "query": "chokepoints", "confirmPhase": "draft"},
+        "essay.search",
+        {"essay_id": sequence, "query": "chokepoints", "step": "preview"},
     )
     assert dug["ok"] is True
     assert dug["wrote"] is False
     prepared = front_office_call(
         "essay.setup",
         {
-            "confirmPhase": "draft",
+            "step": "preview",
             "app_path": str(workspace / "app"),
             "kb1_path": str(workspace / "KB1"),
             "consensus_api_key": KEY,
@@ -98,10 +98,10 @@ def test_debug_log_on_writes_lines_for_delete_dig_and_setup(workspace, monkeypat
     )
     text = f"{global_text}\n{seq_text}"
     assert "essay.project.delete" in text
-    assert "phase=draft" in text
+    assert "phase=preview" in text
     assert "MOD1004AA" in text
     assert "wrote=false" in text
-    assert "essay.dig" in text
+    assert "essay.search" in text
     assert sequence in text
     assert "query=chokepoints" in text
     assert "essay.setup" in text
@@ -120,7 +120,7 @@ def test_secrets_are_redacted(workspace, monkeypatch):
     note_call(
         "essay.setup",
         {
-            "confirmPhase": "confirm",
+            "step": "save",
             "consensus_api_key": KEY,
             "unpaywall_email": EMAIL,
             "authorization": f"Bearer {TOKEN}",
@@ -200,7 +200,7 @@ def test_mounted_call_writes_a_line_and_keeps_the_door_arguments(workspace, monk
         health = await server.call_tool("essay.health", {})
         review = await reviewer.call_tool(
             "essay.review",
-            {"essay_id": "MOD1004AA", "stage": "6", "verdict": "PASS", "confirmPhase": "draft"},
+            {"essay_id": "MOD1004AA", "stage": "6", "verdict": "PASS", "step": "preview"},
         )
         return tools, health, review
 
@@ -208,7 +208,7 @@ def test_mounted_call_writes_a_line_and_keeps_the_door_arguments(workspace, monk
     setup = next(tool for tool in tools if tool.name == "essay.setup")
     assert "consensus_api_key" in setup.input_schema["properties"]
     assert "openalex_api_key" in setup.input_schema["properties"]
-    assert "confirmPhase" in setup.input_schema["properties"]
+    assert "step" in setup.input_schema["properties"]
     assert "consensus_api_key" in inspect.signature(essay_setup).parameters
     assert "openalex_api_key" in inspect.signature(essay_setup).parameters
     from essay_writer.paths import work_dir
@@ -235,14 +235,14 @@ def test_setup_keeps_an_operator_flag_out_of_the_reply(workspace, monkeypatch):
     draft = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="draft",
+        step="preview",
         acknowledge_skipped_searches=True,
     )
     assert draft["ok"] is True
     confirmed = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="confirm",
+        step="save",
         acknowledge_skipped_searches=True,
     )
     assert confirmed["wrote"] is True
@@ -253,13 +253,13 @@ def test_setup_keeps_an_operator_flag_out_of_the_reply(workspace, monkeypatch):
     again = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="draft",
+        step="preview",
         acknowledge_skipped_searches=True,
     )
     saved = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
-        confirmPhase="confirm",
+        step="save",
         acknowledge_skipped_searches=True,
     )
     assert saved["wrote"] is True
@@ -278,7 +278,7 @@ def test_path_is_documented_for_operators_and_shells():
     assert "Operators and shells use these files." in note
     assert "End users do not." in note
     assert "Students do not use them." in note
-    assert "Cursor, and Grok Build" in note or "Essay Bot" in note
+    assert "Grok Bot, and Grok Build" in note and "Essay Bot" in note
     assert "not shown in chat" in note
     assert "not written into Word" in note
     word = (REPO / "src" / "essay_writer" / "word.py").read_text(encoding="utf-8")
@@ -338,8 +338,8 @@ def test_health_reads_land_sha_from_dot_land_sha_file(workspace, monkeypatch, tm
         from essay_writer.debug_log import debug_log_path, note_call
 
         note_call(
-            "essay.dig",
-            {"essay_id": "MOD1004AA-1", "confirmPhase": "read", "query": "land"},
+            "essay.search",
+            {"essay_id": "MOD1004AA-1", "step": "read", "query": "land"},
             result={"ok": True, "wrote": False},
         )
         text = debug_log_path("MOD1004AA-1").read_text(encoding="utf-8")
@@ -366,7 +366,7 @@ def test_health_and_confirm_lines_name_the_card_and_the_land(workspace, monkeypa
         {
             "essay_id": sequence,
             "stage": "1",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": "The task is a short report.",
         },
     )
@@ -376,9 +376,9 @@ def test_health_and_confirm_lines_name_the_card_and_the_land(workspace, monkeypa
         {
             "essay_id": sequence,
             "stage": "1",
-            "confirmPhase": "confirm",
-            "cardAction": "confirm",
-            "cardDigest": draft["cardDigest"],
+            "step": "save",
+            "cardAction": "save",
+            "previewFingerprint": draft["previewFingerprint"],
         },
     )
     assert saved["stored"] is True, saved
@@ -394,12 +394,12 @@ def test_health_and_confirm_lines_name_the_card_and_the_land(workspace, monkeypa
     assert "essay-writer.land" in land_line
     assert f"land={land}" in land_line
     assert f"essay_id={sequence}" in land_line
-    confirm_lines = [line for line in seq_text.splitlines() if "phase=confirm" in line]
+    confirm_lines = [line for line in seq_text.splitlines() if "phase=save" in line]
     assert confirm_lines
     confirm = confirm_lines[-1]
     assert "stored=true" in confirm
     assert "wrote=true" in confirm
-    assert f"digest={draft['cardDigest']}" in confirm
+    assert f"digest={draft['previewFingerprint']}" in confirm
     assert "card_present=false" in confirm
     assert "debug.log" not in json.dumps(saved)
 
@@ -407,8 +407,8 @@ def test_health_and_confirm_lines_name_the_card_and_the_land(workspace, monkeypa
 def test_mid_office_logs_start_and_done_only_when_the_process_did(workspace, monkeypatch):
     """A missing CLI does not invent a start. A real start and a real exit name the shell."""
     from essay_writer.build_status import begin_mid_build, bind_job, finish_mid_process
-    from essay_writer.cursor_office import start_stage_mid
     from essay_writer.debug_log import debug_log_path, note_mid_office
+    from essay_writer.stage_start import start_stage_mid
 
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     sequence = open_sequence()
@@ -417,15 +417,15 @@ def test_mid_office_logs_start_and_done_only_when_the_process_did(workspace, mon
         return debug_log_path(sequence)
 
     monkeypatch.setattr(
-        "essay_writer.cursor_office.spawn_agent",
-        lambda command: {"started": False, "reason": "agent-cli-missing", "command": command},
+        "essay_writer.stage_command.spawn_grok",
+        lambda command: {"started": False, "reason": "grok-cli-missing", "command": command},
     )
     missed = start_stage_mid(sequence, "6")
     assert missed["started"] is False
     assert not seq_log().exists()
 
     monkeypatch.setattr(
-        "essay_writer.cursor_office.spawn_agent",
+        "essay_writer.stage_command.spawn_grok",
         lambda command: {
             "started": True,
             "reason": "",
@@ -436,23 +436,13 @@ def test_mid_office_logs_start_and_done_only_when_the_process_did(workspace, mon
     )
     started = start_stage_mid(sequence, "6")
     assert started["started"] is True
+    assert started["shell"] == "grok"
     text = seq_log().read_text(encoding="utf-8")
-    assert "shell=Cursor" in text
+    assert "shell=Build" in text
     assert "shell_event=start" in text
-    assert "shell=Build" not in text
     finish_mid_process(sequence)
 
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: "grok_build")
-    monkeypatch.setattr(
-        "essay_writer.build_office.spawn_grok",
-        lambda command: {
-            "started": True,
-            "reason": "",
-            "pid": os.getpid(),
-            "command": command,
-            "stdout": None,
-        },
-    )
     built = start_stage_mid(sequence, "8")
     assert built["started"] is True
     assert built["shell"] == "grok"
@@ -462,9 +452,10 @@ def test_mid_office_logs_start_and_done_only_when_the_process_did(workspace, mon
 
     note_mid_office("start", sequence, "neither")
     begin_mid_build(sequence, "work")
-    bind_job(sequence, pid=os.getpid(), stage="6", shell="cursor")
+    bind_job(sequence, pid=os.getpid(), stage="6", shell="grok")
     finish_mid_process(sequence)
     text = seq_log().read_text(encoding="utf-8")
-    assert "shell=Cursor" in text
+    assert "shell=Build" in text
+    assert "shell=Cursor" not in text
     assert "shell_event=done" in text
     assert "neither" not in text

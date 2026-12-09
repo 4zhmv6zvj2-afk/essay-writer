@@ -1,12 +1,9 @@
 import essay_writer.setup as setup
-from essay_writer.cursor_office import unified_grok_2
+from essay_writer.stage_start import unified_grok_2
 
 
 def office_version_line(shell: str) -> str | None:
     """The version line the stage command reads for this shell."""
-    if shell == "cursor":
-        binary = setup.cursor_cli_binary()
-        return setup.cursor_cli_version(binary) if binary else None
     if shell == "grok":
         binary = setup.grokbuild_binary()
         return setup.grokbuild_version(binary) if binary else None
@@ -53,7 +50,7 @@ def confirm_download_words(seq: str, text: str) -> None:
     those words stays on the download set. An existing question or plan is
     left as it is.
     """
-    from essay_writer.stage_note import render_tracking
+    from essay_writer.stage_notes import render_tracking
     from essay_writer.stage_state import _note_path
 
     store_confirmed_question(seq, text)
@@ -87,6 +84,7 @@ def plant_gathered_source(seq: str) -> None:
         "sources": [
             {
                 "id": "src-1",
+                "short_id": "S1",
                 "author": "Smith, J.",
                 "year": "2020",
                 "title": "Chokepoints and crude",
@@ -99,7 +97,7 @@ def plant_gathered_source(seq: str) -> None:
 
 def picked(draft: dict) -> dict:
     """Arguments that pick the Confirm card on this stage draft."""
-    return {"cardAction": "confirm", "cardDigest": draft.get("digest")}
+    return {"cardAction": "save", "previewFingerprint": draft.get("digest")}
 
 
 SAMPLE_REFERENCE_LINE = (
@@ -109,13 +107,13 @@ SAMPLE_REFERENCE_LINE = (
 
 
 def card_digest_for(seq: str, tool: str) -> str | None:
-    """The cardDigest the last draft for this door returned. None when none waits."""
+    """The previewFingerprint the last preview for this tool returned. None when none waits."""
     from essay_writer.confirm import latest_draft
 
     record = latest_draft(seq, tool)
     if not isinstance(record, dict):
         return None
-    value = record.get("cardDigest")
+    value = record.get("previewFingerprint")
     return value if isinstance(value, str) else None
 
 
@@ -145,12 +143,14 @@ def ensure_word_refs(seq: str) -> None:
         }
     state["saved_pack"] = with_word_references(pack)
     save_state(seq, state)
+    plant_reviewed_word(seq, state["saved_pack"])
 
 
 def plant_renderable_pack(seq: str) -> None:
-    """A small saved pack so stage 10 can write the sequence Word file."""
+    """A small saved pack so stage 10 can deliver the reviewed sequence Word file."""
     from essay_writer.state import load_state, save_state
 
+    plant_gathered_source(seq)
     state = load_state(seq)
     state["saved_pack"] = with_word_references(
         {
@@ -158,10 +158,129 @@ def plant_renderable_pack(seq: str) -> None:
             "title": "Kept draft",
             "referencing": "harvard",
             "conclusion": "noted",
-            "sections": [{"heading": "Draft", "body": "A short draft stays on this sequence."}],
+            "sections": [
+                {"heading": "Draft", "body": "A short draft stays on this sequence [@S1]."}
+            ],
         }
     )
     save_state(seq, state)
+    plant_reviewed_word(seq, state["saved_pack"])
+    plant_stage9_pass(seq)
+
+
+def add_page_number_footer(document) -> None:
+    """Attach a lower-right PAGE field footer to a python-docx Document."""
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+
+    from essay_writer.word import _page_number
+
+    footer = document.sections[0].footer
+    paragraph = footer.paragraphs[0] if footer.paragraphs else footer.add_paragraph()
+    paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    _page_number(paragraph)
+
+
+def plant_reviewed_word(
+    seq: str,
+    pack: dict | None = None,
+    *,
+    report: dict | None = None,
+    overwrite: bool = True,
+):
+    """Write output/<seq>.docx with footer and references, then store its review hash."""
+    from essay_writer.paths import work_dir
+    from essay_writer.state import load_state
+    from essay_writer.word import word_manifest, write_docx
+
+    path = work_dir(seq) / "output" / f"{seq}.docx"
+    if overwrite or not path.is_file():
+        body = pack if pack is not None else load_state(seq).get("saved_pack")
+        if not isinstance(body, dict):
+            body = with_word_references(
+                {
+                    "essay_id": seq,
+                    "title": "Kept draft",
+                    "referencing": "harvard",
+                    "conclusion": "noted",
+                    "sections": [
+                        {"heading": "Draft", "body": "A short draft stays on this sequence."}
+                    ],
+                }
+            )
+        if report is None:
+            prepared, built_report = word_manifest(seq, dict(body), product_log=False)
+        else:
+            prepared, built_report = dict(body), report
+        write_docx(seq, prepared, built_report, path)
+    plant_review_word_hash(seq, path)
+    return path
+
+
+def plant_review_word_hash(seq: str, source_path=None) -> str:
+    """Store a reviewer draft fingerprint for the existing sequence Word file."""
+    from pathlib import Path
+
+    from essay_writer.confirm import save_draft
+    from essay_writer.fingerprint import file_sha256
+    from essay_writer.paths import work_dir
+    from essay_writer.review import TOOL as REVIEW_TOOL
+
+    path = (
+        Path(source_path) if source_path is not None else (work_dir(seq) / "output" / f"{seq}.docx")
+    )
+    digest = file_sha256(path)
+    payload = {"essay_id": seq, "stage": "9", "verdict": "PASS", "seat": "reviewer"}
+    fingerprint = {
+        "stage": "9",
+        "verdict": "PASS",
+        "seat": "reviewer",
+        "word": digest,
+        "places": [str(path)],
+    }
+    save_draft(seq, REVIEW_TOOL, payload, fingerprint)
+    return digest
+
+
+def plant_stage9_pass(seq: str, source_path=None) -> str:
+    """Record a passing stage 9 review matching the existing sequence Word file."""
+    from pathlib import Path
+
+    from essay_writer.paths import work_dir
+    from essay_writer.specialists.grok_bot import standard_opening
+    from essay_writer.specialists.reviewer import CLAIM_CHECKS, NORTH_STAR
+    from essay_writer.state import load_state, save_state
+
+    path = (
+        Path(source_path) if source_path is not None else (work_dir(seq) / "output" / f"{seq}.docx")
+    )
+    digest = plant_review_word_hash(seq, path)
+    findings = "\n".join(
+        [
+            NORTH_STAR,
+            standard_opening(seq),
+            "Format: essay.",
+            "The assignment question is answered.",
+            CLAIM_CHECKS,
+            "Checks pass.",
+        ]
+    )
+    state = load_state(seq)
+    eqr = state.get("eqr")
+    if not isinstance(eqr, dict):
+        eqr = {}
+    eqr["9"] = {
+        "verdict": "PASS",
+        "seat": "reviewer",
+        "stage": "9",
+        "word_opened": True,
+        "submit_sha256": digest,
+        "findings": findings,
+        "findings_place": "",
+        "opened_places": [str(path)],
+    }
+    state["eqr"] = eqr
+    save_state(seq, state)
+    return digest
 
 
 def plant_saved_draft(seq: str, look: str) -> None:
@@ -169,7 +288,7 @@ def plant_saved_draft(seq: str, look: str) -> None:
     import json
 
     from essay_writer.paths import work_dir
-    from essay_writer.stage_note import render_tracking
+    from essay_writer.stage_notes import render_tracking
     from essay_writer.stage_state import _note_path, load_pointer
 
     pointer = load_pointer(seq)
@@ -185,18 +304,49 @@ def plant_saved_draft(seq: str, look: str) -> None:
     )
 
 
+def plant_stage6_pass(
+    seq: str,
+    look: str = "This is a report. How do chokepoints constrain the corridor?",
+) -> None:
+    """Record a stage 6 independent review pass on a saved draft."""
+    from essay_writer.review import essay_review
+
+    plant_saved_draft(seq, look)
+    draft = essay_review(seq, "6", "PASS", "preview", constitution=look)
+    if draft.get("ok") is not True:
+        raise AssertionError(draft)
+    stored = essay_review(seq, "6", "PASS", "save", constitution=look)
+    if stored.get("stored") is not True:
+        raise AssertionError(stored)
+
+
+def mark_stage7_edited(seq: str) -> None:
+    """Record a stage 7 ask-and-edit pass through the stage 7 functions."""
+    from essay_writer.stage7 import note_edits, note_questions
+
+    note_questions(seq)
+    result = note_edits(
+        seq,
+        answers="Clarified the corridor claim and kept the single-corridor limit.",
+        edited="Tightened the corridor claim so the limit stays explicit.",
+        web_check={"currency": True, "tone": True},
+    )
+    if result.get("ok") is not True:
+        raise AssertionError(result)
+
+
 def open_sequence(module=None) -> str:
-    """Draft and confirm sequence 1 (or the next id) and return its sequence id."""
+    """Preview and save sequence 1 (or the next id) and return its sequence id."""
     from essay_writer.projects import essay_sequence_new
 
     module = ESSAY if module is None else module
-    draft = essay_sequence_new(module, "draft")
+    draft = essay_sequence_new(module, "preview")
     if draft.get("ok") is not True:
         raise AssertionError(draft)
-    opened = essay_sequence_new(module, "confirm")
+    opened = essay_sequence_new(module, "save")
     if opened.get("ok") is not True:
         raise AssertionError(opened)
-    return opened["sequence_id"]
+    return opened["version_id"]
 
 
 def mac_handoff_sequence_dir(handoff_root, seq: str):
@@ -252,6 +402,26 @@ def source(essay_id=ESSAY, name="smith.md"):
         "title": "Chokepoints and crude",
         "quote": "The Strait handles a large share of flows.",
     }
+
+
+def marker_source(essay_id=ESSAY, name="smith.md", short_id="S1"):
+    row = source(essay_id=essay_id, name=name)
+    row["short_id"] = short_id
+    return row
+
+
+def marker_pack(essay_id=ESSAY, **overrides):
+    body = pack(essay_id=essay_id)
+    body["sources"] = [marker_source(essay_id)]
+    body["sections"] = [
+        {
+            "heading": section["heading"],
+            "body": section["body"].replace("(Smith, 2020)", "[@S1]"),
+        }
+        for section in body["sections"]
+    ]
+    body.update(overrides)
+    return body
 
 
 def pack(essay_id=ESSAY, **overrides):
@@ -317,3 +487,118 @@ def write_proof(name: str, payload: str | bytes, directory=None) -> None:
         target.write_bytes(payload)
         return
     target.write_text(payload, encoding="utf-8")
+
+
+def recorded_marker_draft(brief: str) -> dict[str, object]:
+    """Build a marker draft record strictly from the recorded draft fixture."""
+    import re
+    from pathlib import Path
+
+    runs = Path(__file__).resolve().parent / "fixtures" / "runs"
+
+    def swap(text: str, pairs: list[tuple[str, str]]) -> str:
+        for old, new in pairs:
+            text = text.replace(old, new)
+        return text
+
+    if brief == "okavango-brief-v1":
+        ok_items = (
+            ("Schmidt, Yackulic and Kuhn, 2023", "S1"),
+            ("Grigg, 2023", "S2"),
+            ("Lawless, Garcia and White, 2024", "S3"),
+            ("Debaere et al., 2024", "S4"),
+            ("Colby, Hansen and Sorensen, 2025", "S5"),
+            ("Truong, 2019", "S6"),
+            ("Sullivan, 2009", "S7"),
+            ("Rodogno, 2010", "S8"),
+            ("Edirisinghe and Suchet-Pearson, 2024", "S9"),
+        )
+        long = "(Truong, 2019; Grigg, 2023; Lawless, Garcia and White, 2024; "
+        long += "Debaere et al., 2024; Colby, Hansen and Sorensen, 2025)"
+        ok_pairs = [
+            (long, "[@S6; @S2; @S3; @S4; @S5]"),
+            *[(f"({c})", f"[@{s}]") for c, s in ok_items],
+        ]
+        path = runs / brief / "Essay-writer/PHIL5001HK/versions/1/tracking/9.md"
+        body = (
+            path.read_text("utf-8").rsplit("## Final look\n\n", 1)[1].split("\nReferences\n", 1)[0]
+        )
+        blocks = [b.strip() for b in re.split(r"\n\s*\n", body.strip()) if b.strip()]
+        return {
+            "title": blocks[6],
+            "sections": [
+                {"heading": blocks[6], "paragraphs": [swap(p, ok_pairs) for p in blocks[7:]]}
+            ],
+        }
+
+    sy_heads = {
+        "Introduction",
+        "Drivers of sustainability-centric SCM",
+        "Benefits of integrating sustainability",
+        "Integration to competitive advantage",
+        "Recession relevance",
+        "Conclusion",
+    }
+    sy_items = (
+        ("Saeed and Kersten", "2019", "S1"),
+        ("Siems, Seuring and Schilling", "2022", "S2"),
+        ("Türkay, Saraçoğlu and Arslan", "2016", "S3"),
+        ("Mukhsin and Suryanto", "2022", "S4"),
+        ("Karcıoğlu and Öztürk", "2022", "S5"),
+        ("Ivanov", "2020", "S6"),
+        ("Ruiz-Benítez and López", "2026", "S7"),
+    )
+    sy_pairs = [("(Dmitry Ivanov, 2020)", "[@S6]")]
+    for n, y, s in sy_items:
+        sy_pairs.extend([(f"({n}, {y})", f"[@{s}]"), (f"{n} ({y})", f"@{s}")])
+    path = runs / brief / "Essay-writer/SYN6004AA/versions/1/tracking/5.md"
+    body = path.read_text("utf-8").rsplit("## Final look\n\n", 1)[1].split("\nReferences\n", 1)[0]
+    blocks = [b.strip() for b in re.split(r"\n\s*\n", body.strip()) if b.strip()]
+    sections, heading, paragraphs = [], "", []
+    for block in blocks[3:]:
+        if block in sy_heads:
+            if heading or paragraphs:
+                sections.append({"heading": heading, "paragraphs": paragraphs})
+            heading, paragraphs = block, []
+        else:
+            paragraphs.append(swap(block, sy_pairs))
+    if heading or paragraphs:
+        sections.append({"heading": heading, "paragraphs": paragraphs})
+    return {"title": "Recorded draft", "sections": sections}
+
+
+def docx_citation_fields(path) -> list[dict]:
+    """Extract Word CITATION fields (items and visible text) from a .docx file."""
+    import re
+
+    from docx import Document
+    from docx.oxml.ns import qn
+
+    arg_re = re.compile(r'"((?:[^"\\]|\\.)*)"')
+    out: list[dict] = []
+    for para in Document(str(path)).paragraphs:
+        instr: list[str] = []
+        vis: list[str] = []
+        state = 0
+        for run in para._p.findall(qn("w:r")):
+            fc = run.find(qn("w:fldChar"))
+            if fc is not None:
+                kind = fc.get(qn("w:fldCharType"))
+                if kind == "begin":
+                    instr, vis, state = [], [], 1
+                elif kind == "separate" and state == 1:
+                    state = 2
+                elif kind == "end" and state:
+                    txt = "".join(instr)
+                    if "CITATION" in txt:
+                        args = [m.group(1).replace('\\"', '"') for m in arg_re.finditer(txt)]
+                        items = [(args[k], args[k + 1]) for k in range(0, len(args), 2)]
+                        out.append({"instruction": txt, "items": items, "visible": "".join(vis)})
+                    state = 0
+            elif state == 1:
+                el = run.find(qn("w:instrText"))
+                if el is not None and el.text:
+                    instr.append(el.text)
+            elif state == 2:
+                vis.extend(t.text for t in run.findall(qn("w:t")) if t.text)
+    return out

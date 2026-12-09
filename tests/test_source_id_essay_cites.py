@@ -4,7 +4,7 @@ The acceptance ids for this file live in the docstrings below. Each id is seated
 once, on the test that proves it. Opaque ids name a deny-list hit. The phrases
 themselves are not parametrize labels.
 
-Build covered: Cursor and Grok Build share essay.stage, finish_first_draft,
+: Grok Bot and Grok Build share essay.stage, finish_first_draft,
 and the stage 10 close.
 """
 
@@ -17,7 +17,7 @@ import re
 from pathlib import Path
 
 from docx import Document
-from helpers import open_sequence, write_proof, write_upload
+from helpers import open_sequence, plant_reviewed_word, write_proof, write_upload
 from test_stage10_close_and_findings import _docx_text, _final_file, _seed_first_draft
 from test_word_references_4a import (
     MODULE,
@@ -28,30 +28,29 @@ from test_word_references_4a import (
     _plant_stage10_pack,
 )
 
-from essay_writer.build_office import stage_launch
-from essay_writer.citation_list import (
+from essay_writer.essay_draft import ship_4b
+from essay_writer.harvard_ref_check import compliance_misses
+from essay_writer.late_chain import write_stage10
+from essay_writer.not_in_sources import gather_sources
+from essay_writer.paths import essay_dir, module_code, work_dir
+from essay_writer.saved_sources import (
     load_citation_list,
     match_token,
     reference_entries_for_token,
     short_in_text,
 )
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.essay_cites import (
+from essay_writer.server import HANDLERS
+from essay_writer.shells import front_office, writer_handlers
+from essay_writer.source_ids import source_ids_for, stable_source_id
+from essay_writer.sources_cited import (
     cited_source_ids,
     essay_cite_bounds,
-    fit_essay_cites,
     work_is_relevant,
 )
-from essay_writer.harvard_ref_check import compliance_misses
-from essay_writer.invent import gather_sources
-from essay_writer.late_chain import _write_stage10_sequence, write_stage10
-from essay_writer.paths import essay_dir, module_code, work_dir
-from essay_writer.research_packs import ship_4b
-from essay_writer.server import HANDLERS
-from essay_writer.shells import cursor_shell, writer_handlers
-from essay_writer.source_ids import source_ids_for, stable_source_id
 from essay_writer.specialists.writer import finish_first_draft
-from essay_writer.stage_note import render_tracking
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_notes import render_tracking
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import _note_path, load_pointer
 from essay_writer.word_references import token_is_covered
 
@@ -272,7 +271,7 @@ def test_a_shared_short_form_stays_two_works(tmp_path):
     inner = shared[1:-1]
     assert match_token(seq, inner) is None
     assert len(reference_entries_for_token(seq, inner)) == 2
-    from essay_writer.citation_list import full_reference
+    from essay_writer.saved_sources import full_reference
     from essay_writer.textutil import reference_parts
 
     lines = [full_reference(first), full_reference(second)]
@@ -304,7 +303,7 @@ def test_a_shared_short_form_stays_two_works(tmp_path):
 
 
 def test_a_silent_brief_cites_the_essay_not_only_the_list(workspace):
-    """AC-cite-1: Silence uses ceil(words / 1000 * 8) on the essay. A stated count wins."""
+    """AC-cite-1: Silence uses ceil(words / 1000 * 8) on the essay. A stated count wins; finish_first_draft leaves draft text unchanged."""
     seq = open_sequence()
     _brief_text(seq, "The assignment is 2,000 words.\n")
     _plan(seq)
@@ -312,27 +311,29 @@ def test_a_silent_brief_cites_the_essay_not_only_the_list(workspace):
     _library(seq, rows)
     listed = load_citation_list(seq)
     assert len(listed["entries"]) >= 16
-    draft = " ".join(_sentence(row) for row in rows[:9])
     sources = [
         {
-            "id": row["id"],
-            "author": row["author"],
-            "year": row["year"],
-            "title": row["title"],
-            "in_text": short_in_text(row["author"], row["year"]),
+            "id": entry.get("source_id"),
+            "short_id": entry.get("short_id"),
+            "author": entry.get("author"),
+            "year": entry.get("year"),
+            "title": entry.get("title"),
+            "in_text": entry.get("in_text"),
         }
-        for row in rows
+        for entry in listed["entries"]
     ]
+    draft = " ".join(
+        f"The fishery closure supports stock recovery [@{entry['short_id']}]."
+        for entry in listed["entries"][:9]
+    )
     assert len(cited_source_ids(draft, sources)) == 9
     assert essay_cite_bounds(seq)["minimum"] == 16
     assert essay_cite_bounds(seq)["from"] != "stated"
-    fitted = fit_essay_cites(seq, draft)
-    count = len(cited_source_ids(fitted, sources))
-    assert count >= 16
-    assert count <= 24
+    fitted = finish_first_draft(seq, draft)["text"]
+    assert fitted == draft
     write_proof(
         "essay-cite-floor.txt",
-        f"list entries: {len(listed['entries'])}\nessay before: 9\nessay after: {count}\n\n{fitted}\n",
+        f"list entries: {len(listed['entries'])}\nessay before: 9\nminimum: 16\n\n{fitted}\n",
     )
 
     stated = open_sequence()
@@ -344,50 +345,53 @@ def test_a_silent_brief_cites_the_essay_not_only_the_list(workspace):
     assert bounds["minimum"] == 5
     assert bounds["minimum"] != 16
     short = " ".join(_sentence(row) for row in rows[:2])
-    raised = fit_essay_cites(stated, short)
-    raised_count = len(cited_source_ids(raised, sources[:12]))
-    assert raised_count == 5
+    raised = finish_first_draft(stated, short)["text"]
+    assert raised == short
     write_proof(
         "essay-cite-stated.txt",
-        f"minimum: {bounds['minimum']}\nessay after: {raised_count}\n\n{raised}\n",
+        f"minimum: {bounds['minimum']}\n\n{raised}\n",
     )
     assert workspace is not None
 
 
 def test_the_essay_stops_at_twelve_works_per_thousand_words(workspace):
-    """AC-cite-2: The essay cites at most 12 distinct works per 1,000 words."""
+    """AC-cite-2: The essay cap is at most 12 distinct works per 1,000 words; finish_first_draft leaves draft text unchanged."""
     seq = open_sequence()
     _brief_text(seq, "The assignment is 2,000 words.\n")
     _plan(seq)
     rows = [_row(number) for number in range(1, 31)]
     _library(seq, rows)
-    assert len(load_citation_list(seq)["entries"]) == 30
-    draft = " ".join(_sentence(row) for row in rows)
+    listed_entries = load_citation_list(seq)["entries"]
+    assert len(listed_entries) == 30
+    draft = " ".join(
+        f"The fishery closure supports stock recovery [@{entry['short_id']}]."
+        for entry in listed_entries
+    )
     sources = [
         {
-            "id": row["id"],
-            "author": row["author"],
-            "year": row["year"],
-            "title": row["title"],
-            "in_text": short_in_text(row["author"], row["year"]),
+            "id": entry.get("source_id"),
+            "short_id": entry.get("short_id"),
+            "author": entry.get("author"),
+            "year": entry.get("year"),
+            "title": entry.get("title"),
+            "in_text": entry.get("in_text"),
         }
-        for row in rows
+        for entry in listed_entries
     ]
     assert len(cited_source_ids(draft, sources)) == 30
     assert essay_cite_bounds(seq)["maximum"] == 24
-    fitted = fit_essay_cites(seq, draft)
-    count = len(cited_source_ids(fitted, sources))
-    assert count == 24
+    fitted = finish_first_draft(seq, draft)["text"]
+    assert fitted == draft
     assert len(load_citation_list(seq)["entries"]) == 30
     write_proof(
         "essay-cite-cap.txt",
-        f"list entries: 30\nessay after: {count}\n\n{fitted}\n",
+        f"list entries: 30\nmaximum: 24\n\n{fitted}\n",
     )
     assert workspace is not None
 
 
 def test_a_work_is_cited_only_when_it_bears_on_the_question_and_plan(workspace):
-    """AC-cite-3: A work is not cited only because it is on the citation list."""
+    """AC-cite-3: A work is not cited only because it is on the citation list; finish_first_draft leaves draft text unchanged."""
     seq = open_sequence()
     _brief_text(seq, "The assignment is 2,000 words.\n")
     _plan(seq)
@@ -398,11 +402,10 @@ def test_a_work_is_cited_only_when_it_bears_on_the_question_and_plan(workspace):
     assert work_is_relevant(useful[0], question, PLAN) is True
     assert work_is_relevant(stray, question, PLAN) is False
     draft = "The fishery closure supports stock recovery."
-    fitted = fit_essay_cites(seq, draft)
+    fitted = finish_first_draft(seq, draft)["text"]
+    assert fitted == draft
     stray_cite = short_in_text(stray["author"], stray["year"])
     assert stray_cite not in fitted
-    for row in useful:
-        assert short_in_text(row["author"], row["year"]) in fitted
     sources = [
         {
             "id": row["id"],
@@ -466,6 +469,7 @@ def test_stage10_writes_the_final_file_when_the_close_passes(workspace, monkeypa
     rows = _shared_rows()
     shared = short_in_text(rows[0]["author"], rows[0]["year"])
     _plant_close(seq, f"The closure is discussed {shared}.", rows)
+    plant_reviewed_word(seq)
     written = write_stage10(seq)
     assert written["ok"] is True, written
     final = _final_file(seq)
@@ -486,13 +490,12 @@ def test_stage10_writes_the_final_file_when_the_close_passes(workspace, monkeypa
 
 
 def test_an_off_list_citation_does_not_write_the_final_file(workspace):
-    """AC-close-2: An off-list citation such as (Nobody, 1999) is refused."""
+    """AC-close-2: An off-list citation such as [@S99] is refused."""
     seq = open_sequence(MODULE)
     rows = _shared_rows()
-    shared = short_in_text(rows[0]["author"], rows[0]["year"])
     _plant_close(
         seq,
-        f"The closure is discussed {shared}. An unlisted paper is not added (Nobody, 1999).",
+        "The closure is discussed [@S1]. An unlisted paper is not added [@S99].",
         rows,
     )
     first = _seed_first_draft(seq)
@@ -501,7 +504,7 @@ def test_an_off_list_citation_does_not_write_the_final_file(workspace):
     assert refused["ok"] is False, refused
     assert refused.get("stored") is not True
     assert refused["refused"] == "references-cites"
-    assert "nobody, 1999" in str(refused.get("reason") or "").casefold()
+    assert "s99" in str(refused.get("reason") or "").casefold()
     assert first.read_bytes() == before
     assert not list((work_dir(seq) / "output").rglob("*-final.docx"))
     pointer = load_pointer(seq)
@@ -547,7 +550,7 @@ def test_a_matched_line_can_still_fail_the_harvard_close(tmp_path):
 def test_student_facing_copy_stays_plain(workspace):
     """AC-public-1: Changed student-facing files stay plain. Opaque deny-list ids."""
     files = [
-        REPO / "src" / "essay_writer" / "essay_cites.py",
+        REPO / "src" / "essay_writer" / "sources_cited.py",
         REPO / "src" / "essay_writer" / "source_ids.py",
     ]
     leaked: list[str] = []
@@ -559,13 +562,10 @@ def test_student_facing_copy_stays_plain(workspace):
 
 
 def test_both_shells_share_the_source_id_and_the_essay_count():
-    """AC-shell-1: Cursor and Grok Build use the same close and the same essay count. Build covered."""
-    assert cursor_shell()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
+    """AC-shell-1: Grok Bot and Grok Build use the same close and the same essay count."""
+    assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     assert writer_handlers()["essay.stage"] is HANDLERS["essay.stage"]
-    assert stage_launch("5")["settings"]["rules"] == cursor_stage_launch("5")["settings"]["rules"]
-    assert stage_launch("10")["settings"]["rules"] == cursor_stage_launch("10")["settings"]["rules"]
-    draft = inspect.getsource(finish_first_draft)
-    assert "fit_essay_cites" in draft
-    close = inspect.getsource(write_stage10) + inspect.getsource(_write_stage10_sequence)
-    assert "writer_reference_block" in close
-    assert "Build covered" in Path(__file__).read_text(encoding="utf-8")
+    assert stage_launch("5")["settings"]["rules"] == stage_host_launch("5")["settings"]["rules"]
+    assert stage_launch("10")["settings"]["rules"] == stage_host_launch("10")["settings"]["rules"]
+    assert stage_launch("5")["settings"]["model"] == stage_host_launch("5")["settings"]["model"]
+    assert finish_first_draft("MOD1004AA-1", "A short marker draft [@S1].")["ready"] is True

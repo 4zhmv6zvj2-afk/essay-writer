@@ -1,6 +1,6 @@
 """Opt-in run log for the shells.
 
-Grok Bot, Cursor, and Grok Build read this file when they diagnose a run.
+Essay Bot, Grok Bot, and Grok Build read this file when they diagnose a run.
 Students do not. The door reply does not mention it, and Word does not
 contain it. It stays off until ESSAY_WRITER_DEBUG is set or the setup
 record has debug true. A cloud-computer where does not turn it on.
@@ -121,7 +121,7 @@ FERRY_FILENAME = "ferry.json"
 # Chat paste truncates near this size. Zip members are never sliced to it.
 CHAT_PASTE_CEILING = 32 * 1024
 FERRY_ZIP_TIP = (
-    "For a Cursor research run, use zip-for-ferry: call essay.debug.export "
+    "For a Grok Build research run, use zip-for-ferry: call essay.debug.export "
     "and hand over that zip. Do not paste a truncated run log into chat."
 )
 EMPTY_EXPORT_REASON = "Nothing to export. The run logs are not on disk."
@@ -151,14 +151,14 @@ def call_essay_id(
 ) -> str | None:
     """Sequence id for per-essay operator logs. None keeps the short install log."""
     args = arguments if isinstance(arguments, dict) else {}
-    for key in ("essay_id", "sequence_id"):
+    for key in ("essay_id", "version_id"):
         found = _valid_log_essay_id(args.get(key))
         if found:
             return found
     body = _body(result)
     if isinstance(body, dict):
         return _valid_log_essay_id(body.get("essay_id")) or _valid_log_essay_id(
-            body.get("sequence_id")
+            body.get("version_id")
         )
     return None
 
@@ -331,7 +331,7 @@ def _health_run_ids() -> tuple[set[str], set[str]]:
     for item in health.get("packs") or []:
         if not isinstance(item, dict):
             continue
-        for key in ("essay_id", "sequence_id", "last_sequential_id"):
+        for key in ("essay_id", "version_id", "last_sequential_id"):
             valid = _valid_log_essay_id(item.get(key))
             if valid:
                 essay_ids.add(valid)
@@ -467,7 +467,7 @@ def essay_debug_export() -> dict[str, Any]:
     names stay so a diagnosis still reads. A missing log stays missing. The
     zip is refused when it would be empty. Members are deflated whole. They
     are not sliced to the chat paste ceiling. A zip that does not match those
-    bytes is deleted and refused. Cursor, Grok Build, and the essay-writer
+    bytes is deleted and refused. Grok Bot, Grok Build, and the essay-writer
     CLI call this function.
     """
 
@@ -803,7 +803,7 @@ def _known_land() -> str | None:
 
 
 def _tool_count() -> int:
-    from essay_writer.doors import DOORS
+    from essay_writer.tools import DOORS
 
     return len(DOORS)
 
@@ -826,11 +826,13 @@ def _cover_audit_fields(essay_id: str, cover: list[str] | None) -> dict[str, int
         text = line.strip()
         if not text:
             continue
-        if text.startswith("Counted words:"):
+        if text.startswith(("Word count:", "Counted words:")):
             has_counted = 1
         if text == essay_id:
             has_sequence = 1
-        if text.casefold() not in programme and not text.startswith("Counted words:"):
+        if text.casefold() not in programme and not text.startswith(
+            ("Word count:", "Counted words:")
+        ):
             if text not in {"Conclusion: noted", "Conclusion: open — not a settled finding"}:
                 if not text.startswith("Registration number:") and ":" not in text[-3:]:
                     has_title = 1
@@ -952,7 +954,7 @@ def note_mid_office(
             payload["mid_stderr"] = short
     note_call(
         "mid-office",
-        {"essay_id": essay_id.strip(), "confirmPhase": event},
+        {"essay_id": essay_id.strip(), "step": event},
         result=payload,
     )
 

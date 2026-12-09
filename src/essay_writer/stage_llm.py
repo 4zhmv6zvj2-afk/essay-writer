@@ -1,23 +1,23 @@
 """Per-stage LLM settings for the essay door.
 
 Fast is off on every stage. Context is 256000 on every stage, including
-stage 4b and EQR. Reasoning is xhigh for EQR, the first draft (stage 5),
-and stage 4b, and high for feedback and edit (stages 6, 7, and 8).
+critical review and independent review. Reasoning is xhigh for independent review, the first draft (stage 5),
+and critical review, and high for feedback and edit (stages 6, 7, and 8).
 
 Other stages:
 - 1, 2, 3 are high. The brief, the essay thesis or the report purpose
   and scope, and the plan set the later locks. They are not the deep-read tier.
   A report has no thesis. A report plan holds the central theme.
-- 4a is high. Annotations stay on gathered sources. The deep read is 4b.
-- 9 is high. Harvard Referencing and invent-forbid apply on
+- annotated bibliography is high. Annotations stay on gathered sources. The deep read is critical review.
+- 9 is high. Harvard Referencing and not in the sources apply on
   each citation line.
 - 10 is medium. Submit is out of MCP. The door does not submit.
 
 The model is grok-4.7 on every stage. The prompt overlay is the stage
 prompt the house already has: the Basics checklist, or the reviewer
-instructions for EQR. This module does not add a second prompt.
+instructions for independent review. This module does not add a second prompt.
 
-rules is that same overlay under an apply-every-line header. Cursor tool
+rules is that same overlay under an apply-every-line header. Grok Bot tool
 text and Grok Build both read it from stage_settings. tracking_file is
 the sequence-relative path essay.stage writes.
 """
@@ -53,15 +53,15 @@ from essay_writer.writing_basics import (
 HOUSE_MODEL = "grok-4.7"
 CONTEXT_WINDOW = 256_000
 
-# EQR is the reviewer seat, not a second checklist step.
+# Independent review is the reviewer seat, not a second checklist step.
 STAGE_KEYS: tuple[str, ...] = STAGE_ORDER + ("eqr",)
 
 STAGE_TITLES: dict[str, str] = {
     "1": "Analyse the task",
     "2": "Establish the focus",
     "3": "Write the plan",
-    "4a": "Annotated bibliography",
-    "4b": "Critical review",
+    "annotated-bibliography": "Annotated bibliography",
+    "critical-review": "Critical review",
     "5": "Write your first draft",
     "6": "Re-read and make changes",
     "7": "Ask for feedback",
@@ -70,6 +70,17 @@ STAGE_TITLES: dict[str, str] = {
     "10": "Finish the Word file",
     "eqr": "Independent review",
 }
+
+_STAGE_WORDS: dict[str, str] = {
+    "annotated-bibliography": "annotated bibliography",
+    "critical-review": "critical review",
+}
+
+
+def stage_words(stage: str) -> str:
+    """Plain words for a stage id in text a person reads."""
+    return _STAGE_WORDS.get(stage, stage)
+
 
 # One label once the brief’s genre is known. Chat shows that label.
 ESSAY_STAGE_TITLES: dict[str, str] = {
@@ -103,8 +114,8 @@ REASONING: dict[str, str] = {
     "1": "high",
     "2": "high",
     "3": "high",
-    "4a": "high",
-    "4b": "xhigh",
+    "annotated-bibliography": "high",
+    "critical-review": "xhigh",
     "5": "xhigh",
     "6": "high",
     "7": "high",
@@ -166,7 +177,7 @@ def stage_title(stage: str, genre: str | None = None) -> str:
 
         if stage in {"2", "3"}:
             if has_mapping(genre):
-                return "Establish the lock" if stage == "2" else "Write the plan"
+                return "Establish the kept decision" if stage == "2" else "Write the plan"
             return "Brief mapping missing"
     return STAGE_TITLES[stage]
 
@@ -198,7 +209,7 @@ def shared_stage_block(stage: str) -> str:
 def prompt_overlay(stage: str, genre: str | None = None) -> str:
     """The stage prompt. The checklist walk sits above the bullets."""
     if stage == "eqr":
-        from essay_writer.specialists.eqr import REVIEW_PROMPT
+        from essay_writer.specialists.reviewer import REVIEW_PROMPT
 
         return REVIEW_PROMPT
     if isinstance(genre, str) and genre not in {"essay", "report", "diary"}:
@@ -267,7 +278,7 @@ def stage_rules(stage: str, genre: str | None = None) -> str:
     if stage not in REASONING:
         raise KeyError(stage)
     title = stage_title(stage, genre)
-    text = f"Rules for stage {stage} — {title}. Apply every line.\n{prompt_overlay(stage, genre)}"
+    text = f"Rules for {title}. Apply every line.\n{prompt_overlay(stage, genre)}"
     if stage == "7":
         text += "\n" + STAGE7_AGENT
     text += _student_line_rule(stage)
@@ -299,7 +310,7 @@ def all_stage_settings() -> dict[str, dict[str, Any]]:
 
 
 def stage_llm_note() -> str:
-    return text("front_office/briefing.md", "stage_llm_note")
+    return text("chat/briefing.md", "stage_llm_note")
 
 
 def first_draft_note() -> str:
@@ -320,7 +331,7 @@ def eqr_llm_note() -> str:
 
 
 def stage_tool_description() -> str:
-    return render_tokens(text("front_office/tools.md", "stage_tool"))
+    return render_tokens(text("chat/tools.md", "stage_tool"))
 
 
 def _stage_briefing_body(stage: str) -> str:
@@ -328,7 +339,7 @@ def _stage_briefing_body(stage: str) -> str:
     body = prompt_overlay(stage)
     body = body.removeprefix(CHECKLIST_WALK + "\n")
     body = body.removeprefix(PRECEDENCE + "\n")
-    if stage in {"3", "4a", "4b", "5"}:
+    if stage in {"3", "annotated-bibliography", "critical-review", "5"}:
         body = body.removesuffix("\n" + SHARED_REVISIT)
     if stage == "7":
         body += "\n" + STAGE7_AGENT
@@ -339,22 +350,24 @@ def _stage_briefing_body(stage: str) -> str:
 def stage_rules_briefing() -> str:
     """Writer briefing. Common rules once, then each stage's own rules."""
     chunks = [
-        text("front_office/briefing.md", "stage_rules_header"),
+        text("chat/briefing.md", "stage_rules_header"),
         CHECKLIST_WALK,
         PRECEDENCE,
-        "Shared revisit for stages 3, 4a, 4b, and 5:\n" + SHARED_REVISIT,
+        "Shared revisit for stages 3, annotated bibliography, critical review, and 5:\n"
+        + SHARED_REVISIT,
     ]
     for stage in STAGE_ORDER:
         item = stage_settings(stage)
+        title = stage_title(stage)
         following = item["next_stage"]
         if following:
-            hop = f"Next stage after the approved save: {following} — {item['next_stage_title']}."
+            hop = f"Next stage after the approved save: {item['next_stage_title']}."
         else:
             hop = "No next stage. The tool does not submit."
         chunks.append(
-            f"Stage {stage} — {stage_title(stage)}. "
+            f"{title}. "
             f"Tracking file: {item['tracking_file']}. {hop}\n"
-            f"Rules for stage {stage} — {stage_title(stage)}. Apply every line.\n"
+            f"Rules for {title}. Apply every line.\n"
             f"{_stage_briefing_body(stage)}"
         )
     review = stage_settings("eqr")

@@ -18,16 +18,16 @@ from typing import Any
 
 from docx import Document
 
-from essay_writer.canon import digest, dump, file_sha256
 from essay_writer.confirm import (
-    CONFIRM,
-    DRAFT,
+    PREVIEW,
+    SAVE,
     confirm_ready,
     load_draft,
     phase_refusal,
     refuse,
     save_draft,
 )
+from essay_writer.fingerprint import digest, dump, file_sha256
 from essay_writer.known_paths import guard_write_door
 from essay_writer.paths import (
     BRIEF_NAMES,
@@ -123,7 +123,7 @@ UNIDENTIFIED_CONFIRM = (
 
 
 _README_NAMES = frozenset({"readme", "readme.md", "readme.txt"})
-COLLECT = "essay.unassigned.collect"
+COLLECT = "essay.files.sort"
 
 
 def _is_readme(name: str) -> bool:
@@ -141,9 +141,9 @@ def _loose_files() -> list[Path]:
     return found
 
 
-def essay_unassigned_collect(confirmPhase: str | None = None) -> dict[str, Any]:
-    """Draft lists loose files and writes nothing. Confirm moves them. READMEs stay."""
-    phase = phase_refusal(confirmPhase)
+def essay_unassigned_collect(step: str | None = None) -> dict[str, Any]:
+    """Preview lists loose files and writes nothing. Save moves them. READMEs stay."""
+    phase = phase_refusal(step)
     if phase:
         return phase
 
@@ -157,22 +157,22 @@ def essay_unassigned_collect(confirmPhase: str | None = None) -> dict[str, Any]:
     fingerprint = {"files": pins}
     body: dict[str, Any] = {
         "ok": True,
-        "confirmPhase": confirmPhase,
+        "step": step,
         "files": names,
-        "folder": "unassigned",
+        "folder": "loose",
         "readmes": "stay",
         "wrote": False,
         "stored": False,
     }
-    if confirmPhase == DRAFT:
-        body["digest"] = save_draft("unassigned", COLLECT, payload, fingerprint)
+    if step == PREVIEW:
+        body["digest"] = save_draft("loose", COLLECT, payload, fingerprint)
         body["next"] = say(
-            "These loose files will move into unassigned/. READMEs stay. Nothing moves until you say yes."
+            "These loose files will move into loose/. READMEs stay. Nothing moves until you say yes."
         )
         return body
-    ready = confirm_ready("unassigned", COLLECT, payload, fingerprint)
+    ready = confirm_ready("loose", COLLECT, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["confirmPhase"] = CONFIRM
+        ready["step"] = SAVE
         return ready
     holding = unassigned_dir()
     holding.mkdir(parents=True, exist_ok=True)
@@ -249,7 +249,7 @@ def _body_paragraphs(paragraphs: list[str]) -> list[str]:
         if folded in GENERIC_LINES:
             in_refs = True
             continue
-        if folded.startswith("counted words"):
+        if folded.startswith(("word count", "counted words")):
             continue
         if in_refs:
             continue
@@ -469,7 +469,7 @@ def _module_list(path: Path, confirm_phase: str, *, word: bool) -> dict[str, Any
         "rows": _module_rows(),
         "kind": None,
         "module": None,
-        "confirmPhase": confirm_phase,
+        "step": confirm_phase,
         "wrote": False,
         "stored": False,
         "sha256": file_sha256(path),
@@ -515,7 +515,7 @@ def _place_word(
     if parent_number is None:
         folder = sequence_dir(module, child)
         if folder.exists():
-            return refuse("sequence", f"{child_id} already exists. Draft again.")
+            return refuse("version", f"{child_id} already exists. Preview again.")
         dest = folder / "output" / f"{child_id}.docx"
         try:
             dest.parent.mkdir(parents=True)
@@ -524,7 +524,7 @@ def _place_word(
             if folder.exists():
                 shutil.rmtree(folder)
             return refuse(
-                "sequence",
+                "version",
                 "I couldn't finish the new sequence, so I didn't keep a partial copy. "
                 "Say if you want me to try again.",
             )
@@ -533,10 +533,10 @@ def _place_word(
         try:
             clone_sequence(module, parent_number, child, reason=reason)
         except FileExistsError:
-            return refuse("sequence", f"{child_id} already exists. Draft again.")
+            return refuse("version", f"{child_id} already exists. Preview again.")
         except SequenceCloneError:
             return refuse(
-                "sequence",
+                "version",
                 "I couldn't finish the new sequence, so I didn't keep a partial copy. "
                 "Say if you want me to try again.",
             )
@@ -544,7 +544,7 @@ def _place_word(
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, dest)
         _rewrite_docx(dest, sequence_id(module, parent_number), child_id)
-        _rewrite_docx(dest, f"sequences/{parent_number}", f"sequences/{child}")
+        _rewrite_docx(dest, f"versions/{parent_number}", f"versions/{child}")
         state = load_sequence_state(module, child)
     path.unlink()
     matched, unresolved = _match_references(_reference_lines(paragraphs), _sources(state))
@@ -552,7 +552,7 @@ def _place_word(
     if not isinstance(word, dict):
         word = {}
     word["upload"] = {
-        "path": f"Essay-writer/{module}/sequences/{child}/output/{child_id}.docx",
+        "path": f"Essay-writer/{module}/versions/{child}/output/{child_id}.docx",
         "sha256": file_sha256(dest),
         "source": reason,
     }
@@ -578,7 +578,7 @@ def _unchanged(
     }
     fingerprint = {
         "sha256": sha,
-        "sequences": [sequence_id(module, number) for number in sequence_numbers(module)],
+        "versions": [sequence_id(module, number) for number in sequence_numbers(module)],
         "kind": "output",
         "latest_docx": summary.get("latest_sha256"),
         "unchanged": True,
@@ -591,28 +591,28 @@ def _unchanged(
         "module": module,
         "essay_id": module_sequence_label(module, latest),
         "summary": summary,
-        "confirmPhase": confirm_phase,
+        "step": confirm_phase,
         "wrote": False,
         "stored": False,
         "sha256": sha,
         "sequence_pick": False,
         "unchanged": True,
-        "stays": "unassigned",
+        "stays": "loose",
         "research_started": False,
         "next": say(
             f"This Word file matches the latest output of "
             f"{module_sequence_label(module, read_last_saved(module))}. "
-            "It stays in unassigned/. I left every sequence as it is. Nothing was written."
+            "It stays in loose/. I left every sequence as it is. Nothing was written."
         ),
     }
-    if confirm_phase == DRAFT:
+    if confirm_phase == PREVIEW:
         body["digest"] = save_draft(module, TOOL, payload, fingerprint)
         return body
     record = load_draft(module, TOOL, payload)
     if record is not None and dump(record.get("fingerprint")) != dump(fingerprint):
         return refuse(
-            "confirm",
-            "The latest Word file changed after the draft. Fresh draft required.",
+            "preview",
+            "The latest Word file changed after the draft. Fresh preview required.",
             digest=digest(payload),
             next="Ask me to show this step again, then save.",
         )
@@ -641,11 +641,11 @@ def _draft_body(
         "module": module,
         "essay_id": module_sequence_label(module, sequence=child_id),
         "summary": summary,
-        "confirmPhase": confirm_phase,
+        "step": confirm_phase,
         "wrote": False,
         "stored": False,
         "sha256": sha,
-        "sequence_id": child_id,
+        "version_id": child_id,
         "sequence_pick": False,
         "identified": identified,
         "new_from_word": create,
@@ -706,7 +706,7 @@ def _file_photo(
             "This is a photo, not a Word draft. Name the module and I'll file the words for every sequence.",
         )
     if module is None:
-        if confirm_phase == CONFIRM:
+        if confirm_phase == SAVE:
             return refuse("intake", UNIDENTIFIED_CONFIRM)
         body = _module_list(path, confirm_phase, word=False)
         body["kind"] = "photo"
@@ -735,7 +735,7 @@ def _file_photo(
         "source": prepared["source"],
     }
     if text is None:
-        if confirm_phase == CONFIRM:
+        if confirm_phase == SAVE:
             return refuse("intake", "Show the words from this photo first. Nothing was filed.")
         return {
             "ok": True,
@@ -743,7 +743,7 @@ def _file_photo(
             "kind": "photo",
             "module": module,
             "needs_reading": True,
-            "confirmPhase": confirm_phase,
+            "step": confirm_phase,
             "wrote": False,
             "stored": False,
             "sha256": prepared["sha256"],
@@ -768,7 +768,7 @@ def _file_photo(
     }
     fingerprint = {
         "sha256": sha,
-        "sequences": [sequence_id(module, number) for number in sequence_numbers(module)],
+        "versions": [sequence_id(module, number) for number in sequence_numbers(module)],
         "kind": "photo",
         "reading": text,
     }
@@ -779,7 +779,7 @@ def _file_photo(
         "module": module,
         "needs_reading": False,
         "reading": text,
-        "confirmPhase": confirm_phase,
+        "step": confirm_phase,
         "wrote": False,
         "stored": False,
         "sha256": sha,
@@ -793,13 +793,13 @@ def _file_photo(
         ),
         **shown,
     }
-    if confirm_phase == DRAFT:
+    if confirm_phase == PREVIEW:
         essay_dir(module).mkdir(parents=True, exist_ok=True)
         body["digest"] = save_draft(module, TOOL, payload, fingerprint)
         return body
     ready = confirm_ready(module, TOOL, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["confirmPhase"] = CONFIRM
+        ready["step"] = SAVE
         return ready
     try:
         dest, text_path = _place_photo(module, path, text)
@@ -823,25 +823,25 @@ def _file_photo(
 
 def essay_intake(
     name: str,
-    confirmPhase: str | None = None,
+    step: str | None = None,
     module: str | None = None,
     create: bool = False,
     rollForward: bool = False,
     reading: str | None = None,
 ) -> dict[str, Any]:
-    """File one unassigned document.
+    """File one loose document.
 
-    A Word draft is identified, then confirmed, then rolled onto the next
+    A Word draft is identified, then previewed, then saved and rolled onto the next
     sequence. If it cannot be identified, the reply is the module list and
     the user picks a module. create=True starts a new module from the file.
 
-    A photo is shown to the model. Confirm files the photo and the words
+    A photo is shown to the model. Save files the photo and the words
     the model read from it.
     """
-    phase = phase_refusal(confirmPhase)
+    phase = phase_refusal(step)
     if phase:
         return phase
-    confirm_phase = confirmPhase if isinstance(confirmPhase, str) else ""
+    confirm_phase = step if isinstance(step, str) else ""
 
     targets = [
         unassigned_dir(),
@@ -866,7 +866,7 @@ def essay_intake(
     except ValueError as exc:
         return refuse("intake", str(exc))
     if not path.is_file():
-        return refuse("intake", f"{name} is not in unassigned/.")
+        return refuse("intake", f"{name} is not in loose/.")
     if is_photo_name(path.name):
         return _file_photo(
             path,
@@ -893,13 +893,13 @@ def essay_intake(
     identified = False
     if module is None:
         if path.suffix.lower() != ".docx":
-            if confirm_phase == CONFIRM:
+            if confirm_phase == SAVE:
                 return refuse("intake", UNIDENTIFIED_CONFIRM)
             return _module_list(path, confirm_phase, word=False)
         _, paragraphs = _docx_parts(path)
         found = _identify(paragraphs)
         if found is None:
-            if confirm_phase == CONFIRM:
+            if confirm_phase == SAVE:
                 return refuse("intake", UNIDENTIFIED_CONFIRM)
             return _module_list(path, confirm_phase, word=True)
         module = found
@@ -1021,7 +1021,7 @@ def _file_named(
         "module": module,
         "kind": kind,
         "sha256": sha,
-        "sequence_id": child_id,
+        "version_id": child_id,
         "create": create,
         "rollForward": roll_forward,
     }
@@ -1035,7 +1035,7 @@ def _file_named(
     )
     fingerprint = {
         "sha256": sha,
-        "sequences": [sequence_id(module, number) for number in sequence_numbers(module)],
+        "versions": [sequence_id(module, number) for number in sequence_numbers(module)],
         "kind": kind,
         "latest_docx": latest_sha,
         "parent_tree": parent_tree_pin(module, parent) if parent is not None else [],
@@ -1057,13 +1057,13 @@ def _file_named(
     ):
         body["stage"] = "user-feedback"
         body["first_draft"] = "done"
-    if confirm_phase == DRAFT:
+    if confirm_phase == PREVIEW:
         essay_dir(module).mkdir(parents=True, exist_ok=True)
         body["digest"] = save_draft(module, TOOL, payload, fingerprint)
         return body
     ready = confirm_ready(module, TOOL, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["confirmPhase"] = CONFIRM
+        ready["step"] = SAVE
         return ready
     if kind in {"supporting", "brief"}:
         if kind == "brief":

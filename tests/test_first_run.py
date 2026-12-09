@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from essay_writer.first_run import (
-    attach_custom_mcp,
+    attach_build_mcp,
     copy_deliverable_to_mac,
     expose_writer_on_path,
     first_run_prompt,
@@ -20,7 +20,6 @@ from essay_writer.first_run import (
     mcp_template,
     package_root,
     resolve_build_config,
-    resolve_user_config,
 )
 from essay_writer.first_run import (
     main as first_run_main,
@@ -84,9 +83,10 @@ def test_prompt_text_ships_with_the_copy():
         assert url in text
         leftover = leftover.replace(url, "")
     assert "github.com" not in leftover.casefold()
-    assert "defaults to Cursor" in text
     assert "Grok Build" in text
-    assert "from a subscription" in text.casefold()
+    assert "grok --version" in text
+    assert "defaults to Cursor" not in text
+    assert "mid_office_shell" not in text
     bootstrap = (package_root() / "first_run.py").read_text(encoding="utf-8")
     assert "python_bootstrap.bootstrap" in bootstrap
 
@@ -128,7 +128,7 @@ def test_unpack_then_pip_install_on_the_cloud_computer(tmp_path, monkeypatch):
         attach=False,
         upload_sha256=_sha(upload),
         path_exposer=fake_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert exposed == ["essay-writer"]
     assert result["ok"] is True
@@ -179,7 +179,7 @@ def test_upload_into_a_folder_with_an_older_copy_installs_the_new_tree(tmp_path,
         attach=False,
         upload_sha256=_sha(upload),
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
 
     assert result["ok"] is True, result
@@ -223,7 +223,7 @@ def test_upload_reports_when_health_still_names_the_old_version(tmp_path, monkey
         attach=False,
         upload_sha256=_sha(upload),
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert result["ok"] is False
     assert result["installed"] is False
@@ -240,7 +240,7 @@ def test_upload_reports_when_health_still_names_the_old_version(tmp_path, monkey
         attach=False,
         upload_sha256=_sha(upload),
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert accepted["ok"] is True, accepted
     assert accepted["health_check"]["version"] == "1.2.6"
@@ -355,7 +355,7 @@ def test_upload_zip_verifies_a_checksum_only_when_one_is_available(tmp_path):
         pip_runner=_runner(calls),
         attach=False,
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert no_pin["ok"] is True, no_pin
     assert no_pin["upload_verified"] is False
@@ -371,7 +371,7 @@ def test_upload_zip_verifies_a_checksum_only_when_one_is_available(tmp_path):
         attach=False,
         upload_sha256="0" * 64,
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert wrong["ok"] is False
     assert "did not match" in wrong["reason"]
@@ -387,7 +387,7 @@ def test_upload_zip_verifies_a_checksum_only_when_one_is_available(tmp_path):
         attach=False,
         upload_sha256=_sha(upload),
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert accepted["ok"] is True
     assert accepted["upload_verified"] is True
@@ -417,7 +417,7 @@ def test_upload_zip_reads_a_sidecar_checksum(tmp_path):
         pip_runner=_runner(calls),
         attach=False,
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert verified["ok"] is True, verified
     assert verified["upload_verified"] is True
@@ -438,7 +438,7 @@ def test_upload_zip_reads_a_sidecar_checksum(tmp_path):
         pip_runner=_runner(calls),
         attach=False,
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert verified_sums["ok"] is True, verified_sums
     assert verified_sums["upload_verified"] is True
@@ -455,7 +455,7 @@ def test_install_refuses_a_copy_without_runtime_requirements(tmp_path):
         pip_runner=_runner(calls),
         attach=False,
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert result["ok"] is False
     assert "requirements-runtime.txt" in result["reason"]
@@ -509,7 +509,7 @@ def test_failed_pip_does_not_attach(tmp_path):
         pip_runner=fail,
         enable=enable,
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert result["ok"] is False
     assert result["installed"] is False
@@ -520,9 +520,9 @@ def test_failed_pip_does_not_attach(tmp_path):
 def test_attach_merges_essay_writer_and_optional_reviewer(tmp_path):
     project = tmp_path / "project"
     project.mkdir()
-    user = tmp_path / "mcp.json"
+    user = tmp_path / "config.toml"
     user.write_text(
-        json.dumps({"extra": True, "mcpServers": {"other": {"command": "other"}}}) + "\n",
+        '[mcp_servers.other]\ncommand = "other"\nargs = []\n',
         encoding="utf-8",
     )
     enabled: list[str] = []
@@ -531,24 +531,26 @@ def test_attach_merges_essay_writer_and_optional_reviewer(tmp_path):
         enabled.append(name)
         return {"identifier": name, "enabled": True}
 
-    writer = attach_custom_mcp(project, reviewer=False, enable=enable, user_config=user)
+    writer = attach_build_mcp(project, reviewer=False, enable=enable, user_config=user)
     assert writer["ok"] is True
     assert writer["servers"] == ["essay-writer"]
     assert enabled == ["essay-writer"]
     assert writer["residual"]
-    project_config = json.loads((project / ".cursor" / "mcp.json").read_text(encoding="utf-8"))
-    assert project_config["mcpServers"]["essay-writer"]["args"] == []
-    assert "essay-reviewer" not in project_config["mcpServers"]
+    assert not (project / ".cursor" / "mcp.json").exists()
+    project_config = (project / ".grok" / "config.toml").read_text(encoding="utf-8")
+    assert "[mcp_servers.essay-writer]" in project_config
+    assert "args = []" in project_config
+    assert "essay-reviewer" not in project_config
 
     enabled.clear()
-    both = attach_custom_mcp(project, reviewer=True, enable=enable, user_config=user)
+    both = attach_build_mcp(project, reviewer=True, enable=enable, user_config=user)
     assert both["servers"] == ["essay-writer", "essay-reviewer"]
     assert enabled == ["essay-writer", "essay-reviewer"]
-    loaded = json.loads(user.read_text(encoding="utf-8"))
-    assert loaded["extra"] is True
-    assert loaded["mcpServers"]["other"]["command"] == "other"
-    assert loaded["mcpServers"]["essay-reviewer"]["args"] == ["--reviewer"]
-    assert loaded["mcpServers"]["essay-writer"]["command"] == mcp_launch_command()
+    loaded = user.read_text(encoding="utf-8")
+    assert "[mcp_servers.other]" in loaded
+    assert 'command = "other"' in loaded
+    assert 'args = ["--reviewer"]' in loaded
+    assert f'command = "{mcp_launch_command()}"' in loaded
 
 
 def test_copy_to_mac_takes_word_and_zip_only(tmp_path, monkeypatch):
@@ -668,7 +670,7 @@ def test_upload_with_runtime_requirements_installs_hashes_first(tmp_path, monkey
         attach=False,
         upload_sha256=_sha(upload),
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert result["ok"] is True
     assert result["requirements_verified"] is True
@@ -699,7 +701,7 @@ def test_upload_stops_when_the_hash_pinned_install_fails(tmp_path, monkeypatch):
         attach=False,
         upload_sha256=_sha(upload),
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert result["ok"] is False
     assert "hash-pinned" in result["reason"]
@@ -725,7 +727,7 @@ def test_upload_says_when_the_package_install_fails_after_requirements(tmp_path,
         attach=False,
         upload_sha256=_sha(upload),
         path_exposer=_no_path_expose,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert result["ok"] is False
     assert result["installed"] is False
@@ -772,15 +774,12 @@ def test_resolve_user_and_build_config_take_an_explicit_include_user_policy(tmp_
     monkeypatch.setattr(Path, "home", lambda: home)
     monkeypatch.delenv("GROK_HOME", raising=False)
 
-    assert resolve_user_config(include_user=False) is None
-    assert resolve_user_config() == home / ".cursor" / "mcp.json"
-    explicit = tmp_path / "explicit.json"
-    assert resolve_user_config(explicit, include_user=False) == explicit
-
     assert resolve_build_config() is None
     (home / ".grok").mkdir()
     assert resolve_build_config() == home / ".grok" / "config.toml"
     assert resolve_build_config(include_user=False) is None
+    explicit = tmp_path / "explicit.toml"
+    assert resolve_build_config(explicit, include_user=False) == explicit
 
     grok_home = tmp_path / "grok-home"
     grok_home.mkdir()
@@ -842,7 +841,7 @@ def test_quarantine_clearing_is_scoped_to_app_generated_deliverables(tmp_path, m
     )
     mac = tmp_path / "mac"
 
-    output = tmp_path / "Essay-writer" / "MOD1011AA" / "sequences" / "1" / "output"
+    output = tmp_path / "Essay-writer" / "MOD1011AA" / "versions" / "1" / "output"
     output.mkdir(parents=True)
     generated = output / "annotation.docx"
     generated.write_bytes(b"generated")

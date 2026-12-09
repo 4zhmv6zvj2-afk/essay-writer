@@ -8,16 +8,16 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.doors import DOORS
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_start import stage_host_launch
+from essay_writer.tools import DOORS
 
 REPO = Path(__file__).resolve().parents[1]
 HELPERS = REPO / "docs" / "academic-writing-helpers.md"
 WORKFLOW = REPO / "docs" / "workflow.md"
 LOOK = "look is the student's own sentence for this stage; omit it and no final look is written."
-CHANGED = "A changed look needs a fresh draft."
+CHANGED = "A changed look needs a fresh preview."
 MARK = "**Shared rules:**"
 
 
@@ -42,7 +42,7 @@ def test_case_1():
     paragraph = next(
         line for line in workflow.splitlines() if line.startswith("`essay.stage` writes")
     )
-    assert "Confirm saves the final look" in paragraph
+    assert "Save stores the final look" in paragraph
     assert LOOK in paragraph
     stage = next(door for door in DOORS if door["tool"] == "essay.stage")
     assert CHANGED in stage["description"]
@@ -51,7 +51,7 @@ def test_case_1():
     assert sum(len(door["description"]) for door in DOORS) <= 24000
     rules = stage_settings("5")["rules"]
     assert stage_launch("5")["settings"]["rules"] == rules
-    assert cursor_stage_launch("5")["settings"]["rules"] == rules
+    assert stage_host_launch("5")["settings"]["rules"] == rules
 
 
 def test_case_2():

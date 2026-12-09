@@ -15,20 +15,20 @@ from essay_writer.brief_contract import (
     register_mapping,
     unregister_mapping,
 )
-from essay_writer.build_office import report_phase as build_report_phase
 from essay_writer.build_status import MID_BUILD_STATUS, basis_for, reset_status
-from essay_writer.cursor_office import report_phase
 from essay_writer.diary import title_page_spec
 from essay_writer.paths import essay_dir
 from essay_writer.projects import essay_sequence_new
 from essay_writer.review import eqr_verdict
-from essay_writer.specialists.eqr import (
+from essay_writer.specialists.grok_bot import basics_pass_lines, standard_opening
+from essay_writer.specialists.reviewer import (
     CLAIM_CHECKS,
     NORTH_STAR,
     build_findings,
     findings_note_clears,
 )
-from essay_writer.specialists.grok_bot import basics_pass_lines, standard_opening
+from essay_writer.stage_command import report_phase as build_report_phase
+from essay_writer.stage_start import report_phase
 from essay_writer.state import load_state, save_state
 from essay_writer.word import essay_pack_render_word
 
@@ -86,11 +86,11 @@ INVENTED = ("Distinction", "Merit", "First")
 
 
 def _open(module: str) -> str:
-    draft = essay_sequence_new(module, "draft")
+    draft = essay_sequence_new(module, "preview")
     assert draft["ok"] is True, draft
-    opened = essay_sequence_new(module, "confirm")
+    opened = essay_sequence_new(module, "save")
     assert opened["ok"] is True, opened
-    return opened["sequence_id"]
+    return opened["version_id"]
 
 
 def _write_brief(module: str, text: str) -> None:
@@ -136,7 +136,7 @@ def _map_future(text: str, *, has_scheme: bool) -> dict:
     }
 
 
-def test_ac1_diary_how_to_score_high_clears_word(workspace):
+def test_diary_how_to_score_high_clears_word(workspace):
     """AC1. Top column 70+ clears the findings note and the stage 6 Word path."""
     _write_brief(DIARY, DIARY_BRIEF)
     seq = _open(DIARY)
@@ -168,7 +168,7 @@ def test_ac1_diary_how_to_score_high_clears_word(workspace):
     }
     save_state(seq, state)
     assert eqr_verdict(seq, "6") == "PASS"
-    preview = essay_pack_render_word(seq, _diary_pack(seq), "draft", stage="6")
+    preview = essay_pack_render_word(seq, _diary_pack(seq), "preview", stage="6")
     assert preview.get("eqr") == "PASS", {
         "eqr": preview.get("eqr"),
         "refused": preview.get("refused"),
@@ -178,7 +178,7 @@ def test_ac1_diary_how_to_score_high_clears_word(workspace):
     assert preview.get("refused") != "eqr"
 
 
-def test_ac2_essay_mark_scheme_line_still_clears(workspace):
+def test_essay_mark_scheme_line_still_clears(workspace):
     """AC2. An essay line that says what the mark scheme scores still clears."""
     _write_brief(ESSAY, ESSAY_BRIEF)
     folder = essay_dir(ESSAY)

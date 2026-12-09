@@ -1,4 +1,4 @@
-"""One core. Cursor and Grok Bot call the same doors. No second catalogue."""
+"""One core. Essay Bot calls the writer doors. No second catalogue."""
 
 import ast
 import json
@@ -6,8 +6,8 @@ import re
 
 import pytest
 
+from essay_writer import shells
 from essay_writer import tools as tool_catalogue
-from essay_writer.doors import DOORS
 from essay_writer.first_run import (
     install_uploaded_copy,
     package_root,
@@ -25,29 +25,30 @@ from essay_writer.server import (
 )
 from essay_writer.shells import (
     SHELLS,
-    cursor_shell,
     front_office,
     front_office_call,
     mcp_entry,
     mount_handler,
 )
+from essay_writer.tools import DOORS
 
 
-def test_both_shells_hold_the_writer_handlers():
+def test_front_office_holds_the_writer_handlers():
     grok_bot = front_office()
-    cursor = cursor_shell()
-    assert SHELLS == ("cursor", "grok_bot")
+    assert SHELLS == ("grok_bot",)
+    assert not hasattr(shells, "_".join(("SHELL", "CURSOR")))
+    assert not hasattr(shells, "_".join(("cursor", "shell")))
+    assert grok_bot["shell"] == "grok_bot"
     assert grok_bot["owns_handlers"] is False
-    assert cursor["owns_handlers"] is False
-    assert grok_bot["handlers"] is cursor["handlers"] is HANDLERS
+    assert grok_bot["handlers"] is HANDLERS
     assert grok_bot["role"] == "front office"
-    assert grok_bot["entry"] == cursor["entry"]
     assert grok_bot["entry"]["command"] == "essay-writer"
     assert grok_bot["entry"]["args"] == []
     assert grok_bot["entry"]["source"] == "placeholders/mcp.config.json"
-    assert "Do not keep a second copy of a door." in grok_bot["briefing"]
+    assert "Do not keep a second copy of a tool." in grok_bot["briefing"]
     assert grok_bot["briefing"] is INSTRUCTIONS
-    assert "You are Grok Bot, the front office." in INSTRUCTIONS
+    assert "You are Essay Bot." in INSTRUCTIONS
+    assert "When you speak to the student, say the chat." in INSTRUCTIONS
 
 
 def test_writer_doors_match_the_handler_map_and_exclude_the_reviewer():
@@ -146,16 +147,13 @@ def test_install_writes_both_configs_from_that_template(tmp_path):
         path_exposer=lambda: None,
         include_user=False,
         enable=lambda name: {"identifier": name, "enabled": False},
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert result["ok"] is True
     from essay_writer.first_run import mcp_launch_command
 
-    entry = mcp_entry()
     launch = mcp_launch_command()
-    cursor = json.loads((source / ".cursor" / "mcp.json").read_text(encoding="utf-8"))
-    assert cursor["mcpServers"]["essay-writer"]["command"] == launch
-    assert cursor["mcpServers"]["essay-writer"]["args"] == entry["args"]
+    assert not (source / ".cursor" / "mcp.json").exists()
     grok = (source / ".grok" / "config.toml").read_text(encoding="utf-8")
     assert f'command = "{launch}"' in grok
     assert "args = []" in grok
@@ -204,7 +202,12 @@ def test_bot_sheet_names_only_writer_doors():
 
 
 def test_shells_module_does_not_keep_a_second_dig():
-    shells = (package_root() / "src" / "essay_writer" / "shells.py").read_text(encoding="utf-8")
-    assert "essay_writer.dig" not in shells
-    assert "consensus_status" not in shells
-    assert "ESSAY_WRITER_CONSENSUS" not in shells
+    shells_source = (package_root() / "src" / "essay_writer" / "shells.py").read_text(
+        encoding="utf-8"
+    )
+    assert "essay_writer.search" not in shells_source
+    assert "consensus_status" not in shells_source
+    assert "ESSAY_WRITER_CONSENSUS" not in shells_source
+    assert "Cursor is the other" not in shells_source
+    assert "beside Cursor" not in shells_source
+    assert "Cursor and Essay Bot are shells" not in shells_source

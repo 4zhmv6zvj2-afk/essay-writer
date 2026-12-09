@@ -26,25 +26,25 @@ BOT = Path("docs/templates/bot.md")
 BOT_SHELL = Path("tools/doc_templates/bot.md")
 WORKFLOW = Path("docs/workflow.md")
 WORKFLOW_SHELL = Path("tools/doc_templates/workflow.md")
-SEATS = Path("src/essay_writer/prompts/seats")
+SEATS = Path("src/essay_writer/prompts/writer")
 HARVARD = Path("docs/referencing-harvard.md")
 BOT_BLOCKS = {
-    "standing_heading": ("front_office/chat.md", "standing_heading"),
-    "stage_confirm_each": ("front_office/confirm.md", "stage_confirm_each"),
-    "stage7_after_answers": ("front_office/confirm.md", "stage7_after_answers"),
-    "stage9_own_words": ("front_office/chat.md", "stage9_own_words"),
-    "first_turn_card": ("front_office/chat.md", "first_turn_card"),
-    "opening_new": ("front_office/chat.md", "opening_new"),
-    "opening_continue": ("front_office/chat.md", "opening_continue"),
-    "opening_roll": ("front_office/chat.md", "opening_roll"),
-    "redirect_whole": ("front_office/chat.md", "redirect_whole"),
-    "redirect_order": ("front_office/chat.md", "redirect_order"),
-    "redirect_voice": ("front_office/chat.md", "redirect_voice"),
-    "redirect_close": ("front_office/chat.md", "redirect_close"),
-    "stage6_lead_in": ("front_office/chat.md", "stage6_lead_in"),
-    "stage7_line": ("front_office/chat.md", "stage7_line"),
+    "standing_heading": ("chat/chat.md", "standing_heading"),
+    "stage_confirm_each": ("chat/confirm.md", "stage_confirm_each"),
+    "stage7_after_answers": ("chat/confirm.md", "stage7_after_answers"),
+    "stage9_own_words": ("chat/chat.md", "stage9_own_words"),
+    "first_turn_card": ("chat/chat.md", "first_turn_card"),
+    "opening_new": ("chat/chat.md", "opening_new"),
+    "opening_continue": ("chat/chat.md", "opening_continue"),
+    "opening_roll": ("chat/chat.md", "opening_roll"),
+    "redirect_whole": ("chat/chat.md", "redirect_whole"),
+    "redirect_order": ("chat/chat.md", "redirect_order"),
+    "redirect_voice": ("chat/chat.md", "redirect_voice"),
+    "redirect_close": ("chat/chat.md", "redirect_close"),
+    "stage6_lead_in": ("chat/chat.md", "stage6_lead_in"),
+    "stage7_line": ("chat/chat.md", "stage7_line"),
 }
-MARKER = re.compile(r"\*\*Basics checklist(?: \(([^)]+)\))?:\*\*")
+MARKER = re.compile(r"\*\*Stage checklist(?: \(([^)]+)\))?:\*\*")
 
 
 def _stage(match: re.Match[str], text: str) -> str:
@@ -108,15 +108,36 @@ def render(text: str) -> str:
     return "".join(out)
 
 
+_WRITER_MARKERS_NOTE = """\
+## Source markers for writing
+
+Saved sources live in `sources.json` and are shown to the writer in this form:
+`S3 · Author (Year) · N authors · what it supports · printed pages`.
+
+- Write source markers only: `[@S3]`, `[@S3, p. 12]`, `[@S3, pp. 12-14]`, `[@S3; @S7]`, and `@S3` when the author is the subject.
+- Add a page only when the opened file prints that page.
+- Do not type author-year citations in the draft. If author-year text is typed, the tool refuses the draft and you must retry with markers only; the tool does not fall back to reading prose.
+- Do not supply a reference list or reference lines. The tool builds the References section from `sources.json`.
+- Ordinary dates such as `(1922)` are normal and never block.
+"""
+
+
 def render_seats() -> dict[str, str]:
     harvard = HARVARD.read_text(encoding="utf-8")
+    head = harvard.split("\n## What the tutorial requires\n", 1)[0].rstrip()
+    tail = "## Local subject notes\n" + harvard.split("\n## Local subject notes\n", 1)[1]
     return {
         "write.md": (
             UNTRUSTED_FENCE
             + "\n\n"
             + "When the brief does not name a module-specific writing guide, "
             "use the stage rules and the genre section. The full helper remains at "
-            "docs/academic-writing-helpers.md.\n\n" + harvard
+            "docs/academic-writing-helpers.md.\n\n"
+            + head
+            + "\n\n"
+            + _WRITER_MARKERS_NOTE
+            + "\n"
+            + tail
         ),
     }
 
@@ -137,9 +158,9 @@ def render_workflow() -> str:
     lines.extend(
         [
             "",
-            "Fast is off on every stage. Context is 256000 on every stage, including stage 4b, the first draft, and the independent review.",
+            "Fast is off on every stage. Context is 256000 on every stage, including critical review, the first draft, and the independent review.",
             "",
-            "Grok Build loads this table from `essay_writer.stage_llm.stage_settings` through `essay_writer.build_office.stage_launch` (`grok --model` and `--effort`). Cursor loads that same function through `essay_writer.cursor_office.cursor_stage_launch` (`agent --model` with the reasoning in the model id). The agent CLI has no context-window flag. `grok-4.7-<reasoning>[context=N]` is rejected. The window is not written into the agent prompt to stand in for a flag.",
+            "Grok Build loads this table from `essay_writer.stage_llm.stage_settings` through `essay_writer.stage_command.stage_launch` (`grok --model` and `--effort`).",
         ]
     )
     return shell.replace("<!-- generated:stage_llm -->", "\n".join(lines))

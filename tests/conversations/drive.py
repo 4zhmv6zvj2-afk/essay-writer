@@ -22,6 +22,7 @@ from conversations.fixtures import (
     MODULE,
     QUESTION,
     REVIEW,
+    SHORT,
     STAGE_LOOK,
     TITLE,
     TOPIC,
@@ -67,27 +68,27 @@ def _write_brief(seq: str) -> None:
 
 
 def open_sequence(shell: FakeShell, module: str = MODULE) -> str:
-    draft = shell.call("essay.sequence.new", module=module, confirmPhase="draft")
+    draft = shell.call("essay.version.new", module=module, step="preview")
     if draft.get("ok") is not True:
         raise AssertionError(draft)
-    opened = shell.call("essay.sequence.new", module=MODULE, confirmPhase="confirm")
+    opened = shell.call("essay.version.new", module=MODULE, step="save")
     if opened.get("ok") is not True:
         raise AssertionError(opened)
-    seq = opened.get("sequence_id")
+    seq = opened.get("version_id")
     if not isinstance(seq, str) or not seq:
         raise AssertionError(opened)
     return seq
 
 
 def _confirm_digest(seq: str, tool: str, draft: dict[str, Any]) -> str:
-    shown = draft.get("cardDigest")
+    shown = draft.get("previewFingerprint")
     if isinstance(shown, str) and shown:
         return shown
     from essay_writer.confirm import latest_draft
 
     record = latest_draft(seq, tool)
-    if isinstance(record, dict) and isinstance(record.get("cardDigest"), str):
-        return record["cardDigest"]
+    if isinstance(record, dict) and isinstance(record.get("previewFingerprint"), str):
+        return record["previewFingerprint"]
     digest = draft.get("digest")
     if isinstance(digest, str):
         return digest
@@ -103,7 +104,7 @@ def gather_and_list(shell: FakeShell, seq: str) -> dict[str, Any]:
         "essay.research.summary",
         essay_id=seq,
         topic=TOPIC,
-        confirmPhase="draft",
+        step="preview",
         sources=[row],
     )
     if summary.get("ok") is not True:
@@ -112,9 +113,9 @@ def gather_and_list(shell: FakeShell, seq: str) -> dict[str, Any]:
         "essay.research.summary",
         essay_id=seq,
         topic=TOPIC,
-        confirmPhase="confirm",
+        step="save",
         sources=[row],
-        cardDigest=_confirm_digest(seq, "essay.research.summary", summary),
+        previewFingerprint=_confirm_digest(seq, "essay.research.summary", summary),
     )
     if stored.get("stored") is not True:
         return stored
@@ -129,7 +130,7 @@ def gather_and_list(shell: FakeShell, seq: str) -> dict[str, Any]:
         "essay.research.full",
         essay_id=seq,
         topic=TOPIC,
-        confirmPhase="draft",
+        step="preview",
         sources=[row],
         clarify_context=clarify,
         reviews=reviews,
@@ -140,17 +141,17 @@ def gather_and_list(shell: FakeShell, seq: str) -> dict[str, Any]:
         "essay.research.full",
         essay_id=seq,
         topic=TOPIC,
-        confirmPhase="confirm",
+        step="save",
         sources=[row],
         clarify_context=clarify,
         reviews=reviews,
-        cardDigest=_confirm_digest(seq, "essay.research.full", full),
+        previewFingerprint=_confirm_digest(seq, "essay.research.full", full),
     )
     return confirmed
 
 
 def citation_list_path(seq: str) -> Path:
-    return work_dir(seq) / "citation-list.json"
+    return work_dir(seq) / "sources.json"
 
 
 def output_dir(seq: str) -> Path:
@@ -174,7 +175,7 @@ def walk_through(shell: FakeShell, seq: str, stop: str) -> dict[str, Any]:
             "essay.stage",
             essay_id=seq,
             stage=stage,
-            confirmPhase="draft",
+            step="preview",
             look=look,
         )
         if draft.get("ok") is not True:
@@ -183,10 +184,10 @@ def walk_through(shell: FakeShell, seq: str, stop: str) -> dict[str, Any]:
             "essay.stage",
             essay_id=seq,
             stage=stage,
-            confirmPhase="confirm",
+            step="save",
             look=look,
-            cardAction="confirm",
-            cardDigest=draft.get("digest"),
+            cardAction="save",
+            previewFingerprint=draft.get("digest"),
         )
         if last.get("stored") is not True:
             return last
@@ -196,14 +197,14 @@ def walk_through(shell: FakeShell, seq: str, stop: str) -> dict[str, Any]:
 
 
 def first_draft(shell: FakeShell, seq: str) -> dict[str, Any]:
-    reached = walk_through(shell, seq, "4b")
+    reached = walk_through(shell, seq, "critical-review")
     if reached.get("stored") is not True:
         return reached
     saved = shell.call(
         "essay.stage",
         essay_id=seq,
         stage="5",
-        confirmPhase="draft",
+        step="preview",
         look=DRAFT,
     )
     return saved
@@ -215,7 +216,7 @@ def review_first_word(shell: FakeShell, seq: str) -> dict[str, Any]:
         essay_id=seq,
         stage="6",
         verdict="PASS",
-        confirmPhase="draft",
+        step="preview",
         constitution=DRAFT,
     )
     if shown.get("ok") is not True:
@@ -225,7 +226,7 @@ def review_first_word(shell: FakeShell, seq: str) -> dict[str, Any]:
         essay_id=seq,
         stage="6",
         verdict="PASS",
-        confirmPhase="confirm",
+        step="save",
         constitution=DRAFT,
     )
 
@@ -236,9 +237,19 @@ def park_at_stage10(seq: str) -> None:
 
     pointer = load_pointer(seq)
     pointer["current"] = "10"
-    pointer["saved"] = ["1", "2", "3", "4a", "4b", "5", "6", "7", "8", "9"]
+    pointer["saved"] = [
+        "1",
+        "2",
+        "3",
+        "annotated-bibliography",
+        "critical-review",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+    ]
     pointer["closed"] = False
-    pointer["chain_armed"] = False
     pointer["waiting_stage"] = None
     pointer["waiting_digest"] = None
     path = work_dir(seq) / "tracking" / "stage.json"
@@ -257,7 +268,7 @@ def store_final_pack(seq: str) -> None:
         "referencing": "harvard",
         "assessment": "Individual essay",
         "conclusion": "noted",
-        "sections": [{"heading": "Notes", "body": FINAL_SENTENCE}],
+        "sections": [{"heading": "Notes", "body": f"{FINAL_SENTENCE} {SHORT}"}],
         "references_markdown": (
             "Smith, J. (2020) 'Chokepoints and crude', Maritime Policy, 12(3), pp. 4-9. "
             "Available at: doi:10.1000/strait."
@@ -267,16 +278,20 @@ def store_final_pack(seq: str) -> None:
 
 
 def final_word(shell: FakeShell, seq: str) -> dict[str, Any]:
+    from helpers import plant_reviewed_word, plant_stage9_pass
+
     from essay_writer.specialists.grok_bot import basics_pass_lines
 
     store_final_pack(seq)
     park_at_stage10(seq)
+    plant_reviewed_word(seq)
+    plant_stage9_pass(seq)
     look = "\n".join(basics_pass_lines(seq)) + "\nThe final file is ready."
     draft = shell.call(
         "essay.stage",
         essay_id=seq,
         stage="10",
-        confirmPhase="draft",
+        step="preview",
         look=look,
     )
     if draft.get("ok") is not True:
@@ -285,29 +300,29 @@ def final_word(shell: FakeShell, seq: str) -> dict[str, Any]:
         "essay.stage",
         essay_id=seq,
         stage="10",
-        confirmPhase="confirm",
+        step="save",
         look=look,
-        cardAction="confirm",
-        cardDigest=draft.get("digest"),
+        cardAction="save",
+        previewFingerprint=draft.get("digest"),
     )
 
 
 def missing_question(shell: FakeShell, seq: str) -> dict[str, Any]:
-    return shell.call("essay.dig", essay_id=seq, query=QUESTION, confirmPhase="draft")
+    return shell.call("essay.search", essay_id=seq, query=QUESTION, step="preview")
 
 
 def unreadable_draft(shell: FakeShell, seq: str) -> dict[str, Any]:
     gathered = gather_and_list(shell, seq)
     if gathered.get("stored") is not True:
         return gathered
-    reached = walk_through(shell, seq, "4b")
+    reached = walk_through(shell, seq, "critical-review")
     if reached.get("stored") is not True:
         return reached
     return shell.call(
         "essay.stage",
         essay_id=seq,
         stage="5",
-        confirmPhase="draft",
+        step="preview",
         look=BROKEN_DRAFT,
     )
 

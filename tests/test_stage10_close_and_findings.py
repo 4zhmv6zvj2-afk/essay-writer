@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 from docx import Document
-from helpers import open_sequence, picked, write_proof
+from helpers import open_sequence, picked, plant_reviewed_word, write_proof
 from test_word_references_4a import (
     MODULE,
     NUMBER,
@@ -24,21 +24,21 @@ from test_word_references_4a import (
 )
 
 from essay_writer import __version__
-from essay_writer.build_office import stage_launch
-from essay_writer.citation_list import list_written, load_citation_list, short_in_text
-from essay_writer.cursor_office import cursor_stage_launch
+from essay_writer.essay_draft import ship_4a, ship_4b
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import module_code, work_dir
-from essay_writer.research_packs import ship_4a, ship_4b
-from essay_writer.specialists.eqr import (
+from essay_writer.saved_sources import list_written, load_citation_list, short_in_text
+from essay_writer.specialists.reviewer import (
     CLAIM_CHECKS,
     NORTH_STAR,
     student_findings_text,
     write_findings_note,
 )
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import HOUSE_MODEL
-from essay_writer.stage_note import render_tracking
+from essay_writer.stage_notes import render_tracking
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import _note_path, load_pointer
 from essay_writer.word import write_first_draft_word
 from essay_writer.word_references import cite_reference_gaps, token_is_covered
@@ -168,6 +168,7 @@ def _seed_first_draft(seq: str) -> Path:
 def test_stage10_stores_the_close_and_writes_the_final_file(workspace, monkeypatch, tmp_path):
     """AC-close-1: Stored short forms on long Harvard lines close and write a new final Word file."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
+    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
     seq = open_sequence(MODULE)
     body = _listed(seq)
     listed = load_citation_list(seq)
@@ -178,9 +179,10 @@ def test_stage10_stores_the_close_and_writes_the_final_file(workspace, monkeypat
             assert distances[entry["year"]] > 250
     assert distances["2010"] >= 273 or distances["2010"] > 250
     _plant(seq, body)
-    draft = essay_stage(seq, "10", "draft", "The final file is ready.")
+    plant_reviewed_word(seq)
+    draft = essay_stage(seq, "10", "preview", "The final file is ready.")
     assert draft["ok"] is True, draft
-    stored = essay_stage(seq, "10", "confirm", "The final file is ready.", **picked(draft))
+    stored = essay_stage(seq, "10", "save", "The final file is ready.", **picked(draft))
     assert stored["ok"] is True, stored
     assert stored["stored"] is True, stored
     assert stored["closed"] is True, stored
@@ -215,7 +217,7 @@ def test_long_harvard_lines_stay_covered(workspace):
     rows = _rows()
     lines = []
     body = _body(rows)
-    from essay_writer.citation_list import full_reference
+    from essay_writer.saved_sources import full_reference
 
     for row in rows:
         line = full_reference(row)
@@ -239,14 +241,14 @@ def test_an_unlisted_citation_does_not_write_the_final_file(workspace):
     """AC-close-3: A citation that is not on the list is refused and does not replace the first draft."""
     seq = open_sequence(MODULE)
     body = _listed(seq)
-    _plant(seq, body + " An unlisted paper is not added (Nobody, 1999).")
+    _plant(seq, body + " The closure uses [@S1]. An unlisted paper is not added [@S99].")
     first = _seed_first_draft(seq)
     before = first.read_bytes()
     refused = write_stage10(seq)
     assert refused["ok"] is False, refused
     assert refused.get("stored") is not True
     assert refused["refused"] == "references-cites"
-    assert "nobody, 1999" in str(refused.get("reason") or "")
+    assert "S99" in str(refused.get("reason") or "")
     assert first.read_bytes() == before
     assert not list((work_dir(seq) / "output").rglob("*-final.docx"))
     pointer = load_pointer(seq)
@@ -269,6 +271,7 @@ def test_a_missing_reference_line_is_refused_and_a_hyphen_still_writes(workspace
     assert HYPHEN not in cite
     assert HYPHEN in short_in_text(author, "2010")
     _plant(seq, f"The opened file states the limit {cite}.")
+    plant_reviewed_word(seq)
     written = write_stage10(seq)
     assert written["ok"] is True, (written.get("refused"), written.get("reason"))
     final = _final_file(seq)
@@ -280,7 +283,7 @@ def test_a_missing_reference_line_is_refused_and_a_hyphen_still_writes(workspace
     other = open_sequence(MODULE)
     rows = _rows()[:2]
     ship_4b(other, rows, {row["id"]: NOTE for row in rows})
-    path = work_dir(other) / "citation-list.json"
+    path = work_dir(other) / "sources.json"
     saved = json.loads(path.read_text(encoding="utf-8"))
     target = next(entry for entry in saved["entries"] if entry.get("year") == "2013")
     target["reference"] = ""
@@ -288,7 +291,9 @@ def test_a_missing_reference_line_is_refused_and_a_hyphen_still_writes(workspace
     shown = load_citation_list(other)
     blank = next(entry for entry in shown["entries"] if entry.get("year") == "2013")
     assert not str(blank.get("reference") or "").strip()
-    body = _body(rows)
+    body = " ".join(
+        f"The opened file states the limit [@{entry['short_id']}]." for entry in shown["entries"]
+    )
     _plant(other, body)
     first = _seed_first_draft(other)
     first_before = first.read_bytes()
@@ -415,6 +420,7 @@ def test_other_student_word_files_stay_plain(workspace, monkeypatch, tmp_path):
     diary = open_sequence(MODULE)
     body = _listed(diary)
     _plant(diary, body)
+    plant_reviewed_word(diary)
     written = write_stage10(diary)
     assert written["ok"] is True, written
     final = _final_file(diary)
@@ -426,9 +432,9 @@ def test_other_student_word_files_stay_plain(workspace, monkeypatch, tmp_path):
 
 
 def test_public_wording_is_shared(workspace):
-    """AC-public-1: Public wording. Cursor and Grok Build share the close and the findings heading. Build covered."""
+    """AC-public-1: Public wording. Grok Bot and Grok Build share the close and the findings heading."""
     for stage in ("6", "9", "10", "eqr"):
-        cursor = cursor_stage_launch(stage)
+        cursor = stage_host_launch(stage)
         build = stage_launch(stage)
         assert cursor["settings"]["rules"] == build["settings"]["rules"]
     rules = stage_launch("eqr")["settings"]["rules"]

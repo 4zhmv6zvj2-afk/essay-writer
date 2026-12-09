@@ -1,9 +1,9 @@
-"""First draft is authored from stage 4b critical-review markdowns.
+"""First draft is authored from critical-review markdowns.
 
 One markdown per paper. A source paper is re-opened only for a gap that
 markdown does not cover. A quotation must be an exact span of the markdown,
 or of the re-opened passage. This module does not write Word and does not
-confirm. invent-forbid still applies when the quotation is in neither text.
+confirm. not in the sources still applies when the quotation is in neither text.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from essay_writer.assignment_gate import mark_scheme_text, question_is_answered
 from essay_writer.paths import work_dir
 
 CRITICAL_REVIEW = "critical-review"
-INVENT = "invent-forbid"
+INVENT = "not-in-sources"
 ARGUMENT = "argument"
 
 _CITE = re.compile(r"\([^)]*\d{4}[^)]*\)")
@@ -33,6 +33,7 @@ _PAPER_HEAD = re.compile(r"(?im)^\s*(?:#{1,3}\s*)?(?:paper\s+\d+\b|critical revi
 _CITE_HEAD = re.compile(
     r"(?m)^\s*(?:#{1,3}\s*)?[A-Z][A-Za-z'’-]+(?:\s+[A-Z][A-Za-z'’-]+)?\s+\(\d{4}\)\s*$"
 )
+_MARKER_HEAD = re.compile(r"(?m)^\s*(?:#{1,3}\s*)?(?:\[@S[1-9]\d*\]|@S[1-9]\d*)\s*$")
 
 
 def _text(value: object) -> str | None:
@@ -50,7 +51,9 @@ def reviews_by_paper(
 ) -> tuple[dict[str, str] | None, list[dict[str, str]]]:
     """One non-empty markdown per paper id. A second markdown is refused."""
     if not isinstance(reviews, list) or not reviews:
-        return None, [_issue(CRITICAL_REVIEW, "4b needs one critical-review markdown per paper.")]
+        return None, [
+            _issue(CRITICAL_REVIEW, "Critical review needs one critical-review markdown per paper.")
+        ]
     found: dict[str, str] = {}
     issues: list[dict[str, str]] = []
     for index, item in enumerate(reviews):
@@ -67,7 +70,7 @@ def reviews_by_paper(
             issues.append(
                 _issue(
                     CRITICAL_REVIEW,
-                    f"4b keeps one markdown per paper. {paper_id} has more than one.",
+                    f"Critical review keeps one markdown per paper. {paper_id} has more than one.",
                 )
             )
             continue
@@ -167,7 +170,7 @@ def first_draft_blockers(
     reviews: object,
     reopens: object = None,
 ) -> list[dict[str, str]]:
-    """Blockers for a first draft authored from 4b markdowns.
+    """Blockers for a first draft authored from critical review markdowns.
 
     sources use id and quote, the same fields a gathered source already has.
     """
@@ -289,7 +292,9 @@ def scheme_section_titles(text: str) -> list[str]:
 
 
 def _plain_prose(text: str) -> str:
-    stripped = _CITE.sub(" ", text)
+    from essay_writer.writer_markers import mask_markers
+
+    stripped = _CITE.sub(" ", mask_markers(text))
     return re.sub(r"\s+", " ", stripped).strip().casefold()
 
 
@@ -297,7 +302,7 @@ def notes_shaped(text: str) -> bool:
     """True when the text is critical-review notes or a stack of paper digests.
 
     A short quotation inside an argument is not this shape. Labeled note
-    fields, repeated paper heads, or bare author-year heads are.
+    fields, repeated paper heads, or bare author-year/marker heads are.
     """
     if not isinstance(text, str) or not text.strip():
         return False
@@ -309,7 +314,7 @@ def notes_shaped(text: str) -> bool:
         return True
     if len(_PAPER_HEAD.findall(text)) >= 2:
         return True
-    return len(_CITE_HEAD.findall(text)) >= 2
+    return len(_CITE_HEAD.findall(text)) >= 2 or len(_MARKER_HEAD.findall(text)) >= 2
 
 
 _TOKEN = re.compile(r"[a-z0-9']+")
@@ -335,7 +340,7 @@ def _copy_overlap(body: str, note: str) -> float:
 
 
 def _retells_one_paper(body: str, by_paper: dict[str, str]) -> str | None:
-    """The paper id when this section is that paper's 4b note, not an argument.
+    """The paper id when this section is that paper's critical review note, not an argument.
 
     A short quotation that also appears in the note is evidence. It is not a
     retell. A light rewrite of the note keeps most of its five-word runs, so the
@@ -350,7 +355,7 @@ def _retells_one_paper(body: str, by_paper: dict[str, str]) -> str | None:
         note = _plain_prose(markdown)
         if len(note) < 80:
             continue
-        if note in prose:
+        if note in prose or _copy_overlap(note, prose) >= 0.8:
             return paper_id
         if prose in note and len(prose) >= int(len(note) * 0.8):
             return paper_id
@@ -371,7 +376,7 @@ def argument_blockers(
 ) -> list[dict[str, str]]:
     """Stage 5 is the report or essay. A one-paper retell is not that draft.
 
-    4b markdowns stay source material. Headings follow mark-scheme section titles
+    Critical review markdowns stay source material. Headings follow mark-scheme section titles
     when the scheme lists them. This does not treat one module as the only report.
     """
 
@@ -413,12 +418,14 @@ def argument_blockers(
                 if question_is_answered(body, question):
                     reason = (
                         f"{heading} pastes the note for {paper_id} as the draft. "
-                        "Stage 5 is the report or essay argument. The 4b notes stay source material."
+                        "Write your first draft carries the report or essay argument. "
+                        "The critical review notes stay source material."
                     )
                 else:
                     reason = (
                         f"{heading} only retells {paper_id} and does not answer the assignment question. "
-                        "Stage 5 is the report or essay argument. The 4b notes stay source material."
+                        "Write your first draft carries the report or essay argument. "
+                        "The critical review notes stay source material."
                     )
                 issues.append(_issue(ARGUMENT, reason))
                 continue
@@ -428,7 +435,8 @@ def argument_blockers(
                 _issue(
                     ARGUMENT,
                     f"{heading} is critical-review notes, not the report or essay argument. "
-                    "Stage 5 answers the assignment. The 4b notes stay source material.",
+                    "Write your first draft answers the assignment. "
+                    "The critical review notes stay source material.",
                 )
             )
     if not asked and notes_shaped(
@@ -442,7 +450,8 @@ def argument_blockers(
             _issue(
                 ARGUMENT,
                 "This draft is critical-review notes, not the report or essay argument. "
-                "Stage 5 answers the assignment. The 4b notes stay source material.",
+                "Write your first draft answers the assignment. "
+                "The critical review notes stay source material.",
             )
         )
     return issues
@@ -467,7 +476,7 @@ def look_sections(text: str) -> list[dict[str, str]]:
 
 
 def stored_critical_reviews(essay_id: str) -> list[dict[str, str]]:
-    """4b markdowns already on this sequence. Missing notes are not invented."""
+    """Critical review markdowns already on this sequence. Missing notes are not invented."""
 
     folder = work_dir(essay_id) / "output" / "reviews"
     if not folder.is_dir():
@@ -494,7 +503,7 @@ def author_from_reviews(
     quotes: object,
     reopens: object = None,
 ) -> dict[str, object]:
-    """Check a first draft against 4b markdowns. Writes nothing."""
+    """Check a first draft against critical review markdowns. Writes nothing."""
     if quotes is None:
         quote_rows: list[object] = []
     elif not isinstance(quotes, list):

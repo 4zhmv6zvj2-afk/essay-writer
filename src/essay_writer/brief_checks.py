@@ -379,7 +379,7 @@ def invented_simulation(
                 continue
             issues.append(
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": (
                         "Do not invent simulation content. The brief names simulation events, "
                         "and this sentence is not in the brief or a gathered file."
@@ -393,15 +393,13 @@ def decorative_citations(text: str) -> list[str]:
     """Marker-style parked citations: a citation on a general sentence, or a citation alone."""
     if not isinstance(text, str) or not text.strip():
         return []
+    from essay_writer.writer_markers import has_markers, mask_markers
+
     parked: list[str] = []
     for sentence in sentences(text):
-        if "(" not in sentence and not re.search(r"\(\d{4}\)", sentence):
+        if not has_markers(sentence):
             continue
-        from essay_writer.textutil import citation_tokens
-
-        if not citation_tokens(sentence):
-            continue
-        stripped = re.sub(r"\([^)]*\d{4}[^)]*\)", " ", sentence)
+        stripped = mask_markers(sentence)
         words = WORD.findall(stripped)
         general = _GENERAL.search(sentence) is not None
         if general or len(words) < 3:

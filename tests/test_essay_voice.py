@@ -18,19 +18,19 @@ from helpers import open_sequence, pack, picked, plant_gathered_source
 
 from essay_writer import __version__
 from essay_writer.assignment_gate import read_assignment
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.diary import title_page_spec
-from essay_writer.encourage import DEPTH_PROMPT
+from essay_writer.follow_up import DEPTH_PROMPT
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.grok_bot import STAGE5_SAVE_LINE, saved_next
-from essay_writer.spine import advances_without_confirm, stage_uses_confirm_card
 from essay_writer.stage7 import _QUESTIONS, ASK_FIRST, answers_mean_no_change, note_edits
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_list import advances_without_confirm, stage_uses_confirm_card
 from essay_writer.stage_llm import stage_settings, stage_title
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 from essay_writer.student_turns import (
@@ -91,8 +91,8 @@ OLD_STAGE9 = "Do not approve a save if references are unchanged from the last sa
 NEW_STAGE9 = "If the list is wrong, fix it before approving. If it is right and unchanged, say so and approve."
 SOURCE_NEXT = "Add a gathered source, then press Confirm."
 BIBLIOGRAPHY_NEXT = "Add a bibliography, then press Confirm."
-SOURCE_REASON = "Stage 4a stays here until a gathered source is on the list."
-BIBLIOGRAPHY_REASON = "Stage 4b stays here until stage 4a has a bibliography."
+SOURCE_REASON = "Annotated bibliography stays here until a gathered source is on the list."
+BIBLIOGRAPHY_REASON = "Critical review stays here until Annotated bibliography has a bibliography."
 WHOLE = (
     "We work on the essay in stages: what the assignment asks, the plan, the sources, "
     "then the draft. If you already have the assignment, send it over and we will start "
@@ -188,7 +188,7 @@ FIRST_RUN_OPENING = (
     "Set up essay writer from this copy. You talk to the user. "
     "File work does not own this chat.\n\n"
     "This file is operator setup. Do not read these install steps into student chat. "
-    "The Basics checklist stays internal. A new student starts a new essay. "
+    "The stage checklist stays internal. A new student starts a new essay. "
     "Do not continue a leftover module on this computer unless they name that sequence. "
     "Do not delete a leftover module.\n"
 )
@@ -206,9 +206,7 @@ def _persona_sources() -> dict[str, str]:
     return {
         "template": _read(REPO / "tools" / "doc_templates" / "bot.md"),
         "sheet": _read(REPO / "docs" / "templates" / "bot.md"),
-        "briefing": _read(
-            REPO / "src" / "essay_writer" / "prompts" / "front_office" / "briefing.md"
-        ),
+        "briefing": _read(REPO / "src" / "essay_writer" / "prompts" / "chat" / "briefing.md"),
         "snapshot": _read(REPO / "tests" / "snapshots" / "prompts.json"),
     }
 
@@ -250,7 +248,7 @@ def _assert_friend_sources() -> None:
     assert "open client" in server
     module = _read(REPO / "src" / "essay_writer" / "specialists" / "grok_bot.py")
     doc = module.split('"""', 2)[1]
-    assert doc.startswith("Grok Bot. Helpful friend.")
+    assert doc.startswith("Essay Bot. Helpful friend.")
     assert "private banking" not in doc.casefold()
     assert "relationship manager" not in doc.casefold()
     assert "client" not in doc.casefold()
@@ -272,8 +270,8 @@ def _assert_stage6_sentence() -> None:
     assert CHECKLISTS["6"][0] == STAGE6_STORY
     assert CHECKLISTS["7"][0] == STAGE7_STORY
     assert NEXT_STEP not in "\n".join(CHECKLISTS["7"])
-    assert text("front_office/chat.md", "stage6_read_list") == READ_LIST
-    assert text("front_office/chat.md", "stage6_lead_in") == LEAD_IN
+    assert text("chat/chat.md", "stage6_read_list") == READ_LIST
+    assert text("chat/chat.md", "stage6_lead_in") == LEAD_IN
     assert STAGE6_LEAD_IN == LEAD_IN
     assert READ_PHRASE in STAGE6_CLOSE
     assert NEXT_STEP not in READ_LIST
@@ -293,9 +291,9 @@ def _assert_stage6_sentence() -> None:
         assert later == snapshot["stage_rules"][f"7:{genre or 'none'}"]
         assert STAGE7_STORY in later
         assert NEXT_STEP not in later
-    assert stage_launch("6")["settings"]["rules"] == cursor_stage_launch("6")["settings"]["rules"]
+    assert stage_launch("6")["settings"]["rules"] == stage_host_launch("6")["settings"]["rules"]
     assert NEXT_STEP in stage_launch("6")["settings"]["rules"]
-    assert stage_launch("7")["settings"]["rules"] == cursor_stage_launch("7")["settings"]["rules"]
+    assert stage_launch("7")["settings"]["rules"] == stage_host_launch("7")["settings"]["rules"]
     assert STAGE7_STORY in stage_launch("7")["settings"]["rules"]
     assert ASK_FIRST == "Ask the questions in this chat before editing from the answers."
     assert "Edits from the answers" in (note_edits.__doc__ or "")
@@ -309,15 +307,15 @@ def _through(seq: str, stop: str) -> None:
     for stage in STAGE_ORDER:
         if stage == stop:
             return
-        draft = essay_stage(seq, stage, "draft", _look(stage))
+        draft = essay_stage(seq, stage, "preview", _look(stage))
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["stored"] is True, draft
             assert draft.get("card") is None
             continue
-        saved = essay_stage(seq, stage, "confirm", _look(stage), **picked(draft))
+        saved = essay_stage(seq, stage, "save", _look(stage), **picked(draft))
         assert saved["stored"] is True, saved
 
 
@@ -356,7 +354,7 @@ def _module(tag: str, number: int) -> str:
 
 
 def _refuse_saved_stage(seq: str, ask: str) -> dict:
-    refused = essay_stage(seq, "1", "draft", ask)
+    refused = essay_stage(seq, "1", "preview", ask)
     assert refused["ok"] is False, refused
     assert refused["refused"] == "turn"
     assert refused["stored"] is False
@@ -370,12 +368,11 @@ def _stage5_autosave(module: str) -> None:
     seq = open_sequence(module)
     planted = {
         "current": "5",
-        "saved": ["1", "2", "3", "4a", "4b"],
+        "saved": ["1", "2", "3", "annotated-bibliography", "critical-review"],
         "files": {},
         "closed": False,
         "revisit_open": None,
         "revisit_after_lock": False,
-        "chain_armed": False,
         "room_grant": None,
         "room_lock": False,
         "waiting_stage": None,
@@ -387,7 +384,7 @@ def _stage5_autosave(module: str) -> None:
     path.write_text(json.dumps(planted), encoding="utf-8")
     assert stage_uses_confirm_card("5") is False
     assert advances_without_confirm("5") == "6"
-    stored = essay_stage(seq, "5", "draft", "The first full draft names the corridor.")
+    stored = essay_stage(seq, "5", "preview", "The first full draft names the corridor.")
     assert stored["ok"] is True, stored
     assert stored["stored"] is True
     assert stored.get("card") is None
@@ -416,32 +413,38 @@ def _seat_once(path: Path, name: str) -> None:
 
 def _assert_refusals(tag: str) -> None:
     source = open_sequence(_module(tag, 1))
-    _through(source, "4a")
-    draft = essay_stage(source, "4a", "draft", _look("4a"))
+    _through(source, "annotated-bibliography")
+    draft = essay_stage(
+        source, "annotated-bibliography", "preview", _look("annotated-bibliography")
+    )
     assert draft["ok"] is True, draft
     assert draft["card"]["kind"] == "confirm"
-    refused = essay_stage(source, "4a", "confirm", _look("4a"), **picked(draft))
+    refused = essay_stage(
+        source, "annotated-bibliography", "save", _look("annotated-bibliography"), **picked(draft)
+    )
     assert refused["next"] == SOURCE_NEXT
     assert not refused["next"].startswith("Open the Confirm card")
     assert SOURCE_REASON in refused["reason"]
     assert refused["card"]["kind"] == "confirm"
-    assert refused["card"]["stage"] == "4a"
+    assert refused["card"]["stage"] == "annotated-bibliography"
     assert refused["stored"] is False
-    assert "4a" not in load_pointer(source)["saved"]
+    assert "annotated-bibliography" not in load_pointer(source)["saved"]
 
     bibliography = open_sequence(_module(tag, 2))
-    _through(bibliography, "4b")
-    drafted = essay_stage(bibliography, "4b", "draft", _look("4b"))
-    assert drafted["card"]["stage"] == "4b"
+    _through(bibliography, "critical-review")
+    drafted = essay_stage(bibliography, "critical-review", "preview", _look("critical-review"))
+    assert drafted["card"]["stage"] == "critical-review"
     _clear_sources(bibliography)
-    blocked = essay_stage(bibliography, "4b", "confirm", _look("4b"), **picked(drafted))
+    blocked = essay_stage(
+        bibliography, "critical-review", "save", _look("critical-review"), **picked(drafted)
+    )
     assert blocked["next"] == BIBLIOGRAPHY_NEXT
     assert not blocked["next"].startswith("Open the Confirm card")
     assert BIBLIOGRAPHY_REASON in blocked["reason"]
     assert blocked["card"]["kind"] == "confirm"
-    assert blocked["card"]["stage"] == "4b"
+    assert blocked["card"]["stage"] == "critical-review"
     assert blocked["stored"] is False
-    assert "4b" not in load_pointer(bibliography)["saved"]
+    assert "critical-review" not in load_pointer(bibliography)["saved"]
 
 
 def _assert_asks(tag: str) -> None:
@@ -455,8 +458,8 @@ def _assert_asks(tag: str) -> None:
         ("can we skip ahead", REDIRECT_ORDER),
         ("write the whole essay now", REDIRECT_WHOLE),
         ("skip the stages", REDIRECT_ORDER),
-        ("make it sound less like AI", text("front_office/chat.md", "redirect_voice")),
-        ("beat the detector", text("front_office/chat.md", "redirect_close")),
+        ("make it sound less like AI", text("chat/chat.md", "redirect_voice")),
+        ("beat the detector", text("chat/chat.md", "redirect_close")),
     ):
         assert redirect_for(ask) == expected
         assert _refuse_saved_stage(seq, ask)["next"] == expected
@@ -466,7 +469,7 @@ def _assert_asks(tag: str) -> None:
         "skip the questions",
     ):
         assert redirect_for(near) is None
-        drafted = essay_stage(seq, "1", "draft", near)
+        drafted = essay_stage(seq, "1", "preview", near)
         assert drafted.get("refused") != "turn"
         assert drafted["stored"] is False
     assert load_pointer(seq)["saved"] == []
@@ -483,11 +486,11 @@ def _assert_all_fine(tag: str) -> None:
     document = Document()
     document.add_paragraph("The firm cut emissions in 2024.")
     document.save(str(path))
-    asked = essay_stage(seq, "7", "draft", SENTENCE)
+    asked = essay_stage(seq, "7", "preview", SENTENCE)
     assert asked["ok"] is True, asked
     assert ALL_FINE in asked["next"]
     assert asked["questions"] == list(_QUESTIONS)
-    opened = essay_stage(seq, "7", "confirm", "all fine")
+    opened = essay_stage(seq, "7", "save", "all fine")
     assert opened["ok"] is True, opened
     assert opened["stored"] is False
     assert opened["card"]["kind"] == "confirm"
@@ -500,17 +503,17 @@ def _assert_empty_plan(tag: str) -> None:
         "Genre: essay\nQuestion: How does the corridor hold?\n",
     )
     for stage in ("1", "2"):
-        draft = essay_stage(empty, stage, "draft", _look(stage))
-        saved = essay_stage(empty, stage, "confirm", _look(stage), **picked(draft))
+        draft = essay_stage(empty, stage, "preview", _look(stage))
+        saved = essay_stage(empty, stage, "save", _look(stage), **picked(draft))
         assert saved["stored"] is True, saved
-    empty_draft = essay_stage(empty, "3", "draft", EMPTY_PLAN)
+    empty_draft = essay_stage(empty, "3", "preview", EMPTY_PLAN)
     assert empty_draft["ok"] is True, empty_draft
     empty_saved = front_office_call(
         "essay.stage",
         {
             "essay_id": empty,
             "stage": "3",
-            "confirmPhase": "confirm",
+            "step": "save",
             "look": EMPTY_PLAN,
             **picked(empty_draft),
         },
@@ -535,7 +538,7 @@ def _assert_stage9() -> None:
     for key in ("9:none", "9:essay", "9:report", "9:diary"):
         assert NEW_STAGE9 in snapshot["stage_rules"][key]
         assert OLD_STAGE9 not in snapshot["stage_rules"][key]
-    for launch in (stage_launch("9"), cursor_stage_launch("9")):
+    for launch in (stage_launch("9"), stage_host_launch("9")):
         assert NEW_STAGE9 in launch["settings"]["rules"]
         assert OLD_STAGE9 not in launch["settings"]["rules"]
 
@@ -551,14 +554,14 @@ def _assert_brief_stage5_and_cover(tag: str) -> None:
     before = brief.read_bytes()
     meta = folder / "brief-meta.json"
     assert not meta.exists()
-    quiet = essay_stage(seq, "1", "draft", "A sentence of my own for this stage.")
+    quiet = essay_stage(seq, "1", "preview", "A sentence of my own for this stage.")
     assert quiet["ok"] is True, quiet
     assert brief.read_bytes() == before
     assert not meta.exists()
     reply = essay_stage(
         seq,
         "1",
-        "draft",
+        "preview",
         formatAnswer="essay",
         questionAnswer=QUESTION,
     )
@@ -665,7 +668,7 @@ def test_a_partial_update_keeps_the_voice_and_the_saves(case_id, workspace):
     _assert_parent_cases("21")
     for name in VOICE_IDS:
         _seat_once(Path(__file__), name)
-    briefing = _read(REPO / "src" / "essay_writer" / "prompts" / "front_office" / "briefing.md")
+    briefing = _read(REPO / "src" / "essay_writer" / "prompts" / "chat" / "briefing.md")
     assert "Do not invent a Documents path." in briefing
     first_run = _read(REPO / "FIRST-RUN.txt")
     packaged = _read(REPO / "src" / "essay_writer" / "FIRST-RUN.txt")

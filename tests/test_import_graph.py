@@ -38,33 +38,31 @@ PACKAGE_NAME = "essay_writer"
 CYCLE_BREAKERS: frozenset[tuple[str, str]] = frozenset(
     {
         ("assignment_gate", "brief_contract"),
-        ("assignment_gate", "specialists.eqr"),
+        ("assignment_gate", "specialists.reviewer"),
         ("assignment_gate", "specialists.writer"),
-        ("build_office", "first_run"),
-        ("cite_open", "research_packs"),
         ("debug_log", "health"),
         ("debug_log", "ml_events"),
         ("debug_log", "operator_event"),
         ("diary", "assignment_gate"),
         ("durable", "known_paths"),
-        ("invent", "validate"),
         ("known_paths", "confirm"),
+        ("not_in_sources", "validate"),
         ("pdf_read", "downloads"),
         ("pdf_year", "cite_open"),
-        ("projects", "fo_chat_locks"),
-        ("setup", "dig"),
-        ("specialists.eqr", "review"),
-        ("specialists.grok_bot", "fo_chat_locks"),
+        ("projects", "chat_rules"),
+        ("setup", "search"),
+        ("specialists.grok_bot", "chat_rules"),
         ("specialists.grok_bot", "server"),
         ("specialists.grok_bot", "stage_llm"),
         ("specialists.researcher", "research"),
+        ("specialists.reviewer", "review"),
+        ("stage_command", "first_run"),
         ("state", "stage_state"),
         ("textutil", "assignment_gate"),
-        ("textutil", "cite_fit"),
         ("textutil", "diary"),
-        ("textutil", "harvard_4a"),
+        ("textutil", "reference_line"),
         ("textutil", "specialists.writer"),
-        ("textutil", "validate"),
+        ("tools", "server"),
         ("user_place", "late_chain"),
     }
 )
@@ -74,54 +72,50 @@ MUTUAL_PAIRS: frozenset[tuple[str, str]] = frozenset(
     {
         ("assignment_gate", "brief_contract"),
         ("assignment_gate", "diary"),
-        ("assignment_gate", "specialists.eqr"),
+        ("assignment_gate", "specialists.reviewer"),
         ("assignment_gate", "specialists.writer"),
         ("assignment_gate", "textutil"),
-        ("assignment_handoff", "research_packs"),
+        ("assignment_handoff", "essay_draft"),
         ("brief_contract", "validate"),
-        ("build_office", "cursor_office"),
         ("build_status", "specialists.grok_bot"),
-        ("cite_fit", "textutil"),
-        ("cite_fit", "word_references"),
+        ("chat_rules", "projects"),
         ("cite_open", "pdf_year"),
-        ("cite_open", "research_packs"),
         ("debug_log", "health"),
         ("debug_log", "ml_events"),
         ("debug_log", "operator_event"),
         ("diary", "textutil"),
-        ("dig", "setup"),
+        ("downloads", "essay_draft"),
+        ("downloads", "new_version"),
         ("downloads", "pdf_read"),
-        ("downloads", "research_packs"),
-        ("downloads", "roll_forward"),
-        ("fo_chat_locks", "projects"),
-        ("gates", "specialists.writer"),
-        ("harvard_4a", "textutil"),
         ("harvard_ref_check", "late_chain"),
         ("harvard_ref_check", "review"),
-        ("invent", "textutil"),
-        ("invent", "validate"),
         ("late_chain", "review"),
-        ("late_chain", "specialists.eqr"),
+        ("late_chain", "specialists.reviewer"),
         ("late_chain", "user_place"),
         ("late_chain", "word"),
+        ("not_in_sources", "textutil"),
+        ("not_in_sources", "validate"),
         ("pack_backup", "validate"),
         ("projects", "specialists.grok_bot"),
+        ("reference_line", "textutil"),
         ("research", "specialists.researcher"),
-        ("review", "specialists.eqr"),
+        ("review", "specialists.reviewer"),
         ("rewrite_baseline", "specialists.writer"),
+        ("search", "setup"),
         ("server", "shells"),
-        ("specialists.eqr", "specialists.grok_bot"),
-        ("specialists.eqr", "word"),
+        ("server", "tools"),
         ("specialists.grok_bot", "stage_llm"),
+        ("specialists.grok_bot", "specialists.reviewer"),
+        ("specialists.reviewer", "word"),
         ("specialists.writer", "textutil"),
         ("specialists.writer", "word"),
-        ("textutil", "validate"),
+        ("stage_command", "stage_start"),
     }
 )
 
 STAGE_LAYERS = frozenset(
     {
-        "stage_note",
+        "stage_notes",
         "stage_state",
     }
 )
@@ -270,16 +264,16 @@ def _specialist_maps(files: dict[str, Path]) -> dict[str, dict[str, str]]:
     """Attribute name to internal module, for the three specialist maps."""
     researcher = ast.parse(files["specialists.researcher"].read_text(encoding="utf-8"))
     writer = ast.parse(files["specialists.writer"].read_text(encoding="utf-8"))
-    eqr = ast.parse(files["specialists.eqr"].read_text(encoding="utf-8"))
+    eqr = ast.parse(files["specialists.reviewer"].read_text(encoding="utf-8"))
     maps = {
         "specialists.researcher": _dict_map(researcher, "_HOME"),
         "specialists.writer": _dict_map(writer, "_WORD"),
-        "specialists.eqr": {},
+        "specialists.reviewer": {},
     }
     blockers = _first_draft_blockers_target(_getattr_function(writer))
     maps["specialists.writer"]["first_draft_blockers"] = blockers
     review = _review_target(_getattr_function(eqr), set(files))
-    maps["specialists.eqr"] = {name: review for name in _set_names(eqr, "_REVIEW")}
+    maps["specialists.reviewer"] = {name: review for name in _set_names(eqr, "_REVIEW")}
     for mapping in maps.values():
         for target in mapping.values():
             if target not in files:
@@ -611,7 +605,7 @@ def test_importing_state_and_note_does_not_load_stage_run() -> None:
     code = (
         "import sys\n"
         "import essay_writer.stage_state\n"
-        "import essay_writer.stage_note\n"
+        "import essay_writer.stage_notes\n"
         "assert 'essay_writer.stage_run' not in sys.modules, "
         "sorted(name for name in sys.modules if name.startswith('essay_writer'))\n"
     )

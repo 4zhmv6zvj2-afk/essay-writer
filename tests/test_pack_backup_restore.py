@@ -6,12 +6,19 @@ import json
 import shutil
 from pathlib import Path
 
-from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, pack, picked, source, write_upload
+from helpers import (
+    ESSAY,
+    TOPIC,
+    card_digest_for,
+    marker_pack,
+    marker_source,
+    open_sequence,
+    picked,
+    write_upload,
+)
 
-from essay_writer import build_office, cursor_office
-from essay_writer.build_office import _STAGE_DELIVERABLES
+from essay_writer import stage_command, stage_start
 from essay_writer.debug_log import essay_debug_wipe
-from essay_writer.doors import DOORS
 from essay_writer.draft_from_review import stored_critical_reviews
 from essay_writer.first_run import main as first_run_main
 from essay_writer.pack_backup import (
@@ -23,9 +30,11 @@ from essay_writer.pack_backup import (
 from essay_writer.paths import work_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.server import HANDLERS
-from essay_writer.shells import cursor_shell, front_office
+from essay_writer.shells import front_office
+from essay_writer.stage_command import _STAGE_DELIVERABLES
 from essay_writer.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
+from essay_writer.tools import DOORS
 from essay_writer.validate import essay_pack_validate
 
 REVIEW_A = "Alpha critical note stays on the sequence.\n"
@@ -65,12 +74,12 @@ def _plant_reports(seq: str) -> None:
 
 
 def _save_stage(seq: str, stage: str) -> dict:
-    draft = essay_stage(seq, stage, "draft", f"{LOOK} This sentence belongs to stage {stage}.")
+    draft = essay_stage(seq, stage, "preview", f"{LOOK} This sentence belongs to stage {stage}.")
     assert draft["ok"] is True, draft
     if stage == "5":
         assert draft["stored"] is True, draft
         return draft
-    saved = essay_stage(seq, stage, "confirm", LOOK, **picked(draft))
+    saved = essay_stage(seq, stage, "save", LOOK, **picked(draft))
     assert saved["stored"] is True, saved
     return saved
 
@@ -79,16 +88,16 @@ def _review_map(seq: str) -> dict[str, str]:
     return {row["paper_id"]: row["markdown"] for row in stored_critical_reviews(seq)}
 
 
-def test_ac1_stage_save_snapshots_pack_annotation_and_reviews(workspace):
+def test_stage_save_snapshots_pack_annotation_and_reviews(workspace):
     """AC1. A successful stage save writes pack JSON, and the report and reviews when they exist."""
     seq = open_sequence()
     assert _snapshots(seq) == []
-    draft = essay_stage(seq, "1", "draft", LOOK)
+    draft = essay_stage(seq, "1", "preview", LOOK)
     assert draft["ok"] is True, draft
     assert draft.get("stored") is not True
     assert _snapshots(seq) == []
     _plant_reports(seq)
-    saved = essay_stage(seq, "1", "confirm", LOOK, **picked(draft))
+    saved = essay_stage(seq, "1", "save", LOOK, **picked(draft))
     assert saved["stored"] is True, saved
     snaps = _snapshots(seq)
     assert len(snaps) == 1
@@ -109,30 +118,34 @@ def test_ac1_stage_save_snapshots_pack_annotation_and_reviews(workspace):
     assert manifest["reason"] == "stage-save"
     assert manifest["reviews"] == ["reviews/paper-a.md", "reviews/paper-b.md"]
     assert manifest["annotation_report"] == "annotation-report.json"
-    refused = essay_stage(seq, "9", "draft", LOOK)
+    refused = essay_stage(seq, "9", "preview", LOOK)
     assert refused.get("stored") is not True
     assert _snapshots(seq) == snaps
 
 
-def test_ac2_pack_validate_snapshots_same_shape(workspace):
+def test_pack_validate_snapshots_same_shape(workspace):
     """AC2. A successful pack validate writes the same snapshot shape."""
     write_upload(workspace)
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "preview", [marker_source()])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [marker_source()],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     _plant_reports(seq)
-    refused = essay_pack_validate(seq, "nope", "draft")
+    refused = essay_pack_validate(seq, "nope", "preview")
     assert refused["ok"] is False
     assert refused.get("stored") is not True
     assert _snapshots(seq) == []
-    body = pack()
-    draft = essay_pack_validate(seq, body, "draft")
+    body = marker_pack()
+    draft = essay_pack_validate(seq, body, "preview")
     assert draft["ok"] is True, draft
     assert draft.get("stored") is not True
     assert _snapshots(seq) == []
-    saved = essay_pack_validate(seq, body, "confirm")
+    saved = essay_pack_validate(seq, body, "save")
     assert saved["stored"] is True, saved
     snaps = _snapshots(seq)
     assert len(snaps) == 1
@@ -156,7 +169,7 @@ def test_ac2_pack_validate_snapshots_same_shape(workspace):
 
 
 def test_ac3_pack_restore_puts_reviews_and_pack_back(workspace):
-    """AC3. essay.pack.restore puts a chosen snapshot back, including reviews held only in pack JSON."""
+    """AC3. essay.draft.restore puts a chosen snapshot back, including reviews held only in draft JSON."""
     seq = open_sequence()
     _plant_reports(seq)
     _save_stage(seq, "1")
@@ -167,12 +180,12 @@ def test_ac3_pack_restore_puts_reviews_and_pack_back(workspace):
     state["saved_pack"] = None
     save_state(seq, state)
     assert stored_critical_reviews(seq) == []
-    preview = essay_pack_restore(seq, snap.name, "draft")
+    preview = essay_pack_restore(seq, snap.name, "preview")
     assert preview["ok"] is True, preview
     assert preview["wrote"] is False
     assert preview["stored"] is False
     assert stored_critical_reviews(seq) == []
-    restored = essay_pack_restore(seq, snap.name, "confirm")
+    restored = essay_pack_restore(seq, snap.name, "save")
     assert restored["ok"] is True, restored
     assert restored["stored"] is True
     assert restored["pack_restored"] is True
@@ -207,9 +220,9 @@ def test_ac3_pack_restore_puts_reviews_and_pack_back(workspace):
     state = load_state(seq)
     state["saved_pack"] = None
     save_state(seq, state)
-    again = essay_pack_restore(seq, pack_snap.name, "draft")
+    again = essay_pack_restore(seq, pack_snap.name, "preview")
     assert again["wrote"] is False
-    put_back = essay_pack_restore(seq, pack_snap.name, "confirm")
+    put_back = essay_pack_restore(seq, pack_snap.name, "save")
     assert put_back["stored"] is True, put_back
     assert put_back["reviews"] == ["alpha", "beta"]
     assert _review_map(seq) == {"alpha": PACK_ONLY_A, "beta": PACK_ONLY_B}
@@ -221,13 +234,13 @@ def test_ac3_pack_restore_puts_reviews_and_pack_back(workspace):
 def test_ac4_restore_refuses_missing_and_corrupt_without_inventing(workspace):
     """AC4. A missing or damaged snapshot is refused and no review file is created."""
     seq = open_sequence()
-    missing = essay_pack_restore(seq, "no-such-snapshot", "draft")
+    missing = essay_pack_restore(seq, "no-such-snapshot", "preview")
     assert missing["ok"] is False
     assert missing["refused"] == "snapshot-missing"
     assert missing["wrote"] is False
     assert missing["stored"] is False
     assert not (_output(seq) / "reviews").exists()
-    escaped = essay_pack_restore(seq, "../secrets", "draft")
+    escaped = essay_pack_restore(seq, "../secrets", "preview")
     assert escaped["refused"] == "snapshot-missing"
     assert escaped["wrote"] is False
     assert not (_output(seq) / "reviews").exists()
@@ -250,7 +263,7 @@ def test_ac4_restore_refuses_missing_and_corrupt_without_inventing(workspace):
     }
     (damaged / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     (damaged / "pack.json").write_text("{not json", encoding="utf-8")
-    broken = essay_pack_restore(seq, "damaged-pack", "draft")
+    broken = essay_pack_restore(seq, "damaged-pack", "preview")
     assert broken["ok"] is False
     assert broken["refused"] == "snapshot-corrupt"
     assert broken["wrote"] is False
@@ -272,7 +285,7 @@ def test_ac4_restore_refuses_missing_and_corrupt_without_inventing(workspace):
         ),
         encoding="utf-8",
     )
-    invented = essay_pack_restore(seq, "partial-reviews", "confirm")
+    invented = essay_pack_restore(seq, "partial-reviews", "save")
     assert invented["ok"] is False
     assert invented["refused"] == "snapshot-corrupt"
     assert invented["wrote"] is False
@@ -317,13 +330,12 @@ def test_ac5_wipe_and_copy_to_mac_leave_backups_additive(workspace, tmp_path, mo
 
 
 def test_ac6_build_covered_one_restore_door():
-    """AC6. Cursor and Grok Build share essay.pack.restore. There is not a second snapshot writer."""
-    assert HANDLERS["essay.pack.restore"] is essay_pack_restore
-    assert cursor_office.restore_pack is essay_pack_restore
-    assert build_office.restore_pack is essay_pack_restore
-    assert cursor_shell()["handlers"]["essay.pack.restore"] is essay_pack_restore
-    assert front_office()["handlers"]["essay.pack.restore"] is essay_pack_restore
-    door = next(item for item in DOORS if item["tool"] == "essay.pack.restore")
+    """AC6. Grok Bot and Grok Build share essay.draft.restore. There is not a second snapshot writer."""
+    assert HANDLERS["essay.draft.restore"] is essay_pack_restore
+    assert stage_start.restore_pack is essay_pack_restore
+    assert stage_command.restore_pack is essay_pack_restore
+    assert front_office()["handlers"]["essay.draft.restore"] is essay_pack_restore
+    door = next(item for item in DOORS if item["tool"] == "essay.draft.restore")
     assert door["confirm"] == "draft-then-confirm"
     assert snapshot_after_stage_save.__module__ == "essay_writer.pack_backup"
     assert snapshot_after_pack_validate.__module__ == "essay_writer.pack_backup"

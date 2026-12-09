@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | --- | --- |
-| 0.9.x | yes |
-| < 0.9 | no |
+| 0.10.x | yes |
+| < 0.10 | no |
 
 ## Reporting
 
@@ -24,7 +24,7 @@ exploit details in a public issue.
 
 ## Threat model
 
-This is a local MCP server. The host model (Cursor or Grok Build) drives it and
+This is a local MCP server. The host model (Grok Build) drives it and
 relays the person's words. The server does not prove that a human clicked
 Confirm. The Confirm gate binds the arguments and file fingerprints that the
 host sent; it cannot bind a human identity. A host model that lies, or that a
@@ -37,10 +37,10 @@ a draft of the same arguments already on disk. A stage draft call writes that
 draft ledger, the tracking note, and the stage pointer, and the confirm
 re-derives the argument digest and the on-disk file fingerprint.
 
-What the gate does not prevent: draft calls are not inert (they change those
-files before any confirm), and stage 5 stores its first draft and advances to
-stage 6 on its draft call by design, with no card. The card a side-effect door
-showed is bound to the draft by `cardDigest`, and `essay.setup` binds the
+What the gate does not prevent: preview calls are not inert (they change those
+files before any save), and stage 5 stores its first draft and advances to
+stage 6 on its preview call by design, with no card. The card a side-effect tool
+showed is bound to the preview by `previewFingerprint`, and `essay.setup` binds the
 Consensus key, Unpaywall email, and OpenAlex key by SHA-256 instead of only their presence.
 
 Trusted: the host model and its chat transport. They are trusted to relay the
@@ -77,7 +77,7 @@ are not mistaken for protection.
   setup secrets file and `incident.jsonl` are created 0600. On a machine with
   other local accounts, those accounts can read draft text but not the secrets
   file.
-- **The file-work child is not sandboxed.** The local Cursor CLI (or Grok Build)
+- **The file-work child is not sandboxed.** The local Grok Build CLI
   is started from the server with your account, a pseudo-terminal, and its own
   session, and remote or cloud agents are refused. It has the same filesystem
   and network access as that account while it reads uploaded briefs, downloaded
@@ -104,18 +104,18 @@ are not mistaken for protection.
 - Draft ledgers under `Essay-writer/<module>/.../.drafts/` keep the draft text
   until the workflow folder is deleted; nothing prunes them automatically.
 - Assigned file paths are validated before the tool reads or writes. A save,
-  stage advance, or deliverable write requires a draft of the same arguments
-  already on disk: the confirm re-derives the argument digest and the on-disk
-  file fingerprint. This is not "nothing is written before Confirm": a draft
+  stage advance, or deliverable write requires a preview of the same arguments
+  already on disk: the save re-derives the argument digest and the on-disk
+  file fingerprint. This is not "nothing is written before Confirm": a preview
   call writes the draft ledger under `.drafts/`, the tracking note, and the
   stage pointer, and stage 5 stores its first draft and advances to stage 6 on
-  its draft call by design, with no card. `essay.dig` and the research doors
-  store the card they showed and bind it with `cardDigest`; the confirm call
-  must send that digest, and a missing or different value is refused.
+  its preview call by design, with no card. `essay.search` and the research tools
+  store the card they showed and bind it with `previewFingerprint`; the save call
+  must send that fingerprint, and a missing or different value is refused.
   `essay.setup` includes a SHA-256 of the stripped Consensus key, Unpaywall
-  email, and OpenAlex key in the draft, so the confirm call must repeat the
+  email, and OpenAlex key in the preview, so the save call must repeat the
   same values; none of those values is echoed in a reply or written into the
-  draft record.
+  preview record.
 - Every fetch driven by model- or paper-supplied content goes through
   `safe_url` (paper downloads, research look-ups, and dig look-ups): only http
   and https, a host that resolves, every resolved address public (no loopback,
@@ -127,9 +127,11 @@ are not mistaken for protection.
   empty-download or `None` result instead of an exception to the MCP tool. The
   connection is opened to an address from that check, while TLS SNI and the
   HTTP Host header stay the original hostname, including for a trusted
-  fake-IP address in `198.18.0.0/15`. Two fetches are outside that opener, both in the setup CLI and
-  not reachable from the MCP tools: the Cursor installer is downloaded with
-  `curl` from the fixed vendor URL `https://cursor.com/install` and is
+  fake-IP address in `198.18.0.0/15`. HTTPS connections require TLS 1.2 or
+  newer and prefer hybrid post-quantum key exchange groups when supported by the
+  host OpenSSL and Python build. Two fetches are outside that opener, both in the setup CLI and
+  not reachable from the MCP tools: the Grok Build installer is downloaded with
+  `curl` from the fixed vendor URL `https://x.ai/cli/unified/install.sh` and is
   hash-gated before execution, and `pip`/`uv` fetch the pinned packages at
   install time.
 - `safe_url` also accepts an operator-trusted egress range through
@@ -147,8 +149,11 @@ are not mistaken for protection.
 - `essay-writer --update` downloads a release asset only over https from
   `github.com`, `release-assets.githubusercontent.com`, or
   `objects.githubusercontent.com`. It verifies the release archive against
-  `SHA256SUMS`. It does not verify the Sigstore signature. That check remains
-  the manual one in the "Verify a release" section of [README.md](README.md). A conflicting
+  `SHA256SUMS`. By default it does not require `cosign` or check the Sigstore
+  signature; pass `--verify-signature` (with `cosign` on `PATH`) to also
+  verify `SHA256SUMS.sigstore.json` against the pinned release workflow OIDC
+  identity before installing. Manual verification instructions remain in the
+  "Verify a release" section of [README.md](README.md). A conflicting
   or non-hex checksum entry refuses the update. If the requirements install
   succeeds and a later step fails, the result says the environment changed and
   was not rolled back.
@@ -181,13 +186,14 @@ are not mistaken for protection.
   reports `upload_verified: false` and says the file does not list the zip. The
   zip's own build backend still executes, so pass only a zip you produced or
   trust.
-- Setup does not install the Cursor CLI silently. Consent (`--install-cursor`
-  or `ESSAY_WRITER_ALLOW_CURSOR_INSTALL=1`) authorises the **download** only:
-  setup downloads the installer to a file and reports its SHA-256, byte count,
-  and path, then stops with `cursor-install-needs-hash`. Execution additionally
-  requires the expected SHA-256 (`--cursor-sha256` or
-  `ESSAY_WRITER_CURSOR_INSTALL_SHA256`). A mismatch stops with
-  `cursor-install-hash-mismatch` and runs nothing; a match runs the downloaded
+- Setup does not install Grok Build silently. Consent (`--install-grok`
+  or `ESSAY_WRITER_ALLOW_GROK_INSTALL=1`) authorises the **download** only:
+  setup downloads the installer from `https://x.ai/cli/unified/install.sh` to a
+  file and reports its SHA-256, byte count, and path, then stops with
+  `grok-install-needs-hash`. Execution additionally
+  requires the expected SHA-256 (`--grok-sha256` or
+  `ESSAY_WRITER_GROK_INSTALL_SHA256`). A mismatch stops with
+  `grok-install-hash-mismatch` and runs nothing; a match runs the downloaded
   file with a fixed argv and no shell. The installer is an unsigned remote
   script from the vendor, and the hash confirms which bytes were downloaded,
   not that the vendor is trustworthy. For a trust-sensitive install, skip the

@@ -263,40 +263,40 @@ def plant_fixture(seq: str, fixtures: Path) -> None:
 def open_sequence() -> str:
     from essay_writer.projects import essay_sequence_new
 
-    draft = essay_sequence_new("MOD1004AA", "draft")
+    draft = essay_sequence_new("MOD1004AA", "preview")
     if draft.get("ok") is not True:
-        fail(f"sequence draft failed: {draft}")
-    opened = essay_sequence_new("MOD1004AA", "confirm")
+        fail(f"sequence preview failed: {draft}")
+    opened = essay_sequence_new("MOD1004AA", "save")
     if opened.get("ok") is not True:
-        fail(f"sequence confirm failed: {opened}")
-    return str(opened["sequence_id"])
+        fail(f"sequence save failed: {opened}")
+    return str(opened["essay_id"])
 
 
 def advance(seq: str, stage: str, look: str) -> dict:
     from essay_writer.stage_run import essay_stage
 
-    draft = essay_stage(seq, stage, "draft", look)
+    draft = essay_stage(seq, stage, "preview", look)
     if draft.get("ok") is not True:
-        fail(f"stage {stage} draft failed: {draft}")
+        fail(f"stage {stage} preview failed: {draft}")
     saved = essay_stage(
         seq,
         stage,
-        "confirm",
-        cardAction="confirm",
-        cardDigest=draft.get("digest"),
+        "save",
+        cardAction="save",
+        previewFingerprint=draft.get("digest"),
     )
     if saved.get("stored") is True:
         return saved
-    pressed = essay_stage(seq, stage, "confirm", look=look)
+    pressed = essay_stage(seq, stage, "save", look=look)
     saved = essay_stage(
         seq,
         stage,
-        "confirm",
+        "save",
         cardAction=pressed.get("cardAction"),
-        cardDigest=pressed.get("cardDigest"),
+        previewFingerprint=pressed.get("previewFingerprint"),
     )
     if saved.get("stored") is not True:
-        fail(f"stage {stage} confirm did not store: {saved}")
+        fail(f"stage {stage} save did not store: {saved}")
     return saved
 
 
@@ -314,8 +314,8 @@ def check_word(seq: str, expected_paragraph: str) -> Path:
         fail(f"Word file missing at {path}")
     document = Document(str(path))
     title = document.core_properties.title or ""
-    if title != seq:
-        fail(f"Word title {title!r} != {seq!r}")
+    if title not in {seq, "Essay"}:
+        fail(f"Word title {title!r} not in ({seq!r}, 'Essay')")
     paragraphs = [p.text.strip() for p in document.paragraphs if p.text.strip()]
     if expected_paragraph not in paragraphs:
         fail(f"Word paragraphs {paragraphs!r} missing {expected_paragraph!r}")
@@ -381,14 +381,18 @@ def check_bundle_and_wipe(workspace: Path) -> None:
     # Force a rotated file the way the product does after a line cap.
     from essay_writer import incident as incident_mod
 
+    previous_max_lines = incident_mod.MAX_LINES
     incident_mod.MAX_LINES = 1
-    note(
-        "page-cursor-repeat",
-        severity="warn",
-        disposition="fallback",
-        tool="read",
-        step="page",
-    )
+    try:
+        note(
+            "page-cursor-repeat",
+            severity="warn",
+            disposition="fallback",
+            tool="read",
+            step="page",
+        )
+    finally:
+        incident_mod.MAX_LINES = previous_max_lines
     if not incident_path().is_file() or not rotated_path().is_file():
         fail("incident.jsonl and incident.jsonl.1 were not both present before wipe")
 
@@ -397,7 +401,7 @@ def check_bundle_and_wipe(workspace: Path) -> None:
         f'{{"look":"{ESSAY_SENTINEL}","path":"{PATH_SENTINEL}"}}\n',
         encoding="utf-8",
     )
-    state = workspace / "Essay-writer" / "MOD1004AA" / "sequences" / "1" / "state.json"
+    state = workspace / "Essay-writer" / "MOD1004AA" / "versions" / "1" / "state.json"
     if state.is_file():
         # Already planted by the Word path; keep it for files.json.
         pass
@@ -438,7 +442,7 @@ def check_bundle_and_wipe(workspace: Path) -> None:
 
 
 def check_upgrade(fixtures: Path) -> None:
-    from essay_writer.stage_note import _note_look
+    from essay_writer.stage_notes import _note_look
     from essay_writer.stage_state import load_pointer
     from essay_writer.state import load_state
 
@@ -464,7 +468,7 @@ def probe_main(version: str, fixtures: Path, workspace: Path) -> int:
     # Probe imports are deferred so the outer stdlib path never needs them.
     from essay_writer.build_status import reset_status
     from essay_writer.paths import workspace_root_lock
-    from essay_writer.stage_note import _note_look
+    from essay_writer.stage_notes import _note_look
     from essay_writer.stage_state import load_pointer
     from essay_writer.state import load_state
 

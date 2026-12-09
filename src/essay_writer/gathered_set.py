@@ -6,7 +6,7 @@ on the kept set must differ. Each kept source is tied to an entry name
 when the assignment record has entry names, and otherwise to the
 assignment ask.
 
-Stage 4a and stage 4b both enter through research prepare, so the set
+Annotated bibliography and critical review both enter through research prepare, so the set
 that is stored is the set this gate kept.
 """
 

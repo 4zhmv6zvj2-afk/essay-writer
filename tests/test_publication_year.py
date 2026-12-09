@@ -1,6 +1,6 @@
 """Publication year is the opened PDF's own cite line.
 
-The same rule feeds cite looks, 4a and 4b lines, and the reference list.
+The same rule feeds 4a and 4b lines and the reference list.
 It is not a stage rule and it does not read the file's modified time.
 """
 
@@ -11,10 +11,11 @@ from pathlib import Path
 from docx import Document
 from helpers import ESSAY, open_sequence
 
-from essay_writer.cite_open import cite_look, open_for_citation
+import essay_writer.cite_open as cite_open
+from essay_writer.cite_open import open_for_citation
+from essay_writer.essay_draft import ship_4a, ship_4b
 from essay_writer.paths import work_dir
 from essay_writer.pdf_year import apply_citation_year, citation_year, publication_year
-from essay_writer.research_packs import ship_4a, ship_4b
 from essay_writer.stage_run import essay_stage
 from essay_writer.textutil import reference_line
 
@@ -68,7 +69,7 @@ def _plant(seq: str, name: str, **source: object) -> dict:
     return row
 
 
-def test_ac1_own_cite_year_beats_a_cited_work(workspace):
+def test_own_cite_year_beats_a_cited_work(workspace):
     """Author (2022) is the cite line. (1901) in an earlier header string is not."""
     cited_first = [
         "Lee (1901) argued an older claim in the header.",
@@ -96,24 +97,19 @@ def test_ac1_own_cite_year_beats_a_cited_work(workspace):
     source = _plant(seq, path.name)
     narrative = "Author (1901) sets the corridor limit for this task."
     other = "Ng (1999) keeps a different claim about the same corridor."
-    assert cite_look(seq, narrative) == "Author (2022) sets the corridor limit for this task."
-    assert (
-        cite_look(seq, "(Author, 1901) remains in the note.")
-        == "(Author, 2022) remains in the note."
-    )
-    assert cite_look(seq, other) == other
+    assert not hasattr(cite_open, "cite_look")
 
     look = f"{narrative} {other}"
-    draft = essay_stage(seq, "1", "draft", look)
+    draft = essay_stage(seq, "1", "preview", look)
     assert draft["ok"] is True, draft
     saved = _look_body(seq, "1")
-    assert "Author (2022)" in saved
-    assert "1901" not in saved
-    assert "Ng (1999)" in saved
+    assert narrative in saved
+    assert "2022" not in saved
+    assert other in saved
 
     ship_4a(seq, [source], {})
     annotation = _docx(
-        workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output" / "annotation.docx"
+        workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / "annotation.docx"
     )
     assert "(2022)" in annotation
     assert "(1901)" not in annotation
@@ -128,12 +124,8 @@ def test_ac1_own_cite_year_beats_a_cited_work(workspace):
     assert "(2022)" in line
     assert "(1901)" not in line
 
-    stage_src = (REPO / "src" / "essay_writer" / "stage_run.py").read_text(encoding="utf-8")
-    cite_at = stage_src.index("text = cite_look(essay_id, text)")
-    assert 'if stage == "5"' not in stage_src[cite_at - 500 : cite_at]
 
-
-def test_ac2_cite_line_without_a_year_omits_the_year(workspace):
+def test_cite_line_without_a_year_omits_the_year(workspace):
     """No year on the cite line. A cited year and a 2024 mtime stay off the citation."""
     lines = [
         "Please cite this article as: Author, A. Ports and crude.",
@@ -158,7 +150,7 @@ def test_ac2_cite_line_without_a_year_omits_the_year(workspace):
     source = _plant(seq, path.name, year="2024")
     ship_4a(seq, [source], {})
     annotation = _docx(
-        workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output" / "annotation.docx"
+        workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / "annotation.docx"
     )
     assert "Author, A." in annotation
     assert "(2024)" not in annotation
@@ -187,8 +179,7 @@ def test_ac3_another_authors_year_is_left_alone(workspace):
     seq = open_sequence()
     _plant(seq, path.name)
     other = "Ng (1999) keeps a different claim about the same corridor."
-    assert cite_look(seq, other) == other
-    draft = essay_stage(seq, "1", "draft", other)
+    draft = essay_stage(seq, "1", "preview", other)
     assert draft["ok"] is True, draft
     saved = _look_body(seq, "1")
     assert other in saved

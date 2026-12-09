@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.10.0 — 2026-12-10
+
+- Removed `mid_office_shell`, `--cursor-stage-launch`, `--install-cursor`, and `--cursor-sha256`, with no aliases. Essays already in progress stay on 0.9.25.
+- A saved citation-list entry keeps a short id (`S1`, `S2`, and so on) and structured authors copied from the look-up. The id stays on that entry and is not reused. An empty author list is filled when a later save brings an author or structured names. The other stored fields stay as they are. Grok Bot and Grok Build share that save. Build covered.
 - A stage command adds `--no-memory` when the program's version line is the unified 2.x build (`grok 2.` and `[unified]`). The Cursor command and the Grok Build command both get the flag. An older command is unchanged.
 - A recorded stage command carries `--no-memory` once. A unified 2.x command still ends with one `--no-memory`. An older command is unchanged.
 - A read-only citation report lists each year bracket and each name and year in an essay text or a Word file, and whether the current reader reads it, blocks it, or misses it. For a Word file it also says whether the reference list is alphabetical, whether same-author same-year entries lack a letter, whether a citation has no reference entry or a reference entry has no citation, and whether the file fingerprint matches the fingerprint stored for the independent review. The report does not change the file. `tools/citation_report.py` takes a file or a folder.

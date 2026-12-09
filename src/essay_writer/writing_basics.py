@@ -22,8 +22,8 @@ STAGE_ORDER: tuple[str, ...] = (
     "1",
     "2",
     "3",
-    "4a",
-    "4b",
+    "annotated-bibliography",
+    "critical-review",
     "5",
     "6",
     "7",
@@ -43,7 +43,7 @@ def basics_lines(stage: str, genre: str | None = None) -> tuple[str, ...]:
 
 def revisit_note(stage: str, genre: str | None = None) -> str:
     """Post-research plan check. Stage 2 reopens only when the research breaks the lock."""
-    if stage not in {"2", "3", "4a", "4b", "5"}:
+    if stage not in {"2", "3", "annotated-bibliography", "critical-review", "5"}:
         return ""
     if stage == "2":
         if genre == "report":
@@ -68,10 +68,10 @@ def revisit_note(stage: str, genre: str | None = None) -> str:
                 "Do not silently rewrite the plan into the draft."
             )
         return (
-            "After research is saved, reopen this lock only if those gathered sources break it. "
-            "On an essay the lock is the thesis. On a report the lock is purpose and scope. "
+            "After research is saved, reopen this kept decision only if those gathered sources break it. "
+            "On an essay the kept decision is the thesis. On a report the kept decision is purpose and scope. "
             "A small wording change of the central theme stays on the plan. "
-            "If the lock or the central theme breaks, approve this stage again and then approve the plan again before the first draft. "
+            "If the kept decision or the central theme breaks, approve this stage again and then approve the plan again before the first draft. "
             "Do not silently rewrite the plan into the draft."
         )
     if genre == "report":
@@ -90,8 +90,8 @@ def genre_lock(stage: str, genre: str | None = None) -> str:
     if stage == "2":
         return (
             "Chat shows one label, the brief’s. "
-            "An essay locks a thesis. "
-            "A report locks purpose and scope. A report has no thesis."
+            "An essay's kept decision is the thesis. "
+            "A report's kept decision is purpose and scope. A report has no thesis."
         )
     return (
         "Chat shows one label, the brief’s. "

@@ -10,19 +10,31 @@ essay-ref-a7: gather keeps a DOI only from a matching look-up.
 essay-ref-a8: a web page with a publisher or place still prints its access date.
 """
 
-import inspect
-
 from docx import Document
-from helpers import ESSAY, open_sequence
+from helpers import (
+    ESSAY,
+    TOPIC,
+    card_digest_for,
+    marker_pack,
+    marker_source,
+    open_sequence,
+    plant_review_word_hash,
+    plant_stage6_pass,
+    write_upload,
+)
 
-from essay_writer.build_office import stage_launch
+from essay_writer import word
 from essay_writer.cite_open import apply_opened_citation
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.invent import gather_source
-from essay_writer.late_chain import _write_stage10_sequence, build_finished_word
+from essay_writer.late_chain import write_stage10
+from essay_writer.not_in_sources import gather_source
+from essay_writer.paths import essay_dir, module_code, work_dir
+from essay_writer.research import essay_research_summary
 from essay_writer.resolvers import crossref_lookup
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.textutil import reference_line
+from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word, write_docx
 
 JOURNAL = "Journal of Practice"
@@ -327,7 +339,7 @@ def test_essay_ref_a7_gather_keeps_a_looked_up_doi(workspace):
 
     bare, bare_issues = gather_source(seq, _raw(locator, doi="10.1000/other"), 0)
     assert bare is None
-    assert bare_issues[0]["code"] == "invent-forbid"
+    assert bare_issues[0]["code"] == "not-in-sources"
     assert "10.1000/other" in bare_issues[0]["reason"]
 
 
@@ -353,7 +365,7 @@ def test_mismatched_lookup_author_year_title_and_doi_are_refused(workspace):
     for field, claimed in claims:
         kept, issues = gather_source(seq, _raw(locator, **{field: claimed}), 0)
         assert kept is None, field
-        assert issues[0]["code"] == "invent-forbid"
+        assert issues[0]["code"] == "not-in-sources"
         assert claimed in issues[0]["reason"]
 
 
@@ -386,15 +398,63 @@ def test_essay_ref_a8_a_web_page_keeps_its_access_date_with_a_publisher():
     assert "(Accessed:" not in reference_line(journal)
 
 
-def test_build_covered_cursor_and_build_share_write_docx():
-    """Build covered. Cursor and Build both print the essay through write_docx."""
-    assert write_docx.__module__ == "essay_writer.word"
-    assert "write_docx(" in inspect.getsource(essay_pack_render_word)
-    assert "build_finished_word(" in inspect.getsource(_write_stage10_sequence)
-    assert "write_docx(" in inspect.getsource(build_finished_word)
+def test_build_covered_grok_build_prints_essay_through_render_word(workspace, monkeypatch):
+    """Grok Build prints the essay through render_word and delivers reviewed bytes."""
+    assert word.render_word.__module__ == "essay_writer.word"
+    write_docx_calls: list[object] = []
+    render_calls: list[object] = []
+    real_write_docx = word.write_docx
+    real_render_word = word.render_word
+
+    def spy_write_docx(essay_id, draft, report, path, **kwargs):
+        write_docx_calls.append(path)
+        return real_write_docx(essay_id, draft, report, path, **kwargs)
+
+    def spy_render_word(draft_arg, sources_arg, req_arg):
+        render_calls.append(draft_arg.get("title"))
+        return real_render_word(draft_arg, sources_arg, req_arg)
+
+    monkeypatch.setattr(word, "write_docx", spy_write_docx)
+    monkeypatch.setattr(word, "render_word", spy_render_word)
+    write_upload(workspace)
+    folder = essay_dir(ESSAY)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "brief.md").write_text(
+        f"Genre: report\nQuestion: {TOPIC}\n",
+        encoding="utf-8",
+    )
+    seq = open_sequence()
+    body = marker_pack(conclusion="open")
+    body["sources"] = [marker_source()]
+    essay_research_summary(seq, TOPIC, "preview", body["sources"])
+    essay_research_summary(
+        seq,
+        TOPIC,
+        "save",
+        body["sources"],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+    )
+    essay_pack_validate(seq, body, "preview")
+    essay_pack_validate(seq, body, "save")
+    plant_stage6_pass(seq)
+    essay_pack_render_word(seq, body, "preview", stage="6")
+    written = essay_pack_render_word(seq, body, "save", stage="6")
+    assert written["wrote"] is True, written
+    seq_path = work_dir(seq) / "output" / f"{seq}.docx"
+    assert write_docx_calls == []
+    assert "Chokepoints on the corridor" in render_calls
+
+    before = seq_path.read_bytes()
+    plant_review_word_hash(seq, seq_path)
+    delivered = write_stage10(seq)
+    assert delivered["ok"] is True, delivered
+    assert seq_path.read_bytes() == before
+    project = module_code(seq)
+    seq_final = seq_path.parent / f"{project}-10" / f"{project}-final.docx"
+    assert seq_final.read_bytes() == before
     for stage in ("6", "9"):
-        cursor = cursor_stage_launch(stage)
-        build = stage_launch(stage)
-        assert cursor["settings"]["model"] == build["settings"]["model"]
-        assert cursor["settings"]["fast"] is False
-        assert build["settings"]["fast"] is False
+        launch = stage_host_launch(stage)
+        direct = stage_launch(stage)
+        assert launch["settings"]["model"] == direct["settings"]["model"]
+        assert launch["settings"]["fast"] is False
+        assert direct["settings"]["fast"] is False

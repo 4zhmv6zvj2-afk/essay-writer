@@ -3,7 +3,7 @@
 The upload hash is optional: verify it when a pin is available (explicit,
 sidecar, or SHA256SUMS), and report the zip as unverified when it is not. The
 project install always runs the hash-pinned runtime requirements first. The
-Cursor CLI installer is consent-gated, then hash-pinned before anything runs.
+Grok Build CLI installer is consent-gated, then hash-pinned before anything runs.
 """
 
 from __future__ import annotations
@@ -25,7 +25,6 @@ from typing import Any
 
 from essay_writer import first_run_host, first_run_mac
 from essay_writer import paths as essay_paths
-from essay_writer.build_office import RESIDUALS
 from essay_writer.first_run_common import (
     Enable,
     PipRunner,
@@ -36,6 +35,7 @@ from essay_writer.first_run_common import (
     package_root,
     prompt_path,
 )
+from essay_writer.stage_command import RESIDUALS
 
 INSTALL_DIRNAME = "essay-writer-install"
 RUNTIME_REQUIREMENTS = "requirements-runtime.txt"
@@ -43,21 +43,22 @@ RUNTIME_REQUIREMENTS = "requirements-runtime.txt"
 # does not name it. It is a constant so the caller can recognise the case and
 # explain it, and so the wording lives in one place.
 UPLOAD_CHECKSUM_OMITTED = "SHA256SUMS (no entry for this zip)"
-# Cursor CLI install. Consent (--install-cursor / env) authorises the download
+# Grok Build CLI install. Consent (--install-grok / env) authorises the download
 # only. The URL is downloaded to a file and hashed; nothing runs until the
-# operator also supplies the expected SHA-256 (--cursor-sha256 / env). A match
+# operator also supplies the expected SHA-256 (--grok-sha256 / env). A match
 # runs that file with a fixed argv. It is never piped into a shell.
-CURSOR_AGENT_INSTALL_URL = "https://cursor.com/install"
-CURSOR_INSTALL_CONSENT_ENV = "ESSAY_WRITER_ALLOW_CURSOR_INSTALL"
-CURSOR_INSTALL_SHA256_ENV = "ESSAY_WRITER_CURSOR_INSTALL_SHA256"
-CURSOR_INSTALL_NEEDS_CONSENT = "cursor-install-needs-consent"
-CURSOR_INSTALL_NEEDS_HASH = "cursor-install-needs-hash"
-CURSOR_INSTALL_HASH_MISMATCH = "cursor-install-hash-mismatch"
+GROK_INSTALL_URL = "https://x.ai/cli/unified/install.sh"
+GROK_INSTALL_CONSENT_ENV = "ESSAY_WRITER_ALLOW_GROK_INSTALL"
+GROK_INSTALL_SHA256_ENV = "ESSAY_WRITER_GROK_INSTALL_SHA256"
+GROK_INSTALL_NEEDS_CONSENT = "grok-install-needs-consent"
+GROK_INSTALL_NEEDS_HASH = "grok-install-needs-hash"
+GROK_INSTALL_HASH_MISMATCH = "grok-install-hash-mismatch"
+GROK_VERSION_NOT_UNIFIED = "grok-version-not-unified"
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
-CURSOR_AGENT_MANUAL_INSTALL = (
-    f"curl -fsS {CURSOR_AGENT_INSTALL_URL} -o cursor-agent-install.sh\n"
-    "shasum -a 256 cursor-agent-install.sh  # Linux: sha256sum cursor-agent-install.sh\n"
-    "bash cursor-agent-install.sh"
+GROK_MANUAL_INSTALL = (
+    f"curl -fsS {GROK_INSTALL_URL} -o grok-install.sh\n"
+    "shasum -a 256 grok-install.sh  # Linux: sha256sum grok-install.sh\n"
+    "bash grok-install.sh"
 )
 
 
@@ -341,15 +342,15 @@ def _ensure_prompt(root: Path) -> bool:
     return True
 
 
-def cursor_install_consent(allow: bool | None = None) -> bool:
-    """Explicit consent for the Cursor CLI installer. The env value is an opt-in."""
+def grok_install_consent(allow: bool | None = None) -> bool:
+    """Explicit consent for the Grok Build CLI installer. The env value is an opt-in."""
     if allow is not None:
         return allow is True
-    value = os.environ.get(CURSOR_INSTALL_CONSENT_ENV, "")
+    value = os.environ.get(GROK_INSTALL_CONSENT_ENV, "")
     return value.strip().casefold() in {"1", "true", "yes", "on"}
 
 
-def _download_cursor_installer() -> dict[str, Any]:
+def _download_grok_installer() -> dict[str, Any]:
     """Download the installer to a temp file with a fixed argv. No shell, no execution."""
     curl = shutil.which("curl")
     if not curl:
@@ -357,12 +358,12 @@ def _download_cursor_installer() -> dict[str, Any]:
             "returncode": 1,
             "stdout": "",
             "stderr": "curl is not on PATH, so the installer was not downloaded",
-            "reason": "cursor-install-curl-missing",
-            "url": CURSOR_AGENT_INSTALL_URL,
+            "reason": "grok-install-curl-missing",
+            "url": GROK_INSTALL_URL,
             "sha256": None,
         }
-    folder = Path(tempfile.mkdtemp(prefix="essay-writer-cursor-"))
-    target = folder / "cursor-agent-install.sh"
+    folder = Path(tempfile.mkdtemp(prefix="essay-writer-grok-"))
+    target = folder / "grok-install.sh"
     try:
         completed = subprocess.run(
             [
@@ -370,9 +371,12 @@ def _download_cursor_installer() -> dict[str, Any]:
                 "-fsS",
                 "--proto",
                 "=https",
+                "--proto-redir",
+                "=https",
+                "--tlsv1.2",
                 "--max-time",
                 "60",
-                CURSOR_AGENT_INSTALL_URL,
+                GROK_INSTALL_URL,
                 "-o",
                 str(target),
             ],
@@ -387,8 +391,8 @@ def _download_cursor_installer() -> dict[str, Any]:
             "returncode": 1,
             "stdout": "",
             "stderr": f"download-failed: {exc}",
-            "reason": "cursor-install-download-failed",
-            "url": CURSOR_AGENT_INSTALL_URL,
+            "reason": "grok-install-download-failed",
+            "url": GROK_INSTALL_URL,
             "sha256": None,
         }
     if completed.returncode != 0 or not target.is_file():
@@ -396,8 +400,8 @@ def _download_cursor_installer() -> dict[str, Any]:
             "returncode": 1,
             "stdout": (completed.stdout or "")[-500:],
             "stderr": (completed.stderr or "")[-500:] or "download-failed",
-            "reason": "cursor-install-download-failed",
-            "url": CURSOR_AGENT_INSTALL_URL,
+            "reason": "grok-install-download-failed",
+            "url": GROK_INSTALL_URL,
             "sha256": None,
         }
     try:
@@ -408,64 +412,64 @@ def _download_cursor_installer() -> dict[str, Any]:
             "returncode": 1,
             "stdout": "",
             "stderr": f"download-failed: {exc}",
-            "reason": "cursor-install-download-failed",
-            "url": CURSOR_AGENT_INSTALL_URL,
+            "reason": "grok-install-download-failed",
+            "url": GROK_INSTALL_URL,
             "sha256": None,
         }
     return {
         "returncode": 0,
         "stdout": "",
         "stderr": "",
-        "url": CURSOR_AGENT_INSTALL_URL,
+        "url": GROK_INSTALL_URL,
         "path": str(target),
         "sha256": hashlib.sha256(payload).hexdigest(),
         "bytes": len(payload),
     }
 
 
-def _expected_cursor_sha256(value: str | None = None) -> str | None:
+def _expected_grok_sha256(value: str | None = None) -> str | None:
     """A 64-character hex pin, or None. An invalid pin is not a pin.
 
-    The explicit value (--cursor-sha256) wins over the env fallback. A value
+    The explicit value (--grok-sha256) wins over the env fallback. A value
     that is not 64 hex characters is treated as no pin, so execution still
     waits for an explicit hash instead of trusting the download.
     """
-    candidate = value if value is not None else os.environ.get(CURSOR_INSTALL_SHA256_ENV)
+    candidate = value if value is not None else os.environ.get(GROK_INSTALL_SHA256_ENV)
     if not isinstance(candidate, str):
         return None
     normalized = candidate.strip().casefold()
     return normalized if _SHA256_HEX.fullmatch(normalized) else None
 
 
-def _run_cursor_installer(expected_sha256: str | None = None) -> dict[str, Any]:
+def _run_grok_installer(expected_sha256: str | None = None) -> dict[str, Any]:
     """Download the installer to a file, report its SHA-256, run it only on a match.
 
     Consent authorises the download; execution also needs an expected SHA-256
-    (--cursor-sha256 or ESSAY_WRITER_CURSOR_INSTALL_SHA256). Without a pin the
+    (--grok-sha256 or ESSAY_WRITER_GROK_INSTALL_SHA256). Without a pin the
     file is left on disk and nothing runs. Never pipes the remote payload into
     a shell and never uses bash -lc.
     """
-    download = _download_cursor_installer()
+    download = _download_grok_installer()
     if download.get("returncode") != 0:
         return download
     script = Path(str(download["path"]))
     digest = str(download["sha256"])
-    pinned = _expected_cursor_sha256(expected_sha256)
+    pinned = _expected_grok_sha256(expected_sha256)
     if pinned is None:
         return {
             "returncode": 1,
             "stdout": "",
             "stderr": "nothing was executed: execution needs an expected SHA-256",
-            "reason": CURSOR_INSTALL_NEEDS_HASH,
-            "url": CURSOR_AGENT_INSTALL_URL,
+            "reason": GROK_INSTALL_NEEDS_HASH,
+            "url": GROK_INSTALL_URL,
             "path": str(script),
             "sha256": digest,
             "bytes": download.get("bytes"),
             "executed": False,
             "instruction": (
                 "The installer was downloaded and hashed but not run. Check that hash, "
-                f"then rerun setup with --cursor-sha256 {digest} "
-                f"(or set {CURSOR_INSTALL_SHA256_ENV}={digest}) to run this exact file."
+                f"then rerun setup with --grok-sha256 {digest} "
+                f"(or set {GROK_INSTALL_SHA256_ENV}={digest}) to run this exact file."
             ),
         }
     if pinned != digest:
@@ -473,8 +477,8 @@ def _run_cursor_installer(expected_sha256: str | None = None) -> dict[str, Any]:
             "returncode": 1,
             "stdout": "",
             "stderr": "downloaded installer did not match the expected SHA-256",
-            "reason": CURSOR_INSTALL_HASH_MISMATCH,
-            "url": CURSOR_AGENT_INSTALL_URL,
+            "reason": GROK_INSTALL_HASH_MISMATCH,
+            "url": GROK_INSTALL_URL,
             "path": str(script),
             "sha256": digest,
             "bytes": download.get("bytes"),
@@ -500,8 +504,8 @@ def _run_cursor_installer(expected_sha256: str | None = None) -> dict[str, Any]:
             "returncode": 1,
             "stdout": "",
             "stderr": str(exc),
-            "reason": "cursor-install-failed",
-            "url": CURSOR_AGENT_INSTALL_URL,
+            "reason": "grok-install-failed",
+            "url": GROK_INSTALL_URL,
             "path": str(script),
             "sha256": digest,
             "bytes": download.get("bytes"),
@@ -512,7 +516,7 @@ def _run_cursor_installer(expected_sha256: str | None = None) -> dict[str, Any]:
         "returncode": completed.returncode,
         "stdout": (completed.stdout or "")[-500:],
         "stderr": (completed.stderr or "")[-500:],
-        "url": CURSOR_AGENT_INSTALL_URL,
+        "url": GROK_INSTALL_URL,
         "path": str(script),
         "sha256": digest,
         "bytes": download.get("bytes"),
@@ -540,32 +544,46 @@ def _install_report(report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def ensure_cursor_agent(
+def ensure_grok(
     installer: Callable[[], dict[str, Any]] | None = None,
     *,
     allow_install: bool | None = None,
     expected_sha256: str | None = None,
 ) -> dict[str, Any]:
-    """Install the Cursor agent CLI when it is missing. Never on the Mac. Never grok.
+    """Install the Grok Build CLI when it is missing. Never on the Mac.
 
     Nothing is downloaded without explicit consent. Consent authorises the
     download only; execution also needs an expected SHA-256. Without consent
-    the report says cursor-install-needs-consent. With consent and no pin it
-    says cursor-install-needs-hash and reports the downloaded file's hash.
+    the report says grok-install-needs-consent. With consent and no pin it
+    says grok-install-needs-hash and reports the downloaded file's hash.
     """
-    from essay_writer.setup import cursor_cli_binary, cursor_cli_version
+    from essay_writer.setup import grokbuild_binary, grokbuild_version
+    from essay_writer.stage_start import unified_grok_2
 
-    binary = cursor_cli_binary()
+    binary = grokbuild_binary()
     if binary:
-        version = cursor_cli_version(binary)
-        return {
-            "ok": bool(version),
+        version = grokbuild_version(binary)
+        if not version:
+            reason: str | None = "grok-version-missing"
+        elif not unified_grok_2(version):
+            reason = GROK_VERSION_NOT_UNIFIED
+        else:
+            reason = None
+        result: dict[str, Any] = {
+            "ok": reason is None,
             "installed": True,
             "ran_install": False,
             "path": binary,
             "version": version,
-            "reason": None if version else "agent-version-missing",
+            "reason": reason,
         }
+        if reason == GROK_VERSION_NOT_UNIFIED:
+            result["residual"] = (
+                "Grok Build requires a unified grok 2.x CLI (`grok 2.` and `[unified]`). "
+                "Update with `cursor-agent update --channel grok` or install from "
+                f"{GROK_INSTALL_URL}."
+            )
+        return result
     if first_run_mac._on_mac():
         return {
             "ok": False,
@@ -575,43 +593,45 @@ def ensure_cursor_agent(
             "version": None,
             "reason": "mac-no-install",
         }
-    if not cursor_install_consent(allow_install):
+    if not grok_install_consent(allow_install):
         return {
             "ok": False,
             "installed": False,
             "ran_install": False,
             "path": None,
             "version": None,
-            "reason": CURSOR_INSTALL_NEEDS_CONSENT,
+            "reason": GROK_INSTALL_NEEDS_CONSENT,
             "consent_required": True,
             "downloaded": False,
-            "manual_install": CURSOR_AGENT_MANUAL_INSTALL,
+            "manual_install": GROK_MANUAL_INSTALL,
             "residual": (
-                "No Cursor CLI install was attempted and nothing was downloaded. "
-                "Ask before installing it, then rerun setup with --install-cursor "
-                f"or set {CURSOR_INSTALL_CONSENT_ENV}=1. Consent only authorises the "
+                "A Grok Build install was not attempted and nothing was downloaded. "
+                "Ask before installing it, then rerun setup with --install-grok "
+                f"or set {GROK_INSTALL_CONSENT_ENV}=1. Consent only authorises the "
                 "download; that rerun also reports the file's SHA-256, and a second "
-                "rerun with --cursor-sha256 is what runs it."
+                "rerun with --grok-sha256 is what runs it."
             ),
         }
     if installer is not None:
         report = installer()
     else:
-        report = _run_cursor_installer(expected_sha256)
+        report = _run_grok_installer(expected_sha256)
     if not isinstance(report, dict):
         report = {"returncode": 1}
-    binary = cursor_cli_binary()
-    version = cursor_cli_version(binary) if binary else None
+    binary = grokbuild_binary()
+    version = grokbuild_version(binary) if binary else None
     installer_reason = report.get("reason")
     if not binary:
-        if installer_reason in {CURSOR_INSTALL_NEEDS_HASH, CURSOR_INSTALL_HASH_MISMATCH}:
+        if installer_reason in {GROK_INSTALL_NEEDS_HASH, GROK_INSTALL_HASH_MISMATCH}:
             reason = str(installer_reason)
         else:
-            reason = "agent-cli-missing"
+            reason = "grok-cli-missing"
     elif not version:
-        reason = "agent-version-missing"
+        reason = "grok-version-missing"
+    elif not unified_grok_2(version):
+        reason = GROK_VERSION_NOT_UNIFIED
     elif report.get("returncode") != 0:
-        reason = "agent-install-failed"
+        reason = "grok-install-failed"
     else:
         reason = None
     return {
@@ -633,9 +653,9 @@ def install_uploaded_copy(
     pip_runner: PipRunner | None = None,
     attach: bool = True,
     enable: Enable | None = None,
-    cursor_installer: Callable[[], dict[str, Any]] | None = None,
-    allow_cursor_install: bool | None = None,
-    cursor_sha256: str | None = None,
+    grok_installer: Callable[[], dict[str, Any]] | None = None,
+    allow_grok_install: bool | None = None,
+    grok_sha256: str | None = None,
     upload_sha256: str | None = None,
     path_exposer: Callable[[], str | None] | None = None,
     include_user: bool = True,
@@ -650,9 +670,9 @@ def install_uploaded_copy(
     The copy must carry requirements-runtime.txt: the install runs
     `--require-hashes -r requirements-runtime.txt` then `--no-deps -e .`, and a
     copy without that file is refused rather than falling back to an unpinned
-    install. The Cursor CLI install runs only with consent (allow_cursor_install
-    or ESSAY_WRITER_ALLOW_CURSOR_INSTALL=1); consent downloads the installer and
-    reports its hash, and execution also needs cursor_sha256. `path_exposer` and
+    install. The Grok Build CLI install runs only with consent (allow_grok_install
+    or ESSAY_WRITER_ALLOW_GROK_INSTALL=1); consent downloads the installer and
+    reports its hash, and execution also needs grok_sha256. `path_exposer` and
     `include_user` are injection points: production leaves them at the real
     PATH writer and user config, while tests pass fakes so they never write the
     system PATH or the real home.
@@ -790,21 +810,16 @@ def install_uploaded_copy(
             )
     exposer = path_exposer or first_run_host.expose_writer_on_path
     exposer()
-    cursor_cli = ensure_cursor_agent(
-        installer=cursor_installer,
-        allow_install=allow_cursor_install,
-        expected_sha256=cursor_sha256,
+    grok_cli = ensure_grok(
+        installer=grok_installer,
+        allow_install=allow_grok_install,
+        expected_sha256=grok_sha256,
     )
     launch = first_run_host.mcp_launch_command()
-    mcp = (
-        first_run_host.attach_custom_mcp(
+    build_mcp = (
+        first_run_host.attach_build_mcp(
             root, reviewer=reviewer, include_user=include_user, enable=enable
         )
-        if attach
-        else None
-    )
-    build_mcp = (
-        first_run_host.attach_build_mcp(root, reviewer=reviewer, include_user=include_user)
         if attach
         else None
     )
@@ -869,8 +884,8 @@ def install_uploaded_copy(
         "upload_sha256": upload_sha256_value,
         "prompt_present": prompt_present,
         "writer_command": launch,
-        "cursor_cli": cursor_cli,
-        "mcp": mcp,
+        "grok_cli": grok_cli,
+        "mcp": build_mcp,
         "build_mcp": build_mcp,
         "health_check": health_check,
         "install_residual_id": "install-root",
@@ -882,11 +897,11 @@ def install_uploaded_copy(
                 "A SHA256SUMS file was found beside the zip, but it does not list "
                 "this zip, so the zip was not checksum-verified. Add its entry to "
                 "SHA256SUMS, pass --upload-sha256, or remove the file to install "
-                "it as trusted operator input."
+                "it as trusted input from the person installing the tool."
             )
         else:
             payload["upload_note"] = (
-                "The zip was not checksum-verified. It is trusted operator input. "
+                "The zip was not checksum-verified. It is trusted input from the person installing the tool. "
                 "Pass --upload-sha256, or place a matching <zip>.sha256 or SHA256SUMS "
                 "file beside the zip, to verify it."
             )
@@ -894,7 +909,7 @@ def install_uploaded_copy(
 
 
 def install_self_check() -> dict[str, Any]:
-    """Read-only essay.health after install or attach. Cursor and Grok Build share this."""
+    """Read-only essay.health after install or attach. Grok Bot and Grok Build share this."""
     from essay_writer.health import essay_health, health_read
 
     read = health_read(essay_health())

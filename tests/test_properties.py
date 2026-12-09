@@ -15,8 +15,8 @@ Invariant map:
 - a repeated record does not add a work, and order does not change the count
 - a Harvard line keeps author, year, title quotes, and italics
 - et al. starts at the fourth author
-- a parenthetical cite is removed and the sentence stays
-- a narrative cite that was the subject is an unreadable draft
+- a parenthetical cite stays intact and readable in the body-cite gate
+- a narrative cite stays intact in the body-cite gate, and a carried subject gap is unreadable
 - a doubled comma is an unreadable draft, and a plain sentence is not
 - a Word title is at most 255 characters and is never the opening paragraph
 """
@@ -31,12 +31,10 @@ from typing import Any
 import pytest
 from helpers import open_sequence
 
-from essay_writer.cite_fit import strip_token
-from essay_writer.essay_cites import essay_cite_bounds
-from essay_writer.harvard_4a import harvard_4a_line, harvard_4a_parts, in_text_uses_et_al
-from essay_writer.model_contract import StripReport
+from essay_writer.citation_limits import apply_body_cites, carry_subject_gap
+from essay_writer.min_sources import cap_for_words, rate_for_words
 from essay_writer.paths import essay_dir
-from essay_writer.source_floor import cap_for_words, rate_for_words
+from essay_writer.reference_line import in_text_uses_et_al, reference_line, reference_parts
 from essay_writer.sources import (
     author_text,
     distinct_works,
@@ -45,6 +43,7 @@ from essay_writer.sources import (
     title_text,
     year_text,
 )
+from essay_writer.sources_cited import essay_cite_bounds
 from essay_writer.specialists.writer import first_draft_unreadable
 from essay_writer.textutil import word_band_from_brief_text
 from essay_writer.word import document_title
@@ -457,8 +456,8 @@ def test_a_harvard_line_keeps_the_documented_pieces() -> None:
         }
 
     def holds(source: dict[str, str]) -> bool:
-        line = harvard_4a_line(source)
-        parts = harvard_4a_parts(source)
+        line = reference_line(source)
+        parts = reference_parts(source)
         if not line or line[-1] not in ".!?":
             return False
         author = source["author"]
@@ -497,8 +496,10 @@ def test_et_al_starts_at_the_fourth_author() -> None:
     check(draw, holds)
 
 
-def test_a_parenthetical_cite_is_removed_and_the_sentence_stays() -> None:
-    """The removed span is reported. The words around a parenthetical cite stay, with no subject gap."""
+def test_a_parenthetical_cite_stays_intact_in_the_body_gate(workspace) -> None:
+    """apply_body_cites stops editing text and returns every input sentence unchanged."""
+    del workspace
+    seq = open_sequence()
 
     def draw(rng: Draw) -> list[str]:
         return [
@@ -511,20 +512,15 @@ def test_a_parenthetical_cite_is_removed_and_the_sentence_stays() -> None:
     def holds(parts: list[str]) -> bool:
         name, year, lead, tail = parts
         original = f"{lead} ({name}, {year}) {tail}."
-        report = strip_token(original, f"{name}, {year}")
-        if not isinstance(report, StripReport) or report.subject_gap:
-            return False
-        if f"({name}, {year})" in report.text:
-            return False
-        if lead not in report.text or tail not in report.text:
-            return False
-        return any(name in span and year in span for span in report.removed)
+        return apply_body_cites(seq, "5", original)["text"] == original
 
     check(draw, holds)
 
 
-def test_a_narrative_cite_that_was_the_subject_is_unreadable() -> None:
-    """Removing the name that governed the verb marks a subject gap, and the draft is not readable."""
+def test_a_narrative_cite_stays_intact_and_carried_gap_is_unreadable(workspace) -> None:
+    """apply_body_cites returns the narrative cite unchanged and a carried gap is unreadable."""
+    del workspace
+    seq = open_sequence()
 
     def draw(rng: Draw) -> list[str]:
         return [
@@ -534,11 +530,12 @@ def test_a_narrative_cite_that_was_the_subject_is_unreadable() -> None:
 
     def holds(parts: list[str]) -> bool:
         name, year = parts
-        report = strip_token(f"{name} ({year}) shows the port.", f"{name}, {year}")
-        if not isinstance(report, StripReport) or not report.subject_gap:
-            return False
-        refused = first_draft_unreadable(report)
-        return isinstance(refused, dict) and refused.get("readable") is False
+        original = f"{name} ({year}) shows the port."
+        return (
+            apply_body_cites(seq, "5", original)["text"] == original
+            and first_draft_unreadable(original) is None
+            and first_draft_unreadable(carry_subject_gap(original, True)) is not None
+        )
 
     check(draw, holds)
 

@@ -12,10 +12,10 @@ from essay_writer.debug_log import (
     essay_debug_wipe,
     wipe_operator_log_files,
 )
-from essay_writer.doors import DOORS
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.setup import essay_setup
-from essay_writer.shells import cursor_shell, front_office, front_office_call
+from essay_writer.shells import front_office, front_office_call
+from essay_writer.tools import DOORS
 
 PHRASES = (
     "delete the logs",
@@ -89,12 +89,8 @@ def test_refused_speech_does_not_touch_the_logs(workspace, monkeypatch):
 
 
 def test_cursor_and_grok_build_share_the_wipe_handler():
-    assert (
-        cursor_shell()["handlers"]["essay.debug.wipe"]
-        is front_office()["handlers"]["essay.debug.wipe"]
-    )
-    assert cursor_shell()["handlers"]["essay.debug.wipe"] is HANDLERS["essay.debug.wipe"]
-    assert cursor_shell()["handlers"]["essay.debug.wipe"] is essay_debug_wipe
+    assert front_office()["handlers"]["essay.debug.wipe"] is HANDLERS["essay.debug.wipe"]
+    assert front_office()["handlers"]["essay.debug.wipe"] is essay_debug_wipe
 
 
 def test_no_wipe_button_or_settings_toggle(workspace):

@@ -1,8 +1,7 @@
 """Confirm card save. Stable ids: AC1, AC2, AC3, AC4.
 
 Stage 2 Confirm does not save stage 3. Press Confirm together with the waiting
-card saves that stage in one call. Mid-build status is the same for Cursor CLI
-and Grok Build. After stage 7 questions, skip is refused and all fine opens Confirm.
+card saves that stage in one call. Mid-build status covers Grok Build. After stage 7 questions, skip is refused and all fine opens Confirm.
 """
 
 import hashlib
@@ -11,8 +10,6 @@ from pathlib import Path
 from docx import Document
 from helpers import OTHER, open_sequence, picked, plant_gathered_source
 
-from essay_writer.build_office import report_phase as build_report_phase
-from essay_writer.build_office import stage_launch
 from essay_writer.build_status import (
     HEARTBEAT_SECONDS,
     MID_BUILD_DOOR,
@@ -27,40 +24,40 @@ from essay_writer.build_status import (
     reset_status,
     tip_sheet,
 )
-from essay_writer.cursor_office import (
-    cursor_stage_launch,
-    report_phase,
-    stage_host_launch,
-)
 from essay_writer.paths import work_dir
 from essay_writer.server import HANDLERS, INSTRUCTIONS
-from essay_writer.setup import SHELL_CURSOR, SHELL_GROK_BUILD
-from essay_writer.shells import cursor_shell, front_office, front_office_call
+from essay_writer.setup import SHELL_GROK_BUILD
+from essay_writer.shells import front_office, front_office_call
 from essay_writer.stage7 import _QUESTIONS
+from essay_writer.stage_command import report_phase as build_report_phase
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_tool_description
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import report_phase, stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.writing_basics import STAGE_ORDER
 
 REPO = Path(__file__).resolve().parents[1]
 LOOK = "Kept."
 DRAFT_SENTENCE = "The firm cut emissions in 2024."
-MID_BUILD_STATUS_SHA = "1176fc960d1a0c53dc2e52cb64ffd28aa3cdd1a6897a31eea65a9cf3c4a9b6b7"
-TIP_SHEET_SHA = "d953b3ed6aa766fb92bc893746368d03b90f38a80213715f31359f0160a4160d"
+MID_BUILD_STATUS_SHA = "10d74008f04790fffe889dfd6a637b66afdbb7b9963db11c525a98282409394c"
+TIP_SHEET_SHA = "fc436c203ae808d982ace75635f480e15313e273cc215812bf3cf3f0a6e7f090"
 
 
 def _through(seq: str, stop: str) -> None:
     for stage in STAGE_ORDER:
         if stage == stop:
             return
-        draft = essay_stage(seq, stage, "draft", f"{LOOK} This sentence belongs to stage {stage}.")
+        draft = essay_stage(
+            seq, stage, "preview", f"{LOOK} This sentence belongs to stage {stage}."
+        )
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["stored"] is True, draft
             continue
-        saved = essay_stage(seq, stage, "confirm", LOOK, **picked(draft))
+        saved = essay_stage(seq, stage, "save", LOOK, **picked(draft))
         assert saved["stored"] is True, saved
 
 
@@ -75,7 +72,7 @@ def _write_docx(seq: str, text: str) -> None:
 def _ask_stage7(seq: str) -> dict:
     _through(seq, "7")
     _write_docx(seq, DRAFT_SENTENCE)
-    asked = essay_stage(seq, "7", "draft", LOOK)
+    asked = essay_stage(seq, "7", "preview", LOOK)
     assert asked["ok"] is True, asked
     assert asked["questions"]
     assert "If the draft is fine as it is, say all fine." in asked["next"]
@@ -93,30 +90,32 @@ def _press_card(seq: str, stage: str, draft: dict, *, door: bool = False) -> dic
     fields = {
         "essay_id": seq,
         "stage": stage,
-        "confirmPhase": "confirm",
+        "step": "save",
         "look": f"Press Confirm for Stage {stage}",
         "cardAction": draft["cardAction"],
-        "cardDigest": draft["cardDigest"],
+        "previewFingerprint": draft["previewFingerprint"],
     }
     if door:
         return essay_stage(
             seq,
             stage,
-            "confirm",
+            "save",
             fields["look"],
             cardAction=fields["cardAction"],
-            cardDigest=fields["cardDigest"],
+            previewFingerprint=fields["previewFingerprint"],
         )
     return front_office_call("essay.stage", fields)
 
 
-def test_ac1_stage2_confirm_does_not_save_stage3(workspace):
+def test_stage2_confirm_does_not_save_stage3(workspace):
     """AC1: Stage 2 Confirm leaves current at 3. Stage 3 waits for its own Confirm."""
     seq = open_sequence()
     saved: list[str] = []
-    hops = (("1", "2"), ("2", "3"), ("3", "4a"))
+    hops = (("1", "2"), ("2", "3"), ("3", "annotated-bibliography"))
     for stage, following in hops:
-        draft = essay_stage(seq, stage, "draft", f"{LOOK} This sentence belongs to stage {stage}.")
+        draft = essay_stage(
+            seq, stage, "preview", f"{LOOK} This sentence belongs to stage {stage}."
+        )
         assert draft["ok"] is True, draft
         assert draft["stored"] is False
         assert stage not in load_pointer(seq)["saved"]
@@ -140,11 +139,11 @@ def test_ac1_stage2_confirm_does_not_save_stage3(workspace):
         assert "Status: final" in _stage_note(seq, stage)
 
         nxt = essay_stage(
-            seq, following, "draft", f"{LOOK} This sentence belongs to stage {following}."
+            seq, following, "preview", f"{LOOK} This sentence belongs to stage {following}."
         )
         assert nxt["ok"] is True, nxt
         assert nxt["stored"] is False
-        jumped = essay_stage(seq, following, "confirm", **picked(nxt))
+        jumped = essay_stage(seq, following, "save", **picked(nxt))
         assert jumped["ok"] is False, jumped
         assert jumped["stored"] is not True
         assert isinstance(jumped.get("next"), str) and "Confirm card" in jumped["next"]
@@ -153,44 +152,44 @@ def test_ac1_stage2_confirm_does_not_save_stage3(workspace):
         assert "Status: final" not in _stage_note(seq, following)
 
     assert load_pointer(seq)["saved"] == ["1", "2", "3"]
-    assert load_pointer(seq)["current"] == "4a"
-    assert "4a" not in load_pointer(seq)["saved"]
-    reused = essay_stage(seq, "3", "confirm", look="Press Confirm for Stage 2")
+    assert load_pointer(seq)["current"] == "annotated-bibliography"
+    assert "annotated-bibliography" not in load_pointer(seq)["saved"]
+    reused = essay_stage(seq, "3", "save", look="Press Confirm for Stage 2")
     assert reused["stored"] is not True
     assert load_pointer(seq)["saved"] == ["1", "2", "3"]
 
 
-def test_ac2_press_with_card_saves_in_one_call(workspace, monkeypatch):
+def test_press_with_card_saves_in_one_call(workspace, monkeypatch):
     """AC2: Press Confirm plus the waiting card saves. A second poke is not the save."""
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     chain = open_sequence()
-    _through(chain, "4b")
-    assert load_pointer(chain)["current"] == "4b"
-    assert "4b" not in load_pointer(chain)["saved"]
-    notes = essay_stage(chain, "4b", "draft", LOOK)
+    _through(chain, "critical-review")
+    assert load_pointer(chain)["current"] == "critical-review"
+    assert "critical-review" not in load_pointer(chain)["saved"]
+    notes = essay_stage(chain, "critical-review", "preview", LOOK)
     assert notes["ok"] is True, notes
     assert notes["stored"] is False
-    finished = _press_card(chain, "4b", notes)
+    finished = _press_card(chain, "critical-review", notes)
     assert finished["ok"] is True, finished
     assert finished["stored"] is True
     assert finished["current"] == "5"
     assert isinstance(finished.get("next"), str) and finished["next"].strip()
-    assert load_pointer(chain)["saved"][-1] == "4b"
+    assert load_pointer(chain)["saved"][-1] == "critical-review"
     assert "5" not in load_pointer(chain)["saved"]
     assert load_pointer(chain)["room_grant"] is None
     assert load_pointer(chain)["room_lock"] is True
-    bare = essay_stage(chain, "5", "confirm", LOOK)
+    bare = essay_stage(chain, "5", "save", LOOK)
     assert bare["stored"] is not True
     assert isinstance(bare.get("next"), str) and bare["next"].strip()
     assert load_pointer(chain)["current"] == "5"
 
     seq = open_sequence(OTHER)
-    draft = essay_stage(seq, "1", "draft", LOOK)
+    draft = essay_stage(seq, "1", "preview", LOOK)
     assert draft["stored"] is False
     press = {
         "essay_id": seq,
         "stage": "1",
-        "confirmPhase": "confirm",
+        "step": "save",
         "look": "Press Confirm for Stage 1",
     }
     held = front_office_call("essay.stage", press)
@@ -219,7 +218,7 @@ def test_ac2_press_with_card_saves_in_one_call(workspace, monkeypatch):
         {
             **press,
             "cardAction": draft["cardAction"],
-            "cardDigest": draft["cardDigest"],
+            "previewFingerprint": draft["previewFingerprint"],
         },
     )
     assert repeat["stored"] is not True
@@ -227,14 +226,14 @@ def test_ac2_press_with_card_saves_in_one_call(workspace, monkeypatch):
     assert load_pointer(seq)["saved"] == ["1"]
     assert load_pointer(seq)["current"] == "2"
 
-    draft2 = essay_stage(seq, "2", "draft", f"{LOOK} This sentence belongs to stage 2.")
+    draft2 = essay_stage(seq, "2", "preview", f"{LOOK} This sentence belongs to stage 2.")
     mute = essay_stage(
         seq,
         "2",
-        "confirm",
+        "save",
         "huh",
         cardAction="not_yet",
-        cardDigest=draft2["digest"],
+        previewFingerprint=draft2["digest"],
     )
     assert mute["ok"] is False
     assert mute["stored"] is not True
@@ -252,10 +251,11 @@ def test_ac2_press_with_card_saves_in_one_call(workspace, monkeypatch):
     assert load_pointer(seq)["room_grant"] is None
     assert load_pointer(seq)["room_lock"] is True
 
-    assert cursor_shell()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_CURSOR)
-    assert stage_host_launch("4b")["status"] == stage_launch("4b")["status"]
+    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
+    assert (
+        stage_host_launch("critical-review")["status"] == stage_launch("critical-review")["status"]
+    )
 
 
 def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
@@ -264,8 +264,7 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
     def _unavailable(command):
         return {"started": False, "reason": "", "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", _unavailable)
-    monkeypatch.setattr("essay_writer.build_office.spawn_grok", _unavailable)
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _unavailable)
     reset_status()
     assert MID_BUILD_STATUS_ID == "mid-build-status"
     assert HEARTBEAT_SECONDS == 300
@@ -277,7 +276,7 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
     assert "not only research" in MID_BUILD_STATUS
     assert "stage 1 to 10" in MID_BUILD_STATUS
     assert "Never invent a band." in MID_BUILD_STATUS
-    assert "no mid-office path is running" in MID_BUILD_STATUS
+    assert "no file-work path is running" in MID_BUILD_STATUS
     assert "fixed clock" in MID_BUILD_STATUS
     assert MID_BUILD_STATUS in INSTRUCTIONS
     assert MID_BUILD_DOOR not in stage_tool_description()
@@ -310,21 +309,17 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
             assert loaded[section][key]
             assert key in sheet_bytes or f"{key}:" in sheet_bytes
 
-    for stage in ("4a", "4b", "5"):
+    for stage in ("annotated-bibliography", "critical-review", "5"):
         assert launch_status(stage)
-        assert cursor_stage_launch(stage)["status"] == launch_status(stage)
+        assert stage_host_launch(stage)["status"] == launch_status(stage)
         assert stage_launch(stage)["status"] == launch_status(stage)
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_CURSOR)
-    cursor_launch = stage_host_launch("4b")
-    assert cursor_launch["command"][0] == "agent"
-    assert cursor_launch["status"] == launch_status("4b")
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
-    build_launch = stage_host_launch("4b")
+    build_launch = stage_host_launch("critical-review")
     assert build_launch["command"][0] == "grok"
-    assert build_launch["status"] == launch_status("4b")
+    assert build_launch["status"] == launch_status("critical-review")
     for stage in ("1", "2", "3", "6", "7"):
         assert launch_status(stage) == []
-        assert "status" not in cursor_stage_launch(stage)
+        assert "status" not in stage_host_launch(stage)
         assert "status" not in stage_launch(stage)
 
     clock = {"t": 0.0}
@@ -332,40 +327,40 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
     seq = open_sequence()
     chat = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "1", "confirmPhase": "draft", "look": LOOK},
+        {"essay_id": seq, "stage": "1", "step": "preview", "look": LOOK},
     )
     assert chat["ok"] is True, chat
     assert "status" not in chat
     quiet = reply_status(
         "essay.stage",
-        {"essay_id": seq, "stage": "8", "confirmPhase": "draft"},
+        {"essay_id": seq, "stage": "8", "step": "preview"},
         {"ok": True, "essay_id": seq},
     )
     assert quiet == []
 
-    _through(seq, "4b")
+    _through(seq, "critical-review")
     started = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "4b", "confirmPhase": "draft", "look": LOOK},
+        {"essay_id": seq, "stage": "critical-review", "step": "preview", "look": LOOK},
     )
     assert started["ok"] is True, started
     assert started["stored"] is False
     assert "status" not in started
     clock["t"] = HEARTBEAT_SECONDS
-    quiet_card = front_office_call("essay.originals", {"essay_id": seq})
+    quiet_card = front_office_call("essay.files", {"essay_id": seq})
     assert quiet_card["ok"] is True, quiet_card
     assert "status" not in quiet_card
 
     tipped = reply_status(
         "essay.stage",
-        {"essay_id": seq, "stage": "4b", "confirmPhase": "draft", "look": LOOK},
+        {"essay_id": seq, "stage": "critical-review", "step": "preview", "look": LOOK},
         {"ok": True, "essay_id": seq, "mid_phases": ["open_full"]},
     )
     assert any("opens in full" in line for line in tipped)
     assert any("against" in line for line in tipped)
     invented = reply_status(
         "essay.stage",
-        {"essay_id": seq, "stage": "4b", "confirmPhase": "confirm"},
+        {"essay_id": seq, "stage": "critical-review", "step": "save"},
         {"ok": True, "essay_id": seq, "stored": True},
     )
     assert not any("written a note on each source" in line for line in invented)
@@ -407,10 +402,10 @@ def test_ac4_stage7_skip_refuses_and_all_fine_opens_confirm(workspace):
         {
             "essay_id": seq,
             "stage": "7",
-            "confirmPhase": "confirm",
+            "step": "save",
             "look": "skip",
             "cardAction": asked["cardAction"],
-            "cardDigest": asked["cardDigest"],
+            "previewFingerprint": asked["previewFingerprint"],
         },
     )
     assert skipped["ok"] is False, skipped
@@ -425,7 +420,7 @@ def test_ac4_stage7_skip_refuses_and_all_fine_opens_confirm(workspace):
     assert load_pointer(seq)["current"] == "7"
     assert "7" not in load_pointer(seq)["saved"]
 
-    probe = essay_stage(seq, "7", "draft", "Skip.")
+    probe = essay_stage(seq, "7", "preview", "Skip.")
     assert probe["ok"] is False, probe
     assert probe["stored"] is not True
     assert "Please answer these questions" in probe["next"]
@@ -437,16 +432,16 @@ def test_ac4_stage7_skip_refuses_and_all_fine_opens_confirm(workspace):
         {
             "essay_id": seq,
             "stage": "7",
-            "confirmPhase": "confirm",
+            "step": "save",
             "look": "all fine / no changes",
         },
     )
     assert opened["ok"] is True, opened
     assert opened["stored"] is False
-    assert opened["cardAction"] == "confirm"
-    assert opened["cardDigest"] == opened["digest"]
-    assert len(opened["cardDigest"]) == 64
-    assert opened["next"].startswith("Open the Confirm card to save Stage 7")
+    assert opened["cardAction"] == "save"
+    assert opened["previewFingerprint"] == opened["digest"]
+    assert len(opened["previewFingerprint"]) == 64
+    assert opened["next"].startswith("Open the Confirm card to save Ask for feedback")
     assert "Please answer these questions" not in opened["next"]
     assert isinstance(opened.get("next"), str) and opened["next"].strip()
     assert "Status: draft" in _stage_note(seq, "7")
@@ -454,7 +449,7 @@ def test_ac4_stage7_skip_refuses_and_all_fine_opens_confirm(workspace):
     assert load_pointer(seq)["current"] == "7"
     assert "7" not in load_pointer(seq)["saved"]
 
-    saved = essay_stage(seq, "7", "confirm", **picked(opened))
+    saved = essay_stage(seq, "7", "save", **picked(opened))
     assert saved["ok"] is True, saved
     assert saved["stored"] is True
     assert saved["current"] == "8"

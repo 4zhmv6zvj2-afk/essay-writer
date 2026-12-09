@@ -14,7 +14,7 @@ def parse_clarify(value: object) -> tuple[dict[str, object] | None, list[str]]:
         return None, [
             "clarify_context is required. Give objective, background, issues, and "
             'guidance. Each one is a non-empty answer or {"leave_open": true}. '
-            "leave_open is the human's choice and is not filled in by the door."
+            "leave_open is the human's choice and is not filled in by the tool."
         ]
     unknown = sorted(set(value) - set(KEYS))
     errors: list[str] = []

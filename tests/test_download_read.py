@@ -10,16 +10,16 @@ from docx import Document
 from helpers import ESSAY, confirm_download_words, open_sequence, picked
 
 from essay_writer.downloads import run_downloads
-from essay_writer.first_run import copy_deliverable_to_mac
-from essay_writer.pdf_read import PART_LIMIT, chop_pdf, readable_pdf
-from essay_writer.pdf_year import apply_citation_year, citation_year
-from essay_writer.quarantine import clear_mac_quarantine
-from essay_writer.research_packs import (
+from essay_writer.essay_draft import (
     open_critical_markdown,
     reconcile_before_4b,
     ship_4a,
     ship_4b,
 )
+from essay_writer.first_run import copy_deliverable_to_mac
+from essay_writer.pdf_read import PART_LIMIT, chop_pdf, readable_pdf
+from essay_writer.pdf_year import apply_citation_year, citation_year
+from essay_writer.quarantine import clear_mac_quarantine
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.stage_llm import HOUSE_MODEL, stage_settings
 from essay_writer.stage_run import essay_stage
@@ -33,7 +33,7 @@ def _docx(path: Path) -> str:
 
 
 def _output(workspace: Path) -> Path:
-    return workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output"
+    return workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output"
 
 
 def _pdf_with(text: str) -> bytes:
@@ -61,8 +61,8 @@ def _empty_download_state(failures: list[dict]) -> dict:
 
 
 def test_overlays_name_the_download_locks():
-    overlay_4a = stage_settings("4a")["prompt_overlay"]
-    overlay_4b = stage_settings("4b")["prompt_overlay"]
+    overlay_4a = stage_settings("annotated-bibliography")["prompt_overlay"]
+    overlay_4b = stage_settings("critical-review")["prompt_overlay"]
     assert "file's modified time" in overlay_4a
     assert "abstract-only" in overlay_4a
     assert "20MB" in overlay_4a
@@ -125,7 +125,7 @@ def test_citation_year_comes_from_the_page_header_not_mtime(workspace, tmp_path)
 
 def test_abstract_only_stays_on_the_download_list(workspace):
     seq = open_sequence()
-    state = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "download-run.json"
+    state = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "download-run.json"
     state.write_text(
         json.dumps(
             _empty_download_state(
@@ -172,7 +172,7 @@ def test_abstract_only_stays_on_the_download_list(workspace):
 
 def test_reconcile_checks_disk_and_documents_not_the_zip(workspace, tmp_path):
     seq = open_sequence()
-    sequence = workspace / "Essay-writer" / ESSAY / "sequences" / "1"
+    sequence = workspace / "Essay-writer" / ESSAY / "versions" / "1"
     sequence.mkdir(parents=True, exist_ok=True)
     documents = tmp_path / "Documents"
     documents.mkdir()
@@ -250,11 +250,11 @@ def test_reconcile_checks_disk_and_documents_not_the_zip(workspace, tmp_path):
     assert "behind-the-runway.pdf" in refreshed.namelist()
     assert "only-in-zip-paper.pdf" not in refreshed.namelist()
     assert "Behind the runway" in _docx(_output(workspace) / "annotation.docx")
-    for stage in ("1", "2", "3", "4a"):
-        drafted = essay_stage(seq, stage, "draft", f"The student's sentence for stage {stage}.")
+    for stage in ("1", "2", "3", "annotated-bibliography"):
+        drafted = essay_stage(seq, stage, "preview", f"The student's sentence for stage {stage}.")
         assert drafted["ok"] is True
-        assert essay_stage(seq, stage, "confirm", **picked(drafted))["ok"] is True
-    draft = essay_stage(seq, "4b", "draft", "The read can start.")
+        assert essay_stage(seq, stage, "save", **picked(drafted))["ok"] is True
+    draft = essay_stage(seq, "critical-review", "preview", "The read can start.")
     assert draft["download_check"]["zip_only"] is False
     assert "Option C: Download leftovers first." in draft["confirm_line"]
     assert draft["download_check"]["checked"] == "disk-and-documents"

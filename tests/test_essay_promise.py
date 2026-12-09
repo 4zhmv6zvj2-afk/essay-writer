@@ -27,7 +27,7 @@ from essay_writer.paths import essay_dir
 from essay_writer.prompt_loader import render_tokens, text
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.specialists.grok_bot import STAGE5_SAVE_LINE, confirm_line, saved_next
-from essay_writer.spine import advances_without_confirm, stage_uses_confirm_card
+from essay_writer.stage_list import advances_without_confirm, stage_uses_confirm_card
 from essay_writer.stage_llm import STAGE_TITLES, brief_genre, stage_settings, stage_title
 from essay_writer.stage_run import essay_stage
 from essay_writer.student_turns import (
@@ -40,8 +40,8 @@ from essay_writer.student_turns import (
 REPO = Path(__file__).resolve().parents[1]
 BOT = REPO / "docs" / "templates" / "bot.md"
 SNAPSHOT = REPO / "tests" / "snapshots" / "prompts.json"
-CHAT = REPO / "src" / "essay_writer" / "prompts" / "front_office" / "chat.md"
-BRIEFING = REPO / "src" / "essay_writer" / "prompts" / "front_office" / "briefing.md"
+CHAT = REPO / "src" / "essay_writer" / "prompts" / "chat" / "chat.md"
+BRIEFING = REPO / "src" / "essay_writer" / "prompts" / "chat" / "briefing.md"
 READ_LIST = (
     "Read the draft and edit it yourself. Look for a fact made smoother or more "
     "important than the source, a line that says experts say or research shows with "
@@ -94,7 +94,7 @@ def _snapshot() -> dict:
 def test_the_opening_card_states_both_save_facts(case_id):
     """essay-promise-a1: The card says who saves each stage, and that the first draft is saved when written."""
     assert case_id == "essay-promise-a1"
-    card = text("front_office/chat.md", "first_turn_card")
+    card = text("chat/chat.md", "first_turn_card")
     assert card == FIRST_TURN_CARD
     assert "you decide when each stage is saved, except the first full draft" in card
     assert STAGE5_SAVE_LINE in card
@@ -118,7 +118,7 @@ def test_the_line_that_opens_stage_5_names_the_save(case_id):
     """essay-promise-a2: Opening stage 5 says the draft is saved when it is written, then shown."""
     assert case_id == "essay-promise-a2"
     opened = saved_next("5", "Write your first draft")
-    assert opened == ("Start Stage 5 — Write your first draft in this chat. " + STAGE5_SAVE_LINE)
+    assert opened == ("Start Write your first draft in this chat. " + STAGE5_SAVE_LINE)
     assert "Confirm" not in opened
     assert "checklist" not in opened.casefold()
     assert stage_uses_confirm_card("5") is False
@@ -130,19 +130,19 @@ def test_the_line_that_opens_stage_5_names_the_save(case_id):
 def test_three_opening_choices_are_pinned_student_lines(case_id):
     """essay-promise-a3: New, continue, and roll forward each have one short student line."""
     assert case_id == "essay-promise-a3"
-    assert text("front_office/chat.md", "opening_new") == OPENING_NEW == "Start a new essay."
+    assert text("chat/chat.md", "opening_new") == OPENING_NEW == "Start a new essay."
     assert (
-        text("front_office/chat.md", "opening_continue")
+        text("chat/chat.md", "opening_continue")
         == OPENING_CONTINUE
         == "Continue a sequence you name."
     )
     assert (
-        text("front_office/chat.md", "opening_roll")
+        text("chat/chat.md", "opening_roll")
         == OPENING_ROLL
         == "Copy an earlier sequence into a new one."
     )
     spoken = f"{OPENING_NEW} {OPENING_CONTINUE} {OPENING_ROLL}"
-    assert "essay.sequence.new" not in spoken
+    assert "essay.version.new" not in spoken
     assert spoken.count(".") == 3
     rendered = render_tokens("{{chat:opening_new}} {{chat:opening_continue}} {{chat:opening_roll}}")
     assert rendered == spoken
@@ -153,8 +153,8 @@ def test_three_opening_choices_are_pinned_student_lines(case_id):
     assert OPENING_NEW in bot
     assert OPENING_CONTINUE in bot
     assert OPENING_ROLL in bot
-    host = text("front_office/chat.md", "opening_choice")
-    assert "essay.sequence.new" in host
+    host = text("chat/chat.md", "opening_choice")
+    assert "essay.version.new" in host
     assert "A is a new essay" in host
 
 
@@ -162,14 +162,14 @@ def test_three_opening_choices_are_pinned_student_lines(case_id):
 def test_the_stage_6_read_list_changes_one_phrase(case_id):
     """essay-promise-a4: The stage 6 read list changes one phrase and keeps every other line."""
     assert case_id == "essay-promise-a4"
-    read_list = text("front_office/chat.md", "stage6_read_list")
+    read_list = text("chat/chat.md", "stage6_read_list")
     assert read_list == READ_LIST
     assert "use *is* instead of *serves as*" in read_list
     assert OLD_PHRASE not in read_list
     assert read_list.count("\n") == 0
     chat = CHAT.read_text(encoding="utf-8")
     assert chat.count("use *is* instead of *serves as*") == 1
-    reviewer = (REPO / "src" / "essay_writer" / "prompts" / "review" / "eqr.md").read_text(
+    reviewer = (REPO / "src" / "essay_writer" / "prompts" / "reviewer" / "review.md").read_text(
         encoding="utf-8"
     )
     assert "serves as where the sentence means is" in reviewer
@@ -205,7 +205,7 @@ def test_an_unset_genre_uses_the_neutral_titles(case_id, workspace):
     assert stage_title("3", brief_genre(both)) == NEUTRAL_THREE
 
     ignored = _plant("PRM2103AA", SILENT)
-    essay_stage(ignored, "1", "draft", formatAnswer="novel")
+    essay_stage(ignored, "1", "preview", formatAnswer="novel")
     assert read_assignment(ignored)["format"] is None
     assert stage_title("2", brief_genre(ignored)) == NEUTRAL_TWO
     assert stage_title("3", brief_genre(ignored)) == NEUTRAL_THREE
@@ -237,14 +237,14 @@ def test_a_named_genre_keeps_its_single_label(case_id, workspace):
         ("PRM3203AA", "reflective diary", "diary", "Establish the entries", "Write a diary plan"),
     ):
         seq = _plant(module, SILENT.replace("PRM1001AA", module))
-        essay_stage(seq, "1", "draft", formatAnswer=answer)
+        essay_stage(seq, "1", "preview", formatAnswer=answer)
         assert read_assignment(seq)["format"] == answer
         assert brief_genre(seq) == genre
         assert stage_title("2", brief_genre(seq)) == second
         assert stage_title("3", brief_genre(seq)) == third
 
     won = _plant("PRM3301AA", "Assessment: Individual report\nStudents meet on Tuesdays.\n")
-    essay_stage(won, "1", "draft", formatAnswer="essay")
+    essay_stage(won, "1", "preview", formatAnswer="essay")
     assert read_assignment(won)["format"] == "report"
     assert brief_genre(won) == "report"
     assert stage_title("2", brief_genre(won)) == "Establish purpose and scope"
@@ -263,7 +263,7 @@ def test_stage_10_is_finish_the_word_file(case_id):
     rules = _snapshot()["stage_rules"]
     for genre in ("none", "essay", "report", "diary"):
         body = stage_settings("10", None if genre == "none" else genre)["rules"]
-        assert body.startswith(f"Rules for stage 10 — {STAGE_TEN}.")
+        assert body.startswith(f"Rules for {STAGE_TEN}.")
         assert rules[f"10:{genre}"] == body
         assert OLD_STAGE_TEN not in body
     roots = (REPO / "src", REPO / "docs", REPO / "tools", REPO / "tests")
@@ -289,7 +289,7 @@ def test_stored_answers_cues_and_gap_lines_still_hold(case_id, workspace):
     brief.write_text(SILENT, encoding="utf-8")
     before = brief.read_bytes()
     seq = open_sequence("PRM4101AA")
-    reply = essay_stage(seq, "1", "draft", formatAnswer="report", questionAnswer=QUESTION)
+    reply = essay_stage(seq, "1", "preview", formatAnswer="report", questionAnswer=QUESTION)
     assert reply["ok"] is True, reply
     assert reply.get("refused") != "guidance-only"
     seen = read_assignment(seq)
@@ -330,7 +330,7 @@ def test_parent_answer_cases_are_still_seated(case_id, workspace):
     seq = _plant("PRM5101AA", SILENT)
     folder = essay_dir("PRM5101AA")
     before = (folder / "brief.md").read_bytes()
-    reply = essay_stage(seq, "1", "draft", formatAnswer="essay", questionAnswer=QUESTION)
+    reply = essay_stage(seq, "1", "preview", formatAnswer="essay", questionAnswer=QUESTION)
     assert reply.get("refused") != "guidance-only"
     assert read_assignment(seq)["format"] == "essay"
     assert read_assignment(seq)["question"] == QUESTION
@@ -342,7 +342,7 @@ def test_parent_answer_cases_are_still_seated(case_id, workspace):
 def test_a_partial_update_does_not_leave_the_copies_apart(case_id, workspace):
     """essay-promise-d1: The card, the stage 10 title, the brief, and the stage 5 save stay in step."""
     assert case_id == "essay-promise-d1"
-    card = text("front_office/chat.md", "first_turn_card")
+    card = text("chat/chat.md", "first_turn_card")
     bot = BOT.read_text(encoding="utf-8")
     snapshot = _snapshot()
     assert card in bot

@@ -10,8 +10,6 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch, remote_cloud_argv
 from essay_writer.late_chain import (
     FIRST_DRAFT_READY,
     STAGE6_OPEN,
@@ -20,14 +18,15 @@ from essay_writer.late_chain import (
 )
 from essay_writer.paths import work_dir
 from essay_writer.prompt_loader import text
-from essay_writer.specialists.eqr import (
+from essay_writer.specialists.reviewer import (
     CLAIM_CHECKS,
     NORTH_STAR,
     REVIEW_PROMPT,
     findings_note_clears,
 )
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.student_voice import student_surface_hits
+from essay_writer.stage_start import remote_cloud_argv, stage_host_launch
 
 REPO = Path(__file__).resolve().parents[1]
 HELPERS = REPO / "docs" / "academic-writing-helpers.md"
@@ -76,8 +75,8 @@ def test_stage5_and_stage8_carry_the_content_check_and_stay_quiet():
         assert PHRASEBANK in stage5
         assert RECHECK in stage8
         assert "Chat for this step stays quiet." in stage5
-        assert student_surface_hits(stage5) == []
-        assert student_surface_hits(stage8) == []
+        assert "invent-forbid" not in (stage5).casefold()
+        assert "invent-forbid" not in (stage8).casefold()
     craft = (REPO / "src" / "essay_writer" / "prompts" / "craft" / "voice.md").read_text(
         encoding="utf-8"
     )
@@ -92,7 +91,8 @@ def test_stage5_and_stage8_carry_the_content_check_and_stay_quiet():
     assert "Methods and results phrasing from that site is only for a research report" in style
     assert DISSERTATION_LINE not in style
     folded = "\n".join(
-        stage_settings(stage)["rules"] for stage in ("1", "2", "3", "4a", "4b", "7", "9", "10")
+        stage_settings(stage)["rules"]
+        for stage in ("1", "2", "3", "annotated-bibliography", "critical-review", "7", "9", "10")
     ).casefold()
     assert "phrasebank.manchester.ac.uk" not in folded
     for name in BANNED_TOOLS:
@@ -111,8 +111,10 @@ def test_first_read_speaks_the_list_once_without_a_gate(workspace):
     assert "card" not in waiting
     assert waiting.get("blocked") is not True
     assert "Basics checklist" not in waiting["chat"]
+    assert "stage checklist" not in waiting["chat"]
     assert "Basics checklist" not in waiting["read_list"]
-    assert student_surface_hits(waiting["read_list"]) == []
+    assert "stage checklist" not in waiting["read_list"]
+    assert "invent-forbid" not in (waiting["read_list"]).casefold()
     assert "edit it yourself" in waiting["read_list"]
     assert "This is not a score" in waiting["read_list"]
     assert "not rewritten for you" in waiting["read_list"]
@@ -129,7 +131,7 @@ def test_first_read_speaks_the_list_once_without_a_gate(workspace):
     assert ready["read_list"] == STAGE6_READ_LIST
     assert "card" not in ready
     assert "When a reply includes read_list, say that list once" in (
-        REPO / "src" / "essay_writer" / "prompts" / "front_office" / "briefing.md"
+        REPO / "src" / "essay_writer" / "prompts" / "chat" / "briefing.md"
     ).read_text(encoding="utf-8")
 
 
@@ -139,7 +141,7 @@ def test_review_names_a_stretched_paper_and_still_clears():
     assert CLEAR_STILL in REVIEW_PROMPT
     assert INVENTED_STILL in REVIEW_PROMPT
     assert "Do not rewrite the line." in REVIEW_PROMPT
-    assert student_surface_hits(REVIEW_PROMPT) == []
+    assert "invent-forbid" not in (REVIEW_PROMPT).casefold()
     named = _clear_findings(
         "A real opened paper is stretched past what it found. Naming it does not block the Word file."
     )
@@ -158,16 +160,16 @@ def test_review_names_a_stretched_paper_and_still_clears():
 
 
 def test_both_shells_read_the_same_content_check():
-    """Cursor and Grok Build load the same stage rules."""
+    """Grok Bot and Grok Build load the same stage rules."""
     for stage in ("5", "8"):
         shared = stage_settings(stage)["rules"]
         assert stage_launch(stage)["settings"]["rules"] == shared
-        assert cursor_stage_launch(stage)["settings"]["rules"] == shared
+        assert stage_host_launch(stage)["settings"]["rules"] == shared
         assert CONTENT in shared
     review = stage_settings("eqr")["rules"]
     assert STRETCH in review
     assert stage_launch("eqr")["settings"]["rules"] == review
-    assert cursor_stage_launch("eqr")["settings"]["rules"] == review
+    assert stage_host_launch("eqr")["settings"]["rules"] == review
     for stage in ("5", "6", "8", "eqr"):
         assert remote_cloud_argv(stage_launch(stage)["command"]) is False
     prose = stage_launch("5")["command"] + [

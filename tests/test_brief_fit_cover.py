@@ -25,7 +25,7 @@ def _plant(workspace: Path, text: str) -> None:
     (folder / "brief.md").write_text(text, encoding="utf-8")
 
 
-def test_ac1_the_named_cover_field_is_a_registration_number():
+def test_the_named_cover_field_is_a_registration_number():
     """AC1. Candidate, enrolment, and matriculation numbers are the registration field."""
     for ask in (
         "Title page: candidate number and word count.",
@@ -42,7 +42,7 @@ def test_ac1_the_named_cover_field_is_a_registration_number():
     assert "registration" not in silent["fields"]
 
 
-def test_ac2_a_negated_ask_is_not_an_ask():
+def test_a_negated_ask_is_not_an_ask():
     """AC2. "Do not include your candidate number" stays no field."""
     spec = title_page_spec("Do not include your candidate number on the title page.")
     assert spec["registration"] is False

@@ -7,15 +7,15 @@ import pytest
 from helpers import open_sequence, picked, plant_gathered_source
 
 from essay_writer.late_chain import STAGE6_OPEN, finish_stage_reply
-from essay_writer.paths import work_dir
-from essay_writer.server import HANDLERS
-from essay_writer.shells import cursor_shell, front_office, mount_handler
-from essay_writer.spine import advances_without_confirm
-from essay_writer.stage_next import (
+from essay_writer.next_step import (
     mid_run_wait_next,
     rewrite_essay_stage_next,
     write_draft_stage_next,
 )
+from essay_writer.paths import work_dir
+from essay_writer.server import HANDLERS
+from essay_writer.shells import front_office, mount_handler
+from essay_writer.stage_list import advances_without_confirm
 from essay_writer.stage_run import essay_stage
 from essay_writer.student_voice import speak
 
@@ -23,15 +23,14 @@ REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "src" / "essay_writer"
 LAYERS = (
     "stage_state.py",
-    "stage_note.py",
+    "stage_notes.py",
 )
 OWN_SENTENCE = {
-    "dig.py": "This source card is not on disk yet. Choose Confirm to keep this step.",
-    "shelf.py": "Say yes to keep this step. That stores this copy on this computer.",
+    "search.py": "This source card is not on disk yet. Choose Confirm to keep this step.",
+    "copy.py": "Say yes to keep this step. That stores this copy on this computer.",
     "setup.py": "Nothing has been written. Say yes to create these folders.",
     "intake.py": (
-        "These loose files will move into unassigned/. "
-        "READMEs stay. Nothing moves until you say yes."
+        "These loose files will move into loose/. READMEs stay. Nothing moves until you say yes."
     ),
     "review.py": "The review opened the saved Word file.",
     "projects.py": "Archiving this module hides every sequence. Say yes to continue.",
@@ -94,16 +93,16 @@ def _save_through(seq: str, stop: str) -> None:
 
     for stage in STAGE_ORDER:
         look = f"Saved from the brief. This sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["stored"] is True, draft
             if stage == stop:
                 return
             continue
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, saved
         if stage == stop:
             return
@@ -116,7 +115,7 @@ def _save_through(seq: str, stop: str) -> None:
 def test_one_module_stores_the_stage_sentence(case_id: str, workspace) -> None:
     """AC-ew-stage-next-1: After any essay.stage reply, the next sentence comes only from one writer."""
     del case_id, workspace
-    tree = ast.parse((PACKAGE / "stage_next.py").read_text(encoding="utf-8"))
+    tree = ast.parse((PACKAGE / "next_step.py").read_text(encoding="utf-8"))
     owners = {
         node.name
         for node in tree.body
@@ -124,13 +123,13 @@ def test_one_module_stores_the_stage_sentence(case_id: str, workspace) -> None:
     }
     assert owners == {"write_stage_next"}
     seq = open_sequence()
-    draft = essay_stage(seq, "1", "draft", STAGE_ONE)
+    draft = essay_stage(seq, "1", "preview", STAGE_ONE)
     assert isinstance(draft.get("next"), str)
-    assert draft["next"].startswith("Open the Confirm card to save Stage 1")
-    saved = essay_stage(seq, "1", "confirm", STAGE_ONE, **picked(draft))
+    assert draft["next"].startswith("Open the Confirm card to save Analyse the task")
+    saved = essay_stage(seq, "1", "save", STAGE_ONE, **picked(draft))
     assert saved["stored"] is True, saved
     assert isinstance(saved.get("next"), str)
-    assert "Stage 2" in str(saved["next"])
+    assert "Establish purpose and scope" in str(saved["next"])
 
 
 @pytest.mark.parametrize(
@@ -144,7 +143,7 @@ def test_stage_paths_leave_the_sentence_to_that_module(case_id: str) -> None:
     assert _next_stores(finish) == []
     for name in ("stage_run.py",):
         assert _next_stores(ast.parse((PACKAGE / name).read_text(encoding="utf-8"))) == [], name
-    from essay_writer.stage_next import ANSWER_NEXT, answer_next
+    from essay_writer.next_step import ANSWER_NEXT, answer_next
 
     assert answer_next("stored", None) == ANSWER_NEXT
 
@@ -158,8 +157,8 @@ def test_upload_ask_wait_and_card_lines_stay(case_id: str, workspace) -> None:
     del case_id, workspace
     uploaded = {
         "ok": True,
-        "stage": "4a",
-        "next": "Open the Confirm card to save Stage 4a — Sources.",
+        "stage": "annotated-bibliography",
+        "next": "Open the Confirm card to save Stage annotated bibliography — Sources.",
         "download_check": {"matched": [{"name": "notes.txt"}]},
     }
     rewrite_essay_stage_next(uploaded, mid_started=True)
@@ -170,7 +169,7 @@ def test_upload_ask_wait_and_card_lines_stay(case_id: str, workspace) -> None:
         "ok": True,
         "stage": "7",
         "card": {"kind": "confirm", "digest": DIGEST},
-        "cardDigest": DIGEST,
+        "previewFingerprint": DIGEST,
         "next": (
             "Please answer these questions in this chat. 1. Is the claim fair? "
             "Then open the Confirm card to save Stage 7 — Analysis."
@@ -191,11 +190,11 @@ def test_upload_ask_wait_and_card_lines_stay(case_id: str, workspace) -> None:
 
     stripped = {
         "ok": True,
-        "stage": "4b",
-        "next": "Don't click the Stage 4b Confirm card while this step is still running.",
+        "stage": "critical-review",
+        "next": "Don't click the Stage critical review Confirm card while this step is still running.",
     }
     rewrite_essay_stage_next(stripped, mid_started=True)
-    assert stripped["next"] == mid_run_wait_next("4b")
+    assert stripped["next"] == mid_run_wait_next("critical-review")
     assert "confirm" not in str(stripped["next"]).lower()
 
     seq = open_sequence()
@@ -210,8 +209,8 @@ def test_upload_ask_wait_and_card_lines_stay(case_id: str, workspace) -> None:
     assert "Is the claim fair?" in str(draft_body["next"])
     assert "Confirm" in str(draft_body["next"])
 
-    live = essay_stage(seq, "1", "draft", STAGE_ONE)
-    assert str(live["next"]).startswith("Open the Confirm card to save Stage 1")
+    live = essay_stage(seq, "1", "preview", STAGE_ONE)
+    assert str(live["next"]).startswith("Open the Confirm card to save Analyse the task")
 
 
 @pytest.mark.parametrize(
@@ -265,11 +264,11 @@ def test_stage_split_and_stored_final_stay(case_id: str, workspace, monkeypatch)
     finish = _function(PACKAGE / "late_chain.py", "finish_stage_reply")
     called = {node.id for node in ast.walk(finish) if isinstance(node, ast.Name)}
     assert "write_docx" not in called
-    monkeypatch.setattr("essay_writer.cursor_office.start_stage_mid", _idle)
-    monkeypatch.setattr("essay_writer.cursor_office.start_4a_research", _idle)
+    monkeypatch.setattr("essay_writer.stage_start.start_stage_mid", _idle)
+    monkeypatch.setattr("essay_writer.stage_start.start_4a_research", _idle)
     seq = open_sequence()
-    _save_through(seq, "4b")
-    draft = essay_stage(seq, "5", "draft", "The first draft can start.")
+    _save_through(seq, "critical-review")
+    draft = essay_stage(seq, "5", "preview", "The first draft can start.")
     assert draft["stored"] is True, draft
     assert draft["current"] == "6"
     assert "card" not in draft
@@ -287,7 +286,6 @@ def test_stage_split_and_stored_final_stay(case_id: str, workspace, monkeypatch)
         },
         seq,
         "10",
-        armed=False,
     )
     assert stored["ok"] is True, stored
     assert kept.read_bytes() == before
@@ -301,7 +299,6 @@ def test_stage_split_and_stored_final_stay(case_id: str, workspace, monkeypatch)
         },
         seq,
         "10",
-        armed=False,
     )
     assert missing["ok"] is False
     assert "missing" in str(missing["next"]).lower()
@@ -313,18 +310,15 @@ def test_stage_split_and_stored_final_stay(case_id: str, workspace, monkeypatch)
     [pytest.param("AC-ew-stage-next-7", id="AC-ew-stage-next-7")],
 )
 def test_both_hosts_share_one_stage_reply(case_id: str, workspace) -> None:
-    """AC-ew-stage-next-7: Cursor and Grok Build both read the same reply dict and show the same next sentence for the same essay.stage result. Build covered."""
+    """AC-ew-stage-next-7: Grok Bot and Grok Build both read the same reply dict and show the same next sentence for the same essay.stage result."""
     del case_id, workspace
-    cursor_handlers = cursor_shell()["handlers"]
     office_handlers = front_office()["handlers"]
-    assert cursor_handlers is office_handlers
-    assert (
-        cursor_handlers["essay.stage"] is office_handlers["essay.stage"] is HANDLERS["essay.stage"]
-    )
-    writer = (PACKAGE / "stage_next.py").read_text(encoding="utf-8")
-    for token in ("SHELL_CURSOR", "SHELL_GROK", "spawn_agent", "spawn_grok"):
+    assert office_handlers is HANDLERS
+    assert office_handlers["essay.stage"] is HANDLERS["essay.stage"]
+    writer = (PACKAGE / "next_step.py").read_text(encoding="utf-8")
+    for token in ("_".join(("SHELL", "CURSOR")), "SHELL_GROK", "spawn_agent", "spawn_grok"):
         assert token not in writer
-    for name in ("cursor_office.py", "build_office.py"):
+    for name in ("stage_start.py", "stage_command.py"):
         assert "stage_next" not in (PACKAGE / name).read_text(encoding="utf-8")
     first = open_sequence()
     second = open_sequence()
@@ -332,14 +326,14 @@ def test_both_hosts_share_one_stage_reply(case_id: str, workspace) -> None:
     left = mounted(
         essay_id=first,
         stage="1",
-        confirmPhase="draft",
+        step="preview",
         look=STAGE_ONE,
     )
     right = mounted(
         essay_id=second,
         stage="1",
-        confirmPhase="draft",
+        step="preview",
         look=STAGE_ONE,
     )
     assert left["next"] == right["next"]
-    assert str(left["next"]).startswith("Open the Confirm card to save Stage 1")
+    assert str(left["next"]).startswith("Open the Confirm card to save Analyse the task")

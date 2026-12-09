@@ -3,7 +3,7 @@
 import json
 
 from essay_writer.first_run import (
-    attach_custom_mcp,
+    attach_build_mcp,
     first_run_prompt,
     install_uploaded_copy,
     package_root,
@@ -12,12 +12,12 @@ from essay_writer.first_run import (
 )
 from essay_writer.first_run_cli import _parse
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.setup import CURSOR_SETUP_PROMPT, SETUP_PROMPT
+from essay_writer.setup import SETUP_PROMPT
 
 FIRST_RUN_MAC_SPEECH = prompt_text("install/operator.md", "first_run_mac")
 
 
-def test_ac1_default_install_attach_includes_essay_reviewer(tmp_path, monkeypatch):
+def test_default_install_attach_includes_essay_reviewer(tmp_path, monkeypatch):
     """AC1. Plain first_run attach merges essay-writer and essay-reviewer."""
     assert _parse([])["reviewer"] is True
     assert _parse(["--no-reviewer"])["reviewer"] is False
@@ -30,12 +30,13 @@ def test_ac1_default_install_attach_includes_essay_reviewer(tmp_path, monkeypatc
         enabled.append(name)
         return {"identifier": name, "enabled": True}
 
-    result = attach_custom_mcp(project, enable=enable, include_user=False)
+    result = attach_build_mcp(project, enable=enable, include_user=False)
     assert result["ok"] is True
     assert result["servers"] == ["essay-writer", "essay-reviewer"]
     assert enabled == ["essay-writer", "essay-reviewer"]
-    config = json.loads((project / ".cursor" / "mcp.json").read_text(encoding="utf-8"))
-    assert "essay-reviewer" in config["mcpServers"]
+    assert not (project / ".cursor" / "mcp.json").exists()
+    config = (project / ".grok" / "config.toml").read_text(encoding="utf-8")
+    assert "[mcp_servers.essay-reviewer]" in config
 
     calls: list = []
 
@@ -57,13 +58,13 @@ def test_ac1_default_install_attach_includes_essay_reviewer(tmp_path, monkeypatc
         enable=enable,
         include_user=False,
         path_exposer=lambda: None,
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert installed["ok"] is True
     assert installed["mcp"]["servers"] == ["essay-writer", "essay-reviewer"]
 
 
-def test_ac2_first_run_documents_mac_four_way_ask():
+def test_first_run_documents_mac_four_way_ask():
     """AC2. FIRST-RUN documents confirm, other path, later, and decline."""
     text = first_run_prompt()
     assert "Documents/Essay Bot" in text
@@ -72,7 +73,6 @@ def test_ac2_first_run_documents_mac_four_way_ask():
     assert "ESSAY_WRITER_MAC_DIR" in text
     assert "chat-only" in text.casefold() or "chat-only" in text
     assert FIRST_RUN_MAC_SPEECH in SETUP_PROMPT
-    assert FIRST_RUN_MAC_SPEECH in CURSOR_SETUP_PROMPT
 
 
 def test_ac3_readme_points_setup_at_first_run():

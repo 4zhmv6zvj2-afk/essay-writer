@@ -1,6 +1,14 @@
 """First draft is authored from 4b markdowns. One markdown per paper."""
 
-from helpers import TOPIC, card_digest_for, open_sequence, pack, source, write_upload
+from helpers import (
+    TOPIC,
+    card_digest_for,
+    mark_stage7_edited,
+    marker_pack,
+    marker_source,
+    open_sequence,
+    write_upload,
+)
 
 from essay_writer.draft_from_review import author_from_reviews
 from essay_writer.research import essay_research_summary
@@ -26,7 +34,7 @@ def _review(markdown: str, paper_id: str = "src-1") -> dict:
 
 
 def _with_reviews(markdown: str = COVERS, **extra):
-    body = pack()
+    body = marker_pack()
     body["critical_reviews"] = [_review(markdown)]
     body.update(extra)
     return body
@@ -35,10 +43,14 @@ def _with_reviews(markdown: str = COVERS, **extra):
 def _confirmed(workspace):
     write_upload(workspace)
     seq = open_sequence()
-    draft = essay_research_summary(seq, TOPIC, "draft", [source()])
+    draft = essay_research_summary(seq, TOPIC, "preview", [marker_source()])
     assert draft["ok"] is True
     confirmed = essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [marker_source()],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert confirmed["stored"] is True
     return seq
@@ -116,29 +128,29 @@ def test_a_quote_in_neither_text_is_invent_forbid():
     )
     assert result["ok"] is False
     assert result["wrote"] is False
-    assert result["issues"][0]["code"] == "invent-forbid"
+    assert result["issues"][0]["code"] == "not-in-sources"
 
 
 def test_validate_accepts_a_draft_from_the_markdown_and_still_requires_confirm(workspace):
     seq = _confirmed(workspace)
     body = _with_reviews()
-    bare = pack()
-    untouched = essay_pack_validate(seq, bare, "draft")
+    bare = marker_pack()
+    untouched = essay_pack_validate(seq, bare, "preview")
     assert untouched["passed"] is True
 
-    draft = essay_pack_validate(seq, body, "draft")
+    draft = essay_pack_validate(seq, body, "preview")
     assert draft["ok"] is True
     assert draft["passed"] is True
     assert draft["stored"] is False
     assert draft["wrote"] is False
 
     changed = _with_reviews(COVERS + "One more limit.\n")
-    jumped = essay_pack_validate(seq, changed, "confirm")
+    jumped = essay_pack_validate(seq, changed, "save")
     assert jumped["ok"] is False
-    assert jumped["refused"] == "confirm"
+    assert jumped["refused"] == "preview"
     assert jumped["stored"] is False
 
-    recorded = essay_pack_validate(seq, body, "confirm")
+    recorded = essay_pack_validate(seq, body, "save")
     assert recorded["stored"] is True
     assert recorded["recorded_pass"] is True
     assert recorded["wrote"] is False
@@ -146,9 +158,9 @@ def test_validate_accepts_a_draft_from_the_markdown_and_still_requires_confirm(w
 
 def test_author_from_without_markdowns_is_refused(workspace):
     seq = _confirmed(workspace)
-    body = pack()
+    body = marker_pack()
     body["author_from"] = "critical-review"
-    refused = essay_pack_validate(seq, body, "draft")
+    refused = essay_pack_validate(seq, body, "preview")
     assert refused["ok"] is False
     assert refused["refused"] == "critical-review"
     assert refused["wrote"] is False
@@ -157,25 +169,25 @@ def test_author_from_without_markdowns_is_refused(workspace):
 
 def test_validate_refuses_two_markdowns_and_an_uncovered_quote(workspace):
     seq = _confirmed(workspace)
-    doubled = pack()
+    doubled = marker_pack()
     doubled["critical_reviews"] = [_review(COVERS), _review(COVERS + "Again.\n")]
-    refused = essay_pack_validate(seq, doubled, "draft")
+    refused = essay_pack_validate(seq, doubled, "preview")
     assert refused["ok"] is False
     assert refused["refused"] == "critical-review"
     assert refused["stored"] is False
     assert refused["wrote"] is False
 
     uncovered = _with_reviews(GAP_MD)
-    blocked = essay_pack_validate(seq, uncovered, "draft")
+    blocked = essay_pack_validate(seq, uncovered, "preview")
     assert blocked["refused"] == "critical-review"
     assert blocked["wrote"] is False
 
-    invented = pack()
-    invented["sources"] = [source()]
+    invented = marker_pack()
+    invented["sources"] = [marker_source()]
     invented["sources"][0]["quote"] = "This sentence was never gathered."
     invented["critical_reviews"] = [_review(COVERS)]
-    fake = essay_pack_validate(seq, invented, "draft")
-    assert fake["refused"] == "invent-forbid"
+    fake = essay_pack_validate(seq, invented, "preview")
+    assert fake["refused"] == "not-in-sources"
     assert fake["wrote"] is False
     assert fake["stored"] is False
 
@@ -184,9 +196,10 @@ def test_reopen_is_allowed_only_for_a_gap_and_word_is_not_written(workspace):
     seq = _confirmed(workspace)
     body = _with_reviews(GAP_MD)
     body["reopen"] = [{"paper_id": "src-1", "gap": GAP, "passage": PASSAGE}]
-    draft = essay_pack_validate(seq, body, "draft")
+    draft = essay_pack_validate(seq, body, "preview")
     assert draft["passed"] is True
     assert draft["wrote"] is False
-    preview = essay_pack_render_word(seq, body, "draft")
+    mark_stage7_edited(seq)
+    preview = essay_pack_render_word(seq, body, "preview", stage="7")
     assert preview["wrote"] is False
     assert preview["ok"] is True

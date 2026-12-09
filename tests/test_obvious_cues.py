@@ -29,14 +29,14 @@ from essay_writer.assignment_gate import (
     percentage_weights_only,
     read_assignment,
 )
-from essay_writer.build_office import assignment_requirements as build_record
-from essay_writer.cursor_office import assignment_requirements as cursor_record
 from essay_writer.paths import essay_dir
 from essay_writer.specialists import grok_bot
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.specialists.writer import document_word_band
+from essay_writer.stage_command import assignment_requirements as build_record
 from essay_writer.stage_llm import brief_genre, stage_title
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import assignment_requirements as cursor_record
 from essay_writer.textutil import word_band_from_brief_text
 
 EVALUATE = (
@@ -379,7 +379,7 @@ def test_essay_cues_b1_brief_files_are_not_rewritten(case_id, workspace):
     seq = open_sequence("CUE6001AA")
     assert read_assignment(seq)["format"] == "report"
     assert read_assignment(seq)["question"] == EVALUATE
-    reply = essay_stage(seq, "1", "draft", "The corridor is the case here.")
+    reply = essay_stage(seq, "1", "preview", "The corridor is the case here.")
     assert reply["ok"] is True, reply
     for name, value in before.items():
         assert (folder / name).read_bytes() == value, name
@@ -405,7 +405,7 @@ def test_essay_cues_b2_the_chat_may_ask_and_stores_no_answer(case_id, workspace)
     folder = essay_dir("CUE7001AA")
     ask = "Which format does the brief want: an essay or a report?"
     lines = list(basics_pass_lines(seq))
-    reply = essay_stage(seq, "1", "draft", "\n".join(lines) + "\n" + ask)
+    reply = essay_stage(seq, "1", "preview", "\n".join(lines) + "\n" + ask)
     assert reply["ok"] is True, reply
     assert reply["stored"] is False
     spoken = "\n".join(str(value) for value in reply.values() if isinstance(value, str))
@@ -445,7 +445,7 @@ def test_essay_cues_b3_an_unset_brief_keeps_the_neutral_title(case_id, workspace
 
 @pytest.mark.parametrize("case_id", [pytest.param("essay-cues-b4", id="essay-cues-b4")])
 def test_essay_cues_b4_one_reader_serves_every_seat(case_id, workspace):
-    """b4: Cursor and Grok Build read the same record. The gate does not import mark fit."""
+    """b4: Grok Bot and Grok Build read the same record. The gate does not import mark fit."""
     assert case_id == "essay-cues-b4"
     seq = _plant("CUE9001AA", WALK)
     shared = assignment_requirements(seq)
@@ -471,7 +471,7 @@ def test_essay_cues_b4_one_reader_serves_every_seat(case_id, workspace):
         "Evaluate how a rival sentence could be taken.\n",
     )
     assert read_assignment(labelled)["question"] == "How do chokepoints constrain the corridor?"
-    from essay_writer.mark_fit import specialist_lookup_query
+    from essay_writer.mark_scheme_fit import specialist_lookup_query
 
     query = specialist_lookup_query(labelled, ["industry source"])
     assert "How do chokepoints constrain the corridor?" in query
@@ -574,7 +574,7 @@ def test_essay_cues_d1_a_failed_update_does_not_guess_into_a_file(case_id, works
     showing = grok_bot.read_basics_opening
     monkeypatch.setattr(grok_bot, "read_basics_opening", unavailable)
     with pytest.raises(OSError, match="spoken lines are unavailable"):
-        essay_stage(seq, "1", "draft", "The corridor is the case here.")
+        essay_stage(seq, "1", "preview", "The corridor is the case here.")
     monkeypatch.setattr(grok_bot, "read_basics_opening", showing)
 
     assert brief.read_bytes() == before
@@ -608,7 +608,7 @@ def test_essay_cues_d1_a_failed_update_does_not_guess_into_a_file(case_id, works
 
     monkeypatch.setattr(stage_state, "_atomic", tearing)
     with pytest.raises(RuntimeError, match="torn before pointer"):
-        essay_stage(torn, "1", "draft", "The corridor is the case here.")
+        essay_stage(torn, "1", "preview", "The corridor is the case here.")
     monkeypatch.setattr(stage_state, "_atomic", real)
 
     assert other_brief.read_bytes() == other_before

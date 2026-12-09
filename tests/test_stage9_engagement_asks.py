@@ -6,7 +6,7 @@ AC3: diary headings already parsed from the diary brief.
 AC4: opened Word without a literal top-band string still passes assignment_gate when
      the gate record already carries highest_band (submit_pass path).
 An ask the documents did not record is not added.
-Cursor and Grok Build use the same opened_word_gate.
+Grok Bot and Grok Build use the same opened_word_gate.
 """
 
 import inspect
@@ -15,13 +15,13 @@ from docx import Document
 from helpers import open_sequence
 
 from essay_writer.assignment_gate import assignment_gate, read_assignment
-from essay_writer.build_office import opened_word_gate as build_gate
-from essay_writer.cursor_office import opened_word_gate as cursor_gate
 from essay_writer.diary import named_entries, title_page_spec
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.review import essay_review
-from essay_writer.specialists.eqr import REVIEW_PROMPT, opened_word_gate
+from essay_writer.specialists.reviewer import REVIEW_PROMPT, opened_word_gate
 from essay_writer.specialists.writer import document_word_band
+from essay_writer.stage_command import opened_word_gate as build_gate
+from essay_writer.stage_start import opened_word_gate as cursor_gate
 from essay_writer.state import load_state
 from essay_writer.textutil import count_words
 
@@ -76,7 +76,7 @@ def _inside_band(sentence: str, target: int) -> str:
     return sentence + " " + " ".join(["flows"] * extra)
 
 
-def test_ac1_stage9_refuses_missed_word_band(workspace):
+def test_stage9_refuses_missed_word_band(workspace):
     """AC1. A parsed word band outside the opened Word refuses the stage 9 pass."""
     module = "MOD1011AA"
     _brief(
@@ -91,7 +91,7 @@ def test_ac1_stage9_refuses_missed_word_band(workspace):
     assert read_assignment(seq)["highest_band"] is None
 
     _docx(seq, [REPORT])
-    refused = essay_review(seq, "9", "PASS", "draft")
+    refused = essay_review(seq, "9", "PASS", "preview")
     assert refused["ok"] is False
     assert refused["stored"] is not True
     assert refused["refused"] == "engagement"
@@ -110,20 +110,20 @@ def test_ac1_stage9_refuses_missed_word_band(workspace):
 
     held = _inside_band(REPORT, 800)
     assert count_words(held, exclude_citations=False) == 800
-    _docx(seq, [held, "(Smith, 2020)."])
-    drafted = essay_review(seq, "9", "PASS", "draft")
+    _docx(seq, [held, "[@S1]."])
+    drafted = essay_review(seq, "9", "PASS", "preview")
     assert drafted["ok"] is True, drafted
     assert opened_word_gate(seq, held) is None
 
     essay_dir(module).joinpath("mark-scheme.md").unlink()
     assert document_word_band(seq) == {}
-    _docx(seq, [REPORT, "(Smith, 2020)."])
-    quiet = essay_review(seq, "9", "PASS", "draft")
+    _docx(seq, [REPORT, "[@S1]."])
+    quiet = essay_review(seq, "9", "PASS", "preview")
     assert quiet["ok"] is True, quiet
     assert opened_word_gate(seq, REPORT) is None
 
 
-def test_ac2_stage9_refuses_missed_cover_fields(workspace):
+def test_stage9_refuses_missed_cover_fields(workspace):
     """AC2. Cover fields parsed from the marking table refuse a pass when the Word omits them."""
     module = "MOD1004AA"
     table = """
@@ -147,7 +147,7 @@ Question: How do chokepoints constrain the corridor?
     body = REPORT
 
     _docx(seq, [body])
-    refused = essay_review(seq, "9", "PASS", "draft")
+    refused = essay_review(seq, "9", "PASS", "preview")
     assert refused["ok"] is False
     assert refused["stored"] is not True
     assert refused["refused"] == "engagement"
@@ -161,10 +161,10 @@ Question: How do chokepoints constrain the corridor?
         body,
         "Registration number: 445566",
         "Student address: 12 Quay Road",
-        "(Smith, 2020).",
+        "[@S1].",
     ]
     _docx(seq, shown)
-    drafted = essay_review(seq, "9", "PASS", "draft")
+    drafted = essay_review(seq, "9", "PASS", "preview")
     assert drafted["ok"] is True, drafted
     assert opened_word_gate(seq, _joined(shown)) is None
 
@@ -178,8 +178,8 @@ Question: How do chokepoints constrain the corridor?
         copied.unlink()
     assert read_assignment(seq)["title_page"]["fields"] == []
     assert read_assignment(seq)["title_page"]["labels"] == []
-    _docx(seq, [REPORT, "(Smith, 2020)."])
-    quiet = essay_review(seq, "9", "PASS", "draft")
+    _docx(seq, [REPORT, "[@S1]."])
+    quiet = essay_review(seq, "9", "PASS", "preview")
     assert quiet["ok"] is True, quiet
     assert opened_word_gate(seq, REPORT) is None
 
@@ -208,10 +208,10 @@ Question: How do chokepoints constrain the corridor?
         REPORT,
         "Registration number: 445566",
         "Student address: 12 Quay Road",
-        "(Smith, 2020).",
+        "[@S1].",
     ]
     _docx(seq, shown)
-    drafted = essay_review(seq, "9", "PASS", "draft")
+    drafted = essay_review(seq, "9", "PASS", "preview")
     assert drafted["ok"] is True, drafted
     assert opened_word_gate(seq, _joined(shown)) is None
     assert "70+" not in _joined(shown)
@@ -240,7 +240,7 @@ Workshop topics
     assert read_assignment(seq)["writing_type"] == "diary"
 
     _docx(seq, [DIARY_BODY])
-    refused = essay_review(seq, "9", "PASS", "draft")
+    refused = essay_review(seq, "9", "PASS", "preview")
     assert refused["ok"] is False
     assert refused["stored"] is not True
     assert refused["refused"] == "engagement"
@@ -250,7 +250,7 @@ Workshop topics
     assert "eqr" not in load_state(seq)
     assert _same_gate(seq, DIARY_BODY)["engagement"] == refused["engagement"]
 
-    stage6 = essay_review(seq, "6", "PASS", "draft")
+    stage6 = essay_review(seq, "6", "PASS", "preview")
     assert stage6["ok"] is True, stage6
     assert stage6.get("refused") != "engagement"
 
@@ -260,10 +260,10 @@ Workshop topics
         "Tide log",
         "Crane turn",
         "Gate count",
-        "(Smith, 2020).",
+        "[@S1].",
     ]
     _docx(seq, present)
-    drafted = essay_review(seq, "9", "PASS", "draft")
+    drafted = essay_review(seq, "9", "PASS", "preview")
     assert drafted["ok"] is True, drafted
     assert opened_word_gate(seq, _joined(present)) is None
 
@@ -278,7 +278,7 @@ Assignment task: Write four entries. Each entry names one decision and criticall
 """,
     )
     assert read_assignment(seq)["named_entries"] == []
-    _docx(seq, [DIARY_BODY, "(Smith, 2020)."])
-    quiet = essay_review(seq, "9", "PASS", "draft")
+    _docx(seq, [DIARY_BODY, "[@S1]."])
+    quiet = essay_review(seq, "9", "PASS", "preview")
     assert quiet["ok"] is True, quiet
     assert opened_word_gate(seq, DIARY_BODY) is None

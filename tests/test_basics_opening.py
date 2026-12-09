@@ -10,26 +10,26 @@ import pytest
 from helpers import ESSAY, open_sequence
 
 from essay_writer import assignment_gate
-from essay_writer.build_office import stage_launch
 from essay_writer.build_status import basis_for
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.paths import essay_dir
 from essay_writer.server import HANDLERS
-from essay_writer.shells import cursor_shell, front_office
+from essay_writer.shells import front_office
 from essay_writer.specialists import grok_bot
-from essay_writer.specialists.eqr import build_findings
 from essay_writer.specialists.grok_bot import (
     basics_pass_block,
     maybe_seed_basics_on_draft,
     read_basics_opening,
     remember_approved_look,
 )
+from essay_writer.specialists.reviewer import build_findings
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_run import (
     _collect_stage_misses,
     _opening_look,
     essay_stage,
     look_is_confirmable,
 )
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import _note_path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -161,7 +161,7 @@ def test_one_reader_loads_once_per_ask(case_id: str, workspace, monkeypatch) -> 
     text, seeded, opening = maybe_seed_basics_on_draft(
         seq,
         "1",
-        "draft",
+        "preview",
         "The corridor is the case.",
         minting=False,
     )
@@ -188,7 +188,7 @@ def test_one_reader_loads_once_per_ask(case_id: str, workspace, monkeypatch) -> 
         return real_open(essay_id)
 
     monkeypatch.setattr(grok_bot, "read_basics_opening", spy_open)
-    draft = essay_stage(seq, "1", "draft", "The corridor is the case.")
+    draft = essay_stage(seq, "1", "preview", "The corridor is the case.")
     assert draft["ok"] is True, draft
     assert owners == ["maybe_seed_basics_on_draft", "basics_pass_block"]
     assert loads == [QUESTION_B]
@@ -232,7 +232,7 @@ def test_draft_body_reuses_the_one_brief_read(case_id: str, workspace, monkeypat
     monkeypatch.setattr(grok_bot, "read_basics_opening", spy_open)
     monkeypatch.setattr("essay_writer.stage_run.look_is_confirmable", spy_look)
 
-    quiet = essay_stage(seq, "1", "draft", "\n".join(expected))
+    quiet = essay_stage(seq, "1", "preview", "\n".join(expected))
     assert quiet["refused"] == "guidance-only"
     assert owners == ["maybe_seed_basics_on_draft"]
     assert seen == [captured["lines"]]
@@ -241,7 +241,7 @@ def test_draft_body_reuses_the_one_brief_read(case_id: str, workspace, monkeypat
     owners.clear()
     captured.clear()
     seen.clear()
-    draft = essay_stage(seq, "1", "draft", "The corridor is the case.")
+    draft = essay_stage(seq, "1", "preview", "The corridor is the case.")
     assert draft["ok"] is True, draft
     assert draft.get("basics_seeded") is True
     assert owners.count("maybe_seed_basics_on_draft") == 1
@@ -253,11 +253,10 @@ def test_draft_body_reuses_the_one_brief_read(case_id: str, workspace, monkeypat
     assert seen == [captured["lines"]]
     assert draft["basics_pass"] == list(captured["lines"])
     assert HANDLERS["essay.stage"] is essay_stage
-    assert cursor_shell()["handlers"]["essay.stage"] is essay_stage
     assert front_office()["handlers"]["essay.stage"] is essay_stage
-    assert "basics_pass" not in (PACKAGE / "build_office.py").read_text(encoding="utf-8")
-    assert "basics_pass" not in (PACKAGE / "cursor_office.py").read_text(encoding="utf-8")
-    assert stage_launch("1")["source"] == cursor_stage_launch("1")["source"]
+    assert "basics_pass" not in (PACKAGE / "stage_command.py").read_text(encoding="utf-8")
+    assert "basics_pass" not in (PACKAGE / "stage_start.py").read_text(encoding="utf-8")
+    assert stage_launch("1")["source"] == stage_host_launch("1")["source"]
 
 
 @pytest.mark.parametrize(
@@ -288,7 +287,7 @@ def test_miss_collector_refuses_once_on_its_own_ask(case_id: str, workspace, mon
     pointer = {"current": "1"}
 
     file_only = "annotation.docx"
-    file_body, _gate = _collect_stage_misses(seq, "1", "draft", file_only, pointer, minting=False)
+    file_body, _gate = _collect_stage_misses(seq, "1", "preview", file_only, pointer, minting=False)
     assert file_body is not None
     assert refused_notes == [file_only]
     assert refused_notes[0] is file_only
@@ -297,7 +296,7 @@ def test_miss_collector_refuses_once_on_its_own_ask(case_id: str, workspace, mon
 
     refused_notes.clear()
     plain = "The corridor needs a longer plan."
-    plain_body, _gate = _collect_stage_misses(seq, "1", "draft", plain, pointer, minting=False)
+    plain_body, _gate = _collect_stage_misses(seq, "1", "preview", plain, pointer, minting=False)
     assert plain_body is not None
     assert refused_notes == [plain]
     assert refused_notes[0] is plain
@@ -306,22 +305,23 @@ def test_miss_collector_refuses_once_on_its_own_ask(case_id: str, workspace, mon
     refused_notes.clear()
     wording = "The smoke is not part of the plan."
     stage_three, _gate = _collect_stage_misses(
-        seq, "3", "draft", wording, {"current": "3"}, minting=False
+        seq, "3", "preview", wording, {"current": "3"}, minting=False
     )
     assert stage_three is not None
     assert refused_notes == [wording]
     misses = stage_three.get("misses")
     assert isinstance(misses, list)
     reasons = [str(item.get("reason")) for item in misses if isinstance(item, dict)]
-    assert reasons[0].startswith("That note uses an internal label")
-    assert reasons[1].startswith("The brief names these parts")
+    assert reasons[0].startswith("The brief names these parts")
     codes = _miss_codes(stage_three)
+    assert "house-jargon" not in codes
+    assert codes == ["named-parts", "assignment-gate", "basics-pass"]
     assert codes.index("assignment-gate") < codes.index("basics-pass")
     assert codes.index("basics-pass") > 1
 
     refused_notes.clear()
     named_file, _gate = _collect_stage_misses(
-        seq, "3", "draft", file_only, {"current": "3"}, minting=False
+        seq, "3", "preview", file_only, {"current": "3"}, minting=False
     )
     assert named_file is not None
     assert refused_notes == [file_only]
@@ -332,7 +332,7 @@ def test_miss_collector_refuses_once_on_its_own_ask(case_id: str, workspace, mon
 
     refused_notes.clear()
     stage_five, _gate = _collect_stage_misses(
-        seq, "5", "draft", file_only, {"current": "5"}, minting=False
+        seq, "5", "preview", file_only, {"current": "5"}, minting=False
     )
     assert refused_notes == []
     assert seed_calls == []
@@ -349,7 +349,7 @@ def test_miss_collector_refuses_once_on_its_own_ask(case_id: str, workspace, mon
         )
     )
     refused_notes.clear()
-    blocked = essay_stage(seq, "1", "draft", wrong)
+    blocked = essay_stage(seq, "1", "preview", wrong)
     assert blocked["ok"] is False
     assert blocked.get("basics_seeded") is not True
     assert refused_notes == [wrong]
@@ -365,8 +365,8 @@ def test_opener_findings_and_status_stay_outside(case_id: str, workspace, monkey
     assert case_id == "AC-ew-basics-4"
     del workspace
     opener = _function(PACKAGE / "stage_run.py", "_opening_look")
-    findings = _function(PACKAGE / "specialists" / "eqr.py", "build_findings")
-    clears = _function(PACKAGE / "specialists" / "eqr.py", "findings_note_clears")
+    findings = _function(PACKAGE / "specialists" / "reviewer.py", "build_findings")
+    clears = _function(PACKAGE / "specialists" / "reviewer.py", "findings_note_clears")
     status = _function(PACKAGE / "build_status.py", "basis_for")
     opener_calls = _call_names(opener)
     assert "cached_approved_look" in opener_calls

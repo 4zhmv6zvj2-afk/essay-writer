@@ -43,10 +43,10 @@ STATE_NAME = "run-state.json"
 MARKER_NAME = ".essay-verify-created"
 EXPLICIT_RUN_DIR: Path | None = None
 DOOR_FLAGS = (
-    ("essay.dig", "has_dig"),
+    ("essay.search", "has_dig"),
     ("essay.health", "has_health"),
     ("essay.research.full", "has_research_full"),
-    ("essay.pack.render_word", "has_render_word"),
+    ("essay.draft.render_word", "has_render_word"),
 )
 MODULE = "MOD1004AA"
 QUESTION = "How do ports shape coastal trade?"
@@ -435,12 +435,12 @@ def confirm_pair(
     timeout: float,
 ) -> Any:
     async def run() -> dict[str, Any]:
-        draft = await call(session, name, {**draft_args, "confirmPhase": "draft"}, timeout)
-        digest = draft.get("cardDigest")
+        draft = await call(session, name, {**draft_args, "step": "preview"}, timeout)
+        digest = draft.get("previewFingerprint")
         confirm_args = dict(draft_args)
-        confirm_args["confirmPhase"] = "confirm"
+        confirm_args["step"] = "save"
         if isinstance(digest, str) and digest:
-            confirm_args["cardDigest"] = digest
+            confirm_args["previewFingerprint"] = digest
         saved = await call(session, name, confirm_args, timeout)
         return {"draft": draft, "confirm": saved}
 
@@ -475,7 +475,7 @@ async def do_launch(session: Any) -> dict[str, Any]:
     confirm = saved["confirm"]
     if confirm.get("stored") is not True and confirm.get("wrote") is not True:
         fail("essay.setup did not create the student folders.")
-    for name in ("Essay-writer", "uploads", "unassigned"):
+    for name in ("Essay-writer", "uploads", "loose"):
         if not (STUDENT / name).is_dir():
             fail(f"essay.setup did not create {name}.")
     health = await call(session, "essay.health", {}, 60)
@@ -546,10 +546,10 @@ async def do_doctor(session: Any) -> dict[str, Any]:
         "app_path": health.get("app_path"),
         "python_ok": health.get("python_ok"),
         "door_count": len(doors),
-        "has_dig": "essay.dig" in doors,
+        "has_dig": "essay.search" in doors,
         "has_health": "essay.health" in doors,
         "has_research_full": "essay.research.full" in doors,
-        "has_render_word": "essay.pack.render_word" in doors,
+        "has_render_word": "essay.draft.render_word" in doors,
         "consensus_enabled": consensus.get("enabled"),
         "consensus_key_present": consensus.get("key_present"),
         "openalex_key_present": openalex.get("key_present"),
@@ -586,7 +586,7 @@ def cmd_doctor() -> None:
 def distinct_records(card: dict[str, Any]) -> list[dict[str, str]]:
     sys.path.insert(0, str(SRC))
     os.environ["ESSAY_WRITER_ROOT"] = str(STUDENT)
-    from essay_writer.source_floor import distinct_works, title_text, year_text
+    from essay_writer.min_sources import distinct_works, title_text, year_text
     from essay_writer.sources import author_text
 
     rows: list[dict[str, Any]] = []
@@ -688,12 +688,7 @@ def saved_sources(confirm: dict[str, Any], essay_id: str = "") -> list[dict[str,
 
 def citation_on_disk(sequence_id: str) -> dict[str, Any]:
     path = (
-        STUDENT
-        / "Essay-writer"
-        / MODULE
-        / "sequences"
-        / sequence_id.split("-")[-1]
-        / "citation-list.json"
+        STUDENT / "Essay-writer" / MODULE / "versions" / sequence_id.split("-")[-1] / "sources.json"
     )
     if not path.is_file():
         return {"written": False, "entries": 0, "path": str(path)}
@@ -710,7 +705,7 @@ def citation_on_disk(sequence_id: str) -> dict[str, Any]:
 def draft_docx(sequence_id: str) -> list[str]:
     """Essay drafts only. The gather's download list is not an essay draft."""
     number = sequence_id.split("-")[-1]
-    folder = STUDENT / "Essay-writer" / MODULE / "sequences" / number
+    folder = STUDENT / "Essay-writer" / MODULE / "versions" / number
     if not folder.is_dir():
         return []
     names = {f"{sequence_id}.docx", f"{MODULE}-final.docx"}
@@ -718,9 +713,9 @@ def draft_docx(sequence_id: str) -> list[str]:
 
 
 async def do_drive(session: Any) -> dict[str, Any]:
-    brief_dir = STUDENT / "unassigned"
+    brief_dir = STUDENT / "loose"
     if not brief_dir.is_dir():
-        fail("unassigned/ is missing. Run launch first.")
+        fail("loose/ is missing. Run launch first.")
     brief_path = brief_dir / "brief.md"
     brief_path.write_text(BRIEF, encoding="utf-8")
     intake = await confirm_pair(
@@ -731,37 +726,37 @@ async def do_drive(session: Any) -> dict[str, Any]:
     )
     if not str(intake["confirm"].get("path", "")).endswith("brief.md"):
         fail("essay.intake did not file the brief.")
-    opened = await confirm_pair(session, "essay.sequence.new", {"module": MODULE}, 60)
-    sequence_id = opened["confirm"].get("sequence_id")
+    opened = await confirm_pair(session, "essay.version.new", {"module": MODULE}, 60)
+    sequence_id = opened["confirm"].get("version_id") or opened["confirm"].get("essay_id")
     if not isinstance(sequence_id, str) or not sequence_id.startswith(MODULE + "-"):
-        fail("essay.sequence.new did not open a sequence.")
+        fail("essay.version.new did not open a sequence.")
     draft = await call(
         session,
-        "essay.dig",
-        {"essay_id": sequence_id, "query": QUESTION, "confirmPhase": "draft"},
+        "essay.search",
+        {"essay_id": sequence_id, "query": QUESTION, "step": "preview"},
         900,
     )
-    digest = draft.get("cardDigest")
+    digest = draft.get("previewFingerprint")
     if not isinstance(digest, str) or not digest:
-        fail("essay.dig draft did not return cardDigest.")
+        fail("essay.search preview did not return previewFingerprint.")
     saved = await call(
         session,
-        "essay.dig",
+        "essay.search",
         {
             "essay_id": sequence_id,
             "query": QUESTION,
-            "confirmPhase": "confirm",
-            "cardDigest": digest,
+            "step": "save",
+            "previewFingerprint": digest,
         },
         900,
     )
     number = sequence_id.split("-")[-1]
-    card_path = STUDENT / "Essay-writer" / MODULE / "sequences" / number / "dig-card.json"
+    card_path = STUDENT / "Essay-writer" / MODULE / "versions" / number / "search-results.json"
     if not card_path.is_file():
-        fail("Confirm did not write dig-card.json.")
+        fail("Save did not write search-results.json.")
     card = json.loads(card_path.read_text(encoding="utf-8"))
     if not isinstance(card, dict):
-        fail("dig-card.json is not an object.")
+        fail("search-results.json is not an object.")
     works = distinct_records(card)
     view = gather_view(card)
     sources = tied_sources(saved_sources(saved, sequence_id))
@@ -779,10 +774,10 @@ async def do_drive(session: Any) -> dict[str, Any]:
         research_draft = await raw_call(
             session,
             "essay.research.full",
-            {**research_args, "confirmPhase": "draft"},
+            {**research_args, "step": "preview"},
             900,
         )
-        research_digest = research_draft.get("cardDigest")
+        research_digest = research_draft.get("previewFingerprint")
         if research_draft.get("ok") is False or not isinstance(research_digest, str):
             research = {
                 "stored": False,
@@ -793,7 +788,11 @@ async def do_drive(session: Any) -> dict[str, Any]:
             research_saved = await raw_call(
                 session,
                 "essay.research.full",
-                {**research_args, "confirmPhase": "confirm", "cardDigest": research_digest},
+                {
+                    **research_args,
+                    "step": "save",
+                    "previewFingerprint": research_digest,
+                },
                 900,
             )
             delivery = (
@@ -853,7 +852,7 @@ async def do_drive(session: Any) -> dict[str, Any]:
     ):
         report["floor_check"] = "fail"
         write_json("research-gather.json", report)
-        fail("A Consensus key is present and essay.dig did not call Consensus.")
+        fail("A Consensus key is present and essay.search did not call Consensus.")
     if wrong_floor:
         report["floor_check"] = "fail"
         write_json("research-gather.json", report)
@@ -1008,7 +1007,7 @@ def main(argv: list[str] | None = None) -> None:
         "command",
         choices=(
             "launch",
-            "doctor",
+            "check-setup",
             "drive-research-gather",
             "cleanup",
             "scan-public",
@@ -1023,7 +1022,7 @@ def main(argv: list[str] | None = None) -> None:
         RUN_DIR = EXPLICIT_RUN_DIR
     if args.command == "launch":
         cmd_launch()
-    elif args.command == "doctor":
+    elif args.command == "check-setup":
         cmd_doctor()
     elif args.command == "drive-research-gather":
         cmd_drive()

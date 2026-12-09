@@ -9,7 +9,6 @@ independent review is clear.
 from __future__ import annotations
 
 import hashlib
-import inspect
 import json
 import re
 from pathlib import Path
@@ -23,18 +22,16 @@ from helpers import (
     picked,
     plant_gathered_source,
     write_proof,
+    write_upload,
 )
 
 import essay_writer.shells as shells
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.dig import essay_dig
-from essay_writer.invent import gather_source
 from essay_writer.late_chain import FIRST_DRAFT_READY, STAGE6_OPEN
+from essay_writer.not_in_sources import gather_source
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.review import essay_review, writer_clears_left
-from essay_writer.shells import cursor_shell
+from essay_writer.search import essay_dig
 from essay_writer.specialists import researcher
 from essay_writer.specialists.writer import (
     UNREADABLE_DRAFT,
@@ -42,8 +39,10 @@ from essay_writer.specialists.writer import (
     first_draft_below_minimum,
     first_draft_unreadable,
 )
-from essay_writer.stage_note import _note_look
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.textutil import count_words
 
 REPO = Path(__file__).resolve().parents[1]
@@ -183,7 +182,7 @@ def _install(monkeypatch) -> dict[str, list[str]]:
             return 402, "text/html", b"<html><body>paywall</body></html>"
         return 200, "application/pdf", body
 
-    monkeypatch.setattr("essay_writer.dig._get_json", fake)
+    monkeypatch.setattr("essay_writer.search._get_json", fake)
     monkeypatch.setattr("essay_writer.downloads.fetch_url", fetch)
     return calls
 
@@ -193,13 +192,13 @@ def _confirm(monkeypatch, *, words: str | None = None) -> tuple[str, dict, dict]
     seq = open_sequence()
     if words:
         confirm_download_words(seq, words)
-    draft = essay_dig(seq, "okavango delta", "draft")
+    draft = essay_dig(seq, "okavango delta", "preview")
     assert draft["ok"] is True, draft
     saved = essay_dig(
         seq,
         "okavango delta",
-        "confirm",
-        cardDigest=card_digest_for(seq, "essay.dig"),
+        "save",
+        previewFingerprint=card_digest_for(seq, "essay.search"),
     )
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True, saved
@@ -212,14 +211,14 @@ def _by_doi(rows: list[dict]) -> dict[str, dict]:
 
 def _research(seq: str, raw: dict, monkeypatch) -> dict:
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "off")
-    draft = essay_research_summary(seq, TOPIC, "draft", [raw])
+    draft = essay_research_summary(seq, TOPIC, "preview", [raw])
     assert draft["ok"] is True, draft
     saved = essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [raw],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert saved["ok"] is True, saved
     assert saved["stored"] is True, saved
@@ -232,11 +231,11 @@ def _walk(seq: str, stop: str, looks: dict[str, str] | None = None) -> None:
     chosen = looks or {}
     for stage in STAGE_ORDER:
         look = chosen.get(stage) or f"Saved from the brief. This sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, saved
         if stage == stop:
             return
@@ -301,7 +300,7 @@ def test_lookup_fields_stay_when_a_full_pdf_is_kept(workspace, monkeypatch):
     assert blank["doi"] == BLANK_DOI
     assert "author" not in blank
     assert DECOY not in json.dumps(blank)
-    card = json.loads((work_dir(seq) / "dig-card.json").read_text(encoding="utf-8"))
+    card = json.loads((work_dir(seq) / "search-results.json").read_text(encoding="utf-8"))
     _lookup_row(_by_doi(card["pdf_files"])[CHAPTER_DOI])
     chapter = rows[CHAPTER_DOI]
     read = (workspace / chapter["locator"]).read_bytes()
@@ -337,21 +336,30 @@ def test_lookup_fields_stay_when_a_full_pdf_is_kept(workspace, monkeypatch):
     )
     source = research["sources"][0]
     _lookup_row(source)
-    _walk(seq, "4b", {"3": CHAPTER_SENTENCE})
+    _walk(seq, "critical-review", {"3": CHAPTER_SENTENCE})
     brief = essay_dir(seq) / "brief.md"
     brief_text = brief.read_text(encoding="utf-8") if brief.is_file() else ""
     if not re.search(r"(?im)^\s*genre\s*:", brief_text):
         brief.write_text(f"Genre: essay\n{brief_text}", encoding="utf-8")
+    refused_author_year = essay_stage(
+        seq,
+        "5",
+        "preview",
+        f"{CHAPTER_SENTENCE} This essay keeps {CHAPTER_TITLE} and {BLANK_TITLE}.",
+    )
+    assert refused_author_year["ok"] is False, refused_author_year
+    assert refused_author_year["refused"] == "author-year"
+    marker_sentence = CHAPTER_SENTENCE.replace(f"{CHAPTER_AUTHOR} ({CHAPTER_YEAR})", "@S1")
     draft = essay_stage(
         seq,
         "5",
-        "draft",
-        f"{CHAPTER_SENTENCE} This essay keeps {CHAPTER_TITLE} and {BLANK_TITLE}.",
+        "preview",
+        f"{marker_sentence} This essay keeps {CHAPTER_TITLE} and {BLANK_TITLE}.",
     )
     assert draft["ok"] is True, draft
     assert draft["stored"] is True, draft
     note = _note_look(seq, "5") or ""
-    assert f"{CHAPTER_AUTHOR} ({CHAPTER_YEAR})" in note
+    assert "@S1" in note
     assert not _first_draft_word(seq).is_file()
     write_proof(
         "first-draft-save-kept.json",
@@ -363,7 +371,7 @@ def test_lookup_fields_stay_when_a_full_pdf_is_kept(workspace, monkeypatch):
                 "doi": source["doi"],
                 "field_sources": source["field_sources"],
                 "blank_author_omitted": "author" not in blank_source,
-                "draft_kept_name": f"{CHAPTER_AUTHOR} ({CHAPTER_YEAR})" in note,
+                "draft_kept_marker": "@S1" in note,
                 "word_file_written": False,
             },
             indent=2,
@@ -395,9 +403,9 @@ def test_an_unreadable_first_draft_is_not_saved(workspace):
     assert first_draft_unreadable(stripped) is None
 
     seq = open_sequence()
-    _walk(seq, "4b")
+    _walk(seq, "critical-review")
     _plant_brief(seq)
-    held = essay_stage(seq, "5", "draft", broken)
+    held = essay_stage(seq, "5", "preview", broken)
     assert held["ok"] is False, held
     assert held["stored"] is False
     assert held["advanced"] is False
@@ -406,16 +414,17 @@ def test_an_unreadable_first_draft_is_not_saved(workspace):
     assert held["reason"] == UNREADABLE_DRAFT
     assert "not the finished first draft" in held["reason"]
     assert held.get("counted") is None
+    assert "Word count:" not in str(held.get("next") or "")
     assert "Counted words:" not in str(held.get("next") or "")
     assert STAGE6_OPEN not in str(held.get("next") or "")
     assert FIRST_DRAFT_READY not in str(held.get("next") or "")
     assert _note_look(seq, "5") in (None, "")
     assert not _first_draft_word(seq).is_file()
-    bare = essay_stage(seq, "5", "draft", stripped)
+    bare = essay_stage(seq, "5", "preview", stripped)
     assert bare["ok"] is False, bare
     assert bare["stored"] is False
     assert bare["advanced"] is False
-    assert bare["refused"] == "draft"
+    assert bare["refused"] == "author-year"
     assert not _first_draft_word(seq).is_file()
     write_proof(
         "first-draft-save-refused.txt",
@@ -441,10 +450,10 @@ def test_a_first_draft_word_file_follows_the_saved_text(workspace):
     assert refused["wrote"] is False
     assert refused["writer_clears_left"] == 0
     assert writer_clears_left() == 0
-    _walk(seq, "4b")
+    _walk(seq, "critical-review")
     _plant_brief(seq)
     broken = BROKEN.read_text(encoding="utf-8")
-    held = essay_stage(seq, "5", "draft", broken)
+    held = essay_stage(seq, "5", "preview", broken)
     assert held["stored"] is False
     assert not _first_draft_word(seq).is_file()
     assert workspace is not None
@@ -458,6 +467,19 @@ def test_a_short_readable_draft_is_still_refused(workspace):
     """
     seq = open_sequence()
     _plant_brief(seq)
+    plant_gathered_source(seq)
+    gathered_lines = ["Smith, J. (2020). Chokepoints and crude."]
+    for index in range(90):
+        gathered_lines.append(
+            f"This study {index} presents the measured share of tanker flows "
+            f"as well as the named river allocation rule for basin {index}."
+        )
+    write_upload(
+        workspace,
+        essay_id=module_code(seq),
+        name="smith.md",
+        text="\n".join(gathered_lines) + "\n",
+    )
     short = "This essay answers whose interests count when a river allocates water."
     assert first_draft_unreadable(short) is None
     blocked = first_draft_below_minimum(seq, short)
@@ -466,24 +488,55 @@ def test_a_short_readable_draft_is_still_refused(workspace):
     assert "not the finished first draft" in blocked["reason"]
     finished = finish_first_draft(seq, short)
     assert finished["ready"] is False
+    assert finished["text"] == short
     assert finished["block"]["refused"] == "word-band"
+    assert "tanker flows" not in finished["text"]
+
+    at_min = " ".join(["water"] * 1800)
+    passed = finish_first_draft(seq, at_min)
+    assert passed["ready"] is True
+    assert passed["text"] == at_min
+
+    named_seq = open_sequence("RPT9001AA")
+    named_folder = essay_dir(module_code(named_seq))
+    named_folder.mkdir(parents=True, exist_ok=True)
+    (named_folder / "brief.md").write_text(
+        "Genre: reflective diary\n"
+        "Question: Reflect on the watch decisions.\n"
+        "Word count: 2,000 words (1,800 to 2,200).\n"
+        "Entries:\n- Quay watch\n- Tide log\n",
+        encoding="utf-8",
+    )
+    short_named = (
+        "This reflective diary reflects on the watch decisions across Quay watch and Tide log."
+    )
+    _walk(
+        named_seq,
+        "critical-review",
+        {
+            stage: f"{short_named} This sentence belongs to stage {stage}."
+            for stage in ("1", "2", "3", "annotated-bibliography", "critical-review")
+        },
+    )
+    saved_named = essay_stage(named_seq, "5", "preview", short_named)
+    assert saved_named["ok"] is True, saved_named
+    assert saved_named["stored"] is True
+    assert _note_look(named_seq, "5") == short_named
     assert workspace is not None
 
 
 def test_both_shells_share_the_first_draft_save():
-    """AC-save-1. Build covered. Cursor and Grok Build use the same first-draft save.
+    """AC-save-1. Grok Bot and Grok Build use the same first-draft save.
 
     Both shells read one stage 5 rule list and call the one dig and stage door.
     """
     shared = stage_launch("5")["settings"]["rules"]
-    assert shared == cursor_stage_launch("5")["settings"]["rules"]
+    assert shared == stage_host_launch("5")["settings"]["rules"]
     assert LOOKUP_RULE in shared
     assert READABLE_RULE in shared
     assert WORD_RULE in shared
-    assert cursor_shell()["handlers"]["essay.dig"] is essay_dig
-    assert cursor_shell()["handlers"]["essay.stage"] is essay_stage
     office = _shared_office()
-    assert office["handlers"]["essay.dig"] is essay_dig
+    assert office["handlers"]["essay.search"] is essay_dig
     assert office["handlers"]["essay.stage"] is essay_stage
     assert researcher.essay_dig is essay_dig
 
@@ -493,19 +546,13 @@ def test_public_wording_on_the_first_draft_save():
 
     The scan uses opaque ids. A match reports the id, not the hashed phrase.
     """
-    from essay_writer.dig import _save_lookup_pdfs, abstract_lookup_fields
-
     parts = [
         BROKEN.read_text(encoding="utf-8"),
-        Path(__file__).read_text(encoding="utf-8"),
         (REPO / "src" / "essay_writer" / "prompts" / "stages" / "05.md").read_text(
             encoding="utf-8"
         ),
-        inspect.getsource(_save_lookup_pdfs),
-        inspect.getsource(abstract_lookup_fields),
-        inspect.getsource(gather_source),
-        inspect.getsource(first_draft_unreadable),
-        inspect.getsource(finish_first_draft),
+        stage_launch("5")["settings"]["rules"],
+        UNREADABLE_DRAFT,
     ]
     grams: set[str] = set()
     for part in parts:

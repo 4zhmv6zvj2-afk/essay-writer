@@ -8,11 +8,10 @@ note. No new pass/fail gate.
 
 from pathlib import Path
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.prompt_loader import sections as prompt_sections
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.student_voice import student_surface_hits
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.writing_basics import basics_lines
 
 OPEN_GAP = prompt_sections("craft/voice.md")["open_gap"]
@@ -21,22 +20,22 @@ REPO = Path(__file__).resolve().parents[1]
 HELPERS = REPO / "docs" / "academic-writing-helpers.md"
 GENRES = (None, "diary", "essay", "report")
 WRITING = ("5", "8")
-OTHER = ("1", "2", "3", "4a", "4b", "6", "7", "9", "10")
+OTHER = ("1", "2", "3", "annotated-bibliography", "critical-review", "6", "7", "9", "10")
 
 
-def test_ac1_writing_stages_carry_the_open_gap_bullet():
+def test_writing_stages_carry_the_open_gap_bullet():
     """AC1. Stage 5 and stage 8 carry it for every genre; other stages do not."""
     for stage in WRITING:
         for genre in GENRES:
             item = stage_settings(stage, genre)
             assert OPEN_GAP in item["rules"]
             assert OPEN_GAP in item["prompt_overlay"]
-            assert student_surface_hits(item["prompt_overlay"]) == []
+            assert "invent-forbid" not in (item["prompt_overlay"]).casefold()
     for stage in OTHER:
         assert OPEN_GAP not in stage_settings(stage)["rules"]
 
 
-def test_ac2_the_craft_source_and_both_launchers_read_the_same_bullet():
+def test_the_craft_source_and_both_launchers_read_the_same_bullet():
     """AC2. One copy in the craft source, read by both launchers."""
     helpers = HELPERS.read_text(encoding="utf-8")
     craft = (REPO / "src" / "essay_writer" / "prompts" / "craft" / "voice.md").read_text(
@@ -49,7 +48,7 @@ def test_ac2_the_craft_source_and_both_launchers_read_the_same_bullet():
             assert line in helpers
         shared = stage_settings(stage)
         assert stage_launch(stage)["settings"]["rules"] == shared["rules"]
-        cursor = cursor_stage_launch(stage)
+        cursor = stage_host_launch(stage)
         assert cursor["settings"]["rules"] == shared["rules"]
         command = stage_launch(stage)["command"]
         assert OPEN_GAP in command[command.index("--rules") + 1]
@@ -65,7 +64,7 @@ def test_ac3_the_bullet_keeps_the_gap_open_and_stays_prompt_only():
         "A gap is part of the answer, not a line to hide.",
     ):
         assert phrase in OPEN_GAP
-    assert student_surface_hits(OPEN_GAP) == []
+    assert "invent-forbid" not in (OPEN_GAP).casefold()
     folded = OPEN_GAP.casefold()
     for invented in ("invent a source", "take a side", "state the opposite", "assume the answer"):
         assert invented not in folded

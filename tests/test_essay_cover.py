@@ -17,11 +17,13 @@ import pytest
 from docx import Document
 from helpers import (
     card_digest_for,
+    mark_stage7_edited,
+    marker_pack,
+    marker_source,
     open_sequence,
     pack,
     picked,
     plant_gathered_source,
-    source,
     write_upload,
 )
 
@@ -33,7 +35,7 @@ from essay_writer.paths import essay_dir, work_dir
 from essay_writer.programme import PROGRAMME
 from essay_writer.research import essay_research_summary
 from essay_writer.specialists.grok_bot import STAGE5_SAVE_LINE, confirm_line, saved_next
-from essay_writer.spine import advances_without_confirm, stage_uses_confirm_card
+from essay_writer.stage_list import advances_without_confirm, stage_uses_confirm_card
 from essay_writer.stage_llm import stage_title
 from essay_writer.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
@@ -148,16 +150,16 @@ def _save_through(seq: str, stop: str) -> None:
             f"This essay answers {QUESTION} "
             f"Saved from the brief. This sentence belongs to stage {stage}."
         )
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, (stage, draft)
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["stored"] is True, draft
             if stage == stop:
                 return
             continue
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, saved
         if stage == stop:
             return
@@ -317,47 +319,53 @@ def test_the_conclusion_stays_on_the_pack_and_in_chat(case_id, workspace):
     assert case_id == "essay-cover-b1"
     write_upload(workspace)
     seq = open_sequence()
-    essay_research_summary(seq, QUESTION, "draft", [source()])
+    essay_research_summary(seq, QUESTION, "preview", [marker_source()])
     essay_research_summary(
         seq,
         QUESTION,
-        "confirm",
-        [source()],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        "save",
+        [marker_source()],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    noted = pack()
-    essay_pack_validate(seq, noted, "draft")
-    essay_pack_validate(seq, noted, "confirm")
-    preview = essay_pack_render_word(seq, noted, "draft")
+    noted = marker_pack()
+    essay_pack_validate(seq, noted, "preview")
+    essay_pack_validate(seq, noted, "save")
+    mark_stage7_edited(seq)
+    preview = essay_pack_render_word(seq, noted, "preview", stage="7")
     assert preview["wrote"] is False
     assert COVER_NOTED not in preview["cover"]
     assert COVER_OPEN not in preview["cover"]
-    written = essay_pack_render_word(seq, noted, "confirm")
+    written = essay_pack_render_word(seq, noted, "save", stage="7")
     assert written["wrote"] is True
     assert noted["conclusion"] == "noted"
     assert COVER_NOTED not in written["cover"]
     assert COVER_OPEN not in written["cover"]
-    assert written.get("conclusion_line") == NOTED
-    assert NOTED in written["next"]
-    assert NOTED in written["chat"]
-    target = workspace / "Essay-writer" / "MOD1004AA" / "sequences" / "1" / "output" / f"{seq}.docx"
+    assert "conclusion_line" not in written
+    assert NOTED not in written["next"]
+    assert OPEN not in written["next"]
+    assert NOTED not in written.get("chat", "")
+    assert OPEN not in written.get("chat", "")
+    target = workspace / "Essay-writer" / "MOD1004AA" / "versions" / "1" / "output" / f"{seq}.docx"
     xml = zipfile.ZipFile(target).read("word/document.xml").decode("utf-8")
     assert COVER_NOTED not in xml
     assert COVER_OPEN not in xml
 
     opened = pack(conclusion="open")
-    essay_pack_validate(seq, opened, "draft")
-    essay_pack_validate(seq, opened, "confirm")
-    open_preview = essay_pack_render_word(seq, opened, "draft")
+    essay_pack_validate(seq, opened, "preview")
+    essay_pack_validate(seq, opened, "save")
+    open_preview = essay_pack_render_word(seq, opened, "preview", stage="7")
     assert open_preview["wrote"] is False
     assert COVER_OPEN not in open_preview["cover"]
-    open_written = essay_pack_render_word(seq, opened, "confirm")
+    open_written = essay_pack_render_word(seq, opened, "save", stage="7")
     assert open_written["wrote"] is True, open_written
     assert opened["conclusion"] == "open"
     assert COVER_OPEN not in open_written["cover"]
     assert COVER_NOTED not in open_written["cover"]
-    assert open_written.get("conclusion_line") == OPEN
-    assert OPEN in open_written["next"]
+    assert "conclusion_line" not in open_written
+    assert OPEN not in open_written["next"]
+    assert NOTED not in open_written["next"]
+    assert OPEN not in open_written.get("chat", "")
+    assert NOTED not in open_written.get("chat", "")
     fresh = zipfile.ZipFile(target).read("word/document.xml").decode("utf-8")
     assert COVER_OPEN not in fresh
     assert COVER_NOTED not in fresh
@@ -381,7 +389,8 @@ def test_hydration_reads_the_pack_field(case_id, workspace):
     old_cover = [COVER_OPEN, TITLE]
     assert _hydrate_pack_from_docx_cover(seq, old_cover, noted)["conclusion"] == "noted"
     empty = {"title": "Draft", "essay_id": seq}
-    assert _hydrate_pack_from_docx_cover(seq, [COVER_OPEN], empty)["conclusion"] == "open"
+    assert "conclusion" not in _hydrate_pack_from_docx_cover(seq, [COVER_OPEN], empty)
+    assert "conclusion" not in _hydrate_pack_from_docx_cover(seq, [COVER_NOTED], empty)
     path = work_dir(seq) / "output" / f"{seq}.docx"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"PK")
@@ -390,8 +399,9 @@ def test_hydration_reads_the_pack_field(case_id, workspace):
     save_state(seq, state)
     reply = {"next": "Open the folder and keep a copy. This tool does not submit."}
     _say_written_conclusion(reply, seq)
-    assert reply["conclusion_line"] == OPEN
-    assert OPEN in reply["next"]
+    assert "conclusion_line" not in reply
+    assert OPEN not in reply["next"]
+    assert NOTED not in reply["next"]
     assert COVER_OPEN not in reply["next"]
     assert COVER_NOTED not in reply["next"]
 
@@ -522,7 +532,7 @@ def test_parent_packs_still_hold(case_id, workspace):
     reply = essay_stage(
         seq,
         "1",
-        "draft",
+        "preview",
         "A sentence of my own for this stage.",
         formatAnswer="report",
         questionAnswer="Evaluate how Northwind Components could close the material loop.",

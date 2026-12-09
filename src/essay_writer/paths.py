@@ -12,7 +12,7 @@ from pathlib import Path
 
 from essay_writer.durable import replace_text
 
-# A brief code such as MOD1004AA or RPT5001AA, or a short id minted from a title.
+# A brief code such as MOD1004AA or RPT5001AA, or a short id assigned from a title.
 _COURSE_CODE = r"[A-Z]{2,6}\d{3,4}[A-Z]{2,8}"
 _MINTED_CODE = r"[A-Z]{4,16}"
 ESSAY_ID = re.compile(rf"^(?:{_COURSE_CODE}|{_MINTED_CODE})$")
@@ -401,7 +401,7 @@ def sequence_number(value: str) -> int | None:
 
 def sequence_numbers(module: str) -> list[int]:
     """Sequence folders named 1, 2, 3, … Partial clone folders are not included."""
-    root = essay_dir(module) / "sequences"
+    root = essay_dir(module) / "versions"
     if not root.is_dir():
         return []
     numbers: list[int] = []
@@ -450,33 +450,33 @@ def write_last_saved(module: str, number: int) -> None:
 def sequence_write_error(value: object) -> str | None:
     """Research, validation, revise, Word, and the shelf write only on a real sequence.
 
-    The reply is for Grok Bot to say to the user. A bare module code writes nothing.
+    The reply is for Essay Bot to say to the user. A bare module code writes nothing.
     """
     if not isinstance(value, str):
-        return "I can't find that sequence. Start a new one with essay.sequence.new?"
+        return "I can't find that sequence. Start a new one with essay.version.new?"
     number = sequence_number(value)
     if number is None:
         if essay_id_error(value):
-            return "I can't find that module. Start a new sequence with essay.sequence.new?"
+            return "I can't find that module. Start a new sequence with essay.version.new?"
         if (essay_dir(value) / "archived.json").is_file():
             return f"{value} is archived. Unarchive it before continuing."
         saved = read_last_saved(value)
         if saved is not None:
             saved_id = f"{value}-{saved}"
             return (
-                f"I can't write {value} beside its sequences. "
+                f"I can't write {value} beside its versions. "
                 f"The last-saved sequence is {saved_id}. "
                 "Tell me that id to continue, or say if you want a new sequence."
             )
         if sequence_numbers(value):
             return (
-                f"I can't write {value} beside its sequences. "
-                "Name the sequence id, or start a new one with essay.sequence.new?"
+                f"I can't write {value} beside its versions. "
+                "Name the sequence id, or start a new one with essay.version.new?"
             )
-        return f"I can't find a sequence for {value}. Start a new one with essay.sequence.new?"
+        return f"I can't find a sequence for {value}. Start a new one with essay.version.new?"
     module = module_code(value)
     if not sequence_dir(module, number).is_dir():
-        return f"I can't find {value}. Start a new sequence with essay.sequence.new?"
+        return f"I can't find {value}. Start a new sequence with essay.version.new?"
     if (essay_dir(module) / "archived.json").is_file():
         return f"{module} is archived. Unarchive it before continuing."
     return None
@@ -495,7 +495,7 @@ def target_error(value: object) -> str | None:
     else:
         module = module_code(value)
         if not sequence_dir(module, number).is_dir():
-            return f"{value} is not on disk. Start it with essay.sequence.new."
+            return f"{value} is not on disk. Start it with essay.version.new."
     if (essay_dir(module) / "archived.json").is_file():
         return f"{module} is archived. Unarchive it before continuing."
     return None
@@ -522,7 +522,7 @@ def uploads_root() -> Path:
 
 
 def unassigned_dir() -> Path:
-    return workspace_root() / "unassigned"
+    return workspace_root() / "loose"
 
 
 def kb1_root() -> Path:
@@ -538,11 +538,11 @@ def kb1_module_dir(essay_id: str) -> Path:
 
 
 def sequence_dir(essay_id: str, number: int) -> Path:
-    return essay_dir(essay_id) / "sequences" / str(number)
+    return essay_dir(essay_id) / "versions" / str(number)
 
 
 def kb1_sequence_dir(essay_id: str, number: int) -> Path:
-    return kb1_module_dir(essay_id) / "sequences" / str(number)
+    return kb1_module_dir(essay_id) / "versions" / str(number)
 
 
 def local_pack_index() -> list[dict[str, str]]:

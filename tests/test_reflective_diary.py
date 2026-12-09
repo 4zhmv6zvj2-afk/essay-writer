@@ -15,14 +15,13 @@ from essay_writer.diary import (
     section_word_plan,
 )
 from essay_writer.gates import essay_gates
-from essay_writer.harvard_4a import in_text_uses_et_al
 from essay_writer.paths import essay_dir, essay_id_error
 from essay_writer.projects import essay_sequence_new
+from essay_writer.reference_line import in_text_uses_et_al
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.specialists.writer import body_is_justified, document_word_band
 from essay_writer.stage_llm import brief_genre, stage_settings, stage_title
 from essay_writer.stage_run import essay_stage
-from essay_writer.student_voice import student_surface_hits
 from essay_writer.textutil import genre_from_brief_text, word_band_from_brief_text
 from essay_writer.word import cover_lines, write_docx
 
@@ -88,11 +87,11 @@ REPORT_BRIEF = (
 
 
 def _open(module: str) -> str:
-    draft = essay_sequence_new(module, "draft")
+    draft = essay_sequence_new(module, "preview")
     assert draft["ok"] is True, draft
-    opened = essay_sequence_new(module, "confirm")
+    opened = essay_sequence_new(module, "save")
     assert opened["ok"] is True, opened
-    return opened["sequence_id"]
+    return opened["version_id"]
 
 
 def _write_brief(module: str, text: str) -> None:
@@ -101,7 +100,7 @@ def _write_brief(module: str, text: str) -> None:
     (folder / "brief.md").write_text(text, encoding="utf-8")
 
 
-def test_ac1_diary_activates_and_essay_report_stay(workspace):
+def test_diary_activates_and_essay_report_stay(workspace):
     assert diary_signals(DIARY_BRIEF) is True
     assert genre_from_brief_text(DIARY_BRIEF) == "diary"
     assert genre_from_brief_text("This assignment is a reflective diary.\n") is None
@@ -138,7 +137,7 @@ def test_ac1_diary_activates_and_essay_report_stay(workspace):
     assert "thesis" in essay_two
     assert "Establish the entries" not in essay_two
     for stage in ("2", "3", "5", "6", "7", "8"):
-        assert student_surface_hits(stage_settings(stage, "diary")["prompt_overlay"]) == []
+        assert "invent-forbid" not in (stage_settings(stage, "diary")["prompt_overlay"]).casefold()
 
     router = (REPO / "docs" / "academic-writing-helpers.md").read_text(encoding="utf-8")
     helper = (REPO / "docs" / "reflective-diary-helpers.md").read_text(encoding="utf-8")
@@ -146,8 +145,8 @@ def test_ac1_diary_activates_and_essay_report_stay(workspace):
     assert "docs/essay-writing-helpers.md" in router
     assert "docs/report-writing-helpers.md" in router
     assert "reflective section" in router.casefold()
-    assert student_surface_hits(router) == []
-    assert student_surface_hits(helper) == []
+    assert "invent-forbid" not in (router).casefold()
+    assert "invent-forbid" not in (helper).casefold()
     for banned in ("RPT5001AA", "Environmental sustainability", "28 Nov", "Stakeholder mapping"):
         assert banned not in helper
     assert "University of Sydney" in helper or "Sydney Learning Centre" in helper
@@ -156,7 +155,7 @@ def test_ac1_diary_activates_and_essay_report_stay(workspace):
     assert "et al." in helper
 
 
-def test_ac2_brief_table_is_extracted_and_the_top_band_is_printed(workspace):
+def test_brief_table_is_extracted_and_the_top_band_is_printed(workspace):
     _write_brief(DIARY, DIARY_BRIEF)
     seq = _open(DIARY)
     seen = read_assignment(seq)
@@ -181,9 +180,9 @@ def test_ac2_brief_table_is_extracted_and_the_top_band_is_printed(workspace):
     for invented in ("Distinction", "Merit", "First"):
         assert invented not in lines[0]
     note = "\n".join(lines) + "\nThe diary names one decision."
-    drafted = essay_stage(seq, "1", "draft", note)
+    drafted = essay_stage(seq, "1", "preview", note)
     assert drafted["ok"] is True, drafted
-    assert essay_stage(seq, "1", "confirm", note, **picked(drafted))["stored"] is True
+    assert essay_stage(seq, "1", "save", note, **picked(drafted))["stored"] is True
 
     bare = (
         "Marking criteria\n\n"
@@ -369,7 +368,7 @@ def test_ac6_title_page_follows_the_brief_and_blocks_a_forbidden_name(workspace)
     assert body_is_justified(seq) is True
     assert layout_for(ESSAY) == {}
 
-    path = workspace / "Essay-writer" / DIARY / "sequences" / "1" / "output" / "diary.docx"
+    path = workspace / "Essay-writer" / DIARY / "versions" / "1" / "output" / "diary.docx"
     write_docx(seq, body, report, path)
     document = Document(str(path))
     text = "\n".join(paragraph.text for paragraph in document.paragraphs)
@@ -402,4 +401,4 @@ def test_ac7_harvard_et_al_ignores_a_spell_all_authors_line():
     assert "Four or more" in guide
     assert "spell every author" in helper.casefold()
     assert "et al." in helper
-    assert student_surface_hits(guide) == []
+    assert "invent-forbid" not in (guide).casefold()

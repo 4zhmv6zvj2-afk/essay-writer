@@ -5,8 +5,6 @@ import json
 import os
 from pathlib import Path
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.first_run import (
     MAC_FOUR_WAY_CARD,
     choose_mac_handoff,
@@ -15,7 +13,9 @@ from essay_writer.first_run import (
     main,
 )
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.setup import CURSOR_SETUP_PROMPT, SETUP_PROMPT
+from essay_writer.setup import SETUP_PROMPT
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_start import stage_host_launch
 
 FIRST_RUN_MAC_SPEECH = prompt_text("install/operator.md", "first_run_mac")
 
@@ -44,7 +44,7 @@ def _secret(cloud: Path) -> Path:
     return cloud / "Essay-writer" / "setup.secrets.json"
 
 
-def test_ac1_ok_creates_documents_essay_bot_on_the_mac(tmp_path, monkeypatch, capsys):
+def test_ok_creates_documents_essay_bot_on_the_mac(tmp_path, monkeypatch, capsys):
     """AC1. OK creates Documents/Essay Bot on the Mac and stores the handoff."""
     linux, mac, cloud = _bot_and_mac(tmp_path, monkeypatch)
     real_existed = REAL_ESSAY_BOT.exists()
@@ -79,7 +79,7 @@ def test_ac1_ok_creates_documents_essay_bot_on_the_mac(tmp_path, monkeypatch, ca
         assert not REAL_ESSAY_BOT.exists()
 
 
-def test_ac2_later_and_skip_do_not_set_mac_dir(tmp_path, monkeypatch, capsys):
+def test_later_and_skip_do_not_set_mac_dir(tmp_path, monkeypatch, capsys):
     """AC2. Later, skip, and decline do not set ESSAY_WRITER_MAC_DIR or invent a folder."""
     linux, mac, cloud = _bot_and_mac(tmp_path, monkeypatch)
     real_existed = REAL_ESSAY_BOT.exists()
@@ -132,12 +132,11 @@ def test_ac4_prompts_still_say_the_four_way_card():
     """AC4. First-run and both setup prompts keep the four-way card."""
     root_prompt, packaged = _prompt_copies("FIRST-RUN.txt")
     assert root_prompt == packaged == first_run_prompt()
-    for text in (root_prompt, SETUP_PROMPT, CURSOR_SETUP_PROMPT, FIRST_RUN_MAC_SPEECH):
+    for text in (root_prompt, SETUP_PROMPT, FIRST_RUN_MAC_SPEECH):
         assert MAC_FOUR_WAY_CARD in text
     assert "choose_mac_handoff" in FIRST_RUN_MAC_SPEECH
     assert FIRST_RUN_MAC_SPEECH in SETUP_PROMPT
-    assert FIRST_RUN_MAC_SPEECH in CURSOR_SETUP_PROMPT
-    for fn in (stage_launch, cursor_stage_launch):
+    for fn in (stage_launch, stage_host_launch):
         source = inspect.getsource(fn)
         assert "choose_mac_handoff" not in source
         assert "remember_mac" not in source

@@ -106,7 +106,7 @@ def test_skill_names_the_student_path():
     assert "installed package version" in text
     assert essay_writer.__version__ not in text
     assert "scripts/verify-essay-writer launch" in text
-    assert "scripts/verify-essay-writer doctor" in text
+    assert "scripts/verify-essay-writer check-setup" in text
     assert "scripts/verify-essay-writer drive-research-gather" in text
     assert "scripts/verify-essay-writer cleanup" in text
     assert HELPER.is_file()
@@ -284,7 +284,7 @@ def test_cleanup_leaves_the_named_evidence():
     skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
     for command in (
         "scripts/verify-essay-writer launch",
-        "scripts/verify-essay-writer doctor",
+        "scripts/verify-essay-writer check-setup",
         "scripts/verify-essay-writer drive-research-gather",
         "scripts/verify-essay-writer cleanup",
     ):
@@ -626,7 +626,7 @@ def test_deps_install_uses_the_hashed_runtime_file():
 
 
 def test_doctor_requires_alive_and_the_four_doors(tmp_path: Path, monkeypatch):
-    """A mounted essay.dig is not enough. Alive and the other three doors are required."""
+    """A mounted essay.search is not enough. Alive and the other three tools are required."""
     student = tmp_path / "student"
     (student / "Essay-writer").mkdir(parents=True)
     evidence = tmp_path / "evidence"
@@ -693,7 +693,7 @@ def test_saved_sources_keep_the_product_id(tmp_path: Path):
 
         root = work_dir("MOD1004AA-1")
         root.mkdir(parents=True, exist_ok=True)
-        (root / "citation-list.json").write_text(
+        (root / "sources.json").write_text(
             json.dumps(
                 {"entries": [{"locator": "uploads/two.txt", "source_id": "doi:10.1000/kept"}]}
             ),
@@ -750,7 +750,7 @@ def test_saved_sources_keep_the_product_id(tmp_path: Path):
 def test_skill_docs_match_the_script():
     """The skill names the same doors, install, and evidence path as the script."""
     text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
-    for door in ("essay.dig", "essay.health", "essay.research.full", "essay.pack.render_word"):
+    for door in ("essay.search", "essay.health", "essay.research.full", "essay.draft.render_word"):
         assert door in text
     assert "/tmp/essay-verify-evidence" in text
     assert "requirements-runtime.txt" in text
@@ -764,6 +764,110 @@ def test_skill_docs_match_the_script():
     assert "mcp==" not in helper
     assert "/proc" not in helper
     assert 'f"src-' not in helper
+    for stale in (
+        "essay.dig",
+        "essay.pack.render_word",
+        "essay.sequence.new",
+        "confirmPhase",
+        "cardDigest",
+        "unassigned",
+        "dig-card.json",
+        '"sequences"',
+    ):
+        assert stale not in helper, stale
+    for current in (
+        "essay.search",
+        "essay.health",
+        "essay.research.full",
+        "essay.draft.render_word",
+        "essay.version.new",
+        '"step"',
+        "previewFingerprint",
+        '"loose"',
+        '"versions"',
+        "search-results.json",
+        '"sequence_id"',
+    ):
+        assert current in helper, current
+    harness = _load_harness()
+    assert [door for door, _flag in harness.DOOR_FLAGS] == [
+        "essay.search",
+        "essay.health",
+        "essay.research.full",
+        "essay.draft.render_word",
+    ]
+
+    readme = (SKILL / "features" / "README.md").read_text(encoding="utf-8")
+    assert "The Build shell mounts" in readme
+    assert "Cursor" not in readme
+    for needle in (
+        "essay.search",
+        "step",
+        "previewFingerprint",
+        "loose/",
+        "search-results.json",
+    ):
+        assert needle in readme, needle
+    for stale in ("essay.dig", "confirmPhase", "cardDigest", "unassigned", "dig-card.json"):
+        assert stale not in readme, stale
+
+    gather = (SKILL / "features" / "research-gather.md").read_text(encoding="utf-8")
+    for needle in (
+        "essay.version.new",
+        "essay.search",
+        "step",
+        "previewFingerprint",
+        "loose/",
+        "versions/",
+        "search-results.json",
+        "sequence_id",
+    ):
+        assert needle in gather, needle
+    for stale in (
+        "essay.dig",
+        "essay.sequence.new",
+        "confirmPhase",
+        "cardDigest",
+        "unassigned",
+        "dig-card.json",
+        "/sequences/",
+    ):
+        assert stale not in gather, stale
+
+    first_word = (SKILL / "features" / "first-draft-word.md").read_text(encoding="utf-8")
+    for needle in (
+        "essay.search",
+        "essay.draft.validate",
+        "essay.draft.render_word",
+        "step",
+        "versions/",
+    ):
+        assert needle in first_word, needle
+    for stale in (
+        "essay.dig",
+        "essay.pack.validate",
+        "essay.pack.render_word",
+        "confirmPhase",
+        "/sequences/",
+    ):
+        assert stale not in first_word, stale
+
+    stage10 = (SKILL / "features" / "stage-10-word.md").read_text(encoding="utf-8")
+    for needle in (
+        "essay.stage",
+        "step",
+        "preview",
+        "save",
+        "cardAction",
+        "previewFingerprint",
+        "versions/<n>/output",
+        "The Build shell",
+        "essay-writer --stage-launch",
+    ):
+        assert needle in stage10, needle
+    for stale in ("cardDigest", "/sequences/"):
+        assert stale not in stage10, stale
+    assert "grok" not in stage10.casefold()
 
 
 def test_ci_compiles_the_verify_script():

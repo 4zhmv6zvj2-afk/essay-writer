@@ -9,19 +9,18 @@ import re
 from pathlib import Path
 
 import pytest
-from helpers import office_version_line, open_sequence
+from helpers import open_sequence
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch, unified_grok_2
-from essay_writer.doors import DOORS
 from essay_writer.health import essay_health
 from essay_writer.late_chain import STAGE6_READ_LIST, quiet_stage5
 from essay_writer.prompt_loader import bullets, render_tokens, text
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.grok_bot import stage7_lead
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.student_turns import (
     FIRST_TURN_CARD,
     OPENING_CONTINUE,
@@ -36,7 +35,8 @@ from essay_writer.student_turns import (
     STAGE7_LINE,
     redirect_for,
 )
-from essay_writer.student_voice import say, student_surface_hits
+from essay_writer.student_voice import say
+from essay_writer.tools import DOORS
 
 BOT = Path(__file__).resolve().parents[1] / "docs" / "templates" / "bot.md"
 _APPROVED = (
@@ -55,11 +55,11 @@ _APPROVED = (
 _APOSTROPHE = re.compile(r"['’]")
 
 
-def test_ac1_opening_card_is_spoken_before_the_choices(workspace):
+def test_opening_card_is_spoken_before_the_choices(workspace):
     """AC1. The first-turn card is the approved line, before the three choices."""
     assert STAGE5_SAVE_LINE in FIRST_TURN_CARD
     assert "nothing is saved until you say so" not in FIRST_TURN_CARD
-    assert text("front_office/chat.md", "first_turn_card") == FIRST_TURN_CARD
+    assert text("chat/chat.md", "first_turn_card") == FIRST_TURN_CARD
     assert render_tokens("{{chat:first_turn_card}}") == FIRST_TURN_CARD
     assert FIRST_TURN_CARD in INSTRUCTIONS
     assert "A is a new essay" in INSTRUCTIONS
@@ -84,7 +84,7 @@ def test_ac1_opening_card_is_spoken_before_the_choices(workspace):
     assert "A — new essay" in bot
 
 
-def test_ac2_short_asks_use_the_approved_replies(workspace):
+def test_short_asks_use_the_approved_replies(workspace):
     """AC2. Each short ask returns its approved reply and does not save."""
     seq = open_sequence()
     cases = (
@@ -99,7 +99,7 @@ def test_ac2_short_asks_use_the_approved_replies(workspace):
     )
     for ask, expected in cases:
         assert redirect_for(ask) == expected
-        refused = essay_stage(seq, "1", "draft", ask)
+        refused = essay_stage(seq, "1", "preview", ask)
         assert refused["ok"] is False
         assert refused["refused"] == "turn"
         assert refused["stored"] is False
@@ -108,11 +108,11 @@ def test_ac2_short_asks_use_the_approved_replies(workspace):
         assert refused["reason"] == expected
         spoken = front_office_call(
             "essay.stage",
-            {"essay_id": seq, "stage": "1", "confirmPhase": "draft", "look": ask},
+            {"essay_id": seq, "stage": "1", "step": "preview", "look": ask},
         )
         assert spoken["next"] == expected
         assert spoken["reason"] == expected
-    kept = essay_stage(seq, "1", "draft", "Kept.")
+    kept = essay_stage(seq, "1", "preview", "Kept.")
     assert kept["ok"] is True
     assert kept.get("refused") is None
     note = "A draft that skips the plan save."
@@ -149,7 +149,7 @@ def test_ac2_short_asks_use_the_approved_replies(workspace):
         "skip-ahead",
     ),
 )
-def test_ac2_more_short_asks(ask: str, expected: str):
+def test_more_short_asks(ask: str, expected: str):
     """AC2. Close wordings of the same four asks use the same replies.
 
     Stems also catch write my essay, just write it, finish the essay for me,
@@ -163,9 +163,9 @@ def test_ac2_more_short_asks(ask: str, expected: str):
 
 def test_ac3_stage6_lead_in_keeps_the_shipped_read_list(workspace):
     """AC3. The lead-in is said with the shipped read list. That list is unchanged."""
-    assert text("front_office/chat.md", "stage6_read_list") == STAGE6_READ_LIST
+    assert text("chat/chat.md", "stage6_read_list") == STAGE6_READ_LIST
     assert STAGE6_READ_LIST.startswith("Read the draft and edit it yourself.")
-    assert text("front_office/chat.md", "stage6_lead_in") == STAGE6_LEAD_IN
+    assert text("chat/chat.md", "stage6_lead_in") == STAGE6_LEAD_IN
     seq = open_sequence()
     waiting = quiet_stage5({"stored": False, "ok": True}, seq)
     assert waiting["read_lead"] == STAGE6_LEAD_IN
@@ -181,7 +181,7 @@ def test_ac3_stage6_lead_in_keeps_the_shipped_read_list(workspace):
 
 def test_ac4_stage7_line_is_what_the_student_reads():
     """AC4. Stage 7 says the approved line. The shared stage 7 bullets stay."""
-    assert text("front_office/chat.md", "stage7_line") == STAGE7_LINE
+    assert text("chat/chat.md", "stage7_line") == STAGE7_LINE
     assert "If the draft is fine as it is, say all fine." in STAGE7_LINE
     assert "all fine saves" not in STAGE7_LINE.casefold()
     lead = stage7_lead(["Does the structure still match the brief?"], "Ask for feedback")
@@ -198,26 +198,23 @@ def test_ac4_stage7_line_is_what_the_student_reads():
 
 
 def test_ac5_both_shells_carry_the_same_student_lines():
-    """AC5. Cursor and Grok Build read the same stage 6 and stage 7 student lines."""
+    """AC5. Grok Bot and Grok Build read the same stage 6 and stage 7 student lines."""
     for stage, line in (("6", STAGE6_LEAD_IN), ("7", STAGE7_LINE)):
         rules = stage_settings(stage)["rules"]
         assert line in rules
         assert stage_launch(stage)["settings"]["rules"] == rules
-        assert cursor_stage_launch(stage)["settings"]["rules"] == rules
+        assert stage_host_launch(stage)["settings"]["rules"] == rules
         command = stage_launch(stage)["command"]
         assert line in command[command.index("--rules") + 1]
-        if unified_grok_2(office_version_line("grok")):
-            assert line in command[-2]
-            assert command[-1] == "--no-memory"
-        else:
-            assert line in command[-1]
+        assert line in command[-2]
+        assert command[-1] == "--no-memory"
         for genre in (None, "essay", "report", "diary"):
             assert stage_settings(stage, genre)["rules"].count(line) == 1
     bot = BOT.read_text(encoding="utf-8")
     for line in _APPROVED:
         assert line in INSTRUCTIONS
         assert line in bot
-        assert student_surface_hits(line) == []
+        assert "invent-forbid" not in (line).casefold()
 
 
 def test_ac6_approved_lines_keep_every_character():

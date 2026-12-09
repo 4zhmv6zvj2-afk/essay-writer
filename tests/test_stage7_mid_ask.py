@@ -8,8 +8,8 @@ replies: the door body and the shaped front-office speech. The wait line still
 appears while a step is actually running, on the stages and the turns where it
 belongs.
 
-The wait is exercised here with a started step, the way a host with the Cursor
-CLI or Grok Build present starts one.
+The wait is exercised here with a started step, the way a host with Grok Build
+present starts one.
 
 Each hyphen id is seated once, in the docstring of the test that proves it.
 """
@@ -24,7 +24,7 @@ import test_confirm_card_save as card_save
 from docx import Document
 from helpers import OTHER, open_sequence, picked, plant_gathered_source
 
-from essay_writer.setup import SHELL_CURSOR, SHELL_GROK_BUILD
+from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office_call
 from essay_writer.stage7 import _QUESTIONS
 from essay_writer.stage_run import essay_stage
@@ -52,14 +52,16 @@ def _through(seq: str, stop: str) -> None:
     for stage in STAGE_ORDER:
         if stage == stop:
             return
-        draft = essay_stage(seq, stage, "draft", f"{LOOK} This sentence belongs to stage {stage}.")
+        draft = essay_stage(
+            seq, stage, "preview", f"{LOOK} This sentence belongs to stage {stage}."
+        )
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["stored"] is True, draft
             continue
-        saved = essay_stage(seq, stage, "confirm", LOOK, **picked(draft))
+        saved = essay_stage(seq, stage, "save", LOOK, **picked(draft))
         assert saved["stored"] is True, saved
 
 
@@ -81,7 +83,7 @@ def _ask_stage7(seq: str) -> dict:
     # Stage 6 starts a step of its own. Clear it so the stage 7 turn is the one
     # that starts a step, which is the turn this seat is about.
     reset_status()
-    asked = essay_stage(seq, "7", "draft", LOOK)
+    asked = essay_stage(seq, "7", "preview", LOOK)
     assert asked["ok"] is True, asked
     assert asked["questions"]
     return asked
@@ -91,8 +93,7 @@ def _ask_stage7(seq: str) -> dict:
 def test_the_stage7_ask_is_the_next_when_a_step_starts(case_id, workspace, monkeypatch):
     """essay-confirm-d1: The finished stage 7 ask names all fine, not only the wait."""
     assert case_id == "essay-confirm-d1"
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", _started)
-    monkeypatch.setattr("essay_writer.build_office.spawn_grok", _started)
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
 
     seq = open_sequence()
     asked = _ask_stage7(seq)
@@ -114,7 +115,7 @@ def test_the_stage7_ask_is_the_next_when_a_step_starts(case_id, workspace, monke
         {
             "essay_id": seq,
             "stage": "7",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": "All fine for now, please ask again.",
             "answers": "all fine / none",
         },
@@ -123,7 +124,7 @@ def test_the_stage7_ask_is_the_next_when_a_step_starts(case_id, workspace, monke
     assert spoken["stored"] is False
     # After the answers the card ask stands, and the wait line does not hide it.
     assert spoken["next"] != WAIT_LINE
-    assert "Open the Confirm card to save Stage 7" in spoken["next"]
+    assert "Open the Confirm card to save Ask for feedback" in spoken["next"]
 
     # The shaping path alone, with the door's own ask and a started step.
     shaped = shape_student_reply(
@@ -133,7 +134,7 @@ def test_the_stage7_ask_is_the_next_when_a_step_starts(case_id, workspace, monke
             "stage": "7",
             "next": asked["next"],
             "card": {"kind": "confirm", "digest": asked["digest"]},
-            "cardDigest": asked["digest"],
+            "previewFingerprint": asked["digest"],
         },
         tool="essay.stage",
         mid_started=True,
@@ -170,7 +171,7 @@ def test_the_stage7_ask_is_the_next_when_a_step_starts(case_id, workspace, monke
                 "stage": stage,
                 "next": "Open the Confirm card to save this stage.",
                 "card": {"kind": "confirm", "digest": asked["digest"]},
-                "cardDigest": asked["digest"],
+                "previewFingerprint": asked["digest"],
             },
             tool="essay.stage",
             mid_started=True,
@@ -183,8 +184,7 @@ def test_the_stage7_ask_is_the_next_when_a_step_starts(case_id, workspace, monke
 def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
     """essay-confirm-d2: Skip is refused, all fine opens Confirm, the neighbours hold."""
     assert case_id == "essay-confirm-d2"
-    monkeypatch.setattr("essay_writer.cursor_office.spawn_agent", _started)
-    monkeypatch.setattr("essay_writer.build_office.spawn_grok", _started)
+    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
 
     seq = open_sequence()
     asked = _ask_stage7(seq)
@@ -193,10 +193,10 @@ def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
         {
             "essay_id": seq,
             "stage": "7",
-            "confirmPhase": "confirm",
+            "step": "save",
             "look": "skip",
             "cardAction": asked["cardAction"],
-            "cardDigest": asked["cardDigest"],
+            "previewFingerprint": asked["previewFingerprint"],
         },
     )
     assert skipped["ok"] is False, skipped
@@ -217,19 +217,19 @@ def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
         {
             "essay_id": seq,
             "stage": "7",
-            "confirmPhase": "confirm",
+            "step": "save",
             "look": "all fine / no changes",
         },
     )
     assert opened["ok"] is True, opened
     assert opened["stored"] is False
-    assert opened["cardAction"] == "confirm"
-    assert opened["cardDigest"] == opened["digest"]
-    assert len(opened["cardDigest"]) == 64
-    assert opened["next"].startswith("Open the Confirm card to save Stage 7")
+    assert opened["cardAction"] == "save"
+    assert opened["previewFingerprint"] == opened["digest"]
+    assert len(opened["previewFingerprint"]) == 64
+    assert opened["next"].startswith("Open the Confirm card to save Ask for feedback")
     assert "7" not in load_pointer(seq)["saved"]
 
-    saved = essay_stage(seq, "7", "confirm", **picked(opened))
+    saved = essay_stage(seq, "7", "save", **picked(opened))
     assert saved["ok"] is True, saved
     assert saved["stored"] is True
     assert saved["current"] == "8"
@@ -240,55 +240,52 @@ def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
     # A stage 2 Confirm leaves the pointer on stage 3. A fresh module has no
     # earlier sequence to inherit a lock from.
     other = open_sequence(OTHER)
-    first = essay_stage(other, "1", "draft", f"{LOOK} This sentence belongs to stage 1.")
-    one = essay_stage(other, "1", "confirm", LOOK, **picked(first))
+    first = essay_stage(other, "1", "preview", f"{LOOK} This sentence belongs to stage 1.")
+    one = essay_stage(other, "1", "save", LOOK, **picked(first))
     assert one["stored"] is True
-    second = essay_stage(other, "2", "draft", f"{LOOK} This sentence belongs to stage 2.")
+    second = essay_stage(other, "2", "preview", f"{LOOK} This sentence belongs to stage 2.")
     assert second["stored"] is False
-    two = essay_stage(other, "2", "confirm", LOOK, **picked(second))
+    two = essay_stage(other, "2", "save", LOOK, **picked(second))
     assert two["stored"] is True
     assert two["current"] == "3"
     assert load_pointer(other)["saved"] == ["1", "2"]
     assert "3" not in load_pointer(other)["saved"]
 
     # Press Confirm with the waiting card saves that stage in one call.
-    third = essay_stage(other, "3", "draft", f"{LOOK} This sentence belongs to stage 3.")
+    third = essay_stage(other, "3", "preview", f"{LOOK} This sentence belongs to stage 3.")
     pressed = front_office_call(
         "essay.stage",
         {
             "essay_id": other,
             "stage": "3",
-            "confirmPhase": "confirm",
+            "step": "save",
             "look": "Press Confirm for Stage 3",
             "cardAction": third["cardAction"],
-            "cardDigest": third["cardDigest"],
+            "previewFingerprint": third["previewFingerprint"],
         },
     )
     assert pressed["ok"] is True, pressed
     assert pressed["stored"] is True
-    assert pressed["current"] == "4a"
+    assert pressed["current"] == "annotated-bibliography"
     assert load_pointer(other)["saved"] == ["1", "2", "3"]
 
-    # Cursor CLI and Grok Build share the mid-build status for a stage.
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_CURSOR)
-    cursor_status = card_save.stage_host_launch("4b")["status"]
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
-    build_status = card_save.stage_host_launch("4b")["status"]
-    assert cursor_status == build_status
+    build_status = card_save.stage_host_launch("critical-review")["status"]
+    assert build_status == card_save.stage_launch("critical-review")["status"]
 
     # The confirm-card checks this fix sits beside still carry their assertions.
     # The all-fine line and the questions ask sit in AC4's own ask helper, so
     # both the helper and the test body are checked.
     for name, marks in (
         (
-            "test_ac1_stage2_confirm_does_not_save_stage3",
+            "test_stage2_confirm_does_not_save_stage3",
             ('assert pointer["current"] == following', 'assert following not in pointer["saved"]'),
         ),
         (
-            "test_ac2_press_with_card_saves_in_one_call",
+            "test_press_with_card_saves_in_one_call",
             (
                 'assert finished["stored"] is True',
-                'assert load_pointer(chain)["saved"][-1] == "4b"',
+                'assert load_pointer(chain)["saved"][-1] == "critical-review"',
             ),
         ),
         (
@@ -301,7 +298,7 @@ def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
                 'assert skipped["refused"] == "stage"',
                 'assert "Skipping the questions does not save" in skipped["reason"]',
                 'assert "Please answer these questions" in skipped["next"]',
-                'assert opened["next"].startswith("Open the Confirm card to save Stage 7")',
+                'assert opened["next"].startswith("Open the Confirm card to save Ask for feedback")',
                 'assert "Status: draft" in _stage_note(seq, "7")',
                 'assert saved["stored"] is True',
             ),

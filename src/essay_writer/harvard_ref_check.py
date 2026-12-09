@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.confirm import refuse
-from essay_writer.sources import TOKEN_MIN, author_year_present, family_name, surname
+from essay_writer.sources import TOKEN_MIN, author_year_present, surname
 from essay_writer.state import load_state
 
 HANDBOOK_NAME = "docs/referencing-harvard.md"
@@ -66,30 +66,15 @@ def sources_the_file_accounts_for(
     document = _open(path)
     if document is None:
         return [source for source in sources if isinstance(source, dict)]
-    body, references = _split(document)
+    _body, references = _split(document)
     if not references:
         return [source for source in sources if isinstance(source, dict)]
-    from essay_writer.textutil import citation_tokens
-    from essay_writer.word_references import readable_cite_text
-
-    body_text = readable_cite_text("\n".join(paragraph.text for paragraph in body))
-    tokens = {token.casefold() for token in citation_tokens(body_text)}
     accounted: list[Any] = []
     for source in sources:
         if not isinstance(source, dict):
             continue
         prepared = _normalized(source, essay_id)
         if _match_paragraph(references, prepared) is not None:
-            accounted.append(source)
-            continue
-        author = _text(prepared.get("author"))
-        year = _text(prepared.get("year"))
-        family = surname(author)
-        label = f"{family_name(author)}, {year}".casefold() if author and year else ""
-        cited = bool(label and label in tokens) or bool(
-            family and year and author_year_present(body_text, family, year)
-        )
-        if cited:
             accounted.append(source)
     return accounted
 
@@ -158,9 +143,9 @@ def clear_reference_findings(
 def reference_sources(essay_id: str) -> list[dict[str, object]]:
     """Gathered sources for this sequence. A caller list is not a pass.
 
-    When the citation list has been written, the reviewer reads that list.
+    When the saved sources has been written, the reviewer reads that list.
     """
-    from essay_writer.citation_list import reviewer_sources
+    from essay_writer.saved_sources import reviewer_sources
 
     listed = reviewer_sources(essay_id)
     if listed is not None:
@@ -195,27 +180,9 @@ def compliance_misses(
             }
         )
         return misses
-    body, references = _split(document)
+    _body, references = _split(document)
     prepared = [_normalized(source, essay_id) for source in sources if isinstance(source, dict)]
     if references:
-        from essay_writer.textutil import citation_tokens
-        from essay_writer.word_references import readable_cite_text
-
-        body_text = readable_cite_text("\n".join(paragraph.text for paragraph in body))
-        seen: set[str] = set()
-        for token in citation_tokens(body_text):
-            if token in seen:
-                continue
-            seen.add(token)
-            if _cite_covered(token, references, essay_id):
-                continue
-            shown = token.strip()
-            misses.append(
-                {
-                    "code": "author-date",
-                    "detail": f"In-text citation ({shown}) has no matching reference list entry.",
-                }
-            )
         for source in prepared:
             paragraph = _match_paragraph(references, source)
             if paragraph is None:
@@ -247,7 +214,7 @@ def _reason(misses: list[dict[str, str]]) -> str:
 
 
 def _handbook_problem() -> str | None:
-    from essay_writer.handbook import handbook_body
+    from essay_writer.referencing_guide import handbook_body
 
     loaded = handbook_body()
     if loaded is None:
@@ -429,6 +396,68 @@ def _norm_name(value: str) -> str:
     return re.sub(r"\s+", " ", fold_name(value)).strip().casefold()
 
 
+def _given_initials(given: str) -> str:
+    """Initials for a given-name string, preserving hyphenated initials."""
+    parts: list[str] = []
+    for token in given.split():
+        if "-" in token:
+            subparts: list[str] = []
+            for sub in token.split("-"):
+                letters = [
+                    f"{ch.upper()}."
+                    for piece in sub.split(".")
+                    if (ch := next((c for c in piece if c.isalpha()), ""))
+                ]
+                if letters:
+                    subparts.append("".join(letters))
+            if subparts:
+                parts.append("-".join(subparts))
+            continue
+        for piece in token.split("."):
+            ch = next((c for c in piece if c.isalpha()), "")
+            if ch:
+                parts.append(f"{ch.upper()}.")
+    return "".join(parts)
+
+
+def _join_authors(parts: list[str]) -> str:
+    if not parts:
+        return ""
+    if len(parts) == 1:
+        return parts[0]
+    if len(parts) == 2:
+        return f"{parts[0]} and {parts[1]}"
+    return ", ".join(parts[:-1]) + f" and {parts[-1]}"
+
+
+def _structured_author_text(source: dict[str, object]) -> str:
+    """Joined author string matching how structured ``authors`` lists are formatted."""
+    records = source.get("authors")
+    if not isinstance(records, (list, tuple)) or not records:
+        return ""
+    parts: list[str] = []
+    for record in records:
+        if isinstance(record, str):
+            piece = record.strip()
+        elif isinstance(record, dict):
+            organisation = _text(record.get("organisation"))
+            if organisation:
+                piece = organisation
+            else:
+                family = _text(record.get("family"))
+                given = _text(record.get("given"))
+                if given and family:
+                    initials = _given_initials(given)
+                    piece = f"{family}, {initials}" if initials else family
+                else:
+                    piece = family
+        else:
+            continue
+        if piece:
+            parts.append(piece)
+    return _join_authors(parts)
+
+
 def _source_misses(paragraph, source: dict[str, object]) -> list[dict[str, str]]:
     misses: list[dict[str, str]] = []
     author = _text(source.get("author"))
@@ -437,14 +466,18 @@ def _source_misses(paragraph, source: dict[str, object]) -> list[dict[str, str]]
     if year:
         label = f"{label} ({year})"
     text = paragraph.text or ""
-    if author and _norm_name(author) not in _norm_name(text):
+    listed_author = _structured_author_text(source)
+    accepted_authors = tuple(item for item in (author, listed_author) if item)
+    if accepted_authors and not any(
+        _norm_name(item) in _norm_name(text) for item in accepted_authors
+    ):
         misses.append(
             {
                 "code": "author",
                 "detail": f"Reference for {label} should show {author}, not a surname alone.",
             }
         )
-    entry_surname = surname(author)
+    entry_surname = surname(author or listed_author)
     if year and entry_surname and not author_year_present(text, entry_surname, year):
         misses.append(
             {

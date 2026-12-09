@@ -11,7 +11,7 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-from essay_writer.mark_fit import (
+from essay_writer.mark_scheme_fit import (
     mark_fit_notes,
     missing_weighted_sections,
     unweighted_headings,
@@ -58,7 +58,7 @@ def _pack(seq: str, sections: list[dict[str, str]]) -> dict:
     }
 
 
-def test_ac1_the_fixture_brief_prints_its_weights():
+def test_the_fixture_brief_prints_its_weights():
     """AC1. The seven fixture weights are read, and headings are not weights."""
     weights = weighted_sections(BRIEF)
     assert [row["name"] for row in weights] == [
@@ -76,7 +76,7 @@ def test_ac1_the_fixture_brief_prints_its_weights():
     assert "fixture-only" in BRIEF.casefold()
 
 
-def test_ac2_frozen_drafts_match_the_answer_key():
+def test_frozen_drafts_match_the_answer_key():
     """AC2. Weak misses two weighted sections; mid and strong miss none."""
     weights = weighted_sections(BRIEF)
     for name, expected in KEY["drafts"].items():
@@ -87,7 +87,7 @@ def test_ac2_frozen_drafts_match_the_answer_key():
 def test_ac3_a_missing_weighted_section_is_a_note_not_a_block(workspace):
     """AC3. The student path names the gap in notes, and no block is added for it."""
     seq = _plant(workspace)
-    report = essay_pack_validate(seq, _pack(seq, _sections("weak")), "draft")
+    report = essay_pack_validate(seq, _pack(seq, _sections("weak")), "preview")
     notes = [item for item in report["notes"] if item["code"] == "mark-fit-section"]
     assert len(notes) == 2
     reasons = " ".join(item["reason"] for item in notes)
@@ -129,20 +129,19 @@ def test_ac5_an_unweighted_heading_is_named_and_diary_stays_diary(workspace):
 
 def test_ac6_the_reviewer_prompt_names_weighted_gaps_and_invents_no_band():
     """AC6. The reviewer may name a weighted gap. It invents no band or weight."""
-    from essay_writer.specialists.eqr import REVIEW_PROMPT
+    from essay_writer.specialists.reviewer import REVIEW_PROMPT
     from essay_writer.stage_llm import stage_settings
-    from essay_writer.student_voice import student_surface_hits
 
     assert "may name a weighted section the draft does not carry" in REVIEW_PROMPT
     assert "does not fail the review by itself" in REVIEW_PROMPT
     assert "Do not invent a band descriptor, a criterion, or a weight" in REVIEW_PROMPT
-    assert student_surface_hits(REVIEW_PROMPT) == []
+    assert "invent-forbid" not in (REVIEW_PROMPT).casefold()
     assert stage_settings("eqr")["prompt_overlay"] == REVIEW_PROMPT
 
 
 def test_ac7_a_named_supply_chain_is_required_by_the_brief(workspace):
     """AC7. The brief's chain list is read, and a generic draft gets one note."""
-    from essay_writer.mark_fit import chain_allow_list, generic_chain_note
+    from essay_writer.mark_scheme_fit import chain_allow_list, generic_chain_note
 
     names = chain_allow_list(BRIEF)
     assert names[:3] == ["Inditex", "Zara", "Toyota"]
@@ -153,12 +152,12 @@ def test_ac7_a_named_supply_chain_is_required_by_the_brief(workspace):
         assert generic_chain_note(_sections(name), BRIEF) is None, name
 
     seq = _plant(workspace)
-    report = essay_pack_validate(seq, _pack(seq, _sections("weak")), "draft")
+    report = essay_pack_validate(seq, _pack(seq, _sections("weak")), "preview")
     chain_notes = [item for item in report["notes"] if item["code"] == "mark-fit-chain"]
     assert len(chain_notes) == 1
     assert "one named supply chain" in chain_notes[0]["reason"]
     assert [item for item in report["blockers"] if item["code"] == "mark-fit-chain"] == []
-    clean = essay_pack_validate(seq, _pack(seq, _sections("strong")), "draft")
+    clean = essay_pack_validate(seq, _pack(seq, _sections("strong")), "preview")
     assert [item for item in clean["notes"] if item["code"] == "mark-fit-chain"] == []
 
 
@@ -186,7 +185,7 @@ SPECIALIST_SOURCES = [
 
 def test_ac8_a_specialist_source_class_is_read_and_flagged_softly(workspace):
     """AC8. The brief's source class is read; a generic source set gets one note."""
-    from essay_writer.mark_fit import specialist_source_classes, specialist_source_note
+    from essay_writer.mark_scheme_fit import specialist_source_classes, specialist_source_note
 
     assert specialist_source_classes(BRIEF) == [
         "Statista",
@@ -202,7 +201,7 @@ def test_ac8_a_specialist_source_class_is_read_and_flagged_softly(workspace):
 
     seq = _plant(workspace)
     report = essay_pack_validate(
-        seq, {**_pack(seq, _sections("weak")), "sources": GENERIC_SOURCES}, "draft"
+        seq, {**_pack(seq, _sections("weak")), "sources": GENERIC_SOURCES}, "preview"
     )
     source_notes = [item for item in report["notes"] if item["code"] == "mark-fit-source"]
     assert len(source_notes) == 1
@@ -246,32 +245,34 @@ def _with_gathered_source(workspace, seq):
     }
 
 
-def test_ac10_target_a_one_rewrite_lifts_the_missing_weighted_sections(workspace):
-    """AC10 (Target A). One lift adds the two weighted sections from gathered claims."""
-    from essay_writer.specialists.writer import lift_missing_sections
+def test_target_a_word_manifest_keeps_submitted_sections_without_lifting(workspace):
+    """AC10 (Target A). word_manifest keeps submitted sections and does not lift missing ones."""
+    import essay_writer.specialists.writer as writer
+    from essay_writer.word import word_manifest
 
+    assert not hasattr(writer, "lift_missing_sections")
     seq = _plant(workspace)
     source = _with_gathered_source(workspace, seq)
     pack = {**_pack(seq, _sections("weak2")), "sources": [source]}
-    result = lift_missing_sections(seq, pack)
-    assert result["added"] == ["Integration to competitive advantage", "Recession relevance"]
-    sections = result["pack"]["sections"]
+    prepared, report = word_manifest(seq, pack)
+    sections = prepared["sections"]
     headings = [section["heading"] for section in sections]
-    assert headings.index("Integration to competitive advantage") < headings.index("Conclusion")
-    assert headings.index("Recession relevance") < headings.index("Conclusion")
-    for section in sections:
-        if section["heading"] in result["added"]:
-            assert "(Smith, 2020)" in section["body"]
-            assert len(section["body"].split()) >= 10
-    assert result["pack"]["mark_fit_lift"]["skipped"] == []
-    notes = mark_fit_notes(seq, sections, [source])
-    assert [item for item in notes if item["code"] == "mark-fit-section"] == []
+    assert headings == [section["heading"] for section in pack["sections"]]
+    assert [section["body"] for section in sections] == [
+        section["body"] for section in pack["sections"]
+    ]
+    assert "Integration to competitive advantage" not in headings
+    assert "Recession relevance" not in headings
+    assert "mark_fit_lift" not in prepared
+    notes = mark_fit_notes(seq, report["sections"], [source])
+    section_notes = [item for item in notes if item["code"] == "mark-fit-section"]
+    assert len(section_notes) == 2
 
 
-def test_ac11_target_b_review_then_rewrite_clears_eighty_percent(workspace):
-    """AC11 (Target B). The start notes are named, one rewrite clears them, strong stays clean."""
-    from essay_writer.specialists.eqr import REVIEW_PROMPT
-    from essay_writer.specialists.writer import lift_missing_sections
+def test_target_b_word_manifest_keeps_sections_and_strong_stays_clean(workspace):
+    """AC11 (Target B). The start notes are named, word_manifest keeps submitted sections, strong stays clean."""
+    from essay_writer.specialists.reviewer import REVIEW_PROMPT
+    from essay_writer.word import word_manifest
 
     seq = _plant(workspace)
     source = _with_gathered_source(workspace, seq)
@@ -284,15 +285,22 @@ def test_ac11_target_b_review_then_rewrite_clears_eighty_percent(workspace):
     assert all(
         "weight" not in item["reason"].casefold() or "weights" in item["reason"] for item in start
     )
-    lifted = lift_missing_sections(seq, weak)["pack"]
-    remaining = mark_fit_notes(seq, lifted["sections"], [source])
-    cleared = 1 - (len(remaining) / len(start))
-    assert cleared >= 0.8, (len(start), len(remaining))
-    assert KEY["targets"]["B"]["after_one_review_then_lift_mark_fit_notes"] == len(remaining)
+    prepared, _report = word_manifest(seq, weak)
+    assert [section["heading"] for section in prepared["sections"]] == [
+        section["heading"] for section in weak["sections"]
+    ]
+    assert [section["body"] for section in prepared["sections"]] == [
+        section["body"] for section in weak["sections"]
+    ]
+    remaining = mark_fit_notes(seq, prepared["sections"], [source])
+    assert len(remaining) == len(start)
 
     strong = {**_pack(seq, _sections("strong")), "sources": [source]}
     assert mark_fit_notes(seq, strong["sections"], [source]) == []
-    assert lift_missing_sections(seq, strong)["added"] == []
+    strong_prepared, _strong_report = word_manifest(seq, strong)
+    assert [section["heading"] for section in strong_prepared["sections"]] == [
+        section["heading"] for section in strong["sections"]
+    ]
 
 
 OKAVANGO_BRIEF = (FIXTURES / "okavango-brief-v1.md").read_text(encoding="utf-8")
@@ -308,9 +316,9 @@ def _okavango_sections(name: str) -> list[dict[str, str]]:
     return sections
 
 
-def test_ac12_target_c_named_case_generalises_to_a_second_fixture(workspace):
+def test_target_c_named_case_generalises_to_a_second_fixture(workspace):
     """AC12 (Target C). A non-MAR named case is read, and a generic draft is noted softly."""
-    from essay_writer.mark_fit import generic_case_note, named_case_kind
+    from essay_writer.mark_scheme_fit import generic_case_note, named_case_kind
 
     assert named_case_kind(OKAVANGO_BRIEF) == "case"
     assert named_case_kind(BRIEF) is None
@@ -321,7 +329,7 @@ def test_ac12_target_c_named_case_generalises_to_a_second_fixture(workspace):
     assert generic_case_note(_sections("weak2"), BRIEF) is None
 
     seq = _plant(workspace)
-    report = essay_pack_validate(seq, _pack(seq, _sections("weak")), "draft")
+    report = essay_pack_validate(seq, _pack(seq, _sections("weak")), "preview")
     assert [item for item in report["notes"] if item["code"] == "mark-fit-case"] == []
     assert [item for item in report["notes"] if item["code"] == "mark-fit-chain"]
 
@@ -340,7 +348,7 @@ def test_ac12_target_c_named_case_generalises_to_a_second_fixture(workspace):
             "conclusion": "open",
             "sections": _okavango_sections("weak"),
         },
-        "draft",
+        "preview",
     )
     case_notes = [item for item in oka_report["notes"] if item["code"] == "mark-fit-case"]
     assert len(case_notes) == 1
@@ -349,9 +357,9 @@ def test_ac12_target_c_named_case_generalises_to_a_second_fixture(workspace):
     assert [item for item in oka_report["blockers"] if item["code"] == "mark-fit-case"] == []
 
 
-def test_ac13_target_a_also_holds_on_the_locked_weak_fixture(workspace):
-    """AC13. On the weak fixture the same lift clears the two section notes."""
-    from essay_writer.specialists.writer import lift_missing_sections
+def test_target_a_also_holds_on_the_locked_weak_fixture(workspace):
+    """AC13. On the weak fixture word_manifest keeps submitted sections and leaves the section notes."""
+    from essay_writer.word import word_manifest
 
     seq = _plant(workspace)
     source = _with_gathered_source(workspace, seq)
@@ -362,20 +370,15 @@ def test_ac13_target_a_also_holds_on_the_locked_weak_fixture(workspace):
         if item["code"] == "mark-fit-section"
     ]
     assert len(before) == 2
-    lifted = lift_missing_sections(seq, pack)
-    assert set(lifted["added"]) == {
-        "Integration to competitive advantage",
-        "Recession relevance",
-    }
-    after = mark_fit_notes(seq, lifted["pack"]["sections"], [source])
-    assert [item for item in after if item["code"] == "mark-fit-section"] == []
-    # The source note stays soft. The chain note clears only because the lifted
-    # claim names Inditex from the opened file, not because anything was invented.
+    prepared, _report = word_manifest(seq, pack)
+    assert [section["heading"] for section in prepared["sections"]] == [
+        section["heading"] for section in pack["sections"]
+    ]
+    after = mark_fit_notes(seq, prepared["sections"], [source])
+    assert len([item for item in after if item["code"] == "mark-fit-section"]) == 2
     codes = [item["code"] for item in after]
     assert "mark-fit-source" in codes
-    if "mark-fit-chain" not in codes:
-        text = "\n".join(section["body"] for section in lifted["pack"]["sections"])
-        assert "Inditex" in text
+    assert "mark-fit-chain" in codes
 
 
 def _hundred_word_name() -> list[str]:
@@ -462,7 +465,7 @@ def test_highest_band_is_never_a_section_weight(workspace):
     import inspect
 
     from essay_writer.assignment_gate import read_assignment
-    from essay_writer.mark_fit import assignment_weight_text
+    from essay_writer.mark_scheme_fit import assignment_weight_text
 
     seq = _plant(
         workspace,
@@ -493,7 +496,7 @@ def test_highest_band_is_never_a_section_weight(workspace):
 
 def test_chain_case_and_source_notes_stay_notes(workspace):
     """The chain, named-case, and specialist-source notes stay notes."""
-    from essay_writer.mark_fit import generic_case_note
+    from essay_writer.mark_scheme_fit import generic_case_note
 
     seq = _plant(workspace)
     notes = mark_fit_notes(seq, _sections("weak"), GENERIC_SOURCES)

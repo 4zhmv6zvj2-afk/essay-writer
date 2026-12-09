@@ -34,14 +34,14 @@ LOG_ROTATED = "debug.log.1"
 EVENTS_ROTATED = "ml-events.jsonl.1"
 
 _LOCK = threading.Lock()
-_PHASES = frozenset({"draft", "confirm", "read"})
+_PHASES = frozenset({"preview", "save", "read"})
 _HANDOFFS = frozenset({"copy_only", "rebuilt", "refused"})
 _SHELLS = frozenset({"Cursor", "Build"})
 _SHELL_EVENTS = frozenset({"start", "done", "exit"})
 _SHA = re.compile(r"^[a-f0-9]{64}$")
 _TOKEN = re.compile(r"^[a-z][a-z0-9._-]{0,63}$")
 _CLASS = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_STAGE = re.compile(r"^(?:eqr|[0-9]{1,2}[a-z]?)$")
+_STAGE = re.compile(r"^(?:eqr|[0-9]{1,2}|annotated-bibliography|critical-review)$")
 _FLAG = re.compile(r"^--[a-z0-9-]{1,40}$")
 _LAND = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _STATE = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
@@ -83,7 +83,6 @@ class OperatorEvent(TypedDict, total=False):
     module: str
     parent: str
     saved_pack: str
-    chain_armed: bool
     cover_n: int
     cover_sequence_id: int
     cover_title_line: int
@@ -122,7 +121,6 @@ _KEYS = frozenset(
         "module",
         "parent",
         "saved_pack",
-        "chain_armed",
         "cover_n",
         "cover_sequence_id",
         "cover_title_line",
@@ -133,7 +131,7 @@ _KEYS = frozenset(
         "stderr",
     }
 )
-_BOOLS = frozenset({"ok", "wrote", "stored", "advanced", "card_present", "chain_armed"})
+_BOOLS = frozenset({"ok", "wrote", "stored", "advanced", "card_present"})
 _COUNTS = frozenset(
     {
         "refs_n",

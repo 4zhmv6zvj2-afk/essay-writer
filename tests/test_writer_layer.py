@@ -2,7 +2,15 @@
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
-from helpers import ESSAY, card_digest_for, open_sequence, pack, source, write_upload
+from helpers import (
+    ESSAY,
+    card_digest_for,
+    mark_stage7_edited,
+    open_sequence,
+    pack,
+    source,
+    write_upload,
+)
 
 from essay_writer.paths import essay_dir
 from essay_writer.research import essay_research_summary
@@ -19,25 +27,26 @@ from essay_writer.word import essay_pack_render_word
 def _write(workspace, body=None, essay_id=ESSAY):
     write_upload(workspace, essay_id=essay_id)
     seq = open_sequence(essay_id)
-    essay_research_summary(seq, "chokepoints", "draft", [source(essay_id)])
+    essay_research_summary(seq, "chokepoints", "preview", [source(essay_id)])
     essay_research_summary(
         seq,
         "chokepoints",
-        "confirm",
+        "save",
         [source(essay_id)],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    payload = body or pack(essay_id)
-    essay_pack_validate(seq, payload, "draft")
-    essay_pack_validate(seq, payload, "confirm")
-    essay_pack_render_word(seq, payload, "draft")
-    written = essay_pack_render_word(seq, payload, "confirm")
-    path = workspace / "Essay-writer" / essay_id / "sequences" / "1" / "output" / f"{seq}.docx"
+    payload = body or pack(essay_id, conclusion="open")
+    essay_pack_validate(seq, payload, "preview")
+    essay_pack_validate(seq, payload, "save")
+    mark_stage7_edited(seq)
+    essay_pack_render_word(seq, payload, "preview", stage="7")
+    written = essay_pack_render_word(seq, payload, "save", stage="7")
+    path = workspace / "Essay-writer" / essay_id / "versions" / "1" / "output" / f"{seq}.docx"
     return written, path
 
 
 def test_body_is_left_aligned_and_hashes_become_headings(workspace):
-    payload = pack()
+    payload = pack(conclusion="open")
     payload["sections"][1]["heading"] = "## Supply chain context"
     payload["sections"][1]["body"] = (
         "One named supply chain on the corridor is in scope for this report (Smith, 2020).\n"

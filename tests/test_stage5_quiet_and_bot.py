@@ -8,21 +8,22 @@ from helpers import (
     ESSAY,
     TOPIC,
     card_digest_for,
+    mark_stage7_edited,
+    marker_pack,
+    marker_source,
     open_sequence,
-    pack,
     picked,
     plant_gathered_source,
-    source,
     write_upload,
 )
 
-from essay_writer.build_office import RESIDUALS, build_deliverable_handoff, stage_launch
-from essay_writer.context_fit import fit_critical_reviews
-from essay_writer.first_run import attach_custom_mcp, repo_bot_share
+from essay_writer.draft_length import fit_critical_reviews
+from essay_writer.first_run import attach_build_mcp, repo_bot_share
 from essay_writer.late_chain import FIRST_DRAFT_READY, STAGE6_OPEN
 from essay_writer.projects import essay_project_delete
 from essay_writer.research import essay_research_full, essay_research_summary
 from essay_writer.revise import essay_revise
+from essay_writer.stage_command import RESIDUALS, build_deliverable_handoff, stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
 from essay_writer.validate import essay_pack_validate
@@ -38,16 +39,16 @@ def _save_through(seq: str, stop: str) -> None:
 
     for stage in STAGE_ORDER:
         look = f"Saved from the brief. This sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         if stage == "5":
             assert draft["stored"] is True, draft
             if stage == stop:
                 return
             continue
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, saved
         if stage == stop:
             return
@@ -58,6 +59,7 @@ def _quiet(body: dict) -> None:
     assert body["checklist_in_chat"] is False
     assert body["chat"] == body["next"]
     assert "Walk this Basics checklist" not in body["next"]
+    assert "Walk this stage checklist" not in body["next"]
     assert "Apply every line" not in body["next"]
     assert "Essay-writer/" not in body["next"]
     assert "tracking/" not in body["next"]
@@ -66,8 +68,8 @@ def _quiet(body: dict) -> None:
 
 def test_stage5_stays_quiet_until_the_word_file_exists(workspace):
     seq = open_sequence()
-    _save_through(seq, "4b")
-    draft = essay_stage(seq, "5", "draft", "The first draft can start.")
+    _save_through(seq, "critical-review")
+    draft = essay_stage(seq, "5", "preview", "The first draft can start.")
     _quiet(draft)
     assert draft["step"] == "5"
     assert draft["next"] == STAGE6_OPEN
@@ -76,37 +78,51 @@ def test_stage5_stays_quiet_until_the_word_file_exists(workspace):
     assert "card" not in draft
     assert "Say yes" not in draft["next"]
     assert draft["rules"] == stage_settings("5", "report")["rules"]
-    kept = essay_stage(seq, "5", "confirm", "The first draft can start.")
+    kept = essay_stage(seq, "5", "save", "The first draft can start.")
     assert kept["ok"] is False
-    assert "sequences/" not in draft["next"]
+    assert "versions/" not in draft["next"]
 
 
 def test_word_preview_is_quiet_and_confirm_shows_the_draft(workspace):
     write_upload(workspace)
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "preview", [marker_source()])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [marker_source()],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, pack(), "draft")
-    essay_pack_validate(seq, pack(), "confirm")
-    preview = essay_pack_render_word(seq, pack(), "draft")
-    _quiet(preview)
-    assert preview["step"] == "5b"
-    assert preview["wrote"] is False
-    assert "Say yes to keep this step." in preview["next"]
-    assert preview.get("path") not in ("", None)
-    assert preview["path"] not in preview["next"]
+    essay_pack_validate(seq, marker_pack(), "preview")
+    essay_pack_validate(seq, marker_pack(), "save")
+    refused_preview = essay_pack_render_word(seq, marker_pack(), "preview")
+    assert refused_preview["ok"] is False
+    assert refused_preview["refused"] == "stage"
+    assert refused_preview["wrote"] is False
+    assert refused_preview["stored"] is False
 
-    written = essay_pack_render_word(seq, pack(), "confirm")
-    _quiet(written)
+    refused_save = essay_pack_render_word(seq, marker_pack(), "save")
+    assert refused_save["ok"] is False
+    assert refused_save["refused"] == "stage"
+    assert refused_save["wrote"] is False
+    assert refused_save["stored"] is False
+    assert not (
+        workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / f"{seq}.docx"
+    ).exists()
+
+    mark_stage7_edited(seq)
+    preview = essay_pack_render_word(seq, marker_pack(), "preview", stage="7")
+    assert preview["ok"] is True
+    assert preview["wrote"] is False
+
+    written = essay_pack_render_word(seq, marker_pack(), "save", stage="7")
     assert written["wrote"] is True
-    assert "narrow strait" in written["next"]
     assert written["path"] not in written["next"]
     assert "Essay-writer/" not in written["next"]
 
-    _save_through(seq, "4b")
-    draft = essay_stage(seq, "5", "draft", "Kept.")
+    _save_through(seq, "critical-review")
+    draft = essay_stage(seq, "5", "preview", "Kept.")
     assert draft["stored"] is True
     assert draft["current"] == "6"
     assert draft["next"] == FIRST_DRAFT_READY
@@ -116,14 +132,21 @@ def test_word_preview_is_quiet_and_confirm_shows_the_draft(workspace):
 
 def test_revise_during_the_first_draft_is_quiet_unless_blocked(workspace):
     seq = open_sequence()
-    _save_through(seq, "4b")
-    note = essay_revise(seq, "Tighten the opening. Do not add sources.", "draft")
+    _save_through(seq, "critical-review")
+    note = essay_revise(seq, "Tighten the opening. Do not add sources.", "preview")
     _quiet(note)
     assert note["step"] == "revise"
-    blocked = essay_revise(seq, "Cite (Patel, 2019) as well.", "draft")
+    marked = essay_revise(seq, "Tighten the point from [@S1].", "preview")
+    _quiet(marked)
+    assert marked["step"] == "revise"
+    blocked = essay_revise(seq, "Cite (Patel, 2019) as well.", "preview")
     assert blocked["ok"] is False
-    assert blocked["refused"] == "invent-forbid"
+    assert blocked["refused"] == "author-year"
     assert blocked.get("quiet") is not True
+    unknown = essay_revise(seq, "Cite [@S99] as well.", "preview")
+    assert unknown["ok"] is False
+    assert unknown["refused"] == "source-marker"
+    assert unknown.get("quiet") is not True
 
 
 def test_context_exhaust_trims_splits_and_reopens_without_a_silent_cut():
@@ -233,27 +256,27 @@ def _confirm_stage_deliverables(workspace, seq: str) -> None:
         'The paper says "The Strait handles a large share of flows."'
     )
     write_upload(workspace, text=journal)
-    row = source()
+    row = marker_source()
     row["annotation"] = annotation
-    draft = essay_research_summary(seq, TOPIC, "draft", [row])
+    draft = essay_research_summary(seq, TOPIC, "preview", [row])
     assert draft["ok"] is True, draft
     saved = essay_research_summary(
-        seq, TOPIC, "confirm", [row], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay.research.summary")
     )
     assert saved["stored"] is True, saved
     reviews = [{"paper_id": "src-1", "markdown": review}]
     full_draft = essay_research_full(
-        seq, TOPIC, "draft", [source()], clarify_context=CLARIFY_OPEN, reviews=reviews
+        seq, TOPIC, "preview", [marker_source()], clarify_context=CLARIFY_OPEN, reviews=reviews
     )
     assert full_draft["ok"] is True, full_draft
     full = essay_research_full(
         seq,
         TOPIC,
-        "confirm",
-        [source()],
+        "save",
+        [marker_source()],
         clarify_context=CLARIFY_OPEN,
         reviews=reviews,
-        cardDigest=card_digest_for(seq, "essay.research.full"),
+        previewFingerprint=card_digest_for(seq, "essay.research.full"),
     )
     assert full["stored"] is True, full
 
@@ -262,7 +285,7 @@ def test_handoff_wires_4a_and_4b_deliverables(workspace, tmp_path):
     seq = open_sequence()
     _confirm_stage_deliverables(workspace, seq)
     mac = tmp_path / "mac"
-    folder = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output"
+    folder = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output"
     before = {
         name: (folder / name).read_bytes()
         for name in (
@@ -310,7 +333,7 @@ def test_bot_share_json_and_delete_lists(workspace, tmp_path):
 
     project = tmp_path / "proj"
     project.mkdir()
-    attached = attach_custom_mcp(
+    attached = attach_build_mcp(
         project, include_user=False, enable=lambda name: {"identifier": name}
     )
     written = json.loads(Path(attached["bot_share"]).read_text(encoding="utf-8"))
@@ -326,9 +349,9 @@ def test_bot_share_json_and_delete_lists(workspace, tmp_path):
 
     from essay_writer.projects import essay_sequence_new
 
-    essay_sequence_new(ESSAY, "draft")
-    essay_sequence_new(ESSAY, "confirm")
-    draft = essay_project_delete(ESSAY, "draft")
+    essay_sequence_new(ESSAY, "preview")
+    essay_sequence_new(ESSAY, "save")
+    draft = essay_project_delete(ESSAY, "preview")
     assert draft["computer_list"] == []
     assert draft["guessed"] is False
     assert draft["workspace_list"]
@@ -338,7 +361,7 @@ def test_bot_share_json_and_delete_lists(workspace, tmp_path):
     assert "will be removed" not in draft["next"]
     assert "Documents" not in draft["next"]
 
-    missing = essay_project_delete(ESSAY, "draft", where="local")
+    missing = essay_project_delete(ESSAY, "preview", where="local")
     assert missing["computer_list"] == []
     assert missing["guessed"] is False
     assert missing["needs_local_paths"] is True

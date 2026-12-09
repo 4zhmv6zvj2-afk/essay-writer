@@ -4,7 +4,7 @@ AC1: asked custom title-page field on essay Word cover (Word bytes).
 AC2: empty asked field blocks Word confirm (door).
 AC3: brief-named section appears; not invented (door).
 AC4: silent MAR brief names gaps on stage doors; no study-table section fill (door).
-AC5: Cursor and Grok Build share assignment_requirements (shared function).
+AC5: Grok Bot and Grok Build share assignment_requirements (shared function).
 """
 
 import zipfile
@@ -16,13 +16,13 @@ from essay_writer.assignment_gate import (
     assignment_silence_gaps,
     study_defaults_allowed,
 )
-from essay_writer.build_office import assignment_requirements as build_requirements
-from essay_writer.cursor_office import assignment_requirements as cursor_requirements
 from essay_writer.diary import section_plan_for, title_page_spec
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.specialists.grok_bot import basics_pass_lines
+from essay_writer.stage_command import assignment_requirements as build_requirements
 from essay_writer.stage_llm import brief_genre
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import assignment_requirements as cursor_requirements
 from essay_writer.textutil import (
     BRIEF_GENRE,
     BRIEF_WORD_RULES,
@@ -59,26 +59,26 @@ def _stage_look(seq: str) -> str:
 
 
 def _advance_to_stage_three(seq: str, look: str) -> None:
-    saved_one = essay_stage(seq, "1", "draft", look)
+    saved_one = essay_stage(seq, "1", "preview", look)
     assert saved_one["ok"] is True, saved_one
-    essay_stage(seq, "1", "confirm", look, **picked(saved_one))
+    essay_stage(seq, "1", "save", look, **picked(saved_one))
     saved_two = essay_stage(
         seq,
         "2",
-        "draft",
+        "preview",
         look + "\nPurpose and scope stay with what the brief will name later.",
     )
     assert saved_two["ok"] is True, saved_two
     essay_stage(
         seq,
         "2",
-        "confirm",
+        "save",
         look + "\nPurpose and scope stay with what the brief will name later.",
         **picked(saved_two),
     )
 
 
-def test_ac1_essay_cover_prints_custom_field_in_word_bytes(workspace):
+def test_essay_cover_prints_custom_field_in_word_bytes(workspace):
     """AC1. Essay cover walks the field list and prints a brief-named label."""
     module = "ESS9001HK"
     _brief(module, ESSAY_BRIEF)
@@ -113,7 +113,7 @@ def test_ac1_essay_cover_prints_custom_field_in_word_bytes(workspace):
     assert ADDRESS in xml
 
 
-def test_ac2_empty_asked_field_blocks_word_confirm(workspace):
+def test_empty_asked_field_blocks_word_confirm(workspace):
     """AC2. A blank custom label blocks confirm Word until the value is supplied."""
     module = "ESS9002HK"
     _brief(module, ESSAY_BRIEF)
@@ -122,12 +122,12 @@ def test_ac2_empty_asked_field_blocks_word_confirm(workspace):
     body["essay_id"] = seq
     body["student_number"] = NUMBER
     body["sections"][0]["body"] = "This is an essay. How do chokepoints constrain the corridor?"
-    held = essay_pack_render_word(seq, body, "confirm", stage="6")
+    held = essay_pack_render_word(seq, body, "save", stage="6")
     assert held["ok"] is False
     assert held["refused"] == "title-page"
     assert "student address" in held["reason"]
     body["title_page_fields"] = {"Student address": ADDRESS}
-    preview = essay_pack_render_word(seq, body, "draft", stage="6")
+    preview = essay_pack_render_word(seq, body, "preview", stage="6")
     assert preview.get("refused") != "title-page"
 
 
@@ -146,7 +146,7 @@ def test_ac3_brief_named_section_on_pack_not_invented(workspace):
     )
     from essay_writer.validate import essay_pack_validate
 
-    ok = essay_pack_validate(seq, payload, "draft")
+    ok = essay_pack_validate(seq, payload, "preview")
     assert not any(item.get("code") == "genre" for item in ok.get("blockers") or [])
 
 
@@ -177,7 +177,7 @@ def test_ac4_silent_mar_names_gaps_on_stage_doors_not_study_table(workspace):
         assert gaps == [FORMAT_GAP, QUESTION_GAP, WORD_BAND_GAP]
 
         look = _stage_look(seq)
-        stage_one = essay_stage(seq, "1", "draft", look)
+        stage_one = essay_stage(seq, "1", "preview", look)
         assert stage_one["ok"] is True, stage_one
         assert FORMAT_GAP in stage_one["basics_pass"]
         assert QUESTION_GAP in stage_one["basics_pass"]
@@ -189,7 +189,7 @@ def test_ac4_silent_mar_names_gaps_on_stage_doors_not_study_table(workspace):
 
         _advance_to_stage_three(seq, look)
         stage_three = essay_stage(
-            seq, "3", "draft", look + "\nPlan follows the brief when it names sections."
+            seq, "3", "preview", look + "\nPlan follows the brief when it names sections."
         )
         assert stage_three["ok"] is True, stage_three
         assert FORMAT_GAP in stage_three["basics_pass"]
@@ -200,7 +200,7 @@ def test_ac4_silent_mar_names_gaps_on_stage_doors_not_study_table(workspace):
 
 
 def test_ac5_build_covered_shared_requirement_record(workspace):
-    """AC5. Cursor and Grok Build call the same assignment_requirements record."""
+    """AC5. Grok Bot and Grok Build call the same assignment_requirements record."""
     _brief("ESS9003HK", ESSAY_BRIEF)
     seq = open_sequence("ESS9003HK")
     shared = assignment_requirements(seq)

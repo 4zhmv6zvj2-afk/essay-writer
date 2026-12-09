@@ -1,6 +1,6 @@
 """Tracking note for each writing stage.
 
-The note lives at Essay-writer/<module>/sequences/<n>/tracking/<stage>.md.
+The note lives at Essay-writer/<module>/versions/<n>/tracking/<stage>.md.
 It is that stage's guidance. Draft writes the working note and does not
 advance. A card pick saves the final look in the same file, then
 tracking/stage.json moves to the next stage. Stage 5 stores on the
@@ -8,16 +8,16 @@ draft and starts stage 6 when the north-star gate passes and the look
 is the report or essay argument. A failed gate does not store. Stage 10
 does not submit.
 
-After stage 4b is saved and before stage 5 is saved, stages 2 and 3
+After critical review is saved and before stage 5 is saved, stages 2 and 3
 may be saved again. Stage 2 is only for a broken lock. A plan change
 stays on stage 3. The first draft waits until that save. A broken
 lock is saved on stage 2, then the plan is saved again on stage 3.
 
-Cursor and Grok Build both read the path and the rules from
+Grok Bot and Grok Build both read the path and the rules from
 essay_writer.stage_llm.stage_settings. Only the stage state layer writes it.
-The note and the pointer fields that name it are one commit under the
+The note and the progress record fields that name it are one commit under the
 stage lock. A confirm clears waiting_stage and waiting_digest. It does not
-mint the next stage's card, and a missing card does not roll the save back.
+assign the next stage's card, and a missing card does not roll the save back.
 Stage 5 and the last stage name an advance with no card. A newer current
 or saved list is left in place.
 
@@ -33,9 +33,9 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from essay_writer.confirm import (
-    CONFIRM,
-    DRAFT,
     NO_MATCHING_DRAFT,
+    PREVIEW,
+    SAVE,
     confirm_ready,
     latest_draft,
     load_draft_by_digest,
@@ -54,7 +54,7 @@ from essay_writer.stage_llm import (
     stage_settings,
     stage_title,
 )
-from essay_writer.stage_note import _note_look, render_tracking
+from essay_writer.stage_notes import _note_look, render_tracking
 from essay_writer.stage_state import (
     TOOL,
     Pointer,
@@ -71,7 +71,12 @@ from essay_writer.stage_state import (
     _waiting_digest,
     load_pointer,
 )
-from essay_writer.student_voice import student_surface_hits
+
+
+def _stage_label(stage: str, genre: str | None = None) -> str:
+    if stage in STAGE_ORDER:
+        return stage_title(stage, genre)
+    return stage
 
 
 def _continues_inherited_lock(
@@ -114,7 +119,7 @@ def _stage_entry(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dic
 def essay_stage(
     essay_id: str,
     stage: str,
-    confirmPhase: str | None = None,
+    step: str | None = None,
     look: str | None = None,
     *,
     master: str | None = None,
@@ -124,7 +129,7 @@ def essay_stage(
     webCheck: dict[str, Any] | None = None,
     heldFile: str | None = None,
     cardAction: str | None = None,
-    cardDigest: str | None = None,
+    previewFingerprint: str | None = None,
     card_only: bool = False,
     encourageChoice: str | None = None,
     paperChoice: dict[str, Any] | None = None,
@@ -137,7 +142,7 @@ def essay_stage(
         StageArgs(
             essay_id=essay_id,
             stage=stage,
-            confirmPhase=confirmPhase,
+            step=step,
             look=look,
             master=master,
             namedFolder=namedFolder,
@@ -146,7 +151,7 @@ def essay_stage(
             webCheck=webCheck,
             heldFile=heldFile,
             cardAction=cardAction,
-            cardDigest=cardDigest,
+            previewFingerprint=previewFingerprint,
             card_only=card_only,
             encourageChoice=encourageChoice,
             paperChoice=paperChoice,
@@ -168,7 +173,7 @@ def _run_card_only(
 ) -> dict[str, Any]:
     """One card-only stage run. Callers in this module call it directly.
 
-    The next-card mint passes ``minting=True`` so the student-answer gates stay
+    The next-card assign passes ``minting=True`` so the student-answer gates stay
     off that draft. Reopening an already-saved stage's card keeps the normal
     gates.
     """
@@ -176,7 +181,7 @@ def _run_card_only(
         StageArgs(
             essay_id=essay_id,
             stage=stage,
-            confirmPhase=DRAFT,
+            step=PREVIEW,
             look=look,
             card_only=True,
         ),
@@ -198,10 +203,10 @@ def _inherited_keep_confirm(
         StageArgs(
             essay_id=essay_id,
             stage=stage,
-            confirmPhase=CONFIRM,
+            step=SAVE,
             look=look,
             cardAction=CARD_CONFIRM,
-            cardDigest=digest,
+            previewFingerprint=digest,
         ),
         minting=False,
         inherited_keep=True,
@@ -237,14 +242,14 @@ def _turn_redirect(
     for message in messages:
         reply = redirect_for(message)
         if reply is not None:
-            from essay_writer.stage_next import write_stage_next
+            from essay_writer.next_step import write_stage_next
             from essay_writer.student_voice import say
 
             refused = refuse(
                 "turn",
                 reply,
                 stage=stage,
-                confirmPhase=confirm_phase,
+                step=confirm_phase,
             )
             return write_stage_next(refused, say(reply if isinstance(reply, str) else ""))
     return None
@@ -257,29 +262,29 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
     waiting card, and builds a StageContext for the reply writers. A refusal
     stops at the step that raised it and is returned unchanged.
 
-    ``minting`` is true only for a card minted by ``_run_card_only``. A mint
-    does not open another card.
+    ``minting`` is true only for a card assigned by ``_run_card_only``. Assigning
+    a card does not open another card.
     """
     open_card = not minting
     essay_id = args.essay_id
     stage = args.stage
-    confirmPhase = args.confirmPhase
+    step = args.step
     look = args.look
     id_error = sequence_write_error(essay_id)
     if id_error:
         return refuse("essay-id", id_error)
     if args.encourageChoice is not None:
-        redirected = _turn_redirect(stage, confirmPhase, args.encourageChoice)
+        redirected = _turn_redirect(stage, step, args.encourageChoice)
         if redirected is not None:
             return redirected
-        from essay_writer.encourage import answer_encourage
+        from essay_writer.follow_up import answer_encourage
 
         return answer_encourage(essay_id, args.encourageChoice)
     if args.paperChoice is not None:
-        from essay_writer.roll_forward import choose_paper
+        from essay_writer.new_version import choose_paper
 
         return choose_paper(essay_id, args.paperChoice)
-    from essay_writer.fo_chat_locks import (
+    from essay_writer.chat_rules import (
         inherited_lock_pending,
         lock_choice_refusal,
         prior_saved_lock_ask,
@@ -288,7 +293,7 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
     refused_choice = lock_choice_refusal(args.lockChoice)
     if refused_choice is not None:
         return refused_choice
-    phase = phase_refusal(confirmPhase)
+    phase = phase_refusal(step)
     if phase:
         return phase
 
@@ -298,7 +303,7 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
     if stage not in STAGE_ORDER:
         return refuse(
             "stage",
-            "Send a stage from 1 to 10, including 4a and 4b.",
+            "Send a stage from 1 to 10, including annotated-bibliography and critical-review.",
         )
     if look is None:
         text = ""
@@ -306,7 +311,7 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
         text = look.strip()
     else:
         return refuse("stage", "Send the look as plain text.")
-    redirected = _turn_redirect(stage, confirmPhase, text, args.answers)
+    redirected = _turn_redirect(stage, step, text, args.answers)
     if redirected is not None:
         return redirected
     from essay_writer.state import record_damage_refusal
@@ -319,11 +324,11 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
     pending_lock = inherited_lock_pending(essay_id, stage)
     blocked = _stage_refusal(pointer, stage, genre, essay_id)
     if blocked and not (minting and _mint_stage_allowed(pointer, stage)):
-        if confirmPhase == CONFIRM:
+        if step == SAVE:
             return _confirm_blocked(essay_id, pointer, stage, genre, blocked, open_card=open_card)
         return blocked
     cardAction = args.cardAction
-    cardDigest = args.cardDigest
+    previewFingerprint = args.previewFingerprint
     if args.lockChoice == "keep" and pending_lock is not None:
         return _inherited_lock_keep(
             essay_id,
@@ -339,23 +344,23 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
                 text = inherited
             elif inherited.casefold() not in text.casefold():
                 text = f"{inherited}\n{text}".strip()
-        # The card minted before this choice does not carry the parent look.
+        # The card assigned before this choice does not carry the parent look.
         # Revise and re-lock open Confirm. They do not save that older card.
-        if confirmPhase == CONFIRM and inherited:
-            record = _card_record(essay_id, stage, cardDigest)
+        if step == SAVE and inherited:
+            record = _card_record(essay_id, stage, previewFingerprint)
             payload = record.get("payload") if isinstance(record, dict) else None
             card_look = payload.get("look") if isinstance(payload, dict) else None
             if not isinstance(card_look, str) or inherited.casefold() not in card_look.casefold():
-                confirmPhase = DRAFT
+                step = PREVIEW
                 cardAction = None
-                cardDigest = None
+                previewFingerprint = None
         # The resolved note is the look from here on. The raw look no longer
         # carries anything the save needs once the inherited lock is kept.
         # The lock stays pending until a later save of this stage stores.
         look = text
     elif (
         pending_lock is not None
-        and confirmPhase in {DRAFT, CONFIRM}
+        and step in {PREVIEW, SAVE}
         and not minting
         and args.lockChoice is None
         and not args.card_only
@@ -365,15 +370,15 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
             stage,
             str(pending_lock.get("look") or "").strip(),
             text,
-            args.cardDigest,
+            args.previewFingerprint,
         )
     ):
         return prior_saved_lock_ask(essay_id, stage, pending_lock)
-    from essay_writer.spine import advances_without_confirm, stage_uses_confirm_card
+    from essay_writer.stage_list import advances_without_confirm, stage_uses_confirm_card
 
     auto_next = advances_without_confirm(stage)
-    if confirmPhase == CONFIRM and auto_next:
-        from essay_writer.stage_next import write_no_card_between_next
+    if step == SAVE and auto_next:
+        from essay_writer.next_step import write_no_card_between_next
 
         refused = refuse(
             "confirm-card",
@@ -383,13 +388,7 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
             waiting_confirm=False,
         )
         return write_no_card_between_next(refused)
-    if (
-        confirmPhase == CONFIRM
-        and not auto_next
-        and not minting
-        and not cardAction
-        and not cardDigest
-    ):
+    if step == SAVE and not auto_next and not minting and not cardAction and not previewFingerprint:
         # Fallback for a host that cannot pass the card fields: a typed yes,
         # ok, or Confirm on a waiting card saves that card's draft. The card
         # path stays preferred, and a later stage is still its own card.
@@ -402,9 +401,9 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
                 waiting_digest = waiting.get("digest") if isinstance(waiting, dict) else None
             if isinstance(waiting_digest, str) and waiting_digest:
                 cardAction = CARD_CONFIRM
-                cardDigest = waiting_digest
+                previewFingerprint = waiting_digest
     if (
-        confirmPhase == CONFIRM
+        step == SAVE
         and not auto_next
         and not minting
         and _waiting_digest(pointer, stage) is None
@@ -419,9 +418,9 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
             and not look_is_confirmable(essay_id, stage, genre, text)
         ):
             return guidance_only_refusal()
-        return _noop_result(essay_id, stage, confirmPhase, pointer["current"])
+        return _noop_result(essay_id, stage, step, pointer["current"])
     if (
-        confirmPhase == CONFIRM
+        step == SAVE
         and not minting
         and (args.formatAnswer is not None or args.questionAnswer is not None)
         and text
@@ -434,7 +433,7 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
         if not typed_save_word(look) and not look_is_confirmable(essay_id, stage, genre, text):
             return guidance_only_refusal()
     if (
-        confirmPhase == DRAFT
+        step == PREVIEW
         and not minting
         and (args.formatAnswer is not None or args.questionAnswer is not None)
     ):
@@ -444,14 +443,14 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
         if isinstance(outcome, dict):
             return outcome
         if not look_is_confirmable(essay_id, stage, genre, text):
-            from essay_writer.stage_next import answer_next, write_stage_next
+            from essay_writer.next_step import answer_next, write_stage_next
 
             return write_stage_next(
                 {
                     "ok": True,
                     "essay_id": essay_id,
                     "stage": stage,
-                    "confirmPhase": DRAFT,
+                    "step": PREVIEW,
                     "stored": False,
                     "advanced": False,
                     "wrote": False,
@@ -460,17 +459,17 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
             )
     resolved = replace(
         args,
-        confirmPhase=confirmPhase,
+        step=step,
         look=look,
         cardAction=cardAction,
-        cardDigest=cardDigest,
+        previewFingerprint=previewFingerprint,
     )
     state = _confirm_path(
         resolved, pointer, genre, open_card=open_card, inherited_keep=inherited_keep
     )
     if not isinstance(state, ConfirmState):
         return state
-    confirmPhase = state.confirmPhase
+    step = state.step
     text = state.text
     pointer = state.pointer
     answers = state.answers
@@ -479,13 +478,13 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
     master = state.master
     namedFolder = state.namedFolder
     heldFile = state.heldFile
-    if stage == "7" and confirmPhase == DRAFT:
+    if stage == "7" and step == PREVIEW:
         skipped = _stage7_skip_request(
             essay_id,
             stage,
             genre,
             pointer,
-            confirmPhase,
+            step,
             text,
             answers,
         )
@@ -493,7 +492,7 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
             return skipped
     filled = replace(
         resolved,
-        confirmPhase=confirmPhase,
+        step=step,
         look=text,
         master=master,
         namedFolder=namedFolder,
@@ -507,18 +506,18 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
     )
     if not isinstance(body, StageContext):
         return body
-    if body.confirmPhase == DRAFT:
+    if body.step == PREVIEW:
         result = _draft_reply(body)
     else:
-        # A minted call is always a draft, so a save always opens a card.
-        result = _save_confirm(body, cardDigest, inherited_keep=inherited_keep)
+        # An assigned call is always a draft, so a save always opens a card.
+        result = _save_confirm(body, previewFingerprint, inherited_keep=inherited_keep)
     if (
         isinstance(result, dict)
         and result.get("stored") is True
         and result.get("ok") is not False
         and pending_lock is not None
     ):
-        from essay_writer.fo_chat_locks import _mark_lock_resolved
+        from essay_writer.chat_rules import _mark_lock_resolved
 
         try:
             _mark_lock_resolved(essay_id, stage)
@@ -535,7 +534,7 @@ GUIDANCE_NEXT = "One sentence of your own is the look. Add it in this chat, then
 
 def guidance_only_refusal() -> dict[str, Any]:
     """Spoken refusal. Nothing is written and no Confirm card is returned."""
-    from essay_writer.stage_next import write_stage_next
+    from essay_writer.next_step import write_stage_next
 
     return write_stage_next(refuse("guidance-only", GUIDANCE_REASON), GUIDANCE_NEXT)
 
@@ -642,72 +641,22 @@ def _prepare_stage_text(
     text: str,
     *,
     minting: bool,
-) -> tuple[Any, bool, str | None, dict[str, Any], dict[str, Any] | None, object | None]:
-    """Seed the draft, then run the shared citation report before the gates.
+) -> tuple[str, bool, str | None, object | None]:
+    """Seed the draft before the gates.
 
     The returned opening is the one brief read for this build. Stage 5 returns
     none because that stage does not read the brief here.
     """
     from essay_writer.specialists.grok_bot import maybe_seed_basics_on_draft
 
-    essay_id = args.essay_id
-    stage = args.stage
-    answers = args.answers
-    edited = args.edited
     text, basics_seeded, opening = maybe_seed_basics_on_draft(
-        essay_id,
-        stage,
-        args.confirmPhase,
+        args.essay_id,
+        args.stage,
+        args.step,
         text,
         minting=minting,
     )
-    from essay_writer.cite_open import cite_look
-    from essay_writer.short_cites import apply_short_cite_request
-    from essay_writer.specialists.writer import BODY_CITE_STAGES, land_body_cites
-
-    text = cite_look(essay_id, text)
-    # A student ask for one or two sentences per cited point is read before the
-    # gate, so a shortened stretch still has to pass claim-fit on the way out.
-    short_report = apply_short_cite_request(
-        essay_id,
-        text,
-        answers=answers if isinstance(answers, str) else None,
-        edited=edited if isinstance(edited, str) else None,
-        rewrite=stage in BODY_CITE_STAGES,
-    )
-    text = short_report["text"]
-    if isinstance(edited, str):
-        edited = short_report["edited"]
-    cite_report = None
-    if stage in BODY_CITE_STAGES:
-        cite_report = land_body_cites(
-            essay_id,
-            stage,
-            text,
-            answers=answers if isinstance(answers, str) else None,
-            edited=edited if isinstance(edited, str) else None,
-        )
-        text = cite_report["text"]
-        if isinstance(edited, str):
-            edited = cite_report["edited"]
-        from essay_writer.outline_primary import SHORT_CITE_LIMIT, weave_short_cites
-
-        # The student's outline is the structure, so each woven cite stays
-        # short here too: no mini review is built around a gathered paper.
-        text, woven = weave_short_cites(essay_id, text, SHORT_CITE_LIMIT)
-        from essay_writer.cite_fit import carry_subject_gap
-        from essay_writer.model_contract import StripReport
-
-        carried: Any = carry_subject_gap(text, bool(cite_report.get("subject_gap")))
-        text = carried.text if isinstance(carried, StripReport) and stage != "5" else carried
-        if woven:
-            short_report = {
-                **short_report,
-                "limit": SHORT_CITE_LIMIT,
-                "applied": True,
-                "cut": list(short_report.get("cut") or []) + woven,
-            }
-    return text, basics_seeded, edited, short_report, cite_report, opening
+    return text, basics_seeded, args.edited, opening
 
 
 def _stage_body_fields(
@@ -744,7 +693,7 @@ def _stage_body_fields(
         "essay_id": essay_id,
         "stage": stage,
         "stage_title": stage_title(stage, genre),
-        "confirmPhase": args.confirmPhase,
+        "step": args.step,
         "rules": item["rules"],
         "source": RULES_SOURCE,
         "tracking_file": item["tracking_file"],
@@ -766,13 +715,11 @@ def _stage_body_fields(
 def _attach_stage_reports(
     args: StageArgs,
     body: dict[str, Any],
-    short_report: dict[str, Any],
-    cite_report: dict[str, Any] | None,
     *,
     stage5_gate: dict[str, Any] | None,
     basics: object | None = None,
 ) -> None:
-    """Attach the outline, cite, basics, and host-launch report fields.
+    """Attach the outline, basics, and host-launch report fields.
 
     ``basics`` is the opening draft preparation already loaded. This does not
     read the brief again.
@@ -780,10 +727,8 @@ def _attach_stage_reports(
     essay_id = args.essay_id
     stage = args.stage
     _attach_outline_report(body, essay_id, stage)
-    _attach_short_report(body, short_report)
-    _attach_cite_report(body, cite_report)
     if stage in {"5", "6", "7", "8"}:
-        from essay_writer.encourage import student_facts
+        from essay_writer.follow_up import student_facts
 
         body["student_detail"] = student_facts(essay_id)
     if stage5_gate is not None:
@@ -799,14 +744,20 @@ def _attach_stage_reports(
         gaps = assignment_silence_gaps(essay_id)
         if gaps:
             body["assignment_gaps"] = gaps
-    from essay_writer.cursor_office import stage_host_launch
+    from essay_writer.stage_start import stage_host_launch
 
-    body["mid_office_launch"] = stage_host_launch(stage)
+    if stage in {"critical-review", "5", "6", "7", "8", "9"}:
+        from essay_writer.saved_sources import writer_sources_lines
+
+        saved_sources = writer_sources_lines(essay_id)
+        if saved_sources:
+            body["saved_sources"] = saved_sources
+    body["mid_office_launch"] = stage_host_launch(stage, essay_id=essay_id)
 
 
 def _attach_stage_databases(args: StageArgs, body: dict[str, Any]) -> None:
     """Attach the database view for the stages that hold a file."""
-    if args.stage not in {"1", "4a"} and args.heldFile is None:
+    if args.stage not in {"1", "annotated-bibliography"} and args.heldFile is None:
         return
     from essay_writer.databases import database_view, remember_databases
 
@@ -821,8 +772,6 @@ def _stage7_draft_body(
     genre: str | None,
     body: dict[str, Any],
     payload: dict[str, object],
-    short_report: dict[str, Any],
-    cite_report: dict[str, Any] | None,
 ) -> tuple[dict[str, Any] | None, str | None, str | None, dict[str, Any] | None]:
     """Fill the stage-7 draft reply, or return the skip or edit refusal.
 
@@ -831,19 +780,17 @@ def _stage7_draft_body(
     """
     essay_id = args.essay_id
     stage = args.stage
-    confirm_phase = args.confirmPhase
+    confirm_phase = args.step
     answers = args.answers
     edited = args.edited
     web_check = args.webCheck
-    if stage == "7" and confirm_phase == DRAFT and args.card_only:
+    if stage == "7" and confirm_phase == PREVIEW and args.card_only:
         from essay_writer.stage7 import note_questions
 
         body.update(note_questions(essay_id))
         return None, answers, edited, web_check
-    if stage != "7" or confirm_phase != DRAFT:
+    if stage != "7" or confirm_phase != PREVIEW:
         return None, answers, edited, web_check
-    from essay_writer.short_cites import apply_short_cite_request
-    from essay_writer.specialists.writer import BODY_CITE_STAGES, land_body_cites
     from essay_writer.stage7 import (
         answers_mean_no_change,
         load_stage7,
@@ -875,7 +822,7 @@ def _stage7_draft_body(
     if answers is not None or edited is not None or web_check is not None:
         edited_note = note_edits(essay_id, answers=answers, edited=edited, web_check=web_check)
         if edited_note.get("ok") is False:
-            from essay_writer.stage_next import write_stage_next
+            from essay_writer.next_step import write_stage_next
 
             blocked = refuse(
                 "stage",
@@ -890,26 +837,6 @@ def _stage7_draft_body(
         answers = edited_note.get("answers", answers)
         edited = edited_note.get("edited", edited)
         web_check = edited_note.get("webCheck", web_check)
-        if stage in BODY_CITE_STAGES:
-            short_report = apply_short_cite_request(
-                essay_id,
-                text,
-                answers=answers if isinstance(answers, str) else None,
-                edited=edited if isinstance(edited, str) else None,
-            )
-            text = short_report["text"]
-            if isinstance(edited, str):
-                edited = short_report["edited"]
-            cite_report = land_body_cites(
-                essay_id,
-                stage,
-                text,
-                answers=answers if isinstance(answers, str) else None,
-                edited=edited if isinstance(edited, str) else None,
-            )
-            text = cite_report["text"]
-            if isinstance(edited, str):
-                edited = cite_report["edited"]
         payload["look"] = text
         for key, value in (
             ("answers", answers),
@@ -921,8 +848,6 @@ def _stage7_draft_body(
         body.update(edited_note)
         if isinstance(edited, str):
             body["edited"] = edited
-        _attach_short_report(body, short_report)
-        _attach_cite_report(body, cite_report)
     else:
         body.update(note_questions(essay_id))
     return None, answers, edited, web_check
@@ -945,7 +870,7 @@ def _build_stage_body(
     """
     essay_id = args.essay_id
     stage = args.stage
-    confirmPhase = args.confirmPhase
+    step = args.step
     look = args.look
     text = look.strip() if isinstance(look, str) else ""
     answers = args.answers
@@ -958,18 +883,62 @@ def _build_stage_body(
     from essay_writer.specialists.grok_bot import BasicsOpening
 
     if stage == "5" and not minting:
-        from essay_writer.citation_list import first_write_block
+        from essay_writer.saved_sources import first_write_block
+        from essay_writer.specialists.writer import first_draft_unreadable
 
         blocked = first_write_block(essay_id)
         if blocked is not None:
             blocked["stage"] = stage
             blocked["current"] = pointer.get("current")
             blocked["advanced"] = False
-            from essay_writer.stage_next import write_stage_next
+            from essay_writer.next_step import write_stage_next
 
             reason = blocked.get("reason")
             return write_stage_next(blocked, reason if isinstance(reason, str) else "")
-    text, basics_seeded, edited, short_report, cite_report, opening = _prepare_stage_text(
+        unreadable_raw = first_draft_unreadable(text)
+        if unreadable_raw is not None:
+            unreadable_raw["stage"] = stage
+            unreadable_raw["current"] = pointer.get("current")
+            unreadable_raw["advanced"] = False
+            from essay_writer.next_step import write_stage_next
+
+            reason = unreadable_raw.get("reason")
+            return write_stage_next(unreadable_raw, reason if isinstance(reason, str) else "")
+    if not minting and stage in {"5", "6", "7", "8", "9"}:
+        from essay_writer.saved_sources import (
+            list_written,
+            load_citation_list,
+            writer_sources_lines,
+        )
+        from essay_writer.writer_markers import check_writer_text
+
+        sources_written = list_written(essay_id)
+        entries = load_citation_list(essay_id)["entries"] if sources_written else []
+        for candidate in (text, edited if isinstance(edited, str) else ""):
+            if not candidate.strip():
+                continue
+            issue = check_writer_text(
+                candidate,
+                entries,
+                require_known_ids=sources_written,
+                forbid_author_year=sources_written,
+            )
+            if issue is not None:
+                from essay_writer.next_step import write_stage_next
+
+                extra: dict[str, Any] = {
+                    "stage": stage,
+                    "current": pointer.get("current"),
+                    "stored": False,
+                    "advanced": False,
+                    "found": list(issue.found),
+                }
+                saved_sources = writer_sources_lines(essay_id) if sources_written else []
+                if saved_sources:
+                    extra["saved_sources"] = saved_sources
+                blocked_marker = refuse(issue.code, issue.reason, **extra)
+                return write_stage_next(blocked_marker, issue.reason)
+    text, basics_seeded, edited, opening = _prepare_stage_text(
         args,
         text,
         minting=minting,
@@ -989,7 +958,7 @@ def _build_stage_body(
             blocked_contract = stage_contract_refusal(essay_id, stage, shown)
             if blocked_contract:
                 blocked_contract["stage"] = stage
-                blocked_contract["confirmPhase"] = confirmPhase
+                blocked_contract["step"] = step
                 return blocked_contract
         finished_draft = finish_first_draft(essay_id, text)
         if finished_draft.get("ready") is True:
@@ -1006,10 +975,11 @@ def _build_stage_body(
             ]
             block = finished_draft.get("block")
             unreadable = isinstance(block, dict) and block.get("readable") is False
+            cap_refused = isinstance(block, dict) and block.get("refused") == "citation-cap"
             # The named-parts check already passed. That note stays. A brief
             # with no named parts is still refused when it is short of the band.
-            # A draft a citation removal left unreadable is refused either way.
-            if unreadable or not named:
+            # An unreadable draft is refused either way.
+            if unreadable or cap_refused or not named:
                 if not isinstance(block, dict):
                     block = refuse(
                         "word-band",
@@ -1019,17 +989,17 @@ def _build_stage_body(
                 block["stage"] = stage
                 block["current"] = pointer.get("current")
                 block["advanced"] = False
-                from essay_writer.stage_next import write_stage_next
+                from essay_writer.next_step import write_stage_next
 
                 reason = block.get("reason")
                 return write_stage_next(block, reason if isinstance(reason, str) else "")
     prepared_lines = opening.lines if isinstance(opening, BasicsOpening) else None
-    from essay_writer.spine import stage_uses_confirm_card
+    from essay_writer.stage_list import stage_uses_confirm_card
 
     # Card-bearing stages only. Stage 5 stores on the draft, including an empty look.
     # An answer is stored on a draft, before this builder. A confirm does not take
     # that path, so an answer field on a confirm does not skip this gate.
-    answer_call = confirmPhase == DRAFT and (
+    answer_call = step == PREVIEW and (
         args.formatAnswer is not None or args.questionAnswer is not None
     )
     if (
@@ -1037,16 +1007,16 @@ def _build_stage_body(
         and not answer_call
         and not look_is_confirmable(essay_id, stage, genre, text, prepared_lines)
     ):
-        # A mint is not a student save, and its card is not shown.
+        # Assigning a card is not a student save, and its card is not shown.
         if minting:
             return {"ok": False, "wrote": False, "stored": False}
         return guidance_only_refusal()
-    # A waiting-card mint is not the student's answer. Part names, Entry N,
+    # Assigning a waiting card is not the student's answer. Part names, Entry N,
     # and house words are checked when the student later writes that stage.
     blocked_save, stage5_gate = _collect_stage_misses(
         essay_id,
         stage,
-        confirmPhase,
+        step,
         text,
         pointer,
         minting=minting,
@@ -1073,8 +1043,6 @@ def _build_stage_body(
     _attach_stage_reports(
         args,
         body,
-        short_report,
-        cite_report,
         stage5_gate=stage5_gate,
         basics=opening,
     )
@@ -1084,14 +1052,13 @@ def _build_stage_body(
 
         body.update(stage6_fields(essay_id, master=master, named_folder=namedFolder))
         block_master = body.pop("block_confirm", False)
-        if confirmPhase == CONFIRM and block_master:
+        if step == SAVE and block_master:
             return refuse(
                 "master",
                 f"Which Word file is the master copy? The place is {body['place']}. Do not guess.",
                 place=body["place"],
                 choices=body["choices"],
                 master_ask=True,
-                chain_started=False,
             )
     stage7_refusal, answers, edited, webCheck = _stage7_draft_body(
         args,
@@ -1100,13 +1067,11 @@ def _build_stage_body(
         genre,
         body,
         payload,
-        short_report,
-        cite_report,
     )
     if stage7_refusal is not None:
         return stage7_refusal
-    if stage == "10" and confirmPhase == CONFIRM and pointer.get("chain_armed") is True:
-        from essay_writer.spine import final_review
+    if stage == "10" and step == SAVE:
+        from essay_writer.stage_list import final_review
 
         eqr_blocked, verdict = final_review(essay_id)
         if eqr_blocked:
@@ -1115,11 +1080,10 @@ def _build_stage_body(
                 eqr_blocked,
                 eqr=verdict,
                 blocked=True,
-                chain_started=False,
             )
     real_bib = True
-    if stage == "4b":
-        from essay_writer.spine import stage_reconcile
+    if stage == "critical-review":
+        from essay_writer.stage_list import stage_reconcile
 
         real_bib, check = stage_reconcile(essay_id)
         body["download_check"] = check
@@ -1129,7 +1093,7 @@ def _build_stage_body(
         stage=stage,
         genre=genre,
         pointer=pointer,
-        confirmPhase=confirmPhase,
+        step=step,
         text=text,
         look=look,
         master=master,
@@ -1158,7 +1122,7 @@ _MISSING_BIBLIOGRAPHY_NEXT = "Add a bibliography, then press Confirm."
 def _noop_result(
     essay_id: str,
     stage: str,
-    confirmPhase: str | None,
+    step: str | None,
     current: str,
 ) -> dict[str, Any]:
     """A confirm with no waiting card is a quiet no-op."""
@@ -1166,7 +1130,7 @@ def _noop_result(
         "ok": True,
         "essay_id": essay_id,
         "stage": stage,
-        "confirmPhase": confirmPhase,
+        "step": step,
         "noop": True,
         "wrote": False,
         "stored": False,
@@ -1179,7 +1143,7 @@ def _noop_result(
 
 
 def _draft_reply(context: StageContext) -> dict[str, Any]:
-    from essay_writer.spine import stage_confirm_card
+    from essay_writer.stage_list import stage_confirm_card
 
     essay_id = context.essay_id
     stage = context.stage
@@ -1197,8 +1161,8 @@ def _draft_reply(context: StageContext) -> dict[str, Any]:
     master = context.master
     namedFolder = context.namedFolder
     card_only = context.card_only
-    if context.confirmPhase == DRAFT:
-        from essay_writer.canon import digest as payload_digest
+    if context.step == PREVIEW:
+        from essay_writer.fingerprint import digest as payload_digest
 
         waiting_same = None if minting or auto_next else _waiting_digest(pointer, stage)
         if (
@@ -1220,7 +1184,6 @@ def _draft_reply(context: StageContext) -> dict[str, Any]:
                     body,
                     essay_id,
                     stage,
-                    armed=pointer.get("chain_armed") is True,
                 )
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
         if not auto_next and not minting:
@@ -1247,19 +1210,19 @@ def _draft_reply(context: StageContext) -> dict[str, Any]:
         body["wrote"] = not minting
         if not minting:
             body["tracking_path"] = relative(note)
-        if stage == "4b" and not real_bib:
+        if stage == "critical-review" and not real_bib:
             line = (
-                "Stage 4a has no bibliography yet. "
+                "Annotated bibliography has no bibliography yet. "
                 "Stay on the annotated list. Do not go on to the next stage."
             )
         else:
             line = _confirm_line(stage, genre, revisit=revisit)
-            if stage == "4b":
+            if stage == "critical-review":
                 line += " Option C: Download leftovers first."
         body["confirm_line"] = line
         if not card_only:
             _attach_mid_run(body, essay_id, stage)
-            from essay_writer.roll_forward import attach_stage_roll
+            from essay_writer.new_version import attach_stage_roll
 
             attach_stage_roll(body, essay_id, stage)
         if auto_next:
@@ -1276,8 +1239,8 @@ def _draft_reply(context: StageContext) -> dict[str, Any]:
                 named_folder=namedFolder,
                 open_card=not context.minting,
             )
+        from essay_writer.next_step import write_draft_stage_next
         from essay_writer.specialists.grok_bot import confirm_reply_fields
-        from essay_writer.stage_next import write_draft_stage_next
 
         # A stage 7 draft that has not been edited asks the questions, and that
         # ask is the student's next action whether or not a mid step started.
@@ -1298,14 +1261,13 @@ def _draft_reply(context: StageContext) -> dict[str, Any]:
             body,
             essay_id,
             stage,
-            armed=pointer.get("chain_armed") is True,
         )
     raise AssertionError("draft path returned nothing")
 
 
 def _save_confirm(
     context: StageContext,
-    cardDigest: str | None,
+    previewFingerprint: str | None,
     *,
     inherited_keep: bool,
 ) -> dict[str, Any]:
@@ -1327,11 +1289,11 @@ def _save_confirm(
             stage,
             genre,
             pointer,
-            cardDigest,
-            code="confirm",
+            previewFingerprint,
+            code="preview",
             reason=str(ready.get("reason") or NO_MATCHING_DRAFT),
         )
-    if cardDigest != ready.get("digest"):
+    if previewFingerprint != ready.get("digest"):
         return _reoffer_confirm(
             essay_id,
             stage,
@@ -1344,8 +1306,8 @@ def _save_confirm(
         essay_id, stage, pointer, ready.get("digest"), text
     ):
         return _older_card(essay_id, stage, genre, pointer)
-    if stage == "4a":
-        from essay_writer.roll_forward import pending_choice_reason
+    if stage == "annotated-bibliography":
+        from essay_writer.new_version import pending_choice_reason
 
         pending = pending_choice_reason(essay_id)
         if pending:
@@ -1354,11 +1316,11 @@ def _save_confirm(
                 stage,
                 genre,
                 pointer,
-                cardDigest,
+                previewFingerprint,
                 code="papers",
                 reason=pending,
             )
-        from essay_writer.spine import stage_bibliography
+        from essay_writer.stage_list import stage_bibliography
 
         delivery = stage_bibliography(essay_id)
         if delivery is None:
@@ -1367,10 +1329,10 @@ def _save_confirm(
                 stage,
                 genre,
                 pointer,
-                cardDigest,
+                previewFingerprint,
                 code="stage",
                 reason=(
-                    "Stage 4a stays here until a gathered source is on the list. "
+                    "Annotated bibliography stays here until a gathered source is on the list. "
                     "Nothing was saved and the stage did not advance."
                 ),
                 lead=_MISSING_SOURCE_NEXT,
@@ -1381,27 +1343,27 @@ def _save_confirm(
                 stage,
                 genre,
                 pointer,
-                cardDigest,
+                previewFingerprint,
                 code=str(delivery.get("refused") or "annotation-prose"),
                 reason=str(delivery.get("reason") or "The annotation needs full sentences."),
             )
         body["delivery"] = delivery
-    if stage == "4b" and not real_bib:
+    if stage == "critical-review" and not real_bib:
         return _reoffer_confirm(
             essay_id,
             stage,
             genre,
             pointer,
-            cardDigest,
+            previewFingerprint,
             code="stage",
             reason=(
-                "Stage 4b stays here until stage 4a has a bibliography. "
+                "Critical review stays here until Annotated bibliography has a bibliography. "
                 "Nothing was saved and the stage did not advance."
             ),
             lead=_MISSING_BIBLIOGRAPHY_NEXT,
         )
-    if stage == "4b":
-        from essay_writer.spine import stage_critical_reviews
+    if stage == "critical-review":
+        from essay_writer.stage_list import stage_critical_reviews
 
         delivery = stage_critical_reviews(essay_id)
         if delivery is None:
@@ -1410,17 +1372,17 @@ def _save_confirm(
                 stage,
                 genre,
                 pointer,
-                cardDigest,
+                previewFingerprint,
                 code="stage",
                 reason=(
-                    "Stage 4b stays here until stage 4a has a bibliography. "
+                    "Critical review stays here until Annotated bibliography has a bibliography. "
                     "Nothing was saved and the stage did not advance."
                 ),
                 lead=_MISSING_BIBLIOGRAPHY_NEXT,
             )
         body["delivery"] = delivery
-        body["delivery_speech"] = "4b"
-        from essay_writer.citation_list import unfinished_stage_reason
+        body["delivery_speech"] = "critical-review"
+        from essay_writer.saved_sources import unfinished_stage_reason
 
         pending = unfinished_stage_reason(essay_id)
         if pending:
@@ -1429,8 +1391,8 @@ def _save_confirm(
                 stage,
                 genre,
                 pointer,
-                cardDigest,
-                code="citation-list",
+                previewFingerprint,
+                code="saved-sources",
                 reason=pending,
             )
     note_text = render_tracking(stage, status="final", look=text, genre=genre, essay_id=essay_id)
@@ -1449,7 +1411,6 @@ def _save_confirm(
             "closed": False,
             "revisit_open": None,
             "revisit_after_lock": stage == "2",
-            "chain_armed": pointer.get("chain_armed") is True,
             "waiting_stage": None,
             "waiting_digest": None,
             **room,
@@ -1474,7 +1435,7 @@ def _save_confirm(
         body["closed"] = False
         body["revisit"] = True
         body["current"] = "5"
-        from essay_writer.stage_next import write_revisit_stage_next
+        from essay_writer.next_step import write_revisit_stage_next
 
         if stage == "2":
             body["next_stage"] = "3"
@@ -1493,7 +1454,6 @@ def _save_confirm(
         "closed": following is None,
         "revisit_open": None,
         "revisit_after_lock": False,
-        "chain_armed": _late_armed(pointer, stage, essay_id),
         **room,
     }
     if stage == "1":
@@ -1517,15 +1477,6 @@ def _save_confirm(
     )
 
 
-def _late_armed(pointer: Pointer, stage: str, essay_id: str) -> bool:
-    from essay_writer.stage7 import stage7_edited
-
-    armed = pointer.get("chain_armed") is True
-    if stage == "7" and stage7_edited(essay_id):
-        armed = True
-    return armed
-
-
 def _open_stage6(
     body: dict[str, object],
     essay_id: str,
@@ -1544,7 +1495,6 @@ def _open_stage6(
         "master_ask": fields["master_ask"],
         "choices": fields["choices"],
         "expected_draft": fields["expected_draft"],
-        "chain_started": False,
     }
     body.pop("card", None)
     return body
@@ -1552,7 +1502,7 @@ def _open_stage6(
 
 def _attach_outline_report(body: dict[str, object], essay_id: str, stage: str) -> None:
     """Name the student outline the draft follows. Stages 3 to 6 only."""
-    if stage not in {"3", "4a", "4b", "5", "6"}:
+    if stage not in {"3", "annotated-bibliography", "critical-review", "5", "6"}:
         return
     from essay_writer.outline_primary import outline_speech, read_outline
 
@@ -1566,48 +1516,6 @@ def _attach_outline_report(body: dict[str, object], essay_id: str, stage: str) -
     line = outline_speech(essay_id)
     if line:
         body["student_outline_line"] = line
-
-
-def _attach_short_report(body: dict[str, object], report: dict[str, object] | None) -> None:
-    """Say the cite length the student asked for. An untouched body stays quiet."""
-    if not isinstance(report, dict):
-        return
-    limit = report.get("limit")
-    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
-        body.pop("cite_short", None)
-        return
-    raw_cut = report.get("cut")
-    cut = raw_cut if isinstance(raw_cut, list) else []
-    if report.get("applied") is not True and not cut and report.get("asked") is not True:
-        body.pop("cite_short", None)
-        return
-    body["cite_short"] = {"limit": limit, "cut": len(cut)}
-    from essay_writer.cite_fit import in_line
-    from essay_writer.short_cites import short_line
-
-    body["cite_short_line"] = short_line(limit)
-    in_line(body, "cite_short_line")
-
-
-def _attach_cite_report(body: dict[str, object], report: dict[str, object] | None) -> None:
-    """Ask and held cites from the shared writer gate. Empty stays off the reply."""
-    if not isinstance(report, dict):
-        return
-    held = report.get("held")
-    if isinstance(held, list) and held:
-        body["cite_held"] = held
-    else:
-        body.pop("cite_held", None)
-    ask = report.get("ask")
-    if isinstance(ask, str) and ask.strip():
-        body["cite_ask"] = ask
-    else:
-        body.pop("cite_ask", None)
-    gap = report.get("gap")
-    if isinstance(gap, str) and gap.strip():
-        body["cite_gap"] = gap
-    else:
-        body.pop("cite_gap", None)
 
 
 class _SavedStage(NamedTuple):
@@ -1629,7 +1537,7 @@ def _commit_saved_stage(
     open_card: bool,
     cache_look: str | None = None,
 ) -> _SavedStage:
-    """Commit the note and pointer. A lost pointer returns the refusal."""
+    """Commit the note and progress record. A lost progress record returns the refusal."""
     stored = _commit_pointer(essay_id, pointer, updated, note=note, note_text=note_text)
     if stored is None:
         lost = _pointer_lost(essay_id, stage, genre, open_card=open_card)
@@ -1672,7 +1580,6 @@ def _store_stage(
         "closed": following is None,
         "revisit_open": None,
         "revisit_after_lock": False,
-        "chain_armed": _late_armed(pointer, stage, essay_id),
         "waiting_stage": None,
         "waiting_digest": None,
         **_room_state(pointer),
@@ -1695,7 +1602,7 @@ def _store_stage(
     body["advanced"] = following is not None
     body["closed"] = following is None
     body.pop("card", None)
-    from essay_writer.stage_next import write_following_stage_next
+    from essay_writer.next_step import write_following_stage_next
 
     following_title = stage_title(following, genre) if following else ""
     write_following_stage_next(body, following, following_title)
@@ -1705,7 +1612,6 @@ def _store_stage(
         body,
         essay_id,
         stage,
-        armed=updated.get("chain_armed") is True,
     )
     if stage == "5":
         finished = quiet_stage5(finished, essay_id)
@@ -1716,32 +1622,34 @@ def _store_stage(
     return finished
 
 
-_MID_RUN_STAGES = frozenset({"4a", "4b", "5", "6", "7", "8", "9", "10"})
+_MID_RUN_STAGES = frozenset(
+    {"annotated-bibliography", "critical-review", "5", "6", "7", "8", "9", "10"}
+)
 
 
 def _attach_mid_run(body: dict[str, Any], essay_id: str, stage: str) -> None:
-    """Arm a mid session only when Cursor CLI or Grok Build actually starts.
+    """Arm a mid session only when Grok Build actually starts.
 
-    Stage 4b research is skipped only when every kept paper already has a
-    critical note. Cursor and Grok Build share this decision.
+    Critical review research is skipped only when every kept paper already has a
+    critical note. Grok Bot and Grok Build share this decision.
     """
     if stage not in _MID_RUN_STAGES:
         return
-    from essay_writer.cursor_office import start_4a_research, start_stage_mid
-    from essay_writer.roll_forward import four_b_action
+    from essay_writer.new_version import four_b_action
+    from essay_writer.stage_start import start_4a_research, start_stage_mid
 
-    if stage == "4b":
+    if stage == "critical-review":
         action = four_b_action(essay_id)
         if action == "skip":
             body["roll_forward_4b"] = "skip"
             return
         if action == "research":
             body["roll_forward_4b"] = "research"
-    if stage == "4a":
+    if stage == "annotated-bibliography":
         started = start_4a_research(essay_id, launch=body.get("mid_office_launch"))
     else:
         started = start_stage_mid(essay_id, stage, launch=body.get("mid_office_launch"))
-    if stage == "4a":
+    if stage == "annotated-bibliography":
         host = body.get("mid_office_launch")
         if isinstance(host, dict):
             host["research"] = {
@@ -1787,7 +1695,7 @@ def _join_stage_misses(found: list[dict[str, Any]]) -> dict[str, Any]:
 def _collect_stage_misses(
     essay_id: str,
     stage: str,
-    confirmPhase: str | None,
+    step: str | None,
     text: str,
     pointer: Pointer,
     *,
@@ -1804,31 +1712,23 @@ def _collect_stage_misses(
             return
         found.append(body)
 
-    if not minting and student_surface_hits(text):
-        add(
-            refuse(
-                "house-jargon",
-                "That note uses an internal label. Say it in plain words.",
-                words=student_surface_hits(text),
-            )
-        )
     if not minting:
         from essay_writer.brief_contract import stage_contract_refusal
 
         blocked_contract = stage_contract_refusal(essay_id, stage, text)
         if blocked_contract:
             blocked_contract["stage"] = stage
-            blocked_contract["confirmPhase"] = confirmPhase
+            blocked_contract["step"] = step
             add(blocked_contract)
     from essay_writer.specialists.grok_bot import basics_pass_block, delivery_file_only
-    from essay_writer.spine import gate_save, north_star
+    from essay_writer.stage_list import gate_save, north_star
 
     def take_basics_refusal() -> None:
         blocked_pass = basics_pass_block(essay_id, text)
         if not blocked_pass:
             return
         blocked_pass["stage"] = stage
-        blocked_pass["confirmPhase"] = confirmPhase
+        blocked_pass["step"] = step
         add(blocked_pass)
 
     # Wording and contract misses are already recorded. A file-name-only note
@@ -1877,7 +1777,7 @@ def _inherited_lock_keep(
     blocked_save, _stage5_gate = _collect_stage_misses(
         essay_id,
         stage,
-        CONFIRM,
+        SAVE,
         text,
         pointer,
         minting=False,
@@ -1906,7 +1806,7 @@ def _inherited_lock_keep(
         if saved.get("stored") is True:
             saved.pop("card", None)
             saved.pop("cardAction", None)
-            saved.pop("cardDigest", None)
+            saved.pop("previewFingerprint", None)
             saved["waiting_confirm"] = False
     return saved
 
@@ -1924,22 +1824,22 @@ def _confirm_path(
     A refusal is returned unchanged as a dict. The resolved fields come back
     as a ConfirmState and are fed to the body builder.
     """
-    from essay_writer.spine import accept_stage_card
+    from essay_writer.stage_list import accept_stage_card
 
     essay_id = args.essay_id
     stage = args.stage
-    confirmPhase = args.confirmPhase
+    step = args.step
     look = args.look
     text = look.strip() if isinstance(look, str) else ""
     cardAction = args.cardAction
-    cardDigest = args.cardDigest
+    previewFingerprint = args.previewFingerprint
     master = args.master
     namedFolder = args.namedFolder
     answers = args.answers
     edited = args.edited
     webCheck = args.webCheck
     heldFile = args.heldFile
-    if confirmPhase == CONFIRM:
+    if step == SAVE:
         from essay_writer.specialists.grok_bot import (
             CARD_CONFIRM,
             press_confirm_stage,
@@ -1953,7 +1853,7 @@ def _confirm_path(
         press_target = None
         if named is not None:
             press_target = stage if named == "" else named
-        card_record = _card_record(essay_id, stage, cardDigest)
+        card_record = _card_record(essay_id, stage, previewFingerprint)
         card_matches = cardAction == CARD_CONFIRM and card_record is not None
         probe = look if isinstance(look, str) else ""
         answer_text = answers if isinstance(answers, str) else ""
@@ -1963,7 +1863,7 @@ def _confirm_path(
                 stage,
                 genre,
                 pointer,
-                confirmPhase,
+                step,
                 probe,
                 answer_text,
             )
@@ -1978,7 +1878,7 @@ def _confirm_path(
         )
         if stage7_no_change or no_card_no_change:
             # "All fine" opens the Confirm card. It does not save on this call.
-            confirmPhase = DRAFT
+            step = PREVIEW
             if answers is None and answers_mean_no_change(probe):
                 answers = probe
             waiting = latest_draft(essay_id, TOOL, stage=stage)
@@ -1995,19 +1895,23 @@ def _confirm_path(
                 text = saved_look.strip()
                 look = text
         else:
-            if not inherited_keep and _superseded_card(essay_id, stage, pointer, cardDigest):
+            if not inherited_keep and _superseded_card(
+                essay_id, stage, pointer, previewFingerprint
+            ):
                 return _older_card(essay_id, stage, genre, pointer)
             if press_target is not None and press_target != stage:
+                target_label = _stage_label(press_target, genre)
+                stage_label = _stage_label(stage, genre)
                 return _reoffer_confirm(
                     essay_id,
                     stage,
                     genre,
                     pointer,
-                    cardDigest,
+                    previewFingerprint,
                     reason=(
-                        f"That press is for Stage {press_target} only. "
-                        f"It does not save Stage {stage}. "
-                        f"Open the Confirm card for Stage {stage}."
+                        f"That press is for {target_label} only. "
+                        f"It does not save {stage_label}. "
+                        f"Open the Confirm card for {stage_label}."
                     ),
                 )
             granted_here = False
@@ -2030,7 +1934,7 @@ def _confirm_path(
                     stage,
                     genre,
                     pointer,
-                    cardDigest,
+                    previewFingerprint,
                     reason="Open the Confirm card in this reply to save this step.",
                 )
             if not card_matches or (_room_blocks(pointer, stage) and not granted_here):
@@ -2042,7 +1946,7 @@ def _confirm_path(
                             stage,
                             genre,
                             pointer,
-                            cardDigest,
+                            previewFingerprint,
                             reason=str(
                                 picked_card.get("reason")
                                 or "Open the Confirm card in this reply to save this step."
@@ -2054,9 +1958,9 @@ def _confirm_path(
                         stage,
                         genre,
                         pointer,
-                        cardDigest,
+                        previewFingerprint,
                         reason=(
-                            f"Stage {stage} needs its own Confirm card. "
+                            f"{_stage_label(stage, genre)} needs its own Confirm card. "
                             "The earlier card does not save this stage."
                         ),
                     )
@@ -2070,10 +1974,10 @@ def _confirm_path(
                     stage,
                     genre,
                     pointer,
-                    cardDigest,
+                    previewFingerprint,
                     reason="That card does not match this draft. Show the draft card again.",
                 )
-        if confirmPhase == CONFIRM:
+        if step == SAVE:
             if card_matches:
                 answers = None
                 edited = None
@@ -2100,7 +2004,7 @@ def _confirm_path(
             webCheck = filled["webCheck"]
             heldFile = filled["heldFile"]
     return ConfirmState(
-        confirmPhase=confirmPhase,
+        step=step,
         text=text,
         pointer=pointer,
         master=master,
@@ -2146,7 +2050,7 @@ def _own_door_card(
         return None
     if card.get("essay_id") != essay_id or card.get("stage") != stage:
         return None
-    digest = opened.get("cardDigest") or card.get("digest")
+    digest = opened.get("previewFingerprint") or card.get("digest")
     if not isinstance(digest, str) or len(digest) != 64:
         return None
     if card.get("digest") not in (None, digest):
@@ -2158,10 +2062,10 @@ def door_card_reply(essay_id: str) -> dict[str, object] | None:
     """Confirm card for this sequence's open stage.
 
     A fresh stage 1, with nothing saved, gets that stage's door card.
-    Roll-forward starts the child on stage 1 and returns that card.
+    New version from the edited file starts the child on stage 1 and returns that card.
     A card from another sequence is not returned.
     """
-    from essay_writer.spine import stage_uses_confirm_card
+    from essay_writer.stage_list import stage_uses_confirm_card
 
     pointer = load_pointer(essay_id)
     if pointer.get("closed") is True:
@@ -2188,14 +2092,14 @@ def _pointer_lost(
     *,
     open_card: bool,
 ) -> dict[str, object]:
-    """The pointer moved after this call read it. The newer pointer stays."""
+    """The progress record moved after this call read it. The newer progress record stays."""
     fresh = load_pointer(essay_id)
     blocked = _stage_refusal(fresh, stage, genre, essay_id)
     if blocked is not None:
         return _confirm_blocked(essay_id, fresh, stage, genre, blocked, open_card=open_card)
     return refuse(
         "pointer",
-        f"This step was saved in another chat. The current stage is {fresh['current']}.",
+        f"This step was saved in another chat. The current stage is {_stage_label(str(fresh['current']), genre)}.",
         current=fresh["current"],
         stage=stage,
         waiting_confirm=True,
@@ -2215,7 +2119,7 @@ def _confirm_blocked(
     open_card: bool,
 ) -> dict[str, object]:
     """An already-saved stage does not replay its card. The draft card is for current."""
-    from essay_writer.spine import stage_uses_confirm_card
+    from essay_writer.stage_list import stage_uses_confirm_card
 
     current = pointer["current"]
     blocked["waiting_confirm"] = False
@@ -2224,10 +2128,10 @@ def _confirm_blocked(
     blocked["repost"] = False
     blocked.pop("card", None)
     blocked.pop("cardAction", None)
-    blocked.pop("cardDigest", None)
+    blocked.pop("previewFingerprint", None)
     saved = pointer.get("saved") or []
     if pointer.get("closed") is True or current in saved:
-        from essay_writer.stage_next import write_closed_stage_next
+        from essay_writer.next_step import write_closed_stage_next
 
         return write_closed_stage_next(blocked)
     opened = None
@@ -2237,23 +2141,23 @@ def _confirm_blocked(
             opened = _run_card_only(essay_id, current, None, minting=False)
     opened_reply = opened if isinstance(opened, dict) else None
     card = opened_reply.get("card") if isinstance(opened_reply, dict) else None
-    digest = opened_reply.get("cardDigest") if isinstance(opened_reply, dict) else None
+    digest = opened_reply.get("previewFingerprint") if isinstance(opened_reply, dict) else None
     if (
         isinstance(opened_reply, dict)
         and isinstance(card, dict)
         and card.get("essay_id") == essay_id
         and card.get("stage") == current
         and card.get("stage") != stage
-        and opened_reply.get("cardAction") == "confirm"
+        and opened_reply.get("cardAction") == "save"
         and isinstance(digest, str)
         and len(digest) == 64
     ):
         blocked["card"] = card
         if opened_reply.get("cardAction"):
             blocked["cardAction"] = opened_reply["cardAction"]
-        if opened_reply.get("cardDigest"):
-            blocked["cardDigest"] = opened_reply["cardDigest"]
-        from essay_writer.stage_next import write_blocked_card_next
+        if opened_reply.get("previewFingerprint"):
+            blocked["previewFingerprint"] = opened_reply["previewFingerprint"]
+        from essay_writer.next_step import write_blocked_card_next
 
         return write_blocked_card_next(
             blocked,
@@ -2261,8 +2165,8 @@ def _confirm_blocked(
             stage=current,
             title=stage_title(current, genre),
         )
+    from essay_writer.next_step import write_stage_next
     from essay_writer.specialists.grok_bot import missing_confirm_next
-    from essay_writer.stage_next import write_stage_next
 
     return write_stage_next(blocked, missing_confirm_next(current, stage_title(current, genre)))
 
@@ -2300,9 +2204,9 @@ def _next_card_look(essay_id: str, stage: str) -> str:
 
 
 def _draft_next_card(essay_id: str, following: str) -> dict[str, object]:
-    """One card-only draft of the next stage. It does not move the pointer.
+    """One card-only draft of the next stage. It does not move the progress record.
 
-    Student-answer rules (part names, Entry N, house words) stay off this mint.
+    Student-answer rules (part names, Entry N, house words) stay off this assign.
     They run when the student later writes that stage.
     """
     return _run_card_only(
@@ -2317,7 +2221,7 @@ def _pending_inherited(essay_id: str, stage: str | None) -> dict[str, object] | 
     """Parent save still waiting on a copied stage 2 or 3."""
     if not stage:
         return None
-    from essay_writer.fo_chat_locks import inherited_lock_pending
+    from essay_writer.chat_rules import inherited_lock_pending
 
     return inherited_lock_pending(essay_id, stage)
 
@@ -2329,14 +2233,14 @@ def _name_inherited_lock(
     row: dict[str, object],
 ) -> dict[str, object]:
     """Name the parent save. This reply does not carry a Confirm card."""
-    from essay_writer.fo_chat_locks import prior_saved_lock_ask
+    from essay_writer.chat_rules import prior_saved_lock_ask
 
     ask = prior_saved_lock_ask(essay_id, stage, row)
     body.pop("card", None)
     body.pop("cardAction", None)
-    body.pop("cardDigest", None)
+    body.pop("previewFingerprint", None)
     body.pop("explicit_end", None)
-    from essay_writer.stage_next import write_stage_next
+    from essay_writer.next_step import write_stage_next
 
     inherited = ask.get("next")
     write_stage_next(body, inherited if isinstance(inherited, str) else "")
@@ -2349,13 +2253,13 @@ def _name_inherited_lock(
 
 def _expects_next_card(following: str | None) -> bool:
     """True when this advance must carry the next stage's Confirm card."""
-    from essay_writer.spine import stage_uses_confirm_card
+    from essay_writer.stage_list import stage_uses_confirm_card
 
     return bool(following) and stage_uses_confirm_card(following or "")
 
 
 def _mint_stage_allowed(pointer: Pointer, stage: str) -> bool:
-    """The next card may be minted while the pointer is still on the stage being confirmed."""
+    """The next card may be assigned while the progress record is still on the stage being confirmed."""
     if pointer.get("closed") is True or stage in (pointer.get("saved") or []):
         return False
     current = pointer.get("current")
@@ -2373,7 +2277,7 @@ def _hold_confirm(
     opened: dict[str, Any] | None,
     following: str,
 ) -> dict[str, object]:
-    """The next card was not minted. The pointer and the waiting card stay."""
+    """The next card was not assigned. The progress record and the waiting card stay."""
     reason = "The next Confirm card was not returned. This step was not saved."
     code = "card"
     if isinstance(opened, dict):
@@ -2405,11 +2309,11 @@ def _attach_minted_card(
     body["repost"] = False
     body["card"] = fields["card"]
     body["cardAction"] = fields["cardAction"]
-    body["cardDigest"] = fields["cardDigest"]
+    body["previewFingerprint"] = fields["previewFingerprint"]
     chain = body.get("next_run") or body.get("blocked") or body.get("final_word")
     nxt = opened.get("next")
     if not chain and isinstance(nxt, str) and nxt.strip():
-        from essay_writer.stage_next import write_stage_next
+        from essay_writer.next_step import write_stage_next
 
         write_stage_next(body, nxt)
     if "status" not in body:
@@ -2427,7 +2331,7 @@ def _mark_explicit_end(body: dict[str, object]) -> dict[str, object]:
     body["repost"] = False
     body.pop("card", None)
     body.pop("cardAction", None)
-    body.pop("cardDigest", None)
+    body.pop("previewFingerprint", None)
     body["explicit_end"] = True
     return body
 
@@ -2440,11 +2344,11 @@ def _render_stage10_before_close(
     pointer: Pointer,
     card_digest: str | None,
 ) -> dict[str, object] | None:
-    """Write the graded sequence file before the pointer can close.
+    """Check and copy the reviewed Word file before the progress record can close.
 
-    A missing registration number or an empty footer keeps the Confirm card
-    and leaves the sequence closed flag false. The tracking note is not
-    recorded as final.
+    A missing file, a failed check, or a review-hash mismatch keeps the
+    Confirm card and leaves the sequence closed flag false. The tracking note
+    is not recorded as final.
     """
     from essay_writer.late_chain import write_stage10
 
@@ -2487,7 +2391,7 @@ def _with_plan_encourage(
     """One plan question after Stage 3 is stored. Silence still leaves the save in place."""
     if stage != "3" or body.get("stored") is not True or not isinstance(plan_text, str):
         return body
-    from essay_writer.encourage import attach_plan_encourage
+    from essay_writer.follow_up import attach_plan_encourage
 
     return attach_plan_encourage(body, essay_id, plan_text)
 
@@ -2527,11 +2431,11 @@ def _commit_with_next_card(
     approved_look: str | None = None,
     open_card: bool,
 ) -> dict[str, object]:
-    """One write advances the pointer and stores the tracking note.
+    """One write advances the progress record and stores the tracking note.
 
-    The next stage's Confirm card is not minted on this path. A missing card
+    The next stage's Confirm card is not assigned on this path. A missing card
     does not roll the save back. Both waiting fields are cleared. Stage 10
-    still writes the sequence file before the pointer can close. Stage 5 and
+    copies the reviewed Word file before the progress record can close. Stage 5 and
     the last stage name an advance with no card.
     """
     if stage == "10":
@@ -2561,7 +2465,7 @@ def _commit_with_next_card(
     updated = committed.pointer
     body["advanced"] = following is not None
     body["closed"] = following is None
-    from essay_writer.stage_next import write_critical_reviews_next, write_following_stage_next
+    from essay_writer.next_step import write_critical_reviews_next, write_following_stage_next
 
     following_title = stage_title(following, genre) if following else ""
     write_following_stage_next(body, following, following_title)
@@ -2571,9 +2475,10 @@ def _commit_with_next_card(
         body,
         essay_id,
         stage,
-        armed=updated.get("chain_armed") is True,
     )
-    if finished.get("delivery_speech") == "4b" and isinstance(finished.get("next"), str):
+    if finished.get("delivery_speech") == "critical-review" and isinstance(
+        finished.get("next"), str
+    ):
         write_critical_reviews_next(finished)
     if pending_next is not None and following:
         finished = _name_inherited_lock(finished, essay_id, following, pending_next)
@@ -2583,7 +2488,7 @@ def _commit_with_next_card(
         finished["repost"] = False
         finished.pop("card", None)
         finished.pop("cardAction", None)
-        finished.pop("cardDigest", None)
+        finished.pop("previewFingerprint", None)
     finished = _with_plan_encourage(finished, essay_id, stage, plan_text)
     _snapshot_stage_save(
         essay_id,
@@ -2615,9 +2520,9 @@ def _replay_confirm_card(
     digest = record.get("digest")
     if not isinstance(digest, str) or not digest:
         return None
+    from essay_writer.next_step import write_stage_next
     from essay_writer.specialists.grok_bot import card_next, confirm_reply_fields
-    from essay_writer.spine import stage_confirm_card
-    from essay_writer.stage_next import write_stage_next
+    from essay_writer.stage_list import stage_confirm_card
 
     revisit = _revisit_window(pointer) and stage in {"2", "3"}
     line = _confirm_line(stage, genre, revisit=revisit)
@@ -2649,8 +2554,8 @@ def _stage7_skip_reply(
     confirm_phase: str,
 ) -> dict[str, object]:
     """A skip does not save. The same reply asks the questions again."""
+    from essay_writer.next_step import write_stage7_skip_next
     from essay_writer.stage7 import load_stage7, note_questions, questions_for
-    from essay_writer.stage_next import write_stage7_skip_next
 
     record = load_stage7(essay_id)
     if not record.get("asked"):
@@ -2669,7 +2574,7 @@ def _stage7_skip_reply(
         waiting_confirm=True,
         current=pointer["current"],
         stage=stage,
-        confirmPhase=confirm_phase,
+        step=confirm_phase,
     )
     spoken = [item for item in questions if isinstance(item, str)]
     return write_stage7_skip_next(refused, reason=reason, questions=spoken, title=title)
@@ -2693,12 +2598,12 @@ def _reoffer_confirm(
     Other refusals still name the card. When no card can be replayed, the
     typed-yes fallback stays.
     """
-    from essay_writer.stage_next import write_reoffer_next
+    from essay_writer.next_step import write_reoffer_next
 
     replay = _replay_confirm_card(essay_id, stage, genre, pointer, card_digest)
     extra: dict[str, object] = {
         "stage": stage,
-        "confirmPhase": CONFIRM,
+        "step": SAVE,
         "current": pointer["current"],
         "waiting_confirm": True,
         "stored": False,
@@ -2790,7 +2695,7 @@ def _older_card(
         genre,
         pointer,
         None,
-        code="confirm",
+        code="preview",
         reason=(
             "That card is an older draft of this step. "
             "Show the latest draft again before it can be saved."
@@ -2839,7 +2744,7 @@ def _stage_refusal(
             from essay_writer.late_chain import MISSING_FINAL_WORD, _missing_stored_final_word
 
             if _missing_stored_final_word(essay_id):
-                from essay_writer.stage_next import write_stage_next
+                from essay_writer.next_step import write_stage_next
                 from essay_writer.student_voice import say
 
                 stopped = refuse("word", MISSING_FINAL_WORD)
@@ -2860,7 +2765,7 @@ def _stage_refusal(
             elif genre == "diary":
                 reason = "Save the entries first. Then save the plan before the first draft."
             else:
-                reason = "Save the earlier lock first. Then save the plan before the first draft."
+                reason = "Save the earlier kept decision first. Then save the plan before the first draft."
             return refuse("stage", reason)
         return None
     if stage == "5" and window and pointer.get("revisit_open"):
@@ -2871,17 +2776,20 @@ def _stage_refusal(
     if stage == "5" and window and pointer.get("revisit_after_lock"):
         return refuse(
             "stage",
-            "Save the plan again before the first draft. The earlier lock changed.",
+            "Save the plan again before the first draft. The earlier kept decision changed.",
         )
     if stage in pointer["saved"]:
         return refuse(
             "stage",
-            f"Stage {stage} is already saved. The current stage is {current}.",
+            f"{_stage_label(stage, genre)} is already saved. The current stage is {_stage_label(current, genre)}.",
         )
     if stage != current:
         return refuse(
             "stage",
-            f"The current stage is {current}. Finish that step in this chat before stage {stage}.",
+            (
+                f"The current stage is {_stage_label(current, genre)}. "
+                f"Finish that step in this chat before {_stage_label(stage, genre)}."
+            ),
         )
     return None
 
@@ -2896,7 +2804,10 @@ def _stage5_held(
 
     if blockers:
         code = blockers[0].get("code") or "argument"
-        reason = blockers[0].get("reason") or "Stage 5 is the report or essay argument."
+        reason = (
+            blockers[0].get("reason")
+            or "Write your first draft carries the report or essay argument."
+        )
     else:
         code = "north-star"
         reason = gate.get("reason") or "The first draft does not pass the assignment check yet."
@@ -2914,13 +2825,13 @@ def _stage5_held(
         chat=line,
         confirm_line=line,
     )
-    from essay_writer.stage_next import write_stage_next
+    from essay_writer.next_step import write_stage_next
     from essay_writer.student_voice import say
 
     return write_stage_next(refused, say(line))
 
 
 def _confirm_line(stage: str, genre: str | None, *, revisit: bool = False) -> str:
-    from essay_writer.spine import save_line
+    from essay_writer.stage_list import save_line
 
     return save_line(stage, genre, revisit=revisit)

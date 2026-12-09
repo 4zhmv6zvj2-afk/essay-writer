@@ -4,7 +4,7 @@ AC1: Stage 10 cover keeps sequence id, assignment title, and counted words after
 AC2: References stay non-empty when the on-disk Word already listed cites and uploads match.
 AC3: Module-seq copy with saved_pack null still recovers cover and refs like a CLEAR final.
 AC4: Operator debug.log names pack path, saved_pack null, cover audit, and ref count without Word.
-Build covered: Cursor and Grok Build share write_stage10, word_manifest, write_docx,
+: Grok Bot and Grok Build share write_stage10, word_manifest, write_docx,
 log_word_manifest, log_word_docx_written, and log_word_step.
 """
 
@@ -15,7 +15,15 @@ from pathlib import Path
 
 import pytest
 from docx import Document
-from helpers import ESSAY, card_digest_for, open_sequence, pack, report_sections, write_upload
+from helpers import (
+    ESSAY,
+    card_digest_for,
+    open_sequence,
+    pack,
+    plant_review_word_hash,
+    report_sections,
+    write_upload,
+)
 
 from essay_writer.debug_log import debug_log_path, log_word_step, ml_events_path
 from essay_writer.late_chain import (
@@ -130,6 +138,7 @@ def _write_good_word(seq: str, body: dict) -> Path:
     report = inspect_pack(seq, body)
     stage = work_dir(seq) / "output" / f"{seq}.docx"
     write_docx(seq, body, report, stage)
+    plant_review_word_hash(seq, stage)
     return stage
 
 
@@ -188,15 +197,15 @@ def test_ac4_operator_log_names_pack_from_docx_path_and_cover_audit(
     )
     seq = open_sequence(MODULE)
     body = _report_pack(seq)
-    essay_research_summary(seq, TOPIC, "draft", body["sources"])
+    essay_research_summary(seq, TOPIC, "preview", body["sources"])
     essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         body["sources"],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, body, "confirm")
+    essay_pack_validate(seq, body, "save")
     _write_good_word(seq, body)
     _null_saved_pack(seq)
     log_path = operator_debug(seq)
@@ -204,7 +213,7 @@ def test_ac4_operator_log_names_pack_from_docx_path_and_cover_audit(
 
     final = write_stage10(seq)
     assert final["sequence_written"] is True, final
-    assert final.get("pack_path") == "pack_from_docx"
+    assert final.get("pack_path") == "read_paragraphs"
     assert final.get("saved_pack_state") == "null"
 
     log_text = log_path.read_text(encoding="utf-8")
@@ -259,15 +268,15 @@ def test_ac6_write_stage10_recovery_refreshes_ml_paths_sha(
     )
     seq = open_sequence(MODULE)
     body = _report_pack(seq)
-    essay_research_summary(seq, TOPIC, "draft", body["sources"])
+    essay_research_summary(seq, TOPIC, "preview", body["sources"])
     essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         body["sources"],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, body, "confirm")
+    essay_pack_validate(seq, body, "save")
     stage_path = _write_good_word(seq, body)
     stale_sha = "a0763b9f" + ("0" * 56)
     ml_path = ml_events_path(seq)
@@ -278,7 +287,7 @@ def test_ac6_write_stage10_recovery_refreshes_ml_paths_sha(
         "essay_id": seq,
         "files": [
             {
-                "display": f"Essay-writer/{MODULE}/sequences/1/output/{seq}.docx",
+                "display": f"Essay-writer/{MODULE}/versions/1/output/{seq}.docx",
                 "exists": True,
                 "sha256": stale_sha,
             }
@@ -312,7 +321,7 @@ def test_ac6_write_stage10_recovery_refreshes_ml_paths_sha(
     assert "pack_path" not in fresh[-1]
 
 
-def test_ac1_null_saved_pack_keeps_house_cover(workspace, monkeypatch, tmp_path):
+def test_null_saved_pack_keeps_house_cover(workspace, monkeypatch, tmp_path):
     """AC1. pack_from_docx recovery still prints sequence id, title, and counted words."""
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
@@ -331,15 +340,15 @@ def test_ac1_null_saved_pack_keeps_house_cover(workspace, monkeypatch, tmp_path)
     )
     seq = open_sequence(MODULE)
     body = _report_pack(seq)
-    essay_research_summary(seq, TOPIC, "draft", body["sources"])
+    essay_research_summary(seq, TOPIC, "preview", body["sources"])
     essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         body["sources"],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, body, "confirm")
+    essay_pack_validate(seq, body, "save")
     stage = _write_good_word(seq, body)
     _null_saved_pack(seq)
     final = write_stage10(seq)
@@ -347,10 +356,10 @@ def test_ac1_null_saved_pack_keeps_house_cover(workspace, monkeypatch, tmp_path)
     lines = _cover(stage)
     assert seq in lines
     assert ASSIGNMENT in lines
-    assert any(item.startswith("Counted words:") for item in lines)
+    assert any(item.startswith("Word count:") for item in lines)
 
 
-def test_ac2_null_saved_pack_keeps_references_from_word_and_uploads(
+def test_null_saved_pack_keeps_references_from_word_and_uploads(
     workspace, monkeypatch, tmp_path, operator_debug
 ):
     """AC2. Harvard entries return when research state was cleared but the Word file still cites."""
@@ -377,15 +386,15 @@ def test_ac2_null_saved_pack_keeps_references_from_word_and_uploads(
     )
     seq = open_sequence(MODULE)
     body = _report_pack(seq)
-    essay_research_summary(seq, TOPIC, "draft", body["sources"])
+    essay_research_summary(seq, TOPIC, "preview", body["sources"])
     essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         body["sources"],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, body, "confirm")
+    essay_pack_validate(seq, body, "save")
     stage = _write_good_word(seq, body)
     _null_saved_pack(seq)
     final = write_stage10(seq)
@@ -418,21 +427,21 @@ def test_ac3_module_seq_null_saved_pack_matches_clear_cover_and_refs(
     )
     open_sequence(MODULE)
     parent = f"{MODULE}-1"
-    essay_sequence_new(MODULE, "draft", parent=parent)
-    essay_sequence_new(MODULE, "confirm", parent=parent)
-    essay_sequence_new(MODULE, "draft", parent=f"{MODULE}-2")
-    seq3 = essay_sequence_new(MODULE, "confirm", parent=f"{MODULE}-2")["sequence_id"]
+    essay_sequence_new(MODULE, "preview", parent=parent)
+    essay_sequence_new(MODULE, "save", parent=parent)
+    essay_sequence_new(MODULE, "preview", parent=f"{MODULE}-2")
+    seq3 = essay_sequence_new(MODULE, "save", parent=f"{MODULE}-2")["version_id"]
     assert seq3.endswith("-3")
     body = _report_pack(seq3)
-    essay_research_summary(seq3, TOPIC, "draft", body["sources"])
+    essay_research_summary(seq3, TOPIC, "preview", body["sources"])
     essay_research_summary(
         seq3,
         TOPIC,
-        "confirm",
+        "save",
         body["sources"],
-        cardDigest=card_digest_for(seq3, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq3, "essay.research.summary"),
     )
-    essay_pack_validate(seq3, body, "confirm")
+    essay_pack_validate(seq3, body, "save")
     stage = _write_good_word(seq3, body)
     _null_saved_pack(seq3)
     final = write_stage10(seq3)
@@ -440,7 +449,7 @@ def test_ac3_module_seq_null_saved_pack_matches_clear_cover_and_refs(
     lines = _cover(stage)
     assert seq3 in lines
     assert ASSIGNMENT in lines
-    assert any(item.startswith("Counted words:") for item in lines)
+    assert any(item.startswith("Word count:") for item in lines)
     assert _references_body(stage)
 
 
@@ -475,9 +484,8 @@ def test_repeat_stage10_reuses_the_same_pack(tmp_path):
 
 
 def test_build_covered_shared_word_product_log_doors():
-    """Build covered. Launch assemblers do not redefine the shared Word product log doors."""
-    from essay_writer.build_office import stage_launch
-    from essay_writer.cursor_office import cursor_stage_launch
+    """Launch assemblers do not redefine the shared Word product log doors."""
+    from essay_writer.stage_command import stage_launch
 
     assert "log_word_manifest(" in inspect.getsource(word_manifest)
     assert "log_word_docx_written(" in inspect.getsource(write_docx)
@@ -495,7 +503,5 @@ def test_build_covered_shared_word_product_log_doors():
     assert log_word_docx_written.__module__ == "essay_writer.late_chain"
     assert log_word_step.__module__ == "essay_writer.debug_log"
     launch = inspect.getsource(stage_launch)
-    cursor = inspect.getsource(cursor_stage_launch)
     for name in ("log_word_manifest", "log_word_docx_written", "log_word_step"):
         assert f"def {name}" not in launch
-        assert f"def {name}" not in cursor

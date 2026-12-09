@@ -8,7 +8,7 @@ Sibling Word writes, mapped before the cover change:
 
 - write_docx: stages 6, 7, 9, and the stage 10 final. The cover is written
   before the essay. This is the write that repeated the opening above the cover.
-- write_first_draft_word: the first-draft file. Essay paragraphs only, no cover.
+- write_first_draft_word: the first-draft file, rendered through render_word with a short cover.
 - write_findings_note: the findings file a student opens.
 - write_annotation_docx: the annotated bibliography.
 - write_critical_review_docx: a source review.
@@ -24,7 +24,14 @@ import json
 from pathlib import Path
 
 from docx import Document
-from helpers import open_sequence, picked, write_proof
+from helpers import (
+    add_page_number_footer,
+    open_sequence,
+    picked,
+    plant_review_word_hash,
+    plant_reviewed_word,
+    write_proof,
+)
 from test_stage10_close_and_findings import _leaked
 from test_word_references_4a import NUMBER, _park_stage10
 from test_word_title_limit import (
@@ -38,18 +45,18 @@ from test_word_title_limit import (
 
 from essay_writer import __version__
 from essay_writer.brief_contract import remember_registration
-from essay_writer.build_office import stage_launch
-from essay_writer.citation_list import list_written, load_citation_list, short_in_text
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.downloads import _save_docx
+from essay_writer.essay_draft import ship_4b, write_annotation_docx
 from essay_writer.late_chain import _write_comments, write_stage10
 from essay_writer.paths import module_code, work_dir
 from essay_writer.projects import _rewrite_docx
-from essay_writer.research_packs import ship_4b, write_annotation_docx
-from essay_writer.specialists.eqr import NORTH_STAR, write_findings_note
+from essay_writer.saved_sources import list_written, load_citation_list, short_in_text
+from essay_writer.specialists.reviewer import NORTH_STAR, write_findings_note
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import HOUSE_MODEL
-from essay_writer.stage_note import render_tracking
+from essay_writer.stage_notes import render_tracking
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import _note_path, blank_pointer, load_pointer
 from essay_writer.state import load_state, save_state
 from essay_writer.word import (
@@ -106,17 +113,20 @@ def _clear_saved_pack(seq: str) -> None:
 
 
 def _write_synthetic_draft(seq: str, paragraphs: list[str], *, title: str) -> Path:
-    """First-draft file: essay paragraphs, a short document title, no cover line."""
+    """First-draft file: short cover line, essay paragraphs, References, and PAGE footer."""
     path = work_dir(seq) / "output" / f"{seq}.docx"
     path.parent.mkdir(parents=True, exist_ok=True)
     document = Document()
     document.core_properties.title = title
+    document.add_paragraph(seq)
     for line in paragraphs:
         document.add_paragraph(line)
     document.add_heading("References", level=1)
     for line in _reference_lines(seq):
         document.add_paragraph(line)
+    add_page_number_footer(document)
     document.save(str(path))
+    plant_review_word_hash(seq, path)
     return path
 
 
@@ -176,11 +186,12 @@ def _assert_opening_once(path: Path, draft: list[str], *, short: str) -> list[st
 def test_stage10_close_writes_the_opening_once_after_the_cover(workspace, monkeypatch, tmp_path):
     """AC-cover-1: When the citation check already passes, Stage 10 writes a new final Word file whose name is not the first-draft name, stores the step, and can close. The essay opening paragraph appears only once in that file, as the first paragraph of the essay body after any short cover. It must not also appear above the cover line."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
+    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
     seq, paragraphs, draft_path = _synthetic_fixture(title=STORED_TITLE)
     assert seq == STORED_TITLE
-    draft = essay_stage(seq, "10", "draft", "The final file is ready.")
+    draft = essay_stage(seq, "10", "preview", "The final file is ready.")
     assert draft["ok"] is True, draft
-    stored = essay_stage(seq, "10", "confirm", "The final file is ready.", **picked(draft))
+    stored = essay_stage(seq, "10", "save", "The final file is ready.", **picked(draft))
     assert stored["ok"] is True, stored
     assert stored["stored"] is True, stored
     assert stored["closed"] is True, stored
@@ -221,7 +232,7 @@ def test_the_long_synthetic_opening_is_not_repeated_above_the_short_cover(
     assert len(OPENING) == 620
     written = write_stage10(seq)
     assert written["ok"] is True, written
-    assert written.get("pack_path") == "pack_from_docx"
+    assert written.get("pack_path") == "read_paragraphs"
     final = _final_file(seq)
     _assert_opening_once(final, paragraphs, short=STORED_TITLE)
     write_proof("final-cover-synthetic.docx", final.read_bytes())
@@ -268,11 +279,25 @@ def test_the_final_document_title_stays_the_short_title(workspace, monkeypatch, 
     assert not title.startswith(OPENING[:48])
     write_proof("final-cover-title.txt", title + "\n")
 
-    other, _other_paragraphs, _other_draft = _synthetic_fixture(title="")
-    assert _title_of(work_dir(other) / "output" / f"{other}.docx") == ""
+    other, _other_paragraphs, _ = _synthetic_fixture(title="")
+    other_draft = plant_reviewed_word(
+        other,
+        {
+            "essay_id": other,
+            "title": "",
+            "assessment": "",
+            "referencing": "harvard",
+            "conclusion": "noted",
+            "references_markdown": "\n".join(_reference_lines(other)),
+            "sections": [
+                {"heading": "Draft", "body": "\n".join(_other_paragraphs)},
+            ],
+        },
+    )
     again = write_stage10(other)
     assert again["ok"] is True, again
     other_final = _final_file(other)
+    assert other_final.read_bytes() == other_draft.read_bytes()
     fallback = _title_of(other_final)
     assert len(fallback) <= LIMIT
     assert fallback != OPENING
@@ -281,7 +306,7 @@ def test_the_final_document_title_stays_the_short_title(workspace, monkeypatch, 
 
 
 def test_sibling_word_files_do_not_repeat_the_opening(workspace, tmp_path):
-    """AC-cover-5: Sibling Word writes are mapped before the first patch. First-draft, findings, annotation, and any other student-facing Word file this product writes must not gain this duplicated-opening leftover. The first-draft Word file stays the essay paragraphs only, with no opening copied above a cover."""
+    """AC-cover-5: Sibling Word writes are mapped before the first patch. First-draft, findings, annotation, and any other student-facing Word file this product writes must not gain this duplicated-opening leftover. The first-draft Word file may include a short cover without repeating the opening."""
     seq = open_sequence(MODULE)
     _brief()
     remember_registration(seq, NUMBER)
@@ -307,8 +332,16 @@ def test_sibling_word_files_do_not_repeat_the_opening(workspace, tmp_path):
     assert first.get("wrote") is True, first
     first_path = work_dir(seq) / "output" / f"{seq}.docx"
     first_lines = [text for text in _paragraphs(first_path) if text.strip()]
-    assert first_lines == [OPENING]
     assert first_lines.count(OPENING) == 1
+    opening_at = first_lines.index(OPENING)
+    assert opening_at > 0
+    assert OPENING not in "\n".join(first_lines[:opening_at])
+    assert any(line.startswith("Word count:") for line in first_lines[:opening_at])
+    first_title = _title_of(first_path)
+    assert first_title
+    assert len(first_title) <= LIMIT
+    assert first_title != OPENING
+    assert not first_title.startswith(OPENING[:48])
 
     findings = "\n".join([NORTH_STAR, OPENING, "The draft does the assignment."])
     written = write_findings_note(seq, findings, documents=tmp_path)
@@ -389,16 +422,20 @@ def test_sibling_word_files_do_not_repeat_the_opening(workspace, tmp_path):
 
 
 def test_an_off_list_cite_and_a_missing_line_are_still_refused(workspace):
-    """AC-cover-6: A citation in the text that is not on the list, such as (Nobody, 1999), and a genuinely missing reference line, are still refused. The step is not stored, no final Word file is written from that refusal, and a good first-draft Word file is not overwritten."""
-    seq, paragraphs, first = _synthetic_fixture(title=STORED_TITLE)
-    extra = paragraphs + ["An unlisted paper is not added (Nobody, 1999)."]
+    """AC-cover-6: A marker that is not on the list, such as [@S99], and a genuinely missing reference line, are still refused. The step is not stored, no final Word file is written from that refusal, and a good first-draft Word file is not overwritten."""
+    seq, _paragraphs, first = _synthetic_fixture(title=STORED_TITLE)
+    extra = [
+        OPENING,
+        "The brief asks for an essay of about 2,000 words [@S1].",
+        "An unlisted paper is not added [@S99].",
+    ]
     _write_synthetic_draft(seq, extra, title=STORED_TITLE)
     before = first.read_bytes()
     refused = write_stage10(seq)
     assert refused["ok"] is False, refused
     assert refused.get("stored") is not True
     assert refused["refused"] == "references-cites"
-    assert "nobody, 1999" in str(refused.get("reason") or "").casefold()
+    assert "s99" in str(refused.get("reason") or "").casefold()
     assert first.read_bytes() == before
     assert not list((work_dir(seq) / "output").rglob("*-final.docx"))
     pointer = load_pointer(seq)
@@ -407,17 +444,26 @@ def test_an_off_list_cite_and_a_missing_line_are_still_refused(workspace):
     write_proof("final-cover-unlisted-refusal.txt", str(refused.get("reason") or "") + "\n")
 
     other, _other_paragraphs, other_first = _synthetic_fixture(title=STORED_TITLE)
-    path = work_dir(other) / "citation-list.json"
+    path = work_dir(other) / "sources.json"
     saved = json.loads(path.read_text(encoding="utf-8"))
     target = next(entry for entry in saved["entries"] if entry.get("year") == "2026")
     target["reference"] = ""
     path.write_text(json.dumps(saved), encoding="utf-8")
+    _write_synthetic_draft(
+        other,
+        [
+            OPENING,
+            "The brief asks for an essay of about 2,000 words [@S1].",
+            f"The opened file states the limit [@{target['short_id']}].",
+        ],
+        title=STORED_TITLE,
+    )
     other_before = other_first.read_bytes()
     missing = write_stage10(other)
     assert missing["ok"] is False, missing
     assert missing["refused"] == "references-cites"
     assert missing.get("stored") is not True
-    assert "quinn, 2026" in str(missing.get("reason") or "").casefold()
+    assert str(target["short_id"]).casefold() in str(missing.get("reason") or "").casefold()
     assert other_first.read_bytes() == other_before
     assert not list((work_dir(other) / "output").rglob("*-final.docx"))
     assert first.read_bytes() == before
@@ -465,9 +511,11 @@ def test_the_final_write_does_not_prepend_the_opening(workspace, monkeypatch, tm
         ],
     }
     save_state(seq, state)
+    planted = plant_reviewed_word(seq, state["saved_pack"])
     written = write_stage10(seq)
     assert written["ok"] is True, written
     final = _final_file(seq)
+    assert final.read_bytes() == planted.read_bytes()
     _assert_opening_once(final, paragraphs, short=STORED_TITLE)
     flats = [_flat(text) for text in _paragraphs(final)]
     assert "references" in [text.casefold() for text in flats]
@@ -476,11 +524,11 @@ def test_the_final_write_does_not_prepend_the_opening(workspace, monkeypatch, tm
 
 
 def test_public_wording_covers_cursor_and_grok_build(workspace):
-    """AC-public-1: Public wording only in the repo, commits, and pull request. Cursor and Grok Build share the same final-file body rule, or a residual is named. Opaque deny-list test ids. Build covered."""
+    """AC-public-1: Public wording only in the repo, commits, and pull request. Grok Bot and Grok Build share the same final-file body rule, or a residual is named. Opaque deny-list test ids."""
     from essay_writer.word import _cover_without_opening
 
     for stage in ("6", "9", "10"):
-        cursor = cursor_stage_launch(stage)
+        cursor = stage_host_launch(stage)
         build = stage_launch(stage)
         assert cursor["settings"]["rules"] == build["settings"]["rules"]
     assert "_cover_without_opening(" in inspect.getsource(cover_lines)

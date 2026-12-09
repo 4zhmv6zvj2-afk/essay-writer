@@ -5,16 +5,16 @@ from pathlib import Path
 
 import pytest
 
-from essay_writer.build_office import (
+from essay_writer.first_run import attach_build_mcp, install_uploaded_copy, package_root
+from essay_writer.review import REVIEW_PROMPT
+from essay_writer.server import main as server_main
+from essay_writer.specialists.grok_bot import CHECKLIST_WALK
+from essay_writer.stage_command import (
     RESIDUALS,
     build_deliverable_handoff,
     stage_launch,
     stage_settings,
 )
-from essay_writer.first_run import attach_build_mcp, install_uploaded_copy, package_root
-from essay_writer.review import REVIEW_PROMPT
-from essay_writer.server import main as server_main
-from essay_writer.specialists.grok_bot import CHECKLIST_WALK
 from essay_writer.stage_llm import STAGE_KEYS
 from essay_writer.stage_llm import stage_settings as shared_settings
 from essay_writer.writing_basics import CHECKLISTS
@@ -58,8 +58,8 @@ def test_effort_on_the_launch_matches_the_locks():
         "1": "high",
         "2": "high",
         "3": "high",
-        "4a": "high",
-        "4b": "xhigh",
+        "annotated-bibliography": "high",
+        "critical-review": "xhigh",
         "5": "xhigh",
         "6": "high",
         "7": "high",
@@ -68,7 +68,11 @@ def test_effort_on_the_launch_matches_the_locks():
         "10": "medium",
         "eqr": "xhigh",
     }
-    assert {stage for stage, level in effort.items() if level == "xhigh"} == {"4b", "5", "eqr"}
+    assert {stage for stage, level in effort.items() if level == "xhigh"} == {
+        "critical-review",
+        "5",
+        "eqr",
+    }
     assert all(effort[stage] == "high" for stage in ("6", "7", "8"))
 
 
@@ -77,13 +81,13 @@ def test_prompt_overlay_on_the_launch_is_the_existing_stage_prompt():
         rules = _rules(stage_launch(stage)["command"])
         assert "\n".join(f"- {line}" for line in lines) in rules
         assert CHECKLIST_WALK in rules
-    for stage in ("2", "3", "4a", "4b", "5"):
+    for stage in ("2", "3", "annotated-bibliography", "critical-review", "5"):
         rules = _rules(stage_launch(stage)["command"])
         assert "Do not silently rewrite the plan into the draft." in rules
         assert "purpose and scope" in rules
         assert "central theme" in rules
-    assert "An essay locks a thesis." in _rules(stage_launch("2")["command"])
-    assert "A report locks purpose and scope." in _rules(stage_launch("2")["command"])
+    assert "An essay's kept decision is the thesis." in _rules(stage_launch("2")["command"])
+    assert "A report's kept decision is purpose and scope." in _rules(stage_launch("2")["command"])
     assert REVIEW_PROMPT in _rules(stage_launch("eqr")["command"])
     assert CHECKLIST_WALK not in _rules(stage_launch("eqr")["command"])
     assert "500000" not in _rules(stage_launch("eqr")["command"])
@@ -179,7 +183,7 @@ def test_install_uses_the_cloud_folder_and_names_the_install_residual(tmp_path, 
         path_exposer=lambda: None,
         include_user=False,
         enable=lambda name: {"identifier": name, "enabled": False},
-        allow_cursor_install=False,
+        allow_grok_install=False,
     )
     assert len(calls) == 2
     assert calls[0][1:] == [
@@ -201,13 +205,10 @@ def test_install_uses_the_cloud_folder_and_names_the_install_residual(tmp_path, 
 
     launch = mcp_launch_command()
     grok_text = (root / ".grok" / "config.toml").read_text(encoding="utf-8")
-    cursor = json.loads((root / ".cursor" / "mcp.json").read_text(encoding="utf-8"))
+    assert not (root / ".cursor" / "mcp.json").exists()
     assert "[mcp_servers.essay-writer]" in grok_text
     assert f'command = "{launch}"' in grok_text
-    assert cursor["mcpServers"]["essay-writer"]["command"] == launch
-    assert cursor["mcpServers"]["essay-writer"]["args"] == []
     assert "essay-reviewer" in grok_text
-    assert "essay-reviewer" in cursor["mcpServers"]
 
 
 def test_build_handoff_copies_word_and_zip_and_names_packing(tmp_path, monkeypatch):
@@ -239,18 +240,18 @@ def test_build_handoff_copies_word_and_zip_and_names_packing(tmp_path, monkeypat
 
 def test_workflow_names_the_build_office():
     workflow = (package_root() / "docs" / "workflow.md").read_text(encoding="utf-8")
-    assert "essay_writer.build_office" in workflow
+    assert "essay_writer.stage_command" in workflow
     assert "essay_writer.stage_llm.stage_settings" in workflow
 
 
 def test_stage_launch_cli_prints_the_4b_command(capsys):
-    server_main(["--stage-launch", "4b"])
+    server_main(["--stage-launch", "critical-review"])
     payload = json.loads(capsys.readouterr().out)
     assert payload["settings"]["context_window"] == 256_000
     assert payload["command"][payload["command"].index("--effort") + 1] == "xhigh"
     assert payload["context_residual_id"] == "context-flag"
     rules = payload["command"][payload["command"].index("--rules") + 1]
-    assert "Walk this Basics checklist internally before the save." in rules
+    assert "Walk this stage checklist internally before the save." in rules
     assert "Do not silently rewrite the plan into the draft." in rules
     assert "central theme" in rules
 

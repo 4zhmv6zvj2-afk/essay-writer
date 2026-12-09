@@ -2,7 +2,7 @@
 
 A payload is parsed into a dataclass before a door uses it. A bad payload
 is a ``ContractRefusal``. The door either returns that sentence or falls
-back to the documented safe value. ``essay.dig`` does not speak a refused
+back to the documented safe value. ``essay.search`` does not speak a refused
 ``smallerQuestions`` list. It keeps the confirmed question.
 ``document_title`` does not speak a refused Word title. It uses the spare
 title ``Essay``. Prose quality is not scored. Lower-risk payloads stay
@@ -15,9 +15,9 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-# Spoken by essay.dig and by store_brief_answer.
+# Spoken by essay.search and by store_brief_answer.
 MISSING_QUESTION = "Name the essay question. An empty question is not searched."
-# Spoken by essay.review when the verdict is missing or not PASS or FAIL.
+# Spoken by essay.review when the verdict is missing or not pass or fail.
 VERDICT_SHAPE = "The verdict is PASS or FAIL."
 
 _OPERATOR = re.compile(r"site:|filetype:|(?<![A-Za-z])(?:AND|OR|NOT)(?![A-Za-z])")
@@ -76,11 +76,11 @@ class StageDraft:
 
 @dataclass(frozen=True)
 class StripReport:
-    """Cleaned sentence, the spans removed, and whether the sentence still reads.
+    """Draft text wrapper carrying ``removed`` spans and ``subject_gap`` across checks.
 
     This is not a ``str``. Callers that store or join the sentence use
-    ``text``. ``subject_gap`` is true when a removed narrative cite was the
-    subject or the name.
+    ``text``. ``subject_gap`` is true when an upstream check flagged a missing
+    subject.
     """
 
     text: str
@@ -142,7 +142,7 @@ def parse_smaller_questions(
 ) -> SmallerQuestions | ContractRefusal:
     """The dig list is strings. A bad shape is not passed to the gather.
 
-    ``essay.dig`` drops this refusal and keeps the confirmed question.
+    ``essay.search`` drops this refusal and keeps the confirmed question.
     """
     if value is None:
         return SmallerQuestions(())
@@ -222,7 +222,7 @@ def _strip_disagreement(report: StripReport) -> StripReport | ContractRefusal:
 
 
 def parse_verdict(value: object) -> ReviewVerdict | ContractRefusal:
-    """The review verdict is PASS or FAIL."""
+    """The review verdict is pass or fail."""
     if isinstance(value, dict):
         extra = set(value) - _VERDICT_FIELDS
         if extra:
@@ -269,7 +269,7 @@ def parse_findings(value: object, essay_id: str | None = None) -> FindingsNote |
         return _refuse("missing", "findings note")
     if not isinstance(value, str):
         return _refuse("malformed", "findings note")
-    from essay_writer.specialists.eqr import findings_note_clears
+    from essay_writer.specialists.reviewer import findings_note_clears
 
     if not findings_note_clears(value, essay_id):
         return _refuse("contradictory", "findings note")

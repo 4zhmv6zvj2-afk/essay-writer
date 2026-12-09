@@ -1,22 +1,22 @@
 """Researcher specialist.
 
 Dig, annotation, and known-path checks enter here. The functions stay defined
-once in dig, research, research_packs, and known_paths. Cursor and Grok Build
+once in dig, research, research_packs, and known_paths. Grok Bot and Grok Build
 call this entry. There is not a second dig.
 """
 
 from __future__ import annotations
 
 _HOME = {
-    "essay_dig": "essay_writer.dig",
-    "consensus_status": "essay_writer.dig",
+    "essay_dig": "essay_writer.search",
+    "consensus_status": "essay_writer.search",
     "essay_research_summary": "essay_writer.research",
     "essay_research_full": "essay_writer.research",
-    "ship_4a": "essay_writer.research_packs",
-    "ship_4b": "essay_writer.research_packs",
-    "bibliography_sources": "essay_writer.research_packs",
-    "reconcile_before_4b": "essay_writer.research_packs",
-    "real_4a_bibliography": "essay_writer.research_packs",
+    "ship_4a": "essay_writer.essay_draft",
+    "ship_4b": "essay_writer.essay_draft",
+    "bibliography_sources": "essay_writer.essay_draft",
+    "reconcile_before_4b": "essay_writer.essay_draft",
+    "real_4a_bibliography": "essay_writer.essay_draft",
     "allow_research_path": "essay_writer.known_paths",
     "KNOWN_PATHS_LINE": "essay_writer.known_paths",
 }
@@ -36,8 +36,8 @@ def annotation_notes(sources: list[dict[str, object]]) -> dict[str, str]:
 
 
 def deliver_bibliography(essay_id: str) -> dict[str, object] | None:
-    """Write the 4a pack from sources already stored. None when the list is empty."""
-    from essay_writer.research_packs import bibliography_sources, ship_4a
+    """Write the annotated bibliography pack from sources already stored. None when the list is empty."""
+    from essay_writer.essay_draft import bibliography_sources, ship_4a
 
     sources = bibliography_sources(essay_id)
     if not sources:
@@ -46,8 +46,8 @@ def deliver_bibliography(essay_id: str) -> dict[str, object] | None:
 
 
 def deliver_critical_reviews(essay_id: str) -> dict[str, object] | None:
-    """Write the 4b zip from sources already stored. None when the list is empty."""
-    from essay_writer.research_packs import bibliography_sources, ship_4b
+    """Write the critical review zip from sources already stored. None when the list is empty."""
+    from essay_writer.essay_draft import bibliography_sources, ship_4b
 
     sources = bibliography_sources(essay_id)
     if not sources:
@@ -56,12 +56,12 @@ def deliver_critical_reviews(essay_id: str) -> dict[str, object] | None:
 
 
 def deliver_saved_sources(essay_id: str) -> bool:
-    """Write the 4a and 4b files from sources already stored. False when none are stored.
+    """Write the annotated bibliography and critical review files from sources already stored. False when none are stored.
 
     ship_4b is called with supplied None, so an existing review markdown stays.
     Sequence copy does not call this.
     """
-    from essay_writer.research_packs import bibliography_sources, ship_4a, ship_4b
+    from essay_writer.essay_draft import bibliography_sources, ship_4a, ship_4b
 
     sources = bibliography_sources(essay_id)
     if not sources:

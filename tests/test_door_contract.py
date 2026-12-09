@@ -10,13 +10,13 @@ from pathlib import Path
 
 from test_prompt_budget import MAX_ASSEMBLED_TOKENS
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.doors import DOORS
 from essay_writer.prompt_content import SHARED_STAGE_SECTIONS
 from essay_writer.prompt_loader import bullets, sections
 from essay_writer.server import INSTRUCTIONS
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings, stage_tool_description
+from essay_writer.stage_start import stage_host_launch
+from essay_writer.tools import DOORS
 from essay_writer.writing_basics import CHECKLISTS
 
 REPO = Path(__file__).resolve().parents[1]
@@ -25,6 +25,7 @@ MAX_DOOR_CHARS = 1_200
 MAX_DOOR_CHARS_TOTAL = 24_000
 WRITING_MARKERS = (
     "Basics checklist",
+    "stage checklist",
     "Ban AI-glue",
     "Stage LLM",
     "Research file work on this computer",
@@ -35,26 +36,29 @@ def test_case_1():
     """AC1: Door descriptions are contract-only. Writing checklists live in the stage rules.
 
     The research-path rule and the stage 4a and 4b checklists stay on those stage
-    rules. Cursor and Grok Build read that same rules text. The prompt loader
+    rules. Grok Bot and Grok Build read that same rules text. The prompt loader
     still returns flat checklist bullets.
     """
     research_path = SHARED_STAGE_SECTIONS["research_path"]
-    for stage in ("4a", "4b"):
+    for stage in ("annotated-bibliography", "critical-review"):
         rules = stage_settings(stage)["rules"]
         assert research_path in rules
         assert CHECKLISTS[stage][0] in rules
         assert stage_launch(stage)["settings"]["rules"] == rules
-        assert cursor_stage_launch(stage)["settings"]["rules"] == rules
+        assert stage_host_launch(stage)["settings"]["rules"] == rules
         for line in CHECKLISTS[stage]:
             assert line in rules
-    assert bullets("stages/04a.md", "shared") == CHECKLISTS["4a"]
-    assert all("\n" not in line for line in CHECKLISTS["4a"])
+    assert (
+        bullets("stages/annotated-bibliography.md", "shared")
+        == CHECKLISTS["annotated-bibliography"]
+    )
+    assert all("\n" not in line for line in CHECKLISTS["annotated-bibliography"])
     for door in DOORS:
         description = door["description"]
         assert research_path not in description
         for marker in WRITING_MARKERS:
             assert marker not in description, door["tool"]
-        for stage in ("4a", "4b"):
+        for stage in ("annotated-bibliography", "critical-review"):
             assert CHECKLISTS[stage][0] not in description
     stage = next(door["description"] for door in DOORS if door["tool"] == "essay.stage")
     assert stage_tool_description() == stage
@@ -82,7 +86,7 @@ def test_case_3():
     rules = stage_settings("6")["rules"]
     assert "show the short read list once, then stop" in rules
     assert "Do not rewrite the draft for them." in rules
-    read_list = sections("front_office/chat.md")["stage6_read_list"]
+    read_list = sections("chat/chat.md")["stage6_read_list"]
     assert read_list.startswith("Read the draft and edit it yourself.")
 
 

@@ -9,9 +9,9 @@ from pathlib import Path
 from docx import Document
 from helpers import ESSAY, card_digest_for, confirm_download_words, open_sequence
 
-from essay_writer.dig import essay_dig
 from essay_writer.downloads import classify_download, run_downloads
-from essay_writer.invent import gather_sources
+from essay_writer.not_in_sources import gather_sources
+from essay_writer.search import essay_dig
 
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
 HTML = (
@@ -29,7 +29,7 @@ def _docx_text(path: Path) -> str:
 
 
 def _output(workspace: Path) -> Path:
-    return workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output"
+    return workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output"
 
 
 def test_sniff_rejects_html_and_accepts_pdf_magic():
@@ -118,7 +118,7 @@ def test_bad_downloads_are_classified_and_valid_pdfs_continue(workspace):
         ],
     )
     assert refused == []
-    assert issues[0]["code"] == "invent-forbid"
+    assert issues[0]["code"] == "not-in-sources"
 
 
 def test_third_failure_stops_and_the_same_address_is_not_fetched_again(workspace):
@@ -278,9 +278,9 @@ def test_dig_confirm_saves_only_real_pdfs_and_lists_the_html_page(workspace, mon
             return 200, "application/pdf", PDF
         return 200, "text/html", HTML
 
-    monkeypatch.setattr("essay_writer.dig._get_json", fake_json)
+    monkeypatch.setattr("essay_writer.search._get_json", fake_json)
     monkeypatch.setattr("essay_writer.downloads.fetch_url", fake_fetch)
-    draft = essay_dig(seq, "zara supply chain", "draft")
+    draft = essay_dig(seq, "zara supply chain", "preview")
     assert draft["wrote"] is False
     assert "downloads" not in draft
     assert not (workspace / "uploads" / ESSAY).exists() or not list(
@@ -288,7 +288,7 @@ def test_dig_confirm_saves_only_real_pdfs_and_lists_the_html_page(workspace, mon
     )
     assert not (_output(workspace) / "download-list.docx").exists()
     confirmed = essay_dig(
-        seq, "zara supply chain", "confirm", cardDigest=card_digest_for(seq, "essay.dig")
+        seq, "zara supply chain", "save", previewFingerprint=card_digest_for(seq, "essay.search")
     )
     assert confirmed["wrote"] is True
     assert confirmed["downloads"]["stopped"] is False
@@ -298,9 +298,9 @@ def test_dig_confirm_saves_only_real_pdfs_and_lists_the_html_page(workspace, mon
     saved = workspace / "uploads" / ESSAY / "10.1_good.pdf"
     assert saved.read_bytes().startswith(b"%PDF-")
     assert [path.name for path in (workspace / "uploads" / ESSAY).iterdir()] == ["10.1_good.pdf"]
-    folder = workspace / "Essay-writer" / ESSAY / "sequences" / "1"
-    card = json.loads((folder / "dig-card.json").read_text(encoding="utf-8"))
-    text = (folder / "dig-card.md").read_text(encoding="utf-8")
+    folder = workspace / "Essay-writer" / ESSAY / "versions" / "1"
+    card = json.loads((folder / "search-results.json").read_text(encoding="utf-8"))
+    text = (folder / "search-results.md").read_text(encoding="utf-8")
     assert card["downloads"]["failures"][0]["bucket"] == "html-abstract"
     assert "10.1/good: saved PDF." in text
     assert "HTML abstract page. Not a paper." in text

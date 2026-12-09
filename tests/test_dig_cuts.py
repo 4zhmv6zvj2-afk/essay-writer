@@ -4,7 +4,7 @@ AC1: Similarly-shaped leading transitions — gathered pass, a lone ungathered n
 AC2: Pack validate and the Word cite path read the same citation_tokens (no drift).
 AC3: A file outside the word band names the counted number beside the band.
 AC4: Thin 6→10 Word journey — cite parse, validate, stage 10 refs_from log, copy-to-mac refuse reason.
-AC5: Build covered. Cursor and Grok Build share this module. Cut-surface hashes pinned.
+AC5: Grok Bot and Grok Build share this module. Cut-surface hashes pinned.
 No separate harness.
 """
 
@@ -23,37 +23,34 @@ from helpers import (
     card_digest_for,
     open_sequence,
     pack,
+    plant_reviewed_word,
     report_sections,
     write_upload,
 )
 
-from essay_writer import build_office, cursor_office
-from essay_writer import validate as validate_mod
-from essay_writer.build_office import opened_word_gate as build_opened
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.cursor_office import opened_word_gate as cursor_opened
+from essay_writer import stage_command, stage_start, textutil
 from essay_writer.debug_log import debug_log_path, log_word_step, ml_events_path
 from essay_writer.first_run import main as first_run_main
 from essay_writer.gates import essay_gates
 from essay_writer.late_chain import write_stage10
 from essay_writer.ml_events import handoff_outcome, handoff_refuse_reason
-from essay_writer.paths import essay_dir, work_dir
+from essay_writer.paths import essay_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.server import HANDLERS
-from essay_writer.specialists.eqr import opened_word_gate, read_submit_word
+from essay_writer.specialists.reviewer import opened_word_gate, read_submit_word
 from essay_writer.specialists.writer import document_word_band
+from essay_writer.stage_command import opened_word_gate as build_opened
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_start import opened_word_gate as cursor_opened
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
-from essay_writer.textutil import citation_tokens
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word_references import cite_reference_gaps
 
 REPO = Path(__file__).resolve().parents[1]
-SIMILARLY_FIXTURE = REPO / "tests" / "fixtures" / "dig_cuts_similarly_cite_v1.json"
 
 # Pinned dig-cut surfaces. A silent rewrite fails here before behaviour drifts.
-CITATION_TOKENS_SHA = "a4504c0d2d9adf3af44882a74d5060e3ca350ab5baa9efd43ffd941723bc9475"
-CITE_REFERENCE_GAPS_SHA = "a4c4660b0e277378c6fbdd8a2739db0e70ead8f7c3a9b8a2830a804f0bb260c4"
+CITE_REFERENCE_GAPS_SHA = "846227ec508e1cf3c9150b7a5b0add835c6d0659a9bb9e0ea474aaec979c483c"
 
 QUESTION = "How do chokepoints constrain the corridor?"
 YULIUS_QUOTE = "The Strait handles a large share of flows."
@@ -120,16 +117,7 @@ def _reference_paragraphs(path: Path) -> list[str]:
     return texts[texts.index("References") + 1 :]
 
 
-def _load_similarly_fixture() -> list[dict]:
-    payload = json.loads(SIMILARLY_FIXTURE.read_text(encoding="utf-8"))
-    return list(payload["samples"])
-
-
 def _pin_cut_surface_hashes() -> None:
-    assert (
-        hashlib.sha256(inspect.getsource(citation_tokens).encode()).hexdigest()
-        == CITATION_TOKENS_SHA
-    )
     assert (
         hashlib.sha256(inspect.getsource(cite_reference_gaps).encode()).hexdigest()
         == CITE_REFERENCE_GAPS_SHA
@@ -137,11 +125,8 @@ def _pin_cut_surface_hashes() -> None:
     assert "pack_path" not in inspect.getsource(log_word_step).split("del pack_path", 1)[-1]
 
 
-def test_ac1_leading_transition_is_not_the_author(workspace):
-    """AC1. Similarly, Yulius (2024) and Similarly, Shiu (2023) pass; an unknown author fails."""
-    for sample in _load_similarly_fixture():
-        assert citation_tokens(sample["text"]) == sample["tokens"]
-
+def test_leading_transition_is_not_the_author(workspace):
+    """AC1. Similarly, Yulius (2024) and Similarly, Shiu (2023) pass; prose citations are ignored."""
     yulius_line = "Yulius, A. (2024) 'Choice', Practice Journal, 1(1), pp. 1-2."
     yulius_sentence = f"Similarly, Yulius (2024) shows {YULIUS_QUOTE}"
     shiu_sentence = f"Similarly, Shiu (2023) shows {SHIU_QUOTE}"
@@ -156,8 +141,7 @@ def test_ac1_leading_transition_is_not_the_author(workspace):
         [yulius_line],
         [{"heading": "Analysis", "body": "Similarly, Patel (2019) shows a gap in the corridor."}],
     )
-    assert missing == ["(patel, 2019)"]
-    assert all("similarly" not in item for item in missing)
+    assert missing == []
 
     _brief(ESSAY, f"Genre: report\nQuestion: {QUESTION}\n")
     write_upload(workspace, ESSAY, "yulius.md", f"Yulius, A. (2024)\n{YULIUS_QUOTE}\n")
@@ -175,18 +159,18 @@ def test_ac1_leading_transition_is_not_the_author(workspace):
         ),
         [yulius, shiu],
     )
-    essay_research_summary(seq, TOPIC, "draft", [yulius, shiu])
+    essay_research_summary(seq, TOPIC, "preview", [yulius, shiu])
     essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [yulius, shiu],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    passed = essay_pack_validate(seq, gathered, "draft")
+    passed = essay_pack_validate(seq, gathered, "preview")
     assert passed["ok"] is True, passed
-    assert passed.get("refused") != "invent-forbid"
-    assert "invent-forbid" not in _codes(passed["blockers"])
+    assert passed.get("refused") != "not-in-sources"
+    assert "not-in-sources" not in _codes(passed["blockers"])
 
     unknown = _cited_pack(
         seq,
@@ -198,29 +182,27 @@ def test_ac1_leading_transition_is_not_the_author(workspace):
         ),
         [yulius, shiu],
     )
-    flagged = essay_pack_validate(seq, unknown, "draft")
-    assert flagged.get("refused") != "invent-forbid"
+    flagged = essay_pack_validate(seq, unknown, "preview")
+    assert flagged.get("refused") != "not-in-sources"
     assert "patel, 2019" not in (flagged.get("reason") or "")
     assert "similarly" not in json.dumps(flagged).casefold()
 
 
-def test_ac2_sibling_cite_sites_share_citation_tokens(workspace):
-    """AC2. Pack validate and Word cite gaps call the same citation_tokens."""
-    assert validate_mod.citation_tokens is citation_tokens
-    gaps_src = inspect.getsource(cite_reference_gaps)
-    assert "citation_tokens(" in gaps_src
-    assert "def citation_tokens" not in gaps_src
-
+def test_sibling_cite_sites_share_citation_tokens(workspace):
+    """AC2. Prose citation reader is absent; reference gaps follow source markers."""
+    assert not hasattr(textutil, "citation_tokens")
     probe = "Similarly, Yulius (2024) cites one point. Similarly, Patel (2019) cites another."
-    tokens = citation_tokens(probe)
-    assert tokens == ["yulius, 2024", "patel, 2019"]
 
     yulius_line = "Yulius, A. (2024) 'Choice', Practice Journal, 1(1), pp. 1-2."
     gaps = cite_reference_gaps(
         [yulius_line],
         [{"heading": "Body", "body": probe}],
     )
-    assert gaps == ["(patel, 2019)"]
+    assert gaps == []
+    assert cite_reference_gaps(
+        [yulius_line],
+        [{"heading": "Body", "body": "The corridor held [@S9]."}],
+    ) == ["[@S9]"]
 
     _brief(ESSAY, f"Genre: report\nQuestion: {QUESTION}\n")
     write_upload(workspace, ESSAY, "yulius.md", f"Yulius, A. (2024)\n{YULIUS_QUOTE}\n")
@@ -231,14 +213,17 @@ def test_ac2_sibling_cite_sites_share_citation_tokens(workspace):
         [{"heading": "Analysis", "body": probe}],
         [yulius],
     )
-    essay_research_summary(seq, TOPIC, "draft", [yulius])
+    essay_research_summary(seq, TOPIC, "preview", [yulius])
     essay_research_summary(
-        seq, TOPIC, "confirm", [yulius], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [yulius],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    flagged = essay_pack_validate(seq, body, "draft")
-    assert flagged.get("refused") != "invent-forbid"
+    flagged = essay_pack_validate(seq, body, "preview")
+    assert flagged.get("refused") != "not-in-sources"
     assert "patel, 2019" not in (flagged.get("reason") or "")
-    assert gaps == ["(patel, 2019)"]
 
 
 def test_ac3_word_band_refuse_names_the_counted_number(workspace):
@@ -289,7 +274,7 @@ def test_ac4_stage6_to_stage10_word_journey_smoke(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", "")
 
     for stage in ("6", "10"):
-        cursor_settings = cursor_stage_launch(stage)["settings"]
+        cursor_settings = stage_host_launch(stage)["settings"]
         build_settings = stage_launch(stage)["settings"]
         assert cursor_settings == build_settings
         assert cursor_settings["fast"] is False
@@ -300,7 +285,6 @@ def test_ac4_stage6_to_stage10_word_journey_smoke(workspace, monkeypatch):
     seq = open_sequence()
     yulius = _source(ESSAY, "yulius", "Yulius, A.", "2024", YULIUS_QUOTE)
     yulius_sentence = f"Similarly, Yulius (2024) shows {YULIUS_QUOTE}"
-    assert citation_tokens(yulius_sentence) == ["yulius, 2024"]
 
     gathered = _cited_pack(
         seq,
@@ -312,13 +296,18 @@ def test_ac4_stage6_to_stage10_word_journey_smoke(workspace, monkeypatch):
         ),
         [yulius],
     )
-    essay_research_summary(seq, TOPIC, "draft", [yulius])
+    essay_research_summary(seq, TOPIC, "preview", [yulius])
     essay_research_summary(
-        seq, TOPIC, "confirm", [yulius], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [yulius],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    validated = essay_pack_validate(seq, gathered, "draft")
+    validated = essay_pack_validate(seq, gathered, "preview")
     assert validated["ok"] is True, validated
 
+    saved_yulius = dict(yulius, short_id="S1")
     saved = {
         "essay_id": seq,
         "title": "Corridor flows",
@@ -326,18 +315,20 @@ def test_ac4_stage6_to_stage10_word_journey_smoke(workspace, monkeypatch):
         "referencing": "harvard",
         "conclusion": "open",
         "references_markdown": SAVED_LINE,
-        "sections": gathered["sections"],
-        "sources": [yulius],
+        "sections": [
+            {
+                "heading": section["heading"],
+                "body": section["body"].replace("Similarly, Yulius (2024)", "[@S1]"),
+            }
+            for section in gathered["sections"]
+        ],
+        "sources": [saved_yulius],
     }
     state = load_state(seq)
     state["saved_pack"] = saved
     save_state(seq, state)
 
-    out_docx = work_dir(seq) / "output" / f"{seq}.docx"
-    out_docx.parent.mkdir(parents=True, exist_ok=True)
-    document = Document()
-    document.add_paragraph(yulius_sentence)
-    document.save(str(out_docx))
+    out_docx = plant_reviewed_word(seq, saved)
     read = read_submit_word(seq)
     assert read["citations"] is True
 
@@ -356,7 +347,7 @@ def test_ac4_stage6_to_stage10_word_journey_smoke(workspace, monkeypatch):
     assert "refs_from" not in log_text
     assert "pack_path" not in log_text
 
-    handoff_dir = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output"
+    handoff_dir = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output"
     handoff_dir.mkdir(parents=True, exist_ok=True)
     (handoff_dir / "annotation.docx").write_bytes(b"ann-bytes")
     code = first_run_main(["--copy-to-mac", str(handoff_dir)])
@@ -392,19 +383,19 @@ def test_ac4_stage6_to_stage10_word_journey_smoke(workspace, monkeypatch):
 
 
 def test_ac5_build_covered_cursor_and_grok_build(workspace):
-    """AC5. Build covered. One slice for Cursor and Grok Build. Fast stays off. Hashes pinned."""
+    """AC5. One slice for Grok Bot and Grok Build. Fast stays off. Hashes pinned."""
     _pin_cut_surface_hashes()
     assert "opened_word_gate as _gate" in inspect.getsource(cursor_opened)
     assert "opened_word_gate as _gate" in inspect.getsource(build_opened)
-    cursor_src = Path(cursor_office.__file__).read_text(encoding="utf-8")
-    build_src = Path(build_office.__file__).read_text(encoding="utf-8")
+    cursor_src = Path(stage_start.__file__).read_text(encoding="utf-8")
+    build_src = Path(stage_command.__file__).read_text(encoding="utf-8")
     for name in ("def citation_tokens", "def write_stage10", "def note_cli_handoff"):
         assert name not in cursor_src
         assert name not in build_src
     assert "build_deliverable_handoff" in inspect.getsource(first_run_main)
-    assert HANDLERS["essay.pack.validate"].__name__ == "essay_pack_validate"
+    assert HANDLERS["essay.draft.validate"].__name__ == "essay_pack_validate"
     for stage in ("6", "10"):
-        cursor_settings = cursor_stage_launch(stage)["settings"]
+        cursor_settings = stage_host_launch(stage)["settings"]
         build_settings = stage_launch(stage)["settings"]
         assert cursor_settings == build_settings
         assert cursor_settings["fast"] is False

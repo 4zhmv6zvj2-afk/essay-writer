@@ -6,36 +6,36 @@ from essay_writer.health import essay_health
 from essay_writer.projects import essay_projects
 from essay_writer.server import HANDLERS
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_note import render_tracking
+from essay_writer.stage_notes import render_tracking
 from essay_writer.stage_run import essay_stage
 
 MODULE = ESSAY
 
 
-def test_ac1_stage1_tracking_and_card_name_sequence_id(workspace):
+def test_stage1_tracking_and_card_name_sequence_id(workspace):
     seq = open_sequence()
     look = "The task is a report on one named chain."
-    draft = essay_stage(seq, "1", "draft", look)
+    draft = essay_stage(seq, "1", "preview", look)
     assert draft["card"]["essay_id"] == seq
     note = render_tracking("1", status="draft", look=look, essay_id=seq)
     assert f"Sequence id: {seq}" in note
-    saved = essay_stage(seq, "1", "confirm", look, **picked(draft))
+    saved = essay_stage(seq, "1", "save", look, **picked(draft))
     assert saved["stored"] is True
-    folder = workspace / "Essay-writer" / MODULE / "sequences" / "1" / "tracking" / "1.md"
+    folder = workspace / "Essay-writer" / MODULE / "versions" / "1" / "tracking" / "1.md"
     final = folder.read_text(encoding="utf-8")
     assert f"Sequence id: {seq}" in final
 
 
-def test_ac2_health_and_continue_show_one_card_id(workspace):
+def test_health_and_continue_show_one_card_id(workspace):
     seq = open_sequence()
     row = essay_projects("continue")["rows"][0]
     assert row["essay_id"] == seq
     assert "module" not in row
-    assert "sequence_id" not in row
+    assert "version_id" not in row
     pack = essay_health()["packs"][0]
     assert pack["essay_id"] == seq
     assert "module" not in pack
-    assert "sequence_id" not in pack
+    assert "version_id" not in pack
     archive = essay_projects("archive")
     assert archive["modules"] == [MODULE]
 

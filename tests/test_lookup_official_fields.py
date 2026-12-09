@@ -24,10 +24,9 @@ from helpers import (
 
 import essay_writer.shells as shells
 from essay_writer.cite_open import apply_opened_citation
-from essay_writer.dig import essay_dig, openalex_search
-from essay_writer.invent import gather_source, read_gathered_text
+from essay_writer.not_in_sources import gather_source, read_gathered_text
 from essay_writer.paths import module_code, work_dir
-from essay_writer.shells import cursor_shell
+from essay_writer.search import essay_dig, openalex_search
 from essay_writer.specialists import researcher
 
 REPO = Path(__file__).resolve().parents[1]
@@ -162,7 +161,7 @@ def _install(monkeypatch, *, pdf_url: str | None = None) -> dict[str, list[str]]
             return 200, "application/pdf", REAL_PDF
         return 402, "text/html", b"<html><body>paywall</body></html>"
 
-    monkeypatch.setattr("essay_writer.dig._get_json", fake)
+    monkeypatch.setattr("essay_writer.search._get_json", fake)
     monkeypatch.setattr("essay_writer.downloads.fetch_url", fetch)
     return calls
 
@@ -192,13 +191,13 @@ def _confirm(
     if words:
         confirm_download_words(seq, words)
     store_confirmed_question(seq, "corridor capacity")
-    draft = essay_dig(seq, "corridor capacity", "draft")
+    draft = essay_dig(seq, "corridor capacity", "preview")
     assert draft["ok"] is True, draft
     saved = essay_dig(
         seq,
         "corridor capacity",
-        "confirm",
-        cardDigest=card_digest_for(seq, "essay.dig"),
+        "save",
+        previewFingerprint=card_digest_for(seq, "essay.search"),
     )
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
@@ -214,7 +213,7 @@ def _by_title(rows: list[dict]) -> dict[str, dict]:
 
 
 def _card(seq: str) -> dict:
-    return json.loads((work_dir(seq) / "dig-card.json").read_text(encoding="utf-8"))
+    return json.loads((work_dir(seq) / "search-results.json").read_text(encoding="utf-8"))
 
 
 def _grams(text: str) -> set[str]:
@@ -422,12 +421,11 @@ def test_downloads_use_only_official_openalex_and_unpaywall_urls(workspace, monk
 def test_a_failed_pdf_keeps_the_fields_already_on_the_source(workspace, monkeypatch):
     """AC-src-6. The download uses the official URL kept on the hit.
 
-    When no PDF can be kept, the bibliographic fields already on that source
-    stay, including author, year, title, DOI, and any official URL.
-    Build covered. Cursor and Grok Build use the same download rule.
+       When no PDF can be kept, the bibliographic fields already on that source
+       stay, including author, year, title, DOI, and any official URL.
+    Grok Bot and Grok Build use the same download rule.
     """
-    assert cursor_shell()["handlers"]["essay.dig"] is essay_dig
-    assert _shared_office()["handlers"]["essay.dig"] is essay_dig
+    assert _shared_office()["handlers"]["essay.search"] is essay_dig
     assert researcher.essay_dig is essay_dig
     seq, saved, calls = _confirm(monkeypatch, words=_download_words())
     fetched = set(calls["fetch"])
@@ -484,7 +482,7 @@ def test_a_pdf_body_does_not_invent_or_replace_an_author(workspace, monkeypatch)
     opened = apply_opened_citation({"origin": "upload", "locator": locator}, seq)
     assert "author" not in opened
 
-    (work_dir(seq) / "dig-card.json").write_text(
+    (work_dir(seq) / "search-results.json").write_text(
         json.dumps(
             {"abstract_files": [{"locator": locator, "author": "Ada Lovelace"}]},
             indent=2,
@@ -503,7 +501,7 @@ def test_a_pdf_body_does_not_invent_or_replace_an_author(workspace, monkeypatch)
         0,
     )
     assert kept is None
-    assert kept_issues[0]["code"] == "invent-forbid"
+    assert kept_issues[0]["code"] == "not-in-sources"
     assert "Wamba, S.F." in kept_issues[0]["reason"]
 
 

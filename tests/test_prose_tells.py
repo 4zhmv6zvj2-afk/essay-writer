@@ -8,11 +8,10 @@ detector chase, and edit_recheck still guards names, numbers, and cites.
 
 from pathlib import Path
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.prompt_loader import sections as prompt_sections
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.student_voice import student_surface_hits
+from essay_writer.stage_start import stage_host_launch
 
 _CRAFT = prompt_sections("craft/voice.md")
 DASH = _CRAFT["dash_connectors"]
@@ -26,7 +25,7 @@ HELPERS = REPO / "docs" / "academic-writing-helpers.md"
 GENRES = (None, "diary", "essay", "report")
 SHARED = ("5", "6", "7", "8")
 CLAIM = ("5", "8")
-OTHER = ("1", "2", "3", "4a", "4b", "9", "10")
+OTHER = ("1", "2", "3", "annotated-bibliography", "critical-review", "9", "10")
 THIN_ONLY = ("6", "7")
 BANNED = (
     "humanizer",
@@ -42,7 +41,7 @@ def _rules(command: list[str]) -> str:
     return command[command.index("--rules") + 1]
 
 
-def test_ac1_mechanical_tells_on_stages_5_to_8():
+def test_mechanical_tells_on_stages_5_to_8():
     """AC1. Dashes, staged run-ups, and decorated formatting ride every writing stage."""
     for section in (DASH, RUNUP, FORMAT):
         for stage in SHARED:
@@ -50,13 +49,13 @@ def test_ac1_mechanical_tells_on_stages_5_to_8():
                 item = stage_settings(stage, genre)
                 assert section in item["rules"]
                 assert section in item["prompt_overlay"]
-                assert student_surface_hits(item["prompt_overlay"]) == []
-                assert student_surface_hits(item["rules"]) == []
+                assert "invent-forbid" not in (item["prompt_overlay"]).casefold()
+                assert "invent-forbid" not in (item["rules"]).casefold()
         for stage in OTHER:
             assert section not in stage_settings(stage)["rules"]
 
 
-def test_ac2_model_gap_on_stages_5_and_8_only():
+def test_model_gap_on_stages_5_and_8_only():
     """AC2. Model knowledge guesses sit with the full craft row, not the thin edit row."""
     for stage in CLAIM:
         for genre in GENRES:
@@ -68,7 +67,7 @@ def test_ac2_model_gap_on_stages_5_and_8_only():
 
 
 def test_ac3_one_source_and_both_launchers():
-    """AC3. One copy in craft/voice.md; Cursor and Grok Build read the same rules."""
+    """AC3. One copy in craft/voice.md; Grok Bot and Grok Build read the same rules."""
     craft = (REPO / "src" / "essay_writer" / "prompts" / "craft" / "voice.md").read_text(
         encoding="utf-8"
     )
@@ -79,7 +78,7 @@ def test_ac3_one_source_and_both_launchers():
     for stage in SHARED:
         shared = stage_settings(stage)
         build = stage_launch(stage)
-        cursor = cursor_stage_launch(stage)
+        cursor = stage_host_launch(stage)
         assert build["settings"]["rules"] == shared["rules"]
         assert cursor["settings"]["rules"] == shared["rules"]
         assert DASH in _rules(build["command"])
@@ -121,7 +120,7 @@ def test_ac4_bullets_name_the_tells_and_stay_prompt_only():
     ):
         assert phrase in MODEL_GAP
     for section in (DASH, RUNUP, FORMAT, MODEL_GAP):
-        assert student_surface_hits(section) == []
+        assert "invent-forbid" not in (section).casefold()
         folded = section.casefold()
         for banned in BANNED:
             assert banned not in folded

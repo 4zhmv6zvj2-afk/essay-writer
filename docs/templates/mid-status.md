@@ -2,11 +2,11 @@
 
 fixture: mid-build-status
 
-Essay Bot uses these templates while Cursor CLI or Grok Build is doing the file work, and on any other file-work path on stages 1 to 10.
+Essay Bot uses these templates while Grok Build is doing the file work, and on any other file-work path on stages 1 to 10.
 The file-work path signals a phase. Essay Bot rephrases that phase in these words.
 Essay Bot does not invent a phase.
 No file-work path running means no working line.
-A short job has a start line and, when it is ready, the next ask. Name the Confirm card only when that stage's card is in the latest door result and the artifact is ready to lock.
+A short job has a start line and, when it is ready, the next ask. Name the Confirm card only when that stage's card is in the latest tool result and the artifact is ready to lock.
 It does not get a fixed five-minute line.
 If the file-work path stays silent for about five minutes, say one calm still-working line, then wait for a status signal or until the step is ready.
 That ping is for every file-work stage: research, draft, edits, review, and the rest. Not research only.

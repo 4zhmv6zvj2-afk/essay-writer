@@ -1,6 +1,6 @@
 [project]
 name = "essay-writer"
-version = "0.9.25"
+version = "0.10.0"
 description = "Confirm-gated MCP server for university essays. Word only."
 keywords = ["mcp", "essay", "education", "agent"]
 authors = [{ name = "Ron", email = "4zhmv6zvj2-afk@users.noreply.github.com" }]
@@ -58,12 +58,12 @@ essay_writer = [
   "prompts/stages/*.md",
   "prompts/genres/*.md",
   "prompts/craft/*.md",
-  "prompts/front_office/*.md",
-  "prompts/front_office/*.json",
-  "prompts/review/*.md",
+  "prompts/chat/*.md",
+  "prompts/chat/*.json",
+  "prompts/reviewer/*.md",
   "prompts/status/*.md",
   "prompts/install/*.md",
-  "prompts/seats/*.md",
+  "prompts/writer/*.md",
 ]
 
 [tool.pytest.ini_options]

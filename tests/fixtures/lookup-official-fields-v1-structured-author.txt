@@ -1,0 +1,3 @@
+Copy of lookup-official-fields-v1.json.
+Change: the first OpenAlex author is family Lovelace and given Ada, and the display name is Mary Jackson.
+Reason: a saved author copies family and given. The display name is not parsed.

@@ -11,17 +11,17 @@ from helpers import ESSAY, open_sequence, picked, plant_gathered_source
 
 from essay_writer import stage_run
 from essay_writer.assignment_gate import north_star_gate
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch, stage_host_launch
 from essay_writer.draft_from_review import argument_blockers, notes_shaped
 from essay_writer.late_chain import STAGE6_OPEN
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.server import HANDLERS
-from essay_writer.shells import cursor_shell, front_office
+from essay_writer.shells import front_office
 from essay_writer.specialists.grok_bot import basics_pass_lines, front_office_call
-from essay_writer.spine import advances_without_confirm, stage_uses_confirm_card
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_list import advances_without_confirm, stage_uses_confirm_card
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import _commit_pointer, load_pointer
 
 QUESTION = "How should Inditex manage its supply chain?"
@@ -51,6 +51,30 @@ NOTES = (
     f"Question: {QUESTION}\n"
     "High Distinction.\n"
 )
+MARKER_NOTES = (
+    "@S1\n"
+    "Zara proximity is described as a case, not as a decision.\n"
+    "\n"
+    "@S1\n"
+    "Inditex factories are described. The note does not decide the chain.\n"
+    "\n"
+    "Aim: describe Zara.\n"
+    "Method: one case.\n"
+    "Scope: Inditex stores.\n"
+    "Limitations: the note does not say how Inditex should manage its supply chain.\n"
+    "\n"
+    "Format: report.\n"
+    f"Question: {QUESTION}\n"
+    "High Distinction.\n"
+)
+BARE_MARKER_NOTES = (
+    "@S1\n"
+    "Zara proximity is described as a case, not as a decision.\n"
+    "\n"
+    "@S2\n"
+    "Inditex factories are described. The note does not decide the chain.\n"
+)
+MARKER_PASTED = NOTE.replace("Smith, J. (2020)", "@S1")
 ARGUMENT = (
     "Inditex should manage its supply chain by keeping Zara's proximity sourcing "
     "and dropping suppliers that miss the lead time. This report argues that the "
@@ -78,13 +102,13 @@ def _opening(seq: str) -> str:
 
 
 def _through(seq: str) -> None:
-    for stage in ("1", "2", "3", "4a", "4b"):
+    for stage in ("1", "2", "3", "annotated-bibliography", "critical-review"):
         look = _opening(seq) + f"\nThis sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, draft
-        if stage == "4a":
+        if stage == "annotated-bibliography":
             plant_gathered_source(seq)
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, saved
 
 
@@ -96,14 +120,18 @@ def _quiet_chat(body: dict) -> None:
     for key in ("chat", "next", "confirm_line"):
         text = body.get(key) or ""
         assert "Walk this Basics checklist" not in text
+        assert "Walk this stage checklist" not in text
         assert "Apply every line" not in text
         assert "Basics checklist" not in text
+        assert "stage checklist" not in text
     assert body.get("checklist_in_chat") is False
 
 
-def test_ac1_digest_does_not_auto_advance(workspace):
+def test_digest_does_not_auto_advance(workspace):
     """Inditex/Zara bar: paper notes are not the stage 5 argument."""
     assert notes_shaped(NOTES) is True
+    assert notes_shaped(MARKER_NOTES) is True
+    assert notes_shaped(BARE_MARKER_NOTES) is True
     assert notes_shaped(ARGUMENT) is False
     _brief()
     seq = open_sequence()
@@ -111,8 +139,8 @@ def test_ac1_digest_does_not_auto_advance(workspace):
     note = work_dir(seq) / "output" / "reviews" / "src-zara.md"
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text(NOTE, encoding="utf-8")
-    from essay_writer.citation_list import receive_sources
     from essay_writer.paths import relative
+    from essay_writer.saved_sources import receive_sources
 
     receive_sources(
         seq,
@@ -130,7 +158,11 @@ def test_ac1_digest_does_not_auto_advance(workspace):
     assert "pastes the note" in soft[0]["reason"]
     assert "source material" in soft[0]["reason"]
 
-    digest = essay_stage(seq, "5", "draft", _opening(seq) + "\n" + NOTES)
+    refused_ay = essay_stage(seq, "5", "preview", _opening(seq) + "\n" + NOTES)
+    assert refused_ay["ok"] is False, refused_ay
+    assert refused_ay["refused"] == "author-year"
+
+    digest = essay_stage(seq, "5", "preview", _opening(seq) + "\n" + MARKER_NOTES)
     assert digest["ok"] is False, digest
     assert digest["refused"] == "argument"
     assert digest["stored"] is False
@@ -143,7 +175,7 @@ def test_ac1_digest_does_not_auto_advance(workspace):
     assert not (work_dir(seq) / "tracking" / "5.md").is_file()
     _quiet_chat(digest)
 
-    pasted_look = essay_stage(seq, "5", "draft", _opening(seq) + "\n" + pasted)
+    pasted_look = essay_stage(seq, "5", "preview", _opening(seq) + "\n" + MARKER_PASTED)
     assert pasted_look["ok"] is False, pasted_look
     assert pasted_look["refused"] == "argument"
     assert pasted_look["stored"] is False
@@ -153,7 +185,7 @@ def test_ac1_digest_does_not_auto_advance(workspace):
     assert pasted_look["north_star"]["passed"] is True
 
 
-def test_ac2_failed_north_star_does_not_store_or_advance(workspace):
+def test_failed_north_star_does_not_store_or_advance(workspace):
     _brief()
     seq = open_sequence()
     _through(seq)
@@ -162,7 +194,7 @@ def test_ac2_failed_north_star_does_not_store_or_advance(workspace):
     assert gate["format_met"] is False
     assert gate["does_assignment"] is False
     assert gate["mark_scheme_met"] is False
-    held = essay_stage(seq, "5", "draft", MISSES)
+    held = essay_stage(seq, "5", "preview", MISSES)
     assert held["ok"] is False, held
     assert held["refused"] == "north-star"
     assert held["stored"] is False
@@ -185,7 +217,7 @@ def test_ac3_quiet_chat_still_records_the_gate(workspace):
     _through(seq)
     spoken = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "5", "confirmPhase": "draft", "look": _ready(seq)},
+        {"essay_id": seq, "stage": "5", "step": "preview", "look": _ready(seq)},
     )
     assert spoken["ok"] is True, spoken
     assert spoken["stored"] is True
@@ -197,10 +229,12 @@ def test_ac3_quiet_chat_still_records_the_gate(workspace):
     assert spoken["north_star"]["mark_scheme_met"] is True
     assert spoken["north_star"]["format_met"] is True
     assert spoken["north_star"]["does_assignment"] is True
-    assert "Walk this Basics checklist" in spoken["rules"]
+    assert "Walk this stage checklist" in spoken["rules"]
     assert "Walk this Basics checklist" not in spoken["chat"]
+    assert "Walk this stage checklist" not in spoken["chat"]
     for line in spoken.get("status") or []:
         assert "Basics checklist" not in line
+        assert "stage checklist" not in line
         assert "Apply every line" not in line
 
 
@@ -210,13 +244,13 @@ def test_ac4_pass_starts_stage6_with_no_confirm_card(workspace):
     _through(seq)
     assert advances_without_confirm("5") == "6"
     assert stage_uses_confirm_card("5") is False
-    early = essay_stage(seq, "5", "confirm", _ready(seq), cardAction="confirm")
+    early = essay_stage(seq, "5", "save", _ready(seq), cardAction="save")
     assert early["ok"] is False
     assert early["refused"] == "confirm-card"
     assert early.get("advanced") is not True
     assert load_pointer(seq)["current"] == "5"
     assert "card" not in early
-    done = essay_stage(seq, "5", "draft", _ready(seq))
+    done = essay_stage(seq, "5", "preview", _ready(seq))
     assert done["stored"] is True, done
     assert done["advanced"] is True
     assert done["current"] == "6"
@@ -226,7 +260,7 @@ def test_ac4_pass_starts_stage6_with_no_confirm_card(workspace):
     final = (work_dir(seq) / "tracking" / "5.md").read_text(encoding="utf-8")
     assert "Status: final" in final
     assert "5" in load_pointer(seq)["saved"]
-    again = essay_stage(seq, "5", "confirm", _ready(seq), cardAction="confirm")
+    again = essay_stage(seq, "5", "save", _ready(seq), cardAction="save")
     assert again["ok"] is False
     assert load_pointer(seq)["current"] == "6"
 
@@ -240,7 +274,7 @@ def test_stage5_store_keeps_the_room_grant(workspace):
     granted["room_grant"] = "6"
     granted["room_lock"] = False
     assert _commit_pointer(seq, pointer, granted) is not None
-    done = essay_stage(seq, "5", "draft", _ready(seq))
+    done = essay_stage(seq, "5", "preview", _ready(seq))
     assert done["stored"] is True, done
     assert done["current"] == "6"
     kept = load_pointer(seq)
@@ -264,7 +298,7 @@ def test_a_lost_pointer_does_not_store_stage5(workspace, monkeypatch):
         return _commit_pointer(essay_id, base, proposed, note=note, note_text=note_text)
 
     monkeypatch.setattr(stage_run, "_commit_pointer", lose_the_save)
-    lost = essay_stage(seq, "5", "draft", _ready(seq))
+    lost = essay_stage(seq, "5", "preview", _ready(seq))
     assert lost["ok"] is False, lost
     assert lost["refused"] == "pointer"
     assert lost["stored"] is False
@@ -280,24 +314,17 @@ def test_a_lost_pointer_does_not_store_stage5(workspace, monkeypatch):
 def test_ac5_build_covered_shares_handlers_and_stage_path():
     assert HANDLERS["essay.stage"] is essay_stage
     assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
-    assert cursor_shell()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     item = stage_settings("5")
     build = stage_launch("5")
-    cursor = cursor_stage_launch("5")
     host = stage_host_launch("5")
     assert build["source"] == "essay_writer.stage_llm.stage_settings"
-    assert cursor["source"] == build["source"]
+    assert host["source"] == build["source"]
     assert build["settings"]["rules"] == item["rules"]
-    assert cursor["settings"]["rules"] == item["rules"]
     assert host["settings"]["rules"] == item["rules"]
     assert build["settings"]["prompt_overlay"] == item["prompt_overlay"]
-    assert cursor["settings"]["prompt_overlay"] == item["prompt_overlay"]
+    assert host["settings"]["prompt_overlay"] == item["prompt_overlay"]
     office = Path(stage_launch.__code__.co_filename).read_text(encoding="utf-8")
-    cursor_src = Path(cursor_stage_launch.__code__.co_filename).read_text(encoding="utf-8")
     assert "def essay_stage" not in office
     assert "def north_star_gate" not in office
     assert "def argument_blockers" not in office
-    assert "def essay_stage" not in cursor_src
-    assert "def north_star_gate" not in cursor_src
     assert "stage_settings" in office
-    assert "stage_settings" in cursor_src

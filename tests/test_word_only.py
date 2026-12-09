@@ -19,17 +19,17 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.build_office import (
-    build_deliverable_handoff,
-    stage_launch,
-    write_stage_deliverables,
-)
 from essay_writer.first_run import DELIVERABLE_SUFFIXES, copy_deliverable_to_mac
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.research import essay_research_full
 from essay_writer.server import INSTRUCTIONS
+from essay_writer.stage_command import (
+    build_deliverable_handoff,
+    stage_launch,
+    write_stage_deliverables,
+)
 
-STAGE_CONFIRM_EACH = prompt_text("front_office/confirm.md", "stage_confirm_each")
+STAGE_CONFIRM_EACH = prompt_text("chat/confirm.md", "stage_confirm_each")
 
 REPO = Path(__file__).resolve().parents[1]
 ANN = (
@@ -43,7 +43,7 @@ _STUDENT_MD = re.compile(
 
 
 def _output(workspace: Path, seq: str = "1") -> Path:
-    return workspace / "Essay-writer" / ESSAY / "sequences" / seq / "output"
+    return workspace / "Essay-writer" / ESSAY / "versions" / seq / "output"
 
 
 def _docx_text(payload: bytes) -> str:
@@ -56,22 +56,22 @@ def _zip_has_only_suffixes(archive: zipfile.ZipFile, *suffixes: str) -> None:
         assert name.lower().endswith(allowed), name
 
 
-def test_ac1_stage_4b_zip_is_word_only_one_file_per_paper(workspace):
+def test_stage_4b_zip_is_word_only_one_file_per_paper(workspace):
     """AC1. critical-reviews.zip holds one .docx per paper and no .md."""
     write_upload(workspace)
     seq = open_sequence()
     reviews = [{"paper_id": "src-1", "markdown": ANN}]
     essay_research_full(
-        seq, TOPIC, "draft", [source()], clarify_context=CLARIFY_OPEN, reviews=reviews
+        seq, TOPIC, "preview", [source()], clarify_context=CLARIFY_OPEN, reviews=reviews
     )
     confirmed = essay_research_full(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [source()],
         clarify_context=CLARIFY_OPEN,
         reviews=reviews,
-        cardDigest=card_digest_for(seq, "essay.research.full"),
+        previewFingerprint=card_digest_for(seq, "essay.research.full"),
     )
     assert confirmed["stored"] is True
     folder = _output(workspace) / "reviews"
@@ -82,7 +82,7 @@ def test_ac1_stage_4b_zip_is_word_only_one_file_per_paper(workspace):
     assert "The Strait handles a large share of flows." in _docx_text(archive.read("src-1.docx"))
 
 
-def test_ac2_student_zips_and_mac_handoff_never_ship_markdown(workspace, tmp_path, monkeypatch):
+def test_student_zips_and_mac_handoff_never_ship_markdown(workspace, tmp_path, monkeypatch):
     """AC2. Mac Essay Bot copies and student zips stay .docx/.pdf only."""
     assert ".md" not in DELIVERABLE_SUFFIXES
     seq = open_sequence()
@@ -115,22 +115,22 @@ def test_ac3_student_speech_never_points_at_markdown_critical_reviews(workspace)
     seq = open_sequence()
     reviews = [{"paper_id": "src-1", "markdown": ANN}]
     essay_research_full(
-        seq, TOPIC, "draft", [source()], clarify_context=CLARIFY_OPEN, reviews=reviews
+        seq, TOPIC, "preview", [source()], clarify_context=CLARIFY_OPEN, reviews=reviews
     )
     confirmed = essay_research_full(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [source()],
         clarify_context=CLARIFY_OPEN,
         reviews=reviews,
-        cardDigest=card_digest_for(seq, "essay.research.full"),
+        previewFingerprint=card_digest_for(seq, "essay.research.full"),
     )
     next_line = confirmed.get("next") or ""
     assert "word file per paper" in next_line.casefold()
     assert not _STUDENT_MD.search(next_line)
 
-    stage_4b = INSTRUCTIONS.split("Stage 4b confirm", 1)[1].split("essay.gates", 1)[0]
+    stage_4b = INSTRUCTIONS.split("Critical review confirm", 1)[1].split("essay.gates", 1)[0]
     assert "word file per paper" in stage_4b.casefold()
     assert not _STUDENT_MD.search(stage_4b)
     assert _STUDENT_MD.search(STAGE_CONFIRM_EACH) is None
@@ -142,16 +142,16 @@ def test_ac4_build_office_handoff_builds_4b_word_zip(workspace, tmp_path):
     seq = open_sequence()
     reviews = [{"paper_id": "src-1", "markdown": ANN}]
     essay_research_full(
-        seq, TOPIC, "draft", [source()], clarify_context=CLARIFY_OPEN, reviews=reviews
+        seq, TOPIC, "preview", [source()], clarify_context=CLARIFY_OPEN, reviews=reviews
     )
     confirmed = essay_research_full(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [source()],
         clarify_context=CLARIFY_OPEN,
         reviews=reviews,
-        cardDigest=card_digest_for(seq, "essay.research.full"),
+        previewFingerprint=card_digest_for(seq, "essay.research.full"),
     )
     assert confirmed["stored"] is True
     mac = tmp_path / "mac"
@@ -166,7 +166,7 @@ def test_ac4_build_office_handoff_builds_4b_word_zip(workspace, tmp_path):
     archive = zipfile.ZipFile(folder / "critical-reviews.zip")
     _zip_has_only_suffixes(archive, ".docx")
     assert (mac / "critical-reviews.zip").read_bytes() == before_zip
-    assert stage_launch("4b")["command"]
+    assert stage_launch("critical-review")["command"]
 
 
 def test_ac5_student_wording_names_word_zip_not_markdown():

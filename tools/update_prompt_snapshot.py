@@ -15,9 +15,8 @@ newline. It covers exactly the values asserted by
 * ``stage_rules`` from ``stage_settings(stage, genre)["rules"]`` for every
   ``STAGE_ORDER`` stage x ``None``/``essay``/``report``/``diary``, plus the
   standalone ``eqr`` stage under ``eqr:none``;
-* ``doors`` from ``essay_writer.doors.DOORS`` (``tool`` -> ``description``);
-* ``setup`` from ``essay_writer.setup.SETUP_PROMPT`` and
-  ``CURSOR_SETUP_PROMPT``;
+* ``doors`` from ``essay_writer.tools.DOORS`` (``tool`` -> ``description``);
+* ``setup`` from ``essay_writer.setup.SETUP_PROMPT``;
 * ``seats`` from ``seat_reading("write")``.
 """
 
@@ -37,11 +36,11 @@ if str(REPO / "src") not in sys.path:
 
 def build_snapshot() -> dict:
     """Collect the current composed prompt text from the live modules."""
-    from essay_writer.doors import DOORS
-    from essay_writer.seats import seat_reading
+    from essay_writer.instructions import seat_reading
     from essay_writer.server import INSTRUCTIONS
-    from essay_writer.setup import CURSOR_SETUP_PROMPT, SETUP_PROMPT
+    from essay_writer.setup import SETUP_PROMPT
     from essay_writer.stage_llm import stage_settings
+    from essay_writer.tools import DOORS
     from essay_writer.writing_basics import STAGE_ORDER
 
     stage_rules = {
@@ -56,7 +55,6 @@ def build_snapshot() -> dict:
         "doors": {door["tool"]: door["description"] for door in DOORS},
         "setup": {
             "setup_prompt": SETUP_PROMPT,
-            "cursor_setup_prompt": CURSOR_SETUP_PROMPT,
         },
         "seats": {"write": seat_reading("write")},
     }

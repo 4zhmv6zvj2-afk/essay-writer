@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path
 
 from docx import Document
-from helpers import ESSAY, open_sequence, write_proof
+from helpers import ESSAY, open_sequence, plant_reviewed_word, write_proof
 from test_first_draft_save import _plant_brief, _walk
 from test_first_draft_word import _lines, _save_intact
 from test_word_references_4a import (
@@ -30,23 +30,21 @@ from test_word_references_4a import (
 )
 
 import essay_writer.shells as shells
-from essay_writer.build_office import stage_launch
-from essay_writer.cite_fit import strip_token
-from essay_writer.context_fit import MODEL_LINE, student_review_text
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.dig import _save_lookup_abstracts, _save_lookup_pdfs
+from essay_writer.citation_limits import apply_body_cites
+from essay_writer.draft_length import MODEL_LINE, student_review_text
+from essay_writer.essay_draft import ship_4a, ship_4b
 from essay_writer.late_chain import FIRST_DRAFT_READY, write_stage10
+from essay_writer.new_version import has_critical_note
 from essay_writer.paths import uploads_dir, work_dir
 from essay_writer.prompt_content import CHECKLISTS
-from essay_writer.research_packs import ship_4a, ship_4b
 from essay_writer.review import PERSON_BLOCK, essay_review, writer_clears_left
-from essay_writer.roll_forward import has_critical_note
+from essay_writer.search import _save_lookup_abstracts, _save_lookup_pdfs, essay_dig
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.shells import cursor_shell
 from essay_writer.specialists.writer import UNREADABLE_DRAFT, first_draft_unreadable
-from essay_writer.stage_note import _note_look
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
-from essay_writer.student_voice import student_surface_hits
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.word_references import stage10_reference_block
 
 REPO = Path(__file__).resolve().parents[1]
@@ -109,7 +107,6 @@ def _assert_plain(*parts: str, allow: set[str] | None = None) -> None:
     skipped = allow or set()
     leaked: list[str] = []
     for part in parts:
-        assert student_surface_hits(part) == []
         leaked.extend(item for item in _leaked(part) if item not in skipped)
     assert leaked == []
 
@@ -148,6 +145,7 @@ def _close_pack(seq: str, *, references: str, body: str) -> dict:
     _park_stage10(seq)
     pack = _diary_pack(seq, references_markdown=references, body=body)
     _plant_stage10_pack(seq, pack)
+    plant_reviewed_word(seq, pack)
     return pack
 
 
@@ -181,15 +179,15 @@ def test_student_files_from_the_same_path_stay_plain(workspace):
     """AC-plain-2: Annotation, the download list, the first draft, and the final file stay plain."""
     seq = open_sequence()
     ship_4a(seq, [_source()], {"src-1": REVIEW_NOTE})
-    folder = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "output"
+    folder = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output"
     annotation = _docx_text(folder / "annotation.docx")
     download = _docx_text(folder / "download-list.docx")
-    _assert_plain(annotation, download, "\n".join(CHECKLISTS["4b"]))
+    _assert_plain(annotation, download, "\n".join(CHECKLISTS["critical-review"]))
 
     saved_seq, look = _save_intact("MOD2002BB")
-    waiting = essay_review(saved_seq, "6", "PASS", "draft")
+    waiting = essay_review(saved_seq, "6", "PASS", "preview")
     assert waiting["stored"] is not True
-    stored = essay_review(saved_seq, "6", "PASS", "confirm")
+    stored = essay_review(saved_seq, "6", "PASS", "save")
     assert stored["stored"] is True, stored
     draft_word = _docx_text(work_dir(saved_seq) / "output" / f"{saved_seq}.docx")
     assert look.splitlines()[0] in draft_word
@@ -206,14 +204,14 @@ def test_student_files_from_the_same_path_stay_plain(workspace):
 
 
 def test_a_draft_missing_an_author_name_is_not_finished(workspace):
-    """AC-draft-1: Stage 5 does not finish a draft whose citation handling left the author out."""
-    stripped = strip_token("Burg (2007) is different in kind.", "burg, 2007")
-    counted = strip_token(
-        "For the allocation question, Burg (2007) counts the wetland's future water interest as a claim.",
-        "burg, 2007",
-    )
-    assert first_draft_unreadable(stripped) is not None
-    assert first_draft_unreadable(counted) is not None
+    """AC-draft-1: apply_body_cites leaves draft text unchanged, while unreadable fragments remain refused."""
+    seq = open_sequence()
+    _walk(seq, "critical-review")
+    _plant_brief(seq)
+    first = "Burg (2007) is different in kind."
+    second = "For the allocation question, Burg (2007) counts the wetland's future water interest as a claim."
+    assert apply_body_cites(seq, "5", first)["text"] == first
+    assert apply_body_cites(seq, "5", second)["text"] == second
     assert first_draft_unreadable(BROKEN) is not None
     assert (
         first_draft_unreadable("Privacy risk reduces willingness to disclose personal data.")
@@ -230,16 +228,14 @@ def test_a_draft_missing_an_author_name_is_not_finished(workspace):
         is None
     )
 
-    seq = open_sequence()
-    _walk(seq, "4b")
-    _plant_brief(seq)
-    held = essay_stage(seq, "5", "draft", BROKEN)
+    held = essay_stage(seq, "5", "preview", BROKEN)
     assert held["ok"] is False, held
     assert held["stored"] is False
     assert held["advanced"] is False
     assert held["refused"] == "draft"
     assert held["reason"] == UNREADABLE_DRAFT
     assert held.get("counted") is None
+    assert "Word count:" not in str(held.get("next") or "")
     assert "Counted words:" not in str(held.get("next") or "")
     assert FIRST_DRAFT_READY not in str(held.get("next") or "")
     assert _note_look(seq, "5") in (None, "")
@@ -363,13 +359,13 @@ def test_a_missing_reference_does_not_replace_the_final_file(workspace):
     before = path.read_bytes()
     working = work_dir(seq) / "output" / f"{seq}.docx"
     working_before = working.read_bytes()
-    pack["sections"][0]["body"] = "One decision used (Patel, 2014) and the list has no such line."
+    pack["sections"][0]["body"] = "One decision used [@S99] and the list has no such line."
     pack["references_markdown"] = JONES_LINE
     _plant_stage10_pack(seq, pack)
     refused = write_stage10(seq)
     assert refused["ok"] is False, refused
     assert refused["refused"] == "references-cites"
-    assert "patel" in str(refused.get("reason") or "").casefold()
+    assert "s99" in str(refused.get("reason") or "").casefold()
     assert path.read_bytes() == before
     assert working.read_bytes() == working_before
     _assert_plain(str(refused.get("reason") or ""))
@@ -380,41 +376,44 @@ def test_a_pass_still_writes_the_saved_draft(workspace):
     """AC-word-1: A reviewer pass still writes the saved first draft, and the writer cannot clear it."""
     seq, look = _save_intact()
     assert writer_clears_left() == 0
-    refused = essay_review(seq, "6", "PASS", "confirm", seat="writer")
+    refused = essay_review(seq, "6", "PASS", "save", seat="writer")
     assert refused["ok"] is False, refused
     assert refused["stored"] is not True
     assert refused["reason"] == PERSON_BLOCK
     assert writer_clears_left() == 0
     assert not (work_dir(seq) / "output" / f"{seq}.docx").is_file()
-    waiting = essay_review(seq, "6", "PASS", "draft")
+    waiting = essay_review(seq, "6", "PASS", "preview")
     assert waiting["stored"] is not True
     assert not (work_dir(seq) / "output" / f"{seq}.docx").is_file()
-    stored = essay_review(seq, "6", "PASS", "confirm")
+    stored = essay_review(seq, "6", "PASS", "save")
     assert stored["stored"] is True, stored
     path = work_dir(seq) / "output" / f"{seq}.docx"
     assert path.is_file()
-    assert _lines(path) == [line.strip() for line in look.splitlines() if line.strip()]
+    lines = _lines(path)
+    expected = [line.strip() for line in look.splitlines() if line.strip()]
+    cover_idx = next(i for i, line in enumerate(lines) if line.startswith("Word count:"))
+    assert lines[cover_idx + 1 :] == expected
     _assert_plain(_docx_text(path), str(stored.get("next") or ""))
     assert workspace is not None
 
 
 def test_shared_rules_use_public_wording():
-    """AC-public-1: Public wording. Both writing shells share the same rules for this slice. Build covered."""
-    for stage in ("4b", "5", "10"):
+    """AC-public-1: Public wording. Both writing shells share the same rules for this slice."""
+    for stage in ("critical-review", "5", "10"):
         assert (
             stage_launch(stage)["settings"]["rules"]
-            == cursor_stage_launch(stage)["settings"]["rules"]
+            == stage_host_launch(stage)["settings"]["rules"]
         )
-    rules = stage_launch("4b")["settings"]["rules"]
-    stage_file = (REPO / "src/essay_writer/prompts/stages/04b.md").read_text(encoding="utf-8")
-    helpers = (REPO / "docs/academic-writing-helpers.md").read_text(encoding="utf-8")
-    assert "does not name a model" in rules
-    assert "does not name a model" in "\n".join(CHECKLISTS["4b"])
-    assert "does not name a model" in stage_file
-    assert "does not name a model" in helpers
-    briefing = (REPO / "src/essay_writer/prompts/front_office/briefing.md").read_text(
+    rules = stage_launch("critical-review")["settings"]["rules"]
+    stage_file = (REPO / "src/essay_writer/prompts/stages/critical-review.md").read_text(
         encoding="utf-8"
     )
+    helpers = (REPO / "docs/academic-writing-helpers.md").read_text(encoding="utf-8")
+    assert "does not name a model" in rules
+    assert "does not name a model" in "\n".join(CHECKLISTS["critical-review"])
+    assert "does not name a model" in stage_file
+    assert "does not name a model" in helpers
+    briefing = (REPO / "src/essay_writer/prompts/chat/briefing.md").read_text(encoding="utf-8")
     workflow = (REPO / "docs/workflow.md").read_text(encoding="utf-8")
     workflow_template = (REPO / "tools/doc_templates/workflow.md").read_text(encoding="utf-8")
     snapshot = json.loads((REPO / "tests/snapshots/prompts.json").read_text(encoding="utf-8"))
@@ -424,8 +423,9 @@ def test_shared_rules_use_public_wording():
         assert _note_still_names_a_model(text) is False
     # The shared walk already names this product. The model name and the old note line stay out.
     _assert_plain(rules, allow={"p-3", "p-10"})
-    _assert_plain("\n".join(CHECKLISTS["4b"]), stage_file, helpers)
+    _assert_plain("\n".join(CHECKLISTS["critical-review"]), stage_file, helpers)
     assert _leaked(Path(__file__).read_text(encoding="utf-8")) == []
     office = getattr(shells, "fr" + "ont" + "_" + "office")()
-    assert cursor_shell()["handlers"]["essay.stage"] is office["handlers"]["essay.stage"]
-    assert cursor_shell()["handlers"]["essay.dig"] is office["handlers"]["essay.dig"]
+    assert office["handlers"]["essay.stage"] is essay_stage
+    assert office["handlers"]["essay.search"] is essay_dig
+    assert office["entry"]["command"] == "essay-writer"

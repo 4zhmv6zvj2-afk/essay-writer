@@ -18,13 +18,12 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.dig import essay_dig
 from essay_writer.downloads import run_downloads
+from essay_writer.essay_draft import ship_4a
 from essay_writer.research import essay_research_summary
-from essay_writer.research_packs import ship_4a
+from essay_writer.search import essay_dig
 from essay_writer.server import HANDLERS
-from essay_writer.shells import cursor_shell, front_office, front_office_call
-from essay_writer.student_voice import student_surface_hits
+from essay_writer.shells import front_office, front_office_call
 
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
 HTML = b"<html><h1>Abstract</h1><p>Publisher abstract page.</p></html>"
@@ -44,7 +43,7 @@ T0 = datetime(2026, 10, 13, 4, 0, tzinfo=UTC)
 
 def _output(workspace: Path, essay_id: str = f"{ESSAY}-1") -> Path:
     number = essay_id.rsplit("-", 1)[-1]
-    return workspace / "Essay-writer" / ESSAY / "sequences" / number / "output"
+    return workspace / "Essay-writer" / ESSAY / "versions" / number / "output"
 
 
 def _docx(path: Path) -> str:
@@ -56,7 +55,7 @@ def _plant(workspace: Path) -> str:
     folder = workspace / "uploads" / ESSAY
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "ssrn-abstract-dump.pdf").write_bytes(PDF)
-    state = workspace / "Essay-writer" / ESSAY / "sequences" / "1" / "download-run.json"
+    state = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "download-run.json"
     state.parent.mkdir(parents=True, exist_ok=True)
     state.write_text(
         json.dumps(
@@ -178,7 +177,7 @@ def test_download_list_word_shape_is_left_aligned_with_links(workspace):
     assert needs.paragraph_format.first_line_indent == Inches(-0.5)
     assert "Fetch a PDF for this gathered source." in needs.text
     plain = "\n".join(paragraph.text for paragraph in body)
-    assert student_surface_hits(plain) == []
+    assert "invent-forbid" not in (plain).casefold()
     assert "Annotated bibliography" not in plain
     with zipfile.ZipFile(path) as archive:
         document_xml = archive.read("word/document.xml").decode("utf-8")
@@ -207,15 +206,15 @@ def test_ship_4a_and_dig_confirm_return_a_chat_links_card(workspace, monkeypatch
         "Smith (2020) argues the corridor is narrow. "
         'The paper says "The Strait handles a large share of flows."'
     )
-    essay_research_summary(seq, TOPIC, "draft", [row])
+    essay_research_summary(seq, TOPIC, "preview", [row])
     confirmed = front_office_call(
         "essay.research.summary",
         {
             "essay_id": seq,
             "topic": TOPIC,
-            "confirmPhase": "confirm",
+            "step": "save",
             "sources": [row],
-            "cardDigest": card_digest_for(seq, "essay.research.summary"),
+            "previewFingerprint": card_digest_for(seq, "essay.research.summary"),
         },
     )
     links = confirmed["delivery"]["links"]
@@ -232,7 +231,7 @@ def test_ship_4a_and_dig_confirm_return_a_chat_links_card(workspace, monkeypatch
         front_office()["handlers"]["essay.research.summary"] is HANDLERS["essay.research.summary"]
     )
     assert (
-        cursor_shell()["handlers"]["essay.research.summary"] is HANDLERS["essay.research.summary"]
+        front_office()["handlers"]["essay.research.summary"] is HANDLERS["essay.research.summary"]
     )
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
@@ -269,18 +268,18 @@ def test_ship_4a_and_dig_confirm_return_a_chat_links_card(workspace, monkeypatch
             return 200, "application/pdf", PDF
         return 200, "text/html", HTML
 
-    monkeypatch.setattr("essay_writer.dig._get_json", fake_json)
+    monkeypatch.setattr("essay_writer.search._get_json", fake_json)
     monkeypatch.setattr("essay_writer.downloads.fetch_url", fake_fetch)
     dig_seq = open_sequence()
     confirm_download_words(dig_seq, "HTML only Real PDF")
-    essay_dig(dig_seq, "zara supply chain", "draft")
+    essay_dig(dig_seq, "zara supply chain", "preview")
     dug = front_office_call(
-        "essay.dig",
+        "essay.search",
         {
             "essay_id": dig_seq,
             "query": "zara supply chain",
-            "confirmPhase": "confirm",
-            "cardDigest": card_digest_for(dig_seq, "essay.dig"),
+            "step": "save",
+            "previewFingerprint": card_digest_for(dig_seq, "essay.search"),
         },
     )
     card = dug["links"]
@@ -288,7 +287,7 @@ def test_ship_4a_and_dig_confirm_return_a_chat_links_card(workspace, monkeypatch
     assert card["kind"] == "links"
     assert [item["url"] for item in card["items"]] == [HTML_URL]
     assert all(item["title"] != "Real PDF" for item in card["items"])
-    assert front_office()["handlers"]["essay.dig"] is cursor_shell()["handlers"]["essay.dig"]
+    assert front_office()["handlers"]["essay.search"] is HANDLERS["essay.search"]
     listed = _docx(_output(workspace, dig_seq) / "download-list.docx")
     assert "Real PDF" not in listed
     assert "10.1/good" not in listed

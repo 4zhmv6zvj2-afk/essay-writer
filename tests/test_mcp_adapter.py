@@ -15,9 +15,7 @@ from importlib.resources import files
 
 from mcp.server.mcpserver import MCPServer
 
-from essay_writer import server as server_mod
 from essay_writer.server import (
-    _ACTIVE_HOST_LINES,
     INSTRUCTIONS,
     REVIEW_INSTRUCTIONS,
     _StatusServer,
@@ -45,9 +43,10 @@ def test_every_mounted_tool_has_a_typed_input_schema():
         if name not in {"essay.health", "essay.debug.export"}:
             assert properties, f"{name} exposes no input properties"
     # The confirm-time card digest is part of the public dig/research schema.
-    for name in ("essay.dig", "essay.research.summary", "essay.research.full"):
-        assert "cardDigest" in (tools[name].input_schema.get("properties") or {}), name
+    for name in ("essay.search", "essay.research.summary", "essay.research.full"):
+        assert "previewFingerprint" in (tools[name].input_schema.get("properties") or {}), name
     assert {"essay_id", "stage"} <= set(tools["essay.stage"].input_schema["properties"])
+    assert "mid_office_shell" not in (tools["essay.setup"].input_schema.get("properties") or {})
 
 
 def test_private_sdk_call_path_is_pinned():
@@ -61,25 +60,16 @@ def test_private_sdk_call_path_is_pinned():
     assert isinstance(build_server(), _StatusServer)
 
 
-def test_active_host_lines_are_present_and_replace():
-    """A prose edit that removes a line must fail here, not silently no-op."""
-    seen = 0
-    for text in (INSTRUCTIONS, REVIEW_INSTRUCTIONS):
-        for line in _ACTIVE_HOST_LINES:
-            if line not in text:
-                continue
-            seen += 1
-            replaced = house_instructions(text)
-            assert line not in replaced
-    assert seen == len(_ACTIVE_HOST_LINES), "a host line vanished from the prompts"
-
-
-def test_house_instructions_switches_the_active_host(monkeypatch):
-    monkeypatch.setattr(server_mod, "mid_office", lambda: "Cursor")
-    line = _ACTIVE_HOST_LINES[0]
-    replaced = house_instructions(f"Prefix. {line}")
-    assert "Grok Build does the file work" not in replaced
-    assert "Cursor does the file work" in replaced
+def test_active_host_lines_stay_grok_build():
+    """House instructions keep Grok Build wording for both writer and reviewer."""
+    assert "Grok Build does the file work and does not own the chat." in INSTRUCTIONS
+    assert "Grok Build does not own this chat." in REVIEW_INSTRUCTIONS
+    writer = house_instructions()
+    reviewer = house_instructions(REVIEW_INSTRUCTIONS)
+    assert "Grok Build does the file work and does not own the chat." in writer
+    assert "Grok Build does not own this chat." in reviewer
+    assert "Cursor does the file work" not in writer
+    assert "Cursor does not own this chat." not in reviewer
 
 
 def test_py_typed_marker_ships_with_the_package():

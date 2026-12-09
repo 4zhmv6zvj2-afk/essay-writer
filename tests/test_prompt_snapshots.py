@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from essay_writer.seats import seat_reading
+from essay_writer.instructions import seat_reading
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.setup import CURSOR_SETUP_PROMPT, SETUP_PROMPT
+from essay_writer.setup import SETUP_PROMPT
 from essay_writer.stage_llm import stage_settings
 from essay_writer.writing_basics import STAGE_ORDER
 
@@ -34,7 +34,7 @@ def test_stage_rules_match_snapshot():
 def test_install_prompts_match_snapshot():
     data = _snapshot()["setup"]
     assert SETUP_PROMPT == data["setup_prompt"]
-    assert CURSOR_SETUP_PROMPT == data["cursor_setup_prompt"]
+    assert "cursor_setup_prompt" not in data
 
 
 def test_seat_reading_matches_snapshot():

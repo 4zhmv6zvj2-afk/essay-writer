@@ -1,6 +1,6 @@
 """Closed parent roll-forward. Stable ids: AC1, AC2, AC3.
 
-``essay.sequence.new`` from a closed or open parent must start the child
+``essay.version.new`` from a closed or open parent must start the child
 open on stage 1, with no writing_saved stages, so a stage 1 draft is
 accepted. Research is still copied. The writing pointer is not.
 """
@@ -36,8 +36,7 @@ def _closed_pointer(number: int) -> dict:
         "current": "10",
         "saved": saved,
         "files": {
-            stage: f"Essay-writer/{MODULE}/sequences/{number}/tracking/{stage}.md"
-            for stage in saved
+            stage: f"Essay-writer/{MODULE}/versions/{number}/tracking/{stage}.md" for stage in saved
         },
         "closed": True,
         "revisit_open": None,
@@ -68,20 +67,20 @@ def _plant_closed_parent() -> None:
 
 
 def _confirm(parent: str | None = None) -> dict:
-    draft = essay_sequence_new(MODULE, "draft", parent)
+    draft = essay_sequence_new(MODULE, "preview", parent)
     assert draft["ok"] is True, draft
     assert draft["wrote"] is False
-    opened = essay_sequence_new(MODULE, "confirm", parent)
+    opened = essay_sequence_new(MODULE, "save", parent)
     assert opened["ok"] is True, opened
     return opened
 
 
-def test_ac1_closed_parent_child_is_open_with_no_writing_saved(workspace):
+def test_closed_parent_child_is_open_with_no_writing_saved(workspace):
     """AC1: sequence.new from a closed parent does not copy closed or writing_saved."""
     _plant_closed_parent()
     parent_before = _pointer_path(MODULE, 2).read_bytes()
     opened = _confirm(PARENT)
-    assert opened["sequence_id"] == CHILD
+    assert opened["version_id"] == CHILD
     assert opened["parent"] == PARENT
     assert opened["wrote"] is True
     assert opened["stored"] is True
@@ -91,7 +90,7 @@ def test_ac1_closed_parent_child_is_open_with_no_writing_saved(workspace):
     assert child["saved"] == []
     assert child["current"] == "1"
     assert child["files"] == {}
-    assert child["chain_armed"] is False
+    assert "chain_armed" not in child
     assert child["revisit_open"] is None
 
     pack = essay_health()["packs"][0]
@@ -106,19 +105,19 @@ def test_ac1_closed_parent_child_is_open_with_no_writing_saved(workspace):
     parent = load_pointer(PARENT)
     assert parent["closed"] is True
     assert parent["saved"] == list(STAGE_ORDER)
-    assert parent["chain_armed"] is True
+    assert "chain_armed" not in parent
     assert _pointer_path(MODULE, 2).read_bytes() == parent_before
 
 
-def test_ac2_stage1_draft_succeeds_on_closed_parent_child(workspace):
+def test_stage1_draft_succeeds_on_closed_parent_child(workspace):
     """AC2: essay.stage stage 1 draft is accepted on that child."""
     _plant_closed_parent()
     opened = _confirm(PARENT)
-    assert opened["sequence_id"] == CHILD
+    assert opened["version_id"] == CHILD
     assert load_pointer(CHILD)["closed"] is False
     assert load_pointer(CHILD)["saved"] == []
 
-    draft = essay_stage(CHILD, "1", "draft", LOOK)
+    draft = essay_stage(CHILD, "1", "preview", LOOK)
     assert draft["ok"] is True, draft
     assert draft["stored"] is False
     assert draft["wrote"] is True
@@ -137,14 +136,14 @@ def test_ac2_stage1_draft_succeeds_on_closed_parent_child(workspace):
 def test_ac3_open_parent_roll_forward_still_works(workspace):
     """AC3: an open parent rolls forward onto stage 1 and still copies research."""
     first = _confirm()
-    assert first["sequence_id"] == f"{MODULE}-1"
+    assert first["version_id"] == f"{MODULE}-1"
     state_path = sequence_dir(MODULE, 1) / "state.json"
     state = json.loads(state_path.read_text(encoding="utf-8"))
     state["research"]["summary"] = {"topic": "ports"}
     state_path.write_text(json.dumps(state), encoding="utf-8")
 
     second = _confirm()
-    assert second["sequence_id"] == f"{MODULE}-2"
+    assert second["version_id"] == f"{MODULE}-2"
     assert second["parent"] == f"{MODULE}-1"
     assert second["wrote"] is True
     copied = json.loads((sequence_dir(MODULE, 2) / "state.json").read_text(encoding="utf-8"))
@@ -155,7 +154,7 @@ def test_ac3_open_parent_roll_forward_still_works(workspace):
     assert fresh["closed"] is False
     assert fresh["saved"] == []
     assert fresh["current"] == "1"
-    draft = essay_stage(f"{MODULE}-2", "1", "draft", LOOK)
+    draft = essay_stage(f"{MODULE}-2", "1", "preview", LOOK)
     assert draft["ok"] is True, draft
     assert draft["current"] == "1"
     assert "already saved" not in str(draft.get("reason", ""))
@@ -163,16 +162,15 @@ def test_ac3_open_parent_roll_forward_still_works(workspace):
     progress = {
         "current": "3",
         "saved": ["1", "2"],
-        "files": {"1": f"Essay-writer/{MODULE}/sequences/2/tracking/1.md"},
+        "files": {"1": f"Essay-writer/{MODULE}/versions/2/tracking/1.md"},
         "closed": False,
         "revisit_open": None,
         "revisit_after_lock": False,
-        "chain_armed": False,
     }
     _write_pointer(MODULE, 2, progress)
     parent_before = _pointer_path(MODULE, 2).read_bytes()
     third = _confirm(f"{MODULE}-2")
-    assert third["sequence_id"] == f"{MODULE}-3"
+    assert third["version_id"] == f"{MODULE}-3"
     assert third["parent"] == f"{MODULE}-2"
     assert third["wrote"] is True
     kept = load_pointer(f"{MODULE}-3")

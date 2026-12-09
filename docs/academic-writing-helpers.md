@@ -4,7 +4,7 @@ This page routes a brief to the right helper. The reflective-diary helper is sep
 
 ## What this note is
 
-When the brief does not name a module-specific writing guide (LD handbook, faculty style sheet, or equivalent in the brief), the writer uses the academic skills notes as **shape and process helpers**. These helpers never override:
+When the brief does not name a module-specific writing guide (LD referencing guide, faculty style sheet, or equivalent in the brief), the writer uses the academic skills notes as **shape and process helpers**. These helpers never override:
 
 1. The **module brief** for that essay id (task, word count, sections, voice, marking criteria).
 2. **Do not invent sources** and **approve the save** (README and `docs/workflow.md`).
@@ -39,8 +39,8 @@ Same ids for essay, report, and reflective diary. Chat and status use the genre 
 | 1 | Analyse the task | Analyse the task | Analyse the task | Yes |
 | 2 | Establish a thesis | Establish purpose and scope | Establish the entries | No |
 | 3 | Write an essay plan | Write a report plan | Write a diary plan | No |
-| 4a | Annotated bibliography | Annotated bibliography | Annotated bibliography | Yes |
-| 4b | Critical review | Critical review | Critical review | Yes |
+| annotated-bibliography | Annotated bibliography | Annotated bibliography | Annotated bibliography | Yes |
+| critical-review | Critical review | Critical review | Critical review | Yes |
 | 5 | Write your first draft | Write your first draft | Write your first draft | Yes |
 | 6 | Re-read and make changes | Re-read and make changes | Re-read and make changes | Yes |
 | 7 | Ask for feedback | Ask for feedback | Ask for feedback | Yes |
@@ -48,11 +48,11 @@ Same ids for essay, report, and reflective diary. Chat and status use the genre 
 | 9 | Complete your references and citations | Complete your references and citations | Complete your references and citations | Yes |
 | 10 | Finish the Word file | Finish the Word file | Finish the Word file | Yes |
 
-Labels differ on stages 2, 3, and 8. Stages 1, 4a, 4b, 5, 6, 7, 9, and 10 use one label. Chat titles come from `essay_writer.stage_llm.stage_title` (`src/essay_writer/stage_llm.py`).
+Labels differ on stages 2, 3, and 8. Stages 1, annotated bibliography, critical review, 5, 6, 7, 9, and 10 use one label. Chat titles come from `essay_writer.stage_llm.stage_title` (`src/essay_writer/stage_llm.py`).
 
 ## Stages with one checklist
 
-Stages **1, 4a, 4b, 6, 7, 9, and 10** are written out below. Both helpers point here and do not copy those stages. Living product behaviour for workflow paths and draft bundles is in `docs/workflow.md` (Essay Bot: `docs/templates/bot.md`). **Approve the save** and **do not invent sources** apply throughout.
+Stages **1, annotated bibliography, critical review, 6, 7, 9, and 10** are written out below. Both helpers point here and do not copy those stages. Living product behaviour for workflow paths and draft bundles is in `docs/workflow.md` (Essay Bot: `docs/templates/bot.md`). **Approve the save** and **do not invent sources** apply throughout.
 
 ## Stages whose text follows the helper
 
@@ -66,11 +66,11 @@ The checklist under those four headings is the list the writing tools still use,
 
 ## How the reply is said
 
-The Basics checklist runs internally. Its answers are saved in the tracking note (`tracking/<stage>.md`). look is the student's own sentence for this stage; omit it and no final look is written. Before the save, chat opens with a short Basics pass: what the mark scheme scores, the format the brief names, and the assignment question in the student's words. Later bullets stay short. Delivering annotation.docx alone is not this pass. Chat otherwise shows only what the person must know: warm, concise helper prose. A bullet list or a table is fine when the content is long. Limits they must know, such as the limiting words at stage 1, always appear in that prose. Do not paste the rest of the Basics checklist into the chat. Stage 5 stays quiet and does not paste the whole checklist. Setup notes in `FIRST-RUN.txt` stay with the operator. Student chat does not recite install steps, and it does not offer a leftover module unless the student names that sequence. On first use in student-facing prose, gloss jargon and acronyms in plain English (for example GHG Scope 1, 2, and 3). The example is not a closed list. Plain-English gloss only. Do not invent a company's methods or data practices. Name a method only when an opened gathered file states it in a sentence you can point to. Name a Documents folder only when that folder is already on this computer. When it is not, the file stays in this chat and on this sequence. Do not invent a Documents path.
+The stage checklist runs internally. Its answers are saved in the tracking note (`tracking/<stage>.md`). look is the student's own sentence for this stage; omit it and no final look is written. Before the save, chat opens with a short opening summary: what the mark scheme scores, the format the brief names, and the assignment question in the student's words. Later bullets stay short. Delivering annotation.docx alone is not this pass. Chat otherwise shows only what the person must know: warm, concise helper prose. A bullet list or a table is fine when the content is long. Limits they must know, such as the limiting words at stage 1, always appear in that prose. Do not paste the rest of the stage checklist into the chat. Stage 5 stays quiet and does not paste the whole checklist. Setup notes in `FIRST-RUN.txt` stay with the person installing the tool. Student chat does not recite install steps, and it does not offer a leftover module unless the student names that sequence. On first use in student-facing prose, gloss jargon and acronyms in plain English (for example GHG Scope 1, 2, and 3). The example is not a closed list. Plain-English gloss only. Do not invent a company's methods or data practices. Name a method only when an opened gathered file states it in a sentence you can point to. Name a Documents folder only when that folder is already on this computer. When it is not, the file stays in this chat and on this sequence. Do not invent a Documents path.
 
 ## After research, revisit the plan
 
-After the annotated bibliography and the critical review are saved, revisit the stage 3 plan before the first draft. Revisit stage 2 only if the research breaks that lock. On an essay the lock is the thesis. On a report the lock is purpose and scope. On a diary the lock is the entries the brief names. The report’s one-sentence answer is the central theme. A small wording change of that sentence is allowed. A break of that claim is not a small change. A report has no thesis. A diary has no thesis.
+After the annotated bibliography and the critical review are saved, revisit the stage 3 plan before the first draft. Revisit stage 2 only if the research breaks that kept decision. On an essay the kept decision is the thesis. On a report the kept decision is purpose and scope. On a diary the kept decision is the entries the brief names. The report’s one-sentence answer is the central theme. A small wording change of that sentence is allowed. A break of that claim is not a small change. A report has no thesis. A diary has no thesis.
 
 Check that the section arguments still hold, that the word weights still match the brief, and that each source type is a real title, with gaps named. The one-sentence answer should still be the best one. Leave out anything the research never showed. Do not invent sources. Use only the year printed in the opened source. Do not add a second year.
 
@@ -84,7 +84,7 @@ Understand the question and **marking guideline**: **task words**, **content wor
 
 **Guideline:** Academic skills, Answering assignment & essay questions, plus the module brief and any rubric or marking criteria in `docs/samples-study.md`.
 
-**Basics checklist:**
+**Stage checklist:**
 - Respond to the question. Split the brief into task words, content words, and limiting words.
 - The task word sets the shape of the answer. Use the clue-word list in docs/academic-writing-helpers.md. Discuss is for and against, then a conclusion. Compare is similarities and differences. Contrast is differences. Evaluate is a supported judgement with advantages and disadvantages. Do not treat clue words as the same job.
 - Content words set the topic. Limiting words narrow it. The required length sets how much research and how deep.
@@ -93,22 +93,22 @@ Understand the question and **marking guideline**: **task words**, **content wor
 - Marking guideline or rubric noted before you approve later saves.
 - Do not invent a word budget or per-section count the brief and rubric do not state.
 - If the brief names a database, keep that name and a slot for a file the student holds. Do not look that database up, and do not store a folder path.
-- The Basics pass opens the reply, the task analysis is the look, and a reply that is only the Basics pass is refused.
+- The opening summary opens the reply, the task analysis is the look, and a reply that is only the opening summary is refused.
 
 ### 2. Essay: Establish a thesis. Report: Establish purpose and scope. Diary: Establish the entries
 
-Read the helper the brief picked. Essay: lock the argument in one or two sentences (`docs/essay-writing-helpers.md`). Report: lock purpose and scope (`docs/report-writing-helpers.md`). Diary: lock the entries the brief names (`docs/reflective-diary-helpers.md`). A report has no thesis. A diary has no thesis. Chat shows one label, the brief’s. Approve the save before the lock.
+Read the helper the brief picked. Essay: establish the thesis in one or two sentences (`docs/essay-writing-helpers.md`). Report: establish purpose and scope (`docs/report-writing-helpers.md`). Diary: establish the entries the brief names (`docs/reflective-diary-helpers.md`). A report has no thesis. A diary has no thesis. Chat shows one label, the brief’s. Approve the save before the kept decision is saved.
 
 **Guideline:** Academic skills, How to write a university essay, for an essay thesis. Business School *Writing a report* for a report’s purpose and scope.
 
-**Basics checklist:**
-- Record an initial response, possible answers, opinions, and what you already know, including related topics or frameworks, before the lock.
+**Stage checklist:**
+- Record an initial response, possible answers, opinions, and what you already know, including related topics or frameworks, before the kept decision.
 - Question the terms. Is there an agreed approach? If not, how the approaches differ, which one you will use, and how the key concepts relate.
-- Broaden first (brainstorm, keep the ideas), then narrow. The locked claim is the narrowed claim.
-- The lock answers the brief's question in the genre the brief names.
+- Broaden first (brainstorm, keep the ideas), then narrow. The kept decision is the narrowed claim.
+- The kept decision answers the brief's question in the genre the brief names.
 - Opposing views are examined only when a gathered source states them.
 - Argument direction clear before you approve this save. Genre-from-brief still respected.
-- Approve the save before this lock is treated as locked.
+- Approve the save before this kept decision is treated as saved.
 
 ### 3. Essay: Write an essay plan. Report: Write a report plan. Diary: Write a diary plan
 
@@ -116,7 +116,7 @@ Read the helper the brief picked. An essay plan is introduction, body, and concl
 
 **Guideline:** the helper the brief picked.
 
-**Basics checklist:**
+**Stage checklist:**
 - The plan holds the main points as the reasons for the answer, in logical order.
 - Scale the number of points to the length and to the brief's sections.
 - Each main point has room for reasoning and gathered evidence, and names sources you expect to use.
@@ -128,15 +128,15 @@ Read the helper the brief picked. An essay plan is introduction, body, and concl
 
 ### 4. Research the topic
 
-**4a — Annotated bibliography.** First pass: gathered sources only. Each note is a few full sentences: what the paper did, what it found, and how it helps this assignment. **Approve the save** when the bibliography is ready to lock.
+**Annotated bibliography.** First pass: gathered sources only. Each note is a few full sentences: what the paper did, what it found, and how it helps this assignment. **Approve the save** when the bibliography is ready to lock.
 
 **Guideline:** Academic skills, Annotated bibliography. When written up, citations use **Harvard Referencing**, not APA.
 
-**Basics checklist (4a):**
+**Stage checklist (annotated-bibliography):**
 - Gathered sources only (do not invent sources). Choose sources that answer the question, cover more than one view, and include the key works.
 - Each annotation is a few full sentences after the citation, written so a student can read them aloud: what the paper did, what it found, and how it helps this assignment. Keep mark-scheme words the brief uses, and gloss each one in plain English the first time. Do not delete those words.
 - Evidence vs claim: what the source shows versus what you will argue.
-- Harvard Referencing 4a format: the citation line stays exact, then the annotation sentences (what the paper did, what it found, and how it helps this assignment).
+- Harvard Referencing annotated bibliography format: the citation line stays exact, then the annotation sentences (what the paper did, what it found, and how it helps this assignment).
 - Do not delete those words.
 - Do not replace that paragraph with a shortened bibliography or a citation line that has no sentences.
 - Journal: Surname, Initial. (Year) 'Article title', Journal Title, volume(issue), pp. start-end. Available at: doi:10.xxxx/xxxxx. Book: Surname, Initial. (Year) Title. Place: Publisher. Web page: Organisation (Year) Title. Available at: URL (Accessed: date).
@@ -163,12 +163,12 @@ Read the helper the brief picked. An essay plan is introduction, body, and concl
 - Do not invent a student folder path.
 - Do not save student work in the code checkout.
 
-**4b — Critical review.** Deep read of selected papers (aim, methods, scope, evaluation, fit to the argument). Output is one Word file per paper in `critical-reviews.zip`. **Approve the save** when that review is ready to lock.
+**Critical review.** Deep read of selected papers (aim, methods, scope, evaluation, fit to the argument). Output is one Word file per paper in `critical-reviews.zip`. **Approve the save** when that review is ready to lock.
 
 **Guideline:** Academic skills, Critical review.
 
-**Basics checklist (4b):**
-- When you offer the step into critical review after 4a, include option C: Download leftovers first. The library guide is for after the person fetches those files; do not fetch those files for them during file work.
+**Stage checklist (critical-review):**
+- When you offer the step into critical review after annotated bibliography, include option C: Download leftovers first. The library guide is for after the person fetches those files; do not fetch those files for them during file work.
 - Before the step into the critical review is saved, compare download-list.docx with PDF files already on disk and in Documents only when that path is already named.
 - Do not search the home folder, whole Documents, or whole Volumes.
 - Do not treat the papers zip as the only copy.
@@ -179,8 +179,8 @@ Read the helper the brief picked. An essay plan is introduction, body, and concl
 - Evidence vs claim. Bias, validity, and reliability only from the gathered text. Opposing views only if a gathered source states them. Do not invent them.
 - Fit to the argument on the papers you will use.
 - When the assignment is itself a critical review: introduction with author, title, topic, aim, findings, and your overall judgement; a summary of about a quarter to a third; a critique ordered by importance or by criterion; a conclusion that restates the judgement. The brief wins on structure.
-- This step ends with one citation list in the research notes. Each entry has the short citation, such as (Smith, 2020), and the full Harvard reference line. A source already listed keeps that entry and that note, and the student is told it was already there.
-- A research note may use a plain heading. It does not have to be a Harvard line. The opened file, the research note, and the citation-list entry share one source id. Each one keeps its own copy of the source id, DOI, author, year, and title. A heading that leaves the year out does not change those stored details. A missing detail on the note is filled from the opened source. A newer uploaded file refreshes the opened source, the research note, and the citation list together.
+- This step ends with one saved-sources record (`sources.json`) in the research notes. Each entry keeps its short id (`S1`, `S2`, …) and stored details, shown to the writer as `S3 · Author (Year) · N authors · what it supports · printed pages`. A source already listed keeps that entry and that note, and the student is told it was already there.
+- A research note may use a plain heading. It does not have to be a Harvard line. The opened file, the research note, and the `sources.json` entry share one source id. Each one keeps its own copy of the source id, DOI, author, year, and title. A heading that leaves the year out does not change those stored details. A missing detail on the note is filled from the opened source. A newer uploaded file refreshes the opened source, the research note, and the saved-sources record together.
 
 **Shared rules:**
 - Research file work on this computer opens only a path already allowed for this sequence.
@@ -193,7 +193,7 @@ Read the helper the brief picked. An essay plan is introduction, body, and concl
 - Do not invent a student folder path.
 - Do not save student work in the code checkout.
 
-Steps **4a–4b** feed the saved research files (`docs/workflow.md`, research steps).
+The annotated bibliography and critical review steps feed the saved research files (`docs/workflow.md`, research steps).
 
 ### 5. Write your first draft
 
@@ -201,7 +201,7 @@ The name is the same for both genres. Essay shape is in `docs/essay-writing-help
 
 **Guideline:** the helper the brief picked. Word is draft, then approve the save (`docs/workflow.md`).
 
-**Basics checklist:**
+**Stage checklist:**
 - Write the report or the essay as an argument that answers the question. Show the framework, how you will answer, and which gathered evidence and examples you will use. The critical-review notes are evidence for that argument; do not paste them in as the draft. It is not the final draft.
 - When the brief states a word band, write the first draft inside that band, counting both ends as inside. Keep writing until the count is inside the band. A short draft is not the finished first draft.
 - When a look-up returns an author, a year, a title, or a DOI, those details stay on the source, including when a full PDF is kept. Do not invent an author from the PDF. A detail the look-up did not return stays blank.
@@ -210,11 +210,10 @@ The name is the same for both genres. Essay shape is in `docs/essay-writing-help
 - If the question has more than one part, give each part its own stretch of the body.
 - Each body paragraph is one idea: a topic sentence, supporting sentences, evidence or an example, and analysis of why that evidence matters.
 - Paraphrase, summary, and quotation follow the source-use note in docs/academic-writing-helpers.md.
-- In-text citations are Harvard Referencing: family name and year. The first Word reference list uses each gathered source in full (author, year, title, and publisher or URL when that source has them). Do not leave a surname alone as the entry.
-- Use the short citation and the full reference line from the citation list written with the research notes. Do not write a different citation or a different reference line. Do not cite a source that is not on that list.
-- Find an in-text citation on the citation list by its source id and use the short form stored on that entry. Do not invent a different wording and do not take the wording from the note heading. A note whose first line leaves out the year stays usable when the stored source id, DOI, author, year, and title already match.
+- Cite saved sources with source markers only, using the short ids from `sources.json` shown as `S3 · Author (Year) · N authors · what it supports · printed pages`. Write `[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or `@S3` when the author is the subject.
+- Do not type author-year citations in the draft and do not supply a reference list or reference lines. If author-year text or a reference line is typed, the tool refuses the draft and you must retry with markers only; the tool does not fall back to reading prose.
+- Cite only a saved source id on `sources.json`, and cite a page only when the opened file prints that page. Dates such as `(1922)` are normal and never block. A note whose first line leaves out the year stays usable when the stored source id, DOI, author, year, and title already match.
 - Opposing views only from gathered material. Do not invent sources. Approve the draft before treating it as locked for Word.
-- Do not set the conclusion label to noted or open on the Word cover. The person chooses that on validate before Word.
 - Do not write an independent re-review or mark your own essay passed. Only the separate reviewer records a pass.
 - Chat for this step stays quiet.
 - Do not paste this checklist into the chat.
@@ -259,16 +258,16 @@ The tool drafts. The student directs and confirms. Stage 6 is the student's read
 
 **Guideline:** Academic skills, Editing your writing.
 
-**Basics checklist:**
+**Stage checklist:**
 - The tool drafts. The student directs and confirms. Stage 6 is the student's read-through and feedback, not a tool rewrite.
 - Before a sequence rename, or when the expected draft is missing or renamed, ask the person which Word file is the master copy. Do not guess path or filename.
 - The first read uses chat delivery, or a folder the student already named.
 - The structure is clear: introduction, body, and conclusion, or the report’s sections. Ideas move in stages, and the link between major points is explicit.
 - Each paragraph is one idea that supports the thesis or the report’s purpose, with a topic sentence. Transitions are varied.
 - The question is still fully answered. Every major point relates to the question. Cut repetition and unrelated material.
-- Evidence is relevant and tied to the argument. Quotes and paraphrases use Harvard Referencing in the text: family name and year, matching the reference list. The first Word file prints each gathered source as a full reference entry (author, year, title, and publisher or URL when that source has them). A surname alone is not an entry. Stage 9 still checks pages and the final list.
+- Evidence is relevant and tied to the argument. Draft citations use saved source markers only (`[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or `@S3`), never typed author-year text or a model-written reference list. The tool builds the reference list from `sources.json`, printing each gathered source as a full reference entry (author, year, title, and publisher or URL when that source has them); a surname alone is not an entry. Stage 9 still checks pages and the final list.
 - Local Word edit. A changed Word upload leaves the parent sequence in place and rolls forward onto the next sequence.
-- When the student supplied an outline or base prose, the structure stays theirs. A cited point stays to one or two sentences, and an ask to shorten the cites is answered on this save, not left for the reader to trim.
+- When the student supplied an outline or base prose, the structure stays theirs, and this save keeps those sentences and does not shorten a cited stretch.
 - At the start of the first read, show the short read list once, then stop. The student edits. Do not rewrite the draft for them. Do not add a gate, a score, or a blocker. The next step asks questions and edits from the answers.
 
 **Shared rules:**
@@ -289,7 +288,7 @@ The tool drafts. The student directs and confirms. Stage 7 asks questions and ed
 
 **Guideline:** Module brief and rubric; Academic skills, Editing your writing, for how to use feedback.
 
-**Basics checklist:**
+**Stage checklist:**
 - The tool drafts. The student directs and confirms. Stage 7 asks questions and edits from the student's answers.
 - Ask about structure, argument, and clarity before any later step. Feedback is tied to the brief or rubric. It is not evidence.
 - A light check covers currency and academic tone and clarity. It does not open a new look-up.
@@ -315,12 +314,13 @@ Read the helper the brief picked. An essay conclusion adds nothing new, and each
 
 **Guideline:** Academic skills, Editing your writing, plus the helper the brief picked.
 
-**Basics checklist:**
+**Stage checklist:**
 - Clarity: say the idea outright. Do not leave it to assumed knowledge. Tone is formal, objective, and evidence-based, and it keeps the commitment the writer means. Academic style is the list in docs/academic-writing-helpers.md.
 - Paragraphs are in a logical order. Transitions vary. Grammar, spelling, tense, and punctuation are clean. No biased language.
 - Do not invent a word budget.
 - Word count: if under the band, the answer is complete and the evidence is enough. If over the band, cut repetition and detail that does not answer the question.
 - Structure still matches the genre. Approve the save before the tool writes .docx when it does.
+- Keep saved source markers only (`[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or `@S3`). Do not type author-year citations and do not supply a reference list or reference lines.
 - This step is only the edit. It does not also write the references or the final Word. The next step is separate.
 
 **Shared rules:**
@@ -352,11 +352,11 @@ Final in-text citations and reference list — **Harvard Referencing** only. If 
 
 **Guideline:** `docs/referencing-harvard.md` — the Harvard Referencing tutorial. **Not** APA and **not** the business-school Harvard PDF.
 
-**Basics checklist:**
+**Stage checklist:**
 - Final citations and the reference list follow Harvard Referencing in docs/referencing-harvard.md. Not APA and not another Harvard style.
 - The EndNote style name and any CSL file are read from the checked handbook file docs/referencing-harvard.md. Do not take that name from memory, and do not invent a CSL file.
-- In text: author and year. Add the page for a point or a quote only when the opened file prints that page. Four or more authors use et al. in the text. Several sources in one citation run from oldest to newest.
-- The list includes every source you cited, with every author, in file order. The tool does not sort the list and does not add 2018a or 2018b. Do not invent a missing field.
+- In text: write saved source markers only (`[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or `@S3`). Do not type author-year citations and do not supply a reference list or reference lines. Add a page (`p. N` or `pp. start-end`) only when the opened file prints that page.
+- The tool builds the reference list from `sources.json` with every author in stored order. Do not invent a missing field and do not supply reference lines from the model.
 - Open the gathered PDF, including a file larger than 2MB. Do not reject a .pdf or a file over 2MB. Verify the author, the year, and the page against the opened paper. A page with no extractable text is recorded and is not quoted. When pdf-read-gaps.json is present, use that record and do not quote the missing part.
 - Keep the surname from the article's own author line when a download cover or a please-cite token inverts a compound surname. Fosso Wamba stays Fosso Wamba and must not become Wamba, S.F.
 - Cite a printed page in the text only.
@@ -369,6 +369,7 @@ Final in-text citations and reference list — **Harvard Referencing** only. If 
 - Do not cite the PDF viewer index as a page.
 - The reference list heading is References. A journal title and a report title are italic. A gathered DOI is printed as Available at: doi:. A missing page, DOI, or other locator stays blank.
 - Do not invent sources on every citation line.
+- Never type reference list lines into the draft; the tool builds the list from `sources.json`.
 - If the list is wrong, fix it before approving. If it is right and unchanged, say so and approve.
 - When this save is done, the next step is the final Word, as its own step. A blocked independent review is shown before that Word is written.
 
@@ -381,7 +382,7 @@ Submission to the university (the LMS, portal, or other channel named in the bri
 
 **Guideline:** Module brief submission rules only.
 
-**Basics checklist:**
+**Stage checklist:**
 - From the brief: due date and late penalty, where the work goes, and who receives it.
 - A cover sheet only if the brief requires one. Formatting and a readable font as the brief requires.
 - Keep your own copy. Out of MCP — the tool does not submit.
@@ -462,7 +463,7 @@ From Academic skills, Reflective writing. Use this only for a section the brief 
 - Move through description (what happened), analysis (how and why), evaluation (how effective, and why), and your response.
 - Tie the response to the course, the theory, or the evidence. A diary of feelings with no analysis does not meet the section.
 - Full sentences. Personal pronouns are normal here when the brief allows them. Slang is not.
-- The rest of the work stays the genre in the helper the brief picked. A reflective section does not replace a thesis or a purpose-and-scope lock.
+- The rest of the work stays the genre in the helper the brief picked. A reflective section does not replace a thesis or a purpose-and-scope kept decision.
 
 ## Editing
 
@@ -492,4 +493,4 @@ The writing base is the pages named in this note and in the two helpers. The tit
 - It does not switch referencing to Academic skills or APA. Citation rules are `docs/referencing-harvard.md`.
 - It does not invent brief requirements, section lists, or marks.
 - It does not add tools, resolvers, Slack, or Word layout code.
-- Slice **1** research files (steps 4a–4b) are already product behaviour on `main`; see `docs/workflow.md`. Merging this router note alone does not deliver or start that work. Earlier slice notes do not gate it.
+- Slice **1** research files (annotated bibliography and critical review) are already product behaviour on `main`; see `docs/workflow.md`. Merging this router note alone does not deliver or start that work. Earlier slice notes do not gate it.

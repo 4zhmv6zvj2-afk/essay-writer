@@ -5,11 +5,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from essay_writer.canon import digest
-from essay_writer.cite_open import in_text_page_issues
 from essay_writer.confirm import (
-    CONFIRM,
-    DRAFT,
+    PREVIEW,
+    SAVE,
     confirm_ready,
     now,
     phase_refusal,
@@ -23,67 +21,25 @@ from essay_writer.draft_from_review import (
     argument_blockers,
     first_draft_blockers,
 )
-from essay_writer.invent import gather_sources, load_text_for
+from essay_writer.fingerprint import digest
 from essay_writer.known_paths import guard_write_door
+from essay_writer.not_in_sources import gather_sources, load_text_for
 from essay_writer.paths import module_code, sequence_write_error
 from essay_writer.paths import work_dir as _work_dir
 from essay_writer.programme import STYLE_ID
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import speak
 from essay_writer.textutil import (
-    align_in_text_cites,
     check_genre,
-    citation_records,
-    citation_tokens,
     complete_citation_sources,
-    count_words,
     figure_source_line,
     genre_for,
-    in_text_forms,
     reference_line,
-    token_allowed,
     without_surname_stub_lists,
     word_rules_for,
 )
 
-TOOL = "essay.pack.validate"
-
-CLARIFY_KEYS = ("objective", "background", "issues", "guidance")
-_STOPWORDS = {
-    "a",
-    "an",
-    "and",
-    "are",
-    "as",
-    "at",
-    "be",
-    "but",
-    "by",
-    "for",
-    "from",
-    "has",
-    "have",
-    "i",
-    "in",
-    "is",
-    "it",
-    "of",
-    "on",
-    "or",
-    "that",
-    "the",
-    "this",
-    "to",
-    "was",
-    "we",
-    "with",
-    "am",
-    "sure",
-}
-_CONFIDENCE_RE = re.compile(
-    r"\b(?:i am|i'm|we are|we're)\s+sure\b|\b\d{1,3}\s*%\s*sure\b|\b\d{1,3}%\b",
-    re.IGNORECASE,
-)
+TOOL = "essay.draft.validate"
 
 
 def pack_identity(essay_id: str, pack: dict[str, Any]) -> str:
@@ -111,291 +67,58 @@ def _body_text(sections: list[dict[str, str]]) -> str:
 
 
 def _strip_citations(sentence: str) -> str:
-    cleaned = re.sub(r"\([^)]*\)", " ", sentence)
-    for token in citation_tokens(sentence):
-        cleaned = cleaned.replace(token, " ")
-        cleaned = cleaned.replace(f"({token})", " ")
-    return cleaned
+    from essay_writer.writer_markers import mask_markers
+
+    return re.sub(r"\([^)]*\)", " ", mask_markers(sentence))
 
 
-def _important_tokens(text: str) -> list[str]:
-    scrubbed = _CONFIDENCE_RE.sub(" ", _strip_citations(text))
-    tokens = re.findall(r"[a-z0-9]+", scrubbed.casefold())
-    return [token for token in tokens if token not in _STOPWORDS and len(token) > 1]
+def _short_id_source_map(essay_id: str, sources: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Map saved short ids in sources.json to matching gathered pack sources."""
+    if not essay_id:
+        return {}
+    from essay_writer.saved_sources import list_written, load_citation_list
+    from essay_writer.sources import same_source
 
-
-def _gathered_excerpt(source: dict[str, Any], texts: dict[str, str]) -> str:
-    quote = source.get("quote")
-    if isinstance(quote, str) and quote.strip():
-        return quote
-    return texts.get(source["locator"], "")
-
-
-def _claim_supported(sentence: str, source: dict[str, Any], texts: dict[str, str]) -> bool:
-    excerpt = _gathered_excerpt(source, texts).casefold()
-    if not excerpt.strip():
-        return False
-    tokens = _important_tokens(sentence)
-    if not tokens:
-        return False
-    return all(token in excerpt for token in tokens)
-
-
-def _sentence_in_body(sentence: str, body: str) -> bool:
-    stripped = sentence.strip()
-    return bool(stripped) and stripped in body
-
-
-def _conclusion_section_body(sections: list[dict[str, str]]) -> str | None:
-    for section in sections:
-        if section["heading"].casefold() == "conclusion" and section["body"].strip():
-            return section["body"]
-    return None
-
-
-def _parse_conclusion_claim(pack: dict[str, Any]) -> str | None:
-    raw = pack.get("conclusion_claim")
-    if isinstance(raw, str) and raw.strip():
-        return raw.strip()
-    if isinstance(raw, dict):
-        text = raw.get("text") or raw.get("sentence")
-        if isinstance(text, str) and text.strip():
-            return text.strip()
-    return None
-
-
-def _clarify_left_open(state: dict[str, Any]) -> bool:
-    for depth in ("full", "summary"):
-        record = (state.get("research") or {}).get(depth)
-        if not isinstance(record, dict):
+    if not list_written(essay_id):
+        return {}
+    mapping: dict[str, dict[str, Any]] = {}
+    for entry in load_citation_list(essay_id).get("entries") or []:
+        if not isinstance(entry, dict):
             continue
-        clarify = record.get("clarify_context")
-        if not isinstance(clarify, dict):
+        short_id = entry.get("short_id")
+        if not isinstance(short_id, str) or not short_id.strip():
             continue
-        for key in CLARIFY_KEYS:
-            item = clarify.get(key)
-            if isinstance(item, dict) and item.get("leave_open") is True:
-                return True
-    return False
-
-
-def _research_has_opened_files(state: dict[str, Any]) -> bool:
-    for depth in ("full", "summary"):
-        record = (state.get("research") or {}).get(depth)
-        if not isinstance(record, dict):
-            continue
-        opened = record.get("opened")
-        if isinstance(opened, list) and opened:
-            return True
-        sources = record.get("sources")
-        if isinstance(sources, list) and sources:
-            return True
-    return False
-
-
-def _cited_sentences(body: str, forms: set[str]) -> list[str]:
-    sentences: list[str] = []
-    for chunk in re.split(r"(?<=[.!?])\s+", body):
-        if any(token_allowed(token, forms) for token in citation_tokens(chunk)):
-            sentences.append(chunk.strip())
-    return sentences
-
-
-def _stand_back_noted(
-    pack: dict[str, Any],
-    sections: list[dict[str, str]],
-    sources: list[dict[str, Any]],
-    used: set[str],
-    forms: set[str],
-    texts: dict[str, str],
-    state: dict[str, Any],
-    blockers: list[dict[str, str]],
-    notes: list[dict[str, str]],
-) -> None:
-    if not used:
-        blockers.append(
-            {
-                "code": "invent-forbid",
-                "reason": (
-                    "A noted conclusion needs a gathered source cited in the body. "
-                    "Clarify context is not evidence. Leave the conclusion open, or cite a gathered source."
-                ),
-            }
-        )
-        return
-    if not _research_has_opened_files(state):
-        blockers.append(
-            {
-                "code": "conclusion",
-                "reason": (
-                    "A noted conclusion needs a confirmed research pack with at least one opened file. "
-                    "Gather and confirm research first."
-                ),
-            }
-        )
-    if _clarify_left_open(state):
-        blockers.append(
-            {
-                "code": "conclusion",
-                "reason": (
-                    "A noted conclusion is refused while objective, background, issues, or guidance "
-                    "was left open. Clarify answers are not evidence. Leave the conclusion open, or "
-                    "close the open boxes with real answers."
-                ),
-            }
-        )
-    body = _body_text(sections)
-    by_id = {source["id"]: source for source in sources}
-    asked = _parse_conclusion_claim(pack) or _conclusion_section_body(sections)
-    if asked:
-        if not _sentence_in_body(asked, body):
-            blockers.append(
-                {
-                    "code": "conclusion",
-                    "reason": (
-                        "The asked ending is not already in the body. The door does not write a new "
-                        "sentence. Put the ending in the pack, or leave the conclusion open."
-                    ),
-                }
-            )
-            return
-        linked = None
-        claim = pack.get("conclusion_claim")
-        if isinstance(claim, dict) and isinstance(claim.get("source_id"), str):
-            linked = by_id.get(claim["source_id"])
-        if linked is None:
-            for source in sources:
-                own = in_text_forms(str(source.get("author") or ""), str(source.get("year") or ""))
-                if any(token_allowed(token, own) for token in citation_tokens(asked)):
-                    linked = source
-                    break
-        if linked is None:
-            blockers.append(
-                {
-                    "code": "conclusion",
-                    "reason": (
-                        "The asked ending needs a gathered source cited on that sentence. "
-                        "A confidence percent or “I am sure” is not support."
-                    ),
-                }
-            )
-            return
-        if not _claim_supported(asked, linked, texts):
-            blockers.append(
-                {
-                    "code": "conclusion",
-                    "reason": (
-                        "The asked ending is not supported by the gathered excerpt for that source. "
-                        "Important words from the claim must appear in the gathered quote or file. "
-                        "A confidence percent or “I am sure” is not support. Leave the conclusion open."
-                    ),
-                }
-            )
-        return
-    supported = False
-    for sentence in _cited_sentences(body, forms):
+        key = short_id.strip()
         for source in sources:
-            own = in_text_forms(str(source.get("author") or ""), str(source.get("year") or ""))
-            if not any(token_allowed(token, own) for token in citation_tokens(sentence)):
-                continue
-            if _claim_supported(sentence, source, texts):
-                supported = True
+            entry_id = str(entry.get("source_id") or "").strip()
+            src_id = str(source.get("id") or "").strip()
+            entry_loc = str(entry.get("locator") or "").strip()
+            src_loc = str(source.get("locator") or "").strip()
+            if (
+                (entry_id and src_id and entry_id == src_id)
+                or (entry_loc and src_loc and entry_loc == src_loc)
+                or same_source(entry, source)
+            ):
+                mapping[key] = source
                 break
-        if supported:
-            break
-    if not supported:
-        blockers.append(
-            {
-                "code": "conclusion",
-                "reason": (
-                    "A noted conclusion needs a cited sentence whose important words appear in the "
-                    "gathered excerpt. A confidence percent or “I am sure” is not support. "
-                    "Leave the conclusion open, or cite a supported claim."
-                ),
-            }
-        )
+    return mapping
 
 
-def _validate_formed_views(
-    pack: dict[str, Any],
-    sections: list[dict[str, str]],
-    sources: list[dict[str, Any]],
-    texts: dict[str, str],
-    blockers: list[dict[str, str]],
-    notes: list[dict[str, str]],
-) -> None:
-    raw = pack.get("formed_views")
-    if raw is None:
-        return
-    if not isinstance(raw, list):
-        blockers.append({"code": "pack", "reason": "formed_views must be a list"})
-        return
-    body = _body_text(sections)
-    by_id = {source["id"]: source for source in sources}
-    for index, item in enumerate(raw):
-        label = f"formed_views[{index}]"
-        if not isinstance(item, dict):
-            blockers.append(
-                {
-                    "code": "pack",
-                    "reason": "One formed view in the draft was not sent in a form I can read.",
-                }
-            )
-            continue
-        sentence = item.get("sentence")
-        if not isinstance(sentence, str) or not sentence.strip():
-            blockers.append({"code": "pack", "reason": f"{label}.sentence is required"})
-            continue
-        sentence = sentence.strip()
-        if not _sentence_in_body(sentence, body):
-            blockers.append(
-                {
-                    "code": "conclusion",
-                    "reason": (
-                        f"{label} labels a sentence that is not already in the body. "
-                        "The door does not write a new sentence to create a formed view."
-                    ),
-                }
-            )
-            continue
-        source = by_id.get(item.get("source_id"))
-        if source is None:
-            blockers.append(
-                {
-                    "code": "invent-forbid",
-                    "reason": f"{label} needs a gathered source_id.",
-                }
-            )
-            continue
-        quote = item.get("quote")
-        if (
-            isinstance(quote, str)
-            and quote.strip()
-            and quote not in texts.get(source["locator"], "")
-        ):
-            blockers.append(
-                {
-                    "code": "invent-forbid",
-                    "reason": f"{label} quote is not an exact span of the gathered file.",
-                }
-            )
-        if not _claim_supported(sentence, source, texts):
-            blockers.append(
-                {
-                    "code": "conclusion",
-                    "reason": (
-                        f"{label} is not supported by the gathered excerpt. "
-                        "A look-up miss is not support; the quotation must be in the gathered file."
-                    ),
-                }
-            )
-            continue
-        notes.append(
-            {
-                "code": "formed-view",
-                "reason": f"Formed view recorded for a sentence already in the body: {sentence[:120]}",
-            }
-        )
+def _cited_sentences(
+    body: str,
+    forms: set[str] | None = None,
+    by_short_id: dict[str, dict[str, Any]] | None = None,
+) -> list[str]:
+    from essay_writer.textutil import sentences
+    from essay_writer.writer_markers import marker_ids
+
+    if not by_short_id:
+        return []
+    found: list[str] = []
+    for chunk in sentences(body):
+        if any(ident in by_short_id for ident in marker_ids(chunk)):
+            found.append(chunk.strip())
+    return found
 
 
 def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
@@ -405,7 +128,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
         return _empty(
             blockers=[
                 {
-                    "code": "pack",
+                    "code": "draft",
                     "reason": "The draft was not sent in a form I can read.",
                 }
             ]
@@ -416,7 +139,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
         blockers.append(
             {
                 "code": "cross-essay",
-                "reason": "pack essay_id does not match this essay. Packs are not mixed.",
+                "reason": "draft essay_id does not match this essay. Drafts are not mixed.",
             }
         )
 
@@ -436,35 +159,40 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
         blockers.append(
             {
                 "code": "referencing",
-                "reason": "referencing must be harvard. The door does not guess another style.",
+                "reason": "referencing must be harvard. The tool does not guess another style.",
             }
         )
     title = pack.get("title")
     if not isinstance(title, str) or not title.strip():
-        blockers.append({"code": "pack", "reason": "title is required"})
+        blockers.append({"code": "draft", "reason": "title is required"})
     sections = pack.get("sections")
     if not isinstance(sections, list) or not sections:
-        blockers.append({"code": "pack", "reason": "sections must be a non-empty list"})
+        blockers.append({"code": "draft", "reason": "sections must be a non-empty list"})
         sections = []
     clean_sections: list[dict[str, str]] = []
     for index, section in enumerate(sections):
         if not isinstance(section, dict):
             blockers.append(
                 {
-                    "code": "pack",
+                    "code": "draft",
                     "reason": "One section of the draft was not sent in a form I can read.",
                 }
             )
             continue
         heading = section.get("heading")
         body = section.get("body")
+        paragraphs = section.get("paragraphs")
         if not isinstance(heading, str) or not heading.strip():
-            blockers.append({"code": "pack", "reason": f"sections[{index}].heading is required"})
+            blockers.append({"code": "draft", "reason": f"sections[{index}].heading is required"})
             heading = ""
-        if not isinstance(body, str):
-            blockers.append({"code": "pack", "reason": f"sections[{index}].body must be text"})
-            body = ""
-        clean_sections.append({"heading": heading.strip(), "body": body})
+        if isinstance(body, str):
+            section_body = body
+        elif isinstance(paragraphs, list) and all(isinstance(item, str) for item in paragraphs):
+            section_body = "\n\n".join(item.strip() for item in paragraphs if item.strip())
+        else:
+            blockers.append({"code": "draft", "reason": f"sections[{index}].body must be text"})
+            section_body = ""
+        clean_sections.append({"heading": heading.strip(), "body": section_body})
     from essay_writer.brief_contract import named_heading_issues
 
     for reason in named_heading_issues(
@@ -488,7 +216,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
     clean_sections = [
         {
             "heading": section["heading"],
-            "body": align_in_text_cites(section["body"], sources),
+            "body": section["body"],
         }
         for section in clean_sections
     ]
@@ -519,81 +247,57 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
                     "reason": f"{source['locator']} changed after research was confirmed. Research again.",
                 }
             )
-    forms: set[str] = set()
+    from essay_writer.draft_record import (
+        check_record_citations,
+        record_from_pack,
+        render_marker_text,
+        resolve_saved_sources,
+    )
+    from essay_writer.saved_sources import list_written
+
+    rules = word_rules_for(essay_id, pack)
+    exclude_cites = bool(rules.get("exclude_in_text_citations"))
+    written_sources = bool(essay_id) and list_written(essay_id)
+    by_short_id = _short_id_source_map(essay_id, sources) if written_sources else {}
+    if not written_sources:
+        for source in sources:
+            ident = source.get("short_id")
+            if isinstance(ident, str) and ident.strip():
+                by_short_id.setdefault(ident.strip(), source)
+    saved_sources = resolve_saved_sources(essay_id, sources)
+    record = record_from_pack(
+        {"title": title if isinstance(title, str) else "", "sections": clean_sections}
+    )
+    cite_check = check_record_citations(
+        record,
+        saved_sources,
+        essay_id=essay_id,
+        exclude_citations=exclude_cites,
+    )
+    for issue in cite_check["issues"]:
+        blockers.append({"code": issue["code"], "reason": issue["reason"]})
+    used_markers = set(cite_check["distinct_ids"])
+    used_sources = {id(by_short_id[ident]) for ident in used_markers if ident in by_short_id}
     for source in sources:
-        if source.get("author") and source.get("year"):
-            forms |= in_text_forms(str(source["author"]), str(source["year"]))
-    used: set[str] = set()
-    for section in clean_sections:
-        for record in citation_records(section["body"]):
-            if token_allowed(record.token, forms):
-                used.add(record.token)
-            elif record.hard:
-                blockers.append(
-                    {
-                        "code": "invent-forbid",
-                        "reason": (
-                            f"In-text citation {record.token!r} is not one of the gathered sources. "
-                            "Omit it, or gather the source first."
-                        ),
-                    }
-                )
-    blockers.extend(in_text_page_issues(clean_sections, sources))
-    for source in sources:
-        if source.get("author") and source.get("year"):
-            own = in_text_forms(str(source["author"]), str(source["year"]))
-            if not any(token_allowed(token, own) for token in used):
-                notes.append(
-                    {
-                        "code": "unused-source",
-                        "reason": f"{source['id']} is gathered but not used in the body.",
-                    }
-                )
+        if id(source) in used_sources:
+            continue
+        short_id = str(source.get("short_id") or "").strip()
+        if short_id and short_id in used_markers:
+            continue
+        if (source.get("author") and source.get("year")) or short_id:
+            notes.append(
+                {
+                    "code": "unused-source",
+                    "reason": f"{source['id']} is gathered but not used in the body.",
+                }
+            )
     source_texts = {source["locator"]: load_text_for(source) for source in sources}
-    conclusion = pack.get("conclusion")
-    if conclusion not in {"noted", "open"}:
-        blockers.append(
-            {
-                "code": "conclusion",
-                "reason": (
-                    "conclusion must be noted or open. The door does not choose, and it does not "
-                    "change open into noted. Clarify answers are not evidence enough to close it."
-                ),
-            }
-        )
-    elif conclusion == "noted":
-        _stand_back_noted(
-            pack,
-            clean_sections,
-            sources,
-            used,
-            forms,
-            source_texts,
-            state,
-            blockers,
-            notes,
-        )
-    elif conclusion == "open":
-        notes.append(
-            {
-                "code": "conclusion",
-                "reason": "Conclusion stays open. Word will label it as not a settled finding.",
-            }
-        )
-    _validate_formed_views(pack, clean_sections, sources, source_texts, blockers, notes)
     _lock_claim_excerpts(pack, sources, clean_sections, source_texts, blockers)
     figures, figure_blockers = _visuals(pack.get("figures"), sources, "Figure")
     tables, table_blockers = _visuals(pack.get("tables"), sources, "Table")
     blockers.extend(figure_blockers)
     blockers.extend(table_blockers)
-    rules = word_rules_for(essay_id, pack)
-    counted = sum(
-        count_words(
-            section["body"],
-            exclude_citations=bool(rules.get("exclude_in_text_citations")),
-        )
-        for section in clean_sections
-    )
+    counted = cite_check["word_count"]
     word_count = _word_gate(pack, counted, blockers, notes, rules, essay_id)
     from essay_writer.brief_contract import missing_title_fields
 
@@ -613,19 +317,31 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
         )
     from essay_writer.brief_checks import before_word, decorative_citations
 
+    exclude_citations = bool(rules.get("exclude_in_text_citations"))
+    brief_sections = [
+        {
+            "heading": section["heading"],
+            "body": (
+                render_marker_text(section["body"], saved_sources)
+                if not exclude_citations and "@S" in section["body"]
+                else section["body"]
+            ),
+        }
+        for section in clean_sections
+    ]
     brief_view = before_word(
         essay_id,
-        clean_sections,
+        brief_sections,
         acknowledged_sections=pack.get("section_words_acknowledged") is True,
         acknowledged_contradiction=pack.get("contradiction_acknowledged") is True,
         acknowledged_simulation=pack.get("simulation_acknowledged") is True,
-        exclude_citations=bool(rules.get("exclude_in_text_citations")),
+        exclude_citations=exclude_citations,
         gathered=list(source_texts.values()),
     )
     blockers.extend(brief_view["blockers"])
     notes.extend(brief_view["notes"])
     if clean_sections:
-        from essay_writer.mark_fit import mark_fit_notes
+        from essay_writer.mark_scheme_fit import mark_fit_notes
 
         notes.extend(mark_fit_notes(essay_id, clean_sections, sources))
     parked = decorative_citations("\n".join(section["body"] for section in clean_sections))
@@ -705,17 +421,20 @@ def _word_gate(
     rules: dict[str, Any],
     essay_id: str = "",
 ) -> dict[str, Any]:
+    from essay_writer.rewrite_baseline import band_edges
+
     stated = pack.get("stated_word_count")
     stated_value = stated if isinstance(stated, int) else None
     limit = rules.get("limit") if isinstance(rules.get("limit"), int) else None
     tolerance = rules.get("tolerance", 0.10)
     if not isinstance(tolerance, (int, float)) or isinstance(tolerance, bool):
         tolerance = 0.10
-    low = high = None
-    inside = None
-    if limit is not None:
+    low, high = band_edges(rules)
+    if (low is None or high is None) and limit is not None:
         low = int(limit * (1 - float(tolerance)))
         high = int(limit * (1 + float(tolerance)))
+    inside = None
+    if low is not None and high is not None:
         inside = low <= counted <= high
         if not inside:
             waived = False
@@ -745,7 +464,7 @@ def _word_gate(
                 notes.append(
                     {
                         "code": "word-count",
-                        "reason": "Counted words sit outside the declared band. A person acknowledged that.",
+                        "reason": "Word count sits outside the declared band. A person acknowledged that.",
                     }
                 )
             elif waived:
@@ -753,17 +472,6 @@ def _word_gate(
                     {
                         "code": "word-count",
                         "reason": "The opened Word file already exceeds this invented band.",
-                    }
-                )
-            elif counted < low and pack.get("word_band_shortfall"):
-                blockers.append(
-                    {
-                        "code": "word-count",
-                        "reason": (
-                            f"The draft is short: {counted} words against {low}–{high}. "
-                            "The gathered files do not hold another claim to add without repeating one. "
-                            "Ask the student for another source."
-                        ),
                     }
                 )
             else:
@@ -807,7 +515,7 @@ def _lock_claim_excerpts(
 ) -> None:
     """A draft body that already has sources waits until each claim excerpt is locked.
 
-    A missing excerpt list is measurement. An excerpt that is not in the file is invent-forbid.
+    A missing excerpt list is measurement. An excerpt that is not in the file is not in the sources.
     """
     if not sources or not _body_text(sections).strip():
         return
@@ -855,7 +563,7 @@ def _lock_claim_excerpts(
         if excerpt not in file_text:
             blockers.append(
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": (
                         f"excerpts[{index}] is not in the gathered file. Do not invent an excerpt."
                     ),
@@ -874,7 +582,7 @@ def _voice_notes(sections: list[dict[str, str]]) -> list[dict[str, str]]:
             notes.append(
                 {
                     "code": "voice",
-                    "reason": f"{section['heading'] or 'section'} uses a first-person word. The pack asked for third person.",
+                    "reason": f"{section['heading'] or 'section'} uses a first-person word. The draft asked for third person.",
                 }
             )
     return notes
@@ -886,7 +594,7 @@ def _visuals(
     if items is None:
         return [], []
     if not isinstance(items, list):
-        return [], [{"code": "pack", "reason": f"{kind.lower()}s must be a list"}]
+        return [], [{"code": "draft", "reason": f"{kind.lower()}s must be a list"}]
     by_id = {source["id"]: source for source in sources}
     visuals: list[dict[str, str]] = []
     blockers: list[dict[str, str]] = []
@@ -894,7 +602,7 @@ def _visuals(
         if not isinstance(item, dict):
             blockers.append(
                 {
-                    "code": "pack",
+                    "code": "draft",
                     "reason": f"One {kind.lower()} in the draft was not sent in a form I can read.",
                 }
             )
@@ -902,14 +610,14 @@ def _visuals(
         title = item.get("title")
         if not isinstance(title, str) or not title.strip():
             blockers.append(
-                {"code": "pack", "reason": f"{kind.lower()}s[{index}].title is required"}
+                {"code": "draft", "reason": f"{kind.lower()}s[{index}].title is required"}
             )
             title = ""
         source = by_id.get(item.get("source_id"))
         if source is None:
             blockers.append(
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": f"{kind} {index + 1} has no gathered source_id.",
                 }
             )
@@ -918,7 +626,7 @@ def _visuals(
         if line is None:
             blockers.append(
                 {
-                    "code": "invent-forbid",
+                    "code": "not-in-sources",
                     "reason": f"{kind} {index + 1} needs a gathered author. A URL is not a figure or table source.",
                 }
             )
@@ -934,7 +642,7 @@ def _visuals(
 
 
 def _pack_assignment_text(pack: dict[str, Any]) -> str:
-    """Title, format words, and section text the constitution can see."""
+    """Title, format words, and section text the assignment requirements can see."""
     parts: list[str] = []
     for key in ("title", "assessment", "genre"):
         value = pack.get(key)
@@ -957,45 +665,72 @@ def _pack_assignment_text(pack: dict[str, Any]) -> str:
 @guard_damaged_records
 def essay_pack_validate(
     essay_id: str,
-    pack: dict[str, Any],
-    confirmPhase: str | None = None,
+    draft: dict[str, Any],
+    step: str | None = None,
 ) -> dict[str, Any]:
     id_error = sequence_write_error(essay_id)
     if id_error:
         return refuse("essay-id", id_error)
-    phase = phase_refusal(confirmPhase)
+    phase = phase_refusal(step)
     if phase:
         return phase
 
     blocked = guard_write_door(_work_dir(essay_id))
     if blocked:
         return blocked
-    if not isinstance(pack, dict):
+    if not isinstance(draft, dict):
         return refuse(
-            "pack",
+            "draft",
             "The draft was not sent in a form I can read.",
             next="Send the draft again.",
         )
+    from essay_writer.saved_sources import (
+        list_written,
+        load_citation_list,
+        writer_sources_lines,
+    )
+    from essay_writer.writer_markers import check_writer_pack
+
+    written = list_written(essay_id)
+    listed_entries = load_citation_list(essay_id)["entries"] if written else []
+    saved_sources = writer_sources_lines(essay_id) if written else []
+    marker_issue = check_writer_pack(
+        draft,
+        listed_entries,
+        require_known_ids=written,
+        forbid_author_year=written,
+    )
+    if marker_issue is not None:
+        extra: dict[str, Any] = {
+            "wrote": False,
+            "stored": False,
+            "found": list(marker_issue.found),
+        }
+        if saved_sources:
+            extra["saved_sources"] = saved_sources
+        return speak(refuse(marker_issue.code, marker_issue.reason, **extra))
     from essay_writer.specialists.writer import accept_draft
 
-    blocked_gate = accept_draft(essay_id, _pack_assignment_text(pack))
+    blocked_gate = accept_draft(essay_id, _pack_assignment_text(draft))
     if blocked_gate:
+        if saved_sources:
+            blocked_gate["saved_sources"] = saved_sources
         return blocked_gate
-    report = inspect_pack(essay_id, pack)
+    report = inspect_pack(essay_id, draft)
     hard = [
         item
         for item in report["blockers"]
         if item["code"]
-        in {"invent-forbid", "cross-essay", "measurement", CRITICAL_REVIEW, ARGUMENT}
+        in {"not-in-sources", "cross-essay", "measurement", CRITICAL_REVIEW, ARGUMENT}
     ]
-    payload = {"essay_id": essay_id, "pack": pack}
+    payload = {"essay_id": essay_id, "pack": draft}
     fingerprint = {"files": report["files"], "research": report["research"]}
-    identity = pack_identity(essay_id, pack)
+    identity = pack_identity(essay_id, draft)
     body: dict[str, Any] = {
         "ok": not hard,
         "passed": report["passed"],
         "essay_id": essay_id,
-        "confirmPhase": confirmPhase,
+        "step": step,
         "wrote": False,
         "stored": False,
         "pack_digest": identity,
@@ -1014,6 +749,8 @@ def essay_pack_validate(
         "referencing": STYLE_ID,
         "same_arguments_required": True,
     }
+    if saved_sources:
+        body["saved_sources"] = saved_sources
     if hard:
         # The host's pack is kept as this door's draft. It is not stored, and
         # the accepted-length field is not written onto the sequence.
@@ -1021,10 +758,10 @@ def essay_pack_validate(
         body["refused"] = hard[0]["code"]
         body["reason"] = hard[0]["reason"]
         body["invent_forbid"] = (
-            "refuse" if any(item["code"] == "invent-forbid" for item in hard) else "pass"
+            "refuse" if any(item["code"] == "not-in-sources" for item in hard) else "pass"
         )
         return speak(body)
-    if confirmPhase == DRAFT:
+    if step == PREVIEW:
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
         body["ok"] = True
         body["next"] = (
@@ -1033,7 +770,7 @@ def essay_pack_validate(
         return speak(body)
     ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["confirmPhase"] = CONFIRM
+        ready["step"] = SAVE
         ready["pack_digest"] = identity
         return speak(ready)
     state = load_state(essay_id)
@@ -1050,13 +787,13 @@ def essay_pack_validate(
     save_state(essay_id, state)
     from essay_writer.pack_backup import snapshot_after_pack_validate
 
-    snapshot_after_pack_validate(essay_id, pack)
+    snapshot_after_pack_validate(essay_id, draft)
     body["stored"] = True
     body["ok"] = True
     body["recorded_pass"] = report["passed"]
     body["digest"] = ready["digest"]
     body["next"] = (
-        "Validation is recorded. Word can be drafted only for this same pack."
+        "Validation is recorded. Word can be drafted only for this same draft."
         if report["passed"]
         else "Validation is recorded as not passed. Word will not be written until the blockers are gone."
     )

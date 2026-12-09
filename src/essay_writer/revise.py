@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from essay_writer.confirm import (
-    CONFIRM,
-    DRAFT,
+    PREVIEW,
+    SAVE,
     confirm_ready,
     now,
     phase_refusal,
@@ -15,32 +15,22 @@ from essay_writer.known_paths import guard_write_door
 from essay_writer.paths import sequence_write_error, work_dir
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import say
-from essay_writer.textutil import citation_tokens, in_text_forms, token_allowed
-from essay_writer.validate import inspect_pack, research_index
+from essay_writer.validate import inspect_pack
 
 TOOL = "essay.revise"
-
-
-def _forms(state: dict[str, object]) -> set[str]:
-    allowed, _digests = research_index(state)
-    forms: set[str] = set()
-    for source in allowed.values():
-        if source.get("author") and source.get("year"):
-            forms |= in_text_forms(str(source["author"]), str(source["year"]))
-    return forms
 
 
 @guard_damaged_records
 def essay_revise(
     essay_id: str,
     message: str,
-    confirmPhase: str | None = None,
+    step: str | None = None,
     pack: dict[str, object] | None = None,
 ) -> dict[str, object]:
     id_error = sequence_write_error(essay_id)
     if id_error:
         return refuse("essay-id", id_error)
-    phase = phase_refusal(confirmPhase)
+    phase = phase_refusal(step)
     if phase:
         return phase
 
@@ -61,18 +51,43 @@ def essay_revise(
             "revise",
             "Nothing is confirmed yet. Confirm research, or Word, before revise.",
         )
-    forms = _forms(state)
-    invented = [token for token in citation_tokens(message) if not token_allowed(token, forms)]
-    if invented:
-        return refuse(
-            "invent-forbid",
-            f"The revision cites {invented[0]!r}, which was not gathered. Omit it.",
-            invent_forbid="refuse",
+    from essay_writer.saved_sources import (
+        list_written,
+        load_citation_list,
+        writer_sources_lines,
+    )
+    from essay_writer.writer_markers import check_writer_pack, check_writer_text
+
+    written = list_written(essay_id)
+    listed_entries = load_citation_list(essay_id)["entries"] if written else []
+    saved_sources = writer_sources_lines(essay_id) if written else []
+    msg_issue = check_writer_text(
+        message,
+        listed_entries,
+        require_known_ids=written,
+        forbid_author_year=written,
+    )
+    if msg_issue is not None:
+        extra: dict[str, object] = {"wrote": False, "stored": False, "found": list(msg_issue.found)}
+        if saved_sources:
+            extra["saved_sources"] = saved_sources
+        return refuse(msg_issue.code, msg_issue.reason, **extra)
+    if isinstance(pack, dict):
+        pack_issue = check_writer_pack(
+            pack,
+            listed_entries,
+            require_known_ids=written,
+            forbid_author_year=written,
         )
+        if pack_issue is not None:
+            extra = {"wrote": False, "stored": False, "found": list(pack_issue.found)}
+            if saved_sources:
+                extra["saved_sources"] = saved_sources
+            return refuse(pack_issue.code, pack_issue.reason, **extra)
     note = message.strip()
     # A revision note can carry the ask for shorter citations. The limit is
     # kept on the sequence, and a proposed draft is cut to it here.
-    from essay_writer.short_cites import apply_short_cite_request, shorten_sections
+    from essay_writer.shorter_citations import apply_short_cite_request, shorten_sections
 
     short_report = apply_short_cite_request(essay_id, note, answers=note)
     note = short_report["text"]
@@ -85,25 +100,11 @@ def essay_revise(
                 pack["sections"] = cut_sections
                 short_report["cut"] = list(short_report.get("cut") or []) + cut
                 short_report["applied"] = True
-    cite_report = None
-    if citation_tokens(note):
-        from essay_writer.specialists.writer import land_body_cites
-
-        cite_report = land_body_cites(essay_id, "revise", note)
-        note = cite_report["text"]
-        if not note.strip():
-            reason = cite_report.get("ask") or "That paper was not added."
-            return refuse(
-                "citation",
-                str(reason),
-                cite_held=cite_report.get("held") or [],
-                cite_ask=cite_report.get("ask"),
-            )
     report = None
     if pack is not None:
         report = inspect_pack(essay_id, pack)
         hard = [
-            item for item in report["blockers"] if item["code"] in {"invent-forbid", "cross-essay"}
+            item for item in report["blockers"] if item["code"] in {"not-in-sources", "cross-essay"}
         ]
         if hard:
             return refuse(hard[0]["code"], hard[0]["reason"], blockers=report["blockers"])
@@ -117,7 +118,7 @@ def essay_revise(
     body: dict[str, object] = {
         "ok": True,
         "essay_id": essay_id,
-        "confirmPhase": confirmPhase,
+        "step": step,
         "wrote": False,
         "stored": False,
         "message": note,
@@ -132,8 +133,7 @@ def essay_revise(
     }
     _quiet_revise(essay_id, body)
     _attach_short_report(body, short_report)
-    _attach_cite_report(body, cite_report)
-    if confirmPhase == DRAFT:
+    if step == PREVIEW:
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
         if body.get("quiet") is not True:
             from essay_writer.build_status import begin_mid_build
@@ -143,7 +143,7 @@ def essay_revise(
         return body
     ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
     if ready.get("ok") is False:
-        ready["confirmPhase"] = CONFIRM
+        ready["step"] = SAVE
         ready["word_rewritten"] = False
         return ready
     state = load_state(essay_id)
@@ -161,7 +161,6 @@ def essay_revise(
     body["word_stale"] = entry["word_stale"]
     body["confirmed_at"] = entry["confirmed_at"]
     _quiet_revise(essay_id, body)
-    _attach_cite_report(body, cite_report)
     if body.get("quiet") is not True:
         from essay_writer.build_status import complete_job
 
@@ -180,29 +179,12 @@ def _attach_short_report(body: dict[str, object], report: dict[str, object] | No
     cut = raw_cut if isinstance(raw_cut, list) else []
     if report.get("applied") is not True and not cut and report.get("asked") is not True:
         return
-    from essay_writer.cite_fit import in_line
-    from essay_writer.short_cites import short_line
+    from essay_writer.citation_limits import in_line
+    from essay_writer.shorter_citations import short_line
 
     body["cite_short"] = {"limit": limit, "cut": len(cut)}
     body["cite_short_line"] = short_line(limit)
     in_line(body, "cite_short_line")
-
-
-def _attach_cite_report(body: dict[str, object], report: dict[str, object] | None) -> None:
-    if not isinstance(report, dict):
-        return
-    held = report.get("held")
-    if isinstance(held, list) and held:
-        body["cite_held"] = held
-    ask = report.get("ask")
-    if isinstance(ask, str) and ask.strip():
-        body["cite_ask"] = ask
-    gap = report.get("gap")
-    if isinstance(gap, str) and gap.strip():
-        body["cite_gap"] = gap
-    from essay_writer.cite_fit import speak_cite_ask
-
-    speak_cite_ask(body)
 
 
 def _quiet_revise(essay_id: str, body: dict[str, object]) -> bool:

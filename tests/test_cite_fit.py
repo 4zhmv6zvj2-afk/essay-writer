@@ -1,33 +1,37 @@
 """Body-cite gate. Stable ids: AC1–AC5.
 
-AC1: a gathered citation stays in the stored draft. A citation that names no
-gathered source is left out of the body and the reference list.
+AC1: a gathered citation stays on the record. A citation that names no
+gathered source is held for a student ask without editing the draft text.
 AC2: a gathered citation stays without waiting for a yes.
 AC3: after the student rejects a cite, that cite stays out. A gathered
 replacement stays.
 AC4: the gate is the writer path for stages 5, 6, 7, and 8, not a stage-6 branch.
-AC5: Build covered. Cursor and Grok Build share the stage row and this gate.
+AC5: Grok Bot and Grok Build share the stage row and this gate.
 """
 
 from __future__ import annotations
 
-import inspect
 from pathlib import Path
 
 from helpers import open_sequence, picked
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cite_fit import apply_body_cites, load_record
-from essay_writer.cursor_office import cursor_stage_launch
+import essay_writer.specialists.writer as writer
+from essay_writer.citation_limits import (
+    BODY_CITE_STAGES,
+    apply_body_cites,
+    load_record,
+    withhold_body_cites,
+)
 from essay_writer.paths import module_code
 from essay_writer.revise import essay_revise
 from essay_writer.server import HANDLERS
-from essay_writer.shells import cursor_shell, front_office, front_office_call
-from essay_writer.specialists.writer import BODY_CITE_STAGES, land_body_cites
-from essay_writer.stage_note import _note_look
+from essay_writer.shells import front_office, front_office_call
+from essay_writer.stage_command import stage_launch
+from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
-from essay_writer.textutil import prepare_word_citations, reference_line
+from essay_writer.textutil import reference_line
 from essay_writer.word import word_manifest
 from essay_writer.writing_basics import STAGE_ORDER
 
@@ -37,9 +41,9 @@ TOPIC_ONLY = "Surveys of privacy and personal data on government websites discus
 FITS = "Privacy risk reduces willingness to disclose personal data when people use a public site."
 
 
-def _source(seq: str, ident: str, author: str, year: str, quote: str) -> dict:
+def _source(seq: str, ident: str, author: str, year: str, quote: str, short_id: str = "") -> dict:
     module = module_code(seq)
-    return {
+    row = {
         "id": ident,
         "author": author,
         "year": year,
@@ -48,6 +52,9 @@ def _source(seq: str, ident: str, author: str, year: str, quote: str) -> dict:
         "quote": quote,
         "origin": "upload",
     }
+    if short_id:
+        row["short_id"] = short_id
+    return row
 
 
 def _plant(seq: str) -> None:
@@ -55,10 +62,10 @@ def _plant(seq: str) -> None:
     state["research"] = {
         "summary": {
             "sources": [
-                _source(seq, "peng", "Peng, W.", "2018", TOPIC_ONLY),
-                _source(seq, "oconnor", "O'Connor, C.", "2021", FITS),
-                _source(seq, "beldad", "Beldad, A.", "2019", FITS),
-                _source(seq, "yamoah", "Yamoah, F.", "2020", TOPIC_ONLY),
+                _source(seq, "peng", "Peng, W.", "2018", TOPIC_ONLY, short_id="S1"),
+                _source(seq, "oconnor", "O'Connor, C.", "2021", FITS, short_id="S2"),
+                _source(seq, "beldad", "Beldad, A.", "2019", FITS, short_id="S3"),
+                _source(seq, "yamoah", "Yamoah, F.", "2020", TOPIC_ONLY, short_id="S4"),
             ]
         },
         "full": None,
@@ -78,12 +85,12 @@ def _walk(seq: str, stop: str, *, stage3: str, start: str | None = None) -> None
             return
         base = stage3 if stage == "3" else "Saved from the brief."
         look = f"{base} This sentence belongs to stage {stage}."
-        draft = essay_stage(seq, stage, "draft", look)
+        draft = essay_stage(seq, stage, "preview", look)
         assert draft["ok"] is True, (stage, draft)
         if stage == "5":
             assert draft["stored"] is True, draft
             continue
-        saved = essay_stage(seq, stage, "confirm", look, **picked(draft))
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, (stage, saved)
 
 
@@ -107,44 +114,68 @@ def _refs(sources: list) -> str:
     return "\n".join(reference_line(source) for source in sources if isinstance(source, dict))
 
 
-def test_ac1_a_gathered_cite_stays_and_an_ungathered_cite_stays_out(workspace):
-    """AC1. Peng is gathered, so the save keeps it. Nobody is not gathered, so it stays out."""
+def test_a_gathered_cite_stays_and_an_ungathered_cite_stays_out(workspace):
+    """AC1. Peng is gathered, so it is kept. Nobody is not gathered, so it is held without editing text."""
     seq = open_sequence()
     _plant(seq)
     _walk(seq, "5", stage3=STUDENT)
     look_in = (
         "Privacy risk reduces willingness to disclose personal data (Peng, 2018; Nobody, 1999)."
     )
+    refused = front_office_call(
+        "essay.stage",
+        {"essay_id": seq, "stage": "5", "step": "preview", "look": look_in},
+    )
+    assert refused["ok"] is False, refused
+    assert refused["refused"] == "author-year"
+    prose_fitted = apply_body_cites(seq, "5", look_in)
+    assert prose_fitted["applied"] is False
+    assert prose_fitted["held"] == []
+    marker_in = "Privacy risk reduces willingness to disclose personal data [@S1; @S99]."
+    fitted = apply_body_cites(seq, "5", marker_in)
+    assert fitted["text"] == marker_in
+    held = {item["token"]: item["reason"] for item in fitted["held"]}
+    assert held["s99"] == "claim-fit"
+    assert "s1" not in held
+    assert load_record(seq)["withheld"] == ["s99"]
+    unknown = front_office_call(
+        "essay.stage",
+        {
+            "essay_id": seq,
+            "stage": "5",
+            "step": "preview",
+            "look": "Privacy risk reduces willingness to disclose personal data [@S1; @S99].",
+        },
+    )
+    assert unknown["ok"] is False, unknown
+    assert unknown["refused"] == "source-marker"
     draft = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "5", "confirmPhase": "draft", "look": look_in},
+        {
+            "essay_id": seq,
+            "stage": "5",
+            "step": "preview",
+            "look": "Privacy risk reduces willingness to disclose personal data [@S1].",
+        },
     )
     assert draft["ok"] is True, draft
     assert draft["stored"] is True
-    look = _note_look(seq, "5") or ""
-    assert "(Peng, 2018)" in look
-    assert "Nobody" not in look
-    assert "privacy risk reduces willingness" in look.casefold()
-    held = {item["token"]: item["reason"] for item in draft["cite_held"]}
-    assert held["nobody, 1999"] == "claim-fit"
-    assert "peng, 2018" not in held
-    assert "cite_ask" not in draft
-    assert load_record(seq)["withheld"] == ["nobody, 1999"]
+    assert "[@S1]" in (_note_look(seq, "5") or "")
 
     peng = _source(seq, "peng", "Peng, W.", "2018", TOPIC_ONLY)
     _write_paper(peng)
-    from essay_writer.invent import gather_sources
+    from essay_writer.not_in_sources import gather_sources
 
     gathered, issues = gather_sources(seq, [peng])
     assert issues == []
     assert gathered[0]["author"] == "Peng, W."
-    sources, sections = prepare_word_citations(
+    sources, sections = withhold_body_cites(
         seq,
         [peng],
         [{"heading": "Findings", "body": look_in}],
     )
     assert "Peng" in _refs(sources)
-    assert "Nobody" not in sections[0]["body"]
+    assert "Nobody" in sections[0]["body"]
     _pack, report = word_manifest(
         seq,
         {
@@ -158,26 +189,36 @@ def test_ac1_a_gathered_cite_stays_and_an_ungathered_cite_stays_out(workspace):
     )
     rendered = " ".join(section["body"] for section in report["sections"])
     assert "Peng" in rendered
-    assert "Nobody" not in rendered
-    assert "withhold_body_cites" in inspect.getsource(prepare_word_citations)
+    assert "Nobody" in rendered
 
 
-def test_ac2_a_gathered_cite_stays_without_waiting_for_a_yes(workspace):
+def test_a_gathered_cite_stays_without_waiting_for_a_yes(workspace):
     """AC2. O'Connor is gathered. The save keeps it without waiting for a yes."""
     seq = open_sequence()
     _plant(seq)
     _walk(seq, "5", stage3=STUDENT)
+    refused = front_office_call(
+        "essay.stage",
+        {
+            "essay_id": seq,
+            "stage": "5",
+            "step": "preview",
+            "look": _cited("O'Connor", "2021"),
+        },
+    )
+    assert refused["ok"] is False, refused
+    assert refused["refused"] == "author-year"
     asked = front_office_call(
         "essay.stage",
         {
             "essay_id": seq,
             "stage": "5",
-            "confirmPhase": "draft",
-            "look": _cited("O'Connor", "2021"),
+            "step": "preview",
+            "look": f"{STUDENT.rstrip('.')} [@S2].",
         },
     )
     assert asked["stored"] is True, asked
-    assert "(O'Connor, 2021)" in (_note_look(seq, "5") or "")
+    assert "[@S2]" in (_note_look(seq, "5") or "")
     assert "cite_ask" not in asked
     assert "o'connor, 2021" not in load_record(seq)["withheld"]
 
@@ -186,16 +227,16 @@ def test_ac2_a_gathered_cite_stays_without_waiting_for_a_yes(workspace):
         {
             "essay_id": seq,
             "stage": "6",
-            "confirmPhase": "draft",
-            "look": _cited("O'Connor", "2021"),
+            "step": "preview",
+            "look": f"{STUDENT.rstrip('.')} [@S2].",
         },
     )
     assert again["ok"] is True, again
     landed = _note_look(seq, "6") or ""
-    assert "(O'Connor, 2021)" in landed
+    assert "[@S2]" in landed
     assert "cite_ask" not in again
     assert "o'connor, 2021" not in load_record(seq)["withheld"]
-    sources, sections = prepare_word_citations(
+    sources, sections = withhold_body_cites(
         seq,
         [_source(seq, "oconnor", "O'Connor, C.", "2021", FITS)],
         [{"heading": "Findings", "body": _cited("O'Connor", "2021")}],
@@ -209,113 +250,99 @@ def test_ac3_failed_swap_does_not_restore_rejected_cite(workspace):
     seq = open_sequence()
     _plant(seq)
     _walk(seq, "5", stage3=f"Use Beldad. {STUDENT}")
-    landed = essay_stage(seq, "5", "draft", _cited("Beldad", "2019"))
-    assert landed["stored"] is True, landed
-    assert "(Beldad, 2019)" in (_note_look(seq, "5") or "")
-    assert "cite_held" not in landed
+    landed = apply_body_cites(seq, "5", _cited("Beldad", "2019"))
+    assert "(Beldad, 2019)" in landed["text"]
+    assert landed["held"] == []
 
-    swapped = front_office_call(
-        "essay.stage",
-        {
-            "essay_id": seq,
-            "stage": "6",
-            "confirmPhase": "draft",
-            "look": (
-                "Privacy risk reduces willingness to disclose personal data "
-                "(Beldad, 2019; Yamoah, 2020)."
-            ),
-            "answers": "swap Beldad for Yamoah",
-        },
+    swapped = apply_body_cites(
+        seq,
+        "6",
+        "Privacy risk reduces willingness to disclose personal data [@S3; @S4].",
+        answers="swap Beldad for Yamoah",
     )
-    assert swapped["ok"] is True, swapped
-    look = _note_look(seq, "6") or ""
-    assert "Beldad" not in look
-    assert "(Yamoah, 2020)" in look
-    assert "privacy risk reduces willingness" in look.casefold()
-    held = {item["token"]: item["reason"] for item in swapped["cite_held"]}
-    assert held["beldad, 2019"] == "rejected"
-    assert "yamoah, 2020" not in held
+    look = swapped["text"]
+    assert look == "Privacy risk reduces willingness to disclose personal data [@S3; @S4]."
+    held = {item["token"]: item["reason"] for item in swapped["held"]}
+    assert held["s3"] == "rejected"
+    assert "s4" not in held
     withheld = set(load_record(seq)["withheld"])
-    assert "beldad, 2019" in withheld
-    assert "yamoah, 2020" not in withheld
-    sources, sections = prepare_word_citations(
+    assert "s3" in withheld
+    assert "s4" not in withheld
+    sources, sections = withhold_body_cites(
         seq,
         [
-            _source(seq, "beldad", "Beldad, A.", "2019", FITS),
-            _source(seq, "yamoah", "Yamoah, F.", "2020", TOPIC_ONLY),
+            _source(seq, "beldad", "Beldad, A.", "2019", FITS, short_id="S3"),
+            _source(seq, "yamoah", "Yamoah, F.", "2020", TOPIC_ONLY, short_id="S4"),
         ],
         [
             {
                 "heading": "Findings",
-                "body": (
-                    "Privacy risk reduces willingness to disclose personal data "
-                    "(Beldad, 2019; Yamoah, 2020)."
-                ),
+                "body": "Privacy risk reduces willingness to disclose personal data [@S3; @S4].",
             }
         ],
     )
-    body = sections[0]["body"]
     refs = _refs(sources)
-    assert "Beldad" not in body and "Beldad" not in refs
-    assert "Yamoah" in body and "Yamoah" in refs
+    assert "Beldad" not in refs
+    assert "@S4" in sections[0]["body"] and "Yamoah" in refs
 
 
 def test_ac4_gate_is_shared_writer_path_not_stage6_only(workspace):
     """AC4. Stages 5, 6, 7, and 8 use one writer function. Stage 6 is not a private branch."""
     assert BODY_CITE_STAGES == frozenset({"5", "6", "7", "8"})
-    assert "4a" not in BODY_CITE_STAGES
-    assert "4b" not in BODY_CITE_STAGES
+    assert "annotated-bibliography" not in BODY_CITE_STAGES
+    assert "critical-review" not in BODY_CITE_STAGES
     assert "9" not in BODY_CITE_STAGES
-    gate_source = inspect.getsource(apply_body_cites)
-    role_source = inspect.getsource(land_body_cites)
-    assert '== "6"' not in gate_source
-    assert '== "6"' not in role_source
-    assert "land_body_cites" in inspect.getsource(essay_revise)
-    assert "withhold_body_cites" in inspect.getsource(prepare_word_citations)
-    assert "withhold_body_cites" in inspect.getsource(word_manifest)
-    assert cursor_shell()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
     assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
 
     seq = open_sequence()
     _plant(seq)
     _walk(seq, "5", stage3=STUDENT)
-    gathered = _cited("Peng", "2018")
-    missing = _cited("Nobody", "1999")
+    gathered = f"{STUDENT.rstrip('.')} [@S1]."
+    missing = f"{STUDENT.rstrip('.')} [@S99]."
     reasons = []
     for stage in ("5", "6", "7", "8"):
-        kept = land_body_cites(seq, stage, gathered)
-        assert "(Peng, 2018)" in kept["text"]
+        kept = apply_body_cites(seq, stage, gathered)
+        assert "[@S1]" in kept["text"]
         assert kept["held"] == []
-        result = land_body_cites(seq, stage, missing)
-        assert "Nobody" not in result["text"]
+        result = apply_body_cites(seq, stage, missing)
+        assert result["text"] == missing
         assert result["applied"] is True
         reasons.append(result["held"][0]["reason"])
     assert reasons == ["claim-fit", "claim-fit", "claim-fit", "claim-fit"]
 
-    untouched = _cited("Peng", "2018")
-    for stage in ("4a", "4b", "9"):
-        skipped = land_body_cites(seq, stage, untouched)
-        assert skipped["applied"] is False
-        assert skipped["text"] == untouched
+    assert not hasattr(writer, "land_body_cites")
 
     _walk(seq, "8", stage3=STUDENT, start="5")
+    refused8 = essay_stage(
+        seq,
+        "8",
+        "preview",
+        "Privacy risk reduces willingness to disclose personal data (Peng, 2018; Nobody, 1999).",
+    )
+    assert refused8["ok"] is False, refused8
+    assert refused8["refused"] == "author-year"
     stage8 = essay_stage(
         seq,
         "8",
-        "draft",
-        "Privacy risk reduces willingness to disclose personal data (Peng, 2018; Nobody, 1999).",
+        "preview",
+        "Privacy risk reduces willingness to disclose personal data [@S1].",
     )
     assert stage8["ok"] is True, stage8
     note = _note_look(seq, "8") or ""
-    assert "(Peng, 2018)" in note
+    assert "[@S1]" in note
     assert "Nobody" not in note
-    assert stage8["cite_held"][0]["token"] == "nobody, 1999"
-    assert stage8["cite_held"][0]["reason"] == "claim-fit"
+    rev_refused = essay_revise(
+        seq,
+        "Privacy risk reduces willingness to disclose personal data (Peng, 2018).",
+        "preview",
+    )
+    assert rev_refused["ok"] is False
+    assert rev_refused["refused"] == "author-year"
 
 
 def test_excerpt_supports_a_sentence_that_does_not_repeat_it():
     """A locked excerpt can support a sentence that adds its own words."""
-    from essay_writer.cite_fit import same_idea
+    from essay_writer.citation_limits import same_idea
 
     paraphrase = (
         "Privacy risk reduces willingness to disclose personal data "
@@ -326,9 +353,9 @@ def test_excerpt_supports_a_sentence_that_does_not_repeat_it():
 
 
 def test_ac5_build_covered_cursor_and_grok_build(workspace):
-    """AC5. Build covered. The stage row is shared, and fast stays off."""
+    """AC5. The stage row is shared, and fast stays off."""
     for stage in ("5", "6", "7", "8"):
-        cursor = cursor_stage_launch(stage)
+        cursor = stage_host_launch(stage)
         build = stage_launch(stage)
         assert cursor["settings"] is build["settings"] or (
             cursor["settings"]["model"] == build["settings"]["model"]
@@ -339,4 +366,7 @@ def test_ac5_build_covered_cursor_and_grok_build(workspace):
         assert build["settings"]["model"] == "grok-4.7"
         assert cursor["settings"]["fast"] is False
         assert build["settings"]["fast"] is False
-        assert "fast" not in " ".join(cursor["command"]).casefold()
+        model = cursor["command"][cursor["command"].index("--model") + 1]
+        assert model == "grok-4.7"
+        assert "fast" not in model.casefold()
+        assert cursor["command"] == build["command"]

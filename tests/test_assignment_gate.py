@@ -15,7 +15,7 @@ def _plant_saved_draft(seq: str, look: str) -> None:
     import json
 
     from essay_writer.paths import work_dir
-    from essay_writer.stage_note import render_tracking
+    from essay_writer.stage_notes import render_tracking
     from essay_writer.stage_state import _note_path, load_pointer
 
     pointer = load_pointer(seq)
@@ -32,10 +32,10 @@ def _plant_saved_draft(seq: str, look: str) -> None:
 
 
 def _open(module: str = ESSAY) -> str:
-    essay_sequence_new(module, "draft")
-    opened = essay_sequence_new(module, "confirm")
+    essay_sequence_new(module, "preview")
+    opened = essay_sequence_new(module, "save")
     assert opened["ok"] is True
-    return opened["sequence_id"]
+    return opened["version_id"]
 
 
 def test_daily_use_does_not_block_and_does_not_invent_a_band(workspace):
@@ -46,13 +46,13 @@ def test_daily_use_does_not_block_and_does_not_invent_a_band(workspace):
     assert report["format"] is None
     assert report["question"] is None
     assert report["highest_band"] is None
-    drafted = essay_stage(seq, "1", "draft", "Pass.")
+    drafted = essay_stage(seq, "1", "preview", "Pass.")
     assert drafted["ok"] is True
-    assert essay_stage(seq, "1", "confirm", "", **picked(drafted))["stored"] is True
-    draft = essay_review(seq, "6", "PASS", "draft")
+    assert essay_stage(seq, "1", "save", "", **picked(drafted))["stored"] is True
+    draft = essay_review(seq, "6", "PASS", "preview")
     assert draft["ok"] is True
     _plant_saved_draft(seq, "The corridor stays open.")
-    assert essay_review(seq, "6", "PASS", "confirm")["stored"] is True
+    assert essay_review(seq, "6", "PASS", "save")["stored"] is True
     mechanical = essay_gates(seq, pack())
     assert mechanical["gates"][0]["name"] == "brief"
     assert mechanical["gates"][0]["passed"] is False
@@ -71,23 +71,23 @@ def test_brief_without_a_mark_scheme_asks_format_and_question(workspace):
     assert seen["mark_scheme"] is False
     assert seen["format"] == "report"
     assert seen["highest_band"] is None
-    empty = essay_stage(seq, "1", "draft", "")
+    empty = essay_stage(seq, "1", "preview", "")
     assert empty["ok"] is False, empty
     assert empty["refused"] == "guidance-only"
     assert "band" not in str(empty.get("reason", "")).casefold()
-    bare = essay_review(seq, "6", "PASS", "draft")
+    bare = essay_review(seq, "6", "PASS", "preview")
     assert bare["ok"] is False
     assert bare["refused"] == "review"
     assert "answers the assignment question" in bare["reason"]
     from essay_writer.specialists.grok_bot import basics_pass_lines
 
     note = "\n".join(basics_pass_lines(seq)) + "\nThe report answers the question."
-    drafted = essay_stage(seq, "1", "draft", note)
+    drafted = essay_stage(seq, "1", "preview", note)
     assert drafted["ok"] is True
-    assert essay_stage(seq, "1", "confirm", note, **picked(drafted))["stored"] is True
-    assert essay_review(seq, "6", "PASS", "draft", constitution=note)["ok"] is True
+    assert essay_stage(seq, "1", "save", note, **picked(drafted))["stored"] is True
+    assert essay_review(seq, "6", "PASS", "preview", constitution=note)["ok"] is True
     _plant_saved_draft(seq, note)
-    stored = essay_review(seq, "6", "PASS", "confirm", constitution=note)
+    stored = essay_review(seq, "6", "PASS", "save", constitution=note)
     assert stored["stored"] is True, stored
 
 
@@ -123,11 +123,11 @@ def test_mark_scheme_aims_at_the_highest_band_and_prevails(workspace):
     assert "High Distinction" in blocked["reason"]
     aimed = "This is a report. Should the council publish the recycling figure? High Distinction."
     assert assignment_gate(seq, aimed, seat="eqr")["ok"] is True
-    plain = essay_pack_validate(seq, pack("RPT6001AA"), "draft")
+    plain = essay_pack_validate(seq, pack("RPT6001AA"), "preview")
     assert plain["refused"] == "assignment-gate"
     body = pack("RPT6001AA")
     body["sections"][0]["body"] = aimed
-    checked = essay_pack_validate(seq, body, "draft")
+    checked = essay_pack_validate(seq, body, "preview")
     assert checked.get("refused") != "assignment-gate"
 
 
@@ -145,10 +145,10 @@ def test_mark_scheme_alone_does_not_invent_a_question(workspace):
     assert seen["highest_band"] == "Distinction"
     from essay_writer.specialists.grok_bot import basics_pass_lines
 
-    seeded = essay_stage(seq, "1", "draft", "Pass.")
+    seeded = essay_stage(seq, "1", "preview", "Pass.")
     assert seeded["ok"] is True
     assert seeded.get("basics_seeded") is True
     assert (
-        essay_stage(seq, "1", "draft", "\n".join(basics_pass_lines(seq)))["refused"]
+        essay_stage(seq, "1", "preview", "\n".join(basics_pass_lines(seq)))["refused"]
         == "guidance-only"
     )

@@ -24,19 +24,19 @@ from helpers import (
 )
 
 from essay_writer.health import essay_health
+from essay_writer.instructions import seat_reading
 from essay_writer.paths import work_dir
 from essay_writer.prompt_loader import text
 from essay_writer.research import essay_research_summary
-from essay_writer.seats import seat_reading
-from essay_writer.server import INSTRUCTIONS, house_instructions
-from essay_writer.shells import cursor_shell, front_office
+from essay_writer.server import HANDLERS, INSTRUCTIONS, house_instructions
+from essay_writer.shells import front_office
 from essay_writer.student_turns import FIRST_TURN_CARD
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import word_manifest, write_docx
 
 REPO = Path(__file__).resolve().parents[1]
 HANDBOOK = REPO / "docs" / "referencing-harvard.md"
-SEAT = REPO / "src" / "essay_writer" / "prompts" / "seats" / "write.md"
+SEAT = REPO / "src" / "essay_writer" / "prompts" / "writer" / "write.md"
 SECTION = "## Plymouth Cite Them Right"
 IS_ONE_STYLE = "Plymouth Cite Them Right **is** Harvard referencing."
 
@@ -95,9 +95,7 @@ def test_the_note_stays_internal_and_is_not_student_documentation(case_id: str) 
     assert case_id == "ctr-note-a4"
     note = _section(HANDBOOK.read_text(encoding="utf-8"))
     assert "The Word file does not print it" in note
-    glossary = (REPO / "docs" / "GLOSSARY.md").read_text(encoding="utf-8")
-    student_terms = glossary.split("## Student-facing terms", 1)[1]
-    assert "Cite Them Right" not in student_terms
+    assert not (REPO / "docs" / "GLOSSARY.md").exists()
     readme = (REPO / "README.md").read_text(encoding="utf-8")
     assert "Cite Them Right" not in readme
 
@@ -117,7 +115,7 @@ def _student_visible_strings() -> dict[str, str]:
         "stage7_line",
         "stage9_own_words",
     )
-    found = {name: text("front_office/chat.md", name) for name in names}
+    found = {name: text("chat/chat.md", name) for name in names}
     found["first_turn_card"] = FIRST_TURN_CARD
     found["health_first_turn_card"] = str(essay_health()["first_turn_card"])
     return found
@@ -144,18 +142,18 @@ def test_the_word_file_does_not_announce_the_method(case_id: str, workspace) -> 
     assert case_id == "ctr-note-b2"
     write_upload(workspace)
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "preview", [source()])
     stored = essay_research_summary(
         seq,
         TOPIC,
-        "confirm",
+        "save",
         [source()],
-        cardDigest=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert stored["stored"] is True
-    body = pack()
-    assert essay_pack_validate(seq, body, "draft").get("ok") is True
-    assert essay_pack_validate(seq, body, "confirm").get("stored") is True
+    body = pack(conclusion="open")
+    assert essay_pack_validate(seq, body, "preview").get("ok") is True
+    assert essay_pack_validate(seq, body, "save").get("stored") is True
     prepared, report = word_manifest(seq, with_word_references(body), product_log=False)
     target = work_dir(seq) / "output" / f"{seq}.docx"
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -171,13 +169,11 @@ def test_the_word_file_does_not_announce_the_method(case_id: str, workspace) -> 
 
 @pytest.mark.parametrize("case_id", [pytest.param("ctr-note-c1", id="ctr-note-c1")])
 def test_both_shells_read_the_same_internal_note(case_id: str) -> None:
-    """AC-ctr-4: Cursor and Grok Bot run one command, so both read this note."""
+    """AC-ctr-4: Grok Build and Grok Bot run one command, so both read this note."""
     assert case_id == "ctr-note-c1"
     grok = front_office()
-    cursor = cursor_shell()
-    assert grok["entry"] == cursor["entry"]
     assert grok["entry"]["command"] == "essay-writer"
-    assert grok["handlers"] is cursor["handlers"]
+    assert grok["handlers"] is HANDLERS
     assert IS_ONE_STYLE in grok["briefing"]
     assert IS_ONE_STYLE in house_instructions()
     assert SEAT.is_file()

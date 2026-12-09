@@ -1,0 +1,47 @@
+"""_strip_citations does not call the prose citation reader."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import essay_writer.textutil as textutil
+import essay_writer.validate as validate
+from essay_writer.validate import _strip_citations
+
+
+def test_strip_citations_does_not_call_citation_tokens_in_source():
+    tree = ast.parse(Path(validate.__file__).read_text(encoding="utf-8"))
+    strip_fn = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "_strip_citations"
+    )
+    called_names = [
+        node.func.id
+        for node in ast.walk(strip_fn)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    ]
+    assert "citation_tokens" not in called_names
+    for name in (
+        "cite_sightings",
+        "citation_records",
+        "citation_tokens",
+        "in_text_forms",
+        "token_allowed",
+        "without_narrative_citations",
+        "prepare_word_citations",
+        "_strip_counted_citations",
+    ):
+        assert not hasattr(textutil, name), name
+
+
+def test_strip_citations_removes_parentheses_and_markers_without_reading_prose():
+    assert not hasattr(textutil, "citation_tokens")
+
+    assert _strip_citations("See (Smith, 2020).") == "See  ."
+    assert (
+        _strip_citations("Smith (2020) says the corridor held.")
+        == "Smith   says the corridor held."
+    )
+    assert _strip_citations("See [@S3].") == "See      ."

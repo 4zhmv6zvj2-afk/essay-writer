@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-__version__ = "0.9.25"
+__version__ = "0.10.0"
 
 # A build writes this file next to the package modules, with the commit the
 # copy was built from. The environment value wins when a label is set for one run.

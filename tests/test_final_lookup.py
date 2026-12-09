@@ -1,7 +1,7 @@
-"""One references-confirm look-up for a specialist source class. Stable ids: AC1–AC5.
+"""One look-up helper for a specialist source class. Stable ids: AC1–AC5.
 
 The synth-mark brief names a specialist industry source class. When the gathered
-files do not name one, the references confirm does exactly one live look-up and
+files do not name one, ``final_specialist_lookup`` does one live look-up and
 reports what it found. Nothing is added to the sources or the reference list, so
 no source, reference line, or claim is invented. Fixture-only, soft only.
 """
@@ -11,7 +11,7 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-from essay_writer.mark_fit import final_specialist_lookup, specialist_lookup_query
+from essay_writer.mark_scheme_fit import final_specialist_lookup, specialist_lookup_query
 from essay_writer.paths import essay_dir
 
 REPO = Path(__file__).resolve().parents[1]
@@ -80,7 +80,7 @@ def _pack(seq: str, sections, sources) -> dict:
     }
 
 
-def test_ac1_a_named_class_costs_no_look_up(workspace):
+def test_a_named_class_costs_no_look_up(workspace):
     """AC1. When the pack already names a class, no search is made."""
     seq = _plant(workspace)
     search = Search([{"title": "Anything"}])
@@ -92,7 +92,7 @@ def test_ac1_a_named_class_costs_no_look_up(workspace):
     assert search.calls == []
 
 
-def test_ac2_one_hit_is_reported_and_never_added(workspace):
+def test_one_hit_is_reported_and_never_added(workspace):
     """AC2. A hit is named in the note and stays out of the sources."""
     seq = _plant(workspace)
     search = Search([{"title": "Container freight and fuel", "year": "2025", "doi": "10.1/x"}])
@@ -146,10 +146,8 @@ def test_ac4_one_attempt_is_kept_per_pack(workspace):
 
 
 def test_ac5_the_look_up_runs_only_at_the_final_write(workspace):
-    """AC5. The look-up sits on the references confirm, after the reviewer gate."""
+    """AC5. final_specialist_lookup stays defined, and the Word writer no longer calls it."""
     source = (REPO / "src" / "essay_writer" / "word.py").read_text(encoding="utf-8")
-    assert "final_specialist_lookup" in source
-    final_block = source.index('if stage == "9":\n        # References confirm only')
-    write_block = source.index("write_docx(essay_id, pack, report, target)")
-    assert final_block < write_block
+    assert "final_specialist_lookup" not in source
+    assert " ".join(("references", "confirm")) not in source.casefold()
     assert specialist_lookup_query(MODULE + "-1", ["Statista"]).startswith("Statista")

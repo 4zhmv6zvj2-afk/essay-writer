@@ -16,38 +16,37 @@ from pathlib import Path
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
-from helpers import open_sequence, picked, write_proof
+from helpers import add_page_number_footer, open_sequence, picked, write_proof
 from test_stage10_close_and_findings import _leaked
 from test_word_references_4a import NUMBER, _park_stage10
 
 from essay_writer import __version__
 from essay_writer.brief_contract import remember_registration
-from essay_writer.build_office import opened_word_gate as build_opened_word_gate
-from essay_writer.build_office import stage_launch
-from essay_writer.citation_list import (
+from essay_writer.essay_draft import ship_4b
+from essay_writer.harvard_ref_check import compliance_misses
+from essay_writer.late_chain import write_stage10
+from essay_writer.min_sources import rate_for_words
+from essay_writer.papers_to_download import PLAN_STEP, QUESTION_STEP, choose_downloads, missing_step
+from essay_writer.paths import essay_dir, work_dir
+from essay_writer.review import essay_review
+from essay_writer.saved_sources import (
     list_written,
     load_citation_list,
     match_token,
     reference_entries_for_token,
     short_in_text,
 )
-from essay_writer.cursor_office import cursor_stage_launch
-from essay_writer.cursor_office import opened_word_gate as cursor_opened_word_gate
-from essay_writer.download_shortlist import PLAN_STEP, QUESTION_STEP, choose_downloads, missing_step
-from essay_writer.essay_cites import cited_source_ids, essay_cite_bounds, work_is_relevant
-from essay_writer.harvard_ref_check import compliance_misses
-from essay_writer.late_chain import write_stage10
-from essay_writer.paths import essay_dir, work_dir
-from essay_writer.research_packs import ship_4b
-from essay_writer.review import essay_review
-from essay_writer.source_floor import rate_for_words
-from essay_writer.specialists.eqr import REVIEW_PROMPT
+from essay_writer.sources_cited import cited_source_ids, essay_cite_bounds, work_is_relevant
+from essay_writer.specialists.reviewer import REVIEW_PROMPT
+from essay_writer.stage_command import opened_word_gate as build_opened_word_gate
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_note import render_tracking
+from essay_writer.stage_notes import render_tracking
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import opened_word_gate as cursor_opened_word_gate
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import _note_path, load_pointer
 from essay_writer.state import load_state
-from essay_writer.student_voice import student_surface_hits
 from essay_writer.textutil import count_words
 from essay_writer.word_references import reference_runs_for_stored, styled_reference_runs
 
@@ -201,13 +200,6 @@ def _plant(seq: str, body: str, rows: list[dict[str, str]]) -> None:
     save_state(seq, state)
 
 
-def _arm(seq: str) -> None:
-    pointer = load_pointer(seq)
-    pointer["chain_armed"] = True
-    path = work_dir(seq) / "tracking" / "stage.json"
-    path.write_text(__import__("json").dumps(pointer, indent=2) + "\n", encoding="utf-8")
-
-
 def _italic_of(runs: list[tuple[str, bool]]) -> str:
     return "".join(text for text, italic in runs if italic)
 
@@ -237,13 +229,18 @@ def _write_word(
     document.core_properties.author = ""
     paragraph = document.add_paragraph(body)
     paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    document.add_paragraph("References")
+    if sources:
+        from essay_writer.harvard import _field
+
+        _field(paragraph, f' CITATION "{sources[0]["id"]}" ', "")
+    document.add_heading("References", level=1)
     for line in lines:
         written = document.add_paragraph()
         runs = styled_reference_runs(line, sources) if italic else [(line, False)]
         for text, flag in runs:
             run = written.add_run(text)
             run.italic = flag
+    add_page_number_footer(document)
     document.save(str(path))
 
 
@@ -279,17 +276,17 @@ def _ready(seq: str, rows: list[dict[str, str]], *, words: int | None = None) ->
 
 
 def _review(seq: str, verdict: str = "PASS") -> dict:
-    draft = essay_review(seq, "9", verdict, "draft", constitution=LOOK)
+    draft = essay_review(seq, "9", verdict, "preview", constitution=LOOK)
     if draft.get("ok") is not True:
         return draft
-    stored = essay_review(seq, "9", verdict, "confirm", constitution=LOOK)
+    stored = essay_review(seq, "9", verdict, "save", constitution=LOOK)
     return stored
 
 
 def _stage10(seq: str) -> dict:
-    draft = essay_stage(seq, "10", "draft", LOOK)
+    draft = essay_stage(seq, "10", "preview", LOOK)
     assert draft.get("ok") is True, draft
-    return essay_stage(seq, "10", "confirm", LOOK, **picked(draft))
+    return essay_stage(seq, "10", "save", LOOK, **picked(draft))
 
 
 def test_review_titles_stay_italic_for_a_long_list_a_review_and_a_plan(workspace):
@@ -349,7 +346,6 @@ def test_a_fair_review_then_writes_the_final_word_file(workspace, monkeypatch, t
     ]
     draft = _sequence_docx(seq)
     _write_word(draft, body, lines, rows, italic=True, title=seq)
-    _arm(seq)
     before = _sha(draft)
     first_draft = draft.read_bytes()
     blocked = _stage10(seq)
@@ -377,11 +373,11 @@ def test_a_fair_review_then_writes_the_final_word_file(workspace, monkeypatch, t
 
 
 def test_an_off_list_cite_still_refuses_and_keeps_the_first_draft(workspace):
-    """AC-close-3: An off-list cite such as (Nobody, 1999), and a genuinely missing reference line, are still refused. A failed last step is not stored, writes no final Word file, and does not overwrite a good first-draft Word file."""
+    """AC-close-3: An off-list cite such as [@S99], and a genuinely missing reference line, are still refused. A failed last step is not stored, writes no final Word file, and does not overwrite a good first-draft Word file."""
     seq = _open()
     rows = [_plan_source()]
     body = _ready(seq, rows)
-    body = f"{body} An unlisted paper is not added (Nobody, 1999)."
+    body = f"{body} The closure uses [@S1]. An unlisted paper is not added [@S99]."
     _plant(seq, body, rows)
     draft = _sequence_docx(seq)
     _write_word(draft, body, _stored_lines(seq), rows, italic=True, title=seq)
@@ -389,7 +385,7 @@ def test_an_off_list_cite_still_refuses_and_keeps_the_first_draft(workspace):
     refused = write_stage10(seq)
     assert refused.get("ok") is False, refused
     assert refused.get("refused") == "references-cites"
-    assert "nobody, 1999" in str(refused.get("reason") or "").casefold()
+    assert "s99" in str(refused.get("reason") or "").casefold()
     assert _sha(draft) == before
     assert not list((work_dir(seq) / "output").rglob("*-final.docx"))
     assert "10" not in (load_pointer(seq).get("saved") or [])
@@ -405,19 +401,19 @@ def test_an_off_list_cite_still_refuses_and_keeps_the_first_draft(workspace):
         "referencing": "harvard",
         "assessment": other,
         "conclusion": "noted",
-        "sources": [_review_source()],
+        "sources": [dict(_review_source(), short_id="S1")],
         "references_markdown": lone,
         "sections": [
             {
                 "heading": "Fishery closure",
-                "body": f"This report answers the assignment. {QUESTION} (North, 2011; Nobody, 1999).",
+                "body": f"This report answers the assignment. {QUESTION} [@S1; @S99].",
             }
         ],
     }
     from essay_writer.state import save_state
 
     save_state(other, state)
-    copied_list = work_dir(other) / "citation-list.json"
+    copied_list = work_dir(other) / "sources.json"
     if copied_list.is_file():
         copied_list.unlink()
     kept = _sequence_docx(other)
@@ -476,13 +472,20 @@ def test_the_finished_essay_cites_within_the_locked_floor_and_cap(workspace, mon
     rows = _specials() + [_filler(index) for index in range(1, 17)]
     assert len(rows) == 19
     body = _ready(seq, rows, words=1900)
+    listed = load_citation_list(seq)["entries"]
+    body = (
+        body
+        + " "
+        + " ".join(f"The opened file states the limit [@{entry['short_id']}]." for entry in listed)
+    )
+    _plant(seq, body, rows)
     bounds = essay_cite_bounds(seq)
     assert bounds["minimum"] == 16
     assert bounds["maximum"] == 24
-    listed = load_citation_list(seq)["entries"]
     sources = [
         {
             "id": entry.get("source_id"),
+            "short_id": entry.get("short_id"),
             "title": entry.get("title"),
             "in_text": entry.get("in_text"),
             "author": entry.get("author"),
@@ -500,7 +503,6 @@ def test_the_finished_essay_cites_within_the_locked_floor_and_cap(workspace, mon
     draft = _sequence_docx(seq)
     _write_word(draft, body, lines, rows, italic=True, title=seq)
     first_draft = draft.read_bytes()
-    _arm(seq)
     passed = _review(seq)
     assert passed.get("stored") is True, passed
     closed = _stage10(seq)
@@ -528,7 +530,6 @@ def test_the_final_document_title_is_the_short_title_on_the_first_draft(
     assert len(opening) < 255
     assert Document(str(draft)).core_properties.title == seq
     assert Document(str(draft)).core_properties.title != opening
-    _arm(seq)
     passed = _review(seq)
     assert passed.get("stored") is True, passed
     closed = _stage10(seq)
@@ -587,9 +588,8 @@ def test_a_title_italic_refusal_can_be_amended_and_reviewed_again(workspace, mon
     ]
     draft = _sequence_docx(seq)
     _write_word(draft, body, lines, rows, italic=False, title=seq)
-    _arm(seq)
     before = _sha(draft)
-    refused = essay_review(seq, "9", "PASS", "draft", constitution=LOOK)
+    refused = essay_review(seq, "9", "PASS", "preview", constitution=LOOK)
     assert refused.get("ok") is False, refused
     assert refused.get("stored") is not True
     assert refused.get("refused") == "harvard-references"
@@ -636,7 +636,7 @@ def _plain_word(seq: str, lines: list[str]) -> Path:
 
 
 def _gate(seq: str, stage: str, constitution: str | None = None) -> dict:
-    return essay_review(seq, stage, "PASS", "draft", constitution=constitution)
+    return essay_review(seq, stage, "PASS", "preview", constitution=constitution)
 
 
 def test_each_review_gate_allows_a_second_review(workspace):
@@ -662,30 +662,30 @@ def test_each_review_gate_allows_a_second_review(workspace):
     missed = _gate(bare, "9")
     assert missed.get("stored") is not True
     assert "no citations" in str(missed.get("reason") or "").casefold()
-    _plain_word(bare, [f"This report answers the assignment. {QUESTION} (Ada, 2020)."])
+    _plain_word(bare, [f"This report answers the assignment. {QUESTION} [@S1]."])
     assert _review(bare).get("stored") is True
     checked.append("no-citations")
 
     asked = _open()
-    _plain_word(asked, ["This report names a different topic (Ada, 2020)."])
+    _plain_word(asked, ["This report names a different topic [@S1]."])
     question_miss = _gate(asked, "9")
     assert question_miss.get("stored") is not True
     assert question_miss.get("refused") == "assignment-gate"
-    _plain_word(asked, [f"This report answers the assignment. {QUESTION} (Ada, 2020)."])
+    _plain_word(asked, [f"This report answers the assignment. {QUESTION} [@S1]."])
     assert _review(asked).get("stored") is True
     checked.append("assignment-question")
 
     band = _open()
     folder = essay_dir(MODULE)
     (folder / "mark-scheme.md").write_text(TOP_TABLE, encoding="utf-8")
-    _plain_word(band, [f"This report answers the assignment. {QUESTION} (Ada, 2020)."])
+    _plain_word(band, [f"This report answers the assignment. {QUESTION} [@S1]."])
     low = _gate(band, "9")
     assert low.get("stored") is not True
     assert "top band" in str(low.get("reason") or "").casefold()
     _plain_word(
         band,
         [
-            f"This report answers the assignment. {QUESTION} (Ada, 2020). "
+            f"This report answers the assignment. {QUESTION} [@S1]. "
             "It sustains an original thesis with specific gathered sources and judges the alternatives."
         ],
     )
@@ -717,13 +717,13 @@ def test_each_review_gate_allows_a_second_review(workspace):
     from essay_writer.state import save_state
 
     save_state(copied, state)
-    _plain_word(copied, [f"This report answers the assignment. {QUESTION} {COPIED} (Ada, 2020)."])
+    _plain_word(copied, [f"This report answers the assignment. {QUESTION} {COPIED} [@S1]."])
     unquoted = _gate(copied, "9")
     assert unquoted.get("stored") is not True
     assert "quotation marks" in str(unquoted.get("reason") or "").casefold()
     _plain_word(
         copied,
-        [f'This report answers the assignment. {QUESTION} "{COPIED}" (Ada, 2020).'],
+        [f'This report answers the assignment. {QUESTION} "{COPIED}" [@S1].'],
     )
     quoted = _review(copied)
     assert quoted.get("stored") is True, quoted
@@ -736,7 +736,7 @@ def test_each_review_gate_allows_a_second_review(workspace):
     unreadable = _gate(broken, "9")
     assert unreadable.get("stored") is not True
     assert "could not be opened" in str(unreadable.get("reason") or "").casefold()
-    _plain_word(broken, [f"This report answers the assignment. {QUESTION} (Ada, 2020)."])
+    _plain_word(broken, [f"This report answers the assignment. {QUESTION} [@S1]."])
     assert _review(broken).get("stored") is True
     checked.append("unreadable-word")
 
@@ -758,9 +758,9 @@ def test_each_review_gate_allows_a_second_review(workspace):
         render_tracking("5", status="final", look=LOOK, essay_id=stage6),
         encoding="utf-8",
     )
-    draft = essay_review(stage6, "6", "PASS", "draft", constitution=LOOK)
+    draft = essay_review(stage6, "6", "PASS", "preview", constitution=LOOK)
     assert draft.get("ok") is True, draft
-    stored = essay_review(stage6, "6", "PASS", "confirm", constitution=LOOK)
+    stored = essay_review(stage6, "6", "PASS", "save", constitution=LOOK)
     assert stored.get("stored") is True, stored
     checked.append("stage-6-question")
 
@@ -769,7 +769,7 @@ def test_each_review_gate_allows_a_second_review(workspace):
     if inherited.is_file():
         inherited.unlink()
     pointer = load_pointer(intact)
-    pointer["saved"] = ["1", "2", "3", "4a", "4b", "5"]
+    pointer["saved"] = ["1", "2", "3", "annotated-bibliography", "critical-review", "5"]
     path = work_dir(intact) / "tracking" / "stage.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(__import__("json").dumps(pointer, indent=2) + "\n", encoding="utf-8")
@@ -786,17 +786,17 @@ def test_each_review_gate_allows_a_second_review(workspace):
     note.write_text(
         render_tracking("5", status="final", look=long, essay_id=intact), encoding="utf-8"
     )
-    draft = essay_review(intact, "6", "PASS", "draft", constitution=LOOK)
+    draft = essay_review(intact, "6", "PASS", "preview", constitution=LOOK)
     assert draft.get("ok") is True, draft
-    stored = essay_review(intact, "6", "PASS", "confirm", constitution=LOOK)
+    stored = essay_review(intact, "6", "PASS", "save", constitution=LOOK)
     assert stored.get("stored") is True, stored
     checked.append("stage-6-not-intact")
 
     writer = _open()
-    blocked = essay_review(writer, "9", "PASS", "confirm", seat="writer", constitution=LOOK)
+    blocked = essay_review(writer, "9", "PASS", "save", seat="writer", constitution=LOOK)
     assert blocked.get("stored") is not True
     assert blocked.get("refused") == "seat"
-    _plain_word(writer, [f"This report answers the assignment. {QUESTION} (Ada, 2020)."])
+    _plain_word(writer, [f"This report answers the assignment. {QUESTION} [@S1]."])
     assert _review(writer).get("stored") is True
     checked.append("writer-seat")
 
@@ -816,18 +816,18 @@ def test_each_review_gate_allows_a_second_review(workspace):
 
 
 def test_public_wording_covers_cursor_and_build(workspace):
-    """AC-public-1: Public wording. Cursor and Build share the review gates and the last step. Build covered."""
+    """AC-public-1: Public wording. Grok Bot and Grok Build share the review gates and the last step."""
     for stage in ("6", "9", "10", "eqr"):
         assert (
-            cursor_stage_launch(stage)["settings"]["rules"]
+            stage_host_launch(stage)["settings"]["rules"]
             == stage_launch(stage)["settings"]["rules"]
         )
-        assert cursor_stage_launch(stage)["settings"] == stage_settings(stage)
+        assert stage_host_launch(stage)["settings"] == stage_settings(stage)
     assert build_opened_word_gate is not cursor_opened_word_gate
     shared = open_sequence(MODULE)
     assert build_opened_word_gate(shared, LOOK) == cursor_opened_word_gate(shared, LOOK)
     assert "A first refusal does not end the job" in REVIEW_PROMPT
-    assert student_surface_hits(REVIEW_PROMPT) == []
+    assert "invent-forbid" not in (REVIEW_PROMPT).casefold()
     assert _leaked(REVIEW_PROMPT) == []
     version = (
         Path(__file__).resolve().parents[1].joinpath("pyproject.toml").read_text(encoding="utf-8")

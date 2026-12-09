@@ -1,4 +1,4 @@
-"""Grok Bot. Helpful friend.
+"""Essay Bot. Helpful friend.
 
 One student-facing personality, whichever stage is calling. The confirm
 ledger stays in essay_writer.confirm. confirm_gate runs before a stage save.
@@ -17,7 +17,7 @@ from typing import Any, NamedTuple
 
 from essay_writer import assignment_gate as essay_assignment_gate
 from essay_writer.assignment_gate import assignment_gate, mark_scheme_text
-from essay_writer.confirm import DRAFT, refuse
+from essay_writer.confirm import PREVIEW, refuse
 from essay_writer.durable import replace_text
 from essay_writer.paths import workspace_root
 from essay_writer.prompt_loader import text
@@ -28,12 +28,12 @@ from essay_writer.student_voice import say, speak
 LANGUAGE = (
     "Default to English in student chat. Match the language of the student's current "
     "message: reply in the same language family they used. Word files, stages, "
-    "helpers, Harvard Referencing, invent-forbid, and door/tool names stay English "
+    "helpers, Harvard Referencing, not-in-sources, and tool names stay English "
     "unless the brief requires otherwise. Do not translate authors, journals, paper "
     "titles, DOIs/URLs, Harvard cites, module ids, tool names, or file names."
 )
 
-CHECKLIST_WALK = text("front_office/chat.md", "checklist_walk")
+CHECKLIST_WALK = text("chat/chat.md", "checklist_walk")
 
 # Delete uses the same Confirm card as a stage save. A typed yes still does not remove.
 
@@ -41,19 +41,19 @@ _FILE_ONLY = frozenset({"annotation.docx", "download-list.docx", "papers.zip"})
 CRITICAL_REVIEWS_ZIP = "critical-reviews.zip"
 
 
-CARD_CONFIRM = "confirm"
+CARD_CONFIRM = "save"
 CARD_NOT_YET = "not_yet"
 _TYPED_SAVE = frozenset({"confirm", "yes", "ok"})
 
 _PRESS_CONFIRM = re.compile(
-    r"^press confirm(?: for stage (?P<stage>[0-9]+[a-z]?|n))?$",
+    r"^press confirm(?: for stage (?P<stage>[0-9]+[a-z]?|annotated[- ]bibliography|critical[- ]review|n))?$",
     re.IGNORECASE,
 )
 
 
 def confirm_reply_fields(digest: str) -> dict[str, str]:
-    """The confirm call copies these. They are the waiting draft, not a new digest."""
-    return {"cardAction": CARD_CONFIRM, "cardDigest": digest}
+    """The save call copies these. They are the waiting draft, not a new digest."""
+    return {"cardAction": CARD_CONFIRM, "previewFingerprint": digest}
 
 
 def confirm_card(
@@ -68,7 +68,7 @@ def confirm_card(
     return {
         "deliver": "chat",
         "kind": "confirm",
-        "name": f"Stage {stage} — {stage_title}",
+        "name": stage_title,
         "essay_id": essay_id,
         "stage": stage,
         "digest": digest,
@@ -100,6 +100,9 @@ def press_confirm_stage(value: str | None) -> str | None:
     named = match.group("stage")
     if named is None or named.casefold() == "n":
         return ""
+    lowered = named.casefold().replace(" ", "-")
+    if lowered in {"annotated-bibliography", "critical-review"}:
+        return lowered
     if named[-1].isalpha():
         return named[:-1] + named[-1].casefold()
     return named
@@ -133,10 +136,10 @@ def delete_confirm_card(
     digest: str,
     summary: str,
     *,
-    sequence: str | None = None,
+    version: str | None = None,
 ) -> dict[str, object]:
     """Delete look, then the same Confirm / Not yet card. A typed yes does not remove."""
-    label = sequence or module
+    label = version or module
     return {
         "deliver": "chat",
         "kind": "confirm",
@@ -154,16 +157,14 @@ def delete_confirm_card(
 
 def card_next(stage: str, title: str) -> str:
     """One next step: the Confirm card, or Not yet. A typed reply does not save."""
-    return (
-        f"Open the Confirm card to save Stage {stage} — {title}, "
-        "or choose Not yet to keep working in this chat."
-    )
+    del stage
+    return f"Open the Confirm card to save {title}, or choose Not yet to keep working in this chat."
 
 
 # One sentence after the stage 9 save. Citations and the brief's person stay.
-STAGE9_OWN_WORDS = text("front_office/chat.md", "stage9_own_words")
+STAGE9_OWN_WORDS = text("chat/chat.md", "stage9_own_words")
 # The one save that happens by itself. Said when stage 5 opens. No Confirm card.
-STAGE5_SAVE_LINE = text("front_office/chat.md", "stage5_save_line")
+STAGE5_SAVE_LINE = text("chat/chat.md", "stage5_save_line")
 
 
 def saved_next(stage: str, title: str) -> str:
@@ -174,7 +175,7 @@ def saved_next(stage: str, title: str) -> str:
     written, then shown. After stage 9, the student next line names the
     own-words rewrite.
     """
-    lead = f"Start Stage {stage} — {title} in this chat."
+    lead = f"Start {title} in this chat."
     if stage == "10":
         return f"{STAGE9_OWN_WORDS} {lead}"
     if stage == "5":
@@ -184,14 +185,15 @@ def saved_next(stage: str, title: str) -> str:
 
 def missing_confirm_next(stage: str, title: str) -> str:
     """A refused Confirm still names the card. The turn does not end with no ask."""
+    del stage
     return (
-        f"Open the Confirm card for Stage {stage} — {title} in this chat. "
+        f"Open the Confirm card for {title} in this chat. "
         "If you cannot use the card, type yes to save that step."
     )
 
 
 def revisit_plan_next(title: str) -> str:
-    return f"Open Stage 3 — {title} in this chat, then start the first draft."
+    return f"Open {title} in this chat, then start the first draft."
 
 
 def stage7_lead(questions: list[str], title: str) -> str:
@@ -205,7 +207,7 @@ def stage7_lead(questions: list[str], title: str) -> str:
         f"{STAGE7_LINE} "
         "Please answer these questions in this chat. "
         f"{numbered} "
-        f"Then open the Confirm card to save Stage 7 — {title}, "
+        f"Then open the Confirm card to save {title}, "
         "or choose Not yet to keep working."
     )
 
@@ -214,8 +216,8 @@ def wait_next() -> str:
     return "Wait while this step finishes in this chat."
 
 
-# First time the writer path needs EQR before Word. Spoken once per workspace.
-EQR_FIRST_RUN_SPEECH = text("front_office/chat.md", "eqr_first_run_speech")
+# First time the writer path needs independent review before Word. Spoken once per workspace.
+EQR_FIRST_RUN_SPEECH = text("chat/chat.md", "eqr_first_run_speech")
 
 
 def _eqr_first_run_marker_path() -> Path | None:
@@ -256,7 +258,7 @@ def _take_eqr_first_run_intro() -> str | None:
 
 
 def attach_eqr_first_run_speech(body: dict[str, object]) -> dict[str, object]:
-    """Mark the one-time EQR path line on the writer Word door. Cursor and Build share this."""
+    """Mark the one-time independent review path line on the writer Word door. Grok Bot and Grok Build share this."""
     stage = body.get("stage")
     if stage not in {"6", "9"} or body.get("eqr") == "PASS":
         return body
@@ -312,19 +314,16 @@ def confirm_line(stage: str, genre: str | None, *, revisit: bool = False) -> str
 
     if revisit and stage == "2":
         return (
-            "Confirm to save this lock, then save the plan "
-            f"(**Stage 3 — {stage_title('3', genre)}**) before the first draft."
+            "Confirm to save this kept decision, then save the plan "
+            f"(**{stage_title('3', genre)}**) before the first draft."
         )
     if revisit and stage == "3":
-        return f"Confirm to save the plan, then go to **Stage 5 — {stage_title('5', genre)}**."
+        return f"Confirm to save the plan, then go to **{stage_title('5', genre)}**."
     item = stage_settings(stage, genre)
     following = item["next_stage"]
     if following:
-        return (
-            f"Confirm to save the final look and go to **Stage {following} — "
-            f"{item['next_stage_title']}**."
-        )
-    return "Confirm to save the final look. The tool does not submit."
+        return f"Confirm to save your sentence for this stage and go to **{item['next_stage_title']}**."
+    return "Confirm to save your sentence for this stage. The tool does not submit."
 
 
 class BasicsOpening(NamedTuple):
@@ -507,12 +506,12 @@ def maybe_seed_basics_on_draft(
     if stage == "5":
         return text, False, None
     opening = read_basics_opening(essay_id)
-    if minting or confirm_phase != DRAFT or not opening.active:
+    if minting or confirm_phase != PREVIEW or not opening.active:
         return text, False, opening
     lines = opening.lines
     if basics_pass_opens(text, lines) or basics_pass_replaced_wrong(text, lines):
         return text, False, opening
-    from essay_writer.fo_chat_locks import seed_inherited_look
+    from essay_writer.chat_rules import seed_inherited_look
 
     seeded = seed_basics_look(essay_id, seed_inherited_look(essay_id, stage, text), lines)
     return seeded, seeded != text, opening
@@ -524,7 +523,7 @@ def delivery_file_only(text: str) -> bool:
 
 
 def critical_reviews_delivery_next(next_line: str) -> str:
-    """Name the 4b zip in chat, then the following stage ask."""
+    """Name the critical review zip in chat, then the following stage ask."""
     lead = f"{CRITICAL_REVIEWS_ZIP} is attached in this chat."
     if not isinstance(next_line, str) or not next_line.strip():
         return lead
@@ -566,14 +565,14 @@ def basics_pass_block(essay_id: str, text: str) -> dict[str, object] | None:
         return None
     if basics_pass_replaced_wrong(text, lines):
         reason = (
-            "Before the save, the chat opens with the short Basics pass. "
+            "Before the save, the chat opens with the short opening summary. "
             "The first three lines are what the mark scheme scores, "
             "the format the brief names, and the assignment question in the student's words. "
             "Those three lines must match the brief on this module."
         )
     else:
         reason = (
-            "Before the save, the chat opens with the short Basics pass. "
+            "Before the save, the chat opens with the short opening summary. "
             "The first three lines are what the mark scheme scores, "
             "the format the brief names, and the assignment question in the student's words. "
             "Delivering annotation.docx alone is not this pass."
@@ -595,7 +594,7 @@ def attach_basics_pass(essay_id: str) -> list[str] | None:
 
 
 def confirm_gate(essay_id: str, look: str) -> dict[str, object] | None:
-    """Refuse Confirm while the constitution is on and the note misses it."""
+    """Refuse Confirm while the assignment requirements check is on and the note misses it."""
 
     report = assignment_gate(essay_id, look, seat="grok_bot")
     if report.get("ok") is True:
@@ -636,7 +635,7 @@ _HEADING_SKIP = frozenset(
         "essay.project.archive",
         "essay.project.unarchive",
         "essay.project.delete",
-        "essay.unassigned.collect",
+        "essay.files.sort",
         "essay.intake",
     }
 )
@@ -666,9 +665,9 @@ def standing_heading_label(value: object, module: str | None = None) -> str | No
 
 
 def _heading_phase(arguments: dict[str, object], body: dict[str, object]) -> str:
-    phase = arguments.get("confirmPhase")
+    phase = arguments.get("step")
     if not isinstance(phase, str) or not phase.strip():
-        phase = body.get("confirmPhase")
+        phase = body.get("step")
     if not isinstance(phase, str):
         return ""
     return phase.strip()
@@ -686,8 +685,8 @@ def _active_sequence_label(arguments: dict[str, object], body: dict[str, object]
     module = _heading_module(arguments, body)
     candidates: list[object] = [
         arguments.get("essay_id"),
-        arguments.get("sequence"),
-        body.get("sequence_id"),
+        arguments.get("version"),
+        body.get("version_id"),
         body.get("essay_id"),
     ]
     card = body.get("card")
@@ -719,15 +718,15 @@ def attach_standing_heading(
         return body
     phase = _heading_phase(arguments, body)
     stored = body.get("stored") is True
-    if tool == "essay.sequence.new" and not (phase == "confirm" and stored):
+    if tool == "essay.version.new" and not (phase == "save" and stored):
         return body
     label = _active_sequence_label(arguments, body)
     if label is None:
         return body
     key = _heading_workspace_key()
     previous = _LAST_STANDING_HEADING.get(key)
-    opened = tool == "essay.sequence.new" and phase == "confirm" and stored
-    after_confirm = tool == "essay.stage" and phase == "confirm" and stored
+    opened = tool == "essay.version.new" and phase == "save" and stored
+    after_confirm = tool == "essay.stage" and phase == "save" and stored
     if opened or after_confirm or previous != label:
         body["heading"] = label
         _LAST_STANDING_HEADING[key] = label
@@ -736,7 +735,7 @@ def attach_standing_heading(
 
 def front_office_stage9(essay_id: str) -> dict[str, object]:
     """Thin stop before the final Word. Read the submit-file pass. Do not mark again."""
-    from essay_writer.specialists.eqr import submit_pass_unlocked
+    from essay_writer.specialists.reviewer import submit_pass_unlocked
 
     report = submit_pass_unlocked(essay_id)
     unlocked = report.get("unlocked") is True

@@ -12,15 +12,15 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 
 from essay_writer import __version__
-from essay_writer import setup as essay_setup_mod
+from essay_writer.copy import essay_shelf_get, essay_shelf_put
 from essay_writer.debug_log import essay_debug_export, essay_debug_wipe, support_bundle, traced
-from essay_writer.doors import DOORS
-from essay_writer.free_alt import essay_download_leftovers
+from essay_writer.files import essay_originals
+from essay_writer.free_copies import essay_download_leftovers
 from essay_writer.gates import essay_gates
 from essay_writer.health import essay_health
+from essay_writer.instructions import seat_reading
 from essay_writer.intake import essay_intake, essay_unassigned_collect
 from essay_writer.operator_event import debug_tail
-from essay_writer.originals import essay_originals
 from essay_writer.pack_backup import essay_pack_restore
 from essay_writer.projects import (
     essay_project_archive,
@@ -32,15 +32,13 @@ from essay_writer.projects import (
 from essay_writer.prompt_loader import render_tokens, text
 from essay_writer.review import REVIEW_INSTRUCTIONS
 from essay_writer.revise import essay_revise
-from essay_writer.seats import seat_reading
-from essay_writer.setup import essay_setup, mid_office, setup_prompt
-from essay_writer.shelf import essay_shelf_get, essay_shelf_put
-from essay_writer.specialists.eqr import essay_review
+from essay_writer.setup import essay_setup, setup_prompt
 from essay_writer.specialists.researcher import (
     essay_dig,
     essay_research_full,
     essay_research_summary,
 )
+from essay_writer.specialists.reviewer import essay_review
 from essay_writer.specialists.writer import essay_pack_render_word
 from essay_writer.stage_llm import (
     eqr_llm_note,
@@ -50,9 +48,10 @@ from essay_writer.stage_llm import (
     stage_settings,
 )
 from essay_writer.stage_run import essay_stage
+from essay_writer.tools import DOORS
 from essay_writer.validate import essay_pack_validate
 
-INSTRUCTIONS = render_tokens(text("front_office/briefing.md", "server"))
+INSTRUCTIONS = render_tokens(text("chat/briefing.md", "server"))
 INSTRUCTIONS = (
     INSTRUCTIONS.strip()
     + "\n\n"
@@ -65,40 +64,30 @@ INSTRUCTIONS = (
     + seat_reading("write")
 )
 
-# These sentences name the file-work host that is actually in use.
-# Other "Grok Build" lines name the alternate product or the setup argument.
-# A blanket replace would tell a Cursor briefing to pass mid_office_shell for
-# Cursor, and would call Cursor the alternate host.
-_ACTIVE_HOST_LINES = (
-    "Grok Build does the file work and does not own the chat.",
-    "Grok Build writes these files for either file-work host",
-    "Grok Build does not own this chat.",
-)
-
 HANDLERS = {
     "essay.debug.wipe": essay_debug_wipe,
     "essay.debug.export": essay_debug_export,
     "essay.health": essay_health,
-    "essay.originals": essay_originals,
+    "essay.files": essay_originals,
     "essay.research.summary": essay_research_summary,
     "essay.research.full": essay_research_full,
-    "essay.pack.validate": essay_pack_validate,
-    "essay.pack.restore": essay_pack_restore,
-    "essay.pack.render_word": essay_pack_render_word,
+    "essay.draft.validate": essay_pack_validate,
+    "essay.draft.restore": essay_pack_restore,
+    "essay.draft.render_word": essay_pack_render_word,
     "essay.revise": essay_revise,
     "essay.stage": essay_stage,
-    "essay.shelf.put": essay_shelf_put,
-    "essay.shelf.get": essay_shelf_get,
+    "essay.copy.save": essay_shelf_put,
+    "essay.copy.open": essay_shelf_get,
     "essay.setup": essay_setup,
     "essay.projects": essay_projects,
     "essay.project.archive": essay_project_archive,
     "essay.project.unarchive": essay_project_unarchive,
     "essay.project.delete": essay_project_delete,
-    "essay.sequence.new": essay_sequence_new,
-    "essay.unassigned.collect": essay_unassigned_collect,
+    "essay.version.new": essay_sequence_new,
+    "essay.files.sort": essay_unassigned_collect,
     "essay.intake": essay_intake,
-    "essay.dig": essay_dig,
-    "essay.download.leftovers": essay_download_leftovers,
+    "essay.search": essay_dig,
+    "essay.download.remaining": essay_download_leftovers,
     "essay.gates": essay_gates,
 }
 
@@ -109,7 +98,7 @@ REVIEW_HANDLERS = {
 
 def intake_with_image(
     name: str,
-    confirmPhase: str | None = None,
+    step: str | None = None,
     module: str | None = None,
     create: bool = False,
     rollForward: bool = False,
@@ -118,7 +107,7 @@ def intake_with_image(
     """essay.intake, plus the photo itself so the model can see the words."""
     from mcp.server.mcpserver.utilities.types import Image
 
-    body = essay_intake(name, confirmPhase, module, create, rollForward, reading)
+    body = essay_intake(name, step, module, create, rollForward, reading)
     shown = body.get("show_image") if isinstance(body, dict) else None
     if not isinstance(shown, str) or not shown:
         return body
@@ -153,17 +142,13 @@ def _mount(
 
 
 def house_instructions(text: str | None = None) -> str:
-    """Operator briefing. The mid-office name follows the persisted shell.
+    """Operator briefing. File work is Grok Build.
 
     Writer and reviewer both take this path. Student copy does not.
     """
     source = INSTRUCTIONS if text is None else text
-    office = mid_office()
-    if office != "Grok Build":
-        for line in _ACTIVE_HOST_LINES:
-            source = source.replace(line, line.replace("Grok Build", office))
     if text is None:
-        source = f"{source}\n\n{setup_prompt(essay_setup_mod.persisted_shell())}"
+        source = f"{source}\n\n{setup_prompt()}"
     elif text == REVIEW_INSTRUCTIONS:
         source = f"{source}\n\n{eqr_llm_note()}"
     return source
@@ -259,7 +244,7 @@ def build_review_server() -> MCPServer:
         description=(
             "Essay: essay.review (Confirm two-step, reviewer seat only). "
             "Records EQR PASS or FAIL for stage 6 or stage 9. "
-            "The writer seat is refused. This door does not draft the essay. "
+            "The writer seat is refused. This tool does not draft the essay. "
             "When the finished Word file is already saved, the review opens that file "
             "and the Documents copy when one exists. "
             "The findings note is the place the tool returns, in the project folder, "
@@ -281,9 +266,9 @@ _FIRST_RUN_FLAGS = frozenset(
         "--remember-mac-dir",
         "--upload",
         "--dest",
-        "--install-cursor",
-        "--no-install-cursor",
-        "--cursor-sha256",
+        "--install-grok",
+        "--no-install-grok",
+        "--grok-sha256",
         "--upload-sha256",
     }
 )
@@ -312,10 +297,17 @@ def main(argv: list[str] | None = None) -> None:
         if payload.get("ok") is not True:
             raise SystemExit(1)
         return
-    if args in (["--update"], ["--update", "--force"]):
+    if (
+        args[:1] == ["--update"]
+        and set(args[1:]) <= {"--force", "--verify-signature"}
+        and len(args[1:]) == len(set(args[1:]))
+    ):
         from essay_writer.update import apply_update
 
-        payload = apply_update(force=args[-1] == "--force")
+        payload = apply_update(
+            force="--force" in args[1:],
+            verify_signature="--verify-signature" in args[1:],
+        )
         json.dump(payload, sys.stdout, indent=2)
         sys.stdout.write("\n")
         if payload.get("ok") is not True:
@@ -352,7 +344,7 @@ def main(argv: list[str] | None = None) -> None:
     if args[:1] == ["--stage-launch"]:
         if len(args) != 2:
             raise SystemExit("usage: essay-writer --stage-launch STAGE")
-        from essay_writer.build_office import stage_launch
+        from essay_writer.stage_command import stage_launch
 
         try:
             payload = stage_launch(args[1])
@@ -361,22 +353,10 @@ def main(argv: list[str] | None = None) -> None:
         json.dump(payload, sys.stdout, indent=2)
         sys.stdout.write("\n")
         return
-    if args[:1] == ["--cursor-stage-launch"]:
-        if len(args) != 2:
-            raise SystemExit("usage: essay-writer --cursor-stage-launch STAGE")
-        from essay_writer.cursor_office import cursor_stage_launch
-
-        try:
-            payload = cursor_stage_launch(args[1])
-        except KeyError:
-            raise SystemExit(f"unknown stage {args[1]}") from None
-        json.dump(payload, sys.stdout, indent=2)
-        sys.stdout.write("\n")
-        return
     if args[:1] == ["--read-photo"]:
         if len(args) != 2:
             raise SystemExit("usage: essay-writer --read-photo PATH")
-        from essay_writer.build_office import photo_vision
+        from essay_writer.stage_command import photo_vision
 
         payload = photo_vision(Path(args[1]))
         json.dump(payload, sys.stdout, indent=2)
@@ -386,13 +366,12 @@ def main(argv: list[str] | None = None) -> None:
         return
     if args:
         raise SystemExit(
-            "usage: essay-writer [--health | --check-update | --update [--force] | "
+            "usage: essay-writer [--health | --check-update | --update [--force] [--verify-signature] | "
             "--debug-export | --debug-tail [SEQUENCE] | --support-bundle | "
             "--reviewer | --stage-launch STAGE | "
-            "--cursor-stage-launch STAGE | "
             "--read-photo PATH | --install-upload ZIP [--upload-sha256 SHA256] [--no-reviewer] "
-            "[--install-cursor] [--cursor-sha256 SHA256] | "
-            "--attach-mcp [--no-reviewer] [--install-cursor] [--cursor-sha256 SHA256] | "
+            "[--install-grok] [--grok-sha256 SHA256] | "
+            "--attach-mcp [--no-reviewer] [--install-grok] [--grok-sha256 SHA256] | "
             "--copy-to-mac PATH | --remember-mac-dir FOLDER]"
         )
     build_server().run(transport="stdio")
@@ -403,7 +382,7 @@ def tool_names() -> list[str]:
 
 
 def call_local(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    """In-process call. Grok Bot and Cursor use this same handler map."""
+    """In-process call. Essay Bot and Grok Build use this same handler map."""
     from essay_writer.shells import front_office_call
 
     return front_office_call(name, arguments)

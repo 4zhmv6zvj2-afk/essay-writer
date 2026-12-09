@@ -8,19 +8,19 @@ import pytest
 from helpers import ESSAY, open_sequence, picked, plant_gathered_source
 
 from essay_writer.build_status import reset_status, start_sentence
-from essay_writer.cursor_office import start_stage_mid
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.grok_bot import card_next
 from essay_writer.stage_run import essay_stage
+from essay_writer.stage_start import start_stage_mid
 from essay_writer.student_progress import (
     may_speak_confirm,
     shape_student_reply,
     upload_reconcile_next,
 )
 
-STAGE_CONFIRM_EACH = prompt_text("front_office/confirm.md", "stage_confirm_each")
+STAGE_CONFIRM_EACH = prompt_text("chat/confirm.md", "stage_confirm_each")
 
 _CONFIRM = re.compile(r"\bconfirm\b|confirm card|button above", re.IGNORECASE)
 _PHANTOM = re.compile(r"don't click|do not click", re.IGNORECASE)
@@ -38,7 +38,7 @@ def _clear_status():
     reset_status()
 
 
-def test_ac1_upload_success_names_the_file_without_confirm(workspace, monkeypatch):
+def test_upload_success_names_the_file_without_confirm(workspace, monkeypatch):
     """AC1. After upload-success, spoken next does not point at Confirm."""
     seq = open_sequence()
     check = {"matched": [{"name": "fresh.pdf", "where": "disk"}]}
@@ -49,7 +49,7 @@ def test_ac1_upload_success_names_the_file_without_confirm(workspace, monkeypatc
 
     digest = "a" * 64
     monkeypatch.setattr(
-        "essay_writer.research_packs.reconcile_before_4b",
+        "essay_writer.essay_draft.reconcile_before_4b",
         lambda essay_id, documents=None: check,
     )
     for stage, look in (
@@ -57,15 +57,22 @@ def test_ac1_upload_success_names_the_file_without_confirm(workspace, monkeypatc
         ("2", "Purpose and scope are locked."),
         ("3", "The plan holds the central theme."),
     ):
-        draft = essay_stage(seq, stage, "draft", look)
-        essay_stage(seq, stage, "confirm", look, **picked(draft))
+        draft = essay_stage(seq, stage, "preview", look)
+        essay_stage(seq, stage, "save", look, **picked(draft))
     plant_gathered_source(seq)
-    drafted_4a = essay_stage(seq, "4a", "draft", "One source is gathered.")
-    essay_stage(seq, "4a", "confirm", "One source is gathered.", **picked(drafted_4a))
+    drafted_4a = essay_stage(seq, "annotated-bibliography", "preview", "One source is gathered.")
+    essay_stage(
+        seq, "annotated-bibliography", "save", "One source is gathered.", **picked(drafted_4a)
+    )
 
     spoken = front_office_call(
         "essay.stage",
-        {"essay_id": seq, "stage": "4b", "confirmPhase": "draft", "look": "Continue the read."},
+        {
+            "essay_id": seq,
+            "stage": "critical-review",
+            "step": "preview",
+            "look": "Continue the read.",
+        },
     )
     assert spoken["ok"] is True
     assert "fresh.pdf" in spoken["next"]
@@ -73,10 +80,10 @@ def test_ac1_upload_success_names_the_file_without_confirm(workspace, monkeypatc
     _assert_no_confirm_speech(" ".join(spoken.get("status") or []))
     shaped = shape_student_reply(
         {
-            "stage": "4b",
+            "stage": "critical-review",
             "download_check": check,
             "card": {"kind": "confirm", "digest": digest},
-            "cardDigest": digest,
+            "previewFingerprint": digest,
         },
         tool="essay.stage",
         mid_started=False,
@@ -86,14 +93,14 @@ def test_ac1_upload_success_names_the_file_without_confirm(workspace, monkeypatc
     _assert_no_confirm_speech(" ".join(shaped.get("status") or []))
 
 
-def test_ac2_mid_run_4b_start_is_notes_not_gathering(workspace, monkeypatch):
+def test_mid_run_4b_start_is_notes_not_gathering(workspace, monkeypatch):
     """AC2. While stage 4b work runs, the wait is stage 4b, not 4a gathering."""
     seq = open_sequence()
     monkeypatch.setattr(
-        "essay_writer.cursor_office.spawn_agent",
+        "essay_writer.stage_command.spawn_grok",
         lambda argv: {"started": True, "reason": "", "pid": 99, "command": list(argv)},
     )
-    started = start_stage_mid(seq, "4b")
+    started = start_stage_mid(seq, "critical-review")
     assert started["started"] is True
     line = started["status"][0]
     assert "notes" in line.casefold()
@@ -108,13 +115,13 @@ def test_ac3_mid_run_without_card_does_not_phantom_confirm(workspace, monkeypatc
     open_sequence()
     body = {
         "ok": True,
-        "stage": "4b",
+        "stage": "critical-review",
         "stage_title": "Critical review",
         "mid_started": True,
     }
     briefing = (
-        "Do not show the Stage 4b Confirm card yet. "
-        "Don't click the Stage 4b Confirm card until the notes are ready."
+        "Do not show the Stage critical review Confirm card yet. "
+        "Don't click the Stage critical review Confirm card until the notes are ready."
     )
     shaped = shape_student_reply(
         body,
@@ -124,7 +131,7 @@ def test_ac3_mid_run_without_card_does_not_phantom_confirm(workspace, monkeypatc
     )
     joined = " ".join(shaped.get("status") or []) + " " + str(shaped.get("next") or "")
     _assert_no_confirm_speech(joined)
-    assert "4a" not in joined.casefold()
+    assert "annotated bibliography" not in joined.casefold()
 
 
 def test_ac4_ready_draft_still_offers_confirm_card(workspace):
@@ -135,12 +142,12 @@ def test_ac4_ready_draft_still_offers_confirm_card(workspace):
         {
             "essay_id": seq,
             "stage": "1",
-            "confirmPhase": "draft",
+            "step": "preview",
             "look": "The task is a short report.",
         },
     )
     assert spoken["card"]["kind"] == "confirm"
-    assert spoken["next"].startswith("Open the Confirm card to save Stage 1")
+    assert spoken["next"].startswith("Open the Confirm card to save Analyse the task")
     assert may_speak_confirm(spoken, mid_started=False) is True
 
 
@@ -153,10 +160,13 @@ def test_ac5_briefing_and_mid_status_build_covered():
         pytest.importorskip("pathlib").Path(__file__).resolve().parents[1]
         / "docs/templates/mid-status.md"
     ).read_text(encoding="utf-8")
-    assert STAGE_CONFIRM_EACH.startswith("Operator only.")
+    assert STAGE_CONFIRM_EACH.startswith("For the person installing the tool only.")
     assert (
-        "Operator only." in INSTRUCTIONS or "Never read operator-only Confirm rules" in INSTRUCTIONS
+        "For the person installing the tool only." in INSTRUCTIONS
+        or "Never read Confirm rules meant only for the person installing the tool" in INSTRUCTIONS
     )
     assert "ready_confirm" in mid
     assert "name the file" in bot.casefold() or "pdf upload" in bot.casefold()
-    assert card_next("4a", "Annotated bibliography").startswith("Open the Confirm card")
+    assert card_next("annotated-bibliography", "Annotated bibliography").startswith(
+        "Open the Confirm card"
+    )

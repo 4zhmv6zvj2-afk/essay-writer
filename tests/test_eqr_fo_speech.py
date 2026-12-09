@@ -1,6 +1,6 @@
 """First-run EQR FO speech on the writer Word path. Stable ids: AC1–AC3.
 
-Build covered: Cursor and Grok Build share essay_writer.shells.front_office_call,
+: Grok Bot and Grok Build share essay_writer.shells.front_office_call,
 essay_writer.word.essay_pack_render_word, and essay_writer.specialists.grok_bot.attach_eqr_first_run_speech.
 """
 
@@ -9,7 +9,15 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, pack, source, write_upload
+from helpers import (
+    ESSAY,
+    TOPIC,
+    card_digest_for,
+    marker_pack,
+    marker_source,
+    open_sequence,
+    write_upload,
+)
 
 from essay_writer.research import essay_research_summary
 from essay_writer.shells import front_office_call
@@ -40,25 +48,29 @@ def _ready(workspace) -> str:
         encoding="utf-8",
     )
     seq = open_sequence()
-    essay_research_summary(seq, TOPIC, "draft", [source()])
+    essay_research_summary(seq, TOPIC, "preview", [marker_source()])
     essay_research_summary(
-        seq, TOPIC, "confirm", [source()], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [marker_source()],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
-    essay_pack_validate(seq, pack(), "draft")
-    essay_pack_validate(seq, pack(), "confirm")
+    essay_pack_validate(seq, marker_pack(), "preview")
+    essay_pack_validate(seq, marker_pack(), "save")
     return seq
 
 
-def test_ac1_first_eqr_fo_speech_names_separate_specialist_review(workspace):
+def test_first_eqr_fo_speech_names_separate_specialist_review(workspace):
     """AC1. First writer hit on the EQR path names a separate specialist review."""
     assert "separate specialist review" in EQR_FIRST_RUN_SPEECH.casefold()
     seq = _ready(workspace)
     spoken = front_office_call(
-        "essay.pack.render_word",
+        "essay.draft.render_word",
         {
             "essay_id": seq,
-            "pack": pack(),
-            "confirmPhase": "draft",
+            "draft": marker_pack(),
+            "step": "preview",
             "stage": "6",
         },
     )
@@ -69,15 +81,15 @@ def test_ac1_first_eqr_fo_speech_names_separate_specialist_review(workspace):
     assert spoken.get("eqr") == "missing"
 
 
-def test_ac2_first_eqr_fo_speech_has_no_phantom_stage_confirm(workspace):
+def test_first_eqr_fo_speech_has_no_phantom_stage_confirm(workspace):
     """AC2. First-run EQR FO speech does not invent Stage N Confirm."""
     seq = _ready(workspace)
     spoken = front_office_call(
-        "essay.pack.render_word",
+        "essay.draft.render_word",
         {
             "essay_id": seq,
-            "pack": pack(),
-            "confirmPhase": "draft",
+            "draft": marker_pack(),
+            "step": "preview",
             "stage": "6",
         },
     )
@@ -95,7 +107,7 @@ def test_ac2_first_eqr_fo_speech_has_no_phantom_stage_confirm(workspace):
 
 
 def test_ac3_build_covered_shared_fo_word_path():
-    """AC3. Build covered. One grok_bot helper; word and FO shells share it."""
+    """AC3. One grok_bot helper; word and FO shells share it."""
     word_src = (REPO / "src" / "essay_writer" / "word.py").read_text(encoding="utf-8")
     assert "attach_eqr_first_run_speech" in word_src
     assert "from essay_writer.specialists.grok_bot import attach_eqr_first_run_speech" in word_src
@@ -114,12 +126,12 @@ def test_first_eqr_intro_is_spoken_only_once_per_workspace(workspace):
     seq = _ready(workspace)
     args = {
         "essay_id": seq,
-        "pack": pack(),
-        "confirmPhase": "draft",
+        "draft": marker_pack(),
+        "step": "preview",
         "stage": "6",
     }
-    first = front_office_call("essay.pack.render_word", args)
-    second = front_office_call("essay.pack.render_word", args)
+    first = front_office_call("essay.draft.render_word", args)
+    second = front_office_call("essay.draft.render_word", args)
     needle = "separate specialist"
     assert needle in (first.get("next") or "").casefold()
     assert (second.get("next") or "").casefold().count(needle) == 0

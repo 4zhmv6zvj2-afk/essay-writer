@@ -1,14 +1,10 @@
-"""Section job when the short-draft stretch appends. Stable ids: AC1–AC3.
+"""Every section in a short pack keeps its submitted sentences untouched in Word."""
 
-The stretch adds a gathered claim sentence to one body section. It must not
-land in Methodology or Recommendations, whose job is not to carry an added
-claim. Leaving the draft short is the honest outcome. Intro and conclusion
-are skipped as before.
-"""
+from helpers import open_sequence, plant_gathered_source, write_upload
 
-from pathlib import Path
-
-from essay_writer.specialists.writer import _append_target
+import essay_writer.specialists.writer as writer
+from essay_writer.paths import essay_dir, module_code
+from essay_writer.word import word_manifest
 
 ESSAY = [
     {"heading": "Introduction", "body": "One."},
@@ -34,26 +30,64 @@ INTRO_ONLY = [
 ]
 
 
-def test_ac1_an_essay_body_section_still_takes_the_sentence():
-    """AC1. The ordinary essay body target is unchanged."""
-    assert _append_target(ESSAY) == 1
+def _setup_band(workspace) -> str:
+    seq = open_sequence()
+    module = module_code(seq)
+    folder = essay_dir(module)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "brief.md").write_text(
+        "Genre: report\nQuestion: Trade flows.\nWord count: 800 words (720 to 880).\n",
+        encoding="utf-8",
+    )
+    plant_gathered_source(seq)
+    write_upload(
+        workspace,
+        essay_id=module,
+        name="smith.md",
+        text=(
+            "Smith, J. (2020). Trade.\n"
+            "This article presents a long empirical finding on maritime trade volumes.\n"
+        ),
+    )
+    return seq
 
 
-def test_ac2_a_report_appends_to_the_findings_not_the_method():
-    """AC2. Numbered headings are read by job, so findings win over methodology."""
-    assert _append_target(REPORT_WITH_FINDINGS) == 2
+def _pack(seq: str, sections: list[dict[str, str]]) -> dict:
+    return {
+        "essay_id": seq,
+        "title": "Trade",
+        "referencing": "harvard",
+        "conclusion": "open",
+        "sections": sections,
+    }
 
 
-def test_ac3_a_pack_with_only_fixed_job_sections_is_left_alone():
-    """AC3. No eligible section means no append, and the intro is not a back door."""
-    assert _append_target(FIXED_ONLY) is None
-    assert _append_target(INTRO_ONLY) == 0
-    assert _append_target([]) is None
-    source = (
-        Path(__file__).resolve().parents[1] / "src" / "essay_writer" / "specialists" / "writer.py"
-    ).read_text(encoding="utf-8")
-    for heading in ("methodology", "methods", "recommendations", "executive summary"):
-        assert f'"{heading}"' in source
+def test_essay_sections_keep_submitted_bodies(workspace):
+    """AC1. Essay sections keep their exact submitted bodies."""
+    seq = _setup_band(workspace)
+    prepared, _report = word_manifest(seq, _pack(seq, ESSAY))
+    assert [section["body"] for section in prepared["sections"]] == [s["body"] for s in ESSAY]
+
+
+def test_report_sections_keep_submitted_bodies(workspace):
+    """AC2. Report findings and methodology both stay exact."""
+    seq = _setup_band(workspace)
+    prepared, _report = word_manifest(seq, _pack(seq, REPORT_WITH_FINDINGS))
+    assert [section["body"] for section in prepared["sections"]] == [
+        s["body"] for s in REPORT_WITH_FINDINGS
+    ]
+
+
+def test_ac3_a_pack_with_only_fixed_job_sections_is_left_alone(workspace):
+    """AC3. Fixed-job and intro-only packs keep submitted sentences and stretch helpers are gone."""
+    seq = _setup_band(workspace)
+    for sections in (FIXED_ONLY, INTRO_ONLY):
+        prepared, _report = word_manifest(seq, _pack(seq, sections))
+        assert [section["body"] for section in prepared["sections"]] == [
+            s["body"] for s in sections
+        ]
+    assert not hasattr(writer, "_append_target")
+    assert not hasattr(writer, "recover_short_word_band")
 
 
 METHODOLOGICAL = [
@@ -69,9 +103,16 @@ METHODS_AND_DATA = [
 ]
 
 
-def test_ac4_a_methodological_analysis_takes_the_claim():
-    """AC4. An analysis heading is not a methods section, and real fixed jobs still skip."""
-    assert _append_target(METHODOLOGICAL) == 1
-    assert _append_target(METHODS_AND_DATA) is None
-    assert _append_target([{"heading": "Methodology", "body": "x"}]) is None
-    assert _append_target([{"heading": "Recommendations", "body": "x"}]) is None
+def test_ac4_analysis_and_methods_sections_keep_submitted_bodies(workspace):
+    """AC4. Analysis and methods packs both keep submitted sentences untouched."""
+    seq = _setup_band(workspace)
+    for sections in (
+        METHODOLOGICAL,
+        METHODS_AND_DATA,
+        [{"heading": "Methodology", "body": "x"}],
+        [{"heading": "Recommendations", "body": "x"}],
+    ):
+        prepared, _report = word_manifest(seq, _pack(seq, sections))
+        assert [section["body"] for section in prepared["sections"]] == [
+            s["body"] for s in sections
+        ]

@@ -21,15 +21,15 @@ this repository is its source.
   on stage 6 and stage 9 until that review returns `PASS`.
 - **Confirm-gated and local.** A save, stage advance, or deliverable write needs
   a matching draft: a stage draft call writes the draft ledger (`.drafts/`), the
-  tracking note, and the stage pointer, and the Confirm re-derives the same
+  tracking note, and the stage progress record, and the Confirm re-derives the same
   argument digest and checks the on-disk file fingerprint. Stage 5 is the
   designed exception: it stores the first draft and advances to stage 6 on its
-  draft call, with no card. `essay.dig` and the research tools bind the card
-  they showed with a `cardDigest` that confirm re-derives and requires, and
+  preview call, with no card. `essay.search` and the research tools bind the card
+  they showed with a `previewFingerprint` that save re-derives and requires, and
   `essay.setup` binds the Consensus key, Unpaywall email, and OpenAlex key by SHA-256 so the
   save call must repeat the same values. A typed yes, ok, or Confirm saves the
   waiting stage only when the host cannot send the card fields; a supplied card
-  field still has to be the Confirm action; it never saves a later stage.
+  field still has to be the Save action; it never saves a later stage.
   The full Confirm protocol is described in [Confirm](docs/workflow.md#confirm).
 - **Prompt-heavy by design.** The stage instructions, genre rules, and
   validation checks are the product. They are packaged with the code under
@@ -82,8 +82,7 @@ student's institution, and it never submits anything.
 If Essay Bot is already on your Grok Bot, there is nothing to install — start a
 new essay.
 
-Words the chat uses are in
-[Student-facing terms](docs/GLOSSARY.md#student-facing-terms). The stage rules
+The stage rules
 are in [docs/workflow.md](docs/workflow.md). Shape notes for an essay, a report,
 or a reflective diary are in
 [docs/academic-writing-helpers.md](docs/academic-writing-helpers.md).
@@ -139,28 +138,9 @@ the answer is stored beside the brief rather than written into it.
 
 ## Citation policy
 
-When the assignment states no source count, the essay cites at most 12 distinct works per 1,000 words. A stated count above that cap raises the cap. The rate is not added to the stated count.
+When the assignment states no source count, sources cited are at most 12 distinct works per 1,000 words. A stated count above that cap raises the cap. The rate is not added to the stated count.
 
-A parenthetical citation, or a narrative citation with a person cue (`et al.`,
-a title, an initial, a joint list, a multi-word personal name, or a shouted
-surname of five or more letters), must match a gathered source or Word is not
-written. A lone ordinary name plus a year is a possible citation: gate 7
-passes, the token is named, and Word is still written. An invented lone name
-is flagged, not blocked.
-
-Accepted limits of that rule:
-
-- A multi-word label with no word on the non-person list can still be treated
-  as a personal name and hard-fail, including `New York (2020)`, `Supreme Court
-  (2020)`, and `United States (2020)`. Adding words to the label list is a
-  separate change.
-- `Page`, `May`, and `June` stay silent label matches. A parenthetical
-  `(Page, 2020)` is still a hard failure.
-- All-caps labels of two to four letters stay acronyms (`GDP`, `OECD`, `BUSH`,
-  `KIM`).
-- The author/year metadata check looks at sources already on the pack. With no
-  pack sources, that check has nothing to reject.
-- Cite-fit still reports an ungathered lone name as a gap.
+A citation is a source marker (`[@S1]`, `@S1`) or a Word citation field. A surname and year written in the essay is not a citation.
 
 ## Setting it up (operators)
 
@@ -178,8 +158,9 @@ Set up grokbot-essay-writer.
 Essay Bot will ask, in the chat, for:
 
 1. Where Word files should be saved on your Mac (or skip for chat-only).
-2. Whether setup may install the Cursor CLI, then sign-in on the Grok Bot
-   computer when setup asks for it.
+2. Whether setup may install Grok Build (or move an old cursor-agent over with
+   `cursor-agent update --channel grok`), then sign in with `grok login` on the
+   Grok Bot computer when setup asks for it.
 3. Your Consensus key and plan, an email for free paper lookup, and a free OpenAlex key.
 
 Paste keys only when the chat asks for a secret — not into ordinary messages.
@@ -197,8 +178,9 @@ essay-writer --update
 the current version, the newest one, and whether an update is available. When
 that API is blocked or rate-limited, it reads the public releases feed and
 builds the archive and `SHA256SUMS` URLs from the tag. `--update` downloads
-those files, verifies the SHA-256, and does not check the Sigstore signature.
-The signature check stays manual; see "Verify a release" below. It then
+those files and verifies the SHA-256; by default it does not check the
+Sigstore signature (`--verify-signature` opts in when `cosign` is on `PATH`).
+The full manual signature and provenance check stays in "Verify a release" below. It then
 installs the hash-pinned runtime and the new package into the existing
 environment and runs `essay.health`. If the requirements install succeeds and
 a later step fails, the result says the environment changed and was not rolled
@@ -242,21 +224,24 @@ On the Grok Bot computer, setup will:
   installed on the computer.
 - Save Word files to `Documents/Essay Bot`, or to a folder you name. If you
   choose neither, the essay stays in the chat.
-- Install the Cursor CLI only if you say yes and it is missing, in two steps.
-  Consent (`--install-cursor`) authorises the download only: setup fetches the
-  installer to a file and reports its SHA-256, byte count, and path, then stops
-  (`cursor-install-needs-hash`). Running it needs that expected hash
-  (`--cursor-sha256 <hash>` or `ESSAY_WRITER_CURSOR_INSTALL_SHA256`); a mismatch
-  stops with `cursor-install-hash-mismatch` and runs nothing. Setup never pipes
-  a remote script into a shell. Without your yes it downloads nothing. The hash
-  binds the bytes, not the vendor's identity: if vendor trust matters to you,
-  install the CLI yourself with the command below and skip setup's automated
-  path. To install it yourself:
+- Install Grok Build (`grok --version` showing `grok 2.` and `[unified]`) only
+  if you say yes and it is missing, in two steps. If an old cursor-agent is
+  already on the computer, move it over with `cursor-agent update --channel grok`.
+  Consent (`--install-grok`) authorises the download only: setup fetches the
+  installer from `https://x.ai/cli/unified/install.sh` to a file and reports
+  its SHA-256, byte count, and path, then stops (`grok-install-needs-hash`).
+  Running it needs that expected hash (`--grok-sha256 <hash>` or
+  `ESSAY_WRITER_GROK_INSTALL_SHA256`); a mismatch stops with
+  `grok-install-hash-mismatch` and runs nothing. Setup never pipes a remote
+  script into a shell. Without your yes it downloads nothing. Never install
+  grok on the Mac. The hash binds the bytes, not the vendor's identity: if
+  vendor trust matters to you, install Grok Build yourself with the command
+  below and skip setup's automated path. To install it yourself:
 
   ```bash
-  curl -fsS https://cursor.com/install -o cursor-agent-install.sh
-  shasum -a 256 cursor-agent-install.sh   # Linux: sha256sum cursor-agent-install.sh
-  bash cursor-agent-install.sh
+  curl -fsS https://x.ai/cli/unified/install.sh -o grok-install.sh
+  shasum -a 256 grok-install.sh # Linux: sha256sum grok-install.sh
+  bash grok-install.sh
   ```
 
 ## For developers
@@ -265,21 +250,18 @@ Python 3.12 or newer on macOS or Linux (the stage lock uses `fcntl`; Windows is 
 
 ```bash
 uv sync --extra dev
-uv run pytest                      # the full suite
+uv run pytest # the full suite
 uv run ruff check src tests tools
 uv run ruff format --check --force-exclude src tests tools
 uv run mypy src
 uv run python tools/generate_docs.py --check
 uv run python tools/update_prompt_snapshot.py --check
-uv run pytest --cov=essay_writer --cov-report=term   # CI floor 85%
+uv run pytest --cov=essay_writer --cov-report=term # CI floor 85%
 ```
 
 The module map is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-Start there, then
-[docs/GLOSSARY.md](docs/GLOSSARY.md) for the private vocabulary. The
-[Student-facing terms](docs/GLOSSARY.md#student-facing-terms) section of that
-page is the same vocabulary in plain English. [docs/testing.md](docs/testing.md)
+[docs/testing.md](docs/testing.md)
 covers how the suite is organised and how the prompt snapshot is regenerated.
 [docs/operator-log.md](docs/operator-log.md) documents the operator debug log,
 the event stream, and the internal environment overrides.
@@ -301,29 +283,29 @@ The release also includes `provenance.intoto.jsonl`. Releases 0.9.15 through
 0.9.18 shipped the wheel, the sdist, and `SHA256SUMS`. Those releases have no
 Sigstore bundles and no build-provenance attestations.
 
-Download 0.9.25's files into one folder, then check the checksums. The files
-are `essay_writer-0.9.25-py3-none-any.whl`, `essay_writer-0.9.25.tar.gz`,
+Download 0.10.0's files into one folder, then check the checksums. The files
+are `essay_writer-0.10.0-py3-none-any.whl`, `essay_writer-0.10.0.tar.gz`,
 `SHA256SUMS`, the `.sigstore.json` bundle for each of those three files, and
 `provenance.intoto.jsonl`.
 
 ```bash
 # The checksums and filenames come from the release:
-shasum -a 256 -c SHA256SUMS        # macOS; Linux: sha256sum -c SHA256SUMS
+shasum -a 256 -c SHA256SUMS # macOS; Linux: sha256sum -c SHA256SUMS
 
 # Check the Sigstore signature on each signed file. The certificate identity is
 # this repository's Release workflow on main, where the workflow is
 # dispatched from.
 cosign verify-blob \
-  --bundle essay_writer-0.9.25-py3-none-any.whl.sigstore.json \
+  --bundle essay_writer-0.10.0-py3-none-any.whl.sigstore.json \
   --certificate-identity "https://github.com/4zhmv6zvj2-afk/grokbot-essay-writer/.github/workflows/release.yml@refs/heads/main" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  essay_writer-0.9.25-py3-none-any.whl
+  essay_writer-0.10.0-py3-none-any.whl
 
 cosign verify-blob \
-  --bundle essay_writer-0.9.25.tar.gz.sigstore.json \
+  --bundle essay_writer-0.10.0.tar.gz.sigstore.json \
   --certificate-identity "https://github.com/4zhmv6zvj2-afk/grokbot-essay-writer/.github/workflows/release.yml@refs/heads/main" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  essay_writer-0.9.25.tar.gz
+  essay_writer-0.10.0.tar.gz
 
 cosign verify-blob \
   --bundle SHA256SUMS.sigstore.json \
@@ -333,9 +315,9 @@ cosign verify-blob \
 
 # Check the build provenance GitHub recorded for that release workflow run.
 # The attestation covers the wheel and the sdist.
-gh attestation verify essay_writer-0.9.25-py3-none-any.whl \
+gh attestation verify essay_writer-0.10.0-py3-none-any.whl \
   --repo 4zhmv6zvj2-afk/grokbot-essay-writer
-gh attestation verify essay_writer-0.9.25.tar.gz \
+gh attestation verify essay_writer-0.10.0.tar.gz \
   --repo 4zhmv6zvj2-afk/grokbot-essay-writer
 ```
 
@@ -351,11 +333,11 @@ toolchain, and fails if the SHA-256 set differs. You can rebuild a tag the same
 way:
 
 ```bash
-git checkout v0.9.25
+git checkout v0.10.0
 python -m pip install --require-hashes -r requirements-build.txt
 SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
     python tools/reproducible_build.py --outdir dist-rebuild
-cd dist-rebuild && shasum -a 256 *.whl *.tar.gz   # Linux: sha256sum
+cd dist-rebuild && shasum -a 256 *.whl *.tar.gz # Linux: sha256sum
 ```
 
 If those hashes equal the release's `SHA256SUMS`, the artifacts are byte-identical

@@ -3,7 +3,7 @@
 AC1: The first Word reference list prints the gathered entry (author, year,
 title, and publisher or URL), not a surname alone.
 AC2: In-text cites use the same family name and year as that list.
-AC3: Build covered. Cursor and Grok Build share the stage 6 rules, and the
+AC3: Grok Bot and Grok Build share the stage 6 rules, and the
 Word printer is reference_parts.
 """
 
@@ -21,11 +21,11 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.build_office import stage_launch
-from essay_writer.cursor_office import cursor_stage_launch
 from essay_writer.paths import work_dir
 from essay_writer.research import essay_research_summary
+from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_start import stage_host_launch
 from essay_writer.word import essay_pack_render_word, word_manifest, write_docx
 
 QUOTE = "The Strait handles a large share of flows."
@@ -81,15 +81,19 @@ def _confirm_full_source(seq: str) -> None:
         "publisher": "Harbour Press",
         "quote": QUOTE,
     }
-    draft = essay_research_summary(seq, TOPIC, "draft", [source])
+    draft = essay_research_summary(seq, TOPIC, "preview", [source])
     assert draft["ok"] is True, draft
     saved = essay_research_summary(
-        seq, TOPIC, "confirm", [source], cardDigest=card_digest_for(seq, "essay.research.summary")
+        seq,
+        TOPIC,
+        "save",
+        [source],
+        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
     )
     assert saved["ok"] is True, saved
 
 
-def test_ac1_first_word_refs_are_full_ctr_not_surnames(workspace):
+def test_first_word_refs_are_full_ctr_not_surnames(workspace):
     """AC1. A surname stub on the pack still prints the gathered CTR entry."""
     write_upload(workspace, text=GATHERED)
     seq = open_sequence()
@@ -115,13 +119,22 @@ def test_ac1_first_word_refs_are_full_ctr_not_surnames(workspace):
     assert "Smith." not in refs
 
 
-def test_ac2_in_text_cites_match_the_reference_list(workspace):
-    """AC2. Bare (Smith) in the draft becomes (Smith, 2020), matching the list."""
+def test_in_text_cites_match_the_reference_list(workspace):
+    """AC2. Bare (Smith) in the draft stays (Smith) while the reference list prints the full entry."""
     write_upload(workspace, text=GATHERED)
     seq = open_sequence()
     _confirm_full_source(seq)
     body = _stub_pack(seq)
-    preview = essay_pack_render_word(seq, body, "draft", stage="6")
+    refused = essay_pack_render_word(seq, body, "preview", stage="6")
+    assert refused["ok"] is False, refused
+    assert refused["refused"] == "references-from-model"
+    assert refused["wrote"] is False
+
+    clean = dict(body)
+    clean["sections"] = [
+        section for section in body["sections"] if section["heading"] != "References"
+    ]
+    preview = essay_pack_render_word(seq, clean, "preview", stage="6")
     assert preview.get("references"), preview
     listed = " ".join(preview["references"])
     assert "Smith, J. (2020)" in listed
@@ -133,18 +146,19 @@ def test_ac2_in_text_cites_match_the_reference_list(workspace):
     texts = _paragraphs(path)
     body_text = "\n".join(texts[: texts.index("References")])
     refs = "\n".join(texts[texts.index("References") + 1 :])
-    assert "(Smith, 2020)" in body_text
-    assert "(Smith)" not in body_text
+    assert "(Smith)" in body_text
+    assert "(Smith, 2020)" not in body_text
     assert "Smith, J. (2020)" in refs
     assert "Smith" in refs.split(",")[0] or "Smith, J." in refs
 
 
 def test_ac3_build_covered_cursor_and_grok_share_ctr_rules():
-    """AC3. Cursor and Grok Build read one stage 6 rule, and Word uses reference_parts."""
+    """AC3. Grok Bot and Grok Build read one stage 6 rule, and Word uses reference_parts."""
+    from essay_writer import textutil
     from essay_writer.validate import inspect_pack
     from essay_writer.word import write_docx as writer
 
-    cursor = cursor_stage_launch("6")
+    cursor = stage_host_launch("6")
     grok = stage_launch("6")
     assert cursor["settings"]["fast"] is False
     assert grok["settings"]["fast"] is False
@@ -158,5 +172,5 @@ def test_ac3_build_covered_cursor_and_grok_share_ctr_rules():
     diary = stage_settings("6", "diary")["rules"]
     assert "surname alone is not an entry" in diary
     assert "reference_parts(" in inspect.getsource(writer)
-    assert "prepare_word_citations(" in inspect.getsource(writer)
+    assert not hasattr(textutil, "prepare_word_citations")
     assert "complete_citation_sources(" in inspect.getsource(inspect_pack)

@@ -6,7 +6,7 @@
 
 The module brief, do not invent sources, approve the save, and Harvard Referencing still win. Shared checklists, clue words, source use, academic style, reflective writing, and editing habits are in `docs/academic-writing-helpers.md`. Citations are in `docs/referencing-harvard.md`.
 
-Essay Bot and Cursor walk the Basics checklist internally, in tracking and in the stage prompts. Answers are saved in the tracking md. Never dump the checklist on the user. Student-facing chat is only what the person must know: warm, concise helper prose, and a clean Confirm. Bullets or a table are fine when the content is long. Limits the person must know, such as Stage 1 limiting conditions, always appear in that prose.
+Essay Bot and Grok Build walk the stage checklist internally, in tracking and in the stage prompts. Answers are saved in the tracking md. Never dump the checklist on the user. Student-facing chat is only what the person must know: warm, concise helper prose, and a clean Confirm. Bullets or a table are fine when the content is long. Limits the person must know, such as Stage 1 limiting conditions, always appear in that prose.
 
 ## When to open this file
 
@@ -18,16 +18,16 @@ Do not restate this stage. Use the checklist in `docs/academic-writing-helpers.m
 
 ## 2. Establish a thesis
 
-Lock the argument in one or two sentences that answer the question. This file has no purpose-and-scope alternative.
+An essay's kept decision is the thesis: state the argument in one or two sentences that answer the question. This file has no purpose-and-scope alternative.
 
 **Guideline:** Academic skills, How to write a university essay — thesis and argument.
 
-- Record an initial response, possible answers, opinions, and what you already know, including related topics or frameworks, before the thesis is locked.
+- Record an initial response, possible answers, opinions, and what you already know, including related topics or frameworks, before the thesis is saved.
 - Question the terms. Is there an agreed approach? If not, how the approaches differ, which one you will use, and how the key concepts relate.
-- Broaden first (brainstorm, keep the ideas), then narrow. The locked thesis is the narrowed claim.
+- Broaden first (brainstorm, keep the ideas), then narrow. An essay's kept decision is the thesis. The kept thesis is the narrowed claim.
 - The thesis answers the question in one or two sentences you can discuss throughout.
 - The essay is balanced. Opposing views are examined only when a gathered source states them.
-- Approve the save before this thesis is treated as locked.
+- Approve the save before this thesis is treated as saved.
 
 ## 3. Write an essay plan
 
@@ -40,11 +40,11 @@ Outline the introduction, the body, and the conclusion. The points are the reaso
 - Revise the plan after research. If the plan is itself assessed, follow that assessment’s form.
 - Approve the save before the plan is locked.
 
-## 4a. Annotated bibliography
+## Annotated bibliography
 
 Do not restate this stage. Use the checklist in `docs/academic-writing-helpers.md`.
 
-## 4b. Critical review
+## Critical review
 
 Do not restate this stage. Use the checklist in `docs/academic-writing-helpers.md`.
 

@@ -20,8 +20,8 @@ REFERENCING = {
 
 
 def referencing_record() -> dict[str, object]:
-    """Style record. EndNote and CSL are read from the checked handbook file."""
-    from essay_writer.handbook import read_handbook
+    """Style record. EndNote and CSL are read from the checked referencing guide file."""
+    from essay_writer.referencing_guide import read_handbook
 
     record: dict[str, object] = dict(REFERENCING)
     checked = read_handbook()

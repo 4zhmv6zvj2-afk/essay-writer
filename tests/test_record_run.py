@@ -6,10 +6,13 @@ file passed through the saver. A stopped stage 10 line is the refusal sample.
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import importlib.util
 import json
+import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -145,9 +148,16 @@ def _quiet(monkeypatch, run, prepare=None) -> None:
     monkeypatch.setattr(record_run, "write_log", lambda *_a, **_k: Path("run-log.txt"))
 
 
-def _go(tmp_path: Path, brief_name: str) -> tuple[object, Path]:
+def _go(
+    tmp_path: Path, brief_name: str, facts: dict[str, object] | None = None
+) -> tuple[object, Path]:
     dest = tmp_path / Path(brief_name).stem
-    code = record_run._record_brief(Path("grok"), tmp_path, FIXTURES / brief_name, dest, {}, {})
+    brief_facts: dict[str, object] = (
+        {"mcp_sources": ["essay-writer"]} if facts is None else dict(facts)
+    )
+    code = record_run._record_brief(
+        Path("grok"), tmp_path, FIXTURES / brief_name, dest, {}, brief_facts
+    )
     return code, dest
 
 
@@ -164,12 +174,10 @@ def _advance(student: Path, stage: str) -> None:
 
 
 def _live(box: dict[str, object]):
-    """A probe that lists every essay tool, then one advancing call per stage."""
+    """One advancing call per stage."""
     cursor = {"n": 0}
 
     def run(args, _env, _timeout):
-        if args[-1].startswith("List"):
-            return 0, json.dumps(_probe_payload())
         stage = record_run.STAGE_ORDER[cursor["n"]]
         cursor["n"] += 1
         _advance(box["student"], stage)  # type: ignore[arg-type]
@@ -361,6 +369,97 @@ def test_the_probe_parses_groups_and_requires_every_essay_tool():
     assert record_run.probe_problem(foreign)
 
 
+def test_opening_check_uses_recorded_inspect_sources(monkeypatch, tmp_path):
+    """The opening check validates recorded grok inspect sources without a tool-group prompt."""
+    expected_stages = tuple(record_run.STAGE_ORDER)
+    for inspect_text in (
+        "MCP servers:\n  essay-writer\n",
+        json.dumps({"mcp_servers": {"essay-writer": {"enabled": True}}}),
+    ):
+        prompts: list[str] = []
+
+        def run(_binary, _env, args, _timeout, *, _prompts=prompts):
+            _prompts.append(args[-1])
+            return 0, _quoted("1")
+
+        monkeypatch.setattr(record_run, "_launch", run)
+        stopped, failed = record_run._run_stages(
+            Path("grok"),
+            tmp_path,
+            {},
+            tmp_path / "out",
+            tmp_path / "home",
+            sources=record_run.mcp_sources(inspect_text),
+        )
+        assert failed is None and stopped is not None
+        assert len(prompts) == 1
+        assert "tool groups" not in prompts[0].casefold()
+        assert prompts[0].startswith("Use the essay-writer tools for stage 1 only.")
+        assert tuple(record_run.STAGE_ORDER) == expected_stages
+
+    for bad_inspect in ("", "MCP servers:\n  Composio\n  Vercel\n"):
+        called: list[object] = []
+
+        def no_launch(*args, _called=called, **_kwargs):
+            _called.append(args)
+            return 0, ""
+
+        monkeypatch.setattr(record_run, "_launch", no_launch)
+        monkeypatch.setattr(record_run, "_run", no_launch)
+        monkeypatch.setattr(record_run, "_prepare", lambda *_a, **_k: None)
+        monkeypatch.setattr(record_run, "_copy_tree", lambda *_a, **_k: None)
+        monkeypatch.setattr(record_run, "write_log", lambda *_a, **_k: Path("run-log.txt"))
+        dest = tmp_path / f"missing-{len(bad_inspect)}"
+        code = record_run._record_brief(
+            Path("grok"),
+            tmp_path,
+            FIXTURES / BRIEFS[0],
+            dest,
+            {},
+            {"mcp_sources": record_run.mcp_sources(bad_inspect)},
+        )
+        assert code == 1
+        assert called == []
+        assert "essay-writer" in (dest / "error.txt").read_text(encoding="utf-8")
+        assert not (dest / "refusal.txt").exists()
+        assert not (dest / "stages" / "1.json").exists()
+
+    brief_prompts: list[str] = []
+
+    def run_stage1(_binary, _env, args, _timeout):
+        brief_prompts.append(args[-1])
+        return 0, _quoted("1")
+
+    monkeypatch.setattr(record_run, "_launch", run_stage1)
+    monkeypatch.setattr(record_run, "_prepare", lambda *_a, **_k: None)
+    monkeypatch.setattr(record_run, "_copy_tree", lambda *_a, **_k: None)
+    monkeypatch.setattr(record_run, "write_log", lambda *_a, **_k: Path("run-log.txt"))
+    only_writer_dest = tmp_path / "only-writer"
+    code = record_run._record_brief(
+        Path("grok"),
+        tmp_path,
+        FIXTURES / BRIEFS[0],
+        only_writer_dest,
+        {},
+        {"mcp_sources": record_run.mcp_sources("MCP servers:\n  essay-writer\n")},
+    )
+    assert code == 1
+    assert len(brief_prompts) == 1
+    assert "tool groups" not in brief_prompts[0].casefold()
+    assert brief_prompts[0].startswith("Use the essay-writer tools for stage 1 only.")
+
+    groups_only = {"groups": _probe_payload()["groups"]}
+    assert record_run.probe_problem(groups_only) is None
+    without_reviewer = {
+        "groups": [
+            group
+            for group in _probe_payload()["groups"]
+            if group["name"] != "inline:essay-reviewer"
+        ]
+    }
+    assert record_run.probe_problem(without_reviewer) == "The probe did not report essay-reviewer."
+
+
 def test_session_calls_ignore_catalog_text():
     """host-session.jsonl is a shortened copy of the host session.
 
@@ -387,15 +486,25 @@ def test_session_calls_ignore_catalog_text():
 
 
 def test_a_recorded_stage_command_carries_no_memory_once(tmp_path):
-    """A unified host does not pass --no-memory twice. An older command stays as it is."""
+    """Every stage launch carries --no-memory once, and recorded argv keeps it once."""
     home = tmp_path.resolve()
-    args = record_run.stage_args("4a", "stay on the brief", home=home)
-    older_launch = record_run.stage_launch("4a", version_line="grok 2.0.0")["command"]
-    unified_launch = record_run.stage_launch("4a", version_line="grok 2.4.1 [unified]")["command"]
-    older = record_run.recorded_stage_argv("4a", args, version_line="grok 2.0.0")
-    unified = record_run.recorded_stage_argv("4a", args, version_line="grok 2.4.1 [unified]")
-    assert "--no-memory" not in older_launch
-    assert older == [*older_launch[1:], *args]
+    args = record_run.stage_args("annotated-bibliography", "stay on the brief", home=home)
+    older_launch = record_run.stage_launch("annotated-bibliography", version_line="grok 2.0.0")[
+        "command"
+    ]
+    unified_launch = record_run.stage_launch(
+        "annotated-bibliography", version_line="grok 2.4.1 [unified]"
+    )["command"]
+    older = record_run.recorded_stage_argv(
+        "annotated-bibliography", args, version_line="grok 2.0.0"
+    )
+    unified = record_run.recorded_stage_argv(
+        "annotated-bibliography", args, version_line="grok 2.4.1 [unified]"
+    )
+    assert older_launch[-1] == "--no-memory"
+    assert older_launch.count("--no-memory") == 1
+    assert older_launch == unified_launch
+    assert older == [*older_launch[1:-1], *args]
     assert older.count("--no-memory") == 1
     assert unified_launch[-1] == "--no-memory"
     assert unified_launch.count("--no-memory") == 1
@@ -403,33 +512,77 @@ def test_a_recorded_stage_command_carries_no_memory_once(tmp_path):
     assert unified == older
 
 
+def _mcp_matches(rules: list[str], tool_name: str) -> bool:
+    return any(
+        fnmatch.fnmatchcase(tool_name, rule[len("MCPTool(") : -1])
+        for rule in rules
+        if rule.startswith("MCPTool(") and rule.endswith(")")
+    )
+
+
 def test_source_stages_use_the_operator_rules(tmp_path):
     """The probe and every stage share one rule list. File tools stay denied."""
     home = tmp_path.resolve()
-    source = record_run.stage_args("4a", "stay on the brief", home=home)
+    source = record_run.stage_args("annotated-bibliography", "stay on the brief", home=home)
+    draft = record_run.stage_args("5", "stay on the brief", home=home)
     short = record_run.stage_args("2", "stay on the brief", home=home)
+    opening = record_run.stage_args("1", "stay on the brief", home=home)
     probe = record_run.stage_args("probe", "List the groups", home=home, turns="2")
+    recorded = record_run.recorded_stage_argv(
+        "1", record_run.stage_args("1", "stay on the brief", home=home)
+    )
     rules = record_run.session_rules(home)
-    assert source[: len(rules)] == short[: len(rules)] == probe[: len(rules)] == rules
+    assert (
+        source[: len(rules)]
+        == draft[: len(rules)]
+        == short[: len(rules)]
+        == opening[: len(rules)]
+        == probe[: len(rules)]
+        == rules
+    )
     assert source[source.index("--max-turns") + 1] == "120"
-    assert short[short.index("--max-turns") + 1] == "60"
-    allows = [source[i + 1] for i, flag in enumerate(source) if flag == "--allow"]
-    denies = [source[i + 1] for i, flag in enumerate(source) if flag == "--deny"]
-    assert allows == ["MCPTool(essay-writer__*)", "MCPTool(essay-reviewer__*)"]
-    for rule in (
-        "MCPTool(user-*)",
-        "MCPTool(cursor__*)",
-        "Bash",
-        "WebFetch",
-        "WebSearch",
-        "Write",
-        "Edit",
-    ):
-        assert rule in denies
-    assert f"Read({home}/**)" in denies
-    assert f"Read({ROOT.resolve()}/**)" in denies
-    assert f"Read({Path.home().resolve()}/**)" in denies
-    assert "Read(/cursor/**)" in denies
+    assert draft[draft.index("--max-turns") + 1] == "60"
+    assert short[short.index("--max-turns") + 1] == "20"
+    assert opening[opening.index("--max-turns") + 1] == "20"
+    for stage in ("1", "2", "3", "8", "9", "10"):
+        assert record_run.stage_timeout(stage) == 300
+    for stage in ("annotated-bibliography", "critical-review", "5", "6", "7"):
+        assert record_run.stage_timeout(stage) == 1800
+    for cmd in (source, recorded):
+        allows = [cmd[i + 1] for i, flag in enumerate(cmd) if flag == "--allow"]
+        denies = [cmd[i + 1] for i, flag in enumerate(cmd) if flag == "--deny"]
+        assert allows == [
+            "MCPTool(essay-writer__*)",
+            "MCPTool(essay-reviewer__*)",
+            "MCPTool(user-essay-writer-*)",
+            "MCPTool(user-essay-reviewer-*)",
+        ]
+        assert "MCPTool(user-*)" not in allows
+        assert "MCPTool(user-*)" not in denies
+        for live_name in (
+            "user-essay-writer-essay.stage",
+            "user-essay-writer-essay.health",
+            "user-essay-reviewer-essay.review",
+            "essay-writer__essay.stage",
+            "essay-reviewer__essay.review",
+        ):
+            assert _mcp_matches(allows, live_name)
+            assert not _mcp_matches(denies, live_name)
+        assert not _mcp_matches(allows, "user-other-tool")
+        for rule in (
+            "MCPTool(cursor__*)",
+            "Bash",
+            "WebFetch",
+            "WebSearch",
+            "Write",
+            "Edit",
+        ):
+            assert rule in denies
+        assert f"Read({home}/**)" in denies
+        assert f"Read({ROOT.resolve()}/**)" in denies
+        assert f"Read({Path.home().resolve()}/**)" in denies
+        assert "Read(/cursor/**)" in denies
+    assert all(name not in " ".join(rules) for name in record_run.CONNECTORS)
     assert "--always-approve" not in source
     assert "--permission-mode" in source and "dontAsk" in source
     assert "--no-subagents" in source and "--no-memory" in source
@@ -437,8 +590,10 @@ def test_source_stages_use_the_operator_rules(tmp_path):
     assert "Never set or export" in source[-1]
 
 
-def _quoted(stage: str = "4a") -> str:
-    reason = f"The current stage is {stage}. Finish that step in this chat before stage 4b."
+def _quoted(stage: str = "annotated-bibliography") -> str:
+    reason = (
+        f"The current stage is {stage}. Finish that step in this chat before stage critical-review."
+    )
     return json.dumps(
         {
             "stopReason": "end_turn",
@@ -463,9 +618,11 @@ def _essay_call(text: str = "saved the note") -> str:
 
 
 def test_a_quoted_stage_refusal_is_parsed_from_grok_json():
-    before = {"current": "4a", "saved": ["1", "2", "3"]}
-    judged = record_run.judge(_quoted(), before, before, "4a")
-    assert judged["kind"] == "refusal" and judged["text"].startswith("The current stage is 4a.")
+    before = {"current": "annotated-bibliography", "saved": ["1", "2", "3"]}
+    judged = record_run.judge(_quoted(), before, before, "annotated-bibliography")
+    assert judged["kind"] == "refusal" and judged["text"].startswith(
+        "The current stage is annotated-bibliography."
+    )
     assert judged["stop_reason"] == "end_turn" and judged["turns"] == 4
     assert "reasoning" not in judged and "private trace" not in judged["message"]
 
@@ -494,8 +651,20 @@ def test_a_stage_without_an_essay_call_is_an_error():
         }
     )
     assert record_run.judge(exported, before, after, "1")["kind"] == "error"
+    edited_tool = json.dumps(
+        {
+            "stopReason": "end_turn",
+            "text": "edited src/essay_writer/stage.py",
+            "num_turns": 1,
+            "name": "CallDynamicTool",
+            "input": {"namespace": "essay-writer", "toolName": "essay.stage"},
+        }
+    )
+    edited_judged = record_run.judge(edited_tool, before, after, "1")
+    assert edited_judged["kind"] == "error"
+    assert edited_judged["text"] == "The session changed the tool or ran it from the shell.\n"
     turned = json.dumps({"stopReason": "max_turn_requests", "text": "stopped", "num_turns": 60})
-    named = record_run.judge(turned, before, before, "4a")
+    named = record_run.judge(turned, before, before, "annotated-bibliography")
     assert named["kind"] == "error" and named["text"].startswith("stop: max_turn_requests")
 
 
@@ -521,16 +690,107 @@ def test_a_stage_that_does_not_advance_stops_the_brief(monkeypatch, tmp_path, br
     def run(args, env, _timeout):
         assert "CURSOR_SESSION" not in env and "CONSENSUS_API_KEY" not in env
         prompt = args[-1]
-        if prompt.startswith("List"):
-            return 0, json.dumps(_probe_payload())
         launched.append(prompt)
         return 0, _quoted()
 
     _quiet(monkeypatch, run)
     dest = tmp_path / Path(brief_name).stem
     code = record_run._record_brief(
-        Path("grok"), tmp_path, FIXTURES / brief_name, dest, dict(_PARENT), {}
+        Path("grok"),
+        tmp_path,
+        FIXTURES / brief_name,
+        dest,
+        dict(_PARENT),
+        {"mcp_sources": ["essay-writer"]},
     )
     saved = (dest / "refusal.txt").read_text(encoding="utf-8")
-    assert code == 1 and len(launched) == 1 and saved.startswith("The current stage is 4a.")
+    assert (
+        code == 1
+        and len(launched) == 1
+        and saved.startswith("The current stage is annotated-bibliography.")
+    )
     assert "9f3c" not in saved and "record-run" not in saved
+
+
+def test_run_closes_child_stdin(monkeypatch):
+    captured: dict[str, object] = {}
+
+    def fake_run(args, **kwargs):
+        captured["args"] = args
+        captured.update(kwargs)
+        return subprocess.CompletedProcess(args, 0, stdout="ok\n", stderr="")
+
+    monkeypatch.setattr(record_run.subprocess, "run", fake_run)
+    code, output = record_run._run(["echo", "ok"], {}, 5)
+    assert code == 0 and output == "ok\n"
+    assert captured["stdin"] is subprocess.DEVNULL
+
+
+def test_isolated_home_copies_only_auth_files(tmp_path):
+    src = tmp_path / "src-home"
+    src.mkdir()
+    (src / "auth.json").write_text('{"token": "ok"}\n', encoding="utf-8")
+    (src / "auth.json").chmod(0o600)
+    (src / "agent_id").write_text("agent-1\n", encoding="utf-8")
+    (src / "sign-in-page.json").write_text("{}\n", encoding="utf-8")
+    (src / "config.toml").write_text("stale = true\n", encoding="utf-8")
+    for stale in (
+        "sessions/old.jsonl",
+        "logs/unified.jsonl",
+        "agent-host/data.sqlite",
+        "memory/m.md",
+    ):
+        path = src / stale
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("stale\n", encoding="utf-8")
+
+    dst = tmp_path / "dst-home"
+    returned = record_run._isolated_home(src, dst)
+    assert returned == dst
+    assert (dst / "auth.json").read_text(encoding="utf-8") == '{"token": "ok"}\n'
+    assert (dst / "agent_id").read_text(encoding="utf-8") == "agent-1\n"
+    assert (dst / "sign-in-page.json").read_text(encoding="utf-8") == "{}\n"
+    assert (dst / "config.toml").read_text(encoding="utf-8") == record_run._ISOLATION
+    for stale_dir in ("sessions", "logs", "agent-host", "memory"):
+        assert not (dst / stale_dir).exists()
+
+
+def test_record_briefs_runs_in_parallel_with_isolated_homes(monkeypatch, tmp_path):
+    src_home = tmp_path / "source-home"
+    src_home.mkdir()
+    (src_home / "auth.json").write_text('{"token": "ok"}\n', encoding="utf-8")
+    briefs = [FIXTURES / name for name in BRIEFS]
+
+    for return_codes, expected_status in (([0, 0], 0), ([0, 1], 1)):
+        barrier = threading.Barrier(2, timeout=5)
+        seen: list[tuple[Path, Path, bool]] = []
+        lock = threading.Lock()
+
+        def fake_record(
+            _binary,
+            home,
+            brief,
+            dest,
+            _env,
+            _facts,
+            *,
+            _barrier=barrier,
+            _seen=seen,
+            _lock=lock,
+            _codes=return_codes,
+        ):
+            _barrier.wait()
+            with _lock:
+                _seen.append((home, dest, (home / "auth.json").is_file()))
+            return _codes[0] if brief == briefs[0] else _codes[1]
+
+        monkeypatch.setattr(record_run, "_record_brief", fake_record)
+        out = tmp_path / f"out-{expected_status}"
+        status = record_run._record_briefs(Path("grok"), src_home, briefs, out, {}, {})
+        assert status == expected_status
+        assert len(seen) == 2
+        homes = [item[0] for item in seen]
+        assert len(set(homes)) == 2
+        assert all(item != src_home for item in homes)
+        assert all(item[2] for item in seen)
+        assert {item[1] for item in seen} == {out / brief.stem for brief in briefs}

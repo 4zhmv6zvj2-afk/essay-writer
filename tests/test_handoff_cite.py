@@ -1,16 +1,15 @@
-"""A stretch append carries the source's author and year, or does not append.
+"""Word manifest keeps the submitted sentences without appending from gathered files.
 
-Stable ids: AC1–AC3. The stretch adds a gathered claim to the essay body. When
-the source has a stored author and year, the appended sentence carries that
-in-text citation. When it does not, the sentence is not appended at all and the
-draft is marked short. Nothing is invented.
+Stable ids: AC1–AC3. Whether a source has a stored author and year or not,
+word_manifest keeps the submitted section bodies as written and invents no
+citation.
 """
 
 from helpers import open_sequence, plant_gathered_source, write_upload
 
 from essay_writer.gates import unquoted_exact
 from essay_writer.paths import essay_dir
-from essay_writer.specialists.writer import recover_short_word_band
+from essay_writer.word import word_manifest
 
 MODULE = "MOD1013AA"
 OTHER = "MOD1014AA"
@@ -72,44 +71,38 @@ def _pack(seq: str, module: str, *, authored: bool) -> dict:
     }
 
 
-def test_ac1_an_appended_claim_carries_the_author_and_year(workspace):
-    """AC1. Every appended sentence ends with the stored in-text citation."""
+def test_word_manifest_keeps_body_unchanged_with_authored_source(workspace):
+    """AC1. word_manifest keeps the submitted body unchanged even with authored gathered sources."""
     _brief(MODULE)
     seq = open_sequence(MODULE)
     plant_gathered_source(seq)
     write_upload(workspace, essay_id=MODULE, name="smith.md", text=GATHERED)
     pack = _pack(seq, MODULE, authored=True)
-    recovered = recover_short_word_band(seq, pack)
-    body = recovered["sections"][1]["body"]
-    assert body != pack["sections"][1]["body"]
-    added = body[len(pack["sections"][1]["body"]) :].strip()
-    assert added
-    for sentence in added.split("."):
-        text = sentence.strip()
-        if text:
-            assert text.endswith("(Smith, 2020)"), text
-    assert "(Smith, 2020)" in added
+    prepared, _report = word_manifest(seq, pack)
+    body = prepared["sections"][1]["body"]
+    assert body == pack["sections"][1]["body"]
+    assert "(Smith, 2020)" not in body
     assert unquoted_exact(body, [GATHERED]) == []
 
 
-def test_ac2_no_author_year_means_no_append(workspace):
-    """AC2. Without a stored author and year the sentence is not appended."""
+def test_word_manifest_keeps_body_unchanged_without_author_year(workspace):
+    """AC2. Without a stored author and year, word_manifest keeps the submitted body unchanged."""
     _brief(OTHER)
     write_upload(workspace, essay_id=OTHER, name="smith.md", text=GATHERED)
     seq = open_sequence(OTHER)
     pack = _pack(seq, OTHER, authored=False)
-    recovered = recover_short_word_band(seq, pack)
-    assert recovered["sections"][1]["body"] == pack["sections"][1]["body"]
-    assert recovered["word_band_shortfall"]["low"] == 540
+    prepared, _report = word_manifest(seq, pack)
+    assert prepared["sections"][1]["body"] == pack["sections"][1]["body"]
+    assert "word_band_shortfall" not in prepared
 
 
 def test_ac3_no_citation_is_invented(workspace):
-    """AC3. A missing author or year leaves no empty or partial citation."""
+    """AC3. A missing author or year leaves no empty, partial, or invented citation."""
     _brief(OTHER)
     write_upload(workspace, essay_id=OTHER, name="smith.md", text=GATHERED)
     seq = open_sequence(OTHER)
     pack = _pack(seq, OTHER, authored=False)
-    recovered = recover_short_word_band(seq, pack)
-    text = "\n".join(section["body"] for section in recovered["sections"])
+    prepared, _report = word_manifest(seq, pack)
+    text = "\n".join(section["body"] for section in prepared["sections"])
     for invented in ("()", "(, )", "(, 2020)", "(Smith, )", "(Smith, 2020)"):
         assert invented not in text

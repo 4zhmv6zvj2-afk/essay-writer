@@ -1,6 +1,6 @@
 """FO chat language matches the student on this turn. Stable ids: AC1–AC3.
 
-Build covered: Cursor and Grok Build shells share bot_share_document and LANGUAGE
+: Grok Bot and Grok Build shells share bot_share_document and LANGUAGE
 from essay_writer.specialists.grok_bot (docs/templates/bot.md and essay-bot.share.json).
 """
 
@@ -19,7 +19,7 @@ BOT = REPO / "docs" / "templates" / "bot.md"
 SHARE = REPO / "docs" / "templates" / "essay-bot.share.json"
 
 
-def test_ac1_language_default_english_match_this_turn_across_sources():
+def test_language_default_english_match_this_turn_across_sources():
     """AC1. LANGUAGE, bot.md, and share tip default English and match this-turn student language."""
     assert "Default to English" in LANGUAGE
     assert "current message" in LANGUAGE.casefold()
@@ -39,7 +39,7 @@ def test_ac1_language_default_english_match_this_turn_across_sources():
     assert built["chat_tone"]["language"] is LANGUAGE
 
 
-def test_ac2_product_terms_stay_english():
+def test_product_terms_stay_english():
     """AC2. Word, stages, Harvard, and the no-translate list stay English."""
     assert "Word files, stages, helpers, Harvard Referencing" in LANGUAGE
     assert "stay English" in LANGUAGE
@@ -51,7 +51,7 @@ def test_ac2_product_terms_stay_english():
 
 
 def test_ac3_build_covered_fo_template_path_uses_one_language_source():
-    """AC3. Build covered. FO share JSON and shells read grok_bot.LANGUAGE only."""
+    """AC3. FO share JSON and shells read grok_bot.LANGUAGE only."""
     shells_src = (REPO / "src" / "essay_writer" / "shells.py").read_text(encoding="utf-8")
     assert "from essay_writer.specialists.grok_bot import LANGUAGE" in shells_src
     assert '"language": LANGUAGE' in shells_src or '"language": LANGUAGE,' in shells_src

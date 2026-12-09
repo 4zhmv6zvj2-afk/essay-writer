@@ -36,7 +36,7 @@ _DISPOSITION = frozenset({"retry", "fallback", "refuse"})
 _CODE = re.compile(r"^[a-z][a-z0-9_]*(?:-[a-z0-9_]+)*$")
 _TOKEN = re.compile(r"^[a-z0-9._-]+$")
 _STEP = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,31}$")
-_STAGE = re.compile(r"^[0-9]{1,2}[a-z]?$")
+_STAGE = re.compile(r"^(?:[0-9]{1,2}|annotated-bibliography|critical-review)$")
 _CLASS = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _LOCK = threading.Lock()
 _CACHE_LOCK = threading.Lock()
@@ -301,7 +301,7 @@ def _counts(blobs: list[bytes]) -> tuple[dict[str, int], dict[str, int], dict[st
 
 def _health() -> dict[str, Any]:
     from essay_writer import __version__
-    from essay_writer.doors import DOORS
+    from essay_writer.tools import DOORS
 
     return {
         "build": _build(),
@@ -326,7 +326,7 @@ def _file_hashes() -> list[dict[str, str]]:
         if not module.is_dir() or ESSAY_ID.fullmatch(module.name) is None:
             continue
         states = [module / "state.json"]
-        seq_root = module / "sequences"
+        seq_root = module / "versions"
         if seq_root.is_dir():
             try:
                 numbers = list(seq_root.iterdir())
@@ -437,7 +437,7 @@ def _prompt_digest() -> str:
 def _sequence(arguments: dict[str, Any]) -> str:
     from essay_writer.paths import ESSAY_ID, SEQUENCE_ID
 
-    for key in ("sequence_id", "essay_id"):
+    for key in ("version_id", "essay_id"):
         value = arguments.get(key)
         if isinstance(value, str) and (
             SEQUENCE_ID.fullmatch(value.strip()) or ESSAY_ID.fullmatch(value.strip())

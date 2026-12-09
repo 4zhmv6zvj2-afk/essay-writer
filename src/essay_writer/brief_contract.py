@@ -35,7 +35,7 @@ UNMAPPED_REASON = (
     "It does not use the essay or report contract."
 )
 MAPPED_TYPE_OVERLAY = (
-    "The assignment record holds the parts, the title page, the page layout, and the lock. "
+    "The assignment record holds the parts, the title page, the page layout, and the kept decision. "
     "Follow that record. Print a registration number when that record requires it. "
     "Put the page number where that record says."
 )
