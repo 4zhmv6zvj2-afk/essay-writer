@@ -1,6 +1,6 @@
 [project]
 name = "essay-writer"
-version = "0.9.25"
+version = "0.10.0"
 description = "Confirm-gated MCP server for university essays. Word only."
 keywords = ["mcp", "essay", "education", "agent"]
 authors = [{ name = "Ron", email = "4zhmv6zvj2-afk@users.noreply.github.com" }]
