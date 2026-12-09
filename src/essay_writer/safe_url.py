@@ -359,6 +359,14 @@ class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 _DEFAULT_OPENER: urllib.request.OpenerDirector | None = None
 _SSL_CONTEXT: ssl.SSLContext | None = None
+_PREFERRED_TLS_GROUPS = (
+    "X25519MLKEM768",
+    "SecP256r1MLKEM768",
+    "SecP384r1MLKEM1024",
+    "x25519",
+    "secp384r1",
+    "secp256r1",
+)
 _CA_FALLBACKS = (
     "/etc/ssl/cert.pem",  # macOS system bundle
     "/etc/pki/tls/certs/ca-bundle.crt",  # Red Hat family
@@ -392,14 +400,40 @@ def _ca_bundle() -> str | None:
     return None
 
 
+def _configure_tls_context(context: ssl.SSLContext) -> ssl.SSLContext:
+    """Enforce TLS 1.2+ and prefer hybrid PQ key exchange groups when supported."""
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    get_groups = getattr(context, "get_groups", None)
+    set_groups = getattr(context, "set_groups", None)
+    if callable(get_groups) and callable(set_groups):
+        try:
+            raw_groups = get_groups()
+        except (ssl.SSLError, OSError, ValueError):
+            raw_groups = ()
+        if isinstance(raw_groups, (list, tuple, set)):
+            supported = {group.casefold(): group for group in raw_groups if isinstance(group, str)}
+            chosen = [
+                supported[name.casefold()]
+                for name in _PREFERRED_TLS_GROUPS
+                if name.casefold() in supported
+            ]
+            if chosen:
+                try:
+                    set_groups(":".join(chosen))
+                except (ssl.SSLError, ValueError):
+                    pass
+    return context
+
+
 def _ssl_context() -> ssl.SSLContext:
     """The HTTPS trust store. Certificates still verify; the check stays on."""
     global _SSL_CONTEXT
     if _SSL_CONTEXT is None:
         bundle = _ca_bundle()
-        _SSL_CONTEXT = (
+        context = (
             ssl.create_default_context(cafile=bundle) if bundle else ssl.create_default_context()
         )
+        _SSL_CONTEXT = _configure_tls_context(context)
     return _SSL_CONTEXT
 
 

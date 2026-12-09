@@ -339,6 +339,7 @@ def test_apply_installs_the_archive_and_checks_health(monkeypatch, tmp_path):
     assert body["updated"] is True
     assert body["from"] == CURRENT
     assert body["to"] == LATEST
+    assert body["signature_verified"] is False
     assert body["restart_required"] is True
     assert "--require-hashes" in calls[0][0]
     assert "-r" in calls[0][0]
@@ -510,3 +511,168 @@ def test_a_symlink_in_the_archive_is_refused(tmp_path):
     with pytest.raises(update.UpdateError):
         with tarfile.open(archive, "r:gz") as bundle:
             update._safe_extract(bundle, tmp_path / "out")
+
+
+def _release_with_sigstore(tag: str = "v9.9.9") -> dict:
+    payload = _release(tag=tag, with_assets=True)
+    payload["assets"].append(
+        {
+            "name": update.SIGSTORE_BUNDLE_NAME,
+            "browser_download_url": f"https://example.org/{update.SIGSTORE_BUNDLE_NAME}",
+        }
+    )
+    return payload
+
+
+def test_apply_verify_signature_verifies_bundle_before_install(monkeypatch, tmp_path):
+    monkeypatch.setattr(update, "__version__", CURRENT)
+    monkeypatch.setattr(update, "is_developer_checkout", lambda: False)
+    archive_bytes = _sdist_bytes(tmp_path)
+    digest = hashlib.sha256(archive_bytes).hexdigest()
+
+    def download(url, path: Path):
+        if path.name == "SHA256SUMS":
+            path.write_text(f"{digest}  essay_writer-{LATEST}.tar.gz\n", encoding="utf-8")
+        elif path.name == update.SIGSTORE_BUNDLE_NAME:
+            path.write_text(
+                '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"}', encoding="utf-8"
+            )
+        else:
+            path.write_bytes(archive_bytes)
+
+    verified: list[tuple[str, str]] = []
+
+    def verifier(artifact: Path, bundle: Path) -> None:
+        assert artifact.is_file()
+        assert bundle.is_file()
+        verified.append((artifact.name, bundle.name))
+
+    body = update.apply_update(
+        verify_signature=True,
+        fetcher=lambda url: _release_with_sigstore(),
+        downloader=download,
+        signature_verifier=verifier,
+        pip_runner=lambda command, cwd: {"returncode": 0, "stdout": "", "stderr": ""},
+        health_runner=lambda: _health_payload(LATEST),
+    )
+    assert body["ok"] is True
+    assert body["updated"] is True
+    assert body["signature_verified"] is True
+    assert verified == [("SHA256SUMS", update.SIGSTORE_BUNDLE_NAME)]
+
+
+def test_apply_verify_signature_refuses_missing_bundle_or_bad_signature(monkeypatch, tmp_path):
+    monkeypatch.setattr(update, "__version__", CURRENT)
+    monkeypatch.setattr(update, "is_developer_checkout", lambda: False)
+    pip_calls: list[list[str]] = []
+
+    missing = update.apply_update(
+        verify_signature=True,
+        fetcher=lambda url: _release(),
+        pip_runner=lambda command, cwd: pip_calls.append(command) or {"returncode": 0},
+    )
+    assert missing["ok"] is False
+    assert missing["updated"] is False
+    assert update.SIGSTORE_BUNDLE_NAME in missing["reason"]
+    assert pip_calls == []
+
+    archive_bytes = _sdist_bytes(tmp_path)
+    digest = hashlib.sha256(archive_bytes).hexdigest()
+
+    def download(url, path: Path):
+        if path.name == "SHA256SUMS":
+            path.write_text(f"{digest}  essay_writer-{LATEST}.tar.gz\n", encoding="utf-8")
+        elif path.name == update.SIGSTORE_BUNDLE_NAME:
+            path.write_text("{}", encoding="utf-8")
+        else:
+            path.write_bytes(archive_bytes)
+
+    def failing_verifier(artifact: Path, bundle: Path) -> None:
+        raise update.UpdateError("cosign did not verify SHA256SUMS")
+
+    bad = update.apply_update(
+        verify_signature=True,
+        fetcher=lambda url: _release_with_sigstore(),
+        downloader=download,
+        signature_verifier=failing_verifier,
+        pip_runner=lambda command, cwd: pip_calls.append(command) or {"returncode": 0},
+    )
+    assert bad["ok"] is False
+    assert bad["updated"] is False
+    assert "cosign did not verify" in bad["reason"]
+    assert pip_calls == []
+
+
+def test_verify_cosign_bundle_requires_cosign_and_pins_identity(monkeypatch, tmp_path):
+    artifact = tmp_path / "SHA256SUMS"
+    bundle = tmp_path / update.SIGSTORE_BUNDLE_NAME
+    artifact.write_text("abc", encoding="utf-8")
+    bundle.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(update.shutil, "which", lambda name: None)
+    with pytest.raises(update.UpdateError, match="omit --verify-signature"):
+        update._verify_cosign_bundle(artifact, bundle)
+
+    seen_argv: list[list[str]] = []
+
+    def fake_run(argv, **_kwargs):
+        seen_argv.append(argv)
+
+        class _Result:
+            returncode = 0
+            stdout = "Verified OK\n"
+            stderr = ""
+
+        return _Result()
+
+    monkeypatch.setattr(update.shutil, "which", lambda name: "/usr/local/bin/cosign")
+    monkeypatch.setattr(update.subprocess, "run", fake_run)
+    update._verify_cosign_bundle(artifact, bundle)
+    assert seen_argv == [
+        [
+            "/usr/local/bin/cosign",
+            "verify-blob",
+            "--bundle",
+            str(bundle),
+            "--certificate-identity",
+            update.CERTIFICATE_IDENTITY,
+            "--certificate-oidc-issuer",
+            update.CERTIFICATE_OIDC_ISSUER,
+            str(artifact),
+        ]
+    ]
+
+    def fail_run(argv, **_kwargs):
+        class _Result:
+            returncode = 1
+            stdout = ""
+            stderr = "bad signature"
+
+        return _Result()
+
+    monkeypatch.setattr(update.subprocess, "run", fail_run)
+    with pytest.raises(update.UpdateError, match="bad signature"):
+        update._verify_cosign_bundle(artifact, bundle)
+
+
+def test_server_main_parses_update_verify_signature_flags(monkeypatch, capsys):
+    from essay_writer import server
+
+    calls: list[tuple[bool, bool]] = []
+
+    def fake_apply_update(*, force: bool = False, verify_signature: bool = False) -> dict:
+        calls.append((force, verify_signature))
+        return {"ok": True, "updated": False, "latest": LATEST}
+
+    monkeypatch.setattr(update, "apply_update", fake_apply_update)
+
+    server.main(["--update", "--verify-signature"])
+    capsys.readouterr()
+    server.main(["--update", "--force", "--verify-signature"])
+    capsys.readouterr()
+    server.main(["--update", "--verify-signature", "--force"])
+    capsys.readouterr()
+    assert calls == [(False, True), (True, True), (True, True)]
+
+    with pytest.raises(SystemExit, match="usage: essay-writer"):
+        server.main(["--update", "--verify-signature", "--verify-signature"])

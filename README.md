@@ -178,8 +178,9 @@ essay-writer --update
 the current version, the newest one, and whether an update is available. When
 that API is blocked or rate-limited, it reads the public releases feed and
 builds the archive and `SHA256SUMS` URLs from the tag. `--update` downloads
-those files, verifies the SHA-256, and does not check the Sigstore signature.
-The signature check stays manual; see "Verify a release" below. It then
+those files and verifies the SHA-256; by default it does not check the
+Sigstore signature (`--verify-signature` opts in when `cosign` is on `PATH`).
+The full manual signature and provenance check stays in "Verify a release" below. It then
 installs the hash-pinned runtime and the new package into the existing
 environment and runs `essay.health`. If the requirements install succeeds and
 a later step fails, the result says the environment changed and was not rolled

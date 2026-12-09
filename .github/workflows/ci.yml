@@ -50,7 +50,21 @@ jobs:
             requirements-build.txt
             requirements-ci.txt
       - name: Show interpreter
-        run: python -VV
+        run: |
+          python -VV
+          python - <<'PY'
+          import ssl
+
+          print("OpenSSL:", ssl.OPENSSL_VERSION)
+          ctx = ssl.create_default_context()
+          get_groups = getattr(ctx, "get_groups", None)
+          if callable(get_groups):
+              wanted = {"x25519mlkem768", "secp256r1mlkem768", "secp384r1mlkem1024"}
+              pq = [g for g in get_groups() if isinstance(g, str) and g.casefold() in wanted]
+              print("PQ groups:", ", ".join(pq) if pq else "none")
+          else:
+              print("PQ groups: unavailable (no SSLContext.get_groups)")
+          PY
       - name: Repository checks
         if: matrix.python-version == '3.12'
         run: |
@@ -248,6 +262,22 @@ jobs:
           cache-dependency-path: |
             requirements-build.txt
             requirements-ci.txt
+      - name: Show interpreter
+        run: |
+          python -VV
+          python - <<'PY'
+          import ssl
+
+          print("OpenSSL:", ssl.OPENSSL_VERSION)
+          ctx = ssl.create_default_context()
+          get_groups = getattr(ctx, "get_groups", None)
+          if callable(get_groups):
+              wanted = {"x25519mlkem768", "secp256r1mlkem768", "secp384r1mlkem1024"}
+              pq = [g for g in get_groups() if isinstance(g, str) and g.casefold() in wanted]
+              print("PQ groups:", ", ".join(pq) if pq else "none")
+          else:
+              print("PQ groups: unavailable (no SSLContext.get_groups)")
+          PY
       - name: Install package and dev tools
         run: |
           # requirements-build.txt carries the hash-pinned setuptools/wheel the
