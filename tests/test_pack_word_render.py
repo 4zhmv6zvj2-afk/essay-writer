@@ -369,10 +369,10 @@ def test_model_supplied_reference_lines_not_copied_into_marker_file(workspace: P
     assert injected not in text
 
 
-def test_legacy_non_marker_pack_keeps_write_docx_and_omits_draft_json(
+def test_non_marker_pack_renders_through_render_word_and_saves_draft_json(
     workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A confirmed pack with no source markers still uses write_docx and writes no draft.json."""
+    """A confirmed pack with no source markers still renders through render_word and saves draft.json."""
     _setup_brief(ESSAY, allow_name=False)
     write_upload(workspace, ESSAY)
     seq = open_sequence(ESSAY)
@@ -396,11 +396,11 @@ def test_legacy_non_marker_pack_keeps_write_docx_and_omits_draft_json(
         sections=[
             {
                 "heading": "Introduction",
-                "body": "This essay asks how chokepoints constrain the corridor (Smith, 2020).",
+                "body": "This essay asks how chokepoints constrain the corridor.",
             },
             {
                 "heading": "Conclusion",
-                "body": "The Strait handles a large share of flows (Smith, 2020).",
+                "body": "The Strait handles a large share of flows.",
             },
         ],
     )
@@ -411,8 +411,10 @@ def test_legacy_non_marker_pack_keeps_write_docx_and_omits_draft_json(
 
     write_docx_calls: list[str] = []
     pair_calls: list[str] = []
+    render_calls: list[dict[str, Any]] = []
     real_write_docx = word_mod.write_docx
     real_save_pair = word_mod.save_draft_word_pair
+    real_render_word = word_mod.render_word
 
     def spy_write_docx(essay_id: str, *args: Any, **kwargs: Any) -> None:
         write_docx_calls.append(essay_id)
@@ -422,16 +424,28 @@ def test_legacy_non_marker_pack_keeps_write_docx_and_omits_draft_json(
         pair_calls.append(essay_id)
         return real_save_pair(essay_id, *args, **kwargs)
 
+    def spy_render_word(draft_arg: Any, sources_arg: Any, req_arg: Any) -> bytes:
+        render_calls.append(dict(draft_arg))
+        return real_render_word(draft_arg, sources_arg, req_arg)
+
     monkeypatch.setattr(word_mod, "write_docx", spy_write_docx)
     monkeypatch.setattr(word_mod, "save_draft_word_pair", spy_save_pair)
+    monkeypatch.setattr(word_mod, "render_word", spy_render_word)
 
     confirmed = essay_pack_render_word(seq, pack, "save", stage="7")
     assert confirmed["ok"] is True, confirmed
     assert confirmed["wrote"] is True
-    assert write_docx_calls == [seq]
-    assert pair_calls == []
-    assert (work_dir(seq) / "output" / f"{seq}.docx").is_file()
-    assert not (work_dir(seq) / "draft.json").exists()
+    assert write_docx_calls == []
+    assert pair_calls == [seq]
+    assert len(render_calls) == 1
+    word_path = work_dir(seq) / "output" / f"{seq}.docx"
+    draft_path = work_dir(seq) / "draft.json"
+    assert word_path.is_file()
+    assert draft_path.is_file()
+    assert json.loads(draft_path.read_text(encoding="utf-8")) == record_from_pack(pack)
+    paragraphs = [p.text.strip() for p in Document(str(word_path)).paragraphs if p.text.strip()]
+    assert "This essay asks how chokepoints constrain the corridor." in paragraphs
+    assert "References" not in paragraphs
 
 
 def test_marker_render_value_error_and_empty_footer_write_neither_file(

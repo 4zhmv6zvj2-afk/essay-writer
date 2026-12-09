@@ -15,14 +15,12 @@ from helpers import (
     ESSAY,
     TOPIC,
     card_digest_for,
+    marker_pack,
+    marker_source,
     open_sequence,
-    pack,
     plant_review_word_hash,
     plant_stage6_pass,
     write_upload,
-)
-from helpers import (
-    source as sample_source,
 )
 
 from essay_writer import word
@@ -400,17 +398,24 @@ def test_essay_ref_a8_a_web_page_keeps_its_access_date_with_a_publisher():
     assert "(Accessed:" not in reference_line(journal)
 
 
-def test_build_covered_cursor_and_build_share_write_docx(workspace, monkeypatch):
-    """Cursor and Build both print the essay through write_docx."""
-    assert write_docx.__module__ == "essay_writer.word"
-    seen: list[object] = []
+def test_build_covered_grok_build_prints_essay_through_render_word(workspace, monkeypatch):
+    """Grok Build prints the essay through render_word and delivers reviewed bytes."""
+    assert word.render_word.__module__ == "essay_writer.word"
+    write_docx_calls: list[object] = []
+    render_calls: list[object] = []
     real_write_docx = word.write_docx
+    real_render_word = word.render_word
 
     def spy_write_docx(essay_id, draft, report, path, **kwargs):
-        seen.append(path)
+        write_docx_calls.append(path)
         return real_write_docx(essay_id, draft, report, path, **kwargs)
 
+    def spy_render_word(draft_arg, sources_arg, req_arg):
+        render_calls.append(draft_arg.get("title"))
+        return real_render_word(draft_arg, sources_arg, req_arg)
+
     monkeypatch.setattr(word, "write_docx", spy_write_docx)
+    monkeypatch.setattr(word, "render_word", spy_render_word)
     write_upload(workspace)
     folder = essay_dir(ESSAY)
     folder.mkdir(parents=True, exist_ok=True)
@@ -419,8 +424,8 @@ def test_build_covered_cursor_and_build_share_write_docx(workspace, monkeypatch)
         encoding="utf-8",
     )
     seq = open_sequence()
-    body = pack(conclusion="open")
-    body["sources"] = [sample_source()]
+    body = marker_pack(conclusion="open")
+    body["sources"] = [marker_source()]
     essay_research_summary(seq, TOPIC, "preview", body["sources"])
     essay_research_summary(
         seq,
@@ -436,7 +441,8 @@ def test_build_covered_cursor_and_build_share_write_docx(workspace, monkeypatch)
     written = essay_pack_render_word(seq, body, "save", stage="6")
     assert written["wrote"] is True, written
     seq_path = work_dir(seq) / "output" / f"{seq}.docx"
-    assert seen == [seq_path]
+    assert write_docx_calls == []
+    assert "Chokepoints on the corridor" in render_calls
 
     before = seq_path.read_bytes()
     plant_review_word_hash(seq, seq_path)
@@ -447,8 +453,8 @@ def test_build_covered_cursor_and_build_share_write_docx(workspace, monkeypatch)
     seq_final = seq_path.parent / f"{project}-10" / f"{project}-final.docx"
     assert seq_final.read_bytes() == before
     for stage in ("6", "9"):
-        cursor = stage_host_launch(stage)
-        build = stage_launch(stage)
-        assert cursor["settings"]["model"] == build["settings"]["model"]
-        assert cursor["settings"]["fast"] is False
-        assert build["settings"]["fast"] is False
+        launch = stage_host_launch(stage)
+        direct = stage_launch(stage)
+        assert launch["settings"]["model"] == direct["settings"]["model"]
+        assert launch["settings"]["fast"] is False
+        assert direct["settings"]["fast"] is False
