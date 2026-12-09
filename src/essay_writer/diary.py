@@ -50,6 +50,18 @@ _HAS_BAND = re.compile(
     r"(?i)(?:\d{1,3}\s*\+|\d{1,3}\s*[-–]\s*\d{1,3}|"
     r"\b(?:high distinction|distinction|merit|credit)\b)"
 )
+_RUBRIC_LEAD = re.compile(
+    r"(?i)^(?:\|\s*)?(?:item\s*/\s*criteria|item\s*/\s*criterion|criteria|criterion|"
+    r"marking\s+criteria|assessment\s+criteria|component|dimension|aspect)\b"
+)
+_BAND_RANGE_TOKEN = re.compile(r"(?<!\d)(?:\d{1,3}\s*\+|\d{1,3}\s*[-–]\s*\d{1,3})(?!\d)")
+_NAMED_BAND_TOKEN = re.compile(
+    r"(?i)\b(?:1st|first(?:\s+class)?|2:1|2:2|3rd|high\s+distinction|distinction|merit|credit|pass|fail)\b"
+)
+_TABULAR_SEP = re.compile(r"\||\t| {2,}")
+_RUBRIC_STOP_LABEL = re.compile(
+    r"(?i)^#{0,3}\s*(?:assignment\s+question|question|task|assignment\s+ask|ask)\s*:?\s*$"
+)
 
 _OCCASION = re.compile(r"(?i)one entry for each [^:\n]{0,60}:\s*([^\n.]+)")
 _ENTRY_COUNT = re.compile(r"(?i)\b(\d+|two|three|four|five|six|seven|eight)\s+entries\b")
@@ -335,35 +347,95 @@ def module_id_from_brief(text: str) -> str | None:
     return None
 
 
-def marking_table_span(brief: str) -> str:
-    """The mark table printed in the brief, without the marker's form fields."""
+def _rubric_band_count(text: str) -> int:
+    """Count grade-band columns on a candidate rubric header line."""
+    ranges = _BAND_RANGE_TOKEN.findall(text)
+    if len(ranges) >= 2:
+        return len(ranges)
+    if _TABULAR_SEP.search(text):
+        return max(len(ranges), len(_NAMED_BAND_TOKEN.findall(text)))
+    return 0
+
+
+def _is_rubric_header(lines: list[str], index: int) -> bool:
+    """True when a rubric table opens with a criterion lead and multiple grade-band columns."""
+    raw = unmarked_labels(lines[index]).strip()
+    if not raw or not _RUBRIC_LEAD.match(raw):
+        return False
+    if _rubric_band_count(raw) >= 2:
+        return True
+    if index + 1 < len(lines):
+        nxt = unmarked_labels(lines[index + 1]).strip()
+        if nxt and len(_BAND_RANGE_TOKEN.findall(f"{raw} {nxt}")) >= 2:
+            return True
+    return False
+
+
+def _heading_reaches_band(lines: list[str], start: int) -> bool:
+    """True when a table heading reaches a grade band in its first block."""
+    if _HAS_BAND.search(lines[start]):
+        return True
+    seen_content = False
+    for line in lines[start + 1 :]:
+        stripped = line.strip()
+        if not stripped:
+            if seen_content:
+                return False
+            continue
+        if _FORM_FIELD.match(stripped) or _RUBRIC_STOP_LABEL.match(stripped):
+            return False
+        if stripped.startswith("#") and not _TABLE_HEADING.match(stripped):
+            return False
+        seen_content = True
+        if _HAS_BAND.search(stripped):
+            return True
+    return False
+
+
+def marking_table_bounds(brief: str) -> tuple[int, int] | None:
+    """Line-index bounds (start, end) of the brief's marking table, or None."""
     if not isinstance(brief, str) or not brief.strip():
-        return ""
+        return None
     lines = brief.splitlines()
     start: int | None = None
     for index, line in enumerate(lines):
         stripped = line.strip()
         if _KNOWN_SCHEME.match(stripped):
             continue
-        if _TABLE_HEADING.match(stripped):
+        if _TABLE_HEADING.match(stripped) and _heading_reaches_band(lines, index):
+            start = index
+            break
+        if _is_rubric_header(lines, index):
             start = index
             break
     if start is None:
-        return ""
-    taken: list[str] = []
-    for line in lines[start:]:
-        stripped = line.strip()
-        if taken and _FORM_FIELD.match(stripped):
+        return None
+    end = start
+    for index in range(start, len(lines)):
+        stripped = lines[index].strip()
+        if index > start and _FORM_FIELD.match(stripped):
             break
-        if taken and stripped.startswith("#") and not _TABLE_HEADING.match(stripped):
+        if index > start and stripped.startswith("#") and not _TABLE_HEADING.match(stripped):
             break
-        taken.append(line)
-    while taken and not taken[-1].strip():
-        taken.pop()
-    text = "\n".join(taken).strip()
+        if index > start and _RUBRIC_STOP_LABEL.match(stripped):
+            break
+        end = index + 1
+    while end > start and not lines[end - 1].strip():
+        end -= 1
+    text = "\n".join(lines[start:end]).strip()
     if not text or not _HAS_BAND.search(text):
+        return None
+    return start, end
+
+
+def marking_table_span(brief: str) -> str:
+    """The mark table printed in the brief, without the marker's form fields."""
+    bounds = marking_table_bounds(brief)
+    if bounds is None:
         return ""
-    return text + "\n"
+    start, end = bounds
+    lines = brief.splitlines()[start:end]
+    return "\n".join(lines).strip() + "\n"
 
 
 def extract_marking_table(essay_id: str) -> str:

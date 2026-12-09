@@ -24,7 +24,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from essay_writer.diary import extract_marking_table
+from essay_writer.diary import extract_marking_table, marking_table_bounds, marking_table_span
 from essay_writer.paths import essay_dir, module_code
 from essay_writer.textutil import (
     citations_excluded_from_text,
@@ -53,12 +53,12 @@ _WEIGHTS_HEAD = re.compile(r"(?im)^#{0,3}\s*(section\s+weights?)\s*:?\s*(.*)$")
 _FORMAT_LINE = re.compile(r"(?im)^\s*format\s*:\s*(essay|report)\b")
 # Same question, whichever field the brief uses. Question wins over Title.
 _QUESTION_FIELDS = (
-    re.compile(r"(?im)^\s*assignment\s+question\s*:\s*(.+)$"),
-    re.compile(r"(?im)^\s*question\s*:\s*(.+)$"),
-    re.compile(r"(?im)^\s*task\s*:\s*(.+)$"),
-    re.compile(r"(?im)^\s*assignment\s+ask\s*:\s*(.+)$"),
-    re.compile(r"(?im)^\s*ask\s*:\s*(.+)$"),
-    re.compile(r"(?im)^\s*title\s*:\s*(.+)$"),
+    re.compile(r"(?im)^[ \t]*assignment\s+question[ \t]*:[ \t]*(.+)$"),
+    re.compile(r"(?im)^[ \t]*question[ \t]*:[ \t]*(.+)$"),
+    re.compile(r"(?im)^[ \t]*task[ \t]*:[ \t]*(.+)$"),
+    re.compile(r"(?im)^[ \t]*assignment\s+ask[ \t]*:[ \t]*(.+)$"),
+    re.compile(r"(?im)^[ \t]*ask[ \t]*:[ \t]*(.+)$"),
+    re.compile(r"(?im)^[ \t]*title[ \t]*:[ \t]*(.+)$"),
 )
 _QUESTION_LABELS = (
     "assignment question",
@@ -143,7 +143,8 @@ _TASK_VERB = re.compile(
 _FORMAT_KIND = r"(individual\s+report|reflective\s+diary|essay|report)"
 _ASSIGNMENT_TYPE = re.compile(
     rf"(?i)(?:"
-    rf"\b(?:assessment|assignment(?:\s+type)?)\s*:\s*(?:an?\s+)?{_FORMAT_KIND}\b"
+    rf"\b(?:assessment|assignment)(?:[ \t]+type)?"
+    rf"(?:\s*:\s*|[ \t]*\t[ \t]*| {{2,}})(?:an?[ \t]+)?{_FORMAT_KIND}\b"
     rf"|"
     rf"\bthis\s+(?:assignment|assessment|task)\s+is\s+an?\s+{_FORMAT_KIND}\b"
     rf"|"
@@ -233,6 +234,190 @@ _PROSE_OPENERS = frozenset(
 )
 
 
+_WEIGHT_LABEL_WORDS = frozenset(
+    {
+        "section",
+        "sections",
+        "part",
+        "parts",
+        "criterion",
+        "criteria",
+        "component",
+        "components",
+        "item",
+        "items",
+        "area",
+        "areas",
+        "assessment",
+        "task",
+        "element",
+        "elements",
+        "topic",
+        "topics",
+    }
+)
+_WEIGHT_VALUE_WORDS = frozenset(
+    {
+        "weight",
+        "weights",
+        "weighting",
+        "weightings",
+        "mark",
+        "marks",
+        "percentage",
+        "percentages",
+        "score",
+        "%",
+    }
+)
+_WEIGHT_BAND_WORDS = frozenset(
+    {
+        "1st",
+        "first",
+        "2:1",
+        "2:2",
+        "3rd",
+        "distinction",
+        "merit",
+        "credit",
+        "pass",
+        "fail",
+    }
+)
+_TOTAL_LABEL = re.compile(r"(?i)^(?:total|overall)(?:\s+(?:weight|weighting|marks?|score|%))?$")
+_CELL_PERCENT = re.compile(r"^\(?\s*(\d{1,3})\s*%\s*\)?$")
+_TABULAR_SPLIT = re.compile(r"\t| {2,}")
+
+
+def _split_tabular_cells(line: str) -> list[str]:
+    stripped = line.strip()
+    if not stripped:
+        return []
+    if "|" in stripped:
+        return [cell.strip() for cell in stripped.strip("|").split("|") if cell.strip()]
+    return [cell.strip() for cell in _TABULAR_SPLIT.split(stripped) if cell.strip()]
+
+
+def _is_weight_table_header(line: str) -> bool:
+    """True when a row is a multi-column header naming criteria/sections and weights."""
+    if not line or _PERCENT.search(line) or _RANGE.search(line):
+        return False
+    cells = _split_tabular_cells(line)
+    if not 2 <= len(cells) <= 6:
+        return False
+    if any(len(re.findall(r"[A-Za-z0-9%]+", cell)) > 6 for cell in cells):
+        return False
+    first_words = re.findall(r"[A-Za-z]+", cells[0])
+    if not first_words or first_words[0].casefold() in _PROSE_OPENERS:
+        return False
+    if not any(word.casefold() in _WEIGHT_LABEL_WORDS for word in first_words):
+        return False
+    for cell in cells:
+        for token in re.findall(r"[A-Za-z0-9:]+", cell):
+            if token.casefold() in _WEIGHT_BAND_WORDS:
+                return False
+    rest_tokens = [
+        token.casefold() for cell in cells[1:] for token in re.findall(r"[A-Za-z%]+", cell)
+    ]
+    return any(token in _WEIGHT_VALUE_WORDS for token in rest_tokens)
+
+
+def _tabular_weight_row(line: str) -> tuple[str, int, bool] | None:
+    """Parse one row of a standalone weight table as (label, percentage, is_total)."""
+    stripped = line.strip()
+    if not stripped or stripped.startswith("#") or _RANGE.search(stripped):
+        return None
+    if not stripped.startswith("|") and _FIELD_LINE.match(stripped):
+        return None
+    cells = _split_tabular_cells(stripped)
+    if len(cells) >= 2:
+        if all(set(cell) <= set("-: ") for cell in cells):
+            return None
+        label = cells[0]
+        if not re.search(r"[A-Za-z]", label) or len(re.findall(r"[A-Za-z]+", label)) > 16:
+            return None
+        pcts: list[int] = []
+        for cell in cells[1:]:
+            match = _CELL_PERCENT.fullmatch(cell)
+            if match:
+                pcts.append(int(match.group(1)))
+        if not pcts:
+            tail = re.match(r"^(.*?)\s+(\d{1,3})\s*%$", label)
+            if tail and re.search(r"[A-Za-z]", tail.group(1)):
+                label = tail.group(1).strip()
+                pcts = [int(tail.group(2))]
+        if len(pcts) != 1 or not (0 < pcts[0] <= 100):
+            return None
+        return label, pcts[0], bool(_TOTAL_LABEL.fullmatch(label.strip()))
+    words = re.findall(r"[A-Za-z]+", stripped)
+    if len(words) > 8 or (words and words[0].casefold() in _PROSE_OPENERS):
+        return None
+    if _PLAIN_WEIGHT_ROW.match(stripped):
+        pcts = [int(value) for value in _PERCENT.findall(stripped)]
+        if len(pcts) == 1 and 0 < pcts[0] <= 100:
+            label = _PERCENT.sub("", stripped).strip(" -–—:.")
+            return label, pcts[0], bool(_TOTAL_LABEL.fullmatch(label))
+    return None
+
+
+def _tabular_weights_block(brief: str) -> str:
+    """Standalone tabular weight block without a Section weights heading, summing to 100%."""
+    if not brief:
+        return ""
+    lines = brief.splitlines()
+    index = 0
+    while index < len(lines):
+        if not _is_weight_table_header(lines[index]):
+            index += 1
+            continue
+        taken: list[str] = [lines[index].strip()]
+        weights: list[int] = []
+        saw_blank = False
+        pending = ""
+        pos = index + 1
+        while pos < len(lines):
+            stripped = lines[pos].strip()
+            if not stripped:
+                if pending:
+                    break
+                if weights:
+                    saw_blank = True
+                pos += 1
+                continue
+            if stripped.startswith("#") or (
+                not stripped.startswith("|") and _FIELD_LINE.match(stripped)
+            ):
+                break
+            if _is_weight_table_header(stripped):
+                break
+            cells = _split_tabular_cells(stripped)
+            if cells and all(set(cell) <= set("-: ") for cell in cells):
+                pos += 1
+                continue
+            row = _tabular_weight_row(stripped)
+            if row is not None:
+                _label, pct, is_total = row
+                if is_total:
+                    pos += 1
+                    break
+                weights.append(pct)
+                taken.append(f"{pending} {stripped}".strip() if pending else stripped)
+                pending = ""
+                saw_blank = False
+                pos += 1
+                continue
+            if _PERCENT.search(stripped) or _RANGE.search(stripped) or saw_blank or pending:
+                break
+            if len(re.findall(r"[A-Za-z]+", stripped)) > 12:
+                break
+            pending = stripped
+            pos += 1
+        if len(weights) >= 2 and sum(weights) == 100:
+            return "\n".join(taken).strip()
+        index = max(index + 1, pos)
+    return ""
+
+
 def _opens_weights(first: str) -> bool:
     """True when this first line looks like a weights table or a weight row.
 
@@ -240,7 +425,7 @@ def _opens_weights(first: str) -> bool:
     Anything else, a labelled field or prose, ends a weights block with nothing
     captured, so a percentage in ``Word count:`` is not read as a weight.
     """
-    if first.lstrip().startswith("|"):
+    if first.lstrip().startswith("|") or _is_weight_table_header(first):
         return True
     words = re.findall(r"[A-Za-z]+", first)
     if len(words) > 8 or (words and words[0].casefold() in _PROSE_OPENERS):
@@ -329,7 +514,11 @@ def _scheme_source(essay_id: str) -> str:
     if filed:
         return filed
     brief = _brief_text(essay_id)
-    return _scheme_block(brief) or _weights_block(brief)
+    return (
+        _scheme_block(brief)
+        or _weights_block(brief)
+        or _tabular_weights_block(_brief_without_scheme(brief))
+    )
 
 
 def _band_search_text(scheme: str) -> str:
@@ -591,9 +780,12 @@ def _question_cue(text: str) -> str | None:
 
 
 def _brief_without_scheme(brief: str) -> str:
+    bounds = marking_table_bounds(brief)
     lines: list[str] = []
     skip = False
-    for line in brief.splitlines():
+    for index, line in enumerate(brief.splitlines()):
+        if bounds is not None and bounds[0] <= index < bounds[1]:
+            continue
         if _SCHEME_HEAD.match(line.strip()):
             skip = True
             continue
@@ -603,6 +795,108 @@ def _brief_without_scheme(brief: str) -> str:
             continue
         lines.append(line)
     return "\n".join(lines)
+
+
+_QUESTION_PAIRS = tuple(zip(_QUESTION_LABELS, _QUESTION_FIELDS, strict=True))
+_STANDALONE_QUESTION_LABELS = tuple(
+    (label, re.compile(rf"(?i)^#{{0,3}}\s*{re.escape(label)}\s*:?$")) for label in _QUESTION_LABELS
+)
+_TASK_UNORDERED_BULLET = re.compile(r"^\s*[-*•–—▪◦●○]\s+(.*)$")
+_TASK_NUMBERED_BULLET = re.compile(r"^\s*(\d{1,2}[.)]\s+.*)$")
+_TASK_STOP_HEADING = re.compile(
+    r"(?i)^(?:#{1,6}\s+\S|"
+    r"(?:marking\s+criteria(?:\s*/\s*feedback\s+form)?|assessment\s+criteria|"
+    r"grade\s+descriptors|marking\s+table|feedback\s+form|mark\s+scheme|"
+    r"marking\s+guidelines?|rubric|section\s+weights?|"
+    r"submission(?:\s+(?:details|guidelines?|instructions|requirements|deadline|date))?|"
+    r"learning\s+outcomes?|word\s+count|referencing|guidance|deliverables|"
+    r"format|genre|formatting|presentation|assessment\s+type|assignment\s+type|"
+    r"module\s+code|module\s+title)\s*:?\s*$|"
+    r"(?:word\s+count|assessment\s+type|assignment\s+type|module\s+(?:code|title)|"
+    r"submission\s+(?:date|deadline)|due\s+date|weighting)\s*(?:\t| {2,})\S)"
+)
+
+
+def _question_stop_line(line: str, *, mid_wrap: bool) -> bool:
+    stripped = line.strip()
+    if not stripped:
+        return False
+    if stripped.startswith("#") or stripped.startswith("|"):
+        return True
+    if any(pattern.fullmatch(stripped) for _label, pattern in _STANDALONE_QUESTION_LABELS):
+        return True
+    if _TASK_STOP_HEADING.match(stripped) or _SCHEME_HEAD.match(stripped):
+        return True
+    if _WEIGHTS_HEAD.match(stripped) or _is_weight_table_header(stripped):
+        return True
+    if _FIELD_LINE.match(stripped):
+        return not (mid_wrap and stripped[0].islower())
+    return False
+
+
+def _parse_task_bullet(line: str) -> str | None:
+    unordered = _TASK_UNORDERED_BULLET.match(line)
+    if unordered:
+        text = unordered.group(1).strip()
+        return text or None
+    numbered = _TASK_NUMBERED_BULLET.match(line)
+    if numbered:
+        text = numbered.group(1).strip()
+        return text or None
+    return None
+
+
+def _join_task_items(items: list[str]) -> str:
+    cleaned = [re.sub(r"\s+", " ", item).strip() for item in items if item and item.strip()]
+    if not cleaned:
+        return ""
+    out = cleaned[0]
+    for item in cleaned[1:]:
+        sep = " " if out.endswith((".", "!", "?", ":", ";")) else "; "
+        out = f"{out}{sep}{item}"
+    return out
+
+
+def _standalone_question_block(lines: list[str], start: int) -> str | None:
+    items: list[str] = []
+    current: list[str] = []
+    in_bullets = False
+    saw_blank = False
+    for raw in lines[start:]:
+        stripped = raw.strip()
+        bullet = _parse_task_bullet(raw)
+        if bullet is not None:
+            if current:
+                items.append(" ".join(current))
+                current = []
+            in_bullets = True
+            saw_blank = False
+            current.append(bullet)
+            continue
+        if not stripped:
+            if current:
+                items.append(" ".join(current))
+                current = []
+                saw_blank = True
+            elif items:
+                saw_blank = True
+            continue
+        if saw_blank:
+            if in_bullets or not items or not items[-1].rstrip().endswith(":"):
+                break
+            if _question_stop_line(raw, mid_wrap=False):
+                break
+            saw_blank = False
+            current.append(stripped)
+            continue
+        mid_wrap = bool(current) and not current[-1].rstrip().endswith((".", "!", "?", ":", ";"))
+        if _question_stop_line(raw, mid_wrap=mid_wrap):
+            break
+        current.append(stripped)
+    if current:
+        items.append(" ".join(current))
+    joined = _join_task_items(items)
+    return joined or None
 
 
 def _question_of(text: str, *, cues: bool = True) -> str | None:
@@ -616,22 +910,19 @@ def _question_of(text: str, *, cues: bool = True) -> str | None:
         return None
 
     labeled = unmarked_labels(text)
-    for pattern in _QUESTION_FIELDS:
-        match = pattern.search(labeled)
+    lines = labeled.splitlines()
+    for (_label, field_pattern), (_std_label, standalone_pattern) in zip(
+        _QUESTION_PAIRS, _STANDALONE_QUESTION_LABELS, strict=True
+    ):
+        match = field_pattern.search(labeled)
         if match and match.group(1).strip():
             return match.group(1).strip()
-    lines = labeled.splitlines()
-    for label in _QUESTION_LABELS:
         for index, line in enumerate(lines):
-            if line.strip().casefold() != label:
+            if not standalone_pattern.fullmatch(line.strip()):
                 continue
-            for nxt in lines[index + 1 :]:
-                nxt = nxt.strip()
-                if not nxt:
-                    continue
-                if nxt.casefold() in _QUESTION_LABELS or _FIELD_LINE.match(nxt):
-                    break
-                return nxt
+            block = _standalone_question_block(lines, index + 1)
+            if block:
+                return block
     if not cues:
         return None
     return _question_cue(text)
@@ -1102,8 +1393,12 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
         record["reason"] = str(contract.get("reason") or "")
     title_page = record.get("title_page")
     if isinstance(title_page, dict):
-        from essay_writer.diary import scrub_title_page_labels
+        from essay_writer.diary import scrub_title_page_labels, title_page_spec
 
+        if writing_type_of(prescribed) in {None, "essay", "report", "diary"} and brief_body:
+            table_span = marking_table_span(brief)
+            if table_span:
+                title_page = title_page_spec(f"{brief_body}\n{table_span}")
         record["title_page"] = scrub_title_page_labels(title_page, brief_body or brief)
     return record
 
