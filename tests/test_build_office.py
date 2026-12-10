@@ -55,24 +55,35 @@ def test_effort_on_the_launch_matches_the_locks():
         for stage in STAGE_KEYS
     }
     assert effort == {
-        "1": "high",
-        "2": "high",
-        "3": "high",
-        "annotated-bibliography": "high",
-        "critical-review": "xhigh",
+        "1": "medium",
+        "2": "medium",
+        "3": "medium",
+        "annotated-bibliography": "medium",
+        "critical-review": "high",
         "5": "high",
-        "6": "high",
-        "7": "high",
+        "6": "medium",
+        "7": "medium",
         "8": "high",
-        "9": "high",
+        "9": "medium",
         "10": "medium",
         "eqr": "xhigh",
     }
-    assert {stage for stage, level in effort.items() if level == "xhigh"} == {
+    assert {stage for stage, level in effort.items() if level == "xhigh"} == {"eqr"}
+    assert {stage for stage, level in effort.items() if level == "high"} == {
         "critical-review",
-        "eqr",
+        "5",
+        "8",
     }
-    assert all(effort[stage] == "high" for stage in ("5", "6", "7", "8"))
+    assert {stage for stage, level in effort.items() if level == "medium"} == {
+        "1",
+        "2",
+        "3",
+        "annotated-bibliography",
+        "6",
+        "7",
+        "9",
+        "10",
+    }
 
 
 def test_prompt_overlay_on_the_launch_is_the_existing_stage_prompt():
@@ -247,7 +258,7 @@ def test_stage_launch_cli_prints_the_4b_command(capsys):
     server_main(["--stage-launch", "critical-review"])
     payload = json.loads(capsys.readouterr().out)
     assert payload["settings"]["context_window"] == 256_000
-    assert payload["command"][payload["command"].index("--effort") + 1] == "xhigh"
+    assert payload["command"][payload["command"].index("--effort") + 1] == "high"
     assert payload["context_residual_id"] == "context-flag"
     rules = payload["command"][payload["command"].index("--rules") + 1]
     assert "Walk this stage checklist internally before the save." in rules

@@ -170,16 +170,16 @@ Each Academic skills stage and the reviewer has a model, a reasoning effort, fas
 
 | Stage | Model | Reasoning | Fast | Context |
 | --- | --- | --- | --- | --- |
-| 1 | grok-4.7 | high | off | 256000 |
-| 2 | grok-4.7 | high | off | 256000 |
-| 3 | grok-4.7 | high | off | 256000 |
-| annotated-bibliography | grok-4.7 | high | off | 256000 |
-| critical-review | grok-4.7 | xhigh | off | 256000 |
+| 1 | grok-4.7 | medium | off | 256000 |
+| 2 | grok-4.7 | medium | off | 256000 |
+| 3 | grok-4.7 | medium | off | 256000 |
+| annotated-bibliography | grok-4.7 | medium | off | 256000 |
+| critical-review | grok-4.7 | high | off | 256000 |
 | 5 | grok-4.7 | high | off | 256000 |
-| 6 | grok-4.7 | high | off | 256000 |
-| 7 | grok-4.7 | high | off | 256000 |
+| 6 | grok-4.7 | medium | off | 256000 |
+| 7 | grok-4.7 | medium | off | 256000 |
 | 8 | grok-4.7 | high | off | 256000 |
-| 9 | grok-4.7 | high | off | 256000 |
+| 9 | grok-4.7 | medium | off | 256000 |
 | 10 | grok-4.7 | medium | off | 256000 |
 | eqr | grok-4.7 | xhigh | off | 256000 |
 

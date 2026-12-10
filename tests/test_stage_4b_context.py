@@ -19,11 +19,11 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 def test_stage_4b_context_window_is_256000():
-    """AC10a. Stage 4b context is 256000. Model, reasoning, and fast stay."""
+    """AC10a. Stage 4b context is 256000. Model and fast stay; reasoning is high."""
     item = stage_settings("critical-review")
     assert item["context_window"] == 256_000
     assert item["model"] == "grok-4.7"
-    assert item["reasoning"] == "xhigh"
+    assert item["reasoning"] == "high"
     assert item["fast"] is False
 
 
