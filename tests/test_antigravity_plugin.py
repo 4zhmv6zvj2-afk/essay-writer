@@ -77,6 +77,10 @@ def test_render_plugin_rules_is_plain_markdown_with_student_and_subagent_rules()
     assert "setup.secrets.json" in rules
     assert "~/Documents/Essay Bot" in rules
     assert "essay-writer --remember-mac-dir ok" in rules
+    assert "essay-writer --set-keys" in rules
+    assert "--set-keys --key" in rules
+    assert "paste" in lowered and "chat" in lowered
+    assert "acknowledge_skipped_searches" in rules
     assert "consensus" in lowered
     assert "unpaywall" in lowered
     assert "openalex" in lowered
@@ -359,5 +363,8 @@ def test_antigravity_setup_guide_covers_prompts_xcode_check_and_uv_315():
     assert "~/.essay-writer/setup.json" in doc
     assert "~/Documents/Essay Bot" in doc
     assert "essay-writer --remember-mac-dir ok" in doc
+    assert "essay-writer --set-keys" in doc
+    assert "macos dialog" in doc.casefold()
+    assert "paste" in doc.casefold()
     assert "Consensus" in doc and "Unpaywall" in doc and "OpenAlex" in doc
     assert "never install `grok`" in doc.casefold() or "never install grok" in doc.casefold()

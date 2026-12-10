@@ -1,0 +1,361 @@
+"""macOS native dialog helper for collecting optional search credentials privately."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from essay_writer import paths as essay_paths
+from essay_writer import setup
+from essay_writer.durable import replace_text
+from essay_writer.known_paths import RepoSaveRefused
+
+VALID_KEY_CHOICES: tuple[str, str, str] = ("openalex", "unpaywall", "consensus")
+OSASCRIPT_PATH = "/usr/bin/osascript"
+DIALOG_TIMEOUT_SECONDS = 300
+
+_ENV_OPENALEX = "OPENALEX_API_KEY"
+_ENV_UNPAYWALL = "ESSAY_WRITER_UNPAYWALL_EMAIL"
+_ENV_CONSENSUS = "CONSENSUS_API_KEY"
+_ENV_CONSENSUS_PAID = "ESSAY_WRITER_CONSENSUS_PAID"
+
+_PICKER_LABELS: tuple[tuple[str, str], ...] = (
+    ("OpenAlex API key (free)", "openalex"),
+    ("Unpaywall email (free PDFs)", "unpaywall"),
+    ("Consensus API key (optional)", "consensus"),
+)
+
+_PICKER_SCRIPT = """\
+set chosen to choose from list {"OpenAlex API key (free)", "Unpaywall email (free PDFs)", "Consensus API key (optional)"} with title "Essay Writer — Search Keys" with prompt "Select any optional search helpers to add or update (Cancel to skip):" with multiple selections allowed
+if chosen is false then
+    return "false"
+end if
+set AppleScript's text item delimiters to linefeed
+return chosen as text
+"""
+
+_OPENALEX_DIALOG_SCRIPT = """\
+set reply to display dialog "Enter your free OpenAlex API key (leave blank to skip):" with title "Essay Writer — OpenAlex" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip" with hidden answer
+return text returned of reply
+"""
+
+_UNPAYWALL_DIALOG_SCRIPT = """\
+set reply to display dialog "Enter your email address for Unpaywall free PDF lookup (leave blank to skip):" with title "Essay Writer — Unpaywall" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip"
+return text returned of reply
+"""
+
+_CONSENSUS_DIALOG_SCRIPT = """\
+set reply to display dialog "Enter your Consensus API key (leave blank to skip):" with title "Essay Writer — Consensus" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip" with hidden answer
+return text returned of reply
+"""
+
+_CONSENSUS_PLAN_SCRIPT = """\
+set reply to display dialog "Which Consensus plan does this key use?" with title "Essay Writer — Consensus Plan" buttons {"Cancel", "Free", "Pro / Paid"} default button "Free" cancel button "Cancel"
+return button returned of reply
+"""
+
+
+def _secrets_present(secrets: dict[str, str]) -> dict[str, bool]:
+    """Return non-secret boolean presence flags for stored search helpers."""
+    return {
+        "openalex": bool(secrets.get(_ENV_OPENALEX, "").strip()),
+        "unpaywall": bool(secrets.get(_ENV_UNPAYWALL, "").strip()),
+        "consensus": bool(secrets.get(_ENV_CONSENSUS, "").strip()),
+        "consensus_plan": secrets.get(_ENV_CONSENSUS_PAID, "").strip() in {"0", "1"},
+    }
+
+
+def _fail_result(
+    reason: str,
+    existing_secrets: dict[str, str],
+) -> dict[str, Any]:
+    return {
+        "ok": False,
+        "canceled": False,
+        "saved": [],
+        "secret_file_written": False,
+        "secrets_present": _secrets_present(existing_secrets),
+        "reason": reason,
+    }
+
+
+def _resolve_record_path() -> Path:
+    """Resolve setup.json path, honoring saved setup, ESSAY_WRITER_ROOT, and Path.home()."""
+    record = essay_paths.saved_setup_path()
+    if record is not None:
+        return record
+    run_record = essay_paths.setup_record_for_run()
+    if run_record is not None:
+        return run_record
+    return essay_paths.local_setup_record()
+
+
+def _run_osascript(
+    script: str,
+    runner: Any,
+) -> tuple[str, str | None]:
+    """Execute a static AppleScript via stdin. Returns (status, stdout_or_reason).
+
+    status is one of: "ok", "canceled", "error".
+    Never echoes stdout on error.
+    """
+    try:
+        completed = runner(
+            [OSASCRIPT_PATH, "-"],
+            input=script,
+            shell=False,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=DIALOG_TIMEOUT_SECONDS,
+        )
+    except FileNotFoundError:
+        return "error", "macOS dialog helper (/usr/bin/osascript) is not available."
+    except subprocess.TimeoutExpired:
+        return "error", "The macOS search-keys dialog timed out before saving."
+    except OSError:
+        return "error", "Could not open the macOS search-keys dialog."
+
+    returncode = getattr(completed, "returncode", 1)
+    stderr = getattr(completed, "stderr", "") or ""
+    stdout = getattr(completed, "stdout", "") or ""
+
+    if returncode != 0:
+        if "-128" in stderr:
+            return "canceled", None
+        if "-1713" in stderr:
+            return (
+                "error",
+                "No interactive macOS desktop session is available to show the search-keys dialog.",
+            )
+        return "error", f"The macOS search-keys dialog failed (exit code {returncode})."
+
+    return "ok", stdout
+
+
+def _parse_picker_selection(raw_output: str) -> list[str] | None:
+    """Parse StandardAdditions choose-from-list output into ordered key choices."""
+    cleaned = raw_output.strip()
+    if not cleaned or cleaned.casefold() == "false":
+        return None
+    if "\n" in cleaned or "\r" in cleaned:
+        tokens = [line.strip() for line in cleaned.splitlines() if line.strip()]
+    else:
+        tokens = [part.strip() for part in cleaned.split(",") if part.strip()]
+    token_set = set(tokens)
+    selected = [choice for label, choice in _PICKER_LABELS if label in token_set]
+    return selected or None
+
+
+def _is_valid_unpaywall_email(email: str) -> bool:
+    """Validate an Unpaywall email without whitespace or control characters."""
+    if not email or "@" not in email:
+        return False
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in email):
+        return False
+    local, sep, domain = email.partition("@")
+    return bool(sep and local and domain and "@" not in domain)
+
+
+def _sync_record_booleans(record_path: Path, present: dict[str, bool]) -> dict[str, Any] | None:
+    """Update search-key boolean fields in an existing setup.json via durable.replace_text."""
+    if not record_path.is_file():
+        return None
+    try:
+        loaded = json.loads(record_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(loaded, dict):
+        return None
+    loaded["openalex_key"] = present["openalex"]
+    loaded["unpaywall_email"] = present["unpaywall"]
+    loaded["consensus_key"] = present["consensus"]
+    replace_text(record_path, json.dumps(loaded, indent=2) + "\n")
+    return loaded
+
+
+def _paths_differ(first: Path, second: Path) -> bool:
+    try:
+        return first.resolve() != second.resolve()
+    except OSError:
+        return True
+
+
+def _persist_updates(
+    record_path: Path,
+    secret_path: Path,
+    merged: dict[str, str],
+) -> None:
+    """Write setup.secrets.json (0600) and mirror/sync setup.json if present."""
+    parent_existed = secret_path.parent.exists()
+    secret_path.parent.mkdir(parents=True, exist_ok=True)
+    if not parent_existed and secret_path.parent.name == ".essay-writer":
+        with contextlib.suppress(OSError):
+            os.chmod(secret_path.parent, 0o700)
+
+    secret_text = json.dumps(merged, indent=2) + "\n"
+    setup._write_secret_text(secret_path, secret_text)
+
+    present = _secrets_present(merged)
+    record_data = _sync_record_booleans(record_path, present)
+    if not isinstance(record_data, dict):
+        return
+
+    app_raw = record_data.get("app_path") or record_data.get("app")
+    if not isinstance(app_raw, str) or not app_raw.strip():
+        return
+    app_parent = Path(app_raw).expanduser().parent
+
+    beside_secret = app_parent / "setup.secrets.json"
+    if _paths_differ(beside_secret, secret_path):
+        beside_secret.parent.mkdir(parents=True, exist_ok=True)
+        setup._write_secret_text(beside_secret, secret_text)
+
+    beside_record = app_parent / "setup.json"
+    if _paths_differ(beside_record, record_path):
+        _sync_record_booleans(beside_record, present)
+
+
+def set_keys_via_mac_dialog(
+    *,
+    only: str | None = None,
+    runner: Any = None,
+    platform: str | None = None,
+) -> dict[str, Any]:
+    """Collect optional OpenAlex, Unpaywall, and Consensus credentials via native macOS dialogs.
+
+    Stores values locally in setup.secrets.json (mode 0600) and never returns or echoes raw secrets.
+    """
+    active_platform = platform if platform is not None else sys.platform
+    if active_platform != "darwin":
+        return {
+            "ok": False,
+            "canceled": False,
+            "saved": [],
+            "secret_file_written": False,
+            "secrets_present": _secrets_present({}),
+            "reason": "The native search-keys dialog is only available on macOS.",
+        }
+
+    if only is not None and only not in VALID_KEY_CHOICES:
+        return {
+            "ok": False,
+            "canceled": False,
+            "saved": [],
+            "secret_file_written": False,
+            "secrets_present": _secrets_present({}),
+            "reason": "Choose openalex, unpaywall, or consensus.",
+        }
+
+    record_path = _resolve_record_path()
+    secret_path = setup._secrets_path(record_path)
+    existing_secrets = setup._read_secret_dict(secret_path)
+    exec_runner = runner if runner is not None else subprocess.run
+
+    if only is None:
+        status, detail = _run_osascript(_PICKER_SCRIPT, exec_runner)
+        if status == "error":
+            return _fail_result(detail or "Dialog failed.", existing_secrets)
+        if status == "canceled":
+            return {
+                "ok": True,
+                "canceled": True,
+                "saved": [],
+                "secret_file_written": False,
+                "secrets_present": _secrets_present(existing_secrets),
+            }
+        targets = _parse_picker_selection(detail or "")
+        if not targets:
+            return {
+                "ok": True,
+                "canceled": True,
+                "saved": [],
+                "secret_file_written": False,
+                "secrets_present": _secrets_present(existing_secrets),
+            }
+    else:
+        targets = [only]
+
+    updates: dict[str, str] = {}
+    saved: list[str] = []
+
+    for choice in targets:
+        if choice == "openalex":
+            status, detail = _run_osascript(_OPENALEX_DIALOG_SCRIPT, exec_runner)
+            if status == "error":
+                return _fail_result(detail or "Dialog failed.", existing_secrets)
+            if status == "canceled":
+                continue
+            value = (detail or "").rstrip("\r\n").strip()
+            if value:
+                updates[_ENV_OPENALEX] = value
+                saved.append("openalex")
+        elif choice == "unpaywall":
+            status, detail = _run_osascript(_UNPAYWALL_DIALOG_SCRIPT, exec_runner)
+            if status == "error":
+                return _fail_result(detail or "Dialog failed.", existing_secrets)
+            if status == "canceled":
+                continue
+            email = (detail or "").rstrip("\r\n").strip()
+            if not email:
+                continue
+            if not _is_valid_unpaywall_email(email):
+                return _fail_result(
+                    "The entered Unpaywall email address is not valid. Nothing was saved.",
+                    existing_secrets,
+                )
+            updates[_ENV_UNPAYWALL] = email
+            saved.append("unpaywall")
+        elif choice == "consensus":
+            status, detail = _run_osascript(_CONSENSUS_DIALOG_SCRIPT, exec_runner)
+            if status == "error":
+                return _fail_result(detail or "Dialog failed.", existing_secrets)
+            if status == "canceled":
+                continue
+            value = (detail or "").rstrip("\r\n").strip()
+            if not value:
+                continue
+            plan_status, plan_detail = _run_osascript(_CONSENSUS_PLAN_SCRIPT, exec_runner)
+            if plan_status == "error":
+                return _fail_result(plan_detail or "Dialog failed.", existing_secrets)
+            if plan_status == "canceled":
+                continue
+            button = (plan_detail or "").rstrip("\r\n").strip()
+            if button == "Free":
+                paid_flag = "0"
+            elif button == "Pro / Paid":
+                paid_flag = "1"
+            else:
+                continue
+            updates[_ENV_CONSENSUS] = value
+            updates[_ENV_CONSENSUS_PAID] = paid_flag
+            saved.append("consensus")
+
+    if not saved:
+        return {
+            "ok": True,
+            "canceled": True,
+            "saved": [],
+            "secret_file_written": False,
+            "secrets_present": _secrets_present(existing_secrets),
+        }
+
+    merged = dict(existing_secrets)
+    merged.update(updates)
+    try:
+        _persist_updates(record_path, secret_path, merged)
+    except (OSError, RepoSaveRefused):
+        return _fail_result("Could not write the local search-keys file.", existing_secrets)
+
+    return {
+        "ok": True,
+        "canceled": False,
+        "saved": saved,
+        "secret_file_written": True,
+        "secrets_present": _secrets_present(merged),
+    }

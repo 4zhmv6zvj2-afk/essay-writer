@@ -14,6 +14,7 @@ Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. 
   - `stage_notes.py` — tracking-note renderer and look reader (no writes to the progress record or save log).
   - `next_step.py` — single writer for `next` sentences on `essay_stage` replies (upload notices, stage 7 prompts, mid-run status, and Confirm stripping during file work). Replies that only repeat a sentence already chosen call `write_stage_next` directly. Other reply modules (`search`, `copy`, `setup`, `intake`, `review`, `projects`, `research`, `word`, `validate`, `follow_up`, `free_copies`, `late_chain`, `specialists/grok_bot`, `student_progress`, `student_voice`) format their own next sentences.
   - `antigravity_plugin.py` — zero-terminal Antigravity App plugin writer (`plugin.json`, absolute-path stdio `mcp_config.json`, and `rules/AGENTS.md` under `~/.gemini/config/plugins/essay-writer`).
+  - `mac_keys_dialog.py` — macOS native StandardAdditions dialog helper (`--set-keys`) that collects optional search credentials privately on-device and stores them in `setup.secrets.json` (`0600`).
   - `sequence_handoff.py` — confirm-gated portable sequence export and verified import (`essay_handoff`) between Grok Bot and Antigravity App.
   - `safe_url.py` — outbound network opener enforcing public http(s) addresses, redirect re-validation, and per-caller byte caps.
   - `stage_list.py` — stage definitions (prompts assembled in `stage_llm.py`).
@@ -74,6 +75,7 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `known_paths.py`
 - `late_chain.py`
 - `lookup_fields.py`
+- `mac_keys_dialog.py`
 - `mark_scheme_fit.py`
 - `min_sources.py`
 - `ml_events.py`
