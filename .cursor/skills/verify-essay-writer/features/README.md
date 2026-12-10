@@ -2,13 +2,13 @@
 
 This directory is the source for verifying Essay Writer the way a student uses it. Read this index, then use the matching feature file.
 
-The surface is the writer MCP server. The command is `essay-writer` with no arguments (`placeholders/mcp.config.json`). The Build shell mounts those handlers. The reviewer is a second process, `essay-writer --reviewer`, and it only adds `essay.review`.
+The surface is the writer MCP server. The command is `essay-writer` with no arguments (`placeholders/mcp.config.json`). The Build shell mounts those handlers. The reviewer is a second process, `essay-writer --reviewer`, and it only adds `essay_review`.
 
 ## Baseline preconditions
 
 - Launch with `.cursor/skills/verify-essay-writer/scripts/verify-essay-writer launch` so the student folder starts empty.
 - `ESSAY_WRITER_ROOT` is that student folder and sits outside the checkout.
-- `essay.setup` has created `Essay-writer/`, `uploads/`, and `loose/` there.
+- `essay_setup` has created `Essay-writer/`, `uploads/`, and `loose/` there.
 - Doctor reports the installed package version, `alive` true, and `app_path` equal to that folder.
 - Do not drive a server that this run did not start. Do not point `ESSAY_WRITER_ROOT` at the checkout or at another live essay folder.
 
@@ -39,6 +39,6 @@ Each feature file has an H1, one opening paragraph, and these H2 sections in ord
 
 ## Features
 
-- [Research gather and citation list](./research-gather.md) covers the assignment file, `essay.search`, and the citation list written at critical review.
+- [Research gather and citation list](./research-gather.md) covers the assignment file, `essay_search`, and the citation list written at critical review.
 - [First-draft Word after review](./first-draft-word.md) covers the stage 5 draft, the stage 6 review, and the first Word file.
 - [Stage 10 final Word](./stage-10-word.md) covers the stage 9 review and the final Word file.

@@ -75,7 +75,7 @@ def bot_share_document(servers: dict[str, Any]) -> dict[str, Any]:
         "handlers": "essay_writer.server.HANDLERS",
         "mcpServers": servers,
         "delete": {
-            "tool": "essay.project.delete",
+            "tool": "essay_project_delete",
             "step": ["preview", "save"],
             "where": ["grokbot", "local", "both"],
             "localPaths": (
@@ -115,13 +115,13 @@ def front_office() -> dict[str, Any]:
 def mount_handler(tool: str) -> Any:
     """Function the stdio server mounts for one writer door.
 
-    A photo on essay.intake is shown to the model by a transport wrapper.
-    The product function stays HANDLERS['essay.intake'].
+    A photo on essay_intake is shown to the model by a transport wrapper.
+    The product function stays HANDLERS['essay_intake'].
     """
     handlers = writer_handlers()
     if tool not in handlers:
         raise KeyError(tool)
-    if tool == "essay.intake":
+    if tool == "essay_intake":
         from essay_writer.server import intake_with_image
 
         if "essay_intake" not in intake_with_image.__code__.co_names:

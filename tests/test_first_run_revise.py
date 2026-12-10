@@ -169,9 +169,9 @@ def test_ac3_installer_runs_only_when_agent_is_absent(monkeypatch):
     assert "grok whoami" in SETUP_PROMPT
     assert LOGIN_CARD in SETUP_PROMPT
     assert HOST_HANDOFF in SETUP_PROMPT
-    assert "Wait for that yes before essay.setup confirm" in SETUP_PROMPT
+    assert "Wait for that yes before essay_setup confirm" in SETUP_PROMPT
     assert OLD_LOGIN_WINDOW not in SETUP_PROMPT
-    setup = next(door["description"] for door in DOORS if door["tool"] == "essay.setup")
+    setup = next(door["description"] for door in DOORS if door["tool"] == "essay_setup")
     assert "Do not install the Cursor CLI" not in setup
     assert "does not install grok" in setup
     assert "does not install on the Mac" in setup
@@ -294,7 +294,7 @@ def test_ac4_install_and_attach_write_grok_build_only_not_cursor_mcp(monkeypatch
     monkeypatch.setattr("essay_writer.first_run_common.package_root", lambda: source)
     monkeypatch.setattr(
         "essay_writer.first_run_install.install_self_check",
-        lambda: {"ok": True, "tool": "essay.health"},
+        lambda: {"ok": True, "tool": "essay_health"},
     )
     monkeypatch.setattr(
         "essay_writer.first_run_mac.attach_friend_upgrade_fo_card",
@@ -370,9 +370,9 @@ def test_login_consensus_and_mac_cards_are_in_first_run():
     assert "Do not put a login URL in chat." in first
     assert MAC_CARD in first
     assert CONSENSUS_CARD in first
-    assert "before essay.setup confirm" in first
+    assert "before essay_setup confirm" in first
     assert "run grok login while the person holds that desktop" in first
-    assert "run grok whoami before essay.setup confirm" in first
+    assert "run grok whoami before essay_setup confirm" in first
 
 
 def test_enable_build_mcp_runs_the_real_branch_with_a_fake_which_and_runner():

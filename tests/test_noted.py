@@ -28,7 +28,7 @@ def _confirm_summary(workspace):
         TOPIC,
         "save",
         [source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     return seq
 
@@ -43,7 +43,7 @@ def _confirm_full(workspace, clarify=CLARIFY_OPEN):
         "save",
         [source()],
         clarify_context=clarify,
-        previewFingerprint=card_digest_for(seq, "essay.research.full"),
+        previewFingerprint=card_digest_for(seq, "essay_research_full"),
     )
     return seq
 

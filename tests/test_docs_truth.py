@@ -335,29 +335,29 @@ def test_short_cite_docs_and_stage6_prompt_match_stage_save() -> None:
 
 
 def test_readme_reports_25_tools_antigravity_and_handoff() -> None:
-    """README reports 25 writer tools, links Antigravity setup, and documents essay.handoff."""
+    """README reports 25 writer tools, links Antigravity setup, and documents essay_handoff."""
     readme = _read("README.md")
     assert "25 tools" in readme
     assert "24 tools" not in readme
     assert "docs/antigravity-setup.md" in readme
     assert (ROOT / "docs/antigravity-setup.md").is_file()
-    assert "essay.handoff" in readme
+    assert "essay_handoff" in readme
 
 
 def test_workflow_docs_cover_handoff_and_antigravity() -> None:
-    """Workflow template and generated doc cover essay.handoff and Antigravity App."""
+    """Workflow template and generated doc cover essay_handoff and Antigravity App."""
     for rel in ("tools/doc_templates/workflow.md", "docs/workflow.md"):
         text = _read(rel)
-        assert "essay.handoff" in text, rel
+        assert "essay_handoff" in text, rel
         assert "Antigravity App" in text, rel
         assert "Grok Bot" in text and "Grok Build" in text, rel
 
 
 def test_security_docs_cover_antigravity_and_handoff_verification() -> None:
-    """SECURITY documents Antigravity local attach, egress limits, and essay.handoff verification."""
+    """SECURITY documents Antigravity local attach, egress limits, and essay_handoff verification."""
     security = " ".join(_read("SECURITY.md").split())
     assert "--attach-antigravity" in security
-    assert "essay.handoff" in security
+    assert "essay_handoff" in security
     assert "lstat" in security
     assert "symlink" in security.casefold()
     assert "SHA-256" in security

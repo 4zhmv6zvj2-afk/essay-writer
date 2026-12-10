@@ -40,7 +40,7 @@ def test_research_validate_word_and_local_shelf(workspace):
         TOPIC,
         "save",
         [marker_source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert confirmed["stored"] is True
 
@@ -105,7 +105,7 @@ def test_research_pack_on_confirm_with_fixture_lookup(workspace, monkeypatch):
         TOPIC,
         "save",
         [payload],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert confirmed["stored"] is True
     assert confirmed["sources"][0]["doi"] == "10.5555/fixture-chokepoint"
@@ -121,7 +121,7 @@ def test_pdf_is_refused(workspace):
         TOPIC,
         "save",
         [source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     result = essay_pack_render_word(seq, pack(format="pdf"), "preview")
     assert result["refused"] == "word-only"

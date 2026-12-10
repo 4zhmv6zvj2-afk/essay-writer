@@ -373,7 +373,7 @@ def test_install_uploaded_copy_plumbs_the_expected_hash(monkeypatch, tmp_path):
     monkeypatch.setattr("essay_writer.first_run_host.expose_writer_on_path", lambda: None)
     monkeypatch.setattr(
         "essay_writer.first_run_install.install_self_check",
-        lambda: {"ok": True, "tool": "essay.health"},
+        lambda: {"ok": True, "tool": "essay_health"},
     )
     monkeypatch.setattr(
         "essay_writer.first_run_mac.attach_friend_upgrade_fo_card",
@@ -412,7 +412,7 @@ def test_pip_install_report_keeps_the_needs_consent_reason(monkeypatch, tmp_path
     monkeypatch.setattr("essay_writer.first_run_host.attach_build_mcp", lambda *a, **k: None)
     monkeypatch.setattr(
         "essay_writer.first_run_install.install_self_check",
-        lambda: {"ok": True, "tool": "essay.health"},
+        lambda: {"ok": True, "tool": "essay_health"},
     )
     monkeypatch.setattr(
         "essay_writer.first_run_mac.attach_friend_upgrade_fo_card",
@@ -468,7 +468,7 @@ def test_secret_file_helper_creates_0600_before_writing(tmp_path, monkeypatch):
 
 
 def test_optional_secrets_are_created_0600(tmp_path, monkeypatch):
-    """essay.setup writes setup.secrets.json at 0600 through the helper."""
+    """essay_setup writes setup.secrets.json at 0600 through the helper."""
     from essay_writer.setup import essay_setup
 
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))

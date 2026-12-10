@@ -388,7 +388,7 @@ def _stages_short(shell: Any, seq: str) -> dict[str, Any]:
     for stage in ("1", "2", "3", "annotated-bibliography", "critical-review"):
         look = f"{STAGE_LOOK} Stage {stage} I write short."
         draft = shell.call(
-            "essay.stage",
+            "essay_stage",
             essay_id=seq,
             stage=stage,
             step="preview",
@@ -397,7 +397,7 @@ def _stages_short(shell: Any, seq: str) -> dict[str, Any]:
         if draft.get("ok") is not True:
             return draft
         last = shell.call(
-            "essay.stage",
+            "essay_stage",
             essay_id=seq,
             stage=stage,
             step="save",
@@ -412,7 +412,7 @@ def _stages_short(shell: Any, seq: str) -> dict[str, Any]:
         f"I write short. The gathered note supports that claim {SHORT}."
     )
     return shell.call(
-        "essay.stage",
+        "essay_stage",
         essay_id=seq,
         stage="5",
         step="preview",
@@ -441,7 +441,7 @@ def _fault_malformed(shell: Any, seq: str, root: Path, persona: PersonaName) -> 
     before = _incident_codes(root)
     (work_dir(seq) / "state.json").write_bytes(b"not-json")
     result = shell.call(
-        "essay.stage",
+        "essay_stage",
         essay_id=seq,
         stage=stage,
         step="preview",
@@ -463,7 +463,7 @@ def _fault_refused_save(
     look = f"{STAGE_LOOK} Stage critical review keeps this sentence."
     before = _incident_codes(root)
     result = shell.call(
-        "essay.stage",
+        "essay_stage",
         essay_id=seq,
         stage=stage,
         step="nope",
@@ -496,7 +496,7 @@ def _fault_timeout(shell: Any, seq: str, root: Path, persona: PersonaName) -> Fa
         "os.environ['ESSAY_WRITER_RESOLVERS'] = 'off'\n"
         "from conversations.fixtures import QUESTION\n"
         "from essay_writer.server import HANDLERS\n"
-        "HANDLERS['essay.search'](essay_id=sys.argv[1], query=QUESTION, step='preview')\n"
+        "HANDLERS['essay_search'](essay_id=sys.argv[1], query=QUESTION, step='preview')\n"
     )
     before = _line_count(root)
     proc = subprocess.Popen(

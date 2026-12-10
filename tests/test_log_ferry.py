@@ -123,9 +123,9 @@ def test_export_zip_contains_full_debug_log_and_ml_events(workspace, monkeypatch
     pack = workspace / PACK
     pack.parent.mkdir(parents=True, exist_ok=True)
     pack.write_text("{}\n", encoding="utf-8")
-    front_office_call("essay.health", {})
+    front_office_call("essay_health", {})
     note_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": sequence, "stage": "critical-review", "step": "read"},
         result={"ok": True, "essay_id": sequence, "wrote": False, "pack_path": PACK},
     )
@@ -217,7 +217,7 @@ def test_ac3_default_debug_stays_off_unless_setup_or_env(workspace, monkeypatch)
     _cloud_setup(workspace, monkeypatch)
     assert operator_debug_default() is False
     assert debug_enabled() is False
-    report = front_office_call("essay.health", {})
+    report = front_office_call("essay_health", {})
     assert report["alive"] is True
     assert report["ferry_tip"] == FERRY_ZIP_TIP
     assert not debug_log_path().exists()
@@ -230,9 +230,9 @@ def test_ac3_default_debug_stays_off_unless_setup_or_env(workspace, monkeypatch)
 
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     assert debug_enabled() is True
-    front_office_call("essay.health", {})
-    assert "essay.health" in debug_log_path().read_text(encoding="utf-8")
-    assert "essay.health" in ml_events_path().read_text(encoding="utf-8")
+    front_office_call("essay_health", {})
+    assert "essay_health" in debug_log_path().read_text(encoding="utf-8")
+    assert "essay_health" in ml_events_path().read_text(encoding="utf-8")
 
     debug_log_path().unlink()
     ml_events_path().unlink()
@@ -240,7 +240,7 @@ def test_ac3_default_debug_stays_off_unless_setup_or_env(workspace, monkeypatch)
     _cloud_setup(workspace, monkeypatch, debug=True)
     assert operator_debug_default() is False
     assert debug_enabled() is True
-    front_office_call("essay.health", {})
+    front_office_call("essay_health", {})
     assert debug_log_path().is_file()
     assert ml_events_path().is_file()
 
@@ -248,8 +248,8 @@ def test_ac3_default_debug_stays_off_unless_setup_or_env(workspace, monkeypatch)
     ml_events_path().unlink()
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "0")
     assert debug_enabled() is False
-    front_office_call("essay.health", {})
-    note_call("essay.health", {}, result={"ok": True, "alive": True, "wrote": False})
+    front_office_call("essay_health", {})
+    note_call("essay_health", {}, result={"ok": True, "alive": True, "wrote": False})
     assert not debug_log_path().exists()
     assert not ml_events_path().exists()
 
@@ -259,7 +259,7 @@ def test_ac3_default_debug_stays_off_unless_setup_or_env(workspace, monkeypatch)
     assert debug_enabled() is True
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "0")
     assert debug_enabled() is False
-    front_office_call("essay.health", {})
+    front_office_call("essay_health", {})
     assert not debug_log_path().exists()
     assert not ml_events_path().exists()
 
@@ -269,17 +269,17 @@ def test_ac4_fo_docs_health_tip_names_zip_for_ferry(workspace, monkeypatch):
     assert sha == hashlib.sha256(FERRY_ZIP_TIP.encode("utf-8")).hexdigest()[:12]
     assert "zip-for-ferry" in FERRY_ZIP_TIP
     assert "Do not paste a truncated run log into chat." in FERRY_ZIP_TIP
-    assert "essay.debug.export" in FERRY_ZIP_TIP
+    assert "essay_debug_export" in FERRY_ZIP_TIP
     assert "debug.log" not in FERRY_ZIP_TIP
     assert "private-name-marker" not in FERRY_ZIP_TIP
     assert FERRY_ZIP_TIP in INSTRUCTIONS
     assert "debug.log" not in INSTRUCTIONS
-    assert "ferry_tip on essay.health is only for the person installing the tool" in INSTRUCTIONS
+    assert "ferry_tip on essay_health is only for the person installing the tool" in INSTRUCTIONS
     assert "Do not say it in student chat." in INSTRUCTIONS
     bot = (REPO / "docs" / "templates" / "bot.md").read_text(encoding="utf-8")
     assert FERRY_ZIP_TIP in bot
     assert "ml-events.jsonl" not in bot
-    door = next(item for item in DOORS if item["tool"] == "essay.debug.export")
+    door = next(item for item in DOORS if item["tool"] == "essay_debug_export")
     assert "zip-for-ferry" in door["description"]
     assert "Do not paste a truncated run log into chat." in door["description"]
     assert "Cursor" not in door["description"]
@@ -331,7 +331,7 @@ def test_ac5_mid_office_export_zip_opens_both_logs(workspace, monkeypatch):
             assert len(blob) > CHAT_PASTE_CEILING
             path.write_bytes(blob)
 
-        exported = front_office_call("essay.debug.export", {})
+        exported = front_office_call("essay_debug_export", {})
         assert exported["ok"] is True
         assert exported["complete"] is True
         assert exported["ferry"] == "zip"
@@ -366,8 +366,8 @@ def test_ac5_mid_office_export_zip_opens_both_logs(workspace, monkeypatch):
         assert logged[sequence_debug] == len(debug_bytes)
         assert logged[sequence_events] == len(event_bytes)
 
-        assert HANDLERS["essay.debug.export"] is essay_debug_export
-        assert front_office()["handlers"]["essay.debug.export"] is essay_debug_export
+        assert HANDLERS["essay_debug_export"] is essay_debug_export
+        assert front_office()["handlers"]["essay_debug_export"] is essay_debug_export
         build_src = (REPO / "src" / "essay_writer" / "stage_command.py").read_text(encoding="utf-8")
         cursor_src = (REPO / "src" / "essay_writer" / "stage_start.py").read_text(encoding="utf-8")
         assert "def essay_debug_export" not in build_src
@@ -404,7 +404,7 @@ def test_ac6_export_redacts_paths_emails_and_tokens(workspace, monkeypatch):
     sensitive = _sensitive_log_lines()
     debug_log_path().write_text(sensitive, encoding="utf-8")
     ml_events_path().write_text(
-        '{"tool":"essay.search","note":"mail reader@example.com from /home/bob/paper.md"}\n',
+        '{"tool":"essay_search","note":"mail reader@example.com from /home/bob/paper.md"}\n',
         encoding="utf-8",
     )
 

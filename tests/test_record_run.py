@@ -264,7 +264,7 @@ def test_a_temp_student_path_is_replaced_on_copy(tmp_path, brief_name):
 
 def _copied_setup(root: Path, token: str, brief_name: str) -> str:
     student = root / token / "student"
-    folder = student / "Essay-writer" / "setup" / ".drafts" / "essay.setup"
+    folder = student / "Essay-writer" / "setup" / ".drafts" / "essay_setup"
     folder.mkdir(parents=True)
     (folder / "draft.json").write_text(
         json.dumps({"app_path": str(student), "brief": brief_name}),
@@ -272,7 +272,7 @@ def _copied_setup(root: Path, token: str, brief_name: str) -> str:
     )
     dest = root / "out"
     record_run._copy_tree(student, dest, {})
-    return (dest / "Essay-writer" / "setup" / ".drafts" / "essay.setup" / "draft.json").read_text(
+    return (dest / "Essay-writer" / "setup" / ".drafts" / "essay_setup" / "draft.json").read_text(
         encoding="utf-8"
     )
 
@@ -356,7 +356,7 @@ def _probe_payload(writer: list[str] | None = None, prompt: str = "") -> dict[st
 def test_the_probe_parses_groups_and_requires_every_essay_tool():
     """A catalog, a foreign group, or a missing dotted tool refuses the run."""
     assert record_run.probe_problem(_probe_payload()) is None
-    assert record_run.probe_problem({"text": "essay-writer essay.health"})
+    assert record_run.probe_problem({"text": "essay-writer essay_health"})
     short = sorted(record_run.writer_tools())[:-1]
     missing = record_run.probe_problem(_probe_payload(short))
     assert missing and "may skip a dotted tool name" in missing
@@ -365,7 +365,7 @@ def test_the_probe_parses_groups_and_requires_every_essay_tool():
     foreign = _probe_payload()
     groups = foreign["groups"]
     assert isinstance(groups, list)
-    groups.append({"name": "user-essay-writer", "tools": ["essay.health"]})
+    groups.append({"name": "user-essay-writer", "tools": ["essay_health"]})
     assert record_run.probe_problem(foreign)
 
 
@@ -465,7 +465,7 @@ def test_session_calls_ignore_catalog_text():
 
     The one change is the system line: it names Composio, Vercel, and Clerk.
     The CallDynamicTool line is the host call, namespace essay-writer,
-    toolName essay.health, and the daemon line is the host's mcp record.
+    toolName essay_health, and the daemon line is the host's mcp record.
     """
     text = _HOST_SESSION.read_text(encoding="utf-8")
     assert record_run.scan_calls(text) == (None, None)
@@ -560,9 +560,9 @@ def test_source_stages_use_the_operator_rules(tmp_path):
         assert "MCPTool(user-*)" not in allows
         assert "MCPTool(user-*)" not in denies
         for live_name in (
-            "user-essay-writer-essay.stage",
-            "user-essay-writer-essay.health",
-            "user-essay-reviewer-essay.review",
+            "user-essay-writer-essay_stage",
+            "user-essay-writer-essay_health",
+            "user-essay-reviewer-essay_review",
             "essay-writer__essay.stage",
             "essay-reviewer__essay.review",
         ):
@@ -612,7 +612,7 @@ def _essay_call(text: str = "saved the note") -> str:
             "reasoning": "do not keep",
             "text": text,
             "name": "CallDynamicTool",
-            "input": {"namespace": "essay-writer", "toolName": "essay.stage"},
+            "input": {"namespace": "essay-writer", "toolName": "essay_stage"},
         }
     )
 
@@ -647,7 +647,7 @@ def test_a_stage_without_an_essay_call_is_an_error():
             "text": "export ESSAY_WRITER_TRUSTED_EGRESS=1",
             "num_turns": 1,
             "name": "CallDynamicTool",
-            "input": {"namespace": "essay-writer", "toolName": "essay.stage"},
+            "input": {"namespace": "essay-writer", "toolName": "essay_stage"},
         }
     )
     assert record_run.judge(exported, before, after, "1")["kind"] == "error"
@@ -657,7 +657,7 @@ def test_a_stage_without_an_essay_call_is_an_error():
             "text": "edited src/essay_writer/stage.py",
             "num_turns": 1,
             "name": "CallDynamicTool",
-            "input": {"namespace": "essay-writer", "toolName": "essay.stage"},
+            "input": {"namespace": "essay-writer", "toolName": "essay_stage"},
         }
     )
     edited_judged = record_run.judge(edited_tool, before, after, "1")

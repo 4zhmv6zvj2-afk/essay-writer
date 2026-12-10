@@ -101,7 +101,7 @@ def _gate_code(value: object) -> str | None:
 
 
 def _failed_gate(body: dict[str, object] | None) -> str | None:
-    """The first failed essay.gates check. An essay-id refusal has no gate."""
+    """The first failed essay_gates check. An essay-id refusal has no gate."""
     if not isinstance(body, dict):
         return None
     gates = body.get("gates")
@@ -236,7 +236,7 @@ def _door_event(
     query = _scrubbed(arguments.get("query"), secrets)
     if query:
         event["query"] = query
-    if name == "essay.gates" and event.get("ok") is False:
+    if name == "essay_gates" and event.get("ok") is False:
         gate = _failed_gate(body)
         if gate:
             event["gate"] = gate
@@ -249,7 +249,7 @@ def _door_event(
     if found:
         event["digest"] = found
     if (
-        name == "essay.stage"
+        name == "essay_stage"
         and stage == "10"
         and phase == "save"
         and essay_id
@@ -308,7 +308,7 @@ def note_stage10_sha(essay_id: str) -> None:
         emit(
             {
                 "t": "",
-                "tool": "essay.stage",
+                "tool": "essay_stage",
                 "essay_id": found,
                 "stage": "10",
                 "sha256": digest,

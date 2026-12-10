@@ -282,7 +282,7 @@ def test_new_from_word_honesty_lands_on_user_feedback(workspace):
     assert state["research_on_request"] is True
     assert essay_projects("continue")["rows"][0]["stage"] == "user-feedback"
     assert essay_health()["packs"][0]["stage"] == "user-feedback"
-    assert list(essay_dir(OTHER).rglob("essay.research.summary/**")) == []
+    assert list(essay_dir(OTHER).rglob("essay_research_summary/**")) == []
 
     feedback = essay_revise(f"{OTHER}-1", "Please look at the structure.", "preview")
     assert feedback["ok"] is True
@@ -419,8 +419,8 @@ def test_stage_six_copy_matches_roll_forward():
     assert "rolls forward onto the next sequence" in bullet
     assert "leaves the parent sequence" in bullet
     assert "replaces the draft" not in bullet
-    revise = next(door["description"] for door in DOORS if door["tool"] == "essay.revise")
-    intake = next(door["description"] for door in DOORS if door["tool"] == "essay.intake")
+    revise = next(door["description"] for door in DOORS if door["tool"] == "essay_revise")
+    intake = next(door["description"] for door in DOORS if door["tool"] == "essay_intake")
     assert "rolls forward onto the next sequence" in revise
     assert "Say the reply" in intake
     assert "does not own the chat" in intake

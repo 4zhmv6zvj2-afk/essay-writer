@@ -54,19 +54,19 @@ def test_front_office_holds_the_writer_handlers():
 def test_writer_doors_match_the_handler_map_and_exclude_the_reviewer():
     tools = {door["tool"] for door in DOORS}
     assert tools == set(HANDLERS)
-    assert set(REVIEW_HANDLERS) == {"essay.review"}
+    assert set(REVIEW_HANDLERS) == {"essay_review"}
     assert set(REVIEW_HANDLERS).isdisjoint(HANDLERS)
-    assert REVIEW_HANDLERS["essay.review"] is essay_review
+    assert REVIEW_HANDLERS["essay_review"] is essay_review
     for tool, handler in HANDLERS.items():
         assert handler.__module__.startswith("essay_writer.")
         mounted = mount_handler(tool)
-        if tool == "essay.intake":
+        if tool == "essay_intake":
             assert mounted is intake_with_image
         else:
             assert getattr(mounted, "__wrapped__", None) is handler
     assert "essay_intake" in intake_with_image.__code__.co_names
     with pytest.raises(KeyError):
-        mount_handler("essay.review")
+        mount_handler("essay_review")
 
 
 def test_tool_catalogue_is_the_handler_map():
@@ -83,13 +83,13 @@ def test_mount_refuses_a_second_handler_map():
 
 
 def test_front_office_call_is_the_handler(workspace):
-    report = call_local("essay.health", {})
+    report = call_local("essay_health", {})
     assert report["alive"] is True
     assert {door["tool"] for door in report["doors"]} == set(HANDLERS)
-    direct = front_office_call("essay.health", {})
+    direct = front_office_call("essay_health", {})
     assert {door["tool"] for door in direct["doors"]} == set(HANDLERS)
     with pytest.raises(KeyError):
-        front_office_call("essay.review", {})
+        front_office_call("essay_review", {})
 
 
 def test_stdio_mount_uses_the_same_tool_names(workspace):
@@ -195,10 +195,11 @@ def test_bot_sheet_names_only_writer_doors():
     assert "not switched on" not in text.casefold()
     assert "essay-bot.share.json" in text
     assert "not a second product" in text.casefold()
-    named = set(re.findall(r"essay\.[a-z0-9_.]+", text))
+    named = set(re.findall(r"\bessay_(?!id\b|writer\b)[a-z0-9_]+", text))
     assert named
     assert named <= {door["tool"] for door in DOORS}
-    assert "essay.review" not in named
+    assert "essay_review" not in named
+    assert not re.findall(r"essay\.[a-z0-9_.]+", text)
 
 
 def test_shells_module_does_not_keep_a_second_dig():

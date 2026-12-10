@@ -35,7 +35,7 @@ def _log(workspace: Path) -> Path:
 def test_debug_log_is_off_by_default(workspace, monkeypatch):
     monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
     assert debug_enabled() is False
-    report = front_office_call("essay.health", {})
+    report = front_office_call("essay_health", {})
     assert report["alive"] is True
     assert not _log(workspace).exists()
     assert debug_log_path() == workspace_root() / LOG_FILENAME
@@ -45,7 +45,7 @@ def test_explicit_off_beats_the_setup_record(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "0")
     monkeypatch.setattr("essay_writer.paths.load_saved_setup", lambda: {"debug": True})
     assert debug_enabled() is False
-    front_office_call("essay.health", {})
+    front_office_call("essay_health", {})
     assert not _log(workspace).exists()
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "no")
     assert debug_enabled() is False
@@ -55,9 +55,9 @@ def test_setup_record_turns_the_log_on_when_the_env_is_unset(workspace, monkeypa
     monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
     monkeypatch.setattr("essay_writer.paths.load_saved_setup", lambda: {"debug": True})
     assert debug_enabled() is True
-    front_office_call("essay.health", {})
+    front_office_call("essay_health", {})
     text = _log(workspace).read_text(encoding="utf-8")
-    assert "essay.health" in text
+    assert "essay_health" in text
     assert "read" in text
 
 
@@ -65,20 +65,20 @@ def test_debug_log_on_writes_lines_for_delete_dig_and_setup(workspace, monkeypat
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     sequence = open_sequence()
     deleted = front_office_call(
-        "essay.project.delete",
+        "essay_project_delete",
         {"module": "MOD1004AA", "step": "preview"},
     )
     assert deleted["ok"] is True
     assert deleted["wrote"] is False
     store_confirmed_question(sequence, "chokepoints")
     dug = front_office_call(
-        "essay.search",
+        "essay_search",
         {"essay_id": sequence, "query": "chokepoints", "step": "preview"},
     )
     assert dug["ok"] is True
     assert dug["wrote"] is False
     prepared = front_office_call(
-        "essay.setup",
+        "essay_setup",
         {
             "step": "preview",
             "app_path": str(workspace / "app"),
@@ -97,14 +97,14 @@ def test_debug_log_on_writes_lines_for_delete_dig_and_setup(workspace, monkeypat
         else ""
     )
     text = f"{global_text}\n{seq_text}"
-    assert "essay.project.delete" in text
+    assert "essay_project_delete" in text
     assert "phase=preview" in text
     assert "MOD1004AA" in text
     assert "wrote=false" in text
-    assert "essay.search" in text
+    assert "essay_search" in text
     assert sequence in text
     assert "query=chokepoints" in text
-    assert "essay.setup" in text
+    assert "essay_setup" in text
     assert KEY not in text
     assert EMAIL not in text
     assert "debug.log" not in json.dumps(deleted)
@@ -118,7 +118,7 @@ def test_secrets_are_redacted(workspace, monkeypatch):
     from essay_writer.debug_log import note_call
 
     note_call(
-        "essay.setup",
+        "essay_setup",
         {
             "step": "save",
             "consensus_api_key": KEY,
@@ -136,7 +136,7 @@ def test_secrets_are_redacted(workspace, monkeypatch):
     def boom() -> None:
         raise RuntimeError(f"saw {KEY} and {TOKEN}")
 
-    wrapped = traced("essay.health", boom)
+    wrapped = traced("essay_health", boom)
     try:
         wrapped()
     except RuntimeError:
@@ -166,12 +166,12 @@ def test_mounted_door_logs_once_without_consecutive_duplicate(workspace, monkeyp
     server = build_server()
 
     async def run():
-        await server.call_tool("essay.health", {})
+        await server.call_tool("essay_health", {})
 
     asyncio.run(run())
     debug_text = _log(workspace).read_text(encoding="utf-8")
     prose = [
-        line for line in debug_text.splitlines() if line.startswith("20") and " essay." in line
+        line for line in debug_text.splitlines() if line.startswith("20") and " essay_" in line
     ]
     assert len(prose) == 1
     _no_consecutive_duplicate_lines(debug_text)
@@ -185,7 +185,7 @@ def test_mounted_door_logs_once_without_consecutive_duplicate(workspace, monkeyp
         if not line.strip():
             continue
         row = json.loads(line)
-        if row.get("tool") == "essay.health":
+        if row.get("tool") == "essay_health":
             outcomes.append(row)
     assert len(outcomes) == 1
 
@@ -197,15 +197,15 @@ def test_mounted_call_writes_a_line_and_keeps_the_door_arguments(workspace, monk
 
     async def run():
         tools = await server.list_tools()
-        health = await server.call_tool("essay.health", {})
+        health = await server.call_tool("essay_health", {})
         review = await reviewer.call_tool(
-            "essay.review",
+            "essay_review",
             {"essay_id": "MOD1004AA", "stage": "6", "verdict": "PASS", "step": "preview"},
         )
         return tools, health, review
 
     tools, health, review = asyncio.run(run())
-    setup = next(tool for tool in tools if tool.name == "essay.setup")
+    setup = next(tool for tool in tools if tool.name == "essay_setup")
     assert "consensus_api_key" in setup.input_schema["properties"]
     assert "openalex_api_key" in setup.input_schema["properties"]
     assert "step" in setup.input_schema["properties"]
@@ -217,9 +217,9 @@ def test_mounted_call_writes_a_line_and_keeps_the_door_arguments(workspace, monk
     review_log = work_dir("MOD1004AA") / LOG_FILENAME
     review_text = review_log.read_text(encoding="utf-8") if review_log.is_file() else ""
     text = f"{global_text}\n{review_text}"
-    assert "essay.health" in text
+    assert "essay_health" in text
     assert "phase=read" in text
-    assert "essay.review" in text
+    assert "essay_review" in text
     health_text = health.content[0].text
     review_text = review.content[0].text
     assert "debug.log" not in health_text
@@ -301,7 +301,7 @@ def test_student_install_stays_off_and_cloud_where_does_not_turn_the_log_on(work
     monkeypatch.delenv("ESSAY_WRITER_OPERATOR_E2E", raising=False)
     monkeypatch.setattr("essay_writer.paths.load_saved_setup", lambda: {"where": "user-local"})
     assert debug_enabled() is False
-    front_office_call("essay.health", {})
+    front_office_call("essay_health", {})
     assert not _log(workspace).exists()
 
     monkeypatch.setattr(
@@ -309,7 +309,7 @@ def test_student_install_stays_off_and_cloud_where_does_not_turn_the_log_on(work
         lambda: {"where": "grokbot-cloud-computer"},
     )
     assert debug_enabled() is False
-    front_office_call("essay.health", {})
+    front_office_call("essay_health", {})
     assert not _log(workspace).exists()
     monkeypatch.setattr("essay_writer.paths.load_saved_setup", lambda: {"operator_e2e": True})
     assert debug_enabled() is True
@@ -318,12 +318,12 @@ def test_student_install_stays_off_and_cloud_where_does_not_turn_the_log_on(work
     assert debug_enabled() is True
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "0")
     assert debug_enabled() is False
-    front_office_call("essay.health", {})
+    front_office_call("essay_health", {})
     assert not _log(workspace).exists()
 
 
 def test_health_reads_land_sha_from_dot_land_sha_file(workspace, monkeypatch, tmp_path):
-    """AC5. essay.health names the pinned land SHA when .land-sha is present."""
+    """AC5. essay_health names the pinned land SHA when .land-sha is present."""
     from essay_writer import debug_log
 
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
@@ -334,11 +334,11 @@ def test_health_reads_land_sha_from_dot_land_sha_file(workspace, monkeypatch, tm
     prior = debug_log._LAND_SHA
     debug_log._LAND_SHA = None
     try:
-        front_office_call("essay.health", {})
+        front_office_call("essay_health", {})
         from essay_writer.debug_log import debug_log_path, note_call
 
         note_call(
-            "essay.search",
+            "essay_search",
             {"essay_id": "MOD1004AA-1", "step": "read", "query": "land"},
             result={"ok": True, "wrote": False},
         )
@@ -360,9 +360,9 @@ def test_health_and_confirm_lines_name_the_card_and_the_land(workspace, monkeypa
     debug_log._LAND_SHA = None
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     sequence = open_sequence()
-    front_office_call("essay.health", {})
+    front_office_call("essay_health", {})
     draft = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": sequence,
             "stage": "1",
@@ -372,7 +372,7 @@ def test_health_and_confirm_lines_name_the_card_and_the_land(workspace, monkeypa
     )
     assert draft["ok"] is True, draft
     saved = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": sequence,
             "stage": "1",

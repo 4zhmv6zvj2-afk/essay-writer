@@ -53,7 +53,7 @@ Never install `grok` on the Mac. After the plugin is written, you may share `[Es
 ### 3. Shared Folders and Optional Search Keys
 
 1. **Deliverable folder (`~/Documents/Essay Bot`):** Show the four-way choice ("Word copies go to Documents/Essay Bot — OK, another folder, later, or skip.") and run `essay-writer --remember-mac-dir ok` when the student confirms.
-2. **Shared local Mac store:** Run `essay.setup` using the shared local Mac paths so `~/.essay-writer/setup.json` and `setup.secrets.json` stay compatible with both Antigravity App and any local Grok Bot install:
+2. **Shared local Mac store:** Run `essay_setup` using the shared local Mac paths so `~/.essay-writer/setup.json` and `setup.secrets.json` stay compatible with both Antigravity App and any local Grok Bot install:
    - App folder: `~/Library/Application Support/EssayWriter/app`
    - Knowledge vault: `~/Library/Application Support/EssayWriter/KB1`
    Ask one plain-language yes/no question before saving (`step="preview"` then `step="save"`).
@@ -70,4 +70,4 @@ If you started an essay in **Grok Bot** (for example on a cloud workspace) and w
 - **Export:** *"Export my current essay so I can continue it in Grok Bot (or Antigravity App)."*
 - **Import:** *"Continue my essay from this attached handoff zip."*
 
-Behind the scenes, Antigravity calls `essay.handoff` (`action="export"` or `action="import"`, preview then Confirm) to verify the archive and preserve your progress, sources, brief, and notes without overwriting existing versions.
+Behind the scenes, Antigravity calls `essay_handoff` (`action="export"` or `action="import"`, preview then Confirm) to verify the archive and preserve your progress, sources, brief, and notes without overwriting existing versions.

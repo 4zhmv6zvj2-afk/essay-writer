@@ -360,5 +360,5 @@ def test_build_covered_cursor_and_grok_share_the_word_path(workspace, monkeypatc
     written = write_stage10(seq)
     assert written["ok"] is True, written
     assert word_path.read_bytes() == before
-    assert front_office()["handlers"]["essay.stage"] is essay_stage
+    assert front_office()["handlers"]["essay_stage"] is essay_stage
     assert "diary-only" not in stage_settings("10")["rules"]

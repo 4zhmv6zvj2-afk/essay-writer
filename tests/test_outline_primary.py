@@ -257,7 +257,7 @@ def test_ac4_cited_stretch_stays_untouched_with_or_without_outline(workspace):
     # No student outline yet: stage 6 keeps the stretch, and word_manifest keeps
     # the cited stretch and does not lift missing sections or stretch the body.
     kept = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "6",
@@ -272,7 +272,7 @@ def test_ac4_cited_stretch_stays_untouched_with_or_without_outline(workspace):
     # The student drops the outline on the same sequence.
     _plant_outline(seq)
     draft = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "6",

@@ -92,7 +92,7 @@ def test_word_preview_is_quiet_and_confirm_shows_the_draft(workspace):
         TOPIC,
         "save",
         [marker_source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     essay_pack_validate(seq, marker_pack(), "preview")
     essay_pack_validate(seq, marker_pack(), "save")
@@ -261,7 +261,7 @@ def _confirm_stage_deliverables(workspace, seq: str) -> None:
     draft = essay_research_summary(seq, TOPIC, "preview", [row])
     assert draft["ok"] is True, draft
     saved = essay_research_summary(
-        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay_research_summary")
     )
     assert saved["stored"] is True, saved
     reviews = [{"paper_id": "src-1", "markdown": review}]
@@ -276,7 +276,7 @@ def _confirm_stage_deliverables(workspace, seq: str) -> None:
         [marker_source()],
         clarify_context=CLARIFY_OPEN,
         reviews=reviews,
-        previewFingerprint=card_digest_for(seq, "essay.research.full"),
+        previewFingerprint=card_digest_for(seq, "essay_research_full"),
     )
     assert full["stored"] is True, full
 
@@ -324,7 +324,7 @@ def test_bot_share_json_and_delete_lists(workspace, tmp_path):
     assert share["switched_on"] is True
     assert share["mcpServers"]["essay-writer"]["command"] == "essay-writer"
     assert share["mcpServers"]["essay-writer"]["args"] == []
-    assert share["delete"]["tool"] == "essay.project.delete"
+    assert share["delete"]["tool"] == "essay_project_delete"
     assert share["delete"]["skip_computer_list"] is False
     assert "consensus.app" not in json.dumps(share)
     assert "unpaywall.org" not in json.dumps(share)
@@ -345,7 +345,7 @@ def test_bot_share_json_and_delete_lists(workspace, tmp_path):
     assert "switched on" in bot.casefold()
     assert "not switched on" not in bot.casefold()
     assert "computer_list" in bot
-    assert "essay.project.delete" in bot
+    assert "essay_project_delete" in bot
 
     from essay_writer.projects import essay_sequence_new
 

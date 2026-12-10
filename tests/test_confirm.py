@@ -25,7 +25,7 @@ def _research(seq):
         TOPIC,
         "save",
         [marker_source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert confirmed["stored"] is True
     return confirmed
@@ -108,7 +108,7 @@ def test_file_change_after_draft_blocks_confirm(workspace):
         TOPIC,
         "save",
         [marker_source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert result["ok"] is False
     assert result["refused"] == "preview"

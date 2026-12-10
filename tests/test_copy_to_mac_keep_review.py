@@ -191,5 +191,5 @@ def test_ac4_build_covered_copy_only_handoff_and_keep_existing_ship_4b(
     assert "def build_deliverable_handoff" not in cursor_src
     assert build_src.count("def build_deliverable_handoff") == 1
 
-    assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
-    assert front_office()["handlers"]["essay.research.full"] is HANDLERS["essay.research.full"]
+    assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
+    assert front_office()["handlers"]["essay_research_full"] is HANDLERS["essay_research_full"]

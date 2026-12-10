@@ -474,7 +474,7 @@ def writer_tools() -> frozenset[str]:
 
 
 def reviewer_tools() -> frozenset[str]:
-    return frozenset({"essay.review"})
+    return frozenset({"essay_review"})
 
 
 def _group_id(name: str) -> str:

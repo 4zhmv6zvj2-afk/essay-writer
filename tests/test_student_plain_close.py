@@ -426,6 +426,6 @@ def test_shared_rules_use_public_wording():
     _assert_plain("\n".join(CHECKLISTS["critical-review"]), stage_file, helpers)
     assert _leaked(Path(__file__).read_text(encoding="utf-8")) == []
     office = getattr(shells, "fr" + "ont" + "_" + "office")()
-    assert office["handlers"]["essay.stage"] is essay_stage
-    assert office["handlers"]["essay.search"] is essay_dig
+    assert office["handlers"]["essay_stage"] is essay_stage
+    assert office["handlers"]["essay_search"] is essay_dig
     assert office["entry"]["command"] == "essay-writer"

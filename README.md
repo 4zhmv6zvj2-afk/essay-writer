@@ -10,12 +10,12 @@ Essay Writer is a confirm-gated MCP server that helps students research a univer
 
 ## What this is
 
-- **One MCP server for the full essay workflow.** Its 25 tools guide a single assignment from brief to `.docx`: task analysis, research, planning, annotated bibliography, critical review, first draft, read-through, feedback, editing, Harvard referencing, final Word output, and portable sequence handoff (`essay.handoff`) between Grok Bot and Antigravity App.
-- **A separate independent reviewer.** `essay-writer --reviewer` serves one tool, `essay.review`. The main writer refuses to produce the Word file at stage 6 and stage 9 until that separate review returns `PASS`.
+- **One MCP server for the full essay workflow.** Its 25 tools guide a single assignment from brief to `.docx`: task analysis, research, planning, annotated bibliography, critical review, first draft, read-through, feedback, editing, Harvard referencing, final Word output, and portable sequence handoff (`essay_handoff`) between Grok Bot and Antigravity App.
+- **A separate independent reviewer.** `essay-writer --reviewer` serves one tool, `essay_review`. The main writer refuses to produce the Word file at stage 6 and stage 9 until that separate review returns `PASS`.
 - **Confirm-gated and local.** Saves, stage advances, and deliverable writes require a matching draft already stored on disk:
   - A stage preview writes the draft ledger (`.drafts/`), the tracking note, and the stage progress record, and the Confirm step re-derives the same argument digest and verifies the on-disk file fingerprint.
   - Stage 5 is the intentional exception: it stores the first draft and advances to stage 6 on its preview call without a card.
-  - `essay.search` and the research tools bind the card they showed with a `previewFingerprint` that the save call must repeat, while `essay.setup` binds the Consensus key, Unpaywall email, and OpenAlex key by SHA-256 hash.
+  - `essay_search` and the research tools bind the card they showed with a `previewFingerprint` that the save call must repeat, while `essay_setup` binds the Consensus key, Unpaywall email, and OpenAlex key by SHA-256 hash.
   - A typed yes, ok, or Confirm saves the waiting stage only when the host cannot send the card fields; a supplied card field still has to be the Save action; it never saves a later stage. See [Confirm](docs/workflow.md#confirm) for the full protocol.
 - **Prompt-driven by design.** Stage instructions, genre rules, and validation checks live in `src/essay_writer/prompts/` and ship with the package rather than being fetched at runtime.
 - **Published as source.** Students and operators can inspect everything that runs on their computer and verify that any release matches this repository.
@@ -43,7 +43,7 @@ Essay Writer researches and gathers sources, then drafts, revises, and formats a
 
 ## Using Essay Bot (students)
 
-If Essay Bot is already installed on your Grok Bot or in Antigravity App on your Mac, you can start a new essay right away. If you still need to set it up in Antigravity App without using Terminal, follow [docs/antigravity-setup.md](docs/antigravity-setup.md). You can also move an in-progress essay between Grok Bot and Antigravity App in plain language using portable handoff bundles (`essay.handoff`).
+If Essay Bot is already installed on your Grok Bot or in Antigravity App on your Mac, you can start a new essay right away. If you still need to set it up in Antigravity App without using Terminal, follow [docs/antigravity-setup.md](docs/antigravity-setup.md). You can also move an in-progress essay between Grok Bot and Antigravity App in plain language using portable handoff bundles (`essay_handoff`).
 
 Stage rules are documented in [docs/workflow.md](docs/workflow.md), and shape notes for essays, reports, and reflective diaries live in [docs/academic-writing-helpers.md](docs/academic-writing-helpers.md).
 
@@ -80,7 +80,7 @@ A citation must be a source marker (`[@S1]`, `@S1`) or a Word citation field. A 
 
 ### Antigravity App (Mac, zero-terminal)
 
-Students on macOS can run Essay Writer inside Antigravity App without opening Terminal or installing `grok`. See [docs/antigravity-setup.md](docs/antigravity-setup.md) for the copy-ready prompt and operator instructions (`--attach-antigravity`), which share `~/.essay-writer/setup.json` and `~/Documents/Essay Bot` with any local Grok Bot install and support moving essays between apps via `essay.handoff`.
+Students on macOS can run Essay Writer inside Antigravity App without opening Terminal or installing `grok`. See [docs/antigravity-setup.md](docs/antigravity-setup.md) for the copy-ready prompt and operator instructions (`--attach-antigravity`), which share `~/.essay-writer/setup.json` and `~/Documents/Essay Bot` with any local Grok Bot install and support moving essays between apps via `essay_handoff`.
 
 ### Grok Bot
 
@@ -112,7 +112,7 @@ essay-writer --update
 
 `--check-update` queries the GitHub Releases API for the newest version and prints your current version, the latest tag, and whether an update is available. If the API is blocked or rate-limited, it falls back to the public releases feed to locate the archive and `SHA256SUMS`.
 
-`--update` downloads the release archive and verifies its SHA-256 checksum against `SHA256SUMS`. Sigstore verification is opt-in via `--verify-signature` when `cosign` is on `PATH`; full manual verification steps are in [Verify a release](#verify-a-release) below. The updater then installs the hash-pinned runtime and updated package into the existing environment and runs `essay.health`.
+`--update` downloads the release archive and verifies its SHA-256 checksum against `SHA256SUMS`. Sigstore verification is opt-in via `--verify-signature` when `cosign` is on `PATH`; full manual verification steps are in [Verify a release](#verify-a-release) below. The updater then installs the hash-pinned runtime and updated package into the existing environment and runs `essay_health`.
 
 If the runtime requirements succeed and a later step fails, the updater reports that the environment changed and was not rolled back. Your essay workspace (`/workspace/Essay-writer` on Grok Bot, or `~/Library/Application Support/EssayWriter` on Mac) and saved setup are left untouched. Start a new chat after updating so the host loads the new server process.
 

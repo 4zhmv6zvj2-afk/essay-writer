@@ -198,7 +198,7 @@ def _confirm(monkeypatch, *, words: str | None = None) -> tuple[str, dict, dict]
         seq,
         "okavango delta",
         "save",
-        previewFingerprint=card_digest_for(seq, "essay.search"),
+        previewFingerprint=card_digest_for(seq, "essay_search"),
     )
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True, saved
@@ -218,7 +218,7 @@ def _research(seq: str, raw: dict, monkeypatch) -> dict:
         TOPIC,
         "save",
         [raw],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert saved["ok"] is True, saved
     assert saved["stored"] is True, saved
@@ -536,8 +536,8 @@ def test_both_shells_share_the_first_draft_save():
     assert READABLE_RULE in shared
     assert WORD_RULE in shared
     office = _shared_office()
-    assert office["handlers"]["essay.search"] is essay_dig
-    assert office["handlers"]["essay.stage"] is essay_stage
+    assert office["handlers"]["essay_search"] is essay_dig
+    assert office["handlers"]["essay_stage"] is essay_stage
     assert researcher.essay_dig is essay_dig
 
 

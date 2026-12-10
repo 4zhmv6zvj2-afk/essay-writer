@@ -46,7 +46,7 @@ def _write_essay_docx(workspace, payload=None, essay_id=ESSAY, *, seq=None, setu
             "chokepoints",
             "save",
             [source(essay_id)],
-            previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+            previewFingerprint=card_digest_for(seq, "essay_research_summary"),
         )
     if seq is None:
         raise ValueError("seq is required when setup is false")
@@ -159,6 +159,6 @@ def test_ac3_build_covered_shared_word_render_path():
     from essay_writer.specialists.writer import essay_pack_render_word as writer_export
     from essay_writer.word import essay_pack_render_word as word_impl
 
-    assert HANDLERS["essay.draft.render_word"] is writer_export
+    assert HANDLERS["essay_draft_render_word"] is writer_export
     assert writer_export is word_impl
-    assert TOOL == "essay.draft.render_word"
+    assert TOOL == "essay_draft_render_word"

@@ -119,11 +119,11 @@ def test_sequence_delete_refuses_the_wrong_id_and_a_local_only_where(workspace):
 
 
 def test_sequence_delete_is_the_same_delete_door(workspace):
-    assert HANDLERS["essay.project.delete"] is essay_project_delete
-    assert front_office()["handlers"]["essay.project.delete"] is essay_project_delete
+    assert HANDLERS["essay_project_delete"] is essay_project_delete
+    assert front_office()["handlers"]["essay_project_delete"] is essay_project_delete
     _two_sequences()
     spoken = front_office_call(
-        "essay.project.delete",
+        "essay_project_delete",
         {"module": MODULE, "step": "preview", "version": f"{MODULE}-2"},
     )
     assert spoken["wrote"] is False

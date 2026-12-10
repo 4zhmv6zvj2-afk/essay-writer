@@ -17,7 +17,7 @@ from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import say
 from essay_writer.validate import inspect_pack
 
-TOOL = "essay.revise"
+TOOL = "essay_revise"
 
 
 @guard_damaged_records

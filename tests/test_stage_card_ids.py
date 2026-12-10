@@ -41,8 +41,8 @@ def test_health_and_continue_show_one_card_id(workspace):
 
 
 def test_ac3_build_covered_shared_handlers():
-    assert HANDLERS["essay.health"] is essay_health
-    assert HANDLERS["essay.projects"] is essay_projects
-    assert HANDLERS["essay.stage"] is essay_stage
+    assert HANDLERS["essay_health"] is essay_health
+    assert HANDLERS["essay_projects"] is essay_projects
+    assert HANDLERS["essay_stage"] is essay_stage
     overlay = stage_settings("1")["prompt_overlay"]
     assert "tracking" in overlay

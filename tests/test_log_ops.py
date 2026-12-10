@@ -46,11 +46,11 @@ def test_ac5_debug_export_zips_present_logs(workspace, monkeypatch, capsys):
     """AC5. With debug on, one export packs debug.log, ml-events.jsonl, and the land snapshot."""
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     monkeypatch.setattr("essay_writer.debug_log.land_sha", lambda: LAND)
-    front_office_call("essay.health", {})
+    front_office_call("essay_health", {})
     assert debug_log_path().is_file()
     assert ml_events_path().is_file()
 
-    exported = front_office_call("essay.debug.export", {})
+    exported = front_office_call("essay_debug_export", {})
     assert exported["ok"] is True
     assert exported["name"] == EXPORT_FILENAME
     assert exported["entries"] == [
@@ -68,8 +68,8 @@ def test_ac5_debug_export_zips_present_logs(workspace, monkeypatch, capsys):
             SNAPSHOT_FILENAME,
             FERRY_FILENAME,
         ]
-        assert b"essay.health" in archive.read(LOG_FILENAME)
-        assert b"essay.health" in archive.read(ML_EVENTS_FILENAME)
+        assert b"essay_health" in archive.read(LOG_FILENAME)
+        assert b"essay_health" in archive.read(ML_EVENTS_FILENAME)
         snapshot = json.loads(archive.read(SNAPSHOT_FILENAME))
     assert snapshot == {"alive": True, "land": LAND, "tools": snapshot["tools"]}
     assert snapshot["tools"] >= 1
@@ -140,8 +140,8 @@ def test_ac6_copy_to_mac_writes_one_ml_events_row(workspace, tmp_path, monkeypat
 
 def test_ac8_build_covered_debug_export_cli_and_mcp():
     """AC8. CLI and MCP share essay_debug_export and the handoff row."""
-    assert HANDLERS["essay.debug.export"] is essay_debug_export
-    assert front_office()["handlers"]["essay.debug.export"] is HANDLERS["essay.debug.export"]
+    assert HANDLERS["essay_debug_export"] is essay_debug_export
+    assert front_office()["handlers"]["essay_debug_export"] is HANDLERS["essay_debug_export"]
     assert handoff_outcome({"ok": True, "copied": True, "rebuilt": True}) == "rebuilt"
     assert handoff_outcome({"ok": True, "copied": True}) == "copy_only"
     assert handoff_outcome({"ok": False, "copied": False}) == "refused"

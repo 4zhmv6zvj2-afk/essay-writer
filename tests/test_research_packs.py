@@ -84,9 +84,9 @@ def test_stage_prompt_bakes_the_harvard_line():
     assert overlay.startswith("Before the save, the chat opens with a short opening summary.")
     assert "Walk this stage checklist internally before the save." in overlay
     summary = next(
-        door["description"] for door in DOORS if door["tool"] == "essay.research.summary"
+        door["description"] for door in DOORS if door["tool"] == "essay_research_summary"
     )
-    full = next(door["description"] for door in DOORS if door["tool"] == "essay.research.full")
+    full = next(door["description"] for door in DOORS if door["tool"] == "essay_research_full")
     assert JOURNAL_SHAPE in stage_settings("annotated-bibliography")["prompt_overlay"]
     assert JOURNAL_SHAPE not in summary
     assert JOURNAL_SHAPE not in full
@@ -152,7 +152,7 @@ def test_summary_confirm_delivers_word_in_chat_and_a_pdf_zip(workspace):
         TOPIC,
         "save",
         [_journal(annotation=ANN)],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert confirmed["ok"] is True
     assert confirmed["stored"] is True
@@ -233,7 +233,7 @@ def test_confirm_without_the_same_draft_writes_no_pack(workspace):
         TOPIC,
         "save",
         [_journal(annotation="Smith (2020) argues a different paragraph.")],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert changed["ok"] is False
     assert changed["refused"] == "preview"
@@ -244,7 +244,7 @@ def test_confirm_without_the_same_draft_writes_no_pack(workspace):
         TOPIC,
         "save",
         [_journal()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert silent["ok"] is False
     assert not (_output(workspace) / "papers.zip").exists()
@@ -292,7 +292,7 @@ def test_full_confirm_zips_one_word_file_per_paper(workspace):
         [_journal(), second],
         clarify_context=CLARIFY_OPEN,
         reviews=reviews,
-        previewFingerprint=card_digest_for(seq, "essay.research.full"),
+        previewFingerprint=card_digest_for(seq, "essay_research_full"),
     )
     assert confirmed["stored"] is True
     delivery = confirmed["delivery"]
@@ -354,7 +354,7 @@ def test_full_without_reviews_still_writes_one_note_per_paper(workspace):
         "save",
         [source()],
         clarify_context=CLARIFY_OPEN,
-        previewFingerprint=card_digest_for(seq, "essay.research.full"),
+        previewFingerprint=card_digest_for(seq, "essay_research_full"),
     )
     assert (_output(workspace) / "reviews" / "src-1.md").is_file()
     archive = zipfile.ZipFile(_output(workspace) / "critical-reviews.zip")

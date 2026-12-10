@@ -60,7 +60,7 @@ def test_case_1():
             assert marker not in description, door["tool"]
         for stage in ("annotated-bibliography", "critical-review"):
             assert CHECKLISTS[stage][0] not in description
-    stage = next(door["description"] for door in DOORS if door["tool"] == "essay.stage")
+    stage = next(door["description"] for door in DOORS if door["tool"] == "essay_stage")
     assert stage_tool_description() == stage
     assert "from the stage rules" in stage
 

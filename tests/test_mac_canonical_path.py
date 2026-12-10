@@ -104,7 +104,7 @@ def test_ac4_build_office_shares_canonical_mac_handoff(tmp_path, monkeypatch):
 
 
 def test_ac5_install_self_checks_essay_health(tmp_path):
-    """AC5. Friend zip install self-checks essay.health after pip and attach."""
+    """AC5. Friend zip install self-checks essay_health after pip and attach."""
     source = tmp_path / "tree"
     source.mkdir()
     (source / "pyproject.toml").write_text(
@@ -128,10 +128,10 @@ def test_ac5_install_self_checks_essay_health(tmp_path):
     assert installed["ok"] is True
     check = installed["health_check"]
     assert check["ok"] is True
-    assert check["tool"] == "essay.health"
+    assert check["tool"] == "essay_health"
     assert check["tool_count"] > 0
     assert installed["fo_card"] == UPGRADE_REREAD_SPEECH
-    assert install_self_check()["tool"] == "essay.health"
+    assert install_self_check()["tool"] == "essay_health"
 
 
 def test_the_upgrade_marker_is_written_inside_a_checkout(tmp_path, monkeypatch):
@@ -184,7 +184,7 @@ def test_ac7_attach_mcp_upgrade_path_self_checks_and_fo_card(tmp_path, monkeypat
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is True
-    assert payload["health_check"]["tool"] == "essay.health"
+    assert payload["health_check"]["tool"] == "essay_health"
     assert payload["fo_card"] == UPGRADE_REREAD_SPEECH
     assert "chat" not in payload
     assert marker.is_file(), "the one-shot marker is written under the tmp root"

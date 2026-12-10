@@ -280,7 +280,7 @@ def test_setup_preview_sees_an_environment_consensus_key(tmp_path, monkeypatch):
         step="preview",
         openalex_api_key="openalex-key",
     )
-    # essay.search will use the environment key, so the preview says it is on.
+    # essay_search will use the environment key, so the preview says it is on.
     assert draft["consensus"]["key_present"] is True
     assert draft["consensus"]["enabled"] is True
     # It is not stored or passed, so setup does not report or record it.

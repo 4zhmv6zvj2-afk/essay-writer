@@ -121,7 +121,7 @@ def test_failed_swap_leaves_a_gap_and_snapshot_restore_does_not_put_it_back(work
     snapshot = _newest_snapshot(seq)
 
     refused_swap = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "6",
@@ -194,7 +194,7 @@ def test_a_still_carried_cite_does_not_clear_the_withhold(workspace):
     assert "[@S1]" in (_note_look(seq, "5") or "")
 
     refused6 = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "6",

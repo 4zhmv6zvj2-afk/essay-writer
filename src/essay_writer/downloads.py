@@ -1,6 +1,6 @@
 """Open-copy downloads on a sequence.
 
-essay.search save calls this with OpenAlex and Unpaywall PDF or open-access
+essay_search save calls this with OpenAlex and Unpaywall PDF or open-access
 addresses. A file is kept only when the response is a real PDF: the content-type
 is not HTML, and the bytes carry the %PDF- magic. An HTML abstract page, a 404,
 a paywall, or an empty body is classified onto download-list.docx. It is not

@@ -63,7 +63,7 @@ from essay_writer.vision import (
     prepare_photo,
 )
 
-TOOL = "essay.intake"
+TOOL = "essay_intake"
 GENERIC_LINES = frozenset({"reference list", "references", "bibliography"})
 REWRITE_MIN_SHARED = 3
 REWRITE_MIN_SCORE = 0.6
@@ -123,7 +123,7 @@ UNIDENTIFIED_CONFIRM = (
 
 
 _README_NAMES = frozenset({"readme", "readme.md", "readme.txt"})
-COLLECT = "essay.files.sort"
+COLLECT = "essay_files_sort"
 
 
 def _is_readme(name: str) -> bool:

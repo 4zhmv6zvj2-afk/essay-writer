@@ -114,7 +114,7 @@ def test_front_office_hides_the_launch_and_curtain_echoes(workspace):
     raw = essay_stage(seq, "1", "preview", "The task is a short report.")
     assert "command" in raw["mid_office_launch"]
     spoken = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "1",
@@ -127,7 +127,7 @@ def test_front_office_hides_the_launch_and_curtain_echoes(workspace):
     assert "--model" not in spoken["next"]
     assert spoken["card"]["actions"][0]["label"] == "Confirm"
     assert spoken["next"].startswith("Open the Confirm card to save Analyse the task")
-    mounted = mount_handler("essay.stage")
+    mounted = mount_handler("essay_stage")
     live = mounted(
         essay_id=seq,
         stage="1",
@@ -195,11 +195,13 @@ def test_roll_forward_speech_has_no_tool_id(workspace):
     row = essay_projects("continue")["rows"][0]
     speech = row["roll_forward_next"]
     assert "essay." not in speech
+    assert "essay_" not in speech
     assert "roll_forward_next" not in speech
     assert "confirmPhase" not in speech
     assert ESSAY in speech
     view = essay_projects("roll-forward", ESSAY)
     assert "essay." not in view["next"]
+    assert "essay_" not in view["next"]
     assert "confirmPhase" not in view["next"]
     assert "yes" not in view["next"].casefold()
 

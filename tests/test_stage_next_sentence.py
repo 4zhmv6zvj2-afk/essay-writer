@@ -113,7 +113,7 @@ def _save_through(seq: str, stop: str) -> None:
     [pytest.param("AC-ew-stage-next-1", id="AC-ew-stage-next-1")],
 )
 def test_one_module_stores_the_stage_sentence(case_id: str, workspace) -> None:
-    """AC-ew-stage-next-1: After any essay.stage reply, the next sentence comes only from one writer."""
+    """AC-ew-stage-next-1: After any essay_stage reply, the next sentence comes only from one writer."""
     del case_id, workspace
     tree = ast.parse((PACKAGE / "next_step.py").read_text(encoding="utf-8"))
     owners = {
@@ -310,11 +310,11 @@ def test_stage_split_and_stored_final_stay(case_id: str, workspace, monkeypatch)
     [pytest.param("AC-ew-stage-next-7", id="AC-ew-stage-next-7")],
 )
 def test_both_hosts_share_one_stage_reply(case_id: str, workspace) -> None:
-    """AC-ew-stage-next-7: Grok Bot and Grok Build both read the same reply dict and show the same next sentence for the same essay.stage result."""
+    """AC-ew-stage-next-7: Grok Bot and Grok Build both read the same reply dict and show the same next sentence for the same essay_stage result."""
     del case_id, workspace
     office_handlers = front_office()["handlers"]
     assert office_handlers is HANDLERS
-    assert office_handlers["essay.stage"] is HANDLERS["essay.stage"]
+    assert office_handlers["essay_stage"] is HANDLERS["essay_stage"]
     writer = (PACKAGE / "next_step.py").read_text(encoding="utf-8")
     for token in ("_".join(("SHELL", "CURSOR")), "SHELL_GROK", "spawn_agent", "spawn_grok"):
         assert token not in writer
@@ -322,7 +322,7 @@ def test_both_hosts_share_one_stage_reply(case_id: str, workspace) -> None:
         assert "stage_next" not in (PACKAGE / name).read_text(encoding="utf-8")
     first = open_sequence()
     second = open_sequence()
-    mounted = mount_handler("essay.stage")
+    mounted = mount_handler("essay_stage")
     left = mounted(
         essay_id=first,
         stage="1",

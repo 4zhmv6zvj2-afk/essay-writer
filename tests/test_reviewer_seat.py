@@ -206,7 +206,7 @@ def test_ac3_verdict_only_pass_does_not_clear(workspace):
         "chokepoints",
         "save",
         [marker_source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     body = marker_pack()
     assert essay_pack_validate(seq, body, "preview")["ok"] is True
@@ -268,10 +268,10 @@ def test_ac4_documents_unmounted_refuses_without_inventing_a_file(workspace, mon
 
 
 def test_ac5_build_covered_reviewer_seat_writer_cannot_self_pass(workspace):
-    """The writer server cannot self-pass. essay.review stays the reviewer seat."""
-    assert "essay.review" not in HANDLERS
+    """The writer server cannot self-pass. essay_review stays the reviewer seat."""
+    assert "essay_review" not in HANDLERS
     assert set(REVIEW_HANDLERS).isdisjoint(HANDLERS)
-    assert REVIEW_HANDLERS["essay.review"] is essay_review
+    assert REVIEW_HANDLERS["essay_review"] is essay_review
     assert writer_clears_left() == 0
     settings = stage_settings("eqr")
     assert REVIEW_PROMPT in settings["rules"]
@@ -289,7 +289,7 @@ def test_ac5_build_covered_reviewer_seat_writer_cannot_self_pass(workspace):
     assert cursor["settings"]["rules"] == settings["rules"]
     reviewer = build_review_server()
     tools = list(reviewer._tool_manager.list_tools())
-    assert [tool.name for tool in tools] == ["essay.review"]
+    assert [tool.name for tool in tools] == ["essay_review"]
     assert (
         "the place the tool returns, in the project folder, not the stage 10 folder"
         in tools[0].description

@@ -53,7 +53,7 @@ from essay_writer.setup import read_setup_secret
 from essay_writer.sources import LOOKUP, PDF_LOOKUP_FIELDS, field_is_known, field_value
 from essay_writer.student_voice import say
 
-TOOL = "essay.search"
+TOOL = "essay_search"
 OPENALEX_URL = "https://api.openalex.org/works"
 CONSENSUS_URL = "https://api.consensus.app/v1/search"
 _OPERATOR = logging.getLogger("essay_writer.search")

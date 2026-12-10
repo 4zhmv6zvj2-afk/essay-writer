@@ -111,7 +111,7 @@ def test_the_stage7_ask_is_the_next_when_a_step_starts(case_id, workspace, monke
     assert "7" not in load_pointer(seq)["saved"]
 
     spoken = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "7",
@@ -136,7 +136,7 @@ def test_the_stage7_ask_is_the_next_when_a_step_starts(case_id, workspace, monke
             "card": {"kind": "confirm", "digest": asked["digest"]},
             "previewFingerprint": asked["digest"],
         },
-        tool="essay.stage",
+        tool="essay_stage",
         mid_started=True,
         status_lines=["I have started work on your assignment."],
     )
@@ -153,7 +153,7 @@ def test_the_stage7_ask_is_the_next_when_a_step_starts(case_id, workspace, monke
             "stage": "7",
             "next": asked["next"],
         },
-        tool="essay.stage",
+        tool="essay_stage",
         mid_started=True,
         status_lines=[],
     )
@@ -173,7 +173,7 @@ def test_the_stage7_ask_is_the_next_when_a_step_starts(case_id, workspace, monke
                 "card": {"kind": "confirm", "digest": asked["digest"]},
                 "previewFingerprint": asked["digest"],
             },
-            tool="essay.stage",
+            tool="essay_stage",
             mid_started=True,
             status_lines=[],
         )
@@ -189,7 +189,7 @@ def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
     seq = open_sequence()
     asked = _ask_stage7(seq)
     skipped = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "7",
@@ -213,7 +213,7 @@ def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
     assert "7" not in load_pointer(seq)["saved"]
 
     opened = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "7",
@@ -254,7 +254,7 @@ def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
     # Press Confirm with the waiting card saves that stage in one call.
     third = essay_stage(other, "3", "preview", f"{LOOK} This sentence belongs to stage 3.")
     pressed = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": other,
             "stage": "3",

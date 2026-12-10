@@ -77,7 +77,7 @@ def test_opening_card_is_spoken_before_the_choices(workspace):
         "unarchive",
         "delete",
     ]
-    spoken = front_office_call("essay.health", {})
+    spoken = front_office_call("essay_health", {})
     assert spoken["first_turn_card"] == FIRST_TURN_CARD
     bot = BOT.read_text(encoding="utf-8")
     assert FIRST_TURN_CARD in bot
@@ -107,7 +107,7 @@ def test_short_asks_use_the_approved_replies(workspace):
         assert refused["next"] == expected
         assert refused["reason"] == expected
         spoken = front_office_call(
-            "essay.stage",
+            "essay_stage",
             {"essay_id": seq, "stage": "1", "step": "preview", "look": ask},
         )
         assert spoken["next"] == expected

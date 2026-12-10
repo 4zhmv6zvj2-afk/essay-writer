@@ -520,7 +520,7 @@ def test_the_stage_description_names_the_stored_answer(case_id):
     """essay-ask-b1: The stage description says an answer is stored and does not advance."""
     assert case_id == "essay-ask-b1"
     assert len(CLAUSE) == 71
-    description = next(door["description"] for door in DOORS if door["tool"] == "essay.stage")
+    description = next(door["description"] for door in DOORS if door["tool"] == "essay_stage")
     assert CLAUSE in description
     assert "The reply started.stage is 6, with master_ask." not in description
     assert "A drop leaves the list only." not in description
@@ -534,7 +534,7 @@ def test_the_stage_description_names_the_stored_answer(case_id):
     cap = (REPO / "tests" / "test_door_contract.py").read_text(encoding="utf-8")
     assert "MAX_DOOR_CHARS = 1_200" in cap
     snapshot = json.loads((REPO / "tests" / "snapshots" / "prompts.json").read_text())
-    assert snapshot["doors"]["essay.stage"] == description
+    assert snapshot["doors"]["essay_stage"] == description
     assert len(DOORS) == len(HANDLERS) == 25
     assert {door["tool"] for door in DOORS} == set(HANDLERS)
     fields = StageArgs.__dataclass_fields__
@@ -547,7 +547,7 @@ def test_the_stage_description_names_the_stored_answer(case_id):
 
     tools = {tool.name: tool for tool in asyncio.run(build_server().list_tools())}
     assert len(tools) == 25
-    schema = tools["essay.stage"].input_schema
+    schema = tools["essay_stage"].input_schema
     assert {"formatAnswer", "questionAnswer"} <= set(schema["properties"])
     assert "formatAnswer" not in set(schema.get("required") or [])
     assert "questionAnswer" not in set(schema.get("required") or [])
@@ -563,7 +563,7 @@ def test_the_host_instruction_sits_with_the_stage_paragraph(case_id):
     assert HOST_ASK in briefing
     assert HOST_ASK in INSTRUCTIONS
     paragraph = next(
-        line for line in briefing.splitlines() if "essay.stage and essay.project.delete" in line
+        line for line in briefing.splitlines() if "essay_stage and essay_project_delete" in line
     )
     assert HOST_ASK in paragraph
     tools = (REPO / "src" / "essay_writer" / "prompts" / "chat" / "tools.json").read_text(

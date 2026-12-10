@@ -69,8 +69,8 @@ def test_render_plugin_rules_is_plain_markdown_with_student_and_subagent_rules()
     assert "中文" not in rules
     assert "pack" not in lowered
     assert "terminal" in lowered
-    assert "essay.health" in rules
-    assert "essay.setup" in rules
+    assert "essay_health" in rules
+    assert "essay_setup" in rules
     assert "~/Library/Application Support/EssayWriter/app" in rules
     assert "~/Library/Application Support/EssayWriter/KB1" in rules
     assert "~/.essay-writer/setup.json" in rules
@@ -82,7 +82,7 @@ def test_render_plugin_rules_is_plain_markdown_with_student_and_subagent_rules()
     assert "openalex" in lowered
     assert "confirm" in lowered
     assert "never submit" in lowered or "do not submit" in lowered
-    assert "essay.review" in rules
+    assert "essay_review" in rules
     assert "define_subagent" in rules or "invoke_subagent" in rules
     assert "stage 6" in lowered and "stage 9" in lowered
     assert "stage 4b" in lowered

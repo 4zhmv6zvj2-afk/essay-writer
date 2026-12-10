@@ -58,8 +58,8 @@ def _brief(module: str, text: str) -> None:
 
 
 def _live(**kwargs):
-    """The function the stdio server mounts for essay.stage."""
-    return mount_handler("essay.stage")(**kwargs)
+    """The function the stdio server mounts for essay_stage."""
+    return mount_handler("essay_stage")(**kwargs)
 
 
 def _plant(seq: str, current: str, saved: list[str]) -> None:
@@ -252,9 +252,9 @@ def test_ac3_stage5_and_last_stage_advance_without_card(workspace):
 
 def test_ac4_cursor_and_grok_build_share_confirm(monkeypatch):
     """AC4. Grok Bot and Grok Build share the atomic Confirm path."""
-    assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
-    assert HANDLERS["essay.stage"] is essay_stage
-    assert mount_handler("essay.stage").__wrapped__ is essay_stage
+    assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
+    assert HANDLERS["essay_stage"] is essay_stage
+    assert mount_handler("essay_stage").__wrapped__ is essay_stage
     assert "_commit_with_next_card" not in inspect.getsource(stage_launch)
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     grok = stage_host_launch("1")

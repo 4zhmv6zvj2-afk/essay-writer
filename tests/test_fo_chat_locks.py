@@ -181,8 +181,8 @@ def test_ac5_suite_hooks_and_build_covered(workspace):
     )
     assert FO_STAGES_ROLL_FORWARD in stage_tool_description()
     assert "Mac-local" in INSTRUCTIONS or "Mac-local copies" in INSTRUCTIONS
-    assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
-    assert front_office()["handlers"]["essay.project.delete"] is HANDLERS["essay.project.delete"]
+    assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
+    assert front_office()["handlers"]["essay_project_delete"] is HANDLERS["essay_project_delete"]
     assert "stage_settings(" in inspect.getsource(stage_launch)
 
 
@@ -213,7 +213,7 @@ def test_ac8_stage_events_write_sequence_debug_and_ml_paths(workspace, monkeypat
     parent = _parent_with_stage2_lock()
     child = _child_from(parent)
     traced = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": child, "stage": "2", "step": "preview", "look": "AC8 trace line."},
     )
     assert traced["ok"] is True, traced
@@ -232,11 +232,11 @@ def test_ac9_two_sequences_do_not_share_one_long_debug_ml_trail(workspace, monke
     child_a = _child_from(parent)
     child_b = _child_from(parent)
     front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": child_a, "stage": "2", "step": "preview", "look": "Trail A only."},
     )
     front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": child_b, "stage": "2", "step": "preview", "look": "Trail B only."},
     )
     log_a = debug_log_path(child_a).read_text(encoding="utf-8")
@@ -252,8 +252,8 @@ def test_ac9_two_sequences_do_not_share_one_long_debug_ml_trail(workspace, monke
 
 
 def test_health_reports_real_land_sha_when_available(workspace):
-    """AC10. essay.health includes land when install or git provides a SHA."""
-    report = front_office_call("essay.health", {})
+    """AC10. essay_health includes land when install or git provides a SHA."""
+    report = front_office_call("essay_health", {})
     assert report["alive"] is True
     expected = subprocess.check_output(
         ["git", "-C", str(REPO), "rev-parse", "HEAD"],
@@ -270,7 +270,7 @@ def test_new_sequence_debug_trail_opens_with_land_sha(workspace, monkeypatch):
     parent = _parent_with_stage2_lock()
     child = _child_from(parent)
     front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": child, "stage": "2", "step": "preview", "look": "AC11 land header."},
     )
     first = debug_log_path(child).read_text(encoding="utf-8").splitlines()[0]
@@ -285,18 +285,18 @@ def test_new_sequence_debug_trail_opens_with_land_sha(workspace, monkeypatch):
 
 
 def test_failed_essay_gates_outcome_names_refused_or_gate(workspace, monkeypatch):
-    """AC12. Failed essay.gates ml-events outcome always carries refused and/or gate."""
+    """AC12. Failed essay_gates ml-events outcome always carries refused and/or gate."""
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     parent = _parent_with_stage2_lock()
     child = _child_from(parent)
-    body = front_office_call("essay.gates", {"essay_id": child})
+    body = front_office_call("essay_gates", {"essay_id": child})
     assert body["ok"] is False, body
     rows = [
         json.loads(line)
         for line in ml_events_path(child).read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    outcomes = [row for row in rows if row.get("tool") == "essay.gates"]
+    outcomes = [row for row in rows if row.get("tool") == "essay_gates"]
     assert outcomes
     last = outcomes[-1]
     assert last["ok"] is False
@@ -389,9 +389,9 @@ def test_parent_stage2_entry_confirmed_child_still_inherits(workspace):
 
 
 def test_build_covered_delete_and_sequence_new_handlers(workspace):
-    """AC17. FO and Cursor/Grok Build share essay.project.delete and essay.version.new."""
-    assert HANDLERS["essay.project.delete"] is essay_project_delete
-    assert HANDLERS["essay.version.new"] is essay_sequence_new
+    """AC17. FO and Cursor/Grok Build share essay_project_delete and essay_version_new."""
+    assert HANDLERS["essay_project_delete"] is essay_project_delete
+    assert HANDLERS["essay_version_new"] is essay_sequence_new
     fo = front_office()["handlers"]
-    assert fo["essay.project.delete"] is HANDLERS["essay.project.delete"]
-    assert fo["essay.version.new"] is HANDLERS["essay.version.new"]
+    assert fo["essay_project_delete"] is HANDLERS["essay_project_delete"]
+    assert fo["essay_version_new"] is HANDLERS["essay_version_new"]

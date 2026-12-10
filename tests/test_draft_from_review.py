@@ -50,7 +50,7 @@ def _confirmed(workspace):
         TOPIC,
         "save",
         [marker_source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert confirmed["stored"] is True
     return seq

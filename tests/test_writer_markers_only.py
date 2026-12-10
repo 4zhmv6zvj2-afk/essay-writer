@@ -571,10 +571,10 @@ def test_writer_instructions_and_tool_descriptions_ask_for_markers_only() -> Non
 
     doors_by_name = {door["tool"]: door["description"] for door in DOORS}
     for tool_name in (
-        "essay.stage",
-        "essay.draft.validate",
-        "essay.draft.render_word",
-        "essay.revise",
+        "essay_stage",
+        "essay_draft_validate",
+        "essay_draft_render_word",
+        "essay_revise",
     ):
         desc = doors_by_name[tool_name].casefold()
         assert "marker" in desc, tool_name

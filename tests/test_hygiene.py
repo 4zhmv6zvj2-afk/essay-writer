@@ -215,11 +215,11 @@ def test_essay_intake_mount_and_front_office_share_the_no_photo_shape(workspace)
     )
     arguments = {"name": "brief.md", "step": "preview", "module": "MOD1004AA"}
 
-    mounted = mount_handler("essay.intake")
+    mounted = mount_handler("essay_intake")
     assert mounted is intake_with_image
     assert "essay_intake" in intake_with_image.__code__.co_names
     reply = mounted(**arguments)
-    spoken = front_office_call("essay.intake", dict(arguments))
+    spoken = front_office_call("essay_intake", dict(arguments))
 
     assert isinstance(reply, dict)
     assert isinstance(spoken, dict)

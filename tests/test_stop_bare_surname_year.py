@@ -45,7 +45,7 @@ def test_withhold_body_cites_and_validate_keep_bare_surname_unchanged(workspace)
         TOPIC,
         "save",
         [saved_source],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert confirmed["ok"] is True, confirmed
 

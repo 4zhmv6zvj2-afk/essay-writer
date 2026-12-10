@@ -471,7 +471,7 @@ def ship_annotation_issues(
     sources: list[dict[str, Any]],
     notes: dict[str, str],
 ) -> list[dict[str, str]]:
-    """Same annotation bar as essay.research.summary. Refuse stubs before writing files."""
+    """Same annotation bar as essay_research_summary. Refuse stubs before writing files."""
     from essay_writer.reference_line import annotation_note_issue, prose_issues
 
     texts = _gathered_texts(essay_id, sources)

@@ -27,7 +27,7 @@ ANTI_GLUE = prompt_sections("craft/voice.md")["anti_glue"]
 REPO = Path(__file__).resolve().parents[1]
 STAGES = ("5", "6", "7", "8")
 GENRES = (None, "diary", "essay", "report")
-WORD_DOORS = ("essay.draft.validate", "essay.draft.render_word", "essay.revise")
+WORD_DOORS = ("essay_draft_validate", "essay_draft_render_word", "essay_revise")
 OTHER_HELPERS = (
     "docs/essay-writing-helpers.md",
     "docs/report-writing-helpers.md",
@@ -164,7 +164,7 @@ def test_ac6_stage9_save_names_title_opening_and_one_body_paragraph(workspace):
     assert draft9["stored"] is False
     assert STAGE9_OWN_WORDS not in (draft9.get("next") or "")
     saved9 = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "9",

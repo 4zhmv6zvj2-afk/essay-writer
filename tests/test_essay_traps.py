@@ -449,7 +449,7 @@ def test_empty_plan_does_not_ask_which_part_to_lean_on(case_id, workspace):
     headed_draft = essay_stage(headed, "3", "preview", HEADED_PLAN)
     assert headed_draft["ok"] is True, headed_draft
     headed_saved = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": headed,
             "stage": "3",
@@ -472,7 +472,7 @@ def test_empty_plan_does_not_ask_which_part_to_lean_on(case_id, workspace):
     empty_draft = essay_stage(empty, "3", "preview", EMPTY_PLAN)
     assert empty_draft["ok"] is True, empty_draft
     empty_saved = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": empty,
             "stage": "3",
@@ -689,5 +689,5 @@ def test_a_partial_change_does_not_leave_the_traps(case_id, workspace):
     assert COVER_OPEN not in lines
     assert NAME not in lines
     assert NUMBER not in lines
-    assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
+    assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
     assert stage_launch("9")["settings"]["rules"] == stage_host_launch("9")["settings"]["rules"]

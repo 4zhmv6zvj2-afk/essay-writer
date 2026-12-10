@@ -1,4 +1,4 @@
-"""Confirm-gated portable sequence handoff (`essay.handoff`).
+"""Confirm-gated portable sequence handoff (`essay_handoff`).
 
 Exports one essay sequence (sequence files, module brief and kb1 notes,
 module uploads, and KB1 files) into a deterministic, manifest-verified zip
@@ -56,7 +56,7 @@ from essay_writer.projects import load_sequence_state, stage_name
 from essay_writer.stage_state import load_pointer
 from essay_writer.student_voice import speak
 
-TOOL = "essay.handoff"
+TOOL = "essay_handoff"
 HANDOFF_FORMAT = "essay-writer-sequence-handoff"
 HANDOFF_VERSION = 1
 MAX_ARCHIVE_FILES = 2_000

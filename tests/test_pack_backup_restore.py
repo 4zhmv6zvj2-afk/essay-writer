@@ -133,7 +133,7 @@ def test_pack_validate_snapshots_same_shape(workspace):
         TOPIC,
         "save",
         [marker_source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     _plant_reports(seq)
     refused = essay_pack_validate(seq, "nope", "preview")
@@ -169,7 +169,7 @@ def test_pack_validate_snapshots_same_shape(workspace):
 
 
 def test_ac3_pack_restore_puts_reviews_and_pack_back(workspace):
-    """AC3. essay.draft.restore puts a chosen snapshot back, including reviews held only in draft JSON."""
+    """AC3. essay_draft_restore puts a chosen snapshot back, including reviews held only in draft JSON."""
     seq = open_sequence()
     _plant_reports(seq)
     _save_stage(seq, "1")
@@ -330,12 +330,12 @@ def test_ac5_wipe_and_copy_to_mac_leave_backups_additive(workspace, tmp_path, mo
 
 
 def test_ac6_build_covered_one_restore_door():
-    """AC6. Grok Bot and Grok Build share essay.draft.restore. There is not a second snapshot writer."""
-    assert HANDLERS["essay.draft.restore"] is essay_pack_restore
+    """AC6. Grok Bot and Grok Build share essay_draft_restore. There is not a second snapshot writer."""
+    assert HANDLERS["essay_draft_restore"] is essay_pack_restore
     assert stage_start.restore_pack is essay_pack_restore
     assert stage_command.restore_pack is essay_pack_restore
-    assert front_office()["handlers"]["essay.draft.restore"] is essay_pack_restore
-    door = next(item for item in DOORS if item["tool"] == "essay.draft.restore")
+    assert front_office()["handlers"]["essay_draft_restore"] is essay_pack_restore
+    door = next(item for item in DOORS if item["tool"] == "essay_draft_restore")
     assert door["confirm"] == "draft-then-confirm"
     assert snapshot_after_stage_save.__module__ == "essay_writer.pack_backup"
     assert snapshot_after_pack_validate.__module__ == "essay_writer.pack_backup"

@@ -39,7 +39,7 @@ from essay_writer.textutil import (
     word_rules_for,
 )
 
-TOOL = "essay.draft.validate"
+TOOL = "essay_draft_validate"
 
 
 def pack_identity(essay_id: str, pack: dict[str, Any]) -> str:

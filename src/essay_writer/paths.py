@@ -28,7 +28,7 @@ def recommended_base() -> Path | None:
     """Parent of the app store and the KB1 vault.
 
     The Grok Bot cloud computer is /workspace. There is no Documents fallback.
-    A user-local save is an explicit path passed to essay.setup.
+    A user-local save is an explicit path passed to essay_setup.
     """
     if CLOUD_WORKSPACE.is_dir():
         return CLOUD_WORKSPACE / SETUP_DIRNAME
@@ -453,11 +453,11 @@ def sequence_write_error(value: object) -> str | None:
     The reply is for Essay Bot to say to the user. A bare module code writes nothing.
     """
     if not isinstance(value, str):
-        return "I can't find that sequence. Start a new one with essay.version.new?"
+        return "I can't find that sequence. Start a new one with essay_version_new?"
     number = sequence_number(value)
     if number is None:
         if essay_id_error(value):
-            return "I can't find that module. Start a new sequence with essay.version.new?"
+            return "I can't find that module. Start a new sequence with essay_version_new?"
         if (essay_dir(value) / "archived.json").is_file():
             return f"{value} is archived. Unarchive it before continuing."
         saved = read_last_saved(value)
@@ -471,12 +471,12 @@ def sequence_write_error(value: object) -> str | None:
         if sequence_numbers(value):
             return (
                 f"I can't write {value} beside its versions. "
-                "Name the sequence id, or start a new one with essay.version.new?"
+                "Name the sequence id, or start a new one with essay_version_new?"
             )
-        return f"I can't find a sequence for {value}. Start a new one with essay.version.new?"
+        return f"I can't find a sequence for {value}. Start a new one with essay_version_new?"
     module = module_code(value)
     if not sequence_dir(module, number).is_dir():
-        return f"I can't find {value}. Start a new sequence with essay.version.new?"
+        return f"I can't find {value}. Start a new sequence with essay_version_new?"
     if (essay_dir(module) / "archived.json").is_file():
         return f"{module} is archived. Unarchive it before continuing."
     return None
@@ -495,7 +495,7 @@ def target_error(value: object) -> str | None:
     else:
         module = module_code(value)
         if not sequence_dir(module, number).is_dir():
-            return f"{value} is not on disk. Start it with essay.version.new."
+            return f"{value} is not on disk. Start it with essay_version_new."
     if (essay_dir(module) / "archived.json").is_file():
         return f"{module} is archived. Unarchive it before continuing."
     return None

@@ -628,15 +628,15 @@ def sequence_delete_speech(sequence_id: str, *, computer: bool) -> str:
 _PREFIXED_SEQUENCE = re.compile(r"^(?P<module>[A-Za-z0-9]+)\s*[·•]\s*(?P<sequence>\S+?)\s*$")
 _HEADING_SKIP = frozenset(
     {
-        "essay.debug.wipe",
-        "essay.health",
-        "essay.setup",
-        "essay.projects",
-        "essay.project.archive",
-        "essay.project.unarchive",
-        "essay.project.delete",
-        "essay.files.sort",
-        "essay.intake",
+        "essay_debug_wipe",
+        "essay_health",
+        "essay_setup",
+        "essay_projects",
+        "essay_project_archive",
+        "essay_project_unarchive",
+        "essay_project_delete",
+        "essay_files_sort",
+        "essay_intake",
     }
 )
 _LAST_STANDING_HEADING: dict[str, str] = {}
@@ -718,15 +718,15 @@ def attach_standing_heading(
         return body
     phase = _heading_phase(arguments, body)
     stored = body.get("stored") is True
-    if tool == "essay.version.new" and not (phase == "save" and stored):
+    if tool == "essay_version_new" and not (phase == "save" and stored):
         return body
     label = _active_sequence_label(arguments, body)
     if label is None:
         return body
     key = _heading_workspace_key()
     previous = _LAST_STANDING_HEADING.get(key)
-    opened = tool == "essay.version.new" and phase == "save" and stored
-    after_confirm = tool == "essay.stage" and phase == "save" and stored
+    opened = tool == "essay_version_new" and phase == "save" and stored
+    after_confirm = tool == "essay_stage" and phase == "save" and stored
     if opened or after_confirm or previous != label:
         body["heading"] = label
         _LAST_STANDING_HEADING[key] = label

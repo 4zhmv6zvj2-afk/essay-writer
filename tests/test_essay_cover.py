@@ -325,7 +325,7 @@ def test_the_conclusion_stays_on_the_pack_and_in_chat(case_id, workspace):
         QUESTION,
         "save",
         [marker_source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     noted = marker_pack()
     essay_pack_validate(seq, noted, "preview")

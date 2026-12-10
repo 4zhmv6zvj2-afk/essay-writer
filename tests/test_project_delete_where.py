@@ -153,7 +153,7 @@ def test_local_draft_lists_paths_and_confirm_removes_only_those_files(workspace)
     assert "invent-forbid" not in (draft["next"].replace("Confirm card", "")).casefold()
     assert copy.is_file() and zipped.is_file() and other.is_file()
     assert sequence_dir(MODULE, 1).is_dir()
-    assert not (essay_dir(MODULE) / ".drafts" / "essay.project.delete").exists()
+    assert not (essay_dir(MODULE) / ".drafts" / "essay_project_delete").exists()
     assert (workspace_root() / "Essay-writer" / ".delete-drafts" / MODULE).is_dir()
 
     skipped = essay_project_delete(MODULE, "save", where="local", localPaths=[str(copy)])
@@ -283,7 +283,7 @@ def test_local_delete_works_after_the_workspace_module_is_gone(workspace):
     copy = _file(mac, f"{MODULE}.docx", b"left-behind")
     assert MODULE not in essay_projects("delete")["modules"]
     draft = call_local(
-        "essay.project.delete",
+        "essay_project_delete",
         {"module": MODULE, "step": "preview", "where": "local", "localPaths": [str(copy)]},
     )
     assert draft["wrote"] is False
@@ -314,7 +314,7 @@ def test_both_refuses_when_the_workspace_module_is_gone(workspace):
 
 
 def test_plain_english_and_shared_handler(workspace):
-    door = next(item for item in DOORS if item["tool"] == "essay.project.delete")
+    door = next(item for item in DOORS if item["tool"] == "essay_project_delete")
     assert door["requires"] == ["module", "step"]
     assert "grokbot" in door["description"]
     assert "local" in door["description"]
@@ -329,7 +329,7 @@ def test_plain_english_and_shared_handler(workspace):
     assert "not switched on" not in bot.casefold()
     assert "computer_list" in bot
     assert "do not guess" in bot.casefold()
-    assert "essay.project.delete" in bot
+    assert "essay_project_delete" in bot
     assert "where" in bot and "grokbot" in bot
-    assert HANDLERS["essay.project.delete"] is essay_project_delete
-    assert front_office()["handlers"]["essay.project.delete"] is essay_project_delete
+    assert HANDLERS["essay_project_delete"] is essay_project_delete
+    assert front_office()["handlers"]["essay_project_delete"] is essay_project_delete

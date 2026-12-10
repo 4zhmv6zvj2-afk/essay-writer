@@ -298,7 +298,7 @@ def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monk
         TOPIC,
         "save",
         [source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     body = pack()
     body["sources"] = [dict(body["sources"][0], short_id="S1")]
@@ -400,7 +400,7 @@ def test_a_remembered_file_is_reused_by_both_hosts(
 ) -> None:
     """AC-ew-word-4: remember-and-reuse, missing-remembered-file stop, and separate comments/review files hold;"""
     assert case_id == "AC-ew-word-4"
-    assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
+    assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
     assert stage_host_launch("10")["settings"]["rules"] == stage_launch("10")["settings"]["rules"]
 
     _brief()

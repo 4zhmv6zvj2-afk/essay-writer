@@ -20,7 +20,7 @@ instructions for independent review. This module does not add a second prompt.
 
 rules is that same overlay under an apply-every-line header. Grok Bot tool
 text and Grok Build both read it from stage_settings. tracking_file is
-the sequence-relative path essay.stage writes.
+the sequence-relative path essay_stage writes.
 """
 
 from __future__ import annotations
@@ -108,7 +108,7 @@ DIARY_STAGE_TITLES: dict[str, str] = {
     "8": "Edit and redraft your diary",
 }
 
-# Sequence-relative. essay.stage joins this onto the sequence work folder.
+# Sequence-relative. essay_stage joins this onto the sequence work folder.
 POINTER_FILE = "tracking/stage.json"
 RULES_SOURCE = "essay_writer.stage_llm.stage_settings"
 

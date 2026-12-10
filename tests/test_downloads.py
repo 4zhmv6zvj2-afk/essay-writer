@@ -288,7 +288,7 @@ def test_dig_confirm_saves_only_real_pdfs_and_lists_the_html_page(workspace, mon
     )
     assert not (_output(workspace) / "download-list.docx").exists()
     confirmed = essay_dig(
-        seq, "zara supply chain", "save", previewFingerprint=card_digest_for(seq, "essay.search")
+        seq, "zara supply chain", "save", previewFingerprint=card_digest_for(seq, "essay_search")
     )
     assert confirmed["wrote"] is True
     assert confirmed["downloads"]["stopped"] is False

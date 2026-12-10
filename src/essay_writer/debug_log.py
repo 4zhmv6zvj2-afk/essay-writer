@@ -113,15 +113,15 @@ _DEBUG_WIPE_SPEECH = re.compile(
     r")\s*[.!]?$",
     re.IGNORECASE,
 )
-DEBUG_WIPE_TOOL = "essay.debug.wipe"
-DEBUG_EXPORT_TOOL = "essay.debug.export"
+DEBUG_WIPE_TOOL = "essay_debug_wipe"
+DEBUG_EXPORT_TOOL = "essay_debug_export"
 EXPORT_FILENAME = "debug.zip"
 SNAPSHOT_FILENAME = "health-land.json"
 FERRY_FILENAME = "ferry.json"
 # Chat paste truncates near this size. Zip members are never sliced to it.
 CHAT_PASTE_CEILING = 32 * 1024
 FERRY_ZIP_TIP = (
-    "For a Grok Build research run, use zip-for-ferry: call essay.debug.export "
+    "For a Grok Build research run, use zip-for-ferry: call essay_debug_export "
     "and hand over that zip. Do not paste a truncated run log into chat."
 )
 EMPTY_EXPORT_REASON = "Nothing to export. The run logs are not on disk."
@@ -654,7 +654,7 @@ def debug_enabled() -> bool:
 def record_requests_debug(record_path: Path) -> bool:
     """True when an operator already set debug on this setup record.
 
-    essay.setup keeps that flag and does not repeat it in the reply.
+    essay_setup keeps that flag and does not repeat it in the reply.
     """
     if not record_path.is_file():
         return False
@@ -967,7 +967,7 @@ def note_call(
 ) -> None:
     """Append one operator record when the log is on.
 
-    Never raises into the door. essay.debug.wipe writes nothing, so a wipe
+    Never raises into the door. essay_debug_wipe writes nothing, so a wipe
     does not recreate either file.
     """
     if tool == DEBUG_WIPE_TOOL:

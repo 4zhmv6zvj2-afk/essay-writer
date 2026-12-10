@@ -104,7 +104,7 @@ def _press_card(seq: str, stage: str, draft: dict, *, door: bool = False) -> dic
             cardAction=fields["cardAction"],
             previewFingerprint=fields["previewFingerprint"],
         )
-    return front_office_call("essay.stage", fields)
+    return front_office_call("essay_stage", fields)
 
 
 def test_stage2_confirm_does_not_save_stage3(workspace):
@@ -192,14 +192,14 @@ def test_press_with_card_saves_in_one_call(workspace, monkeypatch):
         "step": "save",
         "look": "Press Confirm for Stage 1",
     }
-    held = front_office_call("essay.stage", press)
+    held = front_office_call("essay_stage", press)
     assert held["ok"] is False
     assert held["stored"] is not True
     assert isinstance(held.get("next"), str) and held["next"].strip()
     assert load_pointer(seq)["room_grant"] == "1"
     assert load_pointer(seq)["room_lock"] is False
     assert load_pointer(seq)["saved"] == []
-    again = front_office_call("essay.stage", press)
+    again = front_office_call("essay_stage", press)
     assert again["stored"] is not True
     assert isinstance(again.get("next"), str) and again["next"].strip()
     assert load_pointer(seq)["saved"] == []
@@ -214,7 +214,7 @@ def test_press_with_card_saves_in_one_call(workspace, monkeypatch):
     assert load_pointer(seq)["room_grant"] is None
     assert load_pointer(seq)["room_lock"] is True
     repeat = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             **press,
             "cardAction": draft["cardAction"],
@@ -251,7 +251,7 @@ def test_press_with_card_saves_in_one_call(workspace, monkeypatch):
     assert load_pointer(seq)["room_grant"] is None
     assert load_pointer(seq)["room_lock"] is True
 
-    assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
+    assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     assert (
         stage_host_launch("critical-review")["status"] == stage_launch("critical-review")["status"]
@@ -326,13 +326,13 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
     monkeypatch.setattr("essay_writer.build_status._now", lambda: clock["t"])
     seq = open_sequence()
     chat = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "1", "step": "preview", "look": LOOK},
     )
     assert chat["ok"] is True, chat
     assert "status" not in chat
     quiet = reply_status(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "8", "step": "preview"},
         {"ok": True, "essay_id": seq},
     )
@@ -340,26 +340,26 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
 
     _through(seq, "critical-review")
     started = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "critical-review", "step": "preview", "look": LOOK},
     )
     assert started["ok"] is True, started
     assert started["stored"] is False
     assert "status" not in started
     clock["t"] = HEARTBEAT_SECONDS
-    quiet_card = front_office_call("essay.files", {"essay_id": seq})
+    quiet_card = front_office_call("essay_files", {"essay_id": seq})
     assert quiet_card["ok"] is True, quiet_card
     assert "status" not in quiet_card
 
     tipped = reply_status(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "critical-review", "step": "preview", "look": LOOK},
         {"ok": True, "essay_id": seq, "mid_phases": ["open_full"]},
     )
     assert any("opens in full" in line for line in tipped)
     assert any("against" in line for line in tipped)
     invented = reply_status(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "critical-review", "step": "save"},
         {"ok": True, "essay_id": seq, "stored": True},
     )
@@ -398,7 +398,7 @@ def test_ac4_stage7_skip_refuses_and_all_fine_opens_confirm(workspace):
     assert "7" not in load_pointer(seq)["saved"]
 
     skipped = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "7",
@@ -428,7 +428,7 @@ def test_ac4_stage7_skip_refuses_and_all_fine_opens_confirm(workspace):
     assert load_pointer(seq)["current"] == "7"
 
     opened = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "7",

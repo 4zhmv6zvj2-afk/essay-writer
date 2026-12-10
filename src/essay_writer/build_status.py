@@ -1127,7 +1127,7 @@ def reply_status(name: str, arguments: dict[str, Any], result: dict[str, Any]) -
     if not isinstance(phase, str):
         phase = result.get("step") if isinstance(result.get("step"), str) else ""
     lines: list[str] = []
-    if name == "essay.stage":
+    if name == "essay_stage":
         stage = arguments.get("stage")
         if not isinstance(stage, str):
             stage = result.get("stage") if isinstance(result.get("stage"), str) else ""
@@ -1155,7 +1155,7 @@ def reply_status(name: str, arguments: dict[str, Any], result: dict[str, Any]) -
             lines.extend(_signaled_lines(essay_id, result))
             lines.extend(due_lines(essay_id))
     elif (
-        name in {"essay.revise", "essay.review"}
+        name in {"essay_revise", "essay_review"}
         and result.get("stored") is True
         and result.get("quiet") is not True
     ):

@@ -92,7 +92,7 @@ def _ready(workspace) -> str:
     row = dict(source(), short_id="S1")
     essay_research_summary(seq, TOPIC, "preview", [row])
     essay_research_summary(
-        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay_research_summary")
     )
     essay_pack_validate(seq, _pack(), "preview")
     essay_pack_validate(seq, _pack(), "save")

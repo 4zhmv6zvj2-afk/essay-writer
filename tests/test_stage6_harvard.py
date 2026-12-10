@@ -88,7 +88,7 @@ def _confirm_full_source(seq: str) -> None:
         TOPIC,
         "save",
         [source],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert saved["ok"] is True, saved
 

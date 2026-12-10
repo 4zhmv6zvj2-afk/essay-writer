@@ -54,7 +54,7 @@ def _ready(workspace) -> str:
         TOPIC,
         "save",
         [marker_source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     essay_pack_validate(seq, marker_pack(), "preview")
     essay_pack_validate(seq, marker_pack(), "save")
@@ -66,7 +66,7 @@ def test_first_eqr_fo_speech_names_separate_specialist_review(workspace):
     assert "separate specialist review" in EQR_FIRST_RUN_SPEECH.casefold()
     seq = _ready(workspace)
     spoken = front_office_call(
-        "essay.draft.render_word",
+        "essay_draft_render_word",
         {
             "essay_id": seq,
             "draft": marker_pack(),
@@ -85,7 +85,7 @@ def test_first_eqr_fo_speech_has_no_phantom_stage_confirm(workspace):
     """AC2. First-run EQR FO speech does not invent Stage N Confirm."""
     seq = _ready(workspace)
     spoken = front_office_call(
-        "essay.draft.render_word",
+        "essay_draft_render_word",
         {
             "essay_id": seq,
             "draft": marker_pack(),
@@ -130,8 +130,8 @@ def test_first_eqr_intro_is_spoken_only_once_per_workspace(workspace):
         "step": "preview",
         "stage": "6",
     }
-    first = front_office_call("essay.draft.render_word", args)
-    second = front_office_call("essay.draft.render_word", args)
+    first = front_office_call("essay_draft_render_word", args)
+    second = front_office_call("essay_draft_render_word", args)
     needle = "separate specialist"
     assert needle in (first.get("next") or "").casefold()
     assert (second.get("next") or "").casefold().count(needle) == 0

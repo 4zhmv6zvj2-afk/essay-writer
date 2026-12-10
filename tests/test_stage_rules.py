@@ -79,7 +79,7 @@ def test_cursor_briefing_and_tools_load_the_same_rules():
     assert "A report has no thesis." in INSTRUCTIONS
     assert CHECKLIST_WALK in INSTRUCTIONS
     assert "Stage 1 limiting conditions" in INSTRUCTIONS
-    originals = _door("essay.files")
+    originals = _door("essay_files")
     assert "quoted evidence" in originals
     assert DOOR_WALK not in originals
     assert "Basics checklist" not in originals
@@ -87,7 +87,7 @@ def test_cursor_briefing_and_tools_load_the_same_rules():
     assert stage_settings("1")["tracking_file"] == "tracking/1.md"
     assert "Analyse the task" in stage_settings("1")["rules"]
     assert "A report has no thesis." in stage_settings("2")["rules"]
-    summary = _door("essay.research.summary")
+    summary = _door("essay_research_summary")
     assert "Basics checklist" not in summary
     assert "stage checklist" not in summary
     assert "tracking/annotated-bibliography.md" not in summary
@@ -96,7 +96,7 @@ def test_cursor_briefing_and_tools_load_the_same_rules():
         == "tracking/annotated-bibliography.md"
     )
     assert "Critical review" in stage_settings("critical-review")["rules"]
-    stage = _door("essay.stage")
+    stage = _door("essay_stage")
     assert DOOR_WALK not in stage
     assert "The tool does not submit." in stage
     assert "tracking/<stage>.md" in stage
@@ -105,7 +105,7 @@ def test_cursor_briefing_and_tools_load_the_same_rules():
     assert "Ask for feedback" in stage_settings("7")["rules"]
     assert stage_settings("7")["tracking_file"] == "tracking/7.md"
     assert "Finish the Word file" in stage_settings("10")["rules"]
-    assert "Apply stage 1" not in _door("essay.health")
+    assert "Apply stage 1" not in _door("essay_health")
     reviewer = build_review_server()
     tools = reviewer._tool_manager.list_tools()
     assert stage_settings("eqr")["rules"] in tools[0].description
@@ -157,7 +157,7 @@ def test_draft_writes_the_tracking_note_and_confirm_advances(workspace):
     seq = open_sequence()
     folder = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "tracking"
     draft = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "1",
@@ -417,10 +417,10 @@ def test_post_research_revisit_is_on_the_overlay_and_the_door():
         assert "central theme" not in essay
         assert "invent-forbid" not in (essay).casefold()
     for tool in (
-        "essay.research.summary",
-        "essay.research.full",
-        "essay.draft.validate",
-        "essay.stage",
+        "essay_research_summary",
+        "essay_research_full",
+        "essay_draft_validate",
+        "essay_stage",
     ):
         assert REVISIT_DOOR not in _door(tool)
         assert "Do not silently rewrite the plan into the draft." not in _door(tool)
@@ -577,4 +577,4 @@ def test_workflow_records_tracking_notes_for_both_shells():
     assert found["stage_rules"] == ["stage_llm.py"]
     assert found["essay_stage"] == ["stage_run.py"]
     names = {tool.name for tool in asyncio.run(build_server().list_tools())}
-    assert "essay.stage" in names
+    assert "essay_stage" in names

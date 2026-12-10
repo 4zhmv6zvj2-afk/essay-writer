@@ -28,8 +28,8 @@ from essay_writer.specialists.researcher import ship_4a, ship_4b
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import say
 
-SUMMARY = "essay.research.summary"
-FULL = "essay.research.full"
+SUMMARY = "essay_research_summary"
+FULL = "essay_research_full"
 GAP_FIELDS = ("pages", "doi", "accessed")
 
 
@@ -561,7 +561,7 @@ def _run(
                 note = " " + raw_note.strip()
         body["next"] = say(
             "Research is stored for this essay. One Word file per paper is in the zip. "
-            "Next is essay.draft.validate." + note
+            "Next is essay_draft_validate." + note
         )
     return body
 

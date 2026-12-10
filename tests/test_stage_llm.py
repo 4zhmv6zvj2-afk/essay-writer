@@ -126,18 +126,18 @@ def test_stage_settings_name_model_effort_and_context_not_the_doors():
     """Model, effort, and context stay on stage settings. Doors do not paste them."""
     by_tool = {door["tool"]: door["description"] for door in DOORS}
     for tool in (
-        "essay.research.full",
-        "essay.research.summary",
-        "essay.draft.validate",
-        "essay.draft.render_word",
-        "essay.health",
-        "essay.setup",
+        "essay_research_full",
+        "essay_research_summary",
+        "essay_draft_validate",
+        "essay_draft_render_word",
+        "essay_health",
+        "essay_setup",
     ):
         assert "Stage LLM" not in by_tool[tool]
         assert "context 256000" not in by_tool[tool]
         assert "context 500000" not in by_tool[tool]
-    assert "one markdown per paper" in by_tool["essay.draft.validate"].casefold()
-    assert "one markdown per paper" in by_tool["essay.draft.render_word"].casefold()
+    assert "one markdown per paper" in by_tool["essay_draft_validate"].casefold()
+    assert "one markdown per paper" in by_tool["essay_draft_render_word"].casefold()
     assert stage_settings("critical-review")["reasoning"] == "xhigh"
     assert stage_settings("critical-review")["context_window"] == 256_000
     assert stage_settings("5")["reasoning"] == "high"

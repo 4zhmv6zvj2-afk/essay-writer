@@ -53,7 +53,7 @@ def test_stage_confirm_saves_only_that_stage(workspace):
     assert draft["stored"] is False
 
     pressed = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "1",
@@ -171,7 +171,7 @@ def test_stage_4a_needs_its_own_confirm(case_id, workspace, monkeypatch):
     assert load_pointer(seq)["current"] == "annotated-bibliography"
 
     typed = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "annotated-bibliography", "step": "save", "look": "Confirm"},
     )
     assert typed["ok"] is False
@@ -210,7 +210,7 @@ def test_stage_4a_needs_its_own_confirm(case_id, workspace, monkeypatch):
     cursor_source = Path(stage_host_launch.__code__.co_filename).read_text(encoding="utf-8")
     assert "def essay_stage" not in build_source
     assert "def essay_stage" not in cursor_source
-    assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
+    assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
 
 
 def test_ac3_typed_confirm_saves_the_waiting_card(workspace):
@@ -221,7 +221,7 @@ def test_ac3_typed_confirm_saves_the_waiting_card(workspace):
         draft = essay_stage(seq, "1", "preview", look)
         assert draft["ok"] is True, draft
         spoken = front_office_call(
-            "essay.stage",
+            "essay_stage",
             {"essay_id": seq, "stage": "1", "step": "save", "look": typed},
         )
         assert spoken["ok"] is True, spoken
@@ -234,7 +234,7 @@ def test_ac3_typed_confirm_saves_the_waiting_card(workspace):
     look = "The task is a short report."
     draft = essay_stage(seq, "1", "preview", look)
     refused = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "1",
@@ -265,7 +265,7 @@ def test_ac4_typed_confirm_does_not_resave_a_saved_stage(workspace):
     assert load_pointer(seq)["saved"] == ["1"]
 
     early = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "1", "step": "save", "look": "yes"},
     )
     assert early["ok"] is False, early

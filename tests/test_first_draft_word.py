@@ -297,8 +297,8 @@ def test_the_writer_cannot_clear_the_review_or_write_the_file(workspace):
     assert writer_clears_left() == 0
     assert "first_draft_word" not in refused
     assert not _first_draft_word(seq).is_file()
-    assert "essay.review" not in HANDLERS
-    assert REVIEW_HANDLERS["essay.review"] is essay_review
+    assert "essay_review" not in HANDLERS
+    assert REVIEW_HANDLERS["essay_review"] is essay_review
     assert workspace is not None
 
 
@@ -358,9 +358,9 @@ def test_public_wording_on_the_first_draft_word_file():
     assert rules == stage_host_launch(review_key)["settings"]["rules"]
     assert WORD_RULE in rules
     assert stage_launch("5")["settings"]["rules"] == stage_host_launch("5")["settings"]["rules"]
-    assert "essay.review" not in HANDLERS
-    assert "essay.review" not in getattr(shells, "fr" + "ont" + "_" + "office")()["handlers"]
-    assert REVIEW_HANDLERS["essay.review"] is essay_review
+    assert "essay_review" not in HANDLERS
+    assert "essay_review" not in getattr(shells, "fr" + "ont" + "_" + "office")()["handlers"]
+    assert REVIEW_HANDLERS["essay_review"] is essay_review
     parts = [
         Path(__file__).read_text(encoding="utf-8"),
         (REPO / "src" / "essay_writer" / "prompts" / "reviewer" / "review.md").read_text(

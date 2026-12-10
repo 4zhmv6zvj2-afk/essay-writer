@@ -145,11 +145,11 @@ def test_word_keeps_ordinary_english_and_drops_builder_labels(workspace):
         TOPIC,
         "save",
         [source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     payload = pack(conclusion="open")
     payload["sections"][0]["body"] += (
-        " Keep essay.search and search-results.json."
+        " Keep essay_search and search-results.json."
         " The dig door house Confirm EQR pack shelf mid office front office seat smoke tip GO PASS Grok Build Grok Bot SuperGrok Cursor."
         " invent-forbid: do not invent a source."
     )
@@ -163,7 +163,7 @@ def test_word_keeps_ordinary_english_and_drops_builder_labels(workspace):
     xml = zipfile.ZipFile(path).read("word/document.xml").decode("utf-8")
     plain = re.sub(r"<[^>]+>", "", xml)
     assert re.search(r"\bdig\b", plain, re.IGNORECASE) is None
-    assert "essay.search" not in plain.casefold()
+    assert "essay_search" not in plain.casefold()
     assert "essay." not in plain
     assert "dig-card" not in plain.casefold()
     assert "look-up-card" not in plain
@@ -287,7 +287,8 @@ def test_setup_pick_persists_and_branches_the_prompt(tmp_path, monkeypatch):
     assert "SuperGrok" not in worded
     assert "dig" not in worded.casefold()
     assert "look-up" in worded
-    named = for_word("Keep essay.search and search-results.json.")
+    named = for_word("Keep essay_search and search-results.json.")
+    assert "essay_search" not in named
     assert "essay." not in named
     assert "look-up" not in named
     assert "dig" not in named.casefold()
@@ -340,7 +341,7 @@ def test_setup_pick_persists_and_branches_the_prompt(tmp_path, monkeypatch):
     for door in DOORS:
         for banned in ("Grok Bot", "SuperGrok", "Cursor"):
             assert banned not in door["description"]
-        if door["tool"] in {"essay.research.summary", "essay.research.full"}:
+        if door["tool"] in {"essay_research_summary", "essay_research_full"}:
             assert "Grok Build writes these files." in door["description"]
         else:
             assert "Grok Build" not in door["description"]
@@ -365,7 +366,7 @@ def test_fail_demo_writer_cannot_clear_a_review(workspace):
         TOPIC,
         "save",
         [marker_source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     essay_pack_validate(seq, marker_pack(), "preview")
     essay_pack_validate(seq, marker_pack(), "save")
@@ -420,11 +421,11 @@ def test_write_seat_reads_the_notes_and_reviewer_does_not():
     assert HELPERS_MARK in INSTRUCTIONS
     assert HARVARD_MARK in INSTRUCTIONS
     research = next(
-        door["description"] for door in DOORS if door["tool"] == "essay.research.summary"
+        door["description"] for door in DOORS if door["tool"] == "essay_research_summary"
     )
-    full = next(door["description"] for door in DOORS if door["tool"] == "essay.research.full")
-    write = next(door["description"] for door in DOORS if door["tool"] == "essay.draft.render_word")
-    validate = next(door["description"] for door in DOORS if door["tool"] == "essay.draft.validate")
+    full = next(door["description"] for door in DOORS if door["tool"] == "essay_research_full")
+    write = next(door["description"] for door in DOORS if door["tool"] == "essay_draft_render_word")
+    validate = next(door["description"] for door in DOORS if door["tool"] == "essay_draft_validate")
     for description in (research, full, write, validate):
         assert HELPERS_MARK not in description
         assert HARVARD_MARK not in description
@@ -450,7 +451,7 @@ def test_missing_excerpt_list_is_measurement_not_invent_forbid(workspace):
         TOPIC,
         "save",
         [bare],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     payload = marker_pack()
     payload["sources"] = [bare]
@@ -472,7 +473,7 @@ def test_excerpt_not_in_the_file_is_invent_forbid(workspace):
         TOPIC,
         "save",
         [marker_source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     payload = marker_pack()
     payload["excerpts"] = ["This excerpt was never in the gathered file."]

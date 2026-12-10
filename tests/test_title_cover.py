@@ -69,11 +69,11 @@ def _brief(module: str) -> None:
 
 def _kick(module: str) -> dict:
     args = {"module": module, "step": "preview"}
-    draft = front_office_call("essay.version.new", args)
+    draft = front_office_call("essay_version_new", args)
     assert draft["ok"] is True, draft
     assert "card" not in draft
     args["step"] = "save"
-    opened = front_office_call("essay.version.new", args)
+    opened = front_office_call("essay_version_new", args)
     assert opened["ok"] is True, opened
     return opened
 
@@ -163,7 +163,7 @@ def test_registration_on_the_title_page_without_the_name(workspace, monkeypatch,
 
 def test_build_covered_cursor_and_grok_build_share_the_cover(monkeypatch):
     """Grok Build shares title_page_spec, the cover write, and word_contract."""
-    assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
+    assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
     assert front_office()["entry"]["command"] == "essay-writer"
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     grok = stage_host_launch("10")

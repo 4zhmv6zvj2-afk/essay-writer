@@ -7,7 +7,7 @@ AC4: Grok Bot and Grok Build share the live-job guard.
 AC5: a reflective diary cover prints the sequence id.
 AC6: one refuse lists every current miss and names the house word.
 AC7: Confirm with no waiting card does not advance and does not start file work.
-AC8: an essay.gates failure records the gate code.
+AC8: an essay_gates failure records the gate code.
 """
 
 from __future__ import annotations
@@ -228,7 +228,7 @@ def test_ac6_multi_miss_refuse_lists_every_current_miss(workspace):
     )
     seq = open_sequence()
     allowed = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "1",
@@ -277,17 +277,17 @@ def test_ac7_confirm_with_nothing_waiting_is_a_noop(workspace, monkeypatch):
 
 
 def test_ac8_gates_fail_event_includes_gate_code(workspace, monkeypatch):
-    """AC8. A failed essay.gates outcome names the gate."""
+    """AC8. A failed essay_gates outcome names the gate."""
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     seq = open_sequence()
-    body = front_office_call("essay.gates", {"essay_id": seq})
+    body = front_office_call("essay_gates", {"essay_id": seq})
     assert body["ok"] is False
     rows = [
         json.loads(line)
         for line in ml_events_path(seq).read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    outcomes = [row for row in rows if row.get("tool") == "essay.gates"]
+    outcomes = [row for row in rows if row.get("tool") == "essay_gates"]
     assert outcomes
     assert outcomes[-1]["ok"] is False
     assert outcomes[-1]["gate"] == "brief"

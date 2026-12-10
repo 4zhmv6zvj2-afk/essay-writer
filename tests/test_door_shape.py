@@ -99,7 +99,7 @@ def test_industry_change_needs_a_fresh_draft(workspace):
         sources=kwargs["sources"],
         clarify_context=CLARIFY_OPEN,
         industry={"lane": "containers"},
-        previewFingerprint=card_digest_for(seq, "essay.research.full"),
+        previewFingerprint=card_digest_for(seq, "essay_research_full"),
     )
     assert moved["refused"] == "preview"
     assert moved["stored"] is False

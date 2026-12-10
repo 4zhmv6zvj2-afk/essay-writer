@@ -17,7 +17,7 @@ from essay_writer.stage_run import essay_stage as tracked
 
 
 def test_stage_door_is_the_track_export():
-    assert tracked is HANDLERS["essay.stage"]
+    assert tracked is HANDLERS["essay_stage"]
     assert gate_save.__module__ == "essay_writer.stage_list"
     assert (
         save_line("10", None)

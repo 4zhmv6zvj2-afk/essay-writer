@@ -102,7 +102,7 @@ def test_word_bytes_omit_house_labels(workspace):
     }
     essay_research_summary(seq, TOPIC, "preview", [row])
     saved = essay_research_summary(
-        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay_research_summary")
     )
     assert saved["stored"] is True
     folder = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output"
@@ -120,7 +120,7 @@ def test_word_bytes_omit_house_labels(workspace):
         TOPIC,
         "save",
         [marker_source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     essay_pack_validate(seq, marker_pack(), "preview")
     essay_pack_validate(seq, marker_pack(), "save")
@@ -183,7 +183,7 @@ _JARGON = re.compile(
     r"\b(?:doors?|packs?|shelf|seats?|spine|canon|minted?|house|EQR)\b",
     re.IGNORECASE,
 )
-_TOOL_NAME = re.compile(r"essay\.[a-z]")
+_TOOL_NAME = re.compile(r"essay\.[a-z]|essay_(?!id\b|writer\b)[a-z]")
 _IDENTIFIER = re.compile(r"\b(?:install_grokbuild|pack_id|confirmPhase|cardDigest)\b")
 
 
@@ -208,14 +208,24 @@ def _builder_words(text: str) -> bool:
 
 
 def test_chat_keeps_the_tool_id_and_word_does_not():
-    spoken = say("Call essay.search after you approve the save.")
-    assert "essay.search" in spoken
-    worded = for_word("Call essay.search after you approve the save.")
+    spoken = say("Call essay_search after you approve the save.")
+    assert "essay_search" in spoken
+    assert "essay_id" in say("Check essay_id and essay_writer.")
+    assert "essay_writer" in say("Check essay_id and essay_writer.")
+    worded = for_word("Call essay_search and legacy essay.search after you approve the save.")
+    assert "essay_search" not in worded
     assert "essay." not in worded
     assert "look-up" not in worded
-    labeled = strip_word_labels("Call essay.search after you approve the save.")
+    labeled = strip_word_labels(
+        "Call essay_search and legacy essay.search after you approve the save."
+    )
+    assert "essay_search" not in labeled
     assert "essay." not in labeled
     assert "look-up" not in labeled
+    assert "essay_id" in for_word("Keep essay_id and essay_writer.")
+    assert "essay_writer" in for_word("Keep essay_id and essay_writer.")
+    assert "essay_id" in strip_word_labels("Keep essay_id and essay_writer.")
+    assert "essay_writer" in strip_word_labels("Keep essay_id and essay_writer.")
     kept = strip_word_labels("The authors confirm the limit.")
     assert kept == "The authors confirm the limit."
     assert strip_word_labels("the pack size") == "the pack size"
@@ -245,7 +255,7 @@ def _confirmed_sequence(workspace):
     row = [source()]
     essay_research_summary(seq, TOPIC, "preview", row)
     saved = essay_research_summary(
-        seq, TOPIC, "save", row, previewFingerprint=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "save", row, previewFingerprint=card_digest_for(seq, "essay_research_summary")
     )
     assert saved["stored"] is True
     return seq

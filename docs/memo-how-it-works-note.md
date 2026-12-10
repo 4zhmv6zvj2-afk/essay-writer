@@ -9,33 +9,33 @@ The same inputs serve the short and the full research step, pointed at this essa
 - `step`: `preview` or `save`. Required on the write. Missing it is a refusal, not a silent save.
 - `topic`: the essay question. Required. The tool does not invent it.
 - `clarify_context`: `objective`, `background`, `issues`, and `guidance`. Each is an answer or `{"leave_open": true}`. `leave_open` is a person's choice. The tool never fills it in.
-- `packs`: optional, at most two names taken from `essay.health` `local_packs`. Those names are local subject-note markdown under `Essay-writer/<essay_id>/kb1/`. A name that is not on that list is refused. The tool does not invent a pack, and a named pack is not itself a citation.
+- `packs`: optional, at most two names taken from `essay_health` `local_packs`. Those names are local subject-note markdown under `Essay-writer/<essay_id>/kb1/`. A name that is not on that list is refused. The tool does not invent a pack, and a named pack is not itself a citation.
 - `exclude_section_ids`: optional. Sections a person closed. A source in that list is not evidence.
 - `industry` and `host_voice`: optional context. They are stored on the preview so a change needs a fresh save. They are not evidence and they are not written into the reference list.
 
-`essay.research.summary` uses the same save rule and the same optional `packs`, `exclude_section_ids`, `industry`, and `host_voice`. It does not require `clarify_context`.
+`essay_research_summary` uses the same save rule and the same optional `packs`, `exclude_section_ids`, `industry`, and `host_voice`. It does not require `clarify_context`.
 
 ## The write-and-save order
 
 The human and the model take turns. A write is never one shot.
 
-1. `essay.health` if the tool state is unclear. Do not invent that the tool is up.
-2. `essay.files` lists or reads uploads and the brief for **one** essay id.
-3. Research is `essay.research.summary` or `essay.research.full`.
+1. `essay_health` if the tool state is unclear. Do not invent that the tool is up.
+2. `essay_files` lists or reads uploads and the brief for **one** essay id.
+3. Research is `essay_research_summary` or `essay_research_full`.
 4. Call the write tool with `step: "preview"`. Stop. Show that preview to the person.
 5. Save only after an explicit yes on **that** preview: the same arguments with `step: "save"`.
 6. Never silent save. Never save a changed draft, topic, or source list. Preview again.
-7. Then `essay.draft.validate` (preview, then save), then `essay.draft.render_word` (preview, then save).
-8. `essay.revise` records feedback on the same essay. It does not write a new Word file and does not replace the Word save.
-9. `essay.copy.save` / `essay.copy.open` are a **saved copy** for that essay id. They are local to that essay id.
+7. Then `essay_draft_validate` (preview, then save), then `essay_draft_render_word` (preview, then save).
+8. `essay_revise` records feedback on the same essay. It does not write a new Word file and does not replace the Word save.
+9. `essay_copy_save` / `essay_copy_open` are a **saved copy** for that essay id. They are local to that essay id.
 
-`essay.health` and `essay.files` are read-only. Every other tool above is preview-then-save.
+`essay_health` and `essay_files` are read-only. Every other tool above is preview-then-save.
 
 ## Enough to start is not enough to close
 
 Answering the four clarify boxes only frames the question. That is enough to **start** full research. It is not enough to **close** the essay without gathered evidence.
 
-`essay.research.full` will not run until `clarify_context` has all four parts: `objective`, `background`, `issues`, and `guidance`. Each part is a non-empty answer or `{"leave_open": true}`.
+`essay_research_full` will not run until `clarify_context` has all four parts: `objective`, `background`, `issues`, and `guidance`. Each part is a non-empty answer or `{"leave_open": true}`.
 
 Those clarify answers are not sources. They cannot be cited. Evidence is still only what was gathered: an upload for this essay id, the assignment for this essay id, or a local subject note that was read, with the excerpt in hand.
 

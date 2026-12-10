@@ -62,7 +62,7 @@ from essay_writer.validate import inspect_pack, pack_identity, research_index
 if TYPE_CHECKING:
     from docx.document import Document as DocumentType
 
-TOOL = "essay.draft.render_word"
+TOOL = "essay_draft_render_word"
 
 
 def _font(run, size: int, *, bold: bool = False, italic: bool = False) -> None:

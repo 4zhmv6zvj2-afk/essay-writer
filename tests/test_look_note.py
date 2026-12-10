@@ -40,11 +40,11 @@ def test_case_1():
     assert old not in template_text
     assert helper.index(LOOK) < helper.index("## Stage checklists")
     paragraph = next(
-        line for line in workflow.splitlines() if line.startswith("`essay.stage` writes")
+        line for line in workflow.splitlines() if line.startswith("`essay_stage` writes")
     )
     assert "Save stores the final look" in paragraph
     assert LOOK in paragraph
-    stage = next(door for door in DOORS if door["tool"] == "essay.stage")
+    stage = next(door for door in DOORS if door["tool"] == "essay_stage")
     assert CHANGED in stage["description"]
     assert LOOK not in stage["description"]
     assert len(stage["description"]) <= 1200

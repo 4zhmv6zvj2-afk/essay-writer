@@ -255,7 +255,7 @@ def test_compound_surname_stays_on_the_author_line(workspace):
     assert "104567" in line
     assert "pp." not in line
     confirmed = essay_research_summary(
-        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay_research_summary")
     )
     assert confirmed["ok"] is True, confirmed
     annotation = (

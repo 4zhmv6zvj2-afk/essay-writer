@@ -83,7 +83,7 @@ def _confirm(workspace, annotation: str):
     draft = essay_research_summary(seq, TOPIC, "preview", [row])
     assert draft["ok"] is True, draft
     saved = essay_research_summary(
-        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay_research_summary")
     )
     assert saved["ok"] is True, saved
     return seq, saved
@@ -213,12 +213,12 @@ def test_ac4_build_covered_shared_annotation_path():
     assert ANNOTATION_SENTENCES in rules
     for part in ANNOTATION_PARTS:
         assert part in rules
-    assert HANDLERS["essay.research.summary"] is essay_research_summary
+    assert HANDLERS["essay_research_summary"] is essay_research_summary
     assert (
-        front_office()["handlers"]["essay.research.summary"] is HANDLERS["essay.research.summary"]
+        front_office()["handlers"]["essay_research_summary"] is HANDLERS["essay_research_summary"]
     )
     assert (
-        front_office()["handlers"]["essay.research.summary"] is HANDLERS["essay.research.summary"]
+        front_office()["handlers"]["essay_research_summary"] is HANDLERS["essay_research_summary"]
     )
     assert researcher.ship_4a is ship_4a
     assert "write_annotation_docx" in inspect.getsource(ship_4a)

@@ -142,7 +142,7 @@ def test_three_opening_choices_are_pinned_student_lines(case_id):
         == "Copy an earlier sequence into a new one."
     )
     spoken = f"{OPENING_NEW} {OPENING_CONTINUE} {OPENING_ROLL}"
-    assert "essay.version.new" not in spoken
+    assert "essay_version_new" not in spoken
     assert spoken.count(".") == 3
     rendered = render_tokens("{{chat:opening_new}} {{chat:opening_continue}} {{chat:opening_roll}}")
     assert rendered == spoken
@@ -154,7 +154,7 @@ def test_three_opening_choices_are_pinned_student_lines(case_id):
     assert OPENING_CONTINUE in bot
     assert OPENING_ROLL in bot
     host = text("chat/chat.md", "opening_choice")
-    assert "essay.version.new" in host
+    assert "essay_version_new" in host
     assert "A is a new essay" in host
 
 

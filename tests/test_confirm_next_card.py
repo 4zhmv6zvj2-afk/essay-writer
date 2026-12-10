@@ -68,8 +68,8 @@ def _brief(module: str, text: str, scheme: str | None = None) -> None:
 
 
 def _live(**kwargs):
-    """The function the stdio server mounts for essay.stage."""
-    return mount_handler("essay.stage")(**kwargs)
+    """The function the stdio server mounts for essay_stage."""
+    return mount_handler("essay_stage")(**kwargs)
 
 
 def _card(body: dict, stage: str, essay_id: str) -> None:
@@ -445,10 +445,10 @@ def test_ac3_briefing_posts_only_the_open_sequence_card():
 
 
 def test_ac4_build_covered_shares_the_confirm_next_card_path(monkeypatch):
-    """Grok Bot and Grok Build share essay.stage and the atomic confirm write."""
-    assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
-    assert HANDLERS["essay.stage"] is essay_stage
-    assert mount_handler("essay.stage").__wrapped__ is essay_stage
+    """Grok Bot and Grok Build share essay_stage and the atomic confirm write."""
+    assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
+    assert HANDLERS["essay_stage"] is essay_stage
+    assert mount_handler("essay_stage").__wrapped__ is essay_stage
     assert "_commit_with_next_card" not in inspect.getsource(stage_launch)
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     grok = stage_host_launch("1")
@@ -460,9 +460,9 @@ STAGE1_NEXT = "Start Analyse the task in this chat."
 
 
 def _confirm_new_sequence(module: str, parent: str | None = None) -> dict:
-    draft = mount_handler("essay.version.new")(module=module, step="preview", parent=parent)
+    draft = mount_handler("essay_version_new")(module=module, step="preview", parent=parent)
     assert draft["ok"] is True, draft
-    opened = mount_handler("essay.version.new")(module=module, step="save", parent=parent)
+    opened = mount_handler("essay_version_new")(module=module, step="save", parent=parent)
     assert opened["ok"] is True, opened
     return opened
 

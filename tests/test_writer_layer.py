@@ -33,7 +33,7 @@ def _write(workspace, body=None, essay_id=ESSAY):
         "chokepoints",
         "save",
         [source(essay_id)],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     payload = body or pack(essay_id, conclusion="open")
     essay_pack_validate(seq, payload, "preview")

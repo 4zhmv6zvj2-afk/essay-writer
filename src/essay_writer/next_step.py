@@ -1,6 +1,6 @@
 """The one writer for the stage "what happens next" sentence.
 
-Every essay.stage reply stores that sentence here. The stage reply, hold,
+Every essay_stage reply stores that sentence here. The stage reply, hold,
 landing, and finish paths do not assign it. Cleaning the words a person
 reads does not choose which stage sentence wins.
 """
@@ -373,7 +373,7 @@ def apply_finished_stage_next(
 
 
 def rewritten_stage_next(body: dict[str, Any], *, mid_started: bool) -> str | None:
-    """The essay.stage rewrite. None means this reply has no next sentence to store.
+    """The essay_stage rewrite. None means this reply has no next sentence to store.
 
     A returned string, including an empty one, replaces the sentence. The upload
     line, the stage 7 ask, the mid-run wait, and Confirm wording stripped during
@@ -398,7 +398,7 @@ def rewritten_stage_next(body: dict[str, Any], *, mid_started: bool) -> str | No
 
 
 def rewrite_essay_stage_next(body: dict[str, Any], *, mid_started: bool) -> dict[str, Any]:
-    """Store the rewritten essay.stage sentence. A refusal is left as it was."""
+    """Store the rewritten essay_stage sentence. A refusal is left as it was."""
     if body.get("ok") is False:
         return body
     sentence = rewritten_stage_next(body, mid_started=mid_started)

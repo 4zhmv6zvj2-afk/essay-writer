@@ -376,7 +376,7 @@ def test_word_save_rewrites_sequence_draft_note(workspace):
         TOPIC,
         "save",
         [marker_source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     payload = marker_pack()
     essay_pack_validate(seq, payload, "preview")

@@ -1,12 +1,12 @@
 """Stage 10 Confirm writes the sequence Word file, then closes.
 
 AC1: a cloned diary Word file (page number, no registration) is rewritten on
-the child by essay.stage Confirm, with the stored registration number.
+the child by essay_stage Confirm, with the stored registration number.
 AC2: the same run writes Documents/<module>-10/<module>-final.docx.
 AC3: the parent sequence output is not rewritten.
 AC4: a missing required number does not close and does not record the file final.
 Calling write_docx on the child alone is not this proof.
-: Grok Bot and Grok Build share essay.stage, write_docx, and note_call.
+: Grok Bot and Grok Build share essay_stage, write_docx, and note_call.
 """
 
 import inspect
@@ -71,7 +71,7 @@ def _kick(parent: str | None = None) -> dict:
     draft = essay_sequence_new(MODULE, "preview", parent)
     assert draft["ok"] is True, draft
     opened = front_office_call(
-        "essay.version.new",
+        "essay_version_new",
         {"module": MODULE, "step": "save", "parent": parent}
         if parent
         else {
@@ -197,7 +197,7 @@ def _assert_cover(path: Path) -> None:
 def test_clone_then_stage10_confirm_writes_the_child_and_documents(
     workspace, monkeypatch, tmp_path
 ):
-    """Clone, store the number, then Confirm through essay.stage. The parent file stays."""
+    """Clone, store the number, then Confirm through essay_stage. The parent file stays."""
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
@@ -246,7 +246,7 @@ def test_clone_then_stage10_confirm_writes_the_child_and_documents(
     monkeypatch.setattr("essay_writer.stage_run._commit_pointer", _commit_after_word)
 
     saved = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": child,
             "stage": "10",
@@ -280,7 +280,7 @@ def test_clone_then_stage10_confirm_writes_the_child_and_documents(
         candidates = [
             line
             for line in log.splitlines()
-            if "essay.version.new" in line and "phase=save" in line
+            if "essay_version_new" in line and "phase=save" in line
         ]
         matches = (
             [line for line in candidates if isinstance(digest, str) and digest in line]
@@ -297,7 +297,7 @@ def test_clone_then_stage10_confirm_writes_the_child_and_documents(
     stage_line = next(
         line
         for line in log.splitlines()
-        if "essay.stage" in line and "phase=save" in line and f"essay_id={child}" in line
+        if "essay_stage" in line and "phase=save" in line and f"essay_id={child}" in line
     )
     assert "stored=true" in stage_line
     assert "card_present=false" in stage_line
@@ -334,7 +334,7 @@ def test_ac4_missing_registration_does_not_close_or_record_the_sequence_final(
     draft_note = note.read_bytes()
 
     refused = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": child,
             "stage": "10",
@@ -358,7 +358,7 @@ def test_ac4_missing_registration_does_not_close_or_record_the_sequence_final(
     stage_line = next(
         line
         for line in log.splitlines()
-        if "essay.stage" in line and "phase=save" in line and f"essay_id={child}" in line
+        if "essay_stage" in line and "phase=save" in line and f"essay_id={child}" in line
     )
     assert "stored=true" not in stage_line
     assert "sha256=" in stage_line
@@ -367,7 +367,7 @@ def test_ac4_missing_registration_does_not_close_or_record_the_sequence_final(
 
 def test_build_covered_both_shells_share_the_write_and_the_log(workspace, monkeypatch):
     """Grok Bot and Grok Build share the stage door, write_docx, and the log."""
-    assert front_office()["handlers"]["essay.stage"] is essay_stage
+    assert front_office()["handlers"]["essay_stage"] is essay_stage
     assert front_office()["entry"]["command"] == "essay-writer"
     from essay_writer import late_chain
 

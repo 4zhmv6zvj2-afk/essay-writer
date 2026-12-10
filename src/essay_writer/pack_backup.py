@@ -3,7 +3,7 @@
 A successful stage save and a successful pack validate each write
 ``Essay-writer/<module>/backups/<essay_id>/<snapshot_id>/``. The snapshot
 holds pack.json, plus the annotation report and review markdown when those
-files or notes are already on the sequence. ``essay.draft.restore`` puts one
+files or notes are already on the sequence. ``essay_draft_restore`` puts one
 snapshot back. A missing or damaged snapshot is refused. No review text is
 created from nothing.
 """
@@ -34,7 +34,7 @@ from essay_writer.paths import essay_dir, sequence_write_error, work_dir
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import speak
 
-TOOL = "essay.draft.restore"
+TOOL = "essay_draft_restore"
 REASON_STAGE = "stage-save"
 REASON_VALIDATE = "pack-validate"
 _REASONS = frozenset({REASON_STAGE, REASON_VALIDATE})

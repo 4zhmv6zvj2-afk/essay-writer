@@ -209,7 +209,7 @@ def test_upload_reports_when_health_still_names_the_old_version(tmp_path, monkey
         "ok": True,
         "alive": True,
         "version": "1.2.4",
-        "doors": [{"name": "essay.health"}],
+        "doors": [{"name": "essay_health"}],
     }
     monkeypatch.setattr(
         "essay_writer.first_run_install._run_pip",

@@ -31,7 +31,7 @@ from essay_writer.paths import recommended_paths
 from essay_writer.prompt_loader import render_tokens, text
 from essay_writer.student_voice import speak
 
-TOOL = "essay.setup"
+TOOL = "essay_setup"
 SHELL_GROK_BUILD = "grok_build"
 
 
@@ -426,7 +426,7 @@ def essay_setup(
     # A secret already on disk counts as present, so adding one key later does
     # not warn about the keys and the email that setup already stored.
     # The reply boolean stays "passed or stored". The warning follows what
-    # essay.search will call, so an environment-only Consensus key is not described
+    # essay_search will call, so an environment-only Consensus key is not described
     # as a search that will not run.
     has_key = bool(key) or "CONSENSUS_API_KEY" in existing_secrets
     has_email = bool(email) or "ESSAY_WRITER_UNPAYWALL_EMAIL" in existing_secrets
@@ -499,7 +499,7 @@ def essay_setup(
     from essay_writer.search import consensus_api_key as stored_consensus_key
     from essay_writer.search import consensus_paid_flag, consensus_status_for
 
-    # The preview follows what essay.search will use, including an environment key.
+    # The preview follows what essay_search will use, including an environment key.
     # The stored-or-passed check above decides what setup warns about and records.
     preview = consensus_status_for(stored_consensus_key() is not None or bool(key))
     body["consensus"] = {
@@ -512,9 +512,9 @@ def essay_setup(
     if step == PREVIEW:
         body["digest"] = save_draft("setup", TOOL, payload, fingerprint)
         if preview["enabled"]:
-            consensus_line = " Consensus is on for essay.search."
+            consensus_line = " Consensus is on for essay_search."
         else:
-            consensus_line = " Consensus stays off for essay.search."
+            consensus_line = " Consensus stays off for essay_search."
         extra = ""
         if key and paid is None:
             extra += (

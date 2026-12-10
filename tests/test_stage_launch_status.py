@@ -142,7 +142,7 @@ def test_stage_4a_launches_grok_build_not_the_front_office(workspace, monkeypatc
     assert seen == [grok_4a]
     assert draft["card"]["kind"] == "confirm"
     spoken = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "annotated-bibliography", "step": "preview", "look": look},
     )
     assert spoken["ok"] is True, spoken
@@ -213,23 +213,23 @@ def test_stage_4a_launches_grok_build_not_the_front_office(workspace, monkeypatc
 
 def test_essay_dig_stays_the_shared_handler(workspace, monkeypatch):
     """The look-up door stays one HANDLERS entry. The 4a chat path does not run it."""
-    assert HANDLERS["essay.search"] is essay_dig
+    assert HANDLERS["essay_search"] is essay_dig
     assert researcher.essay_dig is essay_dig
     assert front_office()["handlers"] is HANDLERS
-    assert "essay.search" not in REVIEW_HANDLERS
+    assert "essay_search" not in REVIEW_HANDLERS
     calls = {"n": 0}
-    original = HANDLERS["essay.search"]
+    original = HANDLERS["essay_search"]
 
     def wrapped(*args, **kwargs):
         calls["n"] += 1
         return original(*args, **kwargs)
 
-    monkeypatch.setitem(HANDLERS, "essay.search", wrapped)
+    monkeypatch.setitem(HANDLERS, "essay_search", wrapped)
     seq = open_sequence()
     look = "The task is a short report."
     _save_through(seq, look, ("1", "2", "3"))
     draft = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "annotated-bibliography", "step": "preview", "look": look},
     )
     assert draft["ok"] is True, draft
@@ -299,7 +299,7 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
     assert advances_without_confirm("annotated-bibliography") is None
     assert stage_uses_confirm_card("annotated-bibliography") is True
     seeded = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "annotated-bibliography", "step": "preview", "look": "hello"},
     )
     assert seeded["ok"] is True, seeded
@@ -312,7 +312,7 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
     assert calls == [grok_4a]
     assert load_pointer(seq)["current"] == "annotated-bibliography"
     draft = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "annotated-bibliography", "step": "preview", "look": LOOK},
     )
     assert draft["ok"] is True, draft
@@ -325,7 +325,7 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
     assert len(calls) == 2 and all(entry == grok_4a for entry in calls)
     assert "annotated-bibliography" not in load_pointer(seq)["saved"]
     typed = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "annotated-bibliography",
@@ -341,7 +341,7 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
     assert "status" not in typed
     assert load_pointer(seq)["saved"] == ["1", "2", "3"]
     held = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "annotated-bibliography",
@@ -371,4 +371,4 @@ def test_ac5_build_covered_shared_handlers_and_stage_settings(monkeypatch):
     assert hosted["command"] == grok["command"]
     assert hosted["settings"] == item
     assert front_office()["handlers"] is HANDLERS
-    assert HANDLERS["essay.search"] is essay_dig
+    assert HANDLERS["essay_search"] is essay_dig

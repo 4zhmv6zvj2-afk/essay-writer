@@ -84,20 +84,20 @@ def test_mid_tips_only_when_mid_path_signals(workspace):
     """AC2. Mid tips only when mid path signals; FO never invents phases."""
     seq = open_sequence()
     tipped = reply_status(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "critical-review", "step": "preview", "look": LOOK},
         {"ok": True, "essay_id": seq, "mid_phases": ["open_full"]},
     )
     assert any("opens in full" in line for line in tipped)
     invented = reply_status(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "annotated-bibliography", "step": "preview", "look": LOOK},
         {"ok": True, "essay_id": seq},
     )
     assert invented == []
     reset_status()
     quiet = reply_status(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "critical-review", "step": "save", "look": LOOK},
         {"ok": True, "stored": True, "essay_id": seq},
     )
@@ -145,7 +145,7 @@ def test_ac4_early_exit_surfaces_exit_reason_to_fo_and_logs(workspace, monkeypat
     brief.write_text(f"Format: report\nQuestion: {QUESTION}\n", encoding="utf-8")
     for stage in ("1", "2", "3"):
         draft = front_office_call(
-            "essay.stage",
+            "essay_stage",
             {
                 "essay_id": seq,
                 "stage": stage,
@@ -154,7 +154,7 @@ def test_ac4_early_exit_surfaces_exit_reason_to_fo_and_logs(workspace, monkeypat
             },
         )
         front_office_call(
-            "essay.stage",
+            "essay_stage",
             {
                 "essay_id": seq,
                 "stage": stage,
@@ -165,7 +165,7 @@ def test_ac4_early_exit_surfaces_exit_reason_to_fo_and_logs(workspace, monkeypat
         )
     plant_gathered_source(seq)
     door = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "annotated-bibliography", "step": "preview", "look": LOOK},
     )
     assert door["ok"] is True

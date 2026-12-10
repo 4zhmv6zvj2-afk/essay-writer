@@ -1,6 +1,6 @@
 """Check the GitHub release and upgrade this copy in place.
 
-The checks are hermetic: the release JSON, the archive, pip, and essay.health
+The checks are hermetic: the release JSON, the archive, pip, and essay_health
 are injected, so no test reaches GitHub or changes the environment.
 """
 
@@ -51,12 +51,12 @@ def _sdist_bytes(tmp_path: Path) -> bytes:
 
 
 def _health_payload(version: str) -> dict:
-    """An essay.health payload as the official door returns it."""
+    """An essay_health payload as the official door returns it."""
     return {
         "ok": True,
         "alive": True,
         "version": version,
-        "doors": [{"id": "essay.health", "tool": "essay.health"}],
+        "doors": [{"id": "essay_health", "tool": "essay_health"}],
     }
 
 
