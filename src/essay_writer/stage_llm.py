@@ -1,8 +1,9 @@
 """Per-stage LLM settings for the essay door.
 
 Fast is off on every stage. Context is 256000 on every stage, including
-critical review and independent review. Reasoning is xhigh for independent review, the first draft (stage 5),
-and critical review, and high for feedback and edit (stages 6, 7, and 8).
+critical review and independent review. Reasoning is xhigh for independent review and
+critical review, and high for the first draft (stage 5), feedback, and edit (stages 6, 7,
+and 8).
 
 Other stages:
 - 1, 2, 3 are high. The brief, the essay thesis or the report purpose
@@ -116,7 +117,7 @@ REASONING: dict[str, str] = {
     "3": "high",
     "annotated-bibliography": "high",
     "critical-review": "xhigh",
-    "5": "xhigh",
+    "5": "high",
     "6": "high",
     "7": "high",
     "8": "high",

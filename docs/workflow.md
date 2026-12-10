@@ -117,7 +117,7 @@ Each Academic skills stage and the reviewer has a model, a reasoning effort, fas
 | 3 | grok-4.7 | high | off | 256000 |
 | annotated-bibliography | grok-4.7 | high | off | 256000 |
 | critical-review | grok-4.7 | xhigh | off | 256000 |
-| 5 | grok-4.7 | xhigh | off | 256000 |
+| 5 | grok-4.7 | high | off | 256000 |
 | 6 | grok-4.7 | high | off | 256000 |
 | 7 | grok-4.7 | high | off | 256000 |
 | 8 | grok-4.7 | high | off | 256000 |
