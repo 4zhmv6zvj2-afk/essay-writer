@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from essay_writer.paths import work_dir
@@ -15,11 +16,15 @@ def _doi_key(value: object) -> str:
     return value.strip().removeprefix("https://doi.org/").casefold()
 
 
+def _norm_lookup_text(value: str) -> str:
+    return re.sub(r"\s+", " ", value).strip()
+
+
 def same_lookup_value(field: str, claimed: str, stored: str) -> bool:
     """True when the claimed value is the one the look-up already stored."""
     if field == "doi":
         return bool(_doi_key(stored)) and _doi_key(claimed) == _doi_key(stored)
-    return claimed.strip() == stored.strip()
+    return _norm_lookup_text(claimed) == _norm_lookup_text(stored)
 
 
 def _fields_on_row(row: dict[str, Any]) -> dict[str, str]:
@@ -28,6 +33,8 @@ def _fields_on_row(row: dict[str, Any]) -> dict[str, str]:
         value = row.get(field)
         if isinstance(value, str) and value.strip():
             kept[field] = value.strip()
+    if "journal" in kept and "container" not in kept:
+        kept["container"] = kept["journal"]
     return kept
 
 

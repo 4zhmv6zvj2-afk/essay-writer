@@ -95,6 +95,7 @@ def _paid(raw: dict[str, Any]) -> str | None:
 
 _LOOKUP_KEPT = LOOKUP_KEPT
 _ABSTRACT_KEPT = ABSTRACT_KEPT
+_LOOKUP_AUTOFILL = frozenset({"container", "volume", "issue", "pages"})
 
 
 def _lookup_kept(essay_id: str, locator: str) -> dict[str, str]:
@@ -294,6 +295,13 @@ def gather_source(
             )
             continue
         if text_value is None:
+            if field in _LOOKUP_AUTOFILL and remembered:
+                if field == "pages" and page_value_kind(remembered) == "article":
+                    kept["article_number"] = remembered
+                    field_sources["article_number"] = LOOKUP
+                else:
+                    kept[field] = remembered
+                    field_sources[field] = LOOKUP
             continue
         if field == "author" and opened is not None:
             corrected = author_kept(text_value, opened)
@@ -303,9 +311,9 @@ def gather_source(
                 continue
         if field == "pages":
             kind = page_value_kind(text_value)
-            from_lookup = lookup_kept.get("pages") == text_value
-            if kind == "article" and from_lookup:
-                kept["article_number"] = text_value
+            from_lookup = bool(remembered and same_lookup_value("pages", text_value, remembered))
+            if kind == "article" and from_lookup and remembered:
+                kept["article_number"] = remembered
                 field_sources["article_number"] = LOOKUP
                 continue
             if opened is not None:
@@ -314,7 +322,7 @@ def gather_source(
                     # A matching look-up keeps its page, including a lone
                     # page. A page the file does not print and no look-up
                     # marks stays blank rather than being kept on a guess.
-                    kept["pages"] = text_value
+                    kept["pages"] = remembered if from_lookup and remembered else text_value
                     field_sources[field] = LOOKUP if from_lookup else FILE
                     continue
                 if printed:
