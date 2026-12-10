@@ -1,16 +1,16 @@
 """Per-stage LLM settings for the essay door.
 
 Fast is off on every stage. Context is 256000 on every stage, including
-critical review and independent review. Reasoning is xhigh for independent review and
-critical review, and high for the first draft (stage 5), feedback, and edit (stages 6, 7,
-and 8).
+critical review and independent review. Reasoning is xhigh for independent review,
+and high for critical review, the first draft (stage 5), and the edit (stage 8).
 
 Other stages:
-- 1, 2, 3 are high. The brief, the essay thesis or the report purpose
+- 1, 2, 3 are medium. The brief, the essay thesis or the report purpose
   and scope, and the plan set the later locks. They are not the deep-read tier.
   A report has no thesis. A report plan holds the central theme.
-- annotated bibliography is high. Annotations stay on gathered sources. The deep read is critical review.
-- 9 is high. Harvard Referencing and not in the sources apply on
+- annotated bibliography is medium. Annotations stay on gathered sources. The deep read is critical review.
+- 6 and 7 are medium. Student reading and feedback questions keep the lighter tier.
+- 9 is medium. Harvard Referencing and not in the sources apply on
   each citation line.
 - 10 is medium. Submit is out of MCP. The door does not submit.
 
@@ -122,16 +122,16 @@ UNTRUSTED_FENCE = (
 )
 
 REASONING: dict[str, str] = {
-    "1": "high",
-    "2": "high",
-    "3": "high",
-    "annotated-bibliography": "high",
-    "critical-review": "xhigh",
+    "1": "medium",
+    "2": "medium",
+    "3": "medium",
+    "annotated-bibliography": "medium",
+    "critical-review": "high",
     "5": "high",
-    "6": "high",
-    "7": "high",
+    "6": "medium",
+    "7": "medium",
     "8": "high",
-    "9": "high",
+    "9": "medium",
     "10": "medium",
     "eqr": "xhigh",
 }

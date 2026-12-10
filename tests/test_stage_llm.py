@@ -38,22 +38,34 @@ def test_every_stage_uses_256k_context():
 def test_reasoning_follows_the_locks():
     reasoning = {stage: stage_settings(stage)["reasoning"] for stage in STAGE_KEYS}
     assert reasoning == {
-        "1": "high",
-        "2": "high",
-        "3": "high",
-        "annotated-bibliography": "high",
-        "critical-review": "xhigh",
+        "1": "medium",
+        "2": "medium",
+        "3": "medium",
+        "annotated-bibliography": "medium",
+        "critical-review": "high",
         "5": "high",
-        "6": "high",
-        "7": "high",
+        "6": "medium",
+        "7": "medium",
         "8": "high",
-        "9": "high",
+        "9": "medium",
         "10": "medium",
         "eqr": "xhigh",
     }
-    assert {stage for stage, level in reasoning.items() if level == "xhigh"} == {
+    assert {stage for stage, level in reasoning.items() if level == "xhigh"} == {"eqr"}
+    assert {stage for stage, level in reasoning.items() if level == "high"} == {
         "critical-review",
-        "eqr",
+        "5",
+        "8",
+    }
+    assert {stage for stage, level in reasoning.items() if level == "medium"} == {
+        "1",
+        "2",
+        "3",
+        "annotated-bibliography",
+        "6",
+        "7",
+        "9",
+        "10",
     }
 
 
@@ -138,7 +150,7 @@ def test_stage_settings_name_model_effort_and_context_not_the_doors():
         assert "context 500000" not in by_tool[tool]
     assert "one markdown per paper" in by_tool["essay_draft_validate"].casefold()
     assert "one markdown per paper" in by_tool["essay_draft_render_word"].casefold()
-    assert stage_settings("critical-review")["reasoning"] == "xhigh"
+    assert stage_settings("critical-review")["reasoning"] == "high"
     assert stage_settings("critical-review")["context_window"] == 256_000
     assert stage_settings("5")["reasoning"] == "high"
     assert stage_settings("5")["context_window"] == 256_000

@@ -62,6 +62,7 @@ _NON_PUBLIC_ADDRESS = re.compile(r"the host resolves to a non-public address \([
 UNPAYWALL_URL = "https://api.unpaywall.org/v2/"
 MAX_API_BYTES = 2 * 1024 * 1024
 API_TIMEOUT = 20.0
+MAX_SAVED_ABSTRACTS = 20
 
 
 class LookupRefused(Exception):
@@ -741,6 +742,7 @@ def _save_lookup_abstracts(
             by_doi[doi_key] = bundle
     if not bundles:
         return []
+    bundles = bundles[:MAX_SAVED_ABSTRACTS]
     folder = uploads_dir(essay_id)
     folder.mkdir(parents=True, exist_ok=True)
     module = module_code(essay_id)

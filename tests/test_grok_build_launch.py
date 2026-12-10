@@ -36,16 +36,26 @@ def test_effort_flags_match_the_stage_locks():
     for stage in STAGE_KEYS:
         command = stage_launch(stage)["command"]
         effort[stage] = command[command.index("--effort") + 1]
-    assert effort["critical-review"] == "xhigh"
+    assert effort["critical-review"] == "high"
     assert effort["5"] == "high"
+    assert effort["8"] == "high"
     assert effort["eqr"] == "xhigh"
-    assert {stage for stage, level in effort.items() if level == "xhigh"} == {
+    assert {stage for stage, level in effort.items() if level == "xhigh"} == {"eqr"}
+    assert {stage for stage, level in effort.items() if level == "high"} == {
         "critical-review",
-        "eqr",
+        "5",
+        "8",
     }
-    assert effort["10"] == "medium"
-    assert effort["1"] == "high"
-    assert all(effort[stage] == "high" for stage in ("6", "7", "8"))
+    assert {stage for stage, level in effort.items() if level == "medium"} == {
+        "1",
+        "2",
+        "3",
+        "annotated-bibliography",
+        "6",
+        "7",
+        "9",
+        "10",
+    }
 
 
 def test_launch_refuses_fast(monkeypatch):
@@ -65,7 +75,7 @@ def test_stage_launch_cli_prints_the_4b_model_and_drops_cursor_flag(capsys):
     command = payload["command"]
     assert command[0] == "grok"
     assert command[command.index("--model") + 1] == "grok-4.7"
-    assert command[command.index("--effort") + 1] == "xhigh"
+    assert command[command.index("--effort") + 1] == "high"
     assert command[-1] == "--no-memory"
     assert payload["settings"]["context_window"] == 256_000
     assert payload["context_residual_id"] == "context-flag"
@@ -93,5 +103,5 @@ def test_stage_door_always_uses_grok_build_command(workspace, monkeypatch):
     cmd = draft["mid_office_launch"]["command"]
     assert cmd[0] == "grok"
     assert cmd[cmd.index("--model") + 1] == "grok-4.7"
-    assert cmd[cmd.index("--effort") + 1] == "high"
+    assert cmd[cmd.index("--effort") + 1] == "medium"
     assert cmd[-1] == "--no-memory"
