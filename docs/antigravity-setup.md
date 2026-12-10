@@ -46,9 +46,11 @@ On a fresh Mac, invoking `/usr/bin/python3` triggers an Apple Command Line Tools
        ```text
        uv run --python 3.15 first_run.py --attach-antigravity
        ```
-       (`first_run.py` installs hash-pinned `requirements-runtime.txt` first and writes `plugin.json`, `mcp_config.json`, and `rules/AGENTS.md` under `~/.gemini/config/plugins/essay-writer` without modifying `~/.gemini/config/config.json` or `.grok/config.toml`.)
+       (`first_run.py` installs hash-pinned `requirements-runtime.txt` first and writes `plugin.json`, `mcp_config.json`, and `skills/essay-writer/SKILL.md` under `~/.gemini/config/plugins/essay-writer` without modifying `~/.gemini/config/config.json` or `.grok/config.toml`. Antigravity loads `skills/essay-writer/SKILL.md` on demand only during essay, report, or reflective diary chats rather than globally during coding chats, and re-attaching removes any older `rules/AGENTS.md` file.)
 
 Never install `grok` on the Mac. After the plugin is written, you may share `[Essay Writer](customization://essay-writer)` if the student wants to view or toggle the plugin in Antigravity Customizations.
+
+When guiding the student, put the best default first labeled `(Recommended)` (or give one concrete suggested answer) so questions can be accepted quickly. At Stage 4b (critical review), read batches of downloaded PDFs with 3 to 4 parallel fresh-context subagents using `Model="flash"`, while keeping essay drafting, editing, and independent review (`essay_review`) on `Model="inherit"`.
 
 ### 3. Shared Folders and Optional Search Keys
 
