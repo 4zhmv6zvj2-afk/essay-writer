@@ -16,6 +16,10 @@ name below is the real function or constant from its owning module.
 
 from __future__ import annotations
 
+from essay_writer.antigravity_plugin import (
+    attach_antigravity_plugin,
+    default_antigravity_plugin_dir,
+)
 from essay_writer.first_run_cli import main
 from essay_writer.first_run_common import first_run_prompt, package_root
 from essay_writer.first_run_host import (
@@ -84,7 +88,9 @@ __all__ = [
     "GROK_INSTALL_SHA256_ENV",
     "GROK_VERSION_NOT_UNIFIED",
     # Host config and attach.
+    "attach_antigravity_plugin",
     "attach_build_mcp",
+    "default_antigravity_plugin_dir",
     "enable_build_mcp",
     "expose_writer_on_path",
     "grok_config_home",

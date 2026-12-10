@@ -11,7 +11,13 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from essay_writer import first_run_common, first_run_host, first_run_install, first_run_mac
+from essay_writer import (
+    antigravity_plugin,
+    first_run_common,
+    first_run_host,
+    first_run_install,
+    first_run_mac,
+)
 
 
 def _parse(args: list[str]) -> dict[str, Any]:
@@ -21,6 +27,9 @@ def _parse(args: list[str]) -> dict[str, Any]:
     action = "install"
     copy_path: str | None = None
     mac_handoff: str | None = None
+    plugin_dir: str | None = None
+    attach_antigravity = False
+    attach_mcp = False
     allow_grok_install: bool | None = None
     grok_sha256: str | None = None
     upload_sha256: str | None = None
@@ -69,7 +78,16 @@ def _parse(args: list[str]) -> dict[str, Any]:
                 raise ValueError("--dest needs a folder")
             dest = args[index]
         elif token == "--attach-mcp":
+            attach_mcp = True
             action = "attach"
+        elif token == "--attach-antigravity":
+            attach_antigravity = True
+            action = "attach_antigravity"
+        elif token == "--plugin-dir":
+            index += 1
+            if index >= len(args) or not args[index].strip():
+                raise ValueError("--plugin-dir needs a folder")
+            plugin_dir = args[index]
         elif token == "--copy-to-mac":
             action = "copy"
             index += 1
@@ -79,6 +97,18 @@ def _parse(args: list[str]) -> dict[str, Any]:
         else:
             raise ValueError(token)
         index += 1
+    if attach_antigravity and attach_mcp:
+        raise ValueError("--attach-antigravity cannot combine with --attach-mcp")
+    if attach_antigravity and (
+        upload or upload_sha256 is not None or dest or copy_path or mac_handoff
+    ):
+        raise ValueError("--attach-antigravity does not unpack, copy, or remember")
+    if attach_antigravity and allow_grok_install is not None:
+        raise ValueError("--attach-antigravity does not install Grok")
+    if attach_antigravity and grok_sha256 is not None:
+        raise ValueError("--attach-antigravity does not take --grok-sha256")
+    if plugin_dir is not None and action != "attach_antigravity":
+        raise ValueError("--plugin-dir requires --attach-antigravity")
     if action == "copy" and (upload or dest):
         raise ValueError("--copy-to-mac does not unpack or install")
     if action == "attach" and upload:
@@ -98,6 +128,7 @@ def _parse(args: list[str]) -> dict[str, Any]:
         "dest": dest,
         "copy_path": copy_path,
         "mac_handoff": mac_handoff,
+        "plugin_dir": plugin_dir,
         "allow_grok_install": allow_grok_install,
         "grok_sha256": grok_sha256,
         "upload_sha256": upload_sha256,
@@ -133,6 +164,7 @@ def main(argv: list[str] | None = None) -> int:
             "       [--no-reviewer] [--install-grok | --no-install-grok]\n"
             "       [--grok-sha256 SHA256]\n"
             "       essay-writer [--install-upload ZIP --upload-sha256 SHA256] [--attach-mcp]\n"
+            "       [--attach-antigravity [--plugin-dir FOLDER]]\n"
             "       [--copy-to-mac PATH] [--remember-mac-dir FOLDER] [--no-reviewer]\n"
             "       [--install-grok] [--grok-sha256 SHA256]\n"
             f"{exc}\n"
@@ -145,6 +177,17 @@ def main(argv: list[str] | None = None) -> int:
 
         result = build_deliverable_handoff(Path(parsed["copy_path"]))
         _record_copy_handoff(parsed["copy_path"], result)
+    elif parsed["action"] == "attach_antigravity":
+        result = antigravity_plugin.attach_antigravity_plugin(
+            reviewer=parsed["reviewer"],
+            plugin_dir=Path(parsed["plugin_dir"]) if parsed["plugin_dir"] else None,
+        )
+        if result.get("ok"):
+            health_check = first_run_install.install_self_check()
+            result["health_check"] = health_check
+            if not health_check.get("ok"):
+                result["ok"] = False
+                result["reason"] = "essay.health did not pass after attach."
     elif parsed["action"] == "attach":
         root = first_run_common.package_root()
         grok_cli = first_run_install.ensure_grok(
