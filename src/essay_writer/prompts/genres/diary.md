@@ -42,3 +42,21 @@
 - Cuts remove repetition.
 - Entries that are over or under a per-entry allowance are brought inside it, and the whole piece is brought inside the overall allowance.
 - The brief's headings stay. Do not invent a word budget or a mark band.
+
+## 2_goal
+Establish the reflective diary entries the brief names, recording each decision or learning event (a diary has no thesis).
+
+## 3_goal
+Plan one part per brief-named entry in the brief's order, following the reflective chain with only allowed headings and planned lengths.
+
+## 5_goal
+Draft the planned diary entries in the brief's allowed voice, chain, headings, and per-entry and total word allowances.
+
+## 6_goal
+Show the student the short read list once to check allowed headings, word counts, the entry chain, voice, and learning across entries.
+
+## 7_goal
+Ask diary-specific questions on entries, applied theory, impact, reasoning, headings, word counts, and identity, then edit from answers.
+
+## 8_goal
+Edit and redraft the diary to fit per-entry and overall allowances while keeping the diary voice and brief-allowed headings.

@@ -12,3 +12,15 @@
 - When the assignment is itself a critical review: introduction with author, title, topic, aim, findings, and your overall judgement; a summary of about a quarter to a third; a critique ordered by importance or by criterion; a conclusion that restates the judgement. The brief wins on structure.
 - This step ends with one saved-sources record (`sources.json`) in the research notes. Each entry keeps its short id (`S1`, `S2`, …) and stored details, shown to the writer as `S3 · Author (Year) · N authors · what it supports · printed pages`. A source already listed keeps that entry and that note, and the student is told it was already there.
 - A research note may use a plain heading. It does not have to be a Harvard line. The opened file, the research note, and the `sources.json` entry share one source id. Each one keeps its own copy of the source id, DOI, author, year, and title. A heading that leaves the year out does not change those stored details. A missing detail on the note is filled from the opened source. A newer uploaded file refreshes the opened source, the research note, and the saved-sources record together.
+
+## before_you_start
+Offer option C (Download leftovers first); check download-list.docx against disk/named Documents PDFs and refresh annotation.docx and papers.zip.
+
+## goal
+Deep critical read of opened papers; save sources.json and per-paper notes.
+
+## stop_and_ask_if
+Listed leftover PDF missing on disk/named Documents (never search home, Documents, Volumes; no fetch) or note missing.
+
+## report
+Return reply; save tracking/critical-review.md, sources.json, notes; Confirm advances tracking/stage.json; short line; wait.

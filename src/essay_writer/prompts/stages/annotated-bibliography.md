@@ -17,3 +17,12 @@
 - A PDF larger than 20MB is read in parts on this machine. Each part stays readable. A part that cannot be read is recorded for the later citation pass. The PDF bytes stay on this machine.
 - Before a Word file or a zip is handed across, clear the Mac quarantine mark and the provenance mark on the Documents copy. If those marks are absent, leave the file unchanged.
 - A database the brief names is not a look-up. The file the student holds fills that slot. Do not store a folder path.
+
+## goal
+Deliver gathered-source annotations (annotation.docx), papers.zip, and leftovers-only download-list.docx.
+
+## stop_and_ask_if
+Abstract-only lacks PDF, named database needs student file, or leftover fetch opens new look-up.
+
+## report
+Return reply; save tracking/annotated-bibliography.md and files; Confirm advances tracking/stage.json; short line; wait.

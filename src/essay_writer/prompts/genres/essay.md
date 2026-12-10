@@ -15,3 +15,15 @@
 
 ## 8
 - Essay conclusion: no new information.
+
+## 2_goal
+Narrow initial responses and terms into a balanced thesis answering the brief's question.
+
+## 3_goal
+Build an ordered essay plan holding the thesis, main points, and introduction, body, and conclusion outline.
+
+## 5_goal
+Write a complete first draft in essay shape with a thesis-led introduction, marker-cited body, and no new information in the conclusion.
+
+## 8_goal
+Edit and redraft the essay for clarity, academic style, flow, and word-band fit with no new information in the conclusion.

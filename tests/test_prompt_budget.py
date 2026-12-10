@@ -20,6 +20,7 @@ from essay_writer.prompt_content import (
     PRECEDENCE,
     SHARED_STAGE_RULES,
     SHARED_STAGE_SECTIONS,
+    STANDING_STOPS,
 )
 from essay_writer.prompt_loader import sections
 from essay_writer.prompt_loader import text as prompt_text
@@ -47,9 +48,9 @@ KNOWN_SHARED_PREFIXES: tuple[str, ...] = ()
 
 # Approximate budget: instructions + every door description, measured on this
 # tree. One token is estimated at four characters; no tokenizer dependency.
-# 21,941 measured on this tree (down from 22,198 after keeping model, reasoning,
-# fast-off, and context-window settings in stage_llm and workflow docs instead of
-# prompt prose). Earlier figures were 33,497, 26,241, 24,942, and 24,365.
+# 22,952 measured on this tree with four-heading stage handoffs and single-copy
+# standing stops (up from 21,941, keeping under the 23,000 cap). Earlier figures
+# were 33,497, 26,241, 24,942, and 24,365.
 MAX_ASSEMBLED_TOKENS = 23_000
 
 
@@ -149,6 +150,8 @@ def test_shared_stage_rules_render_once_per_relevant_stage():
 def test_combined_briefing_renders_a_shared_rule_once_per_relevant_stage():
     briefing = stage_rules_briefing()
     assert briefing.count(PRECEDENCE) == 1
+    assert f"Standing stops for every stage:\n{STANDING_STOPS}" in briefing
+    assert briefing.count(STANDING_STOPS) == 1
     assert "Shared stage rules for stages annotated bibliography and critical review:" in briefing
     assert "Shared stage rules for stages 6 and 8:" in briefing
     assert "Shared stage rules for stages 7 and 9:" in briefing
