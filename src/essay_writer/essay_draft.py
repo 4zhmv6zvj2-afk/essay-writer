@@ -17,6 +17,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from essay_writer.cite_open import apply_citation_year, pdf_magic
 from essay_writer.confirm import refuse
 from essay_writer.durable import replace_bytes, replace_text
 from essay_writer.known_paths import (
@@ -26,7 +27,6 @@ from essay_writer.known_paths import (
     research_file,
 )
 from essay_writer.paths import relative, uploads_dir, work_dir
-from essay_writer.pdf_year import apply_citation_year
 from essay_writer.reference_line import reference_line, reference_parts
 from essay_writer.sources import TOKEN_MIN, slug, token_overlap
 from essay_writer.stage_llm import HOUSE_MODEL
@@ -153,8 +153,6 @@ def write_annotation_docx(
 
 
 def _pdf_bytes(path: Path) -> bytes | None:
-    from essay_writer.downloads import pdf_magic
-
     if path.suffix.lower() != ".pdf" or not path.is_file():
         return None
     data = path.read_bytes()

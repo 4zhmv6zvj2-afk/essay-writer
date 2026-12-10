@@ -28,6 +28,7 @@ from essay_writer.brief_contract import (
 from essay_writer.diary import (
     blocked_identity_keys,
     entry_count,
+    genre_from_brief_text,
     named_entries,
     section_plan_for,
     section_word_plan,
@@ -45,7 +46,6 @@ from essay_writer.projects import essay_sequence_new
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stage_llm import POINTER_FILE, stage_settings, stage_title
 from essay_writer.stage_run import essay_stage
-from essay_writer.textutil import genre_from_brief_text
 from essay_writer.word import cover_lines, essay_pack_render_word, write_docx
 
 REPO = Path(__file__).resolve().parents[1]

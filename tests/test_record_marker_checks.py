@@ -759,12 +759,12 @@ def test_version_unchanged_from_base() -> None:
 
 def test_word_band_follows_requirements_record_across_all_gates(workspace: Path) -> None:
     """Gate 8, pack validation, document_word_band, and first-draft checks follow requirements."""
+    from essay_writer.brief_checks import word_rules_for
     from essay_writer.specialists.writer import (
         document_word_band,
         draft_word_count,
         first_draft_below_minimum,
     )
-    from essay_writer.textutil import word_rules_for
 
     src_spec = [
         {
@@ -1193,12 +1193,12 @@ def test_scheme_with_both_band_and_citation_rule_overrides_brief_and_pack(
     workspace: Path,
 ) -> None:
     """Scheme stating both a band and a citation rule overrides brief and pack across all doors."""
+    from essay_writer.brief_checks import word_rules_for
     from essay_writer.specialists.writer import (
         document_word_band,
         draft_word_count,
         first_draft_below_minimum,
     )
-    from essay_writer.textutil import word_rules_for
 
     src_spec = [
         {
@@ -1367,12 +1367,12 @@ def test_scheme_with_both_band_and_citation_rule_overrides_brief_and_pack(
 
 def test_document_band_with_silent_citation_flag_and_pack_rules(workspace: Path) -> None:
     """When documents state a band without a citation-count flag, document band stays and only boolean pack flag applies."""
+    from essay_writer.brief_checks import word_rules_for
     from essay_writer.specialists.writer import (
         document_word_band,
         draft_word_count,
         first_draft_below_minimum,
     )
-    from essay_writer.textutil import word_rules_for
 
     src_spec = [
         {

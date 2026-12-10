@@ -13,7 +13,7 @@ import copy
 import re
 from typing import Any
 
-from essay_writer import textutil as essay_textutil
+from essay_writer.brief_io import module_brief_text
 from essay_writer.paths import work_dir
 from essay_writer.records import read_json, write_json
 from essay_writer.state import load_state
@@ -257,9 +257,7 @@ def _research_locks(essay_id: str) -> list[str]:
 def _materials(essay_id: str, plan_text: str) -> tuple[list[str], list[str], list[str]]:
 
     plan_sections, plan_examples, plan_locks = _collect(plan_text)
-    brief_sections, brief_examples, brief_locks = _collect(
-        essay_textutil.module_brief_text(essay_id)
-    )
+    brief_sections, brief_examples, brief_locks = _collect(module_brief_text(essay_id))
     sections = _dedupe(plan_sections + brief_sections)
     examples = _dedupe(plan_examples + brief_examples)
     locks = _dedupe(plan_locks + brief_locks + _research_locks(essay_id))
@@ -274,7 +272,7 @@ def wants_reflection(essay_id: str) -> bool:
 
     if brief_genre(essay_id) == "diary":
         return True
-    return _REFLECT.search(essay_textutil.module_brief_text(essay_id) or "") is not None
+    return _REFLECT.search(module_brief_text(essay_id) or "") is not None
 
 
 def ask_order(essay_id: str) -> tuple[str, ...]:

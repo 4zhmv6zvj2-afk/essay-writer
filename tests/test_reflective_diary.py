@@ -10,6 +10,7 @@ from essay_writer.assignment_gate import read_assignment
 from essay_writer.diary import (
     blocked_identity_keys,
     diary_signals,
+    genre_from_brief_text,
     layout_for,
     module_id_from_brief,
     section_word_plan,
@@ -22,7 +23,7 @@ from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.specialists.writer import body_is_justified, document_word_band
 from essay_writer.stage_llm import brief_genre, stage_settings, stage_title
 from essay_writer.stage_run import essay_stage
-from essay_writer.textutil import genre_from_brief_text, word_band_from_brief_text
+from essay_writer.textutil import word_band_from_brief_text
 from essay_writer.word import cover_lines, write_docx
 
 REPO = Path(__file__).resolve().parents[1]

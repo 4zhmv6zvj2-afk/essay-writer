@@ -109,8 +109,11 @@ def test_lookup_volume_pages_url_and_publisher_are_not_retyped(workspace):
 def test_lookup_container_issue_place_and_accessed_are_not_retyped(workspace):
     """A look-up fills a blank field. A different value is still invented."""
     from essay_writer.not_in_sources import gather_source
+    from essay_writer.reference_line import reference_line as _reference_line
     from essay_writer.state import load_state, save_state
-    from essay_writer.textutil import reference_line
+
+    def reference_line(source: dict) -> str:
+        return _reference_line(source, apply_opened=True)
 
     write_upload(
         workspace,

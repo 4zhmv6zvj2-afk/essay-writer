@@ -23,6 +23,7 @@ from helpers import (
 )
 
 from essay_writer.paths import essay_dir, module_code, work_dir, workspace_root
+from essay_writer.reference_line import reference_line as _reference_line
 from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office
 from essay_writer.specialists.grok_bot import basics_pass_lines
@@ -32,8 +33,13 @@ from essay_writer.stage_run import essay_stage
 from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
-from essay_writer.textutil import count_words, reference_line
+from essay_writer.textutil import count_words
 from essay_writer.validate import essay_pack_validate
+
+
+def reference_line(source: dict) -> str:
+    return _reference_line(source, apply_opened=True)
+
 
 DRAFT = "The corridor depends on a narrow strait [@S1]."
 DRAFT_REFERENCE = "Smith, J. (2020) 'Chokepoints and crude'."

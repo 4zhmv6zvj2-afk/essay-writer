@@ -23,6 +23,7 @@ from essay_writer.citation_limits import (
     withhold_body_cites,
 )
 from essay_writer.paths import module_code
+from essay_writer.reference_line import reference_line as _reference_line
 from essay_writer.revise import essay_revise
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, front_office_call
@@ -31,9 +32,13 @@ from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
-from essay_writer.textutil import reference_line
 from essay_writer.word import word_manifest
 from essay_writer.writing_basics import STAGE_ORDER
+
+
+def reference_line(source: dict) -> str:
+    return _reference_line(source, apply_opened=True)
+
 
 REPO = Path(__file__).resolve().parents[1]
 STUDENT = "Privacy risk reduces willingness to disclose personal data."

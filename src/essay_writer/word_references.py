@@ -5,7 +5,8 @@ from __future__ import annotations
 import re
 
 from essay_writer.confirm import refuse
-from essay_writer.textutil import fold_name, reference_line, reference_parts
+from essay_writer.reference_line import reference_line, reference_parts
+from essay_writer.textutil import fold_name
 
 PACK_REFERENCES_MARKDOWN = "references_markdown"
 _CITE_TOKEN = re.compile(r"(.+),\s*(\d{4}[a-z]?)\Z", re.IGNORECASE)
@@ -31,7 +32,7 @@ def source_reference_lines(sources: list[object]) -> list[str]:
     for source in sources:
         if not isinstance(source, dict):
             continue
-        line = reference_line(source).strip()
+        line = reference_line(source, apply_opened=True).strip()
         if line:
             lines.append(line)
     return lines
@@ -234,7 +235,9 @@ def styled_reference_runs(line: str, sources: list[object]) -> list[tuple[str, b
     for source in sources:
         if not isinstance(source, dict):
             continue
-        parts = [(text, italic) for text, italic in reference_parts(source) if text]
+        parts = [
+            (text, italic) for text, italic in reference_parts(source, apply_opened=True) if text
+        ]
         plain = "".join(text for text, _italic in parts).strip()
         if plain == cleaned:
             return parts
@@ -562,7 +565,7 @@ def _short_id_is_covered(
     candidate = _entry_cite_token(entry)
     if candidate and any(_line_covers_cite(line, candidate) for line in cleaned_lines):
         return True
-    generated = reference_line(dict(entry)).strip()
+    generated = reference_line(dict(entry), apply_opened=True).strip()
     if generated and any(line == generated for line in cleaned_lines):
         return True
     return False

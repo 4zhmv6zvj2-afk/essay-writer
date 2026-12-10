@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer import assignment_gate as essay_assignment_gate
+from essay_writer import brief_checks as essay_brief_checks
+from essay_writer import brief_io as essay_brief_io
 from essay_writer import textutil as essay_textutil
 from essay_writer.diary import (
     _cover_stored_title,
@@ -455,7 +457,7 @@ def _unwrap_draft(essay_id: str, lines: list[str], cover: list[str]) -> list[dic
     """Drop stacked covers and recover the essay sections inside a Draft wrap."""
 
     compared = list(cover)
-    compared.extend(_stated_cover_values(essay_textutil.module_brief_text(essay_id)))
+    compared.extend(_stated_cover_values(essay_brief_io.module_brief_text(essay_id)))
     kept = [line for line in lines if not cover_residue_line(line, compared)]
     record = essay_assignment_gate.read_assignment(essay_id)
     names: list[str] = []
@@ -488,7 +490,7 @@ def _hydrate_pack_from_docx_cover(
     """Carry cover values already printed on disk into the recovered pack."""
 
     programme = _programme_cover_lines()
-    brief = essay_textutil.module_brief_text(essay_id)
+    brief = essay_brief_io.module_brief_text(essay_id)
     brief_assignment = assignment_on_cover({}, {}, brief)
     out = dict(pack)
     assignment_lines: list[str] = []
@@ -1065,8 +1067,8 @@ def _draft_reference_lines(essay_id: str, text: str) -> list[str]:
     draft has no reference lines and the list has not been written.
     Nothing is invented.
     """
+    from essay_writer.reference_line import reference_line
     from essay_writer.saved_sources import entry_for_short_id, list_written
-    from essay_writer.textutil import reference_line
     from essay_writer.writer_markers import marker_ids
 
     lines: list[str] = []
@@ -1091,7 +1093,7 @@ def _draft_reference_lines(essay_id: str, text: str) -> list[str]:
             return lines
         return []
     for source in _pack_sources(essay_id, {"essay_id": essay_id}):
-        keep(reference_line(source))
+        keep(reference_line(source, apply_opened=True))
     return lines
 
 
@@ -1282,7 +1284,7 @@ def _recovered_word_count_reason(
     high = raw_count.get("high")
     if not isinstance(counted, int) or not isinstance(low, int) or not isinstance(high, int):
         return None
-    rules = essay_textutil.word_rules_for(essay_id, pack)
+    rules = essay_brief_checks.word_rules_for(essay_id, pack)
     exclude_cites = bool(rules.get("exclude_in_text_citations"))
     total = counted + _docx_reference_words(source, exclude_citations=exclude_cites)
     if low <= total <= high:

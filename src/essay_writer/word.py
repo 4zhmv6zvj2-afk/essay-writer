@@ -44,6 +44,7 @@ from essay_writer.paths import (
     work_dir,
 )
 from essay_writer.programme import STYLE_ID
+from essay_writer.reference_line import reference_parts
 from essay_writer.review_block import PERSON_BLOCK, writer_clears_left
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import (
@@ -54,7 +55,6 @@ from essay_writer.student_voice import (
 )
 from essay_writer.textutil import (
     complete_citation_sources,
-    reference_parts,
     without_surname_stub_lists,
 )
 from essay_writer.validate import inspect_pack, pack_identity, research_index
@@ -642,7 +642,7 @@ def write_docx(
         for source in printed_sources:
             if not isinstance(source, dict):
                 continue
-            parts = reference_parts(source)
+            parts = reference_parts(source, apply_opened=True)
             if not "".join(text for text, _italic in parts).strip():
                 continue
             paragraph = _hanging_paragraph(document)

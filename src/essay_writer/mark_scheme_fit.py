@@ -12,7 +12,7 @@ import re
 from typing import Any
 
 from essay_writer import assignment_gate as essay_assignment_gate
-from essay_writer import textutil as essay_textutil
+from essay_writer.brief_io import module_brief_text
 
 _TABLE_ROW = re.compile(r"^\s*\|(.+)\|\s*$")
 _PERCENT = re.compile(r"(\d{1,3})\s*%")
@@ -421,7 +421,7 @@ def assignment_weight_text(essay_id: str) -> str:
     ``weighted_sections`` is the only reader of section names and weights.
     Grade-band labels are left out. ``highest_band`` is not a weight.
     """
-    brief = essay_textutil.module_brief_text(essay_id)
+    brief = module_brief_text(essay_id)
     scheme = essay_assignment_gate.mark_scheme_text(essay_id)
     parts: list[str] = []
     for part in (brief, scheme):
@@ -440,7 +440,7 @@ def mark_fit_notes(
 ) -> list[dict[str, str]]:
     """Notes about how the draft fits the brief's weight table. Never a block."""
 
-    brief = essay_textutil.module_brief_text(essay_id)
+    brief = module_brief_text(essay_id)
     prescribed = essay_assignment_gate.read_assignment(essay_id).get("format")
     if isinstance(prescribed, str) and prescribed.strip().casefold() in {
         "reflective",
@@ -516,7 +516,7 @@ def final_specialist_lookup(
     showing the same preview twice does not search twice.
     """
 
-    brief = essay_textutil.module_brief_text(essay_id)
+    brief = module_brief_text(essay_id)
     classes = specialist_source_classes(brief)
     if not classes:
         return {"attempted": False, "reason": "no-class", "note": ""}

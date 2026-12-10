@@ -31,6 +31,7 @@ from essay_writer.assignment_gate import (
     assignment_requirements,
     study_defaults_allowed,
 )
+from essay_writer.brief_checks import BRIEF_GENRE, brief_file_genre
 from essay_writer.paths import module_code
 from essay_writer.prompt_content import (
     CRAFT_BY_STAGE,
@@ -52,7 +53,6 @@ from essay_writer.prompt_content import (
 from essay_writer.prompt_loader import render_tokens, text
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK
 from essay_writer.student_turns import stage6_student_rule, stage7_student_rule
-from essay_writer.textutil import BRIEF_GENRE, brief_file_genre
 from essay_writer.writing_basics import (
     CHECKLISTS,
     STAGE_ORDER,

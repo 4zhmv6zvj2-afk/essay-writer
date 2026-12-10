@@ -20,7 +20,7 @@ from helpers import (
 )
 
 from essay_writer.brief_checks import SAFE_DEFAULT, decorative_citations, section_budgets
-from essay_writer.cite_open import open_for_citation, pdf_from_source
+from essay_writer.cite_open import citation_year, open_for_citation, pdf_from_source
 from essay_writer.copy import essay_shelf_get, essay_shelf_put
 from essay_writer.downloads import fetch_url
 from essay_writer.essay_draft import (
@@ -39,7 +39,6 @@ from essay_writer.known_paths import (
     research_file,
 )
 from essay_writer.not_in_sources import read_gathered_text
-from essay_writer.pdf_year import citation_year
 from essay_writer.programme import referencing_record
 from essay_writer.projects import (
     essay_project_archive,

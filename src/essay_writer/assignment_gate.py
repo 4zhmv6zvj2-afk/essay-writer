@@ -24,13 +24,17 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from essay_writer.diary import extract_marking_table, marking_table_bounds, marking_table_span
+from essay_writer.brief_io import module_brief_text
+from essay_writer.diary import (
+    extract_marking_table,
+    genre_from_brief_text,
+    marking_table_bounds,
+    marking_table_span,
+)
 from essay_writer.paths import essay_dir, module_code
 from essay_writer.textutil import (
     citations_excluded_from_text,
     content_words,
-    genre_from_brief_text,
-    module_brief_text,
     unmarked_labels,
     word_band_from_brief_text,
 )

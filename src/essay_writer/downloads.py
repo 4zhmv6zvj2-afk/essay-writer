@@ -14,7 +14,7 @@ download-list.docx from the PDFs already saved and names what is still missing.
 A later confirm does not fetch those same addresses again.
 
 A PDF body is stored whole on this machine. The 20MB figure is the read chop
-in essay_writer.pdf_read, not a cut that drops the tail of the file. The fetch
+in essay_writer.cite_open, not a cut that drops the tail of the file. The fetch
 itself goes through safe_url with a 25MiB cap; an over-cap body, a private
 host, or a bad redirect is an empty download, never a truncated paper.
 """
@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer import safe_url
+from essay_writer.cite_open import PART_LIMIT, chop_pdf, pdf_magic, readable_pdf
 from essay_writer.confirm import refuse
 from essay_writer.durable import replace_bytes, replace_text
 from essay_writer.known_paths import guard_write_door, research_file
@@ -81,14 +82,6 @@ def content_type_base(value: str | None) -> str:
     if not isinstance(value, str):
         return ""
     return value.split(";", 1)[0].strip().casefold()
-
-
-def pdf_magic(body: bytes) -> bool:
-    """True when the bytes are a PDF, allowing a short BOM or whitespace prefix."""
-    if not body:
-        return False
-    window = body[:1024].lstrip(b"\xef\xbb\xbf \t\r\n\x0c\x00")
-    return window.startswith(b"%PDF-")
 
 
 def _looks_like_html(body: bytes) -> bool:
@@ -989,7 +982,6 @@ def _save_pdf(
     if research_file(essay_id, str(path), save=True) is None:
         return None
     replace_bytes(path, body)
-    from essay_writer.pdf_read import PART_LIMIT, chop_pdf, readable_pdf
 
     if not readable_pdf(body) or len(body) > PART_LIMIT:
         chopped = chop_pdf(path)

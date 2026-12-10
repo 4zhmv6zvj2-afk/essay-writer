@@ -14,6 +14,7 @@ number stays in the article-number slot.
 
 from __future__ import annotations
 
+import json
 import re
 import zlib
 from collections.abc import Mapping, Sequence
@@ -21,11 +22,22 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from essay_writer.durable import replace_bytes, replace_text
 from essay_writer.known_paths import research_file
 from essay_writer.paths import workspace_root
-from essay_writer.pdf_read import GAPS_NAME, load_gaps, record_read_gaps
-from essay_writer.pdf_year import publication_year
 
+PART_LIMIT = 20_000_000
+GAPS_NAME = "pdf-read-gaps.json"
+
+_YEAR = r"1[6-9]\d{2}|20\d{2}"
+_WORD = r"[A-Z][A-Za-z'’\-]+"
+_NAME = rf"{_WORD}(?:\s+{_WORD})*"
+_NAMES = rf"{_NAME}(?:\s+(?:and|&)\s+{_NAME})*"
+_INITIALS = r"[A-Z](?:\.\s*[A-Z])*\.?"
+_PLEASE = re.compile(
+    r"please\s+cite(?:\s+this\s+article)?\s+as:\s*",
+    re.IGNORECASE,
+)
 _PLEASE_CITE = re.compile(
     r"please\s+cite(?:\s+this\s+article)?\s+as:\s*([^\n]+)",
     re.IGNORECASE,
@@ -35,6 +47,18 @@ _SURNAME_FIRST = re.compile(
     r"^([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+)+),\s+([A-Z](?:\.[A-Z])*\.?|[A-Z][A-Za-z.\-]+(?:\s+[A-Z][A-Za-z.\-]+)*)\.?$"
 )
 _BYLINE = re.compile(r"^([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+){1,6})$")
+_YEAR_BYLINE = re.compile(rf"^{_NAME}$")
+_CITE = re.compile(
+    rf"(?<![A-Za-z'’\-])(?P<who>{_NAMES})"
+    rf"(?:,\s*(?P<initials>{_INITIALS}))?"
+    rf"\s*\((?P<year>{_YEAR})[a-z]?(?P<close>\))?"
+    rf"(?P<after>\s*[A-Za-z][A-Za-z'’\-]*)?"
+)
+_PAREN_YEAR = re.compile(rf"\(({_YEAR})[a-z]?\)?")
+_AND = re.compile(r"\s+and\s+|\s*&\s*", re.IGNORECASE)
+_DOWNLOAD = re.compile(r"(?i)\b(?:downloaded|download|retrieved)\b")
+_VOLUME_YEAR = re.compile(rf"(?<!\d)\d{{1,3}}\s*\((?P<year>{_YEAR})[a-z]?\)")
+_LOWER_WORD = re.compile(r"\b[a-z][a-z'’\-]{3,}\b")
 _ARTICLE = re.compile(
     r"\barticle\s*(?:number|no\.?)\s*[:.]?\s*([A-Za-z]?\d{3,8})\b",
     re.IGNORECASE,
@@ -62,6 +86,317 @@ class OpenedPaper:
     unquoted: bool
     gaps_name: str = GAPS_NAME
     year: str | None = None
+
+
+def pdf_magic(body: bytes) -> bool:
+    """True when the bytes are a PDF, allowing a short BOM or whitespace prefix."""
+    if not body:
+        return False
+    window = body[:1024].lstrip(b"\xef\xbb\xbf \t\r\n\x0c\x00")
+    return window.startswith(b"%PDF-")
+
+
+def readable_pdf(data: bytes) -> bool:
+    """A part is readable when it is a PDF and the file ending is present."""
+    if not data or not pdf_magic(data):
+        return False
+    tail = data[-2048:]
+    return b"%%EOF" in tail
+
+
+def _concatenated(data: bytes) -> list[bytes]:
+    parts: list[bytes] = []
+    start = 0
+    while start < len(data):
+        eof = data.find(b"%%EOF", start)
+        if eof < 0:
+            remainder = data[start:]
+            if remainder.strip():
+                parts.append(remainder)
+            break
+        end = eof + len(b"%%EOF")
+        while end < len(data) and data[end : end + 1] in (b"\n", b"\r", b" "):
+            end += 1
+        chunk = data[start:end]
+        if chunk.strip():
+            parts.append(chunk)
+        start = end
+    return parts or [data]
+
+
+def _load_gaps(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    gaps = data.get("gaps") if isinstance(data, dict) else None
+    if not isinstance(gaps, list):
+        return []
+    return [item for item in gaps if isinstance(item, dict)]
+
+
+def load_gaps(folder: Path) -> list[dict[str, Any]]:
+    """Gaps already recorded beside a PDF. The citation pass reads this list."""
+    return _load_gaps(Path(folder) / GAPS_NAME)
+
+
+def record_read_gaps(folder: Path, gaps: list[dict[str, Any]]) -> Path | None:
+    """Append missing parts. The later citation pass reads this file."""
+    if not gaps:
+        return None
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / GAPS_NAME
+    payload = {
+        "bytes_leave_machine": False,
+        "gaps": _load_gaps(path) + gaps,
+    }
+    replace_text(
+        path,
+        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+        mkdir=True,
+    )
+    return path
+
+
+def chop_pdf(path: Path, *, limit: int = PART_LIMIT) -> dict[str, Any]:
+    """Split one on-disk PDF into readable parts of at most `limit` bytes.
+
+    A concatenated PDF becomes one file per readable document that fits.
+    A single document larger than the limit stays on disk as itself. The
+    span past the limit is a gap, not a broken slice. A truncated body is
+    only a gap. PDF bytes are not sent off this machine.
+    """
+    target = Path(path)
+    try:
+        data = target.read_bytes()
+    except OSError as exc:
+        gap = {
+            "source": target.name,
+            "part": 1,
+            "reason": "unreadable",
+            "detail": str(exc),
+            "bytes_on_machine": False,
+        }
+        return {
+            "ok": False,
+            "bytes_leave_machine": False,
+            "parts": [],
+            "gaps": [gap],
+            "gaps_path": None,
+        }
+    pieces = _concatenated(data)
+    parts: list[dict[str, Any]] = []
+    gaps: list[dict[str, Any]] = []
+    single_fit = (
+        len(pieces) == 1 and pieces[0] == data and len(data) <= limit and readable_pdf(data)
+    )
+    if single_fit:
+        return {
+            "ok": True,
+            "bytes_leave_machine": False,
+            "parts": [{"name": target.name, "path": str(target), "readable": True}],
+            "gaps": [],
+            "gaps_path": None,
+        }
+    folder = target.parent / f"{target.stem}-read-parts"
+    index = 0
+    for piece in pieces:
+        index += 1
+        if readable_pdf(piece) and len(piece) <= limit:
+            folder.mkdir(parents=True, exist_ok=True)
+            dest = folder / f"part-{index}.pdf"
+            replace_bytes(dest, piece)
+            parts.append({"name": dest.name, "path": str(dest), "readable": True})
+            continue
+        if readable_pdf(piece) and len(piece) > limit:
+            gaps.append(
+                {
+                    "source": target.name,
+                    "part": index,
+                    "reason": "read past 20MB is not a separate readable PDF",
+                    "bytes_on_machine": True,
+                    "offset": limit,
+                    "length": len(piece) - limit,
+                }
+            )
+            continue
+        gaps.append(
+            {
+                "source": target.name,
+                "part": index,
+                "reason": "unreadable",
+                "bytes_on_machine": target.is_file(),
+                "offset": 0,
+                "length": len(piece),
+            }
+        )
+    gaps_path = record_read_gaps(target.parent, gaps)
+    return {
+        "ok": True,
+        "bytes_leave_machine": False,
+        "parts": parts,
+        "gaps": gaps,
+        "gaps_path": None if gaps_path is None else str(gaps_path),
+    }
+
+
+def _flat(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _keys(who: str) -> set[str]:
+    keys: set[str] = set()
+    for part in _AND.split(who.strip()):
+        tokens = [token.strip(".,") for token in part.split() if token.strip(".,")]
+        if tokens:
+            keys.add(tokens[-1].casefold())
+    return keys
+
+
+def _please_body(flat: str) -> str | None:
+    """The please-cite citation, stopping before the next sentence."""
+    match = _PLEASE.search(flat)
+    if match is None:
+        return None
+    rest = flat[match.end() : match.end() + 220]
+    cut = re.search(r"(?<![A-Z])\.\s+", rest)
+    if cut:
+        rest = rest[: cut.start()]
+    return rest
+
+
+def _year_in(body: str) -> str | None:
+    """A parenthetical year. A cut-off PDF string may omit the closing paren."""
+    for match in _PAREN_YEAR.finditer(body):
+        if match.group(0).endswith(")"):
+            return match.group(1)
+        if not body[match.end() :].strip():
+            return match.group(1)
+    return None
+
+
+def _download_cite(flat: str, start: int) -> bool:
+    """True when this year sits in a download or retrieval clause."""
+    window = flat[max(0, start - 80) : start]
+    cut = max(window.rfind(". "), window.rfind("! "), window.rfind("? "))
+    if cut >= 0:
+        window = window[cut + 2 :]
+    return _DOWNLOAD.search(window) is not None
+
+
+def _header_cites(flat: str) -> list[tuple[set[str], str]]:
+    """Author+year cite lines. A lowercase word after the year is a cited work."""
+    found: list[tuple[set[str], str]] = []
+    for match in _CITE.finditer(flat):
+        after = (match.group("after") or "").strip()
+        if match.group("close") is None and after:
+            continue
+        if after and after[0].islower():
+            continue
+        if _download_cite(flat, match.start()):
+            continue
+        found.append((_keys(match.group("who")), match.group("year")))
+    return found
+
+
+def _header_volume_year(first_page: str) -> str | None:
+    """Volume (year) printed in the page title or header. A download stamp is not one."""
+    years: list[str] = []
+    lines = [line.strip() for line in first_page.splitlines() if line.strip()]
+    if not lines and first_page.strip():
+        lines = [first_page.strip()]
+    for line in lines[:8]:
+        cut = _DOWNLOAD.search(line)
+        if cut:
+            line = line[: cut.start()]
+        if not line.strip() or _LOWER_WORD.search(line):
+            continue
+        for match in _VOLUME_YEAR.finditer(line):
+            years.append(match.group("year"))
+    unique = list(dict.fromkeys(years))
+    if len(unique) == 1:
+        return unique[0]
+    return None
+
+
+def _one_year(cites: list[tuple[set[str], str]], surnames: set[str]) -> str | None:
+    if not surnames:
+        return None
+    years = list(dict.fromkeys(year for keys, year in cites if keys & surnames))
+    if len(years) == 1:
+        return years[0]
+    return None
+
+
+def _byline_keys(text: str) -> set[str]:
+    keys: set[str] = set()
+    for raw in text.splitlines():
+        line = re.sub(r"\s+", " ", raw).strip().strip(".")
+        if not line or _PLEASE.search(line):
+            continue
+        if _YEAR_BYLINE.match(line) is None:
+            continue
+        keys.add(line.split()[-1].casefold())
+    return keys
+
+
+def _please_surnames(body: str) -> set[str]:
+    match = _PLEASE_AUTHOR.match(body.strip())
+    if match is None:
+        return set()
+    return {match.group(1).casefold()}
+
+
+def publication_year(first_page: str) -> str | None:
+    """Year on this file's own cite line.
+
+    A please-cite line supplies the year when it prints one. Otherwise the
+    year is the article author's own author+year on the first page, or the
+    year printed beside the volume in the page title or header. A download
+    date, a file timestamp, and a year that belongs only to a cited work
+    are left off. No year is invented when the page prints none.
+    """
+    if not isinstance(first_page, str) or not first_page.strip():
+        return None
+    flat = _flat(first_page)
+    body = _please_body(flat)
+    if body is not None:
+        year = _year_in(body)
+        if year:
+            return year
+        return _one_year(_header_cites(flat), _please_surnames(body))
+    cites = _header_cites(flat)
+    years = list(dict.fromkeys(year for _names, year in cites))
+    if len(years) == 1:
+        return years[0]
+    if len(years) > 1:
+        return _one_year(cites, _byline_keys(first_page))
+    return _header_volume_year(first_page)
+
+
+def citation_year(path: Path, essay_id: str | None = None) -> str | None:
+    """Publication year of an opened PDF. File age is not consulted."""
+    return open_for_citation(path, essay_id).year
+
+
+def apply_citation_year(source: dict[str, object], pdf_path: Path | None) -> dict[str, object]:
+    """Keep a year only when the opened PDF's own cite line prints it.
+
+    A year taken from the file's modified time is dropped when that cite
+    line does not print a year. A cited work's year is not copied onto
+    this source. This does not invent a year the page omits.
+    """
+    updated = dict(source)
+    if pdf_path is None:
+        return updated
+    found = citation_year(pdf_path)
+    if found:
+        updated["year"] = found
+        return updated
+    updated.pop("year", None)
+    return updated
 
 
 def _unescape(raw: bytes) -> str:

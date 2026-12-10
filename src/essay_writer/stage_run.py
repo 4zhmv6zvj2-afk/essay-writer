@@ -107,7 +107,7 @@ def _continues_inherited_lock(
 
 def _stage_entry(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[str, Any]:
     """One brief-ask around a stage call. The public door and the keep re-entry share it."""
-    from essay_writer.textutil import begin_brief_ask, end_brief_ask
+    from essay_writer.brief_io import begin_brief_ask, end_brief_ask
 
     token = begin_brief_ask()
     try:

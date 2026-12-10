@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
+from essay_writer.brief_checks import word_rules_for
 from essay_writer.diary import blocked_identity_keys
 from essay_writer.known_paths import research_file
 from essay_writer.paths import (
@@ -22,7 +23,7 @@ from essay_writer.paths import (
     target_error,
 )
 from essay_writer.student_voice import say
-from essay_writer.textutil import sentences, word_rules_for
+from essay_writer.textutil import sentences
 
 
 def _gate(number: int, name: str, passed: bool, reason: str) -> dict[str, Any]:

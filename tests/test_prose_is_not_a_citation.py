@@ -18,12 +18,11 @@ import essay_writer.validate as validate
 from essay_writer.harvard import _field
 from essay_writer.harvard_ref_check import compliance_misses, sources_the_file_accounts_for
 from essay_writer.paths import work_dir
-from essay_writer.reference_line import prose_issues
+from essay_writer.reference_line import prose_issues, reference_line, reference_parts
 from essay_writer.research import essay_research_summary
 from essay_writer.review import essay_review
 from essay_writer.revise import essay_revise
 from essay_writer.specialists.reviewer import read_submit_word
-from essay_writer.textutil import reference_line, reference_parts
 from essay_writer.validate import _cited_sentences
 
 
@@ -161,10 +160,10 @@ def test_harvard_ref_check_keeps_paragraph_match_without_prose_token_scan(tmp_pa
     document.add_paragraph("The corridor stayed narrow (Lee, 2018).")
     document.add_paragraph("References")
     paragraph = document.add_paragraph()
-    for text, italic in reference_parts(smith):
+    for text, italic in reference_parts(smith, apply_opened=True):
         run = paragraph.add_run(text)
         run.italic = italic
-    assert reference_line(smith)
+    assert reference_line(smith, apply_opened=True)
     document.save(str(path))
 
     accounted = sources_the_file_accounts_for(path, [smith, lee])

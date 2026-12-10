@@ -12,6 +12,7 @@ from helpers import (
     write_upload,
 )
 
+from essay_writer.brief_checks import word_rules_for
 from essay_writer.paths import essay_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.specialists.writer import (
@@ -19,7 +20,6 @@ from essay_writer.specialists.writer import (
     body_is_justified,
     document_word_band,
 )
-from essay_writer.textutil import word_rules_for
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
 

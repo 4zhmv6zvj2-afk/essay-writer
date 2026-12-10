@@ -25,6 +25,7 @@ from essay_writer.assignment_gate import (
     percentage_weights_only,
     read_assignment,
 )
+from essay_writer.brief_io import module_brief_text
 from essay_writer.chat_rules import FO_STAGES_ROLL_FORWARD
 from essay_writer.mark_scheme_fit import mark_fit_notes
 from essay_writer.next_step import ANSWER_NEXT, CLEARED_NEXT, IGNORED_NEXT
@@ -38,7 +39,6 @@ from essay_writer.stage_llm import stage_tool_description
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_start import assignment_requirements as cursor_record
 from essay_writer.stage_state import load_pointer
-from essay_writer.textutil import module_brief_text
 from essay_writer.tools import DOORS
 
 REPO = Path(__file__).resolve().parents[1]

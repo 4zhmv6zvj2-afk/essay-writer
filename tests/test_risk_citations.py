@@ -20,11 +20,10 @@ from essay_writer.citation_limits import (
     same_idea,
     withhold_body_cites,
 )
-from essay_writer.cite_open import page_span_printed
+from essay_writer.cite_open import citation_year, page_span_printed, publication_year
 from essay_writer.downloads import classify_download, links_card
 from essay_writer.gates import _gathered_texts, unquoted_exact
 from essay_writer.not_in_sources import check_claims
-from essay_writer.pdf_year import citation_year, publication_year
 from essay_writer.resolvers import doi_org_lookup
 
 

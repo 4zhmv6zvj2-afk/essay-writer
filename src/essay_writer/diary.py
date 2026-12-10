@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from essay_writer import textutil as essay_textutil
+from essay_writer import brief_io as essay_brief_io
 from essay_writer.durable import replace_text
 from essay_writer.paths import essay_dir, module_code, sequence_number
 from essay_writer.textutil import section_word_band, unmarked_labels, word_band_from_brief_text
@@ -29,6 +29,7 @@ _SECTION_ONLY = re.compile(
     r"(?i)\b(?:reflective section|reflection section|section (?:on|of) reflection)\b"
 )
 _GENRE_LINE = re.compile(r"(?im)^\s*genre\s*:\s*(essay|report)\b")
+_BRIEF_GENRE_LINE = re.compile(r"(?im)^\s*genre\s*:\s*([a-z][a-z0-9_-]{0,40})\b")
 _TITLE_OTHER = re.compile(r"(?im)^(?:assignment(?:\s+title)?(?:\s+\d+)?|title)\s*:\s*([^\n]+)$")
 
 _MODULE_CODE = re.compile(r"(?i)\bmodule\s+code\b\s*[:\-]?\s*([A-Z]{2,6}\d{3,4}[A-Z]{2,8})\b")
@@ -307,6 +308,23 @@ def _title_is_diary(labels: str) -> bool:
     return _TITLE_DIARY.search(labels) is not None
 
 
+def genre_from_brief_text(text: str) -> str | None:
+    """Genre the brief names. Nothing is guessed from the module code.
+
+    A reflective diary of entries is chosen before a missing essay or report
+    label is treated as no format. An explicit essay or report line still wins
+    when the assignment is that kind of writing.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return None
+    if diary_signals(text):
+        return "diary"
+    match = _BRIEF_GENRE_LINE.search(unmarked_labels(text))
+    if match is None:
+        return None
+    return match.group(1).casefold()
+
+
 def _title_is_other(labels: str) -> bool:
     match = _TITLE_OTHER.search(labels)
     if match is None:
@@ -441,7 +459,7 @@ def marking_table_span(brief: str) -> str:
 def extract_marking_table(essay_id: str) -> str:
     """Copy a brief-only mark table to marking-table.md. Return that copy."""
 
-    span = marking_table_span(essay_textutil.module_brief_text(essay_id))
+    span = marking_table_span(essay_brief_io.module_brief_text(essay_id))
     if not span:
         return ""
     folder = essay_dir(module_code(essay_id))
@@ -707,7 +725,7 @@ def section_plan_for(essay_id: str) -> dict[str, Any]:
     else:
         count = len(names)
     plan = section_word_plan(
-        essay_textutil.module_brief_text(essay_id), names=names, part_count=count
+        essay_brief_io.module_brief_text(essay_id), names=names, part_count=count
     )
     plan["unnamed_note"] = record.get("unnamed_note")
     plan["named_by_brief"] = record.get("named_by_brief") is True
@@ -1309,7 +1327,7 @@ def cover_field_rows(
     from essay_writer.assignment_gate import assignment_requirements, read_assignment
     from essay_writer.programme import PROGRAMME
 
-    brief = essay_textutil.module_brief_text(essay_id)
+    brief = essay_brief_io.module_brief_text(essay_id)
     seen = assignment_requirements(essay_id)
     stored = seen.get("title_page")
     spec = stored if isinstance(stored, dict) and stored.get("fields") else title_page_spec(brief)
@@ -1430,7 +1448,7 @@ def cover_lines_from_field_rows(
     seen = assignment_requirements(essay_id)
     stored = seen.get("title_page")
 
-    brief = essay_textutil.module_brief_text(essay_id)
+    brief = essay_brief_io.module_brief_text(essay_id)
     spec = stored if isinstance(stored, dict) and stored.get("fields") else title_page_spec(brief)
     lines = [print_cover_row(row) for row in rows]
     lines = [line for line in lines if line]
@@ -1454,7 +1472,7 @@ def ensure_house_cover_lines(
     lock = record.get("lock")
     if lock not in {None, "thesis", "purpose_and_scope"}:
         return lines
-    brief = essay_textutil.module_brief_text(essay_id)
+    brief = essay_brief_io.module_brief_text(essay_id)
     if sequence_number(essay_id) is not None:
         code = essay_id
     else:
@@ -1532,7 +1550,7 @@ def layout_for(essay_id: str) -> dict[str, Any]:
     stored = read_assignment(essay_id).get("page_layout")
     if isinstance(stored, dict):
         return dict(stored)
-    return layout_spec(essay_textutil.module_brief_text(essay_id))
+    return layout_spec(essay_brief_io.module_brief_text(essay_id))
 
 
 def title_page_cover_lines(
@@ -1582,7 +1600,7 @@ def missing_cover_fields(
     spec = record.get("title_page")
     if not isinstance(spec, dict):
         return []
-    brief = essay_textutil.module_brief_text(essay_id)
+    brief = essay_brief_io.module_brief_text(essay_id)
     missing: list[str] = []
     number = _present_text(pack.get("registration_number")) or _present_text(
         pack.get("student_number")

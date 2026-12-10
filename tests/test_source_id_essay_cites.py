@@ -271,8 +271,8 @@ def test_a_shared_short_form_stays_two_works(tmp_path):
     inner = shared[1:-1]
     assert match_token(seq, inner) is None
     assert len(reference_entries_for_token(seq, inner)) == 2
+    from essay_writer.reference_line import reference_parts
     from essay_writer.saved_sources import full_reference
-    from essay_writer.textutil import reference_parts
 
     lines = [full_reference(first), full_reference(second)]
     path = tmp_path / "shared.docx"
@@ -281,7 +281,7 @@ def test_a_shared_short_form_stays_two_works(tmp_path):
     document.add_paragraph("References")
     for source in (first, second):
         paragraph = document.add_paragraph()
-        for piece, italic in reference_parts(source):
+        for piece, italic in reference_parts(source, apply_opened=True):
             run = paragraph.add_run(piece)
             run.italic = italic
     document.save(str(path))

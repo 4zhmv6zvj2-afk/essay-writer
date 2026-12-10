@@ -28,14 +28,19 @@ from essay_writer.cite_open import apply_opened_citation
 from essay_writer.late_chain import write_stage10
 from essay_writer.not_in_sources import gather_source
 from essay_writer.paths import essay_dir, module_code, work_dir
+from essay_writer.reference_line import reference_line as _reference_line
 from essay_writer.research import essay_research_summary
 from essay_writer.resolvers import crossref_lookup
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
-from essay_writer.textutil import reference_line
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word, write_docx
+
+
+def reference_line(source: dict) -> str:
+    return _reference_line(source, apply_opened=True)
+
 
 JOURNAL = "Journal of Practice"
 SAVED_LINE = (

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from essay_writer.brief_checks import check_genre, genre_for, word_rules_for
 from essay_writer.confirm import (
     PREVIEW,
     SAVE,
@@ -27,16 +28,13 @@ from essay_writer.not_in_sources import gather_sources, load_text_for
 from essay_writer.paths import module_code, sequence_write_error
 from essay_writer.paths import work_dir as _work_dir
 from essay_writer.programme import STYLE_ID
+from essay_writer.reference_line import reference_line
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import speak
 from essay_writer.textutil import (
-    check_genre,
     complete_citation_sources,
     figure_source_line,
-    genre_for,
-    reference_line,
     without_surname_stub_lists,
-    word_rules_for,
 )
 
 TOOL = "essay_draft_validate"
@@ -367,7 +365,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
     if pack.get("voice") == "third-person":
         notes.extend(_voice_notes(clean_sections))
     files = {source["locator"]: source["sha256"] for source in sources}
-    references = [reference_line(source) for source in sources]
+    references = [reference_line(source, apply_opened=True) for source in sources]
     return {
         "passed": not blockers,
         "blockers": blockers,

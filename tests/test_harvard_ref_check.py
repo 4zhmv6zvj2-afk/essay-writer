@@ -28,13 +28,27 @@ from essay_writer.harvard_ref_check import (
 )
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
+from essay_writer.reference_line import (
+    reference_line as _reference_line,
+)
+from essay_writer.reference_line import (
+    reference_parts as _reference_parts,
+)
 from essay_writer.review import PERSON_BLOCK, eqr_verdict, essay_review, writer_clears_left
 from essay_writer.shells import front_office
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
-from essay_writer.textutil import reference_line, reference_parts
 from essay_writer.word import word_manifest, write_docx
+
+
+def reference_line(source: dict) -> str:
+    return _reference_line(source, apply_opened=True)
+
+
+def reference_parts(source: dict) -> list[tuple[str, bool]]:
+    return _reference_parts(source, apply_opened=True)
+
 
 MODULE = "RPT5001AA"
 NUMBER = "445566"

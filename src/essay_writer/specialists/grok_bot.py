@@ -374,7 +374,7 @@ def read_basics_opening(essay_id: str) -> BasicsOpening:
     One draft ask loads the assignment once. A later call in that ask reuses
     the opening. A call outside an ask loads once for itself.
     """
-    from essay_writer.textutil import (
+    from essay_writer.brief_io import (
         begin_brief_ask,
         brief_ask_active,
         end_brief_ask,

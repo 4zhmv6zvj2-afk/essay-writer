@@ -9,6 +9,13 @@ from pathlib import Path
 from docx import Document
 from helpers import ESSAY, confirm_download_words, open_sequence, picked
 
+from essay_writer.cite_open import (
+    PART_LIMIT,
+    apply_citation_year,
+    chop_pdf,
+    citation_year,
+    readable_pdf,
+)
 from essay_writer.downloads import run_downloads
 from essay_writer.essay_draft import (
     open_critical_markdown,
@@ -17,8 +24,6 @@ from essay_writer.essay_draft import (
     ship_4b,
 )
 from essay_writer.first_run import copy_deliverable_to_mac
-from essay_writer.pdf_read import PART_LIMIT, chop_pdf, readable_pdf
-from essay_writer.pdf_year import apply_citation_year, citation_year
 from essay_writer.quarantine import clear_mac_quarantine
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.stage_llm import HOUSE_MODEL, stage_settings
@@ -73,7 +78,7 @@ def test_overlays_name_the_download_locks():
     assert "does not name a model" in overlay_4b
     assert "markdown file on disk" in overlay_4b
     assert "page title or header" in INSTRUCTIONS
-    year_source = (REPO / "src" / "essay_writer" / "pdf_year.py").read_text(encoding="utf-8")
+    year_source = (REPO / "src" / "essay_writer" / "cite_open.py").read_text(encoding="utf-8")
     assert "st_mtime" not in year_source
     stage_llm = (REPO / "src" / "essay_writer" / "stage_llm.py").read_text(encoding="utf-8")
     assert 'HOUSE_MODEL = "grok-4.7"' in stage_llm

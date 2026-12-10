@@ -38,6 +38,7 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `assignment_handoff.py`
 - `brief_checks.py`
 - `brief_contract.py`
+- `brief_io.py`
 - `build_status.py`
 - `chat_rules.py`
 - `citation_limits.py`
@@ -88,8 +89,6 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `pack_backup.py`
 - `papers_to_download.py`
 - `paths.py`
-- `pdf_read.py`
-- `pdf_year.py`
 - `programme.py`
 - `projects.py`
 - `prompt_content.py`
