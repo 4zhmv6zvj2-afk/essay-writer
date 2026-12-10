@@ -102,7 +102,7 @@ def test_full_multiselect_flow_saves_secrets_and_hides_keys(
     expected_paid: str,
 ) -> None:
     oa_val = "oa-secret-alpha-123"
-    email_val = "student@university.edu"
+    email_val = "student@example.org"
     con_val = "con-secret-beta-456"
 
     runner = _ScriptedRunner(
@@ -166,7 +166,7 @@ def test_comma_separated_picker_output_parses_selected_items(isolated_home: Path
         [
             "OpenAlex API key (free), Unpaywall email (free PDFs)\n",
             "oa-comma-key\n",
-            "comma@example.edu\n",
+            "comma@example.com\n",
         ]
     )
 
@@ -184,7 +184,7 @@ def test_comma_separated_picker_output_parses_selected_items(isolated_home: Path
     stored = json.loads((isolated_home / ".essay-writer" / "setup.secrets.json").read_text())
     assert stored == {
         "OPENALEX_API_KEY": "oa-comma-key",
-        "ESSAY_WRITER_UNPAYWALL_EMAIL": "comma@example.edu",
+        "ESSAY_WRITER_UNPAYWALL_EMAIL": "comma@example.com",
     }
 
 
@@ -194,7 +194,7 @@ def test_single_item_only_skips_picker(isolated_home: Path) -> None:
     assert len(runner_oa.calls) == 1
     assert res_oa["saved"] == ["openalex"]
 
-    runner_uw = _ScriptedRunner(["reader@uni.ac.uk\n"])
+    runner_uw = _ScriptedRunner(["reader@example.net\n"])
     res_uw = set_keys_via_mac_dialog(only="unpaywall", runner=runner_uw, platform="darwin")
     assert len(runner_uw.calls) == 1
     assert res_uw["saved"] == ["unpaywall"]
@@ -221,7 +221,7 @@ def test_preserves_mac_dir_and_existing_secrets(isolated_home: Path) -> None:
     )
     secret_file.chmod(0o600)
 
-    runner = _ScriptedRunner(["fresh@uni.edu\n"])
+    runner = _ScriptedRunner(["fresh@example.org\n"])
     result = set_keys_via_mac_dialog(only="unpaywall", runner=runner, platform="darwin")
 
     assert result["ok"] is True
@@ -232,7 +232,7 @@ def test_preserves_mac_dir_and_existing_secrets(isolated_home: Path) -> None:
     assert stored == {
         "ESSAY_WRITER_MAC_DIR": "/Users/student/Documents/Essay Bot",
         "OPENALEX_API_KEY": "existing-oa-key",
-        "ESSAY_WRITER_UNPAYWALL_EMAIL": "fresh@uni.edu",
+        "ESSAY_WRITER_UNPAYWALL_EMAIL": "fresh@example.org",
     }
 
 
@@ -298,7 +298,7 @@ def test_mirrors_beside_app_and_syncs_setup_json_booleans(
         [
             "OpenAlex API key (free)\nUnpaywall email (free PDFs)\n",
             "oa-mirror-key\n",
-            "mirror@uni.edu\n",
+            "mirror@example.test\n",
         ]
     )
     result = set_keys_via_mac_dialog(runner=runner, platform="darwin")
@@ -397,12 +397,12 @@ def test_cancel_on_consensus_plan_refuses_to_store_key_without_plan(
     "bad_email",
     [
         "not-an-email",
-        "bad email@uni.edu",
-        "bad@uni.edu\tmore",
-        "bad@uni.edu\x07",
-        "@uni.edu",
+        "bad email@example.invalid",
+        "bad@example.invalid\tmore",
+        "bad@example.invalid\x07",
+        "@example.invalid",
         "student@",
-        "a@b@c.edu",
+        "a@b@example.invalid",
     ],
 )
 def test_invalid_unpaywall_email_fails_closed_without_echo(
@@ -442,7 +442,7 @@ def test_headless_and_subprocess_failures_fail_closed_without_leaking_stdout(
 
 def test_applescripts_are_static_standardadditions_without_jargon(isolated_home: Path) -> None:
     oa_val = "oa-never-interpolated-xyz"
-    email_val = "never-interpolated@uni.edu"
+    email_val = "never-interpolated@example.org"
     con_val = "con-never-interpolated-xyz"
     runner = _ScriptedRunner(
         [
