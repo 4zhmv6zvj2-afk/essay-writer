@@ -28,11 +28,10 @@ from essay_writer.projects import essay_sequence_new
 from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.specialists.grok_bot import basics_pass_lines
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import _commit_pointer as hold_commit
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 from essay_writer.word import write_docx
@@ -396,8 +395,4 @@ def test_build_covered_both_shells_share_the_write_and_the_log(workspace, monkey
     assert "note_call" in inspect.getsource(front_office_call)
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     grok = stage_launch("10")
-    assert (
-        stage_host_launch("10")["settings"]["rules"]
-        == grok["settings"]["rules"]
-        == stage_settings("10")["rules"]
-    )
+    assert grok["settings"]["rules"] == stage_settings("10")["rules"]

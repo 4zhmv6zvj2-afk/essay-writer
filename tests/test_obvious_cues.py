@@ -33,10 +33,8 @@ from essay_writer.paths import essay_dir
 from essay_writer.specialists import grok_bot
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.specialists.writer import document_word_band
-from essay_writer.stage_command import assignment_requirements as build_record
 from essay_writer.stage_llm import brief_genre, stage_title
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import assignment_requirements as cursor_record
 from essay_writer.textutil import word_band_from_brief_text
 
 EVALUATE = (
@@ -449,8 +447,7 @@ def test_essay_cues_b4_one_reader_serves_every_seat(case_id, workspace):
     assert case_id == "essay-cues-b4"
     seq = _plant("CUE9001AA", WALK)
     shared = assignment_requirements(seq)
-    assert shared == build_record(seq)
-    assert shared == cursor_record(seq)
+    assert shared == assignment_requirements(seq)
     assert shared["format"] == "report"
     assert shared["question"] == EVALUATE
 

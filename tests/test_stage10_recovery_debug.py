@@ -485,7 +485,7 @@ def test_repeat_stage10_reuses_the_same_pack(tmp_path):
 
 def test_build_covered_shared_word_product_log_doors():
     """Launch assemblers do not redefine the shared Word product log doors."""
-    from essay_writer.stage_command import stage_launch
+    from essay_writer.stage_launch import stage_launch
 
     assert "log_word_manifest(" in inspect.getsource(word_manifest)
     assert "log_word_docx_written(" in inspect.getsource(write_docx)

@@ -298,12 +298,12 @@ def test_build_covered_cursor_and_grok_build_share_word_manifest():
     """Grok Bot and Grok Build mount the same Word door. Neither launch writes its own."""
     from essay_writer.server import HANDLERS
     from essay_writer.shells import front_office
-    from essay_writer.stage_command import stage_launch
-    from essay_writer.stage_start import stage_host_launch
+    from essay_writer.stage_launch import stage_launch
+    from essay_writer.stage_llm import stage_settings
 
     shared = front_office()["handlers"]
     assert shared is HANDLERS
     assert shared["essay_draft_render_word"] is essay_pack_render_word
     assert front_office()["entry"]["command"] == "essay-writer"
     assert HANDLERS["essay_draft_render_word"] is essay_pack_render_word
-    assert stage_launch("10")["settings"]["rules"] == stage_host_launch("10")["settings"]["rules"]
+    assert stage_launch("10")["settings"]["rules"] == stage_settings("10")["rules"]

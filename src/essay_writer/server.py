@@ -345,7 +345,7 @@ def main(argv: list[str] | None = None) -> None:
     if args[:1] == ["--stage-launch"]:
         if len(args) != 2:
             raise SystemExit("usage: essay-writer --stage-launch STAGE")
-        from essay_writer.stage_command import stage_launch
+        from essay_writer.stage_launch import stage_launch
 
         try:
             payload = stage_launch(args[1])
@@ -357,9 +357,9 @@ def main(argv: list[str] | None = None) -> None:
     if args[:1] == ["--read-photo"]:
         if len(args) != 2:
             raise SystemExit("usage: essay-writer --read-photo PATH")
-        from essay_writer.stage_command import photo_vision
+        from essay_writer.vision import prepare_photo
 
-        payload = photo_vision(Path(args[1]))
+        payload = prepare_photo(Path(args[1]))
         json.dump(payload, sys.stdout, indent=2)
         sys.stdout.write("\n")
         if payload.get("ok") is not True:

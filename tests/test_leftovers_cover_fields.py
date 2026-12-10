@@ -25,10 +25,8 @@ from essay_writer.brief_checks import (
 from essay_writer.diary import section_plan_for, title_page_spec
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.specialists.grok_bot import basics_pass_lines
-from essay_writer.stage_command import assignment_requirements as build_requirements
 from essay_writer.stage_llm import brief_genre
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import assignment_requirements as cursor_requirements
 from essay_writer.word import essay_pack_render_word
 
 ESSAY_BRIEF = (
@@ -204,6 +202,5 @@ def test_ac5_build_covered_shared_requirement_record(workspace):
     _brief("ESS9003HK", ESSAY_BRIEF)
     seq = open_sequence("ESS9003HK")
     shared = assignment_requirements(seq)
-    assert shared == build_requirements(seq)
-    assert shared == cursor_requirements(seq)
+    assert shared == assignment_requirements(seq)
     assert title_page_spec(ESSAY_BRIEF)["labels"] == ["Student address"]

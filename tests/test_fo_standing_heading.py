@@ -132,12 +132,9 @@ def test_ac4_build_covered_shared_fo_heading_path(workspace):
     shells = (REPO / "src" / "essay_writer" / "shells.py").read_text(encoding="utf-8")
     assert "def mount_handler" in shells
     assert "return front_office_call(tool, arguments)" in shells
-    build = (REPO / "src" / "essay_writer" / "stage_command.py").read_text(encoding="utf-8")
-    cursor = (REPO / "src" / "essay_writer" / "stage_start.py").read_text(encoding="utf-8")
-    assert "def attach_standing_heading" not in build
-    assert "def attach_standing_heading" not in cursor
-    assert "standing_heading_label" not in build
-    assert "standing_heading_label" not in cursor
+    launch_src = (REPO / "src" / "essay_writer" / "stage_launch.py").read_text(encoding="utf-8")
+    assert "def attach_standing_heading" not in launch_src
+    assert "standing_heading_label" not in launch_src
     bot = (REPO / "docs" / "templates" / "bot.md").read_text(encoding="utf-8")
     assert STANDING_HEADING in bot
     assert STANDING_HEADING in INSTRUCTIONS

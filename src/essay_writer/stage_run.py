@@ -745,7 +745,7 @@ def _attach_stage_reports(
         gaps = assignment_silence_gaps(essay_id)
         if gaps:
             body["assignment_gaps"] = gaps
-    from essay_writer.stage_start import stage_host_launch
+    from essay_writer.stage_launch import stage_launch
 
     if stage in {"critical-review", "5", "6", "7", "8", "9"}:
         from essay_writer.saved_sources import writer_sources_lines
@@ -753,7 +753,7 @@ def _attach_stage_reports(
         saved_sources = writer_sources_lines(essay_id)
         if saved_sources:
             body["saved_sources"] = saved_sources
-    body["mid_office_launch"] = stage_host_launch(stage, essay_id=essay_id)
+    body["mid_office_launch"] = stage_launch(stage, essay_id=essay_id)
 
 
 def _attach_stage_databases(args: StageArgs, body: dict[str, Any]) -> None:
@@ -1637,7 +1637,7 @@ def _attach_mid_run(body: dict[str, Any], essay_id: str, stage: str) -> None:
     if stage not in _MID_RUN_STAGES:
         return
     from essay_writer.new_version import four_b_action
-    from essay_writer.stage_start import start_4a_research, start_stage_mid
+    from essay_writer.stage_launch import start_stage_mid
 
     if stage == "critical-review":
         action = four_b_action(essay_id)
@@ -1646,10 +1646,7 @@ def _attach_mid_run(body: dict[str, Any], essay_id: str, stage: str) -> None:
             return
         if action == "research":
             body["roll_forward_4b"] = "research"
-    if stage == "annotated-bibliography":
-        started = start_4a_research(essay_id, launch=body.get("mid_office_launch"))
-    else:
-        started = start_stage_mid(essay_id, stage, launch=body.get("mid_office_launch"))
+    started = start_stage_mid(essay_id, stage, launch=body.get("mid_office_launch"))
     if stage == "annotated-bibliography":
         host = body.get("mid_office_launch")
         if isinstance(host, dict):

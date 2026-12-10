@@ -16,7 +16,6 @@ from essay_writer.paths import uploads_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.server import intake_with_image
 from essay_writer.server import main as server_main
-from essay_writer.stage_command import photo_vision
 from essay_writer.vision import PHOTO_PROMPT, SOURCE, prepare_photo
 
 WORDS = (
@@ -183,11 +182,9 @@ def test_a_changed_reading_cannot_reuse_the_draft(workspace):
 
 
 def test_build_photo_vision_is_the_shared_helper(tmp_path, capsys):
-    assert photo_vision is prepare_photo
     photo = tmp_path / "brief.jpg"
     photo.write_bytes(_jpeg())
-    payload = photo_vision(photo)
-    assert payload == prepare_photo(photo)
+    payload = prepare_photo(photo)
     assert payload["ok"] is True
     assert payload["source"] == SOURCE
     assert payload["media_type"] == "image/jpeg"

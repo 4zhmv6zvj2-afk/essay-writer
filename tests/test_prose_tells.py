@@ -9,9 +9,8 @@ detector chase, and edit_recheck still guards names, numbers, and cites.
 from pathlib import Path
 
 from essay_writer.prompt_loader import sections as prompt_sections
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_start import stage_host_launch
 
 _CRAFT = prompt_sections("craft/voice.md")
 DASH = _CRAFT["dash_connectors"]
@@ -78,11 +77,9 @@ def test_ac3_one_source_and_both_launchers():
     for stage in SHARED:
         shared = stage_settings(stage)
         build = stage_launch(stage)
-        cursor = stage_host_launch(stage)
         assert build["settings"]["rules"] == shared["rules"]
-        assert cursor["settings"]["rules"] == shared["rules"]
         assert DASH in _rules(build["command"])
-        assert RUNUP in cursor["settings"]["rules"]
+        assert RUNUP in shared["rules"]
         assert FORMAT in shared["rules"]
     for stage in CLAIM:
         assert MODEL_GAP in stage_settings(stage)["rules"]

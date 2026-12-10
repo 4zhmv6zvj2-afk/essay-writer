@@ -27,10 +27,9 @@ from essay_writer.reference_line import reference_line as _reference_line
 from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office
 from essay_writer.specialists.grok_bot import basics_pass_lines
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 from essay_writer.textutil import count_words
@@ -619,8 +618,4 @@ def test_build_covered_both_shells_share_the_last_step_write(monkeypatch):
     assert front_office()["entry"]["command"] == "essay-writer"
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     build = stage_launch("10")
-    assert (
-        stage_host_launch("10")["settings"]["rules"]
-        == build["settings"]["rules"]
-        == stage_settings("10")["rules"]
-    )
+    assert build["settings"]["rules"] == stage_settings("10")["rules"]

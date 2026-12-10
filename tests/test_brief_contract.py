@@ -201,7 +201,7 @@ def test_ac_nt1_brief_record_stages_and_unnamed(workspace, monkeypatch):
     A third type with no mapping fails closed. A thin mapping fails closed.
     A complete mapping fills the record and is not an essay thesis.
     """
-    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _quiet_spawn)
+    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _quiet_spawn)
 
     _write_brief("UNM9001HK", UNNAMED)
     unnamed = _open("UNM9001HK")
@@ -322,7 +322,7 @@ def test_ac_nt1_brief_record_stages_and_unnamed(workspace, monkeypatch):
 
 def test_ac_nt2_named_entries_shapes(workspace, monkeypatch):
     """Colon, bullets, and numbered lists. Entry N is refused."""
-    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _quiet_spawn)
+    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _quiet_spawn)
     assert CONTRACT_STAGES == frozenset({"2", "3", "5"})
 
     assert named_entries(COLON) == [
@@ -433,7 +433,7 @@ def test_ac_nt2_named_entries_shapes(workspace, monkeypatch):
 
 def test_ac_nt4_title_page_identity(workspace, monkeypatch):
     """Missing registration is refused. One cover for 6, 7, and final."""
-    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _quiet_spawn)
+    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _quiet_spawn)
     assert "102938" not in (REPO / "src" / "essay_writer" / "brief_contract.py").read_text(
         encoding="utf-8"
     )

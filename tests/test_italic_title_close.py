@@ -36,7 +36,7 @@ from essay_writer.papers_to_download import (
     work_is_relevant,
 )
 from essay_writer.paths import essay_dir, work_dir
-from essay_writer.review import REVIEW_PROMPT, essay_review
+from essay_writer.review import REVIEW_PROMPT, essay_review, opened_word_gate
 from essay_writer.saved_sources import (
     list_written,
     load_citation_list,
@@ -44,13 +44,10 @@ from essay_writer.saved_sources import (
     reference_entries_for_token,
     short_in_text,
 )
-from essay_writer.stage_command import opened_word_gate as build_opened_word_gate
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_notes import render_tracking
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import opened_word_gate as cursor_opened_word_gate
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import _note_path, load_pointer
 from essay_writer.state import load_state
 from essay_writer.textutil import count_words
@@ -824,14 +821,9 @@ def test_each_review_gate_allows_a_second_review(workspace):
 def test_public_wording_covers_cursor_and_build(workspace):
     """AC-public-1: Public wording. Grok Bot and Grok Build share the review gates and the last step."""
     for stage in ("6", "9", "10", "eqr"):
-        assert (
-            stage_host_launch(stage)["settings"]["rules"]
-            == stage_launch(stage)["settings"]["rules"]
-        )
-        assert stage_host_launch(stage)["settings"] == stage_settings(stage)
-    assert build_opened_word_gate is not cursor_opened_word_gate
+        assert stage_launch(stage)["settings"] == stage_settings(stage)
     shared = open_sequence(MODULE)
-    assert build_opened_word_gate(shared, LOOK) == cursor_opened_word_gate(shared, LOOK)
+    assert opened_word_gate(shared, LOOK) is None
     assert "A first refusal does not end the job" in REVIEW_PROMPT
     assert "invent-forbid" not in (REVIEW_PROMPT).casefold()
     assert _leaked(REVIEW_PROMPT) == []

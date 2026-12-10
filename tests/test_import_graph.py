@@ -52,7 +52,6 @@ CYCLE_BREAKERS: frozenset[tuple[str, str]] = frozenset(
         ("specialists.grok_bot", "chat_rules"),
         ("specialists.grok_bot", "server"),
         ("specialists.grok_bot", "stage_llm"),
-        ("stage_command", "first_run"),
         ("state", "stage_state"),
         ("tools", "server"),
     }
@@ -84,7 +83,6 @@ MUTUAL_PAIRS: frozenset[tuple[str, str]] = frozenset(
         ("server", "shells"),
         ("server", "tools"),
         ("specialists.grok_bot", "stage_llm"),
-        ("stage_command", "stage_start"),
     }
 )
 

@@ -102,10 +102,16 @@ def grokbuild_version(binary: str) -> str | None:
     return text.splitlines()[0] if text else None
 
 
+def unified_grok_2(version_line: str | None) -> bool:
+    """True when the version line is the unified 2.x build."""
+    if not version_line:
+        return False
+    text = " ".join(version_line.split()).casefold()
+    return "grok 2." in text and "[unified]" in text
+
+
 def _file_work_report(where: str) -> dict[str, object]:
     """Version check for Grok Build. This door never installs it."""
-    from essay_writer.stage_start import unified_grok_2
-
     binary = grokbuild_binary()
     version = grokbuild_version(binary) if binary else None
     return {

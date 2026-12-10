@@ -49,9 +49,8 @@ from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, writer_handlers
 from essay_writer.sources import stable_source_id
 from essay_writer.specialists.writer import finish_first_draft
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_notes import render_tracking
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import _note_path, load_pointer
 from essay_writer.word_references import token_is_covered
 
@@ -566,7 +565,6 @@ def test_both_shells_share_the_source_id_and_the_essay_count():
     """AC-shell-1: Grok Bot and Grok Build use the same close and the same essay count."""
     assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
     assert writer_handlers()["essay_stage"] is HANDLERS["essay_stage"]
-    assert stage_launch("5")["settings"]["rules"] == stage_host_launch("5")["settings"]["rules"]
-    assert stage_launch("10")["settings"]["rules"] == stage_host_launch("10")["settings"]["rules"]
-    assert stage_launch("5")["settings"]["model"] == stage_host_launch("5")["settings"]["model"]
+    assert stage_launch("5")["settings"]["model"] == "grok-4.7"
+    assert "rules" in stage_launch("10")["settings"]
     assert finish_first_draft("MOD1004AA-1", "A short marker draft [@S1].")["ready"] is True

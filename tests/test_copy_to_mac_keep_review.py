@@ -11,7 +11,7 @@ import pytest
 from docx import Document
 from helpers import mac_handoff_sequence_dir, open_sequence, plant_gathered_source
 
-from essay_writer import stage_command, stage_start
+from essay_writer import first_run_mac, stage_launch
 from essay_writer.essay_draft import bibliography_sources, deliver_critical_reviews, ship_4b
 from essay_writer.first_run import main as first_run_main
 from essay_writer.reference_line import reference_line
@@ -50,7 +50,7 @@ def _refuse_writers(monkeypatch) -> None:
     def boom(*_args, **_kwargs):
         raise AssertionError("sequence copy must not write stage files")
 
-    monkeypatch.setattr(stage_command, "write_stage_deliverables", boom)
+    monkeypatch.setattr(first_run_mac, "write_stage_deliverables", boom)
     monkeypatch.setattr("essay_writer.essay_draft.deliver_saved_sources", boom)
     monkeypatch.setattr("essay_writer.essay_draft.ship_4b", boom)
     monkeypatch.setattr("essay_writer.essay_draft.ship_4a", boom)
@@ -166,12 +166,12 @@ def test_ac4_build_covered_copy_only_handoff_and_keep_existing_ship_4b(
     assert ship_calls == [(seq, expected_sources, None)]
     monkeypatch.setattr("essay_writer.essay_draft.ship_4b", ship_4b)
 
-    cursor_src = Path(stage_start.__file__).read_text(encoding="utf-8")
-    build_src = Path(stage_command.__file__).read_text(encoding="utf-8")
-    assert "def ship_4b" not in cursor_src
-    assert "def ship_4b" not in build_src
-    assert "def build_deliverable_handoff" not in cursor_src
-    assert build_src.count("def build_deliverable_handoff") == 1
+    launch_src = Path(stage_launch.__file__).read_text(encoding="utf-8")
+    mac_src = Path(first_run_mac.__file__).read_text(encoding="utf-8")
+    assert "def ship_4b" not in launch_src
+    assert "def ship_4b" not in mac_src
+    assert "def build_deliverable_handoff" not in launch_src
+    assert mac_src.count("def build_deliverable_handoff") == 1
 
     assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
     assert front_office()["handlers"]["essay_research_full"] is HANDLERS["essay_research_full"]

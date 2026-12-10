@@ -27,10 +27,9 @@ from essay_writer.reference_line import reference_line as _reference_line
 from essay_writer.revise import essay_revise
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, front_office_call
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.word import word_manifest
 from essay_writer.writing_basics import STAGE_ORDER
@@ -360,18 +359,9 @@ def test_excerpt_supports_a_sentence_that_does_not_repeat_it():
 def test_ac5_build_covered_cursor_and_grok_build(workspace):
     """AC5. The stage row is shared, and fast stays off."""
     for stage in ("5", "6", "7", "8"):
-        cursor = stage_host_launch(stage)
         build = stage_launch(stage)
-        assert cursor["settings"] is build["settings"] or (
-            cursor["settings"]["model"] == build["settings"]["model"]
-            and cursor["settings"]["fast"] == build["settings"]["fast"]
-            and cursor["settings"]["reasoning"] == build["settings"]["reasoning"]
-        )
-        assert cursor["settings"]["model"] == "grok-4.7"
         assert build["settings"]["model"] == "grok-4.7"
-        assert cursor["settings"]["fast"] is False
         assert build["settings"]["fast"] is False
-        model = cursor["command"][cursor["command"].index("--model") + 1]
+        model = build["command"][build["command"].index("--model") + 1]
         assert model == "grok-4.7"
         assert "fast" not in model.casefold()
-        assert cursor["command"] == build["command"]

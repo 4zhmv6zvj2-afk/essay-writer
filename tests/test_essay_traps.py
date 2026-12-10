@@ -35,14 +35,13 @@ from essay_writer.specialists.grok_bot import (
     stage7_lead,
 )
 from essay_writer.stage7 import _QUESTIONS, answers_mean_no_change
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import (
     advances_without_confirm,
     stage_title,
     stage_uses_confirm_card,
 )
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 from essay_writer.student_turns import _LIMIT as REDIRECT_LIMIT
@@ -433,8 +432,7 @@ def test_stage7_says_all_fine_and_that_answer_does_not_save(case_id, workspace):
     assert opened["card"]["kind"] == "confirm"
     assert load_pointer(seq)["current"] == "7"
     assert "7" not in load_pointer(seq)["saved"]
-    for launch in (stage_launch("7"), stage_host_launch("7")):
-        assert ALL_FINE in launch["settings"]["rules"]
+    assert ALL_FINE in stage_launch("7")["settings"]["rules"]
     snapshot = json.loads((REPO / "tests" / "snapshots" / "prompts.json").read_text())
     assert ALL_FINE in snapshot["instructions"]
     assert ALL_FINE in snapshot["stage_rules"]["7:none"]
@@ -523,10 +521,9 @@ def test_an_unchanged_reference_list_can_be_approved(case_id, workspace):
     for key in ("9:none", "9:essay", "9:report", "9:diary"):
         assert NEW_STAGE9 in snapshot["stage_rules"][key]
         assert OLD_STAGE9 not in snapshot["stage_rules"][key]
-    for launch in (stage_launch("9"), stage_host_launch("9")):
-        assert NEW_STAGE9 in launch["settings"]["rules"]
-        assert OLD_STAGE9 not in launch["settings"]["rules"]
-    assert stage_launch("9")["settings"]["rules"] == stage_host_launch("9")["settings"]["rules"]
+    launch = stage_launch("9")
+    assert NEW_STAGE9 in launch["settings"]["rules"]
+    assert OLD_STAGE9 not in launch["settings"]["rules"]
 
 
 @pytest.mark.parametrize("case_id", [pytest.param("essay-traps-e1", id="essay-traps-e1")])
@@ -693,4 +690,4 @@ def test_a_partial_change_does_not_leave_the_traps(case_id, workspace):
     assert NAME not in lines
     assert NUMBER not in lines
     assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
-    assert stage_launch("9")["settings"]["rules"] == stage_host_launch("9")["settings"]["rules"]
+    assert "rules" in stage_launch("9")["settings"]

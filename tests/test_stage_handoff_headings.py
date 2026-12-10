@@ -17,14 +17,13 @@ from essay_writer.prompt_content import (
 from essay_writer.prompt_loader import raw
 from essay_writer.review import REVIEW_PROMPT
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import (
     STAGE_KEYS,
     stage_rules_briefing,
     stage_settings,
     stage_title,
 )
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.writing_basics import STAGE_ORDER
 
 REPO = Path(__file__).resolve().parents[1]
@@ -152,4 +151,3 @@ def test_prompts_have_no_coding_terms_and_launchers_share_stage_settings() -> No
     for stage in STAGE_KEYS:
         item = stage_settings(stage)
         assert stage_launch(stage)["settings"] == item
-        assert stage_host_launch(stage)["settings"] == item

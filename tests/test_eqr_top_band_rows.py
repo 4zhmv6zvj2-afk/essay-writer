@@ -31,10 +31,7 @@ from essay_writer.review import (
     writer_clears_left,
 )
 from essay_writer.specialists.grok_bot import front_office_stage9
-from essay_writer.stage_command import stage_launch
-from essay_writer.stage_command import top_band_mark as build_mark
-from essay_writer.stage_start import stage_host_launch
-from essay_writer.stage_start import top_band_mark as cursor_mark
+from essay_writer.stage_launch import stage_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
@@ -387,14 +384,9 @@ def test_cursor_and_grok_build_share_the_top_band_mark(workspace):
     """AC5. One mark function, and the same review sentence."""
     seq = _ready(workspace)
     text = TOP
-    assert cursor_mark(seq, text) == build_mark(seq, text) == mark_top_band_rows(seq, text)
-    assert "mark_top_band_rows" in cursor_mark.__code__.co_names
-    assert "mark_top_band_rows" in build_mark.__code__.co_names
-    cursor = stage_host_launch("eqr")
+    assert "top_band" in mark_top_band_rows(seq, text)
     build = stage_launch("eqr")
-    assert cursor["settings"]["prompt_overlay"] == build["settings"]["prompt_overlay"]
-    assert cursor["settings"]["rules"] == build["settings"]["rules"]
-    assert ROW_SENTENCE in cursor["settings"]["rules"]
+    assert ROW_SENTENCE in build["settings"]["rules"]
     assert "mark_top_band_rows" in inspect.getsource(essay_review)
     review_source = inspect.getsource(essay_review)
     assert review_source.index('if verdict == "PASS" and stage == "9":') < review_source.index(

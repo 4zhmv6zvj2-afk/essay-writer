@@ -22,14 +22,13 @@ from essay_writer.specialists.grok_bot import (
     read_basics_opening,
     remember_approved_look,
 )
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_run import (
     _collect_stage_misses,
     _opening_look,
     essay_stage,
     look_is_confirmable,
 )
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import _note_path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -254,9 +253,8 @@ def test_draft_body_reuses_the_one_brief_read(case_id: str, workspace, monkeypat
     assert draft["basics_pass"] == list(captured["lines"])
     assert HANDLERS["essay_stage"] is essay_stage
     assert front_office()["handlers"]["essay_stage"] is essay_stage
-    assert "basics_pass" not in (PACKAGE / "stage_command.py").read_text(encoding="utf-8")
-    assert "basics_pass" not in (PACKAGE / "stage_start.py").read_text(encoding="utf-8")
-    assert stage_launch("1")["source"] == stage_host_launch("1")["source"]
+    assert "basics_pass" not in (PACKAGE / "stage_launch.py").read_text(encoding="utf-8")
+    assert stage_launch("1")["source"] == "essay_writer.stage_llm.stage_settings"
 
 
 @pytest.mark.parametrize(

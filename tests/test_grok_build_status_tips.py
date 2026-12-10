@@ -33,9 +33,7 @@ from essay_writer.debug_log import debug_log_path, note_mid_office
 from essay_writer.paths import work_dir, workspace_root_lock
 from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office_call
-from essay_writer.stage_command import report_phase as build_report_phase
-from essay_writer.stage_command import spawn_grok
-from essay_writer.stage_start import report_phase, start_stage_mid
+from essay_writer.stage_launch import spawn_grok, start_stage_mid
 
 REPO = Path(__file__).resolve().parents[1]
 QUESTION = "How should Inditex manage its supply chain?"
@@ -62,7 +60,7 @@ def _plain(line: str) -> None:
 def test_start_tip_on_cursor_cli_kickoff(workspace, monkeypatch):
     """AC1. Start tip fires when Grok Build mid-office kicks off."""
     monkeypatch.setattr(
-        "essay_writer.stage_command.spawn_grok",
+        "essay_writer.stage_launch.spawn_grok",
         lambda command: {
             "started": True,
             "reason": "",
@@ -127,7 +125,7 @@ def test_ac4_early_exit_surfaces_exit_reason_to_fo_and_logs(workspace, monkeypat
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     seq = open_sequence()
     monkeypatch.setattr(
-        "essay_writer.stage_command.spawn_grok",
+        "essay_writer.stage_launch.spawn_grok",
         lambda command: {"started": False, "reason": "grok-cli-missing", "command": list(command)},
     )
     missed = start_stage_mid(seq, "annotated-bibliography")
@@ -177,7 +175,7 @@ def test_ac4_early_exit_surfaces_exit_reason_to_fo_and_logs(workspace, monkeypat
 
     reset_status()
     monkeypatch.setattr(
-        "essay_writer.stage_command.spawn_grok",
+        "essay_writer.stage_launch.spawn_grok",
         lambda command: {
             "started": True,
             "reason": "",
@@ -196,7 +194,7 @@ def test_ac4_early_exit_surfaces_exit_reason_to_fo_and_logs(workspace, monkeypat
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     reset_status()
     monkeypatch.setattr(
-        "essay_writer.stage_command.spawn_grok",
+        "essay_writer.stage_launch.spawn_grok",
         lambda command: {
             "started": True,
             "reason": "",
@@ -567,7 +565,9 @@ def test_ac5_build_covered_cursor_and_grok_share_rules():
     assert "follow_mid_process" in cursor
     assert "spawn_exit_status" in cursor
     assert inspect.getsource(spawn_grok).count("proc") >= 1
-    assert report_phase.__module__ != build_report_phase.__module__
+    from essay_writer.build_status import signal_phase
+
+    assert signal_phase.__module__ == "essay_writer.build_status"
     cursor_missing = spawn_exit_status("MOD1004AA-2", "agent-cli-missing")
     grok_missing = spawn_exit_status("MOD1004AA-2", "grok-cli-missing")
     assert cursor_missing == grok_missing

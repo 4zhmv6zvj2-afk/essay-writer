@@ -115,7 +115,7 @@ Grok Build writes these files (the draft writer produces none of them). Every qu
 
 A PNG, JPEG, GIF, or WEBP image in `loose/` is read in the app so the preview shows the extracted words. Saving files the photo and text under `uploads/<module>/` for every sequence so `essay_files` can read them. Empty or damaged photos are refused without filing anything.
 
-Grok Build handles this via `essay_writer.vision.prepare_photo` (`essay_writer.stage_command.photo_vision`).
+Grok Build handles this via `essay_writer.vision.prepare_photo`.
 
 ## Research search, gates, and the reviewer
 

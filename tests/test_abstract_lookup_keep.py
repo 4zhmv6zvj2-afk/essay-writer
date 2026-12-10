@@ -34,10 +34,9 @@ from essay_writer.search import (
     _save_lookup_abstracts,
     essay_dig,
 )
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.textutil import word_band_from_brief_text
 
 REPO = Path(__file__).resolve().parents[1]
@@ -453,7 +452,7 @@ def test_both_shells_keep_lookup_details_or_leave_them_blank(workspace, monkeypa
     field stays blank.
     """
     assert _shared_office()["handlers"]["essay_search"] is essay_dig
-    assert stage_launch("5")["settings"]["rules"] == stage_host_launch("5")["settings"]["rules"]
+    assert "rules" in stage_launch("5")["settings"]
     _install_lookup(monkeypatch)
     via_cursor = _confirm(
         open_sequence(), _shared_office()["handlers"]["essay_search"], monkeypatch

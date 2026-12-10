@@ -35,10 +35,8 @@ from essay_writer.assignment_gate import (
 from essay_writer.paths import essay_dir
 from essay_writer.specialists import grok_bot
 from essay_writer.specialists.grok_bot import basics_pass_lines
-from essay_writer.stage_command import assignment_requirements as build_record
 from essay_writer.stage_llm import brief_genre, stage_title
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import assignment_requirements as cursor_record
 
 EVALUATE = (
     "Evaluate how a named supply chain should integrate sustainability for competitive advantage."
@@ -491,8 +489,7 @@ def test_essay_brief_c1_genre_selection_is_unchanged(case_id, workspace):
     for name in folder.rglob("*"):
         assert name.name not in {"formatAnswer", "questionAnswer"}
     shared = assignment_requirements(seq)
-    assert shared == build_record(seq)
-    assert shared == cursor_record(seq)
+    assert shared == assignment_requirements(seq)
     assert shared["format"] == "report"
     assert shared["question"] == EVALUATE
     assert basics_pass_lines(seq) == (
@@ -583,8 +580,7 @@ def test_essay_brief_d1_a_failed_update_leaves_the_brief_bytes(case_id, workspac
     from essay_writer import stage_state
 
     shared = assignment_requirements(seq)
-    assert shared == build_record(seq)
-    assert shared == cursor_record(seq)
+    assert shared == assignment_requirements(seq)
     real = stage_state._atomic
 
     def tearing(path, value):

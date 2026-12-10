@@ -14,7 +14,7 @@ from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office, front_office_call
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import (
     AUTO_START,
     advances_without_confirm,
@@ -22,7 +22,6 @@ from essay_writer.stage_llm import (
     stage_tool_description,
 )
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.writing_basics import STAGE_ORDER
 
@@ -207,13 +206,10 @@ def test_stage_4a_needs_its_own_confirm(case_id, workspace, monkeypatch):
     assert saved["repost"] is False
     assert load_pointer(seq)["waiting_stage"] is None
 
-    cursor_rules = stage_host_launch("annotated-bibliography")["settings"]["rules"]
     build_rules = stage_launch("annotated-bibliography")["settings"]["rules"]
-    assert cursor_rules == build_rules == stage_settings("annotated-bibliography")["rules"]
+    assert build_rules == stage_settings("annotated-bibliography")["rules"]
     build_source = Path(stage_launch.__code__.co_filename).read_text(encoding="utf-8")
-    cursor_source = Path(stage_host_launch.__code__.co_filename).read_text(encoding="utf-8")
     assert "def essay_stage" not in build_source
-    assert "def essay_stage" not in cursor_source
     assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
 
 

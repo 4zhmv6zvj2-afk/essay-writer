@@ -38,8 +38,8 @@ from essay_writer.revise import essay_revise
 from essay_writer.search import essay_dig
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.specialists.grok_bot import basics_pass_lines
+from essay_writer.stage_launch import start_stage_mid
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import start_stage_mid
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state
 from essay_writer.student_voice import for_word, say, strip_word_labels
@@ -600,7 +600,7 @@ def test_essay_copy_c1_missing_host_names_the_app(workspace, monkeypatch):
         assert say(cursor_line) == cursor_line
         assert say(grok_line) == grok_line
     monkeypatch.setattr(
-        "essay_writer.stage_command.spawn_grok",
+        "essay_writer.stage_launch.spawn_grok",
         lambda command, launch=None: {
             "started": False,
             "reason": "grok-cli-missing",

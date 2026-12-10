@@ -35,3 +35,11 @@ _Avoid_: Quality check, EQR audit, peer review
 **Reviewer Seat**:
 The exclusive role authorized to record or clear an independent review verdict; the writer seat is always refused.
 _Avoid_: Reviewer mode, grader role, reviewer persona
+
+**Stage Launch**:
+Preparing and starting one local file-work stage with its model, reasoning effort, guidance rules, and terminal stream.
+_Avoid_: Host launch, cursor launch, shell wrapper
+
+**Mac Deliverable Handoff**:
+Copying finished Word files and source archives for a sequence or standalone file into the student's mounted Mac folder without modifying files in place.
+_Avoid_: Build handoff, quarantine copy, loose transfer

@@ -22,7 +22,7 @@ from essay_writer.paths import student_chat_path
 from essay_writer.resolvers import enrich_sources, unpaywall_email
 from essay_writer.search import consensus_api_key, essay_dig
 from essay_writer.setup import essay_setup, mid_office, persisted_shell
-from essay_writer.stage_start import stage_host_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.student_voice import say, speak
 from essay_writer.user_place import chat_place
 
@@ -264,7 +264,7 @@ def test_setup_without_mid_office_shell_selects_cursor(case_id, tmp_path, monkey
     _shell_record(tmp_path, monkeypatch, {"app_path": str(tmp_path / "app")})
     assert persisted_shell() == "grok_build"
     assert mid_office() == "Grok Build"
-    launch = stage_host_launch("1")
+    launch = stage_launch("1")
     assert launch["command"][0] == "grok"
     assert launch["command"][-1] == "--no-memory"
 
@@ -280,7 +280,7 @@ def test_known_cursor_and_grok_build_values_select_those_shells(case_id, tmp_pat
         before = record_file.read_text(encoding="utf-8")
         assert persisted_shell() == "grok_build"
         assert mid_office() == "Grok Build"
-        launch = stage_host_launch("1")
+        launch = stage_launch("1")
         assert launch["command"][0] == "grok"
         assert launch["command"][-1] == "--no-memory"
         assert record_file.read_text(encoding="utf-8") == before
@@ -302,7 +302,7 @@ def test_unknown_stored_shell_choice_fails_without_selecting_grok_build(
         before = record_file.read_text(encoding="utf-8")
         assert persisted_shell() == "grok_build"
         assert mid_office() == "Grok Build"
-        assert stage_host_launch("1")["command"][0] == "grok"
+        assert stage_launch("1")["command"][0] == "grok"
         assert record_file.read_text(encoding="utf-8") == before
 
 
@@ -327,7 +327,7 @@ def test_beside_app_grok_build_is_read_with_the_override_root(tmp_path, monkeypa
     )
     assert persisted_shell() == "grok_build"
     assert mid_office() == "Grok Build"
-    launch = stage_host_launch("1")
+    launch = stage_launch("1")
     assert launch["command"][0] == "grok"
 
 
@@ -343,7 +343,7 @@ def test_beside_app_unknown_shell_fails_with_the_override_root(tmp_path, monkeyp
         before = record_file.read_text(encoding="utf-8")
         assert persisted_shell() == "grok_build"
         assert mid_office() == "Grok Build"
-        assert stage_host_launch("1")["command"][0] == "grok"
+        assert stage_launch("1")["command"][0] == "grok"
         assert record_file.read_text(encoding="utf-8") == before
 
 
@@ -352,7 +352,7 @@ def test_beside_app_missing_shell_stays_cursor_with_the_override_root(tmp_path, 
     _beside_app_shell(tmp_path, monkeypatch, {})
     assert persisted_shell() == "grok_build"
     assert mid_office() == "Grok Build"
-    launch = stage_host_launch("1")
+    launch = stage_launch("1")
     assert launch["command"][0] == "grok"
     assert launch["command"][-1] == "--no-memory"
 

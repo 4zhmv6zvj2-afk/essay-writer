@@ -22,10 +22,9 @@ from essay_writer.paths import module_code, uploads_dir, work_dir
 from essay_writer.review import PERSON_BLOCK, essay_review, writer_clears_left
 from essay_writer.search import _save_lookup_abstracts, _save_lookup_pdfs
 from essay_writer.specialists.writer import UNREADABLE_DRAFT, first_draft_unreadable
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.textutil import family_name
 from essay_writer.word_references import stage10_reference_block
@@ -464,14 +463,9 @@ def test_student_files_stay_plain_and_lookup_fields_stay(workspace):
 def test_public_wording_and_shared_rules():
     """AC-cite-keep-8: Public wording. Grok Bot and Grok Build share the student-facing rules."""
     for stage in ("5", "6", "9"):
-        cursor = stage_host_launch(stage)
         build = stage_launch(stage)
-        assert cursor["settings"]["rules"] == build["settings"]["rules"]
-        assert cursor["settings"] is build["settings"] or (
-            cursor["settings"]["model"] == build["settings"]["model"]
-            and cursor["settings"]["fast"] is False
-            and build["settings"]["fast"] is False
-        )
+        assert build["settings"]["model"] == "grok-4.7"
+        assert build["settings"]["fast"] is False
     rules = stage_launch("5")["settings"]["rules"]
     _assert_plain(rules, allow={"p-3", "p-10"})
     source = Path(__file__).read_text(encoding="utf-8")
@@ -491,6 +485,6 @@ def test_public_wording_and_shared_rules():
         assert doc.startswith(ident), doc
         assert f'id="{ident}"' not in source
     gate = inspect.getsource(stage_launch)
-    assert "Grok Bot reads that same row" in gate
+    assert "stage_settings(" in gate
     version = REPO.joinpath("pyproject.toml").read_text(encoding="utf-8")
     assert f'version = "{__version__}"' in version

@@ -23,10 +23,9 @@ from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.review import REVIEW_PROMPT
 from essay_writer.shells import front_office_call
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
 
 _CRAFT = prompt_sections("craft/voice.md")
@@ -364,18 +363,12 @@ def test_ac7_build_covered_cursor_and_grok_launch_the_same_limits():
     for stage in STAGES:
         shared = stage_settings(stage)["rules"]
         build = stage_launch(stage)
-        cursor = stage_host_launch(stage)
         assert build["settings"]["rules"] == shared
-        assert cursor["settings"]["rules"] == shared
         assert VOICE_LIMIT in _rules(build["command"])
-        assert VOICE_LIMIT in cursor["settings"]["rules"]
         assert ANTI_GLUE in _rules(build["command"])
-        assert build["source"] == cursor["source"] == "essay_writer.stage_llm.stage_settings"
+        assert build["source"] == "essay_writer.stage_llm.stage_settings"
     review = stage_settings("eqr")["rules"]
     build = stage_launch("eqr")
-    cursor = stage_host_launch("eqr")
     assert REVIEW_LIMIT in review
     assert build["settings"]["rules"] == review
-    assert cursor["settings"]["rules"] == review
     assert REVIEW_LIMIT in _rules(build["command"])
-    assert REVIEW_LIMIT in cursor["settings"]["rules"]

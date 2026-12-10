@@ -33,11 +33,9 @@ from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_project_delete
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.specialists.grok_bot import basics_pass_lines
-from essay_writer.stage_command import assignment_requirements as build_record
 from essay_writer.stage_context import StageArgs
 from essay_writer.stage_llm import stage_tool_description
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import assignment_requirements as cursor_record
 from essay_writer.stage_state import load_pointer
 from essay_writer.tools import DOORS
 
@@ -621,7 +619,7 @@ def test_weight_notes_use_the_stored_format(case_id, workspace):
     assert "named_entries" not in raw
     assert "mark_scheme" not in raw
     shared = assignment_requirements(seq)
-    assert shared == build_record(seq) == cursor_record(seq)
+    assert shared == assignment_requirements(seq)
     assert shared["format"] == "report"
     assert shared["question"] == QUESTION
     _scores, format_line, question_line = basics_pass_lines(seq)

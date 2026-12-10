@@ -23,9 +23,8 @@ from essay_writer.brief_contract import remember_registration
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research import essay_research_summary
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 
@@ -297,11 +296,9 @@ def test_ac4_basics_4a_confirm_stage10_word_journey(workspace, monkeypatch, tmp_
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
     monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
     for stage in ("annotated-bibliography", "10"):
-        cursor = stage_host_launch(stage)
         build = stage_launch(stage)
-        assert cursor["settings"]["fast"] is False
         assert build["settings"]["fast"] is False
-        assert cursor["settings"]["model"] == build["settings"]["model"]
+        assert build["settings"]["model"] == "grok-4.7"
 
     _brief()
     write_upload(workspace, MODULE, "qin.md", JOURNAL_TEXT)

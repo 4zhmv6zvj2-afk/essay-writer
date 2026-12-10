@@ -1,5 +1,5 @@
 import essay_writer.setup as setup
-from essay_writer.stage_start import unified_grok_2
+from essay_writer.setup import unified_grok_2
 
 
 def office_version_line(shell: str) -> str | None:

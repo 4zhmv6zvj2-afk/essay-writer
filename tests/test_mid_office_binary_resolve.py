@@ -7,7 +7,7 @@ branch with a fake binary and a fake launcher. No CLI starts.
 from pathlib import Path
 
 from essay_writer.setup import grokbuild_binary
-from essay_writer.stage_command import spawn_grok
+from essay_writer.stage_launch import spawn_grok
 
 _VALID_GROK = [
     "grok",

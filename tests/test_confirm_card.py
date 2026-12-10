@@ -7,7 +7,7 @@ from helpers import open_sequence, picked, plant_gathered_source
 from essay_writer.late_chain import STAGE6_OPEN
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, front_office_call
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import AUTO_START, advances_without_confirm
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import load_pointer

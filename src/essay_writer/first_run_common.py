@@ -62,3 +62,35 @@ def _fail(reason: str, **extra: Any) -> dict[str, Any]:
     body: dict[str, Any] = {"ok": False, "installed": False, "reason": reason}
     body.update(extra)
     return body
+
+
+RESIDUALS: dict[str, str] = {
+    "context-flag": (
+        "The per-stage context_window is applied on grok --rules via stage_launch "
+        "(Context window N in the rules text). "
+        "The grok CLI sets the model with --model and the reasoning effort with --effort. "
+        "It has no separate context-window flag."
+    ),
+    "install-root": (
+        "Unpack and pip install -e . use /workspace/essay-writer-install when /workspace exists. "
+        "GROK_HOME and ~/.grok are the grok config home, not an essay install folder."
+    ),
+    "deliverable-packing": (
+        "Build handoff copies annotation.docx, download-list.docx, papers.zip, and critical-reviews.zip "
+        "when those files are already in the sequence output. It does not write them. "
+        "A missing file stays missing. "
+        "An ad-hoc folder that is not a sequence still copies an existing .docx or .zip only."
+    ),
+    "mac-handoff": (
+        "When this computer is not the Mac, set ESSAY_WRITER_MAC_DIR to the mounted "
+        "Documents/Essay Bot folder on the Mac, or use Documents/Essay Bot when that folder "
+        "already exists on a visible Mac home. Per-sequence Word and zip copies land under "
+        "Essay Bot/<module>/<essay_id>/; module-shared files use Essay Bot/<module>/shared/. "
+        "Otherwise the copy returns mac-not-mounted and leaves the file in place."
+    ),
+    "open-grok-session": (
+        "Build attach writes project .grok/config.toml and, when ~/.grok or GROK_HOME exists outside tests, the user config.toml, "
+        "then runs grok mcp enable when the grok binary is on PATH so an open Grok session picks up essay-writer. "
+        "A config write alone is not enough when enable does not run."
+    ),
+}

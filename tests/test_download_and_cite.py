@@ -10,10 +10,9 @@ from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, front_office_call
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.writing_basics import STAGE_ORDER, basics_lines
 
@@ -217,15 +216,11 @@ def test_ac3_build_covered_shared_confirm_handlers(workspace):
 
     item = stage_settings("1", "report")
     build = stage_launch("1")
-    cursor = stage_host_launch("1")
     assert build["source"] == "essay_writer.stage_llm.stage_settings"
-    assert cursor["source"] == "essay_writer.stage_llm.stage_settings"
     assert build["settings"]["rules"] == item["rules"]
-    assert cursor["settings"]["rules"] == item["rules"]
     assert "Walk this stage checklist internally before the save." in item["rules"]
     for bullet in basics_lines("1"):
         assert bullet in "\n".join(build["command"])
-        assert bullet in cursor["settings"]["rules"]
 
     _brief()
     seq = open_sequence()

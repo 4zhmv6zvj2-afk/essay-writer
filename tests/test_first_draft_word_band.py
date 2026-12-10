@@ -12,11 +12,10 @@ from essay_writer.specialists.writer import (
     draft_word_count,
     first_draft_below_minimum,
 )
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.textutil import count_words
 
 QUESTION = "How do chokepoints constrain tanker flows through the corridor?"
@@ -177,13 +176,10 @@ def test_both_shells_carry_the_first_draft_word_band():
     """
     shared = stage_settings("5")["rules"]
     build = stage_launch("5")
-    cursor = stage_host_launch("5")
     assert BAND_RULE in shared
     assert build["settings"]["rules"] == shared
-    assert cursor["settings"]["rules"] == shared
     rules = build["command"][build["command"].index("--rules") + 1]
     assert BAND_RULE in rules
-    assert BAND_RULE in cursor["settings"]["rules"]
     assert "A short draft is not the finished first draft." in shared
 
 

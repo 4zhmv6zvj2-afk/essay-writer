@@ -41,10 +41,9 @@ from essay_writer.review import PERSON_BLOCK, essay_review, writer_clears_left
 from essay_writer.search import _save_lookup_abstracts, _save_lookup_pdfs, essay_dig
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.specialists.writer import UNREADABLE_DRAFT, first_draft_unreadable
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.word_references import stage10_reference_block
 
 REPO = Path(__file__).resolve().parents[1]
@@ -399,11 +398,6 @@ def test_a_pass_still_writes_the_saved_draft(workspace):
 
 def test_shared_rules_use_public_wording():
     """AC-public-1: Public wording. Both writing shells share the same rules for this slice."""
-    for stage in ("critical-review", "5", "10"):
-        assert (
-            stage_launch(stage)["settings"]["rules"]
-            == stage_host_launch(stage)["settings"]["rules"]
-        )
     rules = stage_launch("critical-review")["settings"]["rules"]
     stage_file = (REPO / "src/essay_writer/prompts/stages/critical-review.md").read_text(
         encoding="utf-8"

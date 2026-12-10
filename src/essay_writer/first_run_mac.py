@@ -16,7 +16,7 @@ from typing import Any
 
 from essay_writer import paths as essay_paths
 from essay_writer.durable import replace_bytes, replace_text
-from essay_writer.first_run_common import _internal_volume
+from essay_writer.first_run_common import RESIDUALS, _internal_volume
 from essay_writer.known_paths import RepoSaveRefused, refuse_repo_write
 from essay_writer.paths import SETUP_DIRNAME, kb1_root, work_dir, workspace_root
 from essay_writer.prompt_loader import text
@@ -458,8 +458,6 @@ def ensure_sequence_mac_folder(essay_id: str) -> dict[str, Any]:
 def _mac_copy_folder(source: Path, mac_dir: Path | None) -> Path | None:
     if mac_dir is not None:
         return Path(mac_dir).expanduser()
-    from essay_writer.stage_command import essay_id_from_deliverable_path
-
     essay_id = essay_id_from_deliverable_path(source)
     if essay_id:
         seq_folder = sequence_mac_deliverables_dir(essay_id)
@@ -476,8 +474,6 @@ def mac_deliverables_record(essay_id: str) -> Path:
 
 def remember_mac_deliverable(source: Path, target: Path) -> None:
     """Store one copied Word or zip path on the sequence it came from."""
-    from essay_writer.stage_command import essay_id_from_deliverable_path
-
     essay_id = essay_id_from_deliverable_path(source)
     if not essay_id or target.suffix.lower() not in DELIVERABLE_SUFFIXES:
         return
@@ -657,12 +653,101 @@ def copy_deliverable_to_mac(source: Path, *, mac_dir: Path | None = None) -> dic
 
 def _app_generated_deliverable(path: Path) -> bool:
     """True when the product wrote this path for a sequence."""
-    from essay_writer.stage_command import essay_id_from_deliverable_path
-
     try:
         return essay_id_from_deliverable_path(path) is not None
     except (OSError, ValueError):
         return False
+
+
+def _mac_missing(result: dict[str, Any]) -> bool:
+    if result.get("reason") == "mac-not-mounted":
+        return True
+    files = result.get("files")
+    if isinstance(files, list):
+        return any(isinstance(item, dict) and _mac_missing(item) for item in files)
+    return False
+
+
+_STAGE_DELIVERABLES = KNOWN_MAC_DELIVERABLE_NAMES
+
+
+def essay_id_from_deliverable_path(source: Path) -> str | None:
+    """Sequence id when source sits under Essay-writer/<module>/versions/<n>."""
+    try:
+        parts = source.expanduser().resolve().parts
+    except OSError:
+        parts = source.expanduser().parts
+    for index, part in enumerate(parts):
+        if part != "versions" or index < 1 or index + 1 >= len(parts):
+            continue
+        number = parts[index + 1]
+        if number.isdigit() and int(number) >= 1:
+            return f"{parts[index - 1]}-{int(number)}"
+    return None
+
+
+def write_stage_deliverables(essay_id: str) -> list[str]:
+    """Write the annotated bibliography and critical review files from sources already stored."""
+    from essay_writer.essay_draft import deliver_saved_sources
+
+    if not deliver_saved_sources(essay_id):
+        return []
+    return list(_STAGE_DELIVERABLES)
+
+
+def _stage_files(essay_id: str) -> list[Path]:
+    """The four stage files already in output/. A missing name stays missing."""
+    folder = work_dir(essay_id) / "output"
+    return [folder / name for name in _STAGE_DELIVERABLES if (folder / name).is_file()]
+
+
+def _copy_many(paths: list[Path], *, mac_dir: Path | None) -> dict[str, Any]:
+    copies = [dict(copy_deliverable_to_mac(path, mac_dir=mac_dir)) for path in paths]
+    return {
+        "ok": all(item.get("ok", False) for item in copies) if copies else True,
+        "copied": any(item.get("copied") for item in copies),
+        "files": copies,
+        "source": str(paths[0].parent) if paths else "",
+    }
+
+
+def build_deliverable_handoff(source: Path, *, mac_dir: Path | None = None) -> dict[str, Any]:
+    """Copy existing annotated bibliography and critical review files for a sequence. Otherwise copy one docx or zip."""
+    essay_id = essay_id_from_deliverable_path(source)
+    if essay_id:
+        staged = _stage_files(essay_id)
+        result = _copy_many(staged, mac_dir=mac_dir)
+        result["handoff"] = "stage-deliverables"
+        result["essay_id"] = essay_id
+        result["deliverables"] = [path.name for path in staged]
+        from essay_writer.build_status import saved_pack_status
+
+        result["status"] = saved_pack_status(essay_id)
+        ids: list[str] = []
+        notes: list[str] = []
+        if _mac_missing(result):
+            ids.append("mac-handoff")
+            notes.append(RESIDUALS["mac-handoff"])
+        result["residual_ids"] = ids
+        extra = " ".join(notes)
+        prior = result.get("residual")
+        result["residual"] = (
+            f"{prior} {extra}".strip() if isinstance(prior, str) and prior else extra
+        )
+        return result
+
+    result = dict(copy_deliverable_to_mac(source, mac_dir=mac_dir))
+    result["handoff"] = "copy_deliverable_to_mac"
+    ids = ["deliverable-packing"]
+    notes = [RESIDUALS["deliverable-packing"]]
+    if _mac_missing(result):
+        ids.append("mac-handoff")
+        notes.append(RESIDUALS["mac-handoff"])
+    result["residual_ids"] = ids
+    extra = " ".join(notes)
+    prior = result.get("residual")
+    result["residual"] = f"{prior} {extra}".strip() if isinstance(prior, str) and prior else extra
+    return result
 
 
 def _clear_delivered(path: Path, *, generated: bool) -> dict[str, Any]:

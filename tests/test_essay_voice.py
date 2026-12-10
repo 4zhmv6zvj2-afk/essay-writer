@@ -26,7 +26,7 @@ from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.grok_bot import STAGE5_SAVE_LINE, saved_next
 from essay_writer.stage7 import _QUESTIONS, ASK_FIRST, answers_mean_no_change, note_edits
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import (
     advances_without_confirm,
     stage_settings,
@@ -34,7 +34,6 @@ from essay_writer.stage_llm import (
     stage_uses_confirm_card,
 )
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 from essay_writer.student_turns import (
@@ -295,9 +294,7 @@ def _assert_stage6_sentence() -> None:
         assert later == snapshot["stage_rules"][f"7:{genre or 'none'}"]
         assert STAGE7_STORY in later
         assert NEXT_STEP not in later
-    assert stage_launch("6")["settings"]["rules"] == stage_host_launch("6")["settings"]["rules"]
     assert NEXT_STEP in stage_launch("6")["settings"]["rules"]
-    assert stage_launch("7")["settings"]["rules"] == stage_host_launch("7")["settings"]["rules"]
     assert STAGE7_STORY in stage_launch("7")["settings"]["rules"]
     assert ASK_FIRST == "Ask the questions in this chat before editing from the answers."
     assert "Edits from the answers" in (note_edits.__doc__ or "")
@@ -542,9 +539,9 @@ def _assert_stage9() -> None:
     for key in ("9:none", "9:essay", "9:report", "9:diary"):
         assert NEW_STAGE9 in snapshot["stage_rules"][key]
         assert OLD_STAGE9 not in snapshot["stage_rules"][key]
-    for launch in (stage_launch("9"), stage_host_launch("9")):
-        assert NEW_STAGE9 in launch["settings"]["rules"]
-        assert OLD_STAGE9 not in launch["settings"]["rules"]
+    launch = stage_launch("9")
+    assert NEW_STAGE9 in launch["settings"]["rules"]
+    assert OLD_STAGE9 not in launch["settings"]["rules"]
 
 
 def _assert_brief_stage5_and_cover(tag: str) -> None:

@@ -24,9 +24,9 @@ from essay_writer.first_run import (
     module_shared_mac_deliverables_dir,
     sequence_mac_deliverables_dir,
 )
-from essay_writer.stage_command import build_deliverable_handoff, stage_launch
+from essay_writer.first_run_mac import build_deliverable_handoff
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -136,10 +136,9 @@ def test_ac5_build_covered_mac_copy_and_stage_1_confirm_path():
     ensure_src = inspect.getsource(ensure_sequence_mac_folder)
     assert "_mac_copy_folder" in copy_src or "sequence_mac_deliverables_dir" in copy_src
     assert "module_shared_mac_deliverables_dir" in ensure_src
-    for fn in (stage_launch, stage_host_launch):
-        source = inspect.getsource(fn)
-        assert "ensure_sequence_mac_folder" not in source
-        assert "choose_mac_handoff" not in source
+    source = inspect.getsource(stage_launch)
+    assert "ensure_sequence_mac_folder" not in source
+    assert "choose_mac_handoff" not in source
     assert "module_mac_deliverables_dir" in inspect.getsource(
         first_run.sequence_mac_deliverables_dir
     )

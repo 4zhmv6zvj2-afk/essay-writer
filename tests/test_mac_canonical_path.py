@@ -17,10 +17,10 @@ from essay_writer.first_run import (
     package_root,
     visible_canonical_mac_handoff_dir,
 )
+from essay_writer.first_run_mac import build_deliverable_handoff
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.setup import SETUP_PROMPT
-from essay_writer.stage_command import build_deliverable_handoff
-from essay_writer.stage_start import stage_host_launch
+from essay_writer.stage_launch import stage_launch
 
 FIRST_RUN_MAC_SPEECH = prompt_text("install/operator.md", "first_run_mac")
 
@@ -86,9 +86,8 @@ def test_ac3_four_way_card_still_required_for_setup():
     for prompt in (text, SETUP_PROMPT, FIRST_RUN_MAC_SPEECH):
         assert "OK, another folder, later, or skip" in prompt
     assert "choose_mac_handoff" in FIRST_RUN_MAC_SPEECH
-    for fn in (stage_host_launch,):
-        source = inspect.getsource(fn)
-        assert "choose_mac_handoff" not in source
+    source = inspect.getsource(stage_launch)
+    assert "choose_mac_handoff" not in source
 
 
 def test_ac4_build_office_shares_canonical_mac_handoff(tmp_path, monkeypatch):

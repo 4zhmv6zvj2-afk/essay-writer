@@ -31,7 +31,7 @@ from essay_writer.first_run import main as first_run_main
 from essay_writer.ml_events import events_enabled
 from essay_writer.paths import load_saved_setup
 from essay_writer.shells import front_office_call
-from essay_writer.stage_start import start_stage_mid
+from essay_writer.stage_launch import start_stage_mid
 
 REPO = Path(__file__).resolve().parents[1]
 CURSOR_LAUNCH = {"command": ["agent", "--print", "stage"], "settings": None}
@@ -185,7 +185,7 @@ def test_ac3_build_covered_cursor_and_grok_build_share_debug_default(workspace, 
         assert debug_enabled() is False
         assert events_enabled() is debug_enabled()
         sequence = open_sequence()
-        monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
+        monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _started)
 
         cursor_off = start_stage_mid(sequence, "6", launch=CURSOR_LAUNCH)
         grok_off = start_stage_mid(sequence, "8", launch=GROK_LAUNCH)
@@ -222,8 +222,8 @@ def test_ac3_build_covered_cursor_and_grok_build_share_debug_default(workspace, 
         assert "note_call" in inspect.getsource(note_mid_office)
         assert "debug_enabled()" in inspect.getsource(note_call)
         assert "return debug_enabled()" in inspect.getsource(events_enabled)
-        build_src = (REPO / "src" / "essay_writer" / "stage_command.py").read_text(encoding="utf-8")
-        assert "note_mid_office" not in build_src
-        assert "debug.log" not in build_src
+        launch_src = (REPO / "src" / "essay_writer" / "stage_launch.py").read_text(encoding="utf-8")
+        assert launch_src.count("note_mid_office(") == 1
+        assert "debug.log" not in launch_src
     finally:
         reset_status()

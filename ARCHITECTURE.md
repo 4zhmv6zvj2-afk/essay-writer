@@ -111,19 +111,17 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `shorter_citations.py`
 - `sources.py`
 - `stage7.py`
-- `stage_command.py`
 - `stage_context.py`
+- `stage_launch.py`
 - `stage_llm.py`
 - `stage_notes.py`
 - `stage_run.py`
-- `stage_start.py`
 - `stage_state.py`
 - `state.py`
 - `student_progress.py`
 - `student_turns.py`
 - `student_voice.py`
 - `textutil.py`
-- `tool_process.py`
 - `tools.py`
 - `update.py`
 - `user_place.py`
@@ -144,7 +142,7 @@ They are not product modules. `specialists/` is a package of helpers, already na
 
 - **Bootstrap vs. installed setup:** Root `first_run.py` selects or provisions Python before the package can be imported and hands off to `essay_writer.first_run`. Inside the package, `first_run.py` delegates to `first_run_common.py`, `first_run_install.py` (install/update + Grok Build installer), `first_run_host.py` (Grok Build config attach), `first_run_mac.py` (Mac handoff), `first_run_cli.py` (argument parsing and `main`), and `antigravity_plugin.py` (Antigravity App plugin attach via `--attach-antigravity`).
 - **Portable handoff:** `sequence_handoff.py` implements `essay_handoff` for confirm-gated sequence export and manifest-verified import between Grok Bot and Antigravity App.
-- **Stage launch:** `stage_start.py` and `stage_command.py` launch Grok Build stages using `stage_llm.stage_settings`.
+- **Stage launch:** `stage_launch.py` launches Grok Build stages using `stage_llm.stage_settings` inside a pseudo-terminal child, while Mac deliverable handoff (`build_deliverable_handoff`, `write_stage_deliverables`) lives in `first_run_mac.py`.
 - **Lockfiles:** `uv.lock` is the developer lockfile used by `uv sync`; `requirements-ci.txt` pins CI; `requirements-build.txt` pins build tools; and `requirements-runtime.txt` pins runtime packages for verifiable manual installs.
 - **Reproducible releases:** `SOURCE_DATE_EPOCH` comes from the tagged commit, and the release workflow runs two builds requiring identical SHA-256 digests before signing or uploading.
 

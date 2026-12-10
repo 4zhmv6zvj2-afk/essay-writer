@@ -19,7 +19,7 @@ from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import INSTRUCTIONS, build_review_server, build_server
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK, cached_approved_look
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import (
     STAGE_ORDER,
     brief_genre,

@@ -33,10 +33,9 @@ from essay_writer.papers_to_download import (
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.search import _open_candidates, essay_dig
 from essay_writer.sources import stable_source_id
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_notes import render_tracking
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import _note_path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -468,7 +467,6 @@ def test_both_shells_download_the_same_shortlist(workspace, monkeypatch):
     assert _other_shell()["handlers"]["essay_search"] is essay_dig
     rules = stage_settings("annotated-bibliography")["rules"]
     assert stage_launch("annotated-bibliography")["settings"]["rules"] == rules
-    assert stage_host_launch("annotated-bibliography")["settings"]["rules"] == rules
     fetched: list[list[str]] = []
     for door, module in (
         (_other_shell()["handlers"]["essay_search"], None),

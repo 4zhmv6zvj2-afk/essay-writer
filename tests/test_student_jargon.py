@@ -24,11 +24,10 @@ from essay_writer import (
     server,
     setup,
     shells,
-    stage_command,
+    stage_launch,
     stage_llm,
     stage_notes,
     stage_run,
-    stage_start,
     student_voice,
     tools,
     user_place,
@@ -180,7 +179,7 @@ def test_ordinary_words_and_plain_sentences_are_not_refused_as_house_jargon(work
     assert not hasattr(confirm, "CONFIRM")
 
     pkg_prefix = "essay_writer."
-    for new_name in ("tools", "search", "stage_start", "referencing_guide", "essay_draft"):
+    for new_name in ("tools", "search", "stage_launch", "referencing_guide", "essay_draft"):
         assert importlib.import_module(pkg_prefix + new_name) is not None
     ref_mod = importlib.import_module(pkg_prefix + "reference_line")
     for sym in ("reference_line", "reference_parts", "ANNOTATION_PARTS", "ANNOTATION_FORMAT"):
@@ -726,7 +725,7 @@ def test_one_grok_build_launch_and_review_notes(monkeypatch) -> None:
     assert "--cursor-stage-launch" not in stage10_skill
 
     for removed in ("cursor_model_id", "cursor_stage_launch", "spawn_agent"):
-        assert not hasattr(stage_start, removed), removed
+        assert not hasattr(stage_launch, removed), removed
 
     for removed in (
         "_".join(("SHELL", "CURSOR")),
@@ -737,14 +736,13 @@ def test_one_grok_build_launch_and_review_notes(monkeypatch) -> None:
     ):
         assert not hasattr(setup, removed), removed
     assert setup.persisted_shell() == setup.SHELL_GROK_BUILD
-    expected = stage_command.stage_launch("annotated-bibliography")
-    assert stage_start.stage_host_launch("annotated-bibliography")["command"] == expected["command"]
+    expected = stage_launch.stage_launch("annotated-bibliography")
     assert "not one of the two setup choices" not in (PACKAGE / "setup.py").read_text(
         encoding="utf-8"
     )
-    stage_start_source = (PACKAGE / "stage_start.py").read_text(encoding="utf-8")
-    assert "not one of the two setup choices" not in stage_start_source
-    assert "for any valid stored setup choice" not in stage_start_source
+    stage_launch_source = (PACKAGE / "stage_launch.py").read_text(encoding="utf-8")
+    assert "not one of the two setup choices" not in stage_launch_source
+    assert "for any valid stored setup choice" not in stage_launch_source
     assert "not one of the two setup choices" not in (REPO / "docs" / "refusals.md").read_text(
         encoding="utf-8"
     )
@@ -798,7 +796,7 @@ def test_one_grok_build_launch_and_review_notes(monkeypatch) -> None:
             "--no-memory",
         ],
     ):
-        refused = stage_command.spawn_grok(bad, launch=_forbid)
+        refused = stage_launch.spawn_grok(bad, launch=_forbid)
         assert refused["started"] is False, bad
 
     with pytest.raises(SystemExit) as caught:

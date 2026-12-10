@@ -21,18 +21,18 @@ from essay_writer.search import essay_dig
 from essay_writer.server import HANDLERS, REVIEW_HANDLERS
 from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office, front_office_call
-from essay_writer.stage_command import spawn_grok, stage_launch
+from essay_writer.stage_launch import (
+    REMOTE_CLOUD_BANNED,
+    spawn_grok,
+    stage_launch,
+    start_stage_mid,
+)
 from essay_writer.stage_llm import (
     advances_without_confirm,
     stage_settings,
     stage_uses_confirm_card,
 )
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import (
-    REMOTE_CLOUD_BANNED,
-    stage_host_launch,
-    start_4a_research,
-)
 from essay_writer.stage_state import load_pointer
 
 QUESTION = "How should Inditex manage its supply chain?"
@@ -120,7 +120,7 @@ def test_stage_4a_launches_grok_build_not_the_front_office(workspace, monkeypatc
         seen.append(list(command))
         return {"started": True, "reason": "", "pid": 7, "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", fake_spawn)
+    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", fake_spawn)
     seq = open_sequence()
     look = "The task is a short report."
     _save_through(seq, look, ("1", "2", "3"))
@@ -131,7 +131,6 @@ def test_stage_4a_launches_grok_build_not_the_front_office(workspace, monkeypatc
     grok_4a = stage_launch("annotated-bibliography")["command"]
     assert research["runner"] == "grok-build"
     assert research["command"] == grok_4a
-    assert research["command"] == stage_host_launch("annotated-bibliography")["command"]
     assert research["command"][0] == "grok"
     assert research["command"][-1] == "--no-memory"
     assert "url" not in research
@@ -154,8 +153,9 @@ def test_stage_4a_launches_grok_build_not_the_front_office(workspace, monkeypatc
         refused = spawn_grok(command)
         assert refused["started"] is False
         assert refused["reason"] == "not-grok-build"
-    refused_cloud = start_4a_research(
+    refused_cloud = start_stage_mid(
         seq,
+        "annotated-bibliography",
         launch={
             "command": ["agent", "--cloud", "https://cursor.com/agents/bc-1"],
             "settings": stage_settings("annotated-bibliography"),
@@ -166,8 +166,9 @@ def test_stage_4a_launches_grok_build_not_the_front_office(workspace, monkeypatc
     assert refused_cloud["reason"] == REMOTE_CLOUD_BANNED
     assert refused_cloud["runner"] == ""
 
-    refused_shape = start_4a_research(
+    refused_shape = start_stage_mid(
         seq,
+        "annotated-bibliography",
         launch={
             "command": ["grok", "cloud", "send"],
             "settings": stage_settings("annotated-bibliography"),
@@ -178,17 +179,17 @@ def test_stage_4a_launches_grok_build_not_the_front_office(workspace, monkeypatc
     assert refused_shape["reason"] == "not-grok-build"
     assert refused_shape["runner"] == ""
 
-    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", spawn_grok)
+    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", spawn_grok)
     monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: None)
     missing = spawn_grok(grok_4a)
     assert missing["started"] is False
     assert missing["reason"] == "grok-cli-missing"
 
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
-    host = stage_host_launch("annotated-bibliography")
+    host = stage_launch("annotated-bibliography")
     assert host["command"] == grok_4a
-    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _unavailable_spawn)
-    switched = start_4a_research(seq)
+    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _unavailable_spawn)
+    switched = start_stage_mid(seq, "annotated-bibliography")
     assert switched["command"] == host["command"]
     assert switched["runner"] == "grok-build"
     assert switched["started"] is False
@@ -235,8 +236,8 @@ def test_essay_dig_stays_the_shared_handler(workspace, monkeypatch):
     )
     assert draft["ok"] is True, draft
     assert calls["n"] == 0
-    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _unavailable_spawn)
-    start_4a_research(seq)
+    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _unavailable_spawn)
+    start_stage_mid(seq, "annotated-bibliography")
     assert calls["n"] == 0
 
 
@@ -246,14 +247,14 @@ def test_ac3_same_run_posts_start_milestone_and_heartbeat(workspace, monkeypatch
     def _started(command):
         return {"started": True, "reason": "", "pid": 11, "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
+    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _started)
     clock = {"t": 0.0}
     monkeypatch.setattr("essay_writer.build_status._now", lambda: clock["t"])
     seq = open_sequence()
     brief = workspace / "Essay-writer" / ESSAY / "brief.md"
     brief.parent.mkdir(parents=True, exist_ok=True)
     brief.write_text(f"Format: report\nQuestion: {QUESTION}\n", encoding="utf-8")
-    run = start_4a_research(seq)
+    run = start_stage_mid(seq, "annotated-bibliography")
     assert HEARTBEAT_SECONDS == 300
     assert run["heartbeat_seconds"] == 300
     assert run["status"] == [start_sentence("gathering", "your report")]
@@ -290,7 +291,7 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
         calls.append(list(command))
         return {"started": True, "reason": "", "pid": 11, "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", fake_spawn)
+    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", fake_spawn)
     seq = open_sequence()
     brief = workspace / "Essay-writer" / ESSAY / "brief.md"
     brief.parent.mkdir(parents=True, exist_ok=True)
@@ -365,11 +366,5 @@ def test_ac5_build_covered_shared_handlers_and_stage_settings(monkeypatch):
     assert grok["settings"] == item
     assert grok["settings"]["model"] == "grok-4.7"
     assert grok["settings"]["reasoning"] == "medium"
-    assert stage_host_launch("annotated-bibliography")["settings"] == item
-    assert stage_host_launch("annotated-bibliography")["command"] == grok["command"]
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
-    hosted = stage_host_launch("annotated-bibliography")
-    assert hosted["command"] == grok["command"]
-    assert hosted["settings"] == item
     assert front_office()["handlers"] is HANDLERS
     assert HANDLERS["essay_search"] is essay_dig

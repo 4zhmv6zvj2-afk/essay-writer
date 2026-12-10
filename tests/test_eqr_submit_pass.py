@@ -32,10 +32,7 @@ from essay_writer.review import (
     writer_clears_left,
 )
 from essay_writer.specialists.grok_bot import front_office_stage9
-from essay_writer.stage_command import eqr_pass_unlock as build_unlock
-from essay_writer.stage_command import stage_launch
-from essay_writer.stage_start import eqr_pass_unlock as cursor_unlock
-from essay_writer.stage_start import stage_host_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
@@ -253,25 +250,18 @@ def test_front_office_stage9_does_not_remark(workspace, monkeypatch):
     source = inspect.getsource(front_office_stage9)
     assert "essay_review" not in source
     assert "build_findings" not in source
-    for office in (cursor_unlock, build_unlock):
-        assert office(seq)["reason"] == "stale"
-        assert "submit_pass_unlocked" in office.__code__.co_names
+    assert submit_pass_unlocked(seq)["reason"] == "stale"
 
 
 def test_cursor_and_grok_build_share_the_unlock(workspace):
     """One unlock function, and the same stage 6 review sentence."""
     seq = _ready(workspace)
-    cursor = stage_host_launch("eqr")
     build = stage_launch("eqr")
-    assert cursor["settings"]["prompt_overlay"] == build["settings"]["prompt_overlay"]
     assert (
         "Stage 6 answers only whether the draft answers the assignment question."
-        in cursor["settings"]["rules"]
+        in build["settings"]["rules"]
     )
-    assert cursor["settings"]["rules"] == build["settings"]["rules"]
-    assert cursor_unlock(seq) == build_unlock(seq) == submit_pass_unlocked(seq)
-    assert "submit_pass_unlocked" in cursor_unlock.__code__.co_names
-    assert "submit_pass_unlocked" in build_unlock.__code__.co_names
+    assert submit_pass_unlocked(seq)["reason"] == "missing"
 
 
 def test_stage9_pass_binds_draft_and_sources_records(workspace):

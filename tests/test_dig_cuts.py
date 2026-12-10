@@ -28,7 +28,8 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer import stage_command, stage_start, textutil
+from essay_writer import stage_launch as stage_launch_mod
+from essay_writer import textutil
 from essay_writer.debug_log import debug_log_path, log_word_step, ml_events_path
 from essay_writer.first_run import main as first_run_main
 from essay_writer.gates import essay_gates
@@ -39,10 +40,7 @@ from essay_writer.research import essay_research_summary
 from essay_writer.review import opened_word_gate, read_submit_word
 from essay_writer.server import HANDLERS
 from essay_writer.specialists.writer import document_word_band
-from essay_writer.stage_command import opened_word_gate as build_opened
-from essay_writer.stage_command import stage_launch
-from essay_writer.stage_start import opened_word_gate as cursor_opened
-from essay_writer.stage_start import stage_host_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word_references import cite_reference_gaps
@@ -243,7 +241,7 @@ def test_ac3_word_band_refuse_names_the_counted_number(workspace):
     assert counted < 1800
     reason = refused["reason"]
     assert re.search(rf"{counted} counted,\s*1800.2200", reason), reason
-    assert cursor_opened(seq, short) == build_opened(seq, short) == refused
+    assert opened_word_gate(seq, short) == refused
 
     outside = essay_gates(
         seq,
@@ -274,11 +272,9 @@ def test_ac4_stage6_to_stage10_word_journey_smoke(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", "")
 
     for stage in ("6", "10"):
-        cursor_settings = stage_host_launch(stage)["settings"]
         build_settings = stage_launch(stage)["settings"]
-        assert cursor_settings == build_settings
-        assert cursor_settings["fast"] is False
-        assert cursor_settings["model"] == "grok-4.7"
+        assert build_settings["fast"] is False
+        assert build_settings["model"] == "grok-4.7"
 
     _brief(ESSAY, f"Genre: report\nQuestion: {QUESTION}\n")
     write_upload(workspace, ESSAY, "yulius.md", f"Yulius, A. (2024)\n{YULIUS_QUOTE}\n")
@@ -385,18 +381,13 @@ def test_ac4_stage6_to_stage10_word_journey_smoke(workspace, monkeypatch):
 def test_ac5_build_covered_cursor_and_grok_build(workspace):
     """AC5. One slice for Grok Bot and Grok Build. Fast stays off. Hashes pinned."""
     _pin_cut_surface_hashes()
-    assert "opened_word_gate as _gate" in inspect.getsource(cursor_opened)
-    assert "opened_word_gate as _gate" in inspect.getsource(build_opened)
-    cursor_src = Path(stage_start.__file__).read_text(encoding="utf-8")
-    build_src = Path(stage_command.__file__).read_text(encoding="utf-8")
+    assert "engagement_misses" in inspect.getsource(opened_word_gate)
+    launch_src = Path(stage_launch_mod.__file__).read_text(encoding="utf-8")
     for name in ("def citation_tokens", "def write_stage10", "def note_cli_handoff"):
-        assert name not in cursor_src
-        assert name not in build_src
+        assert name not in launch_src
     assert "build_deliverable_handoff" in inspect.getsource(first_run_main)
     assert HANDLERS["essay_draft_validate"].__name__ == "essay_pack_validate"
     for stage in ("6", "10"):
-        cursor_settings = stage_host_launch(stage)["settings"]
         build_settings = stage_launch(stage)["settings"]
-        assert cursor_settings == build_settings
-        assert cursor_settings["fast"] is False
-        assert cursor_settings["model"] == "grok-4.7"
+        assert build_settings["fast"] is False
+        assert build_settings["model"] == "grok-4.7"

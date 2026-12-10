@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from essay_writer import late_chain, stage_command, stage_run, word
+from essay_writer import late_chain, stage_launch, stage_run, word
 from essay_writer.essay_draft import ship_4a
 from essay_writer.first_run import package_root
 from essay_writer.known_paths import allow_research_path
@@ -59,10 +59,10 @@ def test_spine_and_build_call_consolidated_modules_without_duplicating_gates():
     assert "essay_writer.essay_draft" in spine
     assert "essay_writer.review" in spine
     assert "def assignment_gate" not in spine
-    office = Path(stage_command.__file__).read_text(encoding="utf-8")
-    assert "essay_writer.essay_draft" in office
-    assert "essay_writer.review" in office
+    office = Path(stage_launch.__file__).read_text(encoding="utf-8")
     assert "def essay_dig" not in office
+    assert "def assignment_gate" not in office
+    assert "stage_settings" in office
     assert "essay_writer.review" in Path(word.__file__).read_text(encoding="utf-8")
     assert "essay_writer.review" in Path(late_chain.__file__).read_text(encoding="utf-8")
 

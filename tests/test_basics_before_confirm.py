@@ -29,10 +29,9 @@ from essay_writer.review import (
 from essay_writer.server import HANDLERS
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.specialists.writer import FIRST_DRAFT_NOTE
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
@@ -332,12 +331,8 @@ def test_ac4_build_covered_shares_essay_stage():
     assert HANDLERS["essay_stage"] is essay_stage
     item = stage_settings("5")
     build = stage_launch("5")
-    cursor = stage_host_launch("5")
     assert build["source"] == "essay_writer.stage_llm.stage_settings"
-    assert cursor["source"] == "essay_writer.stage_llm.stage_settings"
     assert build["settings"]["rules"] == item["rules"]
-    assert cursor["settings"]["rules"] == item["rules"]
     assert item["prompt_overlay"].startswith(BASICS_FIRST_LINES)
     assert BASICS_FIRST_LINES in "\n".join(build["command"])
-    assert cursor["settings"]["prompt_overlay"] == item["prompt_overlay"]
     assert "argument that answers the question" in item["rules"]

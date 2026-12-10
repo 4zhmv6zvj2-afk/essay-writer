@@ -24,9 +24,8 @@ from essay_writer.review import (
     REVIEW_PROMPT,
     findings_note_clears,
 )
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import remote_cloud_argv, stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_start import remote_cloud_argv, stage_host_launch
 
 REPO = Path(__file__).resolve().parents[1]
 HELPERS = REPO / "docs" / "academic-writing-helpers.md"
@@ -164,12 +163,10 @@ def test_both_shells_read_the_same_content_check():
     for stage in ("5", "8"):
         shared = stage_settings(stage)["rules"]
         assert stage_launch(stage)["settings"]["rules"] == shared
-        assert stage_host_launch(stage)["settings"]["rules"] == shared
         assert CONTENT in shared
     review = stage_settings("eqr")["rules"]
     assert STRETCH in review
     assert stage_launch("eqr")["settings"]["rules"] == review
-    assert stage_host_launch("eqr")["settings"]["rules"] == review
     for stage in ("5", "6", "8", "eqr"):
         assert remote_cloud_argv(stage_launch(stage)["command"]) is False
     prose = stage_launch("5")["command"] + [

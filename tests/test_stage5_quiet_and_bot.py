@@ -19,11 +19,13 @@ from helpers import (
 
 from essay_writer.draft_length import fit_critical_reviews
 from essay_writer.first_run import attach_build_mcp, repo_bot_share
+from essay_writer.first_run_common import RESIDUALS
+from essay_writer.first_run_mac import build_deliverable_handoff
 from essay_writer.late_chain import FIRST_DRAFT_READY, STAGE6_OPEN
 from essay_writer.projects import essay_project_delete
 from essay_writer.research import essay_research_full, essay_research_summary
 from essay_writer.revise import essay_revise
-from essay_writer.stage_command import RESIDUALS, build_deliverable_handoff, stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
 from essay_writer.validate import essay_pack_validate

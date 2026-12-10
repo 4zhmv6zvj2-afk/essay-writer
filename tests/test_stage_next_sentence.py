@@ -264,8 +264,7 @@ def test_stage_split_and_stored_final_stay(case_id: str, workspace, monkeypatch)
     finish = _function(PACKAGE / "late_chain.py", "finish_stage_reply")
     called = {node.id for node in ast.walk(finish) if isinstance(node, ast.Name)}
     assert "write_docx" not in called
-    monkeypatch.setattr("essay_writer.stage_start.start_stage_mid", _idle)
-    monkeypatch.setattr("essay_writer.stage_start.start_4a_research", _idle)
+    monkeypatch.setattr("essay_writer.stage_launch.start_stage_mid", _idle)
     seq = open_sequence()
     _save_through(seq, "critical-review")
     draft = essay_stage(seq, "5", "preview", "The first draft can start.")
@@ -318,8 +317,7 @@ def test_both_hosts_share_one_stage_reply(case_id: str, workspace) -> None:
     writer = (PACKAGE / "next_step.py").read_text(encoding="utf-8")
     for token in ("_".join(("SHELL", "CURSOR")), "SHELL_GROK", "spawn_agent", "spawn_grok"):
         assert token not in writer
-    for name in ("stage_start.py", "stage_command.py"):
-        assert "stage_next" not in (PACKAGE / name).read_text(encoding="utf-8")
+    assert "stage_next" not in (PACKAGE / "stage_launch.py").read_text(encoding="utf-8")
     first = open_sequence()
     second = open_sequence()
     mounted = mount_handler("essay_stage")

@@ -24,10 +24,9 @@ from essay_writer.citation_limits import apply_body_cites, load_record
 from essay_writer.paths import uploads_dir, work_dir, workspace_root
 from essay_writer.review import PERSON_BLOCK, eqr_verdict, essay_review, writer_clears_left
 from essay_writer.saved_sources import load_citation_list, student_list_text
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_notes import _note_look
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
 
 REPO = Path(__file__).resolve().parents[1]
@@ -375,9 +374,7 @@ def test_public_wording_covers_both_shells(workspace):
     """AC-public-1: Public wording, one rule list, and the package version in the repository files."""
     stages = ("critical-review", "5", "6", "eqr")
     for stage in stages:
-        cursor = stage_host_launch(stage)
-        build = stage_launch(stage)
-        assert cursor["settings"]["rules"] == build["settings"]["rules"]
+        assert stage_launch(stage)["settings"]["rules"]
     shared = "\n".join(
         stage_launch(stage)["settings"]["rules"] for stage in ("critical-review", "5", "6")
     )
