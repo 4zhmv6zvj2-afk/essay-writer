@@ -143,16 +143,28 @@ def test_stage6_render_word_caps_reason_summary_at_four_gates(workspace: Path) -
 
 
 def test_non_workspace_test_isolates_home_and_path_home(tmp_path: Path, monkeypatch) -> None:
-    expected_home = tmp_path / "_home"
-    assert os.environ.get("HOME") == str(expected_home)
-    assert Path.home() == expected_home
-    assert essay_paths.Path.home() == expected_home
-    assert essay_paths.local_setup_record() == expected_home / ".essay-writer" / "setup.json"
+    assert list(tmp_path.iterdir()) == []
+
+    isolated_home = Path.home()
+    assert isolated_home == Path(os.environ["HOME"])
+    assert isolated_home.is_dir()
+    assert isolated_home != tmp_path
+    assert not isolated_home.is_relative_to(tmp_path)
+    assert essay_paths.Path.home() == isolated_home
+    assert essay_paths.local_setup_record() == isolated_home / ".essay-writer" / "setup.json"
 
     monkeypatch.setattr("essay_writer.first_run_mac._on_mac", lambda: True)
     assert first_run_mac.recommended_mac_handoff_dir() == (
-        expected_home / "Documents" / first_run_mac.RECOMMENDED_MAC_HANDOFF_NAME
+        isolated_home / "Documents" / first_run_mac.RECOMMENDED_MAC_HANDOFF_NAME
     )
+
+    env_home = tmp_path / "env-home"
+    env_home.mkdir()
+    monkeypatch.setenv("HOME", str(env_home))
+    assert Path.home() == env_home
+
+    monkeypatch.delenv("HOME", raising=False)
+    assert Path.home() == isolated_home
 
     custom = tmp_path / "override-home"
     custom.mkdir()
