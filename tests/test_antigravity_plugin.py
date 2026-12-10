@@ -93,8 +93,17 @@ def test_render_plugin_rules_is_plain_markdown_with_student_and_subagent_rules()
     assert "stage 4b" in lowered
     assert "(recommended)" in lowered
     assert 'model="flash"' in lowered
+    assert 'model="inherit"' in lowered
     assert "batches of 3 to 4" in lowered
     assert "inherit" in lowered
+    assert "essay_files" in rules
+    assert "essay_gates" in rules
+    assert "essay_copy_open" in rules
+    assert "essay_research_full" in rules
+    assert "essay_draft_validate" in rules
+    assert "failed_gates" in rules
+    assert "previewfingerprint" in lowered
+    assert "cardaction" in lowered
 
 
 def test_render_plugin_skill_has_yaml_frontmatter_and_ux_speed_rules():
@@ -449,3 +458,9 @@ def test_antigravity_setup_guide_covers_prompts_xcode_check_and_uv_315():
     assert "on demand" in doc.casefold()
     assert "(Recommended)" in doc
     assert "flash" in doc.casefold()
+    assert "stage 6" in doc.casefold() and "stage 9" in doc.casefold()
+    assert 'model="inherit"' in doc.casefold()
+    assert "essay_draft_validate" in doc
+    assert "failed_gates" in doc
+    assert "previewfingerprint" in doc.casefold()
+    assert "cardaction" in doc.casefold()

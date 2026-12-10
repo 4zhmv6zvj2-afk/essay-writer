@@ -932,7 +932,7 @@ def essay_pack_render_word(
         body["reason"] = say(reason) if isinstance(reason, str) else reason
         return body
     if stage == "6":
-        from essay_writer.gates import evaluate_gates
+        from essay_writer.gates import evaluate_gates, failed_gate_summaries
         from essay_writer.specialists.reviewer import eqr_verdict
 
         gate_report = evaluate_gates(essay_id, pack)
@@ -950,9 +950,19 @@ def essay_pack_render_word(
             body["reason"] = say(reason) if isinstance(reason, str) else reason
             return body
         if not gate_report["passed"]:
+            failed = failed_gate_summaries(gate_report)
             body["ok"] = False
             body["refused"] = "gates"
-            body["reason"] = say("Mechanical gates 1–11 did not pass. Word was not written.")
+            body["failed_gates"] = failed
+            prefix = "Mechanical gates 1–11 did not pass. Word was not written."
+            if failed:
+                detail = "; ".join(
+                    f"gate {item['number']} ({item['name']}): {item['reason']}"
+                    for item in failed[:4]
+                )
+                body["reason"] = say(f"{prefix} {detail}")
+            else:
+                body["reason"] = say(prefix)
             return body
     if step == PREVIEW:
         body["ok"] = True

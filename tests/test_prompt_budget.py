@@ -48,7 +48,7 @@ KNOWN_SHARED_PREFIXES: tuple[str, ...] = ()
 
 # Approximate budget: instructions + every door description, measured on this
 # tree. One token is estimated at four characters; no tokenizer dependency.
-# 22,990 measured on this tree with essay_handoff added, four-heading stage
+# 22,980 measured on this tree with essay_handoff added, four-heading stage
 # handoffs, and single-copy standing stops (keeping under the 23,000 cap).
 # Earlier figures were 22,952, 21,941, 33,497, 26,241, 24,942, and 24,365.
 MAX_ASSEMBLED_TOKENS = 23_000

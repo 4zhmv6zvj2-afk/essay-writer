@@ -751,6 +751,11 @@ def essay_pack_validate(
     }
     if saved_sources:
         body["saved_sources"] = saved_sources
+    from essay_writer.gates import evaluate_gates, failed_gate_summaries
+
+    failed = failed_gate_summaries(evaluate_gates(essay_id, draft))
+    if failed:
+        body["failed_gates"] = failed
     if hard:
         # The host's pack is kept as this door's draft. It is not stored, and
         # the accepted-length field is not written onto the sequence.

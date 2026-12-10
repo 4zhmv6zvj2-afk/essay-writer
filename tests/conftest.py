@@ -5,6 +5,16 @@ import pytest
 from pty_support import pty_reason, pty_required
 
 
+@pytest.fixture(autouse=True)
+def _isolated_home(tmp_path, monkeypatch):
+    """Isolate HOME and Path.home for tests that do not use the workspace fixture."""
+    isolated_home = tmp_path / "_home"
+    isolated_home.mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(isolated_home))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: isolated_home))
+    return isolated_home
+
+
 @pytest.fixture
 def workspace(tmp_path, monkeypatch):
     """One run folder. A mid-office reader still finishing stays on the previous folder."""
