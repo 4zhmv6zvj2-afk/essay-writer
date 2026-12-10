@@ -1,4 +1,4 @@
-"""Antigravity App plugin writer: manifest, stdio MCP config, and rules."""
+"""Antigravity App plugin writer: manifest, stdio MCP config, and skill."""
 
 from __future__ import annotations
 
@@ -94,8 +94,24 @@ def render_plugin_mcp_config(
 
 
 def render_plugin_rules() -> str:
-    """Plain markdown rules for <plugin_dir>/rules/AGENTS.md."""
+    """Plain markdown rules body without YAML frontmatter."""
     return text("install/antigravity.md", "rules") + "\n"
+
+
+def render_plugin_skill() -> str:
+    """Skill markdown with YAML frontmatter for <plugin_dir>/skills/essay-writer/SKILL.md."""
+    frontmatter = text("install/antigravity.md", "skill").strip()
+    return f"{frontmatter}\n\n{render_plugin_rules()}"
+
+
+def _remove_legacy_agents_rules(target: Path) -> None:
+    """Remove legacy rules/AGENTS.md (and empty rules/ dir) from older installs."""
+    rules_dir = target / "rules"
+    legacy_agents = rules_dir / "AGENTS.md"
+    if legacy_agents.is_file() or legacy_agents.is_symlink():
+        legacy_agents.unlink()
+    if rules_dir.is_dir() and not rules_dir.is_symlink() and not any(rules_dir.iterdir()):
+        rules_dir.rmdir()
 
 
 def attach_antigravity_plugin(
@@ -104,10 +120,11 @@ def attach_antigravity_plugin(
     plugin_dir: Path | None = None,
     which: Callable[[str], str | None] | None = None,
 ) -> dict[str, Any]:
-    """Write plugin.json, mcp_config.json, and rules/AGENTS.md into the plugin directory.
+    """Write plugin.json, mcp_config.json, and skills/essay-writer/SKILL.md into the plugin directory.
 
-    Leaves ~/.gemini/config/config.json and .grok/config.toml untouched and never
-    calls ensure_grok().
+    Removes any legacy rules/AGENTS.md from earlier installs (and removes the
+    rules/ directory if empty). Leaves ~/.gemini/config/config.json and
+    .grok/config.toml untouched and never calls ensure_grok().
     """
     target = (
         Path(plugin_dir).expanduser()
@@ -119,11 +136,11 @@ def attach_antigravity_plugin(
     except ValueError as exc:
         return {"ok": False, "host": "antigravity", "reason": str(exc)}
     manifest = render_plugin_manifest()
-    rules = render_plugin_rules()
+    skill = render_plugin_skill()
 
     manifest_path = target / "plugin.json"
     mcp_path = target / "mcp_config.json"
-    rules_path = target / "rules" / "AGENTS.md"
+    skill_path = target / "skills" / PLUGIN_NAME / "SKILL.md"
 
     replace_text(
         manifest_path,
@@ -137,7 +154,8 @@ def attach_antigravity_plugin(
         mkdir=True,
         host_config=True,
     )
-    replace_text(rules_path, rules, mkdir=True, host_config=True)
+    replace_text(skill_path, skill, mkdir=True, host_config=True)
+    _remove_legacy_agents_rules(target)
 
     servers = mcp_config["mcpServers"]
     return {
@@ -148,5 +166,5 @@ def attach_antigravity_plugin(
         "customization_link": f"customization://{target.name}",
         "reviewer": reviewer,
         "servers": list(servers),
-        "written": [str(manifest_path), str(mcp_path), str(rules_path)],
+        "written": [str(manifest_path), str(mcp_path), str(skill_path)],
     }

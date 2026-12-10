@@ -17,6 +17,7 @@ from essay_writer.antigravity_plugin import (
     render_plugin_manifest,
     render_plugin_mcp_config,
     render_plugin_rules,
+    render_plugin_skill,
 )
 from essay_writer.first_run_cli import _parse
 from essay_writer.first_run_cli import main as first_run_cli_main
@@ -90,6 +91,36 @@ def test_render_plugin_rules_is_plain_markdown_with_student_and_subagent_rules()
     assert "define_subagent" in rules or "invoke_subagent" in rules
     assert "stage 6" in lowered and "stage 9" in lowered
     assert "stage 4b" in lowered
+    assert "(recommended)" in lowered
+    assert 'model="flash"' in lowered
+    assert "batches of 3 to 4" in lowered
+    assert "inherit" in lowered
+
+
+def test_render_plugin_skill_has_yaml_frontmatter_and_ux_speed_rules():
+    skill = render_plugin_skill()
+    assert skill.startswith("---\nname: essay-writer\ndescription: ")
+    parts = skill.split("---\n", 2)
+    assert len(parts) == 3
+    frontmatter = parts[1]
+    body = parts[2]
+    assert "name: essay-writer\n" in frontmatter
+    assert "description:" in frontmatter
+    front_lower = frontmatter.casefold()
+    assert "essay" in front_lower
+    assert "report" in front_lower
+    assert "reflective diary" in front_lower
+    assert "never" in front_lower and "coding" in front_lower
+
+    assert body.startswith("\n")
+    assert body.lstrip("\n") == render_plugin_rules()
+    assert "invent-forbid" not in skill.casefold()
+    assert "中文" not in skill
+    assert "pack" not in skill.casefold()
+    assert "(Recommended)" in skill
+    assert 'Model="flash"' in skill
+    assert "3 to 4 parallel" in skill
+    assert "inherit" in skill
 
 
 def test_antigravity_launch_entry_resolves_absolute_stdio_precedence(tmp_path, monkeypatch):
@@ -196,7 +227,7 @@ def test_attach_antigravity_plugin_writes_three_files_only(tmp_path, monkeypatch
 
     manifest_path = target / "plugin.json"
     mcp_path = target / "mcp_config.json"
-    rules_path = target / "rules" / "AGENTS.md"
+    skill_path = target / "skills" / "essay-writer" / "SKILL.md"
 
     assert result == {
         "ok": True,
@@ -206,11 +237,14 @@ def test_attach_antigravity_plugin_writes_three_files_only(tmp_path, monkeypatch
         "customization_link": "customization://custom-essay-plugin",
         "reviewer": True,
         "servers": ["essay-writer", "essay-reviewer"],
-        "written": [str(manifest_path), str(mcp_path), str(rules_path)],
+        "written": [str(manifest_path), str(mcp_path), str(skill_path)],
     }
     assert manifest_path.is_file()
     assert mcp_path.is_file()
-    assert rules_path.is_file()
+    assert skill_path.is_file()
+    assert skill_path.read_text(encoding="utf-8") == render_plugin_skill()
+    assert not (target / "rules").exists()
+    assert not (target / "rules" / "AGENTS.md").exists()
     assert not (home / ".gemini" / "config" / "config.json").exists()
     assert not (target / ".grok" / "config.toml").exists()
     assert not (home / ".grok" / "config.toml").exists()
@@ -218,7 +252,7 @@ def test_attach_antigravity_plugin_writes_three_files_only(tmp_path, monkeypatch
     written_files = sorted(
         path.relative_to(target).as_posix() for path in target.rglob("*") if path.is_file()
     )
-    assert written_files == ["mcp_config.json", "plugin.json", "rules/AGENTS.md"]
+    assert written_files == ["mcp_config.json", "plugin.json", "skills/essay-writer/SKILL.md"]
 
     mcp_json = json.loads(mcp_path.read_text(encoding="utf-8"))
     assert list(mcp_json["mcpServers"]) == ["essay-writer", "essay-reviewer"]
@@ -235,6 +269,48 @@ def test_attach_antigravity_plugin_writes_three_files_only(tmp_path, monkeypatch
     # Facade exports
     assert first_run.attach_antigravity_plugin is attach_antigravity_plugin
     assert first_run.default_antigravity_plugin_dir is default_antigravity_plugin_dir
+
+
+def test_attach_antigravity_plugin_removes_legacy_agents_md_on_reattach(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr("essay_writer.first_run_install.ensure_grok", _forbid_call)
+    monkeypatch.setattr("essay_writer.first_run_host.attach_build_mcp", _forbid_call)
+
+    script = tmp_path / "bin" / "essay-writer"
+    script.parent.mkdir()
+    script.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    # 1. Legacy rules/AGENTS.md alone -> both file and empty rules/ dir removed.
+    target = tmp_path / "legacy-only"
+    legacy_agents = target / "rules" / "AGENTS.md"
+    legacy_agents.parent.mkdir(parents=True)
+    legacy_agents.write_text("old global rules\n", encoding="utf-8")
+
+    result = attach_antigravity_plugin(
+        reviewer=True, plugin_dir=target, which=lambda _name: str(script)
+    )
+    assert result["ok"] is True
+    assert not legacy_agents.exists()
+    assert not (target / "rules").exists()
+    assert (target / "skills" / "essay-writer" / "SKILL.md").is_file()
+
+    # 2. Legacy rules/AGENTS.md alongside unrelated file in rules/ -> only AGENTS.md removed.
+    target2 = tmp_path / "legacy-with-other"
+    (target2 / "rules").mkdir(parents=True)
+    (target2 / "rules" / "AGENTS.md").write_text("old global rules\n", encoding="utf-8")
+    unrelated = target2 / "rules" / "custom-user-rule.md"
+    unrelated.write_text("keep me\n", encoding="utf-8")
+
+    result2 = attach_antigravity_plugin(
+        reviewer=True, plugin_dir=target2, which=lambda _name: str(script)
+    )
+    assert result2["ok"] is True
+    assert not (target2 / "rules" / "AGENTS.md").exists()
+    assert unrelated.is_file()
+    assert unrelated.read_text(encoding="utf-8") == "keep me\n"
+    assert (target2 / "skills" / "essay-writer" / "SKILL.md").is_file()
 
 
 def test_cli_parse_antigravity_flags_and_conflicts():
@@ -368,3 +444,8 @@ def test_antigravity_setup_guide_covers_prompts_xcode_check_and_uv_315():
     assert "paste" in doc.casefold()
     assert "Consensus" in doc and "Unpaywall" in doc and "OpenAlex" in doc
     assert "never install `grok`" in doc.casefold() or "never install grok" in doc.casefold()
+    assert "skills/essay-writer/SKILL.md" in doc
+    assert "rules/AGENTS.md" in doc
+    assert "on demand" in doc.casefold()
+    assert "(Recommended)" in doc
+    assert "flash" in doc.casefold()
