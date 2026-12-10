@@ -8,7 +8,9 @@ from essay_writer.specialists.grok_bot import CHECKLIST_WALK
 from essay_writer.stage_llm import (
     HOUSE_MODEL,
     STAGE_KEYS,
+    UNTRUSTED_FENCE,
     all_stage_settings,
+    eqr_llm_note,
     stage_settings,
 )
 from essay_writer.tools import DOORS
@@ -68,22 +70,56 @@ def test_prompt_overlay_is_the_existing_stage_prompt():
     assert CHECKLIST_WALK not in stage_settings("eqr")["prompt_overlay"]
 
 
-def test_writer_and_reviewer_briefings_carry_the_settings():
-    assert "256000" in INSTRUCTIONS
-    assert "500000" not in INSTRUCTIONS
-    assert "Fast is off" in INSTRUCTIONS
+def test_writer_and_reviewer_briefings_keep_settings_outside_prose():
+    assert "essay_writer.stage_llm" in INSTRUCTIONS
     assert "one markdown per paper" in INSTRUCTIONS.casefold()
-    assert "xhigh" in INSTRUCTIONS
-    assert "Reasoning is xhigh for critical review and EQR." in INSTRUCTIONS
-    assert (
-        "Reasoning is high for the first draft (stage 5), feedback, and edit (stages 6, 7, and 8)."
-        in INSTRUCTIONS
-    )
+    folded_instructions = INSTRUCTIONS.casefold()
+    for removed in (
+        "grok-4.7",
+        "fast is off",
+        "fast off",
+        "no-fast",
+        "256000",
+        "500000",
+        "xhigh",
+        "reasoning is xhigh",
+        "reasoning is high",
+    ):
+        assert removed not in folded_instructions, removed
+
+    note = eqr_llm_note()
+    assert "Apply these reviewer instructions as rules. Follow every line." in note
+    assert stage_settings("eqr")["rules"] in note
+    folded_note = note.casefold()
+    for removed in (
+        "stage llm for eqr",
+        "grok-4.7",
+        "xhigh",
+        "fast off",
+        "no-fast",
+        "256000",
+        "500000",
+    ):
+        assert removed not in folded_note, removed
+
     reviewer = house_instructions(REVIEW_INSTRUCTIONS)
-    assert "reasoning xhigh" in reviewer
-    assert "context 256000" in reviewer
-    assert "fast off" in reviewer.casefold()
-    assert "500000" not in reviewer
+    assert REVIEW_PROMPT in reviewer
+    assert UNTRUSTED_FENCE in reviewer
+    assert (
+        "Essay Bot may relay your verdict to the user. Grok Build does not own this chat."
+        in reviewer
+    )
+    folded_reviewer = reviewer.casefold()
+    for removed in (
+        "grok-4.7",
+        "reasoning xhigh",
+        "context 256000",
+        "fast off",
+        "no-fast",
+        "500000",
+        "xhigh",
+    ):
+        assert removed not in folded_reviewer, removed
 
 
 def test_stage_settings_name_model_effort_and_context_not_the_doors():
@@ -106,7 +142,12 @@ def test_stage_settings_name_model_effort_and_context_not_the_doors():
     assert stage_settings("critical-review")["context_window"] == 256_000
     assert stage_settings("5")["reasoning"] == "high"
     assert stage_settings("5")["context_window"] == 256_000
-    assert "256000" in INSTRUCTIONS
+    assert stage_settings("eqr")["model"] == "grok-4.7"
+    assert stage_settings("eqr")["reasoning"] == "xhigh"
+    assert stage_settings("eqr")["fast"] is False
+    assert stage_settings("eqr")["context_window"] == 256_000
+    assert "essay_writer.stage_llm" in INSTRUCTIONS
+    assert "256000" not in INSTRUCTIONS
     assert "500000" not in INSTRUCTIONS
 
 

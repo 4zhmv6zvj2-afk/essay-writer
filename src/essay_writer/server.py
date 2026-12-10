@@ -63,7 +63,6 @@ INSTRUCTIONS = (
     + "\n\n"
     + seat_reading("write")
 )
-_ORDINARY_SETUP = text("install/operator.md", "ordinary_setup")
 
 HANDLERS = {
     "essay.debug.wipe": essay_debug_wipe,
@@ -142,14 +141,6 @@ def _mount(
         )
 
 
-def _house_setup_prompt() -> str:
-    body = setup_prompt()
-    needle = f"\n\n{_ORDINARY_SETUP}\n\n"
-    if needle in body:
-        return body.replace(needle, "\n\n", 1)
-    return body.replace(_ORDINARY_SETUP, "", 1)
-
-
 def house_instructions(text: str | None = None) -> str:
     """Operator briefing. File work is Grok Build.
 
@@ -157,7 +148,7 @@ def house_instructions(text: str | None = None) -> str:
     """
     source = INSTRUCTIONS if text is None else text
     if text is None:
-        source = f"{source}\n\n{_house_setup_prompt()}"
+        source = f"{source}\n\n{setup_prompt(include_ordinary_setup=False)}"
     elif text == REVIEW_INSTRUCTIONS:
         relay_tail = REVIEW_INSTRUCTIONS.removeprefix(REVIEW_PROMPT).strip()
         source = f"{eqr_llm_note()}\n\n{relay_tail}" if relay_tail else eqr_llm_note()

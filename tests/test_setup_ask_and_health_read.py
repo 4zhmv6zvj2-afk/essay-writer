@@ -19,13 +19,13 @@ from pathlib import Path
 
 import pytest
 
-from essay_writer import update
+from essay_writer import server, update
 from essay_writer.first_run_common import first_run_prompt
 from essay_writer.first_run_install import install_self_check, install_uploaded_copy
 from essay_writer.health import essay_health, health_read
 from essay_writer.prompt_loader import raw, render_tokens, sections, text
-from essay_writer.server import INSTRUCTIONS
-from essay_writer.setup import SETUP_PROMPT
+from essay_writer.server import INSTRUCTIONS, house_instructions
+from essay_writer.setup import SETUP_PROMPT, setup_prompt
 
 REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "src" / "essay_writer"
@@ -96,6 +96,22 @@ def test_the_setup_ask_has_one_source_and_one_door(case_id: str) -> None:
     setup_doors = [door for door in DOORS if door["tool"].split(".")[-1] == "setup"]
     assert [door["tool"] for door in setup_doors] == ["essay.setup"]
     assert SETUP_PROMPT.count("essay.setup") >= 2
+
+
+def test_setup_prompt_omits_ordinary_setup_structurally() -> None:
+    ordinary = sections("install/operator.md")["ordinary_setup"]
+    default = setup_prompt()
+    without = setup_prompt(include_ordinary_setup=False)
+    assert default == SETUP_PROMPT
+    assert default.count(ordinary) == 1
+    assert ordinary not in without
+    assert SETUP_ASK not in without
+    assert SETUP_ASK_TOKEN not in without
+    assert "\n\n\n" not in without
+    assert "grok --version" in without
+    assert "essay.setup" in without
+    assert house_instructions().count(ordinary) == 1
+    assert not hasattr(server, "_house_setup_prompt")
 
 
 @pytest.mark.parametrize(

@@ -49,13 +49,28 @@ def mid_office() -> str:
     return "Grok Build"
 
 
-SETUP_PROMPT = render_tokens(text("install/operator.md", "setup_prompt")) + "\n"
+_ORDINARY_SETUP_MARKER = "{{install:ordinary_setup}}"
 
 
-def setup_prompt(shell: str | None = None) -> str:
+def _render_setup_prompt(*, include_ordinary_setup: bool = True) -> str:
+    template = text("install/operator.md", "setup_prompt")
+    if not include_ordinary_setup:
+        template = "\n\n".join(
+            block for block in template.split("\n\n") if block.strip() != _ORDINARY_SETUP_MARKER
+        )
+    return render_tokens(template) + "\n"
+
+
+SETUP_PROMPT = _render_setup_prompt(include_ordinary_setup=True)
+_SETUP_PROMPT_WITHOUT_ORDINARY = _render_setup_prompt(include_ordinary_setup=False)
+
+
+def setup_prompt(shell: str | None = None, *, include_ordinary_setup: bool = True) -> str:
     """Check text for Grok Build setup."""
     del shell
-    return SETUP_PROMPT
+    if include_ordinary_setup:
+        return SETUP_PROMPT
+    return _SETUP_PROMPT_WITHOUT_ORDINARY
 
 
 def grokbuild_binary() -> str | None:

@@ -47,9 +47,9 @@ KNOWN_SHARED_PREFIXES: tuple[str, ...] = ()
 
 # Approximate budget: instructions + every door description, measured on this
 # tree. One token is estimated at four characters; no tokenizer dependency.
-# 22,198 measured on this tree (down from 26,241 before hoisting shared craft
-# and stage-rule blocks once in stage_rules_briefing and collapsing duplicate
-# briefing paragraphs). Earlier figures were 33,497, 24,365, and 24,942.
+# 21,941 measured on this tree (down from 22,198 after keeping model, reasoning,
+# fast-off, and context-window settings in stage_llm and workflow docs instead of
+# prompt prose). Earlier figures were 33,497, 26,241, 24,942, and 24,365.
 MAX_ASSEMBLED_TOKENS = 23_000
 
 
