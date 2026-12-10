@@ -6,8 +6,9 @@ on disk, or the saved state. One pin is one line::
 
     tests/test_foo.py:12 | getsource | write_docx
 
-The last line is the count. Exit status is always 0. This tool does not
-write the tree.
+The last line is the count. Exit status is always 0 unless ``--max-pins N`` is
+passed and the total count exceeds ``N`` (in which case stderr notes the
+overage and exit status is 1). This tool does not write the tree.
 
 When a change touches a file that has a pin, replace that pin with an
 assertion on the observable artifact. Do not add a new ``inspect.getsource``
@@ -21,6 +22,7 @@ snapshot.
 
 from __future__ import annotations
 
+import argparse
 import ast
 import re
 import sys
@@ -284,14 +286,33 @@ def report(rows: list[tuple[str, int, str, str]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _non_negative_int(raw: str) -> int:
+    value = int(raw)
+    if value < 0:
+        raise argparse.ArgumentTypeError("must be non-negative")
+    return value
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = list(sys.argv[1:] if argv is None else argv)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("tests", nargs="?", help="path to the tests directory")
+    parser.add_argument(
+        "--max-pins",
+        type=_non_negative_int,
+        default=None,
+        help="fail with exit 1 if the total pin count exceeds this ceiling",
+    )
+    parsed = parser.parse_args(argv)
     default = Path(__file__).resolve().parent.parent / "tests"
-    tests = Path(args[0]) if args else default
+    tests = Path(parsed.tests) if parsed.tests else default
     if not tests.is_dir():
         sys.stdout.write(_EMPTY)
         return 0
-    sys.stdout.write(report(scan_tree(tests)))
+    rows = scan_tree(tests)
+    sys.stdout.write(report(rows))
+    if parsed.max_pins is not None and len(rows) > parsed.max_pins:
+        sys.stderr.write(f"pin count {len(rows)} exceeds --max-pins {parsed.max_pins}\n")
+        return 1
     return 0
 
 

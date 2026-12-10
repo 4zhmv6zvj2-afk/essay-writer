@@ -8,8 +8,9 @@ results, files on disk, Word XML) rather than implementation details.
 
 ```bash
 ./.venv/bin/python -m pytest -q # or: uv run pytest
-./.venv/bin/python -m ruff check src tests tools
-./.venv/bin/python -m ruff format --check --force-exclude src tests tools
+./.venv/bin/python -m pytest -m contract -q # fast repo-wide policy/contract checks
+./.venv/bin/python -m ruff check src tests tools .cursor/skills/verify-essay-writer/scripts/verify-essay-writer
+./.venv/bin/python -m ruff format --check --force-exclude src tests tools .cursor/skills/verify-essay-writer/scripts/verify-essay-writer
 ./.venv/bin/python -m mypy src
 ./.venv/bin/python tools/generate_docs.py --check
 ./.venv/bin/python tools/update_prompt_snapshot.py --check
@@ -62,8 +63,9 @@ in `docs/gates.md`. A documentation-only pull request also skips the full suite 
 
 `tools/pin_audit.py` is a read-only scan of `tests/`. It prints one line per
 pin, `file:line | kind | target`, and a count. The kind is `getsource`,
-`docstring`, `source-string`, `test-of-test`, or `filename-pin`. It always
-exits 0.
+`docstring`, `source-string`, `test-of-test`, or `filename-pin`. Passing
+`--max-pins N` fails with exit 1 if the total count exceeds `N`; CI and
+`tools/run_gates.py` enforce that ceiling.
 
 ```bash
 python tools/pin_audit.py

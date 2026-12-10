@@ -27,7 +27,11 @@ from collections import defaultdict
 from pathlib import Path
 from typing import NamedTuple
 
+import pytest
+
 import essay_writer.stage_run as stage_run
+
+pytestmark = pytest.mark.contract
 
 REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "src" / "essay_writer"

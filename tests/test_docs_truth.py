@@ -11,7 +11,11 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 from essay_writer import __version__
+
+pytestmark = pytest.mark.contract
 
 ROOT = Path(__file__).resolve().parents[1]
 

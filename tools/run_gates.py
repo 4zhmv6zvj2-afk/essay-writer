@@ -37,7 +37,8 @@ from pathlib import Path
 STAMP_NAME = "gate-stamp.json"
 STAMP_MAX_AGE = timedelta(minutes=60)
 TAIL_LINES = 40
-FAST_STEPS = ("docs", "snapshot", "ruff", "format", "mypy", "pytest")
+MAX_PINS = 436
+FAST_STEPS = ("docs", "snapshot", "ruff", "format", "mypy", "hygiene", "pin_audit", "pytest")
 FULL_STEPS = FAST_STEPS + ("coverage312", "sdist")
 VERIFY_SCRIPT = ".cursor/skills/verify-essay-writer/scripts/verify-essay-writer"
 SDIST_REQUIRED = (
@@ -244,6 +245,8 @@ def _run_step(name: str, root: Path) -> tuple[int, str]:
         "docs": ["tools/generate_docs.py", "--check"],
         "snapshot": ["tools/update_prompt_snapshot.py", "--check"],
         "mypy": ["-m", "mypy", "src"],
+        "hygiene": ["tools/check_repo_hygiene.py"],
+        "pin_audit": ["tools/pin_audit.py", "--max-pins", str(MAX_PINS)],
         "pytest": ["-m", "pytest", "-q"],
     }
     return command([sys.executable, *flags[name]], cwd=root, env=_child_env())
