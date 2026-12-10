@@ -516,3 +516,58 @@ def test_handoff_mounted_on_writer_only_and_documented(tmp_path, monkeypatch):
     guide = (REPO / "docs" / "antigravity-setup.md").read_text(encoding="utf-8")
     assert "essay.handoff" in guide
     assert "invent-forbid" not in guide.casefold()
+
+
+def test_import_rejects_regular_zip_symlink_float_version_and_combined_size_cap(
+    tmp_path, monkeypatch
+):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+
+    # 1. Symlink pointing to a valid regular .zip file must be refused on preview and save.
+    good_zip = _build_handoff_zip(
+        tmp_path / "good.zip",
+        {"sequence/state.json": b'{"essay_id": "MOD1004AA-1"}'},
+    )
+    link_zip = tmp_path / "link.zip"
+    link_zip.symlink_to(good_zip)
+    for phase in ("preview", "save"):
+        res = essay_handoff("import", step=phase, archive_path=str(link_zip))
+        assert res["ok"] is False
+        assert res["wrote"] is False
+        assert res["stored"] is False
+        assert not (ws / "Essay-writer" / "MOD1004AA").exists()
+
+    # 2. Float format_version (1.0) must be refused.
+    with zipfile.ZipFile(good_zip, "r") as zf:
+        float_man = json.loads(zf.read("manifest.json"))
+    float_man["format_version"] = 1.0
+    float_zip = _build_handoff_zip(
+        tmp_path / "float-version.zip",
+        {"sequence/state.json": b'{"essay_id": "MOD1004AA-1"}'},
+        manifest=float_man,
+    )
+    res_float = essay_handoff("import", step="preview", archive_path=str(float_zip))
+    assert res_float["ok"] is False
+    assert res_float["wrote"] is False
+    assert not (ws / "Essay-writer" / "MOD1004AA").exists()
+
+    # 3. Combined manifest.json + payload size > MAX_ARCHIVE_BYTES must be refused.
+    payload = b"x" * 600
+    budget_zip = _build_handoff_zip(
+        tmp_path / "budget.zip",
+        {"sequence/note.txt": payload},
+    )
+    with zipfile.ZipFile(budget_zip, "r") as zf:
+        manifest_len = len(zf.read("manifest.json"))
+    cap = max(manifest_len, len(payload)) + 50
+    assert manifest_len < cap
+    assert len(payload) < cap
+    assert manifest_len + len(payload) > cap
+
+    monkeypatch.setattr("essay_writer.sequence_handoff.MAX_ARCHIVE_BYTES", cap)
+    res_cap = essay_handoff("import", step="preview", archive_path=str(budget_zip))
+    assert res_cap["ok"] is False
+    assert res_cap["wrote"] is False
+    assert not (ws / "Essay-writer" / "MOD1004AA").exists()

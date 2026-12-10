@@ -383,19 +383,25 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
             "Only a .zip handoff file can be imported.",
             next="Choose a .zip handoff archive file.",
         )
-    if raw_path.is_dir():
-        return None, refuse(
-            "handoff",
-            "That handoff path is a folder, not a zip file.",
-            next="Choose a .zip handoff archive file, not a folder.",
-        )
     try:
-        st = raw_path.stat()
+        st = raw_path.lstat()
     except OSError:
         return None, refuse(
             "handoff",
             "I could not find that handoff zip file.",
             next="Check the zip file path and try importing again.",
+        )
+    if stat.S_ISLNK(st.st_mode):
+        return None, refuse(
+            "handoff",
+            "That handoff path is a link, not a regular zip file.",
+            next="Choose the regular .zip handoff archive file itself.",
+        )
+    if stat.S_ISDIR(st.st_mode):
+        return None, refuse(
+            "handoff",
+            "That handoff path is a folder, not a zip file.",
+            next="Choose a .zip handoff archive file, not a folder.",
         )
     if not stat.S_ISREG(st.st_mode):
         return None, refuse(
@@ -445,13 +451,23 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
                 if is_dir:
                     continue
                 if info.filename == "manifest.json":
-                    data, size_err = _read_bounded_member(archive, info, MAX_ARCHIVE_BYTES)
+                    declared_total += info.file_size
+                    if declared_total > MAX_ARCHIVE_BYTES:
+                        return None, refuse(
+                            "handoff",
+                            "The handoff archive exceeds the maximum allowed size.",
+                            next="Use a smaller handoff archive.",
+                        )
+                    data, size_err = _read_bounded_member(
+                        archive, info, MAX_ARCHIVE_BYTES - actual_total
+                    )
                     if size_err is not None or data is None:
                         return None, refuse(
                             "handoff",
                             size_err or "Invalid manifest.",
                             next="Export a fresh handoff zip from the source app and try again.",
                         )
+                    actual_total += len(data)
                     manifest_bytes = data
                     continue
                 if len(entries) >= MAX_ARCHIVE_FILES:
@@ -511,8 +527,9 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
             "That zip is not an Essay Writer sequence handoff archive.",
             next="Choose a handoff zip created by Essay Writer export.",
         )
-    if manifest.get("format_version") != HANDOFF_VERSION or isinstance(
-        manifest.get("format_version"), bool
+    if (
+        type(manifest.get("format_version")) is not int
+        or manifest.get("format_version") != HANDOFF_VERSION
     ):
         return None, refuse(
             "handoff",
