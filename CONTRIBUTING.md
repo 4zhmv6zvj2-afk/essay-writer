@@ -1,28 +1,23 @@
 # Contributing
 
-This is a source-available distribution of the Essay Writer backend, maintained
-by one person. It is public so users and operators can inspect what runs on
-their computer and verify releases. It is not run as a community project.
+Essay Writer is a source-available distribution maintained by one person. The repository is public so users and operators can inspect what runs on their machine and verify releases, rather than as a community-governed project.
 
 ## What kind of help is useful
 
-- **Bug reports** with a reproduction. That is the main supported channel.
-- **Security reports** through the private channel in [SECURITY.md](SECURITY.md).
-- **Small, focused fixes** are welcome after an issue confirms the problem.
-  Unsolicited feature pull requests are likely to be closed: there is no feature
-  roadmap and no review capacity for them.
-- **Do not send student work, drafts, keys, or real essay files.** Use the
-  synthetic fixtures in `tests/fixtures/` or a minimal fake document.
+- **Bug reports** with a minimal reproduction (the primary supported channel).
+- **Security reports** submitted privately through the channel in [SECURITY.md](SECURITY.md).
+- **Small, focused fixes** after an issue confirms the bug. Unsolicited feature pull requests are likely to be closed because there is no public roadmap or review bandwidth for them.
+- **No student work or secrets.** Never include real essays, drafts, or API keys in issues or pull requests; use `tests/fixtures/` or minimal synthetic examples instead.
 
 ## Setup
 
-Python 3.12 or newer. Install the package and dev tools with `uv`:
+Requires Python 3.12 or newer on macOS or Linux. Install dependencies and developer tools with `uv`:
 
 ```bash
 uv sync --extra dev
 ```
 
-Run the gates before sending a change:
+Run all local verification gates before sending a change:
 
 ```bash
 uv run pytest
@@ -34,81 +29,49 @@ uv run python tools/update_prompt_snapshot.py --check
 uv run pytest --cov=essay_writer --cov-report=term
 ```
 
-The suite is the baseline gate: it must pass, and CI enforces an 85% coverage
-floor on one Ubuntu cell. The terminal-backed tests need a real terminal and
-skip where the host refuses a pty; see [docs/testing.md](docs/testing.md).
+CI requires the test suite to pass with at least 85% coverage on Ubuntu. Terminal-backed tests require a real PTY and skip automatically in environments that disallow one; see [docs/testing.md](docs/testing.md).
 
 ## Tests
 
-New functionality lands with tests. Every pull request that adds behaviour must
-add or extend the automated suite, and a bug fix should include a regression
-test. Some tests pin source-level contract points with `inspect.getsource`; if a
-helper moves, update the pin to the new helper and keep the behaviour assert.
-The prompt snapshot is regenerated with `tools/update_prompt_snapshot.py`, never
-by hand. [docs/testing.md](docs/testing.md) explains the test layout, the
-contract pins, and the snapshot.
+New behaviour and bug fixes require tests (including regression tests for fixes). A few contract tests inspect helper source with `inspect.getsource`, so if you move a helper, update its pin while preserving the behaviour check. Regenerate prompt snapshots with `tools/update_prompt_snapshot.py` rather than editing them by hand; see [docs/testing.md](docs/testing.md) for layout and snapshot details.
 
 ## Sending a change
 
-- Keep a change small and explain what it does.
-- CI runs on every push and pull request and is free for this public repo. Never add `[skip ci]` to a commit that changes code, workflows, or tests.
-- Run the gates above and paste the result.
-- Do not commit secrets, API keys, or student work.
-- Do not rewrite published history or force-push tags.
+- Keep changes small and clearly explained.
+- CI runs on every push and pull request; never add `[skip ci]` to a commit touching code, workflows, or tests.
+- Run the verification gates above and include the results.
+- Never commit secrets, API keys, or student files, and never rewrite published history or force-push tags.
 
 ## Where things live
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) — module layout and stage flow.
-- [HISTORY.md](HISTORY.md) — why the public history starts with an import.
-- [docs/runbook.md](docs/runbook.md) — the five-minute release check, a student
-  report, and what to do with a bad immutable release.
+- [ARCHITECTURE.md](ARCHITECTURE.md): package layout, module map, and stage flow.
+- [HISTORY.md](HISTORY.md): background on the initial public import.
+- [docs/runbook.md](docs/runbook.md): five-minute release check, student support bundle, and immutable-release recovery.
 
-`uv.lock` is the developer lockfile. `requirements-ci.txt` is the hash-pinned CI
-environment, `requirements-build.txt` pins the build tooling, and
-`requirements-runtime.txt` is the hash-pinned runtime set for a manual install.
-The root `first_run.py` is the pre-install bootstrap; the package's
-`first_run.py` is the installed setup logic. They are different files on
-purpose.
+Lockfiles and entry points: `uv.lock` is the developer lockfile, `requirements-ci.txt` pins CI, `requirements-build.txt` pins build tools, and `requirements-runtime.txt` pins runtime dependencies for manual installs. Root `first_run.py` is the pre-install bootstrap, while `essay_writer/first_run.py` holds the installed setup logic.
 
 ## If you hit a bug
 
-Open an issue with:
+Open an issue containing:
 
-- the output of `essay-writer --health` (it includes `build_commit`);
-- your Python version, OS, and install method (`uv sync` or `pip`);
-- whether `ESSAY_WRITER_DEBUG=1` was set, and the zip from
-  `essay-writer --debug-export` if it was;
-- the tool and arguments, and the smallest reproduction, with secrets removed.
+- Output from `essay-writer --health` (including `build_commit`).
+- Your Python version, OS, and install method (`uv sync` or `pip`).
+- Whether `ESSAY_WRITER_DEBUG=1` was enabled, along with the zip from `essay-writer --debug-export` if available.
+- The tool name, arguments, and smallest reproduction with all secrets removed.
 
 ## Releases
 
-Releases are cut by the maintainer in two passes. A release is a tag `vX.Y.Z`
-on a commit in this repository, with four sources carrying the same version:
-`pyproject.toml`, `src/essay_writer/__init__.py`, the `essay-writer` entry in
-`uv.lock`, and the newest release heading in `CHANGELOG.md`. The README verify
-snippets name the release artifacts, so they carry it too.
+Releases are cut in two passes as a tag `vX.Y.Z` on a commit where `pyproject.toml`, `src/essay_writer/__init__.py`, `uv.lock`, and `CHANGELOG.md` agree on the version (along with the artifact filenames in `README.md`).
 
-Before tagging, check every source in one step:
+Before tagging:
 
-- run `uv lock` so `uv.lock` names the new project version (it also picks up
-  any dependency change, such as a security bump);
-- update the README artifact names and the `git checkout` tag;
-- rename `## Unreleased` to the version heading, with the date;
-- run `python tools/check_release_version.py --tag vX.Y.Z`, then the suite,
-  `ruff check`, `ruff format --check`, `mypy`, and `uv lock --check`.
+1. Run `uv lock` so `uv.lock` updates to the new version and any dependency bumps.
+2. Update the release artifact names and `git checkout` tag in `README.md`.
+3. Rename `## Unreleased` in `CHANGELOG.md` to the new version heading and date.
+4. Run `python tools/check_release_version.py --tag vX.Y.Z`, `pytest`, `ruff check`, `ruff format --check`, `mypy`, and `uv lock --check`.
 
-The version literal no longer appears in the test suite: tests import
-`essay_writer.__version__`, so a bump only touches the files above. The
-checker fails on a stale `uv.lock` or changelog heading, and a suite test
-fails on stale README artifact names, so a missed file stops the release
-before it ships.
-First tag the commit and create a **draft** GitHub release for that tag. Then
-dispatch the Release workflow with the tag input. It rebuilds from the tag with
-pinned build tooling and `SOURCE_DATE_EPOCH`, builds twice and requires
-identical hashes, runs the test suite from the source distribution, and signs
-and attests the artifacts while the release is still a draft. Publish the draft
-only after the workflow succeeds. Never publish first: immutable releases reject
-asset uploads after publication.
+Tests import `essay_writer.__version__` directly instead of hardcoding version strings, and `check_release_version.py` catches stale lockfile or changelog headings before tagging.
 
-This project is distributed as source for Essay Bot in Grok Bot. There is no
-PyPI release; install from a clone with `python -m pip install -e .`.
+To publish, push the tag, create a **draft** GitHub release for it, and dispatch the Release workflow with that tag. The workflow rebuilds twice with pinned tooling and `SOURCE_DATE_EPOCH`, verifies identical hashes, runs tests from the sdist, and signs and attests artifacts on the draft. Publish the draft only after the workflow succeeds, because immutable releases reject uploads after publication.
+
+This project is distributed as source for Essay Bot in Grok Bot and Antigravity App. There is no PyPI release; install from a clone with `python -m pip install -e .`.
