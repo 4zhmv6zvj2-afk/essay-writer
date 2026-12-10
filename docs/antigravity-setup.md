@@ -61,6 +61,7 @@ Never install `grok` on the Mac. After the plugin is written, you may share `[Es
    - **Consensus** key and plan (Free vs Pro/Teams/Deep/Enterprise) for academic paper search.
    - **Unpaywall** email for free open-access PDF lookup.
    - **OpenAlex** free key to raise the shared daily lookup limit.
+   Never ask the student to paste API keys or emails into chat. Instead, run `essay-writer --set-keys` (or `essay-writer --set-keys --key openalex|unpaywall|consensus` for a single helper) quietly in the background to collect credentials through a private macOS dialog and save them locally to `~/.essay-writer/setup.secrets.json` (mode `0600`), without exposing raw CLI flags to the student.
    If the student chooses to skip any of these, explain what will be turned off or limited and ask one explicit confirmation before saving with `acknowledge_skipped_searches=true`.
 
 ## Moving an Essay Between Grok Bot and Antigravity App

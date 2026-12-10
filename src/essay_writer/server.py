@@ -369,12 +369,29 @@ def main(argv: list[str] | None = None) -> None:
         if payload.get("ok") is not True:
             raise SystemExit(1)
         return
+    if args[:1] == ["--set-keys"]:
+        from essay_writer.mac_keys_dialog import VALID_KEY_CHOICES, set_keys_via_mac_dialog
+
+        usage = "usage: essay-writer --set-keys [--key openalex|unpaywall|consensus]"
+        if len(args) == 1:
+            only: str | None = None
+        elif len(args) == 3 and args[1] == "--key" and args[2] in VALID_KEY_CHOICES:
+            only = args[2]
+        else:
+            raise SystemExit(usage)
+        payload = set_keys_via_mac_dialog(only=only)
+        json.dump(payload, sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        if payload.get("ok") is not True:
+            raise SystemExit(1)
+        return
     if args:
         raise SystemExit(
             "usage: essay-writer [--health | --check-update | --update [--force] [--verify-signature] | "
             "--debug-export | --debug-tail [SEQUENCE] | --support-bundle | "
             "--reviewer | --stage-launch STAGE | "
-            "--read-photo PATH | --install-upload ZIP [--upload-sha256 SHA256] [--no-reviewer] "
+            "--read-photo PATH | --set-keys [--key openalex|unpaywall|consensus] | "
+            "--install-upload ZIP [--upload-sha256 SHA256] [--no-reviewer] "
             "[--install-grok] [--grok-sha256 SHA256] | "
             "--attach-mcp [--no-reviewer] [--install-grok] [--grok-sha256 SHA256] | "
             "--attach-antigravity [--plugin-dir FOLDER] [--no-reviewer] | "

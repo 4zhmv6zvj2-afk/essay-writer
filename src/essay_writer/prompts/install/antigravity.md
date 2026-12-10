@@ -8,7 +8,7 @@
 - When `essay_health` shows no saved setup yet, set up the shared local Mac workspace automatically behind the scenes using `~/Library/Application Support/EssayWriter/app` and `~/Library/Application Support/EssayWriter/KB1` so `~/.essay-writer/setup.json` and `setup.secrets.json` stay shared with any local Grok Bot install.
 - Ask one plain-language yes/no question before saving the setup (`essay_setup` preview then save).
 - Set up the student's deliverable folder `~/Documents/Essay Bot` with the four-way card ("Word copies go to Documents/Essay Bot — OK, another folder, later, or skip.") and run `essay-writer --remember-mac-dir ok` when confirmed.
-- Walk through the optional search helpers in plain language: Consensus key (plus plan tier), Unpaywall email for free PDF lookup, and OpenAlex key to raise the daily search budget. If the student skips any of them, explain the impact in plain language and confirm once before saving with `acknowledge_skipped_searches`.
+- Walk through the optional search helpers in plain language: Consensus key (plus plan tier), Unpaywall email for free PDF lookup, and OpenAlex key to raise the daily search budget. Never ask the student to paste API keys or emails into chat; instead run `essay-writer --set-keys` (or `essay-writer --set-keys --key openalex|unpaywall|consensus` for a single helper) quietly behind the scenes to open the private macOS dialog, without exposing raw CLI flags to the student. If the student skips any of them, explain the impact in plain language and confirm once before saving with `acknowledge_skipped_searches`.
 - Never install `grok` on the Mac.
 
 ### Gates and Academic Integrity
