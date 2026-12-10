@@ -25,7 +25,7 @@ from collections.abc import Callable
 from typing import Any
 
 from essay_writer.brief_io import module_brief_text
-from essay_writer.diary import (
+from essay_writer.cover_spec import (
     extract_marking_table,
     genre_from_brief_text,
     marking_table_bounds,
@@ -1330,7 +1330,7 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
         or scheme_format == "reflective diary"
         or prescribed == "reflective diary"
     ):
-        from essay_writer.diary import diary_ask
+        from essay_writer.cover_spec import diary_ask
 
         question = (
             diary_ask(brief_body) or _question_of(brief_body) or _question_of(scheme, cues=False)
@@ -1397,7 +1397,7 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
         record["reason"] = str(contract.get("reason") or "")
     title_page = record.get("title_page")
     if isinstance(title_page, dict):
-        from essay_writer.diary import scrub_title_page_labels, title_page_spec
+        from essay_writer.cover_spec import scrub_title_page_labels, title_page_spec
 
         if writing_type_of(prescribed) in {None, "essay", "report", "diary"} and brief_body:
             table_span = marking_table_span(brief)
@@ -1523,7 +1523,7 @@ def confirmed_question(essay_id: str) -> str:
     if not question:
         record = read_assignment(essay_id)
         if record.get("format") == "reflective diary":
-            from essay_writer.diary import diary_ask
+            from essay_writer.cover_spec import diary_ask
 
             question = diary_ask(brief_body)
     if not question:

@@ -51,13 +51,13 @@ def confirm_download_words(seq: str, text: str) -> None:
     left as it is.
     """
     from essay_writer.stage_notes import render_tracking
-    from essay_writer.stage_state import _note_path
+    from essay_writer.stage_state import note_path
 
     store_confirmed_question(seq, text)
     words = " ".join(text.split())
     if not words:
         return
-    path = _note_path(seq, "3")
+    path = note_path(seq, "3")
     if not path.is_file():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
@@ -172,12 +172,12 @@ def add_page_number_footer(document) -> None:
     """Attach a lower-right PAGE field footer to a python-docx Document."""
     from docx.enum.text import WD_ALIGN_PARAGRAPH
 
-    from essay_writer.word import _page_number
+    from essay_writer.docx_primitives import page_number
 
     footer = document.sections[0].footer
     paragraph = footer.paragraphs[0] if footer.paragraphs else footer.add_paragraph()
     paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    _page_number(paragraph)
+    page_number(paragraph)
 
 
 def plant_reviewed_word(
@@ -289,14 +289,14 @@ def plant_saved_draft(seq: str, look: str) -> None:
 
     from essay_writer.paths import work_dir
     from essay_writer.stage_notes import render_tracking
-    from essay_writer.stage_state import _note_path, load_pointer
+    from essay_writer.stage_state import load_pointer, note_path
 
     pointer = load_pointer(seq)
     pointer["saved"] = list(dict.fromkeys([*(pointer.get("saved") or []), "5"]))
     saved = work_dir(seq) / "tracking" / "stage.json"
     saved.parent.mkdir(parents=True, exist_ok=True)
     saved.write_text(json.dumps(pointer, indent=2) + "\n", encoding="utf-8")
-    note = _note_path(seq, "5")
+    note = note_path(seq, "5")
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text(
         render_tracking("5", status="final", look=look, essay_id=seq),

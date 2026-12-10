@@ -47,3 +47,11 @@ _Avoid_: Build handoff, quarantine copy, loose transfer
 **First-Run Setup**:
 Installing an uploaded distribution, verifying its checksum, configuring the file-work host, and remembering the Mac handoff folder.
 _Avoid_: Boot script, setup runner, bootstrapper
+
+**Cover Spec**:
+The structured set of title-page fields, anonymisation rules, and marking-table criteria extracted from an assignment's brief without inventing missing fields.
+_Avoid_: Cover config, title metadata, front-page schema
+
+**Download State**:
+The persisted sequence record of attempted source links, saved open-access PDFs, and unresolved candidate items carried into the leftover download list.
+_Avoid_: Fetch cache, link manifest, download ledger

@@ -19,7 +19,7 @@ from essay_writer.pack_backup import backups_dir, essay_pack_restore
 from essay_writer.paths import module_code
 from essay_writer.reference_line import reference_line as _reference_line
 from essay_writer.shells import front_office_call
-from essay_writer.stage_notes import _note_look
+from essay_writer.stage_notes import note_look
 from essay_writer.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
 from essay_writer.writing_basics import STAGE_ORDER
@@ -196,7 +196,7 @@ def test_a_still_carried_cite_does_not_clear_the_withhold(workspace):
 
     landed = essay_stage(seq, "5", "preview", f"{STUDENT.rstrip('.')} [@S1].")
     assert landed["stored"] is True, landed
-    assert "[@S1]" in (_note_look(seq, "5") or "")
+    assert "[@S1]" in (note_look(seq, "5") or "")
 
     refused6 = front_office_call(
         "essay_stage",

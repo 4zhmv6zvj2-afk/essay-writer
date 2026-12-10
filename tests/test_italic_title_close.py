@@ -48,7 +48,7 @@ from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_notes import render_tracking
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import _note_path, load_pointer
+from essay_writer.stage_state import load_pointer, note_path
 from essay_writer.state import load_state
 from essay_writer.textutil import count_words
 from essay_writer.word_references import reference_runs_for_stored, styled_reference_runs
@@ -94,7 +94,7 @@ def _brief(text: str = BRIEF) -> None:
 
 
 def _plan(seq: str) -> None:
-    path = _note_path(seq, "3")
+    path = note_path(seq, "3")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(render_tracking("3", status="final", look=PLAN, essay_id=seq), encoding="utf-8")
 
@@ -566,7 +566,7 @@ def test_the_shortlist_and_the_missing_plan_return_stay_as_they_are(workspace):
     assert no_plan["ready"] is False
     assert no_plan["shortlist"] == []
     assert no_plan["return_to"] == "plan"
-    note = _note_path(asked, "3")
+    note = note_path(asked, "3")
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text(
         render_tracking("3", status="final", look=QUESTION, essay_id=asked),
@@ -755,7 +755,7 @@ def test_each_review_gate_allows_a_second_review(workspace):
     saved_pointer = work_dir(stage6) / "tracking" / "stage.json"
     saved_pointer.parent.mkdir(parents=True, exist_ok=True)
     saved_pointer.write_text(__import__("json").dumps(pointer, indent=2) + "\n", encoding="utf-8")
-    saved_note = _note_path(stage6, "5")
+    saved_note = note_path(stage6, "5")
     saved_note.parent.mkdir(parents=True, exist_ok=True)
     saved_note.write_text(
         render_tracking("5", status="final", look=LOOK, essay_id=stage6),
@@ -776,7 +776,7 @@ def test_each_review_gate_allows_a_second_review(workspace):
     path = work_dir(intact) / "tracking" / "stage.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(__import__("json").dumps(pointer, indent=2) + "\n", encoding="utf-8")
-    note = _note_path(intact, "5")
+    note = note_path(intact, "5")
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text(
         render_tracking("5", status="final", look="Short.", essay_id=intact),

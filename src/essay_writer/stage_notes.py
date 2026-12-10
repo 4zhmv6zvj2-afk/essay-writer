@@ -53,6 +53,3 @@ def note_look(essay_id: str, stage: str, *, final_only: bool = False) -> str | N
             body = body.removesuffix("\n")
             return body
     return None
-
-
-_note_look = note_look

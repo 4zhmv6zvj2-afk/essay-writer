@@ -247,15 +247,15 @@ def attach_stage_roll(body: dict[str, Any], essay_id: str, stage: str) -> None:
 
 def _unlist(essay_id: str, paper: dict[str, Any]) -> None:
     """Take the paper off the download list. Do not delete the file."""
-    from essay_writer.downloads import _load_state, _save_state
+    from essay_writer.download_state import load_download_state, save_download_state
 
-    state = _load_state(essay_id)
+    state = load_download_state(essay_id)
     state["papers"] = [
         item
         for item in state.get("papers") or []
         if isinstance(item, dict) and not _same_paper(item, paper)
     ]
-    _save_state(essay_id, state)
+    save_download_state(essay_id, state)
 
 
 def _file_still_there(paper: dict[str, Any]) -> bool:
@@ -396,17 +396,9 @@ def four_b_action(essay_id: str) -> str | None:
 
 def without_keepers(essay_id: str, rows: list[Any] | None) -> list[Any]:
     """Drop leftover rows that name a kept paper. Other rows stay."""
-    if not isinstance(rows, list):
-        return []
-    kept = keepers(essay_id)
-    if not kept:
-        return list(rows)
-    found: list[Any] = []
-    for row in rows:
-        if isinstance(row, dict) and any(_same_paper(row, paper) for paper in kept):
-            continue
-        found.append(row)
-    return found
+    from essay_writer.download_state import without_keepers as _without_keepers
+
+    return _without_keepers(essay_id, rows)
 
 
 def omit_keepers_from_card(essay_id: str, card: dict[str, Any]) -> dict[str, Any]:

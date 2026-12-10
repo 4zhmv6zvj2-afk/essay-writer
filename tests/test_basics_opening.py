@@ -29,7 +29,7 @@ from essay_writer.stage_run import (
     essay_stage,
     look_is_confirmable,
 )
-from essay_writer.stage_state import _note_path
+from essay_writer.stage_state import note_path
 
 REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "src" / "essay_writer"
@@ -351,7 +351,7 @@ def test_miss_collector_refuses_once_on_its_own_ask(case_id: str, workspace, mon
     assert blocked["ok"] is False
     assert blocked.get("basics_seeded") is not True
     assert refused_notes == [wrong]
-    assert not _note_path(seq, "1").exists()
+    assert not note_path(seq, "1").exists()
 
 
 @pytest.mark.parametrize(

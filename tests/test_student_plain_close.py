@@ -33,7 +33,7 @@ import essay_writer.shells as shells
 from essay_writer.citation_limits import apply_body_cites
 from essay_writer.draft_length import MODEL_LINE, student_review_text
 from essay_writer.essay_draft import ship_4a, ship_4b
-from essay_writer.late_chain import FIRST_DRAFT_READY, write_stage10
+from essay_writer.late_chain import write_stage10
 from essay_writer.new_version import has_critical_note
 from essay_writer.paths import uploads_dir, work_dir
 from essay_writer.prompt_content import CHECKLISTS
@@ -42,8 +42,9 @@ from essay_writer.search import _save_lookup_abstracts, _save_lookup_pdfs, essay
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.specialists.writer import UNREADABLE_DRAFT, first_draft_unreadable
 from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_notes import _note_look
+from essay_writer.stage_notes import note_look
 from essay_writer.stage_run import essay_stage
+from essay_writer.word_log import FIRST_DRAFT_READY
 from essay_writer.word_references import stage10_reference_block
 
 REPO = Path(__file__).resolve().parents[1]
@@ -237,7 +238,7 @@ def test_a_draft_missing_an_author_name_is_not_finished(workspace):
     assert "Word count:" not in str(held.get("next") or "")
     assert "Counted words:" not in str(held.get("next") or "")
     assert FIRST_DRAFT_READY not in str(held.get("next") or "")
-    assert _note_look(seq, "5") in (None, "")
+    assert note_look(seq, "5") in (None, "")
     word = work_dir(seq) / "output" / f"{seq}.docx"
     assert not word.is_file()
     _assert_plain(str(held.get("reason") or ""), str(held.get("next") or ""))

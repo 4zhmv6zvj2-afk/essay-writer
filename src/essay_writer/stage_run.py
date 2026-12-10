@@ -2742,9 +2742,9 @@ def _stage_refusal(
     current = pointer["current"]
     if pointer.get("closed"):
         if isinstance(essay_id, str) and essay_id.strip():
-            from essay_writer.late_chain import MISSING_FINAL_WORD, _missing_stored_final_word
+            from essay_writer.late_chain import MISSING_FINAL_WORD, missing_stored_final_word
 
-            if _missing_stored_final_word(essay_id):
+            if missing_stored_final_word(essay_id):
                 from essay_writer.next_step import write_stage_next
                 from essay_writer.student_voice import say
 

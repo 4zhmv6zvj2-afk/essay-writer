@@ -17,7 +17,7 @@ from helpers import open_sequence, picked
 from essay_writer.incident import incident_path
 from essay_writer.paths import work_dir
 from essay_writer.stage_llm import STAGE_ORDER
-from essay_writer.stage_notes import _note_look
+from essay_writer.stage_notes import note_look
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import blank_pointer, load_pointer
 from essay_writer.state import load_state, record_damage_refusal
@@ -76,7 +76,7 @@ def test_shipped_snapshots_load_read_and_advance(workspace) -> None:
         _plant(seq, release)
         assert load_state(seq)["essay_id"] == seq
         assert load_pointer(seq)["current"] == stage
-        assert _note_look(seq, stage) == look
+        assert note_look(seq, stage) == look
         saved = _advance(seq, stage, look)
         assert saved.get("stored") is True, saved
         assert load_pointer(seq)["current"] == following
@@ -91,7 +91,7 @@ def test_the_current_snapshot_writes_word_and_advances(workspace) -> None:
     assert state["essay_id"] == seq
     assert state["saved_pack"]["title"] == "Kept draft"
     assert load_pointer(seq)["current"] == "6"
-    look = _note_look(seq, "5")
+    look = note_look(seq, "5")
     assert look == "The corridor depends on a narrow strait."
     written = write_first_draft_word(seq)
     assert written["wrote"] is True, written

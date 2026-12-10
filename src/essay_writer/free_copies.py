@@ -37,9 +37,9 @@ def _http(value: object) -> str | None:
 
 def leftover_addresses(essay_id: str) -> list[dict[str, str]]:
     """Free-alt addresses already stored for leftovers. Nothing is looked up."""
-    from essay_writer.downloads import _load_state
+    from essay_writer.download_state import load_download_state
 
-    state = _load_state(essay_id)
+    state = load_download_state(essay_id)
     saved = {
         item.get("url")
         for item in state.get("papers") or []
@@ -84,8 +84,8 @@ def leftover_addresses(essay_id: str) -> list[dict[str, str]]:
             for source in record.get("sources") or []:
                 if isinstance(source, dict):
                     add(source.get("url"), doi=source.get("doi"), title=source.get("title"))
+    from essay_writer.download_state import without_keepers
     from essay_writer.essay_draft import bibliography_sources
-    from essay_writer.new_version import without_keepers
     from essay_writer.papers_to_download import rows_for_download
 
     works = bibliography_sources(essay_id) or found

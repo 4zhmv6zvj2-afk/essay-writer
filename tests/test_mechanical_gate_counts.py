@@ -11,7 +11,7 @@ from pathlib import Path
 from helpers import open_sequence
 
 from essay_writer.gates import essay_gates
-from essay_writer.late_chain import log_word_docx_written, log_word_manifest
+from essay_writer.word_log import log_word_docx_written, log_word_manifest
 
 
 def _gate(report: dict, name: str) -> dict:

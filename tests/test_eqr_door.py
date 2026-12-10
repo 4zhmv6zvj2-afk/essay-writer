@@ -14,14 +14,14 @@ def _plant_saved_draft(seq: str, look: str) -> None:
     import json
 
     from essay_writer.stage_notes import render_tracking
-    from essay_writer.stage_state import _note_path, load_pointer
+    from essay_writer.stage_state import load_pointer, note_path
 
     pointer = load_pointer(seq)
     pointer["saved"] = list(dict.fromkeys([*(pointer.get("saved") or []), "5"]))
     saved = work_dir(seq) / "tracking" / "stage.json"
     saved.parent.mkdir(parents=True, exist_ok=True)
     saved.write_text(json.dumps(pointer, indent=2) + "\n", encoding="utf-8")
-    note = _note_path(seq, "5")
+    note = note_path(seq, "5")
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text(
         render_tracking("5", status="final", look=look, essay_id=seq),

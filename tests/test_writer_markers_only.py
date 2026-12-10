@@ -27,7 +27,7 @@ from essay_writer.saved_sources import all_gathered, receive_sources, saved_sour
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_notes import _note_look
+from essay_writer.stage_notes import note_look
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
@@ -381,7 +381,7 @@ def test_live_writing_doors_accept_marker_only_draft_and_keep_dates(
     assert saved.get("stored") is True, saved
     assert saved.get("saved_sources")
 
-    stored_look = _note_look(seq, "5") or ""
+    stored_look = note_look(seq, "5") or ""
     assert (
         f"[@{entries[0]['short_id']}]" in stored_look or f"@{entries[0]['short_id']}" in stored_look
     )

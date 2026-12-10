@@ -23,7 +23,7 @@ from essay_writer.review import PERSON_BLOCK, essay_review, writer_clears_left
 from essay_writer.search import _save_lookup_abstracts, _save_lookup_pdfs
 from essay_writer.specialists.writer import UNREADABLE_DRAFT, first_draft_unreadable
 from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_notes import _note_look
+from essay_writer.stage_notes import note_look
 from essay_writer.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
 from essay_writer.textutil import family_name
@@ -127,7 +127,7 @@ def _save_draft() -> tuple[str, str, dict]:
     saved = essay_stage(seq, "5", "preview", MARKER_DRAFT)
     assert saved["ok"] is True, saved
     assert saved["stored"] is True, saved
-    look = _note_look(seq, "5") or ""
+    look = note_look(seq, "5") or ""
     assert look.strip()
     return seq, look, saved
 

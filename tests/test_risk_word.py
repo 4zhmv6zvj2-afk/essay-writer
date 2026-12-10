@@ -410,7 +410,7 @@ def test_empty_footer_does_not_record_the_sequence_final(workspace, monkeypatch)
     stale_bytes = final.read_bytes()
 
     def _empty(*_args, **_kwargs):
-        from essay_writer.word import EmptyFooter
+        from essay_writer.docx_primitives import EmptyFooter
 
         raise EmptyFooter()
 

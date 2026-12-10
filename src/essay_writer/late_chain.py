@@ -18,10 +18,8 @@ from essay_writer import brief_checks as essay_brief_checks
 from essay_writer import brief_io as essay_brief_io
 from essay_writer import textutil as essay_textutil
 from essay_writer import user_place as essay_user_place
+from essay_writer.cover_spec import _real_title, _stated_cover_values
 from essay_writer.diary import (
-    _cover_stored_title,
-    _real_title,
-    _stated_cover_values,
     assignment_on_cover,
     cover_residue_line,
 )
@@ -36,6 +34,19 @@ from essay_writer.user_place import (
     comments_place,
     final_place,
     master_word,
+)
+from essay_writer.word_log import (
+    FIRST_DRAFT_READY,
+    chat_leaks,
+    mark_quiet,
+    pack_sources,
+    word_pack,
+)
+from essay_writer.word_log import (
+    QUIET_STEP as QUIET_STEP,
+)
+from essay_writer.word_log import (
+    quiet_word_step as quiet_word_step,
 )
 
 _LATE = frozenset({"7", "8", "9", "10"})
@@ -73,74 +84,14 @@ def next_run(essay_id: str, stage: str) -> dict[str, Any] | None:
 
 
 MISSING_FINAL_WORD = "The final Word file is missing."
-QUIET_STEP = "Wait while the first draft is written."
-FIRST_DRAFT_READY = "Read the first draft in this chat."
 STAGE6_OPEN = "Your draft is saved. Start the first read in this chat."
 STAGE6_READ_LIST = prompt_text("chat/chat.md", "stage6_read_list")
-_LEAKS = (
-    "Essay-writer/",
-    "uploads/",
-    "tracking/",
-    "versions/",
-    "~/",
-    "/Users/",
-    "/Volumes/",
-    "ResearchDrive",
-    "BackupDrive",
-    "Backup-Drive",
-    "ArchiveDrive",
-    "Archive-Drive",
-    "Apply every line",
-)
 
 
 def quiet_next(stage: str, *, blocked: bool, place: str) -> str | None:
     from essay_writer.next_step import quiet_stage_line
 
     return quiet_stage_line(stage, blocked=blocked, place=place)
-
-
-def chat_leaks(text: str) -> bool:
-    """Checklist dump or a file path in the line a person would hear."""
-    return any(token in text for token in _LEAKS)
-
-
-def completed_draft_chat(prose: str) -> str:
-    """The finished first draft, or a short ready line when the prose would leak."""
-
-    spoken = say(prose).strip() if prose else ""
-    if not spoken or chat_leaks(spoken):
-        return FIRST_DRAFT_READY
-    return spoken
-
-
-def draft_prose(pack: dict[str, Any] | None) -> str:
-    if not isinstance(pack, dict):
-        return ""
-    sections = pack.get("sections")
-    if not isinstance(sections, list):
-        return ""
-    parts: list[str] = []
-    for section in sections:
-        if isinstance(section, dict) and isinstance(section.get("body"), str):
-            text = section["body"].strip()
-            if text:
-                parts.append(text)
-    return "\n\n".join(parts)
-
-
-def mark_quiet(
-    body: dict[str, Any], chat: str, *, step: str, speak_next: bool = True
-) -> dict[str, Any]:
-    body["quiet"] = True
-    body["step"] = step
-    body["checklist_in_chat"] = False
-    body["chat"] = chat
-    if speak_next:
-        body["next"] = chat
-    body["confirm_line"] = chat
-    body.pop("tracking_path", None)
-    return body
 
 
 def stage5_chat_line(text: str, fallback: str) -> str:
@@ -208,136 +159,12 @@ def quiet_stage5(body: dict[str, Any], essay_id: str) -> dict[str, Any]:
     return speak_cite_ask(quiet)
 
 
-def quiet_word_step(body: dict[str, Any], pack: dict[str, Any] | None) -> dict[str, Any]:
-    """Word preview is the quiet middle pass. Confirm shows the finished draft."""
-    blocked = body.get("ok") is False or bool(body.get("blockers")) or bool(body.get("refused"))
-    if blocked:
-        body["quiet"] = False
-        body["step"] = "5b"
-        body["checklist_in_chat"] = False
-        return body
-    if body.get("wrote"):
-        prose = draft_prose(pack)
-        essay_id = body.get("essay_id")
-        if isinstance(essay_id, str) and essay_id.strip():
-            from essay_writer.specialists.writer import first_draft_below_minimum
-
-            short = first_draft_below_minimum(essay_id, prose)
-            if short is not None:
-                reason = str(short.get("reason") or "")
-                return mark_quiet(body, reason, step="5b")
-        return mark_quiet(body, completed_draft_chat(prose), step="5b")
-    kept = body.get("next")
-    if isinstance(kept, str) and "Say yes to keep this step." in kept:
-        return mark_quiet(body, kept, step="5b")
-    return mark_quiet(body, QUIET_STEP, step="5b")
-
-
-def log_word_manifest(
-    essay_id: str,
-    pack: dict[str, Any],
-    report: dict[str, Any],
-    *,
-    product_log: bool = True,
-) -> None:
-    if not product_log:
-        return
-    from essay_writer.debug_log import log_word_step, pack_log_title
-
-    cover = report.get("cover") if isinstance(report.get("cover"), list) else []
-    log_word_step(
-        "word_manifest",
-        essay_id,
-        title=pack_log_title(pack),
-        cover=cover,
-        sources_count=len(report.get("sources") or []),
-        refs_count=len(report.get("references") or []),
-    )
-
-
-def log_word_docx_written(
-    essay_id: str,
-    pack: dict[str, Any],
-    report: dict[str, Any],
-    cover: list[str],
-    path: Path,
-    *,
-    product_log: bool = True,
-) -> None:
-    if not product_log:
-        return
-    from essay_writer.debug_log import log_word_step, pack_log_title
-
-    log_word_step(
-        "write_docx",
-        essay_id,
-        title=pack_log_title(pack),
-        cover=cover,
-        sources_count=len(report.get("sources") or []),
-        refs_count=len(report.get("references") or []),
-        output_path=path,
-    )
-
-
 def _saved_pack(essay_id: str) -> dict[str, Any] | None:
 
     pack = load_state(essay_id).get("saved_pack")
     if isinstance(pack, dict):
         return pack
     return None
-
-
-def _infer_source_origin(locator: str) -> str:
-    lowered = locator.strip().casefold()
-    if lowered.startswith("uploads/"):
-        return "upload"
-    if lowered.startswith("essay-writer/") or lowered.startswith("kb1/"):
-        return "kb1"
-    return "brief"
-
-
-def _pack_sources(essay_id: str, pack: dict[str, Any]) -> list[dict[str, Any]]:
-    """Sources for Word: pack list, then the stored pack, then confirmed research."""
-
-    raw = pack.get("sources")
-    if isinstance(raw, list) and raw:
-        return [item for item in raw if isinstance(item, dict)]
-    if pack.get("recovered_from_docx") is True and isinstance(raw, list):
-        return [item for item in raw if isinstance(item, dict)]
-    saved = load_state(essay_id).get("saved_pack")
-    if isinstance(saved, dict):
-        stored = saved.get("sources")
-        if isinstance(stored, list) and stored:
-            return [item for item in stored if isinstance(item, dict)]
-    from essay_writer.essay_draft import bibliography_sources
-
-    rows: list[dict[str, Any]] = []
-    for item in bibliography_sources(essay_id):
-        if not isinstance(item, dict):
-            continue
-        row = dict(item)
-        locator = row.get("locator")
-        if isinstance(locator, str) and locator.strip() and not row.get("origin"):
-            row["origin"] = _infer_source_origin(locator)
-        rows.append(row)
-    return rows
-
-
-def _word_pack(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
-    """Pack fields Word and inspect_pack need after a body-only recovery from .docx."""
-    filled = dict(pack)
-    sources = _pack_sources(essay_id, filled)
-    if sources:
-        filled["sources"] = sources
-
-    assessment = filled.get("assessment")
-    if not _cover_stored_title(assessment):
-        title = _cover_stored_title(filled.get("title"))
-        if title:
-            filled["assessment"] = title
-    if not filled.get("referencing"):
-        filled["referencing"] = "harvard"
-    return filled
 
 
 _STACK_MARK = re.compile(
@@ -638,7 +465,7 @@ def _pack_from_citation_fields(
     pack["sources"] = matched_sources
     if reference_lines:
         pack["references_markdown"] = "\n".join(reference_lines)
-    pack = _word_pack(essay_id, pack)
+    pack = word_pack(essay_id, pack)
     if _host_accepted_length(essay_id):
         pack["word_count_acknowledged"] = True
     pack["plain_citations"] = plain_citations
@@ -789,7 +616,7 @@ def _recorded_copy_present(source: Path, record: dict[str, Any]) -> bool:
     return mounted is not None and mounted.is_file()
 
 
-def _missing_stored_final_word(essay_id: str) -> bool:
+def missing_stored_final_word(essay_id: str) -> bool:
     """True when stage 10 recorded a copied final and that file is gone."""
     import json
 
@@ -1015,7 +842,7 @@ def _draft_reference_lines(essay_id: str, text: str) -> list[str]:
         if lines:
             return lines
         return []
-    for source in _pack_sources(essay_id, {"essay_id": essay_id}):
+    for source in pack_sources(essay_id, {"essay_id": essay_id}):
         keep(reference_line(source, apply_opened=True))
     return lines
 
@@ -1677,17 +1504,17 @@ def write_stage10(essay_id: str, *, documents: Path | None = None) -> dict[str, 
 def _write_comments(essay_id: str, path: Path) -> None:
     from docx import Document
 
-    from essay_writer.review import eqr_record, eqr_verdict, student_findings_text
-    from essay_writer.word import (
+    from essay_writer.docx_primitives import (
         WORD_TITLE_LIMIT,
-        _paragraph,
-        _style_document,
         document_title,
+        paragraph,
         save_docx,
+        style_document,
     )
+    from essay_writer.review import eqr_record, eqr_verdict, student_findings_text
 
     document = Document()
-    _style_document(document)
+    style_document(document)
     stored = eqr_record(essay_id, "9") or {}
     findings_raw = stored.get("findings")
     findings = findings_raw if isinstance(findings_raw, str) else ""
@@ -1708,7 +1535,7 @@ def _write_comments(essay_id: str, path: Path) -> None:
     for paragraph_text in (review, notes):
         if not paragraph_text.strip():
             continue
-        _paragraph(document, paragraph_text, clean=False)
+        paragraph(document, paragraph_text, clean=False)
     save_docx(path, document)
 
 

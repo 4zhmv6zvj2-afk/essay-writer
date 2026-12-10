@@ -38,7 +38,7 @@ from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import HOUSE_MODEL
 from essay_writer.stage_notes import render_tracking
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import _note_path, load_pointer
+from essay_writer.stage_state import load_pointer, note_path
 from essay_writer.word import write_first_draft_word
 from essay_writer.word_references import cite_reference_gaps, token_is_covered
 
@@ -386,9 +386,9 @@ def test_other_student_word_files_stay_plain(workspace, monkeypatch, tmp_path):
     review_path = (workspace / str(review["markdown_path"])).with_suffix(".docx")
     names.append(review_path)
     look = "The corridor stayed open after the closure, and the limit is named in the file."
-    note_path = _note_path(seq, "5")
-    note_path.parent.mkdir(parents=True, exist_ok=True)
-    note_path.write_text(
+    note_file = note_path(seq, "5")
+    note_file.parent.mkdir(parents=True, exist_ok=True)
+    note_file.write_text(
         render_tracking("5", status="final", look=look, essay_id=seq),
         encoding="utf-8",
     )

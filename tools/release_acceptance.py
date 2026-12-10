@@ -442,7 +442,7 @@ def check_bundle_and_wipe(workspace: Path) -> None:
 
 
 def check_upgrade(fixtures: Path) -> None:
-    from essay_writer.stage_notes import _note_look
+    from essay_writer.stage_notes import note_look
     from essay_writer.stage_state import load_pointer
     from essay_writer.state import load_state
 
@@ -453,7 +453,7 @@ def check_upgrade(fixtures: Path) -> None:
         fail(f"upgrade load essay_id {state.get('essay_id')!r} != {seq!r}")
     if load_pointer(seq).get("current") != "6":
         fail(f"upgrade pointer current {load_pointer(seq).get('current')!r} != '6'")
-    look = _note_look(seq, "5")
+    look = note_look(seq, "5")
     if look != "The corridor depends on a narrow strait.":
         fail(f"upgrade stage-5 look {look!r}")
     saved = advance(seq, "6", LOOK_STAGE6)
@@ -468,7 +468,7 @@ def probe_main(version: str, fixtures: Path, workspace: Path) -> int:
     # Probe imports are deferred so the outer stdlib path never needs them.
     from essay_writer.build_status import reset_status
     from essay_writer.paths import workspace_root_lock
-    from essay_writer.stage_notes import _note_look
+    from essay_writer.stage_notes import note_look
     from essay_writer.stage_state import load_pointer
     from essay_writer.state import load_state
 
@@ -496,7 +496,7 @@ def probe_main(version: str, fixtures: Path, workspace: Path) -> int:
         fail(f"planted essay_id {state.get('essay_id')!r} != {seq!r}")
     if load_pointer(seq).get("current") != "6":
         fail(f"planted current {load_pointer(seq).get('current')!r} != '6'")
-    look = _note_look(seq, "5")
+    look = note_look(seq, "5")
     if not isinstance(look, str) or not look.strip():
         fail(f"stage-5 look missing: {look!r}")
     check_word(seq, look)

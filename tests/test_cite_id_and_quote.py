@@ -25,7 +25,7 @@ from essay_writer.paths import uploads_dir, work_dir, workspace_root
 from essay_writer.review import PERSON_BLOCK, eqr_verdict, essay_review, writer_clears_left
 from essay_writer.saved_sources import load_citation_list, student_list_text
 from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_notes import _note_look
+from essay_writer.stage_notes import note_look
 from essay_writer.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
 
@@ -105,7 +105,7 @@ def _save_draft(seq: str, text: str) -> str:
     draft = essay_stage(seq, "5", "preview", text)
     assert draft["ok"] is True, draft
     assert draft.get("stored") is True, draft
-    look = _note_look(seq, "5") or ""
+    look = note_look(seq, "5") or ""
     assert look.strip()
     return look
 

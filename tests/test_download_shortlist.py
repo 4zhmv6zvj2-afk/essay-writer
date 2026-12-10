@@ -36,7 +36,7 @@ from essay_writer.sources import stable_source_id
 from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_notes import render_tracking
-from essay_writer.stage_state import _note_path
+from essay_writer.stage_state import note_path
 
 REPO = Path(__file__).resolve().parents[1]
 QUESTION = "How should a coastal community judge a fishery closure so a fish stock can recover?"
@@ -78,7 +78,7 @@ def _brief(seq: str, extra: str) -> None:
 
 
 def _plan(seq: str) -> None:
-    path = _note_path(seq, "3")
+    path = note_path(seq, "3")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         render_tracking("3", status="final", look=PLAN, essay_id=seq),
@@ -729,9 +729,9 @@ def test_a_missing_step_does_not_invent_a_question_or_start_the_essay(workspace,
             assert saved["reason"] == ASK_QUESTION
             assert confirmed_question(seq) == ""
         if plan:
-            assert _note_path(seq, "3").is_file()
+            assert note_path(seq, "3").is_file()
         else:
-            assert not _note_path(seq, "3").is_file()
+            assert not note_path(seq, "3").is_file()
         assert not (work_dir(seq) / "tracking" / "5.md").is_file()
         assert not (work_dir(seq) / "output" / f"{seq}.docx").exists()
         assert "Stage 5" not in str(saved.get("next"))
@@ -772,7 +772,7 @@ def test_the_shortlist_ranks_by_the_plan_not_by_the_work_id(workspace):
     """Under the cap, the closer plan match stays. A later id is not dropped for an earlier letter."""
     seq = open_sequence()
     _brief(seq, "The assignment is 50 words.\n")
-    path = _note_path(seq, "3")
+    path = note_path(seq, "3")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         render_tracking(
@@ -812,7 +812,7 @@ def test_a_draft_plan_does_not_start_downloads(workspace):
     """A draft plan is not saved. The student goes back to the plan, and nothing is downloaded."""
     seq = open_sequence()
     _brief(seq, "The assignment is 1,000 words.\n")
-    path = _note_path(seq, "3")
+    path = note_path(seq, "3")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         render_tracking(
@@ -830,7 +830,7 @@ def test_a_draft_plan_does_not_start_downloads(workspace):
     assert rows_for_download(seq, _ranked_works(), _ranked_works()) == []
     missing_question = open_sequence()
     _length_only(missing_question)
-    path = _note_path(missing_question, "3")
+    path = note_path(missing_question, "3")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         render_tracking("3", status="final", look=PLAN, essay_id=missing_question),

@@ -907,7 +907,7 @@ def test_first_draft_word_count_is_exact_for_markers_without_editing(workspace: 
         draft_word_count,
         first_draft_below_minimum,
     )
-    from essay_writer.stage_state import _note_path, _pointer_path, blank_pointer
+    from essay_writer.stage_state import _pointer_path, blank_pointer, note_path
     from essay_writer.word import write_first_draft_word
 
     seq, _srcs = _setup_pack_seq(
@@ -990,7 +990,7 @@ def test_first_draft_word_count_is_exact_for_markers_without_editing(workspace: 
 
     # No word band: write_first_draft_word still computes exact marker word count without editing text.
     brief_path.unlink()
-    note = _note_path(seq, "5")
+    note = note_path(seq, "5")
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text(
         f"# Stage 5\nStatus: final\n\n## Final look\n\n{bracket_draft}\n", encoding="utf-8"

@@ -1,0 +1,252 @@
+"""Leaf Word document styling, paragraph, heading, and save primitives."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Cm, Inches, Pt, RGBColor
+
+from essay_writer.durable import replace_bytes
+from essay_writer.student_voice import for_word, prose_for_surface, strip_word_labels
+
+if TYPE_CHECKING:
+    from docx.document import Document as DocumentType
+
+WORD_TITLE_LIMIT = 255
+WORD_TITLE_SPARE = "Essay"
+HASH_HEADING = re.compile(r"^(#{1,6})\s+(.*\S)\s*$")
+
+
+class EmptyFooter(Exception):
+    """write_docx refuses to save a file whose footer has no page field."""
+
+
+def font(run, size: int, *, bold: bool = False, italic: bool = False) -> None:
+    """Apply standard Arial font styling and explicit XML font family attributes to a run."""
+    run.font.name = "Arial"
+    run.bold = bold
+    run.italic = italic
+    run.font.size = Pt(size)
+    run.font.color.rgb = RGBColor(0, 0, 0)
+    rpr = run._element.get_or_add_rPr()
+    rfonts = rpr.find(qn("w:rFonts"))
+    if rfonts is None:
+        rfonts = OxmlElement("w:rFonts")
+        rpr.append(rfonts)
+    for attribute in ("w:ascii", "w:hAnsi", "w:cs"):
+        rfonts.set(qn(attribute), "Arial")
+
+
+def page_number(paragraph) -> None:
+    """Insert an updatable Word PAGE field into a footer paragraph."""
+    run = paragraph.add_run()
+    font(run, 12)
+    begin = OxmlElement("w:fldChar")
+    begin.set(qn("w:fldCharType"), "begin")
+    instruction = OxmlElement("w:instrText")
+    instruction.set(qn("xml:space"), "preserve")
+    instruction.text = " PAGE "
+    end = OxmlElement("w:fldChar")
+    end.set(qn("w:fldCharType"), "end")
+    run._r.append(begin)
+    run._r.append(instruction)
+    run._r.append(end)
+
+
+def style_document(
+    document: DocumentType,
+    essay_id: str | None = None,
+    *,
+    page_layout: Mapping[str, Any] | None = None,
+) -> None:
+    """Apply page size, margins, Normal typography, footer page field, and blank author properties."""
+    if page_layout is not None:
+        layout = dict(page_layout)
+    elif essay_id:
+        from essay_writer.diary import layout_for
+
+        layout = layout_for(essay_id)
+    else:
+        layout = {}
+    normal = document.styles["Normal"]
+    normal.font.name = "Arial"
+    normal.font.size = Pt(int(layout.get("body_pt") or 12))
+    normal.font.color.rgb = RGBColor(0, 0, 0)
+    section = document.sections[0]
+    section.page_width = Inches(8.5)
+    section.page_height = Inches(11)
+    if layout.get("margin_cm"):
+        margin: Cm | Inches = Cm(float(layout["margin_cm"]))
+    else:
+        margin = Inches(1)
+    section.left_margin = margin
+    section.right_margin = margin
+    section.top_margin = margin
+    section.bottom_margin = margin
+    footer = section.footer.paragraphs[0]
+    if layout.get("page_number") == "right":
+        footer.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    else:
+        footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    page_number(footer)
+    document.core_properties.author = ""
+    document.core_properties.last_modified_by = ""
+    document.core_properties.comments = ""
+    document.core_properties.category = ""
+
+
+def heading_parts(text: str) -> tuple[int, str]:
+    """Parse optional markdown hash heading markers into a capped Word heading level and title."""
+    match = HASH_HEADING.match(text.strip())
+    if match is None:
+        return 1, text.strip()
+    return min(len(match.group(1)), 3), match.group(2).strip()
+
+
+def docx_temp(path: Path) -> Path:
+    """The one temporary name for a Word file that is still being written."""
+    return Path(path).with_suffix(".docx.tmp")
+
+
+def save_docx(path: Path, document) -> None:
+    """Write a Word file to a temp file, fsync it, then replace the destination."""
+    destination = Path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = docx_temp(destination)
+    document.save(str(temporary))
+    data = temporary.read_bytes()
+    temporary.unlink()
+    replace_bytes(destination, data)
+
+
+def paragraph(
+    document: DocumentType,
+    text: str,
+    *,
+    center: bool = False,
+    justify: bool = False,
+    size: int = 12,
+    bold: bool = False,
+    clean: bool = True,
+):
+    """Append a styled body paragraph to a Word document, returning None for empty prose."""
+    cleaned = prose_for_surface(text, "word") if clean else text
+    if not isinstance(cleaned, str) or not cleaned.strip():
+        return None
+    if center:
+        alignment = WD_ALIGN_PARAGRAPH.CENTER
+    elif justify:
+        alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    else:
+        alignment = WD_ALIGN_PARAGRAPH.LEFT
+    para = document.add_paragraph()
+    para.alignment = alignment
+    para.paragraph_format.line_spacing = 1.5
+    run = para.add_run(cleaned)
+    font(run, size, bold=bold)
+    return para
+
+
+def hanging_paragraph(document: DocumentType):
+    """Append a 1.5-spaced left-aligned paragraph with a 0.5-inch hanging indent."""
+    para = document.add_paragraph()
+    para.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    para.paragraph_format.line_spacing = 1.5
+    para.paragraph_format.left_indent = Inches(0.5)
+    para.paragraph_format.first_line_indent = Inches(-0.5)
+    return para
+
+
+def add_heading(
+    document: DocumentType,
+    text: str,
+    *,
+    level: int = 1,
+    size: int = 14,
+    clean: bool = True,
+):
+    """Append a styled heading to a Word document."""
+    level, title = heading_parts(text) if level == 1 else (level, text.strip())
+    heading = document.add_heading(for_word(title) if clean else title, level=level)
+    heading.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    heading.paragraph_format.line_spacing = 1.5
+    for run in heading.runs:
+        font(run, size, bold=True)
+    return heading
+
+
+def write_body(document: DocumentType, text: str, *, justify: bool, heading_size: int = 14) -> None:
+    """Write markdown-headed body lines to a Word document."""
+    if not text.strip():
+        return
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        match = HASH_HEADING.match(line.strip())
+        if match:
+            add_heading(document, line, level=1, size=heading_size)
+            continue
+        paragraph(document, line, justify=justify)
+
+
+def flat_title(value: object) -> str:
+    """Flatten whitespace and strip house Word labels from a candidate title value."""
+    if not isinstance(value, str):
+        return ""
+    return " ".join(strip_word_labels(value).split())
+
+
+def document_title(
+    stored: object = "",
+    *candidates: object,
+    opening: str = "",
+    fallback: str = "",
+) -> str:
+    """A Word document title of at most 255 characters.
+
+    The short title already stored on the Word file is kept when it is not
+    the opening paragraph and it is at most 255 characters. A later candidate
+    is skipped on the same terms. The caller passes a real stored pack or
+    report title before the assessment id. The opening is never the title.
+    """
+    banned = flat_title(opening)
+
+    def usable(value: object, *, reject_opening: bool) -> str:
+        from essay_writer.model_contract import ContractRefusal, parse_word_title
+
+        text = flat_title(value)
+        parsed = parse_word_title(
+            text,
+            opening=banned if reject_opening else "",
+            limit=WORD_TITLE_LIMIT,
+        )
+        if isinstance(parsed, ContractRefusal):
+            return ""
+        return parsed.text
+
+    chosen = usable(stored, reject_opening=True)
+    if chosen:
+        return chosen
+    for candidate in candidates:
+        chosen = usable(candidate, reject_opening=True)
+        if chosen:
+            return chosen
+    spare = flat_title(fallback)
+    if not spare or len(spare) > WORD_TITLE_LIMIT or (banned and spare == banned):
+        from essay_writer.incident import note
+
+        note(
+            "word-title-spare",
+            severity="info",
+            disposition="fallback",
+            tool="word",
+            step="title",
+        )
+        spare = WORD_TITLE_SPARE
+    return spare[:WORD_TITLE_LIMIT]

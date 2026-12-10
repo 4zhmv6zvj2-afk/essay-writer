@@ -14,7 +14,6 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Cm, Inches, Pt, RGBColor
 
 from essay_writer.assignment_gate import assignment_requirements
 from essay_writer.confirm import (
@@ -28,12 +27,28 @@ from essay_writer.confirm import (
     save_draft,
     writer_clears_left,
 )
+from essay_writer.cover_spec import _cover_stored_title
 from essay_writer.diary import (
-    _cover_stored_title,
     conclusion_chat_line,
     cover_field_rows,
     cover_lines_from_field_rows,
     layout_for,
+)
+from essay_writer.docx_primitives import (
+    HASH_HEADING,
+    WORD_TITLE_LIMIT,
+    WORD_TITLE_SPARE,
+    EmptyFooter,
+    add_heading,
+    document_title,
+    flat_title,
+    font,
+    hanging_paragraph,
+    heading_parts,
+    paragraph,
+    save_docx,
+    style_document,
+    write_body,
 )
 from essay_writer.draft_from_review import CRITICAL_REVIEW
 from essay_writer.durable import replace_bytes
@@ -49,7 +64,6 @@ from essay_writer.programme import STYLE_ID
 from essay_writer.reference_line import reference_parts
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import (
-    for_word,
     prose_for_surface,
     say,
     strip_word_labels,
@@ -64,40 +78,6 @@ if TYPE_CHECKING:
     from docx.document import Document as DocumentType
 
 TOOL = "essay_draft_render_word"
-
-
-def _font(run, size: int, *, bold: bool = False, italic: bool = False) -> None:
-    run.font.name = "Arial"
-    run.bold = bold
-    run.italic = italic
-    run.font.size = Pt(size)
-    run.font.color.rgb = RGBColor(0, 0, 0)
-    rpr = run._element.get_or_add_rPr()
-    rfonts = rpr.find(qn("w:rFonts"))
-    if rfonts is None:
-        rfonts = OxmlElement("w:rFonts")
-        rpr.append(rfonts)
-    for attribute in ("w:ascii", "w:hAnsi", "w:cs"):
-        rfonts.set(qn(attribute), "Arial")
-
-
-def _page_number(paragraph) -> None:
-    run = paragraph.add_run()
-    _font(run, 12)
-    begin = OxmlElement("w:fldChar")
-    begin.set(qn("w:fldCharType"), "begin")
-    instruction = OxmlElement("w:instrText")
-    instruction.set(qn("xml:space"), "preserve")
-    instruction.text = " PAGE "
-    end = OxmlElement("w:fldChar")
-    end.set(qn("w:fldCharType"), "end")
-    run._r.append(begin)
-    run._r.append(instruction)
-    run._r.append(end)
-
-
-class EmptyFooter(Exception):
-    """write_docx refuses to save a file whose footer has no page field."""
 
 
 def empty_footer_refusal(path) -> dict[str, object] | None:
@@ -172,10 +152,10 @@ def word_manifest(
     stay, and any section the outline does not name is reported.
     """
     from essay_writer.brief_contract import pack_with_registration
-    from essay_writer.late_chain import _word_pack, log_word_manifest
     from essay_writer.outline_primary import apply_outline_primary
+    from essay_writer.word_log import log_word_manifest, word_pack
 
-    prepared = pack_with_registration(essay_id, _word_pack(essay_id, pack))
+    prepared = pack_with_registration(essay_id, word_pack(essay_id, pack))
     pinned = apply_outline_primary(essay_id, prepared)
     prepared = pinned["pack"]
     report = inspect_pack(essay_id, prepared)
@@ -248,146 +228,6 @@ def _validation_stamp(record: object) -> dict[str, object] | None:
     }
 
 
-def _style_document(
-    document: DocumentType,
-    essay_id: str | None = None,
-    *,
-    page_layout: Mapping[str, Any] | None = None,
-) -> None:
-    layout = (
-        dict(page_layout) if page_layout is not None else (layout_for(essay_id) if essay_id else {})
-    )
-    normal = document.styles["Normal"]
-    normal.font.name = "Arial"
-    normal.font.size = Pt(int(layout.get("body_pt") or 12))
-    normal.font.color.rgb = RGBColor(0, 0, 0)
-    section = document.sections[0]
-    section.page_width = Inches(8.5)
-    section.page_height = Inches(11)
-    if layout.get("margin_cm"):
-        margin: Cm | Inches = Cm(float(layout["margin_cm"]))
-    else:
-        margin = Inches(1)
-    section.left_margin = margin
-    section.right_margin = margin
-    section.top_margin = margin
-    section.bottom_margin = margin
-    footer = section.footer.paragraphs[0]
-    if layout.get("page_number") == "right":
-        footer.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    else:
-        footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    _page_number(footer)
-    document.core_properties.author = ""
-    document.core_properties.last_modified_by = ""
-    document.core_properties.comments = ""
-    document.core_properties.category = ""
-
-
-_HASH_HEADING = re.compile(r"^(#{1,6})\s+(.*\S)\s*$")
-
-
-def _heading_parts(text: str) -> tuple[int, str]:
-    match = _HASH_HEADING.match(text.strip())
-    if match is None:
-        return 1, text.strip()
-    return min(len(match.group(1)), 3), match.group(2).strip()
-
-
-def docx_temp(path: Path) -> Path:
-    """The one temporary name for a Word file that is still being written."""
-    return Path(path).with_suffix(".docx.tmp")
-
-
-def save_docx(path: Path, document) -> None:
-    """Write a Word file to a temp file, fsync it, then replace the destination."""
-    destination = Path(path)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary = docx_temp(destination)
-    document.save(str(temporary))
-    data = temporary.read_bytes()
-    temporary.unlink()
-    replace_bytes(destination, data)
-
-
-def _paragraph(
-    document: DocumentType,
-    text: str,
-    *,
-    center: bool = False,
-    justify: bool = False,
-    size: int = 12,
-    bold: bool = False,
-    clean: bool = True,
-):
-    cleaned = prose_for_surface(text, "word") if clean else text
-    if not isinstance(cleaned, str) or not cleaned.strip():
-        return None
-    if center:
-        alignment = WD_ALIGN_PARAGRAPH.CENTER
-    elif justify:
-        alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-    else:
-        alignment = WD_ALIGN_PARAGRAPH.LEFT
-    paragraph = document.add_paragraph()
-    paragraph.alignment = alignment
-    paragraph.paragraph_format.line_spacing = 1.5
-    run = paragraph.add_run(cleaned)
-    _font(run, size, bold=bold)
-    return paragraph
-
-
-def _hanging_paragraph(document: DocumentType):
-    paragraph = document.add_paragraph()
-    paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    paragraph.paragraph_format.line_spacing = 1.5
-    paragraph.paragraph_format.left_indent = Inches(0.5)
-    paragraph.paragraph_format.first_line_indent = Inches(-0.5)
-    return paragraph
-
-
-def _add_heading(
-    document: DocumentType,
-    text: str,
-    *,
-    level: int = 1,
-    size: int = 14,
-    clean: bool = True,
-):
-    level, title = _heading_parts(text) if level == 1 else (level, text.strip())
-    heading = document.add_heading(for_word(title) if clean else title, level=level)
-    heading.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    heading.paragraph_format.line_spacing = 1.5
-    for run in heading.runs:
-        _font(run, size, bold=True)
-    return heading
-
-
-def _write_body(
-    document: DocumentType, text: str, *, justify: bool, heading_size: int = 14
-) -> None:
-    if not text.strip():
-        return
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        match = _HASH_HEADING.match(line.strip())
-        if match:
-            _add_heading(document, line, level=1, size=heading_size)
-            continue
-        _paragraph(document, line, justify=justify)
-
-
-WORD_TITLE_LIMIT = 255
-WORD_TITLE_SPARE = "Essay"
-
-
-def _flat_title(value: object) -> str:
-    if not isinstance(value, str):
-        return ""
-    return " ".join(strip_word_labels(value).split())
-
-
 def _first_essay_paragraph(sections: object) -> str:
     """The paragraph the essay body starts with.
 
@@ -399,7 +239,7 @@ def _first_essay_paragraph(sections: object) -> str:
     for section in sections:
         if not isinstance(section, dict):
             continue
-        heading = _flat_title(section.get("heading"))
+        heading = flat_title(section.get("heading"))
         if heading.casefold() == "references":
             continue
         if len(heading) > WORD_TITLE_LIMIT:
@@ -408,7 +248,7 @@ def _first_essay_paragraph(sections: object) -> str:
         if not isinstance(body, str):
             continue
         for line in body.splitlines():
-            flat = _flat_title(line)
+            flat = flat_title(line)
             if flat:
                 return flat
     return ""
@@ -426,61 +266,11 @@ def _cover_without_opening(lines: list[str], sections: object) -> list[str]:
     kept: list[str] = []
     dropped = False
     for line in lines:
-        if not dropped and _flat_title(line) == opening:
+        if not dropped and flat_title(line) == opening:
             dropped = True
             continue
         kept.append(line)
     return kept
-
-
-def document_title(
-    stored: object = "",
-    *candidates: object,
-    opening: str = "",
-    fallback: str = "",
-) -> str:
-    """A Word document title of at most 255 characters.
-
-    The short title already stored on the Word file is kept when it is not
-    the opening paragraph and it is at most 255 characters. A later candidate
-    is skipped on the same terms. The caller passes a real stored pack or
-    report title before the assessment id. The opening is never the title.
-    """
-    banned = _flat_title(opening)
-
-    def usable(value: object, *, reject_opening: bool) -> str:
-        from essay_writer.model_contract import ContractRefusal, parse_word_title
-
-        text = _flat_title(value)
-        parsed = parse_word_title(
-            text,
-            opening=banned if reject_opening else "",
-            limit=WORD_TITLE_LIMIT,
-        )
-        if isinstance(parsed, ContractRefusal):
-            return ""
-        return parsed.text
-
-    chosen = usable(stored, reject_opening=True)
-    if chosen:
-        return chosen
-    for candidate in candidates:
-        chosen = usable(candidate, reject_opening=True)
-        if chosen:
-            return chosen
-    spare = _flat_title(fallback)
-    if not spare or len(spare) > WORD_TITLE_LIMIT or (banned and spare == banned):
-        from essay_writer.incident import note
-
-        note(
-            "word-title-spare",
-            severity="info",
-            disposition="fallback",
-            tool="word",
-            step="title",
-        )
-        spare = WORD_TITLE_SPARE
-    return spare[:WORD_TITLE_LIMIT]
 
 
 def _title_and_opening(path: Path) -> tuple[str, str]:
@@ -498,8 +288,8 @@ def _title_and_opening(path: Path) -> tuple[str, str]:
     raw = document.core_properties.title
     stored = raw if isinstance(raw, str) else ""
     opening = ""
-    for paragraph in document.paragraphs:
-        flat = _flat_title(paragraph.text)
+    for para in document.paragraphs:
+        flat = flat_title(para.text)
         if flat:
             opening = flat
             break
@@ -532,11 +322,11 @@ def _word_document_title(
     section_opening = _section_opening(report.get("sections")) or _section_opening(
         pack.get("sections")
     )
-    if len(_flat_title(file_opening)) > WORD_TITLE_LIMIT:
+    if len(flat_title(file_opening)) > WORD_TITLE_LIMIT:
         opening = file_opening
     else:
         opening = section_opening
-    if stored and _flat_title(stored) == _flat_title(opening):
+    if stored and flat_title(stored) == flat_title(opening):
         stored = ""
     stem = ""
     if path.suffix.lower() == ".docx" and not path.name.startswith("."):
@@ -556,7 +346,7 @@ def write_critical_review_docx(path: Path, prose: str) -> None:
 
     prose = student_review_text(prose)
     document = Document()
-    _style_document(document)
+    style_document(document)
     document.core_properties.title = document_title("Critical review", fallback="Critical review")
     document.core_properties.author = ""
     document.core_properties.last_modified_by = ""
@@ -564,7 +354,7 @@ def write_critical_review_docx(path: Path, prose: str) -> None:
         for line in prose.splitlines():
             if not line.strip():
                 continue
-            _paragraph(document, line.rstrip(), justify=True, clean=False)
+            paragraph(document, line.rstrip(), justify=True, clean=False)
     save_docx(path, document)
 
 
@@ -592,7 +382,7 @@ def write_docx(
     layout = layout_for(essay_id)
     heading_size = int(layout.get("heading_pt") or 14)
     document = Document()
-    _style_document(document, essay_id)
+    style_document(document, essay_id)
     if not _footer_has_page(document):
         raise EmptyFooter()
     document.core_properties.title = _word_document_title(essay_id, pack, report, Path(path))
@@ -600,21 +390,21 @@ def write_docx(
     lines = stored_cover if isinstance(stored_cover, list) else cover_lines(essay_id, pack, report)
     lines = _cover_without_opening(lines, printed_sections)
     for index, line in enumerate(lines):
-        _paragraph(document, line, center=True, size=16 if index == 0 else 14, bold=True)
+        paragraph(document, line, center=True, size=16 if index == 0 else 14, bold=True)
     document.add_page_break()
     for section in printed_sections:
         if not isinstance(section, Mapping):
             continue
-        _add_heading(document, str(section["heading"]), size=heading_size)
-        _write_body(document, str(section["body"]), justify=justify, heading_size=heading_size)
+        add_heading(document, str(section["heading"]), size=heading_size)
+        write_body(document, str(section["body"]), justify=justify, heading_size=heading_size)
     for visual in list(report["figures"]) + list(report["tables"]):
-        _paragraph(document, visual["label"], bold=True)
+        paragraph(document, visual["label"], bold=True)
         if visual.get("source_line"):
-            _paragraph(document, visual["source_line"])
+            paragraph(document, visual["source_line"])
     reference_heading = document.add_heading("References", level=1)
     reference_heading.alignment = WD_ALIGN_PARAGRAPH.LEFT
     for run in reference_heading.runs:
-        _font(run, heading_size, bold=True)
+        font(run, heading_size, bold=True)
     from essay_writer.word_references import (
         references_markdown_lines,
         styled_reference_runs,
@@ -632,13 +422,13 @@ def write_docx(
             cleaned = strip_word_labels(line)
             if not cleaned.strip():
                 continue
-            paragraph = _hanging_paragraph(document)
+            para = hanging_paragraph(document)
             for text, italic in styled_reference_runs(cleaned, printed_sources):
                 piece = strip_word_labels(text)
                 if not piece:
                     continue
-                run = paragraph.add_run(piece)
-                _font(run, 12, italic=italic)
+                run = para.add_run(piece)
+                font(run, 12, italic=italic)
     else:
         for source in printed_sources:
             if not isinstance(source, dict):
@@ -646,12 +436,12 @@ def write_docx(
             parts = reference_parts(source, apply_opened=True)
             if not "".join(text for text, _italic in parts).strip():
                 continue
-            paragraph = _hanging_paragraph(document)
+            para = hanging_paragraph(document)
             for text, italic in parts:
-                run = paragraph.add_run(strip_word_labels(text))
-                _font(run, 12, italic=italic)
+                run = para.add_run(strip_word_labels(text))
+                font(run, 12, italic=italic)
     save_docx(path, document)
-    from essay_writer.late_chain import log_word_docx_written
+    from essay_writer.word_log import log_word_docx_written
 
     log_word_docx_written(essay_id, pack, report, lines, path, product_log=product_log)
 
@@ -699,8 +489,8 @@ def intact_saved_first_draft(essay_id: str) -> str | None:
 
 def _cover_counted_words(docx_bytes: bytes) -> int:
     """Read the Word count cover line written by render_word (or a saved Counted words line)."""
-    for paragraph in Document(io.BytesIO(docx_bytes)).paragraphs:
-        text = paragraph.text.strip()
+    for para in Document(io.BytesIO(docx_bytes)).paragraphs:
+        text = para.text.strip()
         if text.startswith(("Word count:", "Counted words:")):
             tail = text.split(":", 1)[1].strip()
             if tail.isdigit():
@@ -977,7 +767,7 @@ def essay_pack_render_word(
         else:
             body["next"] = say("No file has been written yet. Say yes to keep this step.")
         if stage is None:
-            from essay_writer.late_chain import quiet_word_step
+            from essay_writer.word_log import quiet_word_step
 
             return quiet_word_step(body, pack)
         return body
@@ -1111,7 +901,7 @@ def essay_pack_render_word(
         "Word is written. A later change goes through revise, then validation and Word again."
     )
     if stage is None:
-        from essay_writer.late_chain import quiet_word_step
+        from essay_writer.word_log import quiet_word_step
 
         body = quiet_word_step(body, pack)
     return attach_conclusion_chat(body, pack)
@@ -1240,7 +1030,7 @@ def _render_span_text(
     cursor = 0
     for span in spans:
         if span.start > cursor:
-            _font(para.add_run(text[cursor : span.start]), size, bold=bold)
+            font(para.add_run(text[cursor : span.start]), size, bold=bold)
         shown = _span_in_text(span, by_id, sources, cited)
         items = [(str(by_id[i.source_id]["source_id"]), i.page) for i in span.items]
         parts = [f'CITATION "{q(items[0][0])}" \\p "{q(items[0][1])}"']
@@ -1255,13 +1045,13 @@ def _render_span_text(
             if node is not None:
                 el.text = node
             para.add_run()._r.append(el)
-        _font(para.add_run(shown), size, bold=bold)
+        font(para.add_run(shown), size, bold=bold)
         end_el = OxmlElement("w:fldChar")
         end_el.set(qn("w:fldCharType"), "end")
         para.add_run()._r.append(end_el)
         cursor = span.end
     if cursor < len(text):
-        _font(para.add_run(text[cursor:]), size, bold=bold)
+        font(para.add_run(text[cursor:]), size, bold=bold)
 
 
 def _render_cover_lines(
@@ -1318,7 +1108,7 @@ def render_word(
     justify = layout.get("justify") is True
 
     document = Document()
-    _style_document(document, page_layout=layout)
+    style_document(document, page_layout=layout)
     if not _footer_has_page(document):
         raise EmptyFooter()
 
@@ -1329,13 +1119,13 @@ def render_word(
     doc_t = document_title(title, q_txt, mod_fb, opening=first, fallback=WORD_TITLE_SPARE)
     document.core_properties.title = doc_t
     for idx, line in enumerate(cover):
-        _paragraph(document, line, center=True, size=16 if idx == 0 else 14, bold=True)
+        paragraph(document, line, center=True, size=16 if idx == 0 else 14, bold=True)
     if cover:
         document.add_page_break()
 
     for sec in sections:
         if sec["heading"].strip():
-            level, htext = _heading_parts(sec["heading"])
+            level, htext = heading_parts(sec["heading"])
             cleaned_head = prose_for_surface(htext, "word")
             if cleaned_head.strip():
                 hpara = document.add_heading("", level=level)
@@ -1349,8 +1139,8 @@ def render_word(
             cleaned_para = prose_for_surface(ptext, "word")
             if not cleaned_para.strip():
                 continue
-            if _HASH_HEADING.match(cleaned_para.strip()):
-                level, htext = _heading_parts(cleaned_para)
+            if HASH_HEADING.match(cleaned_para.strip()):
+                level, htext = heading_parts(cleaned_para)
                 hpara = document.add_heading("", level=level)
                 hpara.alignment, hpara.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
                 _render_span_text(hpara, htext, by_lookup, prepared, cited_ids, head_pt, bold=True)
@@ -1361,9 +1151,9 @@ def render_word(
             _render_span_text(para, cleaned_para, by_lookup, prepared, cited_ids, body_pt)
 
     for visual in visuals:
-        _paragraph(document, visual["label"], size=body_pt, bold=True)
+        paragraph(document, visual["label"], size=body_pt, bold=True)
         if visual.get("source_line"):
-            _paragraph(document, visual["source_line"], size=body_pt)
+            paragraph(document, visual["source_line"], size=body_pt)
 
     omitted_ids = {
         str(row.get("source_id") or "") for row in prepared if row.get("omit_reference") is True
@@ -1376,16 +1166,16 @@ def render_word(
         ref_h = document.add_heading("References", level=1)
         ref_h.alignment, ref_h.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
         for run in ref_h.runs:
-            _font(run, head_pt, bold=True)
+            font(run, head_pt, bold=True)
         for line in reference_list(listed_ids, prepared):
             cleaned = strip_word_labels(line)
             if not cleaned.strip():
                 continue
-            para = _hanging_paragraph(document)
+            para = hanging_paragraph(document)
             for piece_text, italic in styled_reference_runs(cleaned, list(prepared)):
                 piece = strip_word_labels(piece_text)
                 if piece:
-                    _font(para.add_run(piece), body_pt, italic=italic)
+                    font(para.add_run(piece), body_pt, italic=italic)
 
     buffer = io.BytesIO()
     document.save(buffer)

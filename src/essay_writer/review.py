@@ -477,19 +477,19 @@ def student_findings_text(findings: str) -> str:
 def _save_findings_docx(path: Path, findings: str) -> None:
     from docx import Document
 
-    from essay_writer.word import (
+    from essay_writer.docx_primitives import (
         WORD_TITLE_LIMIT,
-        _add_heading,
-        _paragraph,
-        _style_document,
+        add_heading,
         document_title,
+        paragraph,
         save_docx,
+        style_document,
     )
 
     path = Path(path)
     document = Document()
-    _style_document(document)
-    _add_heading(document, "Findings", level=1)
+    style_document(document)
+    add_heading(document, "Findings", level=1)
     shown = student_findings_text(findings)
     opening = ""
     for line in shown.splitlines():
@@ -502,9 +502,9 @@ def _save_findings_docx(path: Path, findings: str) -> None:
         if not line.strip():
             continue
         if line.strip() in {NORTH_STAR, CLAIM_CHECKS, "Overall judgement"}:
-            _add_heading(document, line.strip(), level=2)
+            add_heading(document, line.strip(), level=2)
             continue
-        _paragraph(document, line.strip(), clean=False)
+        paragraph(document, line.strip(), clean=False)
     save_docx(path, document)
 
 

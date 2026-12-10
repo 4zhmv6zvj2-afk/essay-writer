@@ -26,16 +26,13 @@ from helpers import (
 )
 
 from essay_writer.debug_log import debug_log_path, log_word_step, ml_events_path
-from essay_writer.late_chain import (
-    log_word_docx_written,
-    log_word_manifest,
-    write_stage10,
-)
+from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
 from essay_writer.research import essay_research_summary
 from essay_writer.validate import essay_pack_validate, inspect_pack
 from essay_writer.word import word_manifest, write_docx
+from essay_writer.word_log import log_word_docx_written, log_word_manifest
 
 MODULE = ESSAY
 SEQ3 = f"{MODULE}-3"
@@ -499,8 +496,8 @@ def test_build_covered_shared_word_product_log_doors():
     assert "note_stage10_sha(" in (
         inspect.getsource(_deliver_stage10) + inspect.getsource(_remember_stage10_result)
     )
-    assert log_word_manifest.__module__ == "essay_writer.late_chain"
-    assert log_word_docx_written.__module__ == "essay_writer.late_chain"
+    assert log_word_manifest.__module__ == "essay_writer.word_log"
+    assert log_word_docx_written.__module__ == "essay_writer.word_log"
     assert log_word_step.__module__ == "essay_writer.debug_log"
     launch = inspect.getsource(stage_launch)
     for name in ("log_word_manifest", "log_word_docx_written", "log_word_step"):

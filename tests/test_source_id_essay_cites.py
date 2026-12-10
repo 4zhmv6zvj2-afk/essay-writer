@@ -51,7 +51,7 @@ from essay_writer.sources import stable_source_id
 from essay_writer.specialists.writer import finish_first_draft
 from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_notes import render_tracking
-from essay_writer.stage_state import _note_path, load_pointer
+from essay_writer.stage_state import load_pointer, note_path
 from essay_writer.word_references import token_is_covered
 
 REPO = Path(__file__).resolve().parents[1]
@@ -95,7 +95,7 @@ def _brief_text(seq: str, extra: str) -> None:
 
 
 def _plan(seq: str) -> None:
-    path = _note_path(seq, "3")
+    path = note_path(seq, "3")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         render_tracking("3", status="final", look=PLAN, essay_id=seq),

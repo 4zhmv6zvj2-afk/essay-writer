@@ -15,7 +15,7 @@ from essay_writer.assignment_gate import (
     study_defaults_allowed,
 )
 from essay_writer.brief_io import module_brief_text
-from essay_writer.diary import genre_from_brief_text
+from essay_writer.cover_spec import genre_from_brief_text
 from essay_writer.paths import module_code
 from essay_writer.programme import MODULE_EXAMPLES
 from essay_writer.textutil import WORD, count_words, norm_space, sentences

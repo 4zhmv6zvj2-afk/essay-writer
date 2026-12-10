@@ -19,6 +19,22 @@ from typing import Any
 
 from essay_writer.cite_open import apply_citation_year, pdf_magic
 from essay_writer.confirm import refuse
+from essay_writer.docx_primitives import (
+    document_title,
+    font,
+    hanging_paragraph,
+    save_docx,
+    style_document,
+)
+from essay_writer.download_state import (
+    download_links,
+    download_state_path,
+    load_download_state,
+    pdf_matches_row,
+    record_is_opened,
+    save_download_state,
+    write_download_list,
+)
 from essay_writer.durable import replace_bytes, replace_text
 from essay_writer.known_paths import (
     allow_research_path,
@@ -28,7 +44,7 @@ from essay_writer.known_paths import (
 )
 from essay_writer.paths import relative, uploads_dir, work_dir
 from essay_writer.reference_line import reference_line, reference_parts
-from essay_writer.sources import TOKEN_MIN, slug, token_overlap
+from essay_writer.sources import TOKEN_MIN, slug
 from essay_writer.stage_llm import HOUSE_MODEL
 from essay_writer.state import load_state
 from essay_writer.student_voice import (
@@ -97,12 +113,6 @@ def _unique_zip_name(stem: str, suffix: str, taken: set[str]) -> str:
     return name
 
 
-def _save_docx(path: Path, document) -> None:
-    from essay_writer.word import save_docx
-
-    save_docx(path, document)
-
-
 def write_annotation_docx(
     path: Path,
     entries: list[dict[str, Any]],
@@ -114,10 +124,8 @@ def write_annotation_docx(
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.shared import Pt
 
-    from essay_writer.word import _font, _hanging_paragraph, _style_document, document_title
-
     document = Document()
-    _style_document(document)
+    style_document(document)
     document.core_properties.title = document_title(
         "Annotated bibliography",
         fallback="Annotated bibliography",
@@ -127,17 +135,17 @@ def write_annotation_docx(
     heading = document.add_heading(strip_word_labels("Annotated bibliography"), level=1)
     heading.paragraph_format.line_spacing = 1.5
     for run in heading.runs:
-        _font(run, 14, bold=True)
+        font(run, 14, bold=True)
     if not entries:
         paragraph = document.add_paragraph()
         paragraph.paragraph_format.line_spacing = 1.5
         note = paragraph.add_run(strip_word_labels(empty_note))
-        _font(note, 12)
+        font(note, 12)
     for entry in entries:
-        citation = _hanging_paragraph(document)
+        citation = hanging_paragraph(document)
         for text, italic in entry["parts"]:
             piece = citation.add_run(prose_for_surface(text, "annotation"))
-            _font(piece, 12, italic=italic)
+            font(piece, 12, italic=italic)
         prose = entry.get("paragraph")
         if isinstance(prose, str) and prose.strip():
             written_text = annotation_prose(prose.strip())
@@ -148,8 +156,8 @@ def write_annotation_docx(
                 body.paragraph_format.line_spacing = 1.5
                 body.paragraph_format.space_after = Pt(12)
                 written = body.add_run(written_text)
-                _font(written, 12)
-    _save_docx(path, document)
+                font(written, 12)
+    save_docx(path, document)
 
 
 def _pdf_bytes(path: Path) -> bytes | None:
@@ -190,27 +198,6 @@ def _write_zip(path: Path, members: list[tuple[str, bytes]]) -> None:
     os.replace(temporary, path)
 
 
-def _pdf_matches_row(pdf: Path, row: dict[str, Any]) -> bool:
-    stem = slug(pdf.stem)
-    if len(stem) < TOKEN_MIN:
-        return False
-    for key in ("doi", "title", "url", "id"):
-        token = slug(row.get(key))
-        if len(token) >= TOKEN_MIN and (token in stem or stem in token):
-            return True
-    return False
-
-
-def _source_has_pdf(source: dict[str, Any], saved_pdfs: list[Path]) -> bool:
-    saved_names = {path.name.casefold() for path in saved_pdfs}
-    locator = source.get("locator")
-    if isinstance(locator, str) and locator.lower().endswith(".pdf"):
-        name = Path(locator.replace("\\", "/")).name.casefold()
-        if name in saved_names:
-            return True
-    return any(_pdf_matches_row(path, source) for path in saved_pdfs)
-
-
 def _matches_failure(source: dict[str, Any], row: dict[str, Any]) -> bool:
     for key in ("doi", "title", "url"):
         left = slug(source.get(key))
@@ -225,27 +212,6 @@ def _matches_failure(source: dict[str, Any], row: dict[str, Any]) -> bool:
         if len(stem) >= TOKEN_MIN and (stem == url or stem == title or (url and stem in url)):
             return True
     return False
-
-
-def _paper_paths(papers: list[dict[str, Any]]) -> list[Path]:
-    paths: list[Path] = []
-    for paper in papers:
-        raw = paper.get("path")
-        if isinstance(raw, str) and raw.lower().endswith(".pdf"):
-            paths.append(Path(raw.replace("\\", "/")))
-    return paths
-
-
-def record_is_opened(
-    record: dict[str, Any],
-    saved_pdfs: list[Path],
-    papers: list[dict[str, Any]] | None = None,
-) -> bool:
-    """True when this row already has a saved PDF. Filename or the same doi, title, or URL."""
-    opened = [item for item in (papers or []) if isinstance(item, dict)]
-    if _source_has_pdf(record, list(saved_pdfs) + _paper_paths(opened)):
-        return True
-    return any(token_overlap(record, paper) for paper in opened)
 
 
 def abstract_only_ids(
@@ -296,7 +262,6 @@ def bibliography_leftovers(
 
 def gathered_pdfs(essay_id: str, sources: list[dict[str, Any]]) -> list[Path]:
     """PDF paths already saved for this essay. A markdown upload is not a paper."""
-    from essay_writer.downloads import _load_state
 
     found: list[Path] = []
     seen: set[Path] = set()
@@ -319,7 +284,7 @@ def gathered_pdfs(essay_id: str, sources: list[dict[str, Any]]) -> list[Path]:
         locator = source.get("locator")
         if isinstance(locator, str) and locator.lower().endswith(".pdf"):
             add(locator)
-    for item in _load_state(essay_id).get("papers") or []:
+    for item in load_download_state(essay_id).get("papers") or []:
         if isinstance(item, dict):
             add(item.get("path"))
     return found
@@ -372,7 +337,6 @@ def _entries(
 
 def bibliography_sources(essay_id: str) -> list[dict[str, Any]]:
     """Gathered sources already stored for this sequence. Nothing is invented."""
-    from essay_writer.downloads import _load_state
     from essay_writer.saved_sources import abstract_lookup_fields
 
     found: list[dict[str, Any]] = []
@@ -390,7 +354,7 @@ def bibliography_sources(essay_id: str) -> list[dict[str, Any]]:
                     found.append(item)
     if found:
         return found
-    for paper in _load_state(essay_id).get("papers") or []:
+    for paper in load_download_state(essay_id).get("papers") or []:
         if not isinstance(paper, dict):
             continue
         ident = paper.get("title") or paper.get("path") or paper.get("url")
@@ -494,10 +458,9 @@ def ship_annotation_issues(
 
 def ship_4a(essay_id: str, sources: list[dict[str, Any]], notes: dict[str, str]) -> dict[str, Any]:
     """Write the annotated bibliography pack. Called only after confirm."""
-    from essay_writer.downloads import _load_state, _write_download_list, download_links
 
     folder = _output(essay_id)
-    state = _load_state(essay_id)
+    state = load_download_state(essay_id)
     pdfs = gathered_pdfs(essay_id, sources)
     papers = folder / PAPERS_ZIP_NAME
     opened = [item for item in (state.get("papers") or []) if isinstance(item, dict)]
@@ -532,7 +495,7 @@ def ship_4a(essay_id: str, sources: list[dict[str, Any]], notes: dict[str, str])
     held = download_hold(essay_id, sources)
     failures = rows_for_download(essay_id, failures, sources)
     leftovers = rows_for_download(essay_id, leftovers, sources)
-    listed = _write_download_list(
+    listed = write_download_list(
         essay_id,
         failures,
         [],
@@ -779,9 +742,7 @@ def _pdfs_under(folder: Path | None) -> list[Path]:
 
 
 def _list_rows(essay_id: str, sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    from essay_writer.downloads import _load_state
-
-    state = _load_state(essay_id)
+    state = load_download_state(essay_id)
     opened = [item for item in (state.get("papers") or []) if isinstance(item, dict)]
     pdfs = gathered_pdfs(essay_id, sources)
     rows: list[dict[str, Any]] = []
@@ -800,8 +761,6 @@ def _append_citation(essay_id: str, annotation: Path, paper: dict[str, Any]) -> 
     """Add one citation line. An existing paragraph on that line stays."""
     from docx import Document
 
-    from essay_writer.word import _font
-
     cited = _with_pdf_year(essay_id, paper)
     line = reference_line(cited)
     if annotation.is_file():
@@ -818,21 +777,17 @@ def _append_citation(essay_id: str, annotation: Path, paper: dict[str, Any]) -> 
     paragraph = document.add_paragraph()
     paragraph.paragraph_format.line_spacing = 1.5
     run = paragraph.add_run(prose_for_surface(line, "annotation"))
-    _font(run, 12)
-    _save_docx(annotation, document)
+    font(run, 12)
+    save_docx(annotation, document)
 
 
 def _refresh_4a(
     essay_id: str, sources: list[dict[str, Any]], papers: list[dict[str, Any]]
 ) -> dict[str, Any]:
-    from essay_writer.downloads import _write_download_list
-
     pdfs = gathered_pdfs(essay_id, sources)
     archive = _output(essay_id) / PAPERS_ZIP_NAME
     names = write_papers_zip(archive, pdfs)
-    from essay_writer.downloads import _load_state
-
-    state = _load_state(essay_id)
+    state = load_download_state(essay_id)
     opened = [item for item in (state.get("papers") or []) if isinstance(item, dict)]
     saved_urls = {item.get("url") for item in opened}
     failures = [
@@ -864,7 +819,7 @@ def _refresh_4a(
 
     failures = rows_for_download(essay_id, failures, sources)
     leftovers = rows_for_download(essay_id, leftovers, sources)
-    listed = _write_download_list(
+    listed = write_download_list(
         essay_id,
         failures,
         [],
@@ -905,8 +860,6 @@ def reconcile_before_4b(
     disk when it was outside the sequence, then annotation.docx and the
     papers zip are rewritten.
     """
-    from essay_writer.downloads import _load_state, _save_state, _state_path
-
     research = load_state(essay_id).get("research") or {}
     summary = research.get("summary") if isinstance(research, dict) else None
     sources = []
@@ -949,12 +902,12 @@ def reconcile_before_4b(
             except (OSError, ValueError):
                 where = "disk"
         _take(path, where)
-    state = _load_state(essay_id)
+    state = load_download_state(essay_id)
     matched: list[dict[str, str]] = []
     papers = list(state.get("papers") or [])
     known_paths = {item.get("path") for item in papers if isinstance(item, dict)}
     for pdf, where in found:
-        hit = next((row for row in rows if _pdf_matches_row(pdf, row)), None)
+        hit = next((row for row in rows if pdf_matches_row(pdf, row)), None)
         if hit is None:
             continue
         dest = pdf
@@ -982,7 +935,7 @@ def reconcile_before_4b(
             ]
         matched.append({"name": pdf.name, "where": where})
     state["papers"] = papers
-    existed = _state_path(essay_id).is_file()
+    existed = download_state_path(essay_id).is_file()
     blank = (
         not state.get("papers")
         and not state.get("failures")
@@ -990,7 +943,7 @@ def reconcile_before_4b(
         and not state.get("seen_urls")
     )
     if existed or not blank:
-        _save_state(essay_id, state)
+        save_download_state(essay_id, state)
     refreshed = _refresh_4a(essay_id, sources, papers) if matched else None
     if refreshed is None:
         still = [_cite_row(item) for item in rows]

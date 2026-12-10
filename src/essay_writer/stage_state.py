@@ -161,9 +161,6 @@ def note_path(essay_id: str, stage: str):
     return work_dir(essay_id) / name
 
 
-_note_path = note_path
-
-
 class Pointer(TypedDict, total=False):
     current: str
     saved: list[str]

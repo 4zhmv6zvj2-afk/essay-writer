@@ -147,13 +147,13 @@ def reference_sources(essay_id: str) -> list[dict[str, object]]:
     listed = reviewer_sources(essay_id)
     if listed is not None:
         return [row for row in listed if isinstance(row, dict)]
-    from essay_writer.late_chain import _pack_sources
+    from essay_writer.word_log import pack_sources
 
     state = load_state(essay_id)
     pack = state.get("saved_pack")
     if not isinstance(pack, dict):
         pack = {}
-    rows = _pack_sources(essay_id, pack)
+    rows = pack_sources(essay_id, pack)
     return [row for row in rows if isinstance(row, dict)]
 
 

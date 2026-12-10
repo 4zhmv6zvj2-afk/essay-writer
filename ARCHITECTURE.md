@@ -45,9 +45,12 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `cite_open.py`
 - `confirm.py`
 - `copy.py`
+- `cover_spec.py`
 - `databases.py`
 - `debug_log.py`
 - `diary.py`
+- `docx_primitives.py`
+- `download_state.py`
 - `downloads.py`
 - `draft_from_review.py`
 - `draft_length.py`
@@ -127,6 +130,7 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `validate.py`
 - `vision.py`
 - `word.py`
+- `word_log.py`
 - `word_references.py`
 - `writer_markers.py`
 - `writing_basics.py`
@@ -142,6 +146,7 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - **Bootstrap vs. installed setup:** Root `first_run.py` selects or provisions Python before the package can be imported and hands off to `essay_writer.first_run`. Inside the package, `first_run.py` owns CLI parsing and dispatch and delegates to `first_run_install.py` (install/update + Grok Build installer), `first_run_host.py` (Grok Build config attach), `first_run_mac.py` (Mac handoff), and `antigravity_plugin.py` (Antigravity App plugin attach via `--attach-antigravity`), while `host_env.py` holds the shared host probes and residuals cleanly below them.
 - **Portable handoff:** `sequence_handoff.py` implements `essay_handoff` for confirm-gated sequence export and manifest-verified import between Grok Bot and Antigravity App.
 - **Stage launch:** `stage_launch.py` launches Grok Build stages using `stage_llm.stage_settings` inside a pseudo-terminal child, while Mac deliverable handoff (`build_deliverable_handoff`, `write_stage_deliverables`) lives in `first_run_mac.py`.
+- **Leaf seams:** `cover_spec.py` holds brief-derived title-page, genre, and marking-table rules below `diary.py` and `assignment_gate.py`; `docx_primitives.py` owns shared Word document formatting and title clamping; `download_state.py` owns open-copy download state, keeper filtering, and download-list rendering below `downloads.py`, `essay_draft.py`, and `new_version.py`; and `word_log.py` holds pack hydration, quiet middle-step formatting, and product logging below `word.py`, `late_chain.py`, and `harvard_ref_check.py`.
 - **Lockfiles:** `uv.lock` is the developer lockfile used by `uv sync`; `requirements-ci.txt` pins CI; `requirements-build.txt` pins build tools; and `requirements-runtime.txt` pins runtime packages for verifiable manual installs.
 - **Reproducible releases:** `SOURCE_DATE_EPOCH` comes from the tagged commit, and the release workflow runs two builds requiring identical SHA-256 digests before signing or uploading.
 

@@ -15,7 +15,6 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.late_chain import chat_leaks, completed_draft_chat
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.review import (
@@ -35,6 +34,7 @@ from essay_writer.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
+from essay_writer.word_log import chat_leaks, completed_draft_chat
 from essay_writer.writing_basics import CHECKLISTS
 
 pytestmark = pytest.mark.contract

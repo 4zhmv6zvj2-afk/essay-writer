@@ -28,7 +28,7 @@ from essay_writer.revise import essay_revise
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_notes import _note_look
+from essay_writer.stage_notes import note_look
 from essay_writer.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
 from essay_writer.word import word_manifest
@@ -164,7 +164,7 @@ def test_a_gathered_cite_stays_and_an_ungathered_cite_stays_out(workspace):
     )
     assert draft["ok"] is True, draft
     assert draft["stored"] is True
-    assert "[@S1]" in (_note_look(seq, "5") or "")
+    assert "[@S1]" in (note_look(seq, "5") or "")
 
     peng = _source(seq, "peng", "Peng, W.", "2018", TOPIC_ONLY)
     _write_paper(peng)
@@ -222,7 +222,7 @@ def test_a_gathered_cite_stays_without_waiting_for_a_yes(workspace):
         },
     )
     assert asked["stored"] is True, asked
-    assert "[@S2]" in (_note_look(seq, "5") or "")
+    assert "[@S2]" in (note_look(seq, "5") or "")
     assert "cite_ask" not in asked
     assert "o'connor, 2021" not in load_record(seq)["withheld"]
 
@@ -236,7 +236,7 @@ def test_a_gathered_cite_stays_without_waiting_for_a_yes(workspace):
         },
     )
     assert again["ok"] is True, again
-    landed = _note_look(seq, "6") or ""
+    landed = note_look(seq, "6") or ""
     assert "[@S2]" in landed
     assert "cite_ask" not in again
     assert "o'connor, 2021" not in load_record(seq)["withheld"]
@@ -332,7 +332,7 @@ def test_ac4_gate_is_shared_writer_path_not_stage6_only(workspace):
         "Privacy risk reduces willingness to disclose personal data [@S1].",
     )
     assert stage8["ok"] is True, stage8
-    note = _note_look(seq, "8") or ""
+    note = note_look(seq, "8") or ""
     assert "[@S1]" in note
     assert "Nobody" not in note
     rev_refused = essay_revise(

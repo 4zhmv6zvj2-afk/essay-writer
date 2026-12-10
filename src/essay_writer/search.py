@@ -29,7 +29,8 @@ from essay_writer.confirm import (
     refuse,
     save_draft,
 )
-from essay_writer.downloads import BUCKET_LABELS, run_downloads
+from essay_writer.download_state import BUCKET_LABELS
+from essay_writer.downloads import run_downloads
 from essay_writer.durable import replace_text
 from essay_writer.known_paths import guard_write_door
 from essay_writer.paths import module_code, sequence_write_error, uploads_dir, work_dir

@@ -24,7 +24,7 @@ from essay_writer.shorter_citations import (
     parse_limit,
     shorten,
 )
-from essay_writer.stage_notes import _note_look
+from essay_writer.stage_notes import note_look
 from essay_writer.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
 from essay_writer.word import word_manifest
@@ -155,7 +155,7 @@ def test_a_long_cited_stretch_stays_at_the_stage_door(workspace):
 
     landed = essay_stage(seq, "5", "preview", MARKER_MINI_REVIEW)
     assert landed["stored"] is True, landed
-    assert len(_cited_sentences(_note_look(seq, "5") or "", "@S1")) == 4
+    assert len(_cited_sentences(note_look(seq, "5") or "", "@S1")) == 4
 
     kept = front_office_call(
         "essay_stage",
@@ -168,7 +168,7 @@ def test_a_long_cited_stretch_stays_at_the_stage_door(workspace):
         },
     )
     assert kept["ok"] is True, kept
-    look = _note_look(seq, "6") or ""
+    look = note_look(seq, "6") or ""
     assert look == MARKER_MINI_REVIEW
     cited = _cited_sentences(look, "@S1")
     assert len(cited) == 4
@@ -187,14 +187,14 @@ def test_a_long_cited_stretch_stays_at_the_stage_door(workspace):
         **picked(kept),
     )
     assert saved["stored"] is True, saved
-    assert _note_look(seq, "6") == MARKER_MINI_REVIEW
+    assert note_look(seq, "6") == MARKER_MINI_REVIEW
 
     # Stage 7 also keeps the long cited stretch as written.
     stage7_look = MARKER_MINI_REVIEW + " This sentence belongs to stage 7."
     again = essay_stage(seq, "7", "preview", stage7_look)
     assert again["ok"] is True, again
-    assert _note_look(seq, "7") == stage7_look
-    assert len(_cited_sentences(_note_look(seq, "7") or "", "@S1")) == 4
+    assert note_look(seq, "7") == stage7_look
+    assert len(_cited_sentences(note_look(seq, "7") or "", "@S1")) == 4
 
     edited_reply = essay_stage(
         seq,
@@ -279,8 +279,8 @@ def test_ac3_one_cite_per_paper_is_left_alone_and_the_cut_is_said(workspace):
     )
     # The stage door stores the student's text untouched and emits no cite_short cut.
     assert kept_stage["ok"] is True, kept_stage
-    assert _note_look(seq, "6") == MARKER_MINI_REVIEW
-    assert len(_cited_sentences(_note_look(seq, "6") or "", "@S1")) == 4
+    assert note_look(seq, "6") == MARKER_MINI_REVIEW
+    assert len(_cited_sentences(note_look(seq, "6") or "", "@S1")) == 4
     assert "cite_short" not in kept_stage
     assert "cite_short_line" not in kept_stage
 
@@ -370,8 +370,8 @@ def test_stage_and_word_keep_sentences_after_revision_sets_short_limit(workspace
 
     stage6 = essay_stage(seq, "6", "preview", MARKER_MINI_REVIEW)
     assert stage6["ok"] is True, stage6
-    assert _note_look(seq, "6") == MARKER_MINI_REVIEW
-    assert len(_cited_sentences(_note_look(seq, "6") or "", "@S1")) == 4
+    assert note_look(seq, "6") == MARKER_MINI_REVIEW
+    assert len(_cited_sentences(note_look(seq, "6") or "", "@S1")) == 4
     assert "cite_short" not in stage6
     assert "cite_short_line" not in stage6
 

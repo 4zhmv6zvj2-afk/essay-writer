@@ -31,7 +31,7 @@ from essay_writer.saved_sources import (
 from essay_writer.search import _open_candidates, _save_lookup_pdfs
 from essay_writer.specialists.writer import UNREADABLE_DRAFT, first_draft_unreadable
 from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_notes import _note_look
+from essay_writer.stage_notes import note_look
 from essay_writer.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
 from essay_writer.word_references import stage10_reference_block, usable_word_reference_lines
@@ -192,7 +192,7 @@ def test_first_draft_uses_the_list_citation(workspace):
     )
     saved = essay_stage(seq, "5", "preview", marker_draft)
     assert saved["ok"] is True, saved
-    look = _note_look(seq, "5") or ""
+    look = note_look(seq, "5") or ""
     assert "[@S1]" in look
     assert "[@S2]" in look
     assert "Nobody" not in look
@@ -282,7 +282,7 @@ def test_a_new_source_is_listed_before_it_can_be_cited(workspace):
     )
     saved = essay_stage(seq, "5", "preview", marker_added)
     assert saved["ok"] is True, saved
-    look = _note_look(seq, "5") or ""
+    look = note_look(seq, "5") or ""
     assert f"[@{jones_id}]" in look
     assert workspace is not None
 
@@ -295,7 +295,7 @@ def test_first_write_waits_for_the_list_and_does_not_invent(workspace):
     assert held["ok"] is False, held
     assert held["stored"] is False
     assert held["reason"] == NOT_WRITTEN
-    assert (_note_look(seq, "5") or "") == ""
+    assert (note_look(seq, "5") or "") == ""
 
     state = load_state(seq)
     state["research"] = {"summary": {"sources": []}, "full": None}
@@ -370,7 +370,7 @@ def test_lookup_fields_hyphen_and_existing_refusals_stay(workspace):
     )
     saved = essay_stage(seq, "5", "preview", marker_body)
     assert saved["ok"] is True, saved
-    look = _note_look(seq, "5") or ""
+    look = note_look(seq, "5") or ""
     assert f"[@{pell['short_id']}]" in look
     assert "[@S1]" in look
 
@@ -634,7 +634,7 @@ def test_a_note_without_an_entry_blocks_the_draft(workspace):
     )
     stored = essay_stage(seq, "5", "preview", kept)
     assert stored["ok"] is True, stored
-    assert f"[@{later_entry['short_id']}]" in (_note_look(seq, "5") or "")
+    assert f"[@{later_entry['short_id']}]" in (note_look(seq, "5") or "")
     assert workspace is not None
 
 
@@ -685,7 +685,7 @@ def test_a_disagreement_is_named_and_not_silently_resolved(workspace):
     assert blocked["ok"] is False, blocked
     assert blocked.get("stored") is not True
     assert "do not agree" in str(blocked.get("reason", "")).casefold()
-    assert "[@S1]" not in (_note_look(seq, "5") or "")
+    assert "[@S1]" not in (note_look(seq, "5") or "")
     record_path.write_text(stored, encoding="utf-8")
     restored = _entry(seq, "smith")
     assert restored["usable"] is True
@@ -694,7 +694,7 @@ def test_a_disagreement_is_named_and_not_silently_resolved(workspace):
     assert restored["author"] == rows[0]["author"]
     saved = essay_stage(seq, "5", "preview", marker_draft)
     assert saved["ok"] is True, saved
-    assert "[@S1]" in (_note_look(seq, "5") or "")
+    assert "[@S1]" in (note_look(seq, "5") or "")
     assert workspace is not None
 
 
@@ -793,7 +793,7 @@ def test_a_source_already_listed_is_reused(workspace):
         f"The stock stayed outside safe limits [@S1]. A later paper records the same corridor limit [@{jones_id}].",
     )
     assert saved["ok"] is True, saved
-    look = _note_look(seq, "5") or ""
+    look = note_look(seq, "5") or ""
     assert f"[@{jones_id}]" in look
     assert "[@S1]" in look
     assert workspace is not None
@@ -824,8 +824,8 @@ def test_each_entry_stores_the_short_form_and_the_full_line(workspace, monkeypat
     )
     saved = essay_stage(seq, "5", "preview", marker_draft)
     assert saved["ok"] is True, saved
-    assert "[@S1]" in (_note_look(seq, "5") or "")
-    assert "[@S2]" in (_note_look(seq, "5") or "")
+    assert "[@S1]" in (note_look(seq, "5") or "")
+    assert "[@S2]" in (note_look(seq, "5") or "")
 
     def _rebuilt(_source: dict) -> str:
         return "A different reference line."

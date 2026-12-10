@@ -10,10 +10,10 @@ from pathlib import Path
 from helpers import open_sequence
 
 from essay_writer.cite_open import _record_blank_pages
+from essay_writer.docx_primitives import WORD_TITLE_SPARE, document_title
 from essay_writer.incident import incident_path, note
 from essay_writer.paths import work_dir
 from essay_writer.stage_state import load_pointer
-from essay_writer.word import WORD_TITLE_SPARE, document_title
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "essay_writer"
