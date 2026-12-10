@@ -3,6 +3,7 @@
 import json
 
 from essay_writer.first_run import (
+    _parse,
     attach_build_mcp,
     first_run_prompt,
     install_uploaded_copy,
@@ -10,7 +11,6 @@ from essay_writer.first_run import (
     recommended_mac_handoff_dir,
     remember_mac_handoff_dir,
 )
-from essay_writer.first_run_cli import _parse
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.setup import SETUP_PROMPT
 

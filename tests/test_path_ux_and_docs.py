@@ -11,8 +11,8 @@ from essay_writer.first_run import (
     grok_config_home,
     install_uploaded_copy,
 )
-from essay_writer.first_run_common import RESIDUALS
 from essay_writer.first_run_mac import MAC_NOT_MOUNTED_CHAT
+from essay_writer.host_env import RESIDUALS
 from essay_writer.projects import essay_project_delete
 from essay_writer.shells import front_office_call
 from essay_writer.stage_launch import stage_launch

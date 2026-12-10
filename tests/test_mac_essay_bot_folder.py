@@ -29,7 +29,7 @@ def _bot_and_mac(tmp_path, monkeypatch):
     mac.mkdir(parents=True)
     cloud = tmp_path / "workspace"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.first_run_mac._on_mac", lambda: False)
+    monkeypatch.setattr("essay_writer.host_env.on_mac", lambda: False)
     monkeypatch.setattr("essay_writer.first_run_mac._process_home", lambda: linux)
     monkeypatch.setattr("essay_writer.first_run_mac._one_mounted_mac_home", lambda: None)
     monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)

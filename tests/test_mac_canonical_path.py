@@ -34,7 +34,7 @@ def _bot_and_mac(tmp_path, monkeypatch):
     mac.mkdir(parents=True)
     cloud = tmp_path / "workspace"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.first_run_mac._on_mac", lambda: False)
+    monkeypatch.setattr("essay_writer.host_env.on_mac", lambda: False)
     monkeypatch.setattr("essay_writer.first_run_mac._process_home", lambda: linux)
     monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
     monkeypatch.setenv("ESSAY_WRITER_MAC_HOME", str(mac))
@@ -170,7 +170,7 @@ def test_ac7_attach_mcp_upgrade_path_self_checks_and_fo_card(tmp_path, monkeypat
     repo_marker_existed = (repo_root / UPGRADE_REREAD_MARKER).is_file()
     marker = tmp_path / UPGRADE_REREAD_MARKER
     assert not marker.exists()
-    monkeypatch.setattr("essay_writer.first_run_common.package_root", lambda: tmp_path)
+    monkeypatch.setattr("essay_writer.host_env.package_root", lambda: tmp_path)
     monkeypatch.setattr(
         "essay_writer.first_run_install.ensure_grok",
         lambda **kwargs: {"ok": True, "installed": False},

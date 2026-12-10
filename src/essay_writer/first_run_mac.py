@@ -10,13 +10,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import sys
 from pathlib import Path
 from typing import Any
 
+from essay_writer import host_env
 from essay_writer import paths as essay_paths
 from essay_writer.durable import replace_bytes, replace_text
-from essay_writer.first_run_common import RESIDUALS, _internal_volume
+from essay_writer.host_env import RESIDUALS, internal_volume, under
 from essay_writer.known_paths import RepoSaveRefused, refuse_repo_write
 from essay_writer.paths import SETUP_DIRNAME, kb1_root, work_dir, workspace_root
 from essay_writer.prompt_loader import text
@@ -50,21 +50,9 @@ UPGRADE_REREAD_SPEECH = text("install/operator.md", "upgrade_reread")
 UPGRADE_REREAD_MARKER = ".essay-writer-upgrade-reread.json"
 
 
-def _on_mac() -> bool:
-    return sys.platform == "darwin"
-
-
 def _process_home() -> Path:
     """Home of this process. On Grok Bot that is the Linux computer, not the Mac."""
     return Path.home()
-
-
-def _under_dir(path: Path, root: Path) -> bool:
-    try:
-        path.resolve().relative_to(root.resolve())
-    except (OSError, ValueError):
-        return False
-    return True
 
 
 def _one_mounted_mac_home() -> Path | None:
@@ -96,7 +84,7 @@ def friend_mac_home(*, discover_mounted: bool = True) -> Path | None:
     This function does not create the home. Tests that must assert an unmounted
     Mac pass ``discover_mounted=False`` or replace ``_one_mounted_mac_home``.
     """
-    if _on_mac():
+    if host_env.on_mac():
         home = _process_home()
         return home if home.is_dir() else None
     override = os.environ.get("ESSAY_WRITER_MAC_HOME")
@@ -174,7 +162,7 @@ def _folder_on_friend_mac(path: Path | str) -> tuple[Path | None, str | None]:
     raw = str(path).strip()
     if raw.casefold() == "open":
         return Path(raw), None
-    if _on_mac():
+    if host_env.on_mac():
         if raw.startswith("~") or Path(raw).is_absolute():
             return Path(raw).expanduser(), None
         home = friend_mac_home()
@@ -194,22 +182,22 @@ def _folder_on_friend_mac(path: Path | str) -> tuple[Path | None, str | None]:
         return home / folder, None
     process = _process_home()
     cloud = essay_paths.CLOUD_WORKSPACE
-    if _under_dir(folder, process):
+    if under(folder, process):
         if home is None:
             return None, "mac-not-mounted"
         tail = folder.resolve().relative_to(process.resolve())
         return home / tail, None
-    if _under_dir(folder, cloud):
+    if under(folder, cloud):
         return None, "mac-not-mounted"
     return folder, None
 
 
 def _mac_handoff_store_path() -> Path | None:
-    from essay_writer.setup import _secrets_path
+    from essay_writer.setup import secrets_path
 
     record = essay_paths.saved_setup_path()
     if record is not None:
-        return _secrets_path(record)
+        return secrets_path(record)
     if essay_paths.CLOUD_WORKSPACE.is_dir():
         return essay_paths.CLOUD_WORKSPACE / SETUP_DIRNAME / "setup.secrets.json"
     return None
@@ -311,7 +299,7 @@ def remember_mac_handoff_dir(path: Path | str) -> dict[str, Any]:
     if blocked:
         return {"ok": False, "reason": blocked, "remembered": False, "created": False}
     folder = located if located is not None else Path(path).expanduser()
-    if _internal_volume(folder):
+    if internal_volume(folder):
         return {"ok": False, "reason": "That folder is not a copy path on this computer."}
     if folder.name.casefold() == "open":
         return {
@@ -340,11 +328,11 @@ def remember_mac_handoff_dir(path: Path | str) -> dict[str, Any]:
                     if isinstance(key, str) and isinstance(value, str) and value.strip()
                 }
         existing[MAC_HANDOFF_SECRET] = resolved
-        from essay_writer.setup import _write_secret_text
+        from essay_writer.setup import write_secret_text
 
         try:
             store.parent.mkdir(parents=True, exist_ok=True)
-            _write_secret_text(store, json.dumps(existing, indent=2) + "\n")
+            write_secret_text(store, json.dumps(existing, indent=2) + "\n")
         except OSError as exc:
             return {"ok": False, "reason": str(exc), "path": resolved}
     return {"ok": True, "path": resolved}
@@ -424,7 +412,7 @@ def ensure_sequence_mac_folder(essay_id: str) -> dict[str, Any]:
             "reason": "mac-not-mounted",
         }
     for target in (module_dir, shared_dir, folder):
-        if _internal_volume(target):
+        if internal_volume(target):
             return {
                 "ok": False,
                 "created": False,
@@ -487,7 +475,7 @@ def remember_mac_deliverable(source: Path, target: Path) -> None:
         resolved = expanded.resolve()
     except OSError:
         return
-    if _internal_volume(resolved):
+    if internal_volume(resolved):
         return
     for root in (workspace_root(), kb1_root()):
         try:
@@ -607,7 +595,7 @@ def copy_deliverable_to_mac(source: Path, *, mac_dir: Path | None = None) -> dic
             "residual": MAC_RESIDUAL,
             "next": say(MAC_NOT_MOUNTED_CHAT),
         }
-    if _internal_volume(folder):
+    if internal_volume(folder):
         return {
             "ok": False,
             "copied": False,

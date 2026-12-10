@@ -13,7 +13,7 @@ import subprocess
 from collections.abc import Callable
 from typing import IO, Any
 
-from essay_writer.first_run_common import RESIDUALS
+from essay_writer.host_env import RESIDUALS
 from essay_writer.stage_llm import RULES_SOURCE, stage_settings
 
 SOURCE = RULES_SOURCE

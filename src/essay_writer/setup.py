@@ -126,11 +126,11 @@ def _file_work_report(where: str) -> dict[str, object]:
     }
 
 
-def _secrets_path(record_path: Path) -> Path:
+def secrets_path(record_path: Path) -> Path:
     return record_path.parent / "setup.secrets.json"
 
 
-def _read_secret_dict(path: Path) -> dict[str, str]:
+def read_secret_dict(path: Path) -> dict[str, str]:
     """Secrets already on disk. A missing, damaged, or non-object file keeps none."""
     if not path.is_file():
         return {}
@@ -147,7 +147,7 @@ def _read_secret_dict(path: Path) -> dict[str, str]:
     }
 
 
-def _write_secret_text(path: Path, text: str) -> None:
+def write_secret_text(path: Path, text: str) -> None:
     """Create a secret file with mode 0600 before any content exists.
 
     os.open takes the mode at creation, so the content is never inside a
@@ -188,7 +188,7 @@ def read_setup_secret(name: str) -> str | None:
         record = essay_paths.resolve_setup_record()
     if record is None:
         return None
-    path = _secrets_path(record)
+    path = secrets_path(record)
     if not path.is_file():
         return None
     try:
@@ -220,7 +220,7 @@ def _under(path: Path, root: Path) -> bool:
 
 
 def _internal_volume(path: Path) -> bool:
-    return essay_paths._refuse_internal_volume(path)
+    return essay_paths.refuse_internal_volume(path)
 
 
 def _host_cloud_setup() -> Path:
@@ -427,8 +427,8 @@ def essay_setup(
             needs_consensus_plan=True,
         )
     record_path = _setup_record_path(app)
-    secret_path = _secrets_path(record_path)
-    existing_secrets = _read_secret_dict(secret_path)
+    secret_path = secrets_path(record_path)
+    existing_secrets = read_secret_dict(secret_path)
     # A secret already on disk counts as present, so adding one key later does
     # not warn about the keys and the email that setup already stored.
     # The reply boolean stays "passed or stored". The warning follows what
@@ -625,7 +625,7 @@ def essay_setup(
         if oa:
             secrets["OPENALEX_API_KEY"] = oa
         try:
-            _write_secret_text(secret_path, json.dumps(secrets, indent=2) + "\n")
+            write_secret_text(secret_path, json.dumps(secrets, indent=2) + "\n")
         except OSError as exc:
             return refuse(
                 "setup",
@@ -642,9 +642,9 @@ def essay_setup(
         if not same:
             beside.parent.mkdir(parents=True, exist_ok=True)
             replace_text(beside, record_path.read_text(encoding="utf-8"))
-            secret_src = _secrets_path(record_path)
+            secret_src = secrets_path(record_path)
             if secret_src.is_file():
-                _write_secret_text(_secrets_path(beside), secret_src.read_text(encoding="utf-8"))
+                write_secret_text(secrets_path(beside), secret_src.read_text(encoding="utf-8"))
 
     body["app"] = str(app.resolve())
     body["kb1"] = str(kb1.resolve())

@@ -20,9 +20,9 @@ from pathlib import Path
 import pytest
 
 from essay_writer import server, update
-from essay_writer.first_run_common import first_run_prompt
 from essay_writer.first_run_install import install_self_check, install_uploaded_copy
 from essay_writer.health import essay_health, health_read
+from essay_writer.host_env import first_run_prompt
 from essay_writer.prompt_loader import raw, render_tokens, sections, text
 from essay_writer.server import INSTRUCTIONS, house_instructions
 from essay_writer.setup import SETUP_PROMPT, setup_prompt

@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 
 from essay_writer.first_run import attach_build_mcp, install_uploaded_copy, package_root
-from essay_writer.first_run_common import RESIDUALS
 from essay_writer.first_run_mac import build_deliverable_handoff
+from essay_writer.host_env import RESIDUALS
 from essay_writer.review import REVIEW_PROMPT
 from essay_writer.server import main as server_main
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK

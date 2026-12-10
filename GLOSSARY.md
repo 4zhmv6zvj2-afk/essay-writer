@@ -43,3 +43,7 @@ _Avoid_: Host launch, cursor launch, shell wrapper
 **Mac Deliverable Handoff**:
 Copying finished Word files and source archives for a sequence or standalone file into the student's mounted Mac folder without modifying files in place.
 _Avoid_: Build handoff, quarantine copy, loose transfer
+
+**First-Run Setup**:
+Installing an uploaded distribution, verifying its checksum, configuring the file-work host, and remembering the Mac handoff folder.
+_Avoid_: Boot script, setup runner, bootstrapper

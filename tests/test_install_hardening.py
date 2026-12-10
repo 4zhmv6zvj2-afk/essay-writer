@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from essay_writer import first_run, first_run_cli, first_run_install
+from essay_writer import first_run, first_run_install
 from essay_writer.first_run import (
     GROK_INSTALL_HASH_MISMATCH,
     GROK_INSTALL_NEEDS_CONSENT,
@@ -42,7 +42,7 @@ BASH = "/usr/bin/bash"
 
 def _missing_grok(monkeypatch) -> None:
     """No grok on disk and not the Mac, so the consent branch is reachable."""
-    monkeypatch.setattr("essay_writer.first_run_mac._on_mac", lambda: False)
+    monkeypatch.setattr("essay_writer.host_env.on_mac", lambda: False)
     monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: None)
     monkeypatch.delenv("ESSAY_WRITER_ALLOW_GROK_INSTALL", raising=False)
     monkeypatch.delenv(GROK_INSTALL_SHA256_ENV, raising=False)
@@ -116,21 +116,21 @@ def test_consent_flag_env_and_hash_flag_are_parsed(monkeypatch):
     """--install-grok, the env consent, and --grok-sha256 are the documented switches."""
     monkeypatch.delenv("ESSAY_WRITER_ALLOW_GROK_INSTALL", raising=False)
     assert grok_install_consent() is False
-    assert first_run_cli._parse(["--install-grok"])["allow_grok_install"] is True
-    assert first_run_cli._parse(["--no-install-grok"])["allow_grok_install"] is False
+    assert first_run._parse(["--install-grok"])["allow_grok_install"] is True
+    assert first_run._parse(["--no-install-grok"])["allow_grok_install"] is False
     assert first_run_request(["--install-grok"]) is True
     assert first_run_request(["--no-install-grok"]) is True
     assert first_run_request(["--grok-sha256", "a" * 64]) is True
 
-    parsed = first_run_cli._parse(["--install-grok", "--grok-sha256", "A" * 64])
+    parsed = first_run._parse(["--install-grok", "--grok-sha256", "A" * 64])
     assert parsed["grok_sha256"] == "a" * 64
     assert parsed["allow_grok_install"] is True
 
     for bad in ("not-a-hash", "a" * 63, "g" * 64):
         with pytest.raises(ValueError):
-            first_run_cli._parse(["--grok-sha256", bad])
+            first_run._parse(["--grok-sha256", bad])
     with pytest.raises(ValueError):
-        first_run_cli._parse(["--grok-sha256"])
+        first_run._parse(["--grok-sha256"])
 
     for value in ("1", "true", "TRUE", "yes", "on"):
         monkeypatch.setenv("ESSAY_WRITER_ALLOW_GROK_INSTALL", value)
@@ -320,7 +320,7 @@ def test_mac_is_refused_even_with_consent_and_hash(monkeypatch):
     """Consent and a hash never install Grok Build on the Mac."""
     _missing_grok(monkeypatch)
     monkeypatch.setenv("ESSAY_WRITER_ALLOW_GROK_INSTALL", "1")
-    monkeypatch.setattr("essay_writer.first_run_mac._on_mac", lambda: True)
+    monkeypatch.setattr("essay_writer.host_env.on_mac", lambda: True)
     monkeypatch.setattr(
         "essay_writer.first_run_install._run_grok_installer",
         _forbidden("never install on the Mac"),
@@ -336,7 +336,7 @@ def test_mac_is_refused_even_with_consent_and_hash(monkeypatch):
 )
 def test_non_unified_or_pre_2_grok_version_is_refused(monkeypatch, version_line):
     """Setup requires a version line containing both `grok 2.` and `[unified]`."""
-    monkeypatch.setattr("essay_writer.first_run_mac._on_mac", lambda: False)
+    monkeypatch.setattr("essay_writer.host_env.on_mac", lambda: False)
     monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: "/opt/grok")
     monkeypatch.setattr("essay_writer.setup.grokbuild_version", lambda _path: version_line)
 
@@ -442,7 +442,7 @@ def test_pip_install_report_keeps_the_needs_consent_reason(monkeypatch, tmp_path
 
 def test_secret_file_helper_creates_0600_before_writing(tmp_path, monkeypatch):
     """The secret helper passes 0600 at creation and tightens an existing file."""
-    from essay_writer.setup import _write_secret_text
+    from essay_writer.setup import write_secret_text
 
     target = tmp_path / "setup.secrets.json"
     modes: list[int] = []
@@ -454,14 +454,14 @@ def test_secret_file_helper_creates_0600_before_writing(tmp_path, monkeypatch):
 
     monkeypatch.setattr("essay_writer.setup.os.open", spy_open)
 
-    _write_secret_text(target, '{"a": "b"}\n')
+    write_secret_text(target, '{"a": "b"}\n')
 
     assert modes == [0o600]
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
     assert target.read_text(encoding="utf-8") == '{"a": "b"}\n'
 
     target.chmod(0o644)
-    _write_secret_text(target, '{"c": "d"}\n')
+    write_secret_text(target, '{"c": "d"}\n')
 
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
     assert target.read_text(encoding="utf-8") == '{"c": "d"}\n'
@@ -701,7 +701,7 @@ def test_python_bootstrap_refuses_a_missing_requirements_file(tmp_path):
 
 def test_grok_installer_public_names_and_no_old_aliases():
     """Public names use Grok Build; old Cursor installer names and flags are gone."""
-    for module in (first_run, first_run_cli, first_run_install):
+    for module in (first_run, first_run_install):
         names = dir(module)
         assert not any(name.startswith(("CURSOR_AGENT_", "CURSOR_INSTALL_")) for name in names), (
             module.__name__
@@ -717,8 +717,8 @@ def test_grok_installer_public_names_and_no_old_aliases():
     assert first_run_request(["--no-install-cursor"]) is False
     assert first_run_request(["--cursor-sha256", "a" * 64]) is False
     with pytest.raises(ValueError):
-        first_run_cli._parse(["--install-cursor"])
+        first_run._parse(["--install-cursor"])
     with pytest.raises(ValueError):
-        first_run_cli._parse(["--no-install-cursor"])
+        first_run._parse(["--no-install-cursor"])
     with pytest.raises(ValueError):
-        first_run_cli._parse(["--cursor-sha256", "a" * 64])
+        first_run._parse(["--cursor-sha256", "a" * 64])

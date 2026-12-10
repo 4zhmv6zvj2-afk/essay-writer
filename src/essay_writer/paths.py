@@ -581,7 +581,7 @@ def relative(path: Path) -> str:
 _INTERNAL_VOLUME_PARTS = frozenset({"researchdrive", "backupdrive", "archivedrive"})
 
 
-def _refuse_internal_volume(path: Path) -> bool:
+def refuse_internal_volume(path: Path) -> bool:
     """True for ResearchDrive, BackupDrive, and ArchiveDrive path parts.
 
     Hyphens, underscores, and spaces in that one part are ignored, so
@@ -608,7 +608,7 @@ def student_chat_path(raw: object) -> str:
         )
     except OSError:
         resolved = Path(text).expanduser()
-    if _refuse_internal_volume(resolved):
+    if refuse_internal_volume(resolved):
         return "a folder you named on this computer"
     cloud = CLOUD_WORKSPACE
     try:

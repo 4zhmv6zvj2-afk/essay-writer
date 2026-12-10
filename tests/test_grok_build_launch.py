@@ -5,7 +5,7 @@ import json
 import pytest
 from helpers import open_sequence
 
-from essay_writer.first_run_common import RESIDUALS
+from essay_writer.host_env import RESIDUALS
 from essay_writer.server import main as server_main
 from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.stage_launch import stage_launch

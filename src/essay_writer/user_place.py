@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from essay_writer.paths import _refuse_internal_volume, module_code, student_chat_path, work_dir
+from essay_writer.paths import module_code, refuse_internal_volume, student_chat_path, work_dir
 
 CHAT_PLACE = "the chat"
 NAMED_PLACE = "a folder the student already named"
@@ -26,10 +26,10 @@ def chat_place(named_folder: str | None = None) -> str:
         candidate = Path(raw).expanduser()
     except OSError:
         return NAMED_PLACE
-    if _refuse_internal_volume(candidate):
+    if refuse_internal_volume(candidate):
         return NAMED_PLACE
     spoken = student_chat_path(raw)
-    if not spoken or _refuse_internal_volume(Path(spoken)):
+    if not spoken or refuse_internal_volume(Path(spoken)):
         return NAMED_PLACE
     if spoken == "a folder you named on this computer":
         return NAMED_PLACE
@@ -43,7 +43,7 @@ def _folder(raw: str | None) -> Path | None:
         candidate = Path(raw.strip()).expanduser()
     except OSError:
         return None
-    if _refuse_internal_volume(candidate):
+    if refuse_internal_volume(candidate):
         return None
     if candidate.is_dir():
         return candidate

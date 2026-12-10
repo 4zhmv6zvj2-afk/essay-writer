@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from essay_writer.first_run import (
+    _parse,
     attach_build_mcp,
     copy_deliverable_to_mac,
     expose_writer_on_path,
@@ -21,10 +22,7 @@ from essay_writer.first_run import (
     package_root,
     resolve_build_config,
 )
-from essay_writer.first_run import (
-    main as first_run_main,
-)
-from essay_writer.first_run_cli import _parse
+from essay_writer.first_run import main as first_run_main
 from essay_writer.server import first_run_request
 from essay_writer.server import main as server_main
 
@@ -791,13 +789,13 @@ def test_friend_mac_home_takes_an_explicit_mounted_discovery_policy(tmp_path, mo
     monkeypatch.delenv("ESSAY_WRITER_MAC_HOME", raising=False)
     mounted = tmp_path / "Users" / "friend"
     mounted.mkdir(parents=True)
-    monkeypatch.setattr("essay_writer.first_run_mac._on_mac", lambda: False)
+    monkeypatch.setattr("essay_writer.host_env.on_mac", lambda: False)
     monkeypatch.setattr("essay_writer.first_run_mac._one_mounted_mac_home", lambda: mounted)
 
     assert friend_mac_home() == mounted
     assert friend_mac_home(discover_mounted=False) is None
 
-    monkeypatch.setattr("essay_writer.first_run_mac._on_mac", lambda: True)
+    monkeypatch.setattr("essay_writer.host_env.on_mac", lambda: True)
     monkeypatch.setattr("essay_writer.first_run_mac._process_home", lambda: tmp_path)
     assert friend_mac_home() == tmp_path
 
