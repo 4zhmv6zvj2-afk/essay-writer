@@ -2,7 +2,7 @@
 name: verify-essay-writer
 description: >-
   Drive Essay Writer the way a student does, through the shared MCP tools
-  (essay.health, essay.setup, essay.intake, essay.search, essay.research.full,
+  (essay_health, essay_setup, essay_intake, essay_search, essay_research_full,
   and the Word tools). Use when proving a research gather and citation list,
   the first-draft Word file after review, or the stage 10 Word file.
 ---
@@ -15,7 +15,7 @@ Keep one run on its own student folder. Set `ESSAY_WRITER_ROOT` to that folder. 
 
 Do not print `CONSENSUS_API_KEY`, `OPENALEX_API_KEY`, or `ESSAY_WRITER_UNPAYWALL_EMAIL`. The helper forwards those values into the server process when they are already set. It does not put them on a tool argument.
 
-The script reads the installed package version. Doctor fails when `essay.health` reports a different version.
+The script reads the installed package version. Doctor fails when `essay_health` reports a different version.
 
 ## Launch
 
@@ -30,8 +30,8 @@ What that does:
 1. Creates `/tmp/essay-verify-student/student` and `/tmp/essay-verify-student/KB1` when `ESSAY_WRITER_ROOT` and `ESSAY_WRITER_VERIFY_KB1` are unset. Both stay outside the checkout.
 2. Installs the hash-pinned packages in `requirements-runtime.txt` with `pip install --require-hashes` under `/tmp/essay-verify-student/deps` when `essay_writer` or `mcp` cannot be imported. The checkout is imported from `src` on `PYTHONPATH`.
 3. Starts `python -m essay_writer` on stdio with `ESSAY_WRITER_ROOT` set to the student folder.
-4. Calls `essay.setup` with `step` `preview`, then `save`. `app_path` is the student folder. `kb1_path` is the KB1 folder. `acknowledge_skipped_searches` is true so a missing stored email or key does not block the folders. Values already in the environment are not sent as arguments.
-5. Checks that `Essay-writer/`, `uploads/`, and `loose/` exist, then calls `essay.health`. Ready means `alive` is true, `version` is the installed package version, and `app_path` is the student folder.
+4. Calls `essay_setup` with `step` `preview`, then `save`. `app_path` is the student folder. `kb1_path` is the KB1 folder. `acknowledge_skipped_searches` is true so a missing stored email or key does not block the folders. Values already in the environment are not sent as arguments.
+5. Checks that `Essay-writer/`, `uploads/`, and `loose/` exist, then calls `essay_health`. Ready means `alive` is true, `version` is the installed package version, and `app_path` is the student folder.
 
 Override the folders with `ESSAY_WRITER_ROOT`, `ESSAY_WRITER_VERIFY_KB1`, `ESSAY_WRITER_VERIFY_DEPS`, and `ESSAY_WRITER_VERIFY_RUN`. Pass `--run-dir` when the run directory is not under `/tmp/essay-verify-*`. Evidence defaults to `/tmp/essay-verify-evidence` (`ESSAY_WRITER_EVIDENCE`).
 
@@ -43,12 +43,12 @@ Run this before a drive, and again whenever a tool looks wrong.
 .cursor/skills/verify-essay-writer/scripts/verify-essay-writer check-setup
 ```
 
-Doctor starts a new server on the same `ESSAY_WRITER_ROOT` and calls `essay.health`. It passes only when all of these hold.
+Doctor starts a new server on the same `ESSAY_WRITER_ROOT` and calls `essay_health`. It passes only when all of these hold.
 
 - `ok` and `alive` are true.
 - `version` is the installed package version.
 - `app_path` is this run's student folder.
-- The mounted tools include `essay.search`, `essay.health`, `essay.research.full`, and `essay.draft.render_word`.
+- The mounted tools include `essay_search`, `essay_health`, `essay_research_full`, and `essay_draft_render_word`.
 - Consensus, OpenAlex, and Unpaywall are reported as present or absent. The values are not included.
 
 `essay-writer --health` is the same `essay_health` function. Doctor uses the MCP tool so the check is the one a student host calls.
@@ -61,13 +61,13 @@ Read `features/README.md`, then the feature file. One command drives the researc
 .cursor/skills/verify-essay-writer/scripts/verify-essay-writer drive-research-gather
 ```
 
-That command places `brief.md` in `loose/`, files it with `essay.intake`, opens sequence 1 with `essay.version.new`, and calls `essay.search` preview then save. The brief states a question and 2000 words. It states no source count. The floor for that brief is 16.
+That command places `brief.md` in `loose/`, files it with `essay_intake`, opens sequence 1 with `essay_version_new`, and calls `essay_search` preview then save. The brief states a question and 2000 words. It states no source count. The floor for that brief is 16.
 
 OpenAlex is called. Consensus is called when a key is already in the environment and `ESSAY_WRITER_CONSENSUS` is not `0`. Unpaywall runs only when an email is already in the environment. Save writes `Essay-writer/<module>/versions/<n>/search-results.json` and does not call the catalogs again.
 
 The distinct citation-list work count is the number of gathered records that have a title, an author, and a year. The helper counts those with `essay_writer.min_sources.distinct_works` on the OpenAlex and Consensus hits stored on the card.
 
-When the gather is not blocked and search saved an abstract or a PDF, the helper calls `essay.research.full` preview then save. Sources are the locators search returned whose text uses a word from the assignment question. Clarify fields are left open. The saved sources file, when the critical review stage writes it, is `Essay-writer/<module>/versions/<n>/sources.json`.
+When the gather is not blocked and search saved an abstract or a PDF, the helper calls `essay_research_full` preview then save. Sources are the locators search returned whose text uses a word from the assignment question. Clarify fields are left open. The saved sources file, when the critical review stage writes it, is `Essay-writer/<module>/versions/<n>/sources.json`.
 
 The command exits 2 when a citation list or a `.docx` is written while the distinct count is under 16 and the card still has `further_page` true. That is a failed journey. Do not lower the floor or skip the remaining pages to make it pass.
 

@@ -203,7 +203,7 @@ def test_ac4_operator_log_names_pack_from_docx_path_and_cover_audit(
         TOPIC,
         "save",
         body["sources"],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     essay_pack_validate(seq, body, "save")
     _write_good_word(seq, body)
@@ -274,7 +274,7 @@ def test_ac6_write_stage10_recovery_refreshes_ml_paths_sha(
         TOPIC,
         "save",
         body["sources"],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     essay_pack_validate(seq, body, "save")
     stage_path = _write_good_word(seq, body)
@@ -283,7 +283,7 @@ def test_ac6_write_stage10_recovery_refreshes_ml_paths_sha(
     stale = {
         "kind": "paths",
         "t": "2026-01-01T00:00:00+00:00",
-        "tool": "essay.stage",
+        "tool": "essay_stage",
         "essay_id": seq,
         "files": [
             {
@@ -346,7 +346,7 @@ def test_null_saved_pack_keeps_house_cover(workspace, monkeypatch, tmp_path):
         TOPIC,
         "save",
         body["sources"],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     essay_pack_validate(seq, body, "save")
     stage = _write_good_word(seq, body)
@@ -392,7 +392,7 @@ def test_null_saved_pack_keeps_references_from_word_and_uploads(
         TOPIC,
         "save",
         body["sources"],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     essay_pack_validate(seq, body, "save")
     stage = _write_good_word(seq, body)
@@ -439,7 +439,7 @@ def test_ac3_module_seq_null_saved_pack_matches_clear_cover_and_refs(
         TOPIC,
         "save",
         body["sources"],
-        previewFingerprint=card_digest_for(seq3, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq3, "essay_research_summary"),
     )
     essay_pack_validate(seq3, body, "save")
     stage = _write_good_word(seq3, body)

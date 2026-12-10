@@ -45,7 +45,7 @@ JARGON = re.compile(
     r"\b(?:doors?|packs?|shelf|seats?|spine|canon|minted?|house|EQR)\b",
     re.IGNORECASE,
 )
-TOOL_NAME = re.compile(r"essay\.[a-z]")
+TOOL_NAME = re.compile(r"essay\.[a-z]|essay_(?!id\b|writer\b)[a-z]")
 IDENTIFIER = re.compile(r"\b(?:install_grokbuild|pack_id|confirmPhase|cardDigest)\b")
 
 
@@ -109,16 +109,16 @@ def test_ordinary_words_and_plain_sentences_are_not_refused_as_house_jargon(work
     assert not hasattr(reference_line, "note_ban_words")
 
     expected_tools = {
-        "essay.search",
-        "essay.copy.save",
-        "essay.copy.open",
-        "essay.files",
-        "essay.files.sort",
-        "essay.download.remaining",
-        "essay.version.new",
-        "essay.draft.validate",
-        "essay.draft.restore",
-        "essay.draft.render_word",
+        "essay_search",
+        "essay_copy_save",
+        "essay_copy_open",
+        "essay_files",
+        "essay_files_sort",
+        "essay_download_remaining",
+        "essay_version_new",
+        "essay_draft_validate",
+        "essay_draft_restore",
+        "essay_draft_render_word",
     }
     prefix = "essay."
     legacy_tools = {
@@ -197,11 +197,11 @@ def test_ordinary_words_and_plain_sentences_are_not_refused_as_house_jargon(work
         with pytest.raises(ModuleNotFoundError):
             importlib.import_module(pkg_prefix + old_name)
 
-    ver_preview = server.HANDLERS["essay.version.new"](ESSAY, "preview")
+    ver_preview = server.HANDLERS["essay_version_new"](ESSAY, "preview")
     assert "version_id" in ver_preview
     assert "sequence_id" not in ver_preview
     with pytest.raises(TypeError):
-        server.HANDLERS["essay.project.delete"](ESSAY, "preview", sequence=seq)
+        server.HANDLERS["essay_project_delete"](ESSAY, "preview", sequence=seq)
 
 
 def test_bibliography_and_critical_review_stage_ids_and_words(workspace) -> None:
@@ -645,6 +645,15 @@ def test_essay_bot_name_and_student_chat_words() -> None:
     assert "Essay Bot" not in student_voice.for_word("Grok Bot and Essay Bot wrote this.")
     assert "Grok Bot" not in student_voice.strip_word_labels("Grok Bot and Essay Bot wrote this.")
     assert "Essay Bot" not in student_voice.strip_word_labels("Grok Bot and Essay Bot wrote this.")
+
+    assert student_voice.for_word("Keep essay_id and essay_writer, drop essay_search here.") == (
+        "Keep essay_id and essay_writer, drop here."
+    )
+    assert student_voice.for_word("Drop essay.search here.") == "Drop here."
+    assert student_voice.strip_word_labels(
+        "Keep essay_id and essay_writer, drop essay_search here."
+    ) == ("Keep essay_id and essay_writer, drop here.")
+    assert student_voice.strip_word_labels("Drop essay.search here.") == "Drop here."
 
     kept_path = "Documents/Essay Bot/MOD1004AA/MOD1004AA-1/final.docx"
     filtered_word = student_voice.for_word(f"Saved to {kept_path} by Essay Bot.")

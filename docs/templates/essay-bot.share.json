@@ -15,7 +15,7 @@
     }
   },
   "delete": {
-    "tool": "essay.project.delete",
+    "tool": "essay_project_delete",
     "step": [
       "preview",
       "save"

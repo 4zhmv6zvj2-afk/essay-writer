@@ -216,7 +216,7 @@ def test_ac3_quiet_chat_still_records_the_gate(workspace):
     seq = open_sequence()
     _through(seq)
     spoken = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "5", "step": "preview", "look": _ready(seq)},
     )
     assert spoken["ok"] is True, spoken
@@ -312,8 +312,8 @@ def test_a_lost_pointer_does_not_store_stage5(workspace, monkeypatch):
 
 
 def test_ac5_build_covered_shares_handlers_and_stage_path():
-    assert HANDLERS["essay.stage"] is essay_stage
-    assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
+    assert HANDLERS["essay_stage"] is essay_stage
+    assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
     item = stage_settings("5")
     build = stage_launch("5")
     host = stage_host_launch("5")

@@ -72,7 +72,7 @@ def _ready(workspace):
         TOPIC,
         "save",
         [marker_source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     essay_pack_validate(seq, marker_pack(), "preview")
     essay_pack_validate(seq, marker_pack(), "save")
@@ -133,7 +133,7 @@ def test_dig_card_is_local_and_does_not_invent(workspace, monkeypatch):
     assert draft["card"]["consensus"]["tier"] == "pro"
     assert draft["card"]["unpaywall"][0]["skipped"] == "no-email"
     confirmed = essay_dig(
-        seq, "chokepoints", "save", previewFingerprint=card_digest_for(seq, "essay.search")
+        seq, "chokepoints", "save", previewFingerprint=card_digest_for(seq, "essay_search")
     )
     assert confirmed["wrote"] is True
     card = json.loads((folder / "search-results.json").read_text(encoding="utf-8"))
@@ -182,7 +182,7 @@ def test_openalex_abstract_is_saved_when_there_is_no_pdf(workspace, monkeypatch)
     assert hit["abstract"] == "Supply chains collaborate."
     assert _save_openalex_abstracts(seq, draft["card"], {"10.1/oa"}) == []
     confirmed = essay_dig(
-        seq, "chokepoints", "save", previewFingerprint=card_digest_for(seq, "essay.search")
+        seq, "chokepoints", "save", previewFingerprint=card_digest_for(seq, "essay_search")
     )
     assert confirmed["wrote"] is True
     saved = confirmed["abstract_files"]
@@ -225,9 +225,9 @@ def test_key_present_turns_consensus_on_for_dig(workspace, monkeypatch):
     monkeypatch.delenv("ESSAY_WRITER_CONSENSUS", raising=False)
     monkeypatch.setenv("CONSENSUS_API_KEY", "key-not-echoed")
     draft = essay_dig(seq, "chokepoints", "preview")
-    via_bot = front_office()["handlers"]["essay.search"](seq, "chokepoints", "preview")
-    assert HANDLERS["essay.search"] is essay_dig
-    assert front_office()["handlers"]["essay.search"] is essay_dig
+    via_bot = front_office()["handlers"]["essay_search"](seq, "chokepoints", "preview")
+    assert HANDLERS["essay_search"] is essay_dig
+    assert front_office()["handlers"]["essay_search"] is essay_dig
     assert draft["wrote"] is False
     assert via_bot["wrote"] is False
     assert draft["consensus"]["enabled"] is True
@@ -243,7 +243,7 @@ def test_key_present_turns_consensus_on_for_dig(workspace, monkeypatch):
     folder = workspace / "Essay-writer" / ESSAY / "versions" / "1"
     assert not (folder / "search-results.json").exists()
     confirmed = essay_dig(
-        seq, "chokepoints", "save", previewFingerprint=card_digest_for(seq, "essay.search")
+        seq, "chokepoints", "save", previewFingerprint=card_digest_for(seq, "essay_search")
     )
     assert confirmed["wrote"] is True
     assert confirmed["stored"] is True
@@ -285,7 +285,7 @@ def test_missing_key_leaves_consensus_off_for_dig(workspace, monkeypatch):
     assert "Returned by Consensus" not in json.dumps(draft)
     folder = workspace / "Essay-writer" / ESSAY / "versions" / "1"
     confirmed = essay_dig(
-        seq, "ports", "save", previewFingerprint=card_digest_for(seq, "essay.search")
+        seq, "ports", "save", previewFingerprint=card_digest_for(seq, "essay_search")
     )
     assert confirmed["wrote"] is True
     text = (folder / "search-results.md").read_text(encoding="utf-8")
@@ -419,7 +419,7 @@ def test_confirm_without_draft_writes_nothing_when_consensus_is_on(workspace, mo
     monkeypatch.delenv("ESSAY_WRITER_CONSENSUS", raising=False)
     monkeypatch.setenv("CONSENSUS_API_KEY", "key-not-echoed")
     blocked = essay_dig(
-        seq, "chokepoints", "save", previewFingerprint=card_digest_for(seq, "essay.search")
+        seq, "chokepoints", "save", previewFingerprint=card_digest_for(seq, "essay_search")
     )
     assert blocked["ok"] is False
     assert blocked["wrote"] is False
@@ -443,7 +443,7 @@ def test_a_stored_setup_key_turns_consensus_on_without_echoing_it(tmp_path, monk
     skipped = essay_setup(app_path=str(app), kb1_path=str(kb1), step="preview")
     assert skipped["consensus"]["enabled"] is False
     assert skipped["consensus"]["key_present"] is False
-    assert "Consensus stays off for essay.search." in skipped["next"]
+    assert "Consensus stays off for essay_search." in skipped["next"]
     draft = essay_setup(
         app_path=str(app),
         kb1_path=str(kb1),
@@ -456,7 +456,7 @@ def test_a_stored_setup_key_turns_consensus_on_without_echoing_it(tmp_path, monk
     assert draft["consensus_key"] is True
     assert draft["consensus"]["enabled"] is True
     assert draft["consensus"]["key_present"] is True
-    assert "Consensus is on for essay.search." in draft["next"]
+    assert "Consensus is on for essay_search." in draft["next"]
     assert key not in json.dumps(draft)
     saved = essay_setup(
         app_path=str(app),
@@ -484,8 +484,8 @@ def test_consensus_rule_is_shared_by_settings_briefings_and_both_shells():
     assert CONSENSUS_RULE in INSTRUCTIONS
     assert CONSENSUS_RULE in (REPO / "docs" / "workflow.md").read_text(encoding="utf-8")
     descriptions = {door["tool"]: door["description"] for door in DOORS}
-    assert CONSENSUS_RULE in descriptions["essay.search"]
-    assert CONSENSUS_RULE in descriptions["essay.setup"]
+    assert CONSENSUS_RULE in descriptions["essay_search"]
+    assert CONSENSUS_RULE in descriptions["essay_setup"]
     bot = (REPO / "docs" / "templates" / "bot.md").read_text(encoding="utf-8")
     assert "switched on" in bot.casefold()
     assert "not switched on" not in bot.casefold()
@@ -572,14 +572,14 @@ def test_gates_block_an_unquoted_exact_sentence(workspace):
 
 
 def test_writer_server_has_no_review_tool_and_stage_word_needs_eqr(workspace):
-    assert "essay.review" not in tool_names()
-    assert "essay.review" not in HANDLERS
-    assert "essay.search" in tool_names()
-    assert "essay.gates" in tool_names()
+    assert "essay_review" not in tool_names()
+    assert "essay_review" not in HANDLERS
+    assert "essay_search" in tool_names()
+    assert "essay_gates" in tool_names()
     reviewer = build_review_server()
     names = [tool.name for tool in reviewer._tool_manager.list_tools()]
     assert reviewer.name == "essay-reviewer"
-    assert names == ["essay.review"]
+    assert names == ["essay_review"]
 
     seq = _ready(workspace)
     blocked = essay_review(seq, "6", "PASS", "preview", seat="writer")

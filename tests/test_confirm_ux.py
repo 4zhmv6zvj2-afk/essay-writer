@@ -76,12 +76,12 @@ def test_server_instructions_offer_the_typed_fallback():
         / "briefing.md"
     ).read_text(encoding="utf-8")
     delete = next(
-        line for line in briefing.splitlines() if line.startswith("Call essay.project.delete")
+        line for line in briefing.splitlines() if line.startswith("Call essay_project_delete")
     )
     stage = next(
         line
         for line in briefing.splitlines()
-        if line.startswith("essay.stage and essay.project.delete")
+        if line.startswith("essay_stage and essay_project_delete")
     )
     assert "A typed yes does not remove anything." in delete
     assert "Not yet does not remove anything." in delete

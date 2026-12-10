@@ -134,7 +134,7 @@ def _dig_flip(seq, query, phase, calls, fetched):
     assert record["shown"]["unpaywall"][0]["oa_url"] == DRAFT_URL
     phase["live"] = "confirm"
     confirmed = essay_dig(
-        seq, query, "save", previewFingerprint=card_digest_for(seq, "essay.search")
+        seq, query, "save", previewFingerprint=card_digest_for(seq, "essay_search")
     )
     assert confirmed["ok"] is True, confirmed
     assert confirmed["stored"] is True
@@ -160,7 +160,7 @@ def _query_change_refuses(seq, phase, calls):
     phase["live"] = "confirm"
     before = dict(calls)
     refused = essay_dig(
-        seq, "second lock", "save", previewFingerprint=card_digest_for(seq, "essay.search")
+        seq, "second lock", "save", previewFingerprint=card_digest_for(seq, "essay_search")
     )
     assert refused["ok"] is False
     assert refused["refused"] == "preview"
@@ -193,7 +193,7 @@ def _file_hash_refuses(workspace, module, seq):
     assert "unpaywall" not in json.dumps(record["fingerprint"])
     path.write_text(path.read_text(encoding="utf-8") + "\nA later sentence.\n", encoding="utf-8")
     refused = essay_research_summary(
-        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay_research_summary")
     )
     assert refused["ok"] is False, refused
     assert refused["refused"] == "preview"
@@ -215,7 +215,7 @@ def test_query_change_refuses_and_does_not_write_the_card(workspace, monkeypatch
     _query_change_refuses(seq, phase, calls)
     phase["live"] = "draft"
     kept = essay_dig(
-        seq, "first lock", "save", previewFingerprint=card_digest_for(seq, "essay.search")
+        seq, "first lock", "save", previewFingerprint=card_digest_for(seq, "essay_search")
     )
     assert kept["stored"] is True
     card = json.loads((work_dir(seq) / "search-results.json").read_text(encoding="utf-8"))
@@ -241,10 +241,10 @@ def test_ac4_essay_and_diary_use_the_same_essay_dig_handler(workspace, monkeypat
     assert "genre" not in source
     assert "diary" not in source
     assert "stage" not in source
-    assert HANDLERS["essay.search"] is essay_dig
+    assert HANDLERS["essay_search"] is essay_dig
     assert researcher_dig is essay_dig
     assert front_office()["handlers"] is HANDLERS
-    assert [name for name in HANDLERS if name.endswith("search")] == ["essay.search"]
+    assert [name for name in HANDLERS if name.endswith("search")] == ["essay_search"]
 
     seen = []
     real = essay_dig
@@ -254,8 +254,8 @@ def test_ac4_essay_and_diary_use_the_same_essay_dig_handler(workspace, monkeypat
         seen.append((essay_id, query, step))
         return real(essay_id, query, step)
 
-    monkeypatch.setitem(HANDLERS, "essay.search", wrapped)
-    assert front_office()["handlers"]["essay.search"] is wrapped
+    monkeypatch.setitem(HANDLERS, "essay_search", wrapped)
+    assert front_office()["handlers"]["essay_search"] is wrapped
     monkeypatch.setattr("essay_writer.search._get_json", lambda url, headers=None: {"results": []})
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_CONSENSUS", "0")
@@ -267,8 +267,8 @@ def test_ac4_essay_and_diary_use_the_same_essay_dig_handler(workspace, monkeypat
     assert genre_from_brief_text(ESSAY_BRIEF) == "essay"
     assert genre_from_brief_text(DIARY_BRIEF) == "diary"
 
-    front_office()["handlers"]["essay.search"](essay_seq, "harbour lock", "preview")
-    front_office()["handlers"]["essay.search"](diary_seq, "harbour lock", "preview")
+    front_office()["handlers"]["essay_search"](essay_seq, "harbour lock", "preview")
+    front_office()["handlers"]["essay_search"](diary_seq, "harbour lock", "preview")
     assert seen == [
         (essay_seq, "harbour lock", "preview"),
         (diary_seq, "harbour lock", "preview"),
@@ -317,7 +317,7 @@ def test_research_second_unpaywall_keeps_draft_fields(workspace, monkeypatch):
         TOPIC,
         "save",
         [payload],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert confirmed["stored"] is True, confirmed
     assert confirmed.get("refused") is None
@@ -337,8 +337,8 @@ def test_ac_nt5_fingerprint_is_type_agnostic(workspace, monkeypatch):
     assert genre_from_brief_text(ESSAY_BRIEF) == "essay"
     assert genre_from_brief_text(DIARY_BRIEF) == "diary"
     assert genre_from_brief_text(TYPE_X_BRIEF) is None
-    assert HANDLERS["essay.search"] is essay_dig
-    assert HANDLERS["essay.research.summary"] is essay_research_summary
+    assert HANDLERS["essay_search"] is essay_dig
+    assert HANDLERS["essay_research_summary"] is essay_research_summary
     research_source = inspect.getsource(essay_research_summary)
     module_source = inspect.getsource(inspect.getmodule(essay_research_summary))
     assert "genre" not in research_source

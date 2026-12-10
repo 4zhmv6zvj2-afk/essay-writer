@@ -93,12 +93,12 @@ def test_both_shells_speak_the_same_stage_card(workspace):
         "step": "preview",
         "look": "The task is a short report.",
     }
-    spoken = front_office_call("essay.stage", arguments)
+    spoken = front_office_call("essay_stage", arguments)
     assert spoken["card"]["kind"] == "confirm"
     assert spoken["card"]["actions"][0]["label"] == "Confirm"
-    assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
+    assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
     saved_typed = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "1", "step": "save", "look": "ok"},
     )
     assert saved_typed["ok"] is True, saved_typed

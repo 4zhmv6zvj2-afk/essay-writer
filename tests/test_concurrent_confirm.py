@@ -1,6 +1,6 @@
 """Concurrent confirm. Stable ids: AC1, AC2, AC3, AC4, AC5.
 
-Overlapping essay.stage Confirms cannot roll current or saved backward.
+Overlapping essay_stage Confirms cannot roll current or saved backward.
 A superseded cardDigest for the same stage does not store that older look.
 """
 
@@ -148,7 +148,7 @@ def test_ac3_superseded_card_digest_refused(workspace):
     assert "Status: draft" in _note(seq, "1")
     assert NEWER in _note(seq, "1")
     stale = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "1",
@@ -183,7 +183,7 @@ def test_ac3_superseded_card_digest_refused(workspace):
     assert load_pointer(seq)["current"] == "1"
     assert load_pointer(seq)["saved"] == []
     fresh = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "1",

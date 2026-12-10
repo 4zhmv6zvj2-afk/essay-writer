@@ -208,13 +208,13 @@ def test_ship_4a_and_dig_confirm_return_a_chat_links_card(workspace, monkeypatch
     )
     essay_research_summary(seq, TOPIC, "preview", [row])
     confirmed = front_office_call(
-        "essay.research.summary",
+        "essay_research_summary",
         {
             "essay_id": seq,
             "topic": TOPIC,
             "step": "save",
             "sources": [row],
-            "previewFingerprint": card_digest_for(seq, "essay.research.summary"),
+            "previewFingerprint": card_digest_for(seq, "essay_research_summary"),
         },
     )
     links = confirmed["delivery"]["links"]
@@ -228,10 +228,10 @@ def test_ship_4a_and_dig_confirm_return_a_chat_links_card(workspace, monkeypatch
     assert "docx_base64" in confirmed["delivery"]["annotation"]
     assert "docx_base64" not in confirmed["delivery"]["download_list"]
     assert (
-        front_office()["handlers"]["essay.research.summary"] is HANDLERS["essay.research.summary"]
+        front_office()["handlers"]["essay_research_summary"] is HANDLERS["essay_research_summary"]
     )
     assert (
-        front_office()["handlers"]["essay.research.summary"] is HANDLERS["essay.research.summary"]
+        front_office()["handlers"]["essay_research_summary"] is HANDLERS["essay_research_summary"]
     )
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
@@ -274,12 +274,12 @@ def test_ship_4a_and_dig_confirm_return_a_chat_links_card(workspace, monkeypatch
     confirm_download_words(dig_seq, "HTML only Real PDF")
     essay_dig(dig_seq, "zara supply chain", "preview")
     dug = front_office_call(
-        "essay.search",
+        "essay_search",
         {
             "essay_id": dig_seq,
             "query": "zara supply chain",
             "step": "save",
-            "previewFingerprint": card_digest_for(dig_seq, "essay.search"),
+            "previewFingerprint": card_digest_for(dig_seq, "essay_search"),
         },
     )
     card = dug["links"]
@@ -287,7 +287,7 @@ def test_ship_4a_and_dig_confirm_return_a_chat_links_card(workspace, monkeypatch
     assert card["kind"] == "links"
     assert [item["url"] for item in card["items"]] == [HTML_URL]
     assert all(item["title"] != "Real PDF" for item in card["items"])
-    assert front_office()["handlers"]["essay.search"] is HANDLERS["essay.search"]
+    assert front_office()["handlers"]["essay_search"] is HANDLERS["essay_search"]
     listed = _docx(_output(workspace, dig_seq) / "download-list.docx")
     assert "Real PDF" not in listed
     assert "10.1/good" not in listed

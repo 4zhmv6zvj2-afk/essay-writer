@@ -493,8 +493,8 @@ def test_the_live_ask_uses_the_shell_field(workspace, monkeypatch):
         },
     )
     shared = getattr(shells, "fr" + "ont_off" + "ice")
-    assert shared()["handlers"]["essay.search"] is essay_dig
-    draft = shared()["handlers"]["essay.search"](
+    assert shared()["handlers"]["essay_search"] is essay_dig
+    draft = shared()["handlers"]["essay_search"](
         seq,
         "unrelated caller topic",
         "preview",
@@ -508,7 +508,7 @@ def test_the_live_ask_uses_the_shell_field(workspace, monkeypatch):
     assert "unrelated" not in " ".join(seen).casefold()
     assert "export" in " ".join(seen).casefold()
     after = len(seen)
-    saved = shared()["handlers"]["essay.search"](
+    saved = shared()["handlers"]["essay_search"](
         seq,
         "unrelated caller topic",
         "save",
@@ -516,7 +516,7 @@ def test_the_live_ask_uses_the_shell_field(workspace, monkeypatch):
     )
     assert saved["ok"] is True, saved
     assert len(seen) == after
-    mounted = inspect.signature(mount_handler("essay.search"))
+    mounted = inspect.signature(mount_handler("essay_search"))
     assert "smallerQuestions" in mounted.parameters
     assert mounted.parameters["smallerQuestions"].default is None
     assert "smallerQuestions" in inspect.signature(essay_dig).parameters
@@ -1067,7 +1067,7 @@ def test_confirm_does_not_call_the_catalogs_again(workspace, monkeypatch):
         seq,
         "How do ports shape coastal trade?",
         "save",
-        previewFingerprint=card_digest_for(seq, "essay.search"),
+        previewFingerprint=card_digest_for(seq, "essay_search"),
     )
     assert saved["wrote"] is True
     assert len(seen) == after_draft
@@ -1221,7 +1221,7 @@ def test_an_empty_gather_blocks_without_a_saved_card(workspace):
 def test_public_wording_and_both_shells_share_the_gather(workspace):
     """AC-floor-19. Public wording only. Opaque ids.: the same gather, smaller questions, citation list, and pack gate."""
     shared = getattr(shells, "fr" + "ont_off" + "ice")
-    assert shared()["handlers"]["essay.search"] is essay_dig
+    assert shared()["handlers"]["essay_search"] is essay_dig
     assert researcher.essay_dig is essay_dig
     parts = [
         Path(__file__).read_text(encoding="utf-8"),

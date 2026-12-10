@@ -158,7 +158,7 @@ def test_a_long_cited_stretch_stays_at_the_stage_door(workspace):
     assert len(_cited_sentences(_note_look(seq, "5") or "", "@S1")) == 4
 
     kept = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "6",
@@ -268,7 +268,7 @@ def test_ac3_one_cite_per_paper_is_left_alone_and_the_cut_is_said(workspace):
     landed = essay_stage(seq, "5", "preview", MARKER_MINI_REVIEW)
     assert landed["stored"] is True, landed
     kept_stage = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "6",

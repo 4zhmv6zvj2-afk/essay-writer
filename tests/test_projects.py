@@ -48,9 +48,9 @@ def _confirm_new(parent: str | None = None) -> dict:
 
 def test_instructions_ask_for_a_sequence_before_writing():
     text = INSTRUCTIONS.casefold()
-    assert "essay.projects" in text
+    assert "essay_projects" in text
     assert "mod1011aa-5" in text
-    assert "essay.version.new" in text
+    assert "essay_version_new" in text
 
 
 def test_sequence_rewrite_leaves_a_longer_number_alone():

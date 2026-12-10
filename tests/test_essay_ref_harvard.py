@@ -432,7 +432,7 @@ def test_build_covered_grok_build_prints_essay_through_render_word(workspace, mo
         TOPIC,
         "save",
         body["sources"],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     essay_pack_validate(seq, body, "preview")
     essay_pack_validate(seq, body, "save")

@@ -1,7 +1,7 @@
 """Mac module + per-sequence Essay Bot folder. Stable ids: AC1–AC5.
 
 : Grok Bot and Grok Build share ensure_sequence_mac_folder,
-copy_deliverable_to_mac, and essay.stage Stage 1 Confirm.
+copy_deliverable_to_mac, and essay_stage Stage 1 Confirm.
 """
 
 from __future__ import annotations

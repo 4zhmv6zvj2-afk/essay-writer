@@ -509,7 +509,7 @@ def _assert_empty_plan(tag: str) -> None:
     empty_draft = essay_stage(empty, "3", "preview", EMPTY_PLAN)
     assert empty_draft["ok"] is True, empty_draft
     empty_saved = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": empty,
             "stage": "3",

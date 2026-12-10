@@ -32,16 +32,16 @@ from essay_writer.word import essay_pack_render_word as word_render
 
 def test_four_roles_and_the_spine():
     assert ROLES == ("grok_bot", "writer", "researcher", "eqr")
-    assert stage_run_stage is HANDLERS["essay.stage"]
+    assert stage_run_stage is HANDLERS["essay_stage"]
 
 
 def test_handlers_are_the_specialist_entries_and_the_original_functions():
-    assert researcher_dig is essay_dig is HANDLERS["essay.search"]
-    assert front_office()["handlers"]["essay.search"] is essay_dig
-    assert HANDLERS["essay.research.summary"] is essay_research_summary
-    assert HANDLERS["essay.research.full"] is essay_research_full
-    assert essay_pack_render_word is word_render is HANDLERS["essay.draft.render_word"]
-    assert REVIEW_HANDLERS["essay.review"] is essay_review
+    assert researcher_dig is essay_dig is HANDLERS["essay_search"]
+    assert front_office()["handlers"]["essay_search"] is essay_dig
+    assert HANDLERS["essay_research_summary"] is essay_research_summary
+    assert HANDLERS["essay_research_full"] is essay_research_full
+    assert essay_pack_render_word is word_render is HANDLERS["essay_draft_render_word"]
+    assert REVIEW_HANDLERS["essay_review"] is essay_review
     assert researcher_ship is ship_4a
     from essay_writer.specialists.researcher import allow_research_path as via
 

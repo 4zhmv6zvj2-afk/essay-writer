@@ -58,10 +58,10 @@ from essay_writer.paths import (
 from essay_writer.state import empty_state
 from essay_writer.student_voice import say, speak
 
-SEQUENCE_NEW = "essay.version.new"
-ARCHIVE = "essay.project.archive"
-UNARCHIVE = "essay.project.unarchive"
-DELETE = "essay.project.delete"
+SEQUENCE_NEW = "essay_version_new"
+ARCHIVE = "essay_project_archive"
+UNARCHIVE = "essay_project_unarchive"
+DELETE = "essay_project_delete"
 WHERE_GROKBOT = "grokbot"
 WHERE_LOCAL = "local"
 WHERE_BOTH = "both"
@@ -75,7 +75,7 @@ LOCAL_SUFFIXES = frozenset({".docx", ".zip"})
 LOCAL_REMOVAL_SENTENCE = "files on your computer will be removed"
 DELETE_RESIDUAL_ID = "local-path-discovery"
 DELETE_RESIDUAL = (
-    "essay.project.delete does not search the Mac or Documents. "
+    "essay_project_delete does not search the Mac or Documents. "
     "A sequence delete with where both reuses Word and zip paths already stored for that sequence, "
     "and the default Mac handoff names for that sequence, when this computer can already see those files. "
     "If those files are not there, the front office asks for the full path. "

@@ -115,7 +115,7 @@ def _confirm_research(seq: str, body: dict) -> None:
         TOPIC,
         "save",
         sources,
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
 
 
@@ -183,7 +183,7 @@ def test_omitted_stage_is_refused_and_writes_nothing(workspace):
             CORRIDOR_TOPIC,
             "save",
             body["sources"],
-            previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+            previewFingerprint=card_digest_for(seq, "essay_research_summary"),
         )["stored"]
         is True
     )
@@ -303,7 +303,7 @@ def test_build_covered_cursor_and_grok_build_share_word_manifest():
 
     shared = front_office()["handlers"]
     assert shared is HANDLERS
-    assert shared["essay.draft.render_word"] is essay_pack_render_word
+    assert shared["essay_draft_render_word"] is essay_pack_render_word
     assert front_office()["entry"]["command"] == "essay-writer"
-    assert HANDLERS["essay.draft.render_word"] is essay_pack_render_word
+    assert HANDLERS["essay_draft_render_word"] is essay_pack_render_word
     assert stage_launch("10")["settings"]["rules"] == stage_host_launch("10")["settings"]["rules"]

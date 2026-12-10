@@ -16,7 +16,7 @@ def test_fabricated_source_is_refused(workspace):
     assert result["refused"] == "not-in-sources"
     assert result["stored"] is False
     research = (
-        workspace / "Essay-writer" / ESSAY / "versions" / "1" / ".drafts" / "essay.research.summary"
+        workspace / "Essay-writer" / ESSAY / "versions" / "1" / ".drafts" / "essay_research_summary"
     )
     assert not research.exists()
 

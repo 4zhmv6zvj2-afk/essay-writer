@@ -27,8 +27,8 @@ from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import say
 from essay_writer.validate import inspect_pack, pack_identity
 
-PUT = "essay.copy.save"
-GET = "essay.copy.open"
+PUT = "essay_copy_save"
+GET = "essay_copy_open"
 PACK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
 
 

@@ -218,7 +218,7 @@ def _setup_pack_seq(
         TOPIC,
         "save",
         summary_sources,
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert confirm_res.get("stored") is True, confirm_res
     entries = []
@@ -1529,7 +1529,7 @@ def test_pack_validate_refuses_ungathered_hard_author_year_without_citation_list
         TOPIC,
         "save",
         [src],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert confirm_res.get("stored") is True, confirm_res
 

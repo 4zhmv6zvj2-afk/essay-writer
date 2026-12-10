@@ -12,9 +12,9 @@ Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. 
   - `stage_llm.py` — stage settings and prompt assembly.
   - `stage_context.py` — typed pipeline structures (`StageArgs`, `StageContext`, `ConfirmState`).
   - `stage_notes.py` — tracking-note renderer and look reader (no writes to the progress record or save log).
-  - `next_step.py` — single writer for `next` sentences on `essay.stage` replies (upload notices, stage 7 prompts, mid-run status, and Confirm stripping during file work). Replies that only repeat a sentence already chosen call `write_stage_next` directly. Other reply modules (`search`, `copy`, `setup`, `intake`, `review`, `projects`, `research`, `word`, `validate`, `follow_up`, `free_copies`, `late_chain`, `specialists/grok_bot`, `student_progress`, `student_voice`) format their own next sentences.
+  - `next_step.py` — single writer for `next` sentences on `essay_stage` replies (upload notices, stage 7 prompts, mid-run status, and Confirm stripping during file work). Replies that only repeat a sentence already chosen call `write_stage_next` directly. Other reply modules (`search`, `copy`, `setup`, `intake`, `review`, `projects`, `research`, `word`, `validate`, `follow_up`, `free_copies`, `late_chain`, `specialists/grok_bot`, `student_progress`, `student_voice`) format their own next sentences.
   - `antigravity_plugin.py` — zero-terminal Antigravity App plugin writer (`plugin.json`, absolute-path stdio `mcp_config.json`, and `rules/AGENTS.md` under `~/.gemini/config/plugins/essay-writer`).
-  - `sequence_handoff.py` — confirm-gated portable sequence export and verified import (`essay.handoff`) between Grok Bot and Antigravity App.
+  - `sequence_handoff.py` — confirm-gated portable sequence export and verified import (`essay_handoff`) between Grok Bot and Antigravity App.
   - `safe_url.py` — outbound network opener enforcing public http(s) addresses, redirect re-validation, and per-caller byte caps.
   - `stage_list.py` — stage definitions (prompts assembled in `stage_llm.py`).
   - `validate.py`, `gates.py`, `not_in_sources.py` — draft validation, citation integrity gates, and `not-in-sources` enforcement.
@@ -150,7 +150,7 @@ They are not product modules. `specialists/` is a package of helpers, already na
 ## Entry points and lockfiles
 
 - **Bootstrap vs. installed setup:** Root `first_run.py` selects or provisions Python before the package can be imported and hands off to `essay_writer.first_run`. Inside the package, `first_run.py` delegates to `first_run_common.py`, `first_run_install.py` (install/update + Grok Build installer), `first_run_host.py` (Grok Build config attach), `first_run_mac.py` (Mac handoff), `first_run_cli.py` (argument parsing and `main`), and `antigravity_plugin.py` (Antigravity App plugin attach via `--attach-antigravity`).
-- **Portable handoff:** `sequence_handoff.py` implements `essay.handoff` for confirm-gated sequence export and manifest-verified import between Grok Bot and Antigravity App.
+- **Portable handoff:** `sequence_handoff.py` implements `essay_handoff` for confirm-gated sequence export and manifest-verified import between Grok Bot and Antigravity App.
 - **Stage launch:** `stage_start.py` and `stage_command.py` launch Grok Build stages using `stage_llm.stage_settings`.
 - **Lockfiles:** `uv.lock` is the developer lockfile used by `uv sync`; `requirements-ci.txt` pins CI; `requirements-build.txt` pins build tools; and `requirements-runtime.txt` pins runtime packages for verifiable manual installs.
 - **Reproducible releases:** `SOURCE_DATE_EPOCH` comes from the tagged commit, and the release workflow runs two builds requiring identical SHA-256 digests before signing or uploading.
@@ -167,7 +167,7 @@ Upstream `v0.2.0` installs hash-pinned `requirements-runtime.txt` (`--require-ha
 2. `essay_stage` reads the stage progress record, validates the request, and returns a draft/Confirm card or saves a confirmed stage.
 3. Previews and saves live under `Essay-writer/<module>/versions/<n>/`.
 4. Each save requires a matching draft and file fingerprint. Stage 5 is the designed exception: it stores the first draft and advances to stage 6 on preview once its gate passes. The independent review writes the first-draft Word file from the intact saved draft and records the stage 6 pass afterwards, while stage 10 writes the final Word file on confirmation.
-5. `essay.health` reports available tools, drafts, and the build marker.
+5. `essay_health` reports available tools, drafts, and the build marker.
 
 In `stage_run.py`, `_run_stage` dispatches through `_confirm_path`, `_build_stage_body`, `_draft_reply`, and `_save_confirm`, with `_run_card_only` (`minting=True` for next cards, `minting=False` for reopening saved cards) and `_inherited_keep_confirm` invoked directly. `Pointer` (`blank_pointer`, `load_pointer`) in `stage_state.py` represents the in-memory progress record, distinct from the on-disk stage save log.
 

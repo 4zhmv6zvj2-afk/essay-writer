@@ -2,7 +2,7 @@
 
 A payload is parsed into a dataclass before a door uses it. A bad payload
 is a ``ContractRefusal``. The door either returns that sentence or falls
-back to the documented safe value. ``essay.search`` does not speak a refused
+back to the documented safe value. ``essay_search`` does not speak a refused
 ``smallerQuestions`` list. It keeps the confirmed question.
 ``document_title`` does not speak a refused Word title. It uses the spare
 title ``Essay``. Prose quality is not scored. Lower-risk payloads stay
@@ -15,9 +15,9 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-# Spoken by essay.search and by store_brief_answer.
+# Spoken by essay_search and by store_brief_answer.
 MISSING_QUESTION = "Name the essay question. An empty question is not searched."
-# Spoken by essay.review when the verdict is missing or not pass or fail.
+# Spoken by essay_review when the verdict is missing or not pass or fail.
 VERDICT_SHAPE = "The verdict is PASS or FAIL."
 
 _OPERATOR = re.compile(r"site:|filetype:|(?<![A-Za-z])(?:AND|OR|NOT)(?![A-Za-z])")
@@ -142,7 +142,7 @@ def parse_smaller_questions(
 ) -> SmallerQuestions | ContractRefusal:
     """The dig list is strings. A bad shape is not passed to the gather.
 
-    ``essay.search`` drops this refusal and keeps the confirmed question.
+    ``essay_search`` drops this refusal and keeps the confirmed question.
     """
     if value is None:
         return SmallerQuestions(())

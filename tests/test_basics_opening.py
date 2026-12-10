@@ -252,8 +252,8 @@ def test_draft_body_reuses_the_one_brief_read(case_id: str, workspace, monkeypat
     assert "_attach_stage_reports" not in owners
     assert seen == [captured["lines"]]
     assert draft["basics_pass"] == list(captured["lines"])
-    assert HANDLERS["essay.stage"] is essay_stage
-    assert front_office()["handlers"]["essay.stage"] is essay_stage
+    assert HANDLERS["essay_stage"] is essay_stage
+    assert front_office()["handlers"]["essay_stage"] is essay_stage
     assert "basics_pass" not in (PACKAGE / "stage_command.py").read_text(encoding="utf-8")
     assert "basics_pass" not in (PACKAGE / "stage_start.py").read_text(encoding="utf-8")
     assert stage_launch("1")["source"] == stage_host_launch("1")["source"]

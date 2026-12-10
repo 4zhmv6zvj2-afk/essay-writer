@@ -25,7 +25,7 @@ from essay_writer.known_paths import refuse_repo_write
 from essay_writer.paths import work_dir
 from essay_writer.stage_llm import POINTER_FILE, STAGE_ORDER, tracking_file
 
-TOOL = "essay.stage"
+TOOL = "essay_stage"
 
 
 def _atomic(path, text: str) -> None:

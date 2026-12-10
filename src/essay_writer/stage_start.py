@@ -6,8 +6,8 @@ does not start an agent CLI.
 
 Only the local Grok Build command is started. Remote, cloud, and agent
 commands are refused and not started. The chat says the door reply and the status sentences.
-It does not run essay.search, and it does not start a shell, as the annotated
-bibliography research runner. essay.search stays the one look-up on
+It does not run essay_search, and it does not start a shell, as the annotated
+bibliography research runner. essay_search stays the one look-up on
 essay_writer.server.HANDLERS.
 """
 

@@ -95,10 +95,10 @@ def _write(text: str) -> None:
 
 def _kick() -> str:
     args = {"module": MODULE, "step": "preview"}
-    draft = front_office_call("essay.version.new", args)
+    draft = front_office_call("essay_version_new", args)
     assert draft["ok"] is True, draft
     args["step"] = "save"
-    opened = front_office_call("essay.version.new", args)
+    opened = front_office_call("essay_version_new", args)
     assert opened["ok"] is True, opened
     return opened["version_id"]
 

@@ -209,11 +209,11 @@ def test_rest_of_basics_walk_before_confirm(workspace):
 
 
 def test_ac3_build_covered_shared_confirm_handlers(workspace):
-    """Grok Bot and Grok Build share essay.stage. No second Confirm path."""
+    """Grok Bot and Grok Build share essay_stage. No second Confirm path."""
     from essay_writer.stage_run import essay_stage as stage_door
 
-    assert HANDLERS["essay.stage"] is stage_door
-    assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
+    assert HANDLERS["essay_stage"] is stage_door
+    assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
 
     item = stage_settings("1", "report")
     build = stage_launch("1")
@@ -236,13 +236,13 @@ def test_ac3_build_covered_shared_confirm_handlers(workspace):
         "step": "preview",
         "look": look,
     }
-    spoken = front_office_call("essay.stage", arguments)
-    direct = HANDLERS["essay.stage"](seq, "1", "preview", look)
+    spoken = front_office_call("essay_stage", arguments)
+    direct = HANDLERS["essay_stage"](seq, "1", "preview", look)
     assert spoken["card"]["kind"] == "confirm"
     assert spoken["card"]["digest"] == direct["digest"]
     assert spoken["card"]["actions"][0]["id"] == "save"
     refused = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "1",
@@ -255,7 +255,7 @@ def test_ac3_build_covered_shared_confirm_handlers(workspace):
     assert refused["refused"] == "confirm-card"
     assert load_pointer(seq)["saved"] == []
     saved = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "1",

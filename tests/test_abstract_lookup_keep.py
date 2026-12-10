@@ -149,7 +149,7 @@ def _confirm(seq: str, door, monkeypatch) -> dict:
     assert draft["ok"] is True, draft
     assert draft["wrote"] is False
     saved = door(
-        seq, "corridor capacity", "save", previewFingerprint=card_digest_for(seq, "essay.search")
+        seq, "corridor capacity", "save", previewFingerprint=card_digest_for(seq, "essay_search")
     )
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
@@ -185,7 +185,7 @@ def _research(seq: str, locator: str, ident: str, monkeypatch) -> dict:
         TOPIC,
         "save",
         [raw],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert saved["ok"] is True, saved
     assert saved["stored"] is True, saved
@@ -453,14 +453,14 @@ def test_both_shells_keep_lookup_details_or_leave_them_blank(workspace, monkeypa
     Both doors call the one look-up save. A provided field is kept. A missing
     field stays blank.
     """
-    assert _shared_office()["handlers"]["essay.search"] is essay_dig
+    assert _shared_office()["handlers"]["essay_search"] is essay_dig
     assert researcher.essay_dig is essay_dig
     assert stage_launch("5")["settings"]["rules"] == stage_host_launch("5")["settings"]["rules"]
     office = Path(researcher.__file__).read_text(encoding="utf-8")
     assert "There is not a second dig." in office
     _install_lookup(monkeypatch)
     via_cursor = _confirm(
-        open_sequence(), _shared_office()["handlers"]["essay.search"], monkeypatch
+        open_sequence(), _shared_office()["handlers"]["essay_search"], monkeypatch
     )
     via_build = _confirm(open_sequence(), researcher.essay_dig, monkeypatch)
     for saved in (via_cursor, via_build):

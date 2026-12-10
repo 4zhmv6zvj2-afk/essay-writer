@@ -28,7 +28,7 @@ LOOK = "The task is a short report on the corridor."
 
 
 def _live(**kwargs):
-    return mount_handler("essay.stage")(**kwargs)
+    return mount_handler("essay_stage")(**kwargs)
 
 
 def test_a_failed_replace_keeps_the_previous_bytes(tmp_path, monkeypatch):

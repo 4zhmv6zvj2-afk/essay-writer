@@ -442,9 +442,9 @@ def _health_report() -> dict[str, Any]:
     try:
         payload = json.loads(completed.stdout)
     except json.JSONDecodeError:
-        return {"ok": False, "reason": "essay.health did not return JSON"}
+        return {"ok": False, "reason": "essay_health did not return JSON"}
     if not isinstance(payload, dict):
-        return {"ok": False, "reason": "essay.health did not return an object"}
+        return {"ok": False, "reason": "essay_health did not return an object"}
     return payload
 
 
@@ -669,7 +669,7 @@ def apply_update(
             "current": current,
             "latest": latest,
             "reason": (
-                "essay.health did not report the new version. "
+                "essay_health did not report the new version. "
                 "The new code is on disk but unverified, and the environment was not rolled back."
             ),
             "health": health,

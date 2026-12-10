@@ -36,15 +36,15 @@ def test_debug_log_wipe_speech_matches_clear_synonyms():
 def test_front_office_call_clears_both_operator_logs_in_one_phrase(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     open_sequence()
-    front_office_call("essay.health", {})
+    front_office_call("essay_health", {})
     log_path = workspace / LOG_FILENAME
     ml_path = workspace / ML_EVENTS_FILENAME
-    ml_path.write_text('{"kind":"outcome","tool":"essay.health"}\n', encoding="utf-8")
+    ml_path.write_text('{"kind":"outcome","tool":"essay_health"}\n', encoding="utf-8")
     assert log_path.is_file()
     assert log_path.stat().st_size > 0
     assert ml_path.is_file()
 
-    wiped = front_office_call("essay.debug.wipe", {"speech": "clear debug log"})
+    wiped = front_office_call("essay_debug_wipe", {"speech": "clear debug log"})
     assert wiped["ok"] is True
     assert wiped["cleared"] is True
     assert wiped["wrote"] is True
@@ -53,7 +53,7 @@ def test_front_office_call_clears_both_operator_logs_in_one_phrase(workspace, mo
     assert not log_path.exists()
     assert not ml_path.exists()
 
-    again = front_office_call("essay.debug.wipe", {"speech": "delete the logs"})
+    again = front_office_call("essay_debug_wipe", {"speech": "delete the logs"})
     assert again["ok"] is True
     assert again["cleared"] is False
     assert again["wrote"] is False
@@ -75,13 +75,13 @@ def test_wipe_operator_log_files_is_idempotent_when_ml_jsonl_is_missing(workspac
 
 def test_refused_speech_does_not_touch_the_logs(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
-    front_office_call("essay.health", {})
+    front_office_call("essay_health", {})
     log_path = workspace / LOG_FILENAME
     ml_path = workspace / ML_EVENTS_FILENAME
     ml_path.write_text("{}\n", encoding="utf-8")
     assert log_path.is_file()
 
-    refused = front_office_call("essay.debug.wipe", {"speech": "archive the module"})
+    refused = front_office_call("essay_debug_wipe", {"speech": "archive the module"})
     assert refused["ok"] is False
     assert refused["refused"] == "debug-wipe"
     assert log_path.is_file()
@@ -89,17 +89,17 @@ def test_refused_speech_does_not_touch_the_logs(workspace, monkeypatch):
 
 
 def test_cursor_and_grok_build_share_the_wipe_handler():
-    assert front_office()["handlers"]["essay.debug.wipe"] is HANDLERS["essay.debug.wipe"]
-    assert front_office()["handlers"]["essay.debug.wipe"] is essay_debug_wipe
+    assert front_office()["handlers"]["essay_debug_wipe"] is HANDLERS["essay_debug_wipe"]
+    assert front_office()["handlers"]["essay_debug_wipe"] is essay_debug_wipe
 
 
 def test_no_wipe_button_or_settings_toggle(workspace):
     setup_src = inspect.getsource(essay_setup)
     assert "wipe" not in setup_src.casefold()
-    assert "essay.debug.wipe" in INSTRUCTIONS
+    assert "essay_debug_wipe" in INSTRUCTIONS
     assert "no settings toggle" in INSTRUCTIONS.casefold()
     assert "no chat button" in INSTRUCTIONS.casefold()
-    door = next(item for item in DOORS if item["tool"] == "essay.debug.wipe")
+    door = next(item for item in DOORS if item["tool"] == "essay_debug_wipe")
     assert door["confirm"] is None
     assert "no chat card" in door["description"].casefold()
     assert "debug.log" not in door["description"]

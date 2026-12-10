@@ -157,7 +157,7 @@ def test_same_text_pdfs_with_different_hashes_keep_one(workspace):
         "chokepoints",
         "save",
         rows,
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert saved["stored"] is True, saved
     assert [source["id"] for source in saved["sources"]] == ["src-1"]
@@ -188,7 +188,7 @@ def test_same_text_pdfs_with_different_hashes_keep_one(workspace):
         rows,
         clarify_context=CLARIFY_OPEN,
         reviews=reviews,
-        previewFingerprint=card_digest_for(seq, "essay.research.full"),
+        previewFingerprint=card_digest_for(seq, "essay_research_full"),
     )
     assert confirmed["stored"] is True, confirmed
     archive = zipfile.ZipFile(work_dir(seq) / "output" / "critical-reviews.zip")
@@ -304,7 +304,7 @@ def test_identical_annotation_paragraphs_are_refused(workspace):
         "gauges",
         "save",
         rows,
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert confirmed["ok"] is False, confirmed
     assert confirmed["refused"] == "gathered-set"
@@ -362,7 +362,7 @@ def test_ac3_source_untied_to_any_entry_is_refused(workspace):
         "entries",
         "save",
         [row],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert confirmed["ok"] is False
     assert confirmed["refused"] == "gathered-set"
@@ -411,7 +411,7 @@ def test_ac_nt6_entry_tie_or_ask_for_a_third_writing_type(workspace):
             "quay",
             "save",
             [row],
-            previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+            previewFingerprint=card_digest_for(seq, "essay_research_summary"),
         )
         assert saved["stored"] is True, saved
         assert saved["sources"][0]["tied_to"] == "Quay watch"

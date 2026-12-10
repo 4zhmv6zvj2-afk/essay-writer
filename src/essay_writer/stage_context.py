@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class StageArgs:
-    """The public ``essay.stage`` arguments. This is the tool schema."""
+    """The public ``essay_stage`` arguments. This is the tool schema."""
 
     essay_id: str
     stage: str

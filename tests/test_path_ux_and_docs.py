@@ -47,7 +47,7 @@ def test_delete_refuses_invisible_path_with_leave_behind(workspace):
 def test_front_office_call_scrubs_delete_chat(workspace):
     _confirm_new()
     body = front_office_call(
-        "essay.project.delete",
+        "essay_project_delete",
         {"module": MODULE, "step": "preview"},
     )
     assert body["ok"] is True

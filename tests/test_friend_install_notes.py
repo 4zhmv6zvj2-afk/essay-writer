@@ -42,7 +42,7 @@ def test_update_section_keeps_mac_login_and_health_commit():
     assert "login" in first_run.casefold()
     assert "four-way" in first_run.casefold()
     assert "ESSAY_WRITER_MAC_DIR" in first_run
-    assert "essay.health" in first_run.casefold()
+    assert "essay_health" in first_run.casefold()
 
 
 def test_ac3_four_way_and_chat_only_wording_unchanged():

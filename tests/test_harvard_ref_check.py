@@ -262,7 +262,7 @@ def test_essay_ref_ctl_a1_writer_checks_before_stage10_done(workspace, monkeypat
     assert saved["ok"] is True, saved
     assert saved.get("closed") is True
     assert load_pointer(seq)["closed"] is True
-    assert front_office()["handlers"]["essay.stage"] is essay_stage
+    assert front_office()["handlers"]["essay_stage"] is essay_stage
     assert "compliance_misses(" in inspect.getsource(writer_reference_block)
 
 

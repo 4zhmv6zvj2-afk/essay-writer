@@ -49,11 +49,11 @@ When a reply includes read_lead, say read_lead before the read list, in these wo
 
 When a run starts, offer three choices before any leftover module. The continue list may still name every active module on this computer. That list is not the default, and nothing on disk is deleted.
 
-- **A — new essay.** Start it with `essay.version.new`. This is the choice for a new student.
+- **A — new essay.** Start it with `essay_version_new`. This is the choice for a new student.
 - **B — continue.** Only a sequence this student names. Do not continue a leftover sequence, including a leftover `MOD1004AA-2`, unless they name it.
 - **C — roll forward.** Ask first. They name the parent sequence to copy. The new id is the module's last sequence number plus one.
 
-`essay.projects` continue still lists last-saved ids on `essay_id` only, such as `MOD1011AA-5` (not a second bare module field on the same row). Say a last-saved id and a different last sequential id both when they differ, and once when they are the same. If no sequence is there, ask whether to start a new one.
+`essay_projects` continue still lists last-saved ids on `essay_id` only, such as `MOD1011AA-5` (not a second bare module field on the same row). Say a last-saved id and a different last sequential id both when they differ, and once when they are the same. If no sequence is there, ask whether to start a new one.
 
 Setup notes in `FIRST-RUN.txt` and the stage checklist stay out of student chat. Do not recite install steps. Student chat is the helper prose for this assignment.
 
@@ -68,11 +68,11 @@ Setup notes in `FIRST-RUN.txt` and the stage checklist stay out of student chat.
 
 ## Gather before writes
 
-1. `essay.health` — confirm the tool list and drafts on disk.
-2. `essay.files` — list or read the **brief** and **uploads** for **that essay id only**.
-3. Use `essay.research.summary` or `essay.research.full`, then `essay.draft.validate`, then `essay.draft.render_word` only through the documented tools (`docs/workflow.md`).
+1. `essay_health` — confirm the tool list and drafts on disk.
+2. `essay_files` — list or read the **brief** and **uploads** for **that essay id only**.
+3. Use `essay_research_summary` or `essay_research_full`, then `essay_draft_validate`, then `essay_draft_render_word` only through the documented tools (`docs/workflow.md`).
 
-Do **not** start Word or call `essay.draft.render_word` from this sheet by itself. The person (or Essay Bot following those tools) runs preview-then-save on the draft and validation steps first.
+Do **not** start Word or call `essay_draft_render_word` from this sheet by itself. The person (or Essay Bot following those tools) runs preview-then-save on the draft and validation steps first.
 
 ## Preview then save — never silent
 
@@ -82,7 +82,7 @@ Do **not** start Word or call `essay.draft.render_word` from this sheet by itsel
 - In a group room, a student or another agent may be unable to tap the Confirm card. The preview reply returns `cardAction` `save` and `previewFingerprint` from that waiting preview. Send `step` `save` with those two fields copied from the reply. Do not invent a fingerprint. A line such as Press Confirm for Stage N does not save by itself. It shows the waiting card again, including `cardAction` and `previewFingerprint`. Sending that press together with `cardAction` and `previewFingerprint` from the waiting preview saves that stage in one call. A second identical press is not required.
 - <!-- generated:stage7_after_answers -->
 - **Never silent.** Save only after preview and approval. If sources, topic, or gathered files change after the preview, preview again before save.
-- **After the plan is saved.** The reply may include one question, with choices taken from the saved plan, plus type your own, and skip. Say that one question. Do not ask a second question in the same turn. When the person answers or skips, call `essay.stage` with `encourageChoice` set to that reply. Do not send `encourageChoice` on the save that locks the plan. Silence does not block the saved stage and does not add a detail the person did not give. Do not invent a section lean, an example, or a surprise.
+- **After the plan is saved.** The reply may include one question, with choices taken from the saved plan, plus type your own, and skip. Say that one question. Do not ask a second question in the same turn. When the person answers or skips, call `essay_stage` with `encourageChoice` set to that reply. Do not send `encourageChoice` on the save that locks the plan. Silence does not block the saved stage and does not add a detail the person did not give. Do not invent a section lean, an example, or a surprise.
 
 ## Evidence rules
 
@@ -92,22 +92,22 @@ Do **not** start Word or call `essay.draft.render_word` from this sheet by itsel
 
 ## Word and the word band
 
-`essay.draft.validate` reports a count outside the band as a blocker, with this student line: This draft is N words. The brief allows A–B. Shorten it, or tell me you accept this length. Say that line as given. When the student accepts that length, the host sets `word_count_acknowledged` on the draft and sends that same draft through `essay.draft.validate` again. The host sets `word_count_acknowledged` only after the student accepts. Until then a later validate of the same draft still blocks. The tool never sets the flag, and `word_count_acknowledged` never appears in the student `next` or `reason`.
+`essay_draft_validate` reports a count outside the band as a blocker, with this student line: This draft is N words. The brief allows A–B. Shorten it, or tell me you accept this length. Say that line as given. When the student accepts that length, the host sets `word_count_acknowledged` on the draft and sends that same draft through `essay_draft_validate` again. The host sets `word_count_acknowledged` only after the student accepts. Until then a later validate of the same draft still blocks. The tool never sets the flag, and `word_count_acknowledged` never appears in the student `next` or `reason`.
 
 ## Operator run log
 
-When the operator asks to delete the logs, clear the debug log, or clearly means wipe the run logs in the app folder, call `essay.debug.wipe` with `speech` set to what they said. That one call clears the prose run log and the structured ML JSONL together. There is no settings toggle and no chat button. Student chat does not name those files.
-When the operator asks for the run logs in one file, call `essay.debug.export`. One call packs the logs that are already on disk. A missing log stays missing. An empty pack is refused. For a Grok Build research run, use zip-for-ferry: call essay.debug.export and hand over that zip. Do not paste a truncated run log into chat. `ferry_tip` on `essay.health` is operator-only. Do not say it in student chat. Student chat does not name those files.
+When the operator asks to delete the logs, clear the debug log, or clearly means wipe the run logs in the app folder, call `essay_debug_wipe` with `speech` set to what they said. That one call clears the prose run log and the structured ML JSONL together. There is no settings toggle and no chat button. Student chat does not name those files.
+When the operator asks for the run logs in one file, call `essay_debug_export`. One call packs the logs that are already on disk. A missing log stays missing. An empty pack is refused. For a Grok Build research run, use zip-for-ferry: call essay_debug_export and hand over that zip. Do not paste a truncated run log into chat. `ferry_tip` on `essay_health` is operator-only. Do not say it in student chat. Student chat does not name those files.
 
 ## Delete a module
 
-Delete follows `essay.project.delete`. Say it in chat. Do not guess a path. Do not skip the computer list.
+Delete follows `essay_project_delete`. Say it in chat. Do not guess a path. Do not skip the computer list.
 
 To drop one sequence, such as `MOD1004AA-2`, pass that sequence id with the module. Preview, then save, removes only that sequence. Other sequences, the brief, and uploads stay. Omit the sequence id to delete the whole module.
 
 1. Ask which module, such as `MOD1011AA`.
 2. Ask where: essay workspace only (`where` `grokbot`), copies on the student's computer only (`where` `local`), or both (`where` `both`).
-3. Call `essay.project.delete` with `step` `preview`, that module, and that where. Show both lists. Sequences, uploads, the assignment, and local subject notes are the workspace list. `computer_list` is the computer list. If that list is empty, say the computer list is empty. Nothing is removed on preview (`wrote` false).
+3. Call `essay_project_delete` with `step` `preview`, that module, and that where. Show both lists. Sequences, uploads, the assignment, and local subject notes are the workspace list. `computer_list` is the computer list. If that list is empty, say the computer list is empty. Nothing is removed on preview (`wrote` false).
 4. The preview includes a Confirm card. Send `step` `save` only with `cardAction` `save` and `previewFingerprint` from that card, and only after the person picks Confirm on the card. Repeat the same module, the same `where`, and the same `localPaths`. A typed yes does not remove anything. Not yet does not remove anything.
 
 `where` `grokbot`, or leaving `where` off, removes the workspace only. Word and zip copies on the student's computer stay. Say `leave_behind_notice` and show `computer_list` (empty when workspace-only). If a named path is not visible — including on an unmounted Mac folder — say it stays; do not guess.

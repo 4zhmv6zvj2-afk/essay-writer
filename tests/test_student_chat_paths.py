@@ -80,7 +80,7 @@ def test_checklist_walk_and_instructions_carry_path_speech():
     assert "Do not set the conclusion label" not in overlay_5
     assert "independent re-review" in overlay_5.casefold()
     summary = next(
-        door["description"] for door in DOORS if door["tool"] == "essay.research.summary"
+        door["description"] for door in DOORS if door["tool"] == "essay_research_summary"
     )
     assert "leftovers only" in summary.casefold()
 
@@ -97,7 +97,7 @@ def test_4a_download_list_is_leftovers_not_annotation_repeat(workspace):
     confirm_download_words(seq, "Chokepoints crude")
     essay_research_summary(seq, TOPIC, "preview", [row])
     confirmed = essay_research_summary(
-        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay.research.summary")
+        seq, TOPIC, "save", [row], previewFingerprint=card_digest_for(seq, "essay_research_summary")
     )
     assert confirmed["stored"] is True
     folder = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output"

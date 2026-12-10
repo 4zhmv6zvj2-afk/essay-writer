@@ -39,7 +39,7 @@ def test_typed_confirm_saves_the_waiting_card(workspace):
         seq = open_sequence()
         look = f"The task is a short report. Pass {index}."
         draft = front_office_call(
-            "essay.stage",
+            "essay_stage",
             {"essay_id": seq, "stage": "1", "step": "preview", "look": look},
         )
         assert draft["card"]["kind"] == "confirm"
@@ -50,7 +50,7 @@ def test_typed_confirm_saves_the_waiting_card(workspace):
         assert load_pointer(seq)["current"] == "1"
 
         spoken = front_office_call(
-            "essay.stage",
+            "essay_stage",
             {"essay_id": seq, "stage": "1", "step": "save", "look": typed},
         )
         assert spoken["ok"] is True, spoken
@@ -66,7 +66,7 @@ def test_card_confirm_still_writes_and_advances(workspace):
     look = "The task is a short report."
     draft = essay_stage(seq, "1", "preview", look)
     saved = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "1",

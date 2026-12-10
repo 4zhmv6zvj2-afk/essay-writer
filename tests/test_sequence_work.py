@@ -35,7 +35,7 @@ def test_work_follows_the_sequence_and_uploads_stay_shared(workspace):
             TOPIC,
             "save",
             [marker_source()],
-            previewFingerprint=card_digest_for(sequence_id, "essay.research.summary"),
+            previewFingerprint=card_digest_for(sequence_id, "essay_research_summary"),
         )["stored"]
         is True
     )
@@ -67,7 +67,7 @@ def test_work_follows_the_sequence_and_uploads_stay_shared(workspace):
             child_topic,
             "save",
             [marker_source()],
-            previewFingerprint=card_digest_for(child_id, "essay.research.summary"),
+            previewFingerprint=card_digest_for(child_id, "essay_research_summary"),
         )["stored"]
         is True
     )

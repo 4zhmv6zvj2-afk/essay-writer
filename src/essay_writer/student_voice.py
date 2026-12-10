@@ -14,7 +14,7 @@ from essay_writer.paths import student_chat_path
 
 # Tool names and search-results paths stay. previewFingerprint is an argument name.
 _KEEP = re.compile(
-    r"essay\.[A-Za-z0-9_.]+|previewFingerprint|[\w./\\-]*search-results\.(?:json|md)",
+    r"essay\.[A-Za-z0-9_.]+|\bessay_(?!id\b|writer\b)[a-z0-9_]+|previewFingerprint|[\w./\\-]*search-results\.(?:json|md)",
     re.IGNORECASE,
 )
 
@@ -103,7 +103,7 @@ QUOTATION_HOUSE_POLICY = (
     "are still replaced before those files are saved."
 )
 _QUOTED_SPAN = re.compile(r'"[^"]*"|“[^”]*”')
-_ESSAY_TOOL_ID = re.compile(r"essay\.[A-Za-z0-9_.]+")
+_ESSAY_TOOL_ID = re.compile(r"essay\.[A-Za-z0-9_.]+|\bessay_(?!id\b|writer\b)[a-z0-9_]+")
 _DIG_CARD_FILE = re.compile(r"[\w./\\-]*search-results\.(?:json|md)")
 
 

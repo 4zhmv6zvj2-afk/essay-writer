@@ -190,7 +190,7 @@ def test_stage10_word_references_match_markdown(workspace, monkeypatch, tmp_path
         TOPIC,
         "save",
         [source],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert saved["ok"] is True, saved
     pack = _diary_pack(seq, references_markdown=MARKDOWN)

@@ -2,7 +2,7 @@
 
 The waiting card already keeps the file in this chat. A missing Mac Documents
 folder must not refuse the save and leave the sequence without that Word file.
-: both shells share essay.stage and the stage 10 write.
+: both shells share essay_stage and the stage 10 write.
 """
 
 import json
@@ -107,7 +107,7 @@ def _host_pack(seq: str, body: str, *, accepted: bool) -> dict:
 
 
 def _host_validate(seq: str, body: str, *, accepted: bool) -> None:
-    """The host sends the draft through essay.draft.validate. The tool does not set the flag."""
+    """The host sends the draft through essay_draft_validate. The tool does not set the flag."""
     write_upload(workspace_root(), ESSAY)
     pack = _host_pack(seq, body, accepted=accepted)
     pack["sources"] = [marker_source(ESSAY)]
@@ -609,7 +609,7 @@ def test_mounted_documents_still_copies_the_final(workspace, monkeypatch, tmp_pa
 
 def test_build_covered_both_shells_share_the_last_step_write(monkeypatch):
     """Both shells share the last-step door and its rules."""
-    assert front_office()["handlers"]["essay.stage"] is essay_stage
+    assert front_office()["handlers"]["essay_stage"] is essay_stage
     assert front_office()["entry"]["command"] == "essay-writer"
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     build = stage_launch("10")

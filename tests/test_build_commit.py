@@ -1,7 +1,7 @@
-"""The build marker on essay.health. Stable ids: AC1–AC5.
+"""The build marker on essay_health. Stable ids: AC1–AC5.
 
 A friend copy carries BUILD-COMMIT next to the package modules, with the commit
-the copy was built from. `essay.health` reports it as `build_commit`, so an
+the copy was built from. `essay_health` reports it as `build_commit`, so an
 install can be matched to the CHANGELOG when the zip includes one. A copy with no marker
 reports an empty string and still works.
 """
@@ -52,7 +52,7 @@ def test_ac3_no_marker_is_an_empty_string(monkeypatch, tmp_path):
 
 
 def test_ac4_health_reports_the_build_commit(monkeypatch, workspace):
-    """AC4. essay.health carries build_commit, and it follows the environment."""
+    """AC4. essay_health carries build_commit, and it follows the environment."""
     monkeypatch.delenv(BUILD_ENV, raising=False)
     report = essay_health()
     assert report["ok"] is True

@@ -148,7 +148,7 @@ def test_the_word_file_does_not_announce_the_method(case_id: str, workspace) -> 
         TOPIC,
         "save",
         [source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert stored["stored"] is True
     body = pack(conclusion="open")

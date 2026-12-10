@@ -23,7 +23,7 @@ from essay_writer.paths import sequence_write_error, work_dir
 from essay_writer.state import guard_damaged_records, load_state
 from essay_writer.student_voice import say
 
-TOOL = "essay.download.remaining"
+TOOL = "essay_download_remaining"
 
 
 def _http(value: object) -> str | None:

@@ -18,7 +18,7 @@ def test_in_process_health_tool(workspace):
 
     async def run():
         tools = await server.list_tools()
-        result = await server.call_tool("essay.health", {})
+        result = await server.call_tool("essay_health", {})
         return tools, result
 
     tools, result = asyncio.run(run())
@@ -44,17 +44,17 @@ def test_stdio_health(workspace):
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 listed = await session.list_tools()
-                called = await session.call_tool("essay.health", {})
+                called = await session.call_tool("essay_health", {})
                 return listed, called
 
     listed, called = asyncio.run(run())
     names = {tool.name for tool in listed.tools}
     assert names == set(HANDLERS)
-    assert "essay.stage" in names
-    assert "essay.download.remaining" in names
-    assert "essay.health" in names
-    assert "essay.draft.render_word" in names
-    assert "essay.research.full" in names
+    assert "essay_stage" in names
+    assert "essay_download_remaining" in names
+    assert "essay_health" in names
+    assert "essay_draft_render_word" in names
+    assert "essay_research_full" in names
     text = called.content[0].text
     assert json.loads(text)["alive"] is True
 
@@ -74,8 +74,8 @@ def test_host_catalog_keeps_stage_and_leftovers():
     tools = asyncio.run(run())
     names = {tool.name for tool in tools}
     assert names == set(HANDLERS)
-    assert "essay.stage" in names
-    assert "essay.download.remaining" in names
+    assert "essay_stage" in names
+    assert "essay_download_remaining" in names
     payload = [tool.model_dump(mode="json", by_alias=True, exclude_none=True) for tool in tools]
     assert len(json.dumps(payload).encode()) < _HOST_CATALOG_BUDGET
     files = [_HOST_FILE.sub("_", name) for name in names]

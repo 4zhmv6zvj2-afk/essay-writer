@@ -83,11 +83,11 @@ def _kick(module: str, parent: str | None = None) -> dict:
     args = {"module": module, "step": "preview"}
     if parent is not None:
         args["parent"] = parent
-    draft = front_office_call("essay.version.new", args)
+    draft = front_office_call("essay_version_new", args)
     assert draft["ok"] is True, draft
     assert "card" not in draft
     args["step"] = "save"
-    return front_office_call("essay.version.new", args)
+    return front_office_call("essay_version_new", args)
 
 
 def _park(seq: str, *, stage: str, closed: bool) -> str:
@@ -238,14 +238,14 @@ def test_ac3_open_roll_forward_returns_the_child_card(workspace):
 
 def test_build_covered_cursor_and_grok_build_share_the_kick_and_the_cover(monkeypatch):
     """Grok Bot and Grok Build read one stage door, one kick door, and one write_docx."""
-    assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
-    assert front_office()["handlers"]["essay.version.new"] is HANDLERS["essay.version.new"]
+    assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
+    assert front_office()["handlers"]["essay_version_new"] is HANDLERS["essay_version_new"]
     assert front_office()["entry"]["command"] == "essay-writer"
     assert "_commit_with_next_card" not in inspect.getsource(stage_launch)
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     grok = stage_host_launch("10")
     assert grok["settings"]["rules"] == stage_settings("10")["rules"]
-    door = next(item for item in DOORS if item["tool"] == "essay.version.new")
+    door = next(item for item in DOORS if item["tool"] == "essay_version_new")
     bot = (REPO / "docs" / "templates" / "bot.md").read_text(encoding="utf-8")
     workflow = (REPO / "docs" / "workflow.md").read_text(encoding="utf-8")
     for text in (STAGE_CONFIRM_EACH, INSTRUCTIONS, bot, workflow, door["description"]):

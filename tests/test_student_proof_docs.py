@@ -1,7 +1,7 @@
 """Student proof docs in chat and Mac. Stable ids: AC1–AC8.
 
 : Grok Bot and Grok Build share ship_4b, write_findings_note,
-essay.stage Stage 4b Confirm, and essay.review for stages 6 and 9.
+essay_stage Stage 4b Confirm, and essay_review for stages 6 and 9.
 """
 
 from __future__ import annotations
@@ -95,7 +95,7 @@ def test_fo_speech_names_4b_zip_in_chat(workspace, tmp_path, monkeypatch):
     _through_4a(seq)
     drafted = essay_stage(seq, "critical-review", "preview", "The read can start.")
     spoken = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "critical-review",

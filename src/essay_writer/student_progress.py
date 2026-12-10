@@ -2,7 +2,7 @@
 
 The stage "what happens next" sentence is stored by stage_next. This module
 cleans the progress lines a person reads. For every door other than
-essay.stage it still stores that door's own next sentence, using the same
+essay_stage it still stores that door's own next sentence, using the same
 rewrite it used before the stage sentence moved.
 """
 
@@ -33,7 +33,7 @@ __all__ = [
 
 
 def _store_other_door_next(body: dict[str, Any], *, mid_started: bool) -> None:
-    """Doors other than essay.stage still store their own next sentence here."""
+    """Doors other than essay_stage still store their own next sentence here."""
     sentence = rewritten_stage_next(body, mid_started=mid_started)
     if sentence is None:
         return
@@ -51,7 +51,7 @@ def shape_student_reply(
     if body.get("ok") is False:
         return body
     stage = body.get("stage") if isinstance(body.get("stage"), str) else None
-    if tool == "essay.stage" and not stage:
+    if tool == "essay_stage" and not stage:
         stage = None
     allow_confirm = may_speak_confirm(body, mid_started=mid_started)
 
@@ -65,7 +65,7 @@ def shape_student_reply(
     elif "status" in body:
         body["status"] = []
 
-    if tool == "essay.stage":
+    if tool == "essay_stage":
         rewrite_essay_stage_next(body, mid_started=mid_started)
     else:
         _store_other_door_next(body, mid_started=mid_started)

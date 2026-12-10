@@ -123,7 +123,7 @@ def test_a_gathered_cite_stays_and_an_ungathered_cite_stays_out(workspace):
         "Privacy risk reduces willingness to disclose personal data (Peng, 2018; Nobody, 1999)."
     )
     refused = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "5", "step": "preview", "look": look_in},
     )
     assert refused["ok"] is False, refused
@@ -139,7 +139,7 @@ def test_a_gathered_cite_stays_and_an_ungathered_cite_stays_out(workspace):
     assert "s1" not in held
     assert load_record(seq)["withheld"] == ["s99"]
     unknown = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "5",
@@ -150,7 +150,7 @@ def test_a_gathered_cite_stays_and_an_ungathered_cite_stays_out(workspace):
     assert unknown["ok"] is False, unknown
     assert unknown["refused"] == "source-marker"
     draft = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "5",
@@ -198,7 +198,7 @@ def test_a_gathered_cite_stays_without_waiting_for_a_yes(workspace):
     _plant(seq)
     _walk(seq, "5", stage3=STUDENT)
     refused = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "5",
@@ -209,7 +209,7 @@ def test_a_gathered_cite_stays_without_waiting_for_a_yes(workspace):
     assert refused["ok"] is False, refused
     assert refused["refused"] == "author-year"
     asked = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "5",
@@ -223,7 +223,7 @@ def test_a_gathered_cite_stays_without_waiting_for_a_yes(workspace):
     assert "o'connor, 2021" not in load_record(seq)["withheld"]
 
     again = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "6",
@@ -292,7 +292,7 @@ def test_ac4_gate_is_shared_writer_path_not_stage6_only(workspace):
     assert "annotated-bibliography" not in BODY_CITE_STAGES
     assert "critical-review" not in BODY_CITE_STAGES
     assert "9" not in BODY_CITE_STAGES
-    assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
+    assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
 
     seq = open_sequence()
     _plant(seq)

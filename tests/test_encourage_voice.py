@@ -83,7 +83,7 @@ def _confirm_plan(workspace: Path) -> tuple[str, dict]:
     draft = essay_stage(seq, "3", "preview", _look(seq, PLAN))
     assert draft["ok"] is True, draft
     saved = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "3",
@@ -171,7 +171,7 @@ def test_second_ask_only_after_answer_or_skip(workspace):
     assert student_facts(seq) == {}
     assert load_pointer(seq)["current"] == "annotated-bibliography"
     skipped = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "3", "encourageChoice": "skip"},
     )
     assert skipped["blocked"] is False

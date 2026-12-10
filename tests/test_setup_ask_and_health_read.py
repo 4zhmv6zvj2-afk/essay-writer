@@ -33,7 +33,7 @@ PACKAGE = REPO / "src" / "essay_writer"
 # The setup ask, in the public words the student and the operator read.
 SETUP_ASK = (
     "Ordinary setup collects the Consensus key, the Consensus plan, the Unpaywall email, "
-    "and the OpenAlex key on the setup secret card. The host supplies those values to the essay.setup arguments."
+    "and the OpenAlex key on the setup secret card. The host supplies those values to the essay_setup arguments."
 )
 SETUP_ASK_TOKEN = "{{install:ordinary_setup}}"
 
@@ -47,12 +47,12 @@ def _function(path: Path, name: str) -> ast.FunctionDef:
 
 
 def _health_payload(version: str = "1.2.14") -> dict[str, object]:
-    """An essay.health payload shaped like the official door's report."""
+    """An essay_health payload shaped like the official door's report."""
     return {
         "ok": True,
         "alive": True,
         "version": version,
-        "doors": [{"id": "essay.health", "tool": "essay.health"}],
+        "doors": [{"id": "essay_health", "tool": "essay_health"}],
     }
 
 
@@ -89,13 +89,13 @@ def test_the_setup_ask_has_one_source_and_one_door(case_id: str) -> None:
         assert rendered.count(SETUP_ASK) == 1
         assert SETUP_ASK_TOKEN not in rendered
 
-    # One setup door: the host prompts still call essay.setup, and no second
+    # One setup door: the host prompts still call essay_setup, and no second
     # setup door was added to the catalogue.
     from essay_writer.tools import DOORS
 
-    setup_doors = [door for door in DOORS if door["tool"].split(".")[-1] == "setup"]
-    assert [door["tool"] for door in setup_doors] == ["essay.setup"]
-    assert SETUP_PROMPT.count("essay.setup") >= 2
+    setup_doors = [door for door in DOORS if door["tool"].split("_")[-1] == "setup"]
+    assert [door["tool"] for door in setup_doors] == ["essay_setup"]
+    assert SETUP_PROMPT.count("essay_setup") >= 2
 
 
 def test_setup_prompt_omits_ordinary_setup_structurally() -> None:
@@ -109,7 +109,7 @@ def test_setup_prompt_omits_ordinary_setup_structurally() -> None:
     assert SETUP_ASK_TOKEN not in without
     assert "\n\n\n" not in without
     assert "grok --version" in without
-    assert "essay.setup" in without
+    assert "essay_setup" in without
     assert house_instructions().count(ordinary) == 1
     assert not hasattr(server, "_house_setup_prompt")
 
@@ -128,17 +128,17 @@ def test_install_update_and_attach_share_the_short_health_read(
     # The shared read answers from one payload and names the official door.
     read = health_read(_health_payload())
     assert read["ok"] is True
-    assert read["tool"] == "essay.health"
+    assert read["tool"] == "essay_health"
     assert read["tool_count"] == 1
     failed = health_read({"ok": True, "alive": True, "version": "1.2.14", "doors": []})
     assert failed["ok"] is False
     assert (
-        health_read({"ok": False, "alive": False, "doors": [{"tool": "essay.health"}]})["ok"]
+        health_read({"ok": False, "alive": False, "doors": [{"tool": "essay_health"}]})["ok"]
         is False
     )
 
     # Attach reads it through the one self check.
-    assert install_self_check()["tool"] == "essay.health"
+    assert install_self_check()["tool"] == "essay_health"
 
     # Update reads it, so a payload with no doors is not a pass.
     for body in (_health_payload("9.9.9"), {"ok": True, "alive": True, "version": "9.9.9"}):
@@ -154,7 +154,7 @@ def test_install_update_and_attach_share_the_short_health_read(
         allow_grok_install=False,
     )
     assert result["ok"] is True, result
-    assert result["health_check"]["tool"] == "essay.health"
+    assert result["health_check"]["tool"] == "essay_health"
     assert set(result["health_check"]) <= {"ok", "tool", "alive", "tool_count"}
 
     # The install function is the only writer of the install, and it does not
@@ -208,12 +208,12 @@ def test_the_short_read_is_one_function_and_names_no_install() -> None:
 
 
 def test_the_short_read_matches_the_official_report(workspace) -> None:
-    """A live essay.health report and the shared read agree on pass and door."""
+    """A live essay_health report and the shared read agree on pass and door."""
     report = essay_health()
     read = health_read(report)
     assert read["ok"] is True
     assert read["alive"] is True
-    assert read["tool"] == "essay.health"
+    assert read["tool"] == "essay_health"
     assert read["version"] == report["version"]
     assert read["tool_count"] == len(report["doors"])
     assert json.dumps(read, sort_keys=True)

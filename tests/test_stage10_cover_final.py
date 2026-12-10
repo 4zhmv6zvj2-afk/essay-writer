@@ -131,7 +131,7 @@ def _kick(parent: str | None = None) -> str:
     draft = essay_sequence_new(MODULE, "preview", parent)
     assert draft["ok"] is True, draft
     opened = front_office_call(
-        "essay.version.new",
+        "essay_version_new",
         {"module": MODULE, "step": "save", "parent": parent}
         if parent
         else {
@@ -513,7 +513,7 @@ def test_ac5_stage10_confirm_refreshes_the_sequence_final(workspace, monkeypatch
 
     monkeypatch.setattr("shutil.copy2", forbid)
     saved = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": child,
             "stage": "10",

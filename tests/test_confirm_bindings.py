@@ -32,10 +32,10 @@ from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import load_pointer
 from essay_writer.writing_basics import STAGE_ORDER
 
-SETUP_TOOL_DIR = "essay.setup"
-DIG_TOOL_DIR = "essay.search"
-SUMMARY_TOOL_DIR = "essay.research.summary"
-FULL_TOOL_DIR = "essay.research.full"
+SETUP_TOOL_DIR = "essay_setup"
+DIG_TOOL_DIR = "essay_search"
+SUMMARY_TOOL_DIR = "essay_research_summary"
+FULL_TOOL_DIR = "essay_research_full"
 
 SETUP_KEY = "consensus-key-alpha"
 SETUP_EMAIL = "reader@example.com"

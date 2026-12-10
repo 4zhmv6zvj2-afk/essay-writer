@@ -82,7 +82,7 @@ def test_room_agent_confirms_with_draft_fields(workspace):
     seq = open_sequence()
     look = "The task is a short report."
     draft = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "1", "step": "preview", "look": look},
     )
     assert draft["ok"] is True, draft
@@ -95,7 +95,7 @@ def test_room_agent_confirms_with_draft_fields(workspace):
     assert len(draft["previewFingerprint"]) == 64
 
     pressed = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "1",
@@ -125,7 +125,7 @@ def test_room_agent_confirms_with_draft_fields(workspace):
     assert load_pointer(seq)["current"] == "1"
 
     saved = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "1",
@@ -144,7 +144,7 @@ def test_room_agent_confirms_with_draft_fields(workspace):
     assert STAGE7_AFTER_ANSWERS in INSTRUCTIONS
     assert ROOM_CONFIRM_PATH not in stage_tool_description()
     assert STAGE7_AFTER_ANSWERS not in stage_tool_description()
-    door = next(item["description"] for item in DOORS if item["tool"] == "essay.stage")
+    door = next(item["description"] for item in DOORS if item["tool"] == "essay_stage")
     assert "previewFingerprint" in door
     assert "Do not invent a fingerprint." not in door
     sheet = (REPO / "docs" / "templates" / "bot.md").read_text(encoding="utf-8")
@@ -211,7 +211,7 @@ def test_stage7_answers_present_confirm(workspace):
     other = open_sequence(OTHER)
     _ask_stage7(other)
     spoken = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": other, "stage": "7", "step": "preview", "look": "no changes"},
     )
     assert spoken["ok"] is True, spoken
@@ -232,7 +232,7 @@ def test_ac3_typed_confirm_saves_the_waiting_card(workspace):
         draft = essay_stage(seq, "1", "preview", look)
         assert draft["ok"] is True, draft
         spoken = front_office_call(
-            "essay.stage",
+            "essay_stage",
             {"essay_id": seq, "stage": "1", "step": "save", "look": typed},
         )
         assert spoken["ok"] is True, spoken
@@ -245,7 +245,7 @@ def test_ac3_typed_confirm_saves_the_waiting_card(workspace):
     look = "The task is a short report, and this note is its own."
     draft = essay_stage(seq, "1", "preview", look)
     refused = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "1",
@@ -323,6 +323,6 @@ def test_ac4_stage7_confirm_advances(workspace, monkeypatch):
     assert "def confirm_card" not in build_source
     assert "def essay_stage" not in cursor_source
     assert "def confirm_card" not in cursor_source
-    assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
+    assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
 
     assert STAGE7_AFTER_ANSWERS.split(".")[0] in INSTRUCTIONS

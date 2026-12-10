@@ -66,35 +66,35 @@ INSTRUCTIONS = (
 )
 
 HANDLERS = {
-    "essay.debug.wipe": essay_debug_wipe,
-    "essay.debug.export": essay_debug_export,
-    "essay.health": essay_health,
-    "essay.files": essay_originals,
-    "essay.research.summary": essay_research_summary,
-    "essay.research.full": essay_research_full,
-    "essay.draft.validate": essay_pack_validate,
-    "essay.draft.restore": essay_pack_restore,
-    "essay.draft.render_word": essay_pack_render_word,
-    "essay.revise": essay_revise,
-    "essay.stage": essay_stage,
-    "essay.copy.save": essay_shelf_put,
-    "essay.copy.open": essay_shelf_get,
-    "essay.setup": essay_setup,
-    "essay.projects": essay_projects,
-    "essay.project.archive": essay_project_archive,
-    "essay.project.unarchive": essay_project_unarchive,
-    "essay.project.delete": essay_project_delete,
-    "essay.version.new": essay_sequence_new,
-    "essay.files.sort": essay_unassigned_collect,
-    "essay.intake": essay_intake,
-    "essay.search": essay_dig,
-    "essay.download.remaining": essay_download_leftovers,
-    "essay.gates": essay_gates,
-    "essay.handoff": essay_handoff,
+    "essay_debug_wipe": essay_debug_wipe,
+    "essay_debug_export": essay_debug_export,
+    "essay_health": essay_health,
+    "essay_files": essay_originals,
+    "essay_research_summary": essay_research_summary,
+    "essay_research_full": essay_research_full,
+    "essay_draft_validate": essay_pack_validate,
+    "essay_draft_restore": essay_pack_restore,
+    "essay_draft_render_word": essay_pack_render_word,
+    "essay_revise": essay_revise,
+    "essay_stage": essay_stage,
+    "essay_copy_save": essay_shelf_put,
+    "essay_copy_open": essay_shelf_get,
+    "essay_setup": essay_setup,
+    "essay_projects": essay_projects,
+    "essay_project_archive": essay_project_archive,
+    "essay_project_unarchive": essay_project_unarchive,
+    "essay_project_delete": essay_project_delete,
+    "essay_version_new": essay_sequence_new,
+    "essay_files_sort": essay_unassigned_collect,
+    "essay_intake": essay_intake,
+    "essay_search": essay_dig,
+    "essay_download_remaining": essay_download_leftovers,
+    "essay_gates": essay_gates,
+    "essay_handoff": essay_handoff,
 }
 
 REVIEW_HANDLERS = {
-    "essay.review": essay_review,
+    "essay_review": essay_review,
 }
 
 
@@ -106,7 +106,7 @@ def intake_with_image(
     rollForward: bool = False,
     reading: str | None = None,
 ) -> Any:
-    """essay.intake, plus the photo itself so the model can see the words."""
+    """essay_intake, plus the photo itself so the model can see the words."""
     from mcp.server.mcpserver.utilities.types import Image
 
     body = essay_intake(name, step, module, create, rollForward, reading)
@@ -133,7 +133,7 @@ def _mount(
         if tool not in handlers:
             raise KeyError(tool)
         handler = mount_handler(tool)
-        if tool == "essay.intake":
+        if tool == "essay_intake":
             handler = traced(tool, handler)
         server.add_tool(
             handler,
@@ -229,7 +229,7 @@ def build_server() -> MCPServer:
 
 
 def build_review_server() -> MCPServer:
-    """Reviewer seat. The writer server does not mount essay.review."""
+    """Reviewer seat. The writer server does not mount essay_review."""
     from essay_writer.build_status import arm_idle_clock
 
     arm_idle_clock()
@@ -242,10 +242,10 @@ def build_review_server() -> MCPServer:
         lifespan=_status_lifespan,
     )
     server.add_tool(
-        traced("essay.review", essay_review),
-        name="essay.review",
+        traced("essay_review", essay_review),
+        name="essay_review",
         description=(
-            "Essay: essay.review (Confirm two-step, reviewer seat only). "
+            "Essay: essay_review (Confirm two-step, reviewer seat only). "
             "Records EQR PASS or FAIL for stage 6 or stage 9. "
             "The writer seat is refused. This tool does not draft the essay. "
             "When the finished Word file is already saved, the review opens that file "

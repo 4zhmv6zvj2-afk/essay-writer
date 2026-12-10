@@ -837,7 +837,7 @@ def install_uploaded_copy(
     if not health_check.get("ok"):
         return _fail(
             (
-                "essay.health did not pass after install. The new code is on disk "
+                "essay_health did not pass after install. The new code is on disk "
                 "but unverified, and the environment was not rolled back."
             ),
             unpacked=unpacked,
@@ -909,7 +909,7 @@ def install_uploaded_copy(
 
 
 def install_self_check() -> dict[str, Any]:
-    """Read-only essay.health after install or attach. Grok Bot and Grok Build share this."""
+    """Read-only essay_health after install or attach. Grok Bot and Grok Build share this."""
     from essay_writer.health import essay_health, health_read
 
     read = health_read(essay_health())
@@ -924,7 +924,7 @@ def _health_summary(health: dict[str, Any]) -> dict[str, Any]:
 
 
 def _installed_health() -> dict[str, Any]:
-    """essay.health from a new interpreter, which sees the package pip installed.
+    """essay_health from a new interpreter, which sees the package pip installed.
 
     The caller's interpreter already imported the old package, so its in-process
     health report cannot prove an update landed.
@@ -942,7 +942,7 @@ def _installed_health() -> dict[str, Any]:
     try:
         payload = json.loads(completed.stdout)
     except json.JSONDecodeError:
-        return {"ok": False, "reason": "essay.health did not return JSON"}
+        return {"ok": False, "reason": "essay_health did not return JSON"}
     if not isinstance(payload, dict):
-        return {"ok": False, "reason": "essay.health did not return an object"}
+        return {"ok": False, "reason": "essay_health did not return an object"}
     return payload

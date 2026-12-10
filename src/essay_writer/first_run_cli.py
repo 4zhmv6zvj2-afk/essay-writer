@@ -187,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
             result["health_check"] = health_check
             if not health_check.get("ok"):
                 result["ok"] = False
-                result["reason"] = "essay.health did not pass after attach."
+                result["reason"] = "essay_health did not pass after attach."
     elif parsed["action"] == "attach":
         root = first_run_common.package_root()
         grok_cli = first_run_install.ensure_grok(
@@ -204,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
             result["health_check"] = health_check
             if not health_check.get("ok"):
                 result["ok"] = False
-                result["reason"] = "essay.health did not pass after attach."
+                result["reason"] = "essay_health did not pass after attach."
             first_run_mac.attach_friend_upgrade_fo_card(result, root=root)
     else:
         upload = Path(parsed["upload"]) if parsed["upload"] else None

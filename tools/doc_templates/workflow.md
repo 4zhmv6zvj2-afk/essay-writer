@@ -2,7 +2,7 @@
 
 Each assignment uses one module ID. A normal semester has around four essays (or more), and each sits in its own folder so nothing in `MOD1004AA` can be read as belonging to `MOD1011AA`.
 
-- **Templates:** `docs/templates/review.md` (person review checklist) and `docs/templates/bot.md` (Essay Bot, switched on). The bot uses the same MCP entry as Grok Build, with the share config in `docs/templates/essay-bot.share.json`. There is no separate bot tool in `essay.health`.
+- **Templates:** `docs/templates/review.md` (person review checklist) and `docs/templates/bot.md` (Essay Bot, switched on). The bot uses the same MCP entry as Grok Build, with the share config in `docs/templates/essay-bot.share.json`. There is no separate bot tool in `essay_health`.
 - **Workplace:** Essay Bot is the chat front end across **Grok Bot** and **Antigravity App**. On Grok Bot, **Grok Build** handles file work on the workspace computer; on a Mac running **Antigravity App** (configured via `--attach-antigravity` in `docs/antigravity-setup.md`), the local host runs the same tools against `~/Library/Application Support/EssayWriter` and shares `~/.essay-writer/setup.json` and `~/Documents/Essay Bot`. Save targets must be named on the local computer; Documents is neither the install folder nor a label for the computer (`src/essay_writer/setup.py`). When a Mac handoff folder is configured, the chat names `Documents/Essay Bot/<module>/<essay id>/` (`src/essay_writer/first_run_mac.py`). When `Documents` is mounted without a configured handoff folder, the finished file is named `Documents/<module>-10/` (`src/essay_writer/late_chain.py`).
 - **Shared package:** Grok Build, Grok Bot, and Antigravity App all call the same handlers once in `essay_writer.shells`, while Essay Bot speaks the replies.
 
@@ -16,7 +16,7 @@ Example module IDs are `MOD1011AA`, `MOD1008AA`, `RPT1008AA`, and `MOD1004AA`. A
 
 ## Sequence
 
-Before calling the writing tools, choose one opening action: start new (`essay.version.new`), continue (listing the last-saved `essay_id`, such as `MOD1011AA-5`), create a new version from an edited file (`essay.projects` with view `roll-forward` and the module, then `essay.version.new` at `last+1`), archive, unarchive, or delete (`essay.projects`). Archiving hides a module until it is named and unarchived. Once opened, writing tools take that sequence ID while uploads and the assignment brief stay on the module.
+Before calling the writing tools, choose one opening action: start new (`essay_version_new`), continue (listing the last-saved `essay_id`, such as `MOD1011AA-5`), create a new version from an edited file (`essay_projects` with view `roll-forward` and the module, then `essay_version_new` at `last+1`), archive, unarchive, or delete (`essay_projects`). Archiving hides a module until it is named and unarchived. Once opened, writing tools take that sequence ID while uploads and the assignment brief stay on the module.
 
 The standing chat heading for the active essay is the sequence ID alone (`heading` on the Essay Bot reply), such as `MOD1004AA-3`. It appears when the essay opens, after each stage Confirm, and whenever the active essay changes.
 
@@ -26,7 +26,7 @@ Deleting a module or sequence follows three gated steps:
 2. Ask where to delete: the essay workspace only (`where` `grokbot`), copies on the student's computer only (`where` `local`), or both (`where` `both`).
 3. Preview the exact file list and remove items only after the user selects Confirm on that card. A typed yes does not remove anything.
 
-Scope rules for `essay.project.delete`:
+Scope rules for `essay_project_delete`:
 
 - `grokbot` (or omitting `where`) removes versions, uploads, the assignment, and local subject notes in the essay workspace while leaving Word and zip copies on the student's computer. Return `leave_behind_notice` and show `computer_list` (empty when workspace-only).
 - Whole-module `where` `local` requires `localPaths` listing the full path of each Word file or zip the student names. Single-sequence `where` `local` is refused.
@@ -34,14 +34,14 @@ Scope rules for `essay.project.delete`:
 
 Core sequence tools:
 
-1. `essay.health`: reports server status, available tools, and drafts on disk (pointing to the latest sequence when one exists). `version` names the installed release, and `essay-writer --check-update` compares it against the newest GitHub release.
-2. `essay.files`: lists or reads the module's uploads and assignment files.
-3. `essay.research.summary` or `essay.research.full`: preview first, then save with identical arguments. Full research also requires `clarify_context` and may reference at most two local packs from `essay.health` (see `docs/memo-how-it-works-note.md` for input structure and why clarify answers are not evidence).
-4. `essay.draft.validate`: preview then save for a draft. Saving writes a snapshot under `Essay-writer/<module>/backups/<essay_id>/` (matching stage-save snapshots). `essay.draft.restore` restores one snapshot; missing or damaged snapshots are refused, and review text is copied only from that snapshot.
-5. `essay.draft.render_word`: preview writes nothing; save writes `.docx` only after validation for that exact draft has been saved.
-6. `essay.revise`: applies feedback on the same essay without generating a new Word file.
-7. `essay.copy.save` / `essay.copy.open`: stores or retrieves a named local copy on that essay ID after a Word save.
-8. `essay.handoff`: confirm-gated `export` and `import` of a portable, manifest-verified zip bundle to move an essay sequence between Grok Bot and Antigravity App without overwriting existing versions or differing shared module files.
+1. `essay_health`: reports server status, available tools, and drafts on disk (pointing to the latest sequence when one exists). `version` names the installed release, and `essay-writer --check-update` compares it against the newest GitHub release.
+2. `essay_files`: lists or reads the module's uploads and assignment files.
+3. `essay_research_summary` or `essay_research_full`: preview first, then save with identical arguments. Full research also requires `clarify_context` and may reference at most two local packs from `essay_health` (see `docs/memo-how-it-works-note.md` for input structure and why clarify answers are not evidence).
+4. `essay_draft_validate`: preview then save for a draft. Saving writes a snapshot under `Essay-writer/<module>/backups/<essay_id>/` (matching stage-save snapshots). `essay_draft_restore` restores one snapshot; missing or damaged snapshots are refused, and review text is copied only from that snapshot.
+5. `essay_draft_render_word`: preview writes nothing; save writes `.docx` only after validation for that exact draft has been saved.
+6. `essay_revise`: applies feedback on the same essay without generating a new Word file.
+7. `essay_copy_save` / `essay_copy_open`: stores or retrieves a named local copy on that essay ID after a Word save.
+8. `essay_handoff`: confirm-gated `export` and `import` of a portable, manifest-verified zip bundle to move an essay sequence between Grok Bot and Antigravity App without overwriting existing versions or differing shared module files.
 
 ## Confirm
 
@@ -113,17 +113,17 @@ Grok Build writes these files (the draft writer produces none of them). Every qu
 
 ## Photos
 
-A PNG, JPEG, GIF, or WEBP image in `loose/` is read in the app so the preview shows the extracted words. Saving files the photo and text under `uploads/<module>/` for every sequence so `essay.files` can read them. Empty or damaged photos are refused without filing anything.
+A PNG, JPEG, GIF, or WEBP image in `loose/` is read in the app so the preview shows the extracted words. Saving files the photo and text under `uploads/<module>/` for every sequence so `essay_files` can read them. Empty or damaged photos are refused without filing anything.
 
 Grok Build handles this via `essay_writer.vision.prepare_photo` (`essay_writer.stage_command.photo_vision`).
 
 ## Research search, gates, and the reviewer
 
-`essay.search` runs preview then save, writing `search-results.json` and `search-results.md` on the sequence. Grok Build invokes `essay_writer.search.essay_dig`.
+`essay_search` runs preview then save, writing `search-results.json` and `search-results.md` on the sequence. Grok Build invokes `essay_writer.search.essay_dig`.
 
-- **Providers and flags:** A Consensus key turns Consensus on for the search. No key leaves Consensus off and the search stays on OpenAlex. `ESSAY_WRITER_CONSENSUS=0` disables Consensus and `ESSAY_WRITER_CONSENSUS=1` enables it when a key is stored (`essay.health` reports the active setting). OpenAlex runs without a key on a small IP-shared daily budget; `OPENALEX_API_KEY` raises that budget. Unpaywall runs only when an email is stored.
+- **Providers and flags:** A Consensus key turns Consensus on for the search. No key leaves Consensus off and the search stays on OpenAlex. `ESSAY_WRITER_CONSENSUS=0` disables Consensus and `ESSAY_WRITER_CONSENSUS=1` enables it when a key is stored (`essay_health` reports the active setting). OpenAlex runs without a key on a small IP-shared daily budget; `OPENALEX_API_KEY` raises that budget. Unpaywall runs only when an email is stored.
 - **Honest status reporting (`not-in-sources`):** A paper appears on the results card only if a lookup actually returned it. Refused lookups (due to keys, plan limits, budgets, or network errors) record their status and reason on the card and in `lookup_note` instead of reporting "no papers found".
-- **Key collection:** Ordinary setup collects the Consensus key and plan, Unpaywall email, and OpenAlex key on one `essay.setup` secret card without asking an ordinary user to edit a `.env` file. Direct environment variables (`CONSENSUS_API_KEY`, `ESSAY_WRITER_UNPAYWALL_EMAIL`, `ESSAY_WRITER_CONSENSUS_PAID`, `OPENALEX_API_KEY`) are for specialist local development only.
+- **Key collection:** Ordinary setup collects the Consensus key and plan, Unpaywall email, and OpenAlex key on one `essay_setup` secret card without asking an ordinary user to edit a `.env` file. Direct environment variables (`CONSENSUS_API_KEY`, `ESSAY_WRITER_UNPAYWALL_EMAIL`, `ESSAY_WRITER_CONSENSUS_PAID`, `OPENALEX_API_KEY`) are for specialist local development only.
 
 Provider rules and links:
 
@@ -133,16 +133,16 @@ Provider rules and links:
 
 Gates and independent review:
 
-- `essay.gates` is read-only. It runs mechanical gates 1–11 and blocks unquoted exact sentences copied from gathered files, without recording a review.
-- Independent reviews run on a separate server (`essay-writer --reviewer`, exposing `essay.review`), which the writer server omits so the writer cannot mark its own essay passed.
+- `essay_gates` is read-only. It runs mechanical gates 1–11 and blocks unquoted exact sentences copied from gathered files, without recording a review.
+- Independent reviews run on a separate server (`essay-writer --reviewer`, exposing `essay_review`), which the writer server omits so the writer cannot mark its own essay passed.
 - **Stage 6 review:** Runs before the first Word file and checks only whether the draft answers the assignment question. It does not check formatting or citations (the writer owns those) and does not rewrite the draft or fill gaps. When a mark scheme table has a row for argument, evidence, or critical thinking, Stage 6 checks that row at the top band and leaves format and citation rows unchecked.
 - **Stage 9 review:** Checks the same requirement list against the opened working Word file after citations are in place (assignment requirements alone are not that check). A pass recorded without a file to hand in, or against an older file, does not clear Stage 9.
-- Pass `stage="6"` on `essay.draft.render_word` for the first Word file or `stage="7"` after feedback edits; stage 9 does not write a Word file.
+- Pass `stage="6"` on `essay_draft_render_word` for the first Word file or `stage="7"` after feedback edits; stage 9 does not write a Word file.
 - Findings notes may flag leftover chatbot phrasing, overconfident claims, or a real opened paper stretched beyond what it found without failing the review or blocking the Word file. Invented sources still fail the source check.
 
 ## Brief-fit notes
 
-`essay.draft.validate` and `essay.draft.render_word` return advisory `notes` alongside `blockers`. When a brief specifies section weights, a supply chain or case, or a specialist source class, `notes` flag missed items (`mark-fit-section`, `mark-fit-heading`, `mark-fit-chain`, `mark-fit-case`, `mark-fit-source`). Notes never block a save, and no criterion, weight, or band is ever invented.
+`essay_draft_validate` and `essay_draft_render_word` return advisory `notes` alongside `blockers`. When a brief specifies section weights, a supply chain or case, or a specialist source class, `notes` flag missed items (`mark-fit-section`, `mark-fit-heading`, `mark-fit-chain`, `mark-fit-case`, `mark-fit-source`). Notes never block a save, and no criterion, weight, or band is ever invented.
 
 ## Body cites, short cites, and a student outline
 
@@ -162,7 +162,7 @@ The Word file keeps the submitted sentences: it does not shorten a cited stretch
 
 ## Stage 9 review and final Word file
 
-Stage 9 reviews the already opened working Word file and does not write a Word file. Word saves accept stage 6 for the first Word file and stage 7 after the questions and edits; `essay.draft.render_word` refuses stage 9 and does not run the specialist source-class look-up. Finish does not run that look-up either. The finished Word file is the stage 10 file.
+Stage 9 reviews the already opened working Word file and does not write a Word file. Word saves accept stage 6 for the first Word file and stage 7 after the questions and edits; `essay_draft_render_word` refuses stage 9 and does not run the specialist source-class look-up. Finish does not run that look-up either. The finished Word file is the stage 10 file.
 
 ## Stage LLM
 
@@ -172,7 +172,7 @@ Stage 9 reviews the already opened working Word file and does not write a Word f
 
 Each stage's guidance is applied as rules loaded from `essay_writer.stage_llm.stage_settings` (`rules`), which Grok Build `stage_launch` passes via `grok --rules`. Those rules include the internal stage checklist walk, and for stages 2, 3, annotated bibliography, critical review, and 5 they also include the post-research plan revisit.
 
-`essay.stage` writes the tracking note at `Essay-writer/<module>/versions/<n>/tracking/<stage>.md`. Preview keeps the stage in place; Save stores the final look in that file and advances `tracking/stage.json` to the next stage. look is the student's own sentence for this stage; omit it and no final look is written. Stage 10 does not submit. A rolled-forward sequence restarts at stage 1 while keeping research and saved papers, parking the previous final under `reference/`.
+`essay_stage` writes the tracking note at `Essay-writer/<module>/versions/<n>/tracking/<stage>.md`. Preview keeps the stage in place; Save stores the final look in that file and advances `tracking/stage.json` to the next stage. look is the student's own sentence for this stage; omit it and no final look is written. Stage 10 does not submit. A rolled-forward sequence restarts at stage 1 while keeping research and saved papers, parking the previous final under `reference/`.
 
 ## First draft
 

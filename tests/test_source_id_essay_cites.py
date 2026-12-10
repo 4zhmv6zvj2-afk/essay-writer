@@ -4,7 +4,7 @@ The acceptance ids for this file live in the docstrings below. Each id is seated
 once, on the test that proves it. Opaque ids name a deny-list hit. The phrases
 themselves are not parametrize labels.
 
-: Grok Bot and Grok Build share essay.stage, finish_first_draft,
+: Grok Bot and Grok Build share essay_stage, finish_first_draft,
 and the stage 10 close.
 """
 
@@ -563,8 +563,8 @@ def test_student_facing_copy_stays_plain(workspace):
 
 def test_both_shells_share_the_source_id_and_the_essay_count():
     """AC-shell-1: Grok Bot and Grok Build use the same close and the same essay count."""
-    assert front_office()["handlers"]["essay.stage"] is HANDLERS["essay.stage"]
-    assert writer_handlers()["essay.stage"] is HANDLERS["essay.stage"]
+    assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
+    assert writer_handlers()["essay_stage"] is HANDLERS["essay_stage"]
     assert stage_launch("5")["settings"]["rules"] == stage_host_launch("5")["settings"]["rules"]
     assert stage_launch("10")["settings"]["rules"] == stage_host_launch("10")["settings"]["rules"]
     assert stage_launch("5")["settings"]["model"] == stage_host_launch("5")["settings"]["model"]

@@ -138,7 +138,7 @@ def test_findings_first_section_is_north_star(workspace, monkeypatch, tmp_path):
         "chokepoints",
         "save",
         [marker_source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     body = marker_pack()
     assert essay_pack_validate(seq, body, "preview")["ok"] is True
@@ -243,7 +243,7 @@ def test_ac3_stage5_argument_not_paper_digest(workspace):
         "recycling",
         "save",
         [marker_source(OTHER)],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
 
     def reviewed(**extra):
@@ -325,7 +325,7 @@ def test_ac3_stage5_argument_not_paper_digest(workspace):
 
 
 def test_ac4_build_covered_shares_essay_stage():
-    assert HANDLERS["essay.stage"] is essay_stage
+    assert HANDLERS["essay_stage"] is essay_stage
     item = stage_settings("5")
     build = stage_launch("5")
     cursor = stage_host_launch("5")

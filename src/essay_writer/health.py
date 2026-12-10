@@ -41,7 +41,7 @@ from essay_writer.tools import DOORS
 
 
 def health_read(payload: dict[str, Any] | object) -> dict[str, Any]:
-    """Did essay.health pass? The short read install, update, and attach share.
+    """Did essay_health pass? The short read install, update, and attach share.
 
     It only reads a payload the caller already has. The caller that ran the
     check still decides what to do with a failed read, and none of them
@@ -54,7 +54,7 @@ def health_read(payload: dict[str, Any] | object) -> dict[str, Any]:
     alive = health.get("alive")
     return {
         "ok": bool(health.get("ok") and alive and tool_count > 0),
-        "tool": "essay.health",
+        "tool": "essay_health",
         "alive": alive,
         "tool_count": tool_count,
         "version": version if isinstance(version, str) else None,
@@ -214,16 +214,16 @@ def essay_health() -> dict[str, Any]:
         "opening": ["new", "continue", "roll-forward", "archive", "unarchive", "delete"],
         "first_turn_card": prompt_text("chat/chat.md", "first_turn_card"),
         "sequence": [
-            "essay.health",
-            "essay.files",
-            "essay.search",
-            "essay.download.remaining",
-            "essay.research.summary or essay.research.full",
-            "essay.gates",
-            "essay.draft.validate",
-            "essay.draft.render_word",
-            "essay.revise",
-            "essay.copy.save",
+            "essay_health",
+            "essay_files",
+            "essay_search",
+            "essay_download_remaining",
+            "essay_research_summary or essay_research_full",
+            "essay_gates",
+            "essay_draft_validate",
+            "essay_draft_render_word",
+            "essay_revise",
+            "essay_copy_save",
         ],
     }
     land = _known_land()

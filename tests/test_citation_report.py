@@ -307,12 +307,12 @@ def test_a_role_marker_is_not_a_stored_review(tmp_path):
     path = sequence / "output" / "essay.docx"
     _save_docx(path, ["One corridor moved (Smith, 2020)."])
     word = "ab" * 32
-    draft = sequence / ".drafts" / "essay.review"
+    draft = sequence / ".drafts" / "essay_review"
     draft.mkdir(parents=True)
     (draft / "card.json").write_text(
         json.dumps(
             {
-                "tool": "essay.review",
+                "tool": "essay_review",
                 "fingerprint": {
                     "stage": "6",
                     "verdict": "PASS",

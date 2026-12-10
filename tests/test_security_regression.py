@@ -230,7 +230,7 @@ def test_a_debug_log_line_does_not_print_a_secret_value(workspace, monkeypatch) 
     assert workspace.is_dir()
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     note_call(
-        "essay.setup",
+        "essay_setup",
         dict(PLANTED),
         result={
             "ok": False,

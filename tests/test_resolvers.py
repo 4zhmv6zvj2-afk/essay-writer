@@ -305,7 +305,7 @@ def test_matched_lookup_stores_doi_and_lists_crossref(workspace, monkeypatch):
         TOPIC,
         "save",
         [payload],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert confirmed["stored"] is True
     state = json.loads(
@@ -373,7 +373,7 @@ def test_resolver_flip_keeps_the_draft_fields(workspace, monkeypatch):
         TOPIC,
         "save",
         [payload],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert confirmed["stored"] is True
     assert confirmed.get("refused") is None

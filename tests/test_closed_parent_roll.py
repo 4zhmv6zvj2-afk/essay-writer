@@ -1,6 +1,6 @@
 """Closed parent roll-forward. Stable ids: AC1, AC2, AC3.
 
-``essay.version.new`` from a closed or open parent must start the child
+``essay_version_new`` from a closed or open parent must start the child
 open on stage 1, with no writing_saved stages, so a stage 1 draft is
 accepted. Research is still copied. The writing pointer is not.
 """
@@ -110,7 +110,7 @@ def test_closed_parent_child_is_open_with_no_writing_saved(workspace):
 
 
 def test_stage1_draft_succeeds_on_closed_parent_child(workspace):
-    """AC2: essay.stage stage 1 draft is accepted on that child."""
+    """AC2: essay_stage stage 1 draft is accepted on that child."""
     _plant_closed_parent()
     opened = _confirm(PARENT)
     assert opened["version_id"] == CHILD

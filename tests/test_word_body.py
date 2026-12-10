@@ -31,7 +31,7 @@ def _confirm_pipeline(workspace, essay_id=ESSAY, body=None, *, src=None):
         TOPIC,
         "save",
         [chosen],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     payload = body or marker_pack(essay_id)
     essay_pack_validate(seq, payload, "preview")
@@ -102,7 +102,7 @@ def test_report_refuses_essay_only_headings(workspace):
         TOPIC,
         "save",
         [source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     essay_only = pack(
         sections=[
@@ -132,7 +132,7 @@ def test_section_plan_from_brief_is_enforced(workspace):
         TOPIC,
         "save",
         [source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     plan = ["Introduction", "Custom brief section", "Conclusion"]
     payload = pack(
@@ -187,7 +187,7 @@ def test_word_count_uses_brief_citation_rule(workspace):
             TOPIC,
             "save",
             [source(essay_id)],
-            previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+            previewFingerprint=card_digest_for(seq, "essay_research_summary"),
         )
         src = dict(source(essay_id), short_id="S1")
         payload = pack(essay_id, conclusion="open", sources=[src], **sections)
@@ -204,7 +204,7 @@ def test_cross_essay_pack_refused_on_word(workspace):
         TOPIC,
         "save",
         [source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     foreign = pack(OTHER)
     result = essay_pack_render_word(seq, foreign, "preview", stage="6")
@@ -221,7 +221,7 @@ def test_pdf_request_writes_nothing(workspace):
         TOPIC,
         "save",
         [source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     result = essay_pack_render_word(seq, pack(format="pdf"), "preview", stage="6")
     assert result["refused"] == "word-only"

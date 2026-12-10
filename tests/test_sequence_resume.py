@@ -208,7 +208,7 @@ def test_unknown_and_bare_module_codes_do_not_write_off_the_sequence_tree(worksp
     assert state["research"]["summary"] is None
     assert not (essay_dir(MODULE) / "state.json").exists()
     assert not (essay_dir(MODULE) / "output" / f"{MODULE}.docx").exists()
-    research_drafts = list((essay_dir(MODULE) / ".drafts").glob("essay.research.summary/**"))
+    research_drafts = list((essay_dir(MODULE) / ".drafts").glob("essay_research_summary/**"))
     assert research_drafts == []
 
 
@@ -336,7 +336,7 @@ def test_shelf_draft_names_the_sequence_shelf(workspace):
         TOPIC,
         "save",
         [marker_source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     essay_pack_validate(seq, marker_pack(), "preview")
     essay_pack_validate(seq, marker_pack(), "save")

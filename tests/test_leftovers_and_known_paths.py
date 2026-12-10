@@ -101,7 +101,7 @@ def _ready(
         TOPIC,
         "save",
         [source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert saved["stored"] is True
     return seq
@@ -174,8 +174,8 @@ def test_leftover_door_fetches_stored_addresses_only(workspace, monkeypatch):
     overlay = stage_settings("annotated-bibliography")["prompt_overlay"]
     assert "speech only" in overlay
     assert "later download step can fetch leftover free alternatives already found" in overlay
-    assert any(door["tool"] == "essay.download.remaining" for door in DOORS)
-    assert HANDLERS["essay.download.remaining"] is essay_download_leftovers
+    assert any(door["tool"] == "essay_download_remaining" for door in DOORS)
+    assert HANDLERS["essay_download_remaining"] is essay_download_leftovers
 
 
 def test_section_budgets_block_before_word_and_are_not_invented(workspace):
@@ -506,7 +506,7 @@ def test_finished_essay_keeps_ordinary_english(workspace):
         ],
         "figures": [
             {
-                "label": "Figure 1. EQR from the mid office uses essay.search",
+                "label": "Figure 1. EQR from the mid office uses essay_search",
                 "source_line": "Source: House (2020)",
             }
         ],
@@ -530,4 +530,4 @@ def test_finished_essay_keeps_ordinary_english(workspace):
     assert "essay." not in text
     assert "EQR" not in text
     assert "mid office" not in text.casefold()
-    assert "essay.search" not in text
+    assert "essay_search" not in text

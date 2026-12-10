@@ -43,10 +43,10 @@ STATE_NAME = "run-state.json"
 MARKER_NAME = ".essay-verify-created"
 EXPLICIT_RUN_DIR: Path | None = None
 DOOR_FLAGS = (
-    ("essay.search", "has_dig"),
-    ("essay.health", "has_health"),
-    ("essay.research.full", "has_research_full"),
-    ("essay.draft.render_word", "has_render_word"),
+    ("essay_search", "has_dig"),
+    ("essay_health", "has_health"),
+    ("essay_research_full", "has_research_full"),
+    ("essay_draft_render_word", "has_render_word"),
 )
 MODULE = "MOD1004AA"
 QUESTION = "How do ports shape coastal trade?"
@@ -471,14 +471,14 @@ async def do_launch(session: Any) -> dict[str, Any]:
         "kb1_path": str(KB1),
         "acknowledge_skipped_searches": True,
     }
-    saved = await confirm_pair(session, "essay.setup", draft_args, 60)
+    saved = await confirm_pair(session, "essay_setup", draft_args, 60)
     confirm = saved["confirm"]
     if confirm.get("stored") is not True and confirm.get("wrote") is not True:
-        fail("essay.setup did not create the student folders.")
+        fail("essay_setup did not create the student folders.")
     for name in ("Essay-writer", "uploads", "loose"):
         if not (STUDENT / name).is_dir():
-            fail(f"essay.setup did not create {name}.")
-    health = await call(session, "essay.health", {}, 60)
+            fail(f"essay_setup did not create {name}.")
+    health = await call(session, "essay_health", {}, 60)
     return {
         "student_root": str(STUDENT),
         "kb1": str(KB1),
@@ -500,7 +500,7 @@ def cmd_launch() -> None:
     if body.get("version") != expected:
         fail(f"Launch health version is {body.get('version')}. Expected {expected}.")
     if body.get("app_path") != str(STUDENT):
-        fail("essay.health is not using the empty student folder.")
+        fail("essay_health is not using the empty student folder.")
     write_json("launch.json", body)
     save_state(
         {
@@ -530,7 +530,7 @@ def apply_saved_paths() -> None:
 
 
 async def do_doctor(session: Any) -> dict[str, Any]:
-    health = await call(session, "essay.health", {}, 60)
+    health = await call(session, "essay_health", {}, 60)
     doors = [
         door.get("tool")
         for door in health.get("doors") or []
@@ -546,10 +546,10 @@ async def do_doctor(session: Any) -> dict[str, Any]:
         "app_path": health.get("app_path"),
         "python_ok": health.get("python_ok"),
         "door_count": len(doors),
-        "has_dig": "essay.search" in doors,
-        "has_health": "essay.health" in doors,
-        "has_research_full": "essay.research.full" in doors,
-        "has_render_word": "essay.draft.render_word" in doors,
+        "has_dig": "essay_search" in doors,
+        "has_health": "essay_health" in doors,
+        "has_research_full": "essay_research_full" in doors,
+        "has_render_word": "essay_draft_render_word" in doors,
         "consensus_enabled": consensus.get("enabled"),
         "consensus_key_present": consensus.get("key_present"),
         "openalex_key_present": openalex.get("key_present"),
@@ -564,7 +564,7 @@ def cmd_doctor() -> None:
         fail("The student folder has no Essay-writer directory. Run launch first.")
     report = asyncio.run(with_server(do_doctor))
     if report.get("ok") is not True:
-        fail("essay.health is not ok.")
+        fail("essay_health is not ok.")
     gaps = doctor_gaps(report)
     if gaps:
         fail("Doctor is missing " + ", ".join(gaps) + ".")
@@ -720,28 +720,28 @@ async def do_drive(session: Any) -> dict[str, Any]:
     brief_path.write_text(BRIEF, encoding="utf-8")
     intake = await confirm_pair(
         session,
-        "essay.intake",
+        "essay_intake",
         {"name": "brief.md", "module": MODULE},
         60,
     )
     if not str(intake["confirm"].get("path", "")).endswith("brief.md"):
-        fail("essay.intake did not file the brief.")
-    opened = await confirm_pair(session, "essay.version.new", {"module": MODULE}, 60)
+        fail("essay_intake did not file the brief.")
+    opened = await confirm_pair(session, "essay_version_new", {"module": MODULE}, 60)
     sequence_id = opened["confirm"].get("version_id") or opened["confirm"].get("essay_id")
     if not isinstance(sequence_id, str) or not sequence_id.startswith(MODULE + "-"):
-        fail("essay.version.new did not open a sequence.")
+        fail("essay_version_new did not open a sequence.")
     draft = await call(
         session,
-        "essay.search",
+        "essay_search",
         {"essay_id": sequence_id, "query": QUESTION, "step": "preview"},
         900,
     )
     digest = draft.get("previewFingerprint")
     if not isinstance(digest, str) or not digest:
-        fail("essay.search preview did not return previewFingerprint.")
+        fail("essay_search preview did not return previewFingerprint.")
     saved = await call(
         session,
-        "essay.search",
+        "essay_search",
         {
             "essay_id": sequence_id,
             "query": QUESTION,
@@ -773,7 +773,7 @@ async def do_drive(session: Any) -> dict[str, Any]:
         }
         research_draft = await raw_call(
             session,
-            "essay.research.full",
+            "essay_research_full",
             {**research_args, "step": "preview"},
             900,
         )
@@ -787,7 +787,7 @@ async def do_drive(session: Any) -> dict[str, Any]:
         else:
             research_saved = await raw_call(
                 session,
-                "essay.research.full",
+                "essay_research_full",
                 {
                     **research_args,
                     "step": "save",
@@ -852,7 +852,7 @@ async def do_drive(session: Any) -> dict[str, Any]:
     ):
         report["floor_check"] = "fail"
         write_json("research-gather.json", report)
-        fail("A Consensus key is present and essay.search did not call Consensus.")
+        fail("A Consensus key is present and essay_search did not call Consensus.")
     if wrong_floor:
         report["floor_check"] = "fail"
         write_json("research-gather.json", report)

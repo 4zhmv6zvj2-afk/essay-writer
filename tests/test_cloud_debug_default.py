@@ -100,9 +100,9 @@ def test_cloud_where_leaves_debug_log_and_ml_events_off(workspace, monkeypatch):
     assert debug_enabled() is False
     assert events_enabled() is False
 
-    report = front_office_call("essay.health", {})
+    report = front_office_call("essay_health", {})
     assert report["alive"] is True
-    note_call("essay.health", {}, result={"ok": True, "alive": True, "wrote": False})
+    note_call("essay_health", {}, result={"ok": True, "alive": True, "wrote": False})
     _assert_operator_logs_absent(workspace)
 
     note = (REPO / "docs" / "operator-log.md").read_text(encoding="utf-8")
@@ -117,11 +117,11 @@ def test_env_or_setup_debug_turns_operator_logs_on(workspace, monkeypatch):
     assert operator_debug_default() is False
     assert debug_enabled() is True
     assert events_enabled() is True
-    front_office_call("essay.health", {})
+    front_office_call("essay_health", {})
     debug_text = debug_log_path().read_text(encoding="utf-8")
     ml_text = ml_events_path().read_text(encoding="utf-8")
-    assert "essay.health" in debug_text
-    assert '"tool":"essay.health"' in ml_text
+    assert "essay_health" in debug_text
+    assert '"tool":"essay_health"' in ml_text
 
     debug_log_path().unlink()
     ml_events_path().unlink()
@@ -133,9 +133,9 @@ def test_env_or_setup_debug_turns_operator_logs_on(workspace, monkeypatch):
     assert operator_debug_default() is False
     assert debug_enabled() is True
     assert events_enabled() is True
-    front_office_call("essay.health", {})
-    assert "essay.health" in debug_log_path().read_text(encoding="utf-8")
-    assert '"tool":"essay.health"' in ml_events_path().read_text(encoding="utf-8")
+    front_office_call("essay_health", {})
+    assert "essay_health" in debug_log_path().read_text(encoding="utf-8")
+    assert '"tool":"essay_health"' in ml_events_path().read_text(encoding="utf-8")
 
 
 def test_ac7_cloud_where_keeps_logs_off_for_copy_and_export(workspace, monkeypatch, capsys):
@@ -160,7 +160,7 @@ def test_ac7_cloud_where_keeps_logs_off_for_copy_and_export(workspace, monkeypat
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     assert debug_enabled() is True
     assert events_enabled() is True
-    front_office_call("essay.health", {})
+    front_office_call("essay_health", {})
     assert debug_log_path().is_file()
     assert ml_events_path().is_file()
 
@@ -171,9 +171,9 @@ def test_ac7_cloud_where_keeps_logs_off_for_copy_and_export(workspace, monkeypat
     assert operator_debug_default() is False
     assert debug_enabled() is True
     assert events_enabled() is True
-    front_office_call("essay.health", {})
-    assert "essay.health" in debug_log_path().read_text(encoding="utf-8")
-    assert '"tool":"essay.health"' in ml_events_path().read_text(encoding="utf-8")
+    front_office_call("essay_health", {})
+    assert "essay_health" in debug_log_path().read_text(encoding="utf-8")
+    assert '"tool":"essay_health"' in ml_events_path().read_text(encoding="utf-8")
     assert seq.startswith("MOD1004AA-")
 
 

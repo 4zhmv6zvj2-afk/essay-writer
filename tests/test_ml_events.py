@@ -1,6 +1,6 @@
 """Structured ML event stream. Off for students. On when debug is asked.
 
-The lines are JSONL events, not a chat transcript. essay.debug.wipe clears
+The lines are JSONL events, not a chat transcript. essay_debug_wipe clears
 this file and debug.log together. There is no second wipe door.
 """
 
@@ -112,7 +112,7 @@ def test_student_default_is_off(workspace, monkeypatch):
     monkeypatch.setattr("essay_writer.paths.load_saved_setup", lambda: {"where": "user-local"})
     assert events_enabled() is False
     assert debug_enabled() is False
-    front_office_call("essay.health", {})
+    front_office_call("essay_health", {})
     assert not _stream(workspace).exists()
     assert not (workspace / LOG_FILENAME).exists()
     assert ml_events_path() == workspace / ML_EVENTS_FILENAME
@@ -127,15 +127,15 @@ def test_cloud_where_stays_off_and_debug_or_e2e_turns_the_stream_on(workspace, m
     )
     assert events_enabled() is False
     assert events_enabled() is debug_enabled()
-    front_office_call("essay.health", {})
+    front_office_call("essay_health", {})
     assert not _stream(workspace).exists()
     assert not (workspace / LOG_FILENAME).exists()
 
     monkeypatch.setattr("essay_writer.paths.load_saved_setup", lambda: {"debug": True})
     assert events_enabled() is True
-    front_office_call("essay.health", {})
+    front_office_call("essay_health", {})
     rows = _events(workspace)
-    assert any(row["tool"] == "essay.health" for row in rows)
+    assert any(row["tool"] == "essay_health" for row in rows)
     assert CHAT not in _stream(workspace).read_text(encoding="utf-8")
 
     monkeypatch.setattr("essay_writer.paths.load_saved_setup", lambda: {"operator_e2e": True})
@@ -154,7 +154,7 @@ def test_explicit_off_writes_neither_file(workspace, monkeypatch):
         "essay_writer.paths.load_saved_setup",
         lambda: {"where": "grokbot-cloud-computer", "debug": True, "operator_e2e": True},
     )
-    front_office_call("essay.health", {})
+    front_office_call("essay_health", {})
     assert not _stream(workspace).exists()
     assert not (workspace / LOG_FILENAME).exists()
 
@@ -163,7 +163,7 @@ def test_stage_confirm_digest_are_structured_and_leave_out_chat(workspace, monke
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     sequence = open_sequence()
     draft = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": sequence,
             "stage": "1",
@@ -173,7 +173,7 @@ def test_stage_confirm_digest_are_structured_and_leave_out_chat(workspace, monke
     )
     assert draft["ok"] is True, draft
     saved = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": sequence,
             "stage": "1",
@@ -188,7 +188,7 @@ def test_stage_confirm_digest_are_structured_and_leave_out_chat(workspace, monke
     assert CHAT not in text
     assert "look" not in text
     rows = _events(workspace, sequence)
-    door = [row for row in rows if row["tool"] == "essay.stage"]
+    door = [row for row in rows if row["tool"] == "essay_stage"]
     assert len(door) == 2
     confirm = [row for row in door if row.get("phase") == "save"]
     assert len(confirm) == 1
@@ -203,7 +203,7 @@ def test_prose_digest_and_local_paths_are_not_copied(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     prose = (CHAT + " extra sentences about the tutorial. ") * 4
     note_events(
-        "essay.project.delete",
+        "essay_project_delete",
         {
             "step": "save",
             "module": "MOD1004AA",
@@ -249,11 +249,11 @@ def test_stage10_paths_name_the_file_not_its_bytes(workspace, monkeypatch):
     payload = b"sequence-word-bytes"
     target.write_bytes(payload)
     note_events(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": sequence, "stage": "10", "step": "save", "look": CHAT},
         result={"ok": True, "wrote": True, "stored": True, "advanced": False, "stage": "10"},
     )
-    rows = [row for row in _events(workspace, sequence) if row["tool"] == "essay.stage"]
+    rows = [row for row in _events(workspace, sequence) if row["tool"] == "essay_stage"]
     assert len(rows) == 1
     assert rows[0]["sha256"] == hashlib.sha256(payload).hexdigest()
     assert "display" not in rows[0]
@@ -314,19 +314,19 @@ def test_cursor_and_build_share_one_stream(workspace, monkeypatch):
     assert "ml-events.jsonl" not in cursor_src
     assert "ml_events" not in build_src
     assert "ml_events" not in cursor_src
-    assert front_office()["handlers"]["essay.debug.wipe"] is HANDLERS["essay.debug.wipe"]
-    assert HANDLERS["essay.debug.wipe"] is essay_debug_wipe
+    assert front_office()["handlers"]["essay_debug_wipe"] is HANDLERS["essay_debug_wipe"]
+    assert HANDLERS["essay_debug_wipe"] is essay_debug_wipe
 
 
 def test_one_phrase_clears_debug_log_and_the_event_stream(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
-    front_office_call("essay.health", {})
+    front_office_call("essay_health", {})
     log_path = workspace / LOG_FILENAME
     stream = _stream(workspace)
     assert log_path.is_file() and log_path.stat().st_size > 0
     assert stream.is_file() and stream.stat().st_size > 0
 
-    wiped = front_office_call("essay.debug.wipe", {"speech": "delete the logs"})
+    wiped = front_office_call("essay_debug_wipe", {"speech": "delete the logs"})
     assert wiped["ok"] is True
     assert wiped["cleared"] is True
     assert wiped["wrote"] is True
@@ -335,7 +335,7 @@ def test_one_phrase_clears_debug_log_and_the_event_stream(workspace, monkeypatch
     assert not log_path.exists()
     assert not stream.exists()
 
-    again = front_office_call("essay.debug.wipe", {"speech": "clear debug log"})
+    again = front_office_call("essay_debug_wipe", {"speech": "clear debug log"})
     assert again["ok"] is True
     assert again["cleared"] is False
     assert again["cleared_debug"] is False
@@ -348,7 +348,7 @@ def test_one_phrase_clears_debug_log_and_the_event_stream(workspace, monkeypatch
     assert wiped["next"] == "Cleared the run logs."
 
     stream.write_text('{"kind":"outcome"}\n', encoding="utf-8")
-    only_stream = front_office_call("essay.debug.wipe", {"speech": "wipe the run log"})
+    only_stream = front_office_call("essay_debug_wipe", {"speech": "wipe the run log"})
     assert only_stream["cleared"] is True
     assert only_stream["cleared_ml_events"] is True
     assert only_stream["cleared_debug"] is False
@@ -358,8 +358,8 @@ def test_one_phrase_clears_debug_log_and_the_event_stream(workspace, monkeypatch
 
 def test_refused_speech_leaves_both_files(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
-    front_office_call("essay.health", {})
-    refused = front_office_call("essay.debug.wipe", {"speech": "archive the module"})
+    front_office_call("essay_health", {})
+    refused = front_office_call("essay_debug_wipe", {"speech": "archive the module"})
     assert refused["ok"] is False
     assert refused["refused"] == "debug-wipe"
     assert (workspace / LOG_FILENAME).is_file()
@@ -368,15 +368,15 @@ def test_refused_speech_leaves_both_files(workspace, monkeypatch):
 
 def test_no_second_wipe_door_or_button():
     tools = [door["tool"] for door in DOORS if "wipe" in door["tool"] or "jsonl" in door["tool"]]
-    assert tools == ["essay.debug.wipe"]
+    assert tools == ["essay_debug_wipe"]
     assert "essay.ml.wipe" not in HANDLERS
     setup_src = inspect.getsource(essay_setup)
     assert "wipe" not in setup_src.casefold()
-    assert "essay.debug.wipe" in INSTRUCTIONS
+    assert "essay_debug_wipe" in INSTRUCTIONS
     assert "no settings toggle" in INSTRUCTIONS.casefold()
     assert "no chat button" in INSTRUCTIONS.casefold()
     assert "ml-events.jsonl" not in INSTRUCTIONS
-    door = next(item for item in DOORS if item["tool"] == "essay.debug.wipe")
+    door = next(item for item in DOORS if item["tool"] == "essay_debug_wipe")
     assert door["confirm"] is None
     assert "no chat card" in door["description"].casefold()
     assert "debug.log" not in door["description"]
@@ -389,5 +389,5 @@ def test_no_second_wipe_door_or_button():
     assert "ml-events.jsonl" in note
     assert ML_EVENTS_FILENAME in (REPO / ".gitignore").read_text(encoding="utf-8")
     bot = (REPO / "docs" / "templates" / "bot.md").read_text(encoding="utf-8")
-    assert "essay.debug.wipe" in bot
+    assert "essay_debug_wipe" in bot
     assert "ml-events.jsonl" not in bot

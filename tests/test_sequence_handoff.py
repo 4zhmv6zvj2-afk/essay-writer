@@ -1,4 +1,4 @@
-"""Tests for Confirm-gated portable sequence handoff (`essay.handoff`)."""
+"""Tests for Confirm-gated portable sequence handoff (`essay_handoff`)."""
 
 from __future__ import annotations
 
@@ -118,7 +118,7 @@ def _build_handoff_zip(
 
 def test_invalid_action_and_step_refuse_cleanly(tmp_path, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path))
-    assert TOOL == "essay.handoff"
+    assert TOOL == "essay_handoff"
     assert MAX_ARCHIVE_FILES == 2_000
     assert MAX_ARCHIVE_BYTES == 512 * 1024 * 1024
 
@@ -488,33 +488,33 @@ def test_import_preview_save_fingerprint_drift_refuses(tmp_path, monkeypatch):
 
 
 def test_handoff_mounted_on_writer_only_and_documented(tmp_path, monkeypatch):
-    assert "essay.handoff" in HANDLERS
-    assert "essay.handoff" not in REVIEW_HANDLERS
+    assert "essay_handoff" in HANDLERS
+    assert "essay_handoff" not in REVIEW_HANDLERS
 
     writer_server = build_server()
     reviewer_server = build_review_server()
     writer_tools = {t.name for t in asyncio.run(writer_server.list_tools())}
     reviewer_tools = {t.name for t in asyncio.run(reviewer_server.list_tools())}
-    assert "essay.handoff" in writer_tools
-    assert "essay.handoff" not in reviewer_tools
+    assert "essay_handoff" in writer_tools
+    assert "essay_handoff" not in reviewer_tools
 
     ws = tmp_path / "ws"
     ws.mkdir()
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
     _seed_sequence(ws, "MOD1004AA-1")
     reply = front_office_call(
-        "essay.handoff",
+        "essay_handoff",
         {"action": "export", "step": "preview", "essay_id": "MOD1004AA-1"},
     )
     assert reply["ok"] is True
     assert reply["wrote"] is False
 
     rules = render_plugin_rules()
-    assert "essay.handoff" in rules
+    assert "essay_handoff" in rules
     assert "invent-forbid" not in rules.casefold()
 
     guide = (REPO / "docs" / "antigravity-setup.md").read_text(encoding="utf-8")
-    assert "essay.handoff" in guide
+    assert "essay_handoff" in guide
     assert "invent-forbid" not in guide.casefold()
 
 

@@ -138,7 +138,7 @@ def test_live_stdout_signals_a_real_phase_for_both_shells(requires_pty, workspac
 
     reset_status()
     absent = reply_status(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "8", "step": "preview"},
         {"ok": True, "essay_id": seq},
     )
@@ -316,7 +316,7 @@ def test_ac5_stored_confirm_and_stage5_quiet_use_the_done_line(workspace, monkey
             seq, "gathering" if stage == "annotated-bibliography" else "notes", subject=QUESTION
         )
         done = reply_status(
-            "essay.stage",
+            "essay_stage",
             {"essay_id": seq, "stage": stage, "step": "save", "look": LOOK},
             {"ok": True, "stored": True, "essay_id": seq},
         )
@@ -331,7 +331,7 @@ def test_ac5_stored_confirm_and_stage5_quiet_use_the_done_line(workspace, monkey
     brief.write_text(f"Format: report\nQuestion: {QUESTION}\n", encoding="utf-8")
     reset_status()
     finished = reply_status(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "5", "step": "preview", "look": LOOK},
         {"ok": True, "stored": True, "essay_id": seq, "started": {"stage": "6"}},
     )
@@ -350,7 +350,7 @@ def test_ac5_stored_confirm_and_stage5_quiet_use_the_done_line(workspace, monkey
     fresh = open_sequence()
     for stage in ("1", "2", "3", "annotated-bibliography", "critical-review"):
         draft = front_office_call(
-            "essay.stage",
+            "essay_stage",
             {
                 "essay_id": fresh,
                 "stage": stage,
@@ -364,7 +364,7 @@ def test_ac5_stored_confirm_and_stage5_quiet_use_the_done_line(workspace, monkey
         if stage == "5":
             continue
         saved = front_office_call(
-            "essay.stage",
+            "essay_stage",
             {
                 "essay_id": fresh,
                 "stage": stage,
@@ -375,7 +375,7 @@ def test_ac5_stored_confirm_and_stage5_quiet_use_the_done_line(workspace, monkey
         )
         assert saved["ok"] is True, saved
     stage5 = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": fresh, "stage": "5", "step": "preview", "look": LOOK},
     )
     assert stage5["ok"] is True, stage5

@@ -71,7 +71,7 @@ def test_stage_4b_zip_is_word_only_one_file_per_paper(workspace):
         [source()],
         clarify_context=CLARIFY_OPEN,
         reviews=reviews,
-        previewFingerprint=card_digest_for(seq, "essay.research.full"),
+        previewFingerprint=card_digest_for(seq, "essay_research_full"),
     )
     assert confirmed["stored"] is True
     folder = _output(workspace) / "reviews"
@@ -124,13 +124,13 @@ def test_ac3_student_speech_never_points_at_markdown_critical_reviews(workspace)
         [source()],
         clarify_context=CLARIFY_OPEN,
         reviews=reviews,
-        previewFingerprint=card_digest_for(seq, "essay.research.full"),
+        previewFingerprint=card_digest_for(seq, "essay_research_full"),
     )
     next_line = confirmed.get("next") or ""
     assert "word file per paper" in next_line.casefold()
     assert not _STUDENT_MD.search(next_line)
 
-    stage_4b = INSTRUCTIONS.split("Critical review confirm", 1)[1].split("essay.gates", 1)[0]
+    stage_4b = INSTRUCTIONS.split("Critical review confirm", 1)[1].split("essay_gates", 1)[0]
     assert "word file per paper" in stage_4b.casefold()
     assert not _STUDENT_MD.search(stage_4b)
     assert _STUDENT_MD.search(STAGE_CONFIRM_EACH) is None
@@ -151,7 +151,7 @@ def test_ac4_build_office_handoff_builds_4b_word_zip(workspace, tmp_path):
         [source()],
         clarify_context=CLARIFY_OPEN,
         reviews=reviews,
-        previewFingerprint=card_digest_for(seq, "essay.research.full"),
+        previewFingerprint=card_digest_for(seq, "essay_research_full"),
     )
     assert confirmed["stored"] is True
     mac = tmp_path / "mac"

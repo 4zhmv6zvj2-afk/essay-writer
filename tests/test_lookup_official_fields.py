@@ -197,7 +197,7 @@ def _confirm(
         seq,
         "corridor capacity",
         "save",
-        previewFingerprint=card_digest_for(seq, "essay.search"),
+        previewFingerprint=card_digest_for(seq, "essay_search"),
     )
     assert saved["ok"] is True, saved
     assert saved["wrote"] is True
@@ -425,7 +425,7 @@ def test_a_failed_pdf_keeps_the_fields_already_on_the_source(workspace, monkeypa
        stay, including author, year, title, DOI, and any official URL.
     Grok Bot and Grok Build use the same download rule.
     """
-    assert _shared_office()["handlers"]["essay.search"] is essay_dig
+    assert _shared_office()["handlers"]["essay_search"] is essay_dig
     assert researcher.essay_dig is essay_dig
     seq, saved, calls = _confirm(monkeypatch, words=_download_words())
     fetched = set(calls["fetch"])

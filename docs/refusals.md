@@ -103,7 +103,7 @@ The where column is a file name. The test owns the codes.
 | industry | industry must be an object when it is sent. It is not evidence. | refuse | The reason sentence names the next step. | research.py |
 | exclude | (built at the tool) | refuse | The reason sentence names the next step. | research.py |
 | clarify | (built at the tool) | refuse | The reason sentence names the next step. | research.py |
-| packs | packs must be a list of local pack names from essay.health. Do not invent one. | refuse | The reason sentence names the next step. | research.py |
+| packs | packs must be a list of local pack names from essay_health. Do not invent one. | refuse | The reason sentence names the next step. | research.py |
 | exclude | exclude_section_ids must be the section ids a person chose to leave closed. | refuse | Send the section ids you chose to leave closed. | research.py |
 | host_voice | That extra field is not stored evidence. Leave it off this save. | refuse | The reason sentence names the next step. | research.py |
 | packs | At most two local packs. Do not invent extras. | refuse | Keep at most two local packs. | research.py |
@@ -136,7 +136,7 @@ The where column is a file name. The test owns the codes.
 | setup | This computer has no cloud workspace. Name both app_path and kb1_path to save on this computer. Documents is not used, and it is not labelled as the cloud computer. | refuse | The reason sentence names the next step. | setup.py |
 | setup | Give both app_path and kb1_path, or omit both to use the cloud computer. | refuse | The reason sentence names the next step. | setup.py |
 | repo-not-save | The code checkout is not a student save. | refuse | The reason sentence names the next step. | setup.py |
-| setup | Could not create the folders. Allow file access, then call essay.setup again. | refuse | The reason sentence names the next step. | setup.py |
+| setup | Could not create the folders. Allow file access, then call essay_setup again. | refuse | The reason sentence names the next step. | setup.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | copy.py |
 | draft | The draft was not sent in a form I can read. | refuse | Send the draft again. | copy.py |
 | copy | That id has characters the saved copy will not store. | refuse | Use an id this saved copy can store. | copy.py |

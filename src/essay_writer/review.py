@@ -25,7 +25,7 @@ from essay_writer.specialists.reviewer import REVIEW_PROMPT
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import say
 
-TOOL = "essay.review"
+TOOL = "essay_review"
 STAGES = frozenset({"6", "9"})
 FIRST_DRAFT_WORD_LINE = "The first-draft Word file is saved from the draft that was reviewed."
 _WORD_NOT_SAVED = "The finished Word file is not saved yet."

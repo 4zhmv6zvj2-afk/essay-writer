@@ -69,7 +69,7 @@ def test_review_opens_the_saved_word_and_can_write_findings(workspace, monkeypat
         "chokepoints",
         "save",
         [marker_source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     from essay_writer.validate import essay_pack_validate
 
@@ -98,7 +98,7 @@ def test_review_opens_the_saved_word_and_can_write_findings(workspace, monkeypat
     text = "\n".join(paragraph.text for paragraph in Document(str(note)).paragraphs)
     assert "Findings" in text
     assert "Opened the saved Word file" in text
-    assert REVIEW_HANDLERS["essay.review"] is specialist_review
+    assert REVIEW_HANDLERS["essay_review"] is specialist_review
     assert "invent-forbid" not in (REVIEW_PROMPT).casefold()
     assert "highest band" in REVIEW_PROMPT
     assert "highest band" in HIGHEST_BAND

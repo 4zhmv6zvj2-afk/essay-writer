@@ -626,7 +626,7 @@ def test_deps_install_uses_the_hashed_runtime_file():
 
 
 def test_doctor_requires_alive_and_the_four_doors(tmp_path: Path, monkeypatch):
-    """A mounted essay.search is not enough. Alive and the other three tools are required."""
+    """A mounted essay_search is not enough. Alive and the other three tools are required."""
     student = tmp_path / "student"
     (student / "Essay-writer").mkdir(parents=True)
     evidence = tmp_path / "evidence"
@@ -750,7 +750,7 @@ def test_saved_sources_keep_the_product_id(tmp_path: Path):
 def test_skill_docs_match_the_script():
     """The skill names the same doors, install, and evidence path as the script."""
     text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
-    for door in ("essay.search", "essay.health", "essay.research.full", "essay.draft.render_word"):
+    for door in ("essay_search", "essay_health", "essay_research_full", "essay_draft_render_word"):
         assert door in text
     assert "/tmp/essay-verify-evidence" in text
     assert "requirements-runtime.txt" in text
@@ -776,11 +776,11 @@ def test_skill_docs_match_the_script():
     ):
         assert stale not in helper, stale
     for current in (
-        "essay.search",
-        "essay.health",
-        "essay.research.full",
-        "essay.draft.render_word",
-        "essay.version.new",
+        "essay_search",
+        "essay_health",
+        "essay_research_full",
+        "essay_draft_render_word",
+        "essay_version_new",
         '"step"',
         "previewFingerprint",
         '"loose"',
@@ -791,17 +791,17 @@ def test_skill_docs_match_the_script():
         assert current in helper, current
     harness = _load_harness()
     assert [door for door, _flag in harness.DOOR_FLAGS] == [
-        "essay.search",
-        "essay.health",
-        "essay.research.full",
-        "essay.draft.render_word",
+        "essay_search",
+        "essay_health",
+        "essay_research_full",
+        "essay_draft_render_word",
     ]
 
     readme = (SKILL / "features" / "README.md").read_text(encoding="utf-8")
     assert "The Build shell mounts" in readme
     assert "Cursor" not in readme
     for needle in (
-        "essay.search",
+        "essay_search",
         "step",
         "previewFingerprint",
         "loose/",
@@ -813,8 +813,8 @@ def test_skill_docs_match_the_script():
 
     gather = (SKILL / "features" / "research-gather.md").read_text(encoding="utf-8")
     for needle in (
-        "essay.version.new",
-        "essay.search",
+        "essay_version_new",
+        "essay_search",
         "step",
         "previewFingerprint",
         "loose/",
@@ -836,9 +836,9 @@ def test_skill_docs_match_the_script():
 
     first_word = (SKILL / "features" / "first-draft-word.md").read_text(encoding="utf-8")
     for needle in (
-        "essay.search",
-        "essay.draft.validate",
-        "essay.draft.render_word",
+        "essay_search",
+        "essay_draft_validate",
+        "essay_draft_render_word",
         "step",
         "versions/",
     ):
@@ -854,7 +854,7 @@ def test_skill_docs_match_the_script():
 
     stage10 = (SKILL / "features" / "stage-10-word.md").read_text(encoding="utf-8")
     for needle in (
-        "essay.stage",
+        "essay_stage",
         "step",
         "preview",
         "save",

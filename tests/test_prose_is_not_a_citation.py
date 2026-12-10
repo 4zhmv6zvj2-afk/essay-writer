@@ -183,7 +183,7 @@ def test_revise_ignores_prose_citations_when_no_source_list_blocks_them(workspac
         TOPIC,
         "save",
         [source()],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert confirmed["stored"] is True
 

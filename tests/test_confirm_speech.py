@@ -66,7 +66,7 @@ def test_upload_success_names_the_file_without_confirm(workspace, monkeypatch):
     )
 
     spoken = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "critical-review",
@@ -85,7 +85,7 @@ def test_upload_success_names_the_file_without_confirm(workspace, monkeypatch):
             "card": {"kind": "confirm", "digest": digest},
             "previewFingerprint": digest,
         },
-        tool="essay.stage",
+        tool="essay_stage",
         mid_started=False,
         status_lines=[f"{ESSAY} is ready. Open the Confirm card to save this step."],
     )
@@ -125,7 +125,7 @@ def test_ac3_mid_run_without_card_does_not_phantom_confirm(workspace, monkeypatc
     )
     shaped = shape_student_reply(
         body,
-        tool="essay.stage",
+        tool="essay_stage",
         mid_started=True,
         status_lines=[briefing, "I am still working on your assignment."],
     )
@@ -138,7 +138,7 @@ def test_ac4_ready_draft_still_offers_confirm_card(workspace):
     """AC4. When the artifact is ready, next still offers the Confirm card."""
     seq = open_sequence()
     spoken = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "1",

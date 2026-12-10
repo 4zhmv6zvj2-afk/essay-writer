@@ -35,7 +35,7 @@ FO_STAGES_ROLL_FORWARD = (
 )
 
 FO_DELETE_SCOPE = (
-    "Before essay.project.delete draft, ask whether to remove the cloud workspace only, "
+    "Before essay_project_delete draft, ask whether to remove the cloud workspace only, "
     "Mac-local copies only, or both. Pass that choice as where grokbot, local, or both. "
     "Do not draft delete with where grokbot when Word or zip copies on the Mac may still exist."
 )
@@ -190,7 +190,7 @@ def prior_saved_lock_ask(essay_id: str, stage: str, row: dict[str, Any]) -> dict
         "waiting_confirm": False,
         "next": say(
             f"{lead} Revise it, keep it and continue, or re-lock it with Confirm. "
-            "Call essay.stage with lockChoice revise, keep, or relock. "
+            "Call essay_stage with lockChoice revise, keep, or relock. "
             "Confirm appears only on revise or relock."
         ),
     }

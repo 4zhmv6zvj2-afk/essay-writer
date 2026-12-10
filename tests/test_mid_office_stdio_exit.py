@@ -189,7 +189,7 @@ def test_ac3_stage5_keeps_child_exit_after_draft_stores(
         assert started["shell"] == "grok"
         assert session_open(seq) is True
         reply_status(
-            "essay.stage",
+            "essay_stage",
             {"essay_id": seq, "stage": "5", "step": "preview", "look": _LOOK},
             {"ok": True, "stored": True, "essay_id": seq},
         )

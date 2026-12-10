@@ -131,7 +131,7 @@ def _plant_marker_sources(
         TOPIC,
         "save",
         research_sources,
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert confirmed["ok"] is True, confirmed
 
@@ -384,7 +384,7 @@ def test_non_marker_pack_renders_through_render_word_and_saves_draft_json(
         TOPIC,
         "save",
         [src],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     assert confirm_res["ok"] is True, confirm_res
 

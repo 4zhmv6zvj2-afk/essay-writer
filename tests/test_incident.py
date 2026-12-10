@@ -80,13 +80,13 @@ def test_an_exception_keeps_the_class_and_drops_the_message(workspace, monkeypat
         raise RuntimeError(f"{ESSAY} {EMAIL} {SECRET}")
 
     with pytest.raises(RuntimeError, match="fisheries"):
-        traced("essay.health", handler)("MOD1004AA-1", "3")
+        traced("essay_health", handler)("MOD1004AA-1", "3")
     row = _rows()[-1]
     text = incident_path().read_text(encoding="utf-8")
     assert row["code"] == "unhandled"
     assert row["exc"] == "RuntimeError"
     assert row["message"] == ""
-    assert row["tool"] == "essay.health"
+    assert row["tool"] == "essay_health"
     assert row["stage"] == "3"
     assert row["sequence"] == "MOD1004AA-1"
     assert row["build"] == "build-p910"
@@ -102,7 +102,7 @@ def test_an_allowlisted_exception_message_is_kept(workspace) -> None:
         raise RuntimeError(message)
 
     with pytest.raises(RuntimeError, match="Windows"):
-        traced("essay.health", handler)()
+        traced("essay_health", handler)()
     row = _rows()[-1]
     assert row["exc"] == "RuntimeError"
     assert row["code"] == "unhandled"
@@ -127,9 +127,9 @@ def test_the_same_code_is_one_line_per_call(workspace) -> None:
         )
         return {"ok": True, "kept": "answer"}
 
-    assert traced("essay.search", handler)()["kept"] == "answer"
+    assert traced("essay_search", handler)()["kept"] == "answer"
     assert len(_rows()) == 1
-    traced("essay.search", handler)()
+    traced("essay_search", handler)()
     assert len(_rows()) == 2
 
 
@@ -232,7 +232,7 @@ def test_the_bundle_names_the_failure_and_hides_the_essay(workspace, monkeypatch
         raise RuntimeError(f"{ESSAY} {EMAIL} token={SECRET} /Users/student/essay.txt")
 
     with pytest.raises(RuntimeError):
-        traced("essay.draft.render_word", handler)("MOD1004AA-1", "4")
+        traced("essay_draft_render_word", handler)("MOD1004AA-1", "4")
     state = workspace / "Essay-writer" / "MOD1004AA" / "versions" / "1" / "state.json"
     state.parent.mkdir(parents=True)
     body = f'{{"look": "{ESSAY}"}}\n'.encode()
@@ -255,7 +255,7 @@ def test_the_bundle_names_the_failure_and_hides_the_essay(workspace, monkeypatch
     assert "debug.log" not in names
     assert manifest["soft"]["read-bad-json"] == 1
     assert health["build"] == "build-p910"
-    assert "essay.health" in health["doors"]
+    assert "essay_health" in health["doors"]
     assert ESSAY not in blob.decode("utf-8")
     assert EMAIL not in blob.decode("utf-8")
     assert SECRET not in blob.decode("utf-8")
@@ -265,7 +265,7 @@ def test_the_bundle_names_the_failure_and_hides_the_essay(workspace, monkeypatch
     assert any(row["sequence"] == "MOD1004AA-1" for row in files)
     assert files[0]["state_sha256"] == hashlib.sha256(body).hexdigest()
     assert "pointer_sha256" in files[0]
-    assert '"tool": "essay.draft.render_word"' in record
+    assert '"tool": "essay_draft_render_word"' in record
     assert '"stage": "4"' in record
     assert '"code": "unhandled"' in record
     assert '"build": "build-p910"' in record
@@ -278,13 +278,13 @@ def test_a_door_exception_is_recorded_and_reraised(workspace, monkeypatch) -> No
     def boom(**_kwargs: object) -> None:
         raise RuntimeError(ESSAY)
 
-    monkeypatch.setitem(HANDLERS, "essay.health", boom)
+    monkeypatch.setitem(HANDLERS, "essay_health", boom)
     with pytest.raises(RuntimeError, match="fisheries"):
-        front_office_call("essay.health", {"essay_id": "MOD1004AA-1", "stage": "3"})
+        front_office_call("essay_health", {"essay_id": "MOD1004AA-1", "stage": "3"})
     row = _rows()[-1]
     assert row["code"] == "unhandled"
     assert row["exc"] == "RuntimeError"
-    assert row["tool"] == "essay.health"
+    assert row["tool"] == "essay_health"
     assert row["stage"] == "3"
     assert row["sequence"] == "MOD1004AA-1"
     assert row["message"] == ""
@@ -298,12 +298,12 @@ def test_two_door_calls_each_record_the_same_code(workspace, monkeypatch) -> Non
     def blocked(**_kwargs: object) -> dict:
         return refuse("stage", "The saved state cannot be read.")
 
-    monkeypatch.setitem(HANDLERS, "essay.health", blocked)
-    front_office_call("essay.health", {})
-    front_office_call("essay.health", {})
+    monkeypatch.setitem(HANDLERS, "essay_health", blocked)
+    front_office_call("essay_health", {})
+    front_office_call("essay_health", {})
     rows = [row for row in _rows() if row["code"] == "stage"]
     assert len(rows) == 2
-    assert rows[0]["tool"] == "essay.health"
+    assert rows[0]["tool"] == "essay_health"
 
 
 def test_a_debug_log_stays_out_of_the_bundle(workspace, monkeypatch) -> None:
@@ -382,11 +382,11 @@ def test_an_underscore_refusal_code_is_kept(workspace) -> None:
 def test_a_hand_built_refusal_is_recorded_on_the_door(workspace) -> None:
     from essay_writer.specialists.grok_bot import front_office_call
 
-    reply = front_office_call("essay.gates", {"essay_id": 17})
+    reply = front_office_call("essay_gates", {"essay_id": 17})
     assert reply.get("refused") == "essay-id"
     row = _rows()[-1]
     assert row["code"] == "essay-id"
-    assert row["tool"] == "essay.gates"
+    assert row["tool"] == "essay_gates"
 
 
 def test_concurrent_notes_read_the_prompt_once(workspace, monkeypatch) -> None:

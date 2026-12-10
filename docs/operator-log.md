@@ -4,7 +4,7 @@
 
 Operators and shells use these files. End users do not. Essay Bot, Grok Bot, and Grok Build read them when they diagnose a run. Students do not use them. They are not shown in chat and they are not written into Word.
 
-Student installs leave it off. A shell turns it on by setting `ESSAY_WRITER_DEBUG=1` on the `essay-writer` process (`true`, `on`, and `yes` do the same). `ESSAY_WRITER_DEBUG=0` keeps it off (`false`, `off`, and `no` do the same) and wins over the operator default. When that variable is unset, `"debug": true` in the setup record the server already reads also turns it on. Setup `where` `grokbot-cloud-computer` does not turn it on by itself. An operator end-to-end test flag in the setup record turns it on when that record marks operator e2e on. A student save (`where` `user-local`, or no setup record) stays off. `essay.setup` does not ask for this and does not repeat it. A later setup leaves an existing `debug` flag in place.
+Student installs leave it off. A shell turns it on by setting `ESSAY_WRITER_DEBUG=1` on the `essay-writer` process (`true`, `on`, and `yes` do the same). `ESSAY_WRITER_DEBUG=0` keeps it off (`false`, `off`, and `no` do the same) and wins over the operator default. When that variable is unset, `"debug": true` in the setup record the server already reads also turns it on. Setup `where` `grokbot-cloud-computer` does not turn it on by itself. An operator end-to-end test flag in the setup record turns it on when that record marks operator e2e on. A student save (`where` `user-local`, or no setup record) stays off. `essay_setup` does not ask for this and does not repeat it. A later setup leaves an existing `debug` flag in place.
 
 One module writes one record per call. The record is one JSON object in `ml-events.jsonl`. `debug.log` is the rendered line of that same record. `essay-writer --debug-tail` prints those rendered lines. It does not turn debug on, does not create a file, and does not write an incident. `--debug-tail SEQUENCE` reads that sequence when `SEQUENCE` is an essay id or a sequence id. Any other argument reads the app-folder log. A missing live `ml-events.jsonl` prints nothing and exits 0, including when `ml-events.jsonl.1` is present. The rotated file is read only while the live file exists.
 
@@ -16,7 +16,7 @@ The first line of a new sequence file is a land record (`essay-writer.land`, the
 
 At 256 KB or 200 lines, whichever comes first, on either live file, both `debug.log` and `ml-events.jsonl` are renamed to `debug.log.1` and `ml-events.jsonl.1` before the next append. These files are not mode 0600. If a rename fails, that append is skipped.
 
-When the operator asks to delete the logs or clear the debug log, `essay.debug.wipe` clears the live files, the rotated files, and the incident record together. There is no settings toggle and no chat button. `essay.debug.wipe` writes nothing of its own.
+When the operator asks to delete the logs or clear the debug log, `essay_debug_wipe` clears the live files, the rotated files, and the incident record together. There is no settings toggle and no chat button. `essay_debug_wipe` writes nothing of its own.
 
 `essay-writer --debug-export` packs the opt-in files that are already on disk, including the rotated names, into `debug.zip`. The export redacts home paths, volume paths, and secrets. Do not turn debug on to produce that zip.
 
@@ -42,4 +42,4 @@ Set these on the `essay-writer` process, not in chat. The first three change beh
 - `ESSAY_WRITER_RESOLVERS`. Paper look-up mode is `live` (default), `off` (skip look-ups), or `fixture` (the test set).
 - `ESSAY_WRITER_UPDATE_LOCK`. The path of the process-wide `--update` lock. Unset uses `essay-writer-update.lock` in the system temp folder.
 - `ESSAY_WRITER_INTERPRETER`. Internal handoff signal. The bootstrap sets it to the interpreter it re-execs into, and a consumer reads it to skip a second bootstrap.
-- `ESSAY_WRITER_BUILD`. Internal build label. It overrides the `BUILD-COMMIT` marker for one run. `essay.health` reports it as `build_commit`.
+- `ESSAY_WRITER_BUILD`. Internal build label. It overrides the `BUILD-COMMIT` marker for one run. `essay_health` reports it as `build_commit`.

@@ -470,10 +470,10 @@ def test_essay_copy_r2_b2_host_sheet_names_the_flag(workspace):
 
 
 def test_essay_copy_r2_b3_validate_description_names_the_host_path():
-    """essay-copy-r2-b3. The essay.draft.validate tool description names the host path."""
+    """essay-copy-r2-b3. The essay_draft_validate tool description names the host path."""
     from essay_writer.tools import DOORS
 
-    door = next(item for item in DOORS if item["tool"] == "essay.draft.validate")
+    door = next(item for item in DOORS if item["tool"] == "essay_draft_validate")
     description = door["description"]
     assert "word_count_acknowledged" in description
     assert "only after the student accepts" in description
@@ -485,7 +485,7 @@ def test_essay_copy_r2_b4_a_test_asserts_the_host_path(workspace):
     from essay_writer.tools import DOORS
 
     shell = _flat(SHELL.read_text(encoding="utf-8"))
-    door = next(item for item in DOORS if item["tool"] == "essay.draft.validate")
+    door = next(item for item in DOORS if item["tool"] == "essay_draft_validate")
     assert "word_count_acknowledged" in shell
     assert "word_count_acknowledged" in door["description"]
 
@@ -572,7 +572,7 @@ def test_essay_copy_r2_d1_the_delete_sentence_starts_with_a_capital():
         assert sentence in text
         assert lower not in text
     delete_brief = next(
-        line for line in briefing.splitlines() if line.startswith("Call essay.project.delete")
+        line for line in briefing.splitlines() if line.startswith("Call essay_project_delete")
     )
     assert sentence in delete_brief
     assert lower not in delete_brief
@@ -711,7 +711,7 @@ def test_essay_copy_d2_delete_still_needs_the_card(workspace):
             assert phrase not in folded, phrase
     briefing = BRIEFING.read_text(encoding="utf-8")
     delete_brief = next(
-        line for line in briefing.splitlines() if line.startswith("Call essay.project.delete")
+        line for line in briefing.splitlines() if line.startswith("Call essay_project_delete")
     )
     delete_shell = shell.split("## Delete a module", 1)[1].split("\n## ", 1)[0]
     for paragraph in (delete_brief, delete_shell, bot):

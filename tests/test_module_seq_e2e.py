@@ -121,7 +121,7 @@ def _confirm_research(seq: str, body: dict) -> None:
         TOPIC,
         "save",
         sources,
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
 
 

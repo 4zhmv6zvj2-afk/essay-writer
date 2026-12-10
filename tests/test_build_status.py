@@ -146,7 +146,7 @@ def test_host_and_build_share_the_same_sentences(workspace):
 
     reset_status()
     spoken = reply_status(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": "MOD1004AA-2", "stage": "annotated-bibliography", "step": "preview"},
         {"ok": True, "essay_id": "MOD1004AA-2", "mid_started": True},
     )
@@ -155,7 +155,7 @@ def test_host_and_build_share_the_same_sentences(workspace):
     assert launch["status"][0].startswith("I have started gathering sources for ")
 
     ready = reply_status(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": "MOD1004AA-2",
             "stage": "5",
@@ -169,7 +169,7 @@ def test_host_and_build_share_the_same_sentences(workspace):
 
     reset_status()
     stored_draft = reply_status(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": "MOD1004AA-2",
             "stage": "5",
@@ -201,7 +201,7 @@ def test_front_office_posts_start_milestone_and_five_minute_line(workspace, monk
 
     for stage in ("1", "2", "3"):
         draft = front_office_call(
-            "essay.stage",
+            "essay_stage",
             {
                 "essay_id": seq,
                 "stage": stage,
@@ -212,7 +212,7 @@ def test_front_office_posts_start_milestone_and_five_minute_line(workspace, monk
         assert draft["ok"] is True, draft
         assert "status" not in draft
         confirmed = front_office_call(
-            "essay.stage",
+            "essay_stage",
             {
                 "essay_id": seq,
                 "stage": stage,
@@ -226,7 +226,7 @@ def test_front_office_posts_start_milestone_and_five_minute_line(workspace, monk
         assert "status" not in confirmed
 
     started = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "annotated-bibliography", "step": "preview", "look": LOOK},
     )
     assert started["ok"] is True, started
@@ -239,7 +239,7 @@ def test_front_office_posts_start_milestone_and_five_minute_line(workspace, monk
 
     plant_gathered_source(seq)
     finished = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {
             "essay_id": seq,
             "stage": "annotated-bibliography",
@@ -260,7 +260,7 @@ def test_front_office_posts_start_milestone_and_five_minute_line(workspace, monk
     assert isinstance(finished.get("next"), str) and finished["next"].strip()
 
     clock["t"] = HEARTBEAT_SECONDS
-    pulsed = front_office_call("essay.files", {"essay_id": seq})
+    pulsed = front_office_call("essay_files", {"essay_id": seq})
     assert pulsed["ok"] is True
     assert "status" not in pulsed
 
@@ -276,7 +276,7 @@ def test_stage5_draft_that_stores_says_the_first_draft_is_ready(workspace, monke
     brief.write_text(f"Format: report\nQuestion: {QUESTION}\n", encoding="utf-8")
     for stage in ("1", "2", "3", "annotated-bibliography", "critical-review"):
         draft = front_office_call(
-            "essay.stage",
+            "essay_stage",
             {
                 "essay_id": seq,
                 "stage": stage,
@@ -289,7 +289,7 @@ def test_stage5_draft_that_stores_says_the_first_draft_is_ready(workspace, monke
         if stage == "annotated-bibliography":
             plant_gathered_source(seq)
         saved = front_office_call(
-            "essay.stage",
+            "essay_stage",
             {
                 "essay_id": seq,
                 "stage": stage,
@@ -302,7 +302,7 @@ def test_stage5_draft_that_stores_says_the_first_draft_is_ready(workspace, monke
         assert saved["stored"] is True
 
     done = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "5", "step": "preview", "look": LOOK},
     )
     assert done["ok"] is True, done
@@ -319,7 +319,7 @@ def test_stage5_draft_that_stores_says_the_first_draft_is_ready(workspace, monke
     assert due_lines(seq) == []
 
     refused = front_office_call(
-        "essay.stage",
+        "essay_stage",
         {"essay_id": seq, "stage": "5", "step": "save", "look": LOOK},
     )
     assert refused["ok"] is False

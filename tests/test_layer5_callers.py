@@ -27,7 +27,7 @@ def test_stage_save_speech_comes_from_grok_bot():
 
 
 def test_stored_sources_have_one_researcher_writer():
-    assert HANDLERS["essay.search"] is essay_dig
+    assert HANDLERS["essay_search"] is essay_dig
     assert health_status is consensus_status
     assert deliver_bibliography.__module__ == "essay_writer.specialists.researcher"
     assert deliver_saved_sources.__module__ == "essay_writer.specialists.researcher"

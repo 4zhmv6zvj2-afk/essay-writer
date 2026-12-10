@@ -165,7 +165,7 @@ def test_leading_transition_is_not_the_author(workspace):
         TOPIC,
         "save",
         [yulius, shiu],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     passed = essay_pack_validate(seq, gathered, "preview")
     assert passed["ok"] is True, passed
@@ -219,7 +219,7 @@ def test_sibling_cite_sites_share_citation_tokens(workspace):
         TOPIC,
         "save",
         [yulius],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     flagged = essay_pack_validate(seq, body, "preview")
     assert flagged.get("refused") != "not-in-sources"
@@ -302,7 +302,7 @@ def test_ac4_stage6_to_stage10_word_journey_smoke(workspace, monkeypatch):
         TOPIC,
         "save",
         [yulius],
-        previewFingerprint=card_digest_for(seq, "essay.research.summary"),
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
     validated = essay_pack_validate(seq, gathered, "preview")
     assert validated["ok"] is True, validated
@@ -393,7 +393,7 @@ def test_ac5_build_covered_cursor_and_grok_build(workspace):
         assert name not in cursor_src
         assert name not in build_src
     assert "build_deliverable_handoff" in inspect.getsource(first_run_main)
-    assert HANDLERS["essay.draft.validate"].__name__ == "essay_pack_validate"
+    assert HANDLERS["essay_draft_validate"].__name__ == "essay_pack_validate"
     for stage in ("6", "10"):
         cursor_settings = stage_host_launch(stage)["settings"]
         build_settings = stage_launch(stage)["settings"]

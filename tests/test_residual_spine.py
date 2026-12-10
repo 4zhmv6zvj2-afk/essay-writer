@@ -176,7 +176,7 @@ def test_review_opens_the_sequence_word_and_unmounted_findings_stay_in_chat(work
 
 def test_opening_and_stage5_argument_are_on_the_shared_briefing():
     assert "A is a new essay" in OPENING_CHOICE
-    assert "essay.version.new" in OPENING_CHOICE
+    assert "essay_version_new" in OPENING_CHOICE
     assert "MOD1004AA-2" in OPENING_CHOICE
     assert "Do not delete it" in OPENING_CHOICE
     assert OPENING_CHOICE in INSTRUCTIONS
