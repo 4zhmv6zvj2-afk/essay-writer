@@ -30,6 +30,7 @@ CRAFT_SECTIONS: dict[str, tuple[str, ...]] = {
         "craft_refusal",
         "encourage_fact_rule",
         "content_check",
+        "analytical_synthesis",
         "phrasebank_pointer",
     ),
     "6": (
@@ -74,6 +75,7 @@ CRAFT_SECTIONS: dict[str, tuple[str, ...]] = {
         "craft_refusal",
         "encourage_fact_rule",
         "content_check",
+        "analytical_synthesis",
         "edit_recheck",
     ),
 }
