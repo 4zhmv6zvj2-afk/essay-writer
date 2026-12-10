@@ -363,7 +363,7 @@ def test_ac5_build_covered_shared_handlers_and_stage_settings(monkeypatch):
     grok = stage_launch("annotated-bibliography")
     assert grok["settings"] == item
     assert grok["settings"]["model"] == "grok-4.7"
-    assert grok["settings"]["reasoning"] == "high"
+    assert grok["settings"]["reasoning"] == "medium"
     assert stage_host_launch("annotated-bibliography")["settings"] == item
     assert stage_host_launch("annotated-bibliography")["command"] == grok["command"]
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
