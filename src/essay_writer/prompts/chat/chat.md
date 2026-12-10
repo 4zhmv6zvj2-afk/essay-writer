@@ -101,3 +101,6 @@ This is your turn to read the draft. I will show you what to look for once, then
 
 ## stage7_line
 I will ask about how the essay is put together and what it argues, and anything that is unclear. Then I will edit from your answers. I will wait for your reply before touching the draft. If the draft is fine as it is, say all fine.
+
+## standing_stops
+Stop and ask if the step would invent a source, skip Confirm, submit, or open a later stage.

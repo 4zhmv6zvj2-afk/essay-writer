@@ -15,3 +15,15 @@
 
 ## 8
 - Report conclusion: summarise and evaluate the findings, with limitations and recommendations only as the report note and the brief allow.
+
+## 2_goal
+Narrow initial responses and terms into the report's purpose and scope (a report has no thesis).
+
+## 3_goal
+Build an ordered report plan holding the central theme and headed sections using the brief's order and report section jobs (a report has no thesis).
+
+## 5_goal
+Write a complete first draft using the report section jobs and marker-cited evidence from critical-review notes.
+
+## 8_goal
+Edit and redraft the report for clarity, academic style, flow, word-band fit, and an evaluative conclusion as the brief allows.

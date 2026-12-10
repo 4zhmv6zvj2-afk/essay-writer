@@ -113,7 +113,25 @@ SHARED_STAGES = frozenset(
 )
 
 
+_STAGE_SECTIONS = {stage: sections(f"stages/{name}") for stage, name in _STAGE_FILES.items()}
 CHECKLISTS = {stage: bullets(f"stages/{name}", "shared") for stage, name in _STAGE_FILES.items()}
+STAGE_GOALS: dict[str, str] = {stage: block["goal"] for stage, block in _STAGE_SECTIONS.items()}
+STAGE_STOPS: dict[str, str] = {
+    stage: block["stop_and_ask_if"]
+    for stage, block in _STAGE_SECTIONS.items()
+    if "stop_and_ask_if" in block
+}
+STAGE_REPORTS: dict[str, str] = {stage: block["report"] for stage, block in _STAGE_SECTIONS.items()}
+STAGE_BEFORE_YOU_START: dict[str, str] = {
+    stage: block["before_you_start"]
+    for stage, block in _STAGE_SECTIONS.items()
+    if "before_you_start" in block
+}
+STAGE_OUT_OF_SCOPE: dict[str, str] = {
+    stage: block["out_of_scope"]
+    for stage, block in _STAGE_SECTIONS.items()
+    if "out_of_scope" in block
+}
 
 
 def _genre_additions(genre: str, stage: str) -> tuple[str, ...]:
@@ -128,7 +146,15 @@ GENRE_ADDITIONS = {
     for genre in ("essay", "report", "diary")
     for stage in SHARED_STAGES
 }
+_GENRE_SECTIONS = {genre: sections(f"genres/{genre}.md") for genre in ("essay", "report", "diary")}
+GENRE_GOALS: dict[tuple[str, str], str] = {
+    (genre, stage): _GENRE_SECTIONS[genre][f"{stage}_goal"]
+    for genre in ("essay", "report", "diary")
+    for stage in SHARED_STAGES
+    if f"{stage}_goal" in _GENRE_SECTIONS[genre]
+}
 _SHARED = sections("chat/chat.md")
+STANDING_STOPS: str = _SHARED["standing_stops"]
 STAGE7_AGENT = _SHARED["stage7_agent"]
 SHARED_REVISIT = _SHARED["shared_revisit"]
 REPORT_REVISIT = _SHARED["report_revisit"]
@@ -167,6 +193,13 @@ __all__ = [
     "SHARED_STAGES",
     "GENRE_ADDITIONS",
     "STAGE7_AGENT",
+    "STANDING_STOPS",
+    "STAGE_GOALS",
+    "GENRE_GOALS",
+    "STAGE_STOPS",
+    "STAGE_REPORTS",
+    "STAGE_BEFORE_YOU_START",
+    "STAGE_OUT_OF_SCOPE",
     "SHARED_REVISIT",
     "REPORT_REVISIT",
     "ESSAY_REVISIT",
