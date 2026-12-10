@@ -354,7 +354,7 @@ def test_workflow_docs_cover_handoff_and_antigravity() -> None:
 
 
 def test_security_docs_cover_antigravity_and_handoff_verification() -> None:
-    """SECURITY documents Antigravity local attach and essay.handoff archive verification."""
+    """SECURITY documents Antigravity local attach, egress limits, and essay.handoff verification."""
     security = " ".join(_read("SECURITY.md").split())
     assert "--attach-antigravity" in security
     assert "essay.handoff" in security
@@ -363,3 +363,26 @@ def test_security_docs_cover_antigravity_and_handoff_verification() -> None:
     assert "SHA-256" in security
     assert "512 MiB" in security
     assert "2,000" in security
+    assert "format_version" in security
+    for reserved in ("versions", "archived.json", "last-saved.json"):
+        assert reserved in security
+    assert "1:1" in security
+    assert "stages validated files atomically" in security.casefold()
+    assert "kept_existing" in security
+    assert "198.16.0.0/12" in security
+    assert "proxy or DNS is trusted" in security
+    assert "connects to that proxy for any host" in security
+
+
+def test_architecture_docs_keep_gather_floor_download_filter_and_next_step() -> None:
+    """ARCHITECTURE keeps the gather-floor rule, download-set filter, and write_stage_next."""
+    arch = " ".join(_read("ARCHITECTURE.md").split())
+    lowered = arch.casefold()
+    assert "write_stage_next" in arch
+    assert "min_sources.py" in arch
+    assert "gather floor" in lowered
+    assert "eight works per 1,000 words" in lowered
+    assert "rounded up" in lowered
+    assert "papers_to_download.py" in arch
+    assert "saved plan" in lowered
+    assert "do not fit the" in lowered

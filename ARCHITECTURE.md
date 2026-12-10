@@ -12,14 +12,14 @@ Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. 
   - `stage_llm.py` — stage settings and prompt assembly.
   - `stage_context.py` — typed pipeline structures (`StageArgs`, `StageContext`, `ConfirmState`).
   - `stage_notes.py` — tracking-note renderer and look reader (no writes to the progress record or save log).
-  - `next_step.py` — single writer for `next` sentences on `essay.stage` replies (upload notices, stage 7 prompts, mid-run status, and Confirm stripping during file work). Other reply modules (`search`, `copy`, `setup`, `intake`, `review`, `projects`, `research`, `word`, `validate`, `follow_up`, `free_copies`, `late_chain`, `specialists/grok_bot`, `student_progress`, `student_voice`) format their own next sentences.
+  - `next_step.py` — single writer for `next` sentences on `essay.stage` replies (upload notices, stage 7 prompts, mid-run status, and Confirm stripping during file work). Replies that only repeat a sentence already chosen call `write_stage_next` directly. Other reply modules (`search`, `copy`, `setup`, `intake`, `review`, `projects`, `research`, `word`, `validate`, `follow_up`, `free_copies`, `late_chain`, `specialists/grok_bot`, `student_progress`, `student_voice`) format their own next sentences.
   - `antigravity_plugin.py` — zero-terminal Antigravity App plugin writer (`plugin.json`, absolute-path stdio `mcp_config.json`, and `rules/AGENTS.md` under `~/.gemini/config/plugins/essay-writer`).
   - `sequence_handoff.py` — confirm-gated portable sequence export and verified import (`essay.handoff`) between Grok Bot and Antigravity App.
   - `safe_url.py` — outbound network opener enforcing public http(s) addresses, redirect re-validation, and per-caller byte caps.
   - `stage_list.py` — stage definitions (prompts assembled in `stage_llm.py`).
   - `validate.py`, `gates.py`, `not_in_sources.py` — draft validation, citation integrity gates, and `not-in-sources` enforcement.
   - `saved_sources.py` — saved sources written for a sequence when stage 4b completes (retaining short IDs and structured authors).
-  - `sources.py`, `source_ids.py`, `min_sources.py`, `sources_cited.py`, `papers_to_download.py` — canonical source identity (`SourceRecord`, `mint_source_id`, `same_source`), stored file IDs, gather floors, cited-work counts, and download-list filtering.
+  - `sources.py`, `source_ids.py`, `min_sources.py`, `sources_cited.py`, `papers_to_download.py` — canonical source identity (`SourceRecord`, `mint_source_id`, `same_source`), stored file IDs, gather floors, cited-work counts, and download-set filtering against the saved plan.
   - `word.py`, `word_references.py` — Word `.docx` generation, formatting, title limits (shared with `projects.py`), atomic `.docx.tmp` replacement, and Harvard reference lines.
   - `specialists/` — writer, reviewer, researcher, and front-office helpers.
 - `tests/` — behaviour tests and synthetic fixtures.
@@ -145,7 +145,7 @@ They are not product modules. `specialists/` is a package of helpers, already na
 
 `sources.py` is the single source of truth for a stored work and imports nothing from the rest of the package. `SourceRecord` models each work, `mint_source_id` keeps an existing ID (or valid supplied ID) before minting a new one, and `same_source` matches by ID, locator, canonical DOI, or normalized title/year/author (never title alone, and distinct DOIs stay separate).
 
-`source_ids.py` reads already-stored file IDs without minting duplicates, while `min_sources.py` counts distinct works using `sources.py` identity. Saved sources, Harvard checks, and gather logic all call these helpers; opened PDFs still run a separate filename-token check that does not define identity.
+`source_ids.py` reads already-stored file IDs without minting duplicates. `min_sources.py` enforces the gather floor: a stated source count is that floor, while a silent brief uses eight works per 1,000 words, rounded up, counting distinct works using `sources.py` identity. `papers_to_download.py` selects the download set that fits the saved plan after works that do not fit the assignment question are dropped. Saved sources, Harvard checks, and gather logic all call these helpers; opened PDFs still run a separate filename-token check that does not define identity.
 
 ## Entry points and lockfiles
 
