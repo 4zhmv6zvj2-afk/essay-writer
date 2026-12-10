@@ -7,6 +7,7 @@ The writer seat does not pass itself.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -20,6 +21,7 @@ from essay_writer.paths import (
     sequence_write_error,
     target_error,
 )
+from essay_writer.student_voice import say
 from essay_writer.textutil import sentences, word_rules_for
 
 
@@ -307,15 +309,18 @@ def evaluate_gates(
     pack_module = ""
     if isinstance(pack_data.get("essay_id"), str) and pack_data["essay_id"].strip():
         pack_module = module_code(pack_data["essay_id"])
-    if not pack_sent or not pack_module:
+    if not pack_sent:
         module_ok = False
-        module_reason = "The pack is missing."
+        module_reason = "The draft is missing."
+    elif not pack_module:
+        module_ok = False
+        module_reason = "The draft essay_id is missing."
     elif bool(module) and pack_module == module:
         module_ok = True
-        module_reason = "The pack module matches this sequence."
+        module_reason = "The draft module matches this sequence."
     else:
         module_ok = False
-        module_reason = "The pack module does not match this sequence."
+        module_reason = "The draft module does not match this sequence."
     gates.append(_gate(2, "module", module_ok, module_reason))
 
     title = pack_data.get("title")
@@ -325,9 +330,9 @@ def evaluate_gates(
             3,
             "question",
             question_ok,
-            "A brief or a pack title names the question."
+            "A brief or a draft title names the question."
             if question_ok
-            else "Name the question in the brief or the pack title.",
+            else "Name the question in the brief or the draft title.",
         )
     )
 
@@ -436,7 +441,7 @@ def evaluate_gates(
     if pack_data.get("word_count_acknowledged") is True and low is not None and high is not None:
         band_ok, band_reason = True, "A person acknowledged the word count."
     elif low is None or high is None:
-        band_ok, band_reason = True, "No word band is set on this pack."
+        band_ok, band_reason = True, "No word band is set on this draft."
     else:
         band_ok = low <= count <= high
         span = f"{low}–{high}"
@@ -566,6 +571,57 @@ def evaluate_gates(
         "before_word": extra_blockers,
         "questionable_citations": questionable,
     }
+
+
+_QUOTED_TEXT = re.compile(r'"[^"]*"|“[^”]*”')
+_PACK_JARGON = re.compile(r"\b(packs?)\b", re.IGNORECASE)
+
+
+def _replace_pack_word(match: re.Match[str]) -> str:
+    word = match.group(1)
+    base = "drafts" if word.casefold().endswith("s") else "draft"
+    return base.capitalize() if word[:1].isupper() else base
+
+
+def _sanitize_gate_reason(reason: str) -> str:
+    pieces: list[str] = []
+    last = 0
+    for match in _QUOTED_TEXT.finditer(reason):
+        pieces.append(_PACK_JARGON.sub(_replace_pack_word, reason[last : match.start()]))
+        pieces.append(match.group(0))
+        last = match.end()
+    pieces.append(_PACK_JARGON.sub(_replace_pack_word, reason[last:]))
+    return say("".join(pieces))
+
+
+def failed_gate_summaries(gate_report: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+    """Return sanitized summaries for every mechanical gate whose passed flag is False."""
+    if not isinstance(gate_report, Mapping):
+        return []
+    gates = gate_report.get("gates")
+    if not isinstance(gates, list):
+        return []
+    summaries: list[dict[str, Any]] = []
+    for item in gates:
+        if not isinstance(item, Mapping) or item.get("passed") is not False:
+            continue
+        raw_number = item.get("gate") if "gate" in item else item.get("number")
+        if isinstance(raw_number, int) and not isinstance(raw_number, bool):
+            number = raw_number
+        elif isinstance(raw_number, str) and raw_number.strip().isdigit():
+            number = int(raw_number.strip())
+        else:
+            continue
+        name = str(item.get("name") or "").strip()
+        raw_reason = str(item.get("reason") or "")
+        summaries.append(
+            {
+                "number": number,
+                "name": name,
+                "reason": _sanitize_gate_reason(raw_reason),
+            }
+        )
+    return summaries
 
 
 def essay_gates(

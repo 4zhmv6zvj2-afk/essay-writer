@@ -361,7 +361,11 @@ def invented_simulation(
     brief: str,
     gathered: list[str],
 ) -> list[dict[str, object]]:
-    """A simulation sentence may appear only when the brief or a gathered file already has it."""
+    """Return [] when the brief does not name simulation events; otherwise flag ungrounded simulation sentences.
+
+    Simulation sentences are flagged only when the brief names simulation events
+    and the sentence is not grounded in the brief or gathered files.
+    """
     if not simulation_in_brief(brief):
         return []
     corpus = _corpus([brief, *gathered])

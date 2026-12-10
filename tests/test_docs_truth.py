@@ -405,8 +405,19 @@ def test_antigravity_docs_describe_on_demand_skill_and_ux_rules() -> None:
         assert "rules/AGENTS.md" in content, name
 
     for name, content in (
+        ("SECURITY.md", security_doc),
+        ("ARCHITECTURE.md", arch_doc),
+    ):
+        lowered = content.casefold()
+        assert "essay, report, or reflective diary" in lowered, name
+        assert "never coding or unrelated chats" in lowered, name
+        assert "essay-writing chats" not in lowered, name
+
+    for name, content in (
         ("docs/antigravity-setup.md", setup_doc),
         ("ARCHITECTURE.md", arch_doc),
     ):
         assert "(Recommended)" in content, name
         assert "flash" in content.casefold(), name
+        assert "stage 6" in content.casefold() and "stage 9" in content.casefold(), name
+        assert "inherit" in content.casefold(), name

@@ -1,8 +1,24 @@
+import os
 import shutil
 from pathlib import Path
 
 import pytest
 from pty_support import pty_reason, pty_required
+
+
+@pytest.fixture(autouse=True)
+def _isolated_home(tmp_path_factory, monkeypatch):
+    """Isolate HOME and Path.home for tests that do not use the workspace fixture."""
+    isolated_home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(isolated_home))
+    monkeypatch.setattr(
+        Path,
+        "home",
+        classmethod(
+            lambda cls: Path(os.environ["HOME"]) if os.environ.get("HOME") else isolated_home
+        ),
+    )
+    return isolated_home
 
 
 @pytest.fixture
