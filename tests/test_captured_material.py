@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import subprocess
 
+import pytest
 from test_essay_author import tracked_text
+
+pytestmark = pytest.mark.contract
 
 MODULE_CODE = "ENVS" + "5003HK"
 FISHERY_OPENING = "When is it fair to close a " + "fishery"

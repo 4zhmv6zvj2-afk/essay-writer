@@ -24,6 +24,8 @@ import pytest
 
 from essay_writer import __version__ as VERSION
 
+pytestmark = pytest.mark.contract
+
 REPO = Path(__file__).resolve().parents[1]
 PYPROJECT = REPO / "pyproject.toml"
 LICENSE = REPO / "LICENSE"

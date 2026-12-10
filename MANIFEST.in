@@ -13,6 +13,7 @@ include README.md
 include ARCHITECTURE.md
 include CHANGELOG.md
 include CONTRIBUTING.md
+include AGENTS.md
 include HISTORY.md
 include SECURITY.md
 include pyproject.toml

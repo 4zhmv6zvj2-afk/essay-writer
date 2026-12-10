@@ -15,17 +15,21 @@ Requires Python 3.12 or newer on macOS or Linux. Install dependencies and develo
 
 ```bash
 uv sync --extra dev
+# Or offline inside a fresh worktree when the lockfile is unchanged:
+uv sync --frozen --offline --extra dev
 ```
 
 Run all local verification gates before sending a change:
 
 ```bash
 uv run pytest
-uv run ruff check src tests tools
-uv run ruff format --check --force-exclude src tests tools
+uv run pytest -m contract -q
+uv run ruff check src tests tools .cursor/skills/verify-essay-writer/scripts/verify-essay-writer
+uv run ruff format --check --force-exclude src tests tools .cursor/skills/verify-essay-writer/scripts/verify-essay-writer
 uv run mypy src
 uv run python tools/generate_docs.py --check
 uv run python tools/update_prompt_snapshot.py --check
+uv run python tools/check_repo_hygiene.py
 uv run pytest --cov=essay_writer --cov-report=term
 ```
 

@@ -13,6 +13,8 @@ from __future__ import annotations
 from collections import defaultdict
 from pathlib import Path
 
+import pytest
+
 from essay_writer.instructions import seat_reading
 from essay_writer.prompt_content import (
     CRAFT_BY_STAGE,
@@ -31,6 +33,8 @@ from essay_writer.specialists.reviewer import REVIEW_PROMPT
 from essay_writer.stage_llm import UNTRUSTED_FENCE, stage_rules_briefing, stage_settings
 from essay_writer.tools import DOORS
 from essay_writer.writing_basics import STAGE_ORDER
+
+pytestmark = pytest.mark.contract
 
 REPO = Path(__file__).resolve().parents[1]
 PROMPTS = REPO / "src" / "essay_writer" / "prompts"

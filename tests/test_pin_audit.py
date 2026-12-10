@@ -102,3 +102,31 @@ def test_the_checkout_report_is_well_formed() -> None:
         _path, kind, _target = (part.strip() for part in line.split("|", 2))
         assert kind in KINDS
     assert int(lines[-1].split()[1]) > 0
+
+
+def test_max_pins_exits_zero_at_or_below_limit(tmp_path: Path) -> None:
+    """--max-pins exits 0 when the total pin count is within the limit."""
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_one.py").write_text(
+        "import inspect\n\ndef test_a():\n    return inspect.getsource(len)\n",
+        encoding="utf-8",
+    )
+    at_limit = _run(str(tests), "--max-pins", "1")
+    assert at_limit.returncode == 0
+    assert at_limit.stderr == ""
+    assert "pins: 1 (" in at_limit.stdout
+
+
+def test_max_pins_exits_one_above_limit(tmp_path: Path) -> None:
+    """--max-pins exits 1 with an error on stderr when the pin count exceeds the limit."""
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_one.py").write_text(
+        "import inspect\n\ndef test_a():\n    return inspect.getsource(len)\n",
+        encoding="utf-8",
+    )
+    over_limit = _run(str(tests), "--max-pins", "0")
+    assert over_limit.returncode == 1
+    assert "exceeds --max-pins 0" in over_limit.stderr
+    assert "pins: 1 (" in over_limit.stdout

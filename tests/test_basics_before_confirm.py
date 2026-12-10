@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 from docx import Document
 from helpers import (
     ESSAY,
@@ -35,6 +36,8 @@ from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
 from essay_writer.writing_basics import CHECKLISTS
+
+pytestmark = pytest.mark.contract
 
 BASICS_FIRST_LINES = prompt_text("chat/chat.md", "basics_first_lines")
 
