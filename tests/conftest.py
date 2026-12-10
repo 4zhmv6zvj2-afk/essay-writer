@@ -13,21 +13,17 @@ def workspace(tmp_path, monkeypatch):
 
     real_which = shutil.which
 
-    class _WorkspacePath(type(Path())):
-        @classmethod
-        def home(cls) -> Path:
-            return tmp_path
-
     with workspace_root_lock():
+        monkeypatch.setenv("HOME", str(tmp_path))
         monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path))
         monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "off")
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
         monkeypatch.setattr(
             "essay_writer.setup.shutil.which",
             lambda name, *args, **kwargs: (
                 None if name in {"agent", "grok"} else real_which(name, *args, **kwargs)
             ),
         )
-        monkeypatch.setattr("essay_writer.setup.Path", _WorkspacePath)
         reset_status()
     (tmp_path / "uploads").mkdir()
     (tmp_path / "Essay-writer").mkdir()
