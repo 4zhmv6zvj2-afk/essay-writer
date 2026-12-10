@@ -232,6 +232,22 @@ def _abstract_from_index(index: object) -> str:
     return " ".join(word for _spot, word in placed).strip()
 
 
+def _clean_author_name(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def _biblio_text(value: object) -> str:
+    if isinstance(value, bool) or value is None:
+        return ""
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        return re.sub(r"\s+", " ", value).strip()
+    return ""
+
+
 def _hit(
     title: object, year: object, doi: object, authors: object, source: str
 ) -> dict[str, Any] | None:
@@ -247,15 +263,42 @@ def _hit(
     names: list[str] = []
     if isinstance(authors, list):
         for author in authors:
-            if isinstance(author, str) and author.strip():
-                names.append(author.strip())
+            if isinstance(author, str):
+                cleaned = _clean_author_name(author)
+                if cleaned:
+                    names.append(cleaned)
             elif isinstance(author, dict):
-                name = author.get("display_name") or author.get("name")
-                if isinstance(name, str) and name.strip():
-                    names.append(name.strip())
+                cleaned = _clean_author_name(author.get("display_name") or author.get("name"))
+                if cleaned:
+                    names.append(cleaned)
     if names:
         item["authors"] = names
     return item
+
+
+def _copy_openalex_biblio(hit: dict[str, Any], work: dict[str, Any]) -> None:
+    """Keep official OpenAlex journal, volume, issue, and pages. Missing fields stay off."""
+    primary = work.get("primary_location")
+    if isinstance(primary, dict):
+        source_info = primary.get("source")
+        if isinstance(source_info, dict):
+            journal = _biblio_text(source_info.get("display_name"))
+            if journal:
+                hit["journal"] = journal
+    biblio = work.get("biblio")
+    if isinstance(biblio, dict):
+        volume = _biblio_text(biblio.get("volume"))
+        if volume:
+            hit["volume"] = volume
+        issue = _biblio_text(biblio.get("issue"))
+        if issue:
+            hit["issue"] = issue
+        first = _biblio_text(biblio.get("first_page"))
+        last = _biblio_text(biblio.get("last_page"))
+        if first and last and first != last:
+            hit["pages"] = f"{first}-{last}"
+        elif first:
+            hit["pages"] = first
 
 
 def _copy_openalex_urls(hit: dict[str, Any], work: dict[str, Any]) -> None:
@@ -311,6 +354,7 @@ def openalex_search(query: str, cursor: str | None = None) -> dict[str, Any]:
             if abstract:
                 hit["abstract"] = abstract
             _copy_openalex_urls(hit, work)
+            _copy_openalex_biblio(hit, work)
             hits.append(hit)
     body: dict[str, Any] = {"called": True, "hits": hits, "row_count": row_count}
     meta_value = payload.get("meta")
@@ -370,7 +414,7 @@ def consensus_search(query: str, page: int | None = None) -> dict[str, Any]:
             journal = paper.get("journal_name")
             if isinstance(journal, str) and journal.strip():
                 hit["journal"] = journal.strip()
-            for key in ("pages", "volume", "url"):
+            for key in ("pages", "volume", "issue", "url"):
                 value = paper.get(key)
                 if isinstance(value, str) and value.strip():
                     hit[key] = value.strip()
@@ -560,7 +604,7 @@ def _abstract_name(doi_key: str, index: int, used: set[str]) -> str:
     return name
 
 
-_HIT_TEXT_FIELDS = ("oa_url", "pdf_url", "journal", "pages", "volume", "url")
+_HIT_TEXT_FIELDS = ("oa_url", "pdf_url", "journal", "pages", "volume", "issue", "url")
 
 
 def _lookup_author(hit: dict[str, Any]) -> str:
@@ -569,14 +613,17 @@ def _lookup_author(hit: dict[str, Any]) -> str:
     authors = hit.get("authors")
     if isinstance(authors, list):
         for author in authors:
-            if isinstance(author, str) and author.strip():
-                names.append(author.strip())
-    elif isinstance(authors, str) and authors.strip():
-        names.append(authors.strip())
+            cleaned = _clean_author_name(author)
+            if cleaned:
+                names.append(cleaned)
+    elif isinstance(authors, str):
+        cleaned = _clean_author_name(authors)
+        if cleaned:
+            names.append(cleaned)
     if not names:
-        single = hit.get("author")
-        if isinstance(single, str) and single.strip():
-            names.append(single.strip())
+        cleaned = _clean_author_name(hit.get("author"))
+        if cleaned:
+            names.append(cleaned)
     return " and ".join(names)
 
 

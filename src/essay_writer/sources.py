@@ -62,7 +62,17 @@ LOOKUP_KEPT = (
     "accessed",
 )
 ABSTRACT_KEPT = ("author", "year", "title", "doi")
-PDF_LOOKUP_FIELDS = ABSTRACT_KEPT
+PDF_LOOKUP_FIELDS = (
+    "author",
+    "year",
+    "title",
+    "doi",
+    "journal",
+    "volume",
+    "issue",
+    "pages",
+    "url",
+)
 ABSTRACT_FIELDS = (
     "author",
     "year",
@@ -73,6 +83,7 @@ ABSTRACT_FIELDS = (
     "journal",
     "pages",
     "volume",
+    "issue",
     "url",
 )
 

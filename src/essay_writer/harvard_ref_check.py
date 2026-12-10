@@ -30,6 +30,8 @@ _URL = re.compile(r"https?://[^\s]+", re.IGNORECASE)
 _ACCESSED = re.compile(r"\(Accessed:\s*([^)]*)\)", re.IGNORECASE)
 _ARTICLE_IN_PAGES = re.compile(r"\bpp?\.\s*([A-Za-z]\d{2,8}|\d{5,8})\b", re.IGNORECASE)
 _DOI_PREFIX = re.compile(r"^(?:https?://(?:dx\.)?doi\.org/|doi\.org/|doi:\s*)", re.IGNORECASE)
+_AUTHOR_SPLIT = re.compile(r"\s+(?:and|&)\s+", re.IGNORECASE)
+_INITIAL_GAP = re.compile(r"(?<=\b[^\W\d_]\.)\s+(?=[^\W\d_]\.)")
 
 
 def claim_reference_pass(seat: str = "writer") -> dict[str, object]:
@@ -188,7 +190,7 @@ def compliance_misses(
             if paragraph is None:
                 author = _text(source.get("author"))
                 year = _text(source.get("year"))
-                family = surname(author)
+                family = _lead_surname(author)
                 label = (
                     family or _text(source.get("title")) or _text(source.get("id")) or "this source"
                 )
@@ -348,7 +350,7 @@ def _match_paragraph(paragraphs: list[Any], source: dict[str, object]):
         )
         if hit is not None:
             return hit
-    family = surname(_text(source.get("author")))
+    family = _lead_surname(_text(source.get("author")))
     year = _text(source.get("year"))
     if family and year:
         # One line with this family name and year is that source. Two lines
@@ -394,6 +396,43 @@ def _norm_name(value: str) -> str:
     from essay_writer.textutil import fold_name
 
     return re.sub(r"\s+", " ", fold_name(value)).strip().casefold()
+
+
+def _norm_author_text(value: str) -> str:
+    return _INITIAL_GAP.sub("", _norm_name(value))
+
+
+def _lead_surname(author: str) -> str:
+    """Lead author's surname. Keeps single-author and 'Surname, Initials' behavior."""
+    if not author:
+        return ""
+    if "," in author:
+        return surname(author)
+    first = _AUTHOR_SPLIT.split(author.strip(), maxsplit=1)[0].strip()
+    return surname(first)
+
+
+def _flat_harvard_author_text(author: str) -> str:
+    """Harvard 'Surname, Initials' form derived from a given-name-first author string."""
+    if not author or "," in author:
+        return ""
+    from essay_writer.textutil import fold_name
+
+    cleaned = fold_name(author).strip()
+    chunks = [chunk.strip() for chunk in _AUTHOR_SPLIT.split(cleaned) if chunk.strip()]
+    if not chunks:
+        return ""
+    parts: list[str] = []
+    for chunk in chunks:
+        words = chunk.split()
+        if len(words) < 2:
+            return ""
+        family = words[-1]
+        initials = _given_initials(" ".join(words[:-1]))
+        if not initials:
+            return ""
+        parts.append(f"{family}, {initials}")
+    return _join_authors(parts)
 
 
 def _given_initials(given: str) -> str:
@@ -462,14 +501,18 @@ def _source_misses(paragraph, source: dict[str, object]) -> list[dict[str, str]]
     misses: list[dict[str, str]] = []
     author = _text(source.get("author"))
     year = _text(source.get("year"))
-    label = surname(author) or "this source"
+    label = _lead_surname(author) or "this source"
     if year:
         label = f"{label} ({year})"
     text = paragraph.text or ""
     listed_author = _structured_author_text(source)
-    accepted_authors = tuple(item for item in (author, listed_author) if item)
+    harvard_author = "" if source.get("organisation") else _flat_harvard_author_text(author)
+    accepted_authors = tuple(
+        dict.fromkeys(item for item in (author, listed_author, harvard_author) if item)
+    )
+    folded_text = _norm_author_text(text)
     if accepted_authors and not any(
-        _norm_name(item) in _norm_name(text) for item in accepted_authors
+        _norm_author_text(item) in folded_text for item in accepted_authors
     ):
         misses.append(
             {
@@ -477,7 +520,7 @@ def _source_misses(paragraph, source: dict[str, object]) -> list[dict[str, str]]
                 "detail": f"Reference for {label} should show {author}, not a surname alone.",
             }
         )
-    entry_surname = surname(author or listed_author)
+    entry_surname = _lead_surname(author or listed_author)
     if year and entry_surname and not author_year_present(text, entry_surname, year):
         misses.append(
             {
