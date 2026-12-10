@@ -84,5 +84,10 @@ def test_eqr_context_window_stays_256000():
     assert "Context window 256000" in text
     assert "500000" not in text
     note = eqr_llm_note()
-    assert "context 256000" in note
+    assert "Apply these reviewer instructions as rules. Follow every line." in note
+    assert item["rules"] in note
+    assert "256000" not in note
     assert "500000" not in note
+    assert "grok-4.7" not in note
+    assert "xhigh" not in note
+    assert "fast off" not in note.casefold()

@@ -424,7 +424,10 @@ def test_post_research_revisit_is_on_the_overlay_and_the_door():
     ):
         assert REVISIT_DOOR not in _door(tool)
         assert "Do not silently rewrite the plan into the draft." not in _door(tool)
-    assert "After annotated bibliography and critical review Confirm" in INSTRUCTIONS
+    assert (
+        "After the annotated bibliography and the critical review are saved, "
+        "revisit the stage 3 plan before the first draft."
+    ) in INSTRUCTIONS
     router = (REPO_DOCS / "docs" / "academic-writing-helpers.md").read_text(encoding="utf-8")
     essay_help = (REPO_DOCS / "docs" / "essay-writing-helpers.md").read_text(encoding="utf-8")
     report_help = (REPO_DOCS / "docs" / "report-writing-helpers.md").read_text(encoding="utf-8")

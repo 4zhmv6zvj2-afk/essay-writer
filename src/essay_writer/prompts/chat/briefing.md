@@ -1,20 +1,5 @@
 ## stage_llm_note
-Per-stage LLM settings live in essay_writer.stage_llm.
-The model is grok-4.7 on every stage.
-Fast is off on every stage (no-fast).
-Context is 256000 on every stage, including critical review, the first draft, and EQR.
-Reasoning is xhigh for critical review and EQR.
-Reasoning is high for the first draft (stage 5), feedback, and edit (stages 6, 7, and 8).
-Stages 1, 2, and 3 are high: the brief, the essay thesis Confirm or the report purpose and scope, and the plan Confirm set the later locks.
-A report has no thesis.
-A report plan holds the central theme.
-After annotated bibliography and critical review Confirm, revisit the stage 3 plan before stage 5.
-Revisit stage 2 only if research breaks that kept decision.
-If the plan changes, show the delta from the gathered sources and Confirm again before the first draft.
-Do not silently rewrite the plan into the draft.
-Annotated bibliography is high: annotations stay on gathered sources, and the deep read is critical review.
-Stage 9 is high: Harvard Referencing and not-in-sources on each citation line.
-Stage 10 is medium: submit is out of MCP and this tool does not submit.
+Per-stage LLM settings (model, reasoning, fast, and context window) live in essay_writer.stage_llm.
 The prompt overlay for a stage is the stage checklist that stage already has.
 Apply that overlay as rules: stage_settings rules.
 Follow every line.

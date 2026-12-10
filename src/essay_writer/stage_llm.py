@@ -326,12 +326,7 @@ def first_draft_note() -> str:
 
 def eqr_llm_note() -> str:
     item = stage_settings("eqr")
-    return (
-        f"Stage LLM for EQR (no-fast, fast off): model {item['model']}, "
-        f"reasoning {item['reasoning']}, context {item['context_window']}. "
-        "Apply these reviewer instructions as rules. Follow every line.\n"
-        f"{item['rules']}"
-    )
+    return f"Apply these reviewer instructions as rules. Follow every line.\n{item['rules']}"
 
 
 def stage_tool_description() -> str:
