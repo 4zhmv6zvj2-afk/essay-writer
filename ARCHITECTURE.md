@@ -59,6 +59,7 @@ Every product module under `src/essay_writer/` is named here.
 `__init__.py` is the package marker and `__main__.py` is the `python -m` entry.
 They are not product modules. `specialists/` is a package of helpers, already named in Layout.
 
+- `antigravity_plugin.py`
 - `assignment_gate.py`
 - `assignment_handoff.py`
 - `brief_checks.py`

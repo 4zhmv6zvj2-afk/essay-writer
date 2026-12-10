@@ -263,6 +263,8 @@ _FIRST_RUN_FLAGS = frozenset(
     {
         "--install-upload",
         "--attach-mcp",
+        "--attach-antigravity",
+        "--plugin-dir",
         "--copy-to-mac",
         "--remember-mac-dir",
         "--upload",
@@ -373,6 +375,7 @@ def main(argv: list[str] | None = None) -> None:
             "--read-photo PATH | --install-upload ZIP [--upload-sha256 SHA256] [--no-reviewer] "
             "[--install-grok] [--grok-sha256 SHA256] | "
             "--attach-mcp [--no-reviewer] [--install-grok] [--grok-sha256 SHA256] | "
+            "--attach-antigravity [--plugin-dir FOLDER] [--no-reviewer] | "
             "--copy-to-mac PATH | --remember-mac-dir FOLDER]"
         )
     build_server().run(transport="stdio")
