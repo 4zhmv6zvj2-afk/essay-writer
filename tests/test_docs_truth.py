@@ -386,3 +386,27 @@ def test_architecture_docs_keep_gather_floor_download_filter_and_next_step() -> 
     assert "papers_to_download.py" in arch
     assert "saved plan" in lowered
     assert "do not fit the" in lowered
+
+
+def test_antigravity_docs_describe_on_demand_skill_and_ux_rules() -> None:
+    """Antigravity docs describe skills/essay-writer/SKILL.md, legacy cleanup, and UX speed rules."""
+    setup_doc = _read("docs/antigravity-setup.md")
+    security_doc = _read("SECURITY.md")
+    arch_doc = _read("ARCHITECTURE.md")
+
+    for name, content in (
+        ("docs/antigravity-setup.md", setup_doc),
+        ("SECURITY.md", security_doc),
+        ("ARCHITECTURE.md", arch_doc),
+    ):
+        assert "skills/essay-writer/SKILL.md" in content, name
+        assert "and `rules/AGENTS.md`" not in content, name
+        assert "on demand" in content.casefold(), name
+        assert "rules/AGENTS.md" in content, name
+
+    for name, content in (
+        ("docs/antigravity-setup.md", setup_doc),
+        ("ARCHITECTURE.md", arch_doc),
+    ):
+        assert "(Recommended)" in content, name
+        assert "flash" in content.casefold(), name
