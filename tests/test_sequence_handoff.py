@@ -8,6 +8,7 @@ import json
 import zipfile
 from pathlib import Path
 
+from essay_writer import __version__
 from essay_writer.antigravity_plugin import render_plugin_rules
 from essay_writer.confirm import NO_MATCHING_DRAFT
 from essay_writer.known_paths import repo_root
@@ -99,7 +100,7 @@ def _build_handoff_zip(
             "module": "MOD1004AA",
             "sequence": 1,
             "exported_at": "2026-12-10T00:00:00+00:00",
-            "package_version": "0.10.0",
+            "package_version": __version__,
             "stage": "5",
             "files": file_records,
         }
