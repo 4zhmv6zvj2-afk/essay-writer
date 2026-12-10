@@ -54,14 +54,14 @@ from essay_writer.stage_llm import (
     stage_settings,
     stage_title,
 )
-from essay_writer.stage_notes import _note_look, render_tracking
+from essay_writer.stage_notes import note_look as read_note_look
+from essay_writer.stage_notes import render_tracking
 from essay_writer.stage_state import (
     TOOL,
     Pointer,
     StageResult,
     _commit_pointer,
     _grant_room,
-    _note_path,
     _payload,
     _revisit_window,
     _room_after_card_save,
@@ -70,6 +70,7 @@ from essay_writer.stage_state import (
     _saved_after_confirm,
     _waiting_digest,
     load_pointer,
+    note_path,
 )
 
 
@@ -687,7 +688,7 @@ def _stage_body_fields(
     fingerprint: dict[str, object] = {"stage": stage}
     if inherited_keep:
         fingerprint["inherited_keep"] = True
-    note = _note_path(essay_id, stage)
+    note = note_path(essay_id, stage)
     body: dict[str, Any] = {
         "ok": True,
         "essay_id": essay_id,
@@ -1168,7 +1169,7 @@ def _draft_reply(context: StageContext) -> dict[str, Any]:
         if (
             waiting_same is not None
             and waiting_same == payload_digest(payload)
-            and _note_path(essay_id, stage).is_file()
+            and note_path(essay_id, stage).is_file()
         ):
             replay = _replay_confirm_card(essay_id, stage, genre, pointer, waiting_same)
             if replay is not None:
@@ -2674,7 +2675,7 @@ def _superseded_card(
         return card != waiting
     payload = record.get("payload")
     look = payload.get("look") if isinstance(payload, dict) else None
-    note_look = _note_look(essay_id, stage)
+    note_look = read_note_look(essay_id, stage)
     if isinstance(note_look, str) and isinstance(look, str) and look != note_look:
         return True
     latest = latest_draft(essay_id, TOOL, stage=stage)
@@ -2720,7 +2721,7 @@ def _stale_confirm_body(
         if not isinstance(payload, dict):
             return True
         return payload.get("look") != look_text
-    note_look = _note_look(essay_id, stage)
+    note_look = read_note_look(essay_id, stage)
     if isinstance(note_look, str) and note_look != look_text:
         return True
     latest = latest_draft(essay_id, TOOL, stage=stage)

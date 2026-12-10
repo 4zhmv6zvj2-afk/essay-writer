@@ -19,3 +19,11 @@ _Avoid_: Prompt, spec, instructions
 **Opened Source**:
 A gathered local PDF whose actual page text, printed page numbers, author line, and publication year have been read to verify citations.
 _Avoid_: Downloaded file, raw attachment, PDF document
+
+**Canonical Source**:
+A single distinct scholarly work identified by its stored identifier, canonical DOI, or normalized title, year, and author rather than list position or title alone.
+_Avoid_: Paper record, citation row, source entry
+
+**Gather Floor**:
+The minimum number of distinct canonical sources required before writing, taken from the brief's stated count or eight works per 1,000 words when silent.
+_Avoid_: Source quota, target count, search threshold

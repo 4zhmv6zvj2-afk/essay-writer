@@ -32,16 +32,6 @@ from essay_writer.confirm import (
 from essay_writer.downloads import BUCKET_LABELS, run_downloads
 from essay_writer.durable import replace_text
 from essay_writer.known_paths import guard_write_door
-from essay_writer.lookup_fields import (
-    _KEPT_ON_ABSTRACT,
-    _doi_key,
-)
-from essay_writer.lookup_fields import (
-    abstract_lookup_fields as abstract_lookup_fields,
-)
-from essay_writer.lookup_fields import (
-    same_lookup_value as same_lookup_value,
-)
 from essay_writer.paths import module_code, sequence_write_error, uploads_dir, work_dir
 from essay_writer.resolvers import (
     openalex_api_key,
@@ -50,7 +40,14 @@ from essay_writer.resolvers import (
     unpaywall_email,
 )
 from essay_writer.setup import read_setup_secret
-from essay_writer.sources import LOOKUP, PDF_LOOKUP_FIELDS, field_is_known, field_value
+from essay_writer.sources import (
+    ABSTRACT_FIELDS,
+    LOOKUP,
+    PDF_LOOKUP_FIELDS,
+    canonical_doi,
+    field_is_known,
+    field_value,
+)
 from essay_writer.student_voice import say
 
 TOOL = "essay_search"
@@ -589,7 +586,7 @@ def _pdf_dois(downloads: object) -> set[str]:
     found: set[str] = set()
     for paper in downloads.get("papers") or []:
         if isinstance(paper, dict):
-            key = _doi_key(paper.get("doi"))
+            key = canonical_doi(paper.get("doi"))
             if key:
                 found.add(key)
     return found
@@ -645,7 +642,7 @@ def _provided_details(hit: dict[str, Any]) -> dict[str, str]:
     title = hit.get("title")
     if isinstance(title, str) and title.strip():
         details["title"] = title.strip()
-    doi = _doi_key(hit.get("doi"))
+    doi = canonical_doi(hit.get("doi"))
     if doi:
         details["doi"] = doi
     for key in _HIT_TEXT_FIELDS:
@@ -721,7 +718,7 @@ def _save_lookup_abstracts(
     bundles: list[dict[str, Any]] = []
     by_doi: dict[str, dict[str, Any]] = {}
     for index, hit in enumerate(hits, start=1):
-        doi_key = _doi_key(hit.get("doi"))
+        doi_key = canonical_doi(hit.get("doi"))
         if doi_key and doi_key in pdf_dois:
             continue
         abstract = hit.get("abstract")
@@ -765,7 +762,7 @@ def _save_lookup_abstracts(
         replace_text(folder / name, _abstract_text(abstract, kept_details))
         row: dict[str, Any] = {"locator": f"uploads/{module}/{name}"}
         provenance: dict[str, str] = {}
-        for field in _KEPT_ON_ABSTRACT:
+        for field in ABSTRACT_FIELDS:
             value = field_value(kept_details, field)
             if field_is_known(kept_details, field):
                 row[field] = value
@@ -846,7 +843,7 @@ def _lookup_index(card: dict[str, Any]) -> dict[str, dict[str, str]]:
 def _paper_lookup_keys(paper: dict[str, Any]) -> list[str]:
     """DOI, then URL, then locator, then title with author. A bare title is not a key."""
     keys: list[str] = []
-    doi = _doi_key(paper.get("doi"))
+    doi = canonical_doi(paper.get("doi"))
     if doi:
         keys.append("doi:" + doi)
     url = paper.get("url")
@@ -1441,7 +1438,8 @@ def essay_dig(
     blocked = guard_write_door(work_dir(essay_id))
     if blocked:
         return blocked
-    from essay_writer.min_sources import ASK_QUESTION, confirmed_question
+    from essay_writer.assignment_gate import confirmed_question
+    from essay_writer.min_sources import ASK_QUESTION
 
     question = confirmed_question(essay_id)
     caller = query.strip() if isinstance(query, str) else ""

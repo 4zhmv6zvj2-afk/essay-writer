@@ -241,9 +241,9 @@ def _stage5_shown_line(essay_id: str, line: str) -> tuple[str, int | None]:
         first_draft_below_minimum,
         first_draft_unreadable,
     )
-    from essay_writer.stage_notes import _note_look
+    from essay_writer.stage_notes import note_look
 
-    saved = _note_look(essay_id, "5")
+    saved = note_look(essay_id, "5")
     if not isinstance(saved, str) or not saved.strip():
         return line, None
     broken = first_draft_unreadable(saved)

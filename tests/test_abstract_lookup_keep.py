@@ -482,12 +482,11 @@ def test_public_wording_on_the_added_save_text():
 
     The scan uses opaque ids. A match reports the id, not the hashed phrase.
     """
+    from essay_writer.saved_sources import abstract_lookup_fields, same_lookup_value
     from essay_writer.search import (
         _abstract_text,
         _printed_name_year,
         _save_lookup_abstracts,
-        abstract_lookup_fields,
-        same_lookup_value,
     )
 
     parts = [

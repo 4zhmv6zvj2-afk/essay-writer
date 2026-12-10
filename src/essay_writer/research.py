@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
-from essay_writer.clarify import parse_clarify
+from essay_writer import assignment_gate as essay_assignment_gate
+from essay_writer.assignment_gate import ask_content_words, ask_word_in_text
 from essay_writer.confirm import (
     NO_MATCHING_DRAFT,
     PREVIEW,
@@ -18,12 +20,12 @@ from essay_writer.confirm import (
 )
 from essay_writer.files import material_locators
 from essay_writer.fingerprint import digest, file_sha256
-from essay_writer.gathered_set import collapse_same_work, gathered_set_issues
 from essay_writer.known_paths import guard_write_door
 from essay_writer.not_in_sources import check_claims, gather_sources, load_text_for
 from essay_writer.paths import local_pack_names, sequence_write_error, work_dir, workspace_root
 from essay_writer.reference_line import annotation_notes, review_markdowns
 from essay_writer.resolvers import enrich_sources, field_provenance, find_opposing_point
+from essay_writer.sources import canonical_doi
 from essay_writer.specialists.researcher import ship_4a, ship_4b
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import say
@@ -31,6 +33,181 @@ from essay_writer.student_voice import say
 SUMMARY = "essay_research_summary"
 FULL = "essay_research_full"
 GAP_FIELDS = ("pages", "doi", "accessed")
+CLARIFY_KEYS = ("objective", "background", "issues", "guidance")
+GATHERED_SET_CODE = "gathered-set"
+_SPACE = re.compile(r"\s+")
+
+
+def parse_clarify(value: object) -> tuple[dict[str, object] | None, list[str]]:
+    if not isinstance(value, dict):
+        return None, [
+            "clarify_context is required. Give objective, background, issues, and "
+            'guidance. Each one is a non-empty answer or {"leave_open": true}. '
+            "leave_open is the human's choice and is not filled in by the tool."
+        ]
+    unknown = sorted(set(value) - set(CLARIFY_KEYS))
+    errors: list[str] = []
+    if unknown:
+        errors.append("unknown clarify_context keys: " + ", ".join(unknown))
+    parsed: dict[str, object] = {}
+    for key in CLARIFY_KEYS:
+        if key not in value:
+            errors.append(
+                f"{key} is missing. leave_open is not assumed; a person must answer "
+                f'or set {key} to {{"leave_open": true}}.'
+            )
+            continue
+        item = value[key]
+        if isinstance(item, str) and item.strip():
+            parsed[key] = {"answer": item.strip()}
+            continue
+        if (
+            isinstance(item, dict)
+            and set(item) == {"leave_open"}
+            and item.get("leave_open") is True
+        ):
+            parsed[key] = {"leave_open": True}
+            continue
+        if (
+            isinstance(item, dict)
+            and set(item) == {"answer"}
+            and isinstance(item.get("answer"), str)
+            and item["answer"].strip()
+        ):
+            parsed[key] = {"answer": item["answer"].strip()}
+            continue
+        errors.append(
+            f'{key} needs a non-empty answer or {{"leave_open": true}}. '
+            "A false or blank leave_open is not an answer."
+        )
+    if errors:
+        return None, errors
+    return parsed, []
+
+
+def _flat_text(text: str) -> str:
+    return _SPACE.sub(" ", text.casefold()).strip()
+
+
+def collapse_same_work(
+    sources: list[dict[str, Any]],
+    texts: dict[str, str],
+) -> tuple[list[dict[str, Any]], set[str]]:
+    """Keep the first file when a later file is the same work."""
+    kept: list[dict[str, Any]] = []
+    seen_text: set[str] = set()
+    seen_doi: set[str] = set()
+    dropped: set[str] = set()
+    for source in sources:
+        locator = source.get("locator")
+        raw_text = texts.get(locator, "") if isinstance(locator, str) else ""
+        text_key = _flat_text(raw_text)
+        doi = canonical_doi(source.get("doi"))
+        if (text_key and text_key in seen_text) or (doi and doi in seen_doi):
+            ident = source.get("id")
+            if isinstance(ident, str) and ident.strip():
+                dropped.add(ident.strip())
+            continue
+        if text_key:
+            seen_text.add(text_key)
+        if doi:
+            seen_doi.add(doi)
+        kept.append(source)
+    return kept, dropped
+
+
+def _entry_names(record: dict[str, Any]) -> list[str]:
+    """Entry names only. A report's named sections are headings, not entries."""
+    if record.get("named_parts_source") == "report":
+        return []
+    names: list[str] = []
+    for name in record.get("named_entries") or []:
+        if isinstance(name, str) and name.strip():
+            names.append(name.strip())
+    return names
+
+
+def _annotation_issues(notes: dict[str, str]) -> list[dict[str, str]]:
+    seen: dict[str, str] = {}
+    issues: list[dict[str, str]] = []
+    for source_id, note in notes.items():
+        if not isinstance(note, str):
+            continue
+        key = _flat_text(note)
+        if not key:
+            continue
+        prior = seen.get(key)
+        if prior is None:
+            seen[key] = source_id
+            continue
+        issues.append(
+            {
+                "code": GATHERED_SET_CODE,
+                "reason": (
+                    f"{prior} and {source_id} use the same annotation paragraph. "
+                    "Each kept source needs its own."
+                ),
+            }
+        )
+    return issues
+
+
+def _tie_issues(
+    essay_id: str,
+    sources: list[dict[str, Any]],
+    texts: dict[str, str],
+) -> list[dict[str, str]]:
+    record = essay_assignment_gate.read_assignment(essay_id)
+    if record.get("active") is not True:
+        return []
+    names = _entry_names(record)
+    question = record.get("question")
+    ask = question.strip() if isinstance(question, str) and question.strip() else ""
+    if names:
+        target = "entry"
+    elif ask and ask_content_words(ask):
+        target = "ask"
+    else:
+        return []
+    issues: list[dict[str, str]] = []
+    for source in sources:
+        locator = source.get("locator")
+        text = texts.get(locator, "") if isinstance(locator, str) else ""
+        label = str(source.get("id") or "source")
+        if target == "entry":
+            match = next((name for name in names if _flat_text(name) in _flat_text(text)), None)
+            if match is None:
+                issues.append(
+                    {
+                        "code": GATHERED_SET_CODE,
+                        "reason": f"{label} is not tied to an entry this assignment names.",
+                    }
+                )
+                continue
+            source["tied_to"] = match
+            continue
+        if not ask_word_in_text(text, ask):
+            issues.append(
+                {
+                    "code": GATHERED_SET_CODE,
+                    "reason": f"{label} is not tied to the assignment ask.",
+                }
+            )
+            continue
+        source["tied_to"] = ask
+    return issues
+
+
+def gathered_set_issues(
+    essay_id: str,
+    sources: list[dict[str, Any]],
+    texts: dict[str, str],
+    notes: dict[str, str],
+) -> list[dict[str, str]]:
+    """Refuse a shared annotation paragraph or a source with nothing to tie to."""
+    issues = _annotation_issues(notes)
+    issues.extend(_tie_issues(essay_id, sources, texts))
+    return issues
 
 
 def _gaps_for_sources(sources: list[dict[str, Any]]) -> list[str]:

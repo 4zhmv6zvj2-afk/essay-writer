@@ -1006,12 +1006,18 @@ def test_first_draft_word_count_is_exact_for_markers_without_editing(workspace: 
 def test_leftover_helpers_and_duplicate_citation_patterns_removed() -> None:
     import inspect
 
-    from essay_writer import assignment_gate, citation_limits, draft_record, sources_cited, textutil
+    from essay_writer import (
+        assignment_gate,
+        citation_limits,
+        draft_record,
+        papers_to_download,
+        textutil,
+    )
 
     for name in ("_CITATIONS_COUNT", "_CITATIONS_EXCLUDE", "_exclude_citations_from_text"):
         assert not hasattr(assignment_gate, name), name
     for name in ("_attach", "_shared_short_form", "_plan", "_SENTENCE", "fit_essay_cites"):
-        assert not hasattr(sources_cited, name), name
+        assert not hasattr(papers_to_download, name), name
     for name in ("_subject_hole", "_PREP_BEFORE_NAME", "strip_withheld", "strip_token"):
         assert not hasattr(citation_limits, name), name
     assert not hasattr(textutil, "brief_file_word_rules")

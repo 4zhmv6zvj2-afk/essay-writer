@@ -154,11 +154,14 @@ def _replay_commit(root) -> None:
         _apply_commit(root, record)
 
 
-def _note_path(essay_id: str, stage: str):
+def note_path(essay_id: str, stage: str):
     name = tracking_file(stage)
     if name is None:
         raise KeyError(stage)
     return work_dir(essay_id) / name
+
+
+_note_path = note_path
 
 
 class Pointer(TypedDict, total=False):

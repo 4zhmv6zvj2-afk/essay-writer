@@ -14,19 +14,164 @@ Nothing here fetches a file or invents a work, a question, or a plan.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
-from essay_writer.source_ids import stable_source_id
+from essay_writer.sources import stable_source_id
+from essay_writer.textutil import fold_name
 
 # The earlier step the student completes before any download is chosen.
 QUESTION_STEP = "question-confirm"
 PLAN_STEP = "plan"
 
+_STOP = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "for",
+        "from",
+        "how",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "of",
+        "on",
+        "or",
+        "that",
+        "the",
+        "their",
+        "this",
+        "to",
+        "was",
+        "were",
+        "what",
+        "when",
+        "which",
+        "who",
+        "with",
+    }
+)
+
+
+def essay_cite_bounds(essay_id: str) -> dict[str, Any]:
+    """Minimum and maximum distinct works for the essay, not the saved sources.
+
+    A stated count is the minimum. When it is above the rate cap, it is also
+    the maximum. The rate is not added to the stated number.
+    """
+    from essay_writer.min_sources import assignment_floor, cap_for_words
+
+    floor = assignment_floor(essay_id)
+    raw_floor = floor.get("floor")
+    minimum = raw_floor if isinstance(raw_floor, int) and not isinstance(raw_floor, bool) else 0
+    words = floor.get("words")
+    counted = words if isinstance(words, int) and not isinstance(words, bool) else None
+    maximum = cap_for_words(counted)
+    if maximum is not None and minimum > maximum:
+        maximum = minimum
+    return {
+        "minimum": minimum,
+        "maximum": maximum,
+        "words": counted,
+        "from": floor.get("floor_from") or "",
+    }
+
+
+def _stem(word: str) -> str:
+    if len(word) > 4 and word.endswith("ies"):
+        return word[:-3] + "y"
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
+
 
 def _stems(text: str) -> set[str]:
-    from essay_writer.sources_cited import _words
+    found: set[str] = set()
+    for word in re.findall(r"[a-z0-9]+", text.casefold()):
+        if len(word) < 4 or word in _STOP:
+            continue
+        found.add(_stem(word))
+    return found
 
-    return _words(text)
+
+def work_is_relevant(work: dict[str, Any], question: str, plan: str) -> bool:
+    """True when the title bears on both the question and the plan.
+
+    Being on the saved sources is not relevance.
+    """
+    title = work.get("title")
+    if not isinstance(title, str) or not title.strip():
+        return False
+    if not question.strip() or not plan.strip():
+        return False
+    title_words = _stems(title)
+    if not title_words:
+        return False
+    return bool(title_words & _stems(question)) and bool(title_words & _stems(plan))
+
+
+def _inner(source: dict[str, Any]) -> str:
+    stored = source.get("in_text")
+    if not isinstance(stored, str):
+        return ""
+    text = stored.strip()
+    if text.startswith("(") and text.endswith(")"):
+        return text[1:-1].strip()
+    return text
+
+
+def _id_match(token: str, source: dict[str, Any]) -> bool:
+    ident = source.get("id")
+    if not isinstance(ident, str) or not ident.strip():
+        return False
+    return fold_name(token).casefold() == fold_name(ident).casefold()
+
+
+def _short_match(token: str, source: dict[str, Any]) -> bool:
+    inner = _inner(source)
+    return bool(inner and fold_name(inner).casefold() == fold_name(token).casefold())
+
+
+def works_for_token(token: str, sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Works named by this token.
+
+    A source id names that work. A short form names a work only when one
+    stored work uses it. A shared short form does not choose one work.
+    """
+    by_id = [source for source in sources if _id_match(token, source)]
+    if by_id:
+        return by_id[:1] if len(by_id) == 1 else []
+    short = [source for source in sources if _short_match(token, source)]
+    if len(short) == 1:
+        return short
+    return []
+
+
+def cited_source_ids(text: str, sources: list[dict[str, Any]]) -> list[str]:
+    """Distinct source ids the essay text cites via source markers."""
+    from essay_writer.cite_open import source_by_short_id
+    from essay_writer.writer_markers import marker_ids
+
+    found: list[str] = []
+    seen: set[str] = set()
+    for short_id in marker_ids(text):
+        hit = source_by_short_id(short_id, sources)
+        if hit is None:
+            continue
+        ident = hit.get("id") or hit.get("source_id")
+        if not isinstance(ident, str) or not ident.strip() or ident in seen:
+            continue
+        seen.add(ident)
+        found.append(ident)
+    return found
 
 
 def _title(work: dict[str, Any]) -> str:
@@ -74,26 +219,16 @@ def _work_id(work: dict[str, Any]) -> str:
 
 
 def _question_text(essay_id: str) -> str:
-    from essay_writer.min_sources import confirmed_question
+    from essay_writer.assignment_gate import confirmed_question
 
     return confirmed_question(essay_id)
 
 
 def _plan_text(essay_id: str) -> str:
     """The saved stage 3 plan. A draft note is not a saved plan."""
-    from essay_writer.stage_state import _note_path
+    from essay_writer.stage_notes import note_look
 
-    try:
-        path = _note_path(essay_id, "3")
-    except KeyError:
-        return ""
-    if not path.is_file():
-        return ""
-    text = path.read_text(encoding="utf-8")
-    marker = "## Final look\n\n"
-    if "Status: final" not in text or marker not in text:
-        return ""
-    return text.rsplit(marker, 1)[1].removesuffix("\n").strip()
+    return (note_look(essay_id, "3", final_only=True) or "").strip()
 
 
 def _argument_overlap(work: dict[str, Any], question: str, plan: str) -> int:
@@ -162,8 +297,6 @@ def choose_downloads(essay_id: str, works: list[dict[str, Any]]) -> dict[str, An
     and the shortlist is empty. The full list stays on ``full``. The works
     are not trimmed to fill a floor, and a work is not invented to fill one.
     """
-    from essay_writer.sources_cited import essay_cite_bounds
-
     rows = [item for item in works if isinstance(item, dict)]
     bounds = essay_cite_bounds(essay_id)
     minimum = int(bounds.get("minimum") or 0)

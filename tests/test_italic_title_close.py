@@ -26,7 +26,15 @@ from essay_writer.essay_draft import ship_4b
 from essay_writer.harvard_ref_check import compliance_misses
 from essay_writer.late_chain import write_stage10
 from essay_writer.min_sources import rate_for_words
-from essay_writer.papers_to_download import PLAN_STEP, QUESTION_STEP, choose_downloads, missing_step
+from essay_writer.papers_to_download import (
+    PLAN_STEP,
+    QUESTION_STEP,
+    choose_downloads,
+    cited_source_ids,
+    essay_cite_bounds,
+    missing_step,
+    work_is_relevant,
+)
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.review import essay_review
 from essay_writer.saved_sources import (
@@ -36,7 +44,6 @@ from essay_writer.saved_sources import (
     reference_entries_for_token,
     short_in_text,
 )
-from essay_writer.sources_cited import cited_source_ids, essay_cite_bounds, work_is_relevant
 from essay_writer.specialists.reviewer import REVIEW_PROMPT
 from essay_writer.stage_command import opened_word_gate as build_opened_word_gate
 from essay_writer.stage_command import stage_launch

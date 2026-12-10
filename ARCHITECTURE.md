@@ -19,8 +19,8 @@ Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. 
   - `safe_url.py` — outbound network opener enforcing public http(s) addresses, redirect re-validation, and per-caller byte caps.
   - `stage_list.py` — stage definitions (prompts assembled in `stage_llm.py`).
   - `validate.py`, `gates.py`, `not_in_sources.py` — draft validation, citation integrity gates, and `not-in-sources` enforcement.
-  - `saved_sources.py` — saved sources written for a sequence when stage 4b completes (retaining short IDs and structured authors).
-  - `sources.py`, `source_ids.py`, `min_sources.py`, `sources_cited.py`, `papers_to_download.py` — canonical source identity (`SourceRecord`, `mint_source_id`, `same_source`), stored file IDs, gather floors, cited-work counts, and download-set filtering against the saved plan.
+  - `saved_sources.py` — saved sources written for a sequence when stage 4b completes (retaining short IDs, stored file IDs, lookup metadata, and structured authors).
+  - `sources.py`, `min_sources.py`, `papers_to_download.py` — canonical source identity (`SourceRecord`, `mint_source_id`, `same_source`), gather floors, cited-work counts, and download-set filtering against the saved plan.
   - `word.py`, `word_references.py` — Word `.docx` generation, formatting, title limits (shared with `projects.py`), atomic `.docx.tmp` replacement, and Harvard reference lines.
   - `specialists/` — writer, reviewer, researcher, and front-office helpers.
 - `tests/` — behaviour tests and synthetic fixtures.
@@ -43,7 +43,6 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `chat_rules.py`
 - `citation_limits.py`
 - `cite_open.py`
-- `clarify.py`
 - `confirm.py`
 - `copy.py`
 - `databases.py`
@@ -66,7 +65,6 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `follow_up.py`
 - `free_copies.py`
 - `gates.py`
-- `gathered_set.py`
 - `harvard.py`
 - `harvard_ref_check.py`
 - `health.py`
@@ -75,7 +73,6 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `intake.py`
 - `known_paths.py`
 - `late_chain.py`
-- `lookup_fields.py`
 - `mac_keys_dialog.py`
 - `mark_scheme_fit.py`
 - `min_sources.py`
@@ -113,10 +110,7 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `setup.py`
 - `shells.py`
 - `shorter_citations.py`
-- `source_ids.py`
-- `source_match.py`
 - `sources.py`
-- `sources_cited.py`
 - `stage7.py`
 - `stage_command.py`
 - `stage_context.py`
@@ -146,7 +140,7 @@ They are not product modules. `specialists/` is a package of helpers, already na
 
 `sources.py` is the single source of truth for a stored work and imports nothing from the rest of the package. `SourceRecord` models each work, `mint_source_id` keeps an existing ID (or valid supplied ID) before minting a new one, and `same_source` matches by ID, locator, canonical DOI, or normalized title/year/author (never title alone, and distinct DOIs stay separate).
 
-`source_ids.py` reads already-stored file IDs without minting duplicates. `min_sources.py` enforces the gather floor: a stated source count is that floor, while a silent brief uses eight works per 1,000 words, rounded up, counting distinct works using `sources.py` identity. `papers_to_download.py` selects the download set that fits the saved plan after works that do not fit the assignment question are dropped. Saved sources, Harvard checks, and gather logic all call these helpers; opened PDFs still run a separate filename-token check that does not define identity.
+`saved_sources.py` reads already-stored file IDs and lookup metadata without minting duplicates. `min_sources.py` enforces the gather floor: a stated source count is that floor, while a silent brief uses eight works per 1,000 words, rounded up, counting distinct works using `sources.py` identity. `papers_to_download.py` computes cited-work bounds and selects the download set that fits the saved plan after works that do not fit the assignment question are dropped. Saved sources, Harvard checks, and gather logic all call these helpers; opened PDFs still run a separate filename-token check that does not define identity.
 
 ## Entry points and lockfiles
 

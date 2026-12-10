@@ -373,7 +373,7 @@ def _entries(
 def bibliography_sources(essay_id: str) -> list[dict[str, Any]]:
     """Gathered sources already stored for this sequence. Nothing is invented."""
     from essay_writer.downloads import _load_state
-    from essay_writer.lookup_fields import abstract_lookup_fields
+    from essay_writer.saved_sources import abstract_lookup_fields
 
     found: list[dict[str, Any]] = []
     research = load_state(essay_id).get("research") or {}

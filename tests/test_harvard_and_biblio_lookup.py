@@ -18,9 +18,9 @@ from helpers import (
 from essay_writer.brief_contract import remember_registration
 from essay_writer.harvard_ref_check import compliance_misses
 from essay_writer.late_chain import write_stage10
-from essay_writer.lookup_fields import abstract_lookup_fields, same_lookup_value
 from essay_writer.not_in_sources import gather_source
 from essay_writer.paths import essay_dir, module_code, work_dir
+from essay_writer.saved_sources import abstract_lookup_fields, same_lookup_value
 from essay_writer.search import essay_dig, openalex_search
 from essay_writer.state import load_state, save_state
 from essay_writer.word import word_manifest, write_docx

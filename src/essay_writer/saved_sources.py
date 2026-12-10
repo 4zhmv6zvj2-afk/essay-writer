@@ -27,16 +27,24 @@ from essay_writer.durable import replace_text
 from essay_writer.paths import work_dir, workspace_root
 from essay_writer.records import read_json, write_json
 from essay_writer.sources import (
+    ABSTRACT_FIELDS as KEPT_ON_ABSTRACT,
+)
+from essay_writer.sources import (
     _issued_count,
     assign_short_ids,
+    canonical_doi,
     identifier_keys,
     part_names,
     same_source,
     short_form,
+    stable_source_id,
     stored_authors,
     stored_for_part,
     structured_authors,
     token_matches,
+)
+from essay_writer.sources import (
+    text as _source_text,
 )
 from essay_writer.textutil import PAREN, fold_name
 
@@ -1236,3 +1244,107 @@ def writer_sources_lines(essay_id: str) -> list[str]:
 def writer_sources_text(essay_id: str) -> str:
     """Multiline saved-sources block for the writing model, or empty when none exist."""
     return "\n".join(writer_sources_lines(essay_id))
+
+
+def saved_source_id(essay_id: str, locator: str) -> str:
+    """The id already stored for this file, or empty when this is the first sight."""
+    raw = _source_text(locator).replace("\\", "/")
+    if not _source_text(essay_id) or not raw:
+        return ""
+    root = work_dir(essay_id)
+    listed = read_json(root / "sources.json")
+    if isinstance(listed, dict):
+        for entry in listed.get("entries") or []:
+            if not isinstance(entry, dict):
+                continue
+            if _source_text(entry.get("locator")).replace("\\", "/") != raw:
+                continue
+            ident = _source_text(entry.get("source_id"))
+            if ident:
+                return ident
+    folder = root / "output" / "source-records"
+    if not folder.is_dir():
+        return ""
+    for path in sorted(folder.glob("*.record.json")):
+        data = read_json(path)
+        if not isinstance(data, dict):
+            continue
+        if _source_text(data.get("locator")).replace("\\", "/") != raw:
+            continue
+        ident = _source_text(data.get("source_id"))
+        if ident:
+            return ident
+    return ""
+
+
+def source_ids_for(records: list[dict[str, Any]]) -> list[str]:
+    """One stable id per record, in the same order as ``records``.
+
+    Reordering the records does not change the id of a paper. Two papers
+    that are not the same work do not receive one id. The same work keeps
+    one id, including when it is listed twice.
+    """
+    return [stable_source_id(record) for record in records]
+
+
+def _norm_lookup_text(value: str) -> str:
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def same_lookup_value(field: str, claimed: str, stored: str) -> bool:
+    """True when the claimed value is the one the look-up already stored."""
+    if field == "doi":
+        norm_stored = canonical_doi(stored)
+        return bool(norm_stored) and canonical_doi(claimed) == norm_stored
+    return _norm_lookup_text(claimed) == _norm_lookup_text(stored)
+
+
+def _fields_on_row(row: dict[str, Any]) -> dict[str, str]:
+    kept: dict[str, str] = {}
+    for field in KEPT_ON_ABSTRACT:
+        value = row.get(field)
+        if isinstance(value, str) and value.strip():
+            kept[field] = value.strip()
+    if "journal" in kept and "container" not in kept:
+        kept["container"] = kept["journal"]
+    return kept
+
+
+def _matching_lookup_row(rows: object, wanted: str) -> dict[str, str] | None:
+    if not isinstance(rows, list):
+        return None
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        found = row.get("locator")
+        if not isinstance(found, str) or found.strip().replace("\\", "/") != wanted:
+            continue
+        return _fields_on_row(row)
+    return None
+
+
+def abstract_lookup_fields(essay_id: str, locator: str) -> dict[str, str]:
+    """Bibliographic fields stored when this file was saved from a look-up.
+
+    A saved abstract and a kept PDF use the same record. Only fields the
+    look-up returned are present. Nothing is invented.
+    """
+    import json
+
+    if not isinstance(locator, str) or not locator.strip():
+        return {}
+    wanted = locator.strip().replace("\\", "/")
+    path = work_dir(essay_id) / "search-results.json"
+    if not path.is_file():
+        return {}
+    try:
+        stored = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(stored, dict):
+        return {}
+    for key in ("abstract_files", "pdf_files"):
+        matched = _matching_lookup_row(stored.get(key), wanted)
+        if matched is not None:
+            return matched
+    return {}

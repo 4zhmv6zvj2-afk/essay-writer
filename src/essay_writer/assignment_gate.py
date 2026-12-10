@@ -1508,3 +1508,28 @@ def _reason(record: dict[str, Any], seat: str) -> str:
     if not parts:
         parts.append("The assignment check is not met yet.")
     return " ".join(parts)
+
+
+def confirmed_question(essay_id: str) -> str:
+    """The labelled question, or the stored answer. A loose cue is not used."""
+    brief = _brief_text(essay_id)
+    scheme = mark_scheme_text(essay_id)
+    if not brief and not scheme:
+        return ""
+    brief_body = _brief_without_scheme(brief)
+    question = _question_of(brief_body, cues=False) or _question_of(scheme, cues=False)
+    if not question:
+        record = read_assignment(essay_id)
+        if record.get("format") == "reflective diary":
+            from essay_writer.diary import diary_ask
+
+            question = diary_ask(brief_body)
+    if not question:
+        saved = _accepted_brief_meta(essay_id, brief)
+        if isinstance(saved, dict):
+            raw = saved.get("question")
+            if isinstance(raw, str) and raw.strip():
+                question = raw.strip()
+    if isinstance(question, str) and question.strip():
+        return " ".join(question.split())
+    return ""

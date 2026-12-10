@@ -657,14 +657,14 @@ def write_docx(
 
 def saved_first_draft_text(essay_id: str) -> str | None:
     """Final stage 5 look, when that stage was saved. A working note is not saved."""
-    from essay_writer.stage_notes import _note_look
-    from essay_writer.stage_state import _note_path, load_pointer
+    from essay_writer.stage_notes import note_look
+    from essay_writer.stage_state import load_pointer, note_path
 
     pointer = load_pointer(essay_id)
     if "5" not in (pointer.get("saved") or []):
         return None
     try:
-        path = _note_path(essay_id, "5")
+        path = note_path(essay_id, "5")
     except KeyError:
         return None
     if not path.is_file():
@@ -673,7 +673,7 @@ def saved_first_draft_text(essay_id: str) -> str | None:
     status_head = raw.split("## ", 1)[0]
     if "Status: final" not in status_head or "## Final look\n\n" not in raw:
         return None
-    look = _note_look(essay_id, "5")
+    look = note_look(essay_id, "5")
     if not isinstance(look, str) or not look.strip():
         return None
     return look

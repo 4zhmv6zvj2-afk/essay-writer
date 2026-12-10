@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.confirm import refuse
-from essay_writer.sources import TOKEN_MIN, author_year_present, surname
+from essay_writer.sources import TOKEN_MIN, author_year_present, canonical_doi, surname
 from essay_writer.state import load_state
 
 HANDBOOK_NAME = "docs/referencing-harvard.md"
@@ -29,7 +29,6 @@ _DOI = re.compile(r"\bdoi:\s*(\S+)", re.IGNORECASE)
 _URL = re.compile(r"https?://[^\s]+", re.IGNORECASE)
 _ACCESSED = re.compile(r"\(Accessed:\s*([^)]*)\)", re.IGNORECASE)
 _ARTICLE_IN_PAGES = re.compile(r"\bpp?\.\s*([A-Za-z]\d{2,8}|\d{5,8})\b", re.IGNORECASE)
-_DOI_PREFIX = re.compile(r"^(?:https?://(?:dx\.)?doi\.org/|doi\.org/|doi:\s*)", re.IGNORECASE)
 _AUTHOR_SPLIT = re.compile(r"\s+(?:and|&)\s+", re.IGNORECASE)
 _INITIAL_GAP = re.compile(r"(?<=\b[^\W\d_]\.)\s+(?=[^\W\d_]\.)")
 
@@ -284,7 +283,7 @@ def _text(value: object) -> str:
 def _dois_in(text: str) -> list[str]:
     found: list[str] = []
     for item in _DOI.findall(text):
-        norm = _norm_doi(_DOI_PREFIX.sub("", item))
+        norm = canonical_doi(item).rstrip(".,;)")
         if norm:
             found.append(norm)
     return found
@@ -297,7 +296,7 @@ def _match_paragraph(paragraphs: list[Any], source: dict[str, object]):
     title. A shared surname and year does not choose a line. Two works
     that share a short form stay on their own lines.
     """
-    doi = _norm_doi(_DOI_PREFIX.sub("", _text(source.get("doi"))))
+    doi = canonical_doi(source.get("doi")).rstrip(".,;)")
     title = _text(source.get("title"))
     source_id = _text(source.get("id") or source.get("source_id"))
     reference = _text(source.get("reference"))
@@ -683,7 +682,7 @@ def _source_misses(paragraph, source: dict[str, object]) -> list[dict[str, str]]
                 }
             )
     found_dois = [_norm_doi(item) for item in _DOI.findall(text)]
-    doi = _norm_doi(_DOI_PREFIX.sub("", _text(source.get("doi"))))
+    doi = canonical_doi(source.get("doi")).rstrip(".,;)")
     if doi:
         if doi not in found_dois:
             shown = ", ".join(found_dois) if found_dois else "none"

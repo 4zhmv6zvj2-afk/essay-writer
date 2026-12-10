@@ -33,6 +33,7 @@ from helpers import open_sequence
 
 from essay_writer.citation_limits import apply_body_cites, carry_subject_gap
 from essay_writer.min_sources import cap_for_words, rate_for_words
+from essay_writer.papers_to_download import essay_cite_bounds
 from essay_writer.paths import essay_dir
 from essay_writer.reference_line import in_text_uses_et_al, reference_line, reference_parts
 from essay_writer.sources import (
@@ -43,7 +44,6 @@ from essay_writer.sources import (
     title_text,
     year_text,
 )
-from essay_writer.sources_cited import essay_cite_bounds
 from essay_writer.specialists.writer import first_draft_unreadable
 from essay_writer.textutil import word_band_from_brief_text
 from essay_writer.word import document_title

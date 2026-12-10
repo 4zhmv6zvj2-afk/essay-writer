@@ -18,6 +18,7 @@ from helpers import ESSAY, card_digest_for, open_sequence, write_proof, write_up
 
 import essay_writer.specialists.writer as writer
 from essay_writer import shells
+from essay_writer.assignment_gate import confirmed_question
 from essay_writer.essay_draft import abstract_only_ids, ship_4b
 from essay_writer.gates import essay_gates
 from essay_writer.late_chain import write_stage10
@@ -33,7 +34,6 @@ from essay_writer.min_sources import (
     UNFINISHED,
     accept_smaller_questions,
     assignment_floor,
-    confirmed_question,
     countable_upload,
     distinct_works,
     draft_block,
@@ -41,6 +41,7 @@ from essay_writer.min_sources import (
     rate_for_words,
     work_key,
 )
+from essay_writer.papers_to_download import essay_cite_bounds
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.saved_sources import (
     first_write_block,
@@ -50,7 +51,6 @@ from essay_writer.saved_sources import (
 )
 from essay_writer.search import essay_dig, openalex_search
 from essay_writer.shells import mount_handler
-from essay_writer.sources_cited import essay_cite_bounds
 from essay_writer.specialists import researcher
 
 _DENY = {

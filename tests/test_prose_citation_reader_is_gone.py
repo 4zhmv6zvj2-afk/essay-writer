@@ -6,8 +6,8 @@ from pathlib import Path
 from essay_writer import (
     citation_limits,
     draft_from_review,
+    papers_to_download,
     saved_sources,
-    sources_cited,
     textutil,
     word,
 )
@@ -93,8 +93,8 @@ def test_exact_short_form_matching_and_readme_citation_policy():
     assert citation_limits._source_for("smith et al., 2020", sources) == sources[0]
     assert citation_limits._source_for("smith, 2020", sources) is None
 
-    assert sources_cited._short_match("smith et al., 2020", sources[0]) is True
-    assert sources_cited._short_match("smith, 2020", sources[0]) is False
+    assert papers_to_download._short_match("smith et al., 2020", sources[0]) is True
+    assert papers_to_download._short_match("smith, 2020", sources[0]) is False
 
     assert saved_sources._wording_matches("smith, 2020", sources[0]) is False
 

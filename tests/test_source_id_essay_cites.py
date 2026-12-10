@@ -32,21 +32,22 @@ from essay_writer.essay_draft import ship_4b
 from essay_writer.harvard_ref_check import compliance_misses
 from essay_writer.late_chain import write_stage10
 from essay_writer.not_in_sources import gather_sources
+from essay_writer.papers_to_download import (
+    cited_source_ids,
+    essay_cite_bounds,
+    work_is_relevant,
+)
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.saved_sources import (
     load_citation_list,
     match_token,
     reference_entries_for_token,
     short_in_text,
+    source_ids_for,
 )
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, writer_handlers
-from essay_writer.source_ids import source_ids_for, stable_source_id
-from essay_writer.sources_cited import (
-    cited_source_ids,
-    essay_cite_bounds,
-    work_is_relevant,
-)
+from essay_writer.sources import stable_source_id
 from essay_writer.specialists.writer import finish_first_draft
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_notes import render_tracking
@@ -550,8 +551,8 @@ def test_a_matched_line_can_still_fail_the_harvard_close(tmp_path):
 def test_student_facing_copy_stays_plain(workspace):
     """AC-public-1: Changed student-facing files stay plain. Opaque deny-list ids."""
     files = [
-        REPO / "src" / "essay_writer" / "sources_cited.py",
-        REPO / "src" / "essay_writer" / "source_ids.py",
+        REPO / "src" / "essay_writer" / "papers_to_download.py",
+        REPO / "src" / "essay_writer" / "sources.py",
     ]
     leaked: list[str] = []
     for path in files:

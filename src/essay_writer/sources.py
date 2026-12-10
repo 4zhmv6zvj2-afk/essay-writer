@@ -88,7 +88,7 @@ ABSTRACT_FIELDS = (
 )
 
 _SUPPLIED = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$")
-_DOI_URL = re.compile(r"^https?://(?:dx\.)?doi\.org/", re.IGNORECASE)
+_DOI_URL = re.compile(r"^(?:https?://(?:dx\.)?doi\.org/|doi\.org/)", re.IGNORECASE)
 _DOI_LABEL = re.compile(r"^doi:\s*", re.IGNORECASE)
 _FLOOR_DOI = re.compile(r"^(?:https?://(?:dx\.)?doi\.org/)", re.IGNORECASE)
 _YEAR_TAIL = r"\d{4}[a-z]?"
