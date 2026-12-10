@@ -36,8 +36,11 @@ from essay_writer.specialists.grok_bot import (
 )
 from essay_writer.stage7 import _QUESTIONS, answers_mean_no_change
 from essay_writer.stage_command import stage_launch
-from essay_writer.stage_list import advances_without_confirm, stage_uses_confirm_card
-from essay_writer.stage_llm import stage_title
+from essay_writer.stage_llm import (
+    advances_without_confirm,
+    stage_title,
+    stage_uses_confirm_card,
+)
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer

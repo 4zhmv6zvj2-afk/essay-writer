@@ -1020,3 +1020,47 @@ def download_annotation(
     cited = [_with_pdf_year(essay_id or "", item) for item in papers]
     entries = [{"parts": reference_parts(item), "paragraph": None} for item in cited]
     write_annotation_docx(path, entries, empty_note="No PDF was saved.")
+
+
+def annotation_notes(sources: list[dict[str, object]]) -> dict[str, str]:
+    """Annotation text already stored on each source. Nothing is written."""
+    notes: dict[str, str] = {}
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        ident = source.get("id")
+        note = source.get("annotation")
+        if isinstance(ident, str) and isinstance(note, str):
+            notes[ident] = note
+    return notes
+
+
+def deliver_bibliography(essay_id: str) -> dict[str, object] | None:
+    """Write the annotated bibliography pack from sources already stored. None when the list is empty."""
+    sources = bibliography_sources(essay_id)
+    if not sources:
+        return None
+    return ship_4a(essay_id, sources, annotation_notes(sources))
+
+
+def deliver_critical_reviews(essay_id: str) -> dict[str, object] | None:
+    """Write the critical review zip from sources already stored. None when the list is empty."""
+    sources = bibliography_sources(essay_id)
+    if not sources:
+        return None
+    return ship_4b(essay_id, sources, None)
+
+
+def deliver_saved_sources(essay_id: str) -> bool:
+    """Write the annotated bibliography and critical review files from sources already stored. False when none are stored.
+
+    ship_4b is called with supplied None, so an existing review markdown stays.
+    Sequence copy does not call this.
+    """
+    sources = bibliography_sources(essay_id)
+    if not sources:
+        return False
+    notes = annotation_notes(sources)
+    ship_4a(essay_id, sources, notes)
+    ship_4b(essay_id, sources, None)
+    return True

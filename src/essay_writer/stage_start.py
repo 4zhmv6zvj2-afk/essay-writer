@@ -259,21 +259,21 @@ def start_stage_mid(
 
 def eqr_pass_unlock(essay_id: str) -> dict[str, Any]:
     """Submit-file pass. Grok Build calls this same function."""
-    from essay_writer.specialists.reviewer import submit_pass_unlocked
+    from essay_writer.review import submit_pass_unlocked
 
     return submit_pass_unlocked(essay_id)
 
 
 def top_band_mark(essay_id: str, text: str) -> dict[str, Any]:
     """Top-band table rows. Grok Build calls this same function."""
-    from essay_writer.specialists.reviewer import mark_top_band_rows
+    from essay_writer.review import mark_top_band_rows
 
     return mark_top_band_rows(essay_id, text)
 
 
 def opened_word_gate(essay_id: str, text: str) -> dict[str, Any] | None:
     """Requirement list on the opened Word file. Grok Build calls this same function."""
-    from essay_writer.specialists.reviewer import opened_word_gate as _gate
+    from essay_writer.review import opened_word_gate as _gate
 
     return _gate(essay_id, text)
 

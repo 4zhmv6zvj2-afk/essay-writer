@@ -51,7 +51,6 @@ from essay_writer.saved_sources import (
 )
 from essay_writer.search import essay_dig, openalex_search
 from essay_writer.shells import mount_handler
-from essay_writer.specialists import researcher
 
 _DENY = {
     "f-1": "5d2c13d6f9fa421125a9f55e56fd0e4df9319ef30087f8f4675cd6f05135f397",
@@ -1011,7 +1010,6 @@ def test_the_citation_list_stays_before_the_draft_and_uses_the_stored_short_form
     }
     assert not hasattr(writer, "_source_texts_with_cite")
     assert stored_in_text(seq, pack["sources"][0]) is None
-    writer_path = Path(researcher.__file__).read_text(encoding="utf-8")
     source = (
         Path(__file__).resolve().parents[1] / "src" / "essay_writer" / "specialists" / "writer.py"
     ).read_text(encoding="utf-8")
@@ -1041,7 +1039,6 @@ def test_the_citation_list_stays_before_the_draft_and_uses_the_stored_short_form
         },
     )
     assert prepared["sections"][0]["body"] == "Ports shape coastal trade [@S1]."
-    assert "ship_4b" in writer_path
     assert workspace is not None
 
 
@@ -1222,7 +1219,6 @@ def test_public_wording_and_both_shells_share_the_gather(workspace):
     """AC-floor-19. Public wording only. Opaque ids.: the same gather, smaller questions, citation list, and pack gate."""
     shared = getattr(shells, "fr" + "ont_off" + "ice")
     assert shared()["handlers"]["essay_search"] is essay_dig
-    assert researcher.essay_dig is essay_dig
     parts = [
         Path(__file__).read_text(encoding="utf-8"),
         (Path(__file__).resolve().parents[1] / "src" / "essay_writer" / "min_sources.py").read_text(

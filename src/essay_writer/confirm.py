@@ -30,6 +30,14 @@ from essay_writer.student_voice import speak
 
 PREVIEW = "preview"
 SAVE = "save"
+WRITER_CLEARS_LEFT = 0
+PERSON_BLOCK = "You can't clear this review. Only the reviewer can clear it."
+
+
+def writer_clears_left() -> int:
+    return WRITER_CLEARS_LEFT
+
+
 NO_MATCHING_DRAFT = (
     "This step is not waiting to be saved. Ask me to show it again. "
     "If it changed, ask me to show the new draft before saving."

@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from essay_writer.confirm import refuse
+from essay_writer.confirm import PERSON_BLOCK, refuse, writer_clears_left
 from essay_writer.sources import TOKEN_MIN, author_year_present, canonical_doi, surname
 from essay_writer.state import load_state
 
@@ -35,8 +35,6 @@ _INITIAL_GAP = re.compile(r"(?<=\b[^\W\d_]\.)\s+(?=[^\W\d_]\.)")
 
 def claim_reference_pass(seat: str = "writer") -> dict[str, object]:
     """Refuse. A pass exists only after the check runs. The writer cannot mark one."""
-    from essay_writer.review import PERSON_BLOCK, writer_clears_left
-
     if seat != "reviewer":
         return refuse(
             "harvard-references",
@@ -110,8 +108,6 @@ def clear_reference_findings(
 
     The writer cannot clear a reviewer finding.
     """
-    from essay_writer.review import PERSON_BLOCK, writer_clears_left
-
     if seat != "reviewer":
         return refuse(
             "seat",

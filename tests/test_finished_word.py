@@ -30,11 +30,10 @@ from essay_writer import late_chain
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research import essay_research_summary
-from essay_writer.review import essay_review
+from essay_writer.review import essay_review, read_submit_word, submit_word_path
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office
 from essay_writer.specialists.grok_bot import basics_pass_lines
-from essay_writer.specialists.reviewer import read_submit_word, submit_word_path
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_run import _commit_pointer, essay_stage
 from essay_writer.stage_start import stage_host_launch
@@ -139,7 +138,7 @@ def _store(seq: str, sentence: str) -> dict:
 def test_one_build_is_checked_then_copied(case_id: str, workspace, monkeypatch, tmp_path) -> None:
     """AC-ew-word-1: stage 10 checks the existing sequence Word file, then copies byte-for-byte."""
     assert case_id == "AC-ew-word-1"
-    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
     _brief()
     saved_seq = open_sequence()
     saved_pack = _store(saved_seq, SAVED_SENTENCE)
@@ -228,7 +227,7 @@ def test_a_failed_check_leaves_files_and_the_step_unsaved(
 ) -> None:
     """AC-ew-word-2: failed check leaves previous files and stage 10 unsaved."""
     assert case_id == "AC-ew-word-2"
-    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
     documents = tmp_path / "Documents"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
     _brief()

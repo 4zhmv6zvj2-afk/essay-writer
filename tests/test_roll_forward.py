@@ -25,9 +25,9 @@ from essay_writer.projects import (
     save_sequence_state,
     sequence_id,
 )
+from essay_writer.review import engagement_misses
 from essay_writer.search import essay_dig
 from essay_writer.shells import front_office
-from essay_writer.specialists.reviewer import engagement_misses
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_start import stage_host_launch

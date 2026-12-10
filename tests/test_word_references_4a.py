@@ -209,7 +209,7 @@ def test_stage10_word_references_match_markdown(workspace, monkeypatch, tmp_path
 def test_stage10_close_refuses_empty_or_unmatched_references(workspace, monkeypatch, tmp_path):
     """AC2. Heading-only References cannot close, and a cite missing from the list cannot close."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
-    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
     _brief()
     seq = open_sequence(MODULE)
     remember_registration(seq, NUMBER)
@@ -295,7 +295,7 @@ def test_ac3_stage4a_confirm_rejects_surname_stub_and_empty_body(workspace, monk
 def test_ac4_basics_4a_confirm_stage10_word_journey(workspace, monkeypatch, tmp_path):
     """AC4. Basics, a stubbed 4a Confirm, then real notes, then stage 10 Word references."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
-    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
     for stage in ("annotated-bibliography", "10"):
         cursor = stage_host_launch(stage)
         build = stage_launch(stage)

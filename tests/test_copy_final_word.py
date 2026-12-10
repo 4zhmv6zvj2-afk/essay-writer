@@ -17,7 +17,7 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer import late_chain
+from essay_writer import late_chain, user_place
 from essay_writer.fingerprint import file_sha256
 from essay_writer.known_paths import RepoSaveRefused
 from essay_writer.paths import essay_dir, module_code, work_dir
@@ -88,7 +88,7 @@ def test_matching_review_hash_copies_to_existing_documents_root_without_mac_hand
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     documents = tmp_path / "Documents"
     documents.mkdir()
-    monkeypatch.setattr(late_chain, "documents_root", lambda override=None: documents)
+    monkeypatch.setattr(user_place, "documents_root", lambda override=None: documents)
     seq = open_sequence()
     source = work_dir(seq) / "output" / f"{seq}.docx"
     expected_bytes = _save_docx(source, f"{CONSTITUTION} [@S1].")
@@ -114,7 +114,7 @@ def test_unmounted_student_folder_writes_only_sequence_final(
     _review_word(seq, source)
 
     missing_docs = tmp_path / "MissingDocuments"
-    monkeypatch.setattr(late_chain, "documents_root", lambda override=None: missing_docs)
+    monkeypatch.setattr(user_place, "documents_root", lambda override=None: missing_docs)
     late_chain.copy_final_word(seq, source)
 
     seq_final = _sequence_final(seq)
@@ -123,7 +123,7 @@ def test_unmounted_student_folder_writes_only_sequence_final(
     assert not missing_docs.exists()
 
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
-    monkeypatch.setattr(late_chain, "documents_root", lambda override=None: None)
+    monkeypatch.setattr(user_place, "documents_root", lambda override=None: None)
     seq_final.unlink()
     late_chain.copy_final_word(seq, str(source))
     assert seq_final.is_file()

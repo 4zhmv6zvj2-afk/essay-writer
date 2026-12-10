@@ -246,8 +246,8 @@ def plant_stage9_pass(seq: str, source_path=None) -> str:
     from pathlib import Path
 
     from essay_writer.paths import work_dir
+    from essay_writer.review import CLAIM_CHECKS, NORTH_STAR
     from essay_writer.specialists.grok_bot import standard_opening
-    from essay_writer.specialists.reviewer import CLAIM_CHECKS, NORTH_STAR
     from essay_writer.state import load_state, save_state
 
     path = (

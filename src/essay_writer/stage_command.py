@@ -150,21 +150,21 @@ def stage_launch(
 
 def eqr_pass_unlock(essay_id: str) -> dict[str, Any]:
     """Submit-file pass. Grok Bot calls this same function."""
-    from essay_writer.specialists.reviewer import submit_pass_unlocked
+    from essay_writer.review import submit_pass_unlocked
 
     return submit_pass_unlocked(essay_id)
 
 
 def top_band_mark(essay_id: str, text: str) -> dict[str, Any]:
     """Top-band table rows. Grok Bot calls this same function."""
-    from essay_writer.specialists.reviewer import mark_top_band_rows
+    from essay_writer.review import mark_top_band_rows
 
     return mark_top_band_rows(essay_id, text)
 
 
 def opened_word_gate(essay_id: str, text: str) -> dict[str, Any] | None:
     """Requirement list on the opened Word file. Grok Bot calls this same function."""
-    from essay_writer.specialists.reviewer import opened_word_gate as _gate
+    from essay_writer.review import opened_word_gate as _gate
 
     return _gate(essay_id, text)
 
@@ -283,7 +283,7 @@ def essay_id_from_deliverable_path(source: Path) -> str | None:
 
 def write_stage_deliverables(essay_id: str) -> list[str]:
     """Write the annotated bibliography and critical review files from sources already stored. Nothing is invented."""
-    from essay_writer.specialists.researcher import deliver_saved_sources
+    from essay_writer.essay_draft import deliver_saved_sources
 
     if not deliver_saved_sources(essay_id):
         return []

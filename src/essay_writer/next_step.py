@@ -357,7 +357,7 @@ def apply_finished_stage_next(
                 say(f"Open {final['place']} and keep a copy.{note} This tool does not submit."),
             )
     elif stage == "10" and not body.get("stored"):
-        from essay_writer.stage_list import final_review
+        from essay_writer.review import final_review
 
         blocked_text, _verdict = final_review(essay_id)
         if blocked_text:

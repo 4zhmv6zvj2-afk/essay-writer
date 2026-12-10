@@ -14,8 +14,7 @@ from essay_writer.harvard_ref_check import compliance_misses
 from essay_writer.late_chain import _write_comments
 from essay_writer.new_version import has_critical_note
 from essay_writer.paths import essay_dir, module_code, work_dir
-from essay_writer.review import eqr_record, eqr_verdict, essay_review
-from essay_writer.specialists.reviewer import student_findings_text
+from essay_writer.review import eqr_record, eqr_verdict, essay_review, student_findings_text
 from essay_writer.specialists.writer import (
     UNREADABLE_DRAFT,
     finish_first_draft,

@@ -18,7 +18,7 @@ from essay_writer.late_chain import (
 )
 from essay_writer.paths import work_dir
 from essay_writer.prompt_loader import text
-from essay_writer.specialists.reviewer import (
+from essay_writer.review import (
     CLAIM_CHECKS,
     NORTH_STAR,
     REVIEW_PROMPT,

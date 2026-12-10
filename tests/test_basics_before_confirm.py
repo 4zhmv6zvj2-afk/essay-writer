@@ -18,15 +18,16 @@ from helpers import (
 from essay_writer.late_chain import chat_leaks, completed_draft_chat
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.review import eqr_verdict, essay_review
-from essay_writer.server import HANDLERS
-from essay_writer.specialists.grok_bot import basics_pass_lines
-from essay_writer.specialists.reviewer import (
+from essay_writer.review import (
     CLAIM_CHECKS,
     NORTH_STAR,
+    eqr_verdict,
+    essay_review,
     findings_note_clears,
     write_findings_note,
 )
+from essay_writer.server import HANDLERS
+from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.specialists.writer import FIRST_DRAFT_NOTE
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings

@@ -21,7 +21,7 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer import stage_list
+from essay_writer import stage_llm
 from essay_writer.confirm import card_digest
 from essay_writer.fingerprint import digest
 from essay_writer.paths import work_dir
@@ -334,12 +334,10 @@ def test_stage5_stores_on_its_draft_and_advances_with_no_card(workspace):
     not a stage-save card: the stage path is proved in
     tests/test_confirm_atomic.py::test_ac3_stage5_and_last_stage_advance_without_card.
     """
-    assert stage_list.AUTO_START == {"5": "6"}
-    assert stage_list.advances_without_confirm("5") == "6"
-    assert stage_list.stage_uses_confirm_card("5") is False
-    assert {stage for stage in STAGE_ORDER if not stage_list.stage_uses_confirm_card(stage)} == {
-        "5"
-    }
+    assert stage_llm.AUTO_START == {"5": "6"}
+    assert stage_llm.advances_without_confirm("5") == "6"
+    assert stage_llm.stage_uses_confirm_card("5") is False
+    assert {stage for stage in STAGE_ORDER if not stage_llm.stage_uses_confirm_card(stage)} == {"5"}
 
     seq = open_sequence(ESSAY)
     _plant(seq, "5", ["1", "2", "3", "annotated-bibliography", "critical-review"])

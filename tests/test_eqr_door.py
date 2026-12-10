@@ -5,10 +5,8 @@ from helpers import ESSAY, card_digest_for, marker_pack, marker_source, write_up
 
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
-from essay_writer.review import essay_review
+from essay_writer.review import HIGHEST_BAND, REVIEW_PROMPT, essay_review
 from essay_writer.server import REVIEW_HANDLERS
-from essay_writer.specialists.reviewer import HIGHEST_BAND, REVIEW_PROMPT
-from essay_writer.specialists.reviewer import essay_review as specialist_review
 from essay_writer.word import essay_pack_render_word
 
 
@@ -98,7 +96,7 @@ def test_review_opens_the_saved_word_and_can_write_findings(workspace, monkeypat
     text = "\n".join(paragraph.text for paragraph in Document(str(note)).paragraphs)
     assert "Findings" in text
     assert "Opened the saved Word file" in text
-    assert REVIEW_HANDLERS["essay_review"] is specialist_review
+    assert REVIEW_HANDLERS["essay_review"] is essay_review
     assert "invent-forbid" not in (REVIEW_PROMPT).casefold()
     assert "highest band" in REVIEW_PROMPT
     assert "highest band" in HIGHEST_BAND

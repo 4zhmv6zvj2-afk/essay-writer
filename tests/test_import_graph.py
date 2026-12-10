@@ -4,9 +4,7 @@ The walk covers every module under ``src/essay_writer``, including ``_vendor``
 and package ``__init__`` files. Nothing is imported. Load edges are
 module-level imports, with ``TYPE_CHECKING`` and function and class bodies
 left out. ``from pkg import name`` also loads ``pkg.name`` when that submodule
-exists, and a module-level import of a specialist ``__getattr__`` name loads
-the mapped module. Deferred edges are function-body imports plus every
-specialist ``__getattr__`` map entry.
+exists. Deferred edges are function-body imports.
 
 The load graph stays a DAG. Deferred pairs that would cycle it, and direct
 two-module mutual imports, are checked-in allowlists. Either allowlist may
@@ -42,8 +40,6 @@ PACKAGE_NAME = "essay_writer"
 CYCLE_BREAKERS: frozenset[tuple[str, str]] = frozenset(
     {
         ("assignment_gate", "brief_contract"),
-        ("assignment_gate", "specialists.reviewer"),
-        ("assignment_gate", "specialists.writer"),
         ("debug_log", "health"),
         ("debug_log", "ml_events"),
         ("debug_log", "operator_event"),
@@ -56,12 +52,9 @@ CYCLE_BREAKERS: frozenset[tuple[str, str]] = frozenset(
         ("specialists.grok_bot", "chat_rules"),
         ("specialists.grok_bot", "server"),
         ("specialists.grok_bot", "stage_llm"),
-        ("specialists.researcher", "research"),
-        ("specialists.reviewer", "review"),
         ("stage_command", "first_run"),
         ("state", "stage_state"),
         ("tools", "server"),
-        ("user_place", "late_chain"),
     }
 )
 
@@ -70,8 +63,6 @@ MUTUAL_PAIRS: frozenset[tuple[str, str]] = frozenset(
     {
         ("assignment_gate", "brief_contract"),
         ("assignment_gate", "diary"),
-        ("assignment_gate", "specialists.reviewer"),
-        ("assignment_gate", "specialists.writer"),
         ("assignment_handoff", "essay_draft"),
         ("brief_contract", "validate"),
         ("build_status", "specialists.grok_bot"),
@@ -82,24 +73,17 @@ MUTUAL_PAIRS: frozenset[tuple[str, str]] = frozenset(
         ("downloads", "essay_draft"),
         ("downloads", "new_version"),
         ("harvard_ref_check", "late_chain"),
-        ("harvard_ref_check", "review"),
-        ("late_chain", "review"),
-        ("late_chain", "specialists.reviewer"),
-        ("late_chain", "user_place"),
         ("late_chain", "word"),
         ("not_in_sources", "validate"),
         ("pack_backup", "validate"),
         ("projects", "specialists.grok_bot"),
-        ("research", "specialists.researcher"),
-        ("review", "specialists.reviewer"),
+        ("review", "specialists.grok_bot"),
+        ("review", "word"),
         ("rewrite_baseline", "specialists.writer"),
         ("search", "setup"),
         ("server", "shells"),
         ("server", "tools"),
         ("specialists.grok_bot", "stage_llm"),
-        ("specialists.grok_bot", "specialists.reviewer"),
-        ("specialists.reviewer", "word"),
-        ("specialists.writer", "word"),
         ("stage_command", "stage_start"),
     }
 )
@@ -159,42 +143,6 @@ def _assigned(tree: ast.Module, name: str) -> ast.AST:
     raise AssertionError(f"missing {name}")
 
 
-def _internal_id(dotted: str) -> str:
-    prefix = PACKAGE_NAME + "."
-    if not dotted.startswith(prefix):
-        raise AssertionError(f"{dotted} is outside the package")
-    return dotted[len(prefix) :]
-
-
-def _getattr_function(tree: ast.Module) -> ast.FunctionDef:
-    for node in tree.body:
-        if isinstance(node, ast.FunctionDef) and node.name == "__getattr__":
-            return node
-    raise AssertionError("missing __getattr__")
-
-
-def _dict_map(tree: ast.Module, name: str) -> dict[str, str]:
-    value = _assigned(tree, name)
-    if not isinstance(value, ast.Dict):
-        raise AssertionError(f"{name} is not a dict")
-    found: dict[str, str] = {}
-    for key, item in zip(value.keys, value.values, strict=True):
-        found[_string(key)] = _internal_id(_string(item))
-    if not found:
-        raise AssertionError(f"{name} is empty")
-    return found
-
-
-def _set_names(tree: ast.Module, name: str) -> set[str]:
-    value = _assigned(tree, name)
-    if not isinstance(value, ast.Set):
-        raise AssertionError(f"{name} is not a set")
-    names = {_string(elt) for elt in value.elts}
-    if not names:
-        raise AssertionError(f"{name} is empty")
-    return names
-
-
 def _imported_module(node: ast.ImportFrom) -> str | None:
     """Package-relative module named by a ``from`` import, if it is internal."""
     if node.level:
@@ -206,70 +154,6 @@ def _imported_module(node: ast.ImportFrom) -> str | None:
     if module.startswith(prefix):
         return module[len(prefix) :]
     return None
-
-
-def _first_draft_blockers_target(fn: ast.FunctionDef) -> str:
-    """Module loaded for the writer map's special-cased name."""
-    for node in ast.walk(fn):
-        if not isinstance(node, ast.If):
-            continue
-        test = node.test
-        if not isinstance(test, ast.Compare):
-            continue
-        if not (
-            isinstance(test.left, ast.Name)
-            and test.left.id == "name"
-            and len(test.ops) == 1
-            and isinstance(test.ops[0], ast.Eq)
-            and len(test.comparators) == 1
-            and isinstance(test.comparators[0], ast.Constant)
-            and test.comparators[0].value == "first_draft_blockers"
-        ):
-            continue
-        for child in node.body:
-            for statement in ast.walk(child):
-                if not isinstance(statement, ast.ImportFrom):
-                    continue
-                if any(alias.name == "first_draft_blockers" for alias in statement.names):
-                    target = _imported_module(statement)
-                    if target is None or target == "__init__":
-                        raise AssertionError("first_draft_blockers import is not internal")
-                    return target
-    raise AssertionError("writer __getattr__ does not import first_draft_blockers")
-
-
-def _review_target(fn: ast.FunctionDef, modules: set[str]) -> str:
-    """Submodule loaded by eqr ``__getattr__`` for every ``_REVIEW`` name."""
-    for node in ast.walk(fn):
-        if not isinstance(node, ast.ImportFrom):
-            continue
-        if _imported_module(node) != "__init__":
-            continue
-        for alias in node.names:
-            if alias.name in modules:
-                return alias.name
-    raise AssertionError("eqr __getattr__ does not import a package submodule")
-
-
-def _specialist_maps(files: dict[str, Path]) -> dict[str, dict[str, str]]:
-    """Attribute name to internal module, for the three specialist maps."""
-    researcher = ast.parse(files["specialists.researcher"].read_text(encoding="utf-8"))
-    writer = ast.parse(files["specialists.writer"].read_text(encoding="utf-8"))
-    eqr = ast.parse(files["specialists.reviewer"].read_text(encoding="utf-8"))
-    maps = {
-        "specialists.researcher": _dict_map(researcher, "_HOME"),
-        "specialists.writer": _dict_map(writer, "_WORD"),
-        "specialists.reviewer": {},
-    }
-    blockers = _first_draft_blockers_target(_getattr_function(writer))
-    maps["specialists.writer"]["first_draft_blockers"] = blockers
-    review = _review_target(_getattr_function(eqr), set(files))
-    maps["specialists.reviewer"] = {name: review for name in _set_names(eqr, "_REVIEW")}
-    for mapping in maps.values():
-        for target in mapping.values():
-            if target not in files:
-                raise AssertionError(f"map target {target} is not a module")
-    return maps
 
 
 def _is_type_checking(test: ast.AST) -> bool:
@@ -359,9 +243,6 @@ def _targets(
     node: ast.Import | ast.ImportFrom,
     modules: set[str],
     packages: set[str],
-    maps: dict[str, dict[str, str]],
-    *,
-    trigger_maps: bool,
 ) -> list[str]:
     found: list[str] = []
 
@@ -387,8 +268,6 @@ def _targets(
         submodule = alias.name if base == "__init__" else f"{base}.{alias.name}"
         if submodule in modules:
             add(submodule)
-        if trigger_maps and base in maps and alias.name in maps[base]:
-            add(maps[base][alias.name])
     return found
 
 
@@ -400,7 +279,6 @@ def import_graph() -> ImportGraph:
     files = _modules()
     modules = set(files)
     packages = {name for name, path in files.items() if path.name == "__init__.py"}
-    maps = _specialist_maps(files)
     load: set[tuple[str, str]] = set()
     deferred: set[tuple[str, str]] = set()
     stage_hits: list[tuple[str, str, tuple[str, ...]]] = []
@@ -413,8 +291,6 @@ def import_graph() -> ImportGraph:
                 node,
                 modules,
                 packages,
-                maps,
-                trigger_maps=kind == "module",
             )
             for target in targets:
                 if kind == "module":
@@ -423,9 +299,6 @@ def import_graph() -> ImportGraph:
                     deferred.add((module_id, target))
             if "stage_run" in targets:
                 stage_hits.append((module_id, kind, _import_names(node)))
-    for module_id, mapping in maps.items():
-        for target in set(mapping.values()):
-            deferred.add((module_id, target))
     return ImportGraph(
         modules=frozenset(modules),
         load_edges=frozenset(load),

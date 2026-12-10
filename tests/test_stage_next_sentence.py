@@ -15,7 +15,7 @@ from essay_writer.next_step import (
 from essay_writer.paths import work_dir
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, mount_handler
-from essay_writer.stage_list import advances_without_confirm
+from essay_writer.stage_llm import advances_without_confirm
 from essay_writer.stage_run import essay_stage
 from essay_writer.student_voice import speak
 

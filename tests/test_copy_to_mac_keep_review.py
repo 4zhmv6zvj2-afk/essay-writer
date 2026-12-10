@@ -12,14 +12,12 @@ from docx import Document
 from helpers import mac_handoff_sequence_dir, open_sequence, plant_gathered_source
 
 from essay_writer import stage_command, stage_start
-from essay_writer.essay_draft import bibliography_sources, ship_4b
+from essay_writer.essay_draft import bibliography_sources, deliver_critical_reviews, ship_4b
 from essay_writer.first_run import main as first_run_main
 from essay_writer.reference_line import reference_line
 from essay_writer.server import HANDLERS
 from essay_writer.server import main as server_main
 from essay_writer.shells import front_office
-from essay_writer.specialists import researcher
-from essay_writer.stage_list import stage_critical_reviews
 
 LONG = (
     "The corridor limit is argued across several pages, not as a citation line alone.\n"
@@ -53,7 +51,7 @@ def _refuse_writers(monkeypatch) -> None:
         raise AssertionError("sequence copy must not write stage files")
 
     monkeypatch.setattr(stage_command, "write_stage_deliverables", boom)
-    monkeypatch.setattr(researcher, "deliver_saved_sources", boom)
+    monkeypatch.setattr("essay_writer.essay_draft.deliver_saved_sources", boom)
     monkeypatch.setattr("essay_writer.essay_draft.ship_4b", boom)
     monkeypatch.setattr("essay_writer.essay_draft.ship_4a", boom)
 
@@ -136,8 +134,6 @@ def test_ac4_build_covered_copy_only_handoff_and_keep_existing_ship_4b(
     workspace, tmp_path, monkeypatch
 ):
     """AC4. Grok Bot and Grok Build / first_run share the copy-only handoff and ship_4b."""
-    assert researcher.ship_4b is ship_4b
-
     mac = tmp_path / "mac"
     mac.mkdir()
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(mac))
@@ -166,23 +162,9 @@ def test_ac4_build_covered_copy_only_handoff_and_keep_existing_ship_4b(
         return ship_4b(essay_id, sources, supplied)
 
     monkeypatch.setattr("essay_writer.essay_draft.ship_4b", spy_ship_4b)
-    researcher.deliver_critical_reviews(seq)
+    deliver_critical_reviews(seq)
     assert ship_calls == [(seq, expected_sources, None)]
     monkeypatch.setattr("essay_writer.essay_draft.ship_4b", ship_4b)
-
-    deliver_calls: list[str] = []
-    real_deliver = researcher.deliver_critical_reviews
-
-    def spy_deliver(essay_id):
-        deliver_calls.append(essay_id)
-        return real_deliver(essay_id)
-
-    monkeypatch.setattr(
-        "essay_writer.specialists.researcher.deliver_critical_reviews",
-        spy_deliver,
-    )
-    stage_critical_reviews(seq)
-    assert deliver_calls == [seq]
 
     cursor_src = Path(stage_start.__file__).read_text(encoding="utf-8")
     build_src = Path(stage_command.__file__).read_text(encoding="utf-8")

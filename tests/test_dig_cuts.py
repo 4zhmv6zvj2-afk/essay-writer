@@ -36,8 +36,8 @@ from essay_writer.late_chain import write_stage10
 from essay_writer.ml_events import handoff_outcome, handoff_refuse_reason
 from essay_writer.paths import essay_dir
 from essay_writer.research import essay_research_summary
+from essay_writer.review import opened_word_gate, read_submit_word
 from essay_writer.server import HANDLERS
-from essay_writer.specialists.reviewer import opened_word_gate, read_submit_word
 from essay_writer.specialists.writer import document_word_band
 from essay_writer.stage_command import opened_word_gate as build_opened
 from essay_writer.stage_command import stage_launch

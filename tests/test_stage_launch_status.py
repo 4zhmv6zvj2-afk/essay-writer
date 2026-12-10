@@ -21,10 +21,12 @@ from essay_writer.search import essay_dig
 from essay_writer.server import HANDLERS, REVIEW_HANDLERS
 from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office, front_office_call
-from essay_writer.specialists import researcher
 from essay_writer.stage_command import spawn_grok, stage_launch
-from essay_writer.stage_list import advances_without_confirm, stage_uses_confirm_card
-from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_llm import (
+    advances_without_confirm,
+    stage_settings,
+    stage_uses_confirm_card,
+)
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_start import (
     REMOTE_CLOUD_BANNED,
@@ -214,7 +216,6 @@ def test_stage_4a_launches_grok_build_not_the_front_office(workspace, monkeypatc
 def test_essay_dig_stays_the_shared_handler(workspace, monkeypatch):
     """The look-up door stays one HANDLERS entry. The 4a chat path does not run it."""
     assert HANDLERS["essay_search"] is essay_dig
-    assert researcher.essay_dig is essay_dig
     assert front_office()["handlers"] is HANDLERS
     assert "essay_search" not in REVIEW_HANDLERS
     calls = {"n": 0}

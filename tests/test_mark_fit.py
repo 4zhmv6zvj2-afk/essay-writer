@@ -129,7 +129,7 @@ def test_ac5_an_unweighted_heading_is_named_and_diary_stays_diary(workspace):
 
 def test_ac6_the_reviewer_prompt_names_weighted_gaps_and_invents_no_band():
     """AC6. The reviewer may name a weighted gap. It invents no band or weight."""
-    from essay_writer.specialists.reviewer import REVIEW_PROMPT
+    from essay_writer.review import REVIEW_PROMPT
     from essay_writer.stage_llm import stage_settings
 
     assert "may name a weighted section the draft does not carry" in REVIEW_PROMPT
@@ -271,7 +271,7 @@ def test_target_a_word_manifest_keeps_submitted_sections_without_lifting(workspa
 
 def test_target_b_word_manifest_keeps_sections_and_strong_stays_clean(workspace):
     """AC11 (Target B). The start notes are named, word_manifest keeps submitted sections, strong stays clean."""
-    from essay_writer.specialists.reviewer import REVIEW_PROMPT
+    from essay_writer.review import REVIEW_PROMPT
     from essay_writer.word import word_manifest
 
     seq = _plant(workspace)

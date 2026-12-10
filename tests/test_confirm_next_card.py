@@ -327,7 +327,7 @@ def test_stage5_still_stores_a_look_the_predicate_would_refuse(workspace):
 
     There is no second refusal. AUTO_START is unchanged.
     """
-    from essay_writer.stage_list import AUTO_START
+    from essay_writer.stage_llm import AUTO_START
     from essay_writer.stage_run import look_is_confirmable
 
     assert AUTO_START == {"5": "6"}

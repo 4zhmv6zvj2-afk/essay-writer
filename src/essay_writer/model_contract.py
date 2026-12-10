@@ -15,6 +15,11 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
+from essay_writer.prompt_loader import text as prompt_text
+
+NORTH_STAR = prompt_text("reviewer/review.md", "north_star")
+CLAIM_CHECKS = prompt_text("reviewer/review.md", "claim_checks")
+
 # Spoken by essay_search and by store_brief_answer.
 MISSING_QUESTION = "Name the essay question. An empty question is not searched."
 # Spoken by essay_review when the verdict is missing or not pass or fail.
@@ -256,7 +261,47 @@ def parse_draft_tie(saved: object, tied: object) -> ReviewVerdict | ContractRefu
     return ReviewVerdict("PASS", tied)
 
 
-def parse_findings(value: object, essay_id: str | None = None) -> FindingsNote | ContractRefusal:
+def _shared_opening_shape(line: str) -> bool:
+    """Shapes standard_opening can print when the assignment id is not at hand."""
+    folded = line.casefold()
+    if folded.startswith("how to score high:"):
+        return True
+    return "mark scheme" in folded
+
+
+def findings_shape_clears(findings: object, expected_opening: str | None = None) -> bool:
+    """Pure structural check for a cleared findings note without specialist lookup."""
+    if not isinstance(findings, str):
+        return False
+    lines = [line.strip() for line in findings.splitlines() if line.strip()]
+    if not lines or lines[0] != NORTH_STAR:
+        return False
+    if CLAIM_CHECKS not in lines:
+        return False
+    body: list[str] = []
+    for line in lines[1:]:
+        if line == CLAIM_CHECKS:
+            break
+        body.append(line)
+    if len(body) < 3:
+        return False
+    opening = body[0]
+    if expected_opening is not None:
+        if opening != expected_opening:
+            return False
+    elif not _shared_opening_shape(opening):
+        return False
+    if not body[1].casefold().startswith("format:"):
+        return False
+    if "assignment" not in body[2].casefold():
+        return False
+    return True
+
+
+def parse_findings(
+    value: object,
+    expected_opening: str | None = None,
+) -> FindingsNote | ContractRefusal:
     """The findings note has the review shape. The sentences inside are not scored."""
     if isinstance(value, dict):
         extra = set(value) - _FINDINGS_FIELDS
@@ -269,9 +314,7 @@ def parse_findings(value: object, essay_id: str | None = None) -> FindingsNote |
         return _refuse("missing", "findings note")
     if not isinstance(value, str):
         return _refuse("malformed", "findings note")
-    from essay_writer.specialists.reviewer import findings_note_clears
-
-    if not findings_note_clears(value, essay_id):
+    if not findings_shape_clears(value, expected_opening):
         return _refuse("contradictory", "findings note")
     return FindingsNote(value)
 

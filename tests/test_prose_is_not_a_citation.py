@@ -10,19 +10,15 @@ from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, source, write_
 
 import essay_writer.harvard_ref_check as harvard_ref_check
 import essay_writer.reference_line as ref_line_mod
-import essay_writer.review as review
-import essay_writer.revise as revise
-import essay_writer.specialists.reviewer as eqr
-import essay_writer.textutil as textutil
-import essay_writer.validate as validate
+from essay_writer import review as eqr
+from essay_writer import revise, textutil, validate
 from essay_writer.harvard import _field
 from essay_writer.harvard_ref_check import compliance_misses, sources_the_file_accounts_for
 from essay_writer.paths import work_dir
 from essay_writer.reference_line import prose_issues, reference_line, reference_parts
 from essay_writer.research import essay_research_summary
-from essay_writer.review import essay_review
+from essay_writer.review import essay_review, read_submit_word
 from essay_writer.revise import essay_revise
-from essay_writer.specialists.reviewer import read_submit_word
 from essay_writer.validate import _cited_sentences
 
 
@@ -58,7 +54,7 @@ def _write_docx(path: Path, paragraphs: list[str], *, citation_field: bool = Fal
 
 def test_decide_and_refuse_callers_do_not_call_prose_citation_reader():
     targets = (
-        (review, "essay_review"),
+        (eqr, "essay_review"),
         (eqr, "read_submit_word"),
         (validate, "_cited_sentences"),
         (validate, "inspect_pack"),

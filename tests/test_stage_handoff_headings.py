@@ -15,8 +15,8 @@ from essay_writer.prompt_content import (
     STANDING_STOPS,
 )
 from essay_writer.prompt_loader import raw
+from essay_writer.review import REVIEW_PROMPT
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK
-from essay_writer.specialists.reviewer import REVIEW_PROMPT
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import (
     STAGE_KEYS,

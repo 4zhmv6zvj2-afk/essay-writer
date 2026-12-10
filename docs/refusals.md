@@ -146,8 +146,8 @@ The where column is a file name. The test owns the codes.
 | copy | That id is not a saved-copy id. | refuse | Choose an id from this saved copy. | copy.py |
 | copy | No saved copy for this essay. | refuse | Choose a draft from this saved copy. | copy.py |
 | cross-essay | That saved copy is not this essay. | refuse | Choose a draft saved for this essay. | copy.py |
-| engagement | (built at the tool) | refuse | The reason sentence names the next step. | specialists/reviewer.py |
-| assignment-gate | (built at the tool) | refuse | The reason sentence names the next step. | specialists/reviewer.py |
+| engagement | (built at the tool) | refuse | The reason sentence names the next step. | review.py |
+| assignment-gate | (built at the tool) | refuse | The reason sentence names the next step. | review.py |
 | confirm-card | A typed reply does not save this step. Pick the card in the draft reply. | refuse | The reason sentence names the next step. | specialists/grok_bot.py |
 | basics-pass | (built at the tool) | refuse | The reason sentence names the next step. | specialists/grok_bot.py |
 | assignment-gate | (built at the tool) | refuse | The reason sentence names the next step. | specialists/grok_bot.py |

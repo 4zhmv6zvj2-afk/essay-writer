@@ -18,21 +18,23 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.late_chain import findings_place, write_stage10
+from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
-from essay_writer.review import essay_review, writer_clears_left
-from essay_writer.server import HANDLERS, REVIEW_HANDLERS, build_review_server
-from essay_writer.specialists.reviewer import (
+from essay_writer.review import (
     BOTH_PLACES,
     CLAIM_CHECKS,
     NORTH_STAR,
     REVIEW_PROMPT,
+    essay_review,
     findings_note_clears,
+    writer_clears_left,
 )
+from essay_writer.server import HANDLERS, REVIEW_HANDLERS, build_review_server
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
+from essay_writer.user_place import findings_place
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
 

@@ -95,7 +95,7 @@ def leftover_addresses(essay_id: str) -> list[dict[str, str]]:
 @guard_damaged_records
 def essay_download_leftovers(essay_id: str, step: str | None = None) -> dict[str, object]:
     """Preview lists stored remaining addresses. Save fetches those addresses only."""
-    from essay_writer.specialists.researcher import real_4a_bibliography
+    from essay_writer.essay_draft import real_4a_bibliography
 
     id_error = sequence_write_error(essay_id)
     if id_error:

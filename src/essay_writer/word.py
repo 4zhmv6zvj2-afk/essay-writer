@@ -18,6 +18,7 @@ from docx.shared import Cm, Inches, Pt, RGBColor
 
 from essay_writer.assignment_gate import assignment_requirements
 from essay_writer.confirm import (
+    PERSON_BLOCK,
     PREVIEW,
     SAVE,
     confirm_ready,
@@ -25,6 +26,7 @@ from essay_writer.confirm import (
     phase_refusal,
     refuse,
     save_draft,
+    writer_clears_left,
 )
 from essay_writer.diary import (
     _cover_stored_title,
@@ -45,7 +47,6 @@ from essay_writer.paths import (
 )
 from essay_writer.programme import STYLE_ID
 from essay_writer.reference_line import reference_parts
-from essay_writer.review_block import PERSON_BLOCK, writer_clears_left
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import (
     for_word,
@@ -747,7 +748,7 @@ def _reviewer_holds_word(
 ) -> dict[str, object] | None:
     """The reviewer refusal for stage 6, or nothing when the write may continue."""
     if stage == "6":
-        from essay_writer.specialists.reviewer import eqr_verdict
+        from essay_writer.review import eqr_verdict
 
         verdict = eqr_verdict(essay_id, stage)
         if verdict != "PASS":
@@ -933,7 +934,7 @@ def essay_pack_render_word(
         return body
     if stage == "6":
         from essay_writer.gates import evaluate_gates, failed_gate_summaries
-        from essay_writer.specialists.reviewer import eqr_verdict
+        from essay_writer.review import eqr_verdict
 
         gate_report = evaluate_gates(essay_id, pack)
         body["gates"] = {"passed": gate_report["passed"], "gates": gate_report["gates"]}

@@ -15,8 +15,12 @@ from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.stage_command import stage_launch
-from essay_writer.stage_list import AUTO_START, advances_without_confirm
-from essay_writer.stage_llm import stage_settings, stage_tool_description
+from essay_writer.stage_llm import (
+    AUTO_START,
+    advances_without_confirm,
+    stage_settings,
+    stage_tool_description,
+)
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer

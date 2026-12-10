@@ -9,7 +9,7 @@ Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. 
   - `tools.py` — tool catalogue and descriptions.
   - `stage_run.py` — stage orchestrator holding `essay_stage` and its branch helpers (confirm path, stage body builder, draft/save replies, landing helpers, and held/refused replies). Card-only and inherited-lock paths are invoked directly; see [Stage flow](#stage-flow).
   - `stage_state.py` — in-memory progress record (`Pointer`), disk save log, and `fcntl` stage lock (publishing tracking notes and progress records together).
-  - `stage_llm.py` — stage settings and prompt assembly.
+  - `stage_llm.py` — stage settings, auto-start transitions, and prompt assembly.
   - `stage_context.py` — typed pipeline structures (`StageArgs`, `StageContext`, `ConfirmState`).
   - `stage_notes.py` — tracking-note renderer and look reader (no writes to the progress record or save log).
   - `next_step.py` — single writer for `next` sentences on `essay_stage` replies (upload notices, stage 7 prompts, mid-run status, and Confirm stripping during file work). Replies that only repeat a sentence already chosen call `write_stage_next` directly. Other reply modules (`search`, `copy`, `setup`, `intake`, `review`, `projects`, `research`, `word`, `validate`, `follow_up`, `free_copies`, `late_chain`, `specialists/grok_bot`, `student_progress`, `student_voice`) format their own next sentences.
@@ -17,12 +17,12 @@ Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. 
   - `mac_keys_dialog.py` — macOS native StandardAdditions dialog helper (`--set-keys`) that collects optional search credentials privately on-device and stores them in `setup.secrets.json` (`0600`).
   - `sequence_handoff.py` — confirm-gated portable sequence export and verified import (`essay_handoff`) between Grok Bot and Antigravity App.
   - `safe_url.py` — outbound network opener enforcing public http(s) addresses, redirect re-validation, and per-caller byte caps.
-  - `stage_list.py` — stage definitions (prompts assembled in `stage_llm.py`).
+  - `review.py` — independent review (`essay_review`), opened-Word checks, top-band marking, and findings notes.
   - `validate.py`, `gates.py`, `not_in_sources.py` — draft validation, citation integrity gates, and `not-in-sources` enforcement.
   - `saved_sources.py` — saved sources written for a sequence when stage 4b completes (retaining short IDs, stored file IDs, lookup metadata, and structured authors).
   - `sources.py`, `min_sources.py`, `papers_to_download.py` — canonical source identity (`SourceRecord`, `mint_source_id`, `same_source`), gather floors, cited-work counts, and download-set filtering against the saved plan.
   - `word.py`, `word_references.py` — Word `.docx` generation, formatting, title limits (shared with `projects.py`), atomic `.docx.tmp` replacement, and Harvard reference lines.
-  - `specialists/` — writer, reviewer, researcher, and front-office helpers.
+  - `specialists/` — writer and front-office helpers.
 - `tests/` — behaviour tests and synthetic fixtures.
 - `docs/` — operator, setup, and writing guides.
 - `src/essay_writer/_vendor/` — vendored bootstrap core pinned by `VENDOR.json`.
@@ -98,7 +98,6 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `research.py`
 - `resolvers.py`
 - `review.py`
-- `review_block.py`
 - `revise.py`
 - `rewrite_baseline.py`
 - `runtime_data.py`
@@ -114,7 +113,6 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `stage7.py`
 - `stage_command.py`
 - `stage_context.py`
-- `stage_list.py`
 - `stage_llm.py`
 - `stage_notes.py`
 - `stage_run.py`
@@ -166,7 +164,7 @@ Upstream `v0.2.0` installs hash-pinned `requirements-runtime.txt` (`--require-ha
 
 In `stage_run.py`, `_run_stage` dispatches through `_confirm_path`, `_build_stage_body`, `_draft_reply`, and `_save_confirm`, with `_run_card_only` (`minting=True` for next cards, `minting=False` for reopening saved cards) and `_inherited_keep_confirm` invoked directly. `Pointer` (`blank_pointer`, `load_pointer`) in `stage_state.py` represents the in-memory progress record, distinct from the on-disk stage save log.
 
-To keep module boundaries clean, `stage_state.py` and `stage_notes.py` never import `stage_run.py` (at load time or inside functions), `stage_run.py` does not re-export `stage_state.py` symbols, and `stage_list.py` does not forward `essay_stage`.
+To keep module boundaries clean, `stage_state.py` and `stage_notes.py` never import `stage_run.py` (at load time or inside functions), and `stage_run.py` does not re-export `stage_state.py` symbols.
 
 The 10 stages cover: 1 assignment analysis, 2 thesis/purpose/entries, 3 plan, 4a annotated bibliography, 4b critical review, 5 first draft, 6 re-read and changes, 7 feedback, 8 edit and redraft, 9 references and citations, and 10 final Word output.
 

@@ -220,8 +220,8 @@ def test_cli_remember_mac_still_four_way(tmp_path, monkeypatch, capsys):
 
 
 def test_documents_root_reads_the_mac_documents_but_keeps_test_isolation(tmp_path, monkeypatch):
-    """late_chain resolves Documents without keying on the test runner."""
-    from essay_writer.late_chain import documents_root
+    """user_place resolves Documents without keying on the test runner."""
+    from essay_writer.user_place import documents_root
 
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))

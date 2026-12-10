@@ -17,6 +17,7 @@ from essay_writer import assignment_gate as essay_assignment_gate
 from essay_writer import brief_checks as essay_brief_checks
 from essay_writer import brief_io as essay_brief_io
 from essay_writer import textutil as essay_textutil
+from essay_writer import user_place as essay_user_place
 from essay_writer.diary import (
     _cover_stored_title,
     _real_title,
@@ -31,87 +32,13 @@ from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.stage7 import comment_text, load_stage7
 from essay_writer.state import load_state
 from essay_writer.student_voice import say
-from essay_writer.user_place import master_word
+from essay_writer.user_place import (
+    comments_place,
+    final_place,
+    master_word,
+)
 
 _LATE = frozenset({"7", "8", "9", "10"})
-
-
-def documents_root(override: Path | None = None) -> Path | None:
-    """Documents when this computer can see it. Tests pass the folder.
-
-    ESSAY_WRITER_ROOT stays the isolation switch for a test ledger; this
-    function does not key on the test runner itself.
-    """
-    import os
-    import sys
-
-    if override is not None:
-        return override
-    env = os.environ.get("ESSAY_WRITER_MAC_DIR")
-    if env is not None:
-        text = env.strip()
-        if not text or text.casefold() == "open":
-            return None
-        return Path(text).expanduser()
-    if os.environ.get("ESSAY_WRITER_ROOT"):
-        return None
-    if sys.platform != "darwin":
-        return None
-    folder = Path.home() / "Documents"
-    if folder.is_dir():
-        return folder
-    return None
-
-
-def final_place(essay_id: str) -> str:
-    from essay_writer.first_run import (
-        sequence_mac_deliverables_dir,
-        sequence_mac_handoff_place,
-    )
-
-    project = module_code(essay_id)
-    if sequence_mac_deliverables_dir(essay_id) is not None:
-        return sequence_mac_handoff_place(essay_id, f"{project}-final.docx")
-    return f"Documents/{project}-10/{project}-final.docx"
-
-
-def comments_place(essay_id: str) -> str:
-    from essay_writer.first_run import (
-        sequence_mac_deliverables_dir,
-        sequence_mac_handoff_place,
-    )
-
-    project = module_code(essay_id)
-    if sequence_mac_deliverables_dir(essay_id) is not None:
-        return sequence_mac_handoff_place(essay_id, f"{project}-comments.docx")
-    return f"Documents/{project}-10/{project}-comments.docx"
-
-
-def _chat_path_under_root(root: Path, tail: str) -> str:
-    """Student path for a file under the mounted root. No invented Documents path."""
-    parts = root.expanduser().parts
-    folded = [part.casefold() for part in parts]
-    if "documents" in folded:
-        index = max(i for i, name in enumerate(folded) if name == "documents")
-        head = "/".join(parts[index:])
-        return f"{head}/{tail}"
-    from essay_writer.paths import student_chat_path
-
-    return student_chat_path((root / tail).as_posix())
-
-
-def findings_place(essay_id: str, *, documents: Path | None = None) -> str:
-    """Independent-review findings. The project folder, not the stage 10 folder.
-
-    The chat names the folder the write uses. An unmounted root does not
-    invent a Documents path.
-    """
-    project = module_code(essay_id)
-    tail = f"{project}/{project}-findings.docx"
-    root = documents_root(documents)
-    if root is None:
-        return ""
-    return _chat_path_under_root(root, tail)
 
 
 def next_run(essay_id: str, stage: str) -> dict[str, Any] | None:
@@ -123,7 +50,7 @@ def next_run(essay_id: str, stage: str) -> dict[str, Any] | None:
     if stage == "8":
         return {"stage": "9", "run": "references", "separate": True, "runs_in_this_step": 1}
     if stage == "9":
-        from essay_writer.stage_list import final_review
+        from essay_writer.review import final_review
 
         text, verdict = final_review(essay_id)
         if text:
@@ -146,10 +73,6 @@ def next_run(essay_id: str, stage: str) -> dict[str, Any] | None:
 
 
 MISSING_FINAL_WORD = "The final Word file is missing."
-FINDINGS_UNMOUNTED = (
-    "The review opened the saved Word file. "
-    "The Mac folder is not on this computer, so the findings stay in this chat and on this sequence."
-)
 QUIET_STEP = "Wait while the first draft is written."
 FIRST_DRAFT_READY = "Read the first draft in this chat."
 STAGE6_OPEN = "Your draft is saved. Start the first read in this chat."
@@ -725,7 +648,7 @@ def _pack_from_citation_fields(
 
 def _student_final_destination(essay_id: str, *, documents: Path | None = None) -> Path | None:
     """The student's <module>-final.docx path when a student folder is mounted."""
-    root = documents_root(documents)
+    root = essay_user_place.documents_root(documents)
     if root is None:
         return None
     project = module_code(essay_id)
@@ -851,7 +774,7 @@ def _mounted_final_docx(essay_id: str) -> Path | None:
     folder = sequence_mac_deliverables_dir(essay_id)
     if folder is not None:
         return folder / leaf
-    root = documents_root()
+    root = essay_user_place.documents_root()
     if root is not None and root.is_dir():
         return root / f"{project}-10" / leaf
     return None
@@ -1676,7 +1599,7 @@ def write_stage10(essay_id: str, *, documents: Path | None = None) -> dict[str, 
     project = module_code(essay_id)
     place = final_place(essay_id)
     notes = comments_place(essay_id)
-    root = documents_root(documents)
+    root = essay_user_place.documents_root(documents)
     source = work_dir(essay_id) / "output" / f"{essay_id}.docx"
     body = _stage10_body(project=project, source=source, place=place, notes=notes)
     from essay_writer.min_sources import draft_block
@@ -1754,7 +1677,7 @@ def write_stage10(essay_id: str, *, documents: Path | None = None) -> dict[str, 
 def _write_comments(essay_id: str, path: Path) -> None:
     from docx import Document
 
-    from essay_writer.specialists.reviewer import eqr_record, eqr_verdict, student_findings_text
+    from essay_writer.review import eqr_record, eqr_verdict, student_findings_text
     from essay_writer.word import (
         WORD_TITLE_LIMIT,
         _paragraph,
@@ -1876,7 +1799,7 @@ def finish_stage_reply(
         if isinstance(delivery, dict):
             body["delivery"] = delivery
     elif stage == "10" and not body.get("stored"):
-        from essay_writer.stage_list import final_review
+        from essay_writer.review import final_review
 
         blocked_text, verdict = final_review(essay_id)
         if blocked_text:

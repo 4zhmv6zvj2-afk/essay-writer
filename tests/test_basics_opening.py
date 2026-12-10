@@ -12,6 +12,7 @@ from helpers import ESSAY, open_sequence
 from essay_writer import assignment_gate
 from essay_writer.build_status import basis_for
 from essay_writer.paths import essay_dir
+from essay_writer.review import build_findings
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office
 from essay_writer.specialists import grok_bot
@@ -21,7 +22,6 @@ from essay_writer.specialists.grok_bot import (
     read_basics_opening,
     remember_approved_look,
 )
-from essay_writer.specialists.reviewer import build_findings
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_run import (
     _collect_stage_misses,
@@ -365,8 +365,8 @@ def test_opener_findings_and_status_stay_outside(case_id: str, workspace, monkey
     assert case_id == "AC-ew-basics-4"
     del workspace
     opener = _function(PACKAGE / "stage_run.py", "_opening_look")
-    findings = _function(PACKAGE / "specialists" / "reviewer.py", "build_findings")
-    clears = _function(PACKAGE / "specialists" / "reviewer.py", "findings_note_clears")
+    findings = _function(PACKAGE / "review.py", "build_findings")
+    clears = _function(PACKAGE / "review.py", "findings_note_clears")
     status = _function(PACKAGE / "build_status.py", "basis_for")
     opener_calls = _call_names(opener)
     assert "cached_approved_look" in opener_calls

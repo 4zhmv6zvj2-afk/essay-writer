@@ -108,6 +108,88 @@ def master_word(
     }
 
 
+FINDINGS_UNMOUNTED = (
+    "The review opened the saved Word file. "
+    "The Mac folder is not on this computer, so the findings stay in this chat and on this sequence."
+)
+
+
+def documents_root(override: Path | None = None) -> Path | None:
+    """Documents when this computer can see it. Tests pass the folder.
+
+    ESSAY_WRITER_ROOT stays the isolation switch for a test ledger; this
+    function does not key on the test runner itself.
+    """
+    import os
+    import sys
+
+    if override is not None:
+        return override
+    env = os.environ.get("ESSAY_WRITER_MAC_DIR")
+    if env is not None:
+        text = env.strip()
+        if not text or text.casefold() == "open":
+            return None
+        return Path(text).expanduser()
+    if os.environ.get("ESSAY_WRITER_ROOT"):
+        return None
+    if sys.platform != "darwin":
+        return None
+    folder = Path.home() / "Documents"
+    if folder.is_dir():
+        return folder
+    return None
+
+
+def final_place(essay_id: str) -> str:
+    from essay_writer.first_run import (
+        sequence_mac_deliverables_dir,
+        sequence_mac_handoff_place,
+    )
+
+    project = module_code(essay_id)
+    if sequence_mac_deliverables_dir(essay_id) is not None:
+        return sequence_mac_handoff_place(essay_id, f"{project}-final.docx")
+    return f"Documents/{project}-10/{project}-final.docx"
+
+
+def comments_place(essay_id: str) -> str:
+    from essay_writer.first_run import (
+        sequence_mac_deliverables_dir,
+        sequence_mac_handoff_place,
+    )
+
+    project = module_code(essay_id)
+    if sequence_mac_deliverables_dir(essay_id) is not None:
+        return sequence_mac_handoff_place(essay_id, f"{project}-comments.docx")
+    return f"Documents/{project}-10/{project}-comments.docx"
+
+
+def _chat_path_under_root(root: Path, tail: str) -> str:
+    """Student path for a file under the mounted root. No invented Documents path."""
+    parts = root.expanduser().parts
+    folded = [part.casefold() for part in parts]
+    if "documents" in folded:
+        index = max(i for i, name in enumerate(folded) if name == "documents")
+        head = "/".join(parts[index:])
+        return f"{head}/{tail}"
+    return student_chat_path((root / tail).as_posix())
+
+
+def findings_place(essay_id: str, *, documents: Path | None = None) -> str:
+    """Independent-review findings. The project folder, not the stage 10 folder.
+
+    The chat names the folder the write uses. An unmounted root does not
+    invent a Documents path.
+    """
+    project = module_code(essay_id)
+    tail = f"{project}/{project}-findings.docx"
+    root = documents_root(documents)
+    if root is None:
+        return ""
+    return _chat_path_under_root(root, tail)
+
+
 def finished_word_copies(
     essay_id: str, *, documents: Path | None = None
 ) -> list[dict[str, object]]:
@@ -115,8 +197,6 @@ def finished_word_copies(
 
     Known paths only. This does not search Documents.
     """
-    from essay_writer.late_chain import documents_root, final_place
-
     copies: list[dict[str, object]] = []
     student = work_dir(essay_id) / "output" / f"{essay_id}.docx"
     if student.is_file():

@@ -20,22 +20,20 @@ from essay_writer.late_chain import finish_stage_reply
 from essay_writer.paths import work_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.review import (
+    HIGHEST_BAND,
     PERSON_BLOCK,
+    REVIEW_PROMPT,
+    answers_assignment_question,
     eqr_verdict,
     essay_review,
+    final_review,
+    stage6_scope,
+    submit_pass_unlocked,
     writer_clears_left,
 )
 from essay_writer.specialists.grok_bot import front_office_stage9
-from essay_writer.specialists.reviewer import (
-    HIGHEST_BAND,
-    REVIEW_PROMPT,
-    answers_assignment_question,
-    stage6_scope,
-    submit_pass_unlocked,
-)
 from essay_writer.stage_command import eqr_pass_unlock as build_unlock
 from essay_writer.stage_command import stage_launch
-from essay_writer.stage_list import final_review
 from essay_writer.stage_start import eqr_pass_unlock as cursor_unlock
 from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state

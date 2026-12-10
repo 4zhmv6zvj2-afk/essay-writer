@@ -17,8 +17,7 @@ from helpers import open_sequence
 from essay_writer.assignment_gate import assignment_gate, read_assignment
 from essay_writer.diary import named_entries, title_page_spec
 from essay_writer.paths import essay_dir, work_dir
-from essay_writer.review import essay_review
-from essay_writer.specialists.reviewer import REVIEW_PROMPT, opened_word_gate
+from essay_writer.review import REVIEW_PROMPT, essay_review, opened_word_gate
 from essay_writer.specialists.writer import document_word_band
 from essay_writer.stage_command import opened_word_gate as build_gate
 from essay_writer.stage_start import opened_word_gate as cursor_gate

@@ -50,8 +50,8 @@ from essay_writer.essay_draft import write_annotation_docx
 from essay_writer.late_chain import _write_comments, write_stage10
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.projects import _rewrite_docx
+from essay_writer.review import NORTH_STAR, write_findings_note
 from essay_writer.saved_sources import list_written, load_citation_list, short_in_text
-from essay_writer.specialists.reviewer import NORTH_STAR, write_findings_note
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import HOUSE_MODEL
 from essay_writer.stage_notes import render_tracking
@@ -227,7 +227,7 @@ def test_stage10_close_writes_the_final_when_the_opening_is_long(workspace, monk
     assert len(OPENING) == 620
     assert len(OPENING) > LIMIT
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
-    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
     seq = open_sequence(MODULE)
     assert seq == STORED_TITLE
     body = _listed(seq)

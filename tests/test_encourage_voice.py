@@ -21,8 +21,8 @@ from essay_writer.follow_up import (
 )
 from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.prompt_loader import text as prompt_text
+from essay_writer.review import REVIEW_PROMPT
 from essay_writer.shells import front_office_call
-from essay_writer.specialists.reviewer import REVIEW_PROMPT
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage

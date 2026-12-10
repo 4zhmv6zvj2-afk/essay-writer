@@ -27,3 +27,11 @@ _Avoid_: Paper record, citation row, source entry
 **Gather Floor**:
 The minimum number of distinct canonical sources required before writing, taken from the brief's stated count or eight works per 1,000 words when silent.
 _Avoid_: Source quota, target count, search threshold
+
+**Independent Review**:
+The separate pass-or-fail verification gate at stages 6 and 9 that inspects the saved draft or opened Word file against gathered text and assignment requirements.
+_Avoid_: Quality check, EQR audit, peer review
+
+**Reviewer Seat**:
+The exclusive role authorized to record or clear an independent review verdict; the writer seat is always refused.
+_Avoid_: Reviewer mode, grader role, reviewer persona

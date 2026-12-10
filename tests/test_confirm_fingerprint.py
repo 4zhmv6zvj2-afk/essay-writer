@@ -28,7 +28,6 @@ from essay_writer.search import TOOL as DIG_TOOL
 from essay_writer.search import essay_dig
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office
-from essay_writer.specialists.researcher import essay_dig as researcher_dig
 from essay_writer.state import load_state
 
 DRAFT_URL = "https://oa.example/draft-copy.pdf"
@@ -242,7 +241,6 @@ def test_ac4_essay_and_diary_use_the_same_essay_dig_handler(workspace, monkeypat
     assert "diary" not in source
     assert "stage" not in source
     assert HANDLERS["essay_search"] is essay_dig
-    assert researcher_dig is essay_dig
     assert front_office()["handlers"] is HANDLERS
     assert [name for name in HANDLERS if name.endswith("search")] == ["essay_search"]
 

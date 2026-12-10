@@ -36,7 +36,7 @@ from essay_writer.papers_to_download import (
     work_is_relevant,
 )
 from essay_writer.paths import essay_dir, work_dir
-from essay_writer.review import essay_review
+from essay_writer.review import REVIEW_PROMPT, essay_review
 from essay_writer.saved_sources import (
     list_written,
     load_citation_list,
@@ -44,7 +44,6 @@ from essay_writer.saved_sources import (
     reference_entries_for_token,
     short_in_text,
 )
-from essay_writer.specialists.reviewer import REVIEW_PROMPT
 from essay_writer.stage_command import opened_word_gate as build_opened_word_gate
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_llm import stage_settings

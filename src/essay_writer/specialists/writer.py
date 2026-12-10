@@ -329,22 +329,3 @@ def accept_draft(essay_id: str, text: str) -> dict[str, Any] | None:
     if report.get("ok") is True:
         return None
     return refuse("assignment-gate", str(report.get("reason") or ""), assignment=report)
-
-
-_WORD = {
-    "essay_pack_render_word": "essay_writer.word",
-    "write_docx": "essay_writer.word",
-}
-
-
-def __getattr__(name: str):
-    if name == "first_draft_blockers":
-        from essay_writer.draft_from_review import first_draft_blockers
-
-        return first_draft_blockers
-    module_name = _WORD.get(name)
-    if module_name is None:
-        raise AttributeError(name)
-    from importlib import import_module
-
-    return getattr(import_module(module_name), name)

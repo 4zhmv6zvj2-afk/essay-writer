@@ -23,15 +23,17 @@ from helpers import (
 
 from essay_writer.paths import work_dir
 from essay_writer.research import essay_research_summary
-from essay_writer.review import PERSON_BLOCK, essay_review, writer_clears_left
-from essay_writer.specialists.grok_bot import front_office_stage9
-from essay_writer.specialists.reviewer import (
+from essay_writer.review import (
+    PERSON_BLOCK,
     REVIEW_PROMPT,
+    essay_review,
     mark_top_band_rows,
     opened_word_gate,
     read_top_band_rows,
     submit_pass_unlocked,
+    writer_clears_left,
 )
+from essay_writer.specialists.grok_bot import front_office_stage9
 from essay_writer.stage_command import opened_word_gate as build_gate
 from essay_writer.stage_command import stage_launch
 from essay_writer.stage_command import top_band_mark as build_mark
