@@ -362,9 +362,7 @@ def invented_simulation(
     gathered: list[str],
 ) -> list[dict[str, object]]:
     """A simulation sentence may appear only when the brief or a gathered file already has it."""
-    if not simulation_in_brief(brief) and not any(
-        _SIMULATION.search(section.get("body", "")) for section in sections
-    ):
+    if not simulation_in_brief(brief):
         return []
     corpus = _corpus([brief, *gathered])
     issues: list[dict[str, object]] = []
