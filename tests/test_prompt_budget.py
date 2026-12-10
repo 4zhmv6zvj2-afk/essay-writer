@@ -22,8 +22,12 @@ from essay_writer.prompt_content import (
     SHARED_STAGE_SECTIONS,
 )
 from essay_writer.prompt_loader import sections
-from essay_writer.server import INSTRUCTIONS
-from essay_writer.stage_llm import stage_rules_briefing, stage_settings
+from essay_writer.prompt_loader import text as prompt_text
+from essay_writer.review import REVIEW_INSTRUCTIONS
+from essay_writer.server import INSTRUCTIONS, house_instructions
+from essay_writer.setup import SETUP_PROMPT
+from essay_writer.specialists.reviewer import REVIEW_PROMPT
+from essay_writer.stage_llm import UNTRUSTED_FENCE, stage_rules_briefing, stage_settings
 from essay_writer.tools import DOORS
 from essay_writer.writing_basics import STAGE_ORDER
 
@@ -43,11 +47,10 @@ KNOWN_SHARED_PREFIXES: tuple[str, ...] = ()
 
 # Approximate budget: instructions + every door description, measured on this
 # tree. One token is estimated at four characters; no tokenizer dependency.
-# 24,942 measured on this tree. The earlier figures here were 33,497, then
-# 24,365. The precedence block renders once in the combined briefing and once
-# per stage overlay, and the six inlined gloss copies are gone, so the cap is
-# lowered to lock that shrink in.
-MAX_ASSEMBLED_TOKENS = 33_600
+# 22,198 measured on this tree (down from 26,241 before hoisting shared craft
+# and stage-rule blocks once in stage_rules_briefing and collapsing duplicate
+# briefing paragraphs). Earlier figures were 33,497, 24,365, and 24,942.
+MAX_ASSEMBLED_TOKENS = 23_000
 
 
 def _stage_files() -> dict[str, Path]:
@@ -146,10 +149,58 @@ def test_shared_stage_rules_render_once_per_relevant_stage():
 def test_combined_briefing_renders_a_shared_rule_once_per_relevant_stage():
     briefing = stage_rules_briefing()
     assert briefing.count(PRECEDENCE) == 1
+    assert "Shared stage rules for stages annotated bibliography and critical review:" in briefing
+    assert "Shared stage rules for stages 6 and 8:" in briefing
+    assert "Shared stage rules for stages 7 and 9:" in briefing
     for key, section in SHARED_STAGE_SECTIONS.items():
         stages = [stage for stage, keys in SHARED_STAGE_RULES.items() if key in keys]
         assert stages, key
-        assert briefing.count(section) == len(stages), key
+        assert briefing.count(section) == 1, key
+
+
+def test_combined_briefing_hoists_shared_craft_rules_once():
+    briefing = stage_rules_briefing()
+    craft = sections("craft/voice.md")
+    assert "Shared voice rules for stages 5, 6, 7, and 8:" in briefing
+    assert "Shared drafting and editing craft rules for stages 5 and 8:" in briefing
+    for name, section in craft.items():
+        assert briefing.count(section) == 1, name
+    stage5_body = briefing.split("Rules for Write your first draft. Apply every line.", 1)[1].split(
+        "Rules for Re-read and make changes. Apply every line.", 1
+    )[0]
+    assert craft["phrasebank_pointer"] in stage5_body
+    assert craft["anti_glue"] not in stage5_body
+    assert craft["analytical_synthesis"] not in stage5_body
+    stage8_body = briefing.split("Rules for Edit and redraft. Apply every line.", 1)[1].split(
+        "Rules for References and citations. Apply every line.", 1
+    )[0]
+    assert craft["edit_recheck"] in stage8_body
+    assert craft["anti_glue"] not in stage8_body
+    assert craft["analytical_synthesis"] not in stage8_body
+
+
+def test_assembled_briefings_collapse_duplicate_blocks():
+    assert INSTRUCTIONS.count("The first three lines are what the mark scheme scores") == 1
+    assert INSTRUCTIONS.count(prompt_text("chat/chat.md", "mcp_down_speech")) == 1
+    for kept in (
+        "Stage 1 limiting conditions",
+        "Student chat is warm, helpful, encouraging, and concise",
+        "A report has no thesis.",
+        "Load stage_settings rules and apply every line.",
+        "Harvard Referencing at stage 9",
+    ):
+        assert kept in INSTRUCTIONS
+    ordinary = prompt_text("install/operator.md", "ordinary_setup")
+    assert house_instructions().count(ordinary) == 1
+    assert SETUP_PROMPT.count(ordinary) == 1
+    assert INSTRUCTIONS.count(ordinary) == 1
+    reviewer = house_instructions(REVIEW_INSTRUCTIONS)
+    assert reviewer.count(REVIEW_PROMPT) == 1
+    assert UNTRUSTED_FENCE in reviewer
+    assert (
+        "Essay Bot may relay your verdict to the user. Grok Build does not own this chat."
+        in reviewer
+    )
 
 
 def test_assembled_instructions_and_doors_stay_under_the_token_cap():

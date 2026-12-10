@@ -34,9 +34,12 @@ from essay_writer.assignment_gate import (
 from essay_writer.paths import module_code
 from essay_writer.prompt_content import (
     CRAFT_BY_STAGE,
+    CRAFT_SECTIONS,
     PRECEDENCE,
     SHARED_REVISIT,
     SHARED_STAGE_LINES,
+    SHARED_STAGE_RULES,
+    SHARED_STAGE_SECTIONS,
     STAGE7_AGENT,
 )
 from essay_writer.prompt_loader import render_tokens, text
@@ -335,13 +338,58 @@ def stage_tool_description() -> str:
     return render_tokens(text("chat/tools.md", "stage_tool"))
 
 
+_CRAFT_TEXT: dict[str, str] = {
+    key: value
+    for stage, keys in CRAFT_SECTIONS.items()
+    for key, value in zip(keys, CRAFT_BY_STAGE[stage], strict=True)
+}
+_VOICE_CRAFT_KEYS: tuple[str, ...] = tuple(
+    key
+    for key in CRAFT_SECTIONS["5"]
+    if all(key in CRAFT_SECTIONS[stage] for stage in ("5", "6", "7", "8"))
+)
+_DRAFT_EDIT_CRAFT_KEYS: tuple[str, ...] = tuple(
+    key
+    for key in CRAFT_SECTIONS["5"]
+    if key not in _VOICE_CRAFT_KEYS and key in CRAFT_SECTIONS["8"]
+)
+_HOISTED_CRAFT_KEYS: frozenset[str] = frozenset(_VOICE_CRAFT_KEYS) | frozenset(
+    _DRAFT_EDIT_CRAFT_KEYS
+)
+
+
+def _stage_list(stages: list[str]) -> str:
+    words = [stage_words(stage) for stage in stages]
+    if len(words) == 1:
+        return words[0]
+    if len(words) == 2:
+        return f"{words[0]} and {words[1]}"
+    return ", ".join(words[:-1]) + f", and {words[-1]}"
+
+
+def _stage_only_craft_block(stage: str) -> str:
+    keys = tuple(key for key in CRAFT_SECTIONS.get(stage, ()) if key not in _HOISTED_CRAFT_KEYS)
+    if not keys:
+        return ""
+    return "Craft rules:\n" + "\n".join(_CRAFT_TEXT[key] for key in keys)
+
+
 def _stage_briefing_body(stage: str) -> str:
-    """Stage overlay without the common walk, precedence, and shared revisit blocks."""
+    """Stage overlay without common blocks already hoisted into the briefing header."""
     body = prompt_overlay(stage)
     body = body.removeprefix(CHECKLIST_WALK + "\n")
     body = body.removeprefix(PRECEDENCE + "\n")
+    shared = shared_stage_block(stage)
+    if shared:
+        body = body.removeprefix(shared + "\n")
     if stage in {"3", "annotated-bibliography", "critical-review", "5"}:
         body = body.removesuffix("\n" + SHARED_REVISIT)
+    craft = craft_block(stage)
+    if craft:
+        body = body.removesuffix("\n" + craft)
+        stage_only = _stage_only_craft_block(stage)
+        if stage_only:
+            body += "\n" + stage_only
     if stage == "7":
         body += "\n" + STAGE7_AGENT
     body += _student_line_rule(stage)
@@ -356,7 +404,15 @@ def stage_rules_briefing() -> str:
         PRECEDENCE,
         "Shared revisit for stages 3, annotated bibliography, critical review, and 5:\n"
         + SHARED_REVISIT,
+        "Shared voice rules for stages 5, 6, 7, and 8:\n"
+        + "\n".join(_CRAFT_TEXT[key] for key in _VOICE_CRAFT_KEYS),
+        "Shared drafting and editing craft rules for stages 5 and 8:\n"
+        + "\n".join(_CRAFT_TEXT[key] for key in _DRAFT_EDIT_CRAFT_KEYS),
     ]
+    for key, section in SHARED_STAGE_SECTIONS.items():
+        stages = [stage for stage in STAGE_ORDER if key in SHARED_STAGE_RULES.get(stage, ())]
+        if stages:
+            chunks.append(f"Shared stage rules for stages {_stage_list(stages)}:\n{section}")
     for stage in STAGE_ORDER:
         item = stage_settings(stage)
         title = stage_title(stage)
