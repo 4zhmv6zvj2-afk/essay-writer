@@ -1,57 +1,30 @@
 # Architecture
 
-Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. A chat
-front end (Essay Bot) calls the tools; the package owns the stages, file state,
-validation, and Word output.
+Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. Chat front ends (**Essay Bot** on Grok Bot and **Antigravity App** on macOS) call the tools, while the package owns stages, file state, validation, portable sequence handoff, and Word output.
 
 ## Layout
 
 - `src/essay_writer/` — the package.
-  - `server.py` — MCP entry and tool registration.
+  - `server.py` — MCP entry point and tool registration.
   - `tools.py` — tool catalogue and descriptions.
-  - `stage_run.py` — the orchestrator. It keeps `essay_stage` and the stage
-    decision tree. The folded writers live in this file: the confirm path and
-    the stage-7 skip probe, the body builder, the draft and save replies, the
-    landing and report helpers, and the held and refused replies. The card-only
-    path and the inherited-lock keep are called directly. The run branches are
-    named in [Stage flow](#stage-flow).
-  - `stage_state.py` — the progress record, the save log, and the stage lock. The
-    lock and the save log stay one protocol: the note and the progress record that names
-    it are published together. Its import rule is in [Stage flow](#stage-flow).
+  - `stage_run.py` — stage orchestrator holding `essay_stage` and its branch helpers (confirm path, stage body builder, draft/save replies, landing helpers, and held/refused replies). Card-only and inherited-lock paths are invoked directly; see [Stage flow](#stage-flow).
+  - `stage_state.py` — in-memory progress record (`Pointer`), disk save log, and `fcntl` stage lock (publishing tracking notes and progress records together).
   - `stage_llm.py` — stage settings and prompt assembly.
-  - `stage_context.py` — the typed pipeline values: `StageArgs` (the public
-    `essay.stage` tool arguments), `StageContext` (one resolved stage call),
-    and `ConfirmState`.
-  - `stage_notes.py` — the tracking-note renderer and look reader. It returns
-    the stage markdown and reads the working or final look back out of that
-    markdown. It does not write the progress record or the save log. Its import
-    rule is in [Stage flow](#stage-flow).
-  - `next_step.py` — the one writer for the stage runner's next sentence
-    on an `essay.stage` reply, including the upload line, the stage 7 ask,
-    the mid-run wait, and Confirm wording stripped while a mid-run is going.
-    A reply that only repeats a sentence already chosen calls
-    `write_stage_next` directly. Other reply modules set their own next
-    sentence: search, copy, setup, intake, review, projects, research, word,
-    validate, follow_up, free_copies, late_chain, the specialist wrapper
-    `specialists/grok_bot`, and the tool wrappers `student_progress` and
-    `student_voice`.
-  - `safe_url.py` — the one network opener: public http(s) only, every resolved
-    address checked, redirects re-validated, and a hard byte cap per caller.
-  - `stage_list.py` — stage definitions. Prompt text is assembled in `stage_llm.py`.
-  - `validate.py`, `gates.py`, `not_in_sources.py` — draft checks, citation integrity, and not-in-sources.
-  - `saved_sources.py` — the saved sources for one sequence, written when stage 4b finishes. A saved entry keeps a short id and structured authors.
-  - `sources.py` — the one source record, the one assigned id, and the one same-work check.
-  - `source_ids.py` — reads the id already stored for a file. Assigning stays in `sources.py`. A later DOI, author, or title keeps that stored id.
-  - `min_sources.py` — the gather floor. A stated count is that floor. A silent brief uses eight works per 1,000 words, rounded up. Distinct works use the identity in `sources.py`.
-  - `sources_cited.py` — how many distinct relevant works are cited.
-  - `papers_to_download.py` — the download set that fits the saved plan, after works that do not fit the question are dropped.
-  - `word.py`, `word_references.py` — Word output and Harvard reference lines.
-    Paragraphs, runs, the title limit, and the `.docx.tmp` replace live in
-    `word.py`. `projects.py` uses that same title limit.
+  - `stage_context.py` — typed pipeline structures (`StageArgs`, `StageContext`, `ConfirmState`).
+  - `stage_notes.py` — tracking-note renderer and look reader (no writes to the progress record or save log).
+  - `next_step.py` — single writer for `next` sentences on `essay.stage` replies (upload notices, stage 7 prompts, mid-run status, and Confirm stripping during file work). Other reply modules (`search`, `copy`, `setup`, `intake`, `review`, `projects`, `research`, `word`, `validate`, `follow_up`, `free_copies`, `late_chain`, `specialists/grok_bot`, `student_progress`, `student_voice`) format their own next sentences.
+  - `antigravity_plugin.py` — zero-terminal Antigravity App plugin writer (`plugin.json`, absolute-path stdio `mcp_config.json`, and `rules/AGENTS.md` under `~/.gemini/config/plugins/essay-writer`).
+  - `sequence_handoff.py` — confirm-gated portable sequence export and verified import (`essay.handoff`) between Grok Bot and Antigravity App.
+  - `safe_url.py` — outbound network opener enforcing public http(s) addresses, redirect re-validation, and per-caller byte caps.
+  - `stage_list.py` — stage definitions (prompts assembled in `stage_llm.py`).
+  - `validate.py`, `gates.py`, `not_in_sources.py` — draft validation, citation integrity gates, and `not-in-sources` enforcement.
+  - `saved_sources.py` — saved sources written for a sequence when stage 4b completes (retaining short IDs and structured authors).
+  - `sources.py`, `source_ids.py`, `min_sources.py`, `sources_cited.py`, `papers_to_download.py` — canonical source identity (`SourceRecord`, `mint_source_id`, `same_source`), stored file IDs, gather floors, cited-work counts, and download-list filtering.
+  - `word.py`, `word_references.py` — Word `.docx` generation, formatting, title limits (shared with `projects.py`), atomic `.docx.tmp` replacement, and Harvard reference lines.
   - `specialists/` — writer, reviewer, researcher, and front-office helpers.
 - `tests/` — behaviour tests and synthetic fixtures.
-- `docs/` — operator and writing helpers.
-- `src/essay_writer/_vendor/` — vendored bootstrap core, pinned by `VENDOR.json`.
+- `docs/` — operator, setup, and writing guides.
+- `src/essay_writer/_vendor/` — vendored bootstrap core pinned by `VENDOR.json`.
 
 ## Package modules
 
@@ -170,100 +143,48 @@ They are not product modules. `specialists/` is a package of helpers, already na
 
 ## Sources
 
-`sources.py` is the single home for a stored work. It imports nothing from the rest of the package. `SourceRecord` is the record. `mint_source_id` keeps an id already on the record, then a valid supplied id, then an assigned id. `same_source` matches an id, then a locator, then a canonical DOI, then a normalized title, year, and author. A title by itself is not a match, and two different DOIs stay two works. `source_ids.py` reads the id already written for a file and does not assign a second one. `min_sources.py` counts distinct works with that identity. The saved sources, the Harvard check, and the gather call these helpers. An opened PDF still uses a separate filename-token check. That check is not the identity.
+`sources.py` is the single source of truth for a stored work and imports nothing from the rest of the package. `SourceRecord` models each work, `mint_source_id` keeps an existing ID (or valid supplied ID) before minting a new one, and `same_source` matches by ID, locator, canonical DOI, or normalized title/year/author (never title alone, and distinct DOIs stay separate).
+
+`source_ids.py` reads already-stored file IDs without minting duplicates, while `min_sources.py` counts distinct works using `sources.py` identity. Saved sources, Harvard checks, and gather logic all call these helpers; opened PDFs still run a separate filename-token check that does not define identity.
 
 ## Entry points and lockfiles
 
-- `first_run.py` at the repository root is the pre-install bootstrap. It chooses
-  a Python before the package can be imported and then hands off to
-  `essay_writer.first_run`. The package also has a `first_run.py`; that one is
-  the installed setup logic that runs after the package is importable. Two
-  files, two jobs, by design. The package's `first_run.py` is a thin facade over
-  `first_run_common.py`, `first_run_install.py` (install/update + Grok Build
-  installer), `first_run_host.py` (Grok Build config attach), `first_run_mac.py`
-  (Mac handoff), and `first_run_cli.py` (argument parsing and `main`).
-- `uv.lock` is the developer lockfile used by `uv sync`.
-  `requirements-ci.txt` is the hash-pinned environment CI installs.
-  `requirements-build.txt` pins the build tooling.
-  `requirements-runtime.txt` is the hash-pinned runtime set for a manual,
-  verifiable install.
-- Release artifacts are reproducible: `SOURCE_DATE_EPOCH` is derived from the
-  tagged commit and the build is run twice, with identical SHA-256 required,
-  before anything is signed or uploaded.
+- **Bootstrap vs. installed setup:** Root `first_run.py` selects or provisions Python before the package can be imported and hands off to `essay_writer.first_run`. Inside the package, `first_run.py` delegates to `first_run_common.py`, `first_run_install.py` (install/update + Grok Build installer), `first_run_host.py` (Grok Build config attach), `first_run_mac.py` (Mac handoff), `first_run_cli.py` (argument parsing and `main`), and `antigravity_plugin.py` (Antigravity App plugin attach via `--attach-antigravity`).
+- **Portable handoff:** `sequence_handoff.py` implements `essay.handoff` for confirm-gated sequence export and manifest-verified import between Grok Bot and Antigravity App.
+- **Stage launch:** `stage_start.py` and `stage_command.py` launch Grok Build stages using `stage_llm.stage_settings`.
+- **Lockfiles:** `uv.lock` is the developer lockfile used by `uv sync`; `requirements-ci.txt` pins CI; `requirements-build.txt` pins build tools; and `requirements-runtime.txt` pins runtime packages for verifiable manual installs.
+- **Reproducible releases:** `SOURCE_DATE_EPOCH` comes from the tagged commit, and the release workflow runs two builds requiring identical SHA-256 digests before signing or uploading.
 
 ## Vendored bootstrap
 
-The bootstrap core is vendored from the public `python-mcp-bootstrap`
-repository; `VENDOR.json` pins the release (`v0.2.0`, commit `fd8e0b9`) and the
-file SHA-256. The vendored file is byte-identical to the upstream release: there
-is no local patch. If the project `.venv` or the MCP dependency disappears
-later, rerun `python first_run.py`; it re-enters the same bootstrap. A Python
-download still requires `--install-python`, and the system Python is never
-changed.
+The bootstrap core is vendored verbatim from `python-mcp-bootstrap` (`VENDOR.json` pins `v0.2.0`, commit `fd8e0b9`, and its SHA-256). If `.venv` or the MCP dependency is missing later, rerunning `python first_run.py` re-enters the same bootstrap; downloading Python still requires `--install-python` and leaves system Python untouched.
 
-Upstream v0.2.0 installs the hash-pinned `requirements-runtime.txt` with
-`--require-hashes` before the project install, which then runs with
-`--no-deps`. The core's floor is 3.12; this package supports 3.12 and passes
-its own floor through `python_bootstrap.py` (`REQUIRED = (3, 12, 0)`).
+Upstream `v0.2.0` installs hash-pinned `requirements-runtime.txt` (`--require-hashes`) before installing the project with `--no-deps`. This package enforces Python 3.12+ via `python_bootstrap.py` (`REQUIRED = (3, 12, 0)`).
 
 ## Stage flow
 
-1. A sequence id (for example `MOD1004AA-1`) selects one essay.
-2. `essay_stage` reads the stage progress record, checks the request, and either returns a
-   draft/Confirm card or saves a confirmed stage.
-3. Previews and saves are stored under `Essay-writer/<module>/versions/<n>/`.
-4. A save needs the matching draft and file fingerprint. Stage 5 is the
-   draft-store exception: it stores its first draft and advances to stage 6 on
-   the draft call when its gate passes. Review writes the
-   first-draft Word file from the intact saved draft, and records the stage 6
-   pass after that write. The last stage writes the final Word file when that
-   stage is confirmed.
-5. `essay.health` reports the tools, drafts, and build marker.
+1. A sequence ID (such as `MOD1004AA-1`) selects one essay.
+2. `essay_stage` reads the stage progress record, validates the request, and returns a draft/Confirm card or saves a confirmed stage.
+3. Previews and saves live under `Essay-writer/<module>/versions/<n>/`.
+4. Each save requires a matching draft and file fingerprint. Stage 5 is the designed exception: it stores the first draft and advances to stage 6 on preview once its gate passes. The independent review writes the first-draft Word file from the intact saved draft and records the stage 6 pass afterwards, while stage 10 writes the final Word file on confirmation.
+5. `essay.health` reports available tools, drafts, and the build marker.
 
-The stage runner keeps the public entry points and the stage decision tree in
-`stage_run.py`. The run branches are named helpers in that file:
-`_confirm_path` (card confirm), `_build_stage_body` (shared stage body),
-`_draft_reply` (draft card), and `_save_confirm` (saved stage); together with
-`_run_stage` they are several hundred lines of decision tree, not a thin
-pass-through. `Pointer` in `stage_state.py` is the in-memory stage progress record.
-`blank_pointer` and `load_pointer` return it, and the room and waiting helpers
-take it. The stage save log on disk is the commit record. That record is not a
-`Pointer`.
+In `stage_run.py`, `_run_stage` dispatches through `_confirm_path`, `_build_stage_body`, `_draft_reply`, and `_save_confirm`, with `_run_card_only` (`minting=True` for next cards, `minting=False` for reopening saved cards) and `_inherited_keep_confirm` invoked directly. `Pointer` (`blank_pointer`, `load_pointer`) in `stage_state.py` represents the in-memory progress record, distinct from the on-disk stage save log.
 
-`stage_state.py` and `stage_notes.py` do not import the orchestrator
-(`stage_run.py`), either at module load or inside a function. The
-orchestrator does not re-export the names that stay in `stage_state.py`.
-A card calls `_run_card_only` directly: the next-card assign passes
-`minting=True`, and reopening an already-saved stage's card passes
-`minting=False`. The inherited-lock keep calls `_inherited_keep_confirm`
-directly. `stage_list.py` does not forward `essay_stage`. Other package imports
-still happen inside function bodies; that is a package-wide import-graph
-question, not evidence for a stage-module boundary.
+To keep module boundaries clean, `stage_state.py` and `stage_notes.py` never import `stage_run.py` (at load time or inside functions), `stage_run.py` does not re-export `stage_state.py` symbols, and `stage_list.py` does not forward `essay_stage`.
 
-The stages are 1–10: assignment, thesis or purpose, plan, 4a annotated bibliography,
-4b critical review, first draft, re-read and make changes, feedback, edit,
-references, and final Word.
+The 10 stages cover: 1 assignment analysis, 2 thesis/purpose/entries, 3 plan, 4a annotated bibliography, 4b critical review, 5 first draft, 6 re-read and changes, 7 feedback, 8 edit and redraft, 9 references and citations, and 10 final Word output.
 
 ## Design notes
 
-Stage behaviour is intentionally prompt-driven: the stage prompts and checklists
-are the product, so they live in the packaged `src/essay_writer/prompts/` bundle
-and are rendered from there rather than being fetched at runtime.
-Intent tests assert observable outcomes (refusals, stored state, and Word
-output); a thin set of contract tests pins the exact rule strings the chat
-contract depends on. The stage runner and its branch helpers keep that
-prompt-heavy path in one place, at the cost of a large decision tree.
-`StageArgs` and `StageContext` type the pipeline between the tool signature
-and the reply writers; no stage body travels as a string-keyed dict with a
-sentinel any more.
+Stage behaviour is prompt-driven: prompts and checklists ship inside `src/essay_writer/prompts/` rather than being fetched at runtime. Tests check observable outcomes (refusals, persisted state, and `.docx` output) alongside thin contract tests pinning chat-contract rules. `StageArgs` and `StageContext` keep the pipeline typed between MCP handlers and reply writers.
+
+The stage runner and progress record were briefly split into smaller modules and later folded back into the shipping layout above.
 
 ## Where to start
 
-- Install and run: `README.md`.
-- Operator setup for Essay Bot: `FIRST-RUN.txt`.
-- Tool contracts: `tools.py` and `docs/workflow.md`.
-- How the public history came to be: `HISTORY.md`.
-
-The stage runner and the progress record file were split into further modules, then
-folded back. That split was tried and reverted. The layout above is the one
-that ships.
+- Install and run: `README.md`
+- Local Mac setup for Antigravity App: `docs/antigravity-setup.md`
+- Operator setup for Grok Bot: `FIRST-RUN.txt`
+- Tool contracts: `tools.py` and `docs/workflow.md`
+- Public repository history: `HISTORY.md`

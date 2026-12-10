@@ -65,7 +65,9 @@ def test_render_plugin_rules_is_plain_markdown_with_student_and_subagent_rules()
     assert "invent-forbid" not in rules.casefold()
 
     lowered = rules.casefold()
-    assert "english" in lowered and ("chinese" in lowered or "中文" in rules)
+    assert "student's language" in lowered
+    assert "中文" not in rules
+    assert "pack" not in lowered
     assert "terminal" in lowered
     assert "essay.health" in rules
     assert "essay.setup" in rules
@@ -341,7 +343,12 @@ def test_antigravity_setup_guide_covers_prompts_xcode_check_and_uv_315():
     assert "invent-forbid" not in doc.casefold()
     assert "3.15.2" not in doc
 
-    assert "中文" in doc
+    assert "中文" not in doc
+    assert "any language" in doc.casefold()
+    assert "reply in the language you use" in doc.casefold()
+    assert "--install-python --attach-antigravity" in doc
+    assert "essay_writer-" in doc and ".tar.gz" in doc
+    assert "release zip" in doc.casefold()
     assert "xcode-select -p" in doc
     assert "/usr/bin/python3" in doc
     assert "uv python install 3.15" in doc

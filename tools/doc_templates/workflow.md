@@ -1,106 +1,164 @@
 # Essay workflow
 
-One module id per assignment. A normal semester has about four essays; you can have more. Each sits in its own folder. Nothing in `MOD1004AA` is readable as if it belonged to `MOD1011AA`.
+Each assignment uses one module ID. A normal semester has around four essays (or more), and each sits in its own folder so nothing in `MOD1004AA` can be read as belonging to `MOD1011AA`.
 
-**Templates:** `docs/templates/review.md` (person review checklist) and `docs/templates/bot.md` (Essay Bot, switched on). The bot uses the same MCP entry as Grok Build. The share file is `docs/templates/essay-bot.share.json`. There is no separate bot tool in `essay.health`.
+- **Templates:** `docs/templates/review.md` (person review checklist) and `docs/templates/bot.md` (Essay Bot, switched on). The bot uses the same MCP entry as Grok Build, with the share config in `docs/templates/essay-bot.share.json`. There is no separate bot tool in `essay.health`.
+- **Workplace:** Essay Bot is the chat front end across **Grok Bot** and **Antigravity App**. On Grok Bot, **Grok Build** handles file work on the workspace computer; on a Mac running **Antigravity App** (configured via `--attach-antigravity` in `docs/antigravity-setup.md`), the local host runs the same tools against `~/Library/Application Support/EssayWriter` and shares `~/.essay-writer/setup.json` and `~/Documents/Essay Bot`. Save targets must be named on the local computer; Documents is neither the install folder nor a label for the computer (`src/essay_writer/setup.py`). When a Mac handoff folder is configured, the chat names `Documents/Essay Bot/<module>/<essay id>/` (`src/essay_writer/first_run_mac.py`). When `Documents` is mounted without a configured handoff folder, the finished file is named `Documents/<module>-10/` (`src/essay_writer/late_chain.py`).
+- **Shared package:** Grok Build, Grok Bot, and Antigravity App all call the same handlers once in `essay_writer.shells`, while Essay Bot speaks the replies.
 
-**Workplace:** Essay Bot is the chat. Grok Build is the place for file work on this computer. Save on this computer, or on a folder you name on this computer. A path you did not name is not a save target. Documents is not the install folder and is not a label for this computer (`src/essay_writer/setup.py`). When a Mac handoff folder is set, the chat names `Documents/Essay Bot/<module>/<essay id>/` (`src/essay_writer/first_run_mac.py`). When Documents is already mounted and no handoff folder is set, the finished file is named `Documents/<module>-10/` (`src/essay_writer/late_chain.py`).
-
-Grok Build and Essay Bot share the same tools. The tools live once in the essay-writer package (`essay_writer.shells`). Essay Bot says the replies. A tool change is made once in that package.
-
-```
+```text
 Essay-writer/<module>/ assignment file, shared by every sequence
 Essay-writer/<module>/versions/<n>/ confirm state, saved copy, Word output
-uploads/<module>/ Grok Build-readable originals, shared by the module
+uploads/<module>/ host-readable originals, shared by the module
 ```
 
-Example ids: `MOD1011AA`, `MOD1008AA`, `RPT1008AA`, `MOD1004AA`. An id matches the module code (`MOD1004AA`). A sequence id is that code plus a number, such as `MOD1011AA-5`.
+Example module IDs are `MOD1011AA`, `MOD1008AA`, `RPT1008AA`, and `MOD1004AA`. A sequence ID combines the module code and a version number, such as `MOD1011AA-5`.
 
 ## Sequence
 
-Opening choice, before the writing tools: new (`essay.version.new`), continue, new version from the edited file (`essay.projects` with view `roll-forward` and the module), archive, unarchive, or delete (`essay.projects`). Continue names the last-saved sequence id on each row (`essay_id`, such as MOD1011AA-5). New version from the edited file asks which existing sequence to copy; `essay.version.new` then starts last+1 on that module. Archive hides the module until it is named and unarchived. The writing tools then take that sequence id. Uploads and the assignment stay on the module.
+Before calling the writing tools, choose one opening action: start new (`essay.version.new`), continue (listing the last-saved `essay_id`, such as `MOD1011AA-5`), create a new version from an edited file (`essay.projects` with view `roll-forward` and the module, then `essay.version.new` at `last+1`), archive, unarchive, or delete (`essay.projects`). Archiving hides a module until it is named and unarchived. Once opened, writing tools take that sequence ID while uploads and the assignment brief stay on the module.
 
-The standing chat heading for the active essay is the sequence id alone (`heading` on the Essay Bot reply), such as `MOD1004AA-3`. It is posted when the essay opens, after each stage Confirm, and when the active essay changes.
+The standing chat heading for the active essay is the sequence ID alone (`heading` on the Essay Bot reply), such as `MOD1004AA-3`. It appears when the essay opens, after each stage Confirm, and whenever the active essay changes.
 
-Delete is three steps. Ask which module. Then ask where: essay workspace only (`where` `grokbot`), copies on the student's computer only (`where` `local`), or both (`where` `both`). Then preview, show the exact list, and remove it only after the person picks Confirm on that card. A typed yes does not remove anything. `grokbot`, or leaving `where` off, removes versions, uploads, the assignment, and local subject notes in this essay workspace and leaves Word and zip copies on the student's computer. Say `leave_behind_notice` and show `computer_list` (empty when workspace-only). A whole-module `where` `local` needs `localPaths`, the full path of each Word file or zip the student names. `where` `both`, for one sequence or the whole module, uses Word and zip paths already stored for the sequence or across the sequences in the module, and the default Mac handoff names, when those files are already there. Ask for a path only when none are there. A path the caller names is the list. For one sequence, `where` `local` is refused. Those copies are removed only when the save says the files on the student's computer will be removed. This tool does not search the computer for them and does not list Documents. If a path is not visible here — including on an unmounted Mac folder — it stays and the preview says so.
+Deleting a module or sequence follows three gated steps:
 
-1. `essay.health` — alive, and the tools and drafts on disk. The draft stage is the latest sequence when one exists. `version` names the release, and `essay-writer --check-update` compares it with the newest GitHub release.
-2. `essay.files` — list or read this essay's uploads and assignment.
-3. `essay.research.summary` or `essay.research.full` — preview, then the same arguments with save.
-4. `essay.draft.validate` — preview, then save, for that draft. A successful save stores a snapshot under `Essay-writer/<module>/backups/<essay_id>/`. A successful stage save stores the same kind of snapshot. `essay.draft.restore` puts one snapshot back. Preview writes nothing. A missing or damaged snapshot is refused, and review text is copied from that snapshot only.
-5. `essay.draft.render_word` — preview writes nothing; save writes `.docx` only after that draft's validation is saved.
-6. `essay.revise` — feedback on the same essay. No new Word file.
-7. `essay.copy.save` / `essay.copy.open` — a saved copy after Word save, local to that essay id.
+1. Ask which module to target.
+2. Ask where to delete: the essay workspace only (`where` `grokbot`), copies on the student's computer only (`where` `local`), or both (`where` `both`).
+3. Preview the exact file list and remove items only after the user selects Confirm on that card. A typed yes does not remove anything.
 
-Full research also needs `clarify_context`, and may name at most two local packs from `essay.health`. See `docs/memo-how-it-works-note.md` for the live input shape, noted versus open, and why a clarify answer is not evidence.
+Scope rules for `essay.project.delete`:
+
+- `grokbot` (or omitting `where`) removes versions, uploads, the assignment, and local subject notes in the essay workspace while leaving Word and zip copies on the student's computer. Return `leave_behind_notice` and show `computer_list` (empty when workspace-only).
+- Whole-module `where` `local` requires `localPaths` listing the full path of each Word file or zip the student names. Single-sequence `where` `local` is refused.
+- `where` `both` (for one sequence or a whole module) uses stored Word/zip paths and default Mac handoff names when those files exist on disk, asking for a path only when none are found. Paths not visible to the server, including on an unmounted Mac folder, stay intact and are noted in the preview. The tool never scans the computer or lists `Documents`.
+
+Core sequence tools:
+
+1. `essay.health`: reports server status, available tools, and drafts on disk (pointing to the latest sequence when one exists). `version` names the installed release, and `essay-writer --check-update` compares it against the newest GitHub release.
+2. `essay.files`: lists or reads the module's uploads and assignment files.
+3. `essay.research.summary` or `essay.research.full`: preview first, then save with identical arguments. Full research also requires `clarify_context` and may reference at most two local packs from `essay.health` (see `docs/memo-how-it-works-note.md` for input structure and why clarify answers are not evidence).
+4. `essay.draft.validate`: preview then save for a draft. Saving writes a snapshot under `Essay-writer/<module>/backups/<essay_id>/` (matching stage-save snapshots). `essay.draft.restore` restores one snapshot; missing or damaged snapshots are refused, and review text is copied only from that snapshot.
+5. `essay.draft.render_word`: preview writes nothing; save writes `.docx` only after validation for that exact draft has been saved.
+6. `essay.revise`: applies feedback on the same essay without generating a new Word file.
+7. `essay.copy.save` / `essay.copy.open`: stores or retrieves a named local copy on that essay ID after a Word save.
+8. `essay.handoff`: confirm-gated `export` and `import` of a portable, manifest-verified zip bundle to move an essay sequence between Grok Bot and Antigravity App without overwriting existing versions or differing shared module files.
 
 ## Confirm
 
-`step` is `preview` or `save`. Omit it and the write is refused. Save with arguments that were not previewed is refused. If a gathered file or an earlier save changes after the preview, save is refused until a fresh preview.
+Every mutating step requires `step` (`preview` or `save`); omitting `step` is refused. A save whose arguments differ from the waiting preview, or where a gathered file or earlier save changed after preview, is refused until a fresh preview runs.
 
-While Grok Build is doing the file work, and on any other file-work path, say a short start line when that work starts. Say a mid status line only when that path signals a phase, using the mid-status sheet, and do not invent a phase. If that path stays silent for about five minutes, say one calm line that work is still going, then wait for a status signal or until the step is ready. Do not repeat that line on a fixed clock. A short job does not get that five-minute line. This is for every file-work stage on the stage 1 to 10 line, not only research. When the step is ready, say so and give the next ask. Name the Confirm card only when that stage's card is in the latest tool result and the artifact is ready to lock. Do not warn about a later stage's card while file work is still running. Use the status sentences on the reply. Say them in that same turn. Do not wait for another poke. A logging notification is not the chat line. Say a short start line when the reply includes status for a started job. A status line does not save the stage and does not replace the Confirm card. Do not add a watch link. If no file-work path is running, do not say that work is still going. When file work stops early or the CLI exits with an error, say the short exit line from the status sheet. Do not go quiet. When a tip names the standard, use the opening already printed for this assignment. A diary with a table uses How to score high and the printed top column. An essay or a report with a scheme uses what the mark scheme scores. If there is no scheme, use the assignment and the ask. Never invent a band. Do not rename a diary column to the words mark scheme. The templates are `docs/templates/mid-status.md`.
+### File-work status updates
 
-One Confirm saves one stage. Press Confirm for Stage N, sent with `cardAction` and `previewFingerprint` from that stage's waiting preview, saves that stage only. It does not save the next stage. The next stage stays unsaved until its own Confirm. Before any card is shown, follow the progress record. If this stage is already saved, or the current stage is later, do not show that card. Say the tool's next and the card the latest tool result returned for the current stage. Essay Bot may only show the Confirm card the tool returned. It does not pick the next stage itself. Post a Confirm only when its previewFingerprint matches the tool's latest result for the current open sequence. Refuse a closed draft, a wrong sequence, and inventing the next stage. When a sequence opens, post only the Confirm card in that tool result. That card's sequence id is the sequence that opened. Do not post a Confirm from another sequence. A skip after the stage 7 questions is refused, and the questions are asked again in that reply. All fine, no changes, or none opens the Confirm card and leaves the tracking note on Status preview until that card is pressed. A finished answer, including all fine, is one tool call whose result is spoken in that same turn.
+When Grok Build or any other file-work path runs across stage 1 to 10 (not only research):
+
+- Say one short start line when the reply reports a started job, using the status sentences from the reply in that same turn (do not wait for another prompt, and do not treat a log notification as a chat line).
+- Post a mid-status line only when the path signals a phase from the status sheet (`docs/templates/mid-status.md`), and do not invent a phase.
+- If a long job stays silent for roughly five minutes, post one calm update that work is still running and wait for a phase signal or completion; do not repeat it on a fixed clock, and skip it for short jobs or when no file-work path is running.
+- When work stops early or exits with an error, post the short exit line from the status sheet instead of going quiet.
+- When a tip names a grading standard, reuse the opening already printed for the assignment (for a diary with a table, use "How to score high" and the printed top column; for an essay or report with a scheme, use what the mark scheme scores; otherwise use the assignment and the prompt). Never invent a band. Do not rename a diary column to "mark scheme".
+- Name the Confirm card only when that stage's card is present in the latest tool result and the artifact is ready to lock. Do not add watch links or warn about a later stage's card while work is still running. A status line never saves a stage or replaces the Confirm card.
+
+### Card and stage integrity
+
+One Confirm saves one stage. Selecting Confirm for Stage N (with the `cardAction` and `previewFingerprint` from that stage's waiting preview) saves only that stage and leaves later stages unsaved until their own Confirm.
+
+- Before showing a card, check the progress record; if the stage is already saved or the active stage is later, do not show that card.
+- Essay Bot may only show the Confirm card the tool returned and does not pick the next stage itself.
+- Post a Confirm only when its previewFingerprint matches the tool's latest result for the current open sequence. Refuse a closed draft, a wrong sequence, and inventing the next stage.
+- When a sequence opens, post only the Confirm card in that tool result. That card's sequence id is the sequence that opened. Do not post a Confirm from another sequence.
+- Skipping after the stage 7 questions is refused and the questions are asked again in that reply. Answering "all fine", "no changes", or "none" opens the Confirm card and keeps the tracking note on `Status: preview` until that card is pressed; a finished answer is one tool call spoken in the same turn.
 
 ## Word
 
-`.docx` only. Preview writes nothing; save writes the file only after validation of the same draft is saved.
+Output is `.docx` only. Preview writes nothing; save writes the file only after validation of that same draft is saved.
 
-A changed Word upload leaves the parent sequence in place and rolls forward onto the next sequence. It does not replace that draft. An unchanged Word file stays in `loose/` and nothing is written. A Word file with no saved research trail lands on user feedback; research starts only when the user asks, and the first draft is treated as done.
+Uploading a changed Word file leaves the parent sequence intact and rolls forward onto a new sequence instead of overwriting the earlier draft. An unchanged Word file stays in `loose/` with nothing written. A Word file with no saved research trail lands at user feedback, treating the first draft as complete and starting research only if the student asks.
 
-The Word draft preview and the `.docx` use the same words: cover lines, section headings, body text, figure and table source lines, and the reference list. There is not a second story in the preview.
+The Word draft preview and the `.docx` output share identical content: cover lines, section headings, body text, figure and table source lines, and the reference list.
 
-The cover prints a programme row only when the brief asks for it. It prints the module or sequence id and the word count when those are real fields. A real stored title is the first visible line. A placeholder title is left off, and the question is not turned into a title. Body text is Arial 12, 1.5 line spacing, justified, with a page number where the assignment record says (the lower right when the assignment says lower or bottom right) and Heading 1 for top-level sections. No student name unless that record requires it. When the record requires a registration number, ask once, store it on the sequence, and print that number. Do not invent a registration number. An empty required number is refused. The draft is model-assisted; the student owns what they submit and must follow their school's rules. Stages 6, 7, 9, and the stage 10 final all use that same cover and footer.
+Layout and cover rules:
 
-Word count follows that module’s assignment: the band and whether in-text Harvard citations count come from the assignment documents and requirements record for this essay id. When those documents state a band without a citation-count rule, a boolean `exclude_in_text_citations` flag on draft `word_rules` may apply; when neither document states a band, studied defaults and draft `word_rules` apply while still respecting any boolean citation-count flag on the record. A count outside the band blocks Word until the host sets `word_count_acknowledged` on the draft, and the host sets `word_count_acknowledged` only after the student accepts the stated length. The tool never sets that flag itself.
+- Print a programme row on the cover only when the brief requests it, and print the module or sequence ID and word count when those fields are present.
+- Use a real stored title as the first visible line; omit placeholder titles and never turn the question into a title.
+- Body text is Arial 12, 1.5 line spacing, justified, with Heading 1 for top-level sections and a page number placed where the assignment record says (for example, lower right when the brief specifies lower or bottom right).
+- Omit the student's name unless the assignment record requires it. When a registration number is required, ask once, store it on the sequence, and print it; Do not invent a registration number, and an empty required number is refused.
+- All Word outputs (stages 6, 7, 9, and the stage 10 final) share this cover and footer. The draft is model-assisted; students own what they submit and must follow their institution's rules.
+
+Word count follows the assignment documents and requirements record for that essay ID, including the target band and whether in-text Harvard citations count. When those documents state a band without a citation-count rule, a boolean `exclude_in_text_citations` flag on draft `word_rules` may apply; when neither document states a band, default bounds and `word_rules` apply while still respecting any boolean flag on the record. Counts outside the band block Word generation until the host sets `word_count_acknowledged` on the draft after the student accepts the stated length; the tool never sets that flag itself.
 
 A Word file that was opened in Google Docs and downloaded again keeps the visible citation and drops the hidden id. That citation is listed and is not guessed.
 
-Referencing: `docs/referencing-harvard.md`.
+Referencing rules are in `docs/referencing-harvard.md`.
 
 ## Research packs (annotated bibliography and critical review)
 
-Annotated bibliography confirm delivers `annotation.docx` in the chat. The citation line is Harvard Referencing, then a few full sentences a student can read aloud. `download-list.docx` is Word and lists **leftovers only** (sources that match the assignment question and support the plan, and that are not already in the papers zip; not a repeat of `annotation.docx`). A gathered source that does not match stays off that list. The confirm reply also includes a links card with a title and a URL for each leftover. A saved PDF is not on that list or that card. The papers zip holds real PDFs only. When you offer the move into critical review, include **option C: Download leftovers first**. The library guide is for after the person fetches those files; file work does not fetch them for the person. Before that step is saved, compare the download list with PDF files on disk and in Documents, not only the papers zip. Open only a path already named on the download list, the annotation, or a known project file, plus `Essay-writer/<module>/`, `uploads/<module>/`, the code checkout, and local subject notes for this module. Do not search the home folder, whole Documents, or whole Volumes. Do not invent a student folder path. The code checkout is not a student save. When a listed source now has a PDF, refresh `annotation.docx` and the papers zip, report that comparison, then ask to save. The citation year is the year in the PDF page title or header, not the file's modified time. An abstract-only source stays on the download list until a PDF of that source is opened. A PDF larger than 20MB is read in parts on this machine so each part stays readable; a part that cannot be read is recorded for the later citation pass. PDF bytes stay on this machine. Critical review confirm writes one Word file per paper in `critical-reviews.zip`. Each critical-review note is opened from disk. The note a student opens does not name a model. A Documents copy of a Word file or zip has the Mac quarantine mark and the provenance mark cleared before handoff when those marks are present.
+Confirming the annotated bibliography delivers `annotation.docx` (Harvard reference line followed by a few full sentences suitable for reading aloud), `download-list.docx`, and `papers.zip`:
 
-If essay-writer MCP tools are unavailable, stop. Do not hand-write `annotation.docx`, `download-list.docx`, or `papers.zip`.
+- `download-list.docx` contains **leftovers only**: sources that fit the assignment question and plan and are not already in `papers.zip`, never duplicating `annotation.docx` or saved PDFs. Unmatched sources stay off the list. The confirm reply also includes a links card with titles and URLs for those leftovers.
+- `papers.zip` holds real PDFs only.
+- When offering the transition to critical review, always include **option C: Download leftovers first**. The library guide helps after the student fetches those files; file work does not fetch them on the student's behalf.
 
-Student chat never shows `~/…` or a drive path the student did not name. Name `Documents/…` only when that folder is already on this computer. When it is not, the file stays in this chat and on this sequence. Do not invent a Documents path.
+Checking local PDFs before saving:
 
-Grok Build writes these files. Draft writes none of these files. A quotation in an annotation or a paper note has to be an exact span of the gathered text. The internal step name is not written in those files.
+- Compare the download list against PDF files on disk and in `Documents`, not just inside `papers.zip`.
+- Inspect only paths named on the download list, in the annotation, or in known project files (`Essay-writer/<module>/`, `uploads/<module>/`, the code checkout, and local subject notes for this module). Never scan the home folder, all of `Documents`, or entire volumes, and never invent a student folder path. The code checkout is not a student save.
+- When a listed source now has a PDF, refresh `annotation.docx` and `papers.zip`, report the comparison, and ask to save. Read the citation year from the PDF page title or header rather than the file's modified time. Abstract-only sources stay on the download list until a real PDF is opened.
+- PDFs larger than 20 MB are read in parts on the local machine so each part remains readable, with unreadable parts noted for the later citation pass. PDF bytes stay local.
+
+Critical review confirmation writes one Word file per paper in `critical-reviews.zip`. Each critical-review note is opened from disk, and student-facing notes never name a model (`does not name a model`). Any Word file or zip copied to `Documents` has macOS quarantine and provenance attributes cleared before handoff when present.
+
+If essay-writer MCP tools are unavailable, stop rather than hand-writing `annotation.docx`, `download-list.docx`, or `papers.zip`. Student chat never shows `~/...` or unrequested drive paths; mention `Documents/...` only when that folder exists on the computer, otherwise keep deliverables in chat and on the active sequence.
+
+Grok Build writes these files (the draft writer produces none of them). Every quotation in an annotation or paper note must be an exact span of the gathered text, and internal step names are never written into those files.
 
 ## Photos
 
-A PNG, JPEG, GIF, or WEBP file in `loose/` is read in the app. The preview shows the words from the photo. Save files the photo and those words under `uploads/<module>/` for every sequence. `essay.files` reads those words. An empty or damaged photo is refused and nothing is filed.
+A PNG, JPEG, GIF, or WEBP image in `loose/` is read in the app so the preview shows the extracted words. Saving files the photo and text under `uploads/<module>/` for every sequence so `essay.files` can read them. Empty or damaged photos are refused without filing anything.
 
-Grok Build uses `essay_writer.vision.prepare_photo` (`essay_writer.stage_command.photo_vision`).
+Grok Build handles this via `essay_writer.vision.prepare_photo` (`essay_writer.stage_command.photo_vision`).
 
 ## Research search, gates, and the reviewer
 
-`essay.search` is preview then save. Save writes `search-results.json` and `search-results.md` on the sequence. OpenAlex runs without a key. Keyless calls share a small daily budget with everyone on the network address and can be rate-limited; an `OPENALEX_API_KEY` value raises the budget. Unpaywall runs only when an email is already stored. A Consensus key turns Consensus on for the search. No key leaves Consensus off and the search stays on OpenAlex. `ESSAY_WRITER_CONSENSUS=0` turns Consensus off. `ESSAY_WRITER_CONSENSUS=1` turns it on when a key is present. The health report says which it is. Grok Build calls `essay_writer.search.essay_dig`. not-in-sources: a paper appears on the results card only when the look-up returned it. A look-up that is refused (a key, a plan limit, a budget, or the network) keeps its status and reason on the results card and in `lookup_note`; it is not reported as no papers found.
+`essay.search` runs preview then save, writing `search-results.json` and `search-results.md` on the sequence. Grok Build invokes `essay_writer.search.essay_dig`.
 
-Ordinary first-run collects the Consensus key, the plan, the Unpaywall email, and the OpenAlex key on the secret card. Those `essay.setup` arguments are what Grok Build stores. It does not show a second card. Do not ask an ordinary user to edit a `.env` file. A local environment value for `CONSENSUS_API_KEY`, `ESSAY_WRITER_UNPAYWALL_EMAIL`, `ESSAY_WRITER_CONSENSUS_PAID`, or `OPENALEX_API_KEY` is specialist local development only.
+- **Providers and flags:** A Consensus key turns Consensus on for the search. No key leaves Consensus off and the search stays on OpenAlex. `ESSAY_WRITER_CONSENSUS=0` disables Consensus and `ESSAY_WRITER_CONSENSUS=1` enables it when a key is stored (`essay.health` reports the active setting). OpenAlex runs without a key on a small IP-shared daily budget; `OPENALEX_API_KEY` raises that budget. Unpaywall runs only when an email is stored.
+- **Honest status reporting (`not-in-sources`):** A paper appears on the results card only if a lookup actually returned it. Refused lookups (due to keys, plan limits, budgets, or network errors) record their status and reason on the card and in `lookup_note` instead of reporting "no papers found".
+- **Key collection:** Ordinary setup collects the Consensus key and plan, Unpaywall email, and OpenAlex key on one `essay.setup` secret card without asking an ordinary user to edit a `.env` file. Direct environment variables (`CONSENSUS_API_KEY`, `ESSAY_WRITER_UNPAYWALL_EMAIL`, `ESSAY_WRITER_CONSENSUS_PAID`, `OPENALEX_API_KEY`) are for specialist local development only.
 
-The Consensus key finds papers for the research step. The help-center wording is that the API programmatically searches academic research and retrieves relevant papers: https://help.consensus.app/en/articles/16516328-the-consensus-api . The key is created from the profile icon, then API & MCP Dashboard, then Keys and Clients, then New key. The same path is on https://docs.consensus.app/api-plans-and-access . The dashboard is https://consensus.app/api-mcp . Free stores `ESSAY_WRITER_CONSENSUS_PAID` as `0`. Pro stores it as `1`. Teams, Deep, and Enterprise use `1`. The call limits in that plans page are the only ones named: Free 30 included calls a month and a maximum of 30; Pro 500 included and a maximum of 1,000 with additional usage; 20 papers per request on Free and 300 on Pro; pagination past the first page and full-text excerpts on Pro only; 1 request per second on both.
+Provider rules and links:
 
-The Unpaywall email is for free-PDF lookup only. Requests include `?email=YOUR_EMAIL`, with a published limit of 100,000 calls a day: https://unpaywall.org/products/api . That email does not change OpenAlex limits. OpenAlex ignores mailto, and the polite pool was retired in February 2026: https://help.openalex.org/api/deprecations/ . Do not invent an email address. Unpaywall's privacy page is not a promise that they never email.
+- **Consensus:** Searches academic papers (`https://help.consensus.app/en/articles/16516328-the-consensus-api`). Keys are created under Profile -> API & MCP Dashboard -> Keys and Clients -> New key (`https://docs.consensus.app/api-plans-and-access`, dashboard `https://consensus.app/api-mcp`). Free plans store `ESSAY_WRITER_CONSENSUS_PAID=0` (30 included calls/month, max 30, 20 papers/request, 1 req/s); Pro, Teams, Deep, and Enterprise store `1` (Pro: 500 included calls/month, max 1,000 with additional usage, 300 papers/request, pagination and full-text excerpts, 1 req/s).
+- **Unpaywall:** Used for free-PDF lookup only via `?email=YOUR_EMAIL` against `https://api.unpaywall.org/v2/{doi}?email=` and OpenAlex `best_oa_location` (`https://api.openalex.org/works`), with a published 100,000 calls/day limit (`https://unpaywall.org/products/api`). `GET /v2/search` on Unpaywall retired on 18 September 2026 and returns 410. Unpaywall emails do not affect OpenAlex limits, because OpenAlex retired its polite pool in February 2026 and ignores `mailto` (`https://help.openalex.org/api/deprecations/`). Never invent an email address, and note that Unpaywall's privacy policy does not promise they will never email.
+- **OpenAlex & skipped keys:** Skipping the Consensus key, Unpaywall email, or OpenAlex key requires a warning confirmation: Consensus and Unpaywall lookup stay disabled when skipped, while OpenAlex continues on the shared daily budget. A free OpenAlex key is created under Settings -> API key at `https://help.openalex.org/api/authentication/` (`https://help.openalex.org/access/pricing/`).
 
-Skipping the Consensus key, the Unpaywall email, the OpenAlex key, or any of them needs a warning confirm. Consensus is not used without the key. Unpaywall free PDF lookup does not run without the email. OpenAlex still runs without a key, on that shared daily budget, and a free key raises it. The key is copied from Settings → API key after an account at openalex.org: https://help.openalex.org/api/authentication/ . Pricing is https://help.openalex.org/access/pricing/ . `GET /v2/search` on Unpaywall was retired on 18 September 2026 and returns 410. Free-PDF lookup uses the DOI endpoint `https://api.unpaywall.org/v2/{doi}?email=` and OpenAlex `best_oa_location` (https://api.openalex.org/works).
+Gates and independent review:
 
-`essay.gates` is read-only. It runs mechanical gates 1–11 and blocks an unquoted exact sentence copied from a gathered file. It does not record a review.
-
-An independent review is a separate reviewer (`essay-writer --reviewer`, tool `essay.review`). The writer server does not include that tool. Stage 6 needs an independent review before the first Word file. Stage 6 answers whether the draft answers the assignment question. It does not check format, rewrite the draft, or fill gaps. The writer owns format and citations. When the mark scheme table has a row for argument, evidence, or critical thinking, the review marks that row at the top band and does not mark format or citations. Stage 6 does not mark those rows. Stage 9 checks the same requirement list on the opened Word file. The assignment requirements are not that check. Stage 9 needs an independent review on the current Word file to hand in before the final Word file, and that pass clears only after citations are on that file. A pass recorded with no file to hand in, or against an older file, does not clear. Pass `stage` `6` on `essay.draft.render_word` for the first Word file or `stage` `7` after the questions and edits; stage 9 does not write a Word file. The writer does not mark its own essay passed. The findings note may name a leftover chatbot habit, an overconfident claim, or a real opened paper stretched past what it found. Naming that line does not fail the review and does not block the Word file. Invented sources still fail on the existing source check.
+- `essay.gates` is read-only. It runs mechanical gates 1–11 and blocks unquoted exact sentences copied from gathered files, without recording a review.
+- Independent reviews run on a separate server (`essay-writer --reviewer`, exposing `essay.review`), which the writer server omits so the writer cannot mark its own essay passed.
+- **Stage 6 review:** Runs before the first Word file and checks only whether the draft answers the assignment question. It does not check formatting or citations (the writer owns those) and does not rewrite the draft or fill gaps. When a mark scheme table has a row for argument, evidence, or critical thinking, Stage 6 checks that row at the top band and leaves format and citation rows unchecked.
+- **Stage 9 review:** Checks the same requirement list against the opened working Word file after citations are in place (assignment requirements alone are not that check). A pass recorded without a file to hand in, or against an older file, does not clear Stage 9.
+- Pass `stage="6"` on `essay.draft.render_word` for the first Word file or `stage="7"` after feedback edits; stage 9 does not write a Word file.
+- Findings notes may flag leftover chatbot phrasing, overconfident claims, or a real opened paper stretched beyond what it found without failing the review or blocking the Word file. Invented sources still fail the source check.
 
 ## Brief-fit notes
 
-`essay.draft.validate` and `essay.draft.render_word` return `notes` as well as `blockers`. When the brief prints section weights, names a supply chain or a case, or names a specialist source class, the notes name a draft that misses one: `mark-fit-section`, `mark-fit-heading`, `mark-fit-chain`, `mark-fit-case`, `mark-fit-source`. A note never blocks a save, and no criterion, weight, or band is invented.
+`essay.draft.validate` and `essay.draft.render_word` return advisory `notes` alongside `blockers`. When a brief specifies section weights, a supply chain or case, or a specialist source class, `notes` flag missed items (`mark-fit-section`, `mark-fit-heading`, `mark-fit-chain`, `mark-fit-case`, `mark-fit-source`). Notes never block a save, and no criterion, weight, or band is ever invented.
 
 ## Body cites, short cites, and a student outline
 
-A body cite lands only when the gathered text supports the student's own sentence: the same idea, not the shared topic. A paper the student did not ask for is asked about before it lands. A cite the student rejected stays out, and it keeps staying out: a snapshot restore, a draft overwrite, or a later Word save does not put it back. When a swap does not fit the sentence, the reply offers the gap and asks what goes there instead of restoring the rejected set. The record lives at `Essay-writer/<module>/versions/<n>/cite-fit.json`, and a rejected family name is read on every later save.
+Body citations land only when the gathered text supports the student's sentence (matching the idea, not just the broad topic). Unrequested papers require asking before insertion, and any rejected citation stays excluded across snapshot restores, draft overwrites, and later Word saves via `Essay-writer/<module>/versions/<n>/cite-fit.json` (which records rejected family names). When a swap does not fit, the reply explains the gap and asks what should replace it rather than restoring rejected sources.
 
-A student can ask for the cites to be shortened to about one or two sentences. A stage save keeps the student's sentences, does not shorten a cited stretch, and does not store a shorten limit. A revision of a proposed draft still shortens a cited stretch when the student asks, keeps that limit at `Essay-writer/<module>/versions/<n>/short-cites.json`, cuts a sentence only when every paper it cites is still cited in the sentences that stay, leaves quoted text uncut, and the reply says how many stretches were cut.
+A student can ask for citations to be shortened to roughly one or two sentences:
 
-When the student puts an outline or their own prose in `Essay-writer/<module>/versions/<n>/student-outline/` (or at `student-outline.md` on the sequence), that outline is the structure for stages 3 to 6. Its headings keep the student's order, and a section the outline does not name is reported rather than dropped. The Word file keeps the submitted sentences: it does not shorten a cited stretch, does not lift a section from the brief, and does not stretch the body, including when the student supplied no outline.
+A stage save keeps the student's sentences, does not shorten a cited stretch, and does not store a shorten limit.
+
+A revision of a proposed draft still shortens a cited stretch when the student asks, keeps that limit at `Essay-writer/<module>/versions/<n>/short-cites.json`, cuts a sentence only when every paper it cites is still cited in the sentences that stay, leaves quoted text uncut, and the reply says how many stretches were cut.
+
+When the student places an outline or base prose under `Essay-writer/<module>/versions/<n>/student-outline/` (or at `student-outline.md` on the sequence), that outline drives the structure for stages 3 to 6:
+
+Its headings keep the student's order, and a section the outline does not name is reported rather than dropped.
+
+The Word file keeps the submitted sentences: it does not shorten a cited stretch, does not lift a section from the brief, and does not stretch the body, including when the student supplied no outline.
 
 ## Stage 9 review and final Word file
 
@@ -112,22 +170,24 @@ Stage 9 reviews the already opened working Word file and does not write a Word f
 
 ## Stage rules and tracking
 
-Each stage's guidance is applied as rules. The rules are that stage's checklist, loaded from `essay_writer.stage_llm.stage_settings` (`rules`). Grok Build `stage_launch` uses that field. Follow every line. The rules include the internal stage checklist walk. For stages 2, 3, annotated bibliography, critical review, and 5 they also include the post-research plan revisit. `stage_launch` puts that same text on grok `--rules`.
+Each stage's guidance is applied as rules loaded from `essay_writer.stage_llm.stage_settings` (`rules`), which Grok Build `stage_launch` passes via `grok --rules`. Those rules include the internal stage checklist walk, and for stages 2, 3, annotated bibliography, critical review, and 5 they also include the post-research plan revisit.
 
-`essay.stage` writes the tracking note at `Essay-writer/<module>/versions/<n>/tracking/<stage>.md`. The note is that stage's guidance. Preview does not move the stage. Save stores the final look in that file, then `tracking/stage.json` moves to the next stage. look is the student's own sentence for this stage; omit it and no final look is written. Stage 10 does not submit. A copied sequence starts again at stage 1. Stages 1 to 3 are written again. Research and saved papers stay. The previous final is parked under reference/.
+`essay.stage` writes the tracking note at `Essay-writer/<module>/versions/<n>/tracking/<stage>.md`. Preview keeps the stage in place; Save stores the final look in that file and advances `tracking/stage.json` to the next stage. look is the student's own sentence for this stage; omit it and no final look is written. Stage 10 does not submit. A rolled-forward sequence restarts at stage 1 while keeping research and saved papers, parking the previous final under `reference/`.
 
 ## First draft
 
-The first draft is authored from the critical-review markdowns. One markdown per paper. Pass `critical_reviews` on the draft. A source paper is re-opened only with `reopen` when that markdown does not cover the gap. A quotation has to be an exact span of the markdown, or of the re-opened passage. not-in-sources and Confirm stay in force.
+Stage 5 authors the first draft from the critical-review markdown files (one per paper) passed via `critical_reviews`. Source papers are reopened only with `reopen` when a review markdown does not cover a needed detail, and every quotation must be an exact span of the markdown or reopened passage. Both `not-in-sources` and Confirm rules stay in force.
 
-Stage 5 chat stays quiet. The content check is part of writing that draft: keep the specific finding, drop importance the source does not state, and name the source. There is no rewrite before the student sees the draft. A draft that stores the final look starts stage 6, and the progress line says the first draft is ready. After the reviewer records a pass against that intact saved text, the first-draft Word file is written from it. The first read includes a short list the student uses for their own edits. There is no Confirm card between them. The person sees the finished first draft after the Word save. The Word preview and revise stay quiet unless the draft is blocked. When the critical-review markdowns fill the stage 5 window, trim only the repeated model line, then split into whole-paper groups, then reopen with an exact passage. Do not cut a note off in silence. Keep revising while a clear path remains. Tell the person only when those paths are exhausted.
+Stage 5 chat stays quiet during drafting:
+
+- Keep each specific finding, omit unstated importance claims, and name the source.
+- Do not rewrite the draft before the student sees it. Storing the final look opens stage 6 and marks the first draft ready.
+- Once the independent reviewer records a `PASS` against that intact saved draft, the first-draft Word file is written with a short read-through list for the student's own edits (with no Confirm card between them).
+- Keep Word preview and revision steps quiet unless the draft is blocked.
+- If the critical-review markdowns exceed the stage 5 context window, trim only the repeated model line first, then split into whole-paper groups, then reopen exact passages. Never silently truncate a note, keep revising while a clear path exists, and notify the student only when those paths are exhausted.
 
 ## Out of this tool
 
 Slack, a friend-bot template, paid resolvers, and PDF as the output.
 
-Free look-ups (Crossref, OpenAlex, doi.org, Unpaywall) may fill blank `doi`, `container`, `volume`,
-`issue`, `pages`, `publisher`, `place`, `url`, or `accessed` on a source already gathered for this
-essay id when the gathered text contains the title or a DOI and the record matches. Author, year, and
-quotations still come from the file only. A miss leaves the field blank and is recorded in
-`resolvers_called`. Confirm stores the research pack for later steps.
+Free look-ups (Crossref, OpenAlex, doi.org, Unpaywall) may fill blank `doi`, `container`, `volume`, `issue`, `pages`, `publisher`, `place`, `url`, or `accessed` fields on a source already gathered for this essay ID when the gathered text contains the title or DOI and the record matches. Author, year, and quotations always come from the file only; misses stay blank and are logged in `resolvers_called`. Confirm stores the research pack for later steps.

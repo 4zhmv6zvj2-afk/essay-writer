@@ -9,208 +9,68 @@
 
 ## Reporting
 
-Report privately through GitHub's private vulnerability reporting:
+Report vulnerabilities privately through GitHub private vulnerability reporting:
 
 https://github.com/4zhmv6zvj2-afk/grokbot-essay-writer/security/advisories/new
 
-That reaches the maintainer privately and keeps the report out of the public
-timeline. We aim to acknowledge a report within 10 business days (14 calendar
-days), agree a disclosure timeline with the reporter, and publish an advisory
-alongside the fix.
+This keeps the report off the public timeline. We aim to acknowledge reports within 10 business days (14 calendar days), agree on a disclosure schedule with the reporter, and publish an advisory alongside the fix.
 
-If that channel is unavailable, open a minimal public issue saying only that you
-have a security report and how to reach you. Do not put credentials, tokens, or
-exploit details in a public issue.
+If private reporting is unavailable, open a minimal public issue stating only that you have a security report and how to reach you. Never post credentials, tokens, or exploit details in a public issue.
 
 ## Threat model
 
-This is a local MCP server. The host model (Grok Build) drives it and
-relays the person's words. The server does not prove that a human clicked
-Confirm. The Confirm gate binds the arguments and file fingerprints that the
-host sent; it cannot bind a human identity. A host model that lies, or that a
-page or document has steered, can present a Confirm, and the gate will not
-detect that. The server also cannot tell an attended session from an unattended
-one.
+Essay Writer is a local MCP server driven by a host model (Grok Build on a Grok Bot workspace, or Antigravity App on a Mac) that relays the user's words. Because the server only sees tool arguments sent by the host, it cannot prove that a human clicked Confirm or distinguish an attended session from an unattended one. A host model that misbehaves or is steered by untrusted document text can submit a Confirm without human approval.
 
-What the gate does guarantee: a save, stage advance, or deliverable write needs
-a draft of the same arguments already on disk. A stage draft call writes that
-draft ledger, the tracking note, and the stage pointer, and the confirm
-re-derives the argument digest and the on-disk file fingerprint.
+What the Confirm gate guarantees: a save, stage advance, or deliverable write requires a matching draft already stored on disk. A stage preview writes the draft ledger, tracking note, and stage pointer, and the Confirm step re-derives the argument digest and checks the on-disk file fingerprint.
 
-What the gate does not prevent: preview calls are not inert (they change those
-files before any save), and stage 5 stores its first draft and advances to
-stage 6 on its preview call by design, with no card. The card a side-effect tool
-showed is bound to the preview by `previewFingerprint`, and `essay.setup` binds the
-Consensus key, Unpaywall email, and OpenAlex key by SHA-256 instead of only their presence.
+What the Confirm gate does not prevent: preview calls mutate state before any save, and stage 5 stores its first draft and advances to stage 6 on its preview call by design with no card. Side-effect tools bind their preview card via `previewFingerprint`, and `essay.setup` binds the Consensus key, Unpaywall email, and OpenAlex key by SHA-256 hash rather than mere presence.
 
-Trusted: the host model and its chat transport. They are trusted to relay the
-person's yes and no truthfully, to keep operator setup notes out of student
-chat, and not to call a tool the person did not approve.
-
-Not trusted: remote addresses and their redirects. URLs can come from model
-output or from fetched paper metadata, so they are treated as
-attacker-controlled. Document bodies are untrusted too: uploaded assignments
-and briefs, PDFs, and fetched pages are text from outside this computer, and
-they can carry instructions aimed at the host model. The prompts fence that
-text as quoted evidence rather than instructions, but the fence is a mitigation,
-not a guarantee, and harm from following document text happens before a Confirm.
-The debug log, the setup secrets file, and exported debug archives contain data
-from this computer, so they are treated as sensitive.
+- **Trusted:** the host model and its chat transport, which are trusted to relay yes/no answers truthfully, keep operator setup notes out of student chat, and invoke tools only with user approval.
+- **Untrusted:** remote URLs, redirects, uploaded briefs, downloaded PDFs, and fetched paper metadata. Prompts fence external text as quoted evidence rather than instructions, which mitigates prompt injection without eliminating risk prior to Confirm. Debug logs, `setup.secrets.json`, and exported debug archives contain local machine data and are treated as sensitive.
 
 Recommendations, in order of value:
 
-- Run the host in an attended session: the person is at the desk and reads the
-  cards before approving a save.
-- Use the reviewer server (`essay-reviewer`) for the independent review. It is
-  a separate seat and does not write the tracking note or advance the stage.
-- Make the checkout, the workflow folder, and anything else that only needs to
-  be read read-only for the account that runs the server where the operating
-  system allows it.
+- Run sessions attended so the user reads each card before approving a save.
+- Use the separate reviewer server (`essay-reviewer`) for independent reviews; it runs in its own seat and never writes tracking notes or advances stages.
+- Where OS permissions allow, mount the code checkout and read-only inputs read-only for the server account.
 
 ## Known limits
 
-These are limits of the current code, not guarantees. They are listed so they
-are not mistaken for protection.
+These are properties of the current design, listed so they are not mistaken for security boundaries:
 
-- **Published file modes.** A new file is published 0644 (`durable.py`). That
-  includes the draft ledger under `.drafts/`, which holds full draft text. The
-  setup secrets file and `incident.jsonl` are created 0600. On a machine with
-  other local accounts, those accounts can read draft text but not the secrets
-  file.
-- **The file-work child is not sandboxed.** The local Grok Build CLI
-  is started from the server with your account, a pseudo-terminal, and its own
-  session, and remote or cloud agents are refused. It has the same filesystem
-  and network access as that account while it reads uploaded briefs, downloaded
-  PDFs, and fetched pages. The prompt fence treats that text as quoted evidence,
-  not instructions, but a document that steers the child can make it act before
-  any Confirm. Run the stages attended.
-- **Where the durable files are.** On Grok Bot the durable store is the cloud
-  computer under `/workspace`: the setup record, the stored keys, and the
-  essays. There is no Documents fallback for that store; with no cloud
-  workspace, a user-local save is an explicit path passed to `essay.setup`.
-  Word copies are separate: when Documents is mounted and no Mac handoff
-  folder is configured, the Word file also lands at `Documents/<module>-10/`.
-  Draft text and the stored keys sit on whichever computer ran the tool, and
-  Word copies may also exist on the Mac.
+- **Published file modes.** New workspace files are published with mode `0644` (`durable.py`), including `.drafts/` ledgers holding full draft text. `setup.secrets.json` and `incident.jsonl` are created with mode `0600`. On shared machines, other local accounts can read draft text but not secrets.
+- **Unsandboxed file-work child.** When Grok Build runs local file-work stages, the server spawns the CLI under the user's account with a pseudo-terminal and its own session (remote/cloud agents are refused). That child shares the user's filesystem and network permissions while reading untrusted briefs, PDFs, and web pages, so stages should be run attended.
+- **Durable file locations.** On Grok Bot, durable state (setup record, stored keys, and essays) lives under `/workspace`; without a cloud workspace, `essay.setup` saves to the explicit path passed to it. On a local Mac using Antigravity App, the shared workspace sits under `~/Library/Application Support/EssayWriter/`, with `~/.essay-writer/setup.json` and `setup.secrets.json` shared with any local Grok Bot install. Word deliverables are written separately to `Documents/Essay Bot/<module>/<essay id>/` (or `Documents/<module>-10/` when `Documents` is mounted without a configured Mac folder).
 
 ## Scope
 
-- This project is a local MCP server. It does not bundle, proxy, or host any
-  provider key.
-- Keys, when used, are read from the environment and are never written to a
-  result, an error message, or a log line.
-- Drafts and generated documents are ignored by git (`*.docx`, `output/`,
-  `Essay-writer/*/`, `uploads/*/`); never commit them.
-- Draft ledgers under `Essay-writer/<module>/.../.drafts/` keep the draft text
-  until the workflow folder is deleted; nothing prunes them automatically.
-- Assigned file paths are validated before the tool reads or writes. A save,
-  stage advance, or deliverable write requires a preview of the same arguments
-  already on disk: the save re-derives the argument digest and the on-disk
-  file fingerprint. This is not "nothing is written before Confirm": a preview
-  call writes the draft ledger under `.drafts/`, the tracking note, and the
-  stage pointer, and stage 5 stores its first draft and advances to stage 6 on
-  its preview call by design, with no card. `essay.search` and the research tools
-  store the card they showed and bind it with `previewFingerprint`; the save call
-  must send that fingerprint, and a missing or different value is refused.
-  `essay.setup` includes a SHA-256 of the stripped Consensus key, Unpaywall
-  email, and OpenAlex key in the preview, so the save call must repeat the
-  same values; none of those values is echoed in a reply or written into the
-  preview record.
-- Every fetch driven by model- or paper-supplied content goes through
-  `safe_url` (paper downloads, research look-ups, and dig look-ups): only http
-  and https, a host that resolves, every resolved address public (no loopback,
-  private, link-local, reserved, multicast, unspecified, or IPv6 ULA), no
-  userinfo, the default port, redirects re-validated with the same rules and
-  capped at three same-scheme hops. Bodies are read whole up to a per-call cap
-  (25 MiB for a paper, 2 MiB for a research API, 1 MiB for a look-up); an
-  over-cap body is refused, not truncated, and maps to the existing
-  empty-download or `None` result instead of an exception to the MCP tool. The
-  connection is opened to an address from that check, while TLS SNI and the
-  HTTP Host header stay the original hostname, including for a trusted
-  fake-IP address in `198.18.0.0/15`. HTTPS connections require TLS 1.2 or
-  newer and prefer hybrid post-quantum key exchange groups when supported by the
-  host OpenSSL and Python build. Two fetches are outside that opener, both in the setup CLI and
-  not reachable from the MCP tools: the Grok Build installer is downloaded with
-  `curl` from the fixed vendor URL `https://x.ai/cli/unified/install.sh` and is
-  hash-gated before execution, and `pip`/`uv` fetch the pinned packages at
-  install time.
-- `safe_url` also accepts an operator-trusted egress range through
-  `ESSAY_WRITER_TRUSTED_EGRESS` (the environment or the setup secrets file).
-  The value is a comma-separated list of networks, and every network must be a
-  subnet of the standard fake-IP range `198.18.0.0/15` (`198.18.0.0/15` and
-  `198.18.0.1/32` pass; a supernet such as `198.16.0.0/12`, a private range,
-  loopback, link-local, or any other text does not). One invalid or
-  out-of-range token disables the whole opt-in. Addresses in an accepted
-  network skip the public-address test, and every other rule stays. Set it
-  only on a host whose proxy or DNS is trusted, because the app then connects
-  to that proxy for any host. A proxy that uses another range, such as
-  `10.0.0.0/8` or `100.64.0.0/10`, is not supported. Leave the setting empty
-  everywhere else.
-- `essay-writer --update` downloads a release asset only over https from
-  `github.com`, `release-assets.githubusercontent.com`, or
-  `objects.githubusercontent.com`. It verifies the release archive against
-  `SHA256SUMS`. By default it does not require `cosign` or check the Sigstore
-  signature; pass `--verify-signature` (with `cosign` on `PATH`) to also
-  verify `SHA256SUMS.sigstore.json` against the pinned release workflow OIDC
-  identity before installing. Manual verification instructions remain in the
-  "Verify a release" section of [README.md](README.md). A conflicting
-  or non-hex checksum entry refuses the update. If the requirements install
-  succeeds and a later step fails, the result says the environment changed and
-  was not rolled back.
-- `essay.debug.export` redacts each zip member before it is written: absolute
-  `/Users/<name>/...`, `/Volumes/<name>/...`, and `/home/<name>/...` paths,
-  email addresses, `Bearer` values, `x-api-key` values, and common token
-  shapes (`sk-...`, `ghp_...`, `github_pat_...`, `AKIA...`, `xox...`). Key
-  names such as `CONSENSUS_API_KEY` stay so a diagnosis still reads; the value
-  goes. The zip is still a debug archive: review it before sharing it further.
-- Secret files are created with mode 0600 before any content is written, never
-  written at 0644 and narrowed afterwards. That covers `setup.secrets.json` for
-  the optional Consensus key, Unpaywall email, OpenAlex key, and remembered Mac folder.
-- The `python first_run.py` entry point installs the hash-pinned runtime
-  requirements (`requirements-runtime.txt` with `--require-hashes`) before the
-  project install, which then runs with `--no-deps`. A hash mismatch or a
-  network failure stops the install; nothing after it is installed. The
-  vendored bootstrap core is byte-identical to the upstream release, with no
-  local patch: `VENDOR.json` records the source, release, and file SHA-256. See
-  [ARCHITECTURE.md](ARCHITECTURE.md).
-- `essay-writer --install-upload` is a CLI update path for an already-installed
-  copy; the MCP server never spawns it. The zip must carry
-  `requirements-runtime.txt`, and the install is always hash-pinned for
-  dependencies with no unpinned fallback. A zip checksum is optional and is
-  checked when one is available: `--upload-sha256`, a sibling
-  `<zip>.sha256`, or a matching `SHA256SUMS` entry; a present but wrong checksum
-  refuses. With no checksum the zip is trusted operator input, the install
-  proceeds, and the result reports `upload_verified: false`. A `SHA256SUMS` file
-  that is present but carries no entry for the zip is not the same as no
-  checksum: the zip stays unverified, the install proceeds, and the result
-  reports `upload_verified: false` and says the file does not list the zip. The
-  zip's own build backend still executes, so pass only a zip you produced or
-  trust.
-- Setup does not install Grok Build silently. Consent (`--install-grok`
-  or `ESSAY_WRITER_ALLOW_GROK_INSTALL=1`) authorises the **download** only:
-  setup downloads the installer from `https://x.ai/cli/unified/install.sh` to a
-  file and reports its SHA-256, byte count, and path, then stops with
-  `grok-install-needs-hash`. Execution additionally
-  requires the expected SHA-256 (`--grok-sha256` or
-  `ESSAY_WRITER_GROK_INSTALL_SHA256`). A mismatch stops with
-  `grok-install-hash-mismatch` and runs nothing; a match runs the downloaded
-  file with a fixed argv and no shell. The installer is an unsigned remote
-  script from the vendor, and the hash confirms which bytes were downloaded,
-  not that the vendor is trustworthy. For a trust-sensitive install, skip the
-  automated path and run the vendor's manual install command yourself; the
-  command is in [FIRST-RUN.txt](FIRST-RUN.txt).
-- Runtime dependencies are pinned: `pyproject.toml` carries exact versions and
-  `requirements-runtime.txt` is hash-pinned for a verifiable manual install.
+- **No hosted keys or proxies.** Essay Writer is a local MCP server with no bundled keys; keys are read from environment or secret storage and never written to tool results, error messages, or log lines.
+- **Gitignore hygiene.** Drafts and generated artifacts (`*.docx`, `output/`, `Essay-writer/*/`, `uploads/*/`) are ignored by git and must never be committed.
+- **Preview and draft ledgers.** Assigned paths are validated before reading or writing. Stage saves require a matching on-disk preview ledger under `Essay-writer/<module>/.../.drafts/` (which retains draft text until the folder is deleted). `essay.search` and research tools require the `previewFingerprint` returned at preview, and `essay.setup` hashes the stripped Consensus key, Unpaywall email, and OpenAlex key into the preview without echoing secrets.
+- **Outbound network filtering (`safe_url`).** All fetches driven by model- or paper-supplied content (paper downloads, research lookups, and dig lookups) route through `safe_url`:
+  - Allows `http` and `https` only, with no userinfo and default ports only.
+  - Resolves the host and requires every address to be public (blocking loopback, private, link-local, reserved, multicast, unspecified, and IPv6 ULA ranges).
+  - Re-validates up to three same-scheme redirects with the same rules.
+  - Reads response bodies up to hard per-call caps (25 MiB for papers, 2 MiB for research APIs, 1 MiB for lookups), refusing over-cap responses cleanly as empty/none results without raising exceptions to MCP.
+  - Connects directly to the validated IP while preserving the original hostname for TLS SNI and the HTTP `Host` header (including trusted fake-IP addresses), enforcing TLS 1.2+ and preferring hybrid post-quantum key exchange when supported.
+  - Only two CLI install fetches bypass `safe_url` and are unreachable from MCP tools: `curl` fetching the fixed Grok Build installer URL (hash-gated before execution) and `pip`/`uv` fetching hash-pinned packages.
+- **Trusted proxy opt-in (`ESSAY_WRITER_TRUSTED_EGRESS`).** Accepts comma-separated subnets strictly within `198.18.0.0/15` (for example `198.18.0.0/15` or `198.18.0.1/32`). Any invalid token, supernet, or private/loopback range disables the entire opt-in. Accepted ranges skip only the public-IP check while keeping every other `safe_url` rule; proxies using `10.0.0.0/8` or `100.64.0.0/10` are unsupported.
+- **Local Mac Antigravity App plugin (`--attach-antigravity`).** Writes only `plugin.json`, `mcp_config.json` (using resolved absolute local stdio paths and never emitting remote URLs), and `rules/AGENTS.md` under `~/.gemini/config/plugins/essay-writer`. It leaves `~/.gemini/config/config.json` and `.grok/config.toml` untouched, points the shared local Mac workspace at `~/Library/Application Support/EssayWriter/`, and never installs `grok` on the Mac.
+- **Portable sequence handoff (`essay.handoff`).** Exports and imports one sequence bundle between Grok Bot and Antigravity App behind the preview-then-Confirm gate. Import verification fails closed before writing any target files:
+  - Refuses symlinks via `lstat` on the archive path itself and refuses any symlink entries inside the zip.
+  - Rejects path traversal, dotfiles/hidden paths, setup files (`setup.json`, `setup.secrets.json`), and reserved paths (`versions`, `archived.json`, `last-saved.json`), allowing only `sequence/`, `module/`, `uploads/`, and `kb1/` prefixes.
+  - Requires exact format identity and strict integer `format_version` matching (rejecting floats and booleans).
+  - Enforces a shared 512 MiB decompressed byte cap across `manifest.json` and payload entries together, plus a 2,000-file cap.
+  - Verifies 1:1 manifest-to-archive SHA-256 digests and byte lengths.
+  - Stages validated files atomically and preserves existing sequences and differing shared module files (`kept_existing`) instead of overwriting them.
+- **Release self-updater (`essay-writer --update`).** Downloads only over HTTPS from `github.com`, `release-assets.githubusercontent.com`, or `objects.githubusercontent.com`, checking `SHA256SUMS` and refusing conflicting or malformed checksum entries. Pass `--verify-signature` (with `cosign` on `PATH`) to also verify `SHA256SUMS.sigstore.json` against the pinned release workflow OIDC identity; manual instructions stay in [README.md](README.md). If requirements succeed and a later step fails, the updater reports that the environment changed without rollback.
+- **Debug redaction (`essay.debug.export`).** Redacts `/Users/<name>/...`, `/Volumes/<name>/...`, and `/home/<name>/...` paths, emails, `Bearer` headers, `x-api-key` headers, and common token patterns (`sk-...`, `ghp_...`, `github_pat_...`, `AKIA...`, `xox...`) while leaving variable names such as `CONSENSUS_API_KEY` visible for diagnosis. Review debug archives before sharing.
+- **Secret file permissions.** Secret files (`setup.secrets.json` and `incident.jsonl`) are created directly with mode `0600` before writing content, never written as `0644` and narrowed later.
+- **Hash-pinned bootstrap and offline uploads.** `python first_run.py` installs hash-pinned `requirements-runtime.txt` (`--require-hashes`) before installing the package with `--no-deps`, using a byte-identical vendored bootstrap core verified by `VENDOR.json` (see [ARCHITECTURE.md](ARCHITECTURE.md)). Similarly, `essay-writer --install-upload` requires `requirements-runtime.txt` in the zip with no unpinned fallback. Passing `--upload-sha256` or a sibling `<zip>.sha256` / `SHA256SUMS` checks the zip digest and refuses mismatches. If no checksum exists, installation proceeds with `upload_verified: false`; if a `SHA256SUMS` file is present but has no entry for the zip, that is treated not the same as no checksum file, leaving the zip unverified (`upload_verified: false`) and reporting that the checksum file omits the zip. Because the zip's build backend executes during install, pass only trusted archives.
+- **Two-step Grok Build installation.** Setup never installs Grok Build silently or pipes remote scripts to a shell. Consent (`--install-grok` or `ESSAY_WRITER_ALLOW_GROK_INSTALL=1`) authorizes downloading `https://x.ai/cli/unified/install.sh` to disk, printing its SHA-256, byte count, and path, and stopping (`grok-install-needs-hash`). Execution requires the expected SHA-256 (`--grok-sha256` or `ESSAY_WRITER_GROK_INSTALL_SHA256`), stopping with `grok-install-hash-mismatch` on mismatch and invoking fixed argv with no shell on match. Because a hash verifies bytes rather than vendor trust, operators preferring manual control can follow the manual command in [FIRST-RUN.txt](FIRST-RUN.txt). Runtime dependencies are pinned in `pyproject.toml` and hash-pinned in `requirements-runtime.txt`.
 
 ## Release verification
 
-Releases from 0.3.0 onward use a reproducible build on a pinned `ubuntu-24.04`
-runner with a pinned cosign release. The release workflow builds the artifacts
-twice in one run with `SOURCE_DATE_EPOCH` from the tagged commit, requires
-identical SHA-256 hashes before uploading, signing, or attesting them, then
-verifies each Sigstore signature and the GitHub attestation in the same run. A
-separate reproduce workflow rebuilds a published release from its tag and fails
-on any hash mismatch. The "Verify a release" section of [README.md](README.md)
-gives the independent rebuild and the signature and provenance checks.
+Releases from 0.3.0 onward use a reproducible build on a pinned `ubuntu-24.04` runner with a pinned `cosign` release. The release workflow builds artifacts twice with `SOURCE_DATE_EPOCH` from the tagged commit, requires identical SHA-256 hashes before uploading or signing, and verifies each Sigstore signature and GitHub attestation before completion. A separate reproduce workflow rebuilds published releases from their tags and fails on any mismatch. See "Verify a release" in [README.md](README.md) for local verification commands.
 
 _This policy covers the software as distributed from this repository._
