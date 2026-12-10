@@ -535,7 +535,7 @@ def test_the_stage_description_names_the_stored_answer(case_id):
     assert "MAX_DOOR_CHARS = 1_200" in cap
     snapshot = json.loads((REPO / "tests" / "snapshots" / "prompts.json").read_text())
     assert snapshot["doors"]["essay.stage"] == description
-    assert len(DOORS) == len(HANDLERS) == 24
+    assert len(DOORS) == len(HANDLERS) == 25
     assert {door["tool"] for door in DOORS} == set(HANDLERS)
     fields = StageArgs.__dataclass_fields__
     assert fields["formatAnswer"].default is None
@@ -546,7 +546,7 @@ def test_the_stage_description_names_the_stored_answer(case_id):
     from essay_writer.server import build_server
 
     tools = {tool.name: tool for tool in asyncio.run(build_server().list_tools())}
-    assert len(tools) == 24
+    assert len(tools) == 25
     schema = tools["essay.stage"].input_schema
     assert {"formatAnswer", "questionAnswer"} <= set(schema["properties"])
     assert "formatAnswer" not in set(schema.get("required") or [])

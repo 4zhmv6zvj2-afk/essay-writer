@@ -1,0 +1,719 @@
+"""Confirm-gated portable sequence handoff (`essay.handoff`).
+
+Exports one essay sequence (sequence files, module brief and kb1 notes,
+module uploads, and KB1 files) into a deterministic, manifest-verified zip
+archive, and imports a validated archive into another workspace without
+overwriting existing sequences or differing shared module files.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import stat
+import tempfile
+import zipfile
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from essay_writer import __version__
+from essay_writer.confirm import (
+    PREVIEW,
+    SAVE,
+    confirm_ready,
+    now,
+    phase_refusal,
+    refuse,
+    save_draft,
+)
+from essay_writer.durable import replace_bytes, replace_text
+from essay_writer.fingerprint import digest, file_sha256
+from essay_writer.first_run_mac import copy_deliverable_to_mac
+from essay_writer.known_paths import guard_write_door
+from essay_writer.paths import (
+    BRIEF_NAMES,
+    SEQUENCE_ID,
+    confine,
+    essay_dir,
+    essay_id_error,
+    kb1_module_dir,
+    module_code,
+    relative,
+    sequence_dir,
+    sequence_number,
+    sequence_numbers,
+    sequence_write_error,
+    uploads_dir,
+    work_dir,
+    write_last_saved,
+)
+from essay_writer.projects import load_sequence_state, stage_name
+from essay_writer.stage_state import load_pointer
+from essay_writer.student_voice import speak
+
+TOOL = "essay.handoff"
+HANDOFF_FORMAT = "essay-writer-sequence-handoff"
+HANDOFF_VERSION = 1
+MAX_ARCHIVE_FILES = 2_000
+MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
+
+_ALLOWED_PREFIXES = frozenset({"sequence", "module", "uploads", "kb1"})
+_EXCLUDED_BASENAMES = frozenset({"setup.json", "setup.secrets.json"})
+_RESERVED_MODULE_ITEMS = frozenset({"versions", "archived.json", "last-saved.json"})
+_SHA256_RE = re.compile(r"[0-9a-f]{64}")
+_FIXED_ZIP_TIME = (2026, 1, 1, 0, 0, 0)
+_CHUNK_BYTES = 65_536
+
+
+def _sequence_stage(essay_id: str, module: str, seq_num: int) -> str:
+    stage_file = work_dir(essay_id) / "tracking" / "stage.json"
+    if stage_file.is_file():
+        current = load_pointer(essay_id).get("current")
+        if isinstance(current, str) and current.strip():
+            return current.strip()
+    return stage_name(load_sequence_state(module, seq_num))
+
+
+def _is_hidden_parts(parts: tuple[str, ...]) -> bool:
+    return any(part.startswith(".") for part in parts)
+
+
+def _collect_tree(
+    base: Path,
+    prefix: str,
+    *,
+    skip: Callable[[tuple[str, ...]], bool] | None = None,
+) -> list[tuple[str, Path]]:
+    """Walk base without following symlinks; keep regular, non-hidden files."""
+    if base.is_symlink() or not base.is_dir():
+        return []
+    found: list[tuple[str, Path]] = []
+    for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+        current = Path(dirpath)
+        rel_dir = current.relative_to(base)
+        # Prune hidden directories and symlinks in-place so os.walk skips them.
+        kept_dirs: list[str] = []
+        for dirname in sorted(dirnames):
+            candidate = current / dirname
+            if dirname.startswith(".") or candidate.is_symlink():
+                continue
+            kept_dirs.append(dirname)
+        dirnames[:] = kept_dirs
+
+        for filename in sorted(filenames):
+            if filename.startswith(".") or filename in _EXCLUDED_BASENAMES:
+                continue
+            file_path = current / filename
+            if file_path.is_symlink():
+                continue
+            try:
+                st = file_path.lstat()
+            except OSError:
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            rel_parts = (*rel_dir.parts, filename)
+            if _is_hidden_parts(rel_parts):
+                continue
+            if skip is not None and skip(rel_parts):
+                continue
+            arcname = f"{prefix}/{'/'.join(rel_parts)}"
+            found.append((arcname, file_path))
+    return found
+
+
+def _skip_sequence_entry(rel_parts: tuple[str, ...]) -> bool:
+    return (
+        len(rel_parts) >= 2 and rel_parts[0] == "output" and rel_parts[-1].endswith("-handoff.zip")
+    )
+
+
+def _collect_export_files(essay_id: str) -> list[tuple[str, Path]]:
+    seq_root = work_dir(essay_id)
+    mod_root = essay_dir(essay_id)
+    files: list[tuple[str, Path]] = []
+    files.extend(_collect_tree(seq_root, "sequence", skip=_skip_sequence_entry))
+
+    if mod_root.is_dir() and not mod_root.is_symlink():
+        for child in sorted(mod_root.iterdir(), key=lambda item: item.name):
+            if (
+                child.name.startswith(".")
+                or child.name in _EXCLUDED_BASENAMES
+                or child.is_symlink()
+            ):
+                continue
+            if child.name.casefold() in BRIEF_NAMES:
+                try:
+                    st = child.lstat()
+                except OSError:
+                    continue
+                if stat.S_ISREG(st.st_mode):
+                    files.append((f"module/{child.name}", child))
+        files.extend(_collect_tree(mod_root / "kb1", "module/kb1"))
+
+    files.extend(_collect_tree(uploads_dir(essay_id), "uploads"))
+    files.extend(_collect_tree(kb1_module_dir(essay_id), "kb1"))
+    files.sort(key=lambda item: item[0])
+    return files
+
+
+def _build_zip_bytes(manifest: dict[str, Any], payload_files: list[tuple[str, bytes]]) -> bytes:
+    buffer = io.BytesIO()
+    manifest_bytes = (json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        man_info = zipfile.ZipInfo("manifest.json", date_time=_FIXED_ZIP_TIME)
+        man_info.compress_type = zipfile.ZIP_DEFLATED
+        man_info.external_attr = 0o100644 << 16
+        archive.writestr(man_info, manifest_bytes)
+        for arcname, data in payload_files:
+            info = zipfile.ZipInfo(arcname, date_time=_FIXED_ZIP_TIME)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o100644 << 16
+            archive.writestr(info, data)
+    return buffer.getvalue()
+
+
+def _export_sequence(step: str | None, essay_id: str | None) -> dict[str, Any]:
+    phase = phase_refusal(step)
+    if phase is not None:
+        return phase
+    error = sequence_write_error(essay_id)
+    if error:
+        return refuse("essay-id", error)
+    if not isinstance(essay_id, str):
+        return refuse("essay-id", "Name the essay sequence id to export.")
+
+    seq_root = work_dir(essay_id)
+    blocked = guard_write_door(seq_root)
+    if blocked is not None:
+        return blocked
+
+    module = module_code(essay_id)
+    seq_num = sequence_number(essay_id)
+    if seq_num is None:
+        return refuse("essay-id", "Name the essay sequence id to export.")
+
+    collected = _collect_export_files(essay_id)
+    if len(collected) > MAX_ARCHIVE_FILES:
+        return refuse(
+            "handoff",
+            f"This sequence has too many files to pack ({len(collected)} > {MAX_ARCHIVE_FILES}).",
+        )
+
+    payload_files: list[tuple[str, bytes]] = []
+    manifest_files: list[dict[str, Any]] = []
+    total_bytes = 0
+    for arcname, path in collected:
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            return refuse("handoff", f"Could not read {path.name} for export: {exc}")
+        total_bytes += len(data)
+        if total_bytes > MAX_ARCHIVE_BYTES:
+            return refuse(
+                "handoff",
+                "This sequence is too large to pack into one handoff archive.",
+            )
+        file_hash = hashlib.sha256(data).hexdigest()
+        payload_files.append((arcname, data))
+        manifest_files.append({"arcname": arcname, "sha256": file_hash, "bytes": len(data)})
+
+    stage = _sequence_stage(essay_id, module, seq_num)
+    filename = f"{essay_id}-handoff.zip"
+    payload = {"action": "export", "essay_id": essay_id}
+    fingerprint = {
+        "essay_id": essay_id,
+        "files": [[item["arcname"], item["sha256"]] for item in manifest_files],
+    }
+
+    if step == PREVIEW:
+        draft_digest = save_draft(essay_id, TOOL, payload, fingerprint)
+        return speak(
+            {
+                "ok": True,
+                "action": "export",
+                "step": PREVIEW,
+                "wrote": False,
+                "stored": False,
+                "essay_id": essay_id,
+                "module": module,
+                "stage": stage,
+                "file_count": len(manifest_files),
+                "total_bytes": total_bytes,
+                "filename": filename,
+                "digest": draft_digest,
+                "next": (
+                    f"Ready to pack {essay_id} ({len(manifest_files)} files) into {filename}. "
+                    "Confirm to create this handoff archive."
+                ),
+            }
+        )
+
+    ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
+    if ready.get("ok") is False:
+        return ready
+
+    manifest = {
+        "format": HANDOFF_FORMAT,
+        "format_version": HANDOFF_VERSION,
+        "essay_id": essay_id,
+        "module": module,
+        "sequence": seq_num,
+        "exported_at": now(),
+        "package_version": __version__,
+        "stage": stage,
+        "files": manifest_files,
+    }
+    zip_bytes = _build_zip_bytes(manifest, payload_files)
+    target_zip = seq_root / "output" / filename
+    target_zip.parent.mkdir(parents=True, exist_ok=True)
+    replace_bytes(target_zip, zip_bytes)
+    zip_sha256 = hashlib.sha256(zip_bytes).hexdigest()
+    mac_copy = copy_deliverable_to_mac(target_zip)
+    next_line = f"Saved {filename} for {essay_id}. You can import it in the other app to continue."
+    if mac_copy.get("copied") is True:
+        next_line = (
+            f"Saved {filename} and copied it to your Documents folder for {essay_id}. "
+            "You can import that zip in the other app to continue."
+        )
+    return speak(
+        {
+            "ok": True,
+            "action": "export",
+            "step": SAVE,
+            "wrote": True,
+            "stored": True,
+            "essay_id": essay_id,
+            "module": module,
+            "stage": stage,
+            "filename": filename,
+            "path": relative(target_zip),
+            "sha256": zip_sha256,
+            "file_count": len(manifest_files),
+            "mac_copy": mac_copy,
+            "digest": str(ready["digest"]),
+            "next": next_line,
+        }
+    )
+
+
+def _validate_arcname(raw_name: str, *, is_dir: bool) -> str | None:
+    if not raw_name or "\x00" in raw_name or "\\" in raw_name:
+        return "The handoff archive contains an invalid path."
+    if raw_name.startswith("/") or raw_name.startswith("~") or re.match(r"^[A-Za-z]:", raw_name):
+        return "The handoff archive contains an absolute path."
+    trimmed = raw_name[:-1] if is_dir and raw_name.endswith("/") else raw_name
+    parts = trimmed.split("/")
+    if not parts or any(part in ("", ".", "..") or part.startswith(".") for part in parts):
+        return "The handoff archive contains a hidden or parent-directory path."
+    if parts[-1].casefold() in _EXCLUDED_BASENAMES:
+        return "The handoff archive contains disallowed setup files."
+    if raw_name == "manifest.json" and not is_dir:
+        return None
+    if len(parts) < 2 and not is_dir:
+        return "The handoff archive contains an unrecognised top-level file."
+    if parts[0] not in _ALLOWED_PREFIXES:
+        return "The handoff archive contains a folder outside the sequence bundle."
+    if parts[0] == "module" and len(parts) >= 2 and parts[1] in _RESERVED_MODULE_ITEMS:
+        return "The handoff archive tries to write a reserved module path."
+    return None
+
+
+def _is_zip_symlink(info: zipfile.ZipInfo) -> bool:
+    return ((info.external_attr >> 16) & 0o170000) == 0o120000
+
+
+def _read_bounded_member(
+    archive: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    remaining_budget: int,
+) -> tuple[bytes | None, str | None]:
+    if info.file_size < 0 or info.file_size > remaining_budget:
+        return None, "The handoff archive exceeds the maximum allowed size."
+    chunks: list[bytes] = []
+    read_total = 0
+    with archive.open(info, "r") as handle:
+        while True:
+            chunk = handle.read(_CHUNK_BYTES)
+            if not chunk:
+                break
+            read_total += len(chunk)
+            if read_total > remaining_budget:
+                return None, "The handoff archive exceeds the maximum allowed size."
+            chunks.append(chunk)
+    if read_total != info.file_size:
+        return None, "The handoff archive entry size does not match its header."
+    return b"".join(chunks), None
+
+
+def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    if not isinstance(archive_path, str) or not archive_path.strip():
+        return None, refuse("handoff", "Provide the path to the handoff zip file to import.")
+    raw_path = Path(archive_path.strip()).expanduser()
+    if raw_path.suffix.casefold() != ".zip":
+        return None, refuse("handoff", "Only a .zip handoff file can be imported.")
+    if raw_path.is_dir():
+        return None, refuse("handoff", "That handoff path is a folder, not a zip file.")
+    try:
+        st = raw_path.stat()
+    except OSError:
+        return None, refuse("handoff", "I could not find that handoff zip file.")
+    if not stat.S_ISREG(st.st_mode):
+        return None, refuse("handoff", "That handoff path is not a regular zip file.")
+    try:
+        archive_sha256 = file_sha256(raw_path)
+    except OSError as exc:
+        return None, refuse("handoff", f"I could not read that handoff zip file: {exc}")
+
+    entries: dict[str, tuple[bytes, str, int]] = {}
+    manifest_bytes: bytes | None = None
+    seen_names: set[str] = set()
+    declared_total = 0
+    actual_total = 0
+
+    try:
+        with zipfile.ZipFile(raw_path, "r") as archive:
+            for info in archive.infolist():
+                if info.filename in seen_names:
+                    return None, refuse(
+                        "handoff", "The handoff archive contains duplicate entries."
+                    )
+                seen_names.add(info.filename)
+                if _is_zip_symlink(info):
+                    return None, refuse("handoff", "The handoff archive contains a symbolic link.")
+                is_dir = info.is_dir()
+                path_error = _validate_arcname(info.filename, is_dir=is_dir)
+                if path_error is not None:
+                    return None, refuse("handoff", path_error)
+                if is_dir:
+                    continue
+                if info.filename == "manifest.json":
+                    data, size_err = _read_bounded_member(archive, info, MAX_ARCHIVE_BYTES)
+                    if size_err is not None or data is None:
+                        return None, refuse("handoff", size_err or "Invalid manifest.")
+                    manifest_bytes = data
+                    continue
+                if len(entries) >= MAX_ARCHIVE_FILES:
+                    return None, refuse(
+                        "handoff",
+                        f"The handoff archive has more than {MAX_ARCHIVE_FILES} files.",
+                    )
+                declared_total += info.file_size
+                if declared_total > MAX_ARCHIVE_BYTES:
+                    return None, refuse(
+                        "handoff", "The handoff archive exceeds the maximum allowed size."
+                    )
+                data, size_err = _read_bounded_member(
+                    archive, info, MAX_ARCHIVE_BYTES - actual_total
+                )
+                if size_err is not None or data is None:
+                    return None, refuse("handoff", size_err or "Corrupt archive entry.")
+                actual_total += len(data)
+                entries[info.filename] = (data, hashlib.sha256(data).hexdigest(), len(data))
+    except (OSError, zipfile.BadZipFile, RuntimeError):
+        return None, refuse("handoff", "That file is not a valid handoff zip archive.")
+
+    if manifest_bytes is None:
+        return None, refuse("handoff", "The handoff archive is missing manifest.json.")
+    try:
+        manifest = json.loads(manifest_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None, refuse("handoff", "The handoff archive manifest could not be read.")
+    if not isinstance(manifest, dict):
+        return None, refuse("handoff", "The handoff archive manifest is invalid.")
+    if manifest.get("format") != HANDOFF_FORMAT:
+        return None, refuse("handoff", "That zip is not an Essay Writer sequence handoff archive.")
+    if manifest.get("format_version") != HANDOFF_VERSION or isinstance(
+        manifest.get("format_version"), bool
+    ):
+        return None, refuse("handoff", "This handoff archive version is not supported.")
+
+    module = manifest.get("module")
+    if not isinstance(module, str) or essay_id_error(module) is not None:
+        return None, refuse("handoff", "The handoff archive has an invalid module id.")
+    source_essay_id = manifest.get("essay_id")
+    if (
+        not isinstance(source_essay_id, str)
+        or SEQUENCE_ID.fullmatch(source_essay_id) is None
+        or module_code(source_essay_id) != module
+    ):
+        return None, refuse("handoff", "The handoff archive has an invalid sequence id.")
+    seq_num = manifest.get("sequence")
+    if (
+        isinstance(seq_num, bool)
+        or not isinstance(seq_num, int)
+        or seq_num < 1
+        or sequence_number(source_essay_id) != seq_num
+    ):
+        return None, refuse("handoff", "The handoff archive sequence number does not match.")
+
+    raw_files = manifest.get("files")
+    if not isinstance(raw_files, list) or len(raw_files) != len(entries):
+        return None, refuse(
+            "handoff", "The handoff archive contents do not match its manifest file list."
+        )
+    expected_names: set[str] = set()
+    for item in raw_files:
+        if not isinstance(item, dict):
+            return None, refuse("handoff", "The handoff manifest lists an invalid file entry.")
+        arcname = item.get("arcname")
+        expected_sha = item.get("sha256")
+        expected_bytes = item.get("bytes")
+        if (
+            not isinstance(arcname, str)
+            or arcname == "manifest.json"
+            or _validate_arcname(arcname, is_dir=False) is not None
+            or arcname in expected_names
+        ):
+            return None, refuse("handoff", "The handoff manifest contains an invalid file path.")
+        if not isinstance(expected_sha, str) or _SHA256_RE.fullmatch(expected_sha) is None:
+            return None, refuse("handoff", "The handoff manifest contains an invalid checksum.")
+        if (
+            isinstance(expected_bytes, bool)
+            or not isinstance(expected_bytes, int)
+            or expected_bytes < 0
+        ):
+            return None, refuse("handoff", "The handoff manifest contains an invalid file size.")
+        expected_names.add(arcname)
+        actual = entries.get(arcname)
+        if actual is None:
+            return None, refuse(
+                "handoff", "The handoff archive is missing a file listed in its manifest."
+            )
+        _data, actual_sha, actual_len = actual
+        if actual_sha != expected_sha or actual_len != expected_bytes:
+            return None, refuse(
+                "handoff", "The handoff archive failed integrity verification (checksum mismatch)."
+            )
+
+    if expected_names != set(entries):
+        return None, refuse(
+            "handoff", "The handoff archive contents do not match its manifest file list."
+        )
+
+    raw_stage = manifest.get("stage")
+    stage = raw_stage.strip() if isinstance(raw_stage, str) and raw_stage.strip() else "open"
+    return (
+        {
+            "raw_path": raw_path,
+            "archive_sha256": archive_sha256,
+            "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+            "module": module,
+            "source_essay_id": source_essay_id,
+            "seq_num": seq_num,
+            "stage": stage,
+            "entries": entries,
+        },
+        None,
+    )
+
+
+def _rewrite_remapped_state(staging: Path, target_essay_id: str, target_num: int) -> None:
+    state_path = staging / "state.json"
+    if not state_path.is_file():
+        return
+    try:
+        data = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return
+    if not isinstance(data, dict):
+        return
+    data["essay_id"] = target_essay_id
+    if "sequence" in data:
+        data["sequence"] = target_num
+    if "sequence_id" in data:
+        data["sequence_id"] = target_essay_id
+    replace_text(state_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+
+
+def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, Any]:
+    phase = phase_refusal(step)
+    if phase is not None:
+        return phase
+
+    parsed, failure = _inspect_archive(archive_path)
+    if failure is not None or parsed is None:
+        return failure or refuse("handoff", "The handoff archive could not be verified.")
+
+    module: str = parsed["module"]
+    source_essay_id: str = parsed["source_essay_id"]
+    seq_num: int = parsed["seq_num"]
+    stage: str = parsed["stage"]
+    entries: dict[str, tuple[bytes, str, int]] = parsed["entries"]
+    archive_sha256: str = parsed["archive_sha256"]
+    manifest_sha256: str = parsed["manifest_sha256"]
+    raw_path: Path = parsed["raw_path"]
+
+    mod_dir = essay_dir(module)
+    up_dir = uploads_dir(module)
+    kb_dir = kb1_module_dir(module)
+    blocked = guard_write_door(mod_dir, up_dir, kb_dir)
+    if blocked is not None:
+        return blocked
+
+    if (mod_dir / "archived.json").is_file():
+        return refuse("handoff", f"{module} is archived. Unarchive it before importing.")
+
+    existing = sequence_numbers(module)
+    if seq_num not in existing:
+        target_num = seq_num
+        remapped = False
+    else:
+        target_num = max(existing) + 1
+        remapped = True
+    target_essay_id = f"{module}-{target_num}"
+
+    draft_key = f"handoff-import-{module}"
+    payload = {
+        "action": "import",
+        "archive_path": str(raw_path.resolve()),
+        "module": module,
+    }
+    fingerprint = {
+        "archive_sha256": archive_sha256,
+        "target_essay_id": target_essay_id,
+        "manifest_sha256": manifest_sha256,
+    }
+
+    if step == PREVIEW:
+        draft_digest = save_draft(draft_key, TOOL, payload, fingerprint)
+        if remapped:
+            next_line = (
+                f"Ready to import {source_essay_id} as {target_essay_id} "
+                f"({len(entries)} files, keeping your existing sequence intact). "
+                "Confirm to import."
+            )
+        else:
+            next_line = (
+                f"Ready to import {source_essay_id} ({len(entries)} files) as {target_essay_id}. "
+                "Confirm to import."
+            )
+        return speak(
+            {
+                "ok": True,
+                "action": "import",
+                "step": PREVIEW,
+                "wrote": False,
+                "stored": False,
+                "source_essay_id": source_essay_id,
+                "target_essay_id": target_essay_id,
+                "remapped": remapped,
+                "module": module,
+                "stage": stage,
+                "file_count": len(entries),
+                "archive_sha256": archive_sha256,
+                "digest": draft_digest,
+                "next": next_line,
+            }
+        )
+
+    ready = confirm_ready(draft_key, TOOL, payload, fingerprint)
+    if ready.get("ok") is False:
+        return ready
+
+    sequence_entries: list[tuple[str, bytes]] = []
+    shared_entries: list[tuple[Path, str, bytes]] = []
+    for arcname in sorted(entries):
+        data, _sha, _size = entries[arcname]
+        prefix, _, rel = arcname.partition("/")
+        if prefix == "sequence":
+            sequence_entries.append((rel, data))
+        elif prefix == "module":
+            shared_entries.append((mod_dir, rel, data))
+        elif prefix == "uploads":
+            shared_entries.append((up_dir, rel, data))
+        elif prefix == "kb1":
+            shared_entries.append((kb_dir, rel, data))
+
+    versions_dir = mod_dir / "versions"
+    versions_dir.mkdir(parents=True, exist_ok=True)
+    final_seq_dir = sequence_dir(module, target_num)
+    if final_seq_dir.exists():
+        return refuse(
+            "handoff", f"{target_essay_id} already exists. Ask to show the preview again."
+        )
+
+    staging = Path(tempfile.mkdtemp(prefix=f".handoff-{target_num}-", dir=versions_dir))
+    imported_files: list[str] = []
+    kept_existing: list[str] = []
+    try:
+        for rel, data in sequence_entries:
+            dest = confine(staging, rel)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            replace_bytes(dest, data)
+        if remapped:
+            _rewrite_remapped_state(staging, target_essay_id, target_num)
+        os.replace(staging, final_seq_dir)
+    except (OSError, ValueError) as exc:
+        shutil.rmtree(staging, ignore_errors=True)
+        return refuse("handoff", f"Could not write the imported sequence: {exc}")
+
+    for rel, _data in sequence_entries:
+        imported_files.append(relative(final_seq_dir / rel))
+
+    for target_root, rel, data in shared_entries:
+        try:
+            dest = confine(target_root, rel)
+        except ValueError as exc:
+            return refuse("handoff", f"Invalid shared file path during import: {exc}")
+        if dest.is_symlink() or dest.exists():
+            if not dest.is_symlink() and dest.is_file():
+                try:
+                    if dest.read_bytes() == data:
+                        continue
+                except OSError:
+                    pass
+            kept_existing.append(relative(dest))
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        replace_bytes(dest, data)
+        imported_files.append(relative(dest))
+
+    write_last_saved(module, target_num)
+    next_line = f"Imported {target_essay_id} at stage {stage}. You can continue this essay now."
+    if kept_existing:
+        next_line = (
+            f"Imported {target_essay_id} at stage {stage} and kept existing shared module files. "
+            "You can continue this essay now."
+        )
+    return speak(
+        {
+            "ok": True,
+            "action": "import",
+            "step": SAVE,
+            "wrote": True,
+            "stored": True,
+            "source_essay_id": source_essay_id,
+            "essay_id": target_essay_id,
+            "remapped": remapped,
+            "module": module,
+            "stage": stage,
+            "imported_files": sorted(imported_files),
+            "kept_existing": sorted(kept_existing),
+            "digest": digest({"essay_id": target_essay_id, "archive_sha256": archive_sha256}),
+            "next": next_line,
+        }
+    )
+
+
+def essay_handoff(
+    action: str,
+    step: str | None = None,
+    essay_id: str | None = None,
+    archive_path: str | None = None,
+) -> dict[str, Any]:
+    """Confirm-gated export or import of one portable sequence handoff zip."""
+    if action == "export":
+        return _export_sequence(step, essay_id)
+    if action == "import":
+        return _import_sequence(step, archive_path)
+    return refuse(
+        "handoff",
+        "action must be export or import.",
+        next="Send action as export or import.",
+    )

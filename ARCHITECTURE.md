@@ -134,6 +134,7 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `safe_url.py`
 - `saved_sources.py`
 - `search.py`
+- `sequence_handoff.py`
 - `server.py`
 - `setup.py`
 - `shells.py`

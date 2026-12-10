@@ -32,6 +32,7 @@ from essay_writer.projects import (
 from essay_writer.prompt_loader import render_tokens, text
 from essay_writer.review import REVIEW_INSTRUCTIONS
 from essay_writer.revise import essay_revise
+from essay_writer.sequence_handoff import essay_handoff
 from essay_writer.setup import essay_setup, setup_prompt
 from essay_writer.specialists.researcher import (
     essay_dig,
@@ -89,6 +90,7 @@ HANDLERS = {
     "essay.search": essay_dig,
     "essay.download.remaining": essay_download_leftovers,
     "essay.gates": essay_gates,
+    "essay.handoff": essay_handoff,
 }
 
 REVIEW_HANDLERS = {
