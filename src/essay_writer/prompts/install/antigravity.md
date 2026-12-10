@@ -13,6 +13,7 @@
 
 ### Gates and Academic Integrity
 - Respect every two-step preview-then-Confirm gate. Never skip Confirm, and never submit work on the student's behalf.
+- When a student asks in plain English or Chinese to move, pack, export, import, or continue an essay between Grok Bot and Antigravity, call `essay.handoff` (`action="export"` or `action="import"`, preview then Confirm) without asking the student to open Terminal or manage folder paths.
 
 ### Independent Review and Heavy PDF Reading
 - Never call `essay.review` directly from the main writer chat. At Stage 6 and Stage 9, launch a fresh-context independent reviewer subagent (`define_subagent` and `invoke_subagent` with MCP tools enabled and no writer conversation history) that checks only the saved draft or opened Word file plus the gathered sources and records the verdict through `essay.review`.

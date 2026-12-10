@@ -195,6 +195,8 @@ The where column is a file name. The test owns the codes.
 | render-word | (built at the tool) | refuse | The reason sentence names the next step. | word.py |
 | empty-references | The References section has no entries. Add reference lines before this step can close. | refuse | The reason sentence names the next step. | word_references.py |
 | references-cites | (built at the tool) | refuse | The reason sentence names the next step. | word_references.py |
+| essay-id | (built at the tool) | refuse | The reason sentence names the next step. | sequence_handoff.py |
+| handoff | (built at the tool) | refuse | The reason sentence names the next step. | sequence_handoff.py |
 | smaller-questions | A missing or refused smaller-question list leaves the confirmed question. | fallback | The gather continues with the confirmed question. | tests/test_source_floor.py |
 | word-title-spare | A refused Word title becomes the spare title Essay. | fallback | The Word file still uses the spare title. | tests/test_model_contract.py |
 | pdf-gap-unwritten | A gap note that cannot be saved stays in memory for this read. | fallback | The paper is still opened. The gap file is unchanged. | tests/test_refusals.py |

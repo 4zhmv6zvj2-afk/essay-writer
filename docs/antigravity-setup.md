@@ -70,3 +70,16 @@ On a fresh Mac, running `/usr/bin/python3` triggers an Apple Command Line Tools 
    - **Unpaywall** email for free open-access PDF lookup.
    - **OpenAlex** free key to raise the shared daily lookup limit.
    If the student chooses to skip any of these, explain what will be turned off or limited and ask one explicit confirmation before saving with `acknowledge_skipped_searches=true`.
+
+---
+
+## Moving an Essay Between Grok Bot and Antigravity App
+
+If you started an essay in **Grok Bot** (for example on a cloud workspace) and want to continue in **Antigravity App** on your Mac—or move work back—you do not need Terminal or folder paths. Just attach the handoff zip (when importing) and say in plain English or Chinese:
+
+- **English (pack / export):** *"Pack my current essay so I can continue it in Grok Bot (or Antigravity App)."*
+- **English (continue / import):** *"Continue my essay from this attached handoff zip."*
+- **中文（打包导出）：** *“帮我把这篇论文当前的进度打包，方便带到 Grok Bot 或 Antigravity App 继续写。”*
+- **中文（导入继续）：** *“请根据附件里的论文交接压缩包，帮我恢复并继续这篇论文。”*
+
+Behind the scenes, Antigravity uses `essay.handoff` (`action="export"` or `action="import"` with preview then Confirm) to verify the bundle and preserve your progress, sources, brief, and notes without overwriting existing versions.

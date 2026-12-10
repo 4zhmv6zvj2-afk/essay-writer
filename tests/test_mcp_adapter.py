@@ -35,7 +35,7 @@ def _tools() -> dict[str, object]:
 
 def test_every_mounted_tool_has_a_typed_input_schema():
     tools = _tools()
-    assert len(tools) == 24
+    assert len(tools) == 25
     for name, tool in tools.items():
         schema = tool.input_schema
         assert schema.get("type") == "object", name
@@ -46,6 +46,7 @@ def test_every_mounted_tool_has_a_typed_input_schema():
     for name in ("essay.search", "essay.research.summary", "essay.research.full"):
         assert "previewFingerprint" in (tools[name].input_schema.get("properties") or {}), name
     assert {"essay_id", "stage"} <= set(tools["essay.stage"].input_schema["properties"])
+    assert {"action", "step"} <= set(tools["essay.handoff"].input_schema["properties"])
     assert "mid_office_shell" not in (tools["essay.setup"].input_schema.get("properties") or {})
 
 

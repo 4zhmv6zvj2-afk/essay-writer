@@ -292,5 +292,21 @@
     ],
     "writes": "shared upload, a rolled-forward sequence, or a new module from Word",
     "description": "Essay: essay.intake (Confirm two-step). Say the reply to the user. File work does not own the chat. Call with the file name. A Word draft is matched to one module; say which module and ask the user to say yes, then roll forward onto that module's next sequence. The choice is the module. Do not ask for a sequence. If the file cannot be matched, the reply is the module list with no sequence id. The user picks a module and the upload rolls forward (rollForward true). If the user cannot identify a module, call with create true and the new module code. A supporting document is filed on the module for every sequence. A changed Word upload leaves the parent sequence in place. An unchanged Word file stays in loose/ and nothing is written. A PNG, JPEG, GIF, or WEBP photo is not a Word draft. When the result says needs_reading, look at the image and call again with the same file name, the same module, step preview, and reading set to only the words visible in the photo, including handwriting. After an explicit yes, save files the photo and those words on the module for every sequence. An empty or unreadable photo is refused and nothing is filed."
+  },
+  {
+    "id": "handoff",
+    "tool": "essay.handoff",
+    "confirm": "draft-then-confirm",
+    "read_only": false,
+    "requires": [
+      "action",
+      "step"
+    ],
+    "optional": [
+      "essay_id",
+      "archive_path"
+    ],
+    "writes": "portable sequence handoff zip or imported essay sequence",
+    "description": "Essay: essay.handoff (Confirm two-step). Export or import a portable sequence handoff zip across hosts. Preview writes nothing; save writes after yes."
   }
 ]
