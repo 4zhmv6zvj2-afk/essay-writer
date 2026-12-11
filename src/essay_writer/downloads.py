@@ -24,16 +24,21 @@ from __future__ import annotations
 import http.client
 import re
 import urllib.error
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, TypedDict, cast
 
 from essay_writer import safe_url
 from essay_writer.cite_open import PART_LIMIT, chop_pdf, pdf_magic, readable_pdf
 from essay_writer.confirm import refuse
 from essay_writer.download_state import (
     BUCKET_LABELS,
+    DownloadCandidate,
+    DownloadFailureRow,
+    DownloadRunSummary,
+    DownloadStateRecord,
+    SavedPaperRow,
     bucket_label,
     cite_text,
     http_url,
@@ -54,6 +59,14 @@ from essay_writer.paths import (
 )
 
 Fetch = Callable[[str], tuple[int, str | None, bytes]]
+
+
+class _GapOnlySave(TypedDict):
+    gap_only: Literal[True]
+    path: str
+    read_gaps: list[dict[str, object]]
+    bytes_leave_machine: bool
+
 
 ANNOTATION_NAME = "annotation.docx"
 STUCK_AFTER = timedelta(minutes=10)
@@ -203,9 +216,9 @@ def _pdf_name(doi: str | None, url: str, taken: set[str]) -> str:
     return f"{stem}-{number}.pdf"
 
 
-def _live_papers(essay_id: str, papers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _live_papers(essay_id: str, papers: list[SavedPaperRow]) -> list[SavedPaperRow]:
     """Drop a saved path that is missing or no longer a PDF."""
-    kept: list[dict[str, Any]] = []
+    kept: list[SavedPaperRow] = []
     root = uploads_dir(essay_id).resolve()
     base = workspace_root()
     for item in papers:
@@ -225,15 +238,15 @@ def _live_papers(essay_id: str, papers: list[dict[str, Any]]) -> list[dict[str, 
     return kept
 
 
-def _write_annotation(essay_id: str, papers: list[dict[str, Any]]) -> str:
+def _write_annotation(essay_id: str, papers: Sequence[SavedPaperRow]) -> str:
     from essay_writer.essay_draft import download_annotation
 
     path = work_dir(essay_id) / "output" / ANNOTATION_NAME
-    download_annotation(path, papers, essay_id)
+    download_annotation(path, cast(list[dict[str, Any]], list(papers)), essay_id)
     return relative(path)
 
 
-def _write_papers_zip(essay_id: str, papers: list[dict[str, Any]]) -> str | None:
+def _write_papers_zip(essay_id: str, papers: Sequence[SavedPaperRow]) -> str | None:
     from essay_writer.essay_draft import write_papers_zip
 
     paths = []
@@ -248,8 +261,8 @@ def _write_papers_zip(essay_id: str, papers: list[dict[str, Any]]) -> str | None
     return relative(path)
 
 
-def _failure_row(candidate: dict[str, Any], bucket: str, attempts: int) -> dict[str, Any]:
-    row: dict[str, Any] = {"url": candidate["url"], "bucket": bucket, "attempts": attempts}
+def _failure_row(candidate: DownloadCandidate, bucket: str, attempts: int) -> DownloadFailureRow:
+    row: DownloadFailureRow = {"url": candidate["url"], "bucket": bucket, "attempts": attempts}
     if candidate.get("doi"):
         row["doi"] = candidate["doi"]
     if candidate.get("title"):
@@ -257,7 +270,7 @@ def _failure_row(candidate: dict[str, Any], bucket: str, attempts: int) -> dict[
     return row
 
 
-def _upsert_failure(failures: list[dict[str, Any]], row: dict[str, Any]) -> None:
+def _upsert_failure(failures: list[DownloadFailureRow], row: DownloadFailureRow) -> None:
     for index, item in enumerate(failures):
         if item.get("url") == row["url"]:
             failures[index] = row
@@ -266,19 +279,19 @@ def _upsert_failure(failures: list[dict[str, Any]], row: dict[str, Any]) -> None
 
 
 def _next_text(
-    failures: list[dict[str, Any]],
-    skipped: list[dict[str, Any]],
-    papers: list[dict[str, Any]],
+    failures: Sequence[DownloadFailureRow],
+    skipped: Sequence[DownloadCandidate],
+    papers: Sequence[SavedPaperRow],
     stopped: bool,
     reason: str | None,
 ) -> str | None:
     parts: list[str] = []
-    for item in failures:
-        parts.append(f"{cite_text(item)} ({bucket_label(str(item.get('bucket')))})")
-    for item in skipped:
-        parts.append(f"{cite_text(item)} (not fetched)")
+    for failure in failures:
+        parts.append(f"{cite_text(failure)} ({bucket_label(str(failure.get('bucket')))})")
+    for candidate in skipped:
+        parts.append(f"{cite_text(candidate)} (not fetched)")
     listed = "; ".join(parts) if parts else "nothing further"
-    saved = ", ".join(cite_text(item) for item in papers) if papers else "none"
+    saved = ", ".join(cite_text(paper) for paper in papers) if papers else "none"
     if stopped and reason == "retries":
         return (
             "The same download failed 3 times, so that path has stopped. "
@@ -304,19 +317,21 @@ def _next_text(
 
 def _result(
     essay_id: str,
-    state: dict[str, Any],
+    state: DownloadStateRecord,
     *,
     fetched: list[str],
-    skipped: list[dict[str, Any]],
+    skipped: list[DownloadCandidate],
     download_list: str | None,
     annotation: str | None,
     papers_zip: str | None = None,
-) -> dict[str, Any]:
-    papers = state["papers"]
-    failures = state["failures"]
+) -> DownloadRunSummary:
+    papers: list[SavedPaperRow] = state["papers"]
+    failures: list[DownloadFailureRow] = state["failures"]
     stopped = bool(state.get("stopped"))
     reason = state.get("stop_reason") if stopped else None
-    _waiting, failed, held = partition_download_list(failures, skipped, [], papers)
+    empty_leftovers: list[Mapping[str, object]] = []
+    _waiting, failed, held = partition_download_list(failures, skipped, empty_leftovers, papers)
+    card_rows: list[Mapping[str, object]] = [*failed, *held]
     return {
         "ok": True,
         "essay_id": essay_id,
@@ -333,12 +348,12 @@ def _result(
         "annotation": annotation,
         "annotation_chat": _annotation_chat(annotation),
         "papers_zip": papers_zip,
-        "links": links_card(failed + held),
+        "links": links_card(card_rows),
         "next": _next_text(failed, held, papers, stopped, reason),
     }
 
 
-def _annotation_chat(annotation: str | None) -> dict[str, Any] | None:
+def _annotation_chat(annotation: str | None) -> dict[str, object] | None:
     if not isinstance(annotation, str) or not annotation.strip():
         return None
     path = workspace_root() / annotation
@@ -349,8 +364,8 @@ def _annotation_chat(annotation: str | None) -> dict[str, Any] | None:
     return chat_docx(path)
 
 
-def _normalise_candidates(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    chosen: list[dict[str, Any]] = []
+def _normalise_candidates(candidates: Sequence[Mapping[str, object]]) -> list[DownloadCandidate]:
+    chosen: list[DownloadCandidate] = []
     seen: set[str] = set()
     for raw in candidates:
         if not isinstance(raw, dict):
@@ -362,7 +377,7 @@ def _normalise_candidates(candidates: list[dict[str, Any]]) -> list[dict[str, An
         if url in seen:
             continue
         seen.add(url)
-        item: dict[str, Any] = {"url": url}
+        item: DownloadCandidate = {"url": url}
         doi = raw.get("doi")
         title = raw.get("title")
         if isinstance(doi, str) and doi.strip():
@@ -375,12 +390,12 @@ def _normalise_candidates(candidates: list[dict[str, Any]]) -> list[dict[str, An
 
 def run_downloads(
     essay_id: str,
-    candidates: list[dict[str, Any]],
+    candidates: Sequence[Mapping[str, object]],
     *,
     fetch: Fetch | None = None,
     now: datetime | None = None,
     retry_known: bool = False,
-) -> dict[str, Any]:
+) -> DownloadRunSummary | dict[str, object]:
     """Fetch each open copy once. Keep real PDFs. Classify the rest.
 
     A stopped path does not fetch the same addresses again. A new address
@@ -400,7 +415,7 @@ def run_downloads(
     state = load_download_state(essay_id)
     state["papers"] = _live_papers(essay_id, state["papers"])
     fetched: list[str] = []
-    skipped: list[dict[str, Any]] = []
+    skipped: list[DownloadCandidate] = []
     seen = set(state["seen_urls"])
     fresh = [item for item in rows if item["url"] not in seen]
     if retry_known:
@@ -456,7 +471,7 @@ def run_downloads(
                     _upsert_failure(
                         state["failures"], _failure_row(candidate, "empty", attempts[url])
                     )
-                elif saved.get("gap_only"):
+                elif "gap_only" in saved:
                     attempts[url] = attempts.get(url, 0) + 1
                     row = _failure_row(candidate, "read-gap", attempts[url])
                     gaps = saved.get("read_gaps")
@@ -587,7 +602,7 @@ def run_downloads(
                 _upsert_failure(
                     state["failures"], _failure_row(candidate, "empty", url_attempts[url])
                 )
-            elif saved.get("gap_only"):
+            elif "gap_only" in saved:
                 url_attempts[url] = url_attempts.get(url, 0) + 1
                 row = _failure_row(candidate, "read-gap", url_attempts[url])
                 gaps = saved.get("read_gaps")
@@ -646,8 +661,8 @@ def _fetch_bucket(url: str, getter: Fetch) -> tuple[str, bytes]:
     return classify_download(status, content_type, body), body or b""
 
 
-def _paper_row(candidate: dict[str, Any], path) -> dict[str, Any]:
-    row: dict[str, Any] = {"url": candidate["url"], "path": relative(path), "bucket": "paper"}
+def _paper_row(candidate: DownloadCandidate, path: Path) -> SavedPaperRow:
+    row: SavedPaperRow = {"url": candidate["url"], "path": relative(path), "bucket": "paper"}
     if candidate.get("doi"):
         row["doi"] = candidate["doi"]
     if candidate.get("title"):
@@ -657,10 +672,10 @@ def _paper_row(candidate: dict[str, Any], path) -> dict[str, Any]:
 
 def _save_pdf(
     essay_id: str,
-    candidate: dict[str, Any],
+    candidate: DownloadCandidate,
     body: bytes,
-    papers: list[dict[str, Any]],
-) -> dict[str, Any] | None:
+    papers: Sequence[SavedPaperRow],
+) -> SavedPaperRow | _GapOnlySave | None:
     if not pdf_magic(body):
         return None
     folder = uploads_dir(essay_id)
@@ -710,8 +725,8 @@ def _save_pdf(
 
 def _ship(
     essay_id: str,
-    state: dict[str, Any],
-    skipped: list[dict[str, Any]],
+    state: DownloadStateRecord,
+    skipped: list[DownloadCandidate],
 ) -> tuple[str, str]:
     listed = write_download_list(
         essay_id,

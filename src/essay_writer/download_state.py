@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import re
 import urllib.parse
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Required, TypedDict, cast
 
 from essay_writer.docx_primitives import document_title, font, save_docx, style_document
 from essay_writer.durable import replace_text
@@ -38,7 +39,77 @@ _LIST_INTRO = (
 )
 
 
-def empty_download_state() -> dict[str, Any]:
+class DownloadCandidate(TypedDict, total=False):
+    """Normalized open-copy download candidate."""
+
+    url: Required[str]
+    doi: str
+    title: str
+
+
+class SavedPaperRow(TypedDict, total=False):
+    """Saved PDF record stored in download-run.json and download run summaries."""
+
+    url: Required[str]
+    path: Required[str]
+    bucket: Required[str]
+    doi: str
+    title: str
+    read_gaps: list[dict[str, object]]
+
+
+class DownloadFailureRow(TypedDict, total=False):
+    """Classified failed download record stored in download-run.json."""
+
+    url: Required[str]
+    bucket: Required[str]
+    attempts: Required[int]
+    doi: str
+    title: str
+    read_gaps: list[dict[str, object]]
+
+
+class DownloadStateRecord(TypedDict):
+    """Persisted open-copy download state in download-run.json.
+
+    ``failures`` and ``papers`` hold ``DownloadFailureRow`` and ``SavedPaperRow``
+    entries; they stay ``list[Any]`` on the persisted record so callers passing
+    them to untyped dict helpers remain compatible.
+    """
+
+    attempts: dict[str, int]
+    seen_urls: list[str]
+    failures: list[Any]
+    papers: list[Any]
+    started_at: str | None
+    last_useful_at: str | None
+    stopped: bool
+    stop_reason: str | None
+
+
+class DownloadRunSummary(TypedDict):
+    """Result returned by run_downloads when a run completes without refusal."""
+
+    ok: bool
+    essay_id: str
+    wrote: bool
+    papers: list[SavedPaperRow]
+    failures: list[DownloadFailureRow]
+    skipped: list[DownloadCandidate]
+    stopped: bool
+    stop_reason: str | None
+    missing: list[str]
+    attempts: dict[str, int]
+    fetched: list[str]
+    download_list: str | None
+    annotation: str | None
+    annotation_chat: dict[str, object] | None
+    papers_zip: str | None
+    links: dict[str, object]
+    next: str | None
+
+
+def empty_download_state() -> DownloadStateRecord:
     """Initial empty open-copy download tracking state."""
     return {
         "attempts": {},
@@ -57,7 +128,7 @@ def download_state_path(essay_id: str) -> Path:
     return work_dir(essay_id) / STATE_NAME
 
 
-def load_download_state(essay_id: str) -> dict[str, Any]:
+def load_download_state(essay_id: str) -> DownloadStateRecord:
     """Load open-copy download state for a sequence, returning defaults on missing or invalid JSON."""
     path = download_state_path(essay_id)
     state = empty_download_state()
@@ -82,14 +153,23 @@ def load_download_state(essay_id: str) -> dict[str, Any]:
     failures = data.get("failures")
     if isinstance(failures, list):
         state["failures"] = [
-            item for item in failures if isinstance(item, dict) and item.get("url")
+            cast(DownloadFailureRow, item)
+            for item in failures
+            if isinstance(item, dict) and item.get("url")
         ]
     papers = data.get("papers")
     if isinstance(papers, list):
-        state["papers"] = [item for item in papers if isinstance(item, dict) and item.get("url")]
-    for key in ("started_at", "last_useful_at"):
-        if isinstance(data.get(key), str):
-            state[key] = data[key]
+        state["papers"] = [
+            cast(SavedPaperRow, item)
+            for item in papers
+            if isinstance(item, dict) and item.get("url")
+        ]
+    started_at = data.get("started_at")
+    if isinstance(started_at, str):
+        state["started_at"] = started_at
+    last_useful_at = data.get("last_useful_at")
+    if isinstance(last_useful_at, str):
+        state["last_useful_at"] = last_useful_at
     state["stopped"] = bool(data.get("stopped"))
     reason = data.get("stop_reason")
     if reason in {"retries", "idle"}:
@@ -97,7 +177,7 @@ def load_download_state(essay_id: str) -> dict[str, Any]:
     return state
 
 
-def save_download_state(essay_id: str, state: dict[str, Any]) -> None:
+def save_download_state(essay_id: str, state: DownloadStateRecord) -> None:
     """Persist open-copy download state to the sequence folder under repo write guards."""
     path = download_state_path(essay_id)
     if research_file(essay_id, str(path), save=True) is None:
@@ -120,7 +200,7 @@ def bucket_label(bucket: str) -> str:
     return BUCKET_LABELS.get(bucket, bucket)
 
 
-def cite_text(item: dict[str, Any]) -> str:
+def cite_text(item: Mapping[str, object]) -> str:
     """Best display string for a candidate download row."""
     for key in ("doi", "title", "url"):
         value = item.get(key)
@@ -152,7 +232,7 @@ def doi_url(value: object) -> str:
     return ""
 
 
-def row_url(item: dict[str, Any]) -> str:
+def row_url(item: Mapping[str, object]) -> str:
     """Best direct HTTP URL on a download row, falling back to its doi.org link."""
     direct = web_address(item.get("url"))
     if direct:
@@ -160,7 +240,7 @@ def row_url(item: dict[str, Any]) -> str:
     return doi_url(item.get("doi"))
 
 
-def pdf_matches_row(pdf: Path, row: dict[str, Any]) -> bool:
+def pdf_matches_row(pdf: Path, row: Mapping[str, object]) -> bool:
     """True when a PDF filename stem matches a source's doi, title, url, or id slug."""
     stem = slug(pdf.stem)
     if len(stem) < TOKEN_MIN:
@@ -172,7 +252,7 @@ def pdf_matches_row(pdf: Path, row: dict[str, Any]) -> bool:
     return False
 
 
-def _source_has_pdf(source: dict[str, Any], saved_pdfs: list[Path]) -> bool:
+def _source_has_pdf(source: Mapping[str, object], saved_pdfs: Sequence[Path]) -> bool:
     saved_names = {path.name.casefold() for path in saved_pdfs}
     locator = source.get("locator")
     if isinstance(locator, str) and locator.lower().endswith(".pdf"):
@@ -182,7 +262,7 @@ def _source_has_pdf(source: dict[str, Any], saved_pdfs: list[Path]) -> bool:
     return any(pdf_matches_row(path, source) for path in saved_pdfs)
 
 
-def _paper_paths(papers: list[dict[str, Any]]) -> list[Path]:
+def _paper_paths(papers: Sequence[Mapping[str, object]]) -> list[Path]:
     paths: list[Path] = []
     for paper in papers:
         raw = paper.get("path")
@@ -192,9 +272,9 @@ def _paper_paths(papers: list[dict[str, Any]]) -> list[Path]:
 
 
 def record_is_opened(
-    record: dict[str, Any],
-    saved_pdfs: list[Path],
-    papers: list[dict[str, Any]] | None = None,
+    record: Mapping[str, object],
+    saved_pdfs: Sequence[Path],
+    papers: Sequence[Mapping[str, object]] | None = None,
 ) -> bool:
     """True when this row already has a saved PDF. Filename or the same doi, title, or URL."""
     opened = [item for item in (papers or []) if isinstance(item, dict)]
@@ -203,7 +283,7 @@ def record_is_opened(
     return any(token_overlap(record, paper) for paper in opened)
 
 
-def valid_roll_record(data: dict[str, Any]) -> bool:
+def valid_roll_record(data: Mapping[str, object]) -> bool:
     """A new version record carries a papers list, or inherited locks with nothing to pick."""
     papers = data.get("papers")
     if papers is not None and not isinstance(papers, list):
@@ -211,7 +291,7 @@ def valid_roll_record(data: dict[str, Any]) -> bool:
     return not (papers is None and not data.get("inherited_locks"))
 
 
-def _as_source(row: dict[str, Any]) -> dict[str, Any]:
+def _as_source(row: Mapping[str, object]) -> dict[str, object]:
     item = dict(row)
     if not isinstance(item.get("url"), str):
         oa = item.get("oa_url")
@@ -220,12 +300,12 @@ def _as_source(row: dict[str, Any]) -> dict[str, Any]:
     return item
 
 
-def same_paper(left: dict[str, Any], right: dict[str, Any]) -> bool:
+def same_paper(left: Mapping[str, object], right: Mapping[str, object]) -> bool:
     """True when two paper or download rows match by normalised source tokens."""
     return token_overlap(_as_source(left), _as_source(right))
 
 
-def keepers(essay_id: str) -> list[dict[str, Any]]:
+def keepers(essay_id: str) -> list[dict[str, object]]:
     """Saved parent papers marked as keep on the sequence's roll-forward record."""
     record = read_json(work_dir(essay_id) / ROLL_RECORD, validate=valid_roll_record)
     if record is None:
@@ -237,14 +317,14 @@ def keepers(essay_id: str) -> list[dict[str, Any]]:
     ]
 
 
-def without_keepers(essay_id: str, rows: list[Any] | None) -> list[Any]:
+def without_keepers[T](essay_id: str, rows: Sequence[T] | None) -> list[T]:
     """Drop leftover rows that name a kept paper. Other rows stay."""
     if not isinstance(rows, list):
         return []
     kept = keepers(essay_id)
     if not kept:
         return list(rows)
-    found: list[Any] = []
+    found: list[T] = []
     for row in rows:
         if isinstance(row, dict) and any(same_paper(row, paper) for paper in kept):
             continue
@@ -252,24 +332,28 @@ def without_keepers(essay_id: str, rows: list[Any] | None) -> list[Any]:
     return found
 
 
-def partition_download_list(
-    failures: list[dict[str, Any]],
-    skipped: list[dict[str, Any]],
-    leftovers: list[dict[str, Any]] | None = None,
-    opened: list[dict[str, Any]] | None = None,
-    pdfs: list[Path] | None = None,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+def partition_download_list[
+    FailureT: Mapping[str, object],
+    SkippedT: Mapping[str, object],
+    LeftoverT: Mapping[str, object],
+](
+    failures: Sequence[FailureT],
+    skipped: Sequence[SkippedT],
+    leftovers: Sequence[LeftoverT] | None = None,
+    opened: Sequence[Mapping[str, object]] | None = None,
+    pdfs: Sequence[Path] | None = None,
+) -> tuple[list[LeftoverT], list[FailureT], list[SkippedT]]:
     """Cannot-open rows only. A saved PDF is not a leftover."""
     opened_rows = [item for item in (opened or []) if isinstance(item, dict)]
     saved = list(pdfs or [])
 
-    def keep(item: dict[str, Any]) -> bool:
+    def keep(item: Mapping[str, object]) -> bool:
         return not record_is_opened(item, saved, opened_rows)
 
-    failed = [item for item in failures if isinstance(item, dict) and keep(item)]
-    held = [item for item in skipped if isinstance(item, dict) and keep(item)]
-    blocked = failed + held
-    waiting = [
+    failed: list[FailureT] = [item for item in failures if isinstance(item, dict) and keep(item)]
+    held: list[SkippedT] = [item for item in skipped if isinstance(item, dict) and keep(item)]
+    blocked: list[Mapping[str, object]] = [*failed, *held]
+    waiting: list[LeftoverT] = [
         item
         for item in (leftovers or [])
         if isinstance(item, dict)
@@ -279,7 +363,7 @@ def partition_download_list(
     return waiting, failed, held
 
 
-def _leftover_sentence(item: dict[str, Any]) -> str:
+def _leftover_sentence(item: Mapping[str, object]) -> str:
     label = bucket_label(str(item.get("bucket") or "leftover"))
     cite = cite_text(item)
     url = web_address(item.get("url"))
@@ -381,7 +465,7 @@ def save_download_docx(path: Path, lines: list[tuple[str, bool, bool]]) -> None:
     save_docx(path, document)
 
 
-def links_card(rows: list[dict[str, Any]]) -> dict[str, Any]:
+def links_card(rows: Sequence[Mapping[str, object]]) -> dict[str, object]:
     """Chat card for sources that still need a PDF. Title, cite, and URL."""
     items: list[dict[str, str]] = []
     seen: set[str] = set()
@@ -421,26 +505,27 @@ def links_card(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def download_links(
-    failures: list[dict[str, Any]],
-    skipped: list[dict[str, Any]],
-    leftovers: list[dict[str, Any]] | None = None,
+    failures: Sequence[Mapping[str, object]],
+    skipped: Sequence[Mapping[str, object]],
+    leftovers: Sequence[Mapping[str, object]] | None = None,
     *,
-    opened: list[dict[str, Any]] | None = None,
-    pdfs: list[Path] | None = None,
-) -> dict[str, Any]:
+    opened: Sequence[Mapping[str, object]] | None = None,
+    pdfs: Sequence[Path] | None = None,
+) -> dict[str, object]:
     """Build a deduplicated links chat card for waiting, failed, and held downloads."""
     waiting, failed, held = partition_download_list(failures, skipped, leftovers, opened, pdfs)
-    return links_card(waiting + failed + held)
+    combined: list[Mapping[str, object]] = [*waiting, *failed, *held]
+    return links_card(combined)
 
 
 def write_download_list(
     essay_id: str,
-    failures: list[dict[str, Any]],
-    skipped: list[dict[str, Any]],
+    failures: Sequence[Mapping[str, object]],
+    skipped: Sequence[Mapping[str, object]],
     *,
-    leftovers: list[dict[str, Any]] | None = None,
-    opened: list[dict[str, Any]] | None = None,
-    pdfs: list[Path] | None = None,
+    leftovers: Sequence[Mapping[str, object]] | None = None,
+    opened: Sequence[Mapping[str, object]] | None = None,
+    pdfs: Sequence[Path] | None = None,
 ) -> str:
     """Write download-list.docx for non-keeper leftover, failed, and un-fetched rows."""
     failures = without_keepers(essay_id, failures)
