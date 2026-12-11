@@ -8,12 +8,21 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
-from essay_writer.brief_checks import word_rules_for
+import essay_writer.brief_checks as brief_checks
 from essay_writer.diary import blocked_identity_keys
+from essay_writer.draft_record import (
+    check_record_citations,
+    record_from_pack,
+    render_marker_text,
+    resolve_saved_sources,
+)
 from essay_writer.known_paths import research_file
+from essay_writer.min_sources import gate_block
+from essay_writer.not_in_sources import read_gathered_text
 from essay_writer.paths import (
     BRIEF_NAMES,
     essay_dir,
@@ -22,15 +31,21 @@ from essay_writer.paths import (
     sequence_write_error,
     target_error,
 )
+from essay_writer.rewrite_baseline import (
+    band_edges,
+    rewrite_vs_opened_word,
+    stricter_invented_max,
+)
+from essay_writer.stage_llm import brief_genre
 from essay_writer.student_voice import say
-from essay_writer.textutil import sentences
+from essay_writer.textutil import decode_stored_text, sentences
 
 
 def _gate(number: int, name: str, passed: bool, reason: str) -> dict[str, Any]:
     return {"gate": number, "name": name, "passed": passed, "reason": reason}
 
 
-def _brief_path(module: str):
+def _brief_path(module: str) -> Path | None:
     folder = essay_dir(module)
     for name in ("brief.md", "brief.txt", "brief.docx"):
         path = folder / name
@@ -87,8 +102,6 @@ def _read_utf8(path: Path, blocked: list[str], unreadable: list[str]) -> str | N
     refused so a copied sentence cannot hide behind replacement characters.
     A file that cannot be opened is named separately. That is not an encoding miss.
     """
-    from essay_writer.textutil import decode_stored_text
-
     try:
         raw = path.read_bytes()
     except OSError:
@@ -145,8 +158,6 @@ def _gathered_scan(
                 texts.append(source_text)
         elif suffix in {".docx", ".pdf"}:
             try:
-                from essay_writer.not_in_sources import read_gathered_text
-
                 texts.append(read_gathered_text(path, essay_id))
             except (OSError, ValueError):
                 continue
@@ -246,8 +257,6 @@ def unquoted_exact(body: str, gathered: list[str]) -> list[str]:
 
 
 def _band_edges(rules: dict[str, Any]) -> tuple[int | None, int | None]:
-    from essay_writer.rewrite_baseline import band_edges
-
     return band_edges(rules)
 
 
@@ -290,61 +299,102 @@ def _plagiarism_verdict(
     }
 
 
-def evaluate_gates(
-    essay_id: str, pack: dict[str, Any] | None = None, body: str | None = None
-) -> dict[str, Any]:
+@dataclass(frozen=True)
+class _GateContext:
+    essay_id: str
+    module: str
+    pack_sent: bool
+    pack_data: dict[str, Any]
+    body: str | None
+    text: str
+    brief: Path | None
+
+
+@dataclass(frozen=True)
+class _CitationContext:
+    rules: dict[str, Any]
+    low: int | None
+    high: int | None
+    exclude_cites: bool
+    saved_sources: list[dict[str, Any]]
+    cite_check: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class _WordBandResult:
+    gate: dict[str, Any]
+    section_rows: list[dict[str, Any]]
+    clashes: list[str]
+    simulation: dict[str, Any]
+    safe_default: Any
+    extra_blockers: list[dict[str, str]]
+
+
+def _build_gate_context(
+    essay_id: str, pack: dict[str, Any] | None, body: str | None
+) -> _GateContext:
     module = module_code(essay_id) if isinstance(essay_id, str) else ""
     pack_sent = isinstance(pack, dict)
     pack_data = cast(dict[str, Any], pack) if pack_sent else {}
     text = body if isinstance(body, str) and body.strip() else _sections_text(pack_data)
-    gates: list[dict[str, Any]] = []
-
     brief = _brief_path(module) if module else None
-    gates.append(
-        _gate(
-            1,
-            "brief",
-            brief is not None,
-            "A non-empty brief is on the module." if brief else "The module has no brief file.",
-        )
+    return _GateContext(
+        essay_id=essay_id,
+        module=module,
+        pack_sent=pack_sent,
+        pack_data=pack_data,
+        body=body,
+        text=text,
+        brief=brief,
     )
 
+
+def _gate_brief(ctx: _GateContext) -> dict[str, Any]:
+    return _gate(
+        1,
+        "brief",
+        ctx.brief is not None,
+        "A non-empty brief is on the module." if ctx.brief else "The module has no brief file.",
+    )
+
+
+def _gate_module(ctx: _GateContext) -> dict[str, Any]:
     pack_module = ""
-    if isinstance(pack_data.get("essay_id"), str) and pack_data["essay_id"].strip():
-        pack_module = module_code(pack_data["essay_id"])
-    if not pack_sent:
+    if isinstance(ctx.pack_data.get("essay_id"), str) and ctx.pack_data["essay_id"].strip():
+        pack_module = module_code(ctx.pack_data["essay_id"])
+    if not ctx.pack_sent:
         module_ok = False
         module_reason = "The draft is missing."
     elif not pack_module:
         module_ok = False
         module_reason = "The draft essay_id is missing."
-    elif bool(module) and pack_module == module:
+    elif bool(ctx.module) and pack_module == ctx.module:
         module_ok = True
         module_reason = "The draft module matches this sequence."
     else:
         module_ok = False
         module_reason = "The draft module does not match this sequence."
-    gates.append(_gate(2, "module", module_ok, module_reason))
+    return _gate(2, "module", module_ok, module_reason)
 
-    title = pack_data.get("title")
-    question_ok = (brief is not None) or (isinstance(title, str) and bool(title.strip()))
-    gates.append(
-        _gate(
-            3,
-            "question",
-            question_ok,
-            "A brief or a draft title names the question."
-            if question_ok
-            else "Name the question in the brief or the draft title.",
-        )
+
+def _gate_question(ctx: _GateContext) -> dict[str, Any]:
+    title = ctx.pack_data.get("title")
+    question_ok = (ctx.brief is not None) or (isinstance(title, str) and bool(title.strip()))
+    return _gate(
+        3,
+        "question",
+        question_ok,
+        "A brief or a draft title names the question."
+        if question_ok
+        else "Name the question in the brief or the draft title.",
     )
 
-    genre = _genre(pack_data)
-    if genre is None and module:
-        from essay_writer.stage_llm import brief_genre
 
-        genre = brief_genre(essay_id)
-    if module == "MOD1004AA":
+def _gate_genre(ctx: _GateContext) -> dict[str, Any]:
+    genre = _genre(ctx.pack_data)
+    if genre is None and ctx.module:
+        genre = brief_genre(ctx.essay_id)
+    if ctx.module == "MOD1004AA":
         genre_ok = genre == "report"
         genre_reason = (
             "MOD1004AA is a report." if genre_ok else "MOD1004AA must be a report, not an essay."
@@ -357,20 +407,25 @@ def evaluate_gates(
             genre_reason = "Genre is essay or report."
         else:
             genre_reason = "Name the genre as essay or report. The brief decides."
-    gates.append(_gate(4, "genre", genre_ok, genre_reason))
+    return _gate(4, "genre", genre_ok, genre_reason)
 
-    sources = [item for item in (pack_data.get("sources") or []) if isinstance(item, dict)]
 
+def _gate_gathered_sources(ctx: _GateContext) -> dict[str, Any]:
+    sources = [item for item in (ctx.pack_data.get("sources") or []) if isinstance(item, dict)]
     located = 0
     for source in sources:
         locator = source.get("locator")
         if not isinstance(locator, str):
             continue
         try:
-            _kind, path = locator_target(essay_id, locator)
+            _kind, path = locator_target(ctx.essay_id, locator)
         except ValueError:
             continue
-        if path is not None and path.is_file() and research_file(essay_id, str(path)) is not None:
+        if (
+            path is not None
+            and path.is_file()
+            and research_file(ctx.essay_id, str(path)) is not None
+        ):
             located += 1
     gathered_ok = located >= 1 and located == len(sources) and len(sources) >= 1
     gathered_reason = (
@@ -378,51 +433,50 @@ def evaluate_gates(
         if gathered_ok
         else "Each source needs a locator that is a real file on this module."
     )
-    from essay_writer.min_sources import gate_block
-
-    waiting = gate_block(essay_id)
+    waiting = gate_block(ctx.essay_id)
     if waiting:
         gathered_ok = False
         gathered_reason = waiting
-    gates.append(
-        _gate(
-            5,
-            "gathered-sources",
-            gathered_ok,
-            gathered_reason,
-        )
-    )
+    return _gate(5, "gathered-sources", gathered_ok, gathered_reason)
 
-    body_ok = len(text.split()) >= 1
-    gates.append(
-        _gate(6, "body", body_ok, "The body has words." if body_ok else "The body is empty.")
-    )
 
-    from essay_writer.brief_checks import before_word, decorative_citations
-    from essay_writer.draft_record import (
-        check_record_citations,
-        record_from_pack,
-        render_marker_text,
-        resolve_saved_sources,
-    )
+def _gate_body(ctx: _GateContext) -> dict[str, Any]:
+    body_ok = len(ctx.text.split()) >= 1
+    return _gate(6, "body", body_ok, "The body has words." if body_ok else "The body is empty.")
 
-    raw_pack_rules = pack_data.get("word_rules")
+
+def _build_citation_context(ctx: _GateContext) -> _CitationContext:
+    raw_pack_rules = ctx.pack_data.get("word_rules")
     pack_rules: dict[str, Any] = raw_pack_rules if isinstance(raw_pack_rules, dict) else {}
-    rules = word_rules_for(essay_id, pack_data) if module else pack_rules
+    rules = brief_checks.word_rules_for(ctx.essay_id, ctx.pack_data) if ctx.module else pack_rules
     low, high = _band_edges(rules) if isinstance(rules, dict) and rules else (None, None)
     exclude_cites = bool(rules.get("exclude_in_text_citations"))
-    record = record_from_pack(pack_data if pack_sent else None, body)
+    record = record_from_pack(ctx.pack_data if ctx.pack_sent else None, ctx.body)
     saved_sources = resolve_saved_sources(
-        essay_id,
-        pack_data.get("sources") if pack_sent and "sources" in pack_data else None,
+        ctx.essay_id,
+        ctx.pack_data.get("sources") if ctx.pack_sent and "sources" in ctx.pack_data else None,
     )
     cite_check = check_record_citations(
         record,
         saved_sources,
-        essay_id=essay_id,
+        essay_id=ctx.essay_id,
         exclude_citations=exclude_cites,
     )
-    parked = decorative_citations(text)
+    return _CitationContext(
+        rules=rules,
+        low=low,
+        high=high,
+        exclude_cites=exclude_cites,
+        saved_sources=saved_sources,
+        cite_check=cite_check,
+    )
+
+
+def _gate_citations(
+    ctx: _GateContext, cite_ctx: _CitationContext
+) -> tuple[dict[str, Any], list[str], list[str]]:
+    cite_check = cite_ctx.cite_check
+    parked = brief_checks.decorative_citations(ctx.text)
     questionable: list[str] = []
     cite_ok = cite_check["ok"] and not parked
     if not cite_check["ok"]:
@@ -438,10 +492,34 @@ def evaluate_gates(
         cite_reason = "No source markers in the body."
     cite_gate = _gate(7, "citations", cite_ok, cite_reason)
     cite_gate["questionable"] = questionable
-    gates.append(cite_gate)
+    return cite_gate, parked, questionable
 
-    count = cite_check["word_count"]
-    if pack_data.get("word_count_acknowledged") is True and low is not None and high is not None:
+
+def _draft_sections_for_word_check(
+    ctx: _GateContext, cite_ctx: _CitationContext
+) -> list[dict[str, str]]:
+    draft_sections: list[dict[str, str]] = []
+    for section in ctx.pack_data.get("sections") or []:
+        if not isinstance(section, dict):
+            continue
+        section_body = _section_body_text(section)
+        rendered = (
+            render_marker_text(section_body, cite_ctx.saved_sources)
+            if not cite_ctx.exclude_cites and "@S" in section_body
+            else section_body
+        )
+        draft_sections.append({"heading": str(section.get("heading") or ""), "body": rendered})
+    return draft_sections
+
+
+def _gate_word_band(ctx: _GateContext, cite_ctx: _CitationContext) -> _WordBandResult:
+    count = cite_ctx.cite_check["word_count"]
+    low, high = cite_ctx.low, cite_ctx.high
+    if (
+        ctx.pack_data.get("word_count_acknowledged") is True
+        and low is not None
+        and high is not None
+    ):
         band_ok, band_reason = True, "A person acknowledged the word count."
     elif low is None or high is None:
         band_ok, band_reason = True, "No word band is set on this draft."
@@ -453,32 +531,22 @@ def evaluate_gates(
             if band_ok
             else f"The body is outside the word band ({count} counted, {span})."
         )
+
     section_rows: list[dict[str, Any]] = []
     clashes: list[str] = []
     simulation: dict[str, Any] = {"noticed": False}
     safe_default = None
     extra_blockers: list[dict[str, str]] = []
-    draft_sections = [
-        {
-            "heading": str(section.get("heading") or ""),
-            "body": (
-                render_marker_text(_section_body_text(section), saved_sources)
-                if not exclude_cites and "@S" in _section_body_text(section)
-                else _section_body_text(section)
-            ),
-        }
-        for section in (pack_data.get("sections") or [])
-        if isinstance(section, dict)
-    ]
-    if pack_sent:
-        checked = before_word(
-            essay_id,
+    draft_sections = _draft_sections_for_word_check(ctx, cite_ctx)
+    if ctx.pack_sent:
+        checked = brief_checks.before_word(
+            ctx.essay_id,
             draft_sections,
-            acknowledged_sections=pack_data.get("section_words_acknowledged") is True,
-            acknowledged_contradiction=pack_data.get("contradiction_acknowledged") is True,
-            acknowledged_simulation=pack_data.get("simulation_acknowledged") is True,
-            exclude_citations=exclude_cites,
-            gathered=_gathered_texts(essay_id, pack_data),
+            acknowledged_sections=ctx.pack_data.get("section_words_acknowledged") is True,
+            acknowledged_contradiction=ctx.pack_data.get("contradiction_acknowledged") is True,
+            acknowledged_simulation=ctx.pack_data.get("simulation_acknowledged") is True,
+            exclude_citations=cite_ctx.exclude_cites,
+            gathered=_gathered_texts(ctx.essay_id, ctx.pack_data),
         )
         section_rows = checked["section_budgets"]
         clashes = checked["brief_contradictions"]
@@ -491,18 +559,17 @@ def evaluate_gates(
             band_reason = budget_block[0]["reason"]
     else:
         budget_block = []
-    if not band_ok and high is not None and count > high and not budget_block:
-        from essay_writer.rewrite_baseline import rewrite_vs_opened_word, stricter_invented_max
 
-        if stricter_invented_max(essay_id, rules, high=high) is not None:
+    if not band_ok and high is not None and count > high and not budget_block:
+        if stricter_invented_max(ctx.essay_id, cite_ctx.rules, high=high) is not None:
             decision = rewrite_vs_opened_word(
-                essay_id,
-                text,
-                rules,
+                ctx.essay_id,
+                ctx.text,
+                cite_ctx.rules,
                 sections=draft_sections,
                 high=high,
                 counter="words",
-                exclude_citations=exclude_cites,
+                exclude_citations=cite_ctx.exclude_cites,
             )
             if decision["waive_word"] and not decision["document_still_fails"]:
                 band_ok = True
@@ -510,8 +577,18 @@ def evaluate_gates(
             elif decision["waive_word"] and decision["document_still_fails"]:
                 band_ok = False
                 band_reason = decision["document_reason"]
-    gates.append(_gate(8, "word-band", band_ok, band_reason))
 
+    return _WordBandResult(
+        gate=_gate(8, "word-band", band_ok, band_reason),
+        section_rows=section_rows,
+        clashes=clashes,
+        simulation=simulation,
+        safe_default=safe_default,
+        extra_blockers=extra_blockers,
+    )
+
+
+def _gate_references(cite_check: dict[str, Any]) -> dict[str, Any]:
     if cite_check["has_markers"]:
         marker_errors = [
             issue
@@ -544,22 +621,47 @@ def evaluate_gates(
             True,
             "No in-text citations, so the reference list is not required yet.",
         )
-    gates.append(_gate(9, "references", refs_ok, refs_reason))
+    return _gate(9, "references", refs_ok, refs_reason)
 
-    identity_blocked = bool(blocked_identity_keys(essay_id, pack_data))
-    gates.append(
-        _gate(
-            10,
-            "identity",
-            not identity_blocked,
-            "No student identity." if not identity_blocked else "Remove the student identity.",
-        )
+
+def _gate_identity(ctx: _GateContext) -> dict[str, Any]:
+    identity_blocked = bool(blocked_identity_keys(ctx.essay_id, ctx.pack_data))
+    return _gate(
+        10,
+        "identity",
+        not identity_blocked,
+        "No student identity." if not identity_blocked else "Remove the student identity.",
     )
 
-    gathered, blocked, unreadable = _gathered_scan(essay_id, pack_data)
-    matches = unquoted_exact(text, gathered)
+
+def evaluate_gates(
+    essay_id: str, pack: dict[str, Any] | None = None, body: str | None = None
+) -> dict[str, Any]:
+    ctx = _build_gate_context(essay_id, pack, body)
+    gates: list[dict[str, Any]] = [
+        _gate_brief(ctx),
+        _gate_module(ctx),
+        _gate_question(ctx),
+        _gate_genre(ctx),
+        _gate_gathered_sources(ctx),
+        _gate_body(ctx),
+    ]
+    cite_ctx = _build_citation_context(ctx)
+    cite_gate, parked, questionable = _gate_citations(ctx, cite_ctx)
+    gates.append(cite_gate)
+    word_band = _gate_word_band(ctx, cite_ctx)
+    gates.append(word_band.gate)
+    gates.append(_gate_references(cite_ctx.cite_check))
+    gates.append(_gate_identity(ctx))
+
+    gathered, blocked, unreadable = _gathered_scan(ctx.essay_id, ctx.pack_data)
+    matches = unquoted_exact(ctx.text, gathered)
     plagiarism = _plagiarism_verdict(blocked, unreadable, matches)
-    passed = all(item["passed"] for item in gates) and plagiarism["passed"] and not extra_blockers
+    passed = (
+        all(item["passed"] for item in gates)
+        and plagiarism["passed"]
+        and not word_band.extra_blockers
+    )
     return {
         "ok": passed,
         "passed": passed,
@@ -567,11 +669,11 @@ def evaluate_gates(
         "plagiarism": plagiarism,
         "invent_forbid": True,
         "decorative": parked,
-        "section_budgets": section_rows,
-        "brief_contradictions": clashes,
-        "safe_default": safe_default,
-        "simulation_events": simulation,
-        "before_word": extra_blockers,
+        "section_budgets": word_band.section_rows,
+        "brief_contradictions": word_band.clashes,
+        "safe_default": word_band.safe_default,
+        "simulation_events": word_band.simulation,
+        "before_word": word_band.extra_blockers,
         "questionable_citations": questionable,
     }
 
