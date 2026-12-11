@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict, cast
 
 from essay_writer import assignment_gate as essay_assignment_gate
 from essay_writer.assignment_gate import (
@@ -71,16 +71,106 @@ REVIEW_INSTRUCTIONS = (
     + "\nEssay Bot may relay your verdict to the user. Grok Build does not own this chat."
 )
 
+
+class CopyShaEntry(TypedDict):
+    """Role and SHA-256 digest for one opened Word copy."""
+
+    role: str
+    sha256: str | None
+
+
+class _OpenedDocxReadRequired(TypedDict):
+    exists: bool
+    opened: bool
+    text: str
+    paragraphs: int
+    sha256: str | None
+    excerpt: str
+    unreadable: bool
+    has_citation_fields: bool
+
+
+class OpenedDocxRead(_OpenedDocxReadRequired, total=False):
+    """Result of opening one Word file (with optional citation check)."""
+
+    citations: bool
+
+
+class OpenedWordCopy(TypedDict):
+    """One opened copy (student or Documents) of the finished Word file."""
+
+    role: str
+    place: str
+    text: str
+    paragraphs: int
+    sha256: str | None
+    excerpt: str
+    has_citation_fields: bool
+
+
+class _OpenedWordReportRequired(TypedDict):
+    exists: bool
+    opened: bool
+    text: str
+    paragraphs: int
+    sha256: str | None
+    excerpt: str
+    places: list[str]
+    copies: list[OpenedWordCopy]
+    has_citation_fields: bool
+
+
+class OpenedWordReport(_OpenedWordReportRequired, total=False):
+    """Combined result of opening the student and Documents Word copies."""
+
+    unreadable: bool
+    copies_sha256: list[CopyShaEntry]
+
+
+class SubmitUnlockReport(TypedDict):
+    """Whether a stored stage 9 pass unlocks the current submit Word file."""
+
+    unlocked: bool
+    reason: str
+    eqr: str
+    remarked: bool
+    freeflow: bool
+    gap_fill: bool
+
+
+class EqrStageRecord(TypedDict, total=False):
+    """Stored independent-review record for one review stage (6 or 9)."""
+
+    verdict: str
+    seat: str
+    stage: str
+    at: str
+    word_opened: bool
+    submit_sha256: str
+    findings: str
+    findings_place: str
+    opened_places: list[str]
+    draft_text: str
+    record_sha256: str
+    top_band: dict[str, object]
+
+
 __all__ = [
     "BOTH_PLACES",
     "CLAIM_CHECKS",
+    "CopyShaEntry",
+    "EqrStageRecord",
     "FIRST_DRAFT_WORD_LINE",
     "HIGHEST_BAND",
     "NORTH_STAR",
+    "OpenedDocxRead",
+    "OpenedWordCopy",
+    "OpenedWordReport",
     "PERSON_BLOCK",
     "REVIEW_INSTRUCTIONS",
     "REVIEW_PROMPT",
     "STAGES",
+    "SubmitUnlockReport",
     "TOOL",
     "WRITER_CLEARS_LEFT",
     "answers_assignment_question",
@@ -173,7 +263,7 @@ def _paragraph_visible_text(p_el: Any) -> str:
     return "".join(chunks).strip()
 
 
-def _read_docx(path: Path) -> dict[str, Any]:
+def _read_docx(path: Path) -> OpenedDocxRead:
     """Open one Word file. A missing file is not invented."""
     import hashlib
 
@@ -236,11 +326,11 @@ def _read_docx(path: Path) -> dict[str, Any]:
     }
 
 
-def open_finished_word(essay_id: str, *, documents: Path | None = None) -> dict[str, Any]:
+def open_finished_word(essay_id: str, *, documents: Path | None = None) -> OpenedWordReport:
     """Open the Word file the student receives, and the Documents copy when it exists."""
     from essay_writer.user_place import finished_word_copies
 
-    absent = {
+    absent: OpenedWordReport = {
         "exists": False,
         "opened": False,
         "text": "",
@@ -254,10 +344,16 @@ def open_finished_word(essay_id: str, *, documents: Path | None = None) -> dict[
     copies = finished_word_copies(essay_id, documents=documents)
     if not copies:
         return absent
-    opened_copies: list[dict[str, Any]] = []
+    opened_copies: list[OpenedWordCopy] = []
     for copy in copies:
         copy_path = copy["path"]
-        if not isinstance(copy_path, Path):
+        role = copy["role"]
+        place = copy["place"]
+        if (
+            not isinstance(copy_path, Path)
+            or not isinstance(role, str)
+            or not isinstance(place, str)
+        ):
             continue
         read = _read_docx(copy_path)
         if read.get("unreadable"):
@@ -277,8 +373,8 @@ def open_finished_word(essay_id: str, *, documents: Path | None = None) -> dict[
             continue
         opened_copies.append(
             {
-                "role": copy["role"],
-                "place": copy["place"],
+                "role": role,
+                "place": place,
                 "text": read["text"],
                 "paragraphs": read["paragraphs"],
                 "sha256": read["sha256"],
@@ -387,7 +483,7 @@ def _draft_does_assignment(record: dict[str, Any], opened_text: str) -> str:
     return "No assignment question is on the brief, so the draft is not judged against one."
 
 
-def build_findings(essay_id: str, opened: dict[str, Any], claim: dict[str, Any]) -> str:
+def build_findings(essay_id: str, opened: OpenedWordReport, claim: dict[str, Any]) -> str:
     """Overall judgement first, then claim checks against opened PDFs."""
     from essay_writer.specialists.grok_bot import basics_pass_lines
 
@@ -404,7 +500,7 @@ def build_findings(essay_id: str, opened: dict[str, Any], claim: dict[str, Any])
         "Claim checks against the opened PDFs.",
     ]
     copies_raw = opened.get("copies")
-    copies: list[object] = copies_raw if isinstance(copies_raw, list) else []
+    copies: list[OpenedWordCopy] = copies_raw if isinstance(copies_raw, list) else []
     student_opened = any(
         isinstance(item, dict) and item.get("role") == "student" for item in copies
     )
@@ -444,10 +540,10 @@ def findings_note_clears(findings: object, essay_id: str | None = None) -> bool:
     return findings_shape_clears(findings, expected_opening)
 
 
-def with_opened_places(findings: str, opened: dict[str, Any]) -> str:
+def with_opened_places(findings: str, opened: OpenedWordReport) -> str:
     """Name each opened place. When the draft was copied, say both were opened."""
     copies_raw = opened.get("copies")
-    copies: list[object] = copies_raw if isinstance(copies_raw, list) else []
+    copies: list[OpenedWordCopy] = copies_raw if isinstance(copies_raw, list) else []
     documents = [
         item
         for item in copies
@@ -624,7 +720,7 @@ def submit_word_path(essay_id: str) -> Path:
     return work_dir(essay_id) / "output" / f"{essay_id}.docx"
 
 
-def read_submit_word(essay_id: str) -> dict[str, Any]:
+def read_submit_word(essay_id: str) -> OpenedDocxRead:
     """Open the submit Word file and say whether it already has citations."""
     from essay_writer.writer_markers import has_markers
 
@@ -635,7 +731,7 @@ def read_submit_word(essay_id: str) -> dict[str, Any]:
     return read
 
 
-def _locked(reason: str, eqr: str = "missing") -> dict[str, Any]:
+def _locked(reason: str, eqr: str = "missing") -> SubmitUnlockReport:
     return {
         "unlocked": False,
         "reason": reason,
@@ -646,7 +742,7 @@ def _locked(reason: str, eqr: str = "missing") -> dict[str, Any]:
     }
 
 
-def submit_pass_unlocked(essay_id: str) -> dict[str, Any]:
+def submit_pass_unlocked(essay_id: str) -> SubmitUnlockReport:
     """Whether a stage 9 pass clears the current submit Word file.
 
     A pass with no file, or a pass whose file hash no longer matches, does not
@@ -1116,12 +1212,12 @@ def opened_word_gate(essay_id: str, text: str) -> dict[str, Any] | None:
     return refuse("engagement", _engagement_reason(missed), engagement=missed)
 
 
-def eqr_record(essay_id: str, stage: str) -> dict[str, object] | None:
+def eqr_record(essay_id: str, stage: str) -> EqrStageRecord | None:
     state = load_state(essay_id)
     record = (state.get("eqr") or {}).get(stage)
     if not isinstance(record, dict) or record.get("seat") != "reviewer":
         return None
-    return record
+    return cast(EqrStageRecord, record)
 
 
 def eqr_verdict(essay_id: str, stage: str) -> str | None:
@@ -1299,9 +1395,9 @@ def essay_review(
     phase = phase_refusal(step)
     if phase:
         return phase
-    findings_opened = opened
+    findings_opened: OpenedWordReport = opened
     if isinstance(saved_look, str) and not opened.get("opened"):
-        findings_opened = dict(opened)
+        findings_opened = opened.copy()
         findings_opened["text"] = saved_look
     findings = build_findings(essay_id, findings_opened, claim)
     if top_band is not None:
@@ -1404,23 +1500,24 @@ def essay_review(
     eqr = state.get("eqr")
     if not isinstance(eqr, dict):
         eqr = {}
-    eqr[stage] = {
+    stage_record: EqrStageRecord = {
         "verdict": verdict,
         "seat": "reviewer",
         "stage": stage,
         "at": now(),
         "word_opened": bool(opened.get("opened")),
-        "submit_sha256": opened.get("sha256") if opened.get("opened") else "",
+        "submit_sha256": (opened.get("sha256") or "") if opened.get("opened") else "",
         "findings": findings,
         "findings_place": findings_file.get("place") or "",
         "opened_places": list(opened.get("places") or []),
     }
     if isinstance(draft_text, str):
-        eqr[stage]["draft_text"] = draft_text
+        stage_record["draft_text"] = draft_text
     if record_sha256:
-        eqr[stage]["record_sha256"] = record_sha256
+        stage_record["record_sha256"] = record_sha256
     if top_band is not None:
-        eqr[stage]["top_band"] = top_band
+        stage_record["top_band"] = top_band
+    eqr[stage] = stage_record
     state["eqr"] = eqr
     save_state(essay_id, state)
     consume_draft(essay_id, TOOL, payload)
