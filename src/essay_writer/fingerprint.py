@@ -16,5 +16,8 @@ def digest(value: Any) -> str:
 
 
 def file_sha256(path: Any) -> str:
-    data = path.read_bytes()
-    return hashlib.sha256(data).hexdigest()
+    hasher = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(65536):
+            hasher.update(chunk)
+    return hasher.hexdigest()

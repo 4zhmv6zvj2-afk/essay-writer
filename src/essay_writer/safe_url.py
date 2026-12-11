@@ -219,7 +219,7 @@ def _retryable(exc: BaseException) -> bool:
     """True for a timeout, a DNS error, or a dropped connection. A refusal is not."""
     if isinstance(exc, Refused):
         return False
-    if isinstance(exc, (TimeoutError, socket.timeout, socket.gaierror)):
+    if isinstance(exc, (TimeoutError, socket.timeout, socket.gaierror, http.client.HTTPException)):
         return True
     if isinstance(exc, urllib.error.URLError):
         reason = exc.reason
@@ -671,16 +671,32 @@ def _declared_too_large(headers: Any, max_bytes: int) -> bool:
     return length > max_bytes
 
 
-def _read_capped(raw: Any, headers: Any, max_bytes: int) -> bytes:
+def _read_capped(
+    raw: Any,
+    headers: Any,
+    max_bytes: int,
+    *,
+    clock: Clock | None = None,
+    read_budget: float | None = None,
+) -> bytes:
     """Read the whole body. Raise TooLarge rather than return a short read."""
     if _declared_too_large(headers, max_bytes):
         raise TooLarge(TOO_LARGE_COPY)
+    deadline = (
+        clock.now() + float(read_budget)
+        if clock is not None and read_budget is not None and read_budget > 0
+        else None
+    )
     chunks: list[bytes] = []
     total = 0
     while True:
+        if deadline is not None and clock is not None and clock.now() > deadline:
+            raise TimeoutError("read deadline exceeded")
         chunk = raw.read(_READ_CHUNK)
         if not chunk:
             break
+        if deadline is not None and clock is not None and clock.now() > deadline:
+            raise TimeoutError("read deadline exceeded")
         total += len(chunk)
         if total > max_bytes:
             raise TooLarge(TOO_LARGE_COPY)
@@ -688,9 +704,15 @@ def _read_capped(raw: Any, headers: Any, max_bytes: int) -> bytes:
     return b"".join(chunks)
 
 
-def _read_error_body(exc: urllib.error.HTTPError, max_bytes: int) -> bytes:
+def _read_error_body(
+    exc: urllib.error.HTTPError,
+    max_bytes: int,
+    *,
+    clock: Clock | None = None,
+    read_budget: float | None = None,
+) -> bytes:
     try:
-        return _read_capped(exc, exc.headers, max_bytes)
+        return _read_capped(exc, exc.headers, max_bytes, clock=clock, read_budget=read_budget)
     finally:
         try:
             exc.close()
@@ -732,6 +754,7 @@ def open_url(
     clock: Clock | None = None,
     connect_timeout: float | None = None,
     read_timeout: float | None = None,
+    max_attempts: int | None = None,
     method: str = "GET",
 ) -> Response:
     """Read a public http(s) address. The body is whole or TooLarge is raised.
@@ -745,11 +768,17 @@ def open_url(
         raise ValueError("max_bytes must be a positive integer")
     verb = method.upper()
     idempotent = verb in {"GET", "HEAD"}
-    attempts = READ_ATTEMPTS if idempotent else 1
+    default_attempts = READ_ATTEMPTS if idempotent else 1
+    if max_attempts is None:
+        attempts = default_attempts
+    else:
+        attempts = max(1, min(int(max_attempts), READ_ATTEMPTS))
     timer = clock or _CLOCK
     opener = transport or _open
     connect = timeout if connect_timeout is None else connect_timeout
     read = timeout if read_timeout is None else read_timeout
+    read_budget = max(60.0, float(read) * 6.0)
+    error_budget = max(30.0, float(read) * 2.0)
     clean, addresses = _checked_url(url, timer)
     request = urllib.request.Request(  # noqa: S310 - the scheme and host are validated above
         clean,
@@ -772,7 +801,11 @@ def open_url(
                     continue
                 if action == "gave_up":
                     raise GaveUp(_status_copy(status)) from None
-                return Response(status, exc.headers, _read_error_body(exc, max_bytes))
+                return Response(
+                    status,
+                    exc.headers,
+                    _read_error_body(exc, max_bytes, clock=timer, read_budget=error_budget),
+                )
             status = int(getattr(raw, "status", 200) or 200)
             last_status = status
             action = _status_action(status, attempt, attempts, timer, raw)
@@ -783,7 +816,9 @@ def open_url(
                 raw = None
                 raise GaveUp(_status_copy(status)) from None
             response_headers = getattr(raw, "headers", None)
-            body = _read_capped(raw, response_headers, max_bytes)
+            body = _read_capped(
+                raw, response_headers, max_bytes, clock=timer, read_budget=read_budget
+            )
             return Response(status, response_headers, body)
         except GaveUp:
             raise
@@ -793,7 +828,7 @@ def open_url(
             elif isinstance(exc, BlockedURL) and str(exc) == REDIRECT_COPY:
                 _note_read("read-redirect", disposition="fallback")
             raise
-        except (TimeoutError, urllib.error.URLError, OSError) as exc:
+        except (http.client.HTTPException, TimeoutError, urllib.error.URLError, OSError) as exc:
             if attempt + 1 < attempts and _retryable(exc):
                 _note_read("read-retry", disposition="retry")
                 _pause(timer, attempt)

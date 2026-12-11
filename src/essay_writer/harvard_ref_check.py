@@ -234,12 +234,15 @@ def _open(path: Path):
 
 
 def _split(document) -> tuple[list[Any], list[Any]]:
+    from essay_writer.docx_primitives import docx_style_names, paragraph_style_name
+
+    style_names = docx_style_names(document)
     body: list[Any] = []
     references: list[Any] = []
     seen = False
     for paragraph in document.paragraphs:
         text = paragraph.text.strip()
-        style = paragraph.style.name if paragraph.style is not None else ""
+        style = paragraph_style_name(paragraph, style_names)
         heading = style.startswith("Heading")
         if not seen and text.casefold() == "references":
             seen = True

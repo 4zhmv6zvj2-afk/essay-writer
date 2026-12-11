@@ -60,6 +60,8 @@ STUCK_AFTER = timedelta(minutes=10)
 MAX_ATTEMPTS = 3
 MAX_PAPER_BYTES = 25 * 1024 * 1024
 PAPER_TIMEOUT = 20.0
+MAX_CANDIDATES_PER_RUN = 60
+MAX_RUN_BYTES = 250 * 1024 * 1024
 
 _HTML_TYPES = frozenset({"text/html", "application/xhtml+xml", "application/xhtml"})
 _PDF_TYPES = frozenset({"application/pdf", "application/x-pdf", "application/octet-stream"})
@@ -142,6 +144,7 @@ def fetch_url(url: str) -> tuple[int, str | None, bytes]:
             url,
             timeout=PAPER_TIMEOUT,
             max_bytes=MAX_PAPER_BYTES,
+            max_attempts=1,
             headers={"User-Agent": "essay-writer"},
         ) as response:
             header = response.headers.get("Content-Type") if response.headers is not None else None
@@ -403,22 +406,34 @@ def run_downloads(
     if retry_known:
         paper_urls = {item["url"] for item in state["papers"]}
         attempts = state["attempts"]
-        work = [
+        pending = [
             item
             for item in rows
             if item["url"] not in paper_urls and attempts.get(item["url"], 0) < MAX_ATTEMPTS
         ]
+        work = pending[:MAX_CANDIDATES_PER_RUN]
         skipped = [
             item
             for item in rows
             if item["url"] not in paper_urls and attempts.get(item["url"], 0) >= MAX_ATTEMPTS
         ]
+        skipped.extend(pending[MAX_CANDIDATES_PER_RUN:])
         if state.get("started_at") is None:
             state["started_at"] = _stamp(moment)
         state["stopped"] = False
         state["stop_reason"] = None
         paper_urls = {item["url"] for item in state["papers"]}
+        live_mark = _parse_time(state.get("last_useful_at")) or _parse_time(state.get("started_at"))
+        run_bytes = 0
         for candidate in work:
+            if (
+                now is None
+                and live_mark is not None
+                and datetime.now(UTC) - live_mark > STUCK_AFTER
+            ):
+                state["stopped"] = True
+                state["stop_reason"] = "idle"
+                break
             url = candidate["url"]
             seen.add(url)
             if url in paper_urls:
@@ -429,6 +444,11 @@ def run_downloads(
                 continue
             bucket, body = _fetch_bucket(url, getter)
             fetched.append(url)
+            run_bytes += len(body)
+            if run_bytes > MAX_RUN_BYTES:
+                state["stopped"] = True
+                state["stop_reason"] = "budget"
+                break
             if bucket == "paper":
                 saved = _save_pdf(essay_id, candidate, body, state["papers"])
                 if saved is None:
@@ -449,16 +469,20 @@ def run_downloads(
                     ]
                     state["papers"].append(saved)
                     paper_urls.add(url)
-                    state["last_useful_at"] = _stamp(moment)
+                    stamp_now = moment if now is not None else datetime.now(UTC)
+                    live_mark = stamp_now
+                    state["last_useful_at"] = _stamp(stamp_now)
                 if attempts.get(url, 0) >= MAX_ATTEMPTS:
                     state["stopped"] = True
                     state["stop_reason"] = "retries"
+                    break
                 continue
             attempts[url] = attempts.get(url, 0) + 1
             _upsert_failure(state["failures"], _failure_row(candidate, bucket, attempts[url]))
             if attempts[url] >= MAX_ATTEMPTS:
                 state["stopped"] = True
                 state["stop_reason"] = "retries"
+                break
         state["seen_urls"] = sorted(seen)
         state["attempts"] = attempts
         download_list = None
@@ -521,7 +545,8 @@ def run_downloads(
 
     if state.get("started_at") is None:
         state["started_at"] = _stamp(moment)
-    work = fresh if idle else rows
+    work = (fresh if idle else rows)[:MAX_CANDIDATES_PER_RUN]
+    overflow = (fresh if idle else rows)[MAX_CANDIDATES_PER_RUN:]
     if idle:
         state["stopped"] = False
         state["stop_reason"] = None
@@ -529,10 +554,17 @@ def run_downloads(
             item["url"] for item in state["failures"]
         }
         skipped = [item for item in rows if item["url"] not in known and item not in work]
+    skipped.extend(overflow)
 
     paper_urls = {item["url"] for item in state["papers"]}
     url_attempts: dict[str, int] = state["attempts"]
+    live_mark = _parse_time(state.get("last_useful_at")) or _parse_time(state.get("started_at"))
+    run_bytes = 0
     for candidate in work:
+        if now is None and live_mark is not None and datetime.now(UTC) - live_mark > STUCK_AFTER:
+            state["stopped"] = True
+            state["stop_reason"] = "idle"
+            break
         url = candidate["url"]
         seen.add(url)
         if url in paper_urls:
@@ -543,6 +575,11 @@ def run_downloads(
             continue
         bucket, body = _fetch_bucket(url, getter)
         fetched.append(url)
+        run_bytes += len(body)
+        if run_bytes > MAX_RUN_BYTES:
+            state["stopped"] = True
+            state["stop_reason"] = "budget"
+            break
         if bucket == "paper":
             saved = _save_pdf(essay_id, candidate, body, state["papers"])
             if saved is None:
@@ -561,16 +598,20 @@ def run_downloads(
                 state["failures"] = [item for item in state["failures"] if item.get("url") != url]
                 state["papers"].append(saved)
                 paper_urls.add(url)
-                state["last_useful_at"] = _stamp(moment)
+                stamp_now = moment if now is not None else datetime.now(UTC)
+                live_mark = stamp_now
+                state["last_useful_at"] = _stamp(stamp_now)
             if url_attempts.get(url, 0) >= MAX_ATTEMPTS:
                 state["stopped"] = True
                 state["stop_reason"] = "retries"
+                break
             continue
         url_attempts[url] = url_attempts.get(url, 0) + 1
         _upsert_failure(state["failures"], _failure_row(candidate, bucket, url_attempts[url]))
         if url_attempts[url] >= MAX_ATTEMPTS:
             state["stopped"] = True
             state["stop_reason"] = "retries"
+            break
 
     state["seen_urls"] = sorted(seen)
     state["attempts"] = url_attempts

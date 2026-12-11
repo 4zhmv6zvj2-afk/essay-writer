@@ -56,8 +56,10 @@ def photo_words_path(image: Path) -> Path:
 
 def saved_photo_words(path: Path) -> str:
     sidecar = photo_words_path(path)
-    if not sidecar.is_file():
+    if sidecar.is_symlink() or not sidecar.is_file():
         raise ValueError(_NO_SAVED)
+    if sidecar.stat().st_size > MAX_READING_CHARS * 4:
+        raise ValueError(_TOO_LONG)
     text = sidecar.read_text(encoding="utf-8")
     if not text.strip():
         raise ValueError(_NO_SAVED)

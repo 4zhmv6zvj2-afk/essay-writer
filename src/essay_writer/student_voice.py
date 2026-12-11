@@ -215,7 +215,8 @@ def say(text: str) -> str:
         masked = pattern.sub(replacement, masked)
 
     def restore(match: re.Match[str]) -> str:
-        return kept[int(match.group(1))]
+        idx = int(match.group(1))
+        return kept[idx] if 0 <= idx < len(kept) else match.group(0)
 
     restored = _tidy(re.sub(r"\x00(\d+)\x00", restore, masked))
     restored = restored.replace(_CHAT_PLACE_TOKEN, _CHAT_PLACE)

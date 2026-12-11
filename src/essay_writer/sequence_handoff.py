@@ -473,6 +473,12 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
             "That handoff path is not a regular zip file.",
             next="Choose a regular .zip handoff archive file.",
         )
+    if st.st_size > MAX_ARCHIVE_BYTES:
+        return None, refuse(
+            "handoff",
+            "The handoff archive exceeds the maximum allowed size.",
+            next="Use a smaller handoff archive.",
+        )
     try:
         archive_sha256 = file_sha256(raw_path)
     except OSError as exc:
@@ -490,7 +496,14 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
 
     try:
         with zipfile.ZipFile(raw_path, "r") as archive:
-            for info in archive.infolist():
+            infos = archive.infolist()
+            if len(infos) > MAX_ARCHIVE_FILES:
+                return None, refuse(
+                    "handoff",
+                    f"The handoff archive has more than {MAX_ARCHIVE_FILES} entries.",
+                    next="Use a smaller handoff archive with fewer files.",
+                )
+            for info in infos:
                 if info.filename in seen_names:
                     return None, refuse(
                         "handoff",

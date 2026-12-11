@@ -38,6 +38,7 @@ from essay_writer.cover_spec import top_column_quote as top_column_quote
 from essay_writer.paths import module_code, sequence_number
 from essay_writer.textutil import section_word_band, word_band_from_brief_text
 
+MAX_DIARY_ENTRIES = 100
 _OCCASION = re.compile(r"(?i)one entry for each [^:\n]{0,60}:\s*([^\n.]+)")
 _ENTRY_COUNT = re.compile(r"(?i)\b(\d+|two|three|four|five|six|seven|eight)\s+entries\b")
 _WORD_NUM = {
@@ -126,7 +127,7 @@ def entry_count(text: str) -> int | None:
         return None
     raw = match.group(1).casefold()
     if raw.isdigit():
-        return int(raw)
+        return min(int(raw), MAX_DIARY_ENTRIES)
     return _WORD_NUM.get(raw)
 
 
@@ -159,10 +160,12 @@ def section_word_plan(
         names = named_entries(text)
     else:
         names = [name.strip() for name in names if isinstance(name, str) and name.strip()]
+    names = names[:MAX_DIARY_ENTRIES]
     if part_count is None:
         count = len(names) if names else (entry_count(text) or 0)
     else:
         count = max(0, part_count)
+    count = min(count, MAX_DIARY_ENTRIES)
     clash = None
     plan_not_brief_rule = False
     sections: list[dict[str, Any]] = []

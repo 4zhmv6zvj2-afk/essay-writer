@@ -215,17 +215,20 @@ MAX_INTAKE_TEXT_BYTES = 10 * 1024 * 1024
 
 
 def _docx_parts(path: Path) -> tuple[list[str], list[str]]:
+    from essay_writer.docx_primitives import docx_style_names, paragraph_style_name
+
     try:
         document = open_docx_safe(path)
     except (OSError, ValueError):
         return [], []
+    style_names = docx_style_names(document)
     headings: list[str] = []
     paragraphs: list[str] = []
     for paragraph in document.paragraphs:
         text = paragraph.text.strip()
         if not text:
             continue
-        style = paragraph.style.name if paragraph.style is not None else ""
+        style = paragraph_style_name(paragraph, style_names)
         if style.startswith("Heading"):
             headings.append(text)
         paragraphs.append(text)

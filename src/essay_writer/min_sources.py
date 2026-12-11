@@ -165,6 +165,9 @@ def countable_upload(essay_id: str, raw: dict[str, Any]) -> dict[str, Any] | Non
     return kept
 
 
+_MAX_UPLOAD_HEADER_BYTES = 8192
+
+
 def saved_upload_records(essay_id: str) -> list[dict[str, Any]]:
     """Upload files whose own first line already names the author, year, and title."""
     from essay_writer.paths import module_code, uploads_dir
@@ -175,10 +178,11 @@ def saved_upload_records(essay_id: str) -> list[dict[str, Any]]:
     module = module_code(essay_id)
     found: list[dict[str, Any]] = []
     for path in sorted(folder.iterdir()):
-        if not path.is_file():
+        if path.is_symlink() or not path.is_file():
             continue
         try:
-            text = path.read_text(encoding="utf-8")
+            with path.open("rb") as handle:
+                text = handle.read(_MAX_UPLOAD_HEADER_BYTES).decode("utf-8", errors="strict")
         except (OSError, UnicodeError):
             continue
         header = _upload_header(text)

@@ -149,6 +149,55 @@ def open_docx_safe(source: Path | str | bytes | bytearray) -> DocumentType:
     return document
 
 
+def docx_style_names(document: Any) -> dict[str, str]:
+    """Map OOXML w:styleId to UI style name without running XPath queries."""
+    mapping: dict[str, str] = {}
+    try:
+        styles_part = getattr(document, "styles", None)
+        element = getattr(styles_part, "element", None)
+        if element is None:
+            return mapping
+        from docx.styles import BabelFish
+
+        style_tag = qn("w:style")
+        name_tag = qn("w:name")
+        style_id_attr = qn("w:styleId")
+        val_attr = qn("w:val")
+        for child in element:
+            if child.tag != style_tag:
+                continue
+            sid = child.get(style_id_attr)
+            if not sid:
+                continue
+            name_el = child.find(name_tag)
+            raw = name_el.get(val_attr) if name_el is not None else None
+            ui = BabelFish.internal2ui(raw) if raw else sid
+            mapping[sid] = ui or raw or sid
+    except (AttributeError, KeyError, TypeError, ValueError, XmlchemyError, etree.LxmlError):
+        return mapping
+    return mapping
+
+
+def paragraph_style_name(
+    paragraph: Any,
+    style_names: Mapping[str, str] | None = None,
+) -> str:
+    """Resolve one paragraph's style name without python-docx CT_Styles XPath lookups."""
+    p_el = getattr(paragraph, "_p", None)
+    if p_el is None:
+        return ""
+    p_pr = p_el.find(qn("w:pPr"))
+    p_style = p_pr.find(qn("w:pStyle")) if p_pr is not None else None
+    if p_style is None:
+        return "Normal"
+    sid = p_style.get(qn("w:val"))
+    if not sid:
+        return "Normal"
+    if style_names is not None and sid in style_names:
+        return style_names[sid]
+    return sid
+
+
 def iter_table_tc_elements(
     table: Any,
     *,

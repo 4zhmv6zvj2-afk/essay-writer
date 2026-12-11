@@ -40,6 +40,8 @@ MAX_STREAM_BYTES = 4 * 1024 * 1024
 MAX_DOC_STREAM_BYTES = 16 * 1024 * 1024
 MAX_DOC_TEXT_CHARS = 4_000_000
 MAX_PDF_PAGES = 512
+MAX_PDF_OBJECTS = 50_000
+MAX_PDF_STREAMS = 5_000
 MAX_BLANK_PAGE_GAPS = 64
 MAX_TOTAL_GAPS = 256
 MAX_GAPS_FILE_BYTES = 2 * 1024 * 1024
@@ -466,21 +468,50 @@ def _unescape(raw: bytes) -> str:
     return text.decode("latin-1", errors="ignore")
 
 
+_OBJ_HEADER = re.compile(rb"(\d{1,9})\s+0\s+obj\b")
+
+
 def _objects(data: bytes) -> dict[int, bytes]:
     found: dict[int, bytes] = {}
-    for match in re.finditer(rb"(\d{1,9})\s+0\s+obj(.*?)endobj", data, re.DOTALL):
-        found[int(match.group(1))] = match.group(2)
+    pos = 0
+    size = len(data)
+    while pos < size and len(found) < MAX_PDF_OBJECTS:
+        match = _OBJ_HEADER.search(data, pos)
+        if match is None:
+            break
+        body_start = match.end()
+        end_pos = data.find(b"endobj", body_start)
+        if end_pos == -1:
+            break
+        found[int(match.group(1))] = data[body_start:end_pos]
+        pos = end_pos + len(b"endobj")
     return found
 
 
 def _streams(body: bytes, *, budget: list[int] | None = None) -> list[bytes]:
     chunks: list[bytes] = []
-    for match in re.finditer(rb"stream\r?\n(.*?)endstream", body, re.DOTALL):
+    pos = 0
+    size = len(body)
+    while pos < size and len(chunks) < MAX_PDF_STREAMS:
         remaining = budget[0] if budget is not None else MAX_DOC_STREAM_BYTES
         if remaining <= 0:
             break
-        raw = match.group(1).rstrip(b"\r\n")
-        header = body[max(0, match.start() - 200) : match.start()]
+        start_kw = body.find(b"stream", pos)
+        if start_kw == -1:
+            break
+        after = start_kw + len(b"stream")
+        if after < size and body[after : after + 2] == b"\r\n":
+            raw_start = after + 2
+        elif after < size and body[after : after + 1] in (b"\n", b"\r"):
+            raw_start = after + 1
+        else:
+            pos = after
+            continue
+        end_pos = body.find(b"endstream", raw_start)
+        if end_pos == -1:
+            break
+        raw = body[raw_start:end_pos].rstrip(b"\r\n")
+        header = body[max(0, start_kw - 200) : start_kw]
         if b"FlateDecode" in header:
             cap = min(MAX_STREAM_BYTES, remaining)
             try:
@@ -491,12 +522,36 @@ def _streams(body: bytes, *, budget: list[int] | None = None) -> list[bytes]:
             if budget is not None:
                 budget[0] = max(0, budget[0] - len(raw))
         chunks.append(raw)
+        pos = end_pos + len(b"endstream")
     return chunks
 
 
 def _paren_text(blob: bytes) -> str:
-    pieces = [_unescape(match.group()) for match in re.finditer(rb"\((?:\\.|[^\\)])*\)", blob)]
-    return "\n".join(piece for piece in pieces if piece.strip())
+    pieces: list[str] = []
+    idx = 0
+    size = len(blob)
+    while idx < size:
+        open_pos = blob.find(b"(", idx)
+        if open_pos == -1:
+            break
+        cursor = open_pos + 1
+        closed = False
+        while cursor < size:
+            byte = blob[cursor]
+            if byte == 0x5C:  # backslash escape
+                cursor += 2
+                continue
+            if byte == 0x29:  # ')'
+                piece = _unescape(blob[open_pos : cursor + 1])
+                if piece.strip():
+                    pieces.append(piece)
+                idx = cursor + 1
+                closed = True
+                break
+            cursor += 1
+        if not closed:
+            break
+    return "\n".join(pieces)
 
 
 def _page_texts(data: bytes) -> list[str]:
