@@ -21,15 +21,14 @@ from helpers import (
 )
 
 from essay_writer.confirm import latest_draft, load_draft, save_draft
+from essay_writer.diary import genre_from_brief_text
 from essay_writer.paths import work_dir
 from essay_writer.research import SUMMARY, essay_research_summary
 from essay_writer.search import TOOL as DIG_TOOL
 from essay_writer.search import essay_dig
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office
-from essay_writer.specialists.researcher import essay_dig as researcher_dig
 from essay_writer.state import load_state
-from essay_writer.textutil import genre_from_brief_text
 
 DRAFT_URL = "https://oa.example/draft-copy.pdf"
 OTHER_URL = "https://oa.example/confirm-flip.pdf"
@@ -242,7 +241,6 @@ def test_ac4_essay_and_diary_use_the_same_essay_dig_handler(workspace, monkeypat
     assert "diary" not in source
     assert "stage" not in source
     assert HANDLERS["essay_search"] is essay_dig
-    assert researcher_dig is essay_dig
     assert front_office()["handlers"] is HANDLERS
     assert [name for name in HANDLERS if name.endswith("search")] == ["essay_search"]
 

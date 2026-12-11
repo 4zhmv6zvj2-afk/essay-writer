@@ -18,7 +18,7 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer import stage_command
+from essay_writer import stage_launch
 from essay_writer.gates import essay_gates
 from essay_writer.health import essay_health
 from essay_writer.research import essay_research_summary
@@ -490,7 +490,7 @@ def test_consensus_rule_is_shared_by_settings_briefings_and_both_shells():
     assert "switched on" in bot.casefold()
     assert "not switched on" not in bot.casefold()
     assert CONSENSUS_RULE not in bot
-    office = Path(stage_command.__file__).read_text(encoding="utf-8")
+    office = Path(stage_launch.__file__).read_text(encoding="utf-8")
     assert "def essay_dig" not in office
     assert "def consensus_search" not in office
     root = REPO / "src" / "essay_writer"

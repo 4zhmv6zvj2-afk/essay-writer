@@ -27,19 +27,18 @@ from essay_writer import __version__
 from essay_writer.essay_draft import ship_4a, ship_4b
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import module_code, work_dir
-from essay_writer.saved_sources import list_written, load_citation_list, short_in_text
-from essay_writer.specialists.reviewer import (
+from essay_writer.review import (
     CLAIM_CHECKS,
     NORTH_STAR,
     student_findings_text,
     write_findings_note,
 )
-from essay_writer.stage_command import stage_launch
+from essay_writer.saved_sources import list_written, load_citation_list, short_in_text
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import HOUSE_MODEL
 from essay_writer.stage_notes import render_tracking
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
-from essay_writer.stage_state import _note_path, load_pointer
+from essay_writer.stage_state import load_pointer, note_path
 from essay_writer.word import write_first_draft_word
 from essay_writer.word_references import cite_reference_gaps, token_is_covered
 
@@ -168,7 +167,7 @@ def _seed_first_draft(seq: str) -> Path:
 def test_stage10_stores_the_close_and_writes_the_final_file(workspace, monkeypatch, tmp_path):
     """AC-close-1: Stored short forms on long Harvard lines close and write a new final Word file."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
-    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
     seq = open_sequence(MODULE)
     body = _listed(seq)
     listed = load_citation_list(seq)
@@ -387,9 +386,9 @@ def test_other_student_word_files_stay_plain(workspace, monkeypatch, tmp_path):
     review_path = (workspace / str(review["markdown_path"])).with_suffix(".docx")
     names.append(review_path)
     look = "The corridor stayed open after the closure, and the limit is named in the file."
-    note_path = _note_path(seq, "5")
-    note_path.parent.mkdir(parents=True, exist_ok=True)
-    note_path.write_text(
+    note_file = note_path(seq, "5")
+    note_file.parent.mkdir(parents=True, exist_ok=True)
+    note_file.write_text(
         render_tracking("5", status="final", look=look, essay_id=seq),
         encoding="utf-8",
     )
@@ -433,10 +432,6 @@ def test_other_student_word_files_stay_plain(workspace, monkeypatch, tmp_path):
 
 def test_public_wording_is_shared(workspace):
     """AC-public-1: Public wording. Grok Bot and Grok Build share the close and the findings heading."""
-    for stage in ("6", "9", "10", "eqr"):
-        cursor = stage_host_launch(stage)
-        build = stage_launch(stage)
-        assert cursor["settings"]["rules"] == build["settings"]["rules"]
     rules = stage_launch("eqr")["settings"]["rules"]
     assert "Overall judgement" in rules
     assert _leaked(rules) == []

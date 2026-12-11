@@ -12,9 +12,8 @@ from helpers import open_sequence
 
 from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.specialists.writer import finish_first_draft
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.student_voice import for_word, say, strip_word_labels
 from essay_writer.writing_basics import basics_lines
 
@@ -69,11 +68,8 @@ def test_craft_source_and_launchers_carry_the_same_bullet():
     for stage in STAGES:
         shared = stage_settings(stage)
         build = stage_launch(stage)
-        cursor = stage_host_launch(stage)
         assert build["settings"]["rules"] == shared["rules"]
-        assert cursor["settings"]["rules"] == shared["rules"]
         assert PLAIN_WORDS in _rules(build["command"])
-        assert PLAIN_WORDS in cursor["settings"]["rules"]
 
 
 def test_ac3_bullet_names_the_three_classes_and_stays_prompt_only():

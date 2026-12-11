@@ -23,14 +23,12 @@ from essay_writer.instructions import seat_reading
 from essay_writer.min_sources import saved_research_works
 from essay_writer.paths import work_dir
 from essay_writer.revise import essay_revise
-from essay_writer.saved_sources import all_gathered, receive_sources
+from essay_writer.saved_sources import all_gathered, receive_sources, saved_source_id
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.source_ids import saved_source_id
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_notes import _note_look
+from essay_writer.stage_notes import note_look
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 from essay_writer.tools import DOORS
@@ -361,9 +359,7 @@ def test_writer_sees_saved_sources_in_named_id_form(
     assert originals.get("saved_sources") == lines
 
     build = stage_launch("5", essay_id=seq)
-    cursor = stage_host_launch("5", essay_id=seq)
     assert build.get("saved_sources") == lines
-    assert cursor.get("saved_sources") == lines
     assert lines[0] in " ".join(build["command"])
 
     delivered = ship_4b(seq, _recorded_sources_input(seq, entries), None)
@@ -385,7 +381,7 @@ def test_live_writing_doors_accept_marker_only_draft_and_keep_dates(
     assert saved.get("stored") is True, saved
     assert saved.get("saved_sources")
 
-    stored_look = _note_look(seq, "5") or ""
+    stored_look = note_look(seq, "5") or ""
     assert (
         f"[@{entries[0]['short_id']}]" in stored_look or f"@{entries[0]['short_id']}" in stored_look
     )

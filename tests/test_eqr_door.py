@@ -5,10 +5,8 @@ from helpers import ESSAY, card_digest_for, marker_pack, marker_source, write_up
 
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
-from essay_writer.review import essay_review
+from essay_writer.review import HIGHEST_BAND, REVIEW_PROMPT, essay_review
 from essay_writer.server import REVIEW_HANDLERS
-from essay_writer.specialists.reviewer import HIGHEST_BAND, REVIEW_PROMPT
-from essay_writer.specialists.reviewer import essay_review as specialist_review
 from essay_writer.word import essay_pack_render_word
 
 
@@ -16,14 +14,14 @@ def _plant_saved_draft(seq: str, look: str) -> None:
     import json
 
     from essay_writer.stage_notes import render_tracking
-    from essay_writer.stage_state import _note_path, load_pointer
+    from essay_writer.stage_state import load_pointer, note_path
 
     pointer = load_pointer(seq)
     pointer["saved"] = list(dict.fromkeys([*(pointer.get("saved") or []), "5"]))
     saved = work_dir(seq) / "tracking" / "stage.json"
     saved.parent.mkdir(parents=True, exist_ok=True)
     saved.write_text(json.dumps(pointer, indent=2) + "\n", encoding="utf-8")
-    note = _note_path(seq, "5")
+    note = note_path(seq, "5")
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text(
         render_tracking("5", status="final", look=look, essay_id=seq),
@@ -98,7 +96,7 @@ def test_review_opens_the_saved_word_and_can_write_findings(workspace, monkeypat
     text = "\n".join(paragraph.text for paragraph in Document(str(note)).paragraphs)
     assert "Findings" in text
     assert "Opened the saved Word file" in text
-    assert REVIEW_HANDLERS["essay_review"] is specialist_review
+    assert REVIEW_HANDLERS["essay_review"] is essay_review
     assert "invent-forbid" not in (REVIEW_PROMPT).casefold()
     assert "highest band" in REVIEW_PROMPT
     assert "highest band" in HIGHEST_BAND

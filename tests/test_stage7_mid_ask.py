@@ -93,7 +93,7 @@ def _ask_stage7(seq: str) -> dict:
 def test_the_stage7_ask_is_the_next_when_a_step_starts(case_id, workspace, monkeypatch):
     """essay-confirm-d1: The finished stage 7 ask names all fine, not only the wait."""
     assert case_id == "essay-confirm-d1"
-    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
+    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _started)
 
     seq = open_sequence()
     asked = _ask_stage7(seq)
@@ -184,7 +184,7 @@ def test_the_stage7_ask_is_the_next_when_a_step_starts(case_id, workspace, monke
 def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
     """essay-confirm-d2: Skip is refused, all fine opens Confirm, the neighbours hold."""
     assert case_id == "essay-confirm-d2"
-    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
+    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _started)
 
     seq = open_sequence()
     asked = _ask_stage7(seq)
@@ -270,8 +270,8 @@ def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
     assert load_pointer(other)["saved"] == ["1", "2", "3"]
 
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
-    build_status = card_save.stage_host_launch("critical-review")["status"]
-    assert build_status == card_save.stage_launch("critical-review")["status"]
+    build_status = card_save.stage_launch("critical-review")["status"]
+    assert build_status == card_save.launch_status("critical-review")
 
     # The confirm-card checks this fix sits beside still carry their assertions.
     # The all-fine line and the questions ask sit in AC4's own ask helper, so
@@ -290,7 +290,10 @@ def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
         ),
         (
             "test_ac3_mid_build_status_is_wired_for_both_shells",
-            ('assert MID_BUILD_STATUS_ID == "mid-build-status"', "assert cursor_tip == build_tip"),
+            (
+                'assert MID_BUILD_STATUS_ID == "mid-build-status"',
+                'assert "source list and notes" in " ".join(cursor_tip)',
+            ),
         ),
         (
             "test_ac4_stage7_skip_refuses_and_all_fine_opens_confirm",

@@ -374,7 +374,7 @@ def read_basics_opening(essay_id: str) -> BasicsOpening:
     One draft ask loads the assignment once. A later call in that ask reuses
     the opening. A call outside an ask loads once for itself.
     """
-    from essay_writer.textutil import (
+    from essay_writer.brief_io import (
         begin_brief_ask,
         brief_ask_active,
         end_brief_ask,
@@ -735,7 +735,7 @@ def attach_standing_heading(
 
 def front_office_stage9(essay_id: str) -> dict[str, object]:
     """Thin stop before the final Word. Read the submit-file pass. Do not mark again."""
-    from essay_writer.specialists.reviewer import submit_pass_unlocked
+    from essay_writer.review import submit_pass_unlocked
 
     report = submit_pass_unlocked(essay_id)
     unlocked = report.get("unlocked") is True

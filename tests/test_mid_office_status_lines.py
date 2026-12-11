@@ -35,6 +35,7 @@ from essay_writer.build_status import (
     saved_pack_status,
     saved_sentence,
     session_open,
+    signal_phase,
     start_sentence,
     student_inbox,
 )
@@ -46,9 +47,7 @@ from essay_writer.server import INSTRUCTIONS
 from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.writer import FIRST_DRAFT_NOTE
-from essay_writer.stage_command import report_phase as build_report_phase
-from essay_writer.stage_command import spawn_grok
-from essay_writer.stage_start import start_stage_mid
+from essay_writer.stage_launch import open_mid_child, spawn_grok, start_stage_mid
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 
@@ -114,9 +113,7 @@ def test_live_stdout_signals_a_real_phase_for_both_shells(requires_pty, workspac
 
     def grok_report(essay_id, kind):
         seen.append(f"grok:{kind}")
-        return build_report_phase(essay_id, kind)
-
-    monkeypatch.setattr("essay_writer.stage_command.report_phase", grok_report)
+        return signal_phase(essay_id, kind)
 
     for shell in ("cursor", "grok"):
         reset_status()
@@ -125,7 +122,7 @@ def test_live_stdout_signals_a_real_phase_for_both_shells(requires_pty, workspac
             monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
         else:
             monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: "cursor")
-        started = start_stage_mid(seq, "annotated-bibliography")
+        started = start_stage_mid(seq, "annotated-bibliography", report=grok_report)
         join_mid_readers(3)
         assert started["started"] is True, started
         assert started["shell"] == "grok"
@@ -181,7 +178,7 @@ def test_ac3_mid_stages_arm_when_the_job_starts_and_4b_does_not_fake_it(workspac
     clock = {"t": 0.0}
     _clock(monkeypatch, clock)
     seq = open_sequence()
-    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
+    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _started)
 
     for stage in ("annotated-bibliography", "critical-review", "5", "6", "7", "8", "9", "10"):
         reset_status()
@@ -222,7 +219,7 @@ def test_ac3_mid_stages_arm_when_the_job_starts_and_4b_does_not_fake_it(workspac
     assert session_open(seq)
     complete_job(seq)
 
-    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _unavailable)
+    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _unavailable)
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: "cursor")
     reset_status()
     clock["t"] = 0.0
@@ -268,7 +265,7 @@ def test_ac4_failed_spawn_does_not_stick_and_exit_clears_the_session(workspace, 
     seq = open_sequence()
     clock = {"t": 0.0}
     _clock(monkeypatch, clock)
-    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _unavailable)
+    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _unavailable)
     failed = start_stage_mid(seq, "annotated-bibliography")
     assert failed["started"] is False
     assert failed["status"] == []
@@ -285,7 +282,7 @@ def test_ac4_failed_spawn_does_not_stick_and_exit_clears_the_session(workspace, 
     assert session_open(seq) is False
 
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: "cursor")
-    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
+    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _started)
     clock["t"] = 0.0
     running = start_stage_mid(seq, "annotated-bibliography")
     assert running["status"]
@@ -296,7 +293,7 @@ def test_ac4_failed_spawn_does_not_stick_and_exit_clears_the_session(workspace, 
     assert due_lines(seq) == []
     assert not any("still working" in line.casefold() for line in student_inbox(seq))
 
-    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
+    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _started)
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     clock["t"] = 0.0
     grok_running = start_stage_mid(seq, "8")
@@ -448,8 +445,6 @@ def test_ac6_copy_repeat_unknown_and_session_file(workspace, monkeypatch):
 def test_spawn_keeps_stdout_for_grok_build():
     """The live reader is attached by the Grok Build spawn path. Stdout is not discarded."""
     import inspect
-
-    from essay_writer.tool_process import open_mid_child
 
     grok = inspect.getsource(spawn_grok)
     spawn = inspect.getsource(open_mid_child)

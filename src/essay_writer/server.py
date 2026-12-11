@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -30,17 +30,12 @@ from essay_writer.projects import (
     essay_sequence_new,
 )
 from essay_writer.prompt_loader import render_tokens, text
-from essay_writer.review import REVIEW_INSTRUCTIONS
+from essay_writer.research import essay_research_full, essay_research_summary
+from essay_writer.review import REVIEW_INSTRUCTIONS, REVIEW_PROMPT, essay_review
 from essay_writer.revise import essay_revise
+from essay_writer.search import essay_dig
 from essay_writer.sequence_handoff import essay_handoff
 from essay_writer.setup import essay_setup, setup_prompt
-from essay_writer.specialists.researcher import (
-    essay_dig,
-    essay_research_full,
-    essay_research_summary,
-)
-from essay_writer.specialists.reviewer import REVIEW_PROMPT, essay_review
-from essay_writer.specialists.writer import essay_pack_render_word
 from essay_writer.stage_llm import (
     eqr_llm_note,
     first_draft_note,
@@ -51,6 +46,7 @@ from essay_writer.stage_llm import (
 from essay_writer.stage_run import essay_stage
 from essay_writer.tools import DOORS
 from essay_writer.validate import essay_pack_validate
+from essay_writer.word import essay_pack_render_word
 
 INSTRUCTIONS = render_tokens(text("chat/briefing.md", "server"))
 INSTRUCTIONS = (
@@ -65,7 +61,7 @@ INSTRUCTIONS = (
     + seat_reading("write")
 )
 
-HANDLERS = {
+HANDLERS: dict[str, Callable[..., dict[str, Any]]] = {
     "essay_debug_wipe": essay_debug_wipe,
     "essay_debug_export": essay_debug_export,
     "essay_health": essay_health,
@@ -93,7 +89,7 @@ HANDLERS = {
     "essay_handoff": essay_handoff,
 }
 
-REVIEW_HANDLERS = {
+REVIEW_HANDLERS: dict[str, Callable[..., dict[str, Any]]] = {
     "essay_review": essay_review,
 }
 
@@ -349,7 +345,7 @@ def main(argv: list[str] | None = None) -> None:
     if args[:1] == ["--stage-launch"]:
         if len(args) != 2:
             raise SystemExit("usage: essay-writer --stage-launch STAGE")
-        from essay_writer.stage_command import stage_launch
+        from essay_writer.stage_launch import stage_launch
 
         try:
             payload = stage_launch(args[1])
@@ -361,9 +357,9 @@ def main(argv: list[str] | None = None) -> None:
     if args[:1] == ["--read-photo"]:
         if len(args) != 2:
             raise SystemExit("usage: essay-writer --read-photo PATH")
-        from essay_writer.stage_command import photo_vision
+        from essay_writer.vision import prepare_photo
 
-        payload = photo_vision(Path(args[1]))
+        payload = prepare_photo(Path(args[1]))
         json.dump(payload, sys.stdout, indent=2)
         sys.stdout.write("\n")
         if payload.get("ok") is not True:

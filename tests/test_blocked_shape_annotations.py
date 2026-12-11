@@ -10,7 +10,8 @@ import inspect
 from docx import Document
 from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, write_upload
 
-from essay_writer.essay_draft import ship_4a, write_annotation_docx
+from essay_writer.essay_draft import deliver_bibliography, ship_4a, write_annotation_docx
+from essay_writer.first_run_mac import write_stage_deliverables
 from essay_writer.reference_line import (
     ANNOTATION_FORMAT,
     ANNOTATION_PARTS,
@@ -21,10 +22,8 @@ from essay_writer.reference_line import (
 from essay_writer.research import essay_research_summary
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office
-from essay_writer.specialists import researcher
-from essay_writer.stage_command import stage_launch, write_stage_deliverables
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.student_voice import (
     annotation_prose,
     prose_for_surface,
@@ -190,7 +189,6 @@ def test_ac3_no_stub_bibliography_refuses_fragments_and_cite_only(workspace):
     kept = _confirm(workspace, GOOD)
     saved_seq = kept[0]
     path = _annotation(workspace, saved_seq)
-    from essay_writer.specialists.researcher import deliver_bibliography
 
     again = deliver_bibliography(saved_seq)
     assert again is not None
@@ -209,7 +207,6 @@ def test_ac4_build_covered_shared_annotation_path():
     """Grok Bot and Grok Build share the 4a rules and the annotation writer."""
     rules = stage_settings("annotated-bibliography")["rules"]
     assert stage_launch("annotated-bibliography")["settings"]["rules"] == rules
-    assert stage_host_launch("annotated-bibliography")["settings"]["rules"] == rules
     assert ANNOTATION_SENTENCES in rules
     for part in ANNOTATION_PARTS:
         assert part in rules
@@ -217,10 +214,6 @@ def test_ac4_build_covered_shared_annotation_path():
     assert (
         front_office()["handlers"]["essay_research_summary"] is HANDLERS["essay_research_summary"]
     )
-    assert (
-        front_office()["handlers"]["essay_research_summary"] is HANDLERS["essay_research_summary"]
-    )
-    assert researcher.ship_4a is ship_4a
     assert "write_annotation_docx" in inspect.getsource(ship_4a)
     assert "deliver_saved_sources" in inspect.getsource(write_stage_deliverables)
     assert write_annotation_docx.__module__ == "essay_writer.essay_draft"

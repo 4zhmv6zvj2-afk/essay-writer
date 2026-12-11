@@ -19,8 +19,8 @@ from essay_writer.antigravity_plugin import (
     render_plugin_rules,
     render_plugin_skill,
 )
-from essay_writer.first_run_cli import _parse
-from essay_writer.first_run_cli import main as first_run_cli_main
+from essay_writer.first_run import _parse
+from essay_writer.first_run import main as first_run_cli_main
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import first_run_request
 from essay_writer.server import main as server_main

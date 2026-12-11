@@ -9,56 +9,8 @@ and an italic journal or report title.
 from __future__ import annotations
 
 import re
-from contextvars import ContextVar, Token
 from typing import Any
 
-from essay_writer.paths import BRIEF_NAMES, essay_dir, module_code
-from essay_writer.programme import MODULE_EXAMPLES
-
-# Word-count bands and citation counting from synthetic module briefs (`docs/samples-study.md`).
-# Document and record rules win when stated; pack `word_rules` fill in only what the documents leave silent.
-# Genre and default section shape from module briefs (`docs/academic-writing-helpers.md`).
-BRIEF_GENRE: dict[str, dict[str, Any]] = {
-    "MOD1004AA": {
-        "genre": "report",
-        "default_section_headings": [
-            "Introduction",
-            "Supply chain context",
-            "Analysis and findings",
-            "Conclusion",
-        ],
-    },
-    "MOD1011AA": {"genre": "essay"},
-    "MOD1008AA": {
-        "genre": "report",
-        "default_section_headings": [
-            "Executive summary",
-            "Introduction",
-            "Market analysis",
-            "Application of theory",
-            "Strategic decisions",
-            "Reflection",
-        ],
-    },
-    "RPT1008AA": {"genre": "report"},
-}
-
-_ESSAY_ONLY_HEADINGS = frozenset({"introduction", "conclusion"})
-
-BRIEF_WORD_RULES: dict[str, dict[str, Any]] = {
-    "MOD1011AA": {
-        "limit": 3000,
-        "tolerance": 0.10,
-        "exclude_in_text_citations": True,
-    },
-    "MOD1008AA": {
-        "limit": 2000,
-        "tolerance": 0.10,
-        "exclude_in_text_citations": False,
-    },
-}
-
-_GENRE_LINE = re.compile(r"(?im)^\s*genre\s*:\s*([a-z][a-z0-9_-]{0,40})\b")
 _EMPHASIS = re.compile(r"[*_`]+")
 _WORD_TOKEN = re.compile(r"(?i)words?")
 _RANGE = re.compile(r"(\d[\d,]*)\s*(?:–|-|—|to)\s*(\d[\d,]*)")
@@ -100,76 +52,6 @@ def decode_stored_text(raw: bytes) -> str:
     return raw.decode("utf-8")
 
 
-_BRIEF_ASK: ContextVar[dict[str, str] | None] = ContextVar("essay_writer_brief_ask", default=None)
-_OPENING_ASK: ContextVar[dict[str, Any] | None] = ContextVar(
-    "essay_writer_opening_ask", default=None
-)
-
-
-def begin_brief_ask() -> tuple[Token[dict[str, str] | None], Token[dict[str, Any] | None]]:
-    """Start one draft ask. The brief file and the basics opening load once."""
-    return _BRIEF_ASK.set({}), _OPENING_ASK.set({})
-
-
-def end_brief_ask(
-    token: tuple[Token[dict[str, str] | None], Token[dict[str, Any] | None]],
-) -> None:
-    _BRIEF_ASK.reset(token[0])
-    _OPENING_ASK.reset(token[1])
-
-
-def brief_ask_active() -> bool:
-    return _BRIEF_ASK.get() is not None
-
-
-def take_opening(essay_id: str) -> Any:
-    cache = _OPENING_ASK.get()
-    if cache is None:
-        return None
-    return cache.get(essay_id)
-
-
-def keep_opening(essay_id: str, opening: Any) -> None:
-    cache = _OPENING_ASK.get()
-    if cache is not None:
-        cache[essay_id] = opening
-
-
-def module_brief_text(essay_id: str) -> str:
-    """Text of the module brief file. Empty when the slot is empty.
-
-    One draft ask reads the file once. A later read in that ask returns the
-    same text. A call outside an ask still reads the file.
-    """
-    cache = _BRIEF_ASK.get()
-    if cache is not None and essay_id in cache:
-        return cache[essay_id]
-    text = _read_module_brief(essay_id)
-    if cache is not None:
-        cache[essay_id] = text
-    return text
-
-
-def _read_module_brief(essay_id: str) -> str:
-    from essay_writer.not_in_sources import read_gathered_text
-
-    folder = essay_dir(essay_id)
-    if not folder.is_dir():
-        return ""
-    chunks: list[str] = []
-    for name in ("brief.md", "brief.txt", "brief.docx"):
-        if name not in BRIEF_NAMES:
-            continue
-        path = folder / name
-        if not path.is_file():
-            continue
-        try:
-            chunks.append(read_gathered_text(path, essay_id))
-        except (OSError, ValueError):
-            continue
-    return "\n".join(chunks)
-
-
 def unmarked_labels(text: str) -> str:
     """Drop markdown emphasis so Genre, Format, and Question labels can be read.
 
@@ -179,25 +61,6 @@ def unmarked_labels(text: str) -> str:
     if not isinstance(text, str) or not text:
         return ""
     return "\n".join(_EMPHASIS.sub("", line) for line in text.splitlines())
-
-
-def genre_from_brief_text(text: str) -> str | None:
-    """Genre the brief names. Nothing is guessed from the module code.
-
-    A reflective diary of entries is chosen before a missing essay or report
-    label is treated as no format. An explicit essay or report line still wins
-    when the assignment is that kind of writing.
-    """
-    if not isinstance(text, str) or not text.strip():
-        return None
-    from essay_writer.diary import diary_signals
-
-    if diary_signals(text):
-        return "diary"
-    match = _GENRE_LINE.search(unmarked_labels(text))
-    if match is None:
-        return None
-    return match.group(1).casefold()
 
 
 def _count_role(text: str, start: int, end: int) -> str:
@@ -297,118 +160,6 @@ def section_word_band(text: str) -> dict[str, Any]:
     )
 
 
-def brief_file_genre(essay_id: str) -> str | None:
-    return genre_from_brief_text(module_brief_text(essay_id))
-
-
-def genre_for(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
-    """Genre and optional section plan: requirement list, then pack fields."""
-    from essay_writer.assignment_gate import (
-        assignment_requirements,
-        study_defaults_allowed,
-    )
-
-    essay_id = module_code(essay_id)
-    info: dict[str, Any] = {}
-    record = assignment_requirements(essay_id)
-    if record.get("active") is True:
-        prescribed = record.get("format")
-        if prescribed == "reflective diary":
-            info["genre"] = "diary"
-        elif isinstance(prescribed, str) and prescribed.strip():
-            info["genre"] = prescribed.strip().casefold()
-    elif study_defaults_allowed(essay_id) and (
-        essay_id in MODULE_EXAMPLES or essay_id in BRIEF_GENRE
-    ):
-        info.update(BRIEF_GENRE.get(essay_id, {}))
-    if isinstance(pack.get("genre"), str) and pack["genre"].strip():
-        info["genre"] = pack["genre"].strip().casefold()
-    plan = pack.get("section_plan")
-    if isinstance(plan, list):
-        cleaned = [norm_space(str(item)) for item in plan if norm_space(str(item))]
-        if cleaned:
-            info["section_plan"] = cleaned
-    return info
-
-
-def check_genre(essay_id: str, pack: dict[str, Any], headings: list[str]) -> dict[str, str] | None:
-    """Return a blocker when section headings contradict the brief genre."""
-    info = genre_for(essay_id, pack)
-    genre = info.get("genre")
-    if not genre:
-        return None
-    clean = [norm_space(h) for h in headings if norm_space(h)]
-    plan = info.get("section_plan")
-    if plan:
-        if clean != plan:
-            return {
-                "code": "genre",
-                "reason": (
-                    "Section headings do not match the brief section plan on this pack. "
-                    "Use the headings gathered from the brief; the tool does not rename sections."
-                ),
-            }
-        return None
-    if genre == "report":
-        lowered = {h.casefold() for h in clean}
-        if len(clean) == 2 and lowered <= _ESSAY_ONLY_HEADINGS:
-            return {
-                "code": "genre",
-                "reason": (
-                    f"{essay_id} is an individual report on the module brief. "
-                    "Introduction and Conclusion alone are essay-shaped headings. "
-                    "Add headed report sections from the brief (for example supply chain context, "
-                    "analysis, and findings), or put the brief section plan on the pack."
-                ),
-            }
-    return None
-
-
-def word_rules_for(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
-    """Word-count rules: document and record rules win over pack and studied defaults.
-
-    When documents state a word band and the requirements record has no boolean
-    ``exclude_in_text_citations`` flag, an explicit boolean
-    ``exclude_in_text_citations`` on pack ``word_rules`` applies while keeping
-    the document band. When neither document states a band, studied defaults
-    and pack ``word_rules`` apply while still respecting any boolean flag on
-    the requirements record.
-    """
-    from essay_writer.assignment_gate import assignment_requirements, study_defaults_allowed
-    from essay_writer.specialists.writer import document_word_band
-
-    req_exclude = assignment_requirements(essay_id).get("exclude_in_text_citations")
-    stated = document_word_band(essay_id)
-    override = pack.get("word_rules")
-    if stated:
-        rules = dict(stated)
-        if isinstance(req_exclude, bool):
-            rules["exclude_in_text_citations"] = req_exclude
-        elif (
-            "exclude_in_text_citations" not in rules
-            and isinstance(override, dict)
-            and isinstance(override.get("exclude_in_text_citations"), bool)
-        ):
-            rules["exclude_in_text_citations"] = override["exclude_in_text_citations"]
-        return rules
-    module = module_code(essay_id)
-    base: dict[str, Any] = {}
-    if study_defaults_allowed(essay_id) and (
-        module in MODULE_EXAMPLES or module in BRIEF_WORD_RULES
-    ):
-        base.update(BRIEF_WORD_RULES.get(module, {}))
-    if isinstance(override, dict):
-        clean_override = {
-            key: value
-            for key, value in override.items()
-            if key != "exclude_in_text_citations" or isinstance(value, bool)
-        }
-        base.update(clean_override)
-    if isinstance(req_exclude, bool):
-        base["exclude_in_text_citations"] = req_exclude
-    return base
-
-
 YEAR = r"\d{4}[a-z]?"
 PAREN = re.compile(r"\(([^)]*\d{4}[^)]*)\)")
 WORD = re.compile(r"[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*")
@@ -470,7 +221,7 @@ def _word_before(text: str, index: int) -> str:
     return text[start:index]
 
 
-def _abbreviation_before(text: str, index: int) -> bool:
+def abbreviation_before(text: str, index: int) -> bool:
     """True when the full stop at index closes an abbreviation or an initial."""
     token = _word_before(text, index)
     if not token:
@@ -519,7 +270,7 @@ def _split_sentences(text: str, *, track_quotes: bool) -> list[str]:
         elif (
             closing is None and char in ".!?" and (index + 1 >= length or text[index + 1].isspace())
         ):
-            if not (char == "." and _abbreviation_before(text, index)):
+            if not (char == "." and abbreviation_before(text, index)):
                 chunk = text[start : index + 1].strip()
                 if chunk:
                     found.append(chunk)
@@ -791,22 +542,6 @@ def count_words(text: str, *, exclude_citations: bool) -> int:
 
         text = mask_markers(text)
     return len(WORD.findall(text))
-
-
-def reference_parts(source: dict[str, Any]) -> list[tuple[str, bool]]:
-    """Harvard Referencing pieces for the first Word file and later saves.
-
-    A missing locator stays blank. A surname stub is completed before this
-    runs, from the gathered source, so the list is not a family name alone.
-    """
-    from essay_writer.cite_open import apply_opened_citation
-    from essay_writer.reference_line import reference_parts
-
-    return reference_parts(apply_opened_citation(source))
-
-
-def reference_line(source: dict[str, Any]) -> str:
-    return "".join(text for text, _italic in reference_parts(source)).strip()
 
 
 def figure_source_line(source: dict[str, Any]) -> str | None:

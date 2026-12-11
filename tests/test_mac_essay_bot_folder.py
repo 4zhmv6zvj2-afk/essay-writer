@@ -14,8 +14,7 @@ from essay_writer.first_run import (
 )
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.setup import SETUP_PROMPT
-from essay_writer.stage_command import stage_launch
-from essay_writer.stage_start import stage_host_launch
+from essay_writer.stage_launch import stage_launch
 
 FIRST_RUN_MAC_SPEECH = prompt_text("install/operator.md", "first_run_mac")
 
@@ -30,7 +29,7 @@ def _bot_and_mac(tmp_path, monkeypatch):
     mac.mkdir(parents=True)
     cloud = tmp_path / "workspace"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.first_run_mac._on_mac", lambda: False)
+    monkeypatch.setattr("essay_writer.host_env.on_mac", lambda: False)
     monkeypatch.setattr("essay_writer.first_run_mac._process_home", lambda: linux)
     monkeypatch.setattr("essay_writer.first_run_mac._one_mounted_mac_home", lambda: None)
     monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
@@ -136,10 +135,9 @@ def test_ac4_prompts_still_say_the_four_way_card():
         assert MAC_FOUR_WAY_CARD in text
     assert "choose_mac_handoff" in FIRST_RUN_MAC_SPEECH
     assert FIRST_RUN_MAC_SPEECH in SETUP_PROMPT
-    for fn in (stage_launch, stage_host_launch):
-        source = inspect.getsource(fn)
-        assert "choose_mac_handoff" not in source
-        assert "remember_mac" not in source
+    source = inspect.getsource(stage_launch)
+    assert "choose_mac_handoff" not in source
+    assert "remember_mac" not in source
 
 
 def _prompt_copies(name: str) -> tuple[str, str]:

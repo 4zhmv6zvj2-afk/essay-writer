@@ -10,13 +10,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import sys
 from pathlib import Path
 from typing import Any
 
+from essay_writer import host_env
 from essay_writer import paths as essay_paths
 from essay_writer.durable import replace_bytes, replace_text
-from essay_writer.first_run_common import _internal_volume
+from essay_writer.host_env import RESIDUALS, internal_volume, under
 from essay_writer.known_paths import RepoSaveRefused, refuse_repo_write
 from essay_writer.paths import SETUP_DIRNAME, kb1_root, work_dir, workspace_root
 from essay_writer.prompt_loader import text
@@ -50,21 +50,9 @@ UPGRADE_REREAD_SPEECH = text("install/operator.md", "upgrade_reread")
 UPGRADE_REREAD_MARKER = ".essay-writer-upgrade-reread.json"
 
 
-def _on_mac() -> bool:
-    return sys.platform == "darwin"
-
-
 def _process_home() -> Path:
     """Home of this process. On Grok Bot that is the Linux computer, not the Mac."""
     return Path.home()
-
-
-def _under_dir(path: Path, root: Path) -> bool:
-    try:
-        path.resolve().relative_to(root.resolve())
-    except (OSError, ValueError):
-        return False
-    return True
 
 
 def _one_mounted_mac_home() -> Path | None:
@@ -96,7 +84,7 @@ def friend_mac_home(*, discover_mounted: bool = True) -> Path | None:
     This function does not create the home. Tests that must assert an unmounted
     Mac pass ``discover_mounted=False`` or replace ``_one_mounted_mac_home``.
     """
-    if _on_mac():
+    if host_env.on_mac():
         home = _process_home()
         return home if home.is_dir() else None
     override = os.environ.get("ESSAY_WRITER_MAC_HOME")
@@ -174,7 +162,7 @@ def _folder_on_friend_mac(path: Path | str) -> tuple[Path | None, str | None]:
     raw = str(path).strip()
     if raw.casefold() == "open":
         return Path(raw), None
-    if _on_mac():
+    if host_env.on_mac():
         if raw.startswith("~") or Path(raw).is_absolute():
             return Path(raw).expanduser(), None
         home = friend_mac_home()
@@ -194,22 +182,22 @@ def _folder_on_friend_mac(path: Path | str) -> tuple[Path | None, str | None]:
         return home / folder, None
     process = _process_home()
     cloud = essay_paths.CLOUD_WORKSPACE
-    if _under_dir(folder, process):
+    if under(folder, process):
         if home is None:
             return None, "mac-not-mounted"
         tail = folder.resolve().relative_to(process.resolve())
         return home / tail, None
-    if _under_dir(folder, cloud):
+    if under(folder, cloud):
         return None, "mac-not-mounted"
     return folder, None
 
 
 def _mac_handoff_store_path() -> Path | None:
-    from essay_writer.setup import _secrets_path
+    from essay_writer.setup import secrets_path
 
     record = essay_paths.saved_setup_path()
     if record is not None:
-        return _secrets_path(record)
+        return secrets_path(record)
     if essay_paths.CLOUD_WORKSPACE.is_dir():
         return essay_paths.CLOUD_WORKSPACE / SETUP_DIRNAME / "setup.secrets.json"
     return None
@@ -311,7 +299,7 @@ def remember_mac_handoff_dir(path: Path | str) -> dict[str, Any]:
     if blocked:
         return {"ok": False, "reason": blocked, "remembered": False, "created": False}
     folder = located if located is not None else Path(path).expanduser()
-    if _internal_volume(folder):
+    if internal_volume(folder):
         return {"ok": False, "reason": "That folder is not a copy path on this computer."}
     if folder.name.casefold() == "open":
         return {
@@ -340,11 +328,11 @@ def remember_mac_handoff_dir(path: Path | str) -> dict[str, Any]:
                     if isinstance(key, str) and isinstance(value, str) and value.strip()
                 }
         existing[MAC_HANDOFF_SECRET] = resolved
-        from essay_writer.setup import _write_secret_text
+        from essay_writer.setup import write_secret_text
 
         try:
             store.parent.mkdir(parents=True, exist_ok=True)
-            _write_secret_text(store, json.dumps(existing, indent=2) + "\n")
+            write_secret_text(store, json.dumps(existing, indent=2) + "\n")
         except OSError as exc:
             return {"ok": False, "reason": str(exc), "path": resolved}
     return {"ok": True, "path": resolved}
@@ -424,7 +412,7 @@ def ensure_sequence_mac_folder(essay_id: str) -> dict[str, Any]:
             "reason": "mac-not-mounted",
         }
     for target in (module_dir, shared_dir, folder):
-        if _internal_volume(target):
+        if internal_volume(target):
             return {
                 "ok": False,
                 "created": False,
@@ -458,8 +446,6 @@ def ensure_sequence_mac_folder(essay_id: str) -> dict[str, Any]:
 def _mac_copy_folder(source: Path, mac_dir: Path | None) -> Path | None:
     if mac_dir is not None:
         return Path(mac_dir).expanduser()
-    from essay_writer.stage_command import essay_id_from_deliverable_path
-
     essay_id = essay_id_from_deliverable_path(source)
     if essay_id:
         seq_folder = sequence_mac_deliverables_dir(essay_id)
@@ -476,8 +462,6 @@ def mac_deliverables_record(essay_id: str) -> Path:
 
 def remember_mac_deliverable(source: Path, target: Path) -> None:
     """Store one copied Word or zip path on the sequence it came from."""
-    from essay_writer.stage_command import essay_id_from_deliverable_path
-
     essay_id = essay_id_from_deliverable_path(source)
     if not essay_id or target.suffix.lower() not in DELIVERABLE_SUFFIXES:
         return
@@ -491,7 +475,7 @@ def remember_mac_deliverable(source: Path, target: Path) -> None:
         resolved = expanded.resolve()
     except OSError:
         return
-    if _internal_volume(resolved):
+    if internal_volume(resolved):
         return
     for root in (workspace_root(), kb1_root()):
         try:
@@ -611,7 +595,7 @@ def copy_deliverable_to_mac(source: Path, *, mac_dir: Path | None = None) -> dic
             "residual": MAC_RESIDUAL,
             "next": say(MAC_NOT_MOUNTED_CHAT),
         }
-    if _internal_volume(folder):
+    if internal_volume(folder):
         return {
             "ok": False,
             "copied": False,
@@ -657,12 +641,101 @@ def copy_deliverable_to_mac(source: Path, *, mac_dir: Path | None = None) -> dic
 
 def _app_generated_deliverable(path: Path) -> bool:
     """True when the product wrote this path for a sequence."""
-    from essay_writer.stage_command import essay_id_from_deliverable_path
-
     try:
         return essay_id_from_deliverable_path(path) is not None
     except (OSError, ValueError):
         return False
+
+
+def _mac_missing(result: dict[str, Any]) -> bool:
+    if result.get("reason") == "mac-not-mounted":
+        return True
+    files = result.get("files")
+    if isinstance(files, list):
+        return any(isinstance(item, dict) and _mac_missing(item) for item in files)
+    return False
+
+
+_STAGE_DELIVERABLES = KNOWN_MAC_DELIVERABLE_NAMES
+
+
+def essay_id_from_deliverable_path(source: Path) -> str | None:
+    """Sequence id when source sits under Essay-writer/<module>/versions/<n>."""
+    try:
+        parts = source.expanduser().resolve().parts
+    except OSError:
+        parts = source.expanduser().parts
+    for index, part in enumerate(parts):
+        if part != "versions" or index < 1 or index + 1 >= len(parts):
+            continue
+        number = parts[index + 1]
+        if number.isdigit() and int(number) >= 1:
+            return f"{parts[index - 1]}-{int(number)}"
+    return None
+
+
+def write_stage_deliverables(essay_id: str) -> list[str]:
+    """Write the annotated bibliography and critical review files from sources already stored."""
+    from essay_writer.essay_draft import deliver_saved_sources
+
+    if not deliver_saved_sources(essay_id):
+        return []
+    return list(_STAGE_DELIVERABLES)
+
+
+def _stage_files(essay_id: str) -> list[Path]:
+    """The four stage files already in output/. A missing name stays missing."""
+    folder = work_dir(essay_id) / "output"
+    return [folder / name for name in _STAGE_DELIVERABLES if (folder / name).is_file()]
+
+
+def _copy_many(paths: list[Path], *, mac_dir: Path | None) -> dict[str, Any]:
+    copies = [dict(copy_deliverable_to_mac(path, mac_dir=mac_dir)) for path in paths]
+    return {
+        "ok": all(item.get("ok", False) for item in copies) if copies else True,
+        "copied": any(item.get("copied") for item in copies),
+        "files": copies,
+        "source": str(paths[0].parent) if paths else "",
+    }
+
+
+def build_deliverable_handoff(source: Path, *, mac_dir: Path | None = None) -> dict[str, Any]:
+    """Copy existing annotated bibliography and critical review files for a sequence. Otherwise copy one docx or zip."""
+    essay_id = essay_id_from_deliverable_path(source)
+    if essay_id:
+        staged = _stage_files(essay_id)
+        result = _copy_many(staged, mac_dir=mac_dir)
+        result["handoff"] = "stage-deliverables"
+        result["essay_id"] = essay_id
+        result["deliverables"] = [path.name for path in staged]
+        from essay_writer.build_status import saved_pack_status
+
+        result["status"] = saved_pack_status(essay_id)
+        ids: list[str] = []
+        notes: list[str] = []
+        if _mac_missing(result):
+            ids.append("mac-handoff")
+            notes.append(RESIDUALS["mac-handoff"])
+        result["residual_ids"] = ids
+        extra = " ".join(notes)
+        prior = result.get("residual")
+        result["residual"] = (
+            f"{prior} {extra}".strip() if isinstance(prior, str) and prior else extra
+        )
+        return result
+
+    result = dict(copy_deliverable_to_mac(source, mac_dir=mac_dir))
+    result["handoff"] = "copy_deliverable_to_mac"
+    ids = ["deliverable-packing"]
+    notes = [RESIDUALS["deliverable-packing"]]
+    if _mac_missing(result):
+        ids.append("mac-handoff")
+        notes.append(RESIDUALS["mac-handoff"])
+    result["residual_ids"] = ids
+    extra = " ".join(notes)
+    prior = result.get("residual")
+    result["residual"] = f"{prior} {extra}".strip() if isinstance(prior, str) and prior else extra
+    return result
 
 
 def _clear_delivered(path: Path, *, generated: bool) -> dict[str, Any]:

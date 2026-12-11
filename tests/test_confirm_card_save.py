@@ -29,11 +29,9 @@ from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.stage7 import _QUESTIONS
-from essay_writer.stage_command import report_phase as build_report_phase
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_tool_description
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import report_phase, stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.writing_basics import STAGE_ORDER
 
@@ -253,9 +251,7 @@ def test_press_with_card_saves_in_one_call(workspace, monkeypatch):
 
     assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
-    assert (
-        stage_host_launch("critical-review")["status"] == stage_launch("critical-review")["status"]
-    )
+    assert stage_launch("critical-review")["status"] == launch_status("critical-review")
 
 
 def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
@@ -264,7 +260,7 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
     def _unavailable(command):
         return {"started": False, "reason": "", "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _unavailable)
+    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _unavailable)
     reset_status()
     assert MID_BUILD_STATUS_ID == "mid-build-status"
     assert HEARTBEAT_SECONDS == 300
@@ -311,15 +307,13 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
 
     for stage in ("annotated-bibliography", "critical-review", "5"):
         assert launch_status(stage)
-        assert stage_host_launch(stage)["status"] == launch_status(stage)
         assert stage_launch(stage)["status"] == launch_status(stage)
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
-    build_launch = stage_host_launch("critical-review")
+    build_launch = stage_launch("critical-review")
     assert build_launch["command"][0] == "grok"
     assert build_launch["status"] == launch_status("critical-review")
     for stage in ("1", "2", "3", "6", "7"):
         assert launch_status(stage) == []
-        assert "status" not in stage_host_launch(stage)
         assert "status" not in stage_launch(stage)
 
     clock = {"t": 0.0}
@@ -381,10 +375,9 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
     assert due_lines("other-seq") == ["I am still working on the edit."]
 
     reset_status()
-    cursor_tip = report_phase(seq, "list_notes")
-    reset_status()
-    build_tip = build_report_phase(seq, "list_notes")
-    assert cursor_tip == build_tip
+    from essay_writer.build_status import signal_phase
+
+    cursor_tip = signal_phase(seq, "list_notes")
     assert "source list and notes" in " ".join(cursor_tip)
     assert "Distinction" not in basis_for(seq)
     reset_status()

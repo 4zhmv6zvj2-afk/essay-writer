@@ -11,7 +11,7 @@ Grok Build delegate to assignment_gate.assignment_requirements.
 
 from helpers import open_sequence
 
-from essay_writer.assignment_gate import read_assignment
+from essay_writer.assignment_gate import assignment_requirements, read_assignment
 from essay_writer.brief_contract import (
     missing_title_fields,
     pack_with_registration,
@@ -23,8 +23,6 @@ from essay_writer.diary import (
     title_page_spec,
 )
 from essay_writer.paths import essay_dir
-from essay_writer.stage_command import assignment_requirements as build_requirements
-from essay_writer.stage_start import assignment_requirements as cursor_requirements
 from essay_writer.word import cover_lines
 
 MODULE = "RPT5001AA"
@@ -150,5 +148,4 @@ def test_build_and_cursor_share_scrubbed_assignment_requirements(workspace):
     seq = open_sequence(MODULE)
     shared = read_assignment(seq)
     assert shared["title_page"]["labels"] == ["Student address"]
-    assert build_requirements(seq)["title_page"] == shared["title_page"]
-    assert cursor_requirements(seq)["title_page"] == shared["title_page"]
+    assert shared["title_page"] == assignment_requirements(seq)["title_page"]

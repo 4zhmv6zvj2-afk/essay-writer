@@ -26,9 +26,17 @@ from essay_writer.essay_draft import ship_4b
 from essay_writer.harvard_ref_check import compliance_misses
 from essay_writer.late_chain import write_stage10
 from essay_writer.min_sources import rate_for_words
-from essay_writer.papers_to_download import PLAN_STEP, QUESTION_STEP, choose_downloads, missing_step
+from essay_writer.papers_to_download import (
+    PLAN_STEP,
+    QUESTION_STEP,
+    choose_downloads,
+    cited_source_ids,
+    essay_cite_bounds,
+    missing_step,
+    work_is_relevant,
+)
 from essay_writer.paths import essay_dir, work_dir
-from essay_writer.review import essay_review
+from essay_writer.review import REVIEW_PROMPT, essay_review, opened_word_gate
 from essay_writer.saved_sources import (
     list_written,
     load_citation_list,
@@ -36,16 +44,11 @@ from essay_writer.saved_sources import (
     reference_entries_for_token,
     short_in_text,
 )
-from essay_writer.sources_cited import cited_source_ids, essay_cite_bounds, work_is_relevant
-from essay_writer.specialists.reviewer import REVIEW_PROMPT
-from essay_writer.stage_command import opened_word_gate as build_opened_word_gate
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_notes import render_tracking
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import opened_word_gate as cursor_opened_word_gate
-from essay_writer.stage_start import stage_host_launch
-from essay_writer.stage_state import _note_path, load_pointer
+from essay_writer.stage_state import load_pointer, note_path
 from essay_writer.state import load_state
 from essay_writer.textutil import count_words
 from essay_writer.word_references import reference_runs_for_stored, styled_reference_runs
@@ -91,7 +94,7 @@ def _brief(text: str = BRIEF) -> None:
 
 
 def _plan(seq: str) -> None:
-    path = _note_path(seq, "3")
+    path = note_path(seq, "3")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(render_tracking("3", status="final", look=PLAN, essay_id=seq), encoding="utf-8")
 
@@ -563,7 +566,7 @@ def test_the_shortlist_and_the_missing_plan_return_stay_as_they_are(workspace):
     assert no_plan["ready"] is False
     assert no_plan["shortlist"] == []
     assert no_plan["return_to"] == "plan"
-    note = _note_path(asked, "3")
+    note = note_path(asked, "3")
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text(
         render_tracking("3", status="final", look=QUESTION, essay_id=asked),
@@ -752,7 +755,7 @@ def test_each_review_gate_allows_a_second_review(workspace):
     saved_pointer = work_dir(stage6) / "tracking" / "stage.json"
     saved_pointer.parent.mkdir(parents=True, exist_ok=True)
     saved_pointer.write_text(__import__("json").dumps(pointer, indent=2) + "\n", encoding="utf-8")
-    saved_note = _note_path(stage6, "5")
+    saved_note = note_path(stage6, "5")
     saved_note.parent.mkdir(parents=True, exist_ok=True)
     saved_note.write_text(
         render_tracking("5", status="final", look=LOOK, essay_id=stage6),
@@ -773,7 +776,7 @@ def test_each_review_gate_allows_a_second_review(workspace):
     path = work_dir(intact) / "tracking" / "stage.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(__import__("json").dumps(pointer, indent=2) + "\n", encoding="utf-8")
-    note = _note_path(intact, "5")
+    note = note_path(intact, "5")
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text(
         render_tracking("5", status="final", look="Short.", essay_id=intact),
@@ -818,14 +821,9 @@ def test_each_review_gate_allows_a_second_review(workspace):
 def test_public_wording_covers_cursor_and_build(workspace):
     """AC-public-1: Public wording. Grok Bot and Grok Build share the review gates and the last step."""
     for stage in ("6", "9", "10", "eqr"):
-        assert (
-            stage_host_launch(stage)["settings"]["rules"]
-            == stage_launch(stage)["settings"]["rules"]
-        )
-        assert stage_host_launch(stage)["settings"] == stage_settings(stage)
-    assert build_opened_word_gate is not cursor_opened_word_gate
+        assert stage_launch(stage)["settings"] == stage_settings(stage)
     shared = open_sequence(MODULE)
-    assert build_opened_word_gate(shared, LOOK) == cursor_opened_word_gate(shared, LOOK)
+    assert opened_word_gate(shared, LOOK) is None
     assert "A first refusal does not end the job" in REVIEW_PROMPT
     assert "invent-forbid" not in (REVIEW_PROMPT).casefold()
     assert _leaked(REVIEW_PROMPT) == []

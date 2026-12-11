@@ -199,7 +199,7 @@ def _persist_updates(
             os.chmod(secret_path.parent, 0o700)
 
     secret_text = json.dumps(merged, indent=2) + "\n"
-    setup._write_secret_text(secret_path, secret_text)
+    setup.write_secret_text(secret_path, secret_text)
 
     present = _secrets_present(merged)
     record_data = _sync_record_booleans(record_path, present)
@@ -214,7 +214,7 @@ def _persist_updates(
     beside_secret = app_parent / "setup.secrets.json"
     if _paths_differ(beside_secret, secret_path):
         beside_secret.parent.mkdir(parents=True, exist_ok=True)
-        setup._write_secret_text(beside_secret, secret_text)
+        setup.write_secret_text(beside_secret, secret_text)
 
     beside_record = app_parent / "setup.json"
     if _paths_differ(beside_record, record_path):
@@ -253,8 +253,8 @@ def set_keys_via_mac_dialog(
         }
 
     record_path = _resolve_record_path()
-    secret_path = setup._secrets_path(record_path)
-    existing_secrets = setup._read_secret_dict(secret_path)
+    secret_path = setup.secrets_path(record_path)
+    existing_secrets = setup.read_secret_dict(secret_path)
     exec_runner = runner if runner is not None else subprocess.run
 
     if only is None:

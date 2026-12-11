@@ -20,8 +20,7 @@ from essay_writer.build_status import (
     start_sentence,
 )
 from essay_writer.shells import front_office_call
-from essay_writer.stage_command import stage_launch
-from essay_writer.stage_start import stage_host_launch
+from essay_writer.stage_launch import stage_launch
 
 QUESTION = "How should Inditex manage its supply chain?"
 LOOK = (
@@ -117,13 +116,10 @@ def test_jargon_in_the_subject_stays_off_the_sentence():
 
 def test_host_and_build_share_the_same_sentences(workspace):
     launch = stage_launch("annotated-bibliography")
-    hosted = stage_host_launch("annotated-bibliography")
     assert launch["command"][0] == "grok"
     assert "--rules" in launch["command"]
-    assert hosted["command"] == launch["command"]
     assert launch["status"] == launch_status("annotated-bibliography")
-    assert hosted["status"] == launch["status"]
-    assert "status" not in stage_host_launch("6")
+    assert "status" not in stage_launch("6")
     assert launch_status("annotated-bibliography") == [
         start_sentence("gathering", "your assignment")
     ]
@@ -191,7 +187,7 @@ def test_front_office_posts_start_milestone_and_five_minute_line(workspace, monk
     def _started(command):
         return {"started": True, "reason": "", "pid": 5, "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
+    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _started)
     clock = {"t": 0.0}
     _clock(monkeypatch, clock)
     write_upload(workspace)
@@ -269,7 +265,7 @@ def test_stage5_draft_that_stores_says_the_first_draft_is_ready(workspace, monke
     def _unavailable(command):
         return {"started": False, "reason": "", "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _unavailable)
+    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _unavailable)
     write_upload(workspace)
     seq = open_sequence()
     brief = workspace / "Essay-writer" / ESSAY / "brief.md"

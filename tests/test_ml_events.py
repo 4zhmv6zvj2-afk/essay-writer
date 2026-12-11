@@ -266,10 +266,10 @@ def test_stage10_paths_name_the_file_not_its_bytes(workspace, monkeypatch):
 def test_cursor_and_build_share_one_stream(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     sequence = open_sequence()
-    from essay_writer.stage_start import start_stage_mid
+    from essay_writer.stage_launch import start_stage_mid
 
     monkeypatch.setattr(
-        "essay_writer.stage_command.spawn_grok",
+        "essay_writer.stage_launch.spawn_grok",
         lambda command: {
             "started": True,
             "reason": "",
@@ -295,7 +295,7 @@ def test_cursor_and_build_share_one_stream(workspace, monkeypatch):
 
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: "grok_build")
     monkeypatch.setattr(
-        "essay_writer.stage_command.spawn_grok",
+        "essay_writer.stage_launch.spawn_grok",
         lambda command: {
             "started": True,
             "reason": "",
@@ -308,12 +308,9 @@ def test_cursor_and_build_share_one_stream(workspace, monkeypatch):
     assert built["shell"] == "grok"
     rows = _events(workspace, sequence)
     assert any(row.get("shell") == "Build" and row.get("shell_event") == "start" for row in rows)
-    build_src = (REPO / "src" / "essay_writer" / "stage_command.py").read_text(encoding="utf-8")
-    cursor_src = (REPO / "src" / "essay_writer" / "stage_start.py").read_text(encoding="utf-8")
-    assert "ml-events.jsonl" not in build_src
-    assert "ml-events.jsonl" not in cursor_src
-    assert "ml_events" not in build_src
-    assert "ml_events" not in cursor_src
+    launch_src = (REPO / "src" / "essay_writer" / "stage_launch.py").read_text(encoding="utf-8")
+    assert "ml-events.jsonl" not in launch_src
+    assert "ml_events" not in launch_src
     assert front_office()["handlers"]["essay_debug_wipe"] is HANDLERS["essay_debug_wipe"]
     assert HANDLERS["essay_debug_wipe"] is essay_debug_wipe
 

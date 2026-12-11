@@ -18,8 +18,8 @@ from helpers import (
 from essay_writer.essay_draft import write_annotation_docx
 from essay_writer.paths import essay_dir, sequence_number
 from essay_writer.research import essay_research_summary
+from essay_writer.review import NORTH_STAR, write_findings_note
 from essay_writer.server import HANDLERS
-from essay_writer.specialists.reviewer import NORTH_STAR, write_findings_note
 from essay_writer.specialists.writer import body_is_justified
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import TOOL, essay_pack_render_word
@@ -156,9 +156,7 @@ def test_house_left_align_and_brief_mark_scheme_win(workspace):
 
 
 def test_ac3_build_covered_shared_word_render_path():
-    from essay_writer.specialists.writer import essay_pack_render_word as writer_export
     from essay_writer.word import essay_pack_render_word as word_impl
 
-    assert HANDLERS["essay_draft_render_word"] is writer_export
-    assert writer_export is word_impl
+    assert HANDLERS["essay_draft_render_word"] is word_impl
     assert TOOL == "essay_draft_render_word"

@@ -11,9 +11,8 @@ from pathlib import Path
 
 from essay_writer.prompt_content import CRAFT_SECTIONS
 from essay_writer.prompt_loader import sections as prompt_sections
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.writing_basics import basics_lines
 
 REPO = Path(__file__).resolve().parents[1]
@@ -50,7 +49,6 @@ def test_writing_stages_carry_analytical_synthesis_for_every_genre():
         assert rule not in stage_settings(stage)["rules"]
         assert rule not in stage_settings(stage)["prompt_overlay"]
         assert rule not in stage_launch(stage)["settings"]["rules"]
-        assert rule not in stage_host_launch(stage)["settings"]["rules"]
 
 
 def test_craft_source_helper_mirror_and_both_launchers_share_the_rule():
@@ -66,10 +64,7 @@ def test_craft_source_helper_mirror_and_both_launchers_share_the_rule():
             assert line in helpers
         shared = stage_settings(stage)
         launch = stage_launch(stage)
-        host = stage_host_launch(stage)
         assert launch["settings"]["rules"] == shared["rules"]
-        assert host["settings"]["rules"] == shared["rules"]
-        assert rule in host["settings"]["rules"]
         assert rule in launch["command"][launch["command"].index("--rules") + 1]
 
 

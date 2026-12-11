@@ -11,8 +11,12 @@ from essay_writer.not_in_sources import read_gathered_text
 from essay_writer.reference_line import reference_line as raw_reference_line
 from essay_writer.research import essay_research_summary
 from essay_writer.stage_llm import stage_settings
-from essay_writer.textutil import reference_line
 from essay_writer.word import write_docx
+
+
+def reference_line(source: dict) -> str:
+    return raw_reference_line(source, apply_opened=True)
+
 
 REPO = Path(__file__).resolve().parents[1]
 QUOTE = "The Strait handles a large share of flows."

@@ -31,6 +31,7 @@ from essay_writer.assignment_gate import (
     assignment_requirements,
     study_defaults_allowed,
 )
+from essay_writer.brief_checks import BRIEF_GENRE, brief_file_genre
 from essay_writer.paths import module_code
 from essay_writer.prompt_content import (
     CRAFT_BY_STAGE,
@@ -52,7 +53,6 @@ from essay_writer.prompt_content import (
 from essay_writer.prompt_loader import render_tokens, text
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK
 from essay_writer.student_turns import stage6_student_rule, stage7_student_rule
-from essay_writer.textutil import BRIEF_GENRE, brief_file_genre
 from essay_writer.writing_basics import (
     CHECKLISTS,
     STAGE_ORDER,
@@ -63,6 +63,20 @@ from essay_writer.writing_basics import (
 
 HOUSE_MODEL = "grok-4.7"
 CONTEXT_WINDOW = 256_000
+
+# Stage 5 stores on the draft and starts stage 6. Stages 8, 9, and 10 keep
+# their own cards. No other stage is stored without its own Confirm.
+AUTO_START = {"5": "6"}
+
+
+def advances_without_confirm(stage: str) -> str | None:
+    """The next stage when this one stores on the draft. None keeps the card."""
+    return AUTO_START.get(stage)
+
+
+def stage_uses_confirm_card(stage: str) -> bool:
+    return stage not in AUTO_START
+
 
 # Independent review is the reviewer seat, not a second checklist step.
 STAGE_KEYS: tuple[str, ...] = STAGE_ORDER + ("eqr",)
@@ -298,7 +312,7 @@ def _assemble_stage_overlay(
 def prompt_overlay(stage: str, genre: str | None = None) -> str:
     """The stage prompt. The checklist walk sits above the four-heading handoff."""
     if stage == "eqr":
-        from essay_writer.specialists.reviewer import REVIEW_PROMPT
+        from essay_writer.review import REVIEW_PROMPT
 
         return REVIEW_PROMPT
     if isinstance(genre, str) and genre not in {"essay", "report", "diary"}:

@@ -15,20 +15,18 @@ from essay_writer.brief_contract import (
     register_mapping,
     unregister_mapping,
 )
-from essay_writer.build_status import MID_BUILD_STATUS, basis_for, reset_status
+from essay_writer.build_status import MID_BUILD_STATUS, basis_for, reset_status, signal_phase
 from essay_writer.diary import title_page_spec
 from essay_writer.paths import essay_dir
 from essay_writer.projects import essay_sequence_new
-from essay_writer.review import eqr_verdict
-from essay_writer.specialists.grok_bot import basics_pass_lines, standard_opening
-from essay_writer.specialists.reviewer import (
+from essay_writer.review import (
     CLAIM_CHECKS,
     NORTH_STAR,
     build_findings,
+    eqr_verdict,
     findings_note_clears,
 )
-from essay_writer.stage_command import report_phase as build_report_phase
-from essay_writer.stage_start import report_phase
+from essay_writer.specialists.grok_bot import basics_pass_lines, standard_opening
 from essay_writer.state import load_state, save_state
 from essay_writer.word import essay_pack_render_word
 
@@ -222,10 +220,7 @@ def test_ac4_diary_mid_tip_says_how_to_score_high(workspace):
     assert "Never invent a band." in MID_BUILD_STATUS
 
     reset_status()
-    cursor_tip = report_phase(seq, "check")
-    reset_status()
-    build_tip = build_report_phase(seq, "check")
-    assert cursor_tip == build_tip
+    cursor_tip = signal_phase(seq, "check")
     spoken = " ".join(cursor_tip)
     assert "How to score high" in spoken
     assert "70+" in spoken

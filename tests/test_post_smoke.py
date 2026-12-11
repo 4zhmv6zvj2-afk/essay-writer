@@ -39,7 +39,7 @@ from essay_writer.setup import (
     persisted_shell,
     setup_prompt,
 )
-from essay_writer.stage_start import stage_host_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.tools import DOORS
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
@@ -225,7 +225,7 @@ def test_mid_office_shell_is_persisted_and_not_an_env_flag(tmp_path, monkeypatch
     monkeypatch.setenv("ESSAY_WRITER_CURSOR", "0")
     assert persisted_shell() == "grok_build"
     assert mid_office() == "Grok Build"
-    assert stage_host_launch("annotated-bibliography")["command"][0] == "grok"
+    assert stage_launch("annotated-bibliography")["command"][0] == "grok"
     writer = house_instructions()
     reviewer = house_instructions(REVIEW_INSTRUCTIONS)
     assert record.read_text(encoding="utf-8") == cursor_text
@@ -247,7 +247,7 @@ def test_mid_office_shell_is_persisted_and_not_an_env_flag(tmp_path, monkeypatch
         record.write_text(raw_text, encoding="utf-8")
         assert persisted_shell() == "grok_build"
         assert mid_office() == "Grok Build"
-        assert stage_host_launch("annotated-bibliography")["command"][0] == "grok"
+        assert stage_launch("annotated-bibliography")["command"][0] == "grok"
         assert record.read_text(encoding="utf-8") == raw_text
 
     grok_writer = house_instructions()

@@ -25,7 +25,6 @@ from helpers import (
 )
 
 import essay_writer.shells as shells
-from essay_writer.late_chain import FIRST_DRAFT_READY
 from essay_writer.not_in_sources import gather_source
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research import essay_research_summary
@@ -34,12 +33,11 @@ from essay_writer.search import (
     _save_lookup_abstracts,
     essay_dig,
 )
-from essay_writer.specialists import researcher
-from essay_writer.stage_command import stage_launch
-from essay_writer.stage_notes import _note_look
+from essay_writer.stage_launch import stage_launch
+from essay_writer.stage_notes import note_look
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.textutil import word_band_from_brief_text
+from essay_writer.word_log import FIRST_DRAFT_READY
 
 REPO = Path(__file__).resolve().parents[1]
 FIXTURE = REPO / "tests" / "fixtures" / "lookup-abstract-paywall-v1.json"
@@ -379,7 +377,7 @@ def test_a_later_first_draft_uses_the_kept_name_and_year(workspace, monkeypatch)
     assert refused_opener["counted"] == 11
     assert "not the finished first draft" in refused_opener["reason"]
     assert FIRST_DRAFT_READY not in str(refused_opener.get("next") or "")
-    assert _note_look(seq, "5") in (None, "")
+    assert note_look(seq, "5") in (None, "")
     assert f"({KEPT_AUTHOR}, {KEPT_YEAR})" not in str(refused_opener)
 
     from essay_writer.saved_sources import load_citation_list
@@ -404,7 +402,7 @@ def test_a_later_first_draft_uses_the_kept_name_and_year(workspace, monkeypatch)
     draft = essay_stage(seq, "5", "preview", student_draft)
     assert draft["ok"] is True, draft
     assert draft["stored"] is True, draft
-    note = _note_look(seq, "5") or ""
+    note = note_look(seq, "5") or ""
     assert note == student_draft
     counted = exact_draft_word_count(seq, note)
     assert 60 <= counted <= 120, counted
@@ -437,7 +435,7 @@ def test_a_later_first_draft_uses_the_kept_name_and_year(workspace, monkeypatch)
     assert refused["counted"] < 60
     assert "not the finished first draft" in refused["reason"]
     assert FIRST_DRAFT_READY not in str(refused.get("next") or "")
-    assert _note_look(short, "5") in (None, "")
+    assert note_look(short, "5") in (None, "")
     write_proof(
         "abstract-short-draft-refused.txt",
         (
@@ -454,15 +452,12 @@ def test_both_shells_keep_lookup_details_or_leave_them_blank(workspace, monkeypa
     field stays blank.
     """
     assert _shared_office()["handlers"]["essay_search"] is essay_dig
-    assert researcher.essay_dig is essay_dig
-    assert stage_launch("5")["settings"]["rules"] == stage_host_launch("5")["settings"]["rules"]
-    office = Path(researcher.__file__).read_text(encoding="utf-8")
-    assert "There is not a second dig." in office
+    assert "rules" in stage_launch("5")["settings"]
     _install_lookup(monkeypatch)
     via_cursor = _confirm(
         open_sequence(), _shared_office()["handlers"]["essay_search"], monkeypatch
     )
-    via_build = _confirm(open_sequence(), researcher.essay_dig, monkeypatch)
+    via_build = _confirm(open_sequence(), essay_dig, monkeypatch)
     for saved in (via_cursor, via_build):
         rows = saved["abstract_files"]
         kept = _by_doi(rows)[KEPT_DOI]
@@ -482,12 +477,11 @@ def test_public_wording_on_the_added_save_text():
 
     The scan uses opaque ids. A match reports the id, not the hashed phrase.
     """
+    from essay_writer.saved_sources import abstract_lookup_fields, same_lookup_value
     from essay_writer.search import (
         _abstract_text,
         _printed_name_year,
         _save_lookup_abstracts,
-        abstract_lookup_fields,
-        same_lookup_value,
     )
 
     parts = [

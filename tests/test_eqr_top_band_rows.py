@@ -18,21 +18,20 @@ from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, pack, source, 
 
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research import essay_research_summary
-from essay_writer.review import PERSON_BLOCK, essay_review, writer_clears_left
-from essay_writer.specialists.grok_bot import front_office_stage9
-from essay_writer.specialists.reviewer import (
+from essay_writer.review import (
     HIGHEST_BAND,
+    PERSON_BLOCK,
     REVIEW_PROMPT,
     answers_assignment_question,
+    essay_review,
     mark_top_band_rows,
     read_top_band_rows,
     stage6_scope,
     submit_pass_unlocked,
+    writer_clears_left,
 )
-from essay_writer.stage_command import stage_launch
-from essay_writer.stage_command import top_band_mark as build_mark
-from essay_writer.stage_start import stage_host_launch
-from essay_writer.stage_start import top_band_mark as cursor_mark
+from essay_writer.specialists.grok_bot import front_office_stage9
+from essay_writer.stage_launch import stage_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
@@ -279,13 +278,13 @@ def test_stage9_pass_needs_the_top_band_and_citations_still_unlock(workspace, mo
         raise AssertionError("top band was marked again")
 
     real_mark = mark_top_band_rows
-    monkeypatch.setattr("essay_writer.specialists.reviewer.mark_top_band_rows", _boom)
+    monkeypatch.setattr("essay_writer.review.mark_top_band_rows", _boom)
     assert submit_pass_unlocked(seq)["reason"] == "stale"
     stop = front_office_stage9(seq)
     assert stop["stopped"] is True
     assert stop["remarked"] is False
     assert stop["reason"] == "stale"
-    monkeypatch.setattr("essay_writer.specialists.reviewer.mark_top_band_rows", real_mark)
+    monkeypatch.setattr("essay_writer.review.mark_top_band_rows", real_mark)
 
     _docx(path, [TOP + " [@S1]."])
     stored_again = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
@@ -306,7 +305,7 @@ def test_stage9_pass_needs_the_top_band_and_citations_still_unlock(workspace, mo
     state["eqr"]["9"]["submit_sha256"] = ""
     state["eqr"]["9"]["word_opened"] = False
     save_state(seq, state)
-    monkeypatch.setattr("essay_writer.specialists.reviewer.mark_top_band_rows", _boom)
+    monkeypatch.setattr("essay_writer.review.mark_top_band_rows", _boom)
     false_pass = submit_pass_unlocked(seq)
     assert false_pass["unlocked"] is False
     assert false_pass["reason"] == "false"
@@ -373,7 +372,7 @@ def test_writer_and_front_office_do_not_mark(workspace, monkeypatch):
     def _boom(*_args, **_kwargs):
         raise AssertionError("top band was marked again")
 
-    monkeypatch.setattr("essay_writer.specialists.reviewer.mark_top_band_rows", _boom)
+    monkeypatch.setattr("essay_writer.review.mark_top_band_rows", _boom)
     monkeypatch.setattr("essay_writer.review.essay_review", _boom)
     stop = front_office_stage9(seq)
     assert stop["remarked"] is False
@@ -385,14 +384,9 @@ def test_cursor_and_grok_build_share_the_top_band_mark(workspace):
     """AC5. One mark function, and the same review sentence."""
     seq = _ready(workspace)
     text = TOP
-    assert cursor_mark(seq, text) == build_mark(seq, text) == mark_top_band_rows(seq, text)
-    assert "mark_top_band_rows" in cursor_mark.__code__.co_names
-    assert "mark_top_band_rows" in build_mark.__code__.co_names
-    cursor = stage_host_launch("eqr")
+    assert "top_band" in mark_top_band_rows(seq, text)
     build = stage_launch("eqr")
-    assert cursor["settings"]["prompt_overlay"] == build["settings"]["prompt_overlay"]
-    assert cursor["settings"]["rules"] == build["settings"]["rules"]
-    assert ROW_SENTENCE in cursor["settings"]["rules"]
+    assert ROW_SENTENCE in build["settings"]["rules"]
     assert "mark_top_band_rows" in inspect.getsource(essay_review)
     review_source = inspect.getsource(essay_review)
     assert review_source.index('if verdict == "PASS" and stage == "9":') < review_source.index(

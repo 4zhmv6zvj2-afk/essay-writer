@@ -53,7 +53,7 @@ def test_house_cover_uses_brief_title_when_pack_is_body_only(workspace, monkeypa
         lambda _essay_id: _gate_record(),
     )
     monkeypatch.setattr(
-        "essay_writer.textutil.module_brief_text",
+        "essay_writer.brief_io.module_brief_text",
         lambda _essay_id: REPORT_BRIEF,
     )
     rows = cover_field_rows(SEQ, saved, report, essay=True)
@@ -72,7 +72,7 @@ def test_house_cover_keeps_sequence_id_and_counted_words_with_body_only_pack(
         lambda _essay_id: _gate_record(),
     )
     monkeypatch.setattr(
-        "essay_writer.textutil.module_brief_text",
+        "essay_writer.brief_io.module_brief_text",
         lambda _essay_id: REPORT_BRIEF,
     )
     rows = cover_field_rows(SEQ, saved, report, essay=True)

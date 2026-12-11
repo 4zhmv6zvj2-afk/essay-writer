@@ -151,8 +151,8 @@ def test_ac9_mid_office_start_logs_stage_settings(workspace, monkeypatch):
     """AC9. Each Grok Bot and Grok Build start row records that launch's stage settings."""
     from essay_writer.build_status import finish_mid_process, reset_status
     from essay_writer.debug_log import debug_enabled, debug_log_path
+    from essay_writer.stage_launch import start_stage_mid
     from essay_writer.stage_llm import stage_settings
-    from essay_writer.stage_start import start_stage_mid
 
     reset_status()
     try:
@@ -169,7 +169,7 @@ def test_ac9_mid_office_start_logs_stage_settings(workspace, monkeypatch):
         monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
         monkeypatch.delenv("ESSAY_WRITER_OPERATOR_E2E", raising=False)
         monkeypatch.setattr("essay_writer.paths.saved_setup_path", lambda: setup)
-        monkeypatch.setattr("essay_writer.stage_command.spawn_grok", _started)
+        monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _started)
         sequence = open_sequence()
         assert debug_enabled() is False
         cursor_off = start_stage_mid(sequence, "critical-review", launch=_CURSOR)
@@ -270,6 +270,6 @@ def _assert_launch_fields(row: dict, stage: str, sequence: str) -> None:
 
 
 def _record_source():
-    from essay_writer import first_run_cli
+    from essay_writer import first_run
 
-    return first_run_cli._record_copy_handoff
+    return first_run._record_copy_handoff

@@ -12,12 +12,21 @@ from docx import Document
 from helpers import ESSAY, open_sequence
 
 import essay_writer.cite_open as cite_open
-from essay_writer.cite_open import open_for_citation
+from essay_writer.cite_open import (
+    apply_citation_year,
+    citation_year,
+    open_for_citation,
+    publication_year,
+)
 from essay_writer.essay_draft import ship_4a, ship_4b
 from essay_writer.paths import work_dir
-from essay_writer.pdf_year import apply_citation_year, citation_year, publication_year
+from essay_writer.reference_line import reference_line as _reference_line
 from essay_writer.stage_run import essay_stage
-from essay_writer.textutil import reference_line
+
+
+def reference_line(source: dict) -> str:
+    return _reference_line(source, apply_opened=True)
+
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -159,7 +168,7 @@ def test_cite_line_without_a_year_omits_the_year(workspace):
     assert "Author, A." in line
     assert "(2024)" not in line
     assert "(1901)" not in line
-    year_source = (REPO / "src" / "essay_writer" / "pdf_year.py").read_text(encoding="utf-8")
+    year_source = (REPO / "src" / "essay_writer" / "cite_open.py").read_text(encoding="utf-8")
     assert "st_mtime" not in year_source
 
 

@@ -76,33 +76,6 @@ _UPLOAD_HEAD = re.compile(
 )
 
 
-def confirmed_question(essay_id: str) -> str:
-    """The labelled question, or the stored answer. A loose cue is not used."""
-    from essay_writer import assignment_gate as gate
-
-    brief = gate._brief_text(essay_id)
-    scheme = gate.mark_scheme_text(essay_id)
-    if not brief and not scheme:
-        return ""
-    brief_body = gate._brief_without_scheme(brief)
-    question = gate._question_of(brief_body, cues=False) or gate._question_of(scheme, cues=False)
-    if not question:
-        record = gate.read_assignment(essay_id)
-        if record.get("format") == "reflective diary":
-            from essay_writer.diary import diary_ask
-
-            question = diary_ask(brief_body)
-    if not question:
-        saved = gate._accepted_brief_meta(essay_id, brief)
-        if isinstance(saved, dict):
-            raw = saved.get("question")
-            if isinstance(raw, str) and raw.strip():
-                question = raw.strip()
-    if isinstance(question, str) and question.strip():
-        return " ".join(question.split())
-    return ""
-
-
 def accept_smaller_questions(question: str, reply: Any = None) -> list[str]:
     """Smaller questions the shell passed, then the confirmed question.
 
@@ -134,7 +107,8 @@ def assignment_floor(essay_id: str) -> dict[str, Any]:
     """The stored floor for this sequence. A stated count wins over the word rate."""
     from essay_writer.assignment_gate import mark_scheme_text
     from essay_writer.brief_checks import stated_word_totals, word_total_clash
-    from essay_writer.textutil import module_brief_text, word_band_from_brief_text
+    from essay_writer.brief_io import module_brief_text
+    from essay_writer.textutil import word_band_from_brief_text
 
     scheme = mark_scheme_text(essay_id)
     brief = module_brief_text(essay_id)

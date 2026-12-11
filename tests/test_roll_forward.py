@@ -25,12 +25,11 @@ from essay_writer.projects import (
     save_sequence_state,
     sequence_id,
 )
+from essay_writer.review import engagement_misses
 from essay_writer.search import essay_dig
 from essay_writer.shells import front_office
-from essay_writer.specialists.reviewer import engagement_misses
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.writing_basics import STAGE_ORDER
 
@@ -174,11 +173,7 @@ def _watch(monkeypatch):
             "heartbeat_seconds": 300,
         }
 
-    monkeypatch.setattr("essay_writer.stage_start.start_stage_mid", fake)
-    monkeypatch.setattr(
-        "essay_writer.stage_start.start_4a_research",
-        lambda essay_id, launch=None: fake(essay_id, "annotated-bibliography", launch),
-    )
+    monkeypatch.setattr("essay_writer.stage_launch.start_stage_mid", fake)
     return calls
 
 
@@ -522,8 +517,8 @@ def test_ac9_build_covered_cursor_and_grok_build_share_roll_forward():
     assert "shape_cloned_child" in inspect.getsource(clone)
     assert "four_b_action" in inspect.getsource(_attach_mid_run)
     assert "attach_stage_roll" in inspect.getsource(_draft_reply)
-    assert "start_4a_research" in inspect.getsource(_attach_mid_run)
-    for source in (inspect.getsource(stage_launch), inspect.getsource(stage_host_launch)):
-        assert "shape_cloned_child" not in source
-        assert "four_b_action" not in source
+    assert "start_stage_mid" in inspect.getsource(_attach_mid_run)
+    source = inspect.getsource(stage_launch)
+    assert "shape_cloned_child" not in source
+    assert "four_b_action" not in source
     assert "paperChoice" in inspect.getsource(stage)

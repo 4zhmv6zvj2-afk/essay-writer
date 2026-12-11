@@ -9,9 +9,8 @@ helper note. No new pass/fail gate.
 from pathlib import Path
 
 from essay_writer.prompt_loader import sections as prompt_sections
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.writing_basics import basics_lines
 
 EVIDENCE_STRENGTH = prompt_sections("craft/voice.md")["evidence_strength"]
@@ -49,9 +48,6 @@ def test_the_craft_source_and_both_launchers_read_the_same_bullet():
             assert line in helpers
         shared = stage_settings(stage)
         assert stage_launch(stage)["settings"]["rules"] == shared["rules"]
-        cursor = stage_host_launch(stage)
-        assert cursor["settings"]["rules"] == shared["rules"]
-        assert EVIDENCE_STRENGTH in cursor["settings"]["rules"]
         assert (
             EVIDENCE_STRENGTH
             in stage_launch(stage)["command"][stage_launch(stage)["command"].index("--rules") + 1]

@@ -32,26 +32,26 @@ from essay_writer.essay_draft import ship_4b
 from essay_writer.harvard_ref_check import compliance_misses
 from essay_writer.late_chain import write_stage10
 from essay_writer.not_in_sources import gather_sources
+from essay_writer.papers_to_download import (
+    cited_source_ids,
+    essay_cite_bounds,
+    work_is_relevant,
+)
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.saved_sources import (
     load_citation_list,
     match_token,
     reference_entries_for_token,
     short_in_text,
+    source_ids_for,
 )
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, writer_handlers
-from essay_writer.source_ids import source_ids_for, stable_source_id
-from essay_writer.sources_cited import (
-    cited_source_ids,
-    essay_cite_bounds,
-    work_is_relevant,
-)
+from essay_writer.sources import stable_source_id
 from essay_writer.specialists.writer import finish_first_draft
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_notes import render_tracking
-from essay_writer.stage_start import stage_host_launch
-from essay_writer.stage_state import _note_path, load_pointer
+from essay_writer.stage_state import load_pointer, note_path
 from essay_writer.word_references import token_is_covered
 
 REPO = Path(__file__).resolve().parents[1]
@@ -95,7 +95,7 @@ def _brief_text(seq: str, extra: str) -> None:
 
 
 def _plan(seq: str) -> None:
-    path = _note_path(seq, "3")
+    path = note_path(seq, "3")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         render_tracking("3", status="final", look=PLAN, essay_id=seq),
@@ -271,8 +271,8 @@ def test_a_shared_short_form_stays_two_works(tmp_path):
     inner = shared[1:-1]
     assert match_token(seq, inner) is None
     assert len(reference_entries_for_token(seq, inner)) == 2
+    from essay_writer.reference_line import reference_parts
     from essay_writer.saved_sources import full_reference
-    from essay_writer.textutil import reference_parts
 
     lines = [full_reference(first), full_reference(second)]
     path = tmp_path / "shared.docx"
@@ -281,7 +281,7 @@ def test_a_shared_short_form_stays_two_works(tmp_path):
     document.add_paragraph("References")
     for source in (first, second):
         paragraph = document.add_paragraph()
-        for piece, italic in reference_parts(source):
+        for piece, italic in reference_parts(source, apply_opened=True):
             run = paragraph.add_run(piece)
             run.italic = italic
     document.save(str(path))
@@ -550,8 +550,8 @@ def test_a_matched_line_can_still_fail_the_harvard_close(tmp_path):
 def test_student_facing_copy_stays_plain(workspace):
     """AC-public-1: Changed student-facing files stay plain. Opaque deny-list ids."""
     files = [
-        REPO / "src" / "essay_writer" / "sources_cited.py",
-        REPO / "src" / "essay_writer" / "source_ids.py",
+        REPO / "src" / "essay_writer" / "papers_to_download.py",
+        REPO / "src" / "essay_writer" / "sources.py",
     ]
     leaked: list[str] = []
     for path in files:
@@ -565,7 +565,6 @@ def test_both_shells_share_the_source_id_and_the_essay_count():
     """AC-shell-1: Grok Bot and Grok Build use the same close and the same essay count."""
     assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
     assert writer_handlers()["essay_stage"] is HANDLERS["essay_stage"]
-    assert stage_launch("5")["settings"]["rules"] == stage_host_launch("5")["settings"]["rules"]
-    assert stage_launch("10")["settings"]["rules"] == stage_host_launch("10")["settings"]["rules"]
-    assert stage_launch("5")["settings"]["model"] == stage_host_launch("5")["settings"]["model"]
+    assert stage_launch("5")["settings"]["model"] == "grok-4.7"
+    assert "rules" in stage_launch("10")["settings"]
     assert finish_first_draft("MOD1004AA-1", "A short marker draft [@S1].")["ready"] is True

@@ -23,9 +23,8 @@ from essay_writer.brief_contract import remember_registration
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research import essay_research_summary
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 
@@ -209,7 +208,7 @@ def test_stage10_word_references_match_markdown(workspace, monkeypatch, tmp_path
 def test_stage10_close_refuses_empty_or_unmatched_references(workspace, monkeypatch, tmp_path):
     """AC2. Heading-only References cannot close, and a cite missing from the list cannot close."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
-    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
     _brief()
     seq = open_sequence(MODULE)
     remember_registration(seq, NUMBER)
@@ -295,13 +294,11 @@ def test_ac3_stage4a_confirm_rejects_surname_stub_and_empty_body(workspace, monk
 def test_ac4_basics_4a_confirm_stage10_word_journey(workspace, monkeypatch, tmp_path):
     """AC4. Basics, a stubbed 4a Confirm, then real notes, then stage 10 Word references."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
-    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
     for stage in ("annotated-bibliography", "10"):
-        cursor = stage_host_launch(stage)
         build = stage_launch(stage)
-        assert cursor["settings"]["fast"] is False
         assert build["settings"]["fast"] is False
-        assert cursor["settings"]["model"] == build["settings"]["model"]
+        assert build["settings"]["model"] == "grok-4.7"
 
     _brief()
     write_upload(workspace, MODULE, "qin.md", JOURNAL_TEXT)

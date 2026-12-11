@@ -17,10 +17,10 @@ from essay_writer.first_run import (
     package_root,
     visible_canonical_mac_handoff_dir,
 )
+from essay_writer.first_run_mac import build_deliverable_handoff
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.setup import SETUP_PROMPT
-from essay_writer.stage_command import build_deliverable_handoff
-from essay_writer.stage_start import stage_host_launch
+from essay_writer.stage_launch import stage_launch
 
 FIRST_RUN_MAC_SPEECH = prompt_text("install/operator.md", "first_run_mac")
 
@@ -34,7 +34,7 @@ def _bot_and_mac(tmp_path, monkeypatch):
     mac.mkdir(parents=True)
     cloud = tmp_path / "workspace"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.first_run_mac._on_mac", lambda: False)
+    monkeypatch.setattr("essay_writer.host_env.on_mac", lambda: False)
     monkeypatch.setattr("essay_writer.first_run_mac._process_home", lambda: linux)
     monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
     monkeypatch.setenv("ESSAY_WRITER_MAC_HOME", str(mac))
@@ -86,9 +86,8 @@ def test_ac3_four_way_card_still_required_for_setup():
     for prompt in (text, SETUP_PROMPT, FIRST_RUN_MAC_SPEECH):
         assert "OK, another folder, later, or skip" in prompt
     assert "choose_mac_handoff" in FIRST_RUN_MAC_SPEECH
-    for fn in (stage_host_launch,):
-        source = inspect.getsource(fn)
-        assert "choose_mac_handoff" not in source
+    source = inspect.getsource(stage_launch)
+    assert "choose_mac_handoff" not in source
 
 
 def test_ac4_build_office_shares_canonical_mac_handoff(tmp_path, monkeypatch):
@@ -171,7 +170,7 @@ def test_ac7_attach_mcp_upgrade_path_self_checks_and_fo_card(tmp_path, monkeypat
     repo_marker_existed = (repo_root / UPGRADE_REREAD_MARKER).is_file()
     marker = tmp_path / UPGRADE_REREAD_MARKER
     assert not marker.exists()
-    monkeypatch.setattr("essay_writer.first_run_common.package_root", lambda: tmp_path)
+    monkeypatch.setattr("essay_writer.host_env.package_root", lambda: tmp_path)
     monkeypatch.setattr(
         "essay_writer.first_run_install.ensure_grok",
         lambda **kwargs: {"ok": True, "installed": False},
@@ -220,8 +219,8 @@ def test_cli_remember_mac_still_four_way(tmp_path, monkeypatch, capsys):
 
 
 def test_documents_root_reads_the_mac_documents_but_keeps_test_isolation(tmp_path, monkeypatch):
-    """late_chain resolves Documents without keying on the test runner."""
-    from essay_writer.late_chain import documents_root
+    """user_place resolves Documents without keying on the test runner."""
+    from essay_writer.user_place import documents_root
 
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))

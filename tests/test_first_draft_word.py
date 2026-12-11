@@ -49,11 +49,10 @@ from essay_writer.review import (
 )
 from essay_writer.server import HANDLERS, REVIEW_HANDLERS
 from essay_writer.specialists.writer import draft_word_count, first_draft_unreadable
-from essay_writer.stage_command import stage_launch
-from essay_writer.stage_notes import _note_look, render_tracking
+from essay_writer.stage_launch import stage_launch
+from essay_writer.stage_notes import note_look, render_tracking
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
-from essay_writer.stage_state import _note_path, _pointer_path, blank_pointer
+from essay_writer.stage_state import _pointer_path, blank_pointer, note_path
 from essay_writer.textutil import count_words
 from essay_writer.word import (
     intact_saved_first_draft,
@@ -131,7 +130,7 @@ def _save_intact(module: str | None = None, text: str | None = None) -> tuple[st
     saved = essay_stage(seq, "5", "preview", draft_text)
     assert saved["stored"] is True, saved
     assert saved["advanced"] is True, saved
-    look = _note_look(seq, "5")
+    look = note_look(seq, "5")
     assert isinstance(look, str) and look.strip()
     assert not _first_draft_word(seq).is_file()
     return seq, look
@@ -166,7 +165,7 @@ def test_the_reviewer_pass_writes_the_saved_first_draft(workspace):
     """
     seq, look = _save_intact()
     assert REWRITE not in look
-    note = _note_path(seq, "7")
+    note = note_path(seq, "7")
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text(f"# Later\n\n## Final look\n\n{REWRITE}\n", encoding="utf-8")
     preview = essay_review(seq, "6", "PASS", "preview", constitution=REWRITE)
@@ -241,7 +240,7 @@ def test_a_broken_or_unreviewed_draft_does_not_write_a_word_file(workspace):
     held = essay_stage(blocked, "5", "preview", BROKEN.read_text(encoding="utf-8"))
     assert held["stored"] is False, held
     assert held["advanced"] is False
-    assert _note_look(blocked, "5") in (None, "")
+    assert note_look(blocked, "5") in (None, "")
     assert not _first_draft_word(blocked).is_file()
     still = essay_review(blocked, "6", "PASS", "save", constitution=OPENER)
     assert still.get("first_draft_word", {}).get("wrote") is not True
@@ -260,7 +259,7 @@ def test_a_broken_or_unreviewed_draft_does_not_write_a_word_file(workspace):
     assert not _first_draft_word(seq).is_file()
 
     tampered, _tampered_look = _save_intact("MOD3003CC")
-    path = _note_path(tampered, "5")
+    path = note_path(tampered, "5")
     raw = path.read_text(encoding="utf-8")
     head, marker, _old = raw.partition("## Final look\n\n")
     assert marker
@@ -355,9 +354,7 @@ def test_public_wording_on_the_first_draft_word_file():
     """
     review_key = "e" + "qr"
     rules = stage_launch(review_key)["settings"]["rules"]
-    assert rules == stage_host_launch(review_key)["settings"]["rules"]
     assert WORD_RULE in rules
-    assert stage_launch("5")["settings"]["rules"] == stage_host_launch("5")["settings"]["rules"]
     assert "essay_review" not in HANDLERS
     assert "essay_review" not in getattr(shells, "fr" + "ont" + "_" + "office")()["handlers"]
     assert REVIEW_HANDLERS["essay_review"] is essay_review
@@ -376,9 +373,9 @@ def test_public_wording_on_the_first_draft_word_file():
 
 
 def _plant_saved_look(seq: str, look: str) -> None:
-    note_path = _note_path(seq, "5")
-    note_path.parent.mkdir(parents=True, exist_ok=True)
-    note_path.write_text(
+    note_file = note_path(seq, "5")
+    note_file.parent.mkdir(parents=True, exist_ok=True)
+    note_file.write_text(
         render_tracking("5", status="final", look=look, essay_id=seq),
         encoding="utf-8",
     )

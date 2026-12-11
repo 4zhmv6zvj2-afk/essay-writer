@@ -12,16 +12,15 @@ from pathlib import Path
 
 from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.specialists.reviewer import (
+from essay_writer.review import (
     CLAIM_CHECKS,
     NORTH_STAR,
     REVIEW_PROMPT,
     findings_note_clears,
 )
 from essay_writer.stage7 import questions_for
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_start import stage_host_launch
 
 _CRAFT = prompt_sections("craft/voice.md")
 ANTI_GLUE = _CRAFT["anti_glue"]
@@ -188,29 +187,20 @@ def test_ac5_build_covered_cursor_and_grok_read_the_same_row():
     for stage in STAGES:
         shared = stage_settings(stage)
         build = stage_launch(stage)
-        cursor = stage_host_launch(stage)
         assert build["settings"]["rules"] == shared["rules"]
-        assert cursor["settings"]["rules"] == shared["rules"]
         assert build["settings"]["prompt_overlay"] == shared["prompt_overlay"]
-        assert cursor["settings"]["prompt_overlay"] == shared["prompt_overlay"]
         assert ANTI_GLUE in _rules(build["command"])
         assert VOICE_LIMIT in _rules(build["command"])
-        assert ANTI_GLUE in cursor["settings"]["rules"]
-        assert VOICE_LIMIT in cursor["settings"]["rules"]
-        assert build["source"] == cursor["source"] == "essay_writer.stage_llm.stage_settings"
-        assert "Use a connective only when the relation is true." in cursor["settings"]["rules"]
+        assert build["source"] == "essay_writer.stage_llm.stage_settings"
+        assert "Use a connective only when the relation is true." in _rules(build["command"])
         assert "Use words the writer can define out loud." in _rules(build["command"])
     for stage in ("5", "8"):
         shared = stage_settings(stage)["rules"]
         assert CRAFT_REFUSAL in shared
         assert CRAFT_REFUSAL in _rules(stage_launch(stage)["command"])
-        assert CRAFT_REFUSAL in stage_host_launch(stage)["settings"]["rules"]
     review = stage_settings("eqr")["rules"]
     build = stage_launch("eqr")
-    cursor = stage_host_launch("eqr")
     assert STOCK_NOTE in review
     assert build["settings"]["rules"] == review
-    assert cursor["settings"]["rules"] == review
     assert STOCK_NOTE in _rules(build["command"])
-    assert STOCK_NOTE in cursor["settings"]["rules"]
     assert "Do not polish voice, elegance, or parallelism." in review

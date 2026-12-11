@@ -13,9 +13,8 @@ from test_prompt_budget import MAX_ASSEMBLED_TOKENS
 from essay_writer.prompt_content import SHARED_STAGE_SECTIONS
 from essay_writer.prompt_loader import bullets, sections
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings, stage_tool_description
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.tools import DOORS
 from essay_writer.writing_basics import CHECKLISTS
 
@@ -45,7 +44,6 @@ def test_case_1():
         assert research_path in rules
         assert CHECKLISTS[stage][0] in rules
         assert stage_launch(stage)["settings"]["rules"] == rules
-        assert stage_host_launch(stage)["settings"]["rules"] == rules
         for line in CHECKLISTS[stage]:
             assert line in rules
     assert (

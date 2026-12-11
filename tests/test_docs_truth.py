@@ -270,7 +270,7 @@ def test_one_host_words_describe_grok_build_only() -> None:
     assert "agent --model" not in workflow
 
     architecture = _read("ARCHITECTURE.md")
-    assert "- `stage_start.py`" in architecture
+    assert "- `stage_launch.py`" in architecture
     collapsed_arch = " ".join(architecture.split())
     assert "Grok Build installer" in collapsed_arch
     assert "Grok Build config attach" in collapsed_arch

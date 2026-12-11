@@ -5,19 +5,19 @@ The hyphen acceptance ids for this file live in the docstrings below.
 
 from helpers import open_sequence, plant_gathered_source, write_upload
 
-from essay_writer.late_chain import FIRST_DRAFT_READY, STAGE6_OPEN
+from essay_writer.late_chain import STAGE6_OPEN
 from essay_writer.paths import essay_dir, module_code
 from essay_writer.review import essay_review, writer_clears_left
 from essay_writer.specialists.writer import (
     draft_word_count,
     first_draft_below_minimum,
 )
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_notes import _note_look
+from essay_writer.stage_notes import note_look
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.textutil import count_words
+from essay_writer.word_log import FIRST_DRAFT_READY
 
 QUESTION = "How do chokepoints constrain tanker flows through the corridor?"
 OPENER = "This essay answers how chokepoints constrain tanker flows through the corridor."
@@ -96,11 +96,11 @@ def _written_first_draft(workspace) -> tuple[str, dict, str, int, str]:
     assert refused["stored"] is False
     assert refused["advanced"] is False
     assert refused["refused"] == "word-band"
-    assert _note_look(seq, "5") in (None, "")
+    assert note_look(seq, "5") in (None, "")
 
     submitted = _exact_words(1900)
     draft = essay_stage(seq, "5", "preview", submitted)
-    saved = _note_look(seq, "5") or ""
+    saved = note_look(seq, "5") or ""
     counted = count_words(saved, exclude_citations=False)
     return seq, draft, saved, counted, submitted
 
@@ -177,13 +177,10 @@ def test_both_shells_carry_the_first_draft_word_band():
     """
     shared = stage_settings("5")["rules"]
     build = stage_launch("5")
-    cursor = stage_host_launch("5")
     assert BAND_RULE in shared
     assert build["settings"]["rules"] == shared
-    assert cursor["settings"]["rules"] == shared
     rules = build["command"][build["command"].index("--rules") + 1]
     assert BAND_RULE in rules
-    assert BAND_RULE in cursor["settings"]["rules"]
     assert "A short draft is not the finished first draft." in shared
 
 

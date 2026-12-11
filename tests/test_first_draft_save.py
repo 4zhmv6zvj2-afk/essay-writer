@@ -26,24 +26,23 @@ from helpers import (
 )
 
 import essay_writer.shells as shells
-from essay_writer.late_chain import FIRST_DRAFT_READY, STAGE6_OPEN
+from essay_writer.late_chain import STAGE6_OPEN
 from essay_writer.not_in_sources import gather_source
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.review import essay_review, writer_clears_left
 from essay_writer.search import essay_dig
-from essay_writer.specialists import researcher
 from essay_writer.specialists.writer import (
     UNREADABLE_DRAFT,
     finish_first_draft,
     first_draft_below_minimum,
     first_draft_unreadable,
 )
-from essay_writer.stage_command import stage_launch
-from essay_writer.stage_notes import _note_look
+from essay_writer.stage_launch import stage_launch
+from essay_writer.stage_notes import note_look
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.textutil import count_words
+from essay_writer.word_log import FIRST_DRAFT_READY
 
 REPO = Path(__file__).resolve().parents[1]
 BROKEN = REPO / "tests" / "fixtures" / "first-draft-broken-v1.md"
@@ -358,7 +357,7 @@ def test_lookup_fields_stay_when_a_full_pdf_is_kept(workspace, monkeypatch):
     )
     assert draft["ok"] is True, draft
     assert draft["stored"] is True, draft
-    note = _note_look(seq, "5") or ""
+    note = note_look(seq, "5") or ""
     assert "@S1" in note
     assert not _first_draft_word(seq).is_file()
     write_proof(
@@ -418,7 +417,7 @@ def test_an_unreadable_first_draft_is_not_saved(workspace):
     assert "Counted words:" not in str(held.get("next") or "")
     assert STAGE6_OPEN not in str(held.get("next") or "")
     assert FIRST_DRAFT_READY not in str(held.get("next") or "")
-    assert _note_look(seq, "5") in (None, "")
+    assert note_look(seq, "5") in (None, "")
     assert not _first_draft_word(seq).is_file()
     bare = essay_stage(seq, "5", "preview", stripped)
     assert bare["ok"] is False, bare
@@ -521,7 +520,7 @@ def test_a_short_readable_draft_is_still_refused(workspace):
     saved_named = essay_stage(named_seq, "5", "preview", short_named)
     assert saved_named["ok"] is True, saved_named
     assert saved_named["stored"] is True
-    assert _note_look(named_seq, "5") == short_named
+    assert note_look(named_seq, "5") == short_named
     assert workspace is not None
 
 
@@ -531,14 +530,12 @@ def test_both_shells_share_the_first_draft_save():
     Both shells read one stage 5 rule list and call the one dig and stage door.
     """
     shared = stage_launch("5")["settings"]["rules"]
-    assert shared == stage_host_launch("5")["settings"]["rules"]
     assert LOOKUP_RULE in shared
     assert READABLE_RULE in shared
     assert WORD_RULE in shared
     office = _shared_office()
     assert office["handlers"]["essay_search"] is essay_dig
     assert office["handlers"]["essay_stage"] is essay_stage
-    assert researcher.essay_dig is essay_dig
 
 
 def test_public_wording_on_the_first_draft_save():

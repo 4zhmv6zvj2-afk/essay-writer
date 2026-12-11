@@ -11,7 +11,12 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from essay_writer.cite_open import page_span_printed, page_value_kind, printed_pages_for
+from essay_writer.cite_open import (
+    apply_opened_citation,
+    page_span_printed,
+    page_value_kind,
+    printed_pages_for,
+)
 from essay_writer.textutil import (
     bare_surname,
     family_name,
@@ -153,8 +158,12 @@ def _locator(doi: str | None, url: str | None, accessed: str | None, *, web: boo
     return ""
 
 
-def reference_parts(source: dict[str, Any]) -> list[tuple[str, bool]]:
+def reference_parts(
+    source: dict[str, Any], *, apply_opened: bool = False
+) -> list[tuple[str, bool]]:
     """(text, italic) pieces. Article titles stay in single quotes. Journal, book, and web titles are italic."""
+    if apply_opened:
+        source = dict(apply_opened_citation(source))
     author = _clean(source.get("author"))
     year = _clean(source.get("year"))
     title = _clean(source.get("title"))
@@ -253,8 +262,10 @@ def _finish(parts: list[tuple[str, bool]]) -> list[tuple[str, bool]]:
     return parts
 
 
-def reference_line(source: dict[str, Any]) -> str:
-    return "".join(piece for piece, _italic in reference_parts(source)).strip()
+def reference_line(source: dict[str, Any], *, apply_opened: bool = False) -> str:
+    return "".join(
+        piece for piece, _italic in reference_parts(source, apply_opened=apply_opened)
+    ).strip()
 
 
 def in_text_uses_et_al(author_count: int, brief: str = "") -> bool:

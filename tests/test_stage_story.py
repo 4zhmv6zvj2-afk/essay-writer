@@ -6,9 +6,8 @@ The acceptance label for each case is in the docstring.
 from __future__ import annotations
 
 from essay_writer.prompt_loader import bullets, sections
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_start import stage_host_launch
 
 TOOL_DRAFTS = "The tool drafts."
 STUDENT_DIRECTS = "The student directs and confirms."
@@ -32,7 +31,6 @@ def test_case_1():
             assert STUDENT_DIRECTS in rules
             assert sentence in rules
             assert stage_launch(stage)["settings"]["rules"] == stage_settings(stage)["rules"]
-            assert stage_host_launch(stage)["settings"]["rules"] == stage_settings(stage)["rules"]
     stage6 = bullets("stages/06.md", "shared")
     stage7 = bullets("stages/07.md", "shared")
     assert STAGE6 in stage6[0]

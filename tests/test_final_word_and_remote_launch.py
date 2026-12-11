@@ -21,13 +21,14 @@ from essay_writer.brief_contract import remember_registration
 from essay_writer.late_chain import finish_stage_reply
 from essay_writer.paths import work_dir
 from essay_writer.specialists.grok_bot import basics_pass_lines
-from essay_writer.stage_command import spawn_grok, stage_launch
-from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_run import _commit_pointer, essay_stage
-from essay_writer.stage_start import (
+from essay_writer.stage_launch import (
     REMOTE_CLOUD_BANNED,
+    spawn_grok,
+    stage_launch,
     start_stage_mid,
 )
+from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_run import _commit_pointer, essay_stage
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 
@@ -247,7 +248,7 @@ def _with_link(command: list[str]) -> list[str]:
 def _patch_binaries(monkeypatch) -> _Launcher:
     launch = _Launcher()
     monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: "/bin/grok")
-    monkeypatch.setattr("essay_writer.tool_process.open_mid_child", launch)
+    monkeypatch.setattr("essay_writer.stage_launch.open_mid_child", launch)
     return launch
 
 

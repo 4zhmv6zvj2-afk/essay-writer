@@ -23,17 +23,21 @@ from essay_writer.citation_limits import (
     withhold_body_cites,
 )
 from essay_writer.paths import module_code
+from essay_writer.reference_line import reference_line as _reference_line
 from essay_writer.revise import essay_revise
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, front_office_call
-from essay_writer.stage_command import stage_launch
-from essay_writer.stage_notes import _note_look
+from essay_writer.stage_launch import stage_launch
+from essay_writer.stage_notes import note_look
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
-from essay_writer.textutil import reference_line
 from essay_writer.word import word_manifest
 from essay_writer.writing_basics import STAGE_ORDER
+
+
+def reference_line(source: dict) -> str:
+    return _reference_line(source, apply_opened=True)
+
 
 REPO = Path(__file__).resolve().parents[1]
 STUDENT = "Privacy risk reduces willingness to disclose personal data."
@@ -160,7 +164,7 @@ def test_a_gathered_cite_stays_and_an_ungathered_cite_stays_out(workspace):
     )
     assert draft["ok"] is True, draft
     assert draft["stored"] is True
-    assert "[@S1]" in (_note_look(seq, "5") or "")
+    assert "[@S1]" in (note_look(seq, "5") or "")
 
     peng = _source(seq, "peng", "Peng, W.", "2018", TOPIC_ONLY)
     _write_paper(peng)
@@ -218,7 +222,7 @@ def test_a_gathered_cite_stays_without_waiting_for_a_yes(workspace):
         },
     )
     assert asked["stored"] is True, asked
-    assert "[@S2]" in (_note_look(seq, "5") or "")
+    assert "[@S2]" in (note_look(seq, "5") or "")
     assert "cite_ask" not in asked
     assert "o'connor, 2021" not in load_record(seq)["withheld"]
 
@@ -232,7 +236,7 @@ def test_a_gathered_cite_stays_without_waiting_for_a_yes(workspace):
         },
     )
     assert again["ok"] is True, again
-    landed = _note_look(seq, "6") or ""
+    landed = note_look(seq, "6") or ""
     assert "[@S2]" in landed
     assert "cite_ask" not in again
     assert "o'connor, 2021" not in load_record(seq)["withheld"]
@@ -328,7 +332,7 @@ def test_ac4_gate_is_shared_writer_path_not_stage6_only(workspace):
         "Privacy risk reduces willingness to disclose personal data [@S1].",
     )
     assert stage8["ok"] is True, stage8
-    note = _note_look(seq, "8") or ""
+    note = note_look(seq, "8") or ""
     assert "[@S1]" in note
     assert "Nobody" not in note
     rev_refused = essay_revise(
@@ -355,18 +359,9 @@ def test_excerpt_supports_a_sentence_that_does_not_repeat_it():
 def test_ac5_build_covered_cursor_and_grok_build(workspace):
     """AC5. The stage row is shared, and fast stays off."""
     for stage in ("5", "6", "7", "8"):
-        cursor = stage_host_launch(stage)
         build = stage_launch(stage)
-        assert cursor["settings"] is build["settings"] or (
-            cursor["settings"]["model"] == build["settings"]["model"]
-            and cursor["settings"]["fast"] == build["settings"]["fast"]
-            and cursor["settings"]["reasoning"] == build["settings"]["reasoning"]
-        )
-        assert cursor["settings"]["model"] == "grok-4.7"
         assert build["settings"]["model"] == "grok-4.7"
-        assert cursor["settings"]["fast"] is False
         assert build["settings"]["fast"] is False
-        model = cursor["command"][cursor["command"].index("--model") + 1]
+        model = build["command"][build["command"].index("--model") + 1]
         assert model == "grok-4.7"
         assert "fast" not in model.casefold()
-        assert cursor["command"] == build["command"]

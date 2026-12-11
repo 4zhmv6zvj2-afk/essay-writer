@@ -23,21 +23,18 @@ from helpers import (
 
 from essay_writer.paths import work_dir
 from essay_writer.research import essay_research_summary
-from essay_writer.review import PERSON_BLOCK, essay_review, writer_clears_left
-from essay_writer.specialists.grok_bot import front_office_stage9
-from essay_writer.specialists.reviewer import (
+from essay_writer.review import (
+    PERSON_BLOCK,
     REVIEW_PROMPT,
+    essay_review,
     mark_top_band_rows,
     opened_word_gate,
     read_top_band_rows,
     submit_pass_unlocked,
+    writer_clears_left,
 )
-from essay_writer.stage_command import opened_word_gate as build_gate
-from essay_writer.stage_command import stage_launch
-from essay_writer.stage_command import top_band_mark as build_mark
-from essay_writer.stage_start import opened_word_gate as cursor_gate
-from essay_writer.stage_start import stage_host_launch
-from essay_writer.stage_start import top_band_mark as cursor_mark
+from essay_writer.specialists.grok_bot import front_office_stage9
+from essay_writer.stage_launch import stage_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate
 
@@ -150,7 +147,7 @@ def test_top_band_rows_still_mark_format_and_citations_skip(workspace):
     stored = essay_review(seq, "9", "PASS", "save", constitution=CONSTITUTION)
     assert stored["stored"] is True, stored
     assert stored["top_band"]["top_band"] is True
-    assert cursor_mark(seq, TOP) == build_mark(seq, TOP) == mark_top_band_rows(seq, TOP)
+    assert "top_band" in mark_top_band_rows(seq, TOP)
 
 
 def test_ac3_stage6_question_only_not_requirement_list(workspace):
@@ -201,8 +198,7 @@ def test_ac5_build_covered_shared_opened_word_gate(workspace):
     """AC5. Grok Bot and Grok Build call the same opened_word_gate."""
     seq = _ready(workspace)
     word = TOP
-    assert cursor_gate(seq, word) == build_gate(seq, word) == opened_word_gate(seq, word)
-    cursor = stage_host_launch("eqr")
+    assert opened_word_gate(seq, word) is None
     build = stage_launch("eqr")
-    assert cursor["settings"]["rules"] == build["settings"]["rules"]
-    assert WORD_SENTENCE in cursor["settings"]["rules"]
+    assert REVIEW_PROMPT in build["settings"]["prompt_overlay"]
+    assert WORD_SENTENCE in build["settings"]["rules"]

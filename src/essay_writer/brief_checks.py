@@ -9,9 +9,165 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from essay_writer import textutil as essay_textutil
-from essay_writer.assignment_gate import mark_scheme_text
+from essay_writer.assignment_gate import (
+    assignment_requirements,
+    mark_scheme_text,
+    study_defaults_allowed,
+)
+from essay_writer.brief_io import module_brief_text
+from essay_writer.cover_spec import genre_from_brief_text
+from essay_writer.paths import module_code
+from essay_writer.programme import MODULE_EXAMPLES
 from essay_writer.textutil import WORD, count_words, norm_space, sentences
+
+# Word-count bands and citation counting from synthetic module briefs (`docs/samples-study.md`).
+# Document and record rules win when stated; pack `word_rules` fill in only what the documents leave silent.
+# Genre and default section shape from module briefs (`docs/academic-writing-helpers.md`).
+BRIEF_GENRE: dict[str, dict[str, Any]] = {
+    "MOD1004AA": {
+        "genre": "report",
+        "default_section_headings": [
+            "Introduction",
+            "Supply chain context",
+            "Analysis and findings",
+            "Conclusion",
+        ],
+    },
+    "MOD1011AA": {"genre": "essay"},
+    "MOD1008AA": {
+        "genre": "report",
+        "default_section_headings": [
+            "Executive summary",
+            "Introduction",
+            "Market analysis",
+            "Application of theory",
+            "Strategic decisions",
+            "Reflection",
+        ],
+    },
+    "RPT1008AA": {"genre": "report"},
+}
+
+_ESSAY_ONLY_HEADINGS = frozenset({"introduction", "conclusion"})
+
+BRIEF_WORD_RULES: dict[str, dict[str, Any]] = {
+    "MOD1011AA": {
+        "limit": 3000,
+        "tolerance": 0.10,
+        "exclude_in_text_citations": True,
+    },
+    "MOD1008AA": {
+        "limit": 2000,
+        "tolerance": 0.10,
+        "exclude_in_text_citations": False,
+    },
+}
+
+
+def brief_file_genre(essay_id: str) -> str | None:
+    return genre_from_brief_text(module_brief_text(essay_id))
+
+
+def genre_for(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
+    """Genre and optional section plan: requirement list, then pack fields."""
+    essay_id = module_code(essay_id)
+    info: dict[str, Any] = {}
+    record = assignment_requirements(essay_id)
+    if record.get("active") is True:
+        prescribed = record.get("format")
+        if prescribed == "reflective diary":
+            info["genre"] = "diary"
+        elif isinstance(prescribed, str) and prescribed.strip():
+            info["genre"] = prescribed.strip().casefold()
+    elif study_defaults_allowed(essay_id) and (
+        essay_id in MODULE_EXAMPLES or essay_id in BRIEF_GENRE
+    ):
+        info.update(BRIEF_GENRE.get(essay_id, {}))
+    if isinstance(pack.get("genre"), str) and pack["genre"].strip():
+        info["genre"] = pack["genre"].strip().casefold()
+    plan = pack.get("section_plan")
+    if isinstance(plan, list):
+        cleaned = [norm_space(str(item)) for item in plan if norm_space(str(item))]
+        if cleaned:
+            info["section_plan"] = cleaned
+    return info
+
+
+def check_genre(essay_id: str, pack: dict[str, Any], headings: list[str]) -> dict[str, str] | None:
+    """Return a blocker when section headings contradict the brief genre."""
+    info = genre_for(essay_id, pack)
+    genre = info.get("genre")
+    if not genre:
+        return None
+    clean = [norm_space(h) for h in headings if norm_space(h)]
+    plan = info.get("section_plan")
+    if plan:
+        if clean != plan:
+            return {
+                "code": "genre",
+                "reason": (
+                    "Section headings do not match the brief section plan on this pack. "
+                    "Use the headings gathered from the brief; the tool does not rename sections."
+                ),
+            }
+        return None
+    if genre == "report":
+        lowered = {h.casefold() for h in clean}
+        if len(clean) == 2 and lowered <= _ESSAY_ONLY_HEADINGS:
+            return {
+                "code": "genre",
+                "reason": (
+                    f"{essay_id} is an individual report on the module brief. "
+                    "Introduction and Conclusion alone are essay-shaped headings. "
+                    "Add headed report sections from the brief (for example supply chain context, "
+                    "analysis, and findings), or put the brief section plan on the pack."
+                ),
+            }
+    return None
+
+
+def word_rules_for(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
+    """Word-count rules: document and record rules win over pack and studied defaults.
+
+    When documents state a word band and the requirements record has no boolean
+    ``exclude_in_text_citations`` flag, an explicit boolean
+    ``exclude_in_text_citations`` on pack ``word_rules`` applies while keeping
+    the document band. When neither document states a band, studied defaults
+    and pack ``word_rules`` apply while still respecting any boolean flag on
+    the requirements record.
+    """
+    req = assignment_requirements(essay_id)
+    req_exclude = req.get("exclude_in_text_citations")
+    stated = dict(req.get("word_band") or {})
+    override = pack.get("word_rules")
+    if stated:
+        rules = dict(stated)
+        if isinstance(req_exclude, bool):
+            rules["exclude_in_text_citations"] = req_exclude
+        elif (
+            "exclude_in_text_citations" not in rules
+            and isinstance(override, dict)
+            and isinstance(override.get("exclude_in_text_citations"), bool)
+        ):
+            rules["exclude_in_text_citations"] = override["exclude_in_text_citations"]
+        return rules
+    module = module_code(essay_id)
+    base: dict[str, Any] = {}
+    if study_defaults_allowed(essay_id) and (
+        module in MODULE_EXAMPLES or module in BRIEF_WORD_RULES
+    ):
+        base.update(BRIEF_WORD_RULES.get(module, {}))
+    if isinstance(override, dict):
+        clean_override = {
+            key: value
+            for key, value in override.items()
+            if key != "exclude_in_text_citations" or isinstance(value, bool)
+        }
+        base.update(clean_override)
+    if isinstance(req_exclude, bool):
+        base["exclude_in_text_citations"] = req_exclude
+    return base
+
 
 SAFE_DEFAULT = "The safe default is the task headings and the rubric that was used."
 
@@ -244,7 +400,7 @@ def section_budget_issues(
     brief prints no list at all.
     """
 
-    budgets = section_budgets(essay_textutil.module_brief_text(essay_id))
+    budgets = section_budgets(module_brief_text(essay_id))
     if not budgets:
         budgets = section_budgets(mark_scheme_text(essay_id))
     rows: list[dict[str, Any]] = []
@@ -420,7 +576,7 @@ def before_word(
     gathered: list[str] | None = None,
 ) -> dict[str, Any]:
     """Checks a person must see before Word confirm."""
-    brief = essay_textutil.module_brief_text(essay_id)
+    brief = module_brief_text(essay_id)
     rows, budget_issues = section_budget_issues(
         essay_id,
         sections,

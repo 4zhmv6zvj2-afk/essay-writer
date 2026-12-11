@@ -23,7 +23,7 @@ from essay_writer.outline_primary import (
 )
 from essay_writer.paths import module_code, work_dir
 from essay_writer.shells import front_office_call
-from essay_writer.stage_notes import _note_look
+from essay_writer.stage_notes import note_look
 from essay_writer.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
 from essay_writer.writing_basics import STAGE_ORDER
@@ -281,7 +281,7 @@ def test_ac4_cited_stretch_stays_untouched_with_or_without_outline(workspace):
         },
     )
     assert draft["ok"] is True, draft
-    assert _note_look(seq, "6") == mini_review
+    assert note_look(seq, "6") == mini_review
     assert "cite_short" not in draft
     assert draft["student_outline"]["headings"][0] == "Introduction"
 

@@ -9,9 +9,8 @@ shared helper note, read from the same stage row on both launchers.
 from pathlib import Path
 
 from essay_writer.prompt_loader import sections as prompt_sections
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.writing_basics import basics_lines
 
 MARK_TABLE_LEAN = prompt_sections("craft/voice.md")["mark_table_lean"]
@@ -48,8 +47,6 @@ def test_the_craft_source_and_both_launchers_read_the_same_bullet():
             assert line in helpers
         shared = stage_settings(stage)
         assert stage_launch(stage)["settings"]["rules"] == shared["rules"]
-        cursor = stage_host_launch(stage)
-        assert cursor["settings"]["rules"] == shared["rules"]
         command = stage_launch(stage)["command"]
         assert MARK_TABLE_LEAN in command[command.index("--rules") + 1]
 

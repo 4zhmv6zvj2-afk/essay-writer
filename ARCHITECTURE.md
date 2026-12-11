@@ -9,7 +9,7 @@ Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. 
   - `tools.py` — tool catalogue and descriptions.
   - `stage_run.py` — stage orchestrator holding `essay_stage` and its branch helpers (confirm path, stage body builder, draft/save replies, landing helpers, and held/refused replies). Card-only and inherited-lock paths are invoked directly; see [Stage flow](#stage-flow).
   - `stage_state.py` — in-memory progress record (`Pointer`), disk save log, and `fcntl` stage lock (publishing tracking notes and progress records together).
-  - `stage_llm.py` — stage settings and prompt assembly.
+  - `stage_llm.py` — stage settings, auto-start transitions, and prompt assembly.
   - `stage_context.py` — typed pipeline structures (`StageArgs`, `StageContext`, `ConfirmState`).
   - `stage_notes.py` — tracking-note renderer and look reader (no writes to the progress record or save log).
   - `next_step.py` — single writer for `next` sentences on `essay_stage` replies (upload notices, stage 7 prompts, mid-run status, and Confirm stripping during file work). Replies that only repeat a sentence already chosen call `write_stage_next` directly. Other reply modules (`search`, `copy`, `setup`, `intake`, `review`, `projects`, `research`, `word`, `validate`, `follow_up`, `free_copies`, `late_chain`, `specialists/grok_bot`, `student_progress`, `student_voice`) format their own next sentences.
@@ -17,12 +17,12 @@ Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. 
   - `mac_keys_dialog.py` — macOS native StandardAdditions dialog helper (`--set-keys`) that collects optional search credentials privately on-device and stores them in `setup.secrets.json` (`0600`).
   - `sequence_handoff.py` — confirm-gated portable sequence export and verified import (`essay_handoff`) between Grok Bot and Antigravity App.
   - `safe_url.py` — outbound network opener enforcing public http(s) addresses, redirect re-validation, and per-caller byte caps.
-  - `stage_list.py` — stage definitions (prompts assembled in `stage_llm.py`).
+  - `review.py` — independent review (`essay_review`), opened-Word checks, top-band marking, and findings notes.
   - `validate.py`, `gates.py`, `not_in_sources.py` — draft validation, citation integrity gates, and `not-in-sources` enforcement.
-  - `saved_sources.py` — saved sources written for a sequence when stage 4b completes (retaining short IDs and structured authors).
-  - `sources.py`, `source_ids.py`, `min_sources.py`, `sources_cited.py`, `papers_to_download.py` — canonical source identity (`SourceRecord`, `mint_source_id`, `same_source`), stored file IDs, gather floors, cited-work counts, and download-set filtering against the saved plan.
+  - `saved_sources.py` — saved sources written for a sequence when stage 4b completes (retaining short IDs, stored file IDs, lookup metadata, and structured authors).
+  - `sources.py`, `min_sources.py`, `papers_to_download.py` — canonical source identity (`SourceRecord`, `mint_source_id`, `same_source`), gather floors, cited-work counts, and download-set filtering against the saved plan.
   - `word.py`, `word_references.py` — Word `.docx` generation, formatting, title limits (shared with `projects.py`), atomic `.docx.tmp` replacement, and Harvard reference lines.
-  - `specialists/` — writer, reviewer, researcher, and front-office helpers.
+  - `specialists/` — writer and front-office helpers.
 - `tests/` — behaviour tests and synthetic fixtures.
 - `docs/` — operator, setup, and writing guides.
 - `src/essay_writer/_vendor/` — vendored bootstrap core pinned by `VENDOR.json`.
@@ -38,16 +38,19 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `assignment_handoff.py`
 - `brief_checks.py`
 - `brief_contract.py`
+- `brief_io.py`
 - `build_status.py`
 - `chat_rules.py`
 - `citation_limits.py`
 - `cite_open.py`
-- `clarify.py`
 - `confirm.py`
 - `copy.py`
+- `cover_spec.py`
 - `databases.py`
 - `debug_log.py`
 - `diary.py`
+- `docx_primitives.py`
+- `download_state.py`
 - `downloads.py`
 - `draft_from_review.py`
 - `draft_length.py`
@@ -57,24 +60,21 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `files.py`
 - `fingerprint.py`
 - `first_run.py`
-- `first_run_cli.py`
-- `first_run_common.py`
 - `first_run_host.py`
 - `first_run_install.py`
 - `first_run_mac.py`
 - `follow_up.py`
 - `free_copies.py`
 - `gates.py`
-- `gathered_set.py`
 - `harvard.py`
 - `harvard_ref_check.py`
 - `health.py`
+- `host_env.py`
 - `incident.py`
 - `instructions.py`
 - `intake.py`
 - `known_paths.py`
 - `late_chain.py`
-- `lookup_fields.py`
 - `mac_keys_dialog.py`
 - `mark_scheme_fit.py`
 - `min_sources.py`
@@ -88,8 +88,6 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `pack_backup.py`
 - `papers_to_download.py`
 - `paths.py`
-- `pdf_read.py`
-- `pdf_year.py`
 - `programme.py`
 - `projects.py`
 - `prompt_content.py`
@@ -102,7 +100,6 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `research.py`
 - `resolvers.py`
 - `review.py`
-- `review_block.py`
 - `revise.py`
 - `rewrite_baseline.py`
 - `runtime_data.py`
@@ -114,31 +111,26 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `setup.py`
 - `shells.py`
 - `shorter_citations.py`
-- `source_ids.py`
-- `source_match.py`
 - `sources.py`
-- `sources_cited.py`
 - `stage7.py`
-- `stage_command.py`
 - `stage_context.py`
-- `stage_list.py`
+- `stage_launch.py`
 - `stage_llm.py`
 - `stage_notes.py`
 - `stage_run.py`
-- `stage_start.py`
 - `stage_state.py`
 - `state.py`
 - `student_progress.py`
 - `student_turns.py`
 - `student_voice.py`
 - `textutil.py`
-- `tool_process.py`
 - `tools.py`
 - `update.py`
 - `user_place.py`
 - `validate.py`
 - `vision.py`
 - `word.py`
+- `word_log.py`
 - `word_references.py`
 - `writer_markers.py`
 - `writing_basics.py`
@@ -147,13 +139,14 @@ They are not product modules. `specialists/` is a package of helpers, already na
 
 `sources.py` is the single source of truth for a stored work and imports nothing from the rest of the package. `SourceRecord` models each work, `mint_source_id` keeps an existing ID (or valid supplied ID) before minting a new one, and `same_source` matches by ID, locator, canonical DOI, or normalized title/year/author (never title alone, and distinct DOIs stay separate).
 
-`source_ids.py` reads already-stored file IDs without minting duplicates. `min_sources.py` enforces the gather floor: a stated source count is that floor, while a silent brief uses eight works per 1,000 words, rounded up, counting distinct works using `sources.py` identity. `papers_to_download.py` selects the download set that fits the saved plan after works that do not fit the assignment question are dropped. Saved sources, Harvard checks, and gather logic all call these helpers; opened PDFs still run a separate filename-token check that does not define identity.
+`saved_sources.py` reads already-stored file IDs and lookup metadata without minting duplicates. `min_sources.py` enforces the gather floor: a stated source count is that floor, while a silent brief uses eight works per 1,000 words, rounded up, counting distinct works using `sources.py` identity. `papers_to_download.py` computes cited-work bounds and selects the download set that fits the saved plan after works that do not fit the assignment question are dropped. Saved sources, Harvard checks, and gather logic all call these helpers; opened PDFs still run a separate filename-token check that does not define identity.
 
 ## Entry points and lockfiles
 
-- **Bootstrap vs. installed setup:** Root `first_run.py` selects or provisions Python before the package can be imported and hands off to `essay_writer.first_run`. Inside the package, `first_run.py` delegates to `first_run_common.py`, `first_run_install.py` (install/update + Grok Build installer), `first_run_host.py` (Grok Build config attach), `first_run_mac.py` (Mac handoff), `first_run_cli.py` (argument parsing and `main`), and `antigravity_plugin.py` (Antigravity App plugin attach via `--attach-antigravity`).
+- **Bootstrap vs. installed setup:** Root `first_run.py` selects or provisions Python before the package can be imported and hands off to `essay_writer.first_run`. Inside the package, `first_run.py` owns CLI parsing and dispatch and delegates to `first_run_install.py` (install/update + Grok Build installer), `first_run_host.py` (Grok Build config attach), `first_run_mac.py` (Mac handoff), and `antigravity_plugin.py` (Antigravity App plugin attach via `--attach-antigravity`), while `host_env.py` holds the shared host probes and residuals cleanly below them.
 - **Portable handoff:** `sequence_handoff.py` implements `essay_handoff` for confirm-gated sequence export and manifest-verified import between Grok Bot and Antigravity App.
-- **Stage launch:** `stage_start.py` and `stage_command.py` launch Grok Build stages using `stage_llm.stage_settings`.
+- **Stage launch:** `stage_launch.py` launches Grok Build stages using `stage_llm.stage_settings` inside a pseudo-terminal child, while Mac deliverable handoff (`build_deliverable_handoff`, `write_stage_deliverables`) lives in `first_run_mac.py`.
+- **Leaf seams:** `cover_spec.py` holds brief-derived title-page, genre, and marking-table rules below `diary.py` and `assignment_gate.py`; `docx_primitives.py` owns shared Word document formatting and title clamping; `download_state.py` owns open-copy download state, keeper filtering, and download-list rendering below `downloads.py`, `essay_draft.py`, and `new_version.py`; and `word_log.py` holds pack hydration, quiet middle-step formatting, and product logging below `word.py`, `late_chain.py`, and `harvard_ref_check.py`.
 - **Lockfiles:** `uv.lock` is the developer lockfile used by `uv sync`; `requirements-ci.txt` pins CI; `requirements-build.txt` pins build tools; and `requirements-runtime.txt` pins runtime packages for verifiable manual installs.
 - **Reproducible releases:** `SOURCE_DATE_EPOCH` comes from the tagged commit, and the release workflow runs two builds requiring identical SHA-256 digests before signing or uploading.
 
@@ -173,7 +166,7 @@ Upstream `v0.2.0` installs hash-pinned `requirements-runtime.txt` (`--require-ha
 
 In `stage_run.py`, `_run_stage` dispatches through `_confirm_path`, `_build_stage_body`, `_draft_reply`, and `_save_confirm`, with `_run_card_only` (`minting=True` for next cards, `minting=False` for reopening saved cards) and `_inherited_keep_confirm` invoked directly. `Pointer` (`blank_pointer`, `load_pointer`) in `stage_state.py` represents the in-memory progress record, distinct from the on-disk stage save log.
 
-To keep module boundaries clean, `stage_state.py` and `stage_notes.py` never import `stage_run.py` (at load time or inside functions), `stage_run.py` does not re-export `stage_state.py` symbols, and `stage_list.py` does not forward `essay_stage`.
+To keep module boundaries clean, `stage_state.py` and `stage_notes.py` never import `stage_run.py` (at load time or inside functions), and `stage_run.py` does not re-export `stage_state.py` symbols.
 
 The 10 stages cover: 1 assignment analysis, 2 thesis/purpose/entries, 3 plan, 4a annotated bibliography, 4b critical review, 5 first draft, 6 re-read and changes, 7 feedback, 8 edit and redraft, 9 references and citations, and 10 final Word output.
 

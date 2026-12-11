@@ -20,14 +20,14 @@ from helpers import (
 )
 
 from essay_writer.first_run import DELIVERABLE_SUFFIXES, copy_deliverable_to_mac
+from essay_writer.first_run_mac import (
+    build_deliverable_handoff,
+    write_stage_deliverables,
+)
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.research import essay_research_full
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.stage_command import (
-    build_deliverable_handoff,
-    stage_launch,
-    write_stage_deliverables,
-)
+from essay_writer.stage_launch import stage_launch
 
 STAGE_CONFIRM_EACH = prompt_text("chat/confirm.md", "stage_confirm_each")
 

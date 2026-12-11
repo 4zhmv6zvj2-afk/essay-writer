@@ -206,7 +206,7 @@ def test_wipe_removes_the_record_and_the_rotated_file(workspace, monkeypatch) ->
 
 def test_a_logging_failure_does_not_stop_the_student(workspace, monkeypatch) -> None:
     from essay_writer import incident
-    from essay_writer.word import WORD_TITLE_SPARE, document_title
+    from essay_writer.docx_primitives import WORD_TITLE_SPARE, document_title
 
     def boom(_path, _data):
         raise OSError("full")

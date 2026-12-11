@@ -17,10 +17,11 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer import stage_command, stage_start
+from essay_writer import stage_launch
 from essay_writer.debug_log import essay_debug_wipe
 from essay_writer.draft_from_review import stored_critical_reviews
 from essay_writer.first_run import main as first_run_main
+from essay_writer.first_run_mac import _STAGE_DELIVERABLES
 from essay_writer.pack_backup import (
     backups_dir,
     essay_pack_restore,
@@ -31,7 +32,6 @@ from essay_writer.paths import work_dir
 from essay_writer.research import essay_research_summary
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office
-from essay_writer.stage_command import _STAGE_DELIVERABLES
 from essay_writer.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
 from essay_writer.tools import DOORS
@@ -332,8 +332,7 @@ def test_ac5_wipe_and_copy_to_mac_leave_backups_additive(workspace, tmp_path, mo
 def test_ac6_build_covered_one_restore_door():
     """AC6. Grok Bot and Grok Build share essay_draft_restore. There is not a second snapshot writer."""
     assert HANDLERS["essay_draft_restore"] is essay_pack_restore
-    assert stage_start.restore_pack is essay_pack_restore
-    assert stage_command.restore_pack is essay_pack_restore
+    assert "def essay_pack_restore" not in Path(stage_launch.__file__).read_text(encoding="utf-8")
     assert front_office()["handlers"]["essay_draft_restore"] is essay_pack_restore
     door = next(item for item in DOORS if item["tool"] == "essay_draft_restore")
     assert door["confirm"] == "draft-then-confirm"

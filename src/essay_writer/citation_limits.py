@@ -195,7 +195,7 @@ def same_idea(sentence: str, excerpt: str, topic: str = "") -> bool:
 
 
 def _prior_body(essay_id: str, stage: str) -> str:
-    from essay_writer.stage_notes import _note_look
+    from essay_writer.stage_notes import note_look
 
     if stage in _BODY_ORDER:
         earlier = _BODY_ORDER[: _BODY_ORDER.index(stage)]
@@ -203,7 +203,7 @@ def _prior_body(essay_id: str, stage: str) -> str:
         earlier = _BODY_ORDER
     latest = ""
     for item in earlier:
-        look = _note_look(essay_id, item)
+        look = note_look(essay_id, item)
         if isinstance(look, str) and look.strip():
             latest = look
     return latest

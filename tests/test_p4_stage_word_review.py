@@ -6,16 +6,16 @@ from pathlib import Path
 
 from docx import Document
 from helpers import open_sequence
-from test_first_draft_word import _first_draft_word, _note_path, _save_intact
+from test_first_draft_word import _first_draft_word, _save_intact, note_path
 
 from essay_writer.citation_limits import apply_body_cites
+from essay_writer.docx_primitives import document_title
 from essay_writer.draft_length import MODEL_LINE, student_review_text
 from essay_writer.harvard_ref_check import compliance_misses
 from essay_writer.late_chain import _write_comments
 from essay_writer.new_version import has_critical_note
 from essay_writer.paths import essay_dir, module_code, work_dir
-from essay_writer.review import eqr_record, eqr_verdict, essay_review
-from essay_writer.specialists.reviewer import student_findings_text
+from essay_writer.review import eqr_record, eqr_verdict, essay_review, student_findings_text
 from essay_writer.specialists.writer import (
     UNREADABLE_DRAFT,
     finish_first_draft,
@@ -25,7 +25,6 @@ from essay_writer.state import load_state, save_state
 from essay_writer.word import (
     _cover_without_opening,
     _word_document_title,
-    document_title,
     saved_first_draft_text,
 )
 
@@ -74,7 +73,7 @@ def test_the_pass_is_recorded_only_after_the_word_write(workspace, monkeypatch):
     assert record.get("draft_text") == saved_look
     assert saved_first_draft_text(saved_seq) == saved_look
     assert eqr_verdict(saved_seq, "6") == "PASS"
-    path = _note_path(saved_seq, "5")
+    path = note_path(saved_seq, "5")
     path.write_text(
         path.read_text(encoding="utf-8").replace(saved_look, saved_look + " Later.", 1),
         encoding="utf-8",
@@ -134,7 +133,7 @@ def test_stage_5_refuses_a_draft_that_loses_its_subject(workspace):
     from test_citation_list import _plant, _source, _walk, _word_path
 
     from essay_writer.citation_limits import apply_body_cites, carry_subject_gap
-    from essay_writer.stage_notes import _note_look
+    from essay_writer.stage_notes import note_look
     from essay_writer.stage_run import essay_stage
 
     seq = open_sequence()
@@ -158,7 +157,7 @@ def test_stage_5_refuses_a_draft_that_loses_its_subject(workspace):
     assert held["ok"] is False, held
     assert held["refused"] == "author-year"
     assert held["stored"] is False
-    assert _note_look(seq, "5") in (None, "")
+    assert note_look(seq, "5") in (None, "")
     assert not _word_path(seq).is_file()
 
     fitted = apply_body_cites(seq, "5", draft)
@@ -174,7 +173,7 @@ def test_stage_5_refuses_a_draft_that_loses_its_subject(workspace):
     assert blocked["ok"] is False, blocked
     assert blocked["stored"] is False
     assert blocked["reason"] == UNREADABLE_DRAFT
-    assert _note_look(seq, "5") in (None, "")
+    assert note_look(seq, "5") in (None, "")
     assert not _word_path(seq).is_file()
     assert workspace is not None
 

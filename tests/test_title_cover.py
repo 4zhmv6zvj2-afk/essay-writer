@@ -27,8 +27,8 @@ from essay_writer.paths import essay_dir, work_dir
 from essay_writer.server import HANDLERS
 from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office, front_office_call
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.state import load_state, save_state
 from essay_writer.word import write_docx
 
@@ -166,7 +166,7 @@ def test_build_covered_cursor_and_grok_build_share_the_cover(monkeypatch):
     assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
     assert front_office()["entry"]["command"] == "essay-writer"
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
-    grok = stage_host_launch("10")
+    grok = stage_launch("10")
     assert grok["settings"]["rules"] == stage_settings("10")["rules"]
 
 

@@ -14,25 +14,35 @@ download-list.docx from the PDFs already saved and names what is still missing.
 A later confirm does not fetch those same addresses again.
 
 A PDF body is stored whole on this machine. The 20MB figure is the read chop
-in essay_writer.pdf_read, not a cut that drops the tail of the file. The fetch
+in essay_writer.cite_open, not a cut that drops the tail of the file. The fetch
 itself goes through safe_url with a 25MiB cap; an over-cap body, a private
 host, or a bad redirect is an empty download, never a truncated paper.
 """
 
 from __future__ import annotations
 
-import json
 import re
 import urllib.error
-import urllib.parse
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from essay_writer import safe_url
+from essay_writer.cite_open import PART_LIMIT, chop_pdf, pdf_magic, readable_pdf
 from essay_writer.confirm import refuse
-from essay_writer.durable import replace_bytes, replace_text
+from essay_writer.download_state import (
+    BUCKET_LABELS,
+    bucket_label,
+    cite_text,
+    http_url,
+    links_card,
+    load_download_state,
+    partition_download_list,
+    save_download_state,
+    write_download_list,
+)
+from essay_writer.durable import replace_bytes
 from essay_writer.known_paths import guard_write_door, research_file
 from essay_writer.paths import (
     relative,
@@ -41,13 +51,9 @@ from essay_writer.paths import (
     work_dir,
     workspace_root,
 )
-from essay_writer.student_voice import _scrub_paths_in_text, prose_for_surface, say
-from essay_writer.word import _style_document, document_title
 
 Fetch = Callable[[str], tuple[int, str | None, bytes]]
 
-STATE_NAME = "download-run.json"
-DOWNLOAD_LIST_NAME = "download-list.docx"
 ANNOTATION_NAME = "annotation.docx"
 STUCK_AFTER = timedelta(minutes=10)
 MAX_ATTEMPTS = 3
@@ -66,29 +72,13 @@ _PAYWALL_MARKERS = (
     "sign in to download",
     "log in to access",
 )
-BUCKET_LABELS = {
-    "html-abstract": "HTML abstract page",
-    "404": "Not found (404)",
-    "paywall": "Paywall",
-    "empty": "Empty download",
-    "not-pdf": "Not a PDF",
-    "leftover": "Still needs a PDF",
-    "read-gap": "Part not readable",
-}
+BUCKET_LABELS = BUCKET_LABELS
 
 
 def content_type_base(value: str | None) -> str:
     if not isinstance(value, str):
         return ""
     return value.split(";", 1)[0].strip().casefold()
-
-
-def pdf_magic(body: bytes) -> bool:
-    """True when the bytes are a PDF, allowing a short BOM or whitespace prefix."""
-    if not body:
-        return False
-    window = body[:1024].lstrip(b"\xef\xbb\xbf \t\r\n\x0c\x00")
-    return window.startswith(b"%PDF-")
 
 
 def _looks_like_html(body: bytes) -> bool:
@@ -160,74 +150,6 @@ def fetch_url(url: str) -> tuple[int, str | None, bytes]:
     return 0, None, b""
 
 
-def _empty_state() -> dict[str, Any]:
-    return {
-        "attempts": {},
-        "seen_urls": [],
-        "failures": [],
-        "papers": [],
-        "started_at": None,
-        "last_useful_at": None,
-        "stopped": False,
-        "stop_reason": None,
-    }
-
-
-def _state_path(essay_id: str):
-    return work_dir(essay_id) / STATE_NAME
-
-
-def _load_state(essay_id: str) -> dict[str, Any]:
-    path = _state_path(essay_id)
-    state = _empty_state()
-    if not path.is_file():
-        return state
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return state
-    if not isinstance(data, dict):
-        return state
-    attempts = data.get("attempts")
-    if isinstance(attempts, dict):
-        state["attempts"] = {
-            str(key): int(value)
-            for key, value in attempts.items()
-            if isinstance(value, int) and not isinstance(value, bool) and value >= 0
-        }
-    seen = data.get("seen_urls")
-    if isinstance(seen, list):
-        state["seen_urls"] = [item for item in seen if isinstance(item, str)]
-    failures = data.get("failures")
-    if isinstance(failures, list):
-        state["failures"] = [
-            item for item in failures if isinstance(item, dict) and item.get("url")
-        ]
-    papers = data.get("papers")
-    if isinstance(papers, list):
-        state["papers"] = [item for item in papers if isinstance(item, dict) and item.get("url")]
-    for key in ("started_at", "last_useful_at"):
-        if isinstance(data.get(key), str):
-            state[key] = data[key]
-    state["stopped"] = bool(data.get("stopped"))
-    reason = data.get("stop_reason")
-    if reason in {"retries", "idle"}:
-        state["stop_reason"] = reason
-    return state
-
-
-def _save_state(essay_id: str, state: dict[str, Any]) -> None:
-
-    path = _state_path(essay_id)
-    if research_file(essay_id, str(path), save=True) is None:
-        from essay_writer.known_paths import refuse_repo_write
-
-        refuse_repo_write(path)
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    replace_text(path, json.dumps(state, indent=2, ensure_ascii=False) + "\n")
-
-
 def _parse_time(value: str | None) -> datetime | None:
     if not isinstance(value, str) or not value:
         return None
@@ -254,8 +176,7 @@ def _clock(now: datetime | None) -> datetime:
 
 
 def _http_url(url: str) -> bool:
-    parsed = urllib.parse.urlparse(url)
-    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+    return http_url(url)
 
 
 def _pdf_name(doi: str | None, url: str, taken: set[str]) -> str:
@@ -291,289 +212,6 @@ def _live_papers(essay_id: str, papers: list[dict[str, Any]]) -> list[dict[str, 
         if magic:
             kept.append(item)
     return kept
-
-
-def _label(bucket: str) -> str:
-    return BUCKET_LABELS.get(bucket, bucket)
-
-
-def _cite(item: dict[str, Any]) -> str:
-    for key in ("doi", "title", "url"):
-        value = item.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return "Untitled download"
-
-
-_URL = re.compile(r"https?://[^\s]+")
-_LIST_INTRO = (
-    "Leftovers only: sources not already in the papers zip. "
-    "Citation lines stay on annotation.docx. "
-    "Fetch each file from the university library."
-)
-
-
-def _web_address(value: object) -> str:
-    if not isinstance(value, str):
-        return ""
-    token = value.strip()
-    if _http_url(token):
-        return token
-    return ""
-
-
-def _doi_url(value: object) -> str:
-    """A doi.org address the row already carries. A bare DOI is not a URL."""
-    if not isinstance(value, str):
-        return ""
-    token = value.strip()
-    lower = token.casefold()
-    if lower.startswith("https://doi.org/"):
-        return token
-    if lower.startswith("http://doi.org/"):
-        return "https://doi.org/" + token.split("doi.org/", 1)[-1]
-    return ""
-
-
-def _row_url(item: dict[str, Any]) -> str:
-    direct = _web_address(item.get("url"))
-    if direct:
-        return direct
-    return _doi_url(item.get("doi"))
-
-
-def _partition_download_list(
-    failures: list[dict[str, Any]],
-    skipped: list[dict[str, Any]],
-    leftovers: list[dict[str, Any]] | None = None,
-    opened: list[dict[str, Any]] | None = None,
-    pdfs: list[Path] | None = None,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-    """Cannot-open rows only. A saved PDF is not a leftover."""
-    from essay_writer.essay_draft import record_is_opened
-    from essay_writer.sources import token_overlap
-
-    opened_rows = [item for item in (opened or []) if isinstance(item, dict)]
-    saved = list(pdfs or [])
-
-    def keep(item: dict[str, Any]) -> bool:
-        return not record_is_opened(item, saved, opened_rows)
-
-    failed = [item for item in failures if isinstance(item, dict) and keep(item)]
-    held = [item for item in skipped if isinstance(item, dict) and keep(item)]
-    blocked = failed + held
-    waiting = [
-        item
-        for item in (leftovers or [])
-        if isinstance(item, dict)
-        and keep(item)
-        and not any(token_overlap(item, other) for other in blocked)
-    ]
-    return waiting, failed, held
-
-
-def _leftover_sentence(item: dict[str, Any]) -> str:
-    label = _label(str(item.get("bucket") or "leftover"))
-    cite = _cite(item)
-    url = _web_address(item.get("url"))
-    if url and url not in cite:
-        return f"{label}. {cite}. {url}. Fetch a PDF for this gathered source."
-    return f"{label}. {cite}. Fetch a PDF for this gathered source."
-
-
-def _list_line(text: str) -> str:
-    """Student Word line. Titles stay. House labels and private paths do not."""
-
-    return prose_for_surface(_scrub_paths_in_text(text), "annotation")
-
-
-def _add_hyperlink(paragraph, url: str, text: str) -> None:
-    from docx.opc.constants import RELATIONSHIP_TYPE as RT
-    from docx.oxml import OxmlElement
-    from docx.oxml.ns import qn
-
-    relation = paragraph.part.relate_to(url, RT.HYPERLINK, is_external=True)
-    hyperlink = OxmlElement("w:hyperlink")
-    hyperlink.set(qn("r:id"), relation)
-    run = OxmlElement("w:r")
-    props = OxmlElement("w:rPr")
-    fonts = OxmlElement("w:rFonts")
-    for attribute in ("w:ascii", "w:hAnsi", "w:cs"):
-        fonts.set(qn(attribute), "Arial")
-    props.append(fonts)
-    size = OxmlElement("w:sz")
-    size.set(qn("w:val"), "24")
-    props.append(size)
-    size_cs = OxmlElement("w:szCs")
-    size_cs.set(qn("w:val"), "24")
-    props.append(size_cs)
-    color = OxmlElement("w:color")
-    color.set(qn("w:val"), "0563C1")
-    props.append(color)
-    underline = OxmlElement("w:u")
-    underline.set(qn("w:val"), "single")
-    props.append(underline)
-    run.append(props)
-    node = OxmlElement("w:t")
-    node.set(qn("xml:space"), "preserve")
-    node.text = text
-    run.append(node)
-    hyperlink.append(run)
-    paragraph._p.append(hyperlink)
-
-
-def _write_line(
-    document, text: str, *, bold: bool = False, hang: bool = False, size: int = 12
-) -> None:
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
-    from docx.shared import Inches, Pt
-
-    from essay_writer.word import _font
-
-    cleaned = _list_line(text)
-    if not cleaned:
-        return
-    if len(document.paragraphs) == 1 and not document.paragraphs[0].text:
-        paragraph = document.paragraphs[0]
-    else:
-        paragraph = document.add_paragraph()
-    paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    paragraph.paragraph_format.line_spacing = 1.5
-    if hang:
-        paragraph.paragraph_format.left_indent = Inches(0.5)
-        paragraph.paragraph_format.first_line_indent = Inches(-0.5)
-        paragraph.paragraph_format.space_after = Pt(8)
-    cursor = 0
-    for match in _URL.finditer(cleaned):
-        if match.start() > cursor:
-            run = paragraph.add_run(cleaned[cursor : match.start()])
-            _font(run, size, bold=bold)
-        raw = match.group(0)
-        href = raw.rstrip(".,;:")
-        tail = raw[len(href) :]
-        if href:
-            _add_hyperlink(paragraph, href, href)
-        if tail:
-            run = paragraph.add_run(tail)
-            _font(run, size, bold=bold)
-        cursor = match.end()
-    if cursor < len(cleaned):
-        run = paragraph.add_run(cleaned[cursor:])
-        _font(run, size, bold=bold)
-
-
-def _save_docx(path, lines: list[tuple[str, bool, bool]]) -> None:
-    from docx import Document
-
-    document = Document()
-    _style_document(document)
-    document.core_properties.title = document_title(
-        "Sources to download",
-        fallback="Sources to download",
-    )
-    for index, (text, bold, hang) in enumerate(lines):
-        _write_line(document, text, bold=bold, hang=hang, size=14 if index == 0 and bold else 12)
-    from essay_writer.word import save_docx
-
-    save_docx(path, document)
-
-
-def links_card(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Chat card for sources that still need a PDF. Title, cite, and URL."""
-
-    items: list[dict[str, str]] = []
-    seen: set[str] = set()
-    for item in rows:
-        if not isinstance(item, dict):
-            continue
-        url = _row_url(item)
-        cite = say(_cite(item)) or _cite(item)
-        title_raw = item.get("title")
-        title = title_raw.strip() if isinstance(title_raw, str) and title_raw.strip() else cite
-        title = say(title) or title
-        key = (url or cite).casefold()
-        if not key or key in seen:
-            continue
-        seen.add(key)
-        entry = {
-            "title": title,
-            "cite": cite,
-            "label": _label(str(item.get("bucket") or "leftover")),
-        }
-        if url:
-            entry["url"] = url
-        items.append(entry)
-    text = (
-        "These sources still need a PDF. Each line has the title and a link. "
-        "Fetch the file from the university library."
-        if items
-        else "Nothing is waiting on this list."
-    )
-    return {
-        "deliver": "chat",
-        "kind": "links",
-        "name": "Sources to download",
-        "text": say(text),
-        "items": items,
-    }
-
-
-def download_links(
-    failures: list[dict[str, Any]],
-    skipped: list[dict[str, Any]],
-    leftovers: list[dict[str, Any]] | None = None,
-    *,
-    opened: list[dict[str, Any]] | None = None,
-    pdfs: list[Path] | None = None,
-) -> dict[str, Any]:
-    waiting, failed, held = _partition_download_list(failures, skipped, leftovers, opened, pdfs)
-    return links_card(waiting + failed + held)
-
-
-def _write_download_list(
-    essay_id: str,
-    failures: list[dict[str, Any]],
-    skipped: list[dict[str, Any]],
-    *,
-    leftovers: list[dict[str, Any]] | None = None,
-    opened: list[dict[str, Any]] | None = None,
-    pdfs: list[Path] | None = None,
-) -> str:
-    from essay_writer.new_version import without_keepers
-
-    failures = without_keepers(essay_id, failures)
-    skipped = without_keepers(essay_id, skipped)
-    leftovers = without_keepers(essay_id, leftovers)
-    waiting, failed, held = _partition_download_list(failures, skipped, leftovers, opened, pdfs)
-    lines: list[tuple[str, bool, bool]] = [
-        ("Sources to download", True, False),
-        (_LIST_INTRO, False, False),
-    ]
-    if not waiting and not failed and not held:
-        lines.append(("Nothing is waiting on this list.", False, False))
-    for item in waiting:
-        lines.append((_leftover_sentence(item), False, True))
-    for item in failed:
-        lines.append(
-            (
-                f"{_label(str(item.get('bucket')))}. {_cite(item)}. {item.get('url', '')}. "
-                "This file was not saved and is not a paper.",
-                False,
-                True,
-            ),
-        )
-    for item in held:
-        lines.append(
-            (
-                f"Not fetched. {_cite(item)}. {item.get('url', '')}. "
-                "The download path stopped before this file was fetched. It is not a paper.",
-                False,
-                True,
-            ),
-        )
-    path = work_dir(essay_id) / "output" / DOWNLOAD_LIST_NAME
-    _save_docx(path, lines)
-    return relative(path)
 
 
 def _write_annotation(essay_id: str, papers: list[dict[str, Any]]) -> str:
@@ -625,11 +263,11 @@ def _next_text(
 ) -> str | None:
     parts: list[str] = []
     for item in failures:
-        parts.append(f"{_cite(item)} ({_label(str(item.get('bucket')))})")
+        parts.append(f"{cite_text(item)} ({bucket_label(str(item.get('bucket')))})")
     for item in skipped:
-        parts.append(f"{_cite(item)} (not fetched)")
+        parts.append(f"{cite_text(item)} (not fetched)")
     listed = "; ".join(parts) if parts else "nothing further"
-    saved = ", ".join(_cite(item) for item in papers) if papers else "none"
+    saved = ", ".join(cite_text(item) for item in papers) if papers else "none"
     if stopped and reason == "retries":
         return (
             "The same download failed 3 times, so that path has stopped. "
@@ -667,7 +305,7 @@ def _result(
     failures = state["failures"]
     stopped = bool(state.get("stopped"))
     reason = state.get("stop_reason") if stopped else None
-    _waiting, failed, held = _partition_download_list(failures, skipped, [], papers)
+    _waiting, failed, held = partition_download_list(failures, skipped, [], papers)
     return {
         "ok": True,
         "essay_id": essay_id,
@@ -677,7 +315,7 @@ def _result(
         "skipped": skipped,
         "stopped": stopped,
         "stop_reason": reason,
-        "missing": [_cite(item) for item in failed] + [_cite(item) for item in held],
+        "missing": [cite_text(item) for item in failed] + [cite_text(item) for item in held],
         "attempts": state["attempts"],
         "fetched": fetched,
         "download_list": download_list,
@@ -748,7 +386,7 @@ def run_downloads(
     moment = _clock(now)
     getter = fetch or fetch_url
     rows = _normalise_candidates(candidates)
-    state = _load_state(essay_id)
+    state = load_download_state(essay_id)
     state["papers"] = _live_papers(essay_id, state["papers"])
     fetched: list[str] = []
     skipped: list[dict[str, Any]] = []
@@ -818,7 +456,7 @@ def run_downloads(
         download_list = None
         annotation = None
         if state.get("stopped") or state["failures"]:
-            download_list = _write_download_list(
+            download_list = write_download_list(
                 essay_id,
                 state["failures"],
                 skipped,
@@ -828,7 +466,7 @@ def run_downloads(
             _listed, annotation = _ship(essay_id, state, skipped)
             download_list = _listed
         papers_zip = _write_papers_zip(essay_id, state["papers"])
-        _save_state(essay_id, state)
+        save_download_state(essay_id, state)
         return _result(
             essay_id,
             state,
@@ -841,7 +479,7 @@ def run_downloads(
     if state.get("stopped") and not fresh:
         listed, noted = _ship(essay_id, state, skipped)
         zipped = _write_papers_zip(essay_id, state["papers"])
-        _save_state(essay_id, state)
+        save_download_state(essay_id, state)
         return _result(
             essay_id,
             state,
@@ -862,7 +500,7 @@ def run_downloads(
         state["stop_reason"] = "idle"
         listed, noted = _ship(essay_id, state, skipped)
         zipped = _write_papers_zip(essay_id, state["papers"])
-        _save_state(essay_id, state)
+        save_download_state(essay_id, state)
         return _result(
             essay_id,
             state,
@@ -933,14 +571,14 @@ def run_downloads(
     if state.get("stopped"):
         download_list, annotation = _ship(essay_id, state, skipped)
     elif state["failures"]:
-        download_list = _write_download_list(
+        download_list = write_download_list(
             essay_id,
             state["failures"],
             skipped,
             opened=state["papers"],
         )
     papers_zip = _write_papers_zip(essay_id, state["papers"])
-    _save_state(essay_id, state)
+    save_download_state(essay_id, state)
     return _result(
         essay_id,
         state,
@@ -989,7 +627,6 @@ def _save_pdf(
     if research_file(essay_id, str(path), save=True) is None:
         return None
     replace_bytes(path, body)
-    from essay_writer.pdf_read import PART_LIMIT, chop_pdf, readable_pdf
 
     if not readable_pdf(body) or len(body) > PART_LIMIT:
         chopped = chop_pdf(path)
@@ -1027,7 +664,7 @@ def _ship(
     state: dict[str, Any],
     skipped: list[dict[str, Any]],
 ) -> tuple[str, str]:
-    listed = _write_download_list(
+    listed = write_download_list(
         essay_id,
         state["failures"],
         skipped,

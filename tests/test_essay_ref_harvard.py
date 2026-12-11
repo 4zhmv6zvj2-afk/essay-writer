@@ -28,14 +28,18 @@ from essay_writer.cite_open import apply_opened_citation
 from essay_writer.late_chain import write_stage10
 from essay_writer.not_in_sources import gather_source
 from essay_writer.paths import essay_dir, module_code, work_dir
+from essay_writer.reference_line import reference_line as _reference_line
 from essay_writer.research import essay_research_summary
 from essay_writer.resolvers import crossref_lookup
-from essay_writer.stage_command import stage_launch
-from essay_writer.stage_start import stage_host_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.state import load_state, save_state
-from essay_writer.textutil import reference_line
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word, write_docx
+
+
+def reference_line(source: dict) -> str:
+    return _reference_line(source, apply_opened=True)
+
 
 JOURNAL = "Journal of Practice"
 SAVED_LINE = (
@@ -453,8 +457,6 @@ def test_build_covered_grok_build_prints_essay_through_render_word(workspace, mo
     seq_final = seq_path.parent / f"{project}-10" / f"{project}-final.docx"
     assert seq_final.read_bytes() == before
     for stage in ("6", "9"):
-        launch = stage_host_launch(stage)
         direct = stage_launch(stage)
-        assert launch["settings"]["model"] == direct["settings"]["model"]
-        assert launch["settings"]["fast"] is False
+        assert direct["settings"]["model"] == "grok-4.7"
         assert direct["settings"]["fast"] is False

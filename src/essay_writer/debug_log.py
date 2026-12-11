@@ -20,7 +20,7 @@ from typing import Any
 
 from essay_writer import paths as essay_paths
 from essay_writer.confirm import refuse
-from essay_writer.diary import _cover_stored_title, _real_title
+from essay_writer.cover_spec import _cover_stored_title, _real_title
 from essay_writer.paths import (
     ESSAY_ID,
     SEQUENCE_ID,

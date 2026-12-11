@@ -408,7 +408,7 @@ def test_mid_office_logs_start_and_done_only_when_the_process_did(workspace, mon
     """A missing CLI does not invent a start. A real start and a real exit name the shell."""
     from essay_writer.build_status import begin_mid_build, bind_job, finish_mid_process
     from essay_writer.debug_log import debug_log_path, note_mid_office
-    from essay_writer.stage_start import start_stage_mid
+    from essay_writer.stage_launch import start_stage_mid
 
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     sequence = open_sequence()
@@ -417,7 +417,7 @@ def test_mid_office_logs_start_and_done_only_when_the_process_did(workspace, mon
         return debug_log_path(sequence)
 
     monkeypatch.setattr(
-        "essay_writer.stage_command.spawn_grok",
+        "essay_writer.stage_launch.spawn_grok",
         lambda command: {"started": False, "reason": "grok-cli-missing", "command": command},
     )
     missed = start_stage_mid(sequence, "6")
@@ -425,7 +425,7 @@ def test_mid_office_logs_start_and_done_only_when_the_process_did(workspace, mon
     assert not seq_log().exists()
 
     monkeypatch.setattr(
-        "essay_writer.stage_command.spawn_grok",
+        "essay_writer.stage_launch.spawn_grok",
         lambda command: {
             "started": True,
             "reason": "",

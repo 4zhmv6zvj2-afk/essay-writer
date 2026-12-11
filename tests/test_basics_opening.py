@@ -12,6 +12,7 @@ from helpers import ESSAY, open_sequence
 from essay_writer import assignment_gate
 from essay_writer.build_status import basis_for
 from essay_writer.paths import essay_dir
+from essay_writer.review import build_findings
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office
 from essay_writer.specialists import grok_bot
@@ -21,16 +22,14 @@ from essay_writer.specialists.grok_bot import (
     read_basics_opening,
     remember_approved_look,
 )
-from essay_writer.specialists.reviewer import build_findings
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_run import (
     _collect_stage_misses,
     _opening_look,
     essay_stage,
     look_is_confirmable,
 )
-from essay_writer.stage_start import stage_host_launch
-from essay_writer.stage_state import _note_path
+from essay_writer.stage_state import note_path
 
 REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "src" / "essay_writer"
@@ -254,9 +253,8 @@ def test_draft_body_reuses_the_one_brief_read(case_id: str, workspace, monkeypat
     assert draft["basics_pass"] == list(captured["lines"])
     assert HANDLERS["essay_stage"] is essay_stage
     assert front_office()["handlers"]["essay_stage"] is essay_stage
-    assert "basics_pass" not in (PACKAGE / "stage_command.py").read_text(encoding="utf-8")
-    assert "basics_pass" not in (PACKAGE / "stage_start.py").read_text(encoding="utf-8")
-    assert stage_launch("1")["source"] == stage_host_launch("1")["source"]
+    assert "basics_pass" not in (PACKAGE / "stage_launch.py").read_text(encoding="utf-8")
+    assert stage_launch("1")["source"] == "essay_writer.stage_llm.stage_settings"
 
 
 @pytest.mark.parametrize(
@@ -353,7 +351,7 @@ def test_miss_collector_refuses_once_on_its_own_ask(case_id: str, workspace, mon
     assert blocked["ok"] is False
     assert blocked.get("basics_seeded") is not True
     assert refused_notes == [wrong]
-    assert not _note_path(seq, "1").exists()
+    assert not note_path(seq, "1").exists()
 
 
 @pytest.mark.parametrize(
@@ -365,8 +363,8 @@ def test_opener_findings_and_status_stay_outside(case_id: str, workspace, monkey
     assert case_id == "AC-ew-basics-4"
     del workspace
     opener = _function(PACKAGE / "stage_run.py", "_opening_look")
-    findings = _function(PACKAGE / "specialists" / "reviewer.py", "build_findings")
-    clears = _function(PACKAGE / "specialists" / "reviewer.py", "findings_note_clears")
+    findings = _function(PACKAGE / "review.py", "build_findings")
+    clears = _function(PACKAGE / "review.py", "findings_note_clears")
     status = _function(PACKAGE / "build_status.py", "basis_for")
     opener_calls = _call_names(opener)
     assert "cached_approved_look" in opener_calls

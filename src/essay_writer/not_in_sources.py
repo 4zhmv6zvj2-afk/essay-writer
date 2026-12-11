@@ -265,7 +265,7 @@ def gather_source(
     folded = text.casefold()
     field_sources: dict[str, str] = {}
     locator_key = locator.strip().replace("\\", "/")
-    from essay_writer.lookup_fields import abstract_lookup_fields, same_lookup_value
+    from essay_writer.saved_sources import abstract_lookup_fields, same_lookup_value
 
     abstract_kept = abstract_lookup_fields(essay_id, locator_key)
     lookup_kept = _lookup_kept(essay_id, locator)
@@ -372,7 +372,7 @@ def gather_source(
         kept["field_sources"] = field_sources
     if issues:
         return None, issues
-    from essay_writer.source_ids import saved_source_id
+    from essay_writer.saved_sources import saved_source_id
     from essay_writer.sources import mint_source_id
 
     saved = saved_source_id(essay_id, kept["locator"])

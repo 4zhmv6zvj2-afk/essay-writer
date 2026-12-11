@@ -23,17 +23,22 @@ from helpers import (
 )
 
 from essay_writer.paths import essay_dir, module_code, work_dir, workspace_root
+from essay_writer.reference_line import reference_line as _reference_line
 from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office
 from essay_writer.specialists.grok_bot import basics_pass_lines
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
-from essay_writer.textutil import count_words, reference_line
+from essay_writer.textutil import count_words
 from essay_writer.validate import essay_pack_validate
+
+
+def reference_line(source: dict) -> str:
+    return _reference_line(source, apply_opened=True)
+
 
 DRAFT = "The corridor depends on a narrow strait [@S1]."
 DRAFT_REFERENCE = "Smith, J. (2020) 'Chokepoints and crude'."
@@ -306,7 +311,7 @@ def test_unstored_host_validate_still_writes_the_unmounted_draft(workspace, monk
 
 def test_unstored_validate_without_acceptance_still_blocks(workspace, monkeypatch):
     """The same unstored validate without an accepted length still stops on word count."""
-    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
     look = _over_band()
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
     _host_validate_unstored(seq, look, accepted=False)
@@ -376,7 +381,7 @@ def _official_reference_lines(rows: list[tuple[int, str, bool]]) -> list[str]:
 
 def test_draft_reference_lines_write_when_the_citation_list_has_no_match(workspace, monkeypatch):
     """Model-supplied reference lines on the draft are refused, not adopted into Word."""
-    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
     look = _with_draft_references(_over_band())
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
     checked = essay_pack_validate(
@@ -411,7 +416,7 @@ def _withhold(seq: str, names: list[str]) -> None:
 
 def test_draft_reference_lines_stay_when_the_withheld_record_lists_them(workspace, monkeypatch):
     """Model-supplied reference lines are refused even when the withheld record lists those names."""
-    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
     look = _with_draft_references(_over_band())
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
     checked = essay_pack_validate(
@@ -438,7 +443,7 @@ def test_draft_reference_lines_stay_when_the_withheld_record_lists_them(workspac
 
 def test_draft_reference_lines_are_printed_once(workspace, monkeypatch):
     """Model-supplied reference lines are not printed into Word when sources.json has no match."""
-    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
     look = _with_draft_references(_over_band())
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
     _host_validate_unstored(seq, _over_band(), accepted=True)
@@ -503,7 +508,7 @@ def test_unaccepted_in_band_count_includes_the_reference_lines(workspace, monkey
 
 def test_unaccepted_over_band_count_includes_the_reference_lines(workspace, monkeypatch):
     """Reference lines still count, so a draft past the band still stops."""
-    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
     look = _draft_with_reference_lines(2195, 24)
     assert count_words(look.split("\n\nReferences\n", 1)[0], exclude_citations=False) == 2195
     assert count_words(look, exclude_citations=False) == 2220
@@ -548,7 +553,7 @@ def test_text_after_the_reference_list_stays_in_the_word_file(workspace, monkeyp
 
 def test_draft_without_reference_lines_still_blocks_on_empty_references(workspace, monkeypatch):
     """A saved draft with no reference lines still stops on the existing empty-references line."""
-    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
     look = _over_band()
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
     _host_validate_unstored(seq, look, accepted=True)
@@ -571,7 +576,7 @@ def test_draft_without_reference_lines_still_blocks_on_empty_references(workspac
 
 def test_unaccepted_length_still_blocks_the_unmounted_draft(workspace, monkeypatch):
     """Without a host-set accepted length, the existing word-count stop still holds."""
-    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
     look = _over_band()
     seq, draft = _ready(monkeypatch, None, brief=BANDED, look=look)
     _host_validate(seq, look, accepted=False)
@@ -613,8 +618,4 @@ def test_build_covered_both_shells_share_the_last_step_write(monkeypatch):
     assert front_office()["entry"]["command"] == "essay-writer"
     monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     build = stage_launch("10")
-    assert (
-        stage_host_launch("10")["settings"]["rules"]
-        == build["settings"]["rules"]
-        == stage_settings("10")["rules"]
-    )
+    assert build["settings"]["rules"] == stage_settings("10")["rules"]

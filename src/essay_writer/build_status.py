@@ -1069,7 +1069,7 @@ def _finished_draft(
     if not isinstance(look, str) or not look.strip():
         return False
     if phase == "preview":
-        from essay_writer.stage_list import advances_without_confirm
+        from essay_writer.stage_llm import advances_without_confirm
 
         return advances_without_confirm(stage) is not None
     return phase == "save"

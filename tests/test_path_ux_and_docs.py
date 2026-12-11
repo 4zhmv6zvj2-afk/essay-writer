@@ -12,9 +12,10 @@ from essay_writer.first_run import (
     install_uploaded_copy,
 )
 from essay_writer.first_run_mac import MAC_NOT_MOUNTED_CHAT
+from essay_writer.host_env import RESIDUALS
 from essay_writer.projects import essay_project_delete
 from essay_writer.shells import front_office_call
-from essay_writer.stage_command import RESIDUALS, stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.student_voice import say
 
 REPO = Path(__file__).resolve().parents[1]

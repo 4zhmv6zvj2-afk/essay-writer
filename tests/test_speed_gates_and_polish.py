@@ -153,7 +153,7 @@ def test_non_workspace_test_isolates_home_and_path_home(tmp_path: Path, monkeypa
     assert essay_paths.Path.home() == isolated_home
     assert essay_paths.local_setup_record() == isolated_home / ".essay-writer" / "setup.json"
 
-    monkeypatch.setattr("essay_writer.first_run_mac._on_mac", lambda: True)
+    monkeypatch.setattr("essay_writer.host_env.on_mac", lambda: True)
     assert first_run_mac.recommended_mac_handoff_dir() == (
         isolated_home / "Documents" / first_run_mac.RECOMMENDED_MAC_HANDOFF_NAME
     )

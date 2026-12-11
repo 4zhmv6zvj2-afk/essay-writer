@@ -16,8 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.durable import replace_text
-from essay_writer.first_run_common import Enable, package_root
-from essay_writer.stage_command import RESIDUALS
+from essay_writer.host_env import RESIDUALS, Enable, package_root
 
 
 def _writer_script_candidates() -> list[Path]:

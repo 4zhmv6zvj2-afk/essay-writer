@@ -759,12 +759,12 @@ def test_version_unchanged_from_base() -> None:
 
 def test_word_band_follows_requirements_record_across_all_gates(workspace: Path) -> None:
     """Gate 8, pack validation, document_word_band, and first-draft checks follow requirements."""
+    from essay_writer.brief_checks import word_rules_for
     from essay_writer.specialists.writer import (
         document_word_band,
         draft_word_count,
         first_draft_below_minimum,
     )
-    from essay_writer.textutil import word_rules_for
 
     src_spec = [
         {
@@ -907,7 +907,7 @@ def test_first_draft_word_count_is_exact_for_markers_without_editing(workspace: 
         draft_word_count,
         first_draft_below_minimum,
     )
-    from essay_writer.stage_state import _note_path, _pointer_path, blank_pointer
+    from essay_writer.stage_state import _pointer_path, blank_pointer, note_path
     from essay_writer.word import write_first_draft_word
 
     seq, _srcs = _setup_pack_seq(
@@ -990,7 +990,7 @@ def test_first_draft_word_count_is_exact_for_markers_without_editing(workspace: 
 
     # No word band: write_first_draft_word still computes exact marker word count without editing text.
     brief_path.unlink()
-    note = _note_path(seq, "5")
+    note = note_path(seq, "5")
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text(
         f"# Stage 5\nStatus: final\n\n## Final look\n\n{bracket_draft}\n", encoding="utf-8"
@@ -1006,12 +1006,18 @@ def test_first_draft_word_count_is_exact_for_markers_without_editing(workspace: 
 def test_leftover_helpers_and_duplicate_citation_patterns_removed() -> None:
     import inspect
 
-    from essay_writer import assignment_gate, citation_limits, draft_record, sources_cited, textutil
+    from essay_writer import (
+        assignment_gate,
+        citation_limits,
+        draft_record,
+        papers_to_download,
+        textutil,
+    )
 
     for name in ("_CITATIONS_COUNT", "_CITATIONS_EXCLUDE", "_exclude_citations_from_text"):
         assert not hasattr(assignment_gate, name), name
     for name in ("_attach", "_shared_short_form", "_plan", "_SENTENCE", "fit_essay_cites"):
-        assert not hasattr(sources_cited, name), name
+        assert not hasattr(papers_to_download, name), name
     for name in ("_subject_hole", "_PREP_BEFORE_NAME", "strip_withheld", "strip_token"):
         assert not hasattr(citation_limits, name), name
     assert not hasattr(textutil, "brief_file_word_rules")
@@ -1193,12 +1199,12 @@ def test_scheme_with_both_band_and_citation_rule_overrides_brief_and_pack(
     workspace: Path,
 ) -> None:
     """Scheme stating both a band and a citation rule overrides brief and pack across all doors."""
+    from essay_writer.brief_checks import word_rules_for
     from essay_writer.specialists.writer import (
         document_word_band,
         draft_word_count,
         first_draft_below_minimum,
     )
-    from essay_writer.textutil import word_rules_for
 
     src_spec = [
         {
@@ -1367,12 +1373,12 @@ def test_scheme_with_both_band_and_citation_rule_overrides_brief_and_pack(
 
 def test_document_band_with_silent_citation_flag_and_pack_rules(workspace: Path) -> None:
     """When documents state a band without a citation-count flag, document band stays and only boolean pack flag applies."""
+    from essay_writer.brief_checks import word_rules_for
     from essay_writer.specialists.writer import (
         document_word_band,
         draft_word_count,
         first_draft_below_minimum,
     )
-    from essay_writer.textutil import word_rules_for
 
     src_spec = [
         {

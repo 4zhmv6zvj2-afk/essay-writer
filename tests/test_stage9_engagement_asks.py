@@ -17,11 +17,8 @@ from helpers import open_sequence
 from essay_writer.assignment_gate import assignment_gate, read_assignment
 from essay_writer.diary import named_entries, title_page_spec
 from essay_writer.paths import essay_dir, work_dir
-from essay_writer.review import essay_review
-from essay_writer.specialists.reviewer import REVIEW_PROMPT, opened_word_gate
+from essay_writer.review import REVIEW_PROMPT, essay_review, opened_word_gate
 from essay_writer.specialists.writer import document_word_band
-from essay_writer.stage_command import opened_word_gate as build_gate
-from essay_writer.stage_start import opened_word_gate as cursor_gate
 from essay_writer.state import load_state
 from essay_writer.textutil import count_words
 
@@ -64,9 +61,7 @@ def _joined(lines: list[str]) -> str:
 
 
 def _same_gate(seq: str, text: str) -> dict:
-    got = opened_word_gate(seq, text)
-    assert cursor_gate(seq, text) == build_gate(seq, text) == got
-    return got
+    return opened_word_gate(seq, text)
 
 
 def _inside_band(sentence: str, target: int) -> str:
@@ -104,8 +99,7 @@ def test_stage9_refuses_missed_word_band(workspace):
     assert "eqr" not in load_state(seq)
     gate = _same_gate(seq, REPORT)
     assert gate["engagement"] == refused["engagement"]
-    assert "opened_word_gate as _gate" in inspect.getsource(build_gate)
-    assert "opened_word_gate as _gate" in inspect.getsource(cursor_gate)
+    assert "engagement_misses" in inspect.getsource(opened_word_gate)
     assert ASK_SENTENCE in REVIEW_PROMPT
 
     held = _inside_band(REPORT, 800)

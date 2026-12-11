@@ -24,13 +24,17 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from essay_writer.diary import extract_marking_table, marking_table_bounds, marking_table_span
+from essay_writer.brief_io import module_brief_text
+from essay_writer.cover_spec import (
+    extract_marking_table,
+    genre_from_brief_text,
+    marking_table_bounds,
+    marking_table_span,
+)
 from essay_writer.paths import essay_dir, module_code
 from essay_writer.textutil import (
     citations_excluded_from_text,
     content_words,
-    genre_from_brief_text,
-    module_brief_text,
     unmarked_labels,
     word_band_from_brief_text,
 )
@@ -102,13 +106,13 @@ _STOP = frozenset(
         "before",
     }
 )
-_RANGE = re.compile(r"(\d{1,3})\s*[-–]\s*(\d{1,3})")
+BAND_RANGE = re.compile(r"(\d{1,3})\s*[-–]\s*(\d{1,3})")
 _NUMERIC_BAND = re.compile(r"(?<!\d)(?P<label>\d{1,3}\s*\+|\d{1,3}\s*[-–]\s*\d{1,3})(?!\d)")
 _BAND_LINE = re.compile(
     r"(?im)^(?P<label>high distinction|distinction|excellent|outstanding|"
     r"first class|first|merit|credit|pass|fail)\b[^\n]{0,80}"
 )
-_RANK = {
+BAND_RANK = {
     "high distinction": 100,
     "outstanding": 95,
     "excellent": 90,
@@ -300,7 +304,7 @@ def _split_tabular_cells(line: str) -> list[str]:
 
 def _is_weight_table_header(line: str) -> bool:
     """True when a row is a multi-column header naming criteria/sections and weights."""
-    if not line or _PERCENT.search(line) or _RANGE.search(line):
+    if not line or _PERCENT.search(line) or BAND_RANGE.search(line):
         return False
     cells = _split_tabular_cells(line)
     if not 2 <= len(cells) <= 6:
@@ -325,7 +329,7 @@ def _is_weight_table_header(line: str) -> bool:
 def _tabular_weight_row(line: str) -> tuple[str, int, bool] | None:
     """Parse one row of a standalone weight table as (label, percentage, is_total)."""
     stripped = line.strip()
-    if not stripped or stripped.startswith("#") or _RANGE.search(stripped):
+    if not stripped or stripped.startswith("#") or BAND_RANGE.search(stripped):
         return None
     if not stripped.startswith("|") and _FIELD_LINE.match(stripped):
         return None
@@ -406,7 +410,7 @@ def _tabular_weights_block(brief: str) -> str:
                 saw_blank = False
                 pos += 1
                 continue
-            if _PERCENT.search(stripped) or _RANGE.search(stripped) or saw_blank or pending:
+            if _PERCENT.search(stripped) or BAND_RANGE.search(stripped) or saw_blank or pending:
                 break
             if len(re.findall(r"[A-Za-z]+", stripped)) > 12:
                 break
@@ -548,7 +552,7 @@ def percentage_weights_only(essay_id: str) -> bool:
     if any(value <= 0 or value > 100 for value in weights):
         return False
     searchable = _band_search_text(scheme)
-    return _highest_band(searchable) is None and _RANGE.search(searchable) is None
+    return _highest_band(searchable) is None and BAND_RANGE.search(searchable) is None
 
 
 def _read(path) -> str:
@@ -655,7 +659,7 @@ def _scheme_in_brief(brief: str) -> str:
     captured = _scheme_block(brief)
     if not captured:
         return ""
-    if _highest_band(captured) is None and _RANGE.search(captured) is None:
+    if _highest_band(captured) is None and BAND_RANGE.search(captured) is None:
         return ""
     return captured
 
@@ -928,16 +932,16 @@ def _question_of(text: str, *, cues: bool = True) -> str | None:
     return _question_cue(text)
 
 
-def _content_words(text: str) -> list[str]:
+def gate_content_words(text: str) -> list[str]:
     """The shared extractor with this gate's vocabulary, in first-seen order.
 
-    Kept as a named binding because the review seat imports this helper. The
+    Kept as a named binding because independent review imports this helper. The
     implementation is textutil.content_words; this module does not tokenize.
     """
     return content_words(text, stopwords=_STOP, ordered=True)
 
 
-def _numeric_band(label: str) -> tuple[float, str] | None:
+def numeric_band(label: str) -> tuple[float, str] | None:
     compact = re.sub(r"\s+", "", label)
     plus = re.fullmatch(r"(\d{1,3})\+", compact)
     if plus:
@@ -966,16 +970,16 @@ def _highest_band(text: str) -> str | None:
     for match in _BAND_LINE.finditer(text):
         label = re.sub(r"\s+", " ", match.group("label")).strip()
         window = text[match.start() : match.end() + 40]
-        numbers = _RANGE.search(window)
+        numbers = BAND_RANGE.search(window)
         if numbers:
             score = float(max(int(numbers.group(1)), int(numbers.group(2))))
         else:
-            score = float(_RANK.get(label.casefold(), -1))
+            score = float(BAND_RANK.get(label.casefold(), -1))
         if score > best_score:
             best_score = score
             best_label = label
     for match in _NUMERIC_BAND.finditer(text):
-        parsed = _numeric_band(match.group("label"))
+        parsed = numeric_band(match.group("label"))
         if parsed is None:
             continue
         score, printed = parsed
@@ -985,7 +989,7 @@ def _highest_band(text: str) -> str | None:
     return best_label
 
 
-def _covers(text: str, words: list[str]) -> bool:
+def covers_words(text: str, words: list[str]) -> bool:
     if not words:
         return True
     folded = text.casefold()
@@ -1326,7 +1330,7 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
         or scheme_format == "reflective diary"
         or prescribed == "reflective diary"
     ):
-        from essay_writer.diary import diary_ask
+        from essay_writer.cover_spec import diary_ask
 
         question = (
             diary_ask(brief_body) or _question_of(brief_body) or _question_of(scheme, cues=False)
@@ -1393,7 +1397,7 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
         record["reason"] = str(contract.get("reason") or "")
     title_page = record.get("title_page")
     if isinstance(title_page, dict):
-        from essay_writer.diary import scrub_title_page_labels, title_page_spec
+        from essay_writer.cover_spec import scrub_title_page_labels, title_page_spec
 
         if writing_type_of(prescribed) in {None, "essay", "report", "diary"} and brief_body:
             table_span = marking_table_span(brief)
@@ -1407,7 +1411,7 @@ def question_is_answered(text: str, question: str | None) -> bool:
     """True when the text uses the assignment question's own words."""
     if not question:
         return False
-    return _covers(text or "", content_words(question, stopwords=_STOP, ordered=True))
+    return covers_words(text or "", content_words(question, stopwords=_STOP, ordered=True))
 
 
 def ask_content_words(question: str | None) -> list[str]:
@@ -1467,7 +1471,7 @@ def assignment_gate(essay_id: str, text: str, *, seat: str) -> dict[str, Any]:
     if record["format"] and record["format"] not in submitted.casefold():
         missing.append("format")
     question_words = content_words(record["question"] or "", stopwords=_STOP, ordered=True)
-    if record["question"] and not _covers(submitted, question_words):
+    if record["question"] and not covers_words(submitted, question_words):
         missing.append("question")
     band = record["highest_band"]
     # Independent review judges opened student Word against engagement asks. The top band is
@@ -1490,8 +1494,10 @@ def assignment_gate(essay_id: str, text: str, *, seat: str) -> dict[str, Any]:
 
 
 def _reason(record: dict[str, Any], seat: str) -> str:
-    from essay_writer.specialists.reviewer import HIGHEST_BAND as EQR_BAND
-    from essay_writer.specialists.writer import HIGHEST_BAND as WRITER_BAND
+    from essay_writer.prompt_loader import text as prompt_text
+
+    eqr_band = prompt_text("reviewer/review.md", "highest_band")
+    writer_band = prompt_text("craft/draft.md", "writer_highest_band")
 
     parts: list[str] = []
     if "record" in record["missing"]:
@@ -1499,8 +1505,33 @@ def _reason(record: dict[str, Any], seat: str) -> str:
     if ("format" in record["missing"] and record["format"]) or "question" in record["missing"]:
         parts.append("Add the format and the assignment question in this chat, then save.")
     if "highest_band" in record["missing"] and record["highest_band"]:
-        owned = EQR_BAND if seat == "eqr" else WRITER_BAND
+        owned = eqr_band if seat == "eqr" else writer_band
         parts.append(f"{owned} The top band here is {record['highest_band']}.")
     if not parts:
         parts.append("The assignment check is not met yet.")
     return " ".join(parts)
+
+
+def confirmed_question(essay_id: str) -> str:
+    """The labelled question, or the stored answer. A loose cue is not used."""
+    brief = _brief_text(essay_id)
+    scheme = mark_scheme_text(essay_id)
+    if not brief and not scheme:
+        return ""
+    brief_body = _brief_without_scheme(brief)
+    question = _question_of(brief_body, cues=False) or _question_of(scheme, cues=False)
+    if not question:
+        record = read_assignment(essay_id)
+        if record.get("format") == "reflective diary":
+            from essay_writer.cover_spec import diary_ask
+
+            question = diary_ask(brief_body)
+    if not question:
+        saved = _accepted_brief_meta(essay_id, brief)
+        if isinstance(saved, dict):
+            raw = saved.get("question")
+            if isinstance(raw, str) and raw.strip():
+                question = raw.strip()
+    if isinstance(question, str) and question.strip():
+        return " ".join(question.split())
+    return ""

@@ -11,7 +11,7 @@ from pathlib import Path
 from helpers import open_sequence
 
 from essay_writer.gates import essay_gates
-from essay_writer.late_chain import log_word_docx_written, log_word_manifest
+from essay_writer.word_log import log_word_docx_written, log_word_manifest
 
 
 def _gate(report: dict, name: str) -> dict:
@@ -273,8 +273,8 @@ def test_plagiarism_scan_refuses_a_non_utf8_text_file(workspace):
         body="A clean sentence stays here.",
     )
     assert encoded["plagiarism"]["code"] != "gathered-encoding"
+    from essay_writer.brief_io import module_brief_text
     from essay_writer.not_in_sources import read_gathered_text
-    from essay_writer.textutil import module_brief_text
 
     assert "harbour" in read_gathered_text(folder / "wide.txt", seq).casefold()
     brief = workspace / "Essay-writer" / "MOD1004AA" / "brief.md"

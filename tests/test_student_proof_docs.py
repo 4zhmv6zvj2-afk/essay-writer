@@ -19,9 +19,8 @@ from helpers import (
 )
 
 from essay_writer.paths import work_dir
-from essay_writer.review import essay_review
+from essay_writer.review import CLAIM_CHECKS, NORTH_STAR, essay_review, write_findings_note
 from essay_writer.shells import front_office_call
-from essay_writer.specialists.reviewer import CLAIM_CHECKS, NORTH_STAR, write_findings_note
 from essay_writer.stage_run import essay_stage
 from essay_writer.student_voice import speak
 
@@ -205,7 +204,7 @@ def test_ac8_fo_speech_names_stage_9_findings_in_chat(workspace, monkeypatch, tm
 
 def test_build_covered_shared_delivery_helpers(workspace, monkeypatch, tmp_path):
     """: one ship_4b and one write_findings_note path for Grok Bot and Grok Build."""
-    from essay_writer.specialists import researcher
+    from essay_writer.essay_draft import deliver_critical_reviews
 
     bot = _essay_bot(tmp_path)
     bot.mkdir(parents=True)
@@ -213,7 +212,7 @@ def test_build_covered_shared_delivery_helpers(workspace, monkeypatch, tmp_path)
     _brief()
     seq = open_sequence()
     plant_gathered_source(seq)
-    delivered = researcher.deliver_critical_reviews(seq)
+    delivered = deliver_critical_reviews(seq)
     assert delivered["reviews_zip"]["chat"]["deliver"] == "chat"
     assert delivered["reviews_zip"]["chat"]["name"] == "critical-reviews.zip"
     assert (mac_handoff_sequence_dir(bot, seq) / "critical-reviews.zip").is_file()

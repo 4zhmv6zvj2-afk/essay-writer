@@ -40,7 +40,6 @@ from essay_writer.fingerprint import digest, file_sha256
 from essay_writer.known_paths import guard_write_door
 from essay_writer.paths import (
     ESSAY_ID,
-    _refuse_internal_volume,
     essay_dir,
     essay_id_error,
     kb1_module_dir,
@@ -48,6 +47,7 @@ from essay_writer.paths import (
     kb1_sequence_dir,
     last_saved_path,
     read_last_saved,
+    refuse_internal_volume,
     sequence_dir,
     sequence_numbers,
     uploads_dir,
@@ -585,7 +585,7 @@ def _local_pin(raw: str) -> dict[str, Any]:
             "Nothing was removed.",
             path=raw,
         )
-    if _refuse_internal_volume(expanded):
+    if refuse_internal_volume(expanded):
         return refuse(
             "delete",
             "That path is not a named file on this computer. Nothing was removed.",

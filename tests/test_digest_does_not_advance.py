@@ -17,11 +17,9 @@ from essay_writer.paths import essay_dir, work_dir
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office
 from essay_writer.specialists.grok_bot import basics_pass_lines, front_office_call
-from essay_writer.stage_command import stage_launch
-from essay_writer.stage_list import advances_without_confirm, stage_uses_confirm_card
-from essay_writer.stage_llm import stage_settings
+from essay_writer.stage_launch import stage_launch
+from essay_writer.stage_llm import advances_without_confirm, stage_settings, stage_uses_confirm_card
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.stage_state import _commit_pointer, load_pointer
 
 QUESTION = "How should Inditex manage its supply chain?"
@@ -316,13 +314,9 @@ def test_ac5_build_covered_shares_handlers_and_stage_path():
     assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
     item = stage_settings("5")
     build = stage_launch("5")
-    host = stage_host_launch("5")
     assert build["source"] == "essay_writer.stage_llm.stage_settings"
-    assert host["source"] == build["source"]
     assert build["settings"]["rules"] == item["rules"]
-    assert host["settings"]["rules"] == item["rules"]
     assert build["settings"]["prompt_overlay"] == item["prompt_overlay"]
-    assert host["settings"]["prompt_overlay"] == item["prompt_overlay"]
     office = Path(stage_launch.__code__.co_filename).read_text(encoding="utf-8")
     assert "def essay_stage" not in office
     assert "def north_star_gate" not in office

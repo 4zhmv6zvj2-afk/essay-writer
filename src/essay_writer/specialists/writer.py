@@ -14,12 +14,12 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from essay_writer import textutil as essay_textutil
 from essay_writer.assignment_gate import (
     assignment_gate,
     assignment_requirements,
     mark_scheme_text,
 )
+from essay_writer.brief_io import module_brief_text
 from essay_writer.confirm import refuse
 from essay_writer.diary import layout_for
 from essay_writer.prompt_loader import text as prompt_text
@@ -54,7 +54,7 @@ def body_is_justified(essay_id: str) -> bool:
 
     if layout_for(essay_id).get("justify") is True:
         return True
-    return _stated_alignment(essay_textutil.module_brief_text(essay_id)) == "justify"
+    return _stated_alignment(module_brief_text(essay_id)) == "justify"
 
 
 def document_word_band(essay_id: str) -> dict[str, Any]:
@@ -192,14 +192,14 @@ UNREADABLE_DRAFT = "This first draft is not readable. It is not the finished fir
 
 def _glued_period_comma(text: str) -> bool:
     """A full stop glued to a comma, except the stop that closes an abbreviation."""
-    from essay_writer.textutil import _abbreviation_before
+    from essay_writer.textutil import abbreviation_before
 
     start = 0
     while True:
         found = text.find(".,", start)
         if found < 0:
             return False
-        if not _abbreviation_before(text, found):
+        if not abbreviation_before(text, found):
             return True
         start = found + 2
 
@@ -329,22 +329,3 @@ def accept_draft(essay_id: str, text: str) -> dict[str, Any] | None:
     if report.get("ok") is True:
         return None
     return refuse("assignment-gate", str(report.get("reason") or ""), assignment=report)
-
-
-_WORD = {
-    "essay_pack_render_word": "essay_writer.word",
-    "write_docx": "essay_writer.word",
-}
-
-
-def __getattr__(name: str):
-    if name == "first_draft_blockers":
-        from essay_writer.draft_from_review import first_draft_blockers
-
-        return first_draft_blockers
-    module_name = _WORD.get(name)
-    if module_name is None:
-        raise AttributeError(name)
-    from importlib import import_module
-
-    return getattr(import_module(module_name), name)

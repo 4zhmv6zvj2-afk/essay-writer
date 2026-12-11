@@ -45,19 +45,18 @@ from test_word_references_4a import (
 
 from essay_writer import __version__
 from essay_writer.brief_contract import remember_registration
-from essay_writer.downloads import _save_docx
+from essay_writer.download_state import save_download_docx
 from essay_writer.essay_draft import write_annotation_docx
 from essay_writer.late_chain import _write_comments, write_stage10
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.projects import _rewrite_docx
+from essay_writer.review import NORTH_STAR, write_findings_note
 from essay_writer.saved_sources import list_written, load_citation_list, short_in_text
-from essay_writer.specialists.reviewer import NORTH_STAR, write_findings_note
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import HOUSE_MODEL
 from essay_writer.stage_notes import render_tracking
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
-from essay_writer.stage_state import _note_path, blank_pointer, load_pointer
+from essay_writer.stage_state import blank_pointer, load_pointer, note_path
 from essay_writer.state import load_state, save_state
 from essay_writer.word import write_critical_review_docx, write_docx, write_first_draft_word
 from essay_writer.word_references import cite_reference_gaps
@@ -227,7 +226,7 @@ def test_stage10_close_writes_the_final_when_the_opening_is_long(workspace, monk
     assert len(OPENING) == 620
     assert len(OPENING) > LIMIT
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
-    monkeypatch.setattr("essay_writer.stage_list.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
     seq = open_sequence(MODULE)
     assert seq == STORED_TITLE
     body = _listed(seq)
@@ -338,9 +337,9 @@ def test_sibling_word_writes_survive_a_long_opening(workspace, tmp_path):
     seq = open_sequence(MODULE)
     _brief()
     remember_registration(seq, NUMBER)
-    note_path = _note_path(seq, "5")
-    note_path.parent.mkdir(parents=True, exist_ok=True)
-    note_path.write_text(
+    note_file = note_path(seq, "5")
+    note_file.parent.mkdir(parents=True, exist_ok=True)
+    note_file.write_text(
         render_tracking("5", status="final", look=OPENING, essay_id=seq),
         encoding="utf-8",
     )
@@ -384,7 +383,7 @@ def test_sibling_word_writes_survive_a_long_opening(workspace, tmp_path):
     assert OPENING in _docx_text(review)
 
     downloads = work_dir(seq) / "output" / "download-list.docx"
-    _save_docx(
+    save_download_docx(
         downloads,
         [
             ("Sources to download", True, False),
@@ -540,12 +539,12 @@ def test_the_word_write_sets_a_short_title_after_the_citation_check(
 
 def test_public_wording_covers_cursor_and_grok_build(workspace):
     """AC-public-1: Public wording only in the repo, commits, and pull request. Grok Bot and Grok Build share the same title rule, or a residual is named. Opaque deny-list test ids."""
-    from essay_writer.word import _word_document_title, document_title, render_word
+    from essay_writer.docx_primitives import document_title
+    from essay_writer.word import _word_document_title, render_word
 
     for stage in ("6", "9", "10"):
-        cursor = stage_host_launch(stage)
         build = stage_launch(stage)
-        assert cursor["settings"]["rules"] == build["settings"]["rules"]
+        assert "rules" in build["settings"]
     assert "core_properties.title" not in inspect.getsource(stage_launch)
     assert "document_title(" in inspect.getsource(_word_document_title)
     assert "_word_document_title(" in inspect.getsource(write_docx)

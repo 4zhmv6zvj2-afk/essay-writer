@@ -17,10 +17,9 @@ from essay_writer.prompt_loader import bullets, render_tokens, text
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.grok_bot import stage7_lead
-from essay_writer.stage_command import stage_launch
+from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
-from essay_writer.stage_start import stage_host_launch
 from essay_writer.student_turns import (
     FIRST_TURN_CARD,
     OPENING_CONTINUE,
@@ -203,7 +202,6 @@ def test_ac5_both_shells_carry_the_same_student_lines():
         rules = stage_settings(stage)["rules"]
         assert line in rules
         assert stage_launch(stage)["settings"]["rules"] == rules
-        assert stage_host_launch(stage)["settings"]["rules"] == rules
         command = stage_launch(stage)["command"]
         assert line in command[command.index("--rules") + 1]
         assert line in command[-2]

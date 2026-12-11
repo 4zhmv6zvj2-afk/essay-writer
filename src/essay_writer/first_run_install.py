@@ -23,19 +23,19 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from essay_writer import first_run_host, first_run_mac
+from essay_writer import first_run_host, first_run_mac, host_env
 from essay_writer import paths as essay_paths
-from essay_writer.first_run_common import (
+from essay_writer.host_env import (
+    RESIDUALS,
     Enable,
     PipRunner,
-    _clone_url,
-    _fail,
-    _internal_volume,
-    _under,
+    clone_url,
+    fail,
+    internal_volume,
     package_root,
     prompt_path,
+    under,
 )
-from essay_writer.stage_command import RESIDUALS
 
 INSTALL_DIRNAME = "essay-writer-install"
 RUNTIME_REQUIREMENTS = "requirements-runtime.txt"
@@ -54,7 +54,7 @@ GROK_INSTALL_NEEDS_CONSENT = "grok-install-needs-consent"
 GROK_INSTALL_NEEDS_HASH = "grok-install-needs-hash"
 GROK_INSTALL_HASH_MISMATCH = "grok-install-hash-mismatch"
 GROK_VERSION_NOT_UNIFIED = "grok-version-not-unified"
-_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 GROK_MANUAL_INSTALL = (
     f"curl -fsS {GROK_INSTALL_URL} -o grok-install.sh\n"
     "shasum -a 256 grok-install.sh  # Linux: sha256sum grok-install.sh\n"
@@ -73,7 +73,7 @@ def _member_target(dest: Path, name: str) -> Path:
     if pure.is_absolute() or ".." in pure.parts:
         raise ValueError(name)
     target = (dest / pure).resolve()
-    if not _under(target, dest):
+    if not under(target, dest):
         raise ValueError(name)
     return target
 
@@ -173,7 +173,7 @@ def _saved_app_folder() -> Path | None:
 
 
 def _blocked_dest(dest: Path) -> str | None:
-    if _internal_volume(dest):
+    if internal_volume(dest):
         return "That folder is not an install path on this computer. Name a folder on this computer, or use the cloud computer."
     save_tree = "That folder is the save tree. Install the copy beside it, not inside it."
     if (dest / "setup.json").is_file() and (dest / "app").is_dir():
@@ -282,7 +282,7 @@ def _expected_upload_sha256(value: str | None = None) -> str | None:
     if not isinstance(value, str):
         return None
     normalized = value.strip().casefold()
-    return normalized if _SHA256_HEX.fullmatch(normalized) else None
+    return normalized if SHA256_HEX.fullmatch(normalized) else None
 
 
 def _upload_checksum(source: Path, explicit: str | None) -> tuple[str | None, str | None]:
@@ -306,7 +306,7 @@ def _upload_checksum(source: Path, explicit: str | None) -> tuple[str | None, st
         except OSError as exc:
             raise ValueError(f"The checksum file {sidecar.name} was not read: {exc}") from exc
         token = content.split()[0] if content else ""
-        if _SHA256_HEX.fullmatch(token.casefold()) is None:
+        if SHA256_HEX.fullmatch(token.casefold()) is None:
             raise ValueError(f"{sidecar.name} is not a usable SHA-256 file.")
         return token.casefold(), sidecar.name
     sums = source.parent / "SHA256SUMS"
@@ -322,7 +322,7 @@ def _upload_checksum(source: Path, explicit: str | None) -> tuple[str | None, st
             candidate, name = parts[0].casefold(), parts[1].strip()
             if name.startswith("*"):
                 name = name[1:]
-            if _SHA256_HEX.fullmatch(candidate) and name == source.name:
+            if SHA256_HEX.fullmatch(candidate) and name == source.name:
                 return candidate, f"SHA256SUMS ({source.name})"
         # A checksum file is present but does not name this zip. Do not treat
         # that as "no checksum": the caller reports the zip as unverified and
@@ -438,7 +438,7 @@ def _expected_grok_sha256(value: str | None = None) -> str | None:
     if not isinstance(candidate, str):
         return None
     normalized = candidate.strip().casefold()
-    return normalized if _SHA256_HEX.fullmatch(normalized) else None
+    return normalized if SHA256_HEX.fullmatch(normalized) else None
 
 
 def _run_grok_installer(expected_sha256: str | None = None) -> dict[str, Any]:
@@ -557,8 +557,7 @@ def ensure_grok(
     the report says grok-install-needs-consent. With consent and no pin it
     says grok-install-needs-hash and reports the downloaded file's hash.
     """
-    from essay_writer.setup import grokbuild_binary, grokbuild_version
-    from essay_writer.stage_start import unified_grok_2
+    from essay_writer.setup import grokbuild_binary, grokbuild_version, unified_grok_2
 
     binary = grokbuild_binary()
     if binary:
@@ -584,7 +583,7 @@ def ensure_grok(
                 f"{GROK_INSTALL_URL}."
             )
         return result
-    if first_run_mac._on_mac():
+    if host_env.on_mac():
         return {
             "ok": False,
             "installed": False,
@@ -677,8 +676,8 @@ def install_uploaded_copy(
     PATH writer and user config, while tests pass fakes so they never write the
     system PATH or the real home.
     """
-    if isinstance(upload, str) and _clone_url(upload):
-        return _fail("Nothing is cloned. Pass the uploaded zip, not a git URL.")
+    if isinstance(upload, str) and clone_url(upload):
+        return fail("Nothing is cloned. Pass the uploaded zip, not a git URL.")
     unpacked = False
     upload_verified: bool | None = None
     upload_checksum_source: str | None = None
@@ -686,37 +685,37 @@ def install_uploaded_copy(
     if upload is None:
         root = package_root()
         if not (root / "pyproject.toml").is_file():
-            return _fail("This folder has no project to install.")
+            return fail("This folder has no project to install.")
     else:
         source = Path(upload).expanduser()
-        if _clone_url(str(source)):
-            return _fail("Nothing is cloned. Pass the uploaded zip, not a git URL.")
+        if clone_url(str(source)):
+            return fail("Nothing is cloned. Pass the uploaded zip, not a git URL.")
         if source.is_dir():
             found = _project_root(source)
             if found is None:
-                return _fail(
+                return fail(
                     "That folder does not contain the essay-writer project.", upload=str(source)
                 )
             root = found
         elif source.is_file():
             folder = install_folder(dest)
             if folder is None:
-                return _fail(
+                return fail(
                     "This computer has no cloud workspace. "
                     "Name dest to install on this computer. Documents is not used.",
                     upload=str(source),
                 )
             blocked = _blocked_dest(folder)
             if blocked:
-                return _fail(blocked, upload=str(source), dest=str(folder))
+                return fail(blocked, upload=str(source), dest=str(folder))
             try:
                 pinned, checksum_source = _upload_checksum(source, upload_sha256)
             except ValueError as exc:
-                return _fail(str(exc), upload=str(source), dest=str(folder))
+                return fail(str(exc), upload=str(source), dest=str(folder))
             try:
                 digest = _file_sha256(source)
             except OSError as exc:
-                return _fail(
+                return fail(
                     f"The upload was not read: {exc}",
                     upload=str(source),
                     dest=str(folder),
@@ -724,7 +723,7 @@ def install_uploaded_copy(
             upload_sha256_value = digest
             if pinned is not None:
                 if digest != pinned:
-                    return _fail(
+                    return fail(
                         "The upload zip did not match its checksum. Nothing was unpacked.",
                         upload=str(source),
                         dest=str(folder),
@@ -737,7 +736,7 @@ def install_uploaded_copy(
                 upload_verified = False
             upload_checksum_source = checksum_source
             if not _zip_has_runtime_requirements(source):
-                return _fail(
+                return fail(
                     "That upload has no requirements-runtime.txt, so nothing was unpacked "
                     "or installed with unpinned dependencies. Use the release zip.",
                     upload=str(source),
@@ -750,11 +749,11 @@ def install_uploaded_copy(
                 with zipfile.ZipFile(source) as archive:
                     _safe_extract(archive, folder)
             except (OSError, zipfile.BadZipFile, ValueError) as exc:
-                return _fail(
+                return fail(
                     f"The upload was not unpacked: {exc}", upload=str(source), dest=str(folder)
                 )
             if found is None or not (found / "pyproject.toml").is_file():
-                return _fail(
+                return fail(
                     "That upload does not contain the essay-writer project.",
                     upload=str(source),
                     dest=str(folder),
@@ -763,10 +762,10 @@ def install_uploaded_copy(
             root = found
             unpacked = True
         else:
-            return _fail("That upload is not on disk.", upload=str(source))
+            return fail("That upload is not on disk.", upload=str(source))
 
     if not (root / RUNTIME_REQUIREMENTS).is_file():
-        return _fail(
+        return fail(
             "That copy has no requirements-runtime.txt, so nothing was installed "
             "with unpinned dependencies. Use the release zip.",
             root=str(root),
@@ -798,7 +797,7 @@ def install_uploaded_copy(
             if requirements_done:
                 extra["environment_changed"] = True
                 extra["rolled_back"] = False
-            return _fail(
+            return fail(
                 message,
                 unpacked=unpacked,
                 root=str(root),
@@ -835,7 +834,7 @@ def install_uploaded_copy(
         # to probe. Keep the in-process check the caller can fake.
         health_check = install_self_check()
     if not health_check.get("ok"):
-        return _fail(
+        return fail(
             (
                 "essay_health did not pass after install. The new code is on disk "
                 "but unverified, and the environment was not rolled back."
@@ -850,7 +849,7 @@ def install_uploaded_copy(
             rolled_back=False,
         )
     if pip_runner is None and expected_version and health_check.get("version") != expected_version:
-        return _fail(
+        return fail(
             (
                 f"The installed copy reports version {health_check.get('version') or 'unknown'}, "
                 f"not the uploaded {expected_version}. The new code is on disk but unverified, "
