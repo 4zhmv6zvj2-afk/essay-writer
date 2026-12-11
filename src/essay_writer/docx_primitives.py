@@ -104,46 +104,41 @@ def validate_docx_archive(source: Path | bytes | bytearray) -> None:
                         raise ValueError("Word document uncompressed size exceeds limit.")
 
 
+def _read_docx_bytes(path: Path) -> bytes:
+    """Read a Word document file once into bounded bytes."""
+    if path.is_symlink():
+        raise ValueError("Word document must not be a symlink.")
+    if path.stat().st_size > MAX_DOCX_FILE_BYTES:
+        raise ValueError("Word document exceeds size limit.")
+    chunks: list[bytes] = []
+    total = 0
+    limit = MAX_DOCX_FILE_BYTES + 1
+    with path.open("rb") as handle:
+        while total < limit:
+            chunk = handle.read(min(65536, limit - total))
+            if not chunk:
+                break
+            total += len(chunk)
+            chunks.append(chunk)
+    if total > MAX_DOCX_FILE_BYTES:
+        raise ValueError("Word document exceeds size limit.")
+    return b"".join(chunks)
+
+
 def open_docx_safe(source: Path | str | bytes | bytearray) -> DocumentType:
     """Validate OOXML ZIP/XML limits and open a Word document safely."""
-    if isinstance(source, (bytes, bytearray)):
-        raw = bytes(source)
-        try:
-            validate_docx_archive(raw)
-            document = Document(io.BytesIO(raw))
-        except OSError:
-            raise
-        except (
-            ValueError,
-            KeyError,
-            AttributeError,
-            RecursionError,
-            zipfile.BadZipFile,
-            PackageNotFoundError,
-            PythonDocxError,
-            XmlchemyError,
-            etree.LxmlError,
-        ) as exc:
-            raise ValueError(f"Word document could not be opened: {exc}") from exc
-    else:
-        path = Path(source)
-        try:
-            validate_docx_archive(path)
-            document = Document(str(path))
-        except OSError:
-            raise
-        except (
-            ValueError,
-            KeyError,
-            AttributeError,
-            RecursionError,
-            zipfile.BadZipFile,
-            PackageNotFoundError,
-            PythonDocxError,
-            XmlchemyError,
-            etree.LxmlError,
-        ) as exc:
-            raise ValueError(f"Word document could not be opened: {exc}") from exc
+    try:
+        raw = (
+            bytes(source)
+            if isinstance(source, (bytes, bytearray))
+            else _read_docx_bytes(Path(source))
+        )
+        validate_docx_archive(raw)
+        document = Document(io.BytesIO(raw))
+    except OSError:
+        raise
+    except DOCX_OPEN_ERRORS as exc:
+        raise ValueError(f"Word document could not be opened: {exc}") from exc
     if document.element is None or document.element.body is None:
         raise ValueError("Word document has no body.")
     return document
