@@ -31,7 +31,7 @@ from essay_writer.cover_spec import (
     marking_table_bounds,
     marking_table_span,
 )
-from essay_writer.paths import essay_dir, module_code
+from essay_writer.paths import essay_dir, module_code, workspace_root
 from essay_writer.textutil import (
     citations_excluded_from_text,
     content_words,
@@ -555,11 +555,11 @@ def percentage_weights_only(essay_id: str) -> bool:
     return _highest_band(searchable) is None and BAND_RANGE.search(searchable) is None
 
 
-def _read(path) -> str:
+def _read(path, essay_id: str | None = None) -> str:
     from essay_writer.not_in_sources import read_gathered_text
 
     try:
-        return read_gathered_text(path)
+        return read_gathered_text(path, essay_id)
     except (OSError, ValueError):
         return ""
 
@@ -570,15 +570,28 @@ def _brief_text(essay_id: str) -> str:
 
 
 def _scheme_file(essay_id: str) -> str:
-
     folder = essay_dir(module_code(essay_id))
-    if not folder.is_dir():
+    if folder.is_symlink() or not folder.is_dir():
+        return ""
+    try:
+        ws_root = workspace_root().resolve()
+        folder_resolved = folder.resolve()
+    except OSError:
+        return ""
+    if not folder_resolved.is_relative_to(ws_root):
         return ""
     chunks: list[str] = []
     for name in _SCHEME_NAMES:
         path = folder / name
+        if path.is_symlink():
+            continue
+        try:
+            if not path.resolve().is_relative_to(folder_resolved):
+                continue
+        except OSError:
+            continue
         if path.is_file() and path.stat().st_size > 0:
-            text = _read(path).strip()
+            text = _read(path, essay_id).strip()
             if text:
                 chunks.append(text)
     return "\n".join(chunks).strip()

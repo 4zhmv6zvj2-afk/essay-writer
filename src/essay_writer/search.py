@@ -230,6 +230,13 @@ def _get_json(url: str, headers: dict[str, str] | None = None) -> dict[str, Any]
     return payload
 
 
+MAX_ABSTRACT_WORDS = 2000
+MAX_ABSTRACT_WORD_LEN = 200
+MAX_ABSTRACT_CHARS = 20_000
+MAX_SEARCH_RESULTS = 100
+MAX_UNPAYWALL_LOOKUPS = 60
+
+
 def _abstract_from_index(index: object) -> str:
     """Rebuild an OpenAlex abstract from its inverted index. No extra sentence."""
     if not isinstance(index, dict) or not index:
@@ -238,14 +245,19 @@ def _abstract_from_index(index: object) -> str:
     for word, spots in index.items():
         if not isinstance(word, str) or not word.strip() or not isinstance(spots, list):
             continue
+        clean_word = word.strip()[:MAX_ABSTRACT_WORD_LEN]
         for spot in spots:
             if isinstance(spot, bool) or not isinstance(spot, int):
                 continue
-            placed.append((spot, word.strip()))
+            placed.append((spot, clean_word))
+            if len(placed) >= MAX_ABSTRACT_WORDS:
+                break
+        if len(placed) >= MAX_ABSTRACT_WORDS:
+            break
     if not placed:
         return ""
     placed.sort(key=lambda item: item[0])
-    return " ".join(word for _spot, word in placed).strip()
+    return " ".join(word for _spot, word in placed)[:MAX_ABSTRACT_CHARS].strip()
 
 
 def _clean_author_name(value: object) -> str:
@@ -353,7 +365,7 @@ def openalex_search(query: str, cursor: str | None = None) -> dict[str, Any]:
     results = payload.get("results") or []
     row_count = len(results) if isinstance(results, list) else 0
     hits: list[dict[str, Any]] = []
-    for work in results if isinstance(results, list) else []:
+    for work in results[:MAX_SEARCH_RESULTS] if isinstance(results, list) else []:
         if not isinstance(work, dict):
             continue
         authorships = work.get("authorships") or []
@@ -413,7 +425,8 @@ def consensus_search(query: str, page: int | None = None) -> dict[str, Any]:
     else:
         tier = tier.strip().casefold()
     hits: list[dict[str, Any]] = []
-    for paper in payload.get("results") or []:
+    raw_results = payload.get("results")
+    for paper in raw_results[:MAX_SEARCH_RESULTS] if isinstance(raw_results, list) else []:
         if not isinstance(paper, dict):
             continue
         hit = _hit(
@@ -1046,11 +1059,15 @@ def _refresh_gaps(slot: dict[str, Any]) -> None:
 def _remember_unpaywall(slot: dict[str, Any], seen: set[str]) -> None:
     if not unpaywall_email():
         slot["unpaywall_skipped"] = "no-email"
+    lookups = 0
     for hit in _slot_hits(slot["openalex"]) + _slot_hits(slot["consensus"]):
+        if lookups >= MAX_UNPAYWALL_LOOKUPS:
+            break
         doi = hit.get("doi")
         if isinstance(doi, str) and doi not in seen:
             seen.add(doi)
             slot["unpaywall"].append(unpaywall_lookup(doi))
+            lookups += 1
 
 
 def _take_openalex(slot: dict[str, Any], body: dict[str, Any], *, extend: bool) -> None:

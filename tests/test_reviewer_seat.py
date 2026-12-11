@@ -9,6 +9,7 @@ from pathlib import Path
 from docx import Document
 from helpers import (
     ESSAY,
+    append_sample_references,
     card_digest_for,
     ensure_word_refs,
     mac_handoff_sequence_dir,
@@ -52,11 +53,13 @@ def _brief() -> None:
     )
 
 
-def _docx(path: Path, paragraphs: list[str]) -> None:
+def _docx(path: Path, paragraphs: list[str], *, essay_id: str | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     document = Document()
     for line in paragraphs:
         document.add_paragraph(line)
+    if any("[@S" in line for line in paragraphs):
+        append_sample_references(document, essay_id)
     document.save(str(path))
 
 
@@ -95,7 +98,7 @@ def _plant_pdf(workspace, seq: str) -> None:
 
 def _student_word(seq: str, paragraphs: list[str]) -> Path:
     path = work_dir(seq) / "output" / f"{seq}.docx"
-    _docx(path, paragraphs)
+    _docx(path, paragraphs, essay_id=seq)
     return path
 
 

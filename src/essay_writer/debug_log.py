@@ -97,9 +97,17 @@ _REDACT_FIELDS = (
     + "ail"
 )
 _SECRET_KV = re.compile(rf"(?im)^(\s*(?:export\s+)?(?:{_REDACT_FIELDS})\s*[:=]\s*).+$")
-# An Authorization header keeps the Bearer label. An assignment does not keep the value.
+# An Authorization header keeps the Bearer/Basic/Token label. An assignment does not keep the value.
 _AUTH_EQUALS = re.compile(r"(?im)^(\s*(?:export\s+)?authorization\s*=\s*).+$")
-_SECRET_JSON = re.compile(rf'(?i)("(?:{_REDACT_FIELDS}|authorization)"\s*:\s*")[^"]*(")')
+_SECRET_JSON = re.compile(rf'(?i)("(?:{_REDACT_FIELDS}|authorization)"\s*:\s*")(?:\\.|[^"\\])*(")')
+_AUTH_HEADER = re.compile(r"(?i)\b(authorization\s*:\s*(?:bearer|basic|token)\s+)\S+")
+_AUTH_COLON = re.compile(
+    r"(?i)\b(authorization\s*:\s*)(?!(?:bearer|basic|token)\s)([^\s,;\"'&}\]]+)"
+)
+_SECRET_KV_INLINE = re.compile(
+    rf"(?i)(?<![A-Za-z0-9_.\"-])((?:{_REDACT_FIELDS})\s*[:=]\s*|authorization\s*=\s*)"
+    rf"(?!{re.escape(REDACTED)})([^\s,;\"'&}}\]]+)"
+)
 _X_API_KEY = re.compile(r"(?i)(x-api-key\s*[:=]\s*)\S+")
 _QUERY_KEY = re.compile(r"(?i)([?&](?:api_key|apikey)=)[^&\s#]+")
 _DEBUG_WIPE_SPEECH = re.compile(
@@ -440,6 +448,9 @@ def redact_text(text: str) -> str:
     cleaned = _SECRET_KV.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _AUTH_EQUALS.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _SECRET_JSON.sub(lambda match: match.group(1) + REDACTED + match.group(2), cleaned)
+    cleaned = _AUTH_HEADER.sub(lambda match: match.group(1) + REDACTED, cleaned)
+    cleaned = _AUTH_COLON.sub(lambda match: match.group(1) + REDACTED, cleaned)
+    cleaned = _SECRET_KV_INLINE.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _X_API_KEY.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _QUERY_KEY.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _BEARER.sub("Bearer " + REDACTED, cleaned)

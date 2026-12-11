@@ -8,6 +8,7 @@ from essay_writer.confirm import (
     PREVIEW,
     SAVE,
     confirm_ready,
+    consume_draft,
     now,
     phase_refusal,
     refuse,
@@ -166,6 +167,7 @@ def essay_shelf_put(
     body["wrote"] = True
     body["digest"] = ready["digest"]
     body["path"] = relative(target)
+    consume_draft(essay_id, PUT, payload)
     return body
 
 
@@ -238,4 +240,5 @@ def essay_shelf_get(
     body["draft"] = record.get("draft") if "draft" in record else record.get("pack")
     body["word"] = record.get("word")
     body["digest"] = ready["digest"]
+    consume_draft(essay_id, GET, payload)
     return body

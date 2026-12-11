@@ -21,6 +21,7 @@ from essay_writer.confirm import (
     PREVIEW,
     SAVE,
     confirm_ready,
+    consume_draft,
     now,
     phase_refusal,
     refuse,
@@ -915,6 +916,7 @@ def essay_pack_render_word(
     body["next"] = say(
         "Word is written. A later change goes through revise, then validation and Word again."
     )
+    consume_draft(essay_id, TOOL, payload)
     if stage is None:
         from essay_writer.word_log import quiet_word_step
 
@@ -1041,7 +1043,7 @@ def _render_span_text(
     spans, broken = read_markers(text)
     if broken:
         raise ValueError(f"Unreadable citation marker: {broken[0]}")
-    q = lambda s: s.replace('"', '\\"')  # noqa: E731
+    q = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')  # noqa: E731
     cursor = 0
     for span in spans:
         if span.start > cursor:
@@ -1485,10 +1487,11 @@ def read_citation_fields(
     unmatched: list[UnmatchedField] = []
     plain_citations: list[PlainCitation] = []
 
+    from essay_writer.docx_primitives import docx_style_names, paragraph_style_name
+
+    style_names = docx_style_names(document)
     for para_idx, para in enumerate(document.paragraphs):
-        style_name = ""
-        if para.style is not None and getattr(para.style, "name", None):
-            style_name = str(para.style.name)
+        style_name = paragraph_style_name(para, style_names)
         if style_name.startswith("Heading") and para.text.strip().casefold() == "references":
             break
 

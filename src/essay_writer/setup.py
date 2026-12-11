@@ -21,6 +21,7 @@ from essay_writer.confirm import (
     PREVIEW,
     SAVE,
     confirm_ready,
+    consume_draft,
     phase_refusal,
     refuse,
     save_draft,
@@ -499,7 +500,13 @@ def essay_setup(
         "consensus_paid": paid or "",
         "acknowledge_skipped_searches": acked if warning else False,
     }
-    fingerprint = payload
+    try:
+        current_setup_sha256 = (
+            hashlib.sha256(record_path.read_bytes()).hexdigest() if record_path.is_file() else ""
+        )
+    except OSError:
+        current_setup_sha256 = ""
+    fingerprint = {**payload, "current_setup_sha256": current_setup_sha256}
     body: dict[str, object] = {
         "ok": True,
         "app": str(app),
@@ -605,23 +612,25 @@ def essay_setup(
     }
     try:
         record_path.parent.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
+    except OSError:
         rollback()
         return refuse(
             "setup",
-            f"Folders were not kept because the setup record was not written: {exc}",
+            "Folders were not kept because the setup record could not be written.",
             wrote=False,
+            next="Allow file access, then try setup again.",
         )
     if record_requests_debug(record_path):
         record["debug"] = True
     try:
         replace_text(record_path, json.dumps(record, indent=2) + "\n")
-    except OSError as exc:
+    except OSError:
         rollback()
         return refuse(
             "setup",
-            f"Folders were not kept because the setup record was not written: {exc}",
+            "Folders were not kept because the setup record could not be written.",
             wrote=False,
+            next="Allow file access, then try setup again.",
         )
     except essay_known_paths.RepoSaveRefused:
         rollback()
@@ -646,11 +655,12 @@ def essay_setup(
             secrets["OPENALEX_API_KEY"] = oa
         try:
             write_secret_text(secret_path, json.dumps(secrets, indent=2) + "\n")
-        except OSError as exc:
+        except OSError:
             return refuse(
                 "setup",
-                f"The tool folders exist but the optional key was not stored: {exc}",
+                "The tool folders exist, but the optional key could not be stored.",
                 wrote=False,
+                next="Check file access, then try setup again.",
             )
 
     beside = app.parent / "setup.json"
@@ -673,4 +683,5 @@ def essay_setup(
     body["stored"] = True
     body.update(_file_work_report(where))
     body["digest"] = ready["digest"]
+    consume_draft("setup", TOOL, payload)
     return speak(body)

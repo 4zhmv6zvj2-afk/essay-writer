@@ -10,6 +10,7 @@ from essay_writer.confirm import (
     PREVIEW,
     SAVE,
     confirm_ready,
+    consume_draft,
     now,
     phase_refusal,
     refuse,
@@ -791,6 +792,7 @@ def essay_pack_validate(
     from essay_writer.pack_backup import snapshot_after_pack_validate
 
     snapshot_after_pack_validate(essay_id, draft)
+    consume_draft(essay_id, TOOL, payload)
     body["stored"] = True
     body["ok"] = True
     body["recorded_pass"] = report["passed"]

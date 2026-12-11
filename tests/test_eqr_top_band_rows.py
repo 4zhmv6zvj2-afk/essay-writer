@@ -14,7 +14,16 @@ import inspect
 import json
 
 from docx import Document
-from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, pack, source, write_upload
+from helpers import (
+    ESSAY,
+    TOPIC,
+    append_sample_references,
+    card_digest_for,
+    open_sequence,
+    pack,
+    source,
+    write_upload,
+)
 
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research import essay_research_summary
@@ -103,6 +112,7 @@ def _docx(path, lines: list[str]) -> None:
     document = Document()
     for line in lines:
         document.add_paragraph(line)
+    append_sample_references(document)
     document.save(str(path))
 
 

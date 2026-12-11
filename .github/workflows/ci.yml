@@ -79,13 +79,13 @@ jobs:
             echo "local notes must stay untracked"
             exit 1
           fi
-          tracked=$(git ls-files | grep -v '^\.github/' || true)
           # Only documented placeholder home/volume paths are allowed. Any other
           # real path is machine-specific and must not be published. The allowed
           # owners are the canonical doc/test placeholders: student, example,
           # alice, bob, user, you; the allowed volumes: ResearchDrive,
           # ArchiveDrive, workspace, Data.
-          path_hits=$(grep -noE '/(Users|Volumes|home)/[A-Za-z0-9][A-Za-z0-9._-]*' $tracked \
+          path_hits=$(git ls-files -z | grep -zv '^\.github/' \
+            | xargs -0 -r grep -noE -- '/(Users|Volumes|home)/[A-Za-z0-9][A-Za-z0-9._-]*' \
             | grep -vE '/(Users|Volumes|home)/(student|example|alice|bob|user|you|ResearchDrive|ArchiveDrive|workspace|Data)$' || true)
           if [ -n "$path_hits" ]; then
             echo "$path_hits"
@@ -95,7 +95,8 @@ jobs:
           # Generic credential material only: private key blocks and well-known
           # token prefixes. This repository is a source-available distribution,
           # so the check polices secrets, not anyone's domain vocabulary.
-          secret_hits=$(grep -nE 'BEGIN ([A-Z]+ )?PRIVATE KEY|(^|[^A-Za-z0-9])(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})' $tracked || true)
+          secret_hits=$(git ls-files -z | grep -zv '^\.github/' \
+            | xargs -0 -r grep -nE -- 'BEGIN ([A-Z]+ )?PRIVATE KEY|(^|[^A-Za-z0-9])(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})' || true)
           if [ -n "$secret_hits" ]; then
             echo "$secret_hits"
             echo "secret material in a tracked file"
@@ -347,7 +348,8 @@ jobs:
           python -m venv "$RUNNER_TEMP/wheel-venv"
           # Runtime deps are required: mid-status draft and handbook read exercise
           # the installed package the way a student install does.
-          "$RUNNER_TEMP/wheel-venv/bin/python" -m pip install dist/*.whl
+          "$RUNNER_TEMP/wheel-venv/bin/python" -m pip install --require-hashes -r requirements-runtime.txt
+          "$RUNNER_TEMP/wheel-venv/bin/python" -m pip install --no-deps dist/*.whl
           cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/wheel-venv/bin/python" - <<'PY'
           import json

@@ -14,6 +14,7 @@ from essay_writer.confirm import (
     PREVIEW,
     SAVE,
     confirm_ready,
+    consume_draft,
     phase_refusal,
     refuse,
     save_draft,
@@ -158,4 +159,5 @@ def essay_download_leftovers(essay_id: str, step: str | None = None) -> dict[str
         )
     else:
         body["next"] = say("The stored leftover addresses were fetched. No new PDF was saved.")
+    consume_draft(essay_id, TOOL, payload)
     return body

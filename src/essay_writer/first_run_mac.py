@@ -424,8 +424,13 @@ def ensure_sequence_mac_folder(essay_id: str) -> dict[str, Any]:
         module_dir.mkdir(parents=True, exist_ok=True)
         shared_dir.mkdir(parents=True, exist_ok=True)
         folder.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        return {"ok": False, "created": False, "remembered": True, "reason": str(exc)}
+    except OSError:
+        return {
+            "ok": False,
+            "created": False,
+            "remembered": True,
+            "reason": "Could not create the Mac copy folder.",
+        }
     if not folder.is_dir():
         return {
             "ok": False,
@@ -583,11 +588,20 @@ def copy_deliverable_to_mac(source: Path, *, mac_dir: Path | None = None) -> dic
     skipped.
     """
     path = Path(source).expanduser()
+    if path.is_symlink():
+        return {
+            "ok": False,
+            "copied": False,
+            "source": str(path),
+            "reason": "Symbolic links are not copied.",
+        }
     if path.is_dir():
         files = [
             child
             for child in sorted(path.iterdir())
-            if child.is_file() and child.suffix.lower() in DELIVERABLE_SUFFIXES
+            if not child.is_symlink()
+            and child.is_file()
+            and child.suffix.lower() in DELIVERABLE_SUFFIXES
         ]
         copies = [copy_deliverable_to_mac(child, mac_dir=mac_dir) for child in files]
         return {
@@ -631,6 +645,13 @@ def copy_deliverable_to_mac(source: Path, *, mac_dir: Path | None = None) -> dic
     try:
         folder.mkdir(parents=True, exist_ok=True)
         target = folder / path.name
+        if target.is_symlink():
+            return {
+                "ok": False,
+                "copied": False,
+                "source": str(path),
+                "reason": "The Mac copy path is a symbolic link.",
+            }
         if target.exists() and not target.is_file():
             return {
                 "ok": False,
@@ -651,9 +672,18 @@ def copy_deliverable_to_mac(source: Path, *, mac_dir: Path | None = None) -> dic
             }
         replaced = target.is_file()
         replace_bytes(target, path.read_bytes())
+        if not generated:
+            from essay_writer.quarantine import copy_mac_quarantine
+
+            copy_mac_quarantine(path, target)
         cleared = _clear_delivered(target, generated=generated)
-    except OSError as exc:
-        return {"ok": False, "copied": False, "source": str(path), "reason": str(exc)}
+    except OSError:
+        return {
+            "ok": False,
+            "copied": False,
+            "source": str(path),
+            "reason": "Could not copy the deliverable to the Mac folder.",
+        }
     remember_mac_deliverable(path, target)
     return {
         "ok": True,
@@ -780,6 +810,15 @@ def _clear_delivered(path: Path, *, generated: bool) -> dict[str, Any]:
             "noop": True,
             "skipped": True,
             "reason": "not-an-app-deliverable",
+        }
+    if Path(path).suffix.lower() == ".zip":
+        return {
+            "ok": True,
+            "cleared": [],
+            "absent": [],
+            "noop": True,
+            "skipped": True,
+            "reason": "archive-keeps-quarantine",
         }
     result = dict(clear_mac_quarantine(path))
     result["skipped"] = False

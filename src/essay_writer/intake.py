@@ -20,6 +20,7 @@ from essay_writer.confirm import (
     PREVIEW,
     SAVE,
     confirm_ready,
+    consume_draft,
     load_draft,
     phase_refusal,
     refuse,
@@ -194,6 +195,7 @@ def essay_unassigned_collect(step: str | None = None) -> dict[str, Any]:
     body["wrote"] = True
     body["stored"] = True
     body["digest"] = ready["digest"]
+    consume_draft("loose", COLLECT, payload)
     return body
 
 
@@ -212,20 +214,27 @@ def _unique(folder: Path, name: str) -> Path:
 
 
 MAX_INTAKE_TEXT_BYTES = 10 * 1024 * 1024
+_MAX_INTAKE_HEADINGS = 40
+_MAX_INTAKE_HEADING_CHARS = 200
+_MAX_INTAKE_REFS = 60
+_MAX_INTAKE_REF_CHARS = 300
 
 
 def _docx_parts(path: Path) -> tuple[list[str], list[str]]:
+    from essay_writer.docx_primitives import docx_style_names, paragraph_style_name
+
     try:
         document = open_docx_safe(path)
     except (OSError, ValueError):
         return [], []
+    style_names = docx_style_names(document)
     headings: list[str] = []
     paragraphs: list[str] = []
     for paragraph in document.paragraphs:
         text = paragraph.text.strip()
         if not text:
             continue
-        style = paragraph.style.name if paragraph.style is not None else ""
+        style = paragraph_style_name(paragraph, style_names)
         if style.startswith("Heading"):
             headings.append(text)
         paragraphs.append(text)
@@ -409,13 +418,21 @@ def _summary(
 ) -> dict[str, Any]:
     latest_hash = file_sha256(latest_path) if latest_path and latest_path.is_file() else None
     same = latest_hash is not None and latest_hash == current_hash
+    headings_added = [
+        item[:_MAX_INTAKE_HEADING_CHARS]
+        for item in [h for h in headings if h not in latest_headings][:_MAX_INTAKE_HEADINGS]
+    ]
+    headings_removed = [
+        item[:_MAX_INTAKE_HEADING_CHARS]
+        for item in [h for h in latest_headings if h not in headings][:_MAX_INTAKE_HEADINGS]
+    ]
     return {
         "module": module,
         "latest": sequence_id(module, number) if module and number else None,
         "current_words": _words(paragraphs),
         "latest_words": _words(latest_paragraphs) if latest_paragraphs else None,
-        "headings_added": [item for item in headings if item not in latest_headings],
-        "headings_removed": [item for item in latest_headings if item not in headings],
+        "headings_added": headings_added,
+        "headings_removed": headings_removed,
         "same_file": same,
         "latest_sha256": latest_hash,
     }
@@ -667,6 +684,11 @@ def _draft_body(
         "research_started": False,
         "next": say(next_text),
     }
+    if summary.get("headings_added") or summary.get("headings_removed"):
+        from essay_writer.stage_llm import UNTRUSTED_FENCE
+
+        body["untrusted"] = True
+        body["untrusted_notice"] = UNTRUSTED_FENCE
     return strip_duplicate_card_ids(body)
 
 
@@ -833,6 +855,7 @@ def _file_photo(
     body["next"] = say(
         f"I've filed this photo and the words from it on {module} for every sequence."
     )
+    consume_draft(module, TOOL, payload)
     return body
 
 
@@ -1103,6 +1126,7 @@ def _file_named(
             body["next"] = say(f"I've filed this on {module} for every sequence.")
         body["wrote"] = True
         body["stored"] = True
+        consume_draft(module, TOOL, payload)
         return body
     if child is None:
         raise RuntimeError("intake reached placement without a classified child")
@@ -1117,11 +1141,29 @@ def _file_named(
     if isinstance(placed, dict):
         return placed
     state, _dest = placed
+    consume_draft(module, TOOL, payload)
     body["wrote"] = True
     body["stored"] = True
     body["path"] = state["word"]["upload"]["path"]
-    body["reference_index"] = state["reference_index"]
-    body["unresolved_references"] = state["unresolved_references"]
+    ref_index = [
+        {
+            "line": str(item.get("line") or "")[:_MAX_INTAKE_REF_CHARS],
+            "source_id": item.get("source_id"),
+        }
+        for item in (state.get("reference_index") or [])[:_MAX_INTAKE_REFS]
+        if isinstance(item, dict)
+    ]
+    unresolved_refs = [
+        str(line)[:_MAX_INTAKE_REF_CHARS]
+        for line in (state.get("unresolved_references") or [])[:_MAX_INTAKE_REFS]
+    ]
+    body["reference_index"] = ref_index
+    body["unresolved_references"] = unresolved_refs
+    if ref_index or unresolved_refs:
+        from essay_writer.stage_llm import UNTRUSTED_FENCE
+
+        body["untrusted"] = True
+        body["untrusted_notice"] = UNTRUSTED_FENCE
     body["research_started"] = False
     if state.get("user_feedback"):
         body["stage"] = "user-feedback"

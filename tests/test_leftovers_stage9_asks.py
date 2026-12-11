@@ -14,6 +14,7 @@ from docx import Document
 from helpers import (
     ESSAY,
     TOPIC,
+    append_sample_references,
     card_digest_for,
     marker_pack,
     marker_source,
@@ -94,6 +95,8 @@ def _docx(path, lines: list[str]) -> None:
     document = Document()
     for line in lines:
         document.add_paragraph(line)
+    if any("[@S" in line for line in lines):
+        append_sample_references(document)
     document.save(str(path))
 
 

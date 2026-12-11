@@ -127,12 +127,18 @@ def _read_opened(
     path = _baseline_path(essay_id)
     if path is None:
         return None
-    from essay_writer.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
+    from essay_writer.docx_primitives import (
+        DOCX_OPEN_ERRORS,
+        docx_style_names,
+        open_docx_safe,
+        paragraph_style_name,
+    )
 
     try:
         document = open_docx_safe(path)
     except DOCX_OPEN_ERRORS:
         return None
+    style_names = docx_style_names(document)
     known = _known_headings(essay_id, sections)
     chunks: list[str] = []
     heading = ""
@@ -146,10 +152,7 @@ def _read_opened(
         text = paragraph.text.strip()
         if not text:
             continue
-        style = ""
-        style_obj = paragraph.style
-        if style_obj is not None and isinstance(style_obj.name, str):
-            style = style_obj.name
+        style = paragraph_style_name(paragraph, style_names)
         if text.casefold() in _REFERENCES:
             break
         is_heading = style.casefold().startswith("heading") or _key(text) in known

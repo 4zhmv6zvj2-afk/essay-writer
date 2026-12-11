@@ -1277,15 +1277,27 @@ def _persist(essay_id: str) -> None:
     _write_index(index)
 
 
+def _valid_session_file(path: Path) -> bool:
+    try:
+        from essay_writer.paths import workspace_root
+
+        if path.name != _SESSION_NAME or path.is_symlink() or not path.is_file():
+            return False
+        root = (workspace_root() / "Essay-writer").resolve()
+        return path.resolve().is_relative_to(root)
+    except (OSError, ValueError):
+        return False
+
+
 def _load_payload(essay_id: str) -> dict[str, Any] | None:
     path = _session_path(essay_id)
-    if path is None or not path.is_file():
+    if path is None or not _valid_session_file(path):
         index = _read_index()
         raw = index.get(essay_id)
         if not raw:
             return None
         path = Path(raw)
-        if not path.is_file():
+        if not _valid_session_file(path):
             return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))

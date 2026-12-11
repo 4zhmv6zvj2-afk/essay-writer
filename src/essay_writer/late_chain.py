@@ -281,11 +281,11 @@ def _hydrate_pack_from_docx_cover(
     return out
 
 
-def _paragraph_text_style(paragraph) -> tuple[str, str]:
+def _paragraph_text_style(paragraph, style_names=None) -> tuple[str, str]:
+    from essay_writer.docx_primitives import paragraph_style_name
+
     text = paragraph.text.strip()
-    style = ""
-    if paragraph.style is not None and getattr(paragraph.style, "name", None):
-        style = paragraph.style.name
+    style = paragraph_style_name(paragraph, style_names)
     return text, style
 
 
@@ -295,6 +295,9 @@ def _reference_lines_from_docx(document) -> list[str]:
     from docx.table import Table
     from docx.text.paragraph import Paragraph
 
+    from essay_writer.docx_primitives import docx_style_names
+
+    style_names = docx_style_names(document)
     lines: list[str] = []
     current = False
 
@@ -304,7 +307,7 @@ def _reference_lines_from_docx(document) -> list[str]:
 
     def consume(paragraph) -> bool:
         nonlocal current
-        text, style = _paragraph_text_style(paragraph)
+        text, style = _paragraph_text_style(paragraph, style_names)
         heading = style.startswith("Heading")
         if heading and text.casefold() == "references":
             current = True
@@ -421,13 +424,19 @@ def _pack_from_citation_fields(
     source: Path,
 ) -> tuple[dict[str, Any], list[str], list[str], str] | None:
     """Recover an essay pack through ``read_citation_fields``."""
-    from essay_writer.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
+    from essay_writer.docx_primitives import (
+        DOCX_OPEN_ERRORS,
+        docx_style_names,
+        open_docx_safe,
+        paragraph_style_name,
+    )
     from essay_writer.word import read_citation_fields
 
     try:
         document = open_docx_safe(source)
     except DOCX_OPEN_ERRORS:
         return None
+    style_names = docx_style_names(document)
     saved_sources = _saved_sources_for_citation_fields(essay_id)
     field_read = read_citation_fields(document, saved_sources)
     has_fields = bool(field_read.matched or field_read.unmatched)
@@ -435,7 +444,7 @@ def _pack_from_citation_fields(
     paragraphs = [
         (
             text,
-            (paragraph.style.name or "") if paragraph.style is not None else "",
+            paragraph_style_name(paragraph, style_names),
         )
         for paragraph, text in zip(document.paragraphs, field_read.paragraphs, strict=False)
     ]

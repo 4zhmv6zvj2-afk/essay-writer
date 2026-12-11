@@ -16,7 +16,13 @@ from pathlib import Path
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
-from helpers import add_page_number_footer, open_sequence, picked, write_proof
+from helpers import (
+    add_page_number_footer,
+    append_sample_references,
+    open_sequence,
+    picked,
+    write_proof,
+)
 from test_stage10_close_and_findings import _leaked
 from test_word_references_4a import NUMBER, _park_stage10
 
@@ -634,6 +640,8 @@ def _plain_word(seq: str, lines: list[str]) -> Path:
     document = Document()
     for line in lines:
         document.add_paragraph(line)
+    if any("[@S" in line for line in lines):
+        append_sample_references(document, seq)
     document.save(str(path))
     return path
 

@@ -44,6 +44,7 @@ RUNTIME_REQUIREMENTS = "requirements-runtime.txt"
 # does not name it. It is a constant so the caller can recognise the case and
 # explain it, and so the wording lives in one place.
 UPLOAD_CHECKSUM_OMITTED = "SHA256SUMS (no entry for this zip)"
+MAX_GROK_INSTALLER_BYTES = 5 * 1024 * 1024
 # Grok Build CLI install. Consent (--install-grok / env) authorises the download
 # only. The URL is downloaded to a file and hashed; nothing runs until the
 # operator also supplies the expected SHA-256 (--grok-sha256 / env). A match
@@ -348,15 +349,25 @@ def _upload_checksum(source: Path, explicit: str | None) -> tuple[str | None, st
             lines = sums.read_text(encoding="utf-8").splitlines()
         except OSError as exc:
             raise ValueError(f"The checksum file SHA256SUMS was not read: {exc}") from exc
-        for line in lines:
-            parts = line.split(maxsplit=1)
-            if len(parts) != 2:
+        matches: list[str] = []
+        for raw_line in lines:
+            stripped = raw_line.strip()
+            if not stripped or stripped.startswith("#"):
                 continue
+            parts = stripped.split(maxsplit=1)
+            if len(parts) != 2:
+                raise ValueError("SHA256SUMS contains a malformed entry.")
             candidate, name = parts[0].casefold(), parts[1].strip()
             if name.startswith("*"):
                 name = name[1:]
-            if SHA256_HEX.fullmatch(candidate) and name == source.name:
-                return candidate, f"SHA256SUMS ({source.name})"
+            if SHA256_HEX.fullmatch(candidate) is None or not name:
+                raise ValueError("SHA256SUMS contains a malformed entry.")
+            if name == source.name:
+                matches.append(candidate)
+        if matches:
+            if len(set(matches)) > 1:
+                raise ValueError(f"SHA256SUMS contains conflicting digests for {source.name}.")
+            return matches[0], f"SHA256SUMS ({source.name})"
         # A checksum file is present but does not name this zip. Do not treat
         # that as "no checksum": the caller reports the zip as unverified and
         # says why, instead of silently proceeding as if no file existed.
@@ -402,13 +413,18 @@ def _download_grok_installer() -> dict[str, Any]:
             [
                 curl,
                 "-fsS",
+                "-q",
                 "--proto",
                 "=https",
                 "--proto-redir",
                 "=https",
                 "--tlsv1.2",
+                "--connect-timeout",
+                "15",
                 "--max-time",
                 "60",
+                "--max-filesize",
+                str(MAX_GROK_INSTALLER_BYTES),
                 GROK_INSTALL_URL,
                 "-o",
                 str(target),
@@ -420,6 +436,7 @@ def _download_grok_installer() -> dict[str, Any]:
             shell=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
+        shutil.rmtree(folder, ignore_errors=True)
         return {
             "returncode": 1,
             "stdout": "",
@@ -428,7 +445,8 @@ def _download_grok_installer() -> dict[str, Any]:
             "url": GROK_INSTALL_URL,
             "sha256": None,
         }
-    if completed.returncode != 0 or not target.is_file():
+    if completed.returncode != 0 or target.is_symlink() or not target.is_file():
+        shutil.rmtree(folder, ignore_errors=True)
         return {
             "returncode": 1,
             "stdout": (completed.stdout or "")[-500:],
@@ -438,9 +456,21 @@ def _download_grok_installer() -> dict[str, Any]:
             "sha256": None,
         }
     try:
+        size = target.stat().st_size
+        if size > MAX_GROK_INSTALLER_BYTES:
+            shutil.rmtree(folder, ignore_errors=True)
+            return {
+                "returncode": 1,
+                "stdout": "",
+                "stderr": f"download-failed: installer exceeded {MAX_GROK_INSTALLER_BYTES} bytes",
+                "reason": "grok-install-download-failed",
+                "url": GROK_INSTALL_URL,
+                "sha256": None,
+            }
         payload = target.read_bytes()
         target.chmod(stat.S_IRUSR | stat.S_IWUSR)
     except OSError as exc:
+        shutil.rmtree(folder, ignore_errors=True)
         return {
             "returncode": 1,
             "stdout": "",

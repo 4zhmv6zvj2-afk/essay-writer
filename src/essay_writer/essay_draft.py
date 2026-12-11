@@ -160,22 +160,23 @@ def write_annotation_docx(
     save_docx(path, document)
 
 
-def _pdf_bytes(path: Path) -> bytes | None:
-    if path.suffix.lower() != ".pdf" or not path.is_file():
-        return None
-    data = path.read_bytes()
-    if not pdf_magic(data):
-        return None
-    return data
+def _is_pdf_file(path: Path) -> bool:
+    if path.suffix.lower() != ".pdf" or path.is_symlink() or not path.is_file():
+        return False
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(16)
+    except OSError:
+        return False
+    return pdf_magic(head)
 
 
 def write_papers_zip(path: Path, candidates: list[Path]) -> list[str]:
     """Real PDFs only. Markdown and any other file stay out of the zip."""
-    members: list[tuple[str, bytes]] = []
+    members: list[tuple[str, Path]] = []
     taken: set[str] = set()
     for candidate in candidates:
-        payload = _pdf_bytes(candidate)
-        if payload is None:
+        if not _is_pdf_file(candidate):
             continue
         name = candidate.name
         stem = candidate.stem
@@ -184,9 +185,14 @@ def write_papers_zip(path: Path, candidates: list[Path]) -> list[str]:
             name = f"{stem}-{suffix}.pdf"
             suffix += 1
         taken.add(name)
-        members.append((name, payload))
-    _write_zip(path, members)
-    return [name for name, _payload in members]
+        members.append((name, candidate))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, candidate in members:
+            archive.write(candidate, arcname=name)
+    os.replace(temporary, path)
+    return [name for name, _candidate in members]
 
 
 def _write_zip(path: Path, members: list[tuple[str, bytes]]) -> None:
@@ -277,7 +283,7 @@ def gathered_pdfs(essay_id: str, sources: list[dict[str, Any]]) -> list[Path]:
         if path in seen:
             return
         seen.add(path)
-        if _pdf_bytes(path) is not None:
+        if _is_pdf_file(path):
             found.append(path)
 
     for source in sources:
@@ -402,6 +408,13 @@ def _gathered_texts(essay_id: str, sources: list[dict[str, Any]]) -> dict[str, s
     for source in sources:
         locator = source.get("locator")
         if not isinstance(locator, str) or not locator.strip():
+            continue
+        decision = allow_research_path(essay_id, locator.strip(), save=False)
+        if not decision.get("allowed") or decision.get("kind") not in {
+            "kb1",
+            "uploads",
+            "workflow",
+        }:
             continue
         path = research_file(essay_id, locator.strip())
         if path is None:
@@ -758,7 +771,7 @@ def _pdfs_under(folder: Path | None) -> list[Path]:
             continue
         if is_roam_root(path):
             continue
-        if _pdf_bytes(path) is not None:
+        if _is_pdf_file(path):
             found.append(path)
     return found
 
@@ -897,7 +910,7 @@ def reconcile_before_4b(
         if decision.get("allowed") is not True:
             return
         resolved = path.resolve()
-        if resolved in seen or _pdf_bytes(path) is None:
+        if resolved in seen or not _is_pdf_file(path):
             return
         seen.add(resolved)
         found.append((path, where))

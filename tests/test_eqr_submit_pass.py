@@ -17,6 +17,7 @@ from docx import Document
 from helpers import (
     ESSAY,
     TOPIC,
+    append_sample_references,
     card_digest_for,
     open_sequence,
     pack,
@@ -87,6 +88,7 @@ def _docx(path, lines: list[str]) -> None:
     document = Document()
     for line in lines:
         document.add_paragraph(line)
+    append_sample_references(document)
     document.save(str(path))
 
 

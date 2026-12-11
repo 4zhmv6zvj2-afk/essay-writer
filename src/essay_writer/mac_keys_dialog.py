@@ -13,7 +13,12 @@ from typing import Any
 from essay_writer import paths as essay_paths
 from essay_writer import setup
 from essay_writer.durable import replace_text
-from essay_writer.known_paths import RepoSaveRefused, is_roam_root, repo_save_refused
+from essay_writer.known_paths import (
+    RepoSaveRefused,
+    is_roam_root,
+    refuse_repo_write,
+    repo_save_refused,
+)
 
 VALID_KEY_CHOICES: tuple[str, str, str] = ("openalex", "unpaywall", "consensus")
 OSASCRIPT_PATH = "/usr/bin/osascript"
@@ -222,6 +227,7 @@ def _persist_updates(
     merged: dict[str, str],
 ) -> None:
     """Write setup.secrets.json (0600) and mirror/sync setup.json if present."""
+    refuse_repo_write(secret_path)
     parent_existed = secret_path.parent.exists()
     secret_path.parent.mkdir(parents=True, exist_ok=True)
     if not parent_existed and secret_path.parent.name == ".essay-writer":

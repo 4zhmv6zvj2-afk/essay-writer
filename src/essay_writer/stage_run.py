@@ -37,6 +37,7 @@ from essay_writer.confirm import (
     PREVIEW,
     SAVE,
     confirm_ready,
+    consume_draft,
     latest_draft,
     load_draft_by_digest,
     phase_refusal,
@@ -131,7 +132,6 @@ def essay_stage(
     heldFile: str | None = None,
     cardAction: str | None = None,
     previewFingerprint: str | None = None,
-    card_only: bool = False,
     encourageChoice: str | None = None,
     paperChoice: dict[str, Any] | None = None,
     lockChoice: str | None = None,
@@ -153,7 +153,7 @@ def essay_stage(
             heldFile=heldFile,
             cardAction=cardAction,
             previewFingerprint=previewFingerprint,
-            card_only=card_only,
+            card_only=False,
             encourageChoice=encourageChoice,
             paperChoice=paperChoice,
             lockChoice=lockChoice,
@@ -274,6 +274,17 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
     id_error = sequence_write_error(essay_id)
     if id_error:
         return refuse("essay-id", id_error)
+    if args.encourageChoice is not None or args.paperChoice is not None:
+        blocked = guard_write_door(work_dir(essay_id))
+        if blocked:
+            return blocked
+        from essay_writer.state import record_damage_refusal
+
+        damaged = record_damage_refusal(essay_id)
+        if damaged:
+            return damaged
+        if load_pointer(essay_id).get("closed"):
+            return refuse("stage", "This sequence is closed. Ask to start a new sequence.")
     if args.encourageChoice is not None:
         redirected = _turn_redirect(stage, step, args.encourageChoice)
         if redirected is not None:
@@ -294,6 +305,7 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
     refused_choice = lock_choice_refusal(args.lockChoice)
     if refused_choice is not None:
         return refused_choice
+    lock_choice = args.lockChoice.strip() if isinstance(args.lockChoice, str) else None
     phase = phase_refusal(step)
     if phase:
         return phase
@@ -330,7 +342,7 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
         return blocked
     cardAction = args.cardAction
     previewFingerprint = args.previewFingerprint
-    if args.lockChoice == "keep" and pending_lock is not None:
+    if lock_choice == "keep" and pending_lock is not None:
         return _inherited_lock_keep(
             essay_id,
             stage,
@@ -338,7 +350,7 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
             pointer,
             pending_lock,
         )
-    if args.lockChoice in {"revise", "relock"} and pending_lock is not None:
+    if lock_choice in {"revise", "relock"} and pending_lock is not None:
         inherited = str(pending_lock.get("look") or "").strip()
         if inherited:
             if not text.strip():
@@ -363,7 +375,7 @@ def _run_stage(args: StageArgs, *, minting: bool, inherited_keep: bool) -> dict[
         pending_lock is not None
         and step in {PREVIEW, SAVE}
         and not minting
-        and args.lockChoice is None
+        and lock_choice is None
         and not args.card_only
         and not inherited_keep
         and not _continues_inherited_lock(
@@ -1459,6 +1471,7 @@ def _save_confirm(
         write_revisit_stage_next(body, stage=stage, genre=genre)
         finished = _mark_explicit_end(_with_plan_encourage(body, essay_id, stage, text))
         _snapshot_stage_save(essay_id, stage, text, finished)
+        consume_draft(essay_id, TOOL, payload)
         return finished
     updated = {
         "current": following if following else stage,
@@ -1473,7 +1486,7 @@ def _save_confirm(
         from essay_writer.first_run import ensure_sequence_mac_folder
 
         body["sequence_mac_folder"] = ensure_sequence_mac_folder(essay_id)
-    return _commit_with_next_card(
+    committed_reply = _commit_with_next_card(
         body,
         essay_id,
         stage,
@@ -1488,6 +1501,9 @@ def _save_confirm(
         approved_look=text,
         open_card=True,
     )
+    if isinstance(committed_reply, dict) and committed_reply.get("stored") is True:
+        consume_draft(essay_id, TOOL, payload)
+    return committed_reply
 
 
 def _open_stage6(
@@ -1818,6 +1834,7 @@ def _inherited_lock_keep(
             "essay_id": row.get("essay_id"),
         }
         if saved.get("stored") is True:
+            consume_draft(essay_id, TOOL, payload)
             saved.pop("card", None)
             saved.pop("cardAction", None)
             saved.pop("previewFingerprint", None)

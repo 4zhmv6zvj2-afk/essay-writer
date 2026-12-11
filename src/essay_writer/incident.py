@@ -368,15 +368,26 @@ def _hash_row(module: str, state: Path) -> tuple[float, dict[str, str]] | None:
 
 
 def _write_zip(dest: Path, members: list[tuple[str, bytes]]) -> None:
+    if dest.is_symlink():
+        raise OSError("refusing symlink destination")
     partial = dest.with_name(dest.name + ".partial")
+    if partial.is_symlink():
+        partial.unlink()
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
     try:
-        with zipfile.ZipFile(partial, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            for name, payload in members:
-                archive.writestr(name, payload)
+        fd = os.open(partial, flags, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            pass
+        with os.fdopen(fd, "wb") as handle:
+            with zipfile.ZipFile(handle, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                for name, payload in members:
+                    archive.writestr(name, payload)
         os.replace(partial, dest)
     except Exception:
         try:
-            if partial.is_file():
+            if partial.is_file() or partial.is_symlink():
                 partial.unlink()
         except OSError:
             pass
@@ -434,15 +445,21 @@ def _prompt_digest() -> str:
     return hasher.hexdigest()[:12]
 
 
+_MAX_SEQUENCE_LEN = 64
+
+
 def _sequence(arguments: dict[str, Any]) -> str:
     from essay_writer.paths import ESSAY_ID, SEQUENCE_ID
 
     for key in ("version_id", "essay_id"):
         value = arguments.get(key)
-        if isinstance(value, str) and (
-            SEQUENCE_ID.fullmatch(value.strip()) or ESSAY_ID.fullmatch(value.strip())
+        if not isinstance(value, str):
+            continue
+        text = value.strip()
+        if len(text) <= _MAX_SEQUENCE_LEN and (
+            SEQUENCE_ID.fullmatch(text) or ESSAY_ID.fullmatch(text)
         ):
-            return value.strip()
+            return text
     return ""
 
 
@@ -452,7 +469,7 @@ def _kept_sequence(value: str) -> str:
     if not isinstance(value, str):
         return ""
     text = value.strip()
-    if SEQUENCE_ID.fullmatch(text) or ESSAY_ID.fullmatch(text):
+    if len(text) <= _MAX_SEQUENCE_LEN and (SEQUENCE_ID.fullmatch(text) or ESSAY_ID.fullmatch(text)):
         return text
     return ""
 

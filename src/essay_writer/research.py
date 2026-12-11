@@ -13,6 +13,7 @@ from essay_writer.confirm import (
     SAVE,
     card_digest,
     confirm_ready,
+    consume_draft,
     now,
     phase_refusal,
     refuse,
@@ -740,6 +741,7 @@ def _run(
             "Research is stored for this essay. One Word file per paper is in the zip. "
             "Next is essay_draft_validate." + note
         )
+    consume_draft(essay_id, tool, payload)
     return body
 
 

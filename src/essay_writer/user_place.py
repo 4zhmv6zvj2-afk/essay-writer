@@ -9,7 +9,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from essay_writer.paths import module_code, refuse_internal_volume, student_chat_path, work_dir
+from essay_writer.known_paths import is_roam_root, repo_save_refused
+from essay_writer.paths import (
+    module_code,
+    refuse_internal_volume,
+    student_chat_path,
+    work_dir,
+    workspace_root,
+)
 
 CHAT_PLACE = "the chat"
 NAMED_PLACE = "a folder the student already named"
@@ -29,7 +36,7 @@ def chat_place(named_folder: str | None = None) -> str:
     if refuse_internal_volume(candidate):
         return NAMED_PLACE
     spoken = student_chat_path(raw)
-    if not spoken or refuse_internal_volume(Path(spoken)):
+    if not spoken or spoken.startswith("/") or refuse_internal_volume(Path(spoken)):
         return NAMED_PLACE
     if spoken == "a folder you named on this computer":
         return NAMED_PLACE
@@ -37,16 +44,43 @@ def chat_place(named_folder: str | None = None) -> str:
 
 
 def _folder(raw: str | None) -> Path | None:
-    if not isinstance(raw, str) or not raw.strip():
+    if not isinstance(raw, str) or not raw.strip() or "\x00" in raw:
         return None
     try:
         candidate = Path(raw.strip()).expanduser()
     except OSError:
         return None
-    if refuse_internal_volume(candidate):
+    if candidate.is_symlink() or refuse_internal_volume(candidate) or is_roam_root(candidate):
         return None
-    if candidate.is_dir():
-        return candidate
+    try:
+        resolved = candidate.resolve()
+    except OSError:
+        return None
+    if repo_save_refused(resolved) or not resolved.is_dir():
+        return None
+    allowed_roots: list[Path] = []
+    try:
+        allowed_roots.append(workspace_root().resolve())
+    except OSError:
+        pass
+    docs = documents_root()
+    if docs is not None:
+        try:
+            allowed_roots.append(docs.expanduser().resolve())
+        except OSError:
+            pass
+    try:
+        home_docs = (Path.home() / "Documents").resolve()
+        if home_docs.is_dir():
+            allowed_roots.append(home_docs)
+    except OSError:
+        pass
+    for root in allowed_roots:
+        if resolved.is_relative_to(root):
+            rel_parts = resolved.relative_to(root).parts
+            if any(part.startswith(".") for part in rel_parts):
+                return None
+            return resolved
     return None
 
 

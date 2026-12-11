@@ -30,6 +30,7 @@ from essay_writer.confirm import (
     PREVIEW,
     SAVE,
     confirm_ready,
+    consume_draft,
     now,
     phase_refusal,
     refuse,
@@ -475,6 +476,7 @@ def essay_project_archive(module: str, step: str | None = None) -> dict[str, Any
     }
     path = archived_path(module)
     replace_text(path, json.dumps(marker, indent=2) + "\n", mkdir=True)
+    consume_draft(module, ARCHIVE, payload)
     body["wrote"] = True
     body["stored"] = True
     body["archived"] = True
@@ -516,6 +518,7 @@ def essay_project_unarchive(module: str, step: str | None = None) -> dict[str, A
         ready["step"] = SAVE
         return ready
     archived_path(module).unlink()
+    consume_draft(module, UNARCHIVE, payload)
     body["wrote"] = True
     body["stored"] = True
     body["archived"] = False
@@ -1120,7 +1123,7 @@ def essay_project_delete(
         body["scope"] = "sequence"
         from essay_writer.confirm import consume_draft
 
-        consume_draft(module, DELETE, payload, root=draft_root)
+        consume_draft(module, DELETE, payload, root=draft_root, unlink=True)
     elif workspace_scope:
         _remove_tree(essay_dir(module), essay_dir(module).parent)
         _remove_tree(uploads_dir(module), uploads_root())
@@ -1229,28 +1232,40 @@ def _rewrite_docx(path: Path, old: str, new: str) -> None:
         return
     changed = _rewrite_story(document.element, old, new)
     for rel in document.part.rels.values():
+        if getattr(rel, "is_external", False):
+            continue
         if rel.reltype.endswith("/header") or rel.reltype.endswith("/footer"):
-            if _rewrite_story(rel.target_part.element, old, new):
+            try:
+                target_part = getattr(rel, "target_part", None)
+                element = getattr(target_part, "element", None)
+            except DOCX_OPEN_ERRORS:
+                continue
+            if element is not None and _rewrite_story(element, old, new):
                 changed = True
     from essay_writer.word import WORD_TITLE_LIMIT, WORD_TITLE_SPARE, save_docx
 
-    props = document.core_properties
-    for name in _CORE_FIELDS:
-        if not hasattr(props, name):
-            continue
-        current = getattr(props, name) or ""
-        if not isinstance(current, str):
-            continue
-        updated = _replace_token(current, old, new)
-        if len(updated) > WORD_TITLE_LIMIT:
-            stem = path.stem.strip()
-            spare = stem if stem and len(stem) <= WORD_TITLE_LIMIT else (stem or WORD_TITLE_SPARE)
-            updated = spare[:WORD_TITLE_LIMIT]
-        if updated != current:
-            setattr(props, name, updated)
-            changed = True
-    if changed:
-        save_docx(path, document)
+    try:
+        props = document.core_properties
+        for name in _CORE_FIELDS:
+            if not hasattr(props, name):
+                continue
+            current = getattr(props, name) or ""
+            if not isinstance(current, str):
+                continue
+            updated = _replace_token(current, old, new)
+            if len(updated) > WORD_TITLE_LIMIT:
+                stem = path.stem.strip()
+                spare = (
+                    stem if stem and len(stem) <= WORD_TITLE_LIMIT else (stem or WORD_TITLE_SPARE)
+                )
+                updated = spare[:WORD_TITLE_LIMIT]
+            if updated != current:
+                setattr(props, name, updated)
+                changed = True
+        if changed:
+            save_docx(path, document)
+    except DOCX_OPEN_ERRORS:
+        return
 
 
 def _rewrite_tree(root: Path, old: str, new: str) -> None:
@@ -1506,6 +1521,7 @@ def essay_sequence_new(
     body["wrote"] = True
     body["stored"] = True
     body["digest"] = digest(payload)
+    consume_draft(module, SEQUENCE_NEW, payload)
     from essay_writer.stage_run import door_card_reply
 
     opened = door_card_reply(child_id)

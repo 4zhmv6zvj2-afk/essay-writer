@@ -179,7 +179,14 @@ def compliance_misses(
         return misses
     _body, references = _split(document)
     prepared = [_normalized(source, essay_id) for source in sources if isinstance(source, dict)]
-    if references:
+    if prepared and not references:
+        misses.append(
+            {
+                "code": "references-section",
+                "detail": "The Word file has no References section for the listed sources.",
+            }
+        )
+    elif references:
         for source in prepared:
             paragraph = _match_paragraph(references, source)
             if paragraph is None:
@@ -233,19 +240,26 @@ def _open(path: Path):
         return None
 
 
+_REF_HEADINGS = frozenset({"references", "reference list", "list of references", "bibliography"})
+
+
 def _split(document) -> tuple[list[Any], list[Any]]:
+    from essay_writer.docx_primitives import docx_style_names, paragraph_style_name
+
+    style_names = docx_style_names(document)
     body: list[Any] = []
     references: list[Any] = []
     seen = False
     for paragraph in document.paragraphs:
         text = paragraph.text.strip()
-        style = paragraph.style.name if paragraph.style is not None else ""
+        style = paragraph_style_name(paragraph, style_names)
         heading = style.startswith("Heading")
-        if not seen and text.casefold() == "references":
+        normalized = text.casefold().rstrip(": ")
+        if not seen and normalized in _REF_HEADINGS:
             seen = True
             continue
         if seen:
-            if heading and text and text.casefold() != "references":
+            if heading and text and normalized not in _REF_HEADINGS:
                 break
             if text:
                 references.append(paragraph)

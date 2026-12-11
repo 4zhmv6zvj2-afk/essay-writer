@@ -21,7 +21,7 @@ from essay_writer.confirm import PREVIEW, refuse
 from essay_writer.durable import replace_text
 from essay_writer.paths import workspace_root
 from essay_writer.prompt_loader import text
-from essay_writer.state import load_state, refusal_for_damage, save_state
+from essay_writer.state import load_state, refusal_for_damage, save_state, state_lock
 from essay_writer.student_voice import say, speak
 
 # Canonical client-language rule. Shells and the bot sheet use this text.
@@ -458,9 +458,10 @@ def remember_approved_look(essay_id: str, look: str) -> None:
 
     if not isinstance(look, str) or not look.strip():
         return
-    state = load_state(essay_id)
-    state["approved_look"] = look.strip()
-    save_state(essay_id, state)
+    with state_lock(essay_id):
+        state = load_state(essay_id)
+        state["approved_look"] = look.strip()
+        save_state(essay_id, state)
 
 
 def seed_basics_look(
@@ -776,12 +777,17 @@ def front_office_call(name: str, arguments: dict[str, object]) -> dict[str, obje
 
         mid_started = spoken.get("mid_started") is True
         lines = reply_status(name, arguments, spoken)
-        essay_id = arguments.get("essay_id")
-        if not isinstance(essay_id, str) or not essay_id.strip():
-            found = spoken.get("essay_id")
-            essay_id = found if isinstance(found, str) else ""
-        if essay_id.strip():
-            for line in take_idle(essay_id.strip()):
+        from essay_writer.paths import ESSAY_ID, SEQUENCE_ID
+
+        found = spoken.get("essay_id")
+        raw_essay_id = (
+            found if isinstance(found, str) and found.strip() else arguments.get("essay_id")
+        )
+        essay_id = raw_essay_id.strip() if isinstance(raw_essay_id, str) else ""
+        if not (ESSAY_ID.fullmatch(essay_id) or SEQUENCE_ID.fullmatch(essay_id)):
+            essay_id = ""
+        if essay_id:
+            for line in take_idle(essay_id):
                 if line not in lines:
                     lines.append(line)
         spoken = shape_student_reply(

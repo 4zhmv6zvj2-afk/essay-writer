@@ -6,6 +6,7 @@ import pytest
 from docx import Document
 from helpers import (
     ESSAY,
+    append_sample_references,
     card_digest_for,
     marker_pack,
     marker_source,
@@ -168,6 +169,7 @@ def test_findings_first_section_is_north_star(workspace, monkeypatch, tmp_path):
     path.parent.mkdir(parents=True, exist_ok=True)
     document = Document()
     document.add_paragraph("This is a report. How do chokepoints constrain the corridor? [@S1].")
+    append_sample_references(document, seq)
     document.save(str(path))
     constitution = "This is a report. How do chokepoints constrain the corridor?"
     draft = essay_review(seq, "9", "PASS", "preview", constitution=constitution)

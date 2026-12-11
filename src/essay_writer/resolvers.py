@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -75,7 +76,14 @@ def _lookup_json(url: str) -> dict[str, Any] | None:
             if status < 200 or status >= 300:
                 return None
             payload = json.loads(response.read().decode("utf-8"))
-    except (safe_url.Refused, urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+    except (
+        safe_url.Refused,
+        urllib.error.URLError,
+        http.client.HTTPException,
+        TimeoutError,
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+    ):
         return None
     if not isinstance(payload, dict):
         return None
