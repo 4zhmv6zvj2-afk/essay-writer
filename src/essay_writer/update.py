@@ -348,7 +348,8 @@ def _lock_path() -> Path:
     override = os.environ.get("ESSAY_WRITER_UPDATE_LOCK", "").strip()
     if override:
         return Path(override)
-    return Path(tempfile.gettempdir()) / "essay-writer-update.lock"
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    return Path(tempfile.gettempdir()) / f"essay-writer-{uid}" / "update.lock"
 
 
 def _acquire_update_lock(handle: BinaryIO) -> None:
@@ -396,8 +397,35 @@ def _release_update_lock(handle: BinaryIO) -> None:
 def _update_lock() -> Iterator[None]:
     """One update installs at a time. The lock is released on every path."""
     path = _lock_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle = path.open("a+b")
+    parent = path.parent
+    override = os.environ.get("ESSAY_WRITER_UPDATE_LOCK", "").strip()
+    if parent.is_symlink():
+        raise UpdateError("update lock directory is a symbolic link")
+    if not override:
+        existed = parent.exists()
+        parent.mkdir(parents=True, exist_ok=True)
+        if not existed:
+            try:
+                os.chmod(parent, 0o700)
+            except OSError:
+                pass
+        if hasattr(os, "getuid"):
+            try:
+                st = parent.lstat()
+            except OSError as exc:
+                raise UpdateError(f"update lock directory unavailable: {exc}") from None
+            if st.st_uid != os.getuid():
+                raise UpdateError("update lock directory is not owned by the current user")
+    else:
+        parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        raise UpdateError("update lock path is a symbolic link")
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags, 0o600)
+        handle = os.fdopen(fd, "a+b")
+    except OSError as exc:
+        raise UpdateError(f"update lock path is unsafe: {exc}") from None
     locked = False
     try:
         _acquire_update_lock(handle)

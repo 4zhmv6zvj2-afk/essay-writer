@@ -261,9 +261,48 @@ def _run_coverage(root: Path) -> tuple[int, str]:
     env = _child_env()
     with tempfile.TemporaryDirectory(prefix="essay-writer-gate-py312-") as venv_tmp:
         os.chmod(venv_tmp, 0o700)
-        env["UV_PROJECT_ENVIRONMENT"] = venv_tmp
         code, text = command(
-            ["uv", "sync", "--python", "3.12", "--extra", "dev", "--frozen"],
+            ["uv", "venv", "--python", "3.12", venv_tmp],
+            cwd=root,
+            env=env,
+        )
+        if code != 0:
+            return code, text
+        venv_python = (
+            Path(venv_tmp)
+            / ("Scripts" if os.name == "nt" else "bin")
+            / ("python.exe" if os.name == "nt" else "python")
+        )
+        code, text = command(
+            [
+                "uv",
+                "pip",
+                "install",
+                "--python",
+                str(venv_python),
+                "--require-hashes",
+                "-r",
+                "requirements-build.txt",
+                "-r",
+                "requirements-ci.txt",
+            ],
+            cwd=root,
+            env=env,
+        )
+        if code != 0:
+            return code, text
+        code, text = command(
+            [
+                "uv",
+                "pip",
+                "install",
+                "--python",
+                str(venv_python),
+                "--no-build-isolation",
+                "--no-deps",
+                "-e",
+                ".",
+            ],
             cwd=root,
             env=env,
         )
@@ -271,10 +310,8 @@ def _run_coverage(root: Path) -> tuple[int, str]:
             return code, text
         return command(
             [
-                "uv",
-                "run",
-                "--python",
-                "3.12",
+                str(venv_python),
+                "-m",
                 "pytest",
                 "-q",
                 "--cov=essay_writer",

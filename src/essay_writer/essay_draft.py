@@ -403,6 +403,13 @@ def _gathered_texts(essay_id: str, sources: list[dict[str, Any]]) -> dict[str, s
         locator = source.get("locator")
         if not isinstance(locator, str) or not locator.strip():
             continue
+        decision = allow_research_path(essay_id, locator.strip(), save=False)
+        if not decision.get("allowed") or decision.get("kind") not in {
+            "kb1",
+            "uploads",
+            "workflow",
+        }:
+            continue
         path = research_file(essay_id, locator.strip())
         if path is None:
             continue

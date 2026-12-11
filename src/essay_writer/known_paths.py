@@ -61,6 +61,7 @@ def _is_sensitive_or_hidden(path: Path, raw: str | None = None) -> bool:
 def _is_cross_essay_product_path(essay_id: str, path: Path) -> bool:
     """True when path sits under another essay's product folder."""
     module = module_code(essay_id)
+    essay_writer_root = (workspace_root() / "Essay-writer").resolve()
     roots = (
         workspace_root() / "Essay-writer",
         workspace_root() / "uploads",
@@ -74,6 +75,18 @@ def _is_cross_essay_product_path(essay_id: str, path: Path) -> bool:
             except (OSError, ValueError):
                 continue
             if rel and rel[0] != module and rel[0] != "Essay-writer":
+                return True
+            try:
+                root_resolved = root.resolve()
+            except OSError:
+                root_resolved = root
+            if (
+                root_resolved == essay_writer_root
+                and len(rel) >= 3
+                and rel[0] == module
+                and rel[1] == "versions"
+                and not _is_under(path, work_dir(essay_id))
+            ):
                 return True
     return False
 
@@ -192,6 +205,8 @@ def known_recorded_paths(essay_id: str) -> set[Path]:
 
 
 def _product_kind(essay_id: str, path: Path) -> str | None:
+    if _is_cross_essay_product_path(essay_id, path):
+        return None
     module = module_code(essay_id)
     checks = (
         (kb1_module_dir(essay_id), "kb1"),

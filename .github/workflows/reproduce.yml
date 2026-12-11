@@ -22,9 +22,6 @@ on:
 permissions:
   contents: read
 
-env:
-  GH_TOKEN: ${{ github.token }}
-
 jobs:
   reproduce:
     name: Rebuild a published release and compare hashes
@@ -36,6 +33,7 @@ jobs:
       - name: Resolve the release tag
         id: release
         env:
+          GH_TOKEN: ${{ github.token }}
           REQUESTED_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
@@ -45,6 +43,15 @@ jobs:
           fi
           if [ -z "${tag}" ]; then
             echo "::error::No tag input and no latest published release to reproduce."
+            exit 1
+          fi
+          if [[ ! "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag ${tag} does not look like a vX.Y.Z release tag."
+            exit 1
+          fi
+          is_draft="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" --jq '.draft')"
+          if [ "${is_draft}" != "false" ]; then
+            echo "::error::Release ${tag} is not a published release (draft=${is_draft})."
             exit 1
           fi
           echo "Reproducing release ${tag}"
@@ -59,7 +66,34 @@ jobs:
           fetch-tags: true
           persist-credentials: false
 
+      - name: Verify the checked-out tag sits on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            echo "::error::Tag ${TAG} does not exist in ${GITHUB_REPOSITORY}."
+            exit 1
+          fi
+          tag_commit="$(git rev-list -n 1 "refs/tags/${TAG}")"
+          head_commit="$(git rev-parse HEAD)"
+          if [ "${tag_commit}" != "${head_commit}" ]; then
+            echo "::error::Checked-out commit ${head_commit} is not tag ${TAG} (${tag_commit})."
+            exit 1
+          fi
+          default_branch="${{ github.event.repository.default_branch }}"
+          default_commit="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${default_branch}" --jq '.object.sha')"
+          if ! git cat-file -e "${default_commit}^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "${default_commit}"
+          fi
+          if ! git merge-base --is-ancestor "${head_commit}" "${default_commit}"; then
+            echo "::error::Tagged commit ${head_commit} (${TAG}) is not an ancestor of ${default_branch} (${default_commit})."
+            exit 1
+          fi
+
       - name: Download the published release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # Keep the downloads outside the checkout: the rebuild cleans the

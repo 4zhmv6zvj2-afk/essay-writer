@@ -21,7 +21,7 @@ from typing import Any
 
 from essay_writer.confirm import refuse
 from essay_writer.known_paths import refuse_repo_write
-from essay_writer.paths import sequence_write_error, work_dir, workspace_root
+from essay_writer.paths import confine, sequence_write_error, work_dir, workspace_root
 from essay_writer.records import read_json, write_json
 from essay_writer.sources import TOKEN_MIN, token_overlap
 
@@ -263,8 +263,18 @@ def _file_still_there(paper: dict[str, Any]) -> bool:
     if not isinstance(raw, str) or not raw.strip():
         return False
 
-    path = workspace_root() / raw.strip()
-    return path.is_file()
+    text = raw.strip()
+    candidate = Path(text)
+    if candidate.is_absolute():
+        return False
+    raw_target = workspace_root() / text
+    try:
+        if raw_target.is_symlink():
+            return False
+        path = confine(workspace_root(), text)
+    except (OSError, ValueError):
+        return False
+    return not path.is_symlink() and path.is_file()
 
 
 def choose_paper(essay_id: str, choice: object) -> dict[str, Any]:
