@@ -302,3 +302,122 @@ def test_ac5_build_covered_reviewer_seat_writer_cannot_self_pass(workspace):
     assert refused["ok"] is False
     assert refused["refused"] == "seat"
     assert refused.get("stored") is not True
+
+
+def _assert_matches_schema(payload: dict[str, object], schema: type) -> None:
+    keys = set(payload)
+    required = schema.__required_keys__
+    allowed = required | schema.__optional_keys__
+    assert required <= keys, f"missing keys {required - keys} for {schema.__name__}"
+    assert keys <= allowed, f"unexpected keys {keys - allowed} for {schema.__name__}"
+
+
+def test_review_record_typed_dicts_match_runtime_outputs(workspace, monkeypatch, tmp_path):
+    """Exported review TypedDict schemas match the exact keys returned at runtime."""
+    from essay_writer import review
+    from essay_writer.review import (
+        CopyShaEntry,
+        EqrStageRecord,
+        OpenedDocxRead,
+        OpenedWordCopy,
+        OpenedWordReport,
+        SubmitUnlockReport,
+        _read_docx,
+        eqr_record,
+        open_finished_word,
+        read_submit_word,
+        submit_pass_unlocked,
+    )
+
+    for name in (
+        "CopyShaEntry",
+        "EqrStageRecord",
+        "OpenedDocxRead",
+        "OpenedWordCopy",
+        "OpenedWordReport",
+        "SubmitUnlockReport",
+    ):
+        assert name in review.__all__
+
+    documents = tmp_path / "Documents"
+    monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(documents))
+    _brief()
+    seq = open_sequence()
+
+    missing_read = _read_docx(tmp_path / "absent.docx")
+    _assert_matches_schema(missing_read, OpenedDocxRead)
+    assert missing_read["opened"] is False
+
+    corrupt_path = work_dir(seq) / "output" / f"{seq}.docx"
+    corrupt_path.parent.mkdir(parents=True, exist_ok=True)
+    corrupt_path.write_bytes(b"not a docx archive")
+    unreadable_read = _read_docx(corrupt_path)
+    _assert_matches_schema(unreadable_read, OpenedDocxRead)
+    assert unreadable_read["unreadable"] is True
+
+    unreadable_report = open_finished_word(seq, documents=documents)
+    _assert_matches_schema(unreadable_report, OpenedWordReport)
+    assert unreadable_report.get("unreadable") is True
+
+    corrupt_path.unlink()
+    absent_report = open_finished_word(seq, documents=documents)
+    _assert_matches_schema(absent_report, OpenedWordReport)
+    assert absent_report["opened"] is False
+
+    locked = submit_pass_unlocked(seq)
+    _assert_matches_schema(locked, SubmitUnlockReport)
+    assert locked["unlocked"] is False
+
+    student_path = _student_word(
+        seq, ["Student copy of the finished draft.", CONSTITUTION + " [@S1]."]
+    )
+    _docx(
+        mac_handoff_sequence_dir(documents, seq) / f"{ESSAY}-final.docx",
+        ["Harbour copy of the finished draft.", CONSTITUTION],
+    )
+
+    valid_read = _read_docx(student_path)
+    _assert_matches_schema(valid_read, OpenedDocxRead)
+    assert valid_read["opened"] is True
+
+    submit_read = read_submit_word(seq)
+    _assert_matches_schema(submit_read, OpenedDocxRead)
+    assert submit_read["citations"] is True
+
+    opened_report = open_finished_word(seq, documents=documents)
+    _assert_matches_schema(opened_report, OpenedWordReport)
+    assert opened_report["opened"] is True
+    assert len(opened_report["copies"]) == 2
+    for copy_item in opened_report["copies"]:
+        _assert_matches_schema(copy_item, OpenedWordCopy)
+    copies_sha = opened_report.get("copies_sha256")
+    assert isinstance(copies_sha, list) and len(copies_sha) == 2
+    for digest_item in copies_sha:
+        _assert_matches_schema(digest_item, CopyShaEntry)
+
+    preview = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
+    assert preview["ok"] is True, preview
+    saved = essay_review(seq, "9", "PASS", "save", constitution=CONSTITUTION)
+    assert saved["stored"] is True, saved
+
+    record = eqr_record(seq, "9")
+    assert record is not None
+    _assert_matches_schema(record, EqrStageRecord)
+    expected_stage9_keys = {
+        "verdict",
+        "seat",
+        "stage",
+        "at",
+        "word_opened",
+        "submit_sha256",
+        "findings",
+        "findings_place",
+        "opened_places",
+        "record_sha256",
+        "top_band",
+    }
+    assert expected_stage9_keys <= set(record)
+
+    unlocked = submit_pass_unlocked(seq)
+    _assert_matches_schema(unlocked, SubmitUnlockReport)
+    assert unlocked["unlocked"] is True
