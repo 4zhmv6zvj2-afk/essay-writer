@@ -1160,62 +1160,59 @@ def _resolve_delete_target(
     where: str | None,
     local_paths: list[str] | str | None,
     version: str | None,
-) -> tuple[_DeleteTarget | None, dict[str, Any] | None]:
+) -> _DeleteTarget | dict[str, Any]:
     """Validate delete inputs, gate where, and collect verified local/workspace targets."""
     error = _module_error(module)
     if error:
-        return None, refuse("essay-id", error)
+        return refuse("essay-id", error)
     phase = phase_refusal(step)
     if phase:
-        return None, phase
+        return phase
     from essay_writer.chat_rules import delete_where_gate
 
     gated = delete_where_gate(module, where, version=version)
     if isinstance(gated, dict):
-        return None, gated
+        return gated
     chosen = _delete_where(gated)
     if isinstance(chosen, dict):
-        return None, chosen
+        return chosen
     paths, path_error = _coerce_local_paths(local_paths)
     if path_error:
-        return None, path_error
+        return path_error
     local_scope = chosen in {WHERE_LOCAL, WHERE_BOTH}
     workspace_scope = chosen in {WHERE_GROKBOT, WHERE_BOTH}
     if not local_scope and paths:
-        return None, refuse(
+        return refuse(
             "delete",
             "A workspace-only delete does not remove files on your computer. "
             "Choose local or both to include those Word and zip files. Nothing was removed.",
         )
     one_sequence, sequence_error = _sequence_delete_target(module, version, chosen)
     if sequence_error:
-        return None, sequence_error
+        return sequence_error
     pins, reused, pin_error = (
         _resolve_delete_local_pins(module, chosen, one_sequence, paths)
         if local_scope
         else ([], False, None)
     )
     if pin_error:
-        return None, pin_error
+        return pin_error
     if workspace_scope and module not in modules_on_disk():
         if chosen == WHERE_BOTH:
-            return None, refuse(
+            return refuse(
                 "delete",
                 f"{module} is not in this essay workspace. "
                 "Choose local to remove only the Word and zip files on your computer. Nothing was removed.",
                 where=chosen,
             )
-        return None, refuse("delete", f"{module} is not on disk.")
-    return (
-        _DeleteTarget(
-            chosen=chosen,
-            local_scope=local_scope,
-            workspace_scope=workspace_scope,
-            one_sequence=one_sequence,
-            pins=pins,
-            reused=reused,
-        ),
-        None,
+        return refuse("delete", f"{module} is not on disk.")
+    return _DeleteTarget(
+        chosen=chosen,
+        local_scope=local_scope,
+        workspace_scope=workspace_scope,
+        one_sequence=one_sequence,
+        pins=pins,
+        reused=reused,
     )
 
 
@@ -1242,9 +1239,9 @@ def essay_project_delete(
     sequence, such as MOD1004AA-2, removes only that sequence. The brief,
     uploads, and every other sequence stay.
     """
-    target, refusal = _resolve_delete_target(module, step, where, localPaths, version)
-    if refusal is not None or target is None:
-        return refusal or refuse("delete", "Nothing was removed.")
+    target = _resolve_delete_target(module, step, where, localPaths, version)
+    if isinstance(target, dict):
+        return target
     snapshot, payload, fingerprint = _delete_snapshot_and_binding(
         module, target.chosen, target.one_sequence, target.pins
     )
