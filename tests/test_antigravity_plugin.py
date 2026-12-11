@@ -441,7 +441,10 @@ def test_antigravity_setup_guide_covers_prompts_xcode_check_and_uv_315():
     assert "xcode-select -p" in doc
     assert "/usr/bin/python3" in doc
     assert "uv python install 3.15" in doc
-    assert "uv run --python 3.15 first_run.py --attach-antigravity" in doc
+    assert (
+        "uv run --no-project --python 3.15 first_run.py --install-python --attach-antigravity"
+        in doc
+    )
     assert "~/Library/Application Support/EssayWriter/install" in doc
     assert "~/Library/Application Support/EssayWriter/app" in doc
     assert "~/Library/Application Support/EssayWriter/KB1" in doc

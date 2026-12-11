@@ -13,7 +13,7 @@ from typing import Any
 from essay_writer import paths as essay_paths
 from essay_writer import setup
 from essay_writer.durable import replace_text
-from essay_writer.known_paths import RepoSaveRefused
+from essay_writer.known_paths import RepoSaveRefused, is_roam_root, repo_save_refused
 
 VALID_KEY_CHOICES: tuple[str, str, str] = ("openalex", "unpaywall", "consensus")
 OSASCRIPT_PATH = "/usr/bin/osascript"
@@ -186,6 +186,36 @@ def _paths_differ(first: Path, second: Path) -> bool:
         return True
 
 
+def _safe_beside_mirror_dir(app_parent: Path) -> bool:
+    if app_parent.is_symlink() or (app_parent / "setup.secrets.json").is_symlink():
+        return False
+    try:
+        resolved = app_parent.expanduser().resolve()
+    except OSError:
+        return False
+    if repo_save_refused(resolved / "setup.secrets.json") or is_roam_root(resolved):
+        return False
+    try:
+        if essay_paths.CLOUD_WORKSPACE.is_dir() and resolved.is_relative_to(
+            essay_paths.CLOUD_WORKSPACE.resolve()
+        ):
+            return False
+    except OSError:
+        return False
+    try:
+        ws = essay_paths.workspace_root().resolve()
+        if resolved.is_relative_to(ws / "uploads") or resolved.is_relative_to(ws / "KB1"):
+            return False
+        ew = ws / essay_paths.SETUP_DIRNAME
+        if resolved.is_relative_to(ew) and resolved != ew:
+            rel = resolved.relative_to(ew).parts
+            if rel and essay_paths.ESSAY_ID.fullmatch(rel[0]):
+                return False
+    except OSError:
+        return False
+    return True
+
+
 def _persist_updates(
     record_path: Path,
     secret_path: Path,
@@ -210,6 +240,8 @@ def _persist_updates(
     if not isinstance(app_raw, str) or not app_raw.strip():
         return
     app_parent = Path(app_raw).expanduser().parent
+    if not _safe_beside_mirror_dir(app_parent):
+        return
 
     beside_secret = app_parent / "setup.secrets.json"
     if _paths_differ(beside_secret, secret_path):

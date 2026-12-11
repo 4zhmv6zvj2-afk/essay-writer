@@ -83,6 +83,9 @@ def test_existing_good_venv_is_used_without_a_card(tmp_path):
 
 
 def test_consent_provisions_project_local_python(tmp_path):
+    (tmp_path / "requirements-build.txt").write_text(
+        "setuptools==84.2.1 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
+    )
     (tmp_path / "requirements-runtime.txt").write_text(
         "mcp==2.3.0 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
     )
@@ -100,17 +103,22 @@ def test_consent_provisions_project_local_python(tmp_path):
     assert code == 0
     python = str(boot.venv_python(tmp_path))
     joined = [" ".join(command) for command in commands]
-    assert any("python install 3.15.2" in line for line in joined)
-    assert any("venv .venv --python 3.15.2 --seed" in line for line in joined)
-    # The vendored core installs the hash-pinned requirements first, then the
-    # project with --no-deps. There is no single unpinned install.
+    assert any("python install 3.15" in line for line in joined)
+    assert any("venv .venv --python 3.15" in line for line in joined)
+    assert not any("--seed" in line for line in joined)
+    # The vendored core installs hash-pinned build then runtime requirements
+    # first, then the project with --no-deps --no-build-isolation.
     requirements = [line for line in joined if "--require-hashes" in line]
-    assert len(requirements) == 1
-    assert "requirements-runtime.txt" in requirements[0]
-    assert any(f"pip install --python {python} --no-deps -e ." in line for line in joined)
+    assert len(requirements) == 2
+    assert "requirements-build.txt" in requirements[0]
+    assert "requirements-runtime.txt" in requirements[1]
+    assert any(
+        f"pip install --python {python} --no-deps --no-build-isolation -e ." in line
+        for line in joined
+    )
     assert not any(f"pip install --python {python} -e ." in line for line in joined)
     assert any("mcp.server.mcpserver" in line for line in joined)
-    assert (tmp_path / ".python-version").read_text(encoding="utf-8") == "3.15.2\n"
+    assert (tmp_path / ".python-version").read_text(encoding="utf-8") == "3.15\n"
     assert calls[0][0] == str(boot.venv_python(tmp_path))
 
 
@@ -244,15 +252,18 @@ def test_vendored_core_matches_its_manifest() -> None:
     manifest = json.loads((vendor / "VENDOR.json").read_text(encoding="utf-8"))
     digest = hashlib.sha256((vendor / "python_mcp_bootstrap.py").read_bytes()).hexdigest()
     assert manifest["name"] == "python-mcp-bootstrap"
-    assert manifest["version"] == "0.2.0"
-    assert manifest["tag"] == "v0.2.0"
-    assert manifest["commit"].startswith("fd8e0b9")
+    assert manifest["version"] == "0.3.0"
+    assert manifest["tag"] == "v0.3.0"
+    assert manifest["commit"].startswith("975cc26")
     assert manifest["sha256"] == digest
     assert "local_patch" not in manifest
 
 
 def test_hash_pinned_requirements_install_runs_before_the_project(tmp_path):
-    """A copy with requirements-runtime.txt installs hashes first, then --no-deps."""
+    """A copy with requirements-build.txt & requirements-runtime.txt installs hashes first, then --no-deps --no-build-isolation."""
+    (tmp_path / "requirements-build.txt").write_text(
+        "setuptools==84.2.1 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
+    )
     (tmp_path / "requirements-runtime.txt").write_text(
         "mcp==2.3.0 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
     )
@@ -271,16 +282,22 @@ def test_hash_pinned_requirements_install_runs_before_the_project(tmp_path):
     python = str(boot.venv_python(tmp_path))
     joined = [" ".join(command) for command in commands]
     requirements = [line for line in joined if "--require-hashes" in line]
-    project = [line for line in joined if f"pip install --python {python} --no-deps -e ." in line]
-    assert len(requirements) == 1
-    assert "requirements-runtime.txt" in requirements[0]
+    project = [
+        line
+        for line in joined
+        if f"pip install --python {python} --no-deps --no-build-isolation -e ." in line
+    ]
+    assert len(requirements) == 2
+    assert "requirements-build.txt" in requirements[0]
     assert requirements[0].endswith(f"--python {python}")
+    assert "requirements-runtime.txt" in requirements[1]
+    assert requirements[1].endswith(f"--python {python}")
     assert len(project) == 1
-    assert joined.index(requirements[0]) < joined.index(project[0])
+    assert joined.index(requirements[0]) < joined.index(requirements[1]) < joined.index(project[0])
 
 
 def test_missing_requirements_file_fails_closed_without_an_unpinned_install(tmp_path, capsys):
-    """A copy without requirements-runtime.txt is refused; no unpinned install runs."""
+    """A copy missing requirements-build.txt or requirements-runtime.txt is refused with no unpinned install."""
     commands = []
     code = boot.bootstrap(
         ["--install-python", "--no-reviewer"],
@@ -293,17 +310,36 @@ def test_missing_requirements_file_fails_closed_without_an_unpinned_install(tmp_
     )
     report = json.loads(capsys.readouterr().out)
     assert code == 5
-    assert report["reason"] == "runtime_requirements_failed"
+    assert report["reason"] == "build_requirements_failed"
+    assert commands == []
+
+    (tmp_path / "requirements-build.txt").write_text(
+        "setuptools==84.2.1 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
+    )
+    commands = []
+    code = boot.bootstrap(
+        ["--install-python", "--no-reviewer"],
+        tmp_path,
+        exec_fn=_exec_calls([]),
+        run=_ok_runner(commands),
+        uv="/fake/uv",
+        current=(3, 11, 13),
+        probe=lambda _exe: (3, 15, 2),
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert code == 5
+    assert report["reason"] == "build_requirements_failed"
     assert report["steps"][-1]["returncode"] == 1
     assert "requirements-runtime.txt is missing" in report["steps"][-1]["stderr"]
     joined = [" ".join(command) for command in commands]
     python = str(boot.venv_python(tmp_path))
-    assert not any(f"pip install --python {python} --no-deps -e ." in line for line in joined)
+    assert not any(f"pip install --python {python} --no-deps" in line for line in joined)
     assert not any(f"pip install --python {python} -e ." in line for line in joined)
 
 
 def test_failed_requirement_hash_install_stops_before_the_project(tmp_path, capsys):
     """A failed hash check is a named failure; the project install does not run."""
+    (tmp_path / "requirements-build.txt").write_text("setuptools==84.2.1\n", encoding="utf-8")
     (tmp_path / "requirements-runtime.txt").write_text("mcp==2.3.0\n", encoding="utf-8")
     commands = []
 
@@ -324,9 +360,9 @@ def test_failed_requirement_hash_install_stops_before_the_project(tmp_path, caps
     )
     report = json.loads(capsys.readouterr().out)
     assert code != 0
-    assert report["reason"] == "runtime_requirements_failed"
+    assert report["reason"] == "build_requirements_failed"
     python = str(boot.venv_python(tmp_path))
-    assert not any(f"--python {python} --no-deps -e ." in " ".join(command) for command in commands)
+    assert not any(f"--python {python} --no-deps" in " ".join(command) for command in commands)
 
 
 def test_bootstrap_spec_rejects_requirements_outside_the_project():
@@ -342,4 +378,5 @@ def test_provision_refuses_a_missing_requirements_file(tmp_path):
     report = boot.provision(tmp_path, run=lambda *_a, **_k: {"returncode": 0})
     assert report["ok"] is False
     assert report["reason"] == "requirements_missing"
+    assert boot._SPEC.build_requirements == (boot.BUILD_REQUIREMENTS_FILE,)
     assert boot._SPEC.requirements == (boot.REQUIREMENTS_FILE,)

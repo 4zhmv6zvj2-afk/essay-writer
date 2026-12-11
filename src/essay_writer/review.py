@@ -145,9 +145,8 @@ def _has_citation_fields(document: Any) -> bool:
 def _read_docx(path: Path) -> dict[str, Any]:
     """Open one Word file. A missing file is not invented."""
     import hashlib
-    from zipfile import BadZipFile
 
-    from docx.opc.exceptions import PackageNotFoundError
+    from essay_writer.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
 
     if not path.is_file():
         return {
@@ -161,14 +160,12 @@ def _read_docx(path: Path) -> dict[str, Any]:
             "has_citation_fields": False,
         }
     try:
-        from docx import Document
-
-        document = Document(str(path))
+        document = open_docx_safe(path)
         texts = [
             paragraph.text.strip() for paragraph in document.paragraphs if paragraph.text.strip()
         ]
         has_fields = _has_citation_fields(document)
-    except (OSError, ValueError, KeyError, BadZipFile, PackageNotFoundError):
+    except DOCX_OPEN_ERRORS:
         return {
             "exists": True,
             "opened": False,
@@ -1094,12 +1091,31 @@ def eqr_verdict(essay_id: str, stage: str) -> str | None:
             return None
         if stage == "9" and submit_pass_unlocked(essay_id).get("unlocked") is not True:
             return None
-        if stage == "6" and "draft_text" in record:
-            from essay_writer.word import saved_first_draft_text
+        if stage == "6":
+            if record.get("word_opened") is True:
+                stored_sha = record.get("submit_sha256")
+                if not isinstance(stored_sha, str) or not stored_sha:
+                    return None
+                current = read_submit_word(essay_id)
+                if current.get("opened") is not True or current.get("sha256") != stored_sha:
+                    return None
+                if "draft_text" in record:
+                    from essay_writer.word import saved_first_draft_text
 
-            tied = parse_draft_tie(saved_first_draft_text(essay_id), record.get("draft_text"))
-            if isinstance(tied, ContractRefusal):
-                return None
+                    tied = parse_draft_tie(
+                        saved_first_draft_text(essay_id), record.get("draft_text")
+                    )
+                    if isinstance(tied, ContractRefusal):
+                        return None
+            else:
+                from essay_writer.word import saved_first_draft_text
+
+                draft_text = record.get("draft_text")
+                if not isinstance(draft_text, str) or not draft_text.strip():
+                    return None
+                tied = parse_draft_tie(saved_first_draft_text(essay_id), draft_text)
+                if isinstance(tied, ContractRefusal):
+                    return None
     return verdict
 
 
@@ -1184,15 +1200,13 @@ def essay_review(
 
         if opened.get("opened"):
             judged = judged_word if isinstance(judged_word, str) else ""
-        elif isinstance(saved_look, str):
-            if intact_saved_first_draft(essay_id) is None:
-                return refuse(
-                    "review",
-                    "The saved draft is not intact. Ask me to show this step again.",
-                )
+        elif isinstance(saved_look, str) and intact_saved_first_draft(essay_id) is not None:
             judged = saved_look
         else:
-            judged = constitution if isinstance(constitution, str) else ""
+            return refuse(
+                "review",
+                "The saved draft is not intact. Ask me to show this step again.",
+            )
         if not answers_assignment_question(essay_id, judged):
             return refuse(
                 "review",
@@ -1252,6 +1266,18 @@ def essay_review(
         "word": opened.get("sha256") or "absent",
         "places": list(opened.get("places") or []),
     }
+    if stage == "6":
+        import hashlib
+
+        from essay_writer.fingerprint import file_sha256
+
+        sources_file = work_dir(essay_id) / "sources.json"
+        fingerprint["saved_draft"] = (
+            hashlib.sha256(saved_look.encode("utf-8")).hexdigest()
+            if isinstance(saved_look, str)
+            else "absent"
+        )
+        fingerprint["sources"] = file_sha256(sources_file) if sources_file.is_file() else "absent"
     if record_sha256:
         fingerprint["record"] = record_sha256
     if constitution is not None:

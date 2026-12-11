@@ -49,6 +49,9 @@ def test_default_install_attach_includes_essay_reviewer(tmp_path, monkeypatch):
     (source / "pyproject.toml").write_text(
         '[project]\nname = "essay-writer"\nversion = "0.1.0"\n', encoding="utf-8"
     )
+    (source / "requirements-build.txt").write_text(
+        "setuptools==84.2.1 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
+    )
     (source / "requirements-runtime.txt").write_text(
         "mcp==2.3.0 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
     )

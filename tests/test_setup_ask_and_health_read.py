@@ -172,6 +172,9 @@ def _install_tree(root: Path) -> Path:
         '[project]\nname = "essay-writer"\nversion = "1.2.14"\n', encoding="utf-8"
     )
     (folder / "FIRST-RUN.txt").write_text("prompt", encoding="utf-8")
+    (folder / "requirements-build.txt").write_text(
+        "setuptools==84.2.1 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
+    )
     (folder / "requirements-runtime.txt").write_text(
         "mcp==2.3.0 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
     )

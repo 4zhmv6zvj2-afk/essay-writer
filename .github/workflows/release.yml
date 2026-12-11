@@ -42,6 +42,33 @@ jobs:
           fetch-tags: true
           persist-credentials: false
 
+      - name: Verify the tag exists and was checked out
+        run: |
+          set -euo pipefail
+          if [ -z "${TAG}" ]; then
+            echo "::error::No tag supplied; set the workflow_dispatch 'tag' input or publish a release."
+            exit 1
+          fi
+          if ! gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            echo "::error::Tag ${TAG} does not exist in ${GITHUB_REPOSITORY}. Not creating or moving tags."
+            exit 1
+          fi
+          tag_commit="$(git rev-list -n 1 "refs/tags/${TAG}")"
+          head_commit="$(git rev-parse HEAD)"
+          if [ "${tag_commit}" != "${head_commit}" ]; then
+            echo "::error::Checked-out commit ${head_commit} is not tag ${TAG} (${tag_commit})."
+            exit 1
+          fi
+          default_branch="${{ github.event.repository.default_branch }}"
+          default_commit="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${default_branch}" --jq '.object.sha')"
+          if ! git cat-file -e "${default_commit}^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "${default_commit}"
+          fi
+          if ! git merge-base --is-ancestor "${head_commit}" "${default_commit}"; then
+            echo "::error::Tagged commit ${head_commit} (${TAG}) is not an ancestor of ${default_branch} (${default_commit})."
+            exit 1
+          fi
+
       - name: Prepare packaging files for tags cut before this workflow
         run: |
           set -euo pipefail
@@ -78,24 +105,6 @@ jobs:
 
       - name: Set SOURCE_DATE_EPOCH from the tagged commit
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
-
-      - name: Verify the tag exists and was checked out
-        run: |
-          set -euo pipefail
-          if [ -z "${TAG}" ]; then
-            echo "::error::No tag supplied; set the workflow_dispatch 'tag' input or publish a release."
-            exit 1
-          fi
-          if ! gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
-            echo "::error::Tag ${TAG} does not exist in ${GITHUB_REPOSITORY}. Not creating or moving tags."
-            exit 1
-          fi
-          tag_commit="$(git rev-list -n 1 "refs/tags/${TAG}")"
-          head_commit="$(git rev-parse HEAD)"
-          if [ "${tag_commit}" != "${head_commit}" ]; then
-            echo "::error::Checked-out commit ${head_commit} is not tag ${TAG} (${tag_commit})."
-            exit 1
-          fi
 
       - name: Verify the tag, the package version, and the changelog agree
         run: |
@@ -281,7 +290,10 @@ jobs:
           verify_attestation() {
             artifact="$1"
             for attempt in 1 2 3 4 5; do
-              if gh attestation verify "${artifact}" --repo 4zhmv6zvj2-afk/grokbot-essay-writer; then
+              if gh attestation verify "${artifact}" \
+                --repo 4zhmv6zvj2-afk/grokbot-essay-writer \
+                --signer-workflow 4zhmv6zvj2-afk/grokbot-essay-writer/.github/workflows/release.yml \
+                --source-ref refs/heads/main; then
                 return 0
               fi
               echo "::warning::build provenance for ${artifact} did not verify (attempt ${attempt}); retrying"

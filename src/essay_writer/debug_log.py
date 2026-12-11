@@ -673,17 +673,78 @@ def _setup_record_requests_debug() -> bool:
     return isinstance(saved, dict) and saved.get(DEBUG_RECORD_KEY) is True
 
 
+def _stored_secret_values() -> list[str]:
+    """Secret values from environment variables and stored setup.secrets.json."""
+    found: list[str] = []
+    for name in _ENV_SECRETS:
+        raw = os.environ.get(name, "").strip()
+        if len(raw) >= 4 and raw.casefold() not in _OFF and raw.casefold() not in _ON:
+            found.append(raw)
+    secret_files: list[Path] = []
+    record = (
+        essay_paths.setup_record_for_run()
+        if os.environ.get("ESSAY_WRITER_ROOT")
+        else essay_paths.resolve_setup_record()
+    )
+    if record is not None:
+        secret_files.append(record.parent / "setup.secrets.json")
+    if not os.environ.get("ESSAY_WRITER_ROOT"):
+        try:
+            secret_files.append(essay_paths.local_setup_record().parent / "setup.secrets.json")
+        except OSError:
+            pass
+    try:
+        root = workspace_root()
+        secret_files.append(root / SETUP_DIRNAME / "setup.secrets.json")
+        secret_files.append(root.parent / "setup.secrets.json")
+    except OSError:
+        pass
+    seen_paths: set[Path] = set()
+    for secrets_file in secret_files:
+        if secrets_file in seen_paths:
+            continue
+        seen_paths.add(secrets_file)
+        try:
+            if secrets_file.is_file() and not secrets_file.is_symlink():
+                import json
+
+                data = json.loads(secrets_file.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    for key, value in data.items():
+                        if not isinstance(key, str) or not isinstance(value, str):
+                            continue
+                        if key not in _ENV_SECRETS and key.casefold() not in _SECRET_NAMES:
+                            continue
+                        cleaned = value.strip()
+                        if (
+                            len(cleaned) >= 4
+                            and cleaned.casefold() not in _OFF
+                            and cleaned.casefold() not in _ON
+                        ):
+                            found.append(cleaned)
+        except (OSError, ValueError):
+            pass
+    return found
+
+
 def scrub(text: str, secrets: list[str] | None = None) -> str:
-    """Drop keys, emails, and tokens. The rest of the line stays."""
+    """Drop stored/explicit secrets, tokens, emails, and local paths before writing logs."""
+    if not isinstance(text, str) or not text:
+        return ""
+    combined: list[str] = []
+    for item in [*(secrets or []), *_stored_secret_values()]:
+        if isinstance(item, str):
+            stripped = item.strip()
+            if (
+                len(stripped) >= 4
+                and stripped.casefold() not in _OFF
+                and stripped.casefold() not in _ON
+            ):
+                combined.append(stripped)
     cleaned = text
-    for secret in sorted(
-        {item for item in (secrets or []) if len(item) >= 8}, key=len, reverse=True
-    ):
-        cleaned = cleaned.replace(secret, "[redacted]")
-    cleaned = _BEARER.sub("[redacted]", cleaned)
-    cleaned = _TOKEN.sub("[redacted]", cleaned)
-    cleaned = _EMAIL.sub("[redacted]", cleaned)
-    return cleaned
+    for secret in sorted(set(combined), key=len, reverse=True):
+        cleaned = cleaned.replace(secret, REDACTED)
+    return redact_text(cleaned)
 
 
 def _secret_values(arguments: dict[str, Any]) -> list[str]:
@@ -700,15 +761,12 @@ def _secret_values(arguments: dict[str, Any]) -> list[str]:
             return
         if isinstance(key, str) and key.casefold() in _SECRET_NAMES and isinstance(value, str):
             text = value.strip()
-            if len(text) >= 8:
+            if len(text) >= 4:
                 found.append(text)
 
     for key, value in arguments.items():
         walk(key, value)
-    for name in _ENV_SECRETS:
-        raw = os.environ.get(name, "").strip()
-        if len(raw) >= 8:
-            found.append(raw)
+    found.extend(_stored_secret_values())
     return found
 
 

@@ -72,7 +72,7 @@ def mcp_launch_command() -> str:
 def serving_interpreter() -> Path | None:
     """Interpreter the bootstrap chose when it replaced the bare command.
 
-    Set only when bootstrap had to change interpreters (a provisioned 3.15.2 or
+    Set only when bootstrap had to change interpreters (a provisioned 3.15 or
     an explicit --python). The absolute path keeps the host off an old Python.
     """
     raw = os.environ.get("ESSAY_WRITER_INTERPRETER", "").strip()

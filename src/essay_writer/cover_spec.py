@@ -589,12 +589,12 @@ def _phrase_items(ask: str) -> list[str]:
     """Field phrases in a title-page ask. A do-not-include sentence is not a phrase."""
     items: list[str] = []
     for raw in ask.splitlines():
-        line = _TITLE_BULLET.sub("", raw).strip()
+        line = _TITLE_BULLET.sub("", raw[:4000]).strip()
         if not line or line.startswith("|"):
             continue
         for sentence in re.split(r"[.!?]+", line):
             sentence = sentence.strip(" -*")
-            sentence = re.sub(r"\([^)]*\)", " ", sentence)
+            sentence = re.sub(r"\([^()]*\)", " ", sentence)
             sentence = re.sub(r"\s+", " ", sentence).strip()
             if not sentence or _NAME_OFF.search(sentence) or _NEG_START.search(sentence):
                 continue

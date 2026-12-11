@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+import io
 import re
-from collections.abc import Mapping
+import zipfile
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.exceptions import PythonDocxError
+from docx.opc.exceptions import PackageNotFoundError
 from docx.oxml import OxmlElement
+from docx.oxml.exceptions import XmlchemyError
 from docx.oxml.ns import qn
 from docx.shared import Cm, Inches, Pt, RGBColor
+from lxml import etree
 
 from essay_writer.durable import replace_bytes
 from essay_writer.student_voice import for_word, prose_for_surface, strip_word_labels
@@ -21,6 +28,154 @@ if TYPE_CHECKING:
 WORD_TITLE_LIMIT = 255
 WORD_TITLE_SPARE = "Essay"
 HASH_HEADING = re.compile(r"^(#{1,6})\s+(.*\S)\s*$")
+
+MAX_DOCX_FILE_BYTES = 50 * 1024 * 1024
+MAX_DOCX_ENTRIES = 2_000
+MAX_DOCX_MEMBER_BYTES = 20 * 1024 * 1024
+MAX_DOCX_TOTAL_UNCOMPRESSED = 64 * 1024 * 1024
+MAX_DOCX_TABLE_CELLS = 20_000
+MAX_DOCX_TEXT_CHARS = 2_000_000
+MAX_FOOTER_XML_BYTES = 2 * 1024 * 1024
+
+DOCX_OPEN_ERRORS = (
+    OSError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RecursionError,
+    zipfile.BadZipFile,
+    PackageNotFoundError,
+    PythonDocxError,
+    XmlchemyError,
+    etree.LxmlError,
+)
+
+
+def read_zip_member_bounded(
+    archive: zipfile.ZipFile,
+    name: str,
+    max_bytes: int,
+) -> bytes:
+    """Read one ZIP member in bounded chunks, raising ValueError if it exceeds max_bytes."""
+    chunks: list[bytes] = []
+    total = 0
+    with archive.open(name, "r") as handle:
+        while True:
+            chunk = handle.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError(f"Word ZIP member {name!r} exceeds {max_bytes} bytes.")
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def validate_docx_archive(source: Path | bytes | bytearray) -> None:
+    """Enforce compressed size, member count, and streamed uncompressed size bounds."""
+    if isinstance(source, (bytes, bytearray)):
+        if len(source) > MAX_DOCX_FILE_BYTES:
+            raise ValueError("Word document exceeds size limit.")
+        target: Path | io.BytesIO = io.BytesIO(bytes(source))
+    else:
+        path = Path(source)
+        if path.is_symlink():
+            raise ValueError("Word document must not be a symlink.")
+        if path.stat().st_size > MAX_DOCX_FILE_BYTES:
+            raise ValueError("Word document exceeds size limit.")
+        target = path
+    with zipfile.ZipFile(target, "r") as archive:
+        infos = archive.infolist()
+        if len(infos) > MAX_DOCX_ENTRIES:
+            raise ValueError("Word document has too many ZIP members.")
+        total = 0
+        for info in infos:
+            if info.file_size > MAX_DOCX_MEMBER_BYTES:
+                raise ValueError("Word document contains an oversized ZIP member.")
+            member_total = 0
+            with archive.open(info, "r") as handle:
+                while True:
+                    chunk = handle.read(65536)
+                    if not chunk:
+                        break
+                    member_total += len(chunk)
+                    total += len(chunk)
+                    if member_total > MAX_DOCX_MEMBER_BYTES or total > MAX_DOCX_TOTAL_UNCOMPRESSED:
+                        raise ValueError("Word document uncompressed size exceeds limit.")
+
+
+def open_docx_safe(source: Path | str | bytes | bytearray) -> DocumentType:
+    """Validate OOXML ZIP/XML limits and open a Word document safely."""
+    if isinstance(source, (bytes, bytearray)):
+        raw = bytes(source)
+        try:
+            validate_docx_archive(raw)
+            document = Document(io.BytesIO(raw))
+        except OSError:
+            raise
+        except (
+            ValueError,
+            KeyError,
+            AttributeError,
+            RecursionError,
+            zipfile.BadZipFile,
+            PackageNotFoundError,
+            PythonDocxError,
+            XmlchemyError,
+            etree.LxmlError,
+        ) as exc:
+            raise ValueError(f"Word document could not be opened: {exc}") from exc
+    else:
+        path = Path(source)
+        try:
+            validate_docx_archive(path)
+            document = Document(str(path))
+        except OSError:
+            raise
+        except (
+            ValueError,
+            KeyError,
+            AttributeError,
+            RecursionError,
+            zipfile.BadZipFile,
+            PackageNotFoundError,
+            PythonDocxError,
+            XmlchemyError,
+            etree.LxmlError,
+        ) as exc:
+            raise ValueError(f"Word document could not be opened: {exc}") from exc
+    if document.element is None or document.element.body is None:
+        raise ValueError("Word document has no body.")
+    return document
+
+
+def iter_table_tc_elements(
+    table: Any,
+    *,
+    max_cells: int = MAX_DOCX_TABLE_CELLS,
+) -> Iterator[Any]:
+    """Yield unique <w:tc> elements directly without triggering python-docx row.cells expansion."""
+    tbl = getattr(table, "_tbl", None)
+    if tbl is None:
+        return
+    seen: set[int] = set()
+    emitted = 0
+    for tr in tbl.tr_lst:
+        for tc in tr.tc_lst:
+            ident = id(tc)
+            if ident in seen:
+                continue
+            seen.add(ident)
+            yield tc
+            emitted += 1
+            if emitted >= max_cells:
+                return
+
+
+def tc_text(tc: Any) -> str:
+    """Extract paragraph text from one <w:tc> element without calling row.cells."""
+    paragraphs = [paragraph.text or "" for paragraph in tc.findall(qn("w:p"))]
+    return "\n".join(paragraphs)
 
 
 class EmptyFooter(Exception):
@@ -116,7 +271,10 @@ def docx_temp(path: Path) -> Path:
 
 def save_docx(path: Path, document) -> None:
     """Write a Word file to a temp file, fsync it, then replace the destination."""
+    from essay_writer.known_paths import refuse_repo_write
+
     destination = Path(path)
+    refuse_repo_write(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = docx_temp(destination)
     document.save(str(temporary))

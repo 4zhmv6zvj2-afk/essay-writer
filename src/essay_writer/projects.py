@@ -37,7 +37,7 @@ from essay_writer.confirm import (
 )
 from essay_writer.durable import replace_text
 from essay_writer.fingerprint import digest, file_sha256
-from essay_writer.known_paths import guard_write_door
+from essay_writer.known_paths import guard_write_door, repo_save_refused
 from essay_writer.paths import (
     ESSAY_ID,
     essay_dir,
@@ -427,6 +427,10 @@ def _delete_pin(module: str) -> dict[str, Any]:
         "uploads": tree_pin(uploads_dir(module)),
         "brief": brief_pins,
         "kb1": kb1,
+        "sequence_files": {
+            sequence_id(module, number): tree_pin(sequence_dir(module, number))
+            for number in sequence_numbers(module)
+        },
     }
 
 
@@ -578,6 +582,13 @@ def _local_pin(raw: str) -> dict[str, Any]:
     if "\x00" in raw:
         return refuse("delete", "That path is not a file name. Nothing was removed.")
     expanded = Path(raw).expanduser()
+    if ".." in expanded.parts:
+        return refuse(
+            "delete",
+            "That path escapes its folder. Nothing was removed.",
+            path=raw,
+            next="Name a Word file or zip on your computer.",
+        )
     if not expanded.is_absolute():
         return refuse(
             "delete",
@@ -597,6 +608,13 @@ def _local_pin(raw: str) -> dict[str, Any]:
             "delete",
             "That path is a link. Name the Word file or zip itself. Nothing was removed.",
             path=str(expanded),
+        )
+    if repo_save_refused(expanded):
+        return refuse(
+            "delete",
+            "The code checkout is not a student save. Nothing was removed.",
+            path=str(expanded),
+            next="Name a copy on this computer, outside the code checkout.",
         )
     if len(expanded.parts) < 3:
         return refuse(
@@ -929,6 +947,7 @@ def essay_project_delete(
                 where=chosen,
             )
         return refuse("delete", f"{module} is not on disk.")
+    snapshot: dict[str, Any]
     if one_sequence is not None:
         number = one_sequence[1]
         snapshot = {
@@ -937,6 +956,7 @@ def essay_project_delete(
             "uploads": [],
             "brief": [],
             "kb1": tree_pin(kb1_sequence_dir(module, number)),
+            "sequence_files": {sequence_id(module, number): tree_pin(sequence_dir(module, number))},
         }
     elif workspace_scope:
         snapshot = _delete_pin(module)
@@ -1098,6 +1118,9 @@ def essay_project_delete(
                 marker.unlink()
         body["deleted"] = True
         body["scope"] = "sequence"
+        from essay_writer.confirm import consume_draft
+
+        consume_draft(module, DELETE, payload, root=draft_root)
     elif workspace_scope:
         _remove_tree(essay_dir(module), essay_dir(module).parent)
         _remove_tree(uploads_dir(module), uploads_root())
@@ -1198,13 +1221,11 @@ def _rewrite_docx(path: Path, old: str, new: str) -> None:
     Covers body paragraphs (including an id split across runs), tables, headers,
     footers, text boxes, and core properties. `-1` does not replace `-10`.
     """
-    import zipfile
-
-    from docx import Document
+    from essay_writer.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
 
     try:
-        document = Document(str(path))
-    except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+        document = open_docx_safe(path)
+    except DOCX_OPEN_ERRORS:
         return
     changed = _rewrite_story(document.element, old, new)
     for rel in document.part.rels.values():

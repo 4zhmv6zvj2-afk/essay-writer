@@ -8,7 +8,7 @@ revise or an explicit re-lock, and that choice keeps the parent final look.
 
 from __future__ import annotations
 
-from helpers import open_sequence, picked, plant_gathered_source
+from helpers import open_sequence, picked, plant_gathered_source, plant_stage6_pass_record
 
 from essay_writer.chat_rules import extract_final_look
 from essay_writer.paths import essay_dir, work_dir
@@ -62,6 +62,8 @@ def _through(seq: str, stop: str) -> None:
         if stage == "5":
             assert draft["stored"] is True, draft
             continue
+        if stage == "6":
+            plant_stage6_pass_record(seq)
         saved = essay_stage(seq, stage, "save", **picked(draft))
         assert saved["stored"] is True, saved
 

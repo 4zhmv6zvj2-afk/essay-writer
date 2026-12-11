@@ -320,10 +320,55 @@ def plant_stage6_pass(
         raise AssertionError(stored)
 
 
-def mark_stage7_edited(seq: str) -> None:
+def plant_stage6_pass_record(seq: str, look: str | None = None) -> None:
+    """Record a valid stage 6 PASS tied to a saved stage 5 draft without creating output .docx."""
+    from essay_writer.review import CLAIM_CHECKS, NORTH_STAR
+    from essay_writer.specialists.grok_bot import standard_opening
+    from essay_writer.state import load_state, save_state
+    from essay_writer.word import saved_first_draft_text
+
+    saved = saved_first_draft_text(seq)
+    if not isinstance(saved, str) or not saved.strip():
+        plant_saved_draft(
+            seq, look or "This is a report. How do chokepoints constrain the corridor?"
+        )
+        saved = saved_first_draft_text(seq)
+    findings = "\n".join(
+        [
+            NORTH_STAR,
+            standard_opening(seq),
+            "Format: report.",
+            "The assignment question is answered.",
+            CLAIM_CHECKS,
+            "Checks pass.",
+        ]
+    )
+    state = load_state(seq)
+    eqr = state.get("eqr")
+    if not isinstance(eqr, dict):
+        eqr = {}
+    eqr["6"] = {
+        "verdict": "PASS",
+        "seat": "reviewer",
+        "stage": "6",
+        "word_opened": False,
+        "submit_sha256": "",
+        "draft_text": saved,
+        "findings": findings,
+        "findings_place": "",
+        "opened_places": [],
+    }
+    state["eqr"] = eqr
+    save_state(seq, state)
+
+
+def mark_stage7_edited(seq: str, *, stage6_pass: bool = True) -> None:
     """Record a stage 7 ask-and-edit pass through the stage 7 functions."""
+    from essay_writer.review import eqr_verdict
     from essay_writer.stage7 import note_edits, note_questions
 
+    if stage6_pass and eqr_verdict(seq, "6") != "PASS":
+        plant_stage6_pass_record(seq)
     note_questions(seq)
     result = note_edits(
         seq,

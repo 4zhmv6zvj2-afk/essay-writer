@@ -127,15 +127,11 @@ def _read_opened(
     path = _baseline_path(essay_id)
     if path is None:
         return None
-    from zipfile import BadZipFile
-
-    from docx.opc.exceptions import PackageNotFoundError
+    from essay_writer.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
 
     try:
-        from docx import Document
-
-        document = Document(str(path))
-    except (OSError, ValueError, KeyError, BadZipFile, PackageNotFoundError):
+        document = open_docx_safe(path)
+    except DOCX_OPEN_ERRORS:
         return None
     known = _known_headings(essay_id, sections)
     chunks: list[str] = []

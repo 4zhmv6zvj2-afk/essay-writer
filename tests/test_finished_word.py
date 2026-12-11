@@ -21,6 +21,7 @@ from helpers import (
     pack,
     picked,
     plant_review_word_hash,
+    plant_stage6_pass_record,
     source,
     with_word_references,
     write_upload,
@@ -331,6 +332,7 @@ def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monk
     stage7 = load_stage7(seq)
     stage7["edited"] = True
     save_stage7(seq, stage7)
+    plant_stage6_pass_record(seq)
     preview7 = essay_pack_render_word(seq, body, "preview", stage="7")
     written = essay_pack_render_word(seq, body, "save", stage="7")
     assert preview7["wrote"] is False

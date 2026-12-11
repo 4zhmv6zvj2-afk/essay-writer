@@ -17,6 +17,7 @@ include CONTRIBUTING.md
 include AGENTS.md
 include HISTORY.md
 include SECURITY.md
+include THREAT-MODEL.md
 include pyproject.toml
 include uv.lock
 include requirements-*.txt

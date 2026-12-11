@@ -133,6 +133,9 @@ def test_install_writes_both_configs_from_that_template(tmp_path):
         '[project]\nname = "essay-writer"\nversion = "0.1.0"\n',
         encoding="utf-8",
     )
+    (source / "requirements-build.txt").write_text(
+        "setuptools==84.2.1 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
+    )
     (source / "requirements-runtime.txt").write_text(
         "mcp==2.3.0 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
     )

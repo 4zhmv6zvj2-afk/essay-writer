@@ -17,7 +17,7 @@ from essay_writer import host_env
 from essay_writer import paths as essay_paths
 from essay_writer.durable import replace_bytes, replace_text
 from essay_writer.host_env import RESIDUALS, internal_volume, under
-from essay_writer.known_paths import RepoSaveRefused, refuse_repo_write
+from essay_writer.known_paths import RepoSaveRefused, refuse_repo_write, repo_save_refused
 from essay_writer.paths import SETUP_DIRNAME, kb1_root, work_dir, workspace_root
 from essay_writer.prompt_loader import text
 from essay_writer.student_voice import say
@@ -508,6 +508,30 @@ def remember_mac_deliverable(source: Path, target: Path) -> None:
         return
 
 
+def _safe_mac_candidate(raw: str) -> str | None:
+    text = raw.strip()
+    if not text or "\x00" in text:
+        return None
+    expanded = Path(text).expanduser()
+    if ".." in expanded.parts or not expanded.is_absolute():
+        return None
+    if expanded.suffix.lower() not in DELIVERABLE_SUFFIXES:
+        return None
+    if internal_volume(expanded) or repo_save_refused(expanded):
+        return None
+    for candidate in (expanded, *expanded.parents):
+        if candidate.is_symlink():
+            return None
+    try:
+        resolved = expanded.resolve()
+        for root in (workspace_root(), kb1_root()):
+            if resolved == root.resolve() or resolved.is_relative_to(root.resolve()):
+                return None
+    except OSError:
+        return None
+    return text
+
+
 def sequence_mac_candidates(essay_id: str) -> list[str]:
     """Saved copy_to_mac paths, then exact default names in the Mac handoff folder.
 
@@ -533,7 +557,9 @@ def sequence_mac_candidates(essay_id: str) -> list[str]:
         if isinstance(paths, list):
             for item in paths:
                 if isinstance(item, str):
-                    add(item)
+                    safe = _safe_mac_candidate(item)
+                    if safe is not None:
+                        add(safe)
     folder = sequence_mac_deliverables_dir(essay_id)
     if folder is not None:
         try:
@@ -661,16 +687,16 @@ _STAGE_DELIVERABLES = KNOWN_MAC_DELIVERABLE_NAMES
 
 def essay_id_from_deliverable_path(source: Path) -> str | None:
     """Sequence id when source sits under Essay-writer/<module>/versions/<n>."""
+    if source.is_symlink():
+        return None
     try:
-        parts = source.expanduser().resolve().parts
-    except OSError:
-        parts = source.expanduser().parts
-    for index, part in enumerate(parts):
-        if part != "versions" or index < 1 or index + 1 >= len(parts):
-            continue
-        number = parts[index + 1]
-        if number.isdigit() and int(number) >= 1:
-            return f"{parts[index - 1]}-{int(number)}"
+        root = (workspace_root() / essay_paths.SETUP_DIRNAME).resolve()
+        rel = source.expanduser().resolve().relative_to(root).parts
+    except (OSError, ValueError):
+        return None
+    if len(rel) >= 3 and essay_paths.ESSAY_ID.fullmatch(rel[0]) and rel[1] == "versions":
+        if rel[2].isdigit() and int(rel[2]) >= 1:
+            return f"{rel[0]}-{int(rel[2])}"
     return None
 
 

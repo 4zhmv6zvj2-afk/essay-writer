@@ -35,7 +35,9 @@ from essay_writer.diary import (
     layout_for,
 )
 from essay_writer.docx_primitives import (
+    DOCX_OPEN_ERRORS,
     HASH_HEADING,
+    MAX_FOOTER_XML_BYTES,
     WORD_TITLE_LIMIT,
     WORD_TITLE_SPARE,
     EmptyFooter,
@@ -45,7 +47,9 @@ from essay_writer.docx_primitives import (
     font,
     hanging_paragraph,
     heading_parts,
+    open_docx_safe,
     paragraph,
+    read_zip_member_bounded,
     save_docx,
     style_document,
     write_body,
@@ -86,8 +90,11 @@ def empty_footer_refusal(path) -> dict[str, object] | None:
 
     reason = "The page number is missing. An empty footer is refused."
     try:
-        xml = zipfile.ZipFile(path).read("word/footer1.xml").decode("utf-8")
-    except (KeyError, OSError, zipfile.BadZipFile):
+        with zipfile.ZipFile(path, "r") as archive:
+            xml = read_zip_member_bounded(archive, "word/footer1.xml", MAX_FOOTER_XML_BYTES).decode(
+                "utf-8"
+            )
+    except (KeyError, OSError, ValueError, UnicodeDecodeError, zipfile.BadZipFile):
         return refuse("footer", reason, wrote=False)
     if "PAGE" not in xml or "instrText" not in xml:
         return refuse("footer", reason, wrote=False)
@@ -275,15 +282,11 @@ def _cover_without_opening(lines: list[str], sections: object) -> list[str]:
 
 def _title_and_opening(path: Path) -> tuple[str, str]:
     """Document title and first paragraph already stored on a Word file."""
-    import zipfile
-
-    from docx.opc.exceptions import PackageNotFoundError
-
     if not path.is_file():
         return "", ""
     try:
-        document = Document(str(path))
-    except (OSError, ValueError, KeyError, zipfile.BadZipFile, PackageNotFoundError):
+        document = open_docx_safe(path)
+    except DOCX_OPEN_ERRORS:
         return "", ""
     raw = document.core_properties.title
     stored = raw if isinstance(raw, str) else ""
@@ -489,7 +492,11 @@ def intact_saved_first_draft(essay_id: str) -> str | None:
 
 def _cover_counted_words(docx_bytes: bytes) -> int:
     """Read the Word count cover line written by render_word (or a saved Counted words line)."""
-    for para in Document(io.BytesIO(docx_bytes)).paragraphs:
+    try:
+        document = open_docx_safe(docx_bytes)
+    except DOCX_OPEN_ERRORS:
+        return 0
+    for para in document.paragraphs:
         text = para.text.strip()
         if text.startswith(("Word count:", "Counted words:")):
             tail = text.split(":", 1)[1].strip()
@@ -533,14 +540,32 @@ def write_first_draft_word(essay_id: str) -> dict[str, object]:
     }
 
 
+def _gate_failure_body(
+    body: dict[str, Any], gate_report: dict[str, Any], failed: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Attach the mechanical gate failure fields to a Word render reply."""
+    body["ok"] = False
+    body["refused"] = "gates"
+    body["failed_gates"] = failed
+    prefix = "Mechanical gates 1–11 did not pass. Word was not written."
+    if failed:
+        detail = "; ".join(
+            f"gate {item['number']} ({item['name']}): {item['reason']}" for item in failed[:4]
+        )
+        body["reason"] = say(f"{prefix} {detail}")
+    else:
+        body["reason"] = say(prefix)
+    return body
+
+
 def _reviewer_holds_word(
     essay_id: str, stage: str | None, planned: str, identity: str
 ) -> dict[str, object] | None:
-    """The reviewer refusal for stage 6, or nothing when the write may continue."""
-    if stage == "6":
+    """The reviewer refusal for stages 6 and 7, or nothing when the write may continue."""
+    if stage in {"6", "7"}:
         from essay_writer.review import eqr_verdict
 
-        verdict = eqr_verdict(essay_id, stage)
+        verdict = eqr_verdict(essay_id, "6")
         if verdict != "PASS":
             from essay_writer.specialists.grok_bot import attach_eqr_first_run_speech
 
@@ -722,7 +747,8 @@ def essay_pack_render_word(
         reason = hard[0]["reason"]
         body["reason"] = say(reason) if isinstance(reason, str) else reason
         return body
-    if stage == "6":
+    gate_report: dict[str, Any] | None = None
+    if stage in {"6", "7"}:
         from essay_writer.gates import evaluate_gates, failed_gate_summaries
         from essay_writer.review import eqr_verdict
 
@@ -732,7 +758,7 @@ def essay_pack_render_word(
         flagged = gate_report.get("questionable_citations")
         if isinstance(flagged, list) and flagged:
             body["questionable_citations"] = flagged
-        body["eqr"] = eqr_verdict(essay_id, stage) or "missing"
+        body["eqr"] = eqr_verdict(essay_id, "6") or "missing"
         if not gate_report["plagiarism"]["passed"]:
             body["ok"] = False
             code = gate_report["plagiarism"].get("code")
@@ -740,25 +766,12 @@ def essay_pack_render_word(
             reason = gate_report["plagiarism"]["reason"]
             body["reason"] = say(reason) if isinstance(reason, str) else reason
             return body
-        if not gate_report["passed"]:
-            failed = failed_gate_summaries(gate_report)
-            body["ok"] = False
-            body["refused"] = "gates"
-            body["failed_gates"] = failed
-            prefix = "Mechanical gates 1–11 did not pass. Word was not written."
-            if failed:
-                detail = "; ".join(
-                    f"gate {item['number']} ({item['name']}): {item['reason']}"
-                    for item in failed[:4]
-                )
-                body["reason"] = say(f"{prefix} {detail}")
-            else:
-                body["reason"] = say(prefix)
-            return body
+        if stage == "6" and not gate_report["passed"]:
+            return _gate_failure_body(body, gate_report, failed_gate_summaries(gate_report))
     if step == PREVIEW:
         body["ok"] = True
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
-        if stage == "6" and body.get("eqr") != "PASS":
+        if stage in {"6", "7"} and body.get("eqr") != "PASS":
             body["writer_clears_left"] = writer_clears_left()
             body["next"] = say(f"The first Word file is not written yet. {PERSON_BLOCK}")
             from essay_writer.specialists.grok_bot import attach_eqr_first_run_speech
@@ -802,6 +815,8 @@ def essay_pack_render_word(
             pack_digest=identity,
             next="Ask me to validate again, then save.",
         )
+    if stage == "7" and gate_report is not None and not gate_report["passed"]:
+        return _gate_failure_body(body, gate_report, failed_gate_summaries(gate_report))
     held = _reviewer_holds_word(essay_id, stage, planned, identity)
     if held is not None:
         return held
@@ -1265,10 +1280,8 @@ class CitationFieldRead:
 
 
 def _open_docx(docx: bytes | bytearray | Path | str | DocumentType) -> DocumentType:
-    if isinstance(docx, (bytes, bytearray)):
-        return Document(io.BytesIO(bytes(docx)))
-    if isinstance(docx, (Path, str)):
-        return Document(str(docx))
+    if isinstance(docx, (bytes, bytearray, Path, str)):
+        return open_docx_safe(docx)
     if hasattr(docx, "paragraphs"):
         return docx
     raise ValueError("Word document must be bytes, a path, or a Document.")

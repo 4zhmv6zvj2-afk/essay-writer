@@ -23,6 +23,11 @@ from essay_writer.word import essay_pack_render_word
 
 def _confirm_pipeline(workspace, essay_id=ESSAY, body=None, *, src=None):
     write_upload(workspace, essay_id=essay_id)
+    brief = workspace / "Essay-writer" / essay_id / "brief.md"
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    if not brief.is_file():
+        genre = "report" if essay_id == ESSAY else "essay"
+        brief.write_text(f"Genre: {genre}\n", encoding="utf-8")
     seq = open_sequence(essay_id)
     chosen = src or marker_source(essay_id)
     essay_research_summary(seq, TOPIC, "preview", [chosen])

@@ -46,8 +46,8 @@ _SURNAME_EXPR = (
     rf"(?:{_NAME_PARTICLE}\s+)?{_NAME_WORD}(?:\s+(?:{_NAME_PARTICLE}\s+)?{_NAME_WORD}){{0,2}}"
 )
 # Case-sensitive initial patterns: must never use re.IGNORECASE so two-letter codes (DC, UK) do not match.
-_DOTTED_INITIALS = r"[A-Z]\.(?:[\s\-]*[A-Z]\.?)*"
-_BARE_INITIALS = r"[A-Z](?:[\s\-]+[A-Z])*(?![^\W\d_])"
+_DOTTED_INITIALS = r"[A-Z]\.(?:[\s\-]*[A-Z]\.?){0,5}"
+_BARE_INITIALS = r"[A-Z](?:[\s\-]+[A-Z]){0,5}(?![^\W\d_])"
 _POSSESSIVE = r"(?:['\u2019]s|['\u2019])?"
 
 _REF_LIST_NUM_PREFIX = re.compile(r"^\s*(?:\(\d{1,3}\)|\[\d{1,3}\]|\d{1,3}[.)])\s+")
@@ -175,8 +175,12 @@ _EXPLICIT_ET_AL = re.compile(
     rf"(?P<who>{_AUTHOR_UNIT},?\s+et\s+al\.?{_POSSESSIVE}),?\s*$",
     re.UNICODE,
 )
-_EXPLICIT_JOINT = re.compile(
-    rf"(?P<who>{_AUTHOR_UNIT}(?:\s*,\s*{_AUTHOR_UNIT})*\s*,?\s*(?:and|&)\s+{_AUTHOR_UNIT}{_POSSESSIVE})\s*$",
+_JOINT_TAIL = re.compile(
+    rf"(?P<sep>\s*,?\s*(?:and|&)\s+)(?P<last>{_AUTHOR_UNIT}{_POSSESSIVE})\s*$",
+    re.UNICODE,
+)
+_AUTHOR_UNIT_END = re.compile(
+    rf"(?P<unit>{_AUTHOR_UNIT})\s*$",
     re.UNICODE,
 )
 _EXPLICIT_INITIALS_AFTER = re.compile(
@@ -196,12 +200,40 @@ _CAP_TAIL = re.compile(
     re.UNICODE,
 )
 _ORG_CONNECTOR_RE = r"(?:of|for|the|and|&|in|on|to|at|by|with|de|del|la|le|les|des|du)"
-_ORG_WORD_RE = rf"(?:{_NAME_WORD}|[A-Z]{{2,}}(?:[-/][A-Z]{{2,}})*)"
+_ORG_WORD_RE = rf"{_NAME_WORD}(?:/[A-Z]{{2,}})*"
 _ORG_TAIL = re.compile(
-    rf"(?P<org>{_ORG_WORD_RE}(?:(?:,?\s+(?:{_ORG_CONNECTOR_RE}\s+)*|\s+){_ORG_WORD_RE}){{1,12}})"
+    rf"(?P<org>{_ORG_WORD_RE}(?:,?\s++(?:{_ORG_CONNECTOR_RE}\s++){{0,3}}{_ORG_WORD_RE}){{1,12}})"
     rf"(?:\s*\([A-Z][A-Z0-9&.\-]{{1,15}}\))?{_POSSESSIVE}\s*$",
     re.UNICODE,
 )
+
+
+def _match_explicit_joint(clause: str) -> tuple[str, str] | None:
+    """Match comma/and-joined explicit authors from the tail in linear time."""
+    window = clause[-400:]
+    tail = _JOINT_TAIL.search(window)
+    if tail is None:
+        return None
+    cursor = tail.start()
+    count = 0
+    while cursor > 0 and count < 20:
+        unit_slice = window[max(0, cursor - 150) : cursor]
+        unit_match = _AUTHOR_UNIT_END.search(unit_slice)
+        if unit_match is None:
+            break
+        unit_start = max(0, cursor - 150) + unit_match.start()
+        count += 1
+        cursor = unit_start
+        stripped = window[:cursor].rstrip()
+        if not stripped.endswith(","):
+            break
+        cursor = len(stripped) - 1
+    if count == 0:
+        return None
+    surface = window[cursor:].strip()
+    return surface, surface
+
+
 _REPORTING_VERB_AFTER = re.compile(
     r"^\s*(?:,\s*)?(?:(?:has|have|had)\s+)?(?:"
     r"argu(?:e|es|ed)|assert(?:s|ed)?|caution(?:s|ed)?|claim(?:s|ed)?|"
@@ -646,21 +678,28 @@ def _author_year_hits(masked_text: str, sources: Sequence[Mapping[str, Any]]) ->
         if not clause.strip():
             continue
         matched_explicit = False
-        for pattern in (
-            _EXPLICIT_ET_AL,
-            _EXPLICIT_JOINT,
-            _EXPLICIT_INITIALS_AFTER,
-            _EXPLICIT_INITIALS_BEFORE,
-            _TITLE_PREFIX,
-        ):
-            found = pattern.search(clause)
-            if found is not None:
-                surface = found.group(0).strip()
-                if pattern is _EXPLICIT_JOINT and _joint_authors_are_non_author(found.group("who")):
-                    continue
-                record(f"{surface} {match.group(0)}")
-                matched_explicit = True
-                break
+        et_al_match = _EXPLICIT_ET_AL.search(clause)
+        if et_al_match is not None:
+            record(f"{et_al_match.group(0).strip()} {match.group(0)}")
+            matched_explicit = True
+        if not matched_explicit:
+            joint = _match_explicit_joint(clause)
+            if joint is not None:
+                surface, who = joint
+                if not _joint_authors_are_non_author(who):
+                    record(f"{surface} {match.group(0)}")
+                    matched_explicit = True
+        if not matched_explicit:
+            for pattern in (
+                _EXPLICIT_INITIALS_AFTER,
+                _EXPLICIT_INITIALS_BEFORE,
+                _TITLE_PREFIX,
+            ):
+                found = pattern.search(clause)
+                if found is not None:
+                    record(f"{found.group(0).strip()} {match.group(0)}")
+                    matched_explicit = True
+                    break
         if matched_explicit:
             continue
 
@@ -692,11 +731,12 @@ def _author_year_hits(masked_text: str, sources: Sequence[Mapping[str, Any]]) ->
                 record(f"{raw_phrase} {match.group(0)}")
                 continue
 
-        org_match = _ORG_TAIL.search(clause)
+        org_window = clause[-300:]
+        org_match = _ORG_TAIL.search(org_window)
         if org_match is None:
             continue
         raw_org = org_match.group("org").strip()
-        prefix_before_org = clause[: org_match.start()]
+        prefix_before_org = clause[: len(clause) - len(org_window) + org_match.start()]
         if raw_org.startswith("The "):
             raw_org = raw_org[4:]
             prefix_before_org = f"{prefix_before_org}the "

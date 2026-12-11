@@ -12,6 +12,7 @@ from helpers import (
     picked,
     plant_gathered_source,
     plant_renderable_pack,
+    plant_stage6_pass_record,
 )
 
 from essay_writer import stage_run
@@ -297,6 +298,8 @@ def test_each_stage_confirm_saves_the_final_look_then_the_next_stage(workspace):
         if stage == "5":
             saved = draft
         else:
+            if stage == "6":
+                plant_stage6_pass_record(seq)
             if stage == "10":
                 plant_renderable_pack(seq)
             saved = essay_stage(seq, stage, "save", **picked(draft))

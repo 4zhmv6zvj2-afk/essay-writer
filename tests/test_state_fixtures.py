@@ -96,6 +96,12 @@ def test_the_current_snapshot_writes_word_and_advances(workspace) -> None:
     written = write_first_draft_word(seq)
     assert written["wrote"] is True, written
     assert Path(str(work_dir(seq) / "output" / f"{seq}.docx")).is_file()
+    from essay_writer.review import essay_review
+
+    rev_preview = essay_review(seq, "6", "PASS", "preview")
+    assert rev_preview["ok"] is True, rev_preview
+    rev_saved = essay_review(seq, "6", "PASS", "save")
+    assert rev_saved["stored"] is True, rev_saved
     saved = _advance(seq, "6", "The draft is saved in Word.")
     assert saved.get("stored") is True, saved
     assert load_pointer(seq)["current"] == "7"

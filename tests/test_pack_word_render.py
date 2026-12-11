@@ -13,7 +13,6 @@ from typing import Any
 import pytest
 from docx import Document
 from helpers import (
-    ESSAY,
     TOPIC,
     card_digest_for,
     docx_citation_fields,
@@ -39,6 +38,7 @@ from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word, render_word
 
 QUESTION = "How do chokepoints constrain the corridor?"
+MODULE = "MOD1012AA"
 SENTINEL_NAME = "Sentinel Student Name"
 
 
@@ -240,8 +240,8 @@ def test_confirmed_marker_pack_publishes_rendered_pair(
     workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Confirmed marker pack writes draft.json and render_word .docx together."""
-    _setup_brief(ESSAY)
-    seq = open_sequence(ESSAY)
+    _setup_brief(MODULE)
+    seq = open_sequence(MODULE)
     sources = _plant_marker_sources(workspace, seq)
     pack = _marker_pack(seq, sources[:2])
     _validate_pack(seq, pack)
@@ -333,8 +333,8 @@ def test_confirmed_marker_pack_publishes_rendered_pair(
 
 def test_model_supplied_reference_lines_not_copied_into_marker_file(workspace: Path) -> None:
     """Model-supplied reference lines are refused and never copied into the rendered output."""
-    _setup_brief(ESSAY)
-    seq = open_sequence(ESSAY)
+    _setup_brief(MODULE)
+    seq = open_sequence(MODULE)
     sources = _plant_marker_sources(workspace, seq)
     base = _marker_pack(seq, sources[:2])
     _validate_pack(seq, base)
@@ -373,10 +373,10 @@ def test_non_marker_pack_renders_through_render_word_and_saves_draft_json(
     workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A confirmed pack with no source markers still renders through render_word and saves draft.json."""
-    _setup_brief(ESSAY, allow_name=False)
-    write_upload(workspace, ESSAY)
-    seq = open_sequence(ESSAY)
-    src = legacy_source(ESSAY)
+    _setup_brief(MODULE, allow_name=False)
+    write_upload(workspace, MODULE)
+    seq = open_sequence(MODULE)
+    src = legacy_source(MODULE)
     draft_res = essay_research_summary(seq, TOPIC, "preview", [src])
     assert draft_res["ok"] is True, draft_res
     confirm_res = essay_research_summary(
@@ -400,7 +400,7 @@ def test_non_marker_pack_renders_through_render_word_and_saves_draft_json(
             },
             {
                 "heading": "Conclusion",
-                "body": "The Strait handles a large share of flows.",
+                "body": "Corridor exposure persists across maritime chokepoints.",
             },
         ],
     )
@@ -452,8 +452,8 @@ def test_marker_render_value_error_and_empty_footer_write_neither_file(
     workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ValueError from render_word and EmptyFooter write neither new file and keep prior pairs."""
-    _setup_brief(ESSAY)
-    dup_seq = open_sequence(ESSAY)
+    _setup_brief(MODULE)
+    dup_seq = open_sequence(MODULE)
     dup_sources = _plant_marker_sources(workspace, dup_seq, duplicate_canonical_id=True)
     dup_pack = _marker_pack(dup_seq, dup_sources[:2])
     _validate_pack(dup_seq, dup_pack)
@@ -522,8 +522,8 @@ def test_marker_render_value_error_and_empty_footer_write_neither_file(
 
 def test_confirmed_marker_pack_includes_validated_figures_and_tables(workspace: Path) -> None:
     """Validated figures and tables appear in draft.json and the rendered .docx."""
-    _setup_brief(ESSAY)
-    seq = open_sequence(ESSAY)
+    _setup_brief(MODULE)
+    seq = open_sequence(MODULE)
     sources = _plant_marker_sources(workspace, seq)
     pack = _marker_pack(seq, sources[:2])
     pack["figures"] = [{"title": "Corridor share", "source_id": "doi:10.1000/strait"}]
@@ -560,8 +560,8 @@ def test_withheld_or_rejected_source_keeps_citation_field_and_omits_reference(
     workspace: Path,
 ) -> None:
     """Withheld or rejected sources keep their in-text CITATION fields and leave References."""
-    _setup_brief(ESSAY)
-    seq = open_sequence(ESSAY)
+    _setup_brief(MODULE)
+    seq = open_sequence(MODULE)
     sources = _plant_marker_sources(workspace, seq)
     sources_path = work_dir(seq) / "sources.json"
     sources_before = sources_path.read_bytes()

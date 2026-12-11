@@ -169,7 +169,7 @@ def _content(key: str, value: object) -> str | None:
     cleaned = _text(value)
     if cleaned is None:
         return None
-    cleaned = scrub(cleaned)
+    cleaned = redact_text(scrub(cleaned))
     if not cleaned:
         return None
     limit = _LIMITS[key]
@@ -285,20 +285,48 @@ def _can_append(debug_path: Path, events_path: Path) -> bool:
         if not live.is_file():
             continue
         rotated = LOG_ROTATED if live.name == LOG_FILENAME else EVENTS_ROTATED
+        rotated_path = live.with_name(rotated)
         try:
-            os.replace(live, live.with_name(rotated))
+            os.replace(live, rotated_path)
+            try:
+                os.chmod(rotated_path, 0o600)
+            except OSError:
+                pass
         except OSError:
             return False
     return True
 
 
+def _append_private_line(path: Path, line: str) -> None:
+    if path.is_symlink():
+        raise OSError(f"Refusing to append to symlink log file: {path.name}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(path, flags, 0o600)
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+        except AttributeError:
+            pass
+        payload = (line + "\n").encode("utf-8")
+        view = memoryview(payload)
+        while view:
+            written = os.write(fd, view)
+            if written <= 0:
+                raise OSError("short write")
+            view = view[written:]
+    finally:
+        os.close(fd)
+
+
 def _write_pair(debug_path: Path, events_path: Path, record: Mapping[str, object]) -> None:
     prose = render(record)
     raw = json.dumps(record, ensure_ascii=True, separators=(",", ":"), sort_keys=True)
-    with events_path.open("a", encoding="utf-8") as handle:
-        handle.write(raw + "\n")
-    with debug_path.open("a", encoding="utf-8") as handle:
-        handle.write(prose + "\n")
+    _append_private_line(events_path, raw)
+    _append_private_line(debug_path, prose)
 
 
 def _land_record(essay_id: str) -> dict[str, object] | None:

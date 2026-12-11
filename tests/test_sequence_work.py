@@ -22,6 +22,9 @@ def test_work_follows_the_sequence_and_uploads_stay_shared(workspace):
     assert draft["wrote"] is False
     opened = essay_sequence_new(ESSAY, "save")
     sequence_id = opened["version_id"]
+    brief = workspace / "Essay-writer" / ESSAY / "brief.md"
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text("Genre: report\n", encoding="utf-8")
     write_upload(workspace)
     listed = essay_originals(sequence_id, "list")
     assert listed["uploads"][0]["locator"] == f"uploads/{ESSAY}/smith.md"

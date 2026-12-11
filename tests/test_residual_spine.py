@@ -9,6 +9,7 @@ from helpers import (
     picked,
     plant_gathered_source,
     plant_renderable_pack,
+    plant_stage6_pass_record,
 )
 
 from essay_writer.assignment_gate import read_assignment
@@ -105,6 +106,8 @@ def test_card_only_confirm_hydrates_every_card_stage_and_typed_confirm_stays_ref
         assert refused["stored"] is not True
         if stage == "10":
             plant_renderable_pack(seq)
+        if stage == "6":
+            plant_stage6_pass_record(seq)
         saved = essay_stage(
             seq, stage, "save", cardAction="save", previewFingerprint=draft["digest"]
         )
@@ -133,6 +136,8 @@ def test_card_only_confirm_restores_stage7_fields(workspace):
             plant_gathered_source(seq)
         if stage == "5":
             continue
+        if stage == "6":
+            plant_stage6_pass_record(seq)
         saved = essay_stage(seq, stage, "save", **picked(draft))
         assert saved["stored"] is True, saved
     asked = essay_stage(seq, "7", "preview", f"{look}\nThis sentence belongs to stage 7.")

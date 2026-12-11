@@ -329,6 +329,9 @@ def test_archived_module_kb1_notes_are_not_live_resume_targets(workspace):
 
 def test_shelf_draft_names_the_sequence_shelf(workspace):
     write_upload(workspace, ESSAY)
+    brief = essay_dir(ESSAY) / "brief.md"
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text("Genre: report\n", encoding="utf-8")
     seq = open_sequence(ESSAY)
     essay_research_summary(seq, TOPIC, "preview", [marker_source()])
     essay_research_summary(

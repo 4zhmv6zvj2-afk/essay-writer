@@ -43,6 +43,7 @@ def _sdist_bytes(tmp_path: Path) -> bytes:
     (root / "pyproject.toml").write_text(
         '[project]\nname = "essay-writer"\nversion = "9.9.9"\n', encoding="utf-8"
     )
+    (root / "requirements-build.txt").write_text("", encoding="utf-8")
     (root / "requirements-runtime.txt").write_text("", encoding="utf-8")
     archive = tmp_path / f"essay_writer-{LATEST}.tar.gz"
     with tarfile.open(archive, "w:gz") as bundle:
@@ -342,8 +343,10 @@ def test_apply_installs_the_archive_and_checks_health(monkeypatch, tmp_path):
     assert body["signature_verified"] is False
     assert body["restart_required"] is True
     assert "--require-hashes" in calls[0][0]
+    assert "requirements-build.txt" in calls[0][0]
     assert "-r" in calls[0][0]
     assert "--no-deps" in calls[1][0]
+    assert "--no-build-isolation" in calls[1][0]
     assert "--upgrade" in calls[1][0]
     assert calls[1][1].name == f"essay_writer-{LATEST}"
 

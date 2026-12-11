@@ -218,9 +218,12 @@ def _dedupe(items: list[str]) -> list[str]:
     kept: list[str] = []
     seen: set[str] = set()
     for item in items:
-        text = re.sub(r"\s+", " ", item).strip()
-        if not text or len(text) > 160:
+        cleaned = re.sub(r"[\x00-\x1f\x7f]+", " ", item)
+        text = re.sub(r"\s+", " ", cleaned).strip()
+        if not text:
             continue
+        if len(text) > 80:
+            text = text[:80].rstrip()
         key = text.casefold()
         if key in seen or key in _RESERVED:
             continue
@@ -321,7 +324,15 @@ def _ask(slot: str, sections: list[str], examples: list[str]) -> dict[str, Any]:
 def _pack(ask: dict[str, Any] | None) -> dict[str, Any]:
     if ask is None:
         return {"count": 0, "ask": None, "speech": ""}
-    return {"count": 1, "ask": ask, "speech": ask["speech"]}
+    from essay_writer.stage_llm import UNTRUSTED_FENCE
+
+    return {
+        "count": 1,
+        "ask": ask,
+        "speech": ask["speech"],
+        "untrusted": True,
+        "untrusted_notice": UNTRUSTED_FENCE,
+    }
 
 
 def _facts(record: dict[str, Any] | None) -> dict[str, str]:
@@ -576,10 +587,17 @@ def append_encourage_speech(body: dict[str, Any]) -> dict[str, Any]:
     ):
         body.pop("encourage", None)
         return body
-    speech = encourage.get("speech")
-    if not isinstance(speech, str) or not speech.strip():
-        return body
-    spoken = say(speech.strip())
+    prompt_text = ask.get("prompt") if isinstance(ask, dict) else None
+    if isinstance(prompt_text, str) and prompt_text.strip():
+        raw_speech = (
+            f"{prompt_text.strip()} Choose one of the quoted options above, Type your own, or Skip."
+        )
+    else:
+        speech = encourage.get("speech")
+        if not isinstance(speech, str) or not speech.strip():
+            return body
+        raw_speech = speech.strip()
+    spoken = say(raw_speech)
     if not spoken:
         return body
     nxt = body.get("next")

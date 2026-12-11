@@ -39,9 +39,8 @@ def _open() -> str:
 def test_review_without_a_word_file_does_not_invent_one(workspace):
     seq = _open()
     draft = essay_review(seq, "6", "PASS", "preview")
-    assert draft["ok"] is True
-    assert draft["word_opened"] is False
-    assert "not saved yet" in draft["findings"]
+    assert draft["ok"] is False
+    assert draft.get("reason") == "The saved draft is not intact. Ask me to show this step again."
     recorded = essay_review(seq, "6", "PASS", "save")
     assert recorded["stored"] is not True
     assert (
@@ -129,6 +128,7 @@ def test_mark_scheme_band_still_blocks_a_bare_pass(workspace):
         encoding="utf-8",
     )
     seq = _open()
+    _plant_saved_draft(seq, "Pass.")
     stage6 = essay_review(seq, "6", "PASS", "preview", constitution="Pass.")
     assert stage6["ok"] is True
     path = work_dir(seq) / "output" / f"{seq}.docx"

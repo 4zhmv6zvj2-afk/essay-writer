@@ -13,6 +13,7 @@ from helpers import (
     picked,
     plant_gathered_source,
     plant_review_word_hash,
+    plant_stage6_pass_record,
     with_word_references,
 )
 
@@ -137,6 +138,8 @@ def test_finished_answer_returns_the_card(workspace):
             break
         if stage == "annotated-bibliography":
             plant_gathered_source(seq)
+        if stage == "6":
+            plant_stage6_pass_record(seq)
         saved = essay_stage(seq, stage, "save", **picked(draft))
         assert saved["stored"] is True, saved
 

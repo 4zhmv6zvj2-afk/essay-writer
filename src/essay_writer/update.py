@@ -604,6 +604,18 @@ def apply_update(
                 "reason": "the release archive has no essay-writer project",
                 "url": check["url"],
             }
+        if (
+            not (root / RUNTIME_REQUIREMENTS).is_file()
+            or not (root / "requirements-build.txt").is_file()
+        ):
+            return {
+                "ok": False,
+                "updated": False,
+                "current": current,
+                "latest": latest,
+                "reason": "the release archive is missing hash-pinned requirements",
+                "url": check["url"],
+            }
         commands = [
             [
                 sys.executable,
@@ -611,6 +623,8 @@ def apply_update(
                 "pip",
                 "install",
                 "--require-hashes",
+                "-r",
+                "requirements-build.txt",
                 "-r",
                 RUNTIME_REQUIREMENTS,
             ],
@@ -620,6 +634,7 @@ def apply_update(
                 "pip",
                 "install",
                 "--no-deps",
+                "--no-build-isolation",
                 "--upgrade",
                 str(root),
             ],

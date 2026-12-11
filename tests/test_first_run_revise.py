@@ -200,6 +200,9 @@ def test_ac3_install_uploaded_copy_uses_the_same_installer(tmp_path, monkeypatch
     (source / "pyproject.toml").write_text(
         '[project]\nname = "essay-writer"\nversion = "0.1.0"\n', encoding="utf-8"
     )
+    (source / "requirements-build.txt").write_text(
+        "setuptools==84.2.1 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
+    )
     (source / "requirements-runtime.txt").write_text(
         "mcp==2.3.0 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
     )
@@ -268,6 +271,9 @@ def test_ac4_install_and_attach_write_grok_build_only_not_cursor_mcp(monkeypatch
         '[project]\nname = "essay-writer"\nversion = "0.1.0"\n', encoding="utf-8"
     )
     (source / "FIRST-RUN.txt").write_text("prompt", encoding="utf-8")
+    (source / "requirements-build.txt").write_text(
+        "setuptools==84.2.1 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
+    )
     (source / "requirements-runtime.txt").write_text(
         "mcp==2.3.0 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
     )

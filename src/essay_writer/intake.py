@@ -16,8 +16,6 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from docx import Document
-
 from essay_writer.confirm import (
     PREVIEW,
     SAVE,
@@ -27,6 +25,7 @@ from essay_writer.confirm import (
     refuse,
     save_draft,
 )
+from essay_writer.docx_primitives import open_docx_safe
 from essay_writer.fingerprint import digest, dump, file_sha256
 from essay_writer.known_paths import guard_write_door
 from essay_writer.paths import (
@@ -123,6 +122,7 @@ UNIDENTIFIED_CONFIRM = (
 
 
 _README_NAMES = frozenset({"readme", "readme.md", "readme.txt"})
+_EXCLUDED_LOOSE = frozenset({"setup.json", "setup.secrets.json"})
 COLLECT = "essay_files_sort"
 
 
@@ -136,8 +136,15 @@ def _loose_files() -> list[Path]:
         if not root.is_dir():
             continue
         for child in sorted(root.iterdir(), key=lambda item: item.name):
-            if child.is_file() and not _is_readme(child.name):
-                found.append(child)
+            if (
+                child.is_symlink()
+                or not child.is_file()
+                or child.name.startswith(".")
+                or child.name.casefold() in _EXCLUDED_LOOSE
+                or _is_readme(child.name)
+            ):
+                continue
+            found.append(child)
     return found
 
 
@@ -204,8 +211,14 @@ def _unique(folder: Path, name: str) -> Path:
         index += 1
 
 
+MAX_INTAKE_TEXT_BYTES = 10 * 1024 * 1024
+
+
 def _docx_parts(path: Path) -> tuple[list[str], list[str]]:
-    document = Document(str(path))
+    try:
+        document = open_docx_safe(path)
+    except (OSError, ValueError):
+        return [], []
     headings: list[str] = []
     paragraphs: list[str] = []
     for paragraph in document.paragraphs:
@@ -414,8 +427,10 @@ def _text_paragraphs(path: Path) -> tuple[list[str], list[str]]:
         return _docx_parts(path)
     if path.suffix.lower() in {".md", ".txt", ".csv"}:
         try:
+            if path.is_symlink() or path.stat().st_size > MAX_INTAKE_TEXT_BYTES:
+                return [], []
             text = path.read_text(encoding="utf-8")
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             return [], []
         paragraphs = [line.strip() for line in text.splitlines() if line.strip()]
         return [], paragraphs

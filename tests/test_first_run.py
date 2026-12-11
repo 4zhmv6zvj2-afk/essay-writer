@@ -109,6 +109,9 @@ def test_unpack_then_pip_install_on_the_cloud_computer(tmp_path, monkeypatch):
         {
             "essay-writer-main/pyproject.toml": _pyproject().encode(),
             "essay-writer-main/FIRST-RUN.txt": b"pip install -e .\n",
+            "essay-writer-main/requirements-build.txt": b"setuptools==84.2.1 --hash=sha256:"
+            + b"0" * 64
+            + b"\n",
             "essay-writer-main/requirements-runtime.txt": _requirements(),
             "essay-writer-main/src/essay_writer/__init__.py": b"",
         },
@@ -140,8 +143,17 @@ def test_unpack_then_pip_install_on_the_cloud_computer(tmp_path, monkeypatch):
     assert (root / "FIRST-RUN.txt").read_text(encoding="utf-8").startswith("pip install -e .")
     assert "Essay-writer" not in root.parts
     assert [command[1:] for command, _cwd in calls] == [
-        ["-m", "pip", "install", "--require-hashes", "-r", "requirements-runtime.txt"],
-        ["-m", "pip", "install", "--no-deps", "-e", "."],
+        [
+            "-m",
+            "pip",
+            "install",
+            "--require-hashes",
+            "-r",
+            "requirements-build.txt",
+            "-r",
+            "requirements-runtime.txt",
+        ],
+        ["-m", "pip", "install", "--no-deps", "--no-build-isolation", "-e", "."],
     ]
     assert all(".[dev]" not in command for command, _cwd in calls)
     assert all(cwd == root for _command, cwd in calls)
@@ -165,6 +177,7 @@ def test_upload_into_a_folder_with_an_older_copy_installs_the_new_tree(tmp_path,
         {
             "grokbot-essay-writer-1.2.6/pyproject.toml": _pyproject().encode(),
             "grokbot-essay-writer-1.2.6/FIRST-RUN.txt": b"pip install -e .\n",
+            "grokbot-essay-writer-1.2.6/requirements-build.txt": b"setuptools==84.2.1\n",
             "grokbot-essay-writer-1.2.6/requirements-runtime.txt": _requirements(),
             "grokbot-essay-writer-1.2.6/src/essay_writer/__init__.py": b"",
         },
@@ -199,6 +212,7 @@ def test_upload_reports_when_health_still_names_the_old_version(tmp_path, monkey
         {
             "essay-writer-main/pyproject.toml": b'[project]\nname = "essay-writer"\nversion = "1.2.6"\n',
             "essay-writer-main/FIRST-RUN.txt": b"pip install -e .\n",
+            "essay-writer-main/requirements-build.txt": b"setuptools==84.2.1\n",
             "essay-writer-main/requirements-runtime.txt": _requirements(),
             "essay-writer-main/src/essay_writer/__init__.py": b"",
         },
@@ -255,6 +269,7 @@ def test_zip_slip_and_clone_urls_do_not_install(tmp_path, monkeypatch):
         {
             "../outside.txt": b"nope",
             "nested/../../outside.txt": b"nope",
+            "essay-writer-main/requirements-build.txt": b"setuptools==84.2.1\n",
             "essay-writer-main/requirements-runtime.txt": _requirements(),
         },
     )
@@ -275,6 +290,7 @@ def test_zip_slip_and_clone_urls_do_not_install(tmp_path, monkeypatch):
         info = zipfile.ZipInfo("escape")
         info.external_attr = (stat.S_IFLNK | 0o777) << 16
         archive.writestr(info, b"/tmp/elsewhere")
+        archive.writestr("essay-writer-main/requirements-build.txt", b"setuptools==84.2.1\n")
         archive.writestr("essay-writer-main/requirements-runtime.txt", _requirements())
     refused_link = install_uploaded_copy(
         linked,
@@ -340,6 +356,7 @@ def test_upload_zip_verifies_a_checksum_only_when_one_is_available(tmp_path):
         upload,
         {
             "essay-writer-main/pyproject.toml": _pyproject().encode(),
+            "essay-writer-main/requirements-build.txt": b"setuptools==84.2.1\n",
             "essay-writer-main/requirements-runtime.txt": _requirements(),
         },
     )
@@ -402,6 +419,7 @@ def test_upload_zip_reads_a_sidecar_checksum(tmp_path):
         upload,
         {
             "essay-writer-main/pyproject.toml": _pyproject().encode(),
+            "essay-writer-main/requirements-build.txt": b"setuptools==84.2.1\n",
             "essay-writer-main/requirements-runtime.txt": _requirements(),
         },
     )
@@ -426,6 +444,7 @@ def test_upload_zip_reads_a_sidecar_checksum(tmp_path):
         other,
         {
             "essay-writer-main/pyproject.toml": _pyproject().encode(),
+            "essay-writer-main/requirements-build.txt": b"setuptools==84.2.1\n",
             "essay-writer-main/requirements-runtime.txt": _requirements(),
         },
     )
@@ -492,6 +511,7 @@ def test_failed_pip_does_not_attach(tmp_path):
     source = tmp_path / "tree"
     source.mkdir()
     (source / "pyproject.toml").write_text(_pyproject(), encoding="utf-8")
+    (source / "requirements-build.txt").write_bytes(b"setuptools==84.2.1\n")
     (source / "requirements-runtime.txt").write_bytes(_requirements())
     enabled: list[str] = []
 
@@ -646,6 +666,9 @@ def _upload_with_requirements(tmp_path: Path) -> Path:
         {
             "essay-writer-main/pyproject.toml": _pyproject().encode(),
             "essay-writer-main/FIRST-RUN.txt": b"pip install -e .\n",
+            "essay-writer-main/requirements-build.txt": b"setuptools==84.2.1 --hash=sha256:"
+            + b"0" * 64
+            + b"\n",
             "essay-writer-main/requirements-runtime.txt": b"mcp==2.3.0 --hash=sha256:"
             + b"0" * 64
             + b"\n",
@@ -673,8 +696,17 @@ def test_upload_with_runtime_requirements_installs_hashes_first(tmp_path, monkey
     assert result["ok"] is True
     assert result["requirements_verified"] is True
     assert [command[1:] for command, _cwd in calls] == [
-        ["-m", "pip", "install", "--require-hashes", "-r", "requirements-runtime.txt"],
-        ["-m", "pip", "install", "--no-deps", "-e", "."],
+        [
+            "-m",
+            "pip",
+            "install",
+            "--require-hashes",
+            "-r",
+            "requirements-build.txt",
+            "-r",
+            "requirements-runtime.txt",
+        ],
+        ["-m", "pip", "install", "--no-deps", "--no-build-isolation", "-e", "."],
     ]
     assert [step["command"][1:] for step in result["pip_steps"]] == [
         command[1:] for command, _cwd in calls
@@ -838,6 +870,7 @@ def test_quarantine_clearing_is_scoped_to_app_generated_deliverables(tmp_path, m
         "essay_writer.first_run_mac.remember_mac_deliverable", lambda *_a, **_k: None
     )
     mac = tmp_path / "mac"
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path))
 
     output = tmp_path / "Essay-writer" / "MOD1011AA" / "versions" / "1" / "output"
     output.mkdir(parents=True)

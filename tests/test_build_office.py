@@ -172,6 +172,10 @@ def test_install_uses_the_cloud_folder_and_names_the_install_residual(tmp_path, 
     with zipfile.ZipFile(upload, "w") as archive:
         archive.writestr("essay-writer-main/pyproject.toml", '[project]\nname = "essay-writer"\n')
         archive.writestr(
+            "essay-writer-main/requirements-build.txt",
+            "setuptools==84.2.1 --hash=sha256:" + "0" * 64 + "\n",
+        )
+        archive.writestr(
             "essay-writer-main/requirements-runtime.txt",
             "mcp==2.3.0 --hash=sha256:" + "0" * 64 + "\n",
         )
@@ -199,9 +203,11 @@ def test_install_uses_the_cloud_folder_and_names_the_install_residual(tmp_path, 
         "install",
         "--require-hashes",
         "-r",
+        "requirements-build.txt",
+        "-r",
         "requirements-runtime.txt",
     ]
-    assert calls[1][1:] == ["-m", "pip", "install", "--no-deps", "-e", "."]
+    assert calls[1][1:] == ["-m", "pip", "install", "--no-deps", "--no-build-isolation", "-e", "."]
     assert result["ok"] is True
     assert result["install_residual_id"] == "install-root"
     assert result["install_residual"] == RESIDUALS["install-root"]

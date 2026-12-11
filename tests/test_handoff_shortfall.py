@@ -59,7 +59,7 @@ def _pack(seq: str, body: str) -> dict:
 def _ready(workspace: Path, words: str) -> tuple[str, str]:
     _brief(words)
     write_upload(workspace, essay_id=MODULE, name="abstract.md", text=GATHERED)
-    return open_sequence(MODULE), "\n".join([SENTENCE] * 12)
+    return open_sequence(MODULE), "\n".join([f'"{SENTENCE}"'] * 12)
 
 
 def test_short_pack_stays_untouched_with_no_shortfall_mark(workspace):

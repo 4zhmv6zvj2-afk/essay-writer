@@ -27,6 +27,7 @@ import os
 import re
 import socket
 import ssl
+import string
 import time
 import urllib.error
 import urllib.parse
@@ -50,6 +51,7 @@ REDIRECT_COPY = "The address redirected too many times. Use a direct link."
 TOO_LARGE_COPY = "The file is larger than the cap. Use a smaller file."
 TRUSTED_EGRESS_ENV = "ESSAY_WRITER_TRUSTED_EGRESS"
 _FAKE_IP_NETWORK = ipaddress.IPv4Network("198.18.0.0/15")
+_NAT64_WELL_KNOWN = ipaddress.IPv6Network("64:ff9b::/96")
 _READ_CHUNK = 64 * 1024
 _SENSITIVE_HEADERS = frozenset({"authorization", "proxy-authorization", "x-api-key", "cookie"})
 
@@ -146,14 +148,25 @@ def _trusted_networks() -> tuple[ipaddress.IPv4Network, ...]:
     return tuple(networks)
 
 
+def _unwrap_ip(
+    address: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    if isinstance(address, ipaddress.IPv6Address):
+        mapped = address.ipv4_mapped
+        if mapped is not None:
+            return mapped
+        if address in _NAT64_WELL_KNOWN:
+            return ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
+    return address
+
+
 def _fake_ip_hint(address: str) -> str:
     """Tell the operator how to opt in when the blocked address is fake-IP."""
     try:
         parsed: ipaddress.IPv4Address | ipaddress.IPv6Address = ipaddress.ip_address(address)
     except ValueError:
         return ""
-    if isinstance(parsed, ipaddress.IPv6Address) and parsed.ipv4_mapped is not None:
-        parsed = parsed.ipv4_mapped
+    parsed = _unwrap_ip(parsed)
     if parsed not in _FAKE_IP_NETWORK:
         return ""
     return (
@@ -172,10 +185,7 @@ def _public_address(
         address = ipaddress.ip_address(raw)
     except ValueError:
         return False
-    if isinstance(address, ipaddress.IPv6Address):
-        mapped = address.ipv4_mapped
-        if mapped is not None:
-            address = mapped
+    address = _unwrap_ip(address)
     if any(address.version == network.version and address in network for network in trusted):
         return True
     if (
@@ -355,6 +365,68 @@ class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
                         del new.headers[key]
             new._safe_url_redirects = followed + 1  # type: ignore[attr-defined]
         return new
+
+    def http_error_302(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+    ) -> Any:
+        if "location" in headers:
+            newurl = headers["location"]
+        elif "uri" in headers:
+            newurl = headers["uri"]
+        else:
+            return None
+        urlparts = urllib.parse.urlparse(newurl)
+        if urlparts.scheme not in ("http", "https", ""):
+            if fp is not None:
+                _close(fp)
+            raise urllib.error.HTTPError(
+                newurl,
+                code,
+                f"{msg} - Redirection to url '{newurl}' is not allowed",
+                headers,
+                None,
+            )
+        if not urlparts.path and urlparts.netloc:
+            urlparts = urlparts._replace(path="/")
+        newurl = urllib.parse.urlunparse(urlparts)
+        newurl = urllib.parse.quote(newurl, encoding="iso-8859-1", safe=string.punctuation)
+        newurl = urllib.parse.urljoin(req.full_url, newurl)
+        try:
+            new = self.redirect_request(req, fp, code, msg, headers, newurl)
+        except BaseException:
+            if fp is not None:
+                _close(fp)
+            raise
+        if new is None:
+            return None
+        if hasattr(req, "redirect_dict"):
+            visited = new.redirect_dict = req.redirect_dict  # type: ignore[attr-defined]
+            if visited.get(newurl, 0) >= self.max_repeats or len(visited) >= self.max_redirections:
+                if fp is not None:
+                    _close(fp)
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    code,
+                    self.inf_msg + msg,
+                    headers,
+                    None,
+                )
+        else:
+            visited = new.redirect_dict = req.redirect_dict = {}  # type: ignore[attr-defined]
+        visited[newurl] = visited.get(newurl, 0) + 1
+        # Close without reading so an attacker's redirect response cannot bypass max_bytes.
+        if fp is not None:
+            _close(fp)
+        if hasattr(req, "timeout"):
+            return self.parent.open(new, timeout=req.timeout)
+        return self.parent.open(new)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
 _DEFAULT_OPENER: urllib.request.OpenerDirector | None = None

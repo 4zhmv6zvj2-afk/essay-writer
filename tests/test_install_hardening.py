@@ -385,6 +385,9 @@ def test_install_uploaded_copy_plumbs_the_expected_hash(monkeypatch, tmp_path):
         '[project]\nname = "essay-writer"\nversion = "0.1.0"\n', encoding="utf-8"
     )
     (source / "FIRST-RUN.txt").write_text("prompt", encoding="utf-8")
+    (source / "requirements-build.txt").write_text(
+        "setuptools==84.2.1 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
+    )
     (source / "requirements-runtime.txt").write_text(
         "mcp==2.3.0 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
     )
@@ -424,6 +427,9 @@ def test_pip_install_report_keeps_the_needs_consent_reason(monkeypatch, tmp_path
         '[project]\nname = "essay-writer"\nversion = "0.1.0"\n', encoding="utf-8"
     )
     (source / "FIRST-RUN.txt").write_text("prompt", encoding="utf-8")
+    (source / "requirements-build.txt").write_text(
+        "setuptools==84.2.1 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
+    )
     (source / "requirements-runtime.txt").write_text(
         "mcp==2.3.0 --hash=sha256:" + "0" * 64 + "\n", encoding="utf-8"
     )
@@ -538,6 +544,10 @@ def _upload_zip(tmp_path: Path) -> Path:
     upload = tmp_path / "essay-writer.zip"
     with zipfile.ZipFile(upload, "w") as archive:
         archive.writestr("essay-writer-main/pyproject.toml", '[project]\nname = "essay-writer"\n')
+        archive.writestr(
+            "essay-writer-main/requirements-build.txt",
+            "setuptools==84.2.1 --hash=sha256:" + "0" * 64 + "\n",
+        )
         archive.writestr(
             "essay-writer-main/requirements-runtime.txt",
             "mcp==2.3.0 --hash=sha256:" + "0" * 64 + "\n",
@@ -696,6 +706,7 @@ def test_python_bootstrap_refuses_a_missing_requirements_file(tmp_path):
     report = boot.provision(tmp_path, run=lambda *a, **k: {"returncode": 0})
     assert report["ok"] is False
     assert report["reason"] == "requirements_missing"
+    assert boot._SPEC.build_requirements == (boot.BUILD_REQUIREMENTS_FILE,)
     assert boot._SPEC.requirements == (boot.REQUIREMENTS_FILE,)
 
 

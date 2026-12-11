@@ -17,6 +17,7 @@ from essay_writer.paths import (
 )
 
 READ_CHAR_CAP = 200_000
+_EXCLUDED_FILES = frozenset({"setup.json", "setup.secrets.json"})
 
 
 def _files(folder) -> list[dict[str, Any]]:
@@ -24,7 +25,9 @@ def _files(folder) -> list[dict[str, Any]]:
         return []
     found: list[dict[str, Any]] = []
     for path in sorted(folder.rglob("*")):
-        if not path.is_file():
+        if path.is_symlink() or not path.is_file():
+            continue
+        if path.name.casefold() in _EXCLUDED_FILES:
             continue
         if any(part.startswith(".") for part in path.relative_to(folder).parts):
             continue
@@ -91,6 +94,10 @@ def essay_originals(
         path = confine(base, name)
     except ValueError as exc:
         return refuse("cross-essay" if "escape" in str(exc) else "files", str(exc))
+    if path.is_symlink() or path.name.casefold() in _EXCLUDED_FILES:
+        return refuse(
+            "files", "that file is not in this essay", next="Name a file that is in this essay."
+        )
     if kind == "brief" and path.name.lower() not in BRIEF_NAMES:
         return refuse(
             "files",

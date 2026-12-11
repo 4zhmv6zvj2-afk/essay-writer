@@ -38,6 +38,44 @@ KNOWN_PATHS_LINE = "\n".join(
 )
 
 _PATH_KEYS = frozenset({"path", "locator", "file"})
+_SENSITIVE_NAMES = frozenset({"setup.json", "setup.secrets.json"})
+
+
+def _is_sensitive_or_hidden(path: Path, raw: str | None = None) -> bool:
+    if path.name.casefold() in _SENSITIVE_NAMES:
+        return True
+    if raw is not None:
+        cleaned = raw.strip().replace("\\", "/")
+        if "\x00" in cleaned:
+            return True
+        if any(part == ".." for part in cleaned.split("/")):
+            return True
+    try:
+        if path.is_symlink():
+            return True
+    except OSError:
+        return True
+    return False
+
+
+def _is_cross_essay_product_path(essay_id: str, path: Path) -> bool:
+    """True when path sits under another essay's product folder."""
+    module = module_code(essay_id)
+    roots = (
+        workspace_root() / "Essay-writer",
+        workspace_root() / "uploads",
+        kb1_root(),
+        kb1_root() / "Essay-writer",
+    )
+    for root in roots:
+        if _is_under(path, root):
+            try:
+                rel = path.resolve().relative_to(root.resolve()).parts
+            except (OSError, ValueError):
+                continue
+            if rel and rel[0] != module and rel[0] != "Essay-writer":
+                return True
+    return False
 
 
 def repo_root() -> Path:
@@ -101,26 +139,52 @@ def _read_json(path: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _collect_paths(value: object, found: set[Path]) -> None:
+def _collect_paths(value: object, found: set[Path], essay_id: str) -> None:
     if isinstance(value, dict):
         for key, item in value.items():
             if key in _PATH_KEYS and isinstance(item, str):
-                resolved = _resolve(item)
-                if resolved is not None:
-                    found.add(resolved)
+                raw_text = item.strip()
+                if not raw_text or "\x00" in raw_text:
+                    continue
+                if any(part == ".." for part in raw_text.replace("\\", "/").split("/")):
+                    continue
+                raw_path = Path(raw_text).expanduser()
+                if not raw_path.is_absolute():
+                    raw_path = workspace_root() / raw_text.replace("\\", "/")
+                if raw_path.is_symlink():
+                    continue
+                resolved = _resolve(raw_text)
+                if resolved is None or _is_sensitive_or_hidden(resolved, raw_text):
+                    continue
+                if any(part.startswith(".") for part in raw_path.parts):
+                    continue
+                if _is_cross_essay_product_path(essay_id, resolved):
+                    continue
+                if repo_save_refused(resolved):
+                    continue
+                found.add(resolved)
             elif isinstance(item, (dict, list)):
-                _collect_paths(item, found)
+                _collect_paths(item, found, essay_id)
     elif isinstance(value, list):
         for item in value:
-            _collect_paths(item, found)
+            _collect_paths(item, found, essay_id)
 
 
 def known_recorded_paths(essay_id: str) -> set[Path]:
     """Paths already stored for this sequence. Does not search the disk."""
     found: set[Path] = set()
     folder = work_dir(essay_id)
-    _collect_paths(_read_json(folder / "download-run.json"), found)
-    _collect_paths(_read_json(folder / "state.json"), found)
+    dl_state = _read_json(folder / "download-run.json")
+    for section in ("papers", "failures"):
+        if section in dl_state:
+            _collect_paths(dl_state.get(section), found, essay_id)
+    state = _read_json(folder / "state.json")
+    research = state.get("research")
+    if isinstance(research, dict):
+        for depth in ("summary", "full"):
+            rec = research.get(depth)
+            if isinstance(rec, dict) and "sources" in rec:
+                _collect_paths(rec.get("sources"), found, essay_id)
     output = folder / "output"
     for name in ("annotation.docx", "download-list.docx", "papers.zip", "critical-reviews.zip"):
         found.add((output / name).resolve())
@@ -146,9 +210,29 @@ def allow_research_path(essay_id: str, raw: object, *, save: bool = False) -> di
     """Decide one research path. This does not look for other files."""
     if not isinstance(raw, str) or not raw.strip():
         return {"allowed": False, "kind": "missing", "reason": "No path was named.", "path": ""}
-    path = _resolve(raw)
+    raw_text = raw.strip()
+    if "\x00" in raw_text:
+        return {"allowed": False, "kind": "invented", "reason": "Invalid path.", "path": ""}
+    raw_path = Path(raw_text).expanduser()
+    if not raw_path.is_absolute():
+        raw_path = workspace_root() / raw_text.replace("\\", "/")
+    if raw_path.is_symlink():
+        return {
+            "allowed": False,
+            "kind": "invented",
+            "reason": "Symbolic links are not allowed.",
+            "path": raw_text,
+        }
+    path = _resolve(raw_text)
     if path is None:
         return {"allowed": False, "kind": "missing", "reason": "No path was named.", "path": ""}
+    if path.name.casefold() in _SENSITIVE_NAMES:
+        return {
+            "allowed": False,
+            "kind": "invented",
+            "reason": "Setup files are not research files.",
+            "path": path.as_posix(),
+        }
     if is_roam_root(path):
         return {
             "allowed": False,
@@ -156,10 +240,17 @@ def allow_research_path(essay_id: str, raw: object, *, save: bool = False) -> di
             "reason": "Do not search the home folder, whole Documents, or whole Volumes.",
             "path": path.as_posix(),
         }
+    if save and repo_save_refused(path):
+        return {
+            "allowed": False,
+            "kind": "repo-not-save",
+            "reason": "The code checkout is not a student save.",
+            "path": path.as_posix(),
+        }
     kind = _product_kind(essay_id, path)
     if kind:
         return {"allowed": True, "kind": kind, "reason": "", "path": path.as_posix()}
-    if path in known_recorded_paths(essay_id):
+    if not save and path in known_recorded_paths(essay_id):
         return {"allowed": True, "kind": "listed", "reason": "", "path": path.as_posix()}
     if _is_under(path, repo_root()):
         if save:

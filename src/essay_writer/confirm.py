@@ -145,6 +145,17 @@ def save_draft(
     return payload_digest
 
 
+def consume_draft(
+    essay_id: str,
+    tool: str,
+    payload: dict[str, Any],
+    *,
+    root: Path | None = None,
+) -> None:
+    """Remove a consumed draft record after its confirmed action completes."""
+    _draft_path(essay_id, tool, digest(payload), root).unlink(missing_ok=True)
+
+
 def _read_draft_record(path: Path, payload_digest: str) -> dict[str, Any] | None:
     if not path.is_file():
         return None

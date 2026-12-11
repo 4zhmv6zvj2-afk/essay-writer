@@ -52,7 +52,13 @@ _LEGACY_SKIP = frozenset(
         ".essay-writer",
         ".git",
         ".venv",
+        "Desktop",
+        "Downloads",
         "Library",
+        "Movies",
+        "Music",
+        "Pictures",
+        "Public",
         "node_modules",
         "venv",
     }
@@ -71,9 +77,25 @@ def _essay_writer_named(folder: Path) -> bool:
     """True when a path part names the product folder, such as Essay-writer."""
     for part in folder.parts:
         folded = part.casefold().replace("_", "-").replace(" ", "-")
-        if "essay-writer" in folded:
+        if folded in {"essay-writer", "essaywriter"}:
             return True
     return False
+
+
+def _is_legacy_roaming_root(folder: Path) -> bool:
+    try:
+        home = Path.home().resolve()
+        resolved = folder.expanduser().resolve()
+    except OSError:
+        return True
+    roots = {
+        Path("/").resolve(),
+        home,
+        home / "Desktop",
+        home / "Documents",
+        home / "Downloads",
+    }
+    return resolved in roots
 
 
 def _legacy_app_is_product(app: Path) -> bool:
@@ -89,7 +111,7 @@ def _legacy_app_is_product(app: Path) -> bool:
 
 def _legacy_record(path: Path) -> bool:
     """True when setup.json is the old beside-app record for a product app folder."""
-    if path.name != "setup.json" or not path.is_file():
+    if path.name != "setup.json" or path.is_symlink() or not path.is_file():
         return False
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -101,8 +123,30 @@ def _legacy_record(path: Path) -> bool:
     if not folder:
         return False
     try:
-        app = Path(folder).expanduser().resolve()
-        return path.resolve().parent == app.parent and _legacy_app_is_product(app)
+        record_dir = path.resolve().parent
+        app_raw = Path(folder).expanduser()
+        if app_raw.is_symlink():
+            return False
+        app = app_raw.resolve()
+        if not app.is_dir() or _is_legacy_roaming_root(app):
+            return False
+        if record_dir != app.parent or not _legacy_app_is_product(app):
+            return False
+        for key in ("kb1_path", "kb1"):
+            raw_kb1 = data.get(key)
+            if isinstance(raw_kb1, str) and raw_kb1.strip():
+                kb1_raw = Path(raw_kb1.strip()).expanduser()
+                if kb1_raw.is_symlink():
+                    return False
+                kb1 = kb1_raw.resolve()
+                if (
+                    _is_legacy_roaming_root(kb1)
+                    or _product_checkout(kb1)
+                    or _product_checkout(kb1.parent)
+                    or kb1.parent != record_dir
+                ):
+                    return False
+        return True
     except OSError:
         return False
 
@@ -127,7 +171,12 @@ def _legacy_beside_setup() -> Path | None:
     except OSError:
         return None
     for child in children:
-        if not child.is_dir() or child.name.startswith(".") or child.name in _LEGACY_SKIP:
+        if (
+            child.is_symlink()
+            or not child.is_dir()
+            or child.name.startswith(".")
+            or child.name in _LEGACY_SKIP
+        ):
             continue
         consider(child / "setup.json")
         try:
@@ -135,7 +184,12 @@ def _legacy_beside_setup() -> Path | None:
         except OSError:
             continue
         for grand in nested:
-            if not grand.is_dir() or grand.name.startswith(".") or grand.name in _LEGACY_SKIP:
+            if (
+                grand.is_symlink()
+                or not grand.is_dir()
+                or grand.name.startswith(".")
+                or grand.name in _LEGACY_SKIP
+            ):
                 continue
             consider(grand / "setup.json")
     if not found:
@@ -146,16 +200,27 @@ def _legacy_beside_setup() -> Path | None:
 
 def _adopt_legacy_setup(legacy: Path, dest: Path) -> None:
     """Copy a product beside-app record into the home record later tools read."""
+    if legacy.is_symlink() or dest.is_symlink():
+        raise OSError("refusing symlink setup adoption path")
     dest.parent.mkdir(parents=True, exist_ok=True)
     replace_text(dest, legacy.read_text(encoding="utf-8"))
     secret = legacy.parent / "setup.secrets.json"
-    if not secret.is_file():
+    if secret.is_symlink() or not secret.is_file():
         return
+    dest_secret = dest.parent / "setup.secrets.json"
+    if dest_secret.is_symlink():
+        raise OSError("refusing symlink secret destination")
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
     if hasattr(os, "O_CLOEXEC"):
         flags |= os.O_CLOEXEC
-    fd = os.open(dest.parent / "setup.secrets.json", flags, 0o600)
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(dest_secret, flags, 0o600)
     try:
+        try:
+            os.fchmod(fd, 0o600)
+        except AttributeError:
+            pass
         os.write(fd, secret.read_bytes())
         os.fsync(fd)
     finally:
@@ -384,12 +449,29 @@ def essay_id_error(value: object) -> str | None:
     return None
 
 
+def _validate_id_segment(value: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not value
+        or value.strip() != value
+        or "/" in value
+        or "\\" in value
+        or "\x00" in value
+        or ".." in value
+        or value.startswith(".")
+        or ":" in value
+    ):
+        raise ValueError(f"Invalid essay id: {value!r}")
+    return value
+
+
 def module_code(value: str) -> str:
     """Module folder name. A sequence id such as MOD1011AA-5 uses the module MOD1011AA."""
-    match = SEQUENCE_ID.fullmatch(value)
+    cleaned = _validate_id_segment(value)
+    match = SEQUENCE_ID.fullmatch(cleaned)
     if match:
         return match.group(1)
-    return value
+    return cleaned
 
 
 def sequence_number(value: str) -> int | None:
@@ -507,6 +589,7 @@ def essay_dir(essay_id: str) -> Path:
 
 def work_dir(essay_id: str) -> Path:
     """State, drafts, shelf, and Word output. Shared uploads stay on the module."""
+    _validate_id_segment(essay_id)
     number = sequence_number(essay_id)
     if number is None:
         return essay_dir(essay_id)

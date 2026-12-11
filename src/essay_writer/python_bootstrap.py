@@ -1,8 +1,8 @@
 """Adapter to the shared python-mcp-bootstrap core.
 
 The core lives in ``essay_writer._vendor`` and is vendored byte-for-byte from
-the public python-mcp-bootstrap repository at release v0.2.0 (tag ``v0.2.0``,
-commit ``fd8e0b9``). ``VENDOR.json`` records the source, the release, and the
+the public python-mcp-bootstrap repository at release v0.3.0 (tag ``v0.3.0``,
+commit ``975cc26``). ``VENDOR.json`` records the source, the release, and the
 file SHA-256; the copy is unpatched. Keep this module importable before the
 rest of the package is installed: it uses only the vendored, stdlib-only core.
 """
@@ -15,7 +15,7 @@ from typing import Any
 
 from essay_writer._vendor import python_mcp_bootstrap as _core
 
-# The package floor is 3.12, matching the vendored v0.2.0 core floor. Keep the
+# The package floor is 3.12, matching the vendored v0.3.0 core floor. Keep the
 # floor explicit here so a future bootstrap vendoring cannot silently move this
 # package's supported minimum.
 REQUIRED = (3, 12, 0)
@@ -38,6 +38,7 @@ def _package_main(args: list[str]) -> int:
     return main(args)
 
 
+BUILD_REQUIREMENTS_FILE = "requirements-build.txt"
 REQUIREMENTS_FILE = "requirements-runtime.txt"
 
 _SPEC = _core.BootstrapSpec(
@@ -48,6 +49,7 @@ _SPEC = _core.BootstrapSpec(
     required=REQUIRED,
     pin=PIN,
     install_args=("-e", "."),
+    build_requirements=(BUILD_REQUIREMENTS_FILE,),
     requirements=(REQUIREMENTS_FILE,),
     verify_import="mcp.server.mcpserver",
     card=CARD,
@@ -55,36 +57,45 @@ _SPEC = _core.BootstrapSpec(
 
 
 def _spec_for(root: Path) -> _core.BootstrapSpec:
-    """Hash-pinned runtime install for every copy.
+    """Hash-pinned runtime and build install for every copy.
 
-    requirements-runtime.txt is the only dependency input: the core installs it
-    with ``--require-hashes`` before the project and then uses ``--no-deps``. A
-    copy without that file is refused by ``_guarded_run`` and ``provision``
-    instead of falling back to an unpinned ``pip install -e .``.
+    requirements-build.txt and requirements-runtime.txt are the only dependency
+    inputs: the core installs them with ``--require-hashes`` before the project
+    and then uses ``--no-deps --no-build-isolation``. A copy without either
+    file is refused by ``_guarded_run`` and ``provision`` instead of falling back
+    to an unpinned ``pip install -e .``.
     """
     return _SPEC
 
 
+def _missing_requirement_file(root: Path) -> str | None:
+    for filename in (REQUIREMENTS_FILE, BUILD_REQUIREMENTS_FILE):
+        if not (Path(root) / filename).is_file():
+            return filename
+    return None
+
+
 def _requirements_missing(root: Path) -> bool:
-    return not (Path(root) / REQUIREMENTS_FILE).is_file()
+    return _missing_requirement_file(root) is not None
 
 
 def _missing_requirements_report(root: Path) -> dict[str, Any]:
-    """Fail-closed report: no requirements file means no install at all."""
+    """Fail-closed report: a missing requirements file means no install at all."""
+    missing = _missing_requirement_file(root) or REQUIREMENTS_FILE
     return {
         "ok": False,
         "installed": False,
         "app": _SPEC.app,
         "reason": "requirements_missing",
         "detail": (
-            f"{REQUIREMENTS_FILE} is missing from {Path(root)}, so no hash-pinned "
+            f"{missing} is missing from {Path(root)}, so no hash-pinned "
             "runtime install can run. The unpinned fallback is refused."
         ),
     }
 
 
 def _guarded_run(run: Runner) -> Runner:
-    """Refuse a ``--require-hashes`` install when the requirements file is gone.
+    """Refuse a ``--require-hashes`` install when either requirements file is gone.
 
     The guard keeps the core's own ordering (requirements before the project)
     and turns a missing file into a named failure instead of letting the run
@@ -93,12 +104,13 @@ def _guarded_run(run: Runner) -> Runner:
 
     def guarded(command: list[str], cwd: Path, env: dict[str, str], timeout: int) -> dict[str, Any]:
         hash_install = "--require-hashes" in command or "--no-deps" in command
-        if hash_install and _requirements_missing(cwd):
+        missing = _missing_requirement_file(cwd)
+        if hash_install and missing is not None:
             return {
                 "returncode": 1,
                 "stdout": "",
                 "stderr": (
-                    f"{REQUIREMENTS_FILE} is missing; refusing to install the project "
+                    f"{missing} is missing; refusing to install the project "
                     "without hash-pinned dependencies"
                 ),
             }

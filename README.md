@@ -126,7 +126,7 @@ On the Grok Bot computer, setup performs the following steps:
 
 - **Installs hash-pinned runtime dependencies first, then Essay Writer.** A hash mismatch halts the install before the package step runs. If dependencies succeed and the package install fails, setup reports that dependencies remain installed without rollback. The offline `essay-writer --install-upload` path requires `requirements-runtime.txt` inside the zip before unpacking and never falls back to unpinned installs.
 - **Verifies upload checksums when present.** Pass `--upload-sha256` or place a sibling `essay-writer.zip.sha256` or `SHA256SUMS` file beside the zip. With no checksum, installation proceeds and reports `upload_verified: false`. If a `SHA256SUMS` file is present but lists no entry for the zip, setup treats the install as unverified rather than treating the file as absent and reports that the file omits the entry. Because the zip's build backend runs during installation, only pass archives you built or trust.
-- **Downloads a private Python 3.15.2 if needed.** This runs only after you agree and only when no suitable Python is already available; existing system Python installs are left untouched.
+- **Downloads a private Python 3.15 if needed.** This runs only after you agree and only when no suitable Python is already available; existing system Python installs are left untouched.
 - **Configures Word deliverable storage.** Saves Word files to `Documents/Essay Bot` or another folder you choose, or keeps essays in chat only.
 - **Installs Grok Build (`grok --version` showing `grok 2.` and `[unified]`) in two gated steps when consented and missing.** If an older `cursor-agent` install is present, setup switches it with `cursor-agent update --channel grok`. Running with `--install-grok` authorizes downloading `https://x.ai/cli/unified/install.sh` to disk, printing its SHA-256, byte count, and path, and stopping (`grok-install-needs-hash`). Executing the script requires passing that expected hash via `--grok-sha256 <hash>` or `ESSAY_WRITER_GROK_INSTALL_SHA256`; any mismatch stops with `grok-install-hash-mismatch` and executes nothing. Setup never pipes remote scripts into a shell and downloads nothing without consent. Never install grok on the Mac.
 
@@ -194,9 +194,13 @@ cosign verify-blob \
 
 # 3. Verify GitHub build provenance attestations
 gh attestation verify essay_writer-0.10.0-py3-none-any.whl \
-  --repo 4zhmv6zvj2-afk/grokbot-essay-writer
+  --repo 4zhmv6zvj2-afk/grokbot-essay-writer \
+  --signer-workflow 4zhmv6zvj2-afk/grokbot-essay-writer/.github/workflows/release.yml \
+  --source-ref refs/heads/main
 gh attestation verify essay_writer-0.10.0.tar.gz \
-  --repo 4zhmv6zvj2-afk/grokbot-essay-writer
+  --repo 4zhmv6zvj2-afk/grokbot-essay-writer \
+  --signer-workflow 4zhmv6zvj2-afk/grokbot-essay-writer/.github/workflows/release.yml \
+  --source-ref refs/heads/main
 ```
 
 Releases from 0.3.0 onward use a reproducible build on a pinned `ubuntu-24.04` runner with a pinned `cosign` release. The release workflow builds the wheel and sdist twice with `SOURCE_DATE_EPOCH` set to the tagged commit timestamp and hash-pinned build tools, requires byte-identical SHA-256 hashes before uploading or signing, and verifies each signature and attestation after signing. (Releases 0.9.15 through 0.9.18 predated that workflow.) A separate reproduce workflow rebuilds published releases from their tags and fails on any hash mismatch. You can reproduce a build locally:

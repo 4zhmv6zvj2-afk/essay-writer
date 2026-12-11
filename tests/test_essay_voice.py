@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 from docx import Document
-from helpers import open_sequence, pack, picked, plant_gathered_source
+from helpers import open_sequence, pack, picked, plant_gathered_source, plant_stage6_pass_record
 
 from essay_writer import __version__
 from essay_writer.assignment_gate import read_assignment
@@ -316,6 +316,8 @@ def _through(seq: str, stop: str) -> None:
             assert draft["stored"] is True, draft
             assert draft.get("card") is None
             continue
+        if stage == "6":
+            plant_stage6_pass_record(seq)
         saved = essay_stage(seq, stage, "save", _look(stage), **picked(draft))
         assert saved["stored"] is True, saved
 

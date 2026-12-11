@@ -17,6 +17,7 @@ from helpers import (
     picked,
     plant_gathered_source,
     plant_reviewed_word,
+    plant_stage6_pass_record,
     write_upload,
 )
 
@@ -159,6 +160,8 @@ def _advance_to_stage10(seq: str) -> None:
         draft_kwargs = {"answers": "all fine"} if stage == "7" else {}
         draft = essay_stage(seq, stage, "preview", sentence, **draft_kwargs)
         assert draft["ok"] is True, (stage, draft)
+        if stage == "6":
+            plant_stage6_pass_record(seq)
         saved = essay_stage(seq, stage, "save", LOOK, **picked(draft))
         assert saved.get("stored") is True or stage == "5", (stage, saved)
 

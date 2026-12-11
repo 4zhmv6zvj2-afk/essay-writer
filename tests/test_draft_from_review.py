@@ -42,6 +42,13 @@ def _with_reviews(markdown: str = COVERS, **extra):
 
 def _confirmed(workspace):
     write_upload(workspace)
+    from helpers import ESSAY
+
+    from essay_writer.paths import essay_dir
+
+    folder = essay_dir(ESSAY)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "brief.md").write_text("Genre: report\n", encoding="utf-8")
     seq = open_sequence()
     draft = essay_research_summary(seq, TOPIC, "preview", [marker_source()])
     assert draft["ok"] is True

@@ -64,7 +64,16 @@ MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 
 _ALLOWED_PREFIXES = frozenset({"sequence", "module", "uploads", "kb1"})
 _EXCLUDED_BASENAMES = frozenset({"setup.json", "setup.secrets.json"})
-_RESERVED_MODULE_ITEMS = frozenset({"versions", "archived.json", "last-saved.json"})
+_RESERVED_MODULE_ITEMS = frozenset({"versions", "archived.json", "last-saved.json", "backups"})
+_EMBEDDED_PATH_KEYS = frozenset({"path", "locator", "file", "note"})
+_JSON_PATH_CHECK_ENTRIES = frozenset(
+    {
+        "sequence/state.json",
+        "sequence/download-run.json",
+        "sequence/sources.json",
+        "sequence/tracking/mac-deliverables.json",
+    }
+)
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 _FIXED_ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 _CHUNK_BYTES = 65_536
@@ -128,9 +137,9 @@ def _collect_tree(
 
 
 def _skip_sequence_entry(rel_parts: tuple[str, ...]) -> bool:
-    return (
-        len(rel_parts) >= 2 and rel_parts[0] == "output" and rel_parts[-1].endswith("-handoff.zip")
-    )
+    if len(rel_parts) >= 2 and rel_parts[0] == "output" and rel_parts[-1].endswith("-handoff.zip"):
+        return True
+    return rel_parts == ("tracking", "mac-deliverables.json")
 
 
 def _collect_export_files(essay_id: str) -> list[tuple[str, Path]]:
@@ -337,9 +346,64 @@ def _validate_arcname(raw_name: str, *, is_dir: bool) -> str | None:
         return "The handoff archive contains an unrecognised top-level file."
     if parts[0] not in _ALLOWED_PREFIXES:
         return "The handoff archive contains a folder outside the sequence bundle."
-    if parts[0] == "module" and len(parts) >= 2 and parts[1] in _RESERVED_MODULE_ITEMS:
+    if parts[0] == "module" and len(parts) >= 2 and parts[1].casefold() in _RESERVED_MODULE_ITEMS:
         return "The handoff archive tries to write a reserved module path."
     return None
+
+
+def _embedded_path_error(raw: str, module: str) -> str | None:
+    text = raw.strip()
+    if not text:
+        return None
+    if text.casefold().startswith(("http://", "https://")):
+        return None
+    if "\x00" in text or "\\" in text:
+        return "The handoff archive contains an invalid embedded file path."
+    if text.startswith("/") or text.startswith("~") or re.match(r"^[A-Za-z]:", text):
+        return "The handoff archive contains an absolute embedded file path."
+    parts = [part for part in text.split("/") if part not in ("", ".")]
+    if not parts or any(part == ".." or part.startswith(".") for part in parts):
+        return "The handoff archive contains a hidden or parent-directory embedded path."
+    if parts[-1].casefold() in _EXCLUDED_BASENAMES:
+        return "The handoff archive references disallowed setup files."
+    if len(parts) >= 2:
+        root = parts[0]
+        if root not in {"uploads", "Essay-writer", "kb1", "KB1", "output", "tracking"}:
+            return "The handoff archive references a path outside the sequence bundle."
+        if root in {"uploads", "Essay-writer", "kb1", "KB1"} and parts[1] != module:
+            return "The handoff archive references another module's path."
+    return None
+
+
+def _validate_embedded_json_paths(arcname: str, data: bytes, module: str) -> str | None:
+    if arcname not in _JSON_PATH_CHECK_ENTRIES:
+        return None
+    if arcname == "sequence/tracking/mac-deliverables.json":
+        return "The handoff archive contains machine-specific deliverable paths."
+    try:
+        parsed = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return f"The handoff archive contains an unreadable JSON file ({arcname})."
+
+    def walk(value: object) -> str | None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if isinstance(key, str) and key in _EMBEDDED_PATH_KEYS and isinstance(item, str):
+                    err = _embedded_path_error(item, module)
+                    if err is not None:
+                        return err
+                elif isinstance(item, (dict, list)):
+                    err = walk(item)
+                    if err is not None:
+                        return err
+        elif isinstance(value, list):
+            for item in value:
+                err = walk(item)
+                if err is not None:
+                    return err
+        return None
+
+    return walk(parsed)
 
 
 def _is_zip_symlink(info: zipfile.ZipInfo) -> bool:
@@ -636,6 +700,15 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
             next="Export a fresh handoff zip from the source app and try again.",
         )
 
+    for arcname, (data, _sha, _size) in entries.items():
+        embedded_error = _validate_embedded_json_paths(arcname, data, module)
+        if embedded_error is not None:
+            return None, refuse(
+                "handoff",
+                embedded_error,
+                next="Export a fresh handoff zip from the source app and try again.",
+            )
+
     raw_stage = manifest.get("stage")
     stage = raw_stage.strip() if isinstance(raw_stage, str) and raw_stage.strip() else "open"
     return (
@@ -653,7 +726,10 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
     )
 
 
-def _rewrite_remapped_state(staging: Path, target_essay_id: str, target_num: int) -> None:
+def _sanitize_imported_state(
+    staging: Path, target_essay_id: str, target_num: int, *, remapped: bool
+) -> None:
+    """Strip any imported EQR verdicts and remap essay identifiers when required."""
     state_path = staging / "state.json"
     if not state_path.is_file():
         return
@@ -663,12 +739,19 @@ def _rewrite_remapped_state(staging: Path, target_essay_id: str, target_num: int
         return
     if not isinstance(data, dict):
         return
-    data["essay_id"] = target_essay_id
-    if "sequence" in data:
-        data["sequence"] = target_num
-    if "sequence_id" in data:
-        data["sequence_id"] = target_essay_id
-    replace_text(state_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    changed = False
+    if "eqr" in data:
+        data.pop("eqr", None)
+        changed = True
+    if remapped:
+        data["essay_id"] = target_essay_id
+        if "sequence" in data:
+            data["sequence"] = target_num
+        if "sequence_id" in data:
+            data["sequence_id"] = target_essay_id
+        changed = True
+    if changed:
+        replace_text(state_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
 def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, Any]:
@@ -796,8 +879,7 @@ def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, An
             dest = confine(staging, rel)
             dest.parent.mkdir(parents=True, exist_ok=True)
             replace_bytes(dest, data)
-        if remapped:
-            _rewrite_remapped_state(staging, target_essay_id, target_num)
+        _sanitize_imported_state(staging, target_essay_id, target_num, remapped=remapped)
         os.replace(staging, final_seq_dir)
     except (OSError, ValueError) as exc:
         shutil.rmtree(staging, ignore_errors=True)

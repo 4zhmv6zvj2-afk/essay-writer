@@ -209,9 +209,12 @@ def draft_text(essay_id: str) -> str:
     path = work_dir(essay_id) / "output" / f"{essay_id}.docx"
     if not path.is_file():
         return ""
-    from docx import Document
+    from essay_writer.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
 
-    document = Document(str(path))
+    try:
+        document = open_docx_safe(path)
+    except DOCX_OPEN_ERRORS:
+        return ""
     lines = [paragraph.text.strip() for paragraph in document.paragraphs if paragraph.text.strip()]
     return "\n".join(lines)
 
@@ -271,9 +274,9 @@ def comment_text(record: dict[str, Any]) -> str:
 
 def rewrite_first_draft_md(essay_id: str, docx_path) -> None:
     """Rewrite the sequence note from the saved Word file. Same step. Not chat."""
-    from docx import Document
+    from essay_writer.docx_primitives import open_docx_safe
 
-    document = Document(str(docx_path))
+    document = open_docx_safe(docx_path)
     lines = [paragraph.text.strip() for paragraph in document.paragraphs if paragraph.text.strip()]
     target = work_dir(essay_id) / "first-draft.md"
     replace_text(
