@@ -5,6 +5,7 @@ import re
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import is_typeddict
 
 from docx import Document
 from helpers import ESSAY, card_digest_for, confirm_download_words, open_sequence
@@ -316,3 +317,74 @@ def test_dig_confirm_saves_only_real_pdfs_and_lists_the_html_page(workspace, mon
     saved_zip = zipfile.ZipFile(download_list.parent / "papers.zip")
     assert saved_zip.namelist() == ["10.1_good.pdf"]
     assert saved_zip.read("10.1_good.pdf").startswith(b"%PDF-")
+
+
+def _assert_matches_typeddict(value: dict, schema: type) -> None:
+    assert is_typeddict(schema)
+    required = schema.__required_keys__
+    allowed = required | schema.__optional_keys__
+    keys = set(value)
+    assert required <= keys, f"Missing required keys for {schema.__name__}: {required - keys}"
+    assert keys <= allowed, f"Unexpected keys for {schema.__name__}: {keys - allowed}"
+
+
+def test_download_typeddict_schemas_match_runtime_outputs(workspace, monkeypatch):
+    from essay_writer import downloads
+    from essay_writer.download_state import (
+        DownloadCandidate,
+        DownloadFailureRow,
+        DownloadRunSummary,
+        DownloadStateRecord,
+        SavedPaperRow,
+        empty_download_state,
+        load_download_state,
+    )
+
+    for schema in (
+        DownloadCandidate,
+        SavedPaperRow,
+        DownloadFailureRow,
+        DownloadStateRecord,
+        DownloadRunSummary,
+    ):
+        assert is_typeddict(schema)
+
+    empty = empty_download_state()
+    _assert_matches_typeddict(empty, DownloadStateRecord)
+    assert set(empty) == DownloadStateRecord.__required_keys__
+
+    seq = open_sequence()
+    monkeypatch.setattr(downloads, "MAX_CANDIDATES_PER_RUN", 2)
+
+    def fetch(url: str):
+        if url == PDF_URL:
+            return 200, "application/pdf", PDF
+        return 200, "text/html", HTML
+
+    result = run_downloads(
+        seq,
+        [
+            {"url": PDF_URL, "doi": "10.1/good", "title": "Real PDF"},
+            {"url": HTML_URL, "doi": "10.1/html", "title": "Abstract only"},
+            {"url": BAD_URL, "doi": "10.1/skipped", "title": "Deferred candidate"},
+        ],
+        fetch=fetch,
+        now=T0,
+    )
+
+    _assert_matches_typeddict(result, DownloadRunSummary)
+    assert set(result) == DownloadRunSummary.__required_keys__
+    assert len(result["papers"]) == 1
+    assert len(result["failures"]) == 1
+    assert len(result["skipped"]) == 1
+    _assert_matches_typeddict(result["papers"][0], SavedPaperRow)
+    _assert_matches_typeddict(result["failures"][0], DownloadFailureRow)
+    _assert_matches_typeddict(result["skipped"][0], DownloadCandidate)
+
+    loaded = load_download_state(seq)
+    _assert_matches_typeddict(loaded, DownloadStateRecord)
+    assert set(loaded) == DownloadStateRecord.__required_keys__
+    assert len(loaded["papers"]) == 1
+    assert len(loaded["failures"]) == 1
+    _assert_matches_typeddict(loaded["papers"][0], SavedPaperRow)
+    _assert_matches_typeddict(loaded["failures"][0], DownloadFailureRow)
