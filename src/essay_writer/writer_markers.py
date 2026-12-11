@@ -71,13 +71,23 @@ _REF_INITIALS_AUTHOR = re.compile(
     rf"(?:\s*(?:,|&|\band\b|et\s+al\.?).*)?\Z",
     re.UNICODE,
 )
-_REF_ENTRY_AVAILABLE = re.compile(
-    rf"\(\s*{_YEAR_OR_ND}\s*\)[^\n]*(?:\bAvailable\s+at:\s*(?:doi:|https?://)|"
-    rf"\bRetrieved\s+from\s+https?://|"
-    rf"\(\s*(?:Accessed|Viewed):?\s*[^)\n]+\)[^\n]*(?:\bdoi:|\bhttps?://)|"
-    rf"(?:\bdoi:|\bhttps?://)[^\n]*\(\s*(?:Accessed|Viewed):?\s*[^)\n]+\))",
-    re.IGNORECASE,
-)
+_REF_YEAR_PAREN = re.compile(rf"\(\s*{_YEAR_OR_ND}\s*\)", re.IGNORECASE)
+_REF_AVAILABLE_AT = re.compile(r"\bAvailable\s+at:\s*(?:doi:|https?://)", re.IGNORECASE)
+_REF_RETRIEVED_FROM = re.compile(r"\bRetrieved\s+from\s+https?://", re.IGNORECASE)
+_REF_ACCESSED = re.compile(r"\(\s*(?:Accessed|Viewed):?\s*[^)\n]+\)", re.IGNORECASE)
+_REF_URL_OR_DOI = re.compile(r"\b(?:doi:|https?://)", re.IGNORECASE)
+
+
+def _has_available_ref_entry(normalized: str) -> bool:
+    for match in _REF_YEAR_PAREN.finditer(normalized):
+        tail = normalized[match.end() :]
+        if _REF_AVAILABLE_AT.search(tail) or _REF_RETRIEVED_FROM.search(tail):
+            return True
+        if _REF_ACCESSED.search(tail) and _REF_URL_OR_DOI.search(tail):
+            return True
+    return False
+
+
 _REF_PROSE_OPENERS = frozenset(
     (
         "in on at by from since during after before until between for with as although "
@@ -547,7 +557,7 @@ def _has_reference_tail(
 
 
 def _is_reference_entry(normalized: str) -> bool:
-    if _REF_ENTRY_AVAILABLE.search(normalized):
+    if _has_available_ref_entry(normalized):
         return True
     for year_pattern, unbracketed in ((_REF_YEAR_BRACKETED, False), (_REF_YEAR_UNBRACKETED, True)):
         for match in year_pattern.finditer(normalized):
@@ -871,16 +881,26 @@ def check_writer_pack(
             if not isinstance(section, Mapping):
                 continue
             heading = section.get("heading")
-            if isinstance(heading, str) and _REF_HEADING.fullmatch(heading.strip()):
-                return MarkerIssue(
-                    code="references-from-model",
-                    reason=(
-                        "Do not include a References section from the model. "
-                        "The tool builds References from sources.json. "
-                        "Remove that section and retry with source markers only."
-                    ),
-                    found=(heading.strip(),),
-                )
+            if isinstance(heading, str):
+                if _REF_HEADING.fullmatch(heading.strip()):
+                    return MarkerIssue(
+                        code="references-from-model",
+                        reason=(
+                            "Do not include a References section from the model. "
+                            "The tool builds References from sources.json. "
+                            "Remove that section and retry with source markers only."
+                        ),
+                        found=(heading.strip(),),
+                    )
+                if heading.strip():
+                    issue = check_writer_text(
+                        heading,
+                        sources,
+                        require_known_ids=require_known_ids,
+                        forbid_author_year=forbid_author_year,
+                    )
+                    if issue is not None:
+                        return issue
             body = section.get("body")
             if isinstance(body, str) and body.strip():
                 issue = check_writer_text(
@@ -891,4 +911,16 @@ def check_writer_pack(
                 )
                 if issue is not None:
                     return issue
+            paragraphs = section.get("paragraphs")
+            if isinstance(paragraphs, list):
+                for item in paragraphs:
+                    if isinstance(item, str) and item.strip():
+                        issue = check_writer_text(
+                            item,
+                            sources,
+                            require_known_ids=require_known_ids,
+                            forbid_author_year=forbid_author_year,
+                        )
+                        if issue is not None:
+                            return issue
     return None

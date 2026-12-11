@@ -15,9 +15,7 @@ from essay_writer import setup
 from essay_writer.durable import replace_text
 from essay_writer.known_paths import (
     RepoSaveRefused,
-    is_roam_root,
     refuse_repo_write,
-    repo_save_refused,
 )
 
 VALID_KEY_CHOICES: tuple[str, str, str] = ("openalex", "unpaywall", "consensus")
@@ -191,42 +189,12 @@ def _paths_differ(first: Path, second: Path) -> bool:
         return True
 
 
-def _safe_beside_mirror_dir(app_parent: Path) -> bool:
-    if app_parent.is_symlink() or (app_parent / "setup.secrets.json").is_symlink():
-        return False
-    try:
-        resolved = app_parent.expanduser().resolve()
-    except OSError:
-        return False
-    if repo_save_refused(resolved / "setup.secrets.json") or is_roam_root(resolved):
-        return False
-    try:
-        if essay_paths.CLOUD_WORKSPACE.is_dir() and resolved.is_relative_to(
-            essay_paths.CLOUD_WORKSPACE.resolve()
-        ):
-            return False
-    except OSError:
-        return False
-    try:
-        ws = essay_paths.workspace_root().resolve()
-        if resolved.is_relative_to(ws / "uploads") or resolved.is_relative_to(ws / "KB1"):
-            return False
-        ew = ws / essay_paths.SETUP_DIRNAME
-        if resolved.is_relative_to(ew) and resolved != ew:
-            rel = resolved.relative_to(ew).parts
-            if rel and essay_paths.ESSAY_ID.fullmatch(rel[0]):
-                return False
-    except OSError:
-        return False
-    return True
-
-
 def _persist_updates(
     record_path: Path,
     secret_path: Path,
     merged: dict[str, str],
-) -> None:
-    """Write setup.secrets.json (0600) and mirror/sync setup.json if present."""
+) -> bool:
+    """Write setup.secrets.json (0600) and sync an existing beside-app setup.json if safe."""
     refuse_repo_write(secret_path)
     parent_existed = secret_path.parent.exists()
     secret_path.parent.mkdir(parents=True, exist_ok=True)
@@ -240,23 +208,30 @@ def _persist_updates(
     present = _secrets_present(merged)
     record_data = _sync_record_booleans(record_path, present)
     if not isinstance(record_data, dict):
-        return
+        return False
 
     app_raw = record_data.get("app_path") or record_data.get("app")
     if not isinstance(app_raw, str) or not app_raw.strip():
-        return
+        return False
     app_parent = Path(app_raw).expanduser().parent
-    if not _safe_beside_mirror_dir(app_parent):
-        return
+    beside_record = app_parent / "setup.json"
+    if (
+        beside_record.is_symlink()
+        or not beside_record.is_file()
+        or not setup.safe_beside_mirror_dir(app_parent)
+    ):
+        return False
 
+    mirrored = False
     beside_secret = app_parent / "setup.secrets.json"
     if _paths_differ(beside_secret, secret_path):
         beside_secret.parent.mkdir(parents=True, exist_ok=True)
         setup.write_secret_text(beside_secret, secret_text)
+        mirrored = True
 
-    beside_record = app_parent / "setup.json"
     if _paths_differ(beside_record, record_path):
         _sync_record_booleans(beside_record, present)
+    return mirrored
 
 
 def set_keys_via_mac_dialog(
@@ -386,14 +361,17 @@ def set_keys_via_mac_dialog(
     merged = dict(existing_secrets)
     merged.update(updates)
     try:
-        _persist_updates(record_path, secret_path, merged)
+        mirrored = _persist_updates(record_path, secret_path, merged)
     except (OSError, RepoSaveRefused):
         return _fail_result("Could not write the local search-keys file.", existing_secrets)
 
-    return {
+    reply: dict[str, Any] = {
         "ok": True,
         "canceled": False,
         "saved": saved,
         "secret_file_written": True,
         "secrets_present": _secrets_present(merged),
     }
+    if mirrored:
+        reply["mirrored_beside_app"] = True
+    return reply

@@ -1574,14 +1574,19 @@ def test_pack_validate_refuses_ungathered_hard_author_year_without_citation_list
     assert bad_validated["ok"] is False
     assert bad_validated["refused"] == "not-in-sources"
 
-    gathered_marker = (
+    mixed_marker = (
         "The Strait handles a large share of flows [@S1]. Patel (2019) notes one corridor."
     )
-    inspected_ok = inspect_pack(seq, _pack(gathered_marker))
-    assert inspected_ok["passed"] is True, inspected_ok
-    assert not any(n["code"] == "unused-source" for n in inspected_ok["notes"]), inspected_ok[
+    inspected_mixed = inspect_pack(seq, _pack(mixed_marker))
+    assert inspected_mixed["passed"] is True, inspected_mixed
+    assert not any(n["code"] == "unused-source" for n in inspected_mixed["notes"]), inspected_mixed[
         "notes"
     ]
-    validated_ok = essay_pack_validate(seq, _pack(gathered_marker), "preview")
+    refused_mixed = essay_pack_validate(seq, _pack(mixed_marker), "preview")
+    assert refused_mixed["ok"] is False, refused_mixed
+    assert refused_mixed["refused"] == "author-year"
+
+    clean_marker = "The Strait handles a large share of flows [@S1]."
+    validated_ok = essay_pack_validate(seq, _pack(clean_marker), "preview")
     assert validated_ok["ok"] is True, validated_ok
     assert validated_ok["passed"] is True, validated_ok

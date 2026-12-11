@@ -7,8 +7,9 @@ save log.
 
 from __future__ import annotations
 
+from essay_writer.paths import work_dir
 from essay_writer.stage_llm import stage_settings, stage_title
-from essay_writer.stage_state import note_path
+from essay_writer.stage_state import load_pointer, note_path
 
 
 def render_tracking(
@@ -43,10 +44,18 @@ def note_look(essay_id: str, stage: str, *, final_only: bool = False) -> str | N
         return None
     text = path.read_text(encoding="utf-8")
     if final_only:
-        marker = "## Final look\n\n"
-        if "Status: final" not in text or marker not in text:
+        marker = "\n## Final look\n\n"
+        if marker not in text:
             return None
-        return text.rsplit(marker, 1)[1].removesuffix("\n")
+        header, body = text.split(marker, 1)
+        if "\n## " in header or "Status: final" not in header.splitlines():
+            return None
+        stage_file = work_dir(essay_id) / "tracking" / "stage.json"
+        if stage_file.is_file():
+            saved = load_pointer(essay_id).get("saved") or []
+            if stage not in saved:
+                return None
+        return body.removesuffix("\n")
     for heading in ("## Final look\n\n", "## Working look\n\n"):
         if heading in text:
             body = text.rsplit(heading, 1)[1]

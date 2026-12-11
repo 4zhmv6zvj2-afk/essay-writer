@@ -142,9 +142,13 @@ def _drop_parent_mac_record(folder: Path) -> None:
     """The parent's computer paths name that sequence's copies, not the child's."""
     from essay_writer.first_run import MAC_DELIVERABLES_NAME
 
-    path = folder / MAC_DELIVERABLES_NAME
-    if path.is_symlink() or path.is_file():
-        path.unlink()
+    for target in (
+        folder / MAC_DELIVERABLES_NAME,
+        folder / "tracking" / "stage7.json",
+        folder / "draft.json",
+    ):
+        if target.is_symlink() or target.is_file():
+            target.unlink()
 
 
 def shape_cloned_child(folder: Path, essay_id: str) -> None:

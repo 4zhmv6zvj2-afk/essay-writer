@@ -92,7 +92,11 @@ def draft_refusals(
     refusals: list[str] = []
     for section in record["sections"]:
         heading = section["heading"]
-        for number, paragraph in enumerate(section["paragraphs"], start=1):
+        entries: list[tuple[int, str]] = []
+        if isinstance(heading, str) and heading.strip():
+            entries.append((0, heading))
+        entries.extend(enumerate(section["paragraphs"], start=1))
+        for number, paragraph in entries:
             spans, broken = read_markers(paragraph)
             for marker in broken:
                 refusals.append(_line(heading, number, marker, "that marker is not readable."))
@@ -257,20 +261,53 @@ def record_from_pack(
             continue
         raw_heading = section.get("heading")
         sec_heading = raw_heading.strip() if isinstance(raw_heading, str) else ""
+        raw_body = section.get("body")
         raw_paragraphs = section.get("paragraphs")
-        if isinstance(raw_paragraphs, list):
+        if isinstance(raw_body, str) and raw_body.strip():
+            sec_paragraphs = [line.strip() for line in raw_body.splitlines() if line.strip()]
+        elif isinstance(raw_paragraphs, list):
             sec_paragraphs = [
                 item.strip() for item in raw_paragraphs if isinstance(item, str) and item.strip()
             ]
         else:
-            raw_body = section.get("body")
-            sec_paragraphs = (
-                [line.strip() for line in raw_body.splitlines() if line.strip()]
-                if isinstance(raw_body, str) and raw_body.strip()
-                else []
-            )
+            sec_paragraphs = []
         built.append({"heading": sec_heading, "paragraphs": sec_paragraphs})
     return {"title": title, "sections": built}
+
+
+_FROZEN_SAVED_FIELDS = frozenset(
+    {
+        "id",
+        "source_id",
+        "short_id",
+        "locator",
+        "author",
+        "authors",
+        "year",
+        "title",
+        "container",
+        "journal",
+        "volume",
+        "issue",
+        "pages",
+        "article_number",
+        "publisher",
+        "place",
+        "edition",
+        "doi",
+        "url",
+        "accessed",
+        "in_text",
+        "reference",
+        "field_sources",
+        "printed_pages",
+        "conflict",
+        "gap",
+        "note",
+        "usable",
+        "withheld",
+    }
+)
 
 
 def _source_matches_entry(entry: Mapping[str, Any], source: Mapping[str, Any]) -> bool:
@@ -278,14 +315,20 @@ def _source_matches_entry(entry: Mapping[str, Any], source: Mapping[str, Any]) -
 
     src_short = str(source.get("short_id") or "").strip()
     ent_short = str(entry.get("short_id") or "").strip()
-    if src_short and ent_short and src_short == ent_short:
-        return True
+    if src_short and ent_short and src_short != ent_short:
+        return False
     src_id = str(source.get("source_id") or source.get("id") or "").strip()
     ent_id = str(entry.get("source_id") or entry.get("id") or "").strip()
+    if src_id and ent_id and src_id != ent_id:
+        return False
+    src_loc = str(source.get("locator") or "").strip().replace("\\", "/").casefold()
+    ent_loc = str(entry.get("locator") or "").strip().replace("\\", "/").casefold()
+    if src_loc and ent_loc and src_loc != ent_loc:
+        return False
+    if src_short and ent_short and src_short == ent_short:
+        return True
     if src_id and ent_id and src_id == ent_id:
         return True
-    src_loc = str(source.get("locator") or "").strip()
-    ent_loc = str(entry.get("locator") or "").strip()
     if src_loc and ent_loc and src_loc == ent_loc:
         return True
     return same_source(dict(entry), dict(source))
@@ -318,8 +361,12 @@ def resolve_saved_sources(
                     continue
                 merged = dict(found)
                 for key, value in source.items():
+                    if key in _FROZEN_SAVED_FIELDS:
+                        continue
                     if value not in (None, ""):
                         merged[key] = value
+                if not merged.get("id") and found.get("source_id"):
+                    merged["id"] = found["source_id"]
                 if not merged.get("short_id") and found.get("short_id"):
                     merged["short_id"] = found["short_id"]
                 matched.append(merged)
@@ -553,9 +600,13 @@ def check_record_citations(
 
     for section in record["sections"]:
         heading = section["heading"]
+        entries: list[tuple[str, str]] = []
+        if isinstance(heading, str) and heading.strip():
+            entries.append((f"{heading} heading", heading))
         for number, paragraph in enumerate(section["paragraphs"], start=1):
+            entries.append((paragraph_label(heading, number, paragraph), paragraph))
+        for label, paragraph in entries:
             spans, broken = read_markers(paragraph)
-            label = paragraph_label(heading, number, paragraph)
             if spans or broken:
                 has_markers_in_record = True
                 if label not in cited_seen:

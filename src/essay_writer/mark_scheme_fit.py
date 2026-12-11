@@ -17,8 +17,9 @@ from essay_writer.brief_io import module_brief_text
 _TABLE_ROW = re.compile(r"^\s*\|(.+)\|\s*$")
 _PERCENT = re.compile(r"(\d{1,3})\s*%")
 _PLAIN_WEIGHT = re.compile(
-    r"^\s*(?:[-*]\s*)?(?P<name>[A-Za-z][^|%]{2,64}?)\s*(?:—|-|:)?\s*(?P<pct>\d{1,3})\s*%\s*$"
+    r"^(?:[-*]\s*)?(?P<name>[A-Za-z][^|%]{1,63}?[^\s|%])(?:\s*[—\-:]\s*|\s+)(?P<pct>\d{1,3})\s*%$"
 )
+_MAX_PLAIN_WEIGHT_LINE = 200
 # Grade-band labels. A percentage on one of these is not a section weight.
 _GRADE_BANDS = frozenset(
     {
@@ -180,7 +181,10 @@ def weighted_sections(text: str) -> list[dict[str, Any]]:
             if percent:
                 add(name, percent.group(1))
             continue
-        plain = _PLAIN_WEIGHT.match(line)
+        compact = " ".join(line.split())
+        if len(compact) > _MAX_PLAIN_WEIGHT_LINE:
+            continue
+        plain = _PLAIN_WEIGHT.match(compact)
         if plain:
             name = plain.group("name")
             if name.casefold() not in _HEADER_WORDS:

@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -298,6 +299,56 @@ def _check_path(path: Path) -> str | None:
     return None
 
 
+def safe_beside_mirror_dir(app_parent: Path) -> bool:
+    """True only when mirroring setup files into app_parent stays off shared, home, or workspace trees."""
+    if (
+        app_parent.is_symlink()
+        or (app_parent / "setup.json").is_symlink()
+        or (app_parent / "setup.secrets.json").is_symlink()
+    ):
+        return False
+    try:
+        resolved = app_parent.expanduser().resolve()
+    except OSError:
+        return False
+    if (
+        essay_known_paths.repo_save_refused(resolved / "setup.secrets.json")
+        or essay_known_paths.is_roam_root(resolved)
+        or essay_paths.refuse_internal_volume(resolved)
+    ):
+        return False
+    if resolved in {
+        Path(tempfile.gettempdir()).resolve(),
+        Path("/", "tmp").resolve(),
+        Path("/", "var", "tmp").resolve(),
+    }:
+        return False
+    try:
+        docs_root = (Path.home() / "Documents").resolve()
+        if resolved == docs_root or resolved.is_relative_to(docs_root):
+            return False
+    except OSError:
+        return False
+    try:
+        if essay_paths.CLOUD_WORKSPACE.is_dir() and resolved.is_relative_to(
+            essay_paths.CLOUD_WORKSPACE.resolve()
+        ):
+            return False
+    except OSError:
+        return False
+    if resolved.name.casefold() in {"essay-writer", "uploads", "kb1", "loose"}:
+        return False
+    try:
+        ws = essay_paths.workspace_root().resolve()
+        if resolved.is_relative_to(ws) and resolved != ws:
+            rel = resolved.relative_to(ws).parts
+            if rel and rel[0].casefold() in {"essay-writer", "uploads", "kb1", "loose"}:
+                return False
+    except OSError:
+        return False
+    return True
+
+
 def _door_dirs(app: Path, kb1: Path) -> list[Path]:
     return [app, app / "Essay-writer", app / "uploads", app / "loose", kb1]
 
@@ -542,6 +593,15 @@ def essay_setup(
         "remind": preview["remind"],
         "paid": paid if paid else consensus_paid_flag(),
     }
+    beside = app.parent / "setup.json"
+    will_mirror = False
+    if not essay_paths.CLOUD_WORKSPACE.is_dir() and safe_beside_mirror_dir(app.parent):
+        try:
+            will_mirror = beside.resolve() != record_path.resolve()
+        except OSError:
+            will_mirror = False
+    if will_mirror:
+        body["beside_setup"] = str(beside)
     if step == PREVIEW:
         body["digest"] = save_draft("setup", TOOL, payload, fingerprint)
         if preview["enabled"]:
@@ -549,6 +609,8 @@ def essay_setup(
         else:
             consensus_line = " Consensus stays off for essay_search."
         extra = ""
+        if will_mirror and (key or email or oa):
+            extra += " Optional keys are also mirrored beside that folder."
         if key and paid is None:
             extra += (
                 " Say whether the Consensus plan is Free or Pro before the key is saved."
@@ -663,18 +725,12 @@ def essay_setup(
                 next="Check file access, then try setup again.",
             )
 
-    beside = app.parent / "setup.json"
-    if not essay_paths.CLOUD_WORKSPACE.is_dir():
-        try:
-            same = beside.resolve() == record_path.resolve()
-        except OSError:
-            same = False
-        if not same:
-            beside.parent.mkdir(parents=True, exist_ok=True)
-            replace_text(beside, record_path.read_text(encoding="utf-8"))
-            secret_src = secrets_path(record_path)
-            if secret_src.is_file():
-                write_secret_text(secrets_path(beside), secret_src.read_text(encoding="utf-8"))
+    if will_mirror:
+        beside.parent.mkdir(parents=True, exist_ok=True)
+        replace_text(beside, record_path.read_text(encoding="utf-8"))
+        secret_src = secrets_path(record_path)
+        if secret_src.is_file():
+            write_secret_text(secrets_path(beside), secret_src.read_text(encoding="utf-8"))
 
     body["app"] = str(app.resolve())
     body["kb1"] = str(kb1.resolve())

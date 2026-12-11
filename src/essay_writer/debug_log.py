@@ -84,7 +84,7 @@ _SLACK_TOKEN = re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}\b")
 _REDACT_FIELDS = (
     "CONSENSUS_API_KEY|ESSAY_WRITER_UNPAYWALL_EMAIL|OPENALEX_API_KEY|"
     "consensus_api_key|openalex_api_key|unpaywall_email|"
-    "access_token|refresh_token|api_key|apikey|"
+    "access_token|refresh_token|api_key|apikey|x-api-key|"
     + "pass"
     + "word|"
     + "se"
@@ -100,12 +100,25 @@ _SECRET_KV = re.compile(rf"(?im)^(\s*(?:export\s+)?(?:{_REDACT_FIELDS})\s*[:=]\s
 # An Authorization header keeps the Bearer/Basic/Token label. An assignment does not keep the value.
 _AUTH_EQUALS = re.compile(r"(?im)^(\s*(?:export\s+)?authorization\s*=\s*).+$")
 _SECRET_JSON = re.compile(rf'(?i)("(?:{_REDACT_FIELDS}|authorization)"\s*:\s*")(?:\\.|[^"\\])*(")')
+_SECRET_ESCAPED_JSON = re.compile(
+    rf'(?i)(\\"(?:{_REDACT_FIELDS}|authorization)\\"\s*:\s*\\")(?:\\\\.|\\[^"]|[^"\\])*(\\")'
+)
+_SECRET_SINGLE_JSON = re.compile(
+    rf"(?i)('(?:{_REDACT_FIELDS}|authorization)'\s*:\s*')(?:\\.|[^'\\])*(')"
+)
 _AUTH_HEADER = re.compile(r"(?i)\b(authorization\s*:\s*(?:bearer|basic|token)\s+)\S+")
 _AUTH_COLON = re.compile(
-    r"(?i)\b(authorization\s*:\s*)(?!(?:bearer|basic|token)\s)([^\s,;\"'&}\]]+)"
+    r"(?i)\b(authorization\s*:\s*)(?!(?:bearer|basic|token)\s)"
+    r"(?:[A-Za-z0-9._-]+\s+)?([^\s,;\"'&}\]]+)"
+)
+_SECRET_KV_QUOTED = re.compile(
+    rf"(?i)(?<![A-Za-z0-9_.\"-])((?:{_REDACT_FIELDS}|authorization)\s*[:=]\s*)"
+    rf"""(?:\\"(?:\\\\.|\\[^"]|[^"\\])*\\"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"""
 )
 _SECRET_KV_INLINE = re.compile(
-    rf"(?i)(?<![A-Za-z0-9_.\"-])((?:{_REDACT_FIELDS})\s*[:=]\s*|authorization\s*=\s*)"
+    rf"(?i)(?<![A-Za-z0-9_.\"-])"
+    rf"(authorization\s*=\s*(?:(?:bearer|basic|token|apikey)\s+)?|"
+    rf"(?:{_REDACT_FIELDS})\s*[:=]\s*)"
     rf"(?!{re.escape(REDACTED)})([^\s,;\"'&}}\]]+)"
 )
 _X_API_KEY = re.compile(r"(?i)(x-api-key\s*[:=]\s*)\S+")
@@ -448,8 +461,15 @@ def redact_text(text: str) -> str:
     cleaned = _SECRET_KV.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _AUTH_EQUALS.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _SECRET_JSON.sub(lambda match: match.group(1) + REDACTED + match.group(2), cleaned)
+    cleaned = _SECRET_ESCAPED_JSON.sub(
+        lambda match: match.group(1) + REDACTED + match.group(2), cleaned
+    )
+    cleaned = _SECRET_SINGLE_JSON.sub(
+        lambda match: match.group(1) + REDACTED + match.group(2), cleaned
+    )
     cleaned = _AUTH_HEADER.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _AUTH_COLON.sub(lambda match: match.group(1) + REDACTED, cleaned)
+    cleaned = _SECRET_KV_QUOTED.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _SECRET_KV_INLINE.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _X_API_KEY.sub(lambda match: match.group(1) + REDACTED, cleaned)
     cleaned = _QUERY_KEY.sub(lambda match: match.group(1) + REDACTED, cleaned)
@@ -986,10 +1006,10 @@ _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
 def _short_cli_line(text: str, limit: int = 160) -> str:
-    """One short CLI outcome line. The tail is kept when the text is long."""
+    """One short CLI outcome line. Redacted before slicing the tail."""
     cleaned = _ANSI.sub("", text)
     cleaned = "".join(ch if ch.isprintable() else " " for ch in cleaned)
-    cleaned = " ".join(cleaned.split())
+    cleaned = redact_text(" ".join(cleaned.split()))
     if len(cleaned) <= limit:
         return cleaned
     return cleaned[-limit:]
@@ -1018,7 +1038,7 @@ def note_mid_office(
     if exit_code is not None and not isinstance(exit_code, bool):
         payload["mid_exit_code"] = int(exit_code)
     if isinstance(stderr_line, str) and stderr_line.strip():
-        short = _short_cli_line(stderr_line)
+        short = _short_cli_line(redact_text(stderr_line))
         if short:
             payload["mid_stderr"] = short
     note_call(

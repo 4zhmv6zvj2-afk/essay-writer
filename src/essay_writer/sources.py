@@ -521,20 +521,26 @@ def same_source(
     other = _mapping(right)
     one_view = as_record(one)
     other_view = as_record(other)
-    if one_view.source_id and one_view.source_id == other_view.source_id:
-        return True
-    left_ids = _id_set(one)
-    right_ids = _id_set(other)
-    if left_ids and right_ids and left_ids & right_ids:
-        return True
-    left_locator = text(one.get("locator"))
-    right_locator = text(other.get("locator"))
-    if left_locator and right_locator and left_locator == right_locator:
-        return True
     left_doi = canonical_doi(one.get("doi"))
     right_doi = canonical_doi(other.get("doi"))
     if left_doi and right_doi:
         return left_doi == right_doi
+    left_locator = text(one.get("locator")).replace("\\", "/")
+    right_locator = text(other.get("locator")).replace("\\", "/")
+    locators_disagree = bool(
+        left_locator and right_locator and left_locator.casefold() != right_locator.casefold()
+    )
+    if not locators_disagree:
+        if one_view.source_id and one_view.source_id == other_view.source_id:
+            return True
+        left_ids = _id_set(one)
+        right_ids = _id_set(other)
+        if left_ids and right_ids and left_ids & right_ids:
+            return True
+    if left_locator and right_locator and left_locator.casefold() == right_locator.casefold():
+        return True
+    if locators_disagree:
+        return False
     title, year, author = _tya(one)
     if title and year and author and (title, year, author) == _tya(other):
         return True
