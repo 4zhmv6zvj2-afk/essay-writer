@@ -20,7 +20,7 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.confirm import latest_draft, load_draft, save_draft
+from essay_writer.confirm import consume_draft, latest_draft, load_draft, save_draft
 from essay_writer.diary import genre_from_brief_text
 from essay_writer.paths import work_dir
 from essay_writer.research import SUMMARY, essay_research_summary
@@ -406,3 +406,54 @@ def test_same_file_clock_keeps_the_later_draft(workspace, monkeypatch):
     assert latest["shown"] == second_card
     assert latest["digest"] != first
     assert card_digest_for(seq, DIG_TOOL) == latest["previewFingerprint"]
+
+
+def test_consumed_draft_is_skipped_by_latest_draft_and_cannot_shadow_newer(workspace, monkeypatch):
+    """Consuming an older draft advances its mtime but never returns or shadows a waiting draft."""
+    seq = open_sequence("NOTEBOOK")
+    monkeypatch.setattr("essay_writer.confirm.now", lambda: "2026-11-11T16:42:55+00:00")
+    first_payload = {"essay_id": seq, "query": "first lock"}
+    second_payload = {"essay_id": seq, "query": "harbour lock"}
+    first = save_draft(
+        seq,
+        DIG_TOOL,
+        first_payload,
+        {"query": "first lock"},
+        shown={"title": "first"},
+    )
+    second = save_draft(
+        seq,
+        DIG_TOOL,
+        second_payload,
+        {"query": "harbour lock"},
+        shown={"title": "harbour"},
+    )
+    folder = work_dir(seq) / ".drafts" / DIG_TOOL
+    first_path = folder / f"{first}.json"
+    second_path = folder / f"{second}.json"
+    stamp = 1700000000
+    os.utime(first_path, (stamp, stamp))
+    os.utime(second_path, (stamp, stamp))
+
+    consume_draft(seq, DIG_TOOL, first_payload)
+    assert first_path.stat().st_mtime > second_path.stat().st_mtime
+
+    latest = latest_draft(seq, DIG_TOOL)
+    assert latest is not None
+    assert latest["digest"] == second
+    assert latest["payload"]["query"] == "harbour lock"
+    assert latest.get("consumed") is not True
+    assert latest["digest"] != first
+
+    included_first = latest_draft(seq, DIG_TOOL, include_consumed=True)
+    assert included_first is not None
+    assert included_first["digest"] == first
+    assert included_first.get("consumed") is True
+
+    consume_draft(seq, DIG_TOOL, second_payload)
+    assert latest_draft(seq, DIG_TOOL) is None
+
+    included = latest_draft(seq, DIG_TOOL, include_consumed=True)
+    assert included is not None
+    assert included.get("consumed") is True
+    assert included["digest"] in {first, second}

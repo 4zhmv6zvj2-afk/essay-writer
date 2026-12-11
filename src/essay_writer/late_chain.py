@@ -865,7 +865,7 @@ def _host_accepted_length(essay_id: str) -> bool:
     from essay_writer.pack_backup import _durable_pack
     from essay_writer.validate import TOOL as VALIDATE_TOOL
 
-    record = latest_draft(essay_id, VALIDATE_TOOL)
+    record = latest_draft(essay_id, VALIDATE_TOOL, include_consumed=True)
     if isinstance(record, dict):
         payload = record.get("payload")
         pack = payload.get("pack") if isinstance(payload, dict) else None
