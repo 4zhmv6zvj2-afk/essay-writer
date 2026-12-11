@@ -769,6 +769,7 @@ def _build_word_render_body(
     validation: object,
     planned: str,
     hard: list[dict[str, Any]],
+    cover: list[str],
 ) -> dict[str, Any]:
     """Assemble the baseline Word render reply before gate evaluation and write."""
     body: dict[str, Any] = {
@@ -783,11 +784,7 @@ def _build_word_render_body(
         "passed": report["passed"],
         "blockers": report["blockers"],
         "notes": report["notes"],
-        "cover": (
-            report["cover"]
-            if isinstance(report.get("cover"), list)
-            else cover_lines(essay_id, pack, report)
-        ),
+        "cover": cover,
         "headings": [section["heading"] for section in report["sections"]],
         "references": report["references"],
         "figures": report["figures"],
@@ -1045,6 +1042,11 @@ def essay_pack_render_word(
         "validation": _validation_stamp(validation),
     }
     planned = _planned(essay_id)
+    cover = (
+        report["cover"]
+        if isinstance(report.get("cover"), list)
+        else cover_lines(essay_id, pack, report)
+    )
     body = _build_word_render_body(
         essay_id,
         pack,
@@ -1055,6 +1057,7 @@ def essay_pack_render_word(
         validation,
         planned,
         hard,
+        cover,
     )
     if hard:
         body["refused"] = hard[0]["code"]
