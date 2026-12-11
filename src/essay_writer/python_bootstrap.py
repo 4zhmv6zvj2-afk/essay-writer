@@ -1,8 +1,8 @@
 """Adapter to the shared python-mcp-bootstrap core.
 
 The core lives in ``essay_writer._vendor`` and is vendored byte-for-byte from
-the public python-mcp-bootstrap repository at release v0.3.0 (tag ``v0.3.0``,
-commit ``975cc26``). ``VENDOR.json`` records the source, the release, and the
+the public python-mcp-bootstrap repository at release v0.3.1 (tag ``v0.3.1``,
+commit ``b8bb743``). ``VENDOR.json`` records the source, the release, and the
 file SHA-256; the copy is unpatched. Keep this module importable before the
 rest of the package is installed: it uses only the vendored, stdlib-only core.
 """
@@ -15,7 +15,7 @@ from typing import Any
 
 from essay_writer._vendor import python_mcp_bootstrap as _core
 
-# The package floor is 3.12, matching the vendored v0.3.0 core floor. Keep the
+# The package floor is 3.12, matching the vendored v0.3.1 core floor. Keep the
 # floor explicit here so a future bootstrap vendoring cannot silently move this
 # package's supported minimum.
 REQUIRED = (3, 12, 0)
