@@ -25,7 +25,7 @@ From the unpacked folder run:
 
 python first_run.py
 
-It uses a Python 3.12+ already on this computer, or a good .venv from an earlier run, with no card. If neither is there, it prints `python_too_old` and installs nothing. Then ask, before any download: "Set up needs a private Python 3.15.2 on this computer (one-time download). Nothing already installed is changed. Continue?" On yes, run:
+It uses a Python 3.12+ already on this computer, or a good .venv from an earlier run, with no card. If neither is there, it prints `python_too_old` and installs nothing. Then ask, before any download: "Set up needs a private Python 3.15 on this computer (one-time download). Nothing already installed is changed. Continue?" On yes, run:
 
 python first_run.py --install-python
 

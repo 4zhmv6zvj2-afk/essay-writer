@@ -152,9 +152,9 @@ They are not product modules. `specialists/` is a package of helpers, already na
 
 ## Vendored bootstrap
 
-The bootstrap core is vendored verbatim from `python-mcp-bootstrap` (`VENDOR.json` pins `v0.2.0`, commit `fd8e0b9`, and its SHA-256). If `.venv` or the MCP dependency is missing later, rerunning `python first_run.py` re-enters the same bootstrap; downloading Python still requires `--install-python` and leaves system Python untouched.
+The bootstrap core is vendored verbatim from `python-mcp-bootstrap` (`VENDOR.json` pins `v0.3.0`, commit `975cc26`, and its SHA-256). If `.venv` or the MCP dependency is missing later, rerunning `python first_run.py` re-enters the same bootstrap; downloading Python still requires `--install-python` and leaves system Python untouched.
 
-Upstream `v0.2.0` installs hash-pinned `requirements-runtime.txt` (`--require-hashes`) before installing the project with `--no-deps`. This package enforces Python 3.12+ via `python_bootstrap.py` (`REQUIRED = (3, 12, 0)`).
+Upstream `v0.3.0` creates an unseeded project `.venv` (Python `3.15` line), installs hash-pinned `requirements-build.txt` and `requirements-runtime.txt` (`--require-hashes`) before installing the project with `--no-deps --no-build-isolation`. This package enforces Python 3.12+ via `python_bootstrap.py` (`REQUIRED = (3, 12, 0)`).
 
 ## Stage flow
 

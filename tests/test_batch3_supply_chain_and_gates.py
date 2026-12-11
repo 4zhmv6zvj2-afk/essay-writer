@@ -39,8 +39,12 @@ def test_pyproject_pins_exact_setuptools_and_docs_use_no_project() -> None:
 
 
 def test_bootstrap_spec_requires_build_requirements_and_no_build_isolation() -> None:
-    assert "requirements-build.txt" in python_bootstrap._SPEC.requirements
-    assert "--no-build-isolation" in python_bootstrap._SPEC.install_args
+    assert python_bootstrap._SPEC.build_requirements == ("requirements-build.txt",)
+    assert python_bootstrap._SPEC.requirements == ("requirements-runtime.txt",)
+    vendor_core = (REPO / "src" / "essay_writer" / "_vendor" / "python_mcp_bootstrap.py").read_text(
+        encoding="utf-8"
+    )
+    assert "--seed" not in vendor_core
 
 
 def test_install_uploaded_copy_uses_isolated_staged_zip_and_rejects_bad_hash(

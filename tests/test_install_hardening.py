@@ -706,7 +706,8 @@ def test_python_bootstrap_refuses_a_missing_requirements_file(tmp_path):
     report = boot.provision(tmp_path, run=lambda *a, **k: {"returncode": 0})
     assert report["ok"] is False
     assert report["reason"] == "requirements_missing"
-    assert boot._SPEC.requirements == (boot.BUILD_REQUIREMENTS_FILE, boot.REQUIREMENTS_FILE)
+    assert boot._SPEC.build_requirements == (boot.BUILD_REQUIREMENTS_FILE,)
+    assert boot._SPEC.requirements == (boot.REQUIREMENTS_FILE,)
 
 
 def test_grok_installer_public_names_and_no_old_aliases():
