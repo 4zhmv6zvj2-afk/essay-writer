@@ -141,12 +141,12 @@ def test_package_floor_is_3_12() -> None:
     assert core.REQUIRED == boot.REQUIRED
 
 
-def test_vendored_core_is_the_released_0_3_0() -> None:
+def test_vendored_core_is_the_released_0_3_1() -> None:
     manifest = json.loads((VENDOR / "VENDOR.json").read_text(encoding="utf-8"))
     digest = hashlib.sha256((VENDOR / "python_mcp_bootstrap.py").read_bytes()).hexdigest()
     assert manifest["name"] == "python-mcp-bootstrap"
-    assert manifest["version"] == "0.3.0"
-    assert manifest["tag"] == "v0.3.0"
-    assert manifest["commit"].startswith("975cc26")
+    assert manifest["version"] == "0.3.1"
+    assert manifest["tag"] == "v0.3.1"
+    assert manifest["commit"].startswith("b8bb743")
     assert manifest["sha256"] == digest
     assert "local_patch" not in manifest

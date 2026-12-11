@@ -21,8 +21,10 @@ def _restore_interpreter_env():
     """Keep bootstrap's interpreter choice from leaking into other tests."""
 
     os.environ.pop("ESSAY_WRITER_INTERPRETER", None)
+    os.environ.pop("_MCP_BOOTSTRAP_HANDED_OFF", None)
     yield
     os.environ.pop("ESSAY_WRITER_INTERPRETER", None)
+    os.environ.pop("_MCP_BOOTSTRAP_HANDED_OFF", None)
 
 
 def _exec_calls(record):
@@ -252,9 +254,9 @@ def test_vendored_core_matches_its_manifest() -> None:
     manifest = json.loads((vendor / "VENDOR.json").read_text(encoding="utf-8"))
     digest = hashlib.sha256((vendor / "python_mcp_bootstrap.py").read_bytes()).hexdigest()
     assert manifest["name"] == "python-mcp-bootstrap"
-    assert manifest["version"] == "0.3.0"
-    assert manifest["tag"] == "v0.3.0"
-    assert manifest["commit"].startswith("975cc26")
+    assert manifest["version"] == "0.3.1"
+    assert manifest["tag"] == "v0.3.1"
+    assert manifest["commit"].startswith("b8bb743")
     assert manifest["sha256"] == digest
     assert "local_patch" not in manifest
 
@@ -380,3 +382,64 @@ def test_provision_refuses_a_missing_requirements_file(tmp_path):
     assert report["reason"] == "requirements_missing"
     assert boot._SPEC.build_requirements == (boot.BUILD_REQUIREMENTS_FILE,)
     assert boot._SPEC.requirements == (boot.REQUIREMENTS_FILE,)
+
+
+def test_handoff_preserves_double_dash_boundary_across_reexec(tmp_path, monkeypatch):
+    """Forwarded args after -- are not re-parsed as bootstrap flags after _exec."""
+    python = boot.venv_python(tmp_path)
+    python.parent.mkdir(parents=True)
+    python.write_text("#!/bin/sh\n", encoding="utf-8")
+    calls = []
+    code = boot.bootstrap(
+        ["--", "--python", "/evil/python"],
+        tmp_path,
+        exec_fn=_exec_calls(calls),
+        run=_ok_runner([]),
+        current=(3, 11, 13),
+        probe=lambda _exe: (3, 15, 2),
+    )
+    assert code == 0
+    assert len(calls) == 1
+    _path, argv, env = calls[0]
+    assert env["_MCP_BOOTSTRAP_HANDED_OFF"] == "ESSAY_WRITER_INTERPRETER"
+    assert argv[2:] == ["--python", "/evil/python"]
+
+    monkeypatch.setenv("ESSAY_WRITER_INTERPRETER", str(python))
+    monkeypatch.setenv("_MCP_BOOTSTRAP_HANDED_OFF", "ESSAY_WRITER_INTERPRETER")
+    seen = []
+
+    def _main(args):
+        seen.append(args)
+        return 0
+
+    reentry_code = boot.bootstrap(
+        ["--python", "/evil/python"],
+        tmp_path,
+        current=(3, 15, 2),
+        main_fn=_main,
+    )
+    assert reentry_code == 0
+    assert "_MCP_BOOTSTRAP_HANDED_OFF" not in os.environ
+    assert seen == [["--python", "/evil/python"]]
+
+
+def test_v031_credential_redaction_masks_headers_tokens_and_split_flags():
+    """The v0.3.1 core redacts cookies, JSON auth headers, CamelCase keys, and split flags."""
+    from essay_writer._vendor import python_mcp_bootstrap as core
+
+    redacted_cookie = core._redact("Cookie: session=secret")
+    assert "secret" not in redacted_cookie
+    assert redacted_cookie == "Cookie: ***"
+
+    redacted_json = core._redact('{"Authorization": "Bearer topsecret12345"}')
+    assert "topsecret12345" not in redacted_json
+
+    redacted_camel = core._redact("accessToken=secretval")
+    assert "secretval" not in redacted_camel
+    assert redacted_camel == "accessToken=***"
+
+    assert core._redact_command(["tool", "--api-key", "secret123"]) == [
+        "tool",
+        "--api-key",
+        "***",
+    ]
