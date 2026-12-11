@@ -37,7 +37,7 @@ from essay_writer.confirm import (
 )
 from essay_writer.durable import replace_text
 from essay_writer.fingerprint import digest, file_sha256
-from essay_writer.known_paths import guard_write_door
+from essay_writer.known_paths import guard_write_door, repo_save_refused
 from essay_writer.paths import (
     ESSAY_ID,
     essay_dir,
@@ -578,6 +578,13 @@ def _local_pin(raw: str) -> dict[str, Any]:
     if "\x00" in raw:
         return refuse("delete", "That path is not a file name. Nothing was removed.")
     expanded = Path(raw).expanduser()
+    if ".." in expanded.parts:
+        return refuse(
+            "delete",
+            "That path escapes its folder. Nothing was removed.",
+            path=raw,
+            next="Name a Word file or zip on your computer.",
+        )
     if not expanded.is_absolute():
         return refuse(
             "delete",
@@ -597,6 +604,13 @@ def _local_pin(raw: str) -> dict[str, Any]:
             "delete",
             "That path is a link. Name the Word file or zip itself. Nothing was removed.",
             path=str(expanded),
+        )
+    if repo_save_refused(expanded):
+        return refuse(
+            "delete",
+            "The code checkout is not a student save. Nothing was removed.",
+            path=str(expanded),
+            next="Name a copy on this computer, outside the code checkout.",
         )
     if len(expanded.parts) < 3:
         return refuse(

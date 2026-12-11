@@ -17,7 +17,7 @@ from essay_writer import host_env
 from essay_writer import paths as essay_paths
 from essay_writer.durable import replace_bytes, replace_text
 from essay_writer.host_env import RESIDUALS, internal_volume, under
-from essay_writer.known_paths import RepoSaveRefused, refuse_repo_write
+from essay_writer.known_paths import RepoSaveRefused, refuse_repo_write, repo_save_refused
 from essay_writer.paths import SETUP_DIRNAME, kb1_root, work_dir, workspace_root
 from essay_writer.prompt_loader import text
 from essay_writer.student_voice import say
@@ -508,6 +508,30 @@ def remember_mac_deliverable(source: Path, target: Path) -> None:
         return
 
 
+def _safe_mac_candidate(raw: str) -> str | None:
+    text = raw.strip()
+    if not text or "\x00" in text:
+        return None
+    expanded = Path(text).expanduser()
+    if ".." in expanded.parts or not expanded.is_absolute():
+        return None
+    if expanded.suffix.lower() not in DELIVERABLE_SUFFIXES:
+        return None
+    if internal_volume(expanded) or repo_save_refused(expanded):
+        return None
+    for candidate in (expanded, *expanded.parents):
+        if candidate.is_symlink():
+            return None
+    try:
+        resolved = expanded.resolve()
+        for root in (workspace_root(), kb1_root()):
+            if resolved == root.resolve() or resolved.is_relative_to(root.resolve()):
+                return None
+    except OSError:
+        return None
+    return text
+
+
 def sequence_mac_candidates(essay_id: str) -> list[str]:
     """Saved copy_to_mac paths, then exact default names in the Mac handoff folder.
 
@@ -533,7 +557,9 @@ def sequence_mac_candidates(essay_id: str) -> list[str]:
         if isinstance(paths, list):
             for item in paths:
                 if isinstance(item, str):
-                    add(item)
+                    safe = _safe_mac_candidate(item)
+                    if safe is not None:
+                        add(safe)
     folder = sequence_mac_deliverables_dir(essay_id)
     if folder is not None:
         try:

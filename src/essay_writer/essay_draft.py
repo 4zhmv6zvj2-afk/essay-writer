@@ -549,6 +549,8 @@ def _review_body(essay_id: str, source: dict[str, Any], supplied: str | None) ->
 
 def open_critical_markdown(path: Path, essay_id: str | None = None) -> str:
     """Read the critical review markdown from disk. The note is not kept from memory alone."""
+    if path.is_symlink():
+        return ""
     if essay_id:
         from essay_writer.known_paths import research_file
 
@@ -612,6 +614,24 @@ def ship_4b(
         }
     folder = _output(essay_id) / "reviews"
     folder.mkdir(parents=True, exist_ok=True)
+    reviews_root = folder.resolve()
+
+    def _in_reviews(candidate: Path | None, *, suffix: str) -> Path | None:
+        if candidate is None or candidate.is_symlink():
+            return None
+        if candidate.suffix.casefold() != suffix:
+            return None
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            return None
+        if not resolved.is_relative_to(reviews_root):
+            return None
+        rel = resolved.relative_to(reviews_root).parts
+        if not rel or any(part.startswith(".") for part in rel):
+            return None
+        return resolved
+
     planned: list[dict[str, Any]] = []
     notes: dict[str, str] = {}
     claimed: list[dict[str, Any]] = []
@@ -622,7 +642,9 @@ def ship_4b(
             continue
         paper_id = str(source["id"])
         previous = matching_entry(essay_id, source) or entry_among(claimed, source)
-        reuse = note_file(previous) if previous is not None else None
+        reuse = _in_reviews(
+            note_file(previous, essay_id) if previous is not None else None, suffix=".md"
+        )
         if previous is not None and reuse is not None:
             prose = _supplied_prose(supplied, source)
             opened = ""
@@ -679,8 +701,8 @@ def ship_4b(
         if docx_name in written_docx:
             continue
         md_path = item["md"]
-        docx_path = md_path.with_name(docx_name)
-        if research_file(essay_id, str(docx_path), save=True) is None:
+        docx_path = _in_reviews(md_path.with_name(docx_name), suffix=".docx")
+        if docx_path is None or research_file(essay_id, str(docx_path), save=True) is None:
             continue
         prose = opened.rstrip() + "\n\n" + list_text + "\n"
         write_critical_review_docx(docx_path, prose)

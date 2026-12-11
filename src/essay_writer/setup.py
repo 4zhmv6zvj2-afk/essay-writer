@@ -155,14 +155,19 @@ def write_secret_text(path: Path, text: str) -> None:
     The bytes are fsynced before the handle closes. The caller owns mkdir and
     maps OSError onto its existing failure message.
     """
+    essay_known_paths.refuse_repo_write(path)
+    if path.is_symlink():
+        raise OSError("refusing symlink secret path")
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
     if hasattr(os, "O_CLOEXEC"):
         flags |= os.O_CLOEXEC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
     fd = os.open(path, flags, 0o600)
     try:
         try:
             os.fchmod(fd, 0o600)
-        except (AttributeError, OSError):
+        except AttributeError:
             pass
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(text)
@@ -270,6 +275,21 @@ def _check_path(path: Path) -> str | None:
         return (
             "That path is not absolute. Name a full path, or omit both paths on the cloud computer."
         )
+    if essay_known_paths.is_roam_root(path):
+        return "Name a dedicated folder, not home, whole Documents, or whole Volumes."
+    try:
+        resolved = path.resolve()
+        ws = essay_paths.workspace_root().resolve()
+        uploads_tree = (ws / "uploads").resolve()
+        if resolved == uploads_tree or uploads_tree in resolved.parents:
+            return "Choose a save folder outside uploads."
+        ew_tree = (ws / essay_paths.SETUP_DIRNAME).resolve()
+        if ew_tree in resolved.parents:
+            rel = resolved.relative_to(ew_tree).parts
+            if rel and essay_paths.ESSAY_ID.fullmatch(rel[0]):
+                return "Choose a save folder outside an essay module folder."
+    except OSError:
+        pass
     if path.exists() and not path.is_dir():
         return "That path is a file, so the folder was not created."
     if path.name.casefold() == "open":

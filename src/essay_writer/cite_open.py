@@ -23,8 +23,15 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.durable import replace_bytes, replace_text
-from essay_writer.known_paths import research_file
-from essay_writer.paths import workspace_root
+from essay_writer.known_paths import RepoSaveRefused, refuse_repo_write, research_file
+from essay_writer.paths import (
+    ESSAY_ID,
+    SEQUENCE_ID,
+    module_code,
+    uploads_dir,
+    work_dir,
+    workspace_root,
+)
 
 PART_LIMIT = 20_000_000
 GAPS_NAME = "pdf-read-gaps.json"
@@ -146,8 +153,9 @@ def record_read_gaps(folder: Path, gaps: list[dict[str, Any]]) -> Path | None:
     """Append missing parts. The later citation pass reads this file."""
     if not gaps:
         return None
-    folder.mkdir(parents=True, exist_ok=True)
     path = folder / GAPS_NAME
+    refuse_repo_write(path)
+    folder.mkdir(parents=True, exist_ok=True)
     payload = {
         "bytes_leave_machine": False,
         "gaps": _load_gaps(path) + gaps,
@@ -601,8 +609,30 @@ def _gap_key(gap: dict[str, Any]) -> tuple[object, ...]:
     return (gap.get("source"), gap.get("part"), gap.get("reason"))
 
 
+def _can_record_gaps(folder: Path, essay_id: str | None) -> bool:
+    if folder.is_symlink():
+        return False
+    if not essay_id:
+        return True
+    try:
+        resolved = folder.resolve()
+    except OSError:
+        return False
+    for allowed_root in (uploads_dir(essay_id), work_dir(essay_id)):
+        try:
+            if resolved.is_relative_to(allowed_root.resolve()):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def _record_blank_pages(
-    path: Path, page_texts: list[str], existing: list[dict[str, Any]]
+    path: Path,
+    page_texts: list[str],
+    existing: list[dict[str, Any]],
+    *,
+    essay_id: str | None = None,
 ) -> list[dict[str, Any]]:
     known = {_gap_key(gap) for gap in existing}
     fresh: list[dict[str, Any]] = []
@@ -619,10 +649,10 @@ def _record_blank_pages(
         if _gap_key(gap) in known:
             continue
         fresh.append(gap)
-    if fresh:
+    if fresh and _can_record_gaps(path.parent, essay_id):
         try:
             record_read_gaps(path.parent, fresh)
-        except OSError:
+        except (OSError, RepoSaveRefused):
             from essay_writer.incident import note
 
             note(
@@ -638,9 +668,9 @@ def _record_blank_pages(
 def open_for_citation(path: Path, essay_id: str | None = None) -> OpenedPaper:
     """Read one PDF for citation. Size is not a reason to refuse the file."""
     target = Path(path)
+    if target.is_symlink():
+        return OpenedPaper("", (), None, None, True)
     if essay_id:
-        from essay_writer.known_paths import research_file
-
         allowed = research_file(essay_id, str(target))
         if allowed is None:
             return OpenedPaper("", (), None, None, True)
@@ -657,23 +687,24 @@ def open_for_citation(path: Path, essay_id: str | None = None) -> OpenedPaper:
             "bytes_on_machine": False,
             "quoted": False,
         }
-        try:
-            record_read_gaps(target.parent, [gap])
-        except OSError:
-            from essay_writer.incident import note
+        if _can_record_gaps(target.parent, essay_id):
+            try:
+                record_read_gaps(target.parent, [gap])
+            except (OSError, RepoSaveRefused):
+                from essay_writer.incident import note
 
-            note(
-                "pdf-gap-unwritten",
-                severity="warn",
-                disposition="fallback",
-                tool="cite",
-                step="read",
-            )
+                note(
+                    "pdf-gap-unwritten",
+                    severity="warn",
+                    disposition="fallback",
+                    tool="cite",
+                    step="read",
+                )
         return OpenedPaper("", (), None, None, True)
     page_texts = _page_texts(_mask_gaps(data, source_gaps))
     text = "\n".join(page for page in page_texts if page.strip())
     number = article_number_in(text)
-    blank = _record_blank_pages(target, page_texts, source_gaps)
+    blank = _record_blank_pages(target, page_texts, source_gaps, essay_id=essay_id)
     unquoted = bool(blank or source_gaps)
     first_page = page_texts[0] if page_texts else ""
     return OpenedPaper(
@@ -686,19 +717,32 @@ def open_for_citation(path: Path, essay_id: str | None = None) -> OpenedPaper:
     )
 
 
+def _valid_essay_ref(value: str | None) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if ESSAY_ID.fullmatch(text) or SEQUENCE_ID.fullmatch(text):
+        return text
+    return None
+
+
 def _essay_from_source(source: dict[str, Any]) -> str | None:
     locator = source.get("locator")
     if not isinstance(locator, str):
         return None
-    parts = locator.strip().replace("\\", "/").split("/")
+    parts = [
+        part for part in locator.strip().replace("\\", "/").split("/") if part not in ("", ".")
+    ]
     if len(parts) >= 2 and parts[0] in {"uploads", "Essay-writer", "KB1"}:
-        return parts[1]
+        if ESSAY_ID.fullmatch(module_code(parts[1])) and ".." not in parts:
+            return parts[1]
     return None
 
 
 def pdf_from_source(source: dict[str, Any], essay_id: str | None = None) -> Path | None:
-
-    essay = essay_id or _essay_from_source(source)
+    essay = _valid_essay_ref(essay_id) if essay_id is not None else _essay_from_source(source)
+    if not essay:
+        return None
     for key in ("locator", "path"):
         raw = source.get(key)
         if not isinstance(raw, str) or not raw.lower().endswith(".pdf"):
@@ -706,13 +750,12 @@ def pdf_from_source(source: dict[str, Any], essay_id: str | None = None) -> Path
         candidate = Path(raw)
         if not candidate.is_file():
             candidate = workspace_root() / raw.strip().replace("\\", "/")
-        if essay:
-            allowed = research_file(essay, str(candidate))
-            if allowed is None or not allowed.is_file():
-                continue
-            return allowed
-        if candidate.is_file():
-            return candidate
+        if candidate.is_symlink():
+            continue
+        allowed = research_file(essay, str(candidate))
+        if allowed is None or allowed.is_symlink() or not allowed.is_file():
+            continue
+        return allowed
     return None
 
 

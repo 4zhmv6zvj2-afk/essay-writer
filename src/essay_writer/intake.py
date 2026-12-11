@@ -123,6 +123,7 @@ UNIDENTIFIED_CONFIRM = (
 
 
 _README_NAMES = frozenset({"readme", "readme.md", "readme.txt"})
+_EXCLUDED_LOOSE = frozenset({"setup.json", "setup.secrets.json"})
 COLLECT = "essay_files_sort"
 
 
@@ -136,8 +137,15 @@ def _loose_files() -> list[Path]:
         if not root.is_dir():
             continue
         for child in sorted(root.iterdir(), key=lambda item: item.name):
-            if child.is_file() and not _is_readme(child.name):
-                found.append(child)
+            if (
+                child.is_symlink()
+                or not child.is_file()
+                or child.name.startswith(".")
+                or child.name.casefold() in _EXCLUDED_LOOSE
+                or _is_readme(child.name)
+            ):
+                continue
+            found.append(child)
     return found
 
 

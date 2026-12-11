@@ -198,11 +198,37 @@ def _label(entry: dict[str, Any]) -> str:
     return _text(entry.get("title")) or _text(entry.get("source_id")) or "this source"
 
 
-def _resolve_note(raw: str) -> Path:
-    path = Path(raw)
-    if path.is_absolute():
-        return path
-    return workspace_root() / raw
+def _resolve_note(raw: str, essay_id: str | None = None) -> Path | None:
+    """Resolve a research-note path strictly inside review_dir(essay_id) (or Essay-writer)."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    cleaned = raw.strip().replace("\\", "/")
+    if "\x00" in cleaned:
+        return None
+    raw_parts = [part for part in cleaned.split("/") if part not in ("", ".")]
+    if not raw_parts or any(part == ".." for part in raw_parts):
+        return None
+    base = (
+        review_dir(essay_id).resolve()
+        if essay_id
+        else (workspace_root() / "Essay-writer").resolve()
+    )
+    raw_path = Path(cleaned)
+    candidate = raw_path if raw_path.is_absolute() else workspace_root() / cleaned
+    if candidate.is_symlink():
+        return None
+    try:
+        resolved = candidate.resolve()
+    except OSError:
+        return None
+    if not resolved.is_relative_to(base):
+        return None
+    rel_parts = resolved.relative_to(base).parts
+    if not rel_parts or any(part.startswith(".") for part in rel_parts):
+        return None
+    if resolved.name.casefold() in {"setup.json", "setup.secrets.json"}:
+        return None
+    return resolved
 
 
 def review_dir(essay_id: str) -> Path:
@@ -246,11 +272,13 @@ def _official_from_entry(entry: dict[str, Any]) -> dict[str, str]:
     return {key: _text(entry.get(key)) for key in _OFFICIAL}
 
 
-def _note_record_path(note_raw: str) -> Path | None:
+def _note_record_path(note_raw: str, essay_id: str | None = None) -> Path | None:
     """The note's own record. It is not stored inside the saved sources."""
     if not note_raw.strip():
         return None
-    path = _resolve_note(note_raw)
+    path = _resolve_note(note_raw, essay_id)
+    if path is None:
+        return None
     return path.with_name(f"{path.stem}.record.json")
 
 
@@ -268,11 +296,20 @@ def _present_official(data: dict[str, Any] | None) -> dict[str, str]:
     return {key: _text(data.get(key)) for key in _OFFICIAL if key in data}
 
 
-def _file_digest(locator: str) -> str:
+def _file_digest(locator: str, essay_id: str | None = None) -> str:
     if not locator.strip():
         return ""
-    path = _resolve_note(locator)
-    if not path.is_file():
+    if essay_id:
+        from essay_writer.paths import locator_target
+
+        try:
+            _kind, target = locator_target(essay_id, locator)
+        except ValueError:
+            return ""
+        path = target
+    else:
+        path = _resolve_note(locator)
+    if path is None or path.is_symlink() or not path.is_file():
         return ""
     try:
         from essay_writer.fingerprint import file_sha256
@@ -289,12 +326,14 @@ def _source_payload(official: dict[str, str], locator: str, digest: str) -> dict
     return body
 
 
-def _ensure_note_record(note_raw: str, official: dict[str, str]) -> None:
+def _ensure_note_record(
+    note_raw: str, official: dict[str, str], essay_id: str | None = None
+) -> None:
     """Store the note's own copy when the note is written.
 
     A later heading is not read, and a stored field is not replaced from it.
     """
-    record_path = _note_record_path(note_raw)
+    record_path = _note_record_path(note_raw, essay_id)
     if record_path is None:
         return
     current = read_json(record_path)
@@ -317,7 +356,9 @@ def _ensure_source_record(essay_id: str, source: dict[str, Any]) -> None:
     if path is None or path.is_file():
         return
     locator = _text(source.get("locator"))
-    payload = _source_payload(_official_from_source(source), locator, _file_digest(locator))
+    payload = _source_payload(
+        _official_from_source(source), locator, _file_digest(locator, essay_id)
+    )
     write_json(path, payload, mkdir=True)
 
 
@@ -372,8 +413,10 @@ def _store_source_official(
     return True
 
 
-def _store_note_official(note_raw: str, official: dict[str, str]) -> bool:
-    record_path = _note_record_path(note_raw)
+def _store_note_official(
+    note_raw: str, official: dict[str, str], essay_id: str | None = None
+) -> bool:
+    record_path = _note_record_path(note_raw, essay_id)
     if record_path is None:
         return False
     write_json(record_path, {key: official[key] for key in _OFFICIAL}, mkdir=True)
@@ -453,23 +496,25 @@ def _refresh_source_record(
     if opened is None:
         return _present_official(stored), None
     locator = _text(opened.get("locator")) or _text(stored.get("locator"))
-    digest = _file_digest(locator)
+    digest = _file_digest(locator, essay_id)
     if not digest or digest == _text(stored.get("file_sha256")):
         return _present_official(stored), None
     official = _refresh_official(entry, opened)
     if not _store_source_official(essay_id, official, locator, digest):
         return _present_official(stored), None
-    _store_note_official(_text(entry.get("note")), official)
+    _store_note_official(_text(entry.get("note")), official, essay_id)
     listed = _store_list_official(essay_id, entry, official, opened, locator)
     return {key: official[key] for key in _OFFICIAL}, listed
 
 
-def _fill_note_gaps(note_raw: str, source_fields: dict[str, str], label: str) -> str:
+def _fill_note_gaps(
+    note_raw: str, source_fields: dict[str, str], label: str, essay_id: str | None = None
+) -> str:
     """Fill a missing note detail from the stored source. A heading is not read.
 
     A detail the source does not have yet stays a gap. It is not a conflict.
     """
-    record_path = _note_record_path(note_raw)
+    record_path = _note_record_path(note_raw, essay_id)
     if record_path is None:
         return NOTE_DETAIL_GAP.format(label=label)
     current = read_json(record_path)
@@ -495,9 +540,10 @@ def _fields_conflict(
     entry: dict[str, Any],
     source_fields: dict[str, str],
     note_raw: str,
+    essay_id: str | None = None,
 ) -> str:
     """Name a conflict when the stored copies disagree. A missing note detail is not one."""
-    record_path = _note_record_path(note_raw)
+    record_path = _note_record_path(note_raw, essay_id)
     note = _present_official(read_json(record_path) if record_path is not None else None)
     listed = _official_from_entry(entry)
     for key in _OFFICIAL:
@@ -532,7 +578,7 @@ def _present_entry(essay_id: str, entry: dict[str, Any]) -> dict[str, Any]:
     source_id = _text(shown.get("source_id"))
     if source_id:
         shown.update(_part_names(source_id))
-    path = _resolve_note(shown["note"]) if shown["note"] else None
+    path = _resolve_note(shown["note"], essay_id) if shown["note"] else None
     conflict = ""
     gap = ""
     if path is None or not path.is_file():
@@ -544,8 +590,8 @@ def _present_entry(essay_id: str, entry: dict[str, Any]) -> dict[str, Any]:
                 shown[key] = listed[key]
             if _text(shown.get("source_id")):
                 shown.update(_part_names(_text(shown.get("source_id"))))
-        gap = _fill_note_gaps(shown["note"], source_fields, _label(shown))
-        conflict = _fields_conflict(shown, source_fields, shown["note"])
+        gap = _fill_note_gaps(shown["note"], source_fields, _label(shown), essay_id)
+        conflict = _fields_conflict(shown, source_fields, shown["note"], essay_id)
     shown["gap"] = gap
     shown["conflict"] = conflict
     shown["usable"] = not gap and not conflict
@@ -632,14 +678,14 @@ def matching_entry(essay_id: str, source: dict[str, Any]) -> dict[str, Any] | No
     return _match(list(_raw(essay_id).get("entries") or []), source)
 
 
-def note_file(entry: dict[str, Any] | None) -> Path | None:
+def note_file(entry: dict[str, Any] | None, essay_id: str | None = None) -> Path | None:
     """The research note a stored entry points at."""
     if not isinstance(entry, dict):
         return None
     raw = _text(entry.get("note"))
     if not raw:
         return None
-    return _resolve_note(raw)
+    return _resolve_note(raw, essay_id)
 
 
 def receive_sources(
@@ -684,7 +730,7 @@ def receive_sources(
     for source in remembered:
         _ensure_source_record(essay_id, source)
     for entry in entries:
-        _ensure_note_record(_text(entry.get("note")), _official_from_entry(entry))
+        _ensure_note_record(_text(entry.get("note")), _official_from_entry(entry), essay_id)
     gap = ""
     if not entries:
         gap = EMPTY_GAP
@@ -956,7 +1002,7 @@ def research_note_for(essay_id: str, source_id: str, *, seat: str) -> dict[str, 
             break
     if found is None:
         return {"found": False, "text": "", "gap": "", "invented": False}
-    path = _resolve_note(_text(found.get("note"))) if _text(found.get("note")) else None
+    path = _resolve_note(_text(found.get("note")), essay_id) if _text(found.get("note")) else None
     return {
         "found": True,
         "text": _read_note(path),
@@ -995,9 +1041,18 @@ def attach_note(essay_id: str, source_id: str, prose: str) -> dict[str, Any]:
             wrote=False,
             next="Add a research note for that source, then try again.",
         )
-    path = _resolve_note(note)
+    path = _resolve_note(note, essay_id)
+    if path is None:
+        from essay_writer.confirm import refuse
+
+        return refuse(
+            "saved-sources",
+            "That saved-sources entry points outside this essay's reviews folder. Nothing was written.",
+            wrote=False,
+            next="Use a research note inside this essay's reviews folder.",
+        )
     replace_text(path, prose if prose.endswith("\n") else prose + "\n", mkdir=True)
-    _ensure_note_record(note, _official_from_entry(target))
+    _ensure_note_record(note, _official_from_entry(target), essay_id)
     _save(essay_id, {"written": True, "entries": entries, "gap": record.get("gap") or ""})
     shown = load_citation_list(essay_id)
     shown["wrote"] = True
@@ -1118,10 +1173,10 @@ def _author_count_label(authors: list[dict[str, str]]) -> str:
     return f"{count} authors"
 
 
-def _note_support(note_raw: str) -> str:
+def _note_support(note_raw: str, essay_id: str | None = None) -> str:
     if not note_raw:
         return ""
-    body = _read_note(_resolve_note(note_raw))
+    body = _read_note(_resolve_note(note_raw, essay_id))
     if not body.strip():
         return ""
     lines = [line.strip() for line in body.splitlines() if line.strip()]
@@ -1151,7 +1206,7 @@ def _support_label(
     direct = _text(entry.get("supports"))
     if direct:
         return _clean_slot(direct)
-    from_note = _note_support(_text(entry.get("note")))
+    from_note = _note_support(_text(entry.get("note")), essay_id)
     if from_note:
         return from_note
     pool = all_gathered(essay_id) if gathered is None else list(gathered)
