@@ -76,6 +76,10 @@ def test_install_json_separates_code_folder_from_grok_home(tmp_path, monkeypatch
     with zipfile.ZipFile(upload, "w") as archive:
         archive.writestr("essay-writer-main/pyproject.toml", '[project]\nname = "essay-writer"\n')
         archive.writestr(
+            "essay-writer-main/requirements-build.txt",
+            "setuptools==84.2.1 --hash=sha256:" + "0" * 64 + "\n",
+        )
+        archive.writestr(
             "essay-writer-main/requirements-runtime.txt",
             "mcp==2.3.0 --hash=sha256:" + "0" * 64 + "\n",
         )

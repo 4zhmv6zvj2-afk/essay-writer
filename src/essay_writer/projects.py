@@ -427,6 +427,10 @@ def _delete_pin(module: str) -> dict[str, Any]:
         "uploads": tree_pin(uploads_dir(module)),
         "brief": brief_pins,
         "kb1": kb1,
+        "sequence_files": {
+            sequence_id(module, number): tree_pin(sequence_dir(module, number))
+            for number in sequence_numbers(module)
+        },
     }
 
 
@@ -943,6 +947,7 @@ def essay_project_delete(
                 where=chosen,
             )
         return refuse("delete", f"{module} is not on disk.")
+    snapshot: dict[str, Any]
     if one_sequence is not None:
         number = one_sequence[1]
         snapshot = {
@@ -951,6 +956,7 @@ def essay_project_delete(
             "uploads": [],
             "brief": [],
             "kb1": tree_pin(kb1_sequence_dir(module, number)),
+            "sequence_files": {sequence_id(module, number): tree_pin(sequence_dir(module, number))},
         }
     elif workspace_scope:
         snapshot = _delete_pin(module)
@@ -1112,6 +1118,9 @@ def essay_project_delete(
                 marker.unlink()
         body["deleted"] = True
         body["scope"] = "sequence"
+        from essay_writer.confirm import consume_draft
+
+        consume_draft(module, DELETE, payload, root=draft_root)
     elif workspace_scope:
         _remove_tree(essay_dir(module), essay_dir(module).parent)
         _remove_tree(uploads_dir(module), uploads_root())

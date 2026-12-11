@@ -38,6 +38,7 @@ from essay_writer.host_env import (
 )
 
 INSTALL_DIRNAME = "essay-writer-install"
+BUILD_REQUIREMENTS = "requirements-build.txt"
 RUNTIME_REQUIREMENTS = "requirements-runtime.txt"
 # Reported as the checksum source when a SHA256SUMS file sits beside the zip but
 # does not name it. It is a constant so the caller can recognise the case and
@@ -234,9 +235,10 @@ def _run_pip(command: list[str], cwd: Path) -> dict[str, Any]:
 def _install_commands() -> list[list[str]]:
     """The only install pair for one uploaded copy.
 
-    The hash-pinned runtime requirements install first, then the project with
-    --no-deps. A copy without requirements-runtime.txt is refused before this
-    runs, so there is no unpinned ``pip install -e .`` fallback.
+    The hash-pinned build and runtime requirements install first, then the
+    project with --no-deps --no-build-isolation. A copy without both
+    requirements files is refused before this runs, so there is no unpinned
+    ``pip install -e .`` fallback.
     """
     return [
         [
@@ -246,9 +248,20 @@ def _install_commands() -> list[list[str]]:
             "install",
             "--require-hashes",
             "-r",
+            BUILD_REQUIREMENTS,
+            "-r",
             RUNTIME_REQUIREMENTS,
         ],
-        [sys.executable, "-m", "pip", "install", "--no-deps", "-e", "."],
+        [
+            sys.executable,
+            "-m",
+            "pip",
+            "install",
+            "--no-deps",
+            "--no-build-isolation",
+            "-e",
+            ".",
+        ],
     ]
 
 
@@ -261,8 +274,18 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _zip_has_runtime_requirements(path: Path) -> bool:
-    """True when the zip carries requirements-runtime.txt at its project root.
+def _copy_and_sha256(source: Path, dest: Path) -> str:
+    """Copy a file once while computing its SHA-256 to avoid TOCTOU races."""
+    digest = hashlib.sha256()
+    with Path(source).open("rb") as src, Path(dest).open("wb") as dst:
+        for chunk in iter(lambda: src.read(1024 * 1024), b""):
+            digest.update(chunk)
+            dst.write(chunk)
+    return digest.hexdigest()
+
+
+def _zip_has_requirement(path: Path, requirement_name: str) -> bool:
+    """True when the zip carries requirement_name at its project root.
 
     An unreadable zip returns True so the extractor reports the bad archive
     instead of this check masking it.
@@ -270,11 +293,21 @@ def _zip_has_runtime_requirements(path: Path) -> bool:
     try:
         with zipfile.ZipFile(path) as archive:
             return any(
-                name == RUNTIME_REQUIREMENTS or name.endswith("/" + RUNTIME_REQUIREMENTS)
+                name == requirement_name or name.endswith("/" + requirement_name)
                 for name in archive.namelist()
             )
     except (OSError, zipfile.BadZipFile):
         return True
+
+
+def _zip_has_runtime_requirements(path: Path) -> bool:
+    """True when the zip carries requirements-runtime.txt at its project root."""
+    return _zip_has_requirement(path, RUNTIME_REQUIREMENTS)
+
+
+def _zip_has_build_requirements(path: Path) -> bool:
+    """True when the zip carries requirements-build.txt at its project root."""
+    return _zip_has_requirement(path, BUILD_REQUIREMENTS)
 
 
 def _expected_upload_sha256(value: str | None = None) -> str | None:
@@ -712,46 +745,60 @@ def install_uploaded_copy(
                 pinned, checksum_source = _upload_checksum(source, upload_sha256)
             except ValueError as exc:
                 return fail(str(exc), upload=str(source), dest=str(folder))
+            staging_dir = Path(tempfile.mkdtemp(prefix="essay-writer-upload-"))
             try:
-                digest = _file_sha256(source)
-            except OSError as exc:
-                return fail(
-                    f"The upload was not read: {exc}",
-                    upload=str(source),
-                    dest=str(folder),
-                )
-            upload_sha256_value = digest
-            if pinned is not None:
-                if digest != pinned:
+                os.chmod(staging_dir, 0o700)
+                staged_zip = staging_dir / "upload.zip"
+                try:
+                    digest = _copy_and_sha256(source, staged_zip)
+                except OSError as exc:
                     return fail(
-                        "The upload zip did not match its checksum. Nothing was unpacked.",
+                        f"The upload was not read: {exc}",
                         upload=str(source),
                         dest=str(folder),
-                        expected_sha256=pinned,
-                        actual_sha256=digest,
-                        checksum_source=checksum_source,
                     )
-                upload_verified = True
-            else:
-                upload_verified = False
-            upload_checksum_source = checksum_source
-            if not _zip_has_runtime_requirements(source):
-                return fail(
-                    "That upload has no requirements-runtime.txt, so nothing was unpacked "
-                    "or installed with unpinned dependencies. Use the release zip.",
-                    upload=str(source),
-                    dest=str(folder),
-                    requirements_verified=False,
-                )
-            folder.mkdir(parents=True, exist_ok=True)
-            try:
-                found = _archive_project_root(source, folder)
-                with zipfile.ZipFile(source) as archive:
-                    _safe_extract(archive, folder)
-            except (OSError, zipfile.BadZipFile, ValueError) as exc:
-                return fail(
-                    f"The upload was not unpacked: {exc}", upload=str(source), dest=str(folder)
-                )
+                upload_sha256_value = digest
+                if pinned is not None:
+                    if digest != pinned:
+                        return fail(
+                            "The upload zip did not match its checksum. Nothing was unpacked.",
+                            upload=str(source),
+                            dest=str(folder),
+                            expected_sha256=pinned,
+                            actual_sha256=digest,
+                            checksum_source=checksum_source,
+                        )
+                    upload_verified = True
+                else:
+                    upload_verified = False
+                upload_checksum_source = checksum_source
+                if not _zip_has_runtime_requirements(staged_zip):
+                    return fail(
+                        "That upload has no requirements-runtime.txt, so nothing was unpacked "
+                        "or installed with unpinned dependencies. Use the release zip.",
+                        upload=str(source),
+                        dest=str(folder),
+                        requirements_verified=False,
+                    )
+                if not _zip_has_build_requirements(staged_zip):
+                    return fail(
+                        "That upload has no requirements-build.txt, so nothing was unpacked "
+                        "or installed with unpinned build dependencies. Use the release zip.",
+                        upload=str(source),
+                        dest=str(folder),
+                        requirements_verified=False,
+                    )
+                folder.mkdir(parents=True, exist_ok=True)
+                try:
+                    found = _archive_project_root(staged_zip, folder)
+                    with zipfile.ZipFile(staged_zip) as archive:
+                        _safe_extract(archive, folder)
+                except (OSError, zipfile.BadZipFile, ValueError) as exc:
+                    return fail(
+                        f"The upload was not unpacked: {exc}", upload=str(source), dest=str(folder)
+                    )
+            finally:
+                shutil.rmtree(staging_dir, ignore_errors=True)
             if found is None or not (found / "pyproject.toml").is_file():
                 return fail(
                     "That upload does not contain the essay-writer project.",
@@ -768,6 +815,14 @@ def install_uploaded_copy(
         return fail(
             "That copy has no requirements-runtime.txt, so nothing was installed "
             "with unpinned dependencies. Use the release zip.",
+            root=str(root),
+            unpacked=unpacked,
+            requirements_verified=False,
+        )
+    if not (root / BUILD_REQUIREMENTS).is_file():
+        return fail(
+            "That copy has no requirements-build.txt, so nothing was installed "
+            "with unpinned build dependencies. Use the release zip.",
             root=str(root),
             unpacked=unpacked,
             requirements_verified=False,

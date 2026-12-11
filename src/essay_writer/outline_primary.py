@@ -86,6 +86,7 @@ def read_outline(essay_id: str) -> dict[str, Any] | None:
         for line in text.split("\n"):
             name = _heading_name(line)
             if name is not None:
+                name = re.sub(r"[\x00-\x1f\x7f]+", " ", name).strip()[:160]
                 key = _fold(name)
                 if key and key not in seen:
                     seen.add(key)
@@ -95,11 +96,15 @@ def read_outline(essay_id: str) -> dict[str, Any] | None:
                 prose.append(line.strip())
     if not headings and not prose:
         return None
+    from essay_writer.stage_llm import UNTRUSTED_FENCE
+
     return {
         "files": used,
         "headings": headings,
         "prose": " ".join(prose),
         "words": len(" ".join(prose).split()),
+        "untrusted": True,
+        "untrusted_notice": UNTRUSTED_FENCE,
     }
 
 
@@ -191,7 +196,8 @@ def outline_speech(essay_id: str) -> str | None:
         return None
     headings = outline.get("headings") or []
     if headings:
-        names = ", ".join(str(name) for name in headings[:6])
-        tail = "" if len(headings) <= 6 else f", and {len(headings) - 6} more"
-        return f"Your outline is the plan: {names}{tail}. These headings and this order stay."
+        return (
+            f"Your outline is the plan ({len(headings)} headings). "
+            "These headings and this order stay."
+        )
     return "Your own prose is the base for these stages. Its order stays."

@@ -687,16 +687,16 @@ _STAGE_DELIVERABLES = KNOWN_MAC_DELIVERABLE_NAMES
 
 def essay_id_from_deliverable_path(source: Path) -> str | None:
     """Sequence id when source sits under Essay-writer/<module>/versions/<n>."""
+    if source.is_symlink():
+        return None
     try:
-        parts = source.expanduser().resolve().parts
-    except OSError:
-        parts = source.expanduser().parts
-    for index, part in enumerate(parts):
-        if part != "versions" or index < 1 or index + 1 >= len(parts):
-            continue
-        number = parts[index + 1]
-        if number.isdigit() and int(number) >= 1:
-            return f"{parts[index - 1]}-{int(number)}"
+        root = (workspace_root() / essay_paths.SETUP_DIRNAME).resolve()
+        rel = source.expanduser().resolve().relative_to(root).parts
+    except (OSError, ValueError):
+        return None
+    if len(rel) >= 3 and essay_paths.ESSAY_ID.fullmatch(rel[0]) and rel[1] == "versions":
+        if rel[2].isdigit() and int(rel[2]) >= 1:
+            return f"{rel[0]}-{int(rel[2])}"
     return None
 
 

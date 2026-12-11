@@ -259,29 +259,31 @@ def _run_coverage(root: Path) -> tuple[int, str]:
     extra, which removes pytest-cov and the build tools the sdist step needs.
     """
     env = _child_env()
-    env["UV_PROJECT_ENVIRONMENT"] = str(Path(tempfile.gettempdir()) / "essay-writer-gate-py312")
-    code, text = command(
-        ["uv", "sync", "--python", "3.12", "--extra", "dev", "--frozen"],
-        cwd=root,
-        env=env,
-    )
-    if code != 0:
-        return code, text
-    return command(
-        [
-            "uv",
-            "run",
-            "--python",
-            "3.12",
-            "pytest",
-            "-q",
-            "--cov=essay_writer",
-            "--cov-report=term",
-            "--cov-fail-under=85",
-        ],
-        cwd=root,
-        env=env,
-    )
+    with tempfile.TemporaryDirectory(prefix="essay-writer-gate-py312-") as venv_tmp:
+        os.chmod(venv_tmp, 0o700)
+        env["UV_PROJECT_ENVIRONMENT"] = venv_tmp
+        code, text = command(
+            ["uv", "sync", "--python", "3.12", "--extra", "dev", "--frozen"],
+            cwd=root,
+            env=env,
+        )
+        if code != 0:
+            return code, text
+        return command(
+            [
+                "uv",
+                "run",
+                "--python",
+                "3.12",
+                "pytest",
+                "-q",
+                "--cov=essay_writer",
+                "--cov-report=term",
+                "--cov-fail-under=85",
+            ],
+            cwd=root,
+            env=env,
+        )
 
 
 def _run_sdist(root: Path) -> tuple[int, str]:

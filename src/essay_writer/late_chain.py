@@ -1063,7 +1063,20 @@ def _stage10_gate(
     """The contract, word-count, reference, and repeat-run gates."""
     from essay_writer.brief_contract import word_contract_refusal
 
-    pack = prepared["pack"]
+    pack = dict(prepared["pack"])
+    pack_id = pack.get("essay_id")
+    if (
+        isinstance(pack_id, str)
+        and pack_id.strip()
+        and pack_id.strip() not in {essay_id, module_code(essay_id)}
+    ):
+        body["ok"] = False
+        body["copied"] = False
+        body["sequence_written"] = False
+        body["refused"] = "cross-essay"
+        body["reason"] = f"The saved draft belongs to {pack_id.strip()}, not {essay_id}."
+        return None, body
+    pack["essay_id"] = essay_id
     report = prepared["report"]
     saved_pack_state = prepared["saved_pack_state"]
     refs_count = prepared["refs_count"]
@@ -1123,8 +1136,7 @@ def _stage10_gate(
     from essay_writer.word_references import stage10_reference_block
 
     checked_pack = dict(pack)
-    if not isinstance(checked_pack.get("essay_id"), str):
-        checked_pack["essay_id"] = essay_id
+    checked_pack["essay_id"] = essay_id
     blocked_refs = stage10_reference_block(
         report.get("sources") or [],
         checked_pack,
@@ -1188,7 +1200,20 @@ def _write_stage10_sequence(
     """
     from essay_writer.word import empty_footer_refusal
 
-    pack = prepared["pack"]
+    pack = dict(prepared["pack"])
+    pack_id = pack.get("essay_id")
+    if (
+        isinstance(pack_id, str)
+        and pack_id.strip()
+        and pack_id.strip() not in {essay_id, module_code(essay_id)}
+    ):
+        body["ok"] = False
+        body["copied"] = False
+        body["sequence_written"] = False
+        body["refused"] = "cross-essay"
+        body["reason"] = f"The saved draft belongs to {pack_id.strip()}, not {essay_id}."
+        return None, body
+    pack["essay_id"] = essay_id
     report = prepared["report"]
     saved_pack_state = prepared["saved_pack_state"]
     refs_count = prepared["refs_count"]

@@ -194,9 +194,13 @@ cosign verify-blob \
 
 # 3. Verify GitHub build provenance attestations
 gh attestation verify essay_writer-0.10.0-py3-none-any.whl \
-  --repo 4zhmv6zvj2-afk/grokbot-essay-writer
+  --repo 4zhmv6zvj2-afk/grokbot-essay-writer \
+  --signer-workflow 4zhmv6zvj2-afk/grokbot-essay-writer/.github/workflows/release.yml \
+  --source-ref refs/heads/main
 gh attestation verify essay_writer-0.10.0.tar.gz \
-  --repo 4zhmv6zvj2-afk/grokbot-essay-writer
+  --repo 4zhmv6zvj2-afk/grokbot-essay-writer \
+  --signer-workflow 4zhmv6zvj2-afk/grokbot-essay-writer/.github/workflows/release.yml \
+  --source-ref refs/heads/main
 ```
 
 Releases from 0.3.0 onward use a reproducible build on a pinned `ubuntu-24.04` runner with a pinned `cosign` release. The release workflow builds the wheel and sdist twice with `SOURCE_DATE_EPOCH` set to the tagged commit timestamp and hash-pinned build tools, requires byte-identical SHA-256 hashes before uploading or signing, and verifies each signature and attestation after signing. (Releases 0.9.15 through 0.9.18 predated that workflow.) A separate reproduce workflow rebuilds published releases from their tags and fails on any hash mismatch. You can reproduce a build locally:

@@ -824,8 +824,12 @@ def _essay_from_source(source: dict[str, Any]) -> str | None:
     parts = [
         part for part in locator.strip().replace("\\", "/").split("/") if part not in ("", ".")
     ]
-    if len(parts) >= 2 and parts[0] in {"uploads", "Essay-writer", "KB1"}:
-        if ESSAY_ID.fullmatch(module_code(parts[1])) and ".." not in parts:
+    if len(parts) >= 2 and parts[0] in {"uploads", "Essay-writer", "KB1"} and ".." not in parts:
+        try:
+            code = module_code(parts[1])
+        except ValueError:
+            return None
+        if ESSAY_ID.fullmatch(code):
             return parts[1]
     return None
 
