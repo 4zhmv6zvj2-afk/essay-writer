@@ -11,10 +11,14 @@ already parsed from the brief, the marking table, or the diary.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
 from typing import Any, TypedDict, cast
+
+from docx import Document
+from docx.oxml.ns import qn
 
 from essay_writer import assignment_gate as essay_assignment_gate
 from essay_writer.assignment_gate import (
@@ -27,6 +31,7 @@ from essay_writer.assignment_gate import (
     mark_scheme_text,
     numeric_band,
 )
+from essay_writer.build_status import begin_mid_build, complete_job
 from essay_writer.confirm import (
     PERSON_BLOCK,
     PREVIEW,
@@ -41,18 +46,46 @@ from essay_writer.confirm import (
     writer_clears_left,
 )
 from essay_writer.diary import cover_residue_line, title_page_cover_lines
+from essay_writer.docx_primitives import (
+    DOCX_OPEN_ERRORS,
+    MAX_DOCX_TEXT_CHARS,
+    WORD_TITLE_LIMIT,
+    add_heading,
+    document_title,
+    open_docx_safe,
+    save_docx,
+    style_document,
+)
+from essay_writer.docx_primitives import (
+    paragraph as add_paragraph,
+)
+from essay_writer.fingerprint import digest, file_sha256
+from essay_writer.first_run import copy_deliverable_to_mac
+from essay_writer.harvard_ref_check import clear_reference_findings
 from essay_writer.known_paths import research_file
 from essay_writer.model_contract import (
     CLAIM_CHECKS,
     NORTH_STAR,
+    ContractRefusal,
     findings_shape_clears,
+    parse_draft_tie,
+    parse_findings,
+    parse_verdict,
 )
+from essay_writer.not_in_sources import read_gathered_text
 from essay_writer.paths import module_code, sequence_write_error, work_dir
 from essay_writer.prompt_loader import text as prompt_text
+from essay_writer.rewrite_baseline import rewrite_vs_opened_word, stricter_invented_max
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import say
 from essay_writer.textutil import count_words
-from essay_writer.user_place import FINDINGS_UNMOUNTED, documents_root, findings_place
+from essay_writer.user_place import (
+    FINDINGS_UNMOUNTED,
+    documents_root,
+    findings_place,
+    finished_word_copies,
+)
+from essay_writer.writer_markers import has_markers
 
 TOOL = "essay_review"
 STAGES = frozenset({"6", "9"})
@@ -210,8 +243,6 @@ def finished_word_path(essay_id: str) -> Path:
 
 def _has_citation_fields(document: Any) -> bool:
     """True when any paragraph carries a Word CITATION field."""
-    from docx.oxml.ns import qn
-
     for paragraph in document.paragraphs:
         in_field = False
         instr: list[str] = []
@@ -235,8 +266,6 @@ def _has_citation_fields(document: Any) -> bool:
 
 def _paragraph_visible_text(p_el: Any) -> str:
     """Visible paragraph text omitting deleted runs, field codes, and nested text-box paragraphs."""
-    from docx.oxml.ns import qn
-
     w_t = qn("w:t")
     w_p = qn("w:p")
     w_tab = qn("w:tab")
@@ -265,16 +294,6 @@ def _paragraph_visible_text(p_el: Any) -> str:
 
 def _read_docx(path: Path) -> OpenedDocxRead:
     """Open one Word file. A missing file is not invented."""
-    import hashlib
-
-    from docx.oxml.ns import qn
-
-    from essay_writer.docx_primitives import (
-        DOCX_OPEN_ERRORS,
-        MAX_DOCX_TEXT_CHARS,
-        open_docx_safe,
-    )
-
     if not path.is_file():
         return {
             "exists": False,
@@ -328,8 +347,6 @@ def _read_docx(path: Path) -> OpenedDocxRead:
 
 def open_finished_word(essay_id: str, *, documents: Path | None = None) -> OpenedWordReport:
     """Open the Word file the student receives, and the Documents copy when it exists."""
-    from essay_writer.user_place import finished_word_copies
-
     absent: OpenedWordReport = {
         "exists": False,
         "opened": False,
@@ -422,7 +439,6 @@ def claim_check_opened(essay_id: str, text: str) -> dict[str, Any]:
     if not text.strip():
         return {"ran": False, "matches": []}
     from essay_writer.gates import unquoted_exact
-    from essay_writer.not_in_sources import read_gathered_text
 
     gathered: list[str] = []
     pdfs: list[str] = []
@@ -619,17 +635,6 @@ def student_findings_text(findings: str) -> str:
 
 
 def _save_findings_docx(path: Path, findings: str) -> None:
-    from docx import Document
-
-    from essay_writer.docx_primitives import (
-        WORD_TITLE_LIMIT,
-        add_heading,
-        document_title,
-        paragraph,
-        save_docx,
-        style_document,
-    )
-
     path = Path(path)
     document = Document()
     style_document(document)
@@ -648,7 +653,7 @@ def _save_findings_docx(path: Path, findings: str) -> None:
         if line.strip() in {NORTH_STAR, CLAIM_CHECKS, "Overall judgement"}:
             add_heading(document, line.strip(), level=2)
             continue
-        paragraph(document, line.strip(), clean=False)
+        add_paragraph(document, line.strip(), clean=False)
     save_docx(path, document)
 
 
@@ -663,7 +668,6 @@ def write_findings_note(
     visible. The chat names the project folder.
     """
     from essay_writer.essay_draft import chat_docx
-    from essay_writer.first_run import copy_deliverable_to_mac
 
     project = module_code(essay_id)
     place = findings_place(essay_id, documents=documents)
@@ -722,8 +726,6 @@ def submit_word_path(essay_id: str) -> Path:
 
 def read_submit_word(essay_id: str) -> OpenedDocxRead:
     """Open the submit Word file and say whether it already has citations."""
-    from essay_writer.writer_markers import has_markers
-
     read = _read_docx(submit_word_path(essay_id))
     text_raw = read.get("text")
     text = text_raw if isinstance(text_raw, str) else ""
@@ -1066,8 +1068,6 @@ def _missed_word_band(essay_id: str, text: str) -> dict[str, Any] | None:
     if low <= counted <= high:
         return None
     if counted > high:
-        from essay_writer.rewrite_baseline import rewrite_vs_opened_word, stricter_invented_max
-
         if stricter_invented_max(essay_id, band, high=high) is not None:
             decision = rewrite_vs_opened_word(
                 essay_id,
@@ -1228,7 +1228,6 @@ def eqr_verdict(essay_id: str, stage: str) -> str | None:
     if verdict not in {"PASS", "FAIL"}:
         return None
     if verdict == "PASS":
-        from essay_writer.model_contract import ContractRefusal, parse_draft_tie, parse_findings
         from essay_writer.specialists.grok_bot import standard_opening
 
         expected_opening = (
@@ -1266,16 +1265,12 @@ def eqr_verdict(essay_id: str, stage: str) -> str | None:
     return verdict
 
 
-@guard_damaged_records
-def essay_review(
+def _validate_review_request(
     essay_id: str,
     stage: str,
     verdict: str,
-    step: str | None = None,
-    seat: str = "reviewer",
-    constitution: str | None = None,
-) -> dict[str, object]:
-    """Draft an independent review verdict. Confirm stores it. The writer seat is refused."""
+    seat: str,
+) -> str | dict[str, object]:
     if seat != "reviewer":
         return refuse(
             "seat",
@@ -1292,12 +1287,17 @@ def essay_review(
             "The independent review stage is 6 (first Word) or 9 (final Word).",
             next="Send stage 6 or stage 9.",
         )
-    from essay_writer.model_contract import ContractRefusal, parse_verdict
-
     parsed_verdict = parse_verdict(verdict)
     if isinstance(parsed_verdict, ContractRefusal):
         return refuse("review", parsed_verdict.reason)
-    verdict = parsed_verdict.verdict
+    return parsed_verdict.verdict
+
+
+def _open_review_subject(
+    essay_id: str,
+    stage: str,
+    verdict: str,
+) -> tuple[OpenedWordReport, str | None, dict[str, Any]] | dict[str, object]:
     opened = open_finished_word(essay_id)
     if opened.get("unreadable"):
         return refuse(
@@ -1327,74 +1327,83 @@ def essay_review(
             f"A gathered sentence appears in the {where} without quotation marks. Nothing was recorded.",
             matches=claim["matches"],
         )
-    judged_word = (
-        opened.get("text") if opened.get("opened") and isinstance(opened.get("text"), str) else ""
-    )
-    if verdict == "PASS" and stage == "9":
-        if opened.get("opened") is not True:
-            return refuse(
-                "review",
-                "References and citations checks the opened Word file. Nothing was recorded.",
-                next="Open the Word file, then ask for this check again.",
-            )
-        blocked_gate = opened_word_gate(
-            essay_id, judged_word if isinstance(judged_word, str) else ""
+    return opened, saved_look, claim
+
+
+def _check_stage9_word_gate(
+    essay_id: str,
+    opened: OpenedWordReport,
+    judged_word: str,
+) -> dict[str, object] | None:
+    if opened.get("opened") is not True:
+        return refuse(
+            "review",
+            "References and citations checks the opened Word file. Nothing was recorded.",
+            next="Open the Word file, then ask for this check again.",
         )
-        if blocked_gate:
-            return blocked_gate
-    if verdict == "PASS" and stage == "6":
-        from essay_writer.word import intact_saved_first_draft
+    return opened_word_gate(essay_id, judged_word)
 
-        if opened.get("opened"):
-            judged = judged_word if isinstance(judged_word, str) else ""
-        elif isinstance(saved_look, str) and intact_saved_first_draft(essay_id) is not None:
-            judged = saved_look
-        else:
-            return refuse(
-                "review",
-                "The saved draft is not intact. Ask me to show this step again.",
-            )
-        if not answers_assignment_question(essay_id, judged):
-            return refuse(
-                "review",
-                "Re-read and make changes only checks whether the draft answers the assignment question. Nothing was recorded.",
-                next="Ask the question check again. Nothing was recorded.",
-            )
-    top_band = None
-    if verdict == "PASS" and stage == "9":
-        opened_text = opened.get("text") if opened.get("opened") else ""
-        if not isinstance(opened_text, str):
-            opened_text = ""
-        top_band = mark_top_band_rows(essay_id, opened_text)
-        if top_band.get("marked") and top_band.get("top_band") is not True:
-            missed = ", ".join(str(item) for item in top_band.get("missed") or [])
-            return refuse(
-                "review",
-                f"The review marks the top band for {missed}. Nothing was recorded.",
-                top_band=top_band,
-            )
-        from essay_writer.writer_markers import has_markers
 
-        if not has_markers(opened_text) and not opened.get("has_citation_fields"):
-            return refuse(
-                "review",
-                "The opened Word file has no citations. Nothing was recorded.",
-                top_band=top_band,
-                next="Add the citations, then ask for this check again.",
-            )
-    if verdict == "PASS" and opened.get("opened") is True:
-        from essay_writer.harvard_ref_check import clear_reference_findings
+def _check_stage6_question_gate(
+    essay_id: str,
+    opened: OpenedWordReport,
+    judged_word: str,
+    saved_look: str | None,
+) -> dict[str, object] | None:
+    from essay_writer.word import intact_saved_first_draft
 
-        reviewed = clear_reference_findings(
-            essay_id,
-            finished_word_path(essay_id),
-            seat="reviewer",
+    if opened.get("opened"):
+        judged = judged_word
+    elif isinstance(saved_look, str) and intact_saved_first_draft(essay_id) is not None:
+        judged = saved_look
+    else:
+        return refuse(
+            "review",
+            "The saved draft is not intact. Ask me to show this step again.",
         )
-        if reviewed.get("cleared") is not True:
-            return reviewed
-    phase = phase_refusal(step)
-    if phase:
-        return phase
+    if not answers_assignment_question(essay_id, judged):
+        return refuse(
+            "review",
+            "Re-read and make changes only checks whether the draft answers the assignment question. Nothing was recorded.",
+            next="Ask the question check again. Nothing was recorded.",
+        )
+    return None
+
+
+def _check_stage9_top_band_and_citations(
+    opened: OpenedWordReport,
+    opened_text: str,
+    top_band: dict[str, Any],
+) -> dict[str, object] | None:
+    if top_band.get("marked") and top_band.get("top_band") is not True:
+        missed = ", ".join(str(item) for item in top_band.get("missed") or [])
+        return refuse(
+            "review",
+            f"The review marks the top band for {missed}. Nothing was recorded.",
+            top_band=top_band,
+        )
+    if not has_markers(opened_text) and not opened.get("has_citation_fields"):
+        return refuse(
+            "review",
+            "The opened Word file has no citations. Nothing was recorded.",
+            top_band=top_band,
+            next="Add the citations, then ask for this check again.",
+        )
+    return None
+
+
+def _build_review_envelope(
+    *,
+    essay_id: str,
+    stage: str,
+    verdict: str,
+    step: str | None,
+    constitution: str | None,
+    opened: OpenedWordReport,
+    saved_look: str | None,
+    claim: dict[str, Any],
+    top_band: dict[str, Any] | None,
+) -> tuple[str, str, dict[str, Any], dict[str, Any], dict[str, object]]:
     findings_opened: OpenedWordReport = opened
     if isinstance(saved_look, str) and not opened.get("opened"):
         findings_opened = opened.copy()
@@ -1405,8 +1414,13 @@ def essay_review(
     record_sha256 = (
         essay_record_fingerprint(work_dir(essay_id)) if stage == "9" and verdict == "PASS" else ""
     )
-    payload = {"essay_id": essay_id, "stage": stage, "verdict": verdict, "seat": "reviewer"}
-    fingerprint = {
+    payload: dict[str, Any] = {
+        "essay_id": essay_id,
+        "stage": stage,
+        "verdict": verdict,
+        "seat": "reviewer",
+    }
+    fingerprint: dict[str, Any] = {
         "stage": stage,
         "verdict": verdict,
         "seat": "reviewer",
@@ -1415,10 +1429,6 @@ def essay_review(
         "places": list(opened.get("places") or []),
     }
     if stage == "6":
-        import hashlib
-
-        from essay_writer.fingerprint import file_sha256
-
         sources_file = work_dir(essay_id) / "sources.json"
         fingerprint["saved_draft"] = (
             hashlib.sha256(saved_look.encode("utf-8")).hexdigest()
@@ -1445,57 +1455,73 @@ def essay_review(
     }
     if top_band is not None:
         body["top_band"] = top_band
-    if step == PREVIEW:
-        body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
-        from essay_writer.build_status import begin_mid_build
+    return findings, record_sha256, payload, fingerprint, body
 
-        body["status"] = begin_mid_build(essay_id, "work")
-        body["mid_started"] = True
-        if opened.get("opened"):
-            body["next"] = say(
-                "The review opened the saved Word file. "
-                f"Say yes to record {verdict} for stage {stage}."
-            )
-        else:
-            body["next"] = say(
-                "Reviewer only. The finished Word file is not saved yet. "
-                f"Say yes to record {verdict} for stage {stage}."
-            )
-        return body
-    ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
-    if ready.get("ok") is False:
-        ready["step"] = SAVE
-        return ready
-    draft_text = None
-    first_draft_word = None
-    if verdict == "PASS" and stage == "6" and not opened.get("opened"):
-        from essay_writer.word import intact_saved_first_draft, write_first_draft_word
 
-        saved_draft = intact_saved_first_draft(essay_id)
-        if not isinstance(saved_draft, str) or not saved_draft.strip():
-            return refuse(
-                "review",
-                "The saved draft is not intact. Ask me to show this step again.",
-            )
-        written = write_first_draft_word(essay_id)
-        if written.get("wrote") is not True:
-            reason = written.get("reason")
-            if reason == "already-saved":
-                reason = (
-                    "The first-draft Word file is already saved. Ask me to show the review again."
-                )
-            elif not isinstance(reason, str) or not reason or reason == "not-intact":
-                reason = "The saved draft is not intact. Ask me to show this step again."
-            return refuse("review", reason, first_draft_word=written)
-        draft_text = saved_draft
-        first_draft_word = written
-        updated = findings.replace(_WORD_NOT_SAVED, FIRST_DRAFT_WORD_LINE, 1)
-        if updated != findings:
-            findings = updated
-            body["findings"] = findings
-    findings_file: dict[str, Any] = {"wrote": False, "place": "", "reason": ""}
+def _review_preview_reply(
+    essay_id: str,
+    stage: str,
+    verdict: str,
+    opened: OpenedWordReport,
+    payload: dict[str, Any],
+    fingerprint: dict[str, Any],
+    body: dict[str, object],
+) -> dict[str, object]:
+    body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
+    body["status"] = begin_mid_build(essay_id, "work")
+    body["mid_started"] = True
     if opened.get("opened"):
-        findings_file = write_findings_note(essay_id, findings)
+        body["next"] = say(
+            f"The review opened the saved Word file. Say yes to record {verdict} for stage {stage}."
+        )
+    else:
+        body["next"] = say(
+            "Reviewer only. The finished Word file is not saved yet. "
+            f"Say yes to record {verdict} for stage {stage}."
+        )
+    return body
+
+
+def _write_stage6_first_draft_word(
+    essay_id: str,
+    findings: str,
+    body: dict[str, object],
+) -> tuple[str, dict[str, object], str] | dict[str, object]:
+    from essay_writer.word import intact_saved_first_draft, write_first_draft_word
+
+    saved_draft = intact_saved_first_draft(essay_id)
+    if not isinstance(saved_draft, str) or not saved_draft.strip():
+        return refuse(
+            "review",
+            "The saved draft is not intact. Ask me to show this step again.",
+        )
+    written = write_first_draft_word(essay_id)
+    if written.get("wrote") is not True:
+        reason = written.get("reason")
+        if reason == "already-saved":
+            reason = "The first-draft Word file is already saved. Ask me to show the review again."
+        elif not isinstance(reason, str) or not reason or reason == "not-intact":
+            reason = "The saved draft is not intact. Ask me to show this step again."
+        return refuse("review", reason, first_draft_word=written)
+    updated = findings.replace(_WORD_NOT_SAVED, FIRST_DRAFT_WORD_LINE, 1)
+    if updated != findings:
+        findings = updated
+        body["findings"] = findings
+    return saved_draft, written, findings
+
+
+def _store_review_record(
+    *,
+    essay_id: str,
+    stage: str,
+    verdict: str,
+    opened: OpenedWordReport,
+    findings: str,
+    findings_file: dict[str, Any],
+    draft_text: str | None,
+    record_sha256: str,
+    top_band: dict[str, Any] | None,
+) -> None:
     state = load_state(essay_id)
     eqr = state.get("eqr")
     if not isinstance(eqr, dict):
@@ -1520,7 +1546,18 @@ def essay_review(
     eqr[stage] = stage_record
     state["eqr"] = eqr
     save_state(essay_id, state)
-    consume_draft(essay_id, TOOL, payload)
+
+
+def _finalize_review_save_body(
+    essay_id: str,
+    opened: OpenedWordReport,
+    findings_file: dict[str, Any],
+    first_draft_word: dict[str, object] | None,
+    ready: dict[str, Any],
+    body: dict[str, object],
+) -> dict[str, object]:
+    from essay_writer.specialists.grok_bot import findings_delivery_next
+
     body["wrote"] = True
     body["stored"] = True
     body["findings_file"] = findings_file
@@ -1528,9 +1565,6 @@ def essay_review(
     if isinstance(chat_docx, dict):
         body["delivery"] = {"findings": chat_docx}
     body["digest"] = ready["digest"]
-    from essay_writer.build_status import complete_job
-    from essay_writer.specialists.grok_bot import findings_delivery_next
-
     body["status"] = complete_job(essay_id)
     filename = f"{module_code(essay_id)}-findings.docx"
     if opened.get("opened") and isinstance(chat_docx, dict):
@@ -1559,6 +1593,123 @@ def essay_review(
         }
         body["next"] = say(FIRST_DRAFT_WORD_LINE)
     return body
+
+
+def _commit_review_save(
+    *,
+    essay_id: str,
+    stage: str,
+    verdict: str,
+    opened: OpenedWordReport,
+    findings: str,
+    record_sha256: str,
+    top_band: dict[str, Any] | None,
+    payload: dict[str, Any],
+    fingerprint: dict[str, Any],
+    body: dict[str, object],
+) -> dict[str, object]:
+    ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
+    if ready.get("ok") is False:
+        ready["step"] = SAVE
+        return ready
+    draft_text: str | None = None
+    first_draft_word: dict[str, object] | None = None
+    if verdict == "PASS" and stage == "6" and not opened.get("opened"):
+        stage6_written = _write_stage6_first_draft_word(essay_id, findings, body)
+        if isinstance(stage6_written, dict):
+            return stage6_written
+        draft_text, first_draft_word, findings = stage6_written
+    findings_file: dict[str, Any] = {"wrote": False, "place": "", "reason": ""}
+    if opened.get("opened"):
+        findings_file = write_findings_note(essay_id, findings)
+    _store_review_record(
+        essay_id=essay_id,
+        stage=stage,
+        verdict=verdict,
+        opened=opened,
+        findings=findings,
+        findings_file=findings_file,
+        draft_text=draft_text,
+        record_sha256=record_sha256,
+        top_band=top_band,
+    )
+    consume_draft(essay_id, TOOL, payload)
+    return _finalize_review_save_body(
+        essay_id, opened, findings_file, first_draft_word, ready, body
+    )
+
+
+@guard_damaged_records
+def essay_review(
+    essay_id: str,
+    stage: str,
+    verdict: str,
+    step: str | None = None,
+    seat: str = "reviewer",
+    constitution: str | None = None,
+) -> dict[str, object]:
+    """Draft an independent review verdict. Confirm stores it. The writer seat is refused."""
+    validated = _validate_review_request(essay_id, stage, verdict, seat)
+    if isinstance(validated, dict):
+        return validated
+    verdict = validated
+    subject = _open_review_subject(essay_id, stage, verdict)
+    if isinstance(subject, dict):
+        return subject
+    opened, saved_look, claim = subject
+    judged_word = (
+        opened.get("text") if opened.get("opened") and isinstance(opened.get("text"), str) else ""
+    )
+    if verdict == "PASS" and stage == "9":
+        blocked = _check_stage9_word_gate(essay_id, opened, judged_word)
+        if blocked:
+            return blocked
+    if verdict == "PASS" and stage == "6":
+        blocked = _check_stage6_question_gate(essay_id, opened, judged_word, saved_look)
+        if blocked:
+            return blocked
+    top_band = None
+    if verdict == "PASS" and stage == "9":
+        top_band = mark_top_band_rows(essay_id, judged_word)
+        blocked = _check_stage9_top_band_and_citations(opened, judged_word, top_band)
+        if blocked:
+            return blocked
+    if verdict == "PASS" and opened.get("opened") is True:
+        reviewed = clear_reference_findings(
+            essay_id,
+            finished_word_path(essay_id),
+            seat="reviewer",
+        )
+        if reviewed.get("cleared") is not True:
+            return reviewed
+    phase = phase_refusal(step)
+    if phase:
+        return phase
+    findings, record_sha256, payload, fingerprint, body = _build_review_envelope(
+        essay_id=essay_id,
+        stage=stage,
+        verdict=verdict,
+        step=step,
+        constitution=constitution,
+        opened=opened,
+        saved_look=saved_look,
+        claim=claim,
+        top_band=top_band,
+    )
+    if step == PREVIEW:
+        return _review_preview_reply(essay_id, stage, verdict, opened, payload, fingerprint, body)
+    return _commit_review_save(
+        essay_id=essay_id,
+        stage=stage,
+        verdict=verdict,
+        opened=opened,
+        findings=findings,
+        record_sha256=record_sha256,
+        top_band=top_band,
+        payload=payload,
+        fingerprint=fingerprint,
+        body=body,
+    )
 
 
 def place_findings_note(essay_id: str, *, documents: Path | None = None) -> dict[str, object]:
@@ -1602,8 +1753,6 @@ def _review_word(fingerprint: object) -> str | None:
 
 def essay_record_fingerprint(folder: Path) -> str:
     """One SHA-256 fingerprint of work-folder draft.json and sources.json."""
-    from essay_writer.fingerprint import digest, file_sha256
-
     parts: dict[str, str] = {}
     for name in ("draft.json", "sources.json"):
         path = folder / name
