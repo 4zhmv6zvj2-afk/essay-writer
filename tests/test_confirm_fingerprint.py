@@ -457,3 +457,40 @@ def test_consumed_draft_is_skipped_by_latest_draft_and_cannot_shadow_newer(works
     assert included is not None
     assert included.get("consumed") is True
     assert included["digest"] in {first, second}
+
+
+def test_draft_record_schema_matches_saved_and_consumed_keys(workspace):
+    """DraftRecord and RefusalBase keys match what save_draft, consume_draft, and refuse emit."""
+    from essay_writer.confirm import DraftRecord, RefusalBase, refuse
+
+    seq = open_sequence("NOTEBOOK")
+    plain_payload = {"essay_id": seq, "query": "plain lock"}
+    save_draft(seq, DIG_TOOL, plain_payload, {"query": "plain lock"})
+    plain = load_draft(seq, DIG_TOOL, plain_payload)
+    assert plain is not None
+    assert set(plain) == DraftRecord.__required_keys__
+
+    shown_payload = {"essay_id": seq, "query": "shown lock"}
+    save_draft(
+        seq,
+        DIG_TOOL,
+        shown_payload,
+        {"query": "shown lock"},
+        shown={"title": "shown lock"},
+    )
+    with_shown = load_draft(seq, DIG_TOOL, shown_payload)
+    assert with_shown is not None
+    shown_only = set(with_shown) - set(plain)
+    assert shown_only == {"shown", "previewFingerprint"}
+
+    consume_draft(seq, DIG_TOOL, shown_payload)
+    consumed = load_draft(seq, DIG_TOOL, shown_payload)
+    assert consumed is not None
+    consumed_only = set(consumed) - set(with_shown)
+    assert consumed_only == {"consumed", "consumed_at"}
+    assert (shown_only | consumed_only) == DraftRecord.__optional_keys__
+    assert set(consumed) == (DraftRecord.__required_keys__ | DraftRecord.__optional_keys__)
+
+    refused = refuse("preview", "Show it first.")
+    assert set(refused) == RefusalBase.__required_keys__
+    assert RefusalBase.__optional_keys__ == frozenset()

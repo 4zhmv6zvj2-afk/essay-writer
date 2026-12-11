@@ -21,7 +21,7 @@ import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, TypedDict, cast
 
 from essay_writer.fingerprint import digest, dump
 from essay_writer.paths import work_dir
@@ -44,6 +44,35 @@ NO_MATCHING_DRAFT = (
 )
 _WRITE_ORDER = threading.Lock()
 _LAST_WRITTEN_NS = 0
+
+
+class _DraftRecordRequired(TypedDict):
+    tool: str
+    essay_id: str
+    digest: str
+    payload: dict[str, Any]
+    fingerprint: dict[str, Any]
+    created_at: str
+    written_ns: int
+
+
+class DraftRecord(_DraftRecordRequired, total=False):
+    """On-disk schema for one Confirm draft ledger entry."""
+
+    shown: dict[str, Any]
+    previewFingerprint: str
+    consumed: bool
+    consumed_at: str
+
+
+class RefusalBase(TypedDict):
+    """Core fields present on every Confirm refusal payload."""
+
+    ok: Literal[False]
+    refused: str
+    reason: str
+    wrote: Literal[False]
+    stored: Literal[False]
 
 
 def now() -> str:
@@ -72,14 +101,14 @@ def card_digest(payload: dict[str, Any], shown: dict[str, Any]) -> str:
 
 
 def refuse(code: str, reason: str, **extra: Any) -> dict[str, Any]:
-    body: dict[str, Any] = {
+    base: RefusalBase = {
         "ok": False,
         "refused": code,
         "reason": reason,
         "wrote": False,
         "stored": False,
     }
-    body.update(extra)
+    body = {**base, **extra}
     try:
         from essay_writer.incident import note
 
@@ -104,7 +133,7 @@ def phase_refusal(phase: object) -> dict[str, Any] | None:
     )
 
 
-def _draft_path(essay_id: str, tool: str, payload_digest: str, root: Path | None = None):
+def _draft_path(essay_id: str, tool: str, payload_digest: str, root: Path | None = None) -> Path:
     home = root if root is not None else work_dir(essay_id)
     return home / ".drafts" / tool / f"{payload_digest}.json"
 
@@ -127,7 +156,7 @@ def save_draft(
     share a file clock. It is not a fingerprint field.
     """
     payload_digest = digest(payload)
-    record = {
+    record: DraftRecord = {
         "tool": tool,
         "essay_id": essay_id,
         "digest": payload_digest,
@@ -141,7 +170,7 @@ def save_draft(
         record["previewFingerprint"] = card_digest(payload, shown)
     path = _draft_path(essay_id, tool, payload_digest, root)
 
-    write_json(path, record, mkdir=True)
+    write_json(path, cast(Any, record), mkdir=True)
     return payload_digest
 
 
@@ -168,12 +197,12 @@ def consume_draft(
     record["consumed"] = True
     record["consumed_at"] = now()
     try:
-        write_json(path, record, mkdir=False)
+        write_json(path, cast(Any, record), mkdir=False)
     except OSError:
         pass
 
 
-def _read_draft_record(path: Path, payload_digest: str) -> dict[str, Any] | None:
+def _read_draft_record(path: Path, payload_digest: str) -> DraftRecord | None:
     if not path.is_file():
         return None
     try:
@@ -187,7 +216,7 @@ def _read_draft_record(path: Path, payload_digest: str) -> dict[str, Any] | None
         return None
     if digest(payload) != payload_digest or record.get("digest") != payload_digest:
         return None
-    return record
+    return cast(DraftRecord, record)
 
 
 def load_draft(
@@ -196,7 +225,7 @@ def load_draft(
     payload: dict[str, Any],
     *,
     root: Path | None = None,
-) -> dict[str, Any] | None:
+) -> DraftRecord | None:
     payload_digest = digest(payload)
     path = _draft_path(essay_id, tool, payload_digest, root)
     return _read_draft_record(path, payload_digest)
@@ -209,7 +238,7 @@ def latest_draft(
     root: Path | None = None,
     stage: str | None = None,
     include_consumed: bool = False,
-) -> dict[str, Any] | None:
+) -> DraftRecord | None:
     """Newest draft for this tool. Stage saves pass stage so another step is not reused.
 
     created_at is whole seconds, and the file clock can stay still across two
@@ -220,7 +249,7 @@ def latest_draft(
     folder = home / ".drafts" / tool
     if not folder.is_dir():
         return None
-    best: dict[str, Any] | None = None
+    best: DraftRecord | None = None
     best_key: tuple[str, float, int] | None = None
     for path in folder.glob("*.json"):
         if not path.is_file() or path.name.endswith(".tmp"):
@@ -259,7 +288,7 @@ def load_draft_by_digest(
     payload_digest: str,
     *,
     root: Path | None = None,
-) -> dict[str, Any] | None:
+) -> DraftRecord | None:
     """The draft a Confirm card names. The digest is the file name, not a rebuilt payload."""
     if not isinstance(payload_digest, str) or re.fullmatch(r"[0-9a-f]{64}", payload_digest) is None:
         return None
@@ -268,7 +297,7 @@ def load_draft_by_digest(
 
 
 def _card_refusal(
-    record: dict[str, Any],
+    record: DraftRecord,
     card_digest_value: object,
     payload: dict[str, Any],
     *,
@@ -374,4 +403,4 @@ def confirm_ready(
         )
         if refused is not None:
             return refused
-    return record
+    return cast(Any, record)
