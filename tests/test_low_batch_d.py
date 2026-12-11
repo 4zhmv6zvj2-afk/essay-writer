@@ -69,13 +69,13 @@ def test_student_chat_path_and_chat_place_hide_non_documents_home_and_any_volume
         "a folder you named on this computer"
     )
     assert paths.student_chat_path("/home/bob/Documents/notes.docx") == "Documents/notes.docx"
-    assert paths.student_chat_path("/Volumes/External SSD/Essay Bot/draft.docx") == (
+    assert paths.student_chat_path("/Volumes/Data SSD/Essay Bot/draft.docx") == (
         "a folder you named on this computer"
     )
 
     assert chat_place("/Users/student/private-dir") == NAMED_PLACE
     assert chat_place("/home/alice/work") == NAMED_PLACE
-    assert chat_place("/Volumes/MyDrive/Essays") == NAMED_PLACE
+    assert chat_place("/Volumes/Data/Essays") == NAMED_PLACE
     assert chat_place("/opt/custom/folder") == NAMED_PLACE
     assert chat_place("/Users/student/Documents/Essays") == "Documents/Essays"
 
@@ -88,12 +88,12 @@ def test_student_voice_scrubs_home_and_space_volume_paths_in_prose_and_nested_re
 
     prose = say(
         "Read /home/alice/secret/a.docx then save under "
-        "/Volumes/SSD storage/student/out.zip and "
+        "/Volumes/Data storage/student/out.zip and "
         "/Volumes/Data Drive/b.zip and "
         "/Users/student/Documents/Essay Bot/MOD1004AA/draft.docx"
     )
     assert "/home/alice" not in prose
-    assert "SSD storage" not in prose
+    assert "Data storage" not in prose
     assert "Data Drive" not in prose
     assert "/Users/student" not in prose
     assert "Documents/Essay Bot/MOD1004AA/draft.docx" in prose
@@ -107,14 +107,14 @@ def test_student_voice_scrubs_home_and_space_volume_paths_in_prose_and_nested_re
             "sequence_mac_folder": {
                 "ok": True,
                 "path": "/Users/student/Desktop/handoff/MOD1004AA-1",
-                "module_path": "/Volumes/SSD storage/MOD1004AA",
+                "module_path": "/Volumes/Data storage/MOD1004AA",
                 "shared_path": "/home/alice/shared",
                 "reason": "Failed at /home/alice/Desktop/fail.txt",
             },
             "mac_copy": {
                 "ok": False,
                 "source": "/Users/student/Essay-writer/MOD1004AA/out.docx",
-                "path": "/Volumes/External/Essay Bot/out.docx",
+                "path": "/Volumes/Data/Essay Bot/out.docx",
                 "reason": "mac-not-mounted",
                 "files": [
                     {
@@ -130,10 +130,10 @@ def test_student_voice_scrubs_home_and_space_volume_paths_in_prose_and_nested_re
             },
             "local": [{"path": "/Users/student/Desktop/a.docx", "sha256": "abc123"}],
             "targets": ["your computer: /Users/student/Desktop/a.docx"],
-            "local_notice": "Delete /Volumes/External Disk/a.docx now.",
+            "local_notice": "Delete /Volumes/Data Disk/a.docx now.",
             "local_discovery": "Checked /home/bob/a.docx only.",
             "computer_list": ["/Users/student/Desktop/a.docx"],
-            "removed_local": ["/Volumes/External Disk/a.docx"],
+            "removed_local": ["/Volumes/Data Disk/a.docx"],
             "card": {"text": "Confirm delete of /Users/student/Desktop/a.docx"},
             "delivery": {
                 "findings": {"name": "MOD1004AA-findings.docx", "docx_base64": sample_b64}
