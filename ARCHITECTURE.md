@@ -13,7 +13,7 @@ Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. 
   - `stage_context.py` — typed pipeline structures (`StageArgs`, `StageContext`, `ConfirmState`).
   - `stage_notes.py` — tracking-note renderer and look reader (no writes to the progress record or save log).
   - `next_step.py` — single writer for `next` sentences on `essay_stage` replies (upload notices, stage 7 prompts, mid-run status, and Confirm stripping during file work). Replies that only repeat a sentence already chosen call `write_stage_next` directly. Other reply modules (`search`, `copy`, `setup`, `intake`, `review`, `projects`, `research`, `word`, `validate`, `follow_up`, `free_copies`, `late_chain`, `specialists/grok_bot`, `student_progress`, `student_voice`) format their own next sentences.
-  - `antigravity_plugin.py` — zero-terminal Antigravity App plugin writer (`plugin.json`, absolute-path stdio `mcp_config.json`, and `skills/essay-writer/SKILL.md` under `~/.gemini/config/plugins/essay-writer`, removing any legacy `rules/AGENTS.md` on re-attach; Antigravity loads the skill on demand only for essay, report, or reflective diary chats, never coding or unrelated chats, rather than applying rules globally, and the skill pairs `(Recommended)` defaults with parallel `flash` PDF subagents at Stage 4b and `flash` early Stage 6 independent review while keeping drafting, editing, and Stage 9 final independent review on `inherit`).
+  - `antigravity_plugin.py` — zero-terminal Antigravity App plugin writer (`plugin.json`, absolute-path stdio `mcp_config.json`, and `skills/essay-writer/SKILL.md` under `~/.gemini/config/plugins/essay-writer`, removing any legacy `rules/AGENTS.md` on re-attach; Antigravity loads the skill on demand only for essay, report, or reflective diary chats, never coding or unrelated chats, rather than applying rules globally, and the skill pairs `ask_question` pop-ups and `(Recommended)` defaults with parallel `flash` PDF subagents at Stage 4b and `flash` early Stage 6 independent review while keeping drafting, editing, and Stage 9 final independent review on `inherit`).
   - `mac_keys_dialog.py` — macOS native StandardAdditions dialog helper (`--set-keys`) that collects optional search credentials privately on-device and stores them in `setup.secrets.json` (`0600`).
   - `sequence_handoff.py` — confirm-gated portable sequence export and verified import (`essay_handoff`) between Grok Bot and Antigravity App.
   - `safe_url.py` — outbound network opener enforcing public http(s) addresses, redirect re-validation, and per-caller byte caps.
@@ -152,9 +152,9 @@ They are not product modules. `specialists/` is a package of helpers, already na
 
 ## Vendored bootstrap
 
-The bootstrap core is vendored verbatim from `python-mcp-bootstrap` (`VENDOR.json` pins `v0.3.0`, commit `975cc26`, and its SHA-256). If `.venv` or the MCP dependency is missing later, rerunning `python first_run.py` re-enters the same bootstrap; downloading Python still requires `--install-python` and leaves system Python untouched.
+The bootstrap core is vendored verbatim from `python-mcp-bootstrap` (`VENDOR.json` pins `v0.3.1`, commit `b8bb743`, and its SHA-256). If `.venv` or the MCP dependency is missing later, rerunning `python first_run.py` re-enters the same bootstrap; downloading Python still requires `--install-python` and leaves system Python untouched.
 
-Upstream `v0.3.0` creates an unseeded project `.venv` (Python `3.15` line), installs hash-pinned `requirements-build.txt` and `requirements-runtime.txt` (`--require-hashes`) before installing the project with `--no-deps --no-build-isolation`. This package enforces Python 3.12+ via `python_bootstrap.py` (`REQUIRED = (3, 12, 0)`).
+Upstream `v0.3.1` creates an unseeded project `.venv` (Python `3.15` line), installs hash-pinned `requirements-build.txt` and `requirements-runtime.txt` (`--require-hashes`) before installing the project with `--no-deps --no-build-isolation`, hardens the `--` handoff boundary across `_exec` re-entry, and expands diagnostic credential redaction. This package enforces Python 3.12+ via `python_bootstrap.py` (`REQUIRED = (3, 12, 0)`).
 
 ## Stage flow
 
