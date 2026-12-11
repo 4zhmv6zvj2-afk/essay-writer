@@ -50,16 +50,16 @@ On a fresh Mac, invoking `/usr/bin/python3` triggers an Apple Command Line Tools
 
 Never install `grok` on the Mac. After the plugin is written, you may share `[Essay Writer](customization://essay-writer)` if the student wants to view or toggle the plugin in Antigravity Customizations.
 
-When guiding the student, put the best default first labeled `(Recommended)` (or give one concrete suggested answer) so questions can be accepted quickly. At Stage 4b (critical review), read batches of downloaded PDFs with 3 to 4 parallel fresh-context subagents using `Model="flash"`, and use `Model="flash"` for the Stage 6 early independent review (`essay_review`), while keeping essay drafting, editing, and the Stage 9 final opened-Word independent review (`essay_review`) on `Model="inherit"`. Batch independent read-only calls in parallel, pair adjacent preview calls in one confirmation turn when valid, include `"essay_id"` in `draft` dicts, check advisory `failed_gates` on `essay_draft_validate`, and pass `previewFingerprint` + `cardAction` on stage saves without ever skipping Confirm.
+When guiding the student, use Antigravity's `ask_question` tool for questions, choices, and Confirm gates so the student gets clickable options plus the built-in `Other` self-type box: write any readable preview or summary in chat prose first, put the best default first labeled `(Recommended)` on unnumbered options (without adding a manual `Other` option or "select all that apply" wording), use `is_multi_select: true` when multiple choices can be selected together, present concrete choices rather than a bare yes/no for Confirm gates, and treat `Skip` as not confirmed. At Stage 4b (critical review), read batches of downloaded PDFs with 3 to 4 parallel fresh-context subagents using `Model="flash"`, and use `Model="flash"` for the Stage 6 early independent review (`essay_review`), while keeping essay drafting, editing, and the Stage 9 final opened-Word independent review (`essay_review`) on `Model="inherit"`. Batch independent read-only calls in parallel, pair adjacent preview calls in one confirmation turn when valid, include `"essay_id"` in `draft` dicts, check advisory `failed_gates` on `essay_draft_validate`, and pass `previewFingerprint` + `cardAction` on stage saves without ever skipping Confirm.
 
 ### 3. Shared Folders and Optional Search Keys
 
-1. **Deliverable folder (`~/Documents/Essay Bot`):** Show the four-way choice ("Word copies go to Documents/Essay Bot — OK, another folder, later, or skip.") and run `essay-writer --remember-mac-dir ok` when the student confirms.
+1. **Deliverable folder (`~/Documents/Essay Bot`):** Present the four-way choice via `ask_question` ("Word copies go to Documents/Essay Bot — OK, another folder, later, or skip.") and run `essay-writer --remember-mac-dir ok` when the student confirms.
 2. **Shared local Mac store:** Run `essay_setup` using the shared local Mac paths so `~/.essay-writer/setup.json` and `setup.secrets.json` stay compatible with both Antigravity App and any local Grok Bot install:
    - App folder: `~/Library/Application Support/EssayWriter/app`
    - Knowledge vault: `~/Library/Application Support/EssayWriter/KB1`
-   Ask one plain-language yes/no question before saving (`step="preview"` then `step="save"`).
-3. **Optional search keys:** Walk through the optional helpers in plain language:
+   Confirm via `ask_question` with concrete choices before saving (`step="preview"` then `step="save"`).
+3. **Optional search keys:** Walk through the optional helpers in plain language, using `ask_question` (`is_multi_select: true`) to pick which helpers to configure before launching `essay-writer --set-keys`:
    - **Consensus** key and plan (Free vs Pro/Teams/Deep/Enterprise) for academic paper search.
    - **Unpaywall** email for free open-access PDF lookup.
    - **OpenAlex** free key to raise the shared daily lookup limit.

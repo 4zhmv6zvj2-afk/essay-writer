@@ -104,6 +104,10 @@ def test_render_plugin_rules_is_plain_markdown_with_student_and_subagent_rules()
     assert "failed_gates" in rules
     assert "previewfingerprint" in lowered
     assert "cardaction" in lowered
+    assert "ask_question" in rules
+    assert "is_multi_select" in rules
+    assert "unnumbered" in lowered
+    assert "skip" in lowered and "not confirmed" in lowered
 
 
 def test_render_plugin_skill_has_yaml_frontmatter_and_ux_speed_rules():
@@ -130,6 +134,7 @@ def test_render_plugin_skill_has_yaml_frontmatter_and_ux_speed_rules():
     assert 'Model="flash"' in skill
     assert "3 to 4 parallel" in skill
     assert "inherit" in skill
+    assert "ask_question" in skill
 
 
 def test_antigravity_launch_entry_resolves_absolute_stdio_precedence(tmp_path, monkeypatch):
@@ -467,3 +472,6 @@ def test_antigravity_setup_guide_covers_prompts_xcode_check_and_uv_315():
     assert "failed_gates" in doc
     assert "previewfingerprint" in doc.casefold()
     assert "cardaction" in doc.casefold()
+    assert "ask_question" in doc
+    assert "is_multi_select" in doc
+    assert "not confirmed" in doc.casefold()
