@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -444,39 +445,50 @@ def _resolve_save_folders(
     return app, kb1, where
 
 
-def essay_setup(
-    install_grokbuild: bool = False,
-    app_path: str | None = None,
-    kb1_path: str | None = None,
-    step: str | None = None,
-    consensus_api_key: str | None = None,
-    unpaywall_email: str | None = None,
-    openalex_api_key: str | None = None,
-    acknowledge_skipped_searches: bool = False,
-    consensus_plan: str | None = None,
-) -> dict[str, object]:
-    """Draft shows the door tree and writes nothing. Confirm creates it.
+@dataclass(frozen=True)
+class _SetupContext:
+    app: Path
+    kb1: Path
+    where: str
+    record_path: Path
+    secret_path: Path
+    existing_secrets: dict[str, str]
+    key: str
+    email: str
+    oa: str
+    paid: str | None
+    has_key: bool
+    has_email: bool
+    has_openalex: bool
+    warning: str | None
+    skipped: list[str]
+    acked: bool
+    beside: Path
+    will_mirror: bool
 
-    Omit the paths on the cloud computer. Name both paths to save on this
-    computer. A Consensus key, an Unpaywall email, and an OpenAlex key are
-    collected on the secret card and are not repeated in the reply. A skip
-    writes nothing until acknowledge_skipped_searches is true on a matching
-    draft and confirm.
-    """
-    if install_grokbuild:
-        return refuse(
-            "setup",
-            "The file-work program stays where it is already installed. "
-            "This step does not install it, and it does not install it on the Mac. "
-            "Set up again without asking me to install it.",
-            next="Set up again without asking me to install it.",
-        )
 
-    resolved = _resolve_save_folders(app_path, kb1_path)
-    if isinstance(resolved, dict):
-        return resolved
-    app, kb1, where = resolved
+def _should_mirror_beside(app: Path, record_path: Path) -> tuple[Path, bool]:
+    beside = app.parent / "setup.json"
+    if essay_paths.CLOUD_WORKSPACE.is_dir() or not safe_beside_mirror_dir(app.parent):
+        return beside, False
+    try:
+        return beside, beside.resolve() != record_path.resolve()
+    except OSError:
+        return beside, False
 
+
+def _prepare_setup_context(
+    app: Path,
+    kb1: Path,
+    where: str,
+    *,
+    step: str | None,
+    consensus_api_key: str | None,
+    unpaywall_email: str | None,
+    openalex_api_key: str | None,
+    acknowledge_skipped_searches: bool,
+    consensus_plan: str | None,
+) -> _SetupContext | dict[str, Any]:
     key = consensus_api_key.strip() if isinstance(consensus_api_key, str) else ""
     email = unpaywall_email.strip() if isinstance(unpaywall_email, str) else ""
     oa = openalex_api_key.strip() if isinstance(openalex_api_key, str) else ""
@@ -535,102 +547,130 @@ def essay_setup(
     if phase:
         return phase
 
-    payload = {
+    beside, will_mirror = _should_mirror_beside(app, record_path)
+    return _SetupContext(
+        app=app,
+        kb1=kb1,
+        where=where,
+        record_path=record_path,
+        secret_path=secret_path,
+        existing_secrets=existing_secrets,
+        key=key,
+        email=email,
+        oa=oa,
+        paid=paid,
+        has_key=has_key,
+        has_email=has_email,
+        has_openalex=has_openalex,
+        warning=warning,
+        skipped=skipped,
+        acked=acked,
+        beside=beside,
+        will_mirror=will_mirror,
+    )
+
+
+def _build_setup_draft(
+    ctx: _SetupContext, step: str | None
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, object], bool]:
+    payload: dict[str, Any] = {
         "action": "setup",
-        "app": str(app),
-        "kb1": str(kb1),
-        "where": where,
-        "consensus_key": has_key,
-        "unpaywall_email": has_email,
-        "openalex_key": has_openalex,
+        "app": str(ctx.app),
+        "kb1": str(ctx.kb1),
+        "where": ctx.where,
+        "consensus_key": ctx.has_key,
+        "unpaywall_email": ctx.has_email,
+        "openalex_key": ctx.has_openalex,
         # The keys and the email are bound by hash only. The values are never
         # in the payload, the reply, or the draft record.
-        "consensus_key_sha256": _sha256_text(key),
-        "unpaywall_email_sha256": _sha256_text(email),
-        "openalex_key_sha256": _sha256_text(oa),
-        "consensus_paid": paid or "",
-        "acknowledge_skipped_searches": acked if warning else False,
+        "consensus_key_sha256": _sha256_text(ctx.key),
+        "unpaywall_email_sha256": _sha256_text(ctx.email),
+        "openalex_key_sha256": _sha256_text(ctx.oa),
+        "consensus_paid": ctx.paid or "",
+        "acknowledge_skipped_searches": ctx.acked if ctx.warning else False,
     }
     try:
         current_setup_sha256 = (
-            hashlib.sha256(record_path.read_bytes()).hexdigest() if record_path.is_file() else ""
+            hashlib.sha256(ctx.record_path.read_bytes()).hexdigest()
+            if ctx.record_path.is_file()
+            else ""
         )
     except OSError:
         current_setup_sha256 = ""
-    fingerprint = {**payload, "current_setup_sha256": current_setup_sha256}
+    fingerprint: dict[str, Any] = {**payload, "current_setup_sha256": current_setup_sha256}
     body: dict[str, object] = {
         "ok": True,
-        "app": str(app),
-        "app_path": str(app),
-        "kb1": str(kb1),
+        "app": str(ctx.app),
+        "app_path": str(ctx.app),
+        "kb1": str(ctx.kb1),
         "door": ["Essay-writer", "uploads", "loose"],
         "step": step,
         "wrote": False,
         "stored": False,
         "wrote_notes": False,
-        "where": where,
-        "consensus_key": has_key,
-        "unpaywall_email": has_email,
-        "openalex_key": has_openalex,
-        "consensus_paid": paid,
-        "grokbuild": {"where": where, "ran_install": False},
+        "where": ctx.where,
+        "consensus_key": ctx.has_key,
+        "unpaywall_email": ctx.has_email,
+        "openalex_key": ctx.has_openalex,
+        "consensus_paid": ctx.paid,
+        "grokbuild": {"where": ctx.where, "ran_install": False},
     }
-    if warning:
-        body["search_warning"] = warning
-        body["skipped_searches"] = skipped
-    if key and paid is None:
+    if ctx.warning:
+        body["search_warning"] = ctx.warning
+        body["skipped_searches"] = ctx.skipped
+    if ctx.key and ctx.paid is None:
         body["needs_consensus_plan"] = True
     from essay_writer.search import consensus_api_key as stored_consensus_key
     from essay_writer.search import consensus_paid_flag, consensus_status_for
 
     # The preview follows what essay_search will use, including an environment key.
     # The stored-or-passed check above decides what setup warns about and records.
-    preview = consensus_status_for(stored_consensus_key() is not None or bool(key))
+    preview = consensus_status_for(stored_consensus_key() is not None or bool(ctx.key))
     body["consensus"] = {
         "switch": preview["switch"],
         "enabled": preview["enabled"],
         "key_present": preview["key_present"],
         "remind": preview["remind"],
-        "paid": paid if paid else consensus_paid_flag(),
+        "paid": ctx.paid if ctx.paid else consensus_paid_flag(),
     }
-    beside = app.parent / "setup.json"
-    will_mirror = False
-    if not essay_paths.CLOUD_WORKSPACE.is_dir() and safe_beside_mirror_dir(app.parent):
-        try:
-            will_mirror = beside.resolve() != record_path.resolve()
-        except OSError:
-            will_mirror = False
-    if will_mirror:
-        body["beside_setup"] = str(beside)
-    if step == PREVIEW:
-        body["digest"] = save_draft("setup", TOOL, payload, fingerprint)
-        if preview["enabled"]:
-            consensus_line = " Consensus is on for essay_search."
-        else:
-            consensus_line = " Consensus stays off for essay_search."
-        extra = ""
-        if will_mirror and (key or email or oa):
-            extra += " Optional keys are also mirrored beside that folder."
-        if key and paid is None:
-            extra += (
-                " Say whether the Consensus plan is Free or Pro before the key is saved."
-                " Teams, Deep, and Enterprise use the same paid flag as Pro."
-            )
-        if warning and not acked:
-            extra += " Show search_warning. The skip is not kept until that warning is confirmed."
-        body["next"] = (
-            "Nothing has been written. Say yes to create these folders. "
-            "A Consensus key, an Unpaywall email, and an OpenAlex key are not repeated."
-            + consensus_line
-            + extra
-        )
-        return speak(body)
-    ready = confirm_ready("setup", TOOL, payload, fingerprint)
-    if ready.get("ok") is False:
-        ready["step"] = SAVE
-        ready["wrote"] = False
-        return ready
+    if ctx.will_mirror:
+        body["beside_setup"] = str(ctx.beside)
+    return payload, fingerprint, body, bool(preview["enabled"])
 
+
+def _preview_setup_reply(
+    ctx: _SetupContext,
+    payload: dict[str, Any],
+    fingerprint: dict[str, Any],
+    body: dict[str, object],
+    *,
+    consensus_enabled: bool,
+) -> dict[str, object]:
+    body["digest"] = save_draft("setup", TOOL, payload, fingerprint)
+    if consensus_enabled:
+        consensus_line = " Consensus is on for essay_search."
+    else:
+        consensus_line = " Consensus stays off for essay_search."
+    extra = ""
+    if ctx.will_mirror and (ctx.key or ctx.email or ctx.oa):
+        extra += " Optional keys are also mirrored beside that folder."
+    if ctx.key and ctx.paid is None:
+        extra += (
+            " Say whether the Consensus plan is Free or Pro before the key is saved."
+            " Teams, Deep, and Enterprise use the same paid flag as Pro."
+        )
+    if ctx.warning and not ctx.acked:
+        extra += " Show search_warning. The skip is not kept until that warning is confirmed."
+    body["next"] = (
+        "Nothing has been written. Say yes to create these folders. "
+        "A Consensus key, an Unpaywall email, and an OpenAlex key are not repeated."
+        + consensus_line
+        + extra
+    )
+    return speak(body)
+
+
+def _write_setup_tree_and_record(ctx: _SetupContext) -> dict[str, Any] | None:
     created: list[Path] = []
 
     def ensure(path: Path) -> str | None:
@@ -649,31 +689,31 @@ def essay_setup(
             except OSError:
                 return
 
-    for path in _door_dirs(app, kb1):
+    for path in _door_dirs(ctx.app, ctx.kb1):
         error = ensure(path)
         if error:
             rollback()
             return refuse(
                 "setup",
                 "Could not create the folders. Allow file access, then try setup again.",
-                app=str(app),
-                kb1=str(kb1),
+                app=str(ctx.app),
+                kb1=str(ctx.kb1),
                 wrote=False,
                 next="Allow file access, then try setup again.",
             )
 
-    record = {
-        "app_path": str(app.resolve()),
-        "app": str(app.resolve()),
-        "kb1": str(kb1.resolve()),
+    record: dict[str, object] = {
+        "app_path": str(ctx.app.resolve()),
+        "app": str(ctx.app.resolve()),
+        "kb1": str(ctx.kb1.resolve()),
         "grokbuild": "grok",
-        "where": where,
-        "consensus_key": has_key,
-        "unpaywall_email": has_email,
-        "openalex_key": has_openalex,
+        "where": ctx.where,
+        "consensus_key": ctx.has_key,
+        "unpaywall_email": ctx.has_email,
+        "openalex_key": ctx.has_openalex,
     }
     try:
-        record_path.parent.mkdir(parents=True, exist_ok=True)
+        ctx.record_path.parent.mkdir(parents=True, exist_ok=True)
     except OSError:
         rollback()
         return refuse(
@@ -682,10 +722,10 @@ def essay_setup(
             wrote=False,
             next="Allow file access, then try setup again.",
         )
-    if record_requests_debug(record_path):
+    if record_requests_debug(ctx.record_path):
         record["debug"] = True
     try:
-        replace_text(record_path, json.dumps(record, indent=2) + "\n")
+        replace_text(ctx.record_path, json.dumps(record, indent=2) + "\n")
     except OSError:
         rollback()
         return refuse(
@@ -702,21 +742,24 @@ def essay_setup(
             "Choose a folder outside the code checkout, then run setup again.",
             wrote=False,
         )
+    return None
 
-    if key or email or oa:
+
+def _store_setup_secrets_and_mirror(ctx: _SetupContext) -> dict[str, Any] | None:
+    if ctx.key or ctx.email or ctx.oa:
         # A later setup for one secret keeps the other stored secrets: the
         # Mac handoff folder, the Unpaywall email, the Consensus key, and the
         # OpenAlex key.
-        secrets = dict(existing_secrets)
-        if key:
-            secrets["CONSENSUS_API_KEY"] = key
-            secrets["ESSAY_WRITER_CONSENSUS_PAID"] = paid or "0"
-        if email:
-            secrets["ESSAY_WRITER_UNPAYWALL_EMAIL"] = email
-        if oa:
-            secrets["OPENALEX_API_KEY"] = oa
+        secrets = dict(ctx.existing_secrets)
+        if ctx.key:
+            secrets["CONSENSUS_API_KEY"] = ctx.key
+            secrets["ESSAY_WRITER_CONSENSUS_PAID"] = ctx.paid or "0"
+        if ctx.email:
+            secrets["ESSAY_WRITER_UNPAYWALL_EMAIL"] = ctx.email
+        if ctx.oa:
+            secrets["OPENALEX_API_KEY"] = ctx.oa
         try:
-            write_secret_text(secret_path, json.dumps(secrets, indent=2) + "\n")
+            write_secret_text(ctx.secret_path, json.dumps(secrets, indent=2) + "\n")
         except OSError:
             return refuse(
                 "setup",
@@ -725,19 +768,92 @@ def essay_setup(
                 next="Check file access, then try setup again.",
             )
 
-    if will_mirror:
-        beside.parent.mkdir(parents=True, exist_ok=True)
-        replace_text(beside, record_path.read_text(encoding="utf-8"))
-        secret_src = secrets_path(record_path)
+    if ctx.will_mirror:
+        ctx.beside.parent.mkdir(parents=True, exist_ok=True)
+        replace_text(ctx.beside, ctx.record_path.read_text(encoding="utf-8"))
+        secret_src = secrets_path(ctx.record_path)
         if secret_src.is_file():
-            write_secret_text(secrets_path(beside), secret_src.read_text(encoding="utf-8"))
+            write_secret_text(secrets_path(ctx.beside), secret_src.read_text(encoding="utf-8"))
+    return None
 
-    body["app"] = str(app.resolve())
-    body["kb1"] = str(kb1.resolve())
-    body["setup"] = str(record_path.resolve())
+
+def essay_setup(
+    install_grokbuild: bool = False,
+    app_path: str | None = None,
+    kb1_path: str | None = None,
+    step: str | None = None,
+    consensus_api_key: str | None = None,
+    unpaywall_email: str | None = None,
+    openalex_api_key: str | None = None,
+    acknowledge_skipped_searches: bool = False,
+    consensus_plan: str | None = None,
+) -> dict[str, object]:
+    """Draft shows the door tree and writes nothing. Confirm creates it.
+
+    Omit the paths on the cloud computer. Name both paths to save on this
+    computer. A Consensus key, an Unpaywall email, and an OpenAlex key are
+    collected on the secret card and are not repeated in the reply. A skip
+    writes nothing until acknowledge_skipped_searches is true on a matching
+    draft and confirm.
+    """
+    if install_grokbuild:
+        return refuse(
+            "setup",
+            "The file-work program stays where it is already installed. "
+            "This step does not install it, and it does not install it on the Mac. "
+            "Set up again without asking me to install it.",
+            next="Set up again without asking me to install it.",
+        )
+
+    resolved = _resolve_save_folders(app_path, kb1_path)
+    if isinstance(resolved, dict):
+        return resolved
+    app, kb1, where = resolved
+
+    ctx = _prepare_setup_context(
+        app,
+        kb1,
+        where,
+        step=step,
+        consensus_api_key=consensus_api_key,
+        unpaywall_email=unpaywall_email,
+        openalex_api_key=openalex_api_key,
+        acknowledge_skipped_searches=acknowledge_skipped_searches,
+        consensus_plan=consensus_plan,
+    )
+    if isinstance(ctx, dict):
+        return ctx
+
+    payload, fingerprint, body, consensus_enabled = _build_setup_draft(ctx, step)
+    if step == PREVIEW:
+        return _preview_setup_reply(
+            ctx,
+            payload,
+            fingerprint,
+            body,
+            consensus_enabled=consensus_enabled,
+        )
+
+    ready = confirm_ready("setup", TOOL, payload, fingerprint)
+    if ready.get("ok") is False:
+        ready["step"] = SAVE
+        ready["wrote"] = False
+        return ready
+
+    tree_error = _write_setup_tree_and_record(ctx)
+    if tree_error is not None:
+        return tree_error
+
+    secret_error = _store_setup_secrets_and_mirror(ctx)
+    if secret_error is not None:
+        return secret_error
+
+    body["app"] = str(ctx.app.resolve())
+    body["kb1"] = str(ctx.kb1.resolve())
+    body["setup"] = str(ctx.record_path.resolve())
     body["wrote"] = True
     body["stored"] = True
-    body.update(_file_work_report(where))
+    body.update(_file_work_report(ctx.where))
     body["digest"] = ready["digest"]
     consume_draft("setup", TOOL, payload)
     return speak(body)
