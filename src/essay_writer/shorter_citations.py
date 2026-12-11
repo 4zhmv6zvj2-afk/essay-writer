@@ -188,6 +188,7 @@ def apply_short_cite_request(
     answers: str | None = None,
     edited: str | None = None,
     rewrite: bool = True,
+    persist: bool = True,
 ) -> dict[str, Any]:
     """Read a student ask, remember it, and cut long cited stretches.
 
@@ -195,9 +196,9 @@ def apply_short_cite_request(
     this call carried the ask, so the front office can say the length back.
     """
     asked = parse_limit(answers) or parse_limit(text)
-    if asked is not None:
+    if asked is not None and persist:
         remember_limit(essay_id, asked)
-    limit = limit_for(essay_id)
+    limit = limit_for(essay_id) if (persist or asked is None) else asked
     incoming = text if isinstance(text, str) else ""
     edited_text = edited if isinstance(edited, str) else None
     result: dict[str, Any] = {

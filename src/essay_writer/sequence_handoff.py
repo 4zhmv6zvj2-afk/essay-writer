@@ -26,6 +26,7 @@ from essay_writer.confirm import (
     PREVIEW,
     SAVE,
     confirm_ready,
+    consume_draft,
     now,
     phase_refusal,
     refuse,
@@ -302,6 +303,7 @@ def _export_sequence(step: str | None, essay_id: str | None) -> dict[str, Any]:
     replace_bytes(target_zip, zip_bytes)
     zip_sha256 = hashlib.sha256(zip_bytes).hexdigest()
     mac_copy = copy_deliverable_to_mac(target_zip)
+    consume_draft(essay_id, TOOL, payload)
     next_line = f"Saved {filename} for {essay_id}. You can import it in the other app to continue."
     if mac_copy.get("copied") is True:
         next_line = (
@@ -928,6 +930,7 @@ def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, An
         imported_files.append(relative(dest))
 
     write_last_saved(module, target_num)
+    consume_draft(draft_key, TOOL, payload)
     next_line = f"Imported {target_essay_id} at stage {stage}. You can continue this essay now."
     if kept_existing:
         next_line = (
@@ -964,6 +967,14 @@ def essay_handoff(
     if action == "export":
         return _export_sequence(step, essay_id)
     if action == "import":
+        if (isinstance(essay_id, str) and essay_id.strip()) or (
+            essay_id is not None and not isinstance(essay_id, str)
+        ):
+            return refuse(
+                "handoff",
+                "Do not pass a sequence when importing a handoff archive.",
+                next="Import with the handoff zip path only.",
+            )
         return _import_sequence(step, archive_path)
     return refuse(
         "handoff",

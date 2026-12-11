@@ -21,6 +21,7 @@ from essay_writer.confirm import (
     PREVIEW,
     SAVE,
     confirm_ready,
+    consume_draft,
     now,
     phase_refusal,
     refuse,
@@ -915,6 +916,7 @@ def essay_pack_render_word(
     body["next"] = say(
         "Word is written. A later change goes through revise, then validation and Word again."
     )
+    consume_draft(essay_id, TOOL, payload)
     if stage is None:
         from essay_writer.word_log import quiet_word_step
 

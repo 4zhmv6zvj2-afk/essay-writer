@@ -33,6 +33,7 @@ from essay_writer.confirm import (
     SAVE,
     WRITER_CLEARS_LEFT,
     confirm_ready,
+    consume_draft,
     now,
     phase_refusal,
     refuse,
@@ -142,11 +143,47 @@ def _has_citation_fields(document: Any) -> bool:
     return False
 
 
+def _paragraph_visible_text(p_el: Any) -> str:
+    """Visible paragraph text omitting deleted runs, field codes, and nested text-box paragraphs."""
+    from docx.oxml.ns import qn
+
+    w_t = qn("w:t")
+    w_p = qn("w:p")
+    w_tab = qn("w:tab")
+    w_br = qn("w:br")
+    w_cr = qn("w:cr")
+    skip_tags = frozenset({qn("w:del"), qn("w:delText"), qn("w:instrText")})
+    chunks: list[str] = []
+
+    def _walk(node: Any) -> None:
+        tag = getattr(node, "tag", None)
+        if tag in skip_tags or (tag == w_p and node is not p_el):
+            return
+        if tag == w_t:
+            if node.text:
+                chunks.append(node.text)
+            return
+        if tag in (w_tab, w_br, w_cr):
+            chunks.append("\t" if tag == w_tab else "\n")
+            return
+        for child in node:
+            _walk(child)
+
+    _walk(p_el)
+    return "".join(chunks).strip()
+
+
 def _read_docx(path: Path) -> dict[str, Any]:
     """Open one Word file. A missing file is not invented."""
     import hashlib
 
-    from essay_writer.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
+    from docx.oxml.ns import qn
+
+    from essay_writer.docx_primitives import (
+        DOCX_OPEN_ERRORS,
+        MAX_DOCX_TEXT_CHARS,
+        open_docx_safe,
+    )
 
     if not path.is_file():
         return {
@@ -161,9 +198,20 @@ def _read_docx(path: Path) -> dict[str, Any]:
         }
     try:
         document = open_docx_safe(path)
-        texts = [
-            paragraph.text.strip() for paragraph in document.paragraphs if paragraph.text.strip()
-        ]
+        body = document.element.body
+        texts: list[str] = []
+        total_chars = 0
+        w_p = qn("w:p")
+        for p_el in body.iter(w_p):
+            visible = _paragraph_visible_text(p_el)
+            if not visible:
+                continue
+            remaining = MAX_DOCX_TEXT_CHARS - total_chars
+            if remaining <= 0:
+                break
+            piece = visible[:remaining]
+            texts.append(piece)
+            total_chars += len(piece)
         has_fields = _has_citation_fields(document)
     except DOCX_OPEN_ERRORS:
         return {
@@ -244,14 +292,17 @@ def open_finished_word(essay_id: str, *, documents: Path | None = None) -> dict[
     return {
         "exists": True,
         "opened": True,
-        "text": "\n".join(item["text"] for item in opened_copies),
+        "text": primary["text"],
         "paragraphs": primary["paragraphs"],
         "sha256": primary["sha256"],
         "excerpt": primary["excerpt"],
         "unreadable": False,
         "places": [item["place"] for item in opened_copies],
         "copies": opened_copies,
-        "has_citation_fields": any(bool(item.get("has_citation_fields")) for item in opened_copies),
+        "copies_sha256": [
+            {"role": item["role"], "sha256": item["sha256"]} for item in opened_copies
+        ],
+        "has_citation_fields": bool(primary.get("has_citation_fields")),
     }
 
 
@@ -1264,6 +1315,7 @@ def essay_review(
         "verdict": verdict,
         "seat": "reviewer",
         "word": opened.get("sha256") or "absent",
+        "copies": list(opened.get("copies_sha256") or []),
         "places": list(opened.get("places") or []),
     }
     if stage == "6":
@@ -1371,6 +1423,7 @@ def essay_review(
         eqr[stage]["top_band"] = top_band
     state["eqr"] = eqr
     save_state(essay_id, state)
+    consume_draft(essay_id, TOOL, payload)
     body["wrote"] = True
     body["stored"] = True
     body["findings_file"] = findings_file

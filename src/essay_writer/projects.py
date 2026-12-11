@@ -30,6 +30,7 @@ from essay_writer.confirm import (
     PREVIEW,
     SAVE,
     confirm_ready,
+    consume_draft,
     now,
     phase_refusal,
     refuse,
@@ -475,6 +476,7 @@ def essay_project_archive(module: str, step: str | None = None) -> dict[str, Any
     }
     path = archived_path(module)
     replace_text(path, json.dumps(marker, indent=2) + "\n", mkdir=True)
+    consume_draft(module, ARCHIVE, payload)
     body["wrote"] = True
     body["stored"] = True
     body["archived"] = True
@@ -516,6 +518,7 @@ def essay_project_unarchive(module: str, step: str | None = None) -> dict[str, A
         ready["step"] = SAVE
         return ready
     archived_path(module).unlink()
+    consume_draft(module, UNARCHIVE, payload)
     body["wrote"] = True
     body["stored"] = True
     body["archived"] = False
@@ -1120,7 +1123,7 @@ def essay_project_delete(
         body["scope"] = "sequence"
         from essay_writer.confirm import consume_draft
 
-        consume_draft(module, DELETE, payload, root=draft_root)
+        consume_draft(module, DELETE, payload, root=draft_root, unlink=True)
     elif workspace_scope:
         _remove_tree(essay_dir(module), essay_dir(module).parent)
         _remove_tree(uploads_dir(module), uploads_root())
@@ -1518,6 +1521,7 @@ def essay_sequence_new(
     body["wrote"] = True
     body["stored"] = True
     body["digest"] = digest(payload)
+    consume_draft(module, SEQUENCE_NEW, payload)
     from essay_writer.stage_run import door_card_reply
 
     opened = door_card_reply(child_id)

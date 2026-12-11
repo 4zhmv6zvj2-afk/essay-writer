@@ -12,6 +12,7 @@ from pathlib import Path
 from docx import Document
 from helpers import (
     ESSAY,
+    append_sample_references,
     mac_handoff_sequence_dir,
     open_sequence,
     picked,
@@ -48,6 +49,7 @@ def _student_word(seq: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     document = Document()
     document.add_paragraph(CONSTITUTION + " [@S1].")
+    append_sample_references(document, seq)
     document.save(str(path))
 
 

@@ -24,6 +24,7 @@ from essay_writer.confirm import (
     PREVIEW,
     SAVE,
     confirm_ready,
+    consume_draft,
     load_draft_by_digest,
     phase_refusal,
     refuse,
@@ -127,6 +128,7 @@ def essay_pack_restore(
     if again.get("ok") is False:
         return again
     _apply_snapshot(essay_id, again)
+    consume_draft(essay_id, TOOL, payload)
     reviews = [item["paper_id"] for item in again["reviews"]]
     if reviews:
         nxt = "That snapshot is back. The critical reviews from it are on this sequence again."

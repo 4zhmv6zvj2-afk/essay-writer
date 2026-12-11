@@ -6,6 +6,7 @@ from essay_writer.confirm import (
     PREVIEW,
     SAVE,
     confirm_ready,
+    consume_draft,
     now,
     phase_refusal,
     refuse,
@@ -87,9 +88,13 @@ def essay_revise(
     note = message.strip()
     # A revision note can carry the ask for shorter citations. The limit is
     # kept on the sequence, and a proposed draft is cut to it here.
-    from essay_writer.shorter_citations import apply_short_cite_request, shorten_sections
+    from essay_writer.shorter_citations import (
+        apply_short_cite_request,
+        remember_limit,
+        shorten_sections,
+    )
 
-    short_report = apply_short_cite_request(essay_id, note, answers=note)
+    short_report = apply_short_cite_request(essay_id, note, answers=note, persist=False)
     note = short_report["text"]
     if isinstance(pack, dict) and isinstance(short_report.get("limit"), int):
         sections = pack.get("sections")
@@ -146,6 +151,8 @@ def essay_revise(
         ready["step"] = SAVE
         ready["word_rewritten"] = False
         return ready
+    if short_report.get("asked") and isinstance(short_report.get("limit"), int):
+        remember_limit(essay_id, short_report["limit"])
     state = load_state(essay_id)
     entry = {
         "digest": ready["digest"],
@@ -156,6 +163,7 @@ def essay_revise(
     }
     state.setdefault("revisions", []).append(entry)
     save_state(essay_id, state)
+    consume_draft(essay_id, TOOL, payload)
     body["stored"] = True
     body["digest"] = ready["digest"]
     body["word_stale"] = entry["word_stale"]

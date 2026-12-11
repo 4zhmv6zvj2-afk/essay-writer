@@ -283,6 +283,18 @@ def choose_paper(essay_id: str, choice: object) -> dict[str, Any]:
     id_error = sequence_write_error(essay_id)
     if id_error:
         return refuse("essay-id", id_error)
+    from essay_writer.known_paths import guard_write_door
+    from essay_writer.stage_state import load_pointer
+    from essay_writer.state import record_damage_refusal
+
+    blocked = guard_write_door(work_dir(essay_id))
+    if blocked:
+        return blocked
+    damaged = record_damage_refusal(essay_id)
+    if damaged:
+        return damaged
+    if load_pointer(essay_id).get("closed"):
+        return refuse("papers", "This sequence is closed. Open a new sequence to choose papers.")
     if not isinstance(choice, dict):
         return refuse("papers", "Name the paper and whether to keep, drop, or replace it.")
     decision = choice.get("choice")

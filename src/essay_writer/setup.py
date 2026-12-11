@@ -21,6 +21,7 @@ from essay_writer.confirm import (
     PREVIEW,
     SAVE,
     confirm_ready,
+    consume_draft,
     phase_refusal,
     refuse,
     save_draft,
@@ -499,7 +500,13 @@ def essay_setup(
         "consensus_paid": paid or "",
         "acknowledge_skipped_searches": acked if warning else False,
     }
-    fingerprint = payload
+    try:
+        current_setup_sha256 = (
+            hashlib.sha256(record_path.read_bytes()).hexdigest() if record_path.is_file() else ""
+        )
+    except OSError:
+        current_setup_sha256 = ""
+    fingerprint = {**payload, "current_setup_sha256": current_setup_sha256}
     body: dict[str, object] = {
         "ok": True,
         "app": str(app),
@@ -673,4 +680,5 @@ def essay_setup(
     body["stored"] = True
     body.update(_file_work_report(where))
     body["digest"] = ready["digest"]
+    consume_draft("setup", TOOL, payload)
     return speak(body)

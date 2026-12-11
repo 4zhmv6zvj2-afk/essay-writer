@@ -151,9 +151,26 @@ def consume_draft(
     payload: dict[str, Any],
     *,
     root: Path | None = None,
+    unlink: bool = False,
 ) -> None:
-    """Remove a consumed draft record after its confirmed action completes."""
-    _draft_path(essay_id, tool, digest(payload), root).unlink(missing_ok=True)
+    """Mark a consumed draft record after its confirmed action completes."""
+    payload_digest = digest(payload)
+    path = _draft_path(essay_id, tool, payload_digest, root)
+    if unlink:
+        path.unlink(missing_ok=True)
+        return
+    if not path.is_file():
+        return
+    record = _read_draft_record(path, payload_digest)
+    if record is None:
+        path.unlink(missing_ok=True)
+        return
+    record["consumed"] = True
+    record["consumed_at"] = now()
+    try:
+        write_json(path, record, mkdir=False)
+    except OSError:
+        pass
 
 
 def _read_draft_record(path: Path, payload_digest: str) -> dict[str, Any] | None:
@@ -332,7 +349,7 @@ def confirm_ready(
     research, so its refusals ask for a yes rather than a card pick.
     """
     record = load_draft(essay_id, tool, payload, root=root)
-    if record is None:
+    if record is None or record.get("consumed") is True:
         return refuse(
             "preview",
             NO_MATCHING_DRAFT,

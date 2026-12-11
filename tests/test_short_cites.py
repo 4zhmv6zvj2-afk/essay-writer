@@ -327,10 +327,25 @@ def test_ac4_the_revision_door_reads_the_same_ask(workspace):
         },
     )
     assert draft["ok"] is True, draft
-    assert limit_for(seq) == 2
+    assert limit_for(seq) is None
     assert draft["cite_short"]["limit"] == 2
     assert draft["cite_short"]["cut"] == 2
     assert draft["cite_short_line"] in draft["next"]
+    saved = essay_revise(
+        seq,
+        "Please shorten the cites to 1-2 sentences.",
+        "save",
+        pack={
+            "essay_id": seq,
+            "title": "Privacy risk",
+            "referencing": "harvard",
+            "conclusion": "noted",
+            "sections": [{"heading": "Findings", "body": MARKER_MINI_REVIEW}],
+            "sources": [_source(seq, "beldad", "Beldad, A.", "2019", FITS)],
+        },
+    )
+    assert saved["stored"] is True, saved
+    assert limit_for(seq) == 2
     sections = draft.get("pack", {}).get("sections")
     if sections is None:
         state_body = load_state(seq)
@@ -368,8 +383,16 @@ def test_stage_and_word_keep_sentences_after_revision_sets_short_limit(workspace
         pack=pack,
     )
     assert revised["ok"] is True, revised
-    assert limit_for(seq) == 2
+    assert limit_for(seq) is None
     assert revised["cite_short"] == {"limit": 2, "cut": 2}
+    saved_revise = essay_revise(
+        seq,
+        "Please shorten the cites to 1-2 sentences.",
+        "save",
+        pack=pack,
+    )
+    assert saved_revise["stored"] is True, saved_revise
+    assert limit_for(seq) == 2
 
     stage6 = essay_stage(seq, "6", "preview", MARKER_MINI_REVIEW)
     assert stage6["ok"] is True, stage6

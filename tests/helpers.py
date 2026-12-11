@@ -128,6 +128,31 @@ def with_word_references(pack: dict) -> dict:
     return body
 
 
+def append_sample_references(document, sources=None) -> None:
+    """Append a Harvard References heading and italicised lines for any listed sources."""
+    from essay_writer.harvard_ref_check import reference_sources
+    from essay_writer.reference_line import reference_parts
+
+    if isinstance(sources, str):
+        rows = reference_sources(sources)
+    elif sources is None:
+        rows = [source()]
+    else:
+        rows = list(sources)
+    if not rows:
+        rows = [source()]
+    document.add_heading("References", level=1)
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        para = document.add_paragraph()
+        for part_text, italic in reference_parts(row, apply_opened=False):
+            if part_text:
+                run = para.add_run(part_text)
+                if italic:
+                    run.italic = True
+
+
 def ensure_word_refs(seq: str) -> None:
     """Saved pack carries reference lines so stage 10 Word is not heading-only."""
     from essay_writer.state import load_state, save_state
