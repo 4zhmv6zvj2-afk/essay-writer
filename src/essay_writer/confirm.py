@@ -208,11 +208,13 @@ def latest_draft(
     *,
     root: Path | None = None,
     stage: str | None = None,
+    include_consumed: bool = False,
 ) -> dict[str, Any] | None:
     """Newest draft for this tool. Stage saves pass stage so another step is not reused.
 
     created_at is whole seconds, and the file clock can stay still across two
     writes. written_ns is that tie break. Directory order is not a clock.
+    Consumed drafts are skipped unless include_consumed is True.
     """
     home = root if root is not None else work_dir(essay_id)
     folder = home / ".drafts" / tool
@@ -225,6 +227,8 @@ def latest_draft(
             continue
         record = _read_draft_record(path, path.stem)
         if record is None:
+            continue
+        if not include_consumed and record.get("consumed") is True:
             continue
         payload = record.get("payload")
         if not isinstance(payload, dict):
