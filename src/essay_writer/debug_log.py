@@ -11,9 +11,12 @@ from __future__ import annotations
 import functools
 import hashlib
 import inspect
+import json
 import os
 import re
+import stat
 import subprocess
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -704,6 +707,58 @@ def _setup_record_requests_debug() -> bool:
     return isinstance(saved, dict) and saved.get(DEBUG_RECORD_KEY) is True
 
 
+_SECRET_FILE_CACHE_MAX = 64
+_SECRET_FILE_CACHE_LOCK = threading.Lock()
+_SECRET_FILE_CACHE: dict[Path, tuple[tuple[int, int], tuple[str, ...]]] = {}
+
+
+def _cached_secret_file_values(secrets_file: Path, cache_key: Path) -> tuple[str, ...]:
+    try:
+        st = secrets_file.lstat()
+    except OSError:
+        with _SECRET_FILE_CACHE_LOCK:
+            _SECRET_FILE_CACHE.pop(cache_key, None)
+        return ()
+    if not stat.S_ISREG(st.st_mode):
+        with _SECRET_FILE_CACHE_LOCK:
+            _SECRET_FILE_CACHE.pop(cache_key, None)
+        return ()
+    signature = (st.st_mtime_ns, st.st_size)
+    with _SECRET_FILE_CACHE_LOCK:
+        cached = _SECRET_FILE_CACHE.get(cache_key)
+    if cached is not None and cached[0] == signature:
+        return cached[1]
+    try:
+        data = json.loads(secrets_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        with _SECRET_FILE_CACHE_LOCK:
+            _SECRET_FILE_CACHE.pop(cache_key, None)
+        return ()
+    extracted: list[str] = []
+    if isinstance(data, dict):
+        for key, value in data.items():
+            if not isinstance(key, str) or not isinstance(value, str):
+                continue
+            if key not in _ENV_SECRETS and key.casefold() not in _SECRET_NAMES:
+                continue
+            cleaned = value.strip()
+            if (
+                len(cleaned) >= 4
+                and cleaned.casefold() not in _OFF
+                and cleaned.casefold() not in _ON
+            ):
+                extracted.append(cleaned)
+    values = tuple(extracted)
+    with _SECRET_FILE_CACHE_LOCK:
+        if (
+            cache_key not in _SECRET_FILE_CACHE
+            and len(_SECRET_FILE_CACHE) >= _SECRET_FILE_CACHE_MAX
+        ):
+            _SECRET_FILE_CACHE.pop(next(iter(_SECRET_FILE_CACHE)), None)
+        _SECRET_FILE_CACHE[cache_key] = (signature, values)
+    return values
+
+
 def _stored_secret_values() -> list[str]:
     """Secret values from environment variables and stored setup.secrets.json."""
     found: list[str] = []
@@ -732,29 +787,14 @@ def _stored_secret_values() -> list[str]:
         pass
     seen_paths: set[Path] = set()
     for secrets_file in secret_files:
-        if secrets_file in seen_paths:
-            continue
-        seen_paths.add(secrets_file)
         try:
-            if secrets_file.is_file() and not secrets_file.is_symlink():
-                import json
-
-                data = json.loads(secrets_file.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    for key, value in data.items():
-                        if not isinstance(key, str) or not isinstance(value, str):
-                            continue
-                        if key not in _ENV_SECRETS and key.casefold() not in _SECRET_NAMES:
-                            continue
-                        cleaned = value.strip()
-                        if (
-                            len(cleaned) >= 4
-                            and cleaned.casefold() not in _OFF
-                            and cleaned.casefold() not in _ON
-                        ):
-                            found.append(cleaned)
-        except (OSError, ValueError):
-            pass
+            cache_key = secrets_file.parent.resolve() / secrets_file.name
+        except OSError:
+            continue
+        if cache_key in seen_paths:
+            continue
+        seen_paths.add(cache_key)
+        found.extend(_cached_secret_file_values(secrets_file, cache_key))
     return found
 
 

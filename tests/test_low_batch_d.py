@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import base64
+import json
+import os
 from pathlib import Path
 
 from helpers import ESSAY, append_sample_references, write_upload
 from mcp.server.mcpserver.utilities.types import Image
 
 from essay_writer import (
+    debug_log,
     first_run_mac,
     paths,
     referencing_guide,
@@ -299,3 +302,149 @@ def test_oserror_refusals_do_not_leak_exception_paths(workspace, tmp_path, monke
     )
     assert refused_setup["ok"] is False
     assert secret_path not in refused_setup["reason"]
+
+
+def test_scrub_caches_unchanged_secret_file_and_invalidates_on_edit_or_delete(
+    workspace, monkeypatch
+) -> None:
+    secrets_file = workspace / paths.SETUP_DIRNAME / "setup.secrets.json"
+    secrets_file.parent.mkdir(parents=True, exist_ok=True)
+    secret_v1 = "consensus-val-alpha-1111"
+    secrets_file.write_text(json.dumps({"CONSENSUS_API_KEY": secret_v1}), encoding="utf-8")
+
+    read_count = 0
+    orig_read_text = Path.read_text
+    target = secrets_file.resolve()
+
+    def counted_read_text(self: Path, *args, **kwargs) -> str:
+        nonlocal read_count
+        if self.resolve() == target:
+            read_count += 1
+        return orig_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counted_read_text)
+
+    # Repeated scrub() calls on unchanged file read from disk only once.
+    for _ in range(3):
+        cleaned = debug_log.scrub(f"payload value={secret_v1}")
+        assert secret_v1 not in cleaned
+        assert REDACTED in cleaned
+    assert read_count == 1
+
+    # Modifying the file (different size) invalidates immediately and drops the old secret.
+    secret_v2 = "consensus-val-beta-22222222"
+    secrets_file.write_text(json.dumps({"CONSENSUS_API_KEY": secret_v2}), encoding="utf-8")
+    cleaned_v2 = debug_log.scrub(f"prev={secret_v1} curr={secret_v2}")
+    assert secret_v1 in cleaned_v2
+    assert secret_v2 not in cleaned_v2
+    assert read_count == 2
+
+    # Unchanged after edit stays cached.
+    cleaned_v2_again = debug_log.scrub(f"curr={secret_v2}")
+    assert secret_v2 not in cleaned_v2_again
+    assert read_count == 2
+
+    # Same-size rotation with updated mtime_ns also invalidates immediately.
+    secret_v3 = "consensus-val-gama-33333333"
+    assert len(secret_v3) == len(secret_v2)
+    prior_stat = secrets_file.stat()
+    secrets_file.write_text(json.dumps({"CONSENSUS_API_KEY": secret_v3}), encoding="utf-8")
+    os.utime(secrets_file, ns=(prior_stat.st_atime_ns, prior_stat.st_mtime_ns + 1_000_000))
+    cleaned_v3 = debug_log.scrub(f"prev={secret_v2} curr={secret_v3}")
+    assert secret_v2 in cleaned_v3
+    assert secret_v3 not in cleaned_v3
+    assert read_count == 3
+
+    # Deleting the file immediately invalidates cached secrets without reading disk.
+    secrets_file.unlink()
+    cleaned_deleted = debug_log.scrub(f"deleted={secret_v3}")
+    assert secret_v3 in cleaned_deleted
+    assert read_count == 3
+
+
+def test_scrub_env_secrets_take_effect_immediately_without_re_reading_file(
+    workspace, monkeypatch
+) -> None:
+    secrets_file = workspace / paths.SETUP_DIRNAME / "setup.secrets.json"
+    secrets_file.parent.mkdir(parents=True, exist_ok=True)
+    file_secret = "stored-openalex-val-9999"
+    secrets_file.write_text(json.dumps({"OPENALEX_API_KEY": file_secret}), encoding="utf-8")
+
+    read_count = 0
+    orig_read_text = Path.read_text
+    target = secrets_file.resolve()
+
+    def counted_read_text(self: Path, *args, **kwargs) -> str:
+        nonlocal read_count
+        if self.resolve() == target:
+            read_count += 1
+        return orig_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counted_read_text)
+    monkeypatch.delenv("CONSENSUS_API_KEY", raising=False)
+
+    assert file_secret not in debug_log.scrub(f"f={file_secret}")
+    assert read_count == 1
+
+    env_v1 = "env-consensus-val-1111"
+    monkeypatch.setenv("CONSENSUS_API_KEY", env_v1)
+    cleaned_1 = debug_log.scrub(f"e={env_v1} f={file_secret}")
+    assert env_v1 not in cleaned_1
+    assert file_secret not in cleaned_1
+    assert read_count == 1
+
+    env_v2 = "env-consensus-val-2222"
+    monkeypatch.setenv("CONSENSUS_API_KEY", env_v2)
+    cleaned_2 = debug_log.scrub(f"prev={env_v1} curr={env_v2} f={file_secret}")
+    assert env_v1 in cleaned_2
+    assert env_v2 not in cleaned_2
+    assert file_secret not in cleaned_2
+    assert read_count == 1
+
+    monkeypatch.delenv("CONSENSUS_API_KEY", raising=False)
+    cleaned_3 = debug_log.scrub(f"gone={env_v2} f={file_secret}")
+    assert env_v2 in cleaned_3
+    assert file_secret not in cleaned_3
+    assert read_count == 1
+
+
+def test_scrub_handles_symlink_and_unreadable_secret_file_without_stale_cache(
+    workspace, tmp_path, monkeypatch
+) -> None:
+    secrets_file = workspace / paths.SETUP_DIRNAME / "setup.secrets.json"
+    secrets_file.parent.mkdir(parents=True, exist_ok=True)
+    regular_secret = "regular-secret-val-4444"
+    secrets_file.write_text(json.dumps({"CONSENSUS_API_KEY": regular_secret}), encoding="utf-8")
+    assert regular_secret not in debug_log.scrub(f"v={regular_secret}")
+
+    # Replacing the cached regular file with a symlink evicts the stale cache and ignores the target.
+    symlink_target = tmp_path / "outside-secrets.json"
+    symlink_secret = "symlink-secret-val-5555"
+    symlink_target.write_text(json.dumps({"CONSENSUS_API_KEY": symlink_secret}), encoding="utf-8")
+    secrets_file.unlink()
+    secrets_file.symlink_to(symlink_target)
+    cleaned_link = debug_log.scrub(f"old={regular_secret} link={symlink_secret}")
+    assert regular_secret in cleaned_link
+    assert symlink_secret in cleaned_link
+
+    # A transient read error must not poison the cache for the same (mtime_ns, st_size).
+    secrets_file.unlink()
+    retry_secret = "retry-secret-val-6666"
+    secrets_file.write_text(json.dumps({"CONSENSUS_API_KEY": retry_secret}), encoding="utf-8")
+    target = secrets_file.resolve()
+    orig_read_text = Path.read_text
+    fail_once = {"fail": True}
+
+    def flaky_read_text(self: Path, *args, **kwargs) -> str:
+        if self.resolve() == target and fail_once["fail"]:
+            fail_once["fail"] = False
+            raise PermissionError("temporary read failure")
+        return orig_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", flaky_read_text)
+    assert retry_secret in debug_log.scrub(f"v={retry_secret}")
+    assert retry_secret not in debug_log.scrub(f"v={retry_secret}")
+
+    # Overwriting a cached file with malformed JSON evicts the stale secret.
+    secrets_file.write_text("{not-valid-json", encoding="utf-8")
+    assert retry_secret in debug_log.scrub(f"v={retry_secret}")
