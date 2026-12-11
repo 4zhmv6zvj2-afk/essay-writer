@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import zipfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +17,13 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
 from essay_writer.assignment_gate import assignment_requirements, gate_content_words
+from essay_writer.assignment_handoff import attach_word_chat
+from essay_writer.brief_contract import (
+    pack_with_registration,
+    student_fields_label,
+    word_contract_refusal,
+)
+from essay_writer.citation_limits import withhold_body_cites
 from essay_writer.confirm import (
     PERSON_BLOCK,
     PREVIEW,
@@ -44,20 +52,30 @@ from essay_writer.docx_primitives import (
     EmptyFooter,
     add_heading,
     document_title,
+    docx_style_names,
     flat_title,
     font,
     hanging_paragraph,
     heading_parts,
     open_docx_safe,
     paragraph,
+    paragraph_style_name,
     read_zip_member_bounded,
     save_docx,
     style_document,
     write_body,
 )
 from essay_writer.draft_from_review import CRITICAL_REVIEW
+from essay_writer.draft_record import (
+    _WORD,
+    read_markers,
+    record_from_pack,
+    resolve_saved_sources,
+)
 from essay_writer.durable import replace_bytes
+from essay_writer.harvard import in_text, reference_list
 from essay_writer.known_paths import guard_write_door, refuse_repo_write
+from essay_writer.outline_primary import apply_outline_primary
 from essay_writer.paths import (
     module_code,
     relative,
@@ -67,6 +85,18 @@ from essay_writer.paths import (
 )
 from essay_writer.programme import STYLE_ID
 from essay_writer.reference_line import reference_parts
+from essay_writer.saved_sources import (
+    list_written,
+    load_citation_list,
+    writer_sources_lines,
+)
+from essay_writer.specialists.writer import (
+    accept_draft,
+    body_is_justified,
+    first_draft_below_minimum,
+    first_draft_unreadable,
+)
+from essay_writer.stage7 import rewrite_first_draft_md, stage7_edited
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import (
     prose_for_surface,
@@ -77,7 +107,29 @@ from essay_writer.textutil import (
     complete_citation_sources,
     without_surname_stub_lists,
 )
-from essay_writer.validate import inspect_pack, pack_identity, research_index
+from essay_writer.validate import (
+    _pack_assignment_text,
+    inspect_pack,
+    pack_identity,
+    research_index,
+)
+from essay_writer.word_log import (
+    log_word_docx_written,
+    log_word_manifest,
+    quiet_word_step,
+    word_pack,
+)
+from essay_writer.word_references import (
+    references_markdown_lines,
+    styled_reference_runs,
+    usable_word_reference_lines,
+    without_withheld_reference_lines,
+)
+from essay_writer.writer_markers import (
+    _author_year_hits,
+    check_writer_pack,
+    mask_markers,
+)
 
 if TYPE_CHECKING:
     from docx.document import Document as DocumentType
@@ -87,8 +139,6 @@ TOOL = "essay_draft_render_word"
 
 def empty_footer_refusal(path) -> dict[str, object] | None:
     """Refuse a Word file whose footer has no PAGE field."""
-    import zipfile
-
     reason = "The page number is missing. An empty footer is refused."
     try:
         with zipfile.ZipFile(path, "r") as archive:
@@ -159,16 +209,10 @@ def word_manifest(
     When the student supplied an outline or base prose, its headings and order
     stay, and any section the outline does not name is reported.
     """
-    from essay_writer.brief_contract import pack_with_registration
-    from essay_writer.outline_primary import apply_outline_primary
-    from essay_writer.word_log import log_word_manifest, word_pack
-
     prepared = pack_with_registration(essay_id, word_pack(essay_id, pack))
     pinned = apply_outline_primary(essay_id, prepared)
     prepared = pinned["pack"]
     report = inspect_pack(essay_id, prepared)
-    from essay_writer.citation_limits import withhold_body_cites
-
     kept_sources, kept_sections = withhold_body_cites(
         essay_id,
         list(report.get("sources") or []),
@@ -178,12 +222,6 @@ def word_manifest(
     report["sources"] = kept_sources
     report["sections"] = kept_sections
     stamped = dict(report)
-    from essay_writer.word_references import (
-        references_markdown_lines,
-        usable_word_reference_lines,
-        without_withheld_reference_lines,
-    )
-
     reference_lines = without_withheld_reference_lines(
         essay_id,
         usable_word_reference_lines(list(report.get("sources") or []), prepared, essay_id),
@@ -370,17 +408,12 @@ def write_docx(
     *,
     product_log: bool = True,
 ) -> None:
-    from essay_writer.brief_contract import pack_with_registration
-    from essay_writer.citation_limits import withhold_body_cites
-
     pack = pack_with_registration(essay_id, pack)
     allowed, _digests = research_index(load_state(essay_id))
     completed = complete_citation_sources(list(report["sources"]), allowed)
     prepared_sections = without_surname_stub_lists(list(report["sections"]), completed)
     printed_sources, printed_sections = withhold_body_cites(essay_id, completed, prepared_sections)
     refuse_repo_write(Path(path))
-    from essay_writer.specialists.writer import body_is_justified
-
     justify = body_is_justified(essay_id)
 
     layout = layout_for(essay_id)
@@ -409,12 +442,6 @@ def write_docx(
     reference_heading.alignment = WD_ALIGN_PARAGRAPH.LEFT
     for run in reference_heading.runs:
         font(run, heading_size, bold=True)
-    from essay_writer.word_references import (
-        references_markdown_lines,
-        styled_reference_runs,
-        without_withheld_reference_lines,
-    )
-
     markdown_lines = without_withheld_reference_lines(
         essay_id,
         references_markdown_lines(pack),
@@ -445,8 +472,6 @@ def write_docx(
                 run = para.add_run(strip_word_labels(text))
                 font(run, 12, italic=italic)
     save_docx(path, document)
-    from essay_writer.word_log import log_word_docx_written
-
     log_word_docx_written(essay_id, pack, report, lines, path, product_log=product_log)
 
 
@@ -476,11 +501,6 @@ def saved_first_draft_text(essay_id: str) -> str | None:
 
 def intact_saved_first_draft(essay_id: str) -> str | None:
     """Saved stage 5 look that is still readable and inside a stated word band."""
-    from essay_writer.specialists.writer import (
-        first_draft_below_minimum,
-        first_draft_unreadable,
-    )
-
     look = saved_first_draft_text(essay_id)
     if look is None:
         return None
@@ -512,8 +532,6 @@ def write_first_draft_word(essay_id: str) -> dict[str, object]:
     A later rewrite is not read. A missing, broken, or short draft writes nothing.
     An existing file is left as it is.
     """
-    from essay_writer.draft_record import record_from_pack, resolve_saved_sources
-
     text = intact_saved_first_draft(essay_id)
     target = work_dir(essay_id) / "output" / f"{essay_id}.docx"
     if text is None:
@@ -569,11 +587,10 @@ def _reviewer_holds_word(
     """The reviewer refusal for stages 6 and 7, or nothing when the write may continue."""
     if stage in {"6", "7"}:
         from essay_writer.review import eqr_record, eqr_verdict
+        from essay_writer.specialists.grok_bot import attach_eqr_first_run_speech
 
         verdict = eqr_verdict(essay_id, "6")
         if verdict != "PASS":
-            from essay_writer.specialists.grok_bot import attach_eqr_first_run_speech
-
             return attach_eqr_first_run_speech(
                 refuse(
                     "eqr",
@@ -651,20 +668,45 @@ def _visual_entries(items: object) -> list[dict[str, str]]:
     return entries
 
 
-@guard_damaged_records
-def essay_pack_render_word(
+_HARD_WORD_BLOCKERS = frozenset(
+    {
+        "not-in-sources",
+        "cross-essay",
+        "word-only",
+        "measurement",
+        "title-page",
+        "named-parts",
+        "brief-mapping",
+        CRITICAL_REVIEW,
+    }
+)
+
+
+@dataclass(frozen=True)
+class _WordPreflight:
+    written: bool
+    pack: dict[str, Any]
+    report: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class _WordConfirmReady:
+    digest: object
+
+
+def _preflight_word_render(
     essay_id: str,
-    draft: dict[str, Any],
-    step: str | None = None,
-    stage: str | None = None,
-) -> dict[str, object]:
+    draft: object,
+    step: str | None,
+    stage: str | None,
+) -> _WordPreflight | dict[str, object]:
+    """Run phase, path, marker, manifest, contract, draft-gate, and stage checks."""
     id_error = sequence_write_error(essay_id)
     if id_error:
         return refuse("essay-id", id_error)
     phase = phase_refusal(step)
     if phase:
         return phase
-
     blocked = guard_write_door(work_dir(essay_id))
     if blocked:
         return blocked
@@ -681,13 +723,6 @@ def essay_pack_render_word(
             wrote=False,
             next="Send a Word .docx file.",
         )
-    from essay_writer.saved_sources import (
-        list_written,
-        load_citation_list,
-        writer_sources_lines,
-    )
-    from essay_writer.writer_markers import check_writer_pack
-
     written = list_written(essay_id)
     listed_entries = load_citation_list(essay_id)["entries"] if written else []
     saved_sources = writer_sources_lines(essay_id) if written else []
@@ -706,16 +741,11 @@ def essay_pack_render_word(
         if saved_sources:
             extra["saved_sources"] = saved_sources
         return refuse(marker_issue.code, marker_issue.reason, **extra)
-    from essay_writer.brief_contract import student_fields_label, word_contract_refusal
-    from essay_writer.validate import _pack_assignment_text
-
     pack, report = word_manifest(essay_id, draft)
     blocked_contract = word_contract_refusal(essay_id, pack, report)
     if blocked_contract:
         blocked_contract["path"] = _planned(essay_id)
         return blocked_contract
-    from essay_writer.specialists.writer import accept_draft
-
     blocked_gate = accept_draft(essay_id, _pack_assignment_text(pack))
     if blocked_gate:
         return blocked_gate
@@ -725,38 +755,24 @@ def essay_pack_render_word(
             "Word stage is 6 for the first Word file or 7 after the questions and edits.",
             next="Send stage 6 or stage 7.",
         )
-    if stage == "7":
-        from essay_writer.stage7 import stage7_edited
+    if stage == "7" and not stage7_edited(essay_id):
+        return refuse("stage", "Ask, then edit from the answers, before this Word save.")
+    return _WordPreflight(written=written, pack=pack, report=report)
 
-        if not stage7_edited(essay_id):
-            return refuse("stage", "Ask, then edit from the answers, before this Word save.")
-    hard = [
-        item
-        for item in report["blockers"]
-        if item["code"]
-        in {
-            "not-in-sources",
-            "cross-essay",
-            "word-only",
-            "measurement",
-            "title-page",
-            "named-parts",
-            "brief-mapping",
-            CRITICAL_REVIEW,
-        }
-    ]
-    identity = pack_identity(essay_id, pack)
-    state = load_state(essay_id)
-    validation = (state.get("validations") or {}).get(identity)
-    payload = {"essay_id": essay_id, "pack": pack, "format": "docx"}
-    if stage is not None:
-        payload["stage"] = stage
-    fingerprint = {
-        "files": report["files"],
-        "research": report["research"],
-        "validation": _validation_stamp(validation),
-    }
-    planned = _planned(essay_id)
+
+def _build_word_render_body(
+    essay_id: str,
+    pack: dict[str, Any],
+    report: dict[str, Any],
+    step: str | None,
+    stage: str | None,
+    identity: str,
+    validation: object,
+    planned: str,
+    hard: list[dict[str, Any]],
+    cover: list[str],
+) -> dict[str, Any]:
+    """Assemble the baseline Word render reply before gate evaluation and write."""
     body: dict[str, Any] = {
         "ok": not hard,
         "essay_id": essay_id,
@@ -769,11 +785,7 @@ def essay_pack_render_word(
         "passed": report["passed"],
         "blockers": report["blockers"],
         "notes": report["notes"],
-        "cover": (
-            report["cover"]
-            if isinstance(report.get("cover"), list)
-            else cover_lines(essay_id, pack, report)
-        ),
+        "cover": cover,
         "headings": [section["heading"] for section in report["sections"]],
         "references": report["references"],
         "figures": report["figures"],
@@ -791,59 +803,79 @@ def essay_pack_render_word(
     }
     if stage is not None:
         body["stage"] = stage
-    if hard:
-        body["refused"] = hard[0]["code"]
-        reason = hard[0]["reason"]
+    return body
+
+
+def _evaluate_word_gates(
+    essay_id: str,
+    stage: str | None,
+    validated_pack: dict[str, Any],
+    body: dict[str, Any],
+) -> tuple[dict[str, Any] | None, dict[str, object] | None]:
+    """Run mechanical gates and plagiarism checks for stages 6 and 7."""
+    if stage not in {"6", "7"}:
+        return None, None
+    import essay_writer.gates as gates
+    from essay_writer.review import eqr_verdict
+
+    gate_report = gates.evaluate_gates(essay_id, validated_pack)
+    body["gates"] = {"passed": gate_report["passed"], "gates": gate_report["gates"]}
+    body["plagiarism"] = gate_report["plagiarism"]
+    flagged = gate_report.get("questionable_citations")
+    if isinstance(flagged, list) and flagged:
+        body["questionable_citations"] = flagged
+    body["eqr"] = eqr_verdict(essay_id, "6") or "missing"
+    if not gate_report["plagiarism"]["passed"]:
+        body["ok"] = False
+        code = gate_report["plagiarism"].get("code")
+        body["refused"] = code if isinstance(code, str) and code.strip() else "unquoted-exact"
+        reason = gate_report["plagiarism"]["reason"]
         body["reason"] = say(reason) if isinstance(reason, str) else reason
-        return body
-    from essay_writer.draft_record import record_from_pack, resolve_saved_sources
+        return gate_report, body
+    if stage == "6" and not gate_report["passed"]:
+        return gate_report, _gate_failure_body(
+            body, gate_report, gates.failed_gate_summaries(gate_report)
+        )
+    return gate_report, None
 
-    gate_sources = (
-        resolve_saved_sources(essay_id, None) if written else list(report.get("sources") or ())
-    )
-    validated_pack: dict[str, Any] = {
-        **pack,
-        "title": report.get("title") or pack.get("title") or "",
-        "sections": list(report["sections"]),
-        "sources": gate_sources,
-    }
-    gate_report: dict[str, Any] | None = None
-    if stage in {"6", "7"}:
-        from essay_writer.gates import evaluate_gates, failed_gate_summaries
-        from essay_writer.review import eqr_verdict
 
-        gate_report = evaluate_gates(essay_id, validated_pack)
-        body["gates"] = {"passed": gate_report["passed"], "gates": gate_report["gates"]}
-        body["plagiarism"] = gate_report["plagiarism"]
-        flagged = gate_report.get("questionable_citations")
-        if isinstance(flagged, list) and flagged:
-            body["questionable_citations"] = flagged
-        body["eqr"] = eqr_verdict(essay_id, "6") or "missing"
-        if not gate_report["plagiarism"]["passed"]:
-            body["ok"] = False
-            code = gate_report["plagiarism"].get("code")
-            body["refused"] = code if isinstance(code, str) and code.strip() else "unquoted-exact"
-            reason = gate_report["plagiarism"]["reason"]
-            body["reason"] = say(reason) if isinstance(reason, str) else reason
-            return body
-        if stage == "6" and not gate_report["passed"]:
-            return _gate_failure_body(body, gate_report, failed_gate_summaries(gate_report))
-    if step == PREVIEW:
-        body["ok"] = True
-        body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
-        if stage in {"6", "7"} and body.get("eqr") != "PASS":
-            body["writer_clears_left"] = writer_clears_left()
-            body["next"] = say(f"The first Word file is not written yet. {PERSON_BLOCK}")
-            from essay_writer.specialists.grok_bot import attach_eqr_first_run_speech
+def _handle_word_preview(
+    essay_id: str,
+    pack: dict[str, Any],
+    stage: str | None,
+    payload: dict[str, Any],
+    fingerprint: dict[str, Any],
+    body: dict[str, Any],
+) -> dict[str, object]:
+    """Save the preview draft card and attach the next-step reply without writing .docx."""
+    body["ok"] = True
+    body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
+    if stage in {"6", "7"} and body.get("eqr") != "PASS":
+        from essay_writer.specialists.grok_bot import attach_eqr_first_run_speech
 
-            attach_eqr_first_run_speech(body)
-        else:
-            body["next"] = say("No file has been written yet. Say yes to keep this step.")
-        if stage is None:
-            from essay_writer.word_log import quiet_word_step
+        body["writer_clears_left"] = writer_clears_left()
+        body["next"] = say(f"The first Word file is not written yet. {PERSON_BLOCK}")
+        attach_eqr_first_run_speech(body)
+    else:
+        body["next"] = say("No file has been written yet. Say yes to keep this step.")
+    if stage is None:
+        return quiet_word_step(body, pack)
+    return body
 
-            return quiet_word_step(body, pack)
-        return body
+
+def _confirm_word_save(
+    essay_id: str,
+    stage: str | None,
+    payload: dict[str, Any],
+    fingerprint: dict[str, Any],
+    report: dict[str, Any],
+    validation: object,
+    identity: str,
+    planned: str,
+    gate_report: dict[str, Any] | None,
+    body: dict[str, Any],
+) -> _WordConfirmReady | dict[str, object]:
+    """Verify confirm readiness, prior validation, file freshness, and stage-7 gates."""
     ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
     if ready.get("ok") is False:
         ready["step"] = SAVE
@@ -876,38 +908,53 @@ def essay_pack_render_word(
             next="Ask me to validate again, then save.",
         )
     if stage == "7" and gate_report is not None and not gate_report["passed"]:
-        return _gate_failure_body(body, gate_report, failed_gate_summaries(gate_report))
-    target = work_dir(essay_id) / "output" / f"{essay_id}.docx"
-    draft_record = record_from_pack(validated_pack)
-    held = _reviewer_holds_word(essay_id, stage, planned, identity, draft_record=draft_record)
-    if held is not None:
-        return held
-    try:
-        from essay_writer.citation_limits import withhold_body_cites
+        import essay_writer.gates as gates
 
+        return _gate_failure_body(body, gate_report, gates.failed_gate_summaries(gate_report))
+    return _WordConfirmReady(digest=ready["digest"])
+
+
+def _resolve_word_render_sources(
+    essay_id: str,
+    report: Mapping[str, Any],
+    *,
+    written: bool,
+) -> list[dict[str, Any]]:
+    """Resolve saved or report sources and mark withheld references as omitted."""
+    if written:
+        base_sources = resolve_saved_sources(essay_id, None)
+    else:
+        raw_sources = [
+            dict(item) for item in (report.get("sources") or ()) if isinstance(item, Mapping)
+        ]
+        base_sources = resolve_saved_sources(essay_id, raw_sources)
+    sources_arg: list[object] = list(base_sources)
+    kept_for_refs, _ = withhold_body_cites(essay_id, sources_arg, [])
+    kept_ids = {id(item) for item in kept_for_refs}
+    return [
+        {**source, "omit_reference": True} if id(source) not in kept_ids else dict(source)
+        for source in base_sources
+    ]
+
+
+def _write_word_pair(
+    essay_id: str,
+    draft_record: dict[str, Any],
+    report: Mapping[str, Any],
+    planned: str,
+    *,
+    written: bool,
+) -> dict[str, object] | None:
+    """Attach visuals/layout, resolve sources, and write the draft.json + .docx pair."""
+    try:
         figures = _visual_entries(report.get("figures"))
         if figures:
             draft_record["figures"] = figures
         tables = _visual_entries(report.get("tables"))
         if tables:
             draft_record["tables"] = tables
-        if written:
-            base_sources = resolve_saved_sources(essay_id, None)
-        else:
-            raw_sources = [
-                dict(item) for item in (report.get("sources") or ()) if isinstance(item, Mapping)
-            ]
-            base_sources = resolve_saved_sources(essay_id, raw_sources)
-        sources_arg: list[object] = list(base_sources)
-        kept_for_refs, _ = withhold_body_cites(essay_id, sources_arg, [])
-        kept_ids = {id(item) for item in kept_for_refs}
-        render_sources = [
-            {**source, "omit_reference": True} if id(source) not in kept_ids else dict(source)
-            for source in base_sources
-        ]
+        render_sources = _resolve_word_render_sources(essay_id, report, written=written)
         requirements = dict(assignment_requirements(essay_id))
-        from essay_writer.specialists.writer import body_is_justified
-
         merged_layout = dict(layout_for(essay_id))
         raw_req_layout = requirements.get("page_layout")
         if isinstance(raw_req_layout, Mapping):
@@ -915,12 +962,7 @@ def essay_pack_render_word(
         if "justify" not in merged_layout:
             merged_layout["justify"] = body_is_justified(essay_id)
         requirements["page_layout"] = merged_layout
-        save_draft_word_pair(
-            essay_id,
-            draft_record,
-            render_sources,
-            requirements,
-        )
+        save_draft_word_pair(essay_id, draft_record, render_sources, requirements)
     except ValueError as exc:
         reason = str(exc).strip() or "The draft record could not be rendered."
         return refuse(
@@ -939,9 +981,22 @@ def essay_pack_render_word(
             stored=False,
             next="Add the page number, then save the Word file again.",
         )
-    if stage == "7":
-        from essay_writer.stage7 import rewrite_first_draft_md
+    return None
 
+
+def _finalize_word_save(
+    essay_id: str,
+    pack: dict[str, Any],
+    report: dict[str, Any],
+    stage: str | None,
+    identity: str,
+    target: Path,
+    digest: object,
+    payload: dict[str, Any],
+    body: dict[str, Any],
+) -> dict[str, object]:
+    """Update stage-7 draft notes, persist state, consume preview, and attach chat lines."""
+    if stage == "7":
         rewrite_first_draft_md(essay_id, target)
         body["draft_note_rewritten"] = True
         body["file_work"] = "grok_build"
@@ -958,19 +1013,102 @@ def essay_pack_render_word(
     body["wrote"] = True
     body["stored"] = True
     body["path"] = relative(target)
-    body["digest"] = ready["digest"]
-    from essay_writer.assignment_handoff import attach_word_chat
-
+    body["digest"] = digest
     attach_word_chat(body, target)
     body["next"] = say(
         "Word is written. A later change goes through revise, then validation and Word again."
     )
     consume_draft(essay_id, TOOL, payload)
     if stage is None:
-        from essay_writer.word_log import quiet_word_step
-
         body = quiet_word_step(body, pack)
     return attach_conclusion_chat(body, pack)
+
+
+@guard_damaged_records
+def essay_pack_render_word(
+    essay_id: str,
+    draft: dict[str, Any],
+    step: str | None = None,
+    stage: str | None = None,
+) -> dict[str, object]:
+    preflight = _preflight_word_render(essay_id, draft, step, stage)
+    if not isinstance(preflight, _WordPreflight):
+        return preflight
+    written, pack, report = preflight.written, preflight.pack, preflight.report
+    hard = [item for item in report["blockers"] if item["code"] in _HARD_WORD_BLOCKERS]
+    identity = pack_identity(essay_id, pack)
+    state = load_state(essay_id)
+    validation = (state.get("validations") or {}).get(identity)
+    payload: dict[str, Any] = {"essay_id": essay_id, "pack": pack, "format": "docx"}
+    if stage is not None:
+        payload["stage"] = stage
+    fingerprint = {
+        "files": report["files"],
+        "research": report["research"],
+        "validation": _validation_stamp(validation),
+    }
+    planned = _planned(essay_id)
+    cover = (
+        report["cover"]
+        if isinstance(report.get("cover"), list)
+        else cover_lines(essay_id, pack, report)
+    )
+    body = _build_word_render_body(
+        essay_id,
+        pack,
+        report,
+        step,
+        stage,
+        identity,
+        validation,
+        planned,
+        hard,
+        cover,
+    )
+    if hard:
+        body["refused"] = hard[0]["code"]
+        reason = hard[0]["reason"]
+        body["reason"] = say(reason) if isinstance(reason, str) else reason
+        return body
+    gate_sources = (
+        resolve_saved_sources(essay_id, None) if written else list(report.get("sources") or ())
+    )
+    validated_pack: dict[str, Any] = {
+        **pack,
+        "title": report.get("title") or pack.get("title") or "",
+        "sections": list(report["sections"]),
+        "sources": gate_sources,
+    }
+    gate_report, gate_refusal = _evaluate_word_gates(essay_id, stage, validated_pack, body)
+    if gate_refusal is not None:
+        return gate_refusal
+    if step == PREVIEW:
+        return _handle_word_preview(essay_id, pack, stage, payload, fingerprint, body)
+    confirmed = _confirm_word_save(
+        essay_id,
+        stage,
+        payload,
+        fingerprint,
+        report,
+        validation,
+        identity,
+        planned,
+        gate_report,
+        body,
+    )
+    if not isinstance(confirmed, _WordConfirmReady):
+        return confirmed
+    target = work_dir(essay_id) / "output" / f"{essay_id}.docx"
+    draft_record = record_from_pack(validated_pack)
+    held = _reviewer_holds_word(essay_id, stage, planned, identity, draft_record=draft_record)
+    if held is not None:
+        return held
+    write_refusal = _write_word_pair(essay_id, draft_record, report, planned, written=written)
+    if write_refusal is not None:
+        return write_refusal
+    return _finalize_word_save(
+        essay_id, pack, report, stage, identity, target, confirmed.digest, payload, body
+    )
 
 
 def _clean_text(v: object) -> str:
@@ -1019,8 +1157,6 @@ def _validate_draft(draft: object) -> tuple[str, list[dict[str, Any]], list[dict
 def _prepare_render_sources(
     sources: object, sections: Sequence[Mapping[str, Any]]
 ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], list[str]]:
-    from essay_writer.draft_record import read_markers
-
     if not _is_seq(sources):
         raise ValueError("Sources must be a sequence.")
     prepared: list[dict[str, Any]] = []
@@ -1069,8 +1205,6 @@ def _prepare_render_sources(
 
 
 def _span_in_text(span: Any, by_id: Mapping[str, Any], sources: Any, cited: Sequence[str]) -> str:
-    from essay_writer.harvard import in_text
-
     mk = [
         {"source_id": str(by_id[i.source_id]["source_id"]), "form": span.form, "page": i.page}
         for i in span.items
@@ -1087,8 +1221,6 @@ def _render_span_text(
     size: int,
     bold: bool = False,
 ) -> None:
-    from essay_writer.draft_record import read_markers
-
     spans, broken = read_markers(text)
     if broken:
         raise ValueError(f"Unreadable citation marker: {broken[0]}")
@@ -1147,8 +1279,6 @@ def render_word(
     draft: Mapping[str, Any], sources: Sequence[Mapping[str, Any]], requirements: Mapping[str, Any]
 ) -> bytes:
     """Render an essay .docx from a marker draft record, sources, and requirements."""
-    from essay_writer.draft_record import _WORD, read_markers
-
     if not isinstance(requirements, Mapping):
         raise ValueError("Requirements must be an object.")
     title, sections, visuals = _validate_draft(draft)
@@ -1226,9 +1356,6 @@ def render_word(
     }
     listed_ids = [cid for cid in cited_ids if cid not in omitted_ids]
     if listed_ids:
-        from essay_writer.harvard import reference_list
-        from essay_writer.word_references import styled_reference_runs
-
         ref_h = document.add_heading("References", level=1)
         ref_h.alignment, ref_h.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
         for run in ref_h.runs:
@@ -1517,8 +1644,6 @@ def _paragraph_segments(para: Any) -> list[tuple[str, Any]]:
 def _find_plain_citations(chunk: str) -> list[str]:
     if not chunk or not chunk.strip():
         return []
-    from essay_writer.writer_markers import _author_year_hits, mask_markers
-
     return _author_year_hits(mask_markers(chunk), ())
 
 
@@ -1535,8 +1660,6 @@ def read_citation_fields(
     matched: list[MatchedField] = []
     unmatched: list[UnmatchedField] = []
     plain_citations: list[PlainCitation] = []
-
-    from essay_writer.docx_primitives import docx_style_names, paragraph_style_name
 
     style_names = docx_style_names(document)
     for para_idx, para in enumerate(document.paragraphs):
