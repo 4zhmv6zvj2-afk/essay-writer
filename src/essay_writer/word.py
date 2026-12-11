@@ -16,7 +16,6 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
-import essay_writer.gates as gates
 from essay_writer.assignment_gate import assignment_requirements, gate_content_words
 from essay_writer.assignment_handoff import attach_word_chat
 from essay_writer.brief_contract import (
@@ -67,7 +66,6 @@ from essay_writer.docx_primitives import (
     write_body,
 )
 from essay_writer.draft_from_review import CRITICAL_REVIEW
-from essay_writer.draft_length import student_review_text
 from essay_writer.draft_record import (
     _WORD,
     read_markers,
@@ -92,7 +90,6 @@ from essay_writer.saved_sources import (
     load_citation_list,
     writer_sources_lines,
 )
-from essay_writer.specialists.grok_bot import attach_eqr_first_run_speech
 from essay_writer.specialists.writer import (
     accept_draft,
     body_is_justified,
@@ -100,8 +97,6 @@ from essay_writer.specialists.writer import (
     first_draft_unreadable,
 )
 from essay_writer.stage7 import rewrite_first_draft_md, stage7_edited
-from essay_writer.stage_notes import note_look
-from essay_writer.stage_state import load_pointer, note_path
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import (
     prose_for_surface,
@@ -389,6 +384,8 @@ def _word_document_title(
 
 def write_critical_review_docx(path: Path, prose: str) -> None:
     """One critical-review note as Word for the student zip."""
+    from essay_writer.draft_length import student_review_text
+
     prose = student_review_text(prose)
     document = Document()
     style_document(document)
@@ -480,6 +477,9 @@ def write_docx(
 
 def saved_first_draft_text(essay_id: str) -> str | None:
     """Final stage 5 look, when that stage was saved. A working note is not saved."""
+    from essay_writer.stage_notes import note_look
+    from essay_writer.stage_state import load_pointer, note_path
+
     pointer = load_pointer(essay_id)
     if "5" not in (pointer.get("saved") or []):
         return None
@@ -587,6 +587,7 @@ def _reviewer_holds_word(
     """The reviewer refusal for stages 6 and 7, or nothing when the write may continue."""
     if stage in {"6", "7"}:
         from essay_writer.review import eqr_record, eqr_verdict
+        from essay_writer.specialists.grok_bot import attach_eqr_first_run_speech
 
         verdict = eqr_verdict(essay_id, "6")
         if verdict != "PASS":
@@ -814,6 +815,7 @@ def _evaluate_word_gates(
     """Run mechanical gates and plagiarism checks for stages 6 and 7."""
     if stage not in {"6", "7"}:
         return None, None
+    import essay_writer.gates as gates
     from essay_writer.review import eqr_verdict
 
     gate_report = gates.evaluate_gates(essay_id, validated_pack)
@@ -849,6 +851,8 @@ def _handle_word_preview(
     body["ok"] = True
     body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
     if stage in {"6", "7"} and body.get("eqr") != "PASS":
+        from essay_writer.specialists.grok_bot import attach_eqr_first_run_speech
+
         body["writer_clears_left"] = writer_clears_left()
         body["next"] = say(f"The first Word file is not written yet. {PERSON_BLOCK}")
         attach_eqr_first_run_speech(body)
@@ -904,6 +908,8 @@ def _confirm_word_save(
             next="Ask me to validate again, then save.",
         )
     if stage == "7" and gate_report is not None and not gate_report["passed"]:
+        import essay_writer.gates as gates
+
         return _gate_failure_body(body, gate_report, gates.failed_gate_summaries(gate_report))
     return _WordConfirmReady(digest=ready["digest"])
 
