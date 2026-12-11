@@ -72,6 +72,7 @@ _JSON_PATH_CHECK_ENTRIES = frozenset(
         "sequence/state.json",
         "sequence/download-run.json",
         "sequence/sources.json",
+        "sequence/mac-deliverables.json",
         "sequence/tracking/mac-deliverables.json",
     }
 )
@@ -116,7 +117,7 @@ def _collect_tree(
         dirnames[:] = kept_dirs
 
         for filename in sorted(filenames):
-            if filename.startswith(".") or filename in _EXCLUDED_BASENAMES:
+            if filename.startswith(".") or filename.casefold() in _EXCLUDED_BASENAMES:
                 continue
             file_path = current / filename
             if file_path.is_symlink():
@@ -138,9 +139,10 @@ def _collect_tree(
 
 
 def _skip_sequence_entry(rel_parts: tuple[str, ...]) -> bool:
-    if len(rel_parts) >= 2 and rel_parts[0] == "output" and rel_parts[-1].endswith("-handoff.zip"):
+    folded = tuple(part.casefold() for part in rel_parts)
+    if len(folded) >= 2 and folded[0] == "output" and folded[-1].endswith("-handoff.zip"):
         return True
-    return rel_parts == ("tracking", "mac-deliverables.json")
+    return folded in {("mac-deliverables.json",), ("tracking", "mac-deliverables.json")}
 
 
 def _collect_export_files(essay_id: str) -> list[tuple[str, Path]]:
@@ -378,9 +380,10 @@ def _embedded_path_error(raw: str, module: str) -> str | None:
 
 
 def _validate_embedded_json_paths(arcname: str, data: bytes, module: str) -> str | None:
-    if arcname not in _JSON_PATH_CHECK_ENTRIES:
+    folded = arcname.casefold()
+    if folded not in _JSON_PATH_CHECK_ENTRIES:
         return None
-    if arcname == "sequence/tracking/mac-deliverables.json":
+    if folded in {"sequence/mac-deliverables.json", "sequence/tracking/mac-deliverables.json"}:
         return "The handoff archive contains machine-specific deliverable paths."
     try:
         parsed = json.loads(data.decode("utf-8"))

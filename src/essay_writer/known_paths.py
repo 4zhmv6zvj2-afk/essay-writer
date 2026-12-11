@@ -39,6 +39,9 @@ KNOWN_PATHS_LINE = "\n".join(
 
 _PATH_KEYS = frozenset({"path", "locator", "file"})
 _SENSITIVE_NAMES = frozenset({"setup.json", "setup.secrets.json"})
+_LOG_FILENAMES = frozenset(
+    {"incident.jsonl", "debug.log", "ml-events.jsonl", "debug.zip", "support.zip"}
+)
 
 
 def _is_sensitive_or_hidden(path: Path, raw: str | None = None) -> bool:
@@ -74,7 +77,11 @@ def _is_cross_essay_product_path(essay_id: str, path: Path) -> bool:
                 rel = path.resolve().relative_to(root.resolve()).parts
             except (OSError, ValueError):
                 continue
-            if rel and rel[0] != module and rel[0] != "Essay-writer":
+            if (
+                rel
+                and rel[0].casefold() != module.casefold()
+                and rel[0].casefold() != "essay-writer"
+            ):
                 return True
             try:
                 root_resolved = root.resolve()
@@ -83,8 +90,8 @@ def _is_cross_essay_product_path(essay_id: str, path: Path) -> bool:
             if (
                 root_resolved == essay_writer_root
                 and len(rel) >= 3
-                and rel[0] == module
-                and rel[1] == "versions"
+                and rel[0].casefold() == module.casefold()
+                and rel[1].casefold() == "versions"
                 and not _is_under(path, work_dir(essay_id))
             ):
                 return True
@@ -273,6 +280,26 @@ def allow_research_path(essay_id: str, raw: object, *, save: bool = False) -> di
                 "allowed": False,
                 "kind": "repo-not-save",
                 "reason": "The code checkout is not a student save.",
+                "path": path.as_posix(),
+            }
+        try:
+            repo_parts = path.resolve().relative_to(repo_root().resolve()).parts
+        except (OSError, ValueError):
+            repo_parts = ()
+        ws = workspace_root()
+        under_product_root = any(
+            _is_under(path, ws / name) for name in ("Essay-writer", "uploads", "KB1", "loose")
+        )
+        if (
+            _is_cross_essay_product_path(essay_id, path)
+            or under_product_root
+            or any(part.startswith(".") for part in repo_parts)
+            or path.name.casefold() in _LOG_FILENAMES
+        ):
+            return {
+                "allowed": False,
+                "kind": "invented",
+                "reason": "Do not invent a student folder path.",
                 "path": path.as_posix(),
             }
         return {"allowed": True, "kind": "repo", "reason": "", "path": path.as_posix()}

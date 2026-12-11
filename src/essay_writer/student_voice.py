@@ -168,6 +168,7 @@ _PATH_KEYS = frozenset(
     {
         "app",
         "app_path",
+        "beside_setup",
         "kb1",
         "setup",
         "path",
