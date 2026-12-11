@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import stat
 import subprocess
 import sys
 import tarfile
@@ -15,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from essay_writer import update
+from essay_writer.install import update
 
 CURRENT = "1.2.4"
 LATEST = "9.9.9"
@@ -679,3 +680,25 @@ def test_server_main_parses_update_verify_signature_flags(monkeypatch, capsys):
 
     with pytest.raises(SystemExit, match="usage: essay-writer"):
         server.main(["--update", "--verify-signature", "--verify-signature"])
+
+
+def test_update_lock_private_dir_and_rejects_symlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ESSAY_WRITER_UPDATE_LOCK", raising=False)
+    monkeypatch.setattr(update.tempfile, "gettempdir", lambda: str(tmp_path))
+    lock_path = update._lock_path()
+    assert lock_path.parent != tmp_path
+    with update._update_lock():
+        assert lock_path.is_file()
+        assert stat.S_IMODE(lock_path.parent.stat().st_mode) == 0o700
+        assert stat.S_IMODE(lock_path.stat().st_mode) == 0o600
+
+    sym_target = tmp_path / "real.lock"
+    sym_target.write_bytes(b"")
+    sym_lock = tmp_path / "sym.lock"
+    sym_lock.symlink_to(sym_target)
+    monkeypatch.setenv("ESSAY_WRITER_UPDATE_LOCK", str(sym_lock))
+    with pytest.raises(update.UpdateError, match="symbolic link"):
+        with update._update_lock():
+            pass

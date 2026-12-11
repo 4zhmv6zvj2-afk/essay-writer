@@ -72,9 +72,11 @@ def test_disallowed_shapes_and_cloud_flags_are_refused():
 
 def test_live_probe_no_longer_drops_no_memory(monkeypatch):
     """The command keeps --no-memory regardless of probed version lines."""
-    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: "/bin/grok")
+    monkeypatch.setattr("essay_writer.install.setup.grokbuild_binary", lambda: "/bin/grok")
     for line in ("grok 2.0.0", _REPORTED):
-        monkeypatch.setattr("essay_writer.setup.grokbuild_version", lambda _binary, line=line: line)
+        monkeypatch.setattr(
+            "essay_writer.install.setup.grokbuild_version", lambda _binary, line=line: line
+        )
         command = stage_launch("annotated-bibliography")["command"]
         assert command[0] == "grok"
         assert command[-1] == "--no-memory"

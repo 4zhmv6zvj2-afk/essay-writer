@@ -134,7 +134,7 @@ def _install(monkeypatch, *, pdf_url: str | None = None) -> dict[str, list[str]]
     monkeypatch.setenv("CONSENSUS_API_KEY", "fixture-key-not-echoed")
     monkeypatch.setenv("ESSAY_WRITER_UNPAYWALL_EMAIL", "person@example.com")
     monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
-    monkeypatch.setattr("essay_writer.setup.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda name: None)
 
     def fake(url, headers=None):
         host = (urlparse(str(url)).hostname or "").casefold()
@@ -508,7 +508,7 @@ def test_first_run_does_not_present_mailto_as_openalex_practice():
 
     A contact email remains required for Unpaywall only.
     """
-    from essay_writer.first_run import first_run_prompt
+    from essay_writer.install.first_run import first_run_prompt
 
     text = first_run_prompt()
     packaged = (REPO / "src" / "essay_writer" / "FIRST-RUN.txt").read_text(encoding="utf-8")

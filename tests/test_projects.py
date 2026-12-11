@@ -6,6 +6,7 @@ from docx import Document
 from helpers import picked
 
 from essay_writer.health import essay_health
+from essay_writer.install.setup import SETUP_PROMPT, essay_setup
 from essay_writer.intake import essay_intake, essay_unassigned_collect
 from essay_writer.paths import (
     essay_dir,
@@ -26,7 +27,6 @@ from essay_writer.projects import (
     save_sequence_state,
 )
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.setup import SETUP_PROMPT, essay_setup
 
 MODULE = "MOD1011AA"
 

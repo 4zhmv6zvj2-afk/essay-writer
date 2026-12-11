@@ -60,8 +60,8 @@ from essay_writer.docx_primitives import (
     paragraph as add_paragraph,
 )
 from essay_writer.fingerprint import digest, file_sha256
-from essay_writer.first_run import copy_deliverable_to_mac
 from essay_writer.harvard_ref_check import clear_reference_findings
+from essay_writer.install.first_run import copy_deliverable_to_mac
 from essay_writer.known_paths import research_file
 from essay_writer.model_contract import (
     CLAIM_CHECKS,

@@ -16,8 +16,9 @@ import urllib.request
 import pytest
 from helpers import open_sequence
 
-from essay_writer import safe_url, search, update
+from essay_writer import safe_url, search
 from essay_writer.incident import incident_path
+from essay_writer.install import update
 from essay_writer.paths import essay_dir, work_dir
 
 PUBLIC = "93.184.216.34"

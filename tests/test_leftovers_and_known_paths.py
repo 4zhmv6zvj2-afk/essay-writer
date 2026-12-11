@@ -31,6 +31,7 @@ from essay_writer.essay_draft import (
 )
 from essay_writer.free_copies import essay_download_leftovers
 from essay_writer.gates import essay_gates
+from essay_writer.install.setup import essay_setup
 from essay_writer.intake import essay_intake, essay_unassigned_collect
 from essay_writer.known_paths import (
     RepoSaveRefused,
@@ -50,7 +51,6 @@ from essay_writer.research import essay_research_full, essay_research_summary
 from essay_writer.revise import essay_revise
 from essay_writer.search import consensus_search, essay_dig, unpaywall_lookup
 from essay_writer.server import HANDLERS
-from essay_writer.setup import essay_setup
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
 from essay_writer.student_voice import QUOTATION_HOUSE_POLICY, prose_for_surface

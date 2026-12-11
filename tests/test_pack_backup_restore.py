@@ -20,8 +20,8 @@ from helpers import (
 from essay_writer import stage_launch
 from essay_writer.debug_log import essay_debug_wipe
 from essay_writer.draft_from_review import stored_critical_reviews
-from essay_writer.first_run import main as first_run_main
-from essay_writer.first_run_mac import _STAGE_DELIVERABLES
+from essay_writer.install.first_run import main as first_run_main
+from essay_writer.install.first_run_mac import _STAGE_DELIVERABLES
 from essay_writer.pack_backup import (
     backups_dir,
     essay_pack_restore,

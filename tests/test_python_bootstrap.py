@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from essay_writer import python_bootstrap as boot
-from essay_writer.first_run import attach_build_mcp
 from essay_writer.health import essay_health
+from essay_writer.install import python_bootstrap as boot
+from essay_writer.install.first_run import attach_build_mcp
 
 
 @pytest.fixture(autouse=True)
@@ -250,7 +250,7 @@ def test_version_text_is_parsed(text, expected):
 def test_vendored_core_matches_its_manifest() -> None:
     import hashlib
 
-    vendor = Path(boot.__file__).resolve().parent / "_vendor"
+    vendor = Path(boot.__file__).resolve().parents[1] / "_vendor"
     manifest = json.loads((vendor / "VENDOR.json").read_text(encoding="utf-8"))
     digest = hashlib.sha256((vendor / "python_mcp_bootstrap.py").read_bytes()).hexdigest()
     assert manifest["name"] == "python-mcp-bootstrap"
@@ -443,3 +443,13 @@ def test_v031_credential_redaction_masks_headers_tokens_and_split_flags():
         "--api-key",
         "***",
     ]
+
+
+def test_bootstrap_spec_requires_build_requirements_and_no_build_isolation() -> None:
+    repo = Path(__file__).resolve().parents[1]
+    assert boot._SPEC.build_requirements == ("requirements-build.txt",)
+    assert boot._SPEC.requirements == ("requirements-runtime.txt",)
+    vendor_core = (repo / "src" / "essay_writer" / "_vendor" / "python_mcp_bootstrap.py").read_text(
+        encoding="utf-8"
+    )
+    assert "--seed" not in vendor_core

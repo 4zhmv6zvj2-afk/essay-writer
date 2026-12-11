@@ -15,14 +15,12 @@ from essay_writer import (
     confirm,
     diary,
     draft_from_review,
-    first_run_mac,
     late_chain,
     paths,
     prompt_loader,
     reference_line,
     review,
     server,
-    setup,
     shells,
     stage_launch,
     stage_llm,
@@ -34,6 +32,7 @@ from essay_writer import (
     word,
     writing_basics,
 )
+from essay_writer.install import first_run_mac, setup
 from essay_writer.specialists.grok_bot import basics_pass_block, confirm_card, confirm_line
 from essay_writer.stage_run import essay_stage
 from essay_writer.student_voice import say
@@ -738,7 +737,7 @@ def test_one_grok_build_launch_and_review_notes(monkeypatch) -> None:
         assert not hasattr(setup, removed), removed
     assert setup.persisted_shell() == setup.SHELL_GROK_BUILD
     expected = stage_launch.stage_launch("annotated-bibliography")
-    assert "not one of the two setup choices" not in (PACKAGE / "setup.py").read_text(
+    assert "not one of the two setup choices" not in (PACKAGE / "install" / "setup.py").read_text(
         encoding="utf-8"
     )
     stage_launch_source = (PACKAGE / "stage_launch.py").read_text(encoding="utf-8")

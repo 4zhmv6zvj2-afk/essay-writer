@@ -38,7 +38,7 @@ def test_openalex_lookup_sends_no_key_when_none_is_stored(monkeypatch):
     seen: dict[str, str] = {}
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
-    monkeypatch.setattr("essay_writer.setup.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda name: None)
 
     def fake(url):
         seen["url"] = url
@@ -124,7 +124,7 @@ def test_live_lookup_sends_the_gathered_year_and_author(monkeypatch):
     seen: list[str] = []
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
-    monkeypatch.setattr("essay_writer.setup.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda name: None)
 
     def fake(url: str):
         seen.append(url)
@@ -180,7 +180,7 @@ def test_lookup_chain_does_not_keep_an_openalex_doi_crossref_rejected(monkeypatc
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
-    monkeypatch.setattr("essay_writer.setup.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda name: None)
 
     def fake(url: str):
         if "api.crossref.org" in url:

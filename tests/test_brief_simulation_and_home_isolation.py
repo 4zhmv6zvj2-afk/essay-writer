@@ -16,10 +16,10 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer import first_run_mac
 from essay_writer import paths as essay_paths
-from essay_writer import setup as essay_setup
 from essay_writer.brief_checks import invented_simulation, simulation_in_brief
+from essay_writer.install import first_run_mac
+from essay_writer.install import setup as essay_setup
 from essay_writer.research import essay_research_summary
 from essay_writer.server import HANDLERS
 
@@ -123,7 +123,7 @@ def test_workspace_isolates_home_and_friend_mac_home(workspace: Path, monkeypatc
             workspace / "Documents" / first_run_mac.RECOMMENDED_MAC_HANDOFF_NAME
         )
 
-    monkeypatch.setattr("essay_writer.host_env.on_mac", lambda: True)
+    monkeypatch.setattr("essay_writer.install.host_env.on_mac", lambda: True)
     assert first_run_mac.friend_mac_home() == workspace
     assert first_run_mac.recommended_mac_handoff_dir() == (
         workspace / "Documents" / first_run_mac.RECOMMENDED_MAC_HANDOFF_NAME
@@ -141,5 +141,5 @@ def test_workspace_keeps_downstream_path_home_monkeypatch_working(
     assert essay_paths.Path.home() == custom_home
     assert essay_setup.Path.home() == custom_home
     assert first_run_mac.Path.home() == custom_home
-    monkeypatch.setattr("essay_writer.host_env.on_mac", lambda: True)
+    monkeypatch.setattr("essay_writer.install.host_env.on_mac", lambda: True)
     assert first_run_mac.friend_mac_home() == custom_home

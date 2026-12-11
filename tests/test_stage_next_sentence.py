@@ -28,7 +28,7 @@ LAYERS = (
 OWN_SENTENCE = {
     "search.py": "This source card is not on disk yet. Choose Confirm to keep this step.",
     "copy.py": "Say yes to keep this step. That stores this copy on this computer.",
-    "setup.py": "Nothing has been written. Say yes to create these folders.",
+    "install/setup.py": "Nothing has been written. Say yes to create these folders.",
     "intake.py": (
         "These loose files will move into loose/. READMEs stay. Nothing moves until you say yes."
     ),

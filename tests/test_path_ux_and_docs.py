@@ -6,13 +6,13 @@ from pathlib import Path
 
 from test_projects import MODULE, _confirm_new
 
-from essay_writer.first_run import (
+from essay_writer.install.first_run import (
     copy_deliverable_to_mac,
     grok_config_home,
     install_uploaded_copy,
 )
-from essay_writer.first_run_mac import MAC_NOT_MOUNTED_CHAT
-from essay_writer.host_env import RESIDUALS
+from essay_writer.install.first_run_mac import MAC_NOT_MOUNTED_CHAT
+from essay_writer.install.host_env import RESIDUALS
 from essay_writer.projects import essay_project_delete
 from essay_writer.shells import front_office_call
 from essay_writer.stage_launch import stage_launch
@@ -105,7 +105,9 @@ def test_install_json_separates_code_folder_from_grok_home(tmp_path, monkeypatch
 def test_mac_not_mounted_returns_plain_next(tmp_path, monkeypatch):
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     # Fake the mounted-home discovery so a test never reads the real home.
-    monkeypatch.setattr("essay_writer.first_run_mac.mac_deliverables_dir", lambda **_kwargs: None)
+    monkeypatch.setattr(
+        "essay_writer.install.first_run_mac.mac_deliverables_dir", lambda **_kwargs: None
+    )
     doc = tmp_path / "essay.docx"
     doc.write_bytes(b"x")
     missing = copy_deliverable_to_mac(doc)

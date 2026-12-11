@@ -225,7 +225,7 @@ def test_replace_bytes_refuses_a_checkout_path(tmp_path, monkeypatch):
 
 
 def test_host_config_inside_the_install_is_written(tmp_path, monkeypatch):
-    from essay_writer.first_run_host import _write_json
+    from essay_writer.install.first_run_host import _write_json
 
     install = tmp_path / "install"
     (install / "src" / "essay_writer").mkdir(parents=True)
@@ -238,7 +238,7 @@ def test_host_config_inside_the_install_is_written(tmp_path, monkeypatch):
 
 
 def test_a_failed_mac_copy_keeps_the_previous_deliverable(tmp_path, monkeypatch):
-    from essay_writer.first_run_mac import copy_deliverable_to_mac
+    from essay_writer.install.first_run_mac import copy_deliverable_to_mac
 
     mac = tmp_path / "mac"
     mac.mkdir()

@@ -24,11 +24,11 @@ from essay_writer.brief_contract import (
     sequence_registration,
     unregister_mapping,
 )
+from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office
 from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
@@ -329,7 +329,7 @@ def test_ac7_briefing_follows_the_pointer_and_the_record():
 
 def test_build_covered_cursor_and_grok_share_the_word_path(workspace, monkeypatch):
     """Grok Build uses one stage record and delivers the existing Word file."""
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
+    monkeypatch.setattr("essay_writer.install.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     grok = stage_launch("10")
     assert grok["settings"]["rules"] == stage_settings("10")["rules"]
     register_mapping("fieldnote", lambda text: {})

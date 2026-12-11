@@ -94,7 +94,7 @@ def unpaywall_email() -> str | None:
     raw = os.environ.get("ESSAY_WRITER_UNPAYWALL_EMAIL", "").strip()
     if raw:
         return raw
-    from essay_writer.setup import read_setup_secret
+    from essay_writer.install.setup import read_setup_secret
 
     return read_setup_secret("ESSAY_WRITER_UNPAYWALL_EMAIL")
 
@@ -104,7 +104,7 @@ def openalex_api_key() -> str | None:
     raw = os.environ.get("OPENALEX_API_KEY", "").strip()
     if raw:
         return raw
-    from essay_writer.setup import read_setup_secret
+    from essay_writer.install.setup import read_setup_secret
 
     return read_setup_secret("OPENALEX_API_KEY")
 

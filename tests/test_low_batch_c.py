@@ -25,65 +25,12 @@ from essay_writer import (
     review,
     revise,
     sequence_handoff,
-    setup,
     shorter_citations,
 )
 from essay_writer.paths import work_dir
 from essay_writer.specialists import grok_bot
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import load_pointer
-
-
-def test_setup_fingerprint_binds_disk_state_and_consumes_draft(
-    workspace: Path, tmp_path: Path
-) -> None:
-    app = workspace / "Essay-writer"
-    kb1 = workspace / "KB1"
-    app.mkdir(parents=True, exist_ok=True)
-    kb1.mkdir(parents=True, exist_ok=True)
-
-    p1 = setup.essay_setup(
-        app_path=str(app),
-        kb1_path=str(kb1),
-        step="preview",
-        acknowledge_skipped_searches=True,
-    )
-    assert p1["ok"] is True
-
-    # Mutating setup.json on disk invalidates the old preview against replay.
-    rec = setup._setup_record_path(app)
-    rec.parent.mkdir(parents=True, exist_ok=True)
-    rec.write_text('{"app_path": "modified"}\n', encoding="utf-8")
-    stale = setup.essay_setup(
-        app_path=str(app),
-        kb1_path=str(kb1),
-        step="save",
-        acknowledge_skipped_searches=True,
-    )
-    assert stale["ok"] is False
-
-    # Fresh preview -> save succeeds once, then consumed draft prevents second replay.
-    p2 = setup.essay_setup(
-        app_path=str(app),
-        kb1_path=str(kb1),
-        step="preview",
-        acknowledge_skipped_searches=True,
-    )
-    assert p2["ok"] is True
-    s2 = setup.essay_setup(
-        app_path=str(app),
-        kb1_path=str(kb1),
-        step="save",
-        acknowledge_skipped_searches=True,
-    )
-    assert s2["stored"] is True
-    replay = setup.essay_setup(
-        app_path=str(app),
-        kb1_path=str(kb1),
-        step="save",
-        acknowledge_skipped_searches=True,
-    )
-    assert replay["ok"] is False
 
 
 def test_confirm_consumes_drafts_on_save_while_preserving_review_hash_index(

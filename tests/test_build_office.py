@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from essay_writer.first_run import attach_build_mcp, install_uploaded_copy, package_root
-from essay_writer.first_run_mac import build_deliverable_handoff
-from essay_writer.host_env import RESIDUALS
+from essay_writer.install.first_run import attach_build_mcp, install_uploaded_copy, package_root
+from essay_writer.install.first_run_mac import build_deliverable_handoff
+from essay_writer.install.host_env import RESIDUALS
 from essay_writer.review import REVIEW_PROMPT
 from essay_writer.server import main as server_main
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK
@@ -102,7 +102,7 @@ def test_prompt_overlay_on_the_launch_is_the_existing_stage_prompt():
 
 
 def test_committed_grok_config_matches_the_writer(tmp_path):
-    from essay_writer.first_run import mcp_launch_command
+    from essay_writer.install.first_run import mcp_launch_command
 
     attached = attach_build_mcp(
         tmp_path,
@@ -214,7 +214,7 @@ def test_install_uses_the_cloud_folder_and_names_the_install_residual(tmp_path, 
     root = Path(result["root"])
     assert root == cloud / "essay-writer-install" / "essay-writer-main"
     assert ".grok" not in root.parts[:-2]
-    from essay_writer.first_run import mcp_launch_command
+    from essay_writer.install.first_run import mcp_launch_command
 
     launch = mcp_launch_command()
     grok_text = (root / ".grok" / "config.toml").read_text(encoding="utf-8")
@@ -227,7 +227,9 @@ def test_install_uses_the_cloud_folder_and_names_the_install_residual(tmp_path, 
 def test_build_handoff_copies_word_and_zip_and_names_packing(tmp_path, monkeypatch):
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     # No mounted Mac in a test: the discovery collaborator is faked out.
-    monkeypatch.setattr("essay_writer.first_run_mac.mac_deliverables_dir", lambda **_kwargs: None)
+    monkeypatch.setattr(
+        "essay_writer.install.first_run_mac.mac_deliverables_dir", lambda **_kwargs: None
+    )
     mac = tmp_path / "mac"
     folder = tmp_path / "output"
     folder.mkdir()

@@ -71,11 +71,11 @@ def test_pull_requests_run_macos_only_for_a_sensitive_path() -> None:
     assert "macos=true" in changes
     # The path decision and the job guard name the same sensitive files.
     for path in (
-        "src/essay_writer/first_run_mac.py",
+        "src/essay_writer/install/first_run_mac.py",
         "src/essay_writer/intake.py",
         "src/essay_writer/word.py",
         "src/essay_writer/paths.py",
-        "src/essay_writer/setup.py",
+        "src/essay_writer/install/setup.py",
         "src/essay_writer/server.py",
         "pyproject.toml",
         "MANIFEST.in",
@@ -132,8 +132,8 @@ def test_package_floor_is_3_12() -> None:
     requires_python = pyproject["project"]["requires-python"]
     assert requires_python == ">=3.12"
 
-    from essay_writer import python_bootstrap as boot
     from essay_writer._vendor import python_mcp_bootstrap as core
+    from essay_writer.install import python_bootstrap as boot
 
     assert boot.REQUIRED == (3, 12, 0)
     assert boot.REQUIRED >= (3, 12, 0)

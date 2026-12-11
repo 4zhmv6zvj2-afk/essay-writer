@@ -23,7 +23,7 @@ from essay_writer.build_status import (
     session_open,
     student_inbox,
 )
-from essay_writer.setup import SHELL_GROK_BUILD
+from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.stage_launch import open_mid_child, start_stage_mid
 
 _RETRY = "try this step again"
@@ -52,8 +52,8 @@ def _arm(monkeypatch, script: Path, stored_shell: str) -> None:
     del stored_shell
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
-    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: str(script))
+    monkeypatch.setattr("essay_writer.install.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
+    monkeypatch.setattr("essay_writer.install.setup.grokbuild_binary", lambda: str(script))
 
 
 def _rows(essay_id: str) -> list[dict]:

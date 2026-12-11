@@ -35,7 +35,7 @@ def workspace(tmp_path, monkeypatch):
         monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "off")
         monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
         monkeypatch.setattr(
-            "essay_writer.setup.shutil.which",
+            "essay_writer.install.setup.shutil.which",
             lambda name, *args, **kwargs: (
                 None if name in {"agent", "grok"} else real_which(name, *args, **kwargs)
             ),

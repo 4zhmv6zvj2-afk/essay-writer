@@ -8,8 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from essay_writer import __version__, first_run
-from essay_writer.antigravity_plugin import (
+from essay_writer import __version__
+from essay_writer.install import first_run
+from essay_writer.install.antigravity_plugin import (
     PLUGIN_NAME,
     antigravity_launch_entry,
     attach_antigravity_plugin,
@@ -19,8 +20,8 @@ from essay_writer.antigravity_plugin import (
     render_plugin_rules,
     render_plugin_skill,
 )
-from essay_writer.first_run import _parse
-from essay_writer.first_run import main as first_run_cli_main
+from essay_writer.install.first_run import _parse
+from essay_writer.install.first_run import main as first_run_cli_main
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import first_run_request
 from essay_writer.server import main as server_main
@@ -183,7 +184,7 @@ def test_antigravity_launch_entry_resolves_absolute_stdio_precedence(tmp_path, m
     script = tmp_path / "local" / "bin" / "essay-writer"
     script.parent.mkdir(parents=True)
     script.write_text("#!/bin/sh\n", encoding="utf-8")
-    monkeypatch.setattr("essay_writer.antigravity_plugin.writer_script", lambda: script)
+    monkeypatch.setattr("essay_writer.install.antigravity_plugin.writer_script", lambda: script)
 
     writer_script_cmd = antigravity_launch_entry(
         "essay-writer", entry_with_bad_fields, which=lambda _name: None
@@ -195,7 +196,7 @@ def test_antigravity_launch_entry_resolves_absolute_stdio_precedence(tmp_path, m
     assert reviewer_script_cmd == {"command": str(script), "args": ["--reviewer"]}
 
     # 4. sys.executable fallback when all above are absent.
-    monkeypatch.setattr("essay_writer.antigravity_plugin.writer_script", lambda: None)
+    monkeypatch.setattr("essay_writer.install.antigravity_plugin.writer_script", lambda: None)
     writer_sys = antigravity_launch_entry(
         "essay-writer", entry_with_bad_fields, which=lambda _name: None
     )
@@ -227,8 +228,8 @@ def test_attach_antigravity_plugin_writes_three_files_only(tmp_path, monkeypatch
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", lambda: home)
-    monkeypatch.setattr("essay_writer.first_run_install.ensure_grok", _forbid_call)
-    monkeypatch.setattr("essay_writer.first_run_host.attach_build_mcp", _forbid_call)
+    monkeypatch.setattr("essay_writer.install.first_run_install.ensure_grok", _forbid_call)
+    monkeypatch.setattr("essay_writer.install.first_run_host.attach_build_mcp", _forbid_call)
 
     script = tmp_path / "bin" / "essay-writer"
     script.parent.mkdir()
@@ -289,8 +290,8 @@ def test_attach_antigravity_plugin_removes_legacy_agents_md_on_reattach(tmp_path
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", lambda: home)
-    monkeypatch.setattr("essay_writer.first_run_install.ensure_grok", _forbid_call)
-    monkeypatch.setattr("essay_writer.first_run_host.attach_build_mcp", _forbid_call)
+    monkeypatch.setattr("essay_writer.install.first_run_install.ensure_grok", _forbid_call)
+    monkeypatch.setattr("essay_writer.install.first_run_host.attach_build_mcp", _forbid_call)
 
     script = tmp_path / "bin" / "essay-writer"
     script.parent.mkdir()
@@ -373,10 +374,10 @@ def test_first_run_and_server_main_attach_antigravity(tmp_path, monkeypatch, cap
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(Path, "home", lambda: home)
-    monkeypatch.setattr("essay_writer.first_run_install.ensure_grok", _forbid_call)
-    monkeypatch.setattr("essay_writer.first_run_host.attach_build_mcp", _forbid_call)
+    monkeypatch.setattr("essay_writer.install.first_run_install.ensure_grok", _forbid_call)
+    monkeypatch.setattr("essay_writer.install.first_run_host.attach_build_mcp", _forbid_call)
     monkeypatch.setattr(
-        "essay_writer.first_run_install.install_self_check",
+        "essay_writer.install.first_run_install.install_self_check",
         lambda: {"ok": True, "alive": True},
     )
 
@@ -393,7 +394,7 @@ def test_first_run_and_server_main_attach_antigravity(tmp_path, monkeypatch, cap
 
     # Health failure returns exit code 1.
     monkeypatch.setattr(
-        "essay_writer.first_run_install.install_self_check",
+        "essay_writer.install.first_run_install.install_self_check",
         lambda: {"ok": False, "reason": "broken"},
     )
     fail_code = first_run.main(["--attach-antigravity", "--plugin-dir", str(target)])
@@ -404,7 +405,7 @@ def test_first_run_and_server_main_attach_antigravity(tmp_path, monkeypatch, cap
 
     # server.main routes --attach-antigravity --no-reviewer cleanly.
     monkeypatch.setattr(
-        "essay_writer.first_run_install.install_self_check",
+        "essay_writer.install.first_run_install.install_self_check",
         lambda: {"ok": True, "alive": True},
     )
     target2 = tmp_path / "plugin-no-rev"

@@ -1,12 +1,18 @@
 """Setup is draft-then-confirm, save targets, and Consensus at setup."""
 
 import json
+import os
 import stat
 from pathlib import Path
 
+import pytest
+from helpers import ESSAY
+
 from essay_writer.health import essay_health
+from essay_writer.install import setup
+from essay_writer.install.setup import essay_setup, write_secret_text
+from essay_writer.known_paths import RepoSaveRefused, repo_root
 from essay_writer.paths import CLOUD_WORKSPACE
-from essay_writer.setup import essay_setup
 
 
 def test_a_setup_record_in_the_checkout_is_a_refusal(tmp_path, monkeypatch):
@@ -292,8 +298,8 @@ def test_setup_preview_sees_an_environment_consensus_key(tmp_path, monkeypatch):
 
 def test_named_save_on_the_cloud_computer_is_the_record_later_tools_read(tmp_path, monkeypatch):
     """A named folder still writes the record where later tools read it."""
+    from essay_writer.install.setup import read_setup_secret
     from essay_writer.paths import load_saved_setup
-    from essay_writer.setup import read_setup_secret
 
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
     cloud = tmp_path / "cloud"
@@ -384,8 +390,8 @@ def test_a_test_root_does_not_write_the_host_cloud_setup(tmp_path, monkeypatch):
 
 def test_a_named_save_without_a_cloud_workspace_is_read_later(tmp_path, monkeypatch):
     """With no cloud computer, later tools read the home copy of a named save."""
+    from essay_writer.install.setup import read_setup_secret
     from essay_writer.paths import load_saved_setup
-    from essay_writer.setup import read_setup_secret
 
     monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
     monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
@@ -423,8 +429,8 @@ def test_a_named_save_without_a_cloud_workspace_is_read_later(tmp_path, monkeypa
 
 def test_a_beside_app_record_is_read_when_the_home_record_is_missing(tmp_path, monkeypatch):
     """A record left beside the app by an older confirm is copied home and then read."""
+    from essay_writer.install.setup import read_setup_secret
     from essay_writer.paths import load_saved_setup, workspace_root
-    from essay_writer.setup import read_setup_secret
 
     monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
@@ -448,7 +454,7 @@ def test_a_beside_app_record_is_read_when_the_home_record_is_missing(tmp_path, m
 
 
 def test_install_refuses_the_app_folder_named_on_the_setup_record(tmp_path, monkeypatch):
-    from essay_writer.first_run_install import _blocked_dest
+    from essay_writer.install.first_run_install import _blocked_dest
 
     monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
     cloud = tmp_path / "cloud"
@@ -486,7 +492,7 @@ def test_health_reports_whether_a_unpaywall_email_is_stored(monkeypatch):
     from essay_writer.health import essay_health
 
     monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
-    monkeypatch.setattr("essay_writer.setup.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda name: None)
     assert essay_health()["unpaywall"] == {"email_present": False}
     monkeypatch.setenv("ESSAY_WRITER_UNPAYWALL_EMAIL", "reader@example.com")
     report = essay_health()
@@ -496,3 +502,105 @@ def test_health_reports_whether_a_unpaywall_email_is_stored(monkeypatch):
 
 def test_cloud_constant_is_the_workspace_root():
     assert CLOUD_WORKSPACE == Path("/workspace")
+
+
+def test_setup_fingerprint_binds_disk_state_and_consumes_draft(
+    workspace: Path, tmp_path: Path
+) -> None:
+    app = workspace / "Essay-writer"
+    kb1 = workspace / "KB1"
+    app.mkdir(parents=True, exist_ok=True)
+    kb1.mkdir(parents=True, exist_ok=True)
+
+    p1 = setup.essay_setup(
+        app_path=str(app),
+        kb1_path=str(kb1),
+        step="preview",
+        acknowledge_skipped_searches=True,
+    )
+    assert p1["ok"] is True
+
+    # Mutating setup.json on disk invalidates the old preview against replay.
+    rec = setup._setup_record_path(app)
+    rec.parent.mkdir(parents=True, exist_ok=True)
+    rec.write_text('{"app_path": "modified"}\n', encoding="utf-8")
+    stale = setup.essay_setup(
+        app_path=str(app),
+        kb1_path=str(kb1),
+        step="save",
+        acknowledge_skipped_searches=True,
+    )
+    assert stale["ok"] is False
+
+    # Fresh preview -> save succeeds once, then consumed draft prevents second replay.
+    p2 = setup.essay_setup(
+        app_path=str(app),
+        kb1_path=str(kb1),
+        step="preview",
+        acknowledge_skipped_searches=True,
+    )
+    assert p2["ok"] is True
+    s2 = setup.essay_setup(
+        app_path=str(app),
+        kb1_path=str(kb1),
+        step="save",
+        acknowledge_skipped_searches=True,
+    )
+    assert s2["stored"] is True
+    replay = setup.essay_setup(
+        app_path=str(app),
+        kb1_path=str(kb1),
+        step="save",
+        acknowledge_skipped_searches=True,
+    )
+    assert replay["ok"] is False
+
+
+def test_beside_mirror_safety_and_preview_disclosure(tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
+    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
+    docs = tmp_path / "home" / "Documents"
+    docs.mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    assert setup.safe_beside_mirror_dir(docs) is False
+    assert setup.safe_beside_mirror_dir(docs / "sub") is False
+    assert setup.safe_beside_mirror_dir(Path("/tmp")) is False
+
+    app = tmp_path / "safe-root" / "app"
+    kb1 = tmp_path / "safe-root" / "KB1"
+    record = tmp_path / "home" / ".essay-writer" / "setup.json"
+    monkeypatch.setattr("essay_writer.paths.local_setup_record", lambda: record)
+
+    preview = setup.essay_setup(
+        app_path=str(app),
+        kb1_path=str(kb1),
+        step="preview",
+        consensus_api_key="test-key-123",
+        consensus_plan="pro",
+        acknowledge_skipped_searches=True,
+    )
+    assert preview["ok"] is True
+    assert "beside_setup" in preview
+    assert "mirrored beside that folder" in preview["next"]
+
+
+def test_setup_rejects_uploads_and_write_secret_text_refuses_symlinks_and_repo(
+    workspace, tmp_path
+) -> None:
+    bad_setup = essay_setup(
+        app_path=str(workspace / "uploads" / ESSAY / "sub"),
+        kb1_path=str(workspace / "KB1"),
+        step="preview",
+    )
+    assert bad_setup["ok"] is False
+
+    target = tmp_path / "real.json"
+    target.write_text("keep\n", encoding="utf-8")
+    link = tmp_path / "sym.json"
+    os.symlink(target, link)
+    with pytest.raises(OSError):
+        write_secret_text(link, "overwrite\n")
+    assert target.read_text(encoding="utf-8") == "keep\n"
+    with pytest.raises(RepoSaveRefused):
+        write_secret_text(repo_root() / "src" / "essay_writer" / "setup.secrets.json", "{}")

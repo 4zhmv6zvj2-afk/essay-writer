@@ -10,10 +10,10 @@ from pathlib import Path
 from docx import Document
 from helpers import OTHER, open_sequence, picked, plant_gathered_source, plant_stage6_pass_record
 
+from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.paths import work_dir
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import HANDLERS, INSTRUCTIONS
-from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.stage7 import NEED_EDIT
 from essay_writer.stage_launch import stage_launch
@@ -267,7 +267,7 @@ def test_ac3_typed_confirm_saves_the_waiting_card(workspace):
 
 def test_ac4_stage7_confirm_advances(workspace, monkeypatch):
     """AC4: stage 7 Confirm saves and moves to stage 8 on the shared door."""
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
+    monkeypatch.setattr("essay_writer.install.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     seq = open_sequence()
     _ask_stage7(seq)
     answered = essay_stage(seq, "7", "preview", LOOK, answers="all fine / none")

@@ -226,7 +226,7 @@ def seed_inherited_look(essay_id: str, stage: str, text: str) -> str:
 
 def module_mac_deliverables_may_exist(module: str) -> bool:
     """True when stored or default Mac handoff paths may exist for this module."""
-    from essay_writer.first_run import mac_deliverables_record, sequence_mac_candidates
+    from essay_writer.install.first_run import mac_deliverables_record, sequence_mac_candidates
     from essay_writer.projects import sequence_id
 
     for number in sequence_numbers(module):

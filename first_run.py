@@ -19,7 +19,7 @@ _SRC = _ROOT / "src"
 if _SRC.is_dir():
     sys.path.insert(0, str(_SRC))
 
-from essay_writer import python_bootstrap  # noqa: E402
+from essay_writer.install import python_bootstrap  # noqa: E402
 
 if __name__ == "__main__":
     raise SystemExit(python_bootstrap.bootstrap(sys.argv[1:], _ROOT))

@@ -12,9 +12,10 @@ Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. 
   - `stage_llm.py` — stage settings, auto-start transitions, and prompt assembly.
   - `stage_context.py` — typed pipeline structures (`StageArgs`, `StageContext`, `ConfirmState`).
   - `stage_notes.py` — tracking-note renderer and look reader (no writes to the progress record or save log).
-  - `next_step.py` — single writer for `next` sentences on `essay_stage` replies (upload notices, stage 7 prompts, mid-run status, and Confirm stripping during file work). Replies that only repeat a sentence already chosen call `write_stage_next` directly. Other reply modules (`search`, `copy`, `setup`, `intake`, `review`, `projects`, `research`, `word`, `validate`, `follow_up`, `free_copies`, `late_chain`, `specialists/grok_bot`, `student_progress`, `student_voice`) format their own next sentences.
-  - `antigravity_plugin.py` — zero-terminal Antigravity App plugin writer (`plugin.json`, absolute-path stdio `mcp_config.json`, and `skills/essay-writer/SKILL.md` under `~/.gemini/config/plugins/essay-writer`, removing any legacy `rules/AGENTS.md` on re-attach; Antigravity loads the skill on demand only for essay, report, or reflective diary chats, never coding or unrelated chats, rather than applying rules globally, and the skill pairs `ask_question` pop-ups and `(Recommended)` defaults with parallel `flash` PDF subagents at Stage 4b and `flash` early Stage 6 independent review while keeping drafting, editing, and Stage 9 final independent review on `inherit`).
-  - `mac_keys_dialog.py` — macOS native StandardAdditions dialog helper (`--set-keys`) that collects optional search credentials privately on-device and stores them in `setup.secrets.json` (`0600`).
+  - `next_step.py` — single writer for `next` sentences on `essay_stage` replies (upload notices, stage 7 prompts, mid-run status, and Confirm stripping during file work). Replies that only repeat a sentence already chosen call `write_stage_next` directly. Other reply modules (`search`, `copy`, `install/setup`, `intake`, `review`, `projects`, `research`, `word`, `validate`, `follow_up`, `free_copies`, `late_chain`, `specialists/grok_bot`, `student_progress`, `student_voice`) format their own next sentences.
+  - `install/` — setup, first-run bootstrap, host attach, Mac handoff, and update subpackage (`first_run.py`, `first_run_install.py`, `first_run_host.py`, `first_run_mac.py`, `host_env.py`, `python_bootstrap.py`, `quarantine.py`, `setup.py`, `update.py`, `antigravity_plugin.py`, and `mac_keys_dialog.py`):
+    - `antigravity_plugin.py` — zero-terminal Antigravity App plugin writer (`plugin.json`, absolute-path stdio `mcp_config.json`, and `skills/essay-writer/SKILL.md` under `~/.gemini/config/plugins/essay-writer`, removing any legacy `rules/AGENTS.md` on re-attach; Antigravity loads the skill on demand only for essay, report, or reflective diary chats, never coding or unrelated chats, rather than applying rules globally, and the skill pairs `ask_question` pop-ups and `(Recommended)` defaults with parallel `flash` PDF subagents at Stage 4b and `flash` early Stage 6 independent review while keeping drafting, editing, and Stage 9 final independent review on `inherit`).
+    - `mac_keys_dialog.py` — macOS native StandardAdditions dialog helper (`--set-keys`) that collects optional search credentials privately on-device and stores them in `setup.secrets.json` (`0600`).
   - `sequence_handoff.py` — confirm-gated portable sequence export and verified import (`essay_handoff`) between Grok Bot and Antigravity App.
   - `safe_url.py` — outbound network opener enforcing public http(s) addresses, redirect re-validation, and per-caller byte caps.
   - `review.py` — independent review (`essay_review`), opened-Word checks, top-band marking, and findings notes.
@@ -31,9 +32,8 @@ Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. 
 
 Every product module under `src/essay_writer/` is named here.
 `__init__.py` is the package marker and `__main__.py` is the `python -m` entry.
-They are not product modules. `specialists/` is a package of helpers, already named in Layout.
+They are not product modules. `install/` and `specialists/` are subpackages, already named in Layout.
 
-- `antigravity_plugin.py`
 - `assignment_gate.py`
 - `assignment_handoff.py`
 - `brief_checks.py`
@@ -59,23 +59,17 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `essay_draft.py`
 - `files.py`
 - `fingerprint.py`
-- `first_run.py`
-- `first_run_host.py`
-- `first_run_install.py`
-- `first_run_mac.py`
 - `follow_up.py`
 - `free_copies.py`
 - `gates.py`
 - `harvard.py`
 - `harvard_ref_check.py`
 - `health.py`
-- `host_env.py`
 - `incident.py`
 - `instructions.py`
 - `intake.py`
 - `known_paths.py`
 - `late_chain.py`
-- `mac_keys_dialog.py`
 - `mark_scheme_fit.py`
 - `min_sources.py`
 - `ml_events.py`
@@ -92,8 +86,6 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `projects.py`
 - `prompt_content.py`
 - `prompt_loader.py`
-- `python_bootstrap.py`
-- `quarantine.py`
 - `records.py`
 - `reference_line.py`
 - `referencing_guide.py`
@@ -108,7 +100,6 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `search.py`
 - `sequence_handoff.py`
 - `server.py`
-- `setup.py`
 - `shells.py`
 - `shorter_citations.py`
 - `sources.py`
@@ -125,7 +116,6 @@ They are not product modules. `specialists/` is a package of helpers, already na
 - `student_voice.py`
 - `textutil.py`
 - `tools.py`
-- `update.py`
 - `user_place.py`
 - `validate.py`
 - `vision.py`
@@ -143,9 +133,9 @@ They are not product modules. `specialists/` is a package of helpers, already na
 
 ## Entry points and lockfiles
 
-- **Bootstrap vs. installed setup:** Root `first_run.py` selects or provisions Python before the package can be imported and hands off to `essay_writer.first_run`. Inside the package, `first_run.py` owns CLI parsing and dispatch and delegates to `first_run_install.py` (install/update + Grok Build installer), `first_run_host.py` (Grok Build config attach), `first_run_mac.py` (Mac handoff), and `antigravity_plugin.py` (Antigravity App plugin attach via `--attach-antigravity`), while `host_env.py` holds the shared host probes and residuals cleanly below them.
+- **Bootstrap vs. installed setup:** Root `first_run.py` selects or provisions Python before the package can be imported and hands off to `essay_writer.install.first_run`. Inside `src/essay_writer/install/`, `first_run.py` owns CLI parsing and dispatch and delegates to `first_run_install.py` (install/update + Grok Build installer), `first_run_host.py` (Grok Build config attach), `first_run_mac.py` (Mac handoff), and `antigravity_plugin.py` (Antigravity App plugin attach via `--attach-antigravity`), while `host_env.py` holds the shared host probes and residuals cleanly below them.
 - **Portable handoff:** `sequence_handoff.py` implements `essay_handoff` for confirm-gated sequence export and manifest-verified import between Grok Bot and Antigravity App.
-- **Stage launch:** `stage_launch.py` launches Grok Build stages using `stage_llm.stage_settings` inside a pseudo-terminal child, while Mac deliverable handoff (`build_deliverable_handoff`, `write_stage_deliverables`) lives in `first_run_mac.py`.
+- **Stage launch:** `stage_launch.py` launches Grok Build stages using `stage_llm.stage_settings` inside a pseudo-terminal child, while Mac deliverable handoff (`build_deliverable_handoff`, `write_stage_deliverables`) lives in `install/first_run_mac.py`.
 - **Leaf seams:** `cover_spec.py` holds brief-derived title-page, genre, and marking-table rules below `diary.py` and `assignment_gate.py`; `docx_primitives.py` owns shared Word document formatting and title clamping; `download_state.py` owns open-copy download state, keeper filtering, and download-list rendering below `downloads.py`, `essay_draft.py`, and `new_version.py`; and `word_log.py` holds pack hydration, quiet middle-step formatting, and product logging below `word.py`, `late_chain.py`, and `harvard_ref_check.py`.
 - **Lockfiles:** `uv.lock` is the developer lockfile used by `uv sync`; `requirements-ci.txt` pins CI; `requirements-build.txt` pins build tools; and `requirements-runtime.txt` pins runtime packages for verifiable manual installs.
 - **Reproducible releases:** `SOURCE_DATE_EPOCH` comes from the tagged commit, and the release workflow runs two builds requiring identical SHA-256 digests before signing or uploading.
@@ -154,7 +144,7 @@ They are not product modules. `specialists/` is a package of helpers, already na
 
 The bootstrap core is vendored verbatim from `python-mcp-bootstrap` (`VENDOR.json` pins `v0.3.1`, commit `b8bb743`, and its SHA-256). If `.venv` or the MCP dependency is missing later, rerunning `python first_run.py` re-enters the same bootstrap; downloading Python still requires `--install-python` and leaves system Python untouched.
 
-Upstream `v0.3.1` creates an unseeded project `.venv` (Python `3.15` line), installs hash-pinned `requirements-build.txt` and `requirements-runtime.txt` (`--require-hashes`) before installing the project with `--no-deps --no-build-isolation`, hardens the `--` handoff boundary across `_exec` re-entry, and expands diagnostic credential redaction. This package enforces Python 3.12+ via `python_bootstrap.py` (`REQUIRED = (3, 12, 0)`).
+Upstream `v0.3.1` creates an unseeded project `.venv` (Python `3.15` line), installs hash-pinned `requirements-build.txt` and `requirements-runtime.txt` (`--require-hashes`) before installing the project with `--no-deps --no-build-isolation`, hardens the `--` handoff boundary across `_exec` re-entry, and expands diagnostic credential redaction. This package enforces Python 3.12+ via `install/python_bootstrap.py` (`REQUIRED = (3, 12, 0)`).
 
 ## Stage flow
 

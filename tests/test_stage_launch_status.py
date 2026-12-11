@@ -17,9 +17,9 @@ from essay_writer.build_status import (
     reset_status,
     start_sentence,
 )
+from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.search import essay_dig
 from essay_writer.server import HANDLERS, REVIEW_HANDLERS
-from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.stage_launch import (
     REMOTE_CLOUD_BANNED,
@@ -180,12 +180,12 @@ def test_stage_4a_launches_grok_build_not_the_front_office(workspace, monkeypatc
     assert refused_shape["runner"] == ""
 
     monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", spawn_grok)
-    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: None)
+    monkeypatch.setattr("essay_writer.install.setup.grokbuild_binary", lambda: None)
     missing = spawn_grok(grok_4a)
     assert missing["started"] is False
     assert missing["reason"] == "grok-cli-missing"
 
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
+    monkeypatch.setattr("essay_writer.install.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     host = stage_launch("annotated-bibliography")
     assert host["command"] == grok_4a
     monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _unavailable_spawn)
@@ -202,7 +202,7 @@ def test_stage_4a_launches_grok_build_not_the_front_office(workspace, monkeypatc
         launched.append(list(argv))
         return _Proc(), None
 
-    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: "/bin/grok")
+    monkeypatch.setattr("essay_writer.install.setup.grokbuild_binary", lambda: "/bin/grok")
     started = spawn_grok(grok_4a, launch=fake_launch)
     assert started["started"] is True
     assert started["pid"] == 4242

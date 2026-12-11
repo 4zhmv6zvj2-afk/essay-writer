@@ -5,7 +5,7 @@ from pathlib import Path
 
 from helpers import picked
 
-from essay_writer.first_run import MAC_DELIVERABLES_NAME, copy_deliverable_to_mac
+from essay_writer.install.first_run import MAC_DELIVERABLES_NAME, copy_deliverable_to_mac
 from essay_writer.paths import (
     essay_dir,
     kb1_module_dir,

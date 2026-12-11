@@ -15,11 +15,18 @@ import os
 import stat
 import zipfile
 from pathlib import Path
+from typing import Any
 
 import pytest
+from helpers import ESSAY, open_sequence
 
-from essay_writer import first_run, first_run_install
-from essay_writer.first_run import (
+from essay_writer.install import (
+    first_run,
+    first_run_install,
+    first_run_mac,
+    quarantine,
+)
+from essay_writer.install.first_run import (
     GROK_INSTALL_HASH_MISMATCH,
     GROK_INSTALL_NEEDS_CONSENT,
     GROK_INSTALL_NEEDS_HASH,
@@ -31,6 +38,7 @@ from essay_writer.first_run import (
     grok_install_consent,
     package_root,
 )
+from essay_writer.known_paths import repo_root
 from essay_writer.server import first_run_request
 
 INSTALLER_PAYLOAD = b"#!/bin/sh\necho fake-grok-install\n"
@@ -42,8 +50,8 @@ BASH = "/usr/bin/bash"
 
 def _missing_grok(monkeypatch) -> None:
     """No grok on disk and not the Mac, so the consent branch is reachable."""
-    monkeypatch.setattr("essay_writer.host_env.on_mac", lambda: False)
-    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: None)
+    monkeypatch.setattr("essay_writer.install.host_env.on_mac", lambda: False)
+    monkeypatch.setattr("essay_writer.install.setup.grokbuild_binary", lambda: None)
     monkeypatch.delenv("ESSAY_WRITER_ALLOW_GROK_INSTALL", raising=False)
     monkeypatch.delenv(GROK_INSTALL_SHA256_ENV, raising=False)
 
@@ -51,7 +59,7 @@ def _missing_grok(monkeypatch) -> None:
 def _fixed_which(monkeypatch) -> None:
     """Deterministic curl and bash paths, so these tests do not depend on the host."""
     monkeypatch.setattr(
-        "essay_writer.first_run_install.shutil.which", lambda name: f"/usr/bin/{name}"
+        "essay_writer.install.first_run_install.shutil.which", lambda name: f"/usr/bin/{name}"
     )
 
 
@@ -72,13 +80,13 @@ def _downloader(monkeypatch, state: dict, ran: list[dict]) -> None:
 
         return Completed()
 
-    monkeypatch.setattr("essay_writer.first_run_install.subprocess.run", fake_run)
+    monkeypatch.setattr("essay_writer.install.first_run_install.subprocess.run", fake_run)
 
 
 def _working_grok(monkeypatch, state: dict) -> None:
-    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: state["binary"])
+    monkeypatch.setattr("essay_writer.install.setup.grokbuild_binary", lambda: state["binary"])
     monkeypatch.setattr(
-        "essay_writer.setup.grokbuild_version", lambda _path: "grok 2.0.0 [unified]"
+        "essay_writer.install.setup.grokbuild_version", lambda _path: "grok 2.0.0 [unified]"
     )
 
 
@@ -86,11 +94,11 @@ def test_no_consent_downloads_nothing_and_changes_nothing(monkeypatch, tmp_path)
     """No consent: no download, no exec, no temp file, and manual install guidance."""
     _missing_grok(monkeypatch)
     monkeypatch.setattr(
-        "essay_writer.first_run_install.subprocess.run",
+        "essay_writer.install.first_run_install.subprocess.run",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("no exec without consent")),
     )
     monkeypatch.setattr(
-        "essay_writer.first_run_install.tempfile.mkdtemp",
+        "essay_writer.install.first_run_install.tempfile.mkdtemp",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(
             AssertionError("no temp file without consent")
         ),
@@ -145,7 +153,7 @@ def test_env_consent_runs_the_injected_installer_without_shell(monkeypatch):
     _missing_grok(monkeypatch)
     monkeypatch.setenv("ESSAY_WRITER_ALLOW_GROK_INSTALL", "1")
     monkeypatch.setattr(
-        "essay_writer.first_run_install._run_grok_installer", _forbidden("no real download")
+        "essay_writer.install.first_run_install._run_grok_installer", _forbidden("no real download")
     )
     ran: list[str] = []
     state = {"binary": None}
@@ -170,7 +178,7 @@ def test_consent_without_expected_hash_downloads_but_never_executes(monkeypatch)
     state = {"binary": None}
     ran: list[dict] = []
     _downloader(monkeypatch, state, ran)
-    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: None)
+    monkeypatch.setattr("essay_writer.install.setup.grokbuild_binary", lambda: None)
 
     result = ensure_grok(allow_install=True)
 
@@ -278,8 +286,8 @@ def test_mismatched_expected_hash_does_not_execute(monkeypatch):
             return Downloaded()
         raise AssertionError("a hash mismatch must not run")
 
-    monkeypatch.setattr("essay_writer.first_run_install.subprocess.run", fake_run)
-    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: None)
+    monkeypatch.setattr("essay_writer.install.first_run_install.subprocess.run", fake_run)
+    monkeypatch.setattr("essay_writer.install.setup.grokbuild_binary", lambda: None)
 
     result = ensure_grok(allow_install=True, expected_sha256="0" * 64)
 
@@ -299,7 +307,7 @@ def test_an_invalid_expected_hash_is_not_a_pin(monkeypatch):
     state = {"binary": None}
     ran: list[dict] = []
     _downloader(monkeypatch, state, ran)
-    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: None)
+    monkeypatch.setattr("essay_writer.install.setup.grokbuild_binary", lambda: None)
 
     result = ensure_grok(allow_install=True, expected_sha256="not-a-sha")
 
@@ -310,9 +318,9 @@ def test_an_invalid_expected_hash_is_not_a_pin(monkeypatch):
 def test_missing_curl_refuses_without_running_anything(monkeypatch):
     """No curl means no download, no exec, and a named reason."""
     _missing_grok(monkeypatch)
-    monkeypatch.setattr("essay_writer.first_run_install.shutil.which", lambda _name: None)
+    monkeypatch.setattr("essay_writer.install.first_run_install.shutil.which", lambda _name: None)
     monkeypatch.setattr(
-        "essay_writer.first_run_install.subprocess.run",
+        "essay_writer.install.first_run_install.subprocess.run",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("must not run")),
     )
     result = ensure_grok(allow_install=True)
@@ -325,9 +333,9 @@ def test_mac_is_refused_even_with_consent_and_hash(monkeypatch):
     """Consent and a hash never install Grok Build on the Mac."""
     _missing_grok(monkeypatch)
     monkeypatch.setenv("ESSAY_WRITER_ALLOW_GROK_INSTALL", "1")
-    monkeypatch.setattr("essay_writer.host_env.on_mac", lambda: True)
+    monkeypatch.setattr("essay_writer.install.host_env.on_mac", lambda: True)
     monkeypatch.setattr(
-        "essay_writer.first_run_install._run_grok_installer",
+        "essay_writer.install.first_run_install._run_grok_installer",
         _forbidden("never install on the Mac"),
     )
     result = ensure_grok(expected_sha256=INSTALLER_SHA)
@@ -341,9 +349,9 @@ def test_mac_is_refused_even_with_consent_and_hash(monkeypatch):
 )
 def test_non_unified_or_pre_2_grok_version_is_refused(monkeypatch, version_line):
     """Setup requires a version line containing both `grok 2.` and `[unified]`."""
-    monkeypatch.setattr("essay_writer.host_env.on_mac", lambda: False)
-    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: "/opt/grok")
-    monkeypatch.setattr("essay_writer.setup.grokbuild_version", lambda _path: version_line)
+    monkeypatch.setattr("essay_writer.install.host_env.on_mac", lambda: False)
+    monkeypatch.setattr("essay_writer.install.setup.grokbuild_binary", lambda: "/opt/grok")
+    monkeypatch.setattr("essay_writer.install.setup.grokbuild_version", lambda _path: version_line)
 
     existing = ensure_grok()
     assert existing["ok"] is False
@@ -353,7 +361,7 @@ def test_non_unified_or_pre_2_grok_version_is_refused(monkeypatch, version_line)
     assert existing["version"] == version_line
 
     state = {"binary": None}
-    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: state["binary"])
+    monkeypatch.setattr("essay_writer.install.setup.grokbuild_binary", lambda: state["binary"])
 
     def fake_installer():
         state["binary"] = "/opt/grok"
@@ -374,14 +382,14 @@ def test_install_uploaded_copy_plumbs_the_expected_hash(monkeypatch, tmp_path):
         seen["expected_sha256"] = expected_sha256
         return {"ok": False, "reason": GROK_INSTALL_NEEDS_HASH}
 
-    monkeypatch.setattr("essay_writer.first_run_install.ensure_grok", fake_ensure)
-    monkeypatch.setattr("essay_writer.first_run_host.expose_writer_on_path", lambda: None)
+    monkeypatch.setattr("essay_writer.install.first_run_install.ensure_grok", fake_ensure)
+    monkeypatch.setattr("essay_writer.install.first_run_host.expose_writer_on_path", lambda: None)
     monkeypatch.setattr(
-        "essay_writer.first_run_install.install_self_check",
+        "essay_writer.install.first_run_install.install_self_check",
         lambda: {"ok": True, "tool": "essay_health"},
     )
     monkeypatch.setattr(
-        "essay_writer.first_run_mac.attach_friend_upgrade_fo_card",
+        "essay_writer.install.first_run_mac.attach_friend_upgrade_fo_card",
         lambda payload, **_kwargs: payload,
     )
     source = tmp_path / "tree"
@@ -414,16 +422,18 @@ def test_pip_install_report_keeps_the_needs_consent_reason(monkeypatch, tmp_path
     """The install report carries the structured reason instead of installing silently."""
     _missing_grok(monkeypatch)
     monkeypatch.setattr(
-        "essay_writer.first_run_install._run_pip", lambda _cmd, _cwd: {"returncode": 0}
+        "essay_writer.install.first_run_install._run_pip", lambda _cmd, _cwd: {"returncode": 0}
     )
-    monkeypatch.setattr("essay_writer.first_run_host.expose_writer_on_path", lambda: None)
-    monkeypatch.setattr("essay_writer.first_run_host.attach_build_mcp", lambda *a, **k: None)
+    monkeypatch.setattr("essay_writer.install.first_run_host.expose_writer_on_path", lambda: None)
     monkeypatch.setattr(
-        "essay_writer.first_run_install.install_self_check",
+        "essay_writer.install.first_run_host.attach_build_mcp", lambda *a, **k: None
+    )
+    monkeypatch.setattr(
+        "essay_writer.install.first_run_install.install_self_check",
         lambda: {"ok": True, "tool": "essay_health"},
     )
     monkeypatch.setattr(
-        "essay_writer.first_run_mac.attach_friend_upgrade_fo_card",
+        "essay_writer.install.first_run_mac.attach_friend_upgrade_fo_card",
         lambda payload, **_kwargs: payload,
     )
     source = tmp_path / "tree"
@@ -453,7 +463,7 @@ def test_pip_install_report_keeps_the_needs_consent_reason(monkeypatch, tmp_path
 
 def test_secret_file_helper_creates_0600_before_writing(tmp_path, monkeypatch):
     """The secret helper passes 0600 at creation and tightens an existing file."""
-    from essay_writer.setup import write_secret_text
+    from essay_writer.install.setup import write_secret_text
 
     target = tmp_path / "setup.secrets.json"
     modes: list[int] = []
@@ -463,7 +473,7 @@ def test_secret_file_helper_creates_0600_before_writing(tmp_path, monkeypatch):
         modes.append(mode)
         return real_open(path, flags, mode)
 
-    monkeypatch.setattr("essay_writer.setup.os.open", spy_open)
+    monkeypatch.setattr("essay_writer.install.setup.os.open", spy_open)
 
     write_secret_text(target, '{"a": "b"}\n')
 
@@ -480,7 +490,7 @@ def test_secret_file_helper_creates_0600_before_writing(tmp_path, monkeypatch):
 
 def test_optional_secrets_are_created_0600(tmp_path, monkeypatch):
     """essay_setup writes setup.secrets.json at 0600 through the helper."""
-    from essay_writer.setup import essay_setup
+    from essay_writer.install.setup import essay_setup
 
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
     monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
@@ -562,7 +572,7 @@ def _upload_zip(tmp_path: Path) -> Path:
 
 def test_upload_zip_checks_a_sha256_when_present_and_reports_when_absent(tmp_path, monkeypatch):
     """A checksum is optional: verify when available, report unverified when not."""
-    monkeypatch.setattr("essay_writer.first_run_host.expose_writer_on_path", lambda: None)
+    monkeypatch.setattr("essay_writer.install.first_run_host.expose_writer_on_path", lambda: None)
     upload = _upload_zip(tmp_path)
     digest = hashlib.sha256(upload.read_bytes()).hexdigest()
     calls: list[list[str]] = []
@@ -609,7 +619,7 @@ def test_upload_zip_checks_a_sha256_when_present_and_reports_when_absent(tmp_pat
 
 def test_upload_zip_rejects_a_broken_sidecar(tmp_path, monkeypatch):
     """A checksum file that is present but unusable is loud, not skipped."""
-    monkeypatch.setattr("essay_writer.first_run_host.expose_writer_on_path", lambda: None)
+    monkeypatch.setattr("essay_writer.install.first_run_host.expose_writer_on_path", lambda: None)
     upload = _upload_zip(tmp_path)
     sidecar = upload.with_name(upload.name + ".sha256")
     sidecar.write_text("not-a-checksum\n", encoding="utf-8")
@@ -638,7 +648,7 @@ def test_upload_zip_rejects_a_broken_sidecar(tmp_path, monkeypatch):
 
 
 def test_upload_zip_sibling_checksum_verifies_without_a_flag(tmp_path, monkeypatch):
-    monkeypatch.setattr("essay_writer.first_run_host.expose_writer_on_path", lambda: None)
+    monkeypatch.setattr("essay_writer.install.first_run_host.expose_writer_on_path", lambda: None)
     upload = _upload_zip(tmp_path)
     digest = hashlib.sha256(upload.read_bytes()).hexdigest()
     upload.with_name(upload.name + ".sha256").write_text(
@@ -658,7 +668,7 @@ def test_upload_zip_sibling_checksum_verifies_without_a_flag(tmp_path, monkeypat
 
 def test_upload_zip_reports_a_checksum_file_that_omits_the_zip(tmp_path, monkeypatch):
     """A SHA256SUMS beside the zip that does not list it is reported, not ignored."""
-    monkeypatch.setattr("essay_writer.first_run_host.expose_writer_on_path", lambda: None)
+    monkeypatch.setattr("essay_writer.install.first_run_host.expose_writer_on_path", lambda: None)
     upload = _upload_zip(tmp_path)
     (tmp_path / "SHA256SUMS").write_text(f"{'0' * 64}  another.zip\n", encoding="utf-8")
     result = first_run.install_uploaded_copy(
@@ -689,7 +699,7 @@ def test_the_checksum_omit_notice_is_one_constant_used_at_every_site(tmp_path, m
     # checksum source and the note that explains it stay in step.
     sentinel = "checksum-source-sentinel"
     monkeypatch.setattr(first_run_install, "UPLOAD_CHECKSUM_OMITTED", sentinel)
-    monkeypatch.setattr("essay_writer.first_run_host.expose_writer_on_path", lambda: None)
+    monkeypatch.setattr("essay_writer.install.first_run_host.expose_writer_on_path", lambda: None)
     upload = _upload_zip(tmp_path)
     (tmp_path / "SHA256SUMS").write_text(f"{'0' * 64}  another.zip\n", encoding="utf-8")
     result = first_run.install_uploaded_copy(
@@ -706,7 +716,7 @@ def test_the_checksum_omit_notice_is_one_constant_used_at_every_site(tmp_path, m
 
 def test_python_bootstrap_refuses_a_missing_requirements_file(tmp_path):
     """The bootstrap has no unpinned fallback: a missing requirements file stops the install."""
-    from essay_writer import python_bootstrap as boot
+    from essay_writer.install import python_bootstrap as boot
 
     report = boot.provision(tmp_path, run=lambda *a, **k: {"returncode": 0})
     assert report["ok"] is False
@@ -738,3 +748,214 @@ def test_grok_installer_public_names_and_no_old_aliases():
         first_run._parse(["--no-install-cursor"])
     with pytest.raises(ValueError):
         first_run._parse(["--cursor-sha256", "a" * 64])
+
+
+def test_install_uploaded_copy_uses_isolated_staged_zip_and_rejects_bad_hash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cloud = tmp_path / "workspace"
+    cloud.mkdir()
+    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    upload = tmp_path / "copy.zip"
+    with zipfile.ZipFile(upload, "w") as zf:
+        zf.writestr(
+            "essay-writer-main/pyproject.toml",
+            '[project]\nname = "essay-writer"\nversion = "1.0.0"\n',
+        )
+        zf.writestr("essay-writer-main/requirements-build.txt", "setuptools==84.2.1\n")
+        zf.writestr("essay-writer-main/requirements-runtime.txt", "mcp==2.3.0\n")
+        zf.writestr("essay-writer-main/src/essay_writer/__init__.py", "")
+
+    real_archive_root = first_run_install._archive_project_root
+    seen_sources: list[Path] = []
+
+    def spy_archive_root(src: Path, dest: Path) -> Path | None:
+        seen_sources.append(Path(src))
+        # Mutate the original source path mid-flight; extraction must use the staged copy.
+        upload.write_bytes(b"corrupted-after-hash")
+        return real_archive_root(src, dest)
+
+    monkeypatch.setattr(first_run_install, "_archive_project_root", spy_archive_root)
+    digest = hashlib.sha256(upload.read_bytes()).hexdigest()
+    calls: list[tuple[list[str], Path]] = []
+    res = first_run_install.install_uploaded_copy(
+        upload,
+        pip_runner=lambda cmd, cwd: (
+            calls.append((cmd, Path(cwd))),
+            {"returncode": 0, "stdout": "", "stderr": ""},
+        )[1],
+        attach=False,
+        upload_sha256=digest,
+        path_exposer=lambda: "essay-writer",
+        allow_grok_install=False,
+    )
+    assert res["ok"] is True, res
+    assert seen_sources and seen_sources[0] != upload
+    assert seen_sources[0].name == "upload.zip"
+
+
+def test_deliverable_quarantine_scope_rejects_outside_and_symlinks(
+    workspace: Path, tmp_path: Path
+) -> None:
+    outside = tmp_path / "elsewhere" / "MOD1004AA" / "versions" / "1" / "output" / "MOD1004AA.docx"
+    outside.parent.mkdir(parents=True)
+    outside.write_bytes(b"doc")
+    assert first_run_mac.essay_id_from_deliverable_path(outside) is None
+
+    valid = (
+        workspace / "Essay-writer" / "MOD1004AA" / "versions" / "1" / "output" / "MOD1004AA.docx"
+    )
+    valid.parent.mkdir(parents=True)
+    valid.write_bytes(b"doc")
+    assert first_run_mac.essay_id_from_deliverable_path(valid) == "MOD1004AA-1"
+
+    link = workspace / "Essay-writer" / "MOD1004AA" / "versions" / "1" / "output" / "link.docx"
+    link.symlink_to(valid)
+    assert first_run_mac.essay_id_from_deliverable_path(link) is None
+
+
+def test_upload_checksum_rejects_malformed_and_conflicting_sha256sums(tmp_path: Path) -> None:
+    archive = tmp_path / "release.zip"
+    archive.write_bytes(b"zip-bytes")
+    digest_a = hashlib.sha256(b"zip-bytes").hexdigest()
+    digest_b = hashlib.sha256(b"other").hexdigest()
+
+    sums = tmp_path / "SHA256SUMS"
+    sums.write_text(f"not-a-hash  {archive.name}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="malformed"):
+        first_run_install._upload_checksum(archive, None)
+
+    sums.write_text(f"malformed-line\n{digest_a}  {archive.name}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="malformed"):
+        first_run_install._upload_checksum(archive, None)
+
+    sums.write_text(
+        f"{digest_a}  {archive.name}\n{digest_b}  {archive.name}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="conflicting"):
+        first_run_install._upload_checksum(archive, None)
+
+    sums.write_text(
+        f"# header comment\n\n{digest_a}  *{archive.name}\n",
+        encoding="utf-8",
+    )
+    matched, label = first_run_install._upload_checksum(archive, None)
+    assert matched == digest_a
+    assert label == f"SHA256SUMS ({archive.name})"
+
+
+def test_download_grok_installer_rejects_oversize_and_cleans_tempdir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created_dirs: list[Path] = []
+    real_mkdtemp = first_run_install.tempfile.mkdtemp
+
+    def tracking_mkdtemp(*, prefix: str = "") -> str:
+        path = Path(real_mkdtemp(prefix=prefix, dir=tmp_path))
+        created_dirs.append(path)
+        return str(path)
+
+    monkeypatch.setattr(first_run_install.shutil, "which", lambda _name: "/usr/bin/curl")
+    monkeypatch.setattr(first_run_install.tempfile, "mkdtemp", tracking_mkdtemp)
+    monkeypatch.setattr(first_run_install, "MAX_GROK_INSTALLER_BYTES", 32)
+
+    def fake_run(argv: list[str], **_kwargs: Any) -> Any:
+        out_path = Path(argv[argv.index("-o") + 1])
+        out_path.write_bytes(b"x" * 64)
+
+        class _Completed:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        return _Completed()
+
+    monkeypatch.setattr(first_run_install.subprocess, "run", fake_run)
+    result = first_run_install._download_grok_installer()
+    assert result["returncode"] == 1
+    assert result["reason"] == "grok-install-download-failed"
+    assert created_dirs and not created_dirs[0].exists()
+
+
+def test_quarantine_and_mac_copy_reject_symlinks_preserve_marks_and_skip_zips(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = tmp_path / "secret.docx"
+    secret.write_bytes(b"secret-docx")
+    link = tmp_path / "link.docx"
+    link.symlink_to(secret)
+
+    mac = tmp_path / "mac"
+    mac.mkdir()
+
+    refused = first_run_mac.copy_deliverable_to_mac(link, mac_dir=mac)
+    assert refused["ok"] is False
+    assert refused["copied"] is False
+    assert not (mac / "link.docx").exists()
+
+    removed_calls: list[Path] = []
+    monkeypatch.setattr(
+        os,
+        "removexattr",
+        lambda path, _name, **_kwargs: removed_calls.append(Path(path)),
+        raising=False,
+    )
+    clear_sym = quarantine.clear_mac_quarantine(link)
+    assert clear_sym["noop"] is True
+    assert removed_calls == []
+
+    # App-generated .zip keeps quarantine (skipped=True); .docx clears quarantine.
+    out = workspace / "Essay-writer" / "MOD1011AA" / "versions" / "1" / "output"
+    out.mkdir(parents=True)
+    gen_zip = out / "papers.zip"
+    gen_zip.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+    zip_reply = first_run_mac.copy_deliverable_to_mac(gen_zip, mac_dir=mac)
+    assert zip_reply["copied"] is True
+    assert zip_reply["quarantine"]["skipped"] is True
+    assert zip_reply["quarantine"]["reason"] == "archive-keeps-quarantine"
+
+    # Non-generated copy preserves quarantine xattr across replace_bytes.
+    loose_src = tmp_path / "Downloads" / "draft.docx"
+    loose_src.parent.mkdir()
+    loose_src.write_bytes(b"user-draft")
+    attrs: dict[tuple[Path, str], bytes] = {
+        (loose_src, "com.apple.quarantine"): b"0083;00000000;Safari"
+    }
+
+    def _getxattr(path: Any, name: str, **_k: Any) -> bytes:
+        key = (Path(path), name)
+        if key not in attrs:
+            raise OSError("xattr absent")
+        return attrs[key]
+
+    monkeypatch.setattr(os, "getxattr", _getxattr, raising=False)
+
+    def _setxattr(path: Any, name: str, value: bytes, **_k: Any) -> None:
+        attrs[(Path(path), name)] = bytes(value)
+
+    monkeypatch.setattr(os, "setxattr", _setxattr, raising=False)
+    loose_reply = first_run_mac.copy_deliverable_to_mac(loose_src, mac_dir=mac)
+    assert loose_reply["copied"] is True
+    assert loose_reply["quarantine"]["skipped"] is True
+    assert attrs.get((mac / "draft.docx", "com.apple.quarantine")) == b"0083;00000000;Safari"
+
+
+def test_sequence_mac_candidates_filters_unsafe_paths(workspace: Path, tmp_path: Path) -> None:
+    seq = open_sequence()
+    seq_dir = workspace / "Essay-writer" / ESSAY / "versions" / "1"
+    (seq_dir / "tracking").mkdir(parents=True, exist_ok=True)
+    (seq_dir / "tracking" / "mac-deliverables.json").write_text(
+        json.dumps(
+            {
+                "paths": [
+                    f"{tmp_path}/a/../escape.docx",
+                    str(repo_root() / "src" / "evil.docx"),
+                    str(workspace / "Essay-writer" / ESSAY / "state.json"),
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    candidates = first_run_mac.sequence_mac_candidates(seq)
+    assert candidates == []

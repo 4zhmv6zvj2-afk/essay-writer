@@ -268,7 +268,7 @@ def test_a_trusted_egress_network_allows_a_fake_ip(monkeypatch):
 def test_trusted_egress_can_come_from_the_setup_secret(monkeypatch):
     monkeypatch.delenv(safe_url.TRUSTED_EGRESS_ENV, raising=False)
     monkeypatch.setattr(
-        "essay_writer.setup.read_setup_secret",
+        "essay_writer.install.setup.read_setup_secret",
         lambda name: "198.18.0.0/15" if name == safe_url.TRUSTED_EGRESS_ENV else None,
     )
     monkeypatch.setattr(
@@ -288,7 +288,7 @@ def test_trusted_egress_does_not_allow_another_private_range(monkeypatch):
 
 def test_unset_trusted_egress_refuses_the_fake_ip_and_names_the_setting(monkeypatch):
     monkeypatch.delenv(safe_url.TRUSTED_EGRESS_ENV, raising=False)
-    monkeypatch.setattr("essay_writer.setup.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda name: None)
     monkeypatch.setattr(
         safe_url, "_resolve_addresses", lambda host, port, clock=None: ["198.18.0.1"]
     )
@@ -318,7 +318,7 @@ def test_a_mapped_fake_ip_is_trusted_and_names_the_setting_when_it_is_not(monkey
         safe_url.validate_url("https://api.openalex.org/works") == "https://api.openalex.org/works"
     )
     monkeypatch.setenv(safe_url.TRUSTED_EGRESS_ENV, "")
-    monkeypatch.setattr("essay_writer.setup.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda name: None)
     with pytest.raises(safe_url.BlockedURL) as caught:
         safe_url.validate_url("https://api.openalex.org/works")
     assert "198.18.0.0/15" in str(caught.value)

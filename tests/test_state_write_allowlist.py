@@ -14,14 +14,14 @@ from pathlib import Path
 ROOT = Path(__file__).parents[1] / "src" / "essay_writer"
 
 ALLOWED = {
-    "update.py": "downloaded installer body, not sequence state",
-    "first_run_install.py": "archive extract into a new tree",
+    "install/update.py": "downloaded installer body, not sequence state",
+    "install/first_run_install.py": "archive extract into a new tree",
     "_vendor/python_mcp_bootstrap.py": "vendored pin file, not sequence state",
     "pack_backup.py": "bytes inside a staging directory published by rename",
     "intake.py": "a photo or upload is moved into place, and the note waits for the photo",
     "durable.py": "the replace helper writes its temp with os.write, then renames",
     "paths.py": "a secret file is created at 0600 in place",
-    "setup.py": "a secret file is created at 0600 in place",
+    "install/setup.py": "a secret file is created at 0600 in place",
     "incident.py": "append-only incident metadata, created at 0600",
     "operator_event.py": "append-only operator debug logs, created at 0600",
 }

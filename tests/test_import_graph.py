@@ -44,10 +44,10 @@ CYCLE_BREAKERS: frozenset[tuple[str, str]] = frozenset(
         ("debug_log", "ml_events"),
         ("debug_log", "operator_event"),
         ("durable", "known_paths"),
+        ("install.setup", "search"),
         ("known_paths", "confirm"),
         ("not_in_sources", "validate"),
         ("projects", "chat_rules"),
-        ("setup", "search"),
         ("specialists.grok_bot", "chat_rules"),
         ("specialists.grok_bot", "server"),
         ("specialists.grok_bot", "stage_llm"),
@@ -67,13 +67,13 @@ MUTUAL_PAIRS: frozenset[tuple[str, str]] = frozenset(
         ("debug_log", "health"),
         ("debug_log", "ml_events"),
         ("debug_log", "operator_event"),
+        ("install.setup", "search"),
         ("not_in_sources", "validate"),
         ("pack_backup", "validate"),
         ("projects", "specialists.grok_bot"),
         ("review", "specialists.grok_bot"),
         ("review", "word"),
         ("rewrite_baseline", "specialists.writer"),
-        ("search", "setup"),
         ("server", "shells"),
         ("server", "tools"),
         ("specialists.grok_bot", "stage_llm"),
@@ -388,6 +388,7 @@ def test_the_walk_covers_vendor_and_package_inits() -> None:
     assert "__init__" in graph.modules
     assert "_vendor" in graph.modules
     assert "_vendor.python_mcp_bootstrap" in graph.modules
+    assert "install" in graph.modules
     assert "specialists" in graph.modules
     assert "tools" in graph.modules
     assert "prompts" in graph.modules

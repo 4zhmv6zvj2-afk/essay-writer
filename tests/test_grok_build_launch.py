@@ -5,9 +5,9 @@ import json
 import pytest
 from helpers import open_sequence
 
-from essay_writer.host_env import RESIDUALS
+from essay_writer.install.host_env import RESIDUALS
+from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.server import main as server_main
-from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import STAGE_KEYS, stage_settings
 from essay_writer.stage_run import essay_stage
@@ -90,7 +90,7 @@ def test_stage_launch_cli_prints_the_4b_model_and_drops_cursor_flag(capsys):
 
 
 def test_stage_door_always_uses_grok_build_command(workspace, monkeypatch):
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
+    monkeypatch.setattr("essay_writer.install.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     command = stage_launch("5")["command"]
     assert command[0] == "grok"
     assert command[command.index("--model") + 1] == "grok-4.7"

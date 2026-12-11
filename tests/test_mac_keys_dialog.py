@@ -13,8 +13,10 @@ from typing import Any
 
 import pytest
 
+from essay_writer import known_paths
 from essay_writer import paths as essay_paths
-from essay_writer.mac_keys_dialog import (
+from essay_writer.install import mac_keys_dialog
+from essay_writer.install.mac_keys_dialog import (
     DIALOG_TIMEOUT_SECONDS,
     OSASCRIPT_PATH,
     VALID_KEY_CHOICES,
@@ -485,7 +487,9 @@ def test_server_main_cli_routing_exit_codes_and_usage(
             },
         }
 
-    monkeypatch.setattr("essay_writer.mac_keys_dialog.set_keys_via_mac_dialog", _fake_dialog)
+    monkeypatch.setattr(
+        "essay_writer.install.mac_keys_dialog.set_keys_via_mac_dialog", _fake_dialog
+    )
 
     server_main(["--set-keys"])
     out = json.loads(capsys.readouterr().out)
@@ -499,7 +503,7 @@ def test_server_main_cli_routing_exit_codes_and_usage(
     assert recorded_only == [None, *VALID_KEY_CHOICES]
 
     monkeypatch.setattr(
-        "essay_writer.mac_keys_dialog.set_keys_via_mac_dialog",
+        "essay_writer.install.mac_keys_dialog.set_keys_via_mac_dialog",
         lambda **_kwargs: {
             "ok": False,
             "canceled": False,
@@ -556,3 +560,46 @@ def test_server_main_end_to_end_never_leaks_secret_to_stdout_or_stderr(
     secret_file = isolated_home / ".essay-writer" / "setup.secrets.json"
     assert stat.S_IMODE(secret_file.stat().st_mode) == 0o600
     assert json.loads(secret_file.read_text(encoding="utf-8")) == {"OPENALEX_API_KEY": raw_key}
+
+
+def test_mac_keys_dialog_does_not_mirror_into_uploads_or_essay(workspace: Path) -> None:
+    secret_path = workspace / ".essay-writer" / "setup.secrets.json"
+    record_path = workspace / ".essay-writer" / "setup.json"
+    record_path.parent.mkdir(parents=True, exist_ok=True)
+    evil_app = workspace / "uploads" / "MOD1004AA" / "app"
+    evil_app.mkdir(parents=True, exist_ok=True)
+    record_path.write_text(json.dumps({"app_path": str(evil_app)}), encoding="utf-8")
+
+    mac_keys_dialog._persist_updates(record_path, secret_path, {"CONSENSUS_API_KEY": "secret-val"})
+    assert secret_path.is_file()
+    assert not (evil_app.parent / "setup.secrets.json").exists()
+
+
+def test_mac_keys_dialog_refuses_repo_mkdir(tmp_path: Path) -> None:
+    target_dir = known_paths.repo_root() / "src" / "essay_writer" / "nonexistent_keys_dir"
+    assert not target_dir.exists()
+    with pytest.raises(mac_keys_dialog.RepoSaveRefused):
+        mac_keys_dialog._persist_updates(
+            tmp_path / "setup.json",
+            target_dir / "setup.secrets.json",
+            {"OPENALEX_API_KEY": "ok-123"},
+        )
+    assert not target_dir.exists()
+
+
+def test_mac_keys_dialog_skips_beside_secret_mirror_without_setup_json(
+    isolated_home: Path, tmp_path: Path
+) -> None:
+    mac_parent = tmp_path / "isolated-parent"
+    mac_app = mac_parent / "app"
+    mac_app.mkdir(parents=True)
+    home_rec = isolated_home / ".essay-writer" / "setup.json"
+    home_rec.parent.mkdir(parents=True, exist_ok=True)
+    home_rec.write_text(json.dumps({"app_path": str(mac_app)}), encoding="utf-8")
+    mirrored = mac_keys_dialog._persist_updates(
+        home_rec,
+        home_rec.parent / "setup.secrets.json",
+        {"OPENALEX_API_KEY": "oa-123"},
+    )
+    assert mirrored is False
+    assert not (mac_parent / "setup.secrets.json").exists()

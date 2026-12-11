@@ -19,6 +19,7 @@ from essay_writer.files import essay_originals
 from essay_writer.free_copies import essay_download_leftovers
 from essay_writer.gates import essay_gates
 from essay_writer.health import essay_health
+from essay_writer.install.setup import essay_setup, setup_prompt
 from essay_writer.instructions import seat_reading
 from essay_writer.intake import essay_intake, essay_unassigned_collect
 from essay_writer.operator_event import debug_tail
@@ -36,7 +37,6 @@ from essay_writer.review import REVIEW_INSTRUCTIONS, REVIEW_PROMPT, essay_review
 from essay_writer.revise import essay_revise
 from essay_writer.search import essay_dig
 from essay_writer.sequence_handoff import essay_handoff
-from essay_writer.setup import essay_setup, setup_prompt
 from essay_writer.stage_llm import (
     eqr_llm_note,
     first_draft_note,
@@ -300,7 +300,7 @@ def main(argv: list[str] | None = None) -> None:
         sys.stdout.write("\n")
         return
     if args == ["--check-update"]:
-        from essay_writer.update import check_update
+        from essay_writer.install.update import check_update
 
         payload = check_update()
         json.dump(payload, sys.stdout, indent=2)
@@ -313,7 +313,7 @@ def main(argv: list[str] | None = None) -> None:
         and set(args[1:]) <= {"--force", "--verify-signature"}
         and len(args[1:]) == len(set(args[1:]))
     ):
-        from essay_writer.update import apply_update
+        from essay_writer.install.update import apply_update
 
         payload = apply_update(
             force="--force" in args[1:],
@@ -349,7 +349,7 @@ def main(argv: list[str] | None = None) -> None:
         build_review_server().run(transport="stdio")
         return
     if first_run_request(args):
-        from essay_writer.first_run import main as first_run_main
+        from essay_writer.install.first_run import main as first_run_main
 
         raise SystemExit(first_run_main(args))
     if args[:1] == ["--stage-launch"]:
@@ -376,7 +376,7 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit(1)
         return
     if args[:1] == ["--set-keys"]:
-        from essay_writer.mac_keys_dialog import VALID_KEY_CHOICES, set_keys_via_mac_dialog
+        from essay_writer.install.mac_keys_dialog import VALID_KEY_CHOICES, set_keys_via_mac_dialog
 
         usage = "usage: essay-writer --set-keys [--key openalex|unpaywall|consensus]"
         if len(args) == 1:

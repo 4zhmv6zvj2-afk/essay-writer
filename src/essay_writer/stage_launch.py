@@ -13,7 +13,7 @@ import subprocess
 from collections.abc import Callable
 from typing import IO, Any
 
-from essay_writer.host_env import RESIDUALS
+from essay_writer.install.host_env import RESIDUALS
 from essay_writer.stage_llm import RULES_SOURCE, stage_settings
 
 SOURCE = RULES_SOURCE
@@ -248,7 +248,7 @@ def spawn_grok(
     launch: Callable[[list[str]], tuple[Any, Any]] | None = None,
 ) -> dict[str, Any]:
     """Start the local Grok Build CLI with a pseudo-terminal stdio child."""
-    from essay_writer.setup import grokbuild_binary
+    from essay_writer.install.setup import grokbuild_binary
 
     argv = [str(part) for part in command]
     if not valid_grok_argv(argv):
