@@ -1324,6 +1324,8 @@ def _write_cloned_state(
     base["sequence_id"] = new
     base["branched_from"] = old
     base["branch_reason"] = reason
+    base.pop("eqr", None)
+    base.pop("validations", None)
     replace_text(path, json.dumps(base, indent=2, ensure_ascii=False) + "\n")
 
 

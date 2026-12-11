@@ -15,7 +15,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
-from essay_writer.assignment_gate import assignment_requirements
+from essay_writer.assignment_gate import assignment_requirements, gate_content_words
 from essay_writer.confirm import (
     PERSON_BLOCK,
     PREVIEW,
@@ -560,11 +560,15 @@ def _gate_failure_body(
 
 
 def _reviewer_holds_word(
-    essay_id: str, stage: str | None, planned: str, identity: str
+    essay_id: str,
+    stage: str | None,
+    planned: str,
+    identity: str,
+    draft_record: Mapping[str, Any] | None = None,
 ) -> dict[str, object] | None:
     """The reviewer refusal for stages 6 and 7, or nothing when the write may continue."""
     if stage in {"6", "7"}:
-        from essay_writer.review import eqr_verdict
+        from essay_writer.review import eqr_record, eqr_verdict
 
         verdict = eqr_verdict(essay_id, "6")
         if verdict != "PASS":
@@ -581,6 +585,50 @@ def _reviewer_holds_word(
                     eqr=verdict or "missing",
                 )
             )
+        if stage == "6":
+            record = eqr_record(essay_id, "6") or {}
+            if (
+                record.get("word_opened") is True
+                and (work_dir(essay_id) / "output" / f"{essay_id}.docx").is_file()
+            ):
+                return refuse(
+                    "eqr",
+                    "This Word file already passed independent review. "
+                    "Use stage 7 after edits or ask the reviewer to review the updated draft.",
+                    path=planned,
+                    pack_digest=identity,
+                    stage=stage,
+                    eqr=verdict,
+                    next="Ask the reviewer to review the updated draft, or use stage 7 after edits.",
+                )
+            if record.get("word_opened") is not True and draft_record is not None:
+                draft_text = record.get("draft_text")
+                if isinstance(draft_text, str) and draft_text.strip():
+                    draft_words = set(gate_content_words(draft_text))
+                    prose = " ".join(
+                        str(p)
+                        for sec in (draft_record.get("sections") or ())
+                        if isinstance(sec, Mapping)
+                        for p in (sec.get("paragraphs") or ())
+                    )
+                    pack_words = set(gate_content_words(prose))
+                    if draft_words and (
+                        not (draft_words & pack_words)
+                        or (
+                            len(draft_words) >= 30
+                            and len(draft_words & pack_words) / len(draft_words) < 0.35
+                        )
+                    ):
+                        return refuse(
+                            "eqr",
+                            "This draft does not match the Stage 6 reviewed draft. "
+                            "Ask the reviewer to review the updated draft.",
+                            path=planned,
+                            pack_digest=identity,
+                            stage=stage,
+                            eqr=verdict,
+                            next="Ask the reviewer to review the updated draft.",
+                        )
     return None
 
 
@@ -829,11 +877,11 @@ def essay_pack_render_word(
         )
     if stage == "7" and gate_report is not None and not gate_report["passed"]:
         return _gate_failure_body(body, gate_report, failed_gate_summaries(gate_report))
-    held = _reviewer_holds_word(essay_id, stage, planned, identity)
-    if held is not None:
-        return held
     target = work_dir(essay_id) / "output" / f"{essay_id}.docx"
     draft_record = record_from_pack(validated_pack)
+    held = _reviewer_holds_word(essay_id, stage, planned, identity, draft_record=draft_record)
+    if held is not None:
+        return held
     try:
         from essay_writer.citation_limits import withhold_body_cites
 

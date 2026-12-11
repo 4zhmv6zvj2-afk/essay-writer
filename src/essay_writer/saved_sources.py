@@ -165,6 +165,14 @@ def list_written(essay_id: str) -> bool:
     return _raw(essay_id).get("written") is True
 
 
+def raw_saved_entries(essay_id: str) -> list[dict[str, Any]]:
+    """Stored citation-list entries without triggering a newer-file refresh."""
+    record = _raw(essay_id)
+    if record.get("written") is not True:
+        return []
+    return [dict(item) for item in record.get("entries") or [] if isinstance(item, dict)]
+
+
 def _text(value: object) -> str:
     if isinstance(value, bool) or value is None:
         return ""
@@ -388,6 +396,13 @@ def _opened_source(essay_id: str, entry: dict[str, Any]) -> dict[str, Any] | Non
     if found_locator is not None and _text(found_locator.get("id")) != source_id:
         return found_locator
     if found_id is not None:
+        found_loc = _text(found_id.get("locator"))
+        if (
+            locator
+            and found_loc
+            and found_loc.replace("\\", "/").casefold() != locator.replace("\\", "/").casefold()
+        ):
+            return None
         return found_id
     return found_locator
 

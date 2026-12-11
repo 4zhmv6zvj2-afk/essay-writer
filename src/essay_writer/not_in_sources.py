@@ -282,12 +282,49 @@ def gather_source(
         "gathered": True,
         "sha256": sha,
     }
+    locator_key = locator.strip().replace("\\", "/")
     raw_short_id = _as_text(raw.get("short_id"))
-    if raw_short_id:
+    written_list = False
+    canon_entry: dict[str, Any] | None = None
+    conflicting_id_owner = False
+    if essay_id:
+        from essay_writer.saved_sources import list_written, raw_saved_entries
+
+        written_list = list_written(essay_id)
+        if written_list:
+            folded_loc = locator_key.casefold()
+            for entry in raw_saved_entries(essay_id):
+                if not isinstance(entry, dict):
+                    continue
+                ent_loc = str(entry.get("locator") or "").strip().replace("\\", "/")
+                if ent_loc.casefold() == folded_loc and canon_entry is None:
+                    canon_entry = entry
+                raw_id = kept["id"]
+                ent_id = str(entry.get("source_id") or entry.get("id") or "").strip()
+                if raw_id and ent_id == raw_id and ent_loc and ent_loc.casefold() != folded_loc:
+                    conflicting_id_owner = True
+    if written_list:
+        canon_short = _as_text(canon_entry.get("short_id")) if canon_entry is not None else None
+        if canon_short:
+            if raw_short_id and raw_short_id != canon_short:
+                issues.append(
+                    {
+                        "code": "not-in-sources",
+                        "reason": f"{label} short_id {raw_short_id!r} does not match saved sources.json.",
+                    }
+                )
+            kept["short_id"] = canon_short
+        elif raw_short_id:
+            issues.append(
+                {
+                    "code": "not-in-sources",
+                    "reason": f"{label} short_id {raw_short_id!r} is not on saved sources.json.",
+                }
+            )
+    elif raw_short_id:
         kept["short_id"] = raw_short_id
     folded = text.casefold()
     field_sources: dict[str, str] = {}
-    locator_key = locator.strip().replace("\\", "/")
     from essay_writer.saved_sources import abstract_lookup_fields, same_lookup_value
 
     abstract_kept = abstract_lookup_fields(essay_id, locator_key)
@@ -397,11 +434,48 @@ def gather_source(
         return None, issues
     from essay_writer.saved_sources import saved_source_id
     from essay_writer.sources import mint_source_id
+    from essay_writer.state import load_state
 
     saved = saved_source_id(essay_id, kept["locator"])
     if saved:
+        if kept["id"] and kept["id"] != saved and conflicting_id_owner:
+            return None, [
+                {
+                    "code": "not-in-sources",
+                    "reason": f"{label} id {kept['id']!r} belongs to another saved source.",
+                }
+            ]
         kept["id"] = saved
     else:
+        if conflicting_id_owner:
+            return None, [
+                {
+                    "code": "not-in-sources",
+                    "reason": f"{label} id {kept['id']!r} belongs to another saved source.",
+                }
+            ]
+        if essay_id and kept["id"]:
+            research_state = load_state(essay_id).get("research") or {}
+            folded_loc = kept["locator"].casefold()
+            for depth in ("summary", "full"):
+                depth_rec = research_state.get(depth)
+                if not isinstance(depth_rec, dict):
+                    continue
+                for rrow in depth_rec.get("sources") or ():
+                    if not isinstance(rrow, dict):
+                        continue
+                    rloc = _as_text(rrow.get("locator")) or ""
+                    if (
+                        _as_text(rrow.get("id")) == kept["id"]
+                        and rloc
+                        and rloc.replace("\\", "/").casefold() != folded_loc
+                    ):
+                        return None, [
+                            {
+                                "code": "not-in-sources",
+                                "reason": f"{label} id {kept['id']!r} belongs to another gathered source.",
+                            }
+                        ]
         kept["id"] = mint_source_id(kept) or ("loc:" + kept["locator"].casefold())
     return kept, []
 

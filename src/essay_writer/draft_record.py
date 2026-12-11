@@ -275,19 +275,60 @@ def record_from_pack(
     return {"title": title, "sections": built}
 
 
+_FROZEN_SAVED_FIELDS = frozenset(
+    {
+        "id",
+        "source_id",
+        "short_id",
+        "locator",
+        "author",
+        "authors",
+        "year",
+        "title",
+        "container",
+        "journal",
+        "volume",
+        "issue",
+        "pages",
+        "article_number",
+        "publisher",
+        "place",
+        "edition",
+        "doi",
+        "url",
+        "accessed",
+        "in_text",
+        "reference",
+        "field_sources",
+        "printed_pages",
+        "conflict",
+        "gap",
+        "note",
+        "usable",
+        "withheld",
+    }
+)
+
+
 def _source_matches_entry(entry: Mapping[str, Any], source: Mapping[str, Any]) -> bool:
     from essay_writer.sources import same_source
 
     src_short = str(source.get("short_id") or "").strip()
     ent_short = str(entry.get("short_id") or "").strip()
-    if src_short and ent_short and src_short == ent_short:
-        return True
+    if src_short and ent_short and src_short != ent_short:
+        return False
     src_id = str(source.get("source_id") or source.get("id") or "").strip()
     ent_id = str(entry.get("source_id") or entry.get("id") or "").strip()
+    if src_id and ent_id and src_id != ent_id:
+        return False
+    src_loc = str(source.get("locator") or "").strip().replace("\\", "/").casefold()
+    ent_loc = str(entry.get("locator") or "").strip().replace("\\", "/").casefold()
+    if src_loc and ent_loc and src_loc != ent_loc:
+        return False
+    if src_short and ent_short and src_short == ent_short:
+        return True
     if src_id and ent_id and src_id == ent_id:
         return True
-    src_loc = str(source.get("locator") or "").strip()
-    ent_loc = str(entry.get("locator") or "").strip()
     if src_loc and ent_loc and src_loc == ent_loc:
         return True
     return same_source(dict(entry), dict(source))
@@ -320,8 +361,12 @@ def resolve_saved_sources(
                     continue
                 merged = dict(found)
                 for key, value in source.items():
+                    if key in _FROZEN_SAVED_FIELDS:
+                        continue
                     if value not in (None, ""):
                         merged[key] = value
+                if not merged.get("id") and found.get("source_id"):
+                    merged["id"] = found["source_id"]
                 if not merged.get("short_id") and found.get("short_id"):
                     merged["short_id"] = found["short_id"]
                 matched.append(merged)

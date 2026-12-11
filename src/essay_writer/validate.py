@@ -242,6 +242,9 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
                 "reason": "Confirm research for this essay before validating a pack.",
             }
         )
+    from essay_writer.saved_sources import list_written, saved_source_id
+
+    written_sources = bool(essay_id) and list_written(essay_id)
     for source in sources:
         prior = allowed.get(source["locator"])
         if prior is None:
@@ -262,17 +265,31 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
                     "reason": f"{source['locator']} changed after research was confirmed. Research again.",
                 }
             )
+        prior_id = prior.get("id")
+        if (
+            not written_sources
+            and isinstance(prior_id, str)
+            and prior_id.strip()
+            and isinstance(source.get("id"), str)
+            and source["id"].strip()
+            and prior_id.strip() != source["id"].strip()
+            and not saved_source_id(essay_id, source["locator"])
+        ):
+            blockers.append(
+                {
+                    "code": "research",
+                    "reason": f"{source['locator']} id does not match the confirmed research record.",
+                }
+            )
     from essay_writer.draft_record import (
         check_record_citations,
         record_from_pack,
         render_marker_text,
         resolve_saved_sources,
     )
-    from essay_writer.saved_sources import list_written
 
     rules = word_rules_for(essay_id, pack)
     exclude_cites = bool(rules.get("exclude_in_text_citations"))
-    written_sources = bool(essay_id) and list_written(essay_id)
     by_short_id = _short_id_source_map(essay_id, sources) if written_sources else {}
     if not written_sources:
         for source in sources:
