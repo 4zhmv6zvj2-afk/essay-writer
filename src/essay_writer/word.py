@@ -748,12 +748,23 @@ def essay_pack_render_word(
         reason = hard[0]["reason"]
         body["reason"] = say(reason) if isinstance(reason, str) else reason
         return body
+    from essay_writer.draft_record import record_from_pack, resolve_saved_sources
+
+    gate_sources = (
+        resolve_saved_sources(essay_id, None) if written else list(report.get("sources") or ())
+    )
+    validated_pack: dict[str, Any] = {
+        **pack,
+        "title": report.get("title") or pack.get("title") or "",
+        "sections": list(report["sections"]),
+        "sources": gate_sources,
+    }
     gate_report: dict[str, Any] | None = None
     if stage in {"6", "7"}:
         from essay_writer.gates import evaluate_gates, failed_gate_summaries
         from essay_writer.review import eqr_verdict
 
-        gate_report = evaluate_gates(essay_id, pack)
+        gate_report = evaluate_gates(essay_id, validated_pack)
         body["gates"] = {"passed": gate_report["passed"], "gates": gate_report["gates"]}
         body["plagiarism"] = gate_report["plagiarism"]
         flagged = gate_report.get("questionable_citations")
@@ -822,9 +833,7 @@ def essay_pack_render_word(
     if held is not None:
         return held
     target = work_dir(essay_id) / "output" / f"{essay_id}.docx"
-    from essay_writer.draft_record import record_from_pack, resolve_saved_sources
-
-    draft_record = record_from_pack(pack)
+    draft_record = record_from_pack(validated_pack)
     try:
         from essay_writer.citation_limits import withhold_body_cites
 
@@ -837,17 +846,9 @@ def essay_pack_render_word(
         if written:
             base_sources = resolve_saved_sources(essay_id, None)
         else:
-            kept_map = {
-                str(item.get("locator") or item.get("id") or ""): dict(item)
-                for item in (report.get("sources") or ())
-                if isinstance(item, Mapping)
-            }
-            raw_sources: list[dict[str, Any]] = []
-            for item in pack.get("sources") or ():
-                if not isinstance(item, Mapping):
-                    continue
-                key = str(item.get("locator") or item.get("id") or "")
-                raw_sources.append(kept_map.get(key, dict(item)))
+            raw_sources = [
+                dict(item) for item in (report.get("sources") or ()) if isinstance(item, Mapping)
+            ]
             base_sources = resolve_saved_sources(essay_id, raw_sources)
         sources_arg: list[object] = list(base_sources)
         kept_for_refs, _ = withhold_body_cites(essay_id, sources_arg, [])

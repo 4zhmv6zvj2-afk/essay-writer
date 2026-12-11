@@ -22,6 +22,7 @@ from essay_writer.draft_from_review import (
     CRITICAL_REVIEW,
     argument_blockers,
     first_draft_blockers,
+    stored_critical_reviews,
 )
 from essay_writer.fingerprint import digest
 from essay_writer.known_paths import guard_write_door
@@ -184,10 +185,25 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
         if not isinstance(heading, str) or not heading.strip():
             blockers.append({"code": "draft", "reason": f"sections[{index}].heading is required"})
             heading = ""
-        if isinstance(body, str):
+        body_text = body.strip() if isinstance(body, str) and body.strip() else ""
+        para_items: list[str] | None = (
+            [item.strip() for item in paragraphs if item.strip()]
+            if isinstance(paragraphs, list) and all(isinstance(item, str) for item in paragraphs)
+            else None
+        )
+        has_paragraphs = bool(para_items)
+        if body_text and para_items:
+            blockers.append(
+                {
+                    "code": "draft",
+                    "reason": f"sections[{index}] must not supply both body and paragraphs",
+                }
+            )
+            section_body = f"{body_text}\n\n" + "\n\n".join(para_items)
+        elif isinstance(body, str) and (body_text or not has_paragraphs):
             section_body = body
-        elif isinstance(paragraphs, list) and all(isinstance(item, str) for item in paragraphs):
-            section_body = "\n\n".join(item.strip() for item in paragraphs if item.strip())
+        elif para_items is not None:
+            section_body = "\n\n".join(para_items)
         else:
             blockers.append({"code": "draft", "reason": f"sections[{index}].body must be text"})
             section_body = ""
@@ -354,15 +370,27 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
                 ),
             }
         )
-    if "critical_reviews" in pack or pack.get("author_from") == "critical-review":
-        blockers.extend(
-            first_draft_blockers(
-                sources,
-                pack.get("critical_reviews"),
-                pack.get("reopen"),
+    stored_reviews = stored_critical_reviews(essay_id) if essay_id else []
+    explicit_review_pack = (
+        "critical_reviews" in pack or pack.get("author_from") == "critical-review"
+    )
+    stored_ids = {row["paper_id"] for row in stored_reviews}
+    source_ids = {
+        str(source.get("id") or "")
+        for source in sources
+        if isinstance(source, dict) and source.get("id")
+    }
+    if stored_reviews or explicit_review_pack:
+        active_reviews = stored_reviews if stored_reviews else pack.get("critical_reviews")
+        if explicit_review_pack or bool(stored_ids & source_ids):
+            blockers.extend(
+                first_draft_blockers(
+                    sources,
+                    active_reviews,
+                    pack.get("reopen"),
+                )
             )
-        )
-        blockers.extend(argument_blockers(essay_id, clean_sections, pack.get("critical_reviews")))
+        blockers.extend(argument_blockers(essay_id, clean_sections, active_reviews))
     if pack.get("voice") == "third-person":
         notes.extend(_voice_notes(clean_sections))
     files = {source["locator"]: source["sha256"] for source in sources}

@@ -881,16 +881,26 @@ def check_writer_pack(
             if not isinstance(section, Mapping):
                 continue
             heading = section.get("heading")
-            if isinstance(heading, str) and _REF_HEADING.fullmatch(heading.strip()):
-                return MarkerIssue(
-                    code="references-from-model",
-                    reason=(
-                        "Do not include a References section from the model. "
-                        "The tool builds References from sources.json. "
-                        "Remove that section and retry with source markers only."
-                    ),
-                    found=(heading.strip(),),
-                )
+            if isinstance(heading, str):
+                if _REF_HEADING.fullmatch(heading.strip()):
+                    return MarkerIssue(
+                        code="references-from-model",
+                        reason=(
+                            "Do not include a References section from the model. "
+                            "The tool builds References from sources.json. "
+                            "Remove that section and retry with source markers only."
+                        ),
+                        found=(heading.strip(),),
+                    )
+                if heading.strip():
+                    issue = check_writer_text(
+                        heading,
+                        sources,
+                        require_known_ids=require_known_ids,
+                        forbid_author_year=forbid_author_year,
+                    )
+                    if issue is not None:
+                        return issue
             body = section.get("body")
             if isinstance(body, str) and body.strip():
                 issue = check_writer_text(
@@ -901,4 +911,16 @@ def check_writer_pack(
                 )
                 if issue is not None:
                     return issue
+            paragraphs = section.get("paragraphs")
+            if isinstance(paragraphs, list):
+                for item in paragraphs:
+                    if isinstance(item, str) and item.strip():
+                        issue = check_writer_text(
+                            item,
+                            sources,
+                            require_known_ids=require_known_ids,
+                            forbid_author_year=forbid_author_year,
+                        )
+                        if issue is not None:
+                            return issue
     return None

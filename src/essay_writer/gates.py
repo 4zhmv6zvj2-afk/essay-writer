@@ -55,14 +55,16 @@ def _genre(pack: dict[str, Any]) -> str | None:
 
 def _section_body_text(section: dict[str, Any]) -> str:
     body = section.get("body")
-    if isinstance(body, str) and body.strip():
-        return body
+    body_text = body.strip() if isinstance(body, str) and body.strip() else ""
     paragraphs = section.get("paragraphs")
-    if isinstance(paragraphs, list):
-        return "\n\n".join(
-            item.strip() for item in paragraphs if isinstance(item, str) and item.strip()
-        )
-    return ""
+    para_text = (
+        "\n\n".join(item.strip() for item in paragraphs if isinstance(item, str) and item.strip())
+        if isinstance(paragraphs, list)
+        else ""
+    )
+    if body_text and para_text:
+        return f"{body_text}\n\n{para_text}"
+    return body_text or para_text
 
 
 def _sections_text(pack: dict[str, Any]) -> str:

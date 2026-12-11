@@ -92,7 +92,11 @@ def draft_refusals(
     refusals: list[str] = []
     for section in record["sections"]:
         heading = section["heading"]
-        for number, paragraph in enumerate(section["paragraphs"], start=1):
+        entries: list[tuple[int, str]] = []
+        if isinstance(heading, str) and heading.strip():
+            entries.append((0, heading))
+        entries.extend(enumerate(section["paragraphs"], start=1))
+        for number, paragraph in entries:
             spans, broken = read_markers(paragraph)
             for marker in broken:
                 refusals.append(_line(heading, number, marker, "that marker is not readable."))
@@ -257,18 +261,16 @@ def record_from_pack(
             continue
         raw_heading = section.get("heading")
         sec_heading = raw_heading.strip() if isinstance(raw_heading, str) else ""
+        raw_body = section.get("body")
         raw_paragraphs = section.get("paragraphs")
-        if isinstance(raw_paragraphs, list):
+        if isinstance(raw_body, str) and raw_body.strip():
+            sec_paragraphs = [line.strip() for line in raw_body.splitlines() if line.strip()]
+        elif isinstance(raw_paragraphs, list):
             sec_paragraphs = [
                 item.strip() for item in raw_paragraphs if isinstance(item, str) and item.strip()
             ]
         else:
-            raw_body = section.get("body")
-            sec_paragraphs = (
-                [line.strip() for line in raw_body.splitlines() if line.strip()]
-                if isinstance(raw_body, str) and raw_body.strip()
-                else []
-            )
+            sec_paragraphs = []
         built.append({"heading": sec_heading, "paragraphs": sec_paragraphs})
     return {"title": title, "sections": built}
 
@@ -553,9 +555,13 @@ def check_record_citations(
 
     for section in record["sections"]:
         heading = section["heading"]
+        entries: list[tuple[str, str]] = []
+        if isinstance(heading, str) and heading.strip():
+            entries.append((f"{heading} heading", heading))
         for number, paragraph in enumerate(section["paragraphs"], start=1):
+            entries.append((paragraph_label(heading, number, paragraph), paragraph))
+        for label, paragraph in entries:
             spans, broken = read_markers(paragraph)
-            label = paragraph_label(heading, number, paragraph)
             if spans or broken:
                 has_markers_in_record = True
                 if label not in cited_seen:
