@@ -24,8 +24,9 @@ import os
 import re
 import shutil
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
+from essay_writer import docx_primitives
 from essay_writer.confirm import (
     PREVIEW,
     SAVE,
@@ -39,6 +40,7 @@ from essay_writer.confirm import (
 from essay_writer.durable import replace_text
 from essay_writer.fingerprint import digest, file_sha256
 from essay_writer.known_paths import guard_write_door, repo_save_refused
+from essay_writer.new_version import shape_cloned_child
 from essay_writer.paths import (
     ESSAY_ID,
     essay_dir,
@@ -58,6 +60,7 @@ from essay_writer.paths import (
 )
 from essay_writer.state import empty_state
 from essay_writer.student_voice import say, speak
+from essay_writer.word import WORD_TITLE_LIMIT, WORD_TITLE_SPARE, save_docx
 
 SEQUENCE_NEW = "essay_version_new"
 ARCHIVE = "essay_project_archive"
@@ -833,57 +836,13 @@ def _module_mac_pins(module: str) -> list[dict[str, str]]:
     return pins
 
 
-def essay_project_delete(
+def _resolve_delete_local_pins(
     module: str,
-    step: str | None = None,
-    where: str | None = None,
-    localPaths: list[str] | str | None = None,
-    version: str | None = None,
-    *,
-    cardAction: str | None = None,
-    previewFingerprint: str | None = None,
-) -> dict[str, Any]:
-    """Preview lists what will be removed. Save removes only that same list.
-
-    where grokbot, or no where, clears this essay workspace and leaves copies
-    on the student's computer. where local requires localPaths. where both
-    reuses saved and default Mac copies when localPaths is omitted, for one
-    sequence or across the sequences in the module, and asks for a path only
-    when those files are not there. A path the caller names is the list.
-    The preview returns a Confirm card. Save removes the list only when
-    cardAction is save and previewFingerprint is that card. A typed yes does not.
-    The computer list still has to say those files on the computer will be removed.
-    sequence, such as MOD1004AA-2, removes only that sequence. The brief,
-    uploads, and every other sequence stay.
-    """
-    error = _module_error(module)
-    if error:
-        return refuse("essay-id", error)
-    phase = phase_refusal(step)
-    if phase:
-        return phase
-    from essay_writer.chat_rules import delete_where_gate
-
-    gated = delete_where_gate(module, where, version=version)
-    if isinstance(gated, dict):
-        return gated
-    chosen = _delete_where(gated)
-    if isinstance(chosen, dict):
-        return chosen
-    paths, path_error = _coerce_local_paths(localPaths)
-    if path_error:
-        return path_error
-    local_scope = chosen in {WHERE_LOCAL, WHERE_BOTH}
-    workspace_scope = chosen in {WHERE_GROKBOT, WHERE_BOTH}
-    if not local_scope and paths:
-        return refuse(
-            "delete",
-            "A workspace-only delete does not remove files on your computer. "
-            "Choose local or both to include those Word and zip files. Nothing was removed.",
-        )
-    one_sequence, sequence_error = _sequence_delete_target(module, version, chosen)
-    if sequence_error:
-        return sequence_error
+    chosen: str,
+    one_sequence: tuple[str, int] | None,
+    paths: list[str],
+) -> tuple[list[dict[str, str]], bool, dict[str, Any] | None]:
+    """Resolve and pin local delete paths, reusing stored Mac paths for where both."""
     reused = False
     if chosen == WHERE_BOTH and not paths:
         if one_sequence is not None:
@@ -893,63 +852,80 @@ def essay_project_delete(
         if known:
             paths = [item["path"] for item in known]
             reused = True
-    if local_scope and not paths:
+    if not paths:
         if chosen == WHERE_BOTH and one_sequence is not None:
-            return refuse(
-                "delete",
-                "The saved Word and zip copies for this sequence are not on this computer. "
-                "Name the full path of each file. Nothing was removed.",
-                where=chosen,
-                needs_local_paths=True,
-                computer_list=[],
-                guessed=False,
-                mac_paths_reused=False,
-                scope="sequence",
-                version=sequence_id(module, one_sequence[1]),
+            return (
+                [],
+                False,
+                refuse(
+                    "delete",
+                    "The saved Word and zip copies for this sequence are not on this computer. "
+                    "Name the full path of each file. Nothing was removed.",
+                    where=chosen,
+                    needs_local_paths=True,
+                    computer_list=[],
+                    guessed=False,
+                    mac_paths_reused=False,
+                    scope="sequence",
+                    version=sequence_id(module, one_sequence[1]),
+                ),
             )
         if chosen == WHERE_BOTH:
-            return refuse(
-                "delete",
-                "The saved Word and zip copies for this module are not on this computer. "
-                "Name the full path of each file. Nothing was removed.",
-                where=chosen,
-                needs_local_paths=True,
-                computer_list=[],
-                guessed=False,
-                mac_paths_reused=False,
-                scope="module",
+            return (
+                [],
+                False,
+                refuse(
+                    "delete",
+                    "The saved Word and zip copies for this module are not on this computer. "
+                    "Name the full path of each file. Nothing was removed.",
+                    where=chosen,
+                    needs_local_paths=True,
+                    computer_list=[],
+                    guessed=False,
+                    mac_paths_reused=False,
+                    scope="module",
+                ),
             )
-        return refuse(
-            "delete",
-            "Name each Word file or zip on your computer. "
-            "Nothing is removed until those paths are listed and you say yes to that list.",
-            where=chosen,
-            needs_local_paths=True,
-            computer_list=[],
-            guessed=False,
-        )
-    pins: list[dict[str, str]] = []
-    if local_scope:
-        pins, pin_error = _local_pins(paths)
-        if pin_error:
-            return pin_error
-        if not pins:
-            return refuse(
+        return (
+            [],
+            False,
+            refuse(
                 "delete",
                 "Name each Word file or zip on your computer. "
                 "Nothing is removed until those paths are listed and you say yes to that list.",
                 where=chosen,
                 needs_local_paths=True,
-            )
-    if workspace_scope and module not in modules_on_disk():
-        if chosen == WHERE_BOTH:
-            return refuse(
+                computer_list=[],
+                guessed=False,
+            ),
+        )
+    pins, pin_error = _local_pins(paths)
+    if pin_error:
+        return [], False, pin_error
+    if not pins:
+        return (
+            [],
+            False,
+            refuse(
                 "delete",
-                f"{module} is not in this essay workspace. "
-                "Choose local to remove only the Word and zip files on your computer. Nothing was removed.",
+                "Name each Word file or zip on your computer. "
+                "Nothing is removed until those paths are listed and you say yes to that list.",
                 where=chosen,
-            )
-        return refuse("delete", f"{module} is not on disk.")
+                needs_local_paths=True,
+            ),
+        )
+    return pins, reused, None
+
+
+def _delete_snapshot_and_binding(
+    module: str,
+    chosen: str,
+    one_sequence: tuple[str, int] | None,
+    pins: list[dict[str, str]],
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """Build the workspace snapshot, Confirm payload, and Confirm fingerprint."""
+    local_scope = chosen in {WHERE_LOCAL, WHERE_BOTH}
+    workspace_scope = chosen in {WHERE_GROKBOT, WHERE_BOTH}
     snapshot: dict[str, Any]
     if one_sequence is not None:
         number = one_sequence[1]
@@ -987,14 +963,22 @@ def essay_project_delete(
         fingerprint["local"] = pins
     if one_sequence is not None:
         fingerprint["version"] = snapshot["versions"][0]
-    draft_root = _local_draft_root(module) if chosen == WHERE_LOCAL else None
-    notice = _local_notice(pins) if local_scope else ""
-    if local_scope and LOCAL_REMOVAL_SENTENCE not in notice:
-        return refuse(
-            "delete",
-            "The confirm did not say the files on your computer will be removed. Nothing was removed.",
-            where=chosen,
-        )
+    return snapshot, payload, fingerprint
+
+
+def _build_delete_body(
+    module: str,
+    step: str | None,
+    chosen: str,
+    one_sequence: tuple[str, int] | None,
+    snapshot: dict[str, Any],
+    pins: list[dict[str, str]],
+    notice: str,
+    *,
+    reused: bool,
+) -> dict[str, Any]:
+    """Assemble the student-facing reply body shared by preview and save."""
+    local_scope = chosen in {WHERE_LOCAL, WHERE_BOTH}
     body: dict[str, Any] = {
         "ok": True,
         "module": module,
@@ -1022,11 +1006,6 @@ def essay_project_delete(
         if chosen == WHERE_BOTH and pins:
             body["next"] = body["next"] + "\n" + "\n".join(item["path"] for item in pins)
     elif local_scope:
-        body["local_notice"] = notice
-        body["local_discovery"] = (
-            "This does not search your computer. "
-            "Only the Word and zip files you named, which this computer can already see, can be removed."
-        )
         body["next"] = _delete_next(chosen, pins)
     else:
         body["next"] = _delete_next(WHERE_GROKBOT, [])
@@ -1052,62 +1031,102 @@ def essay_project_delete(
     body["guessed"] = False
     if not local_scope:
         body["leave_behind_notice"] = LEAVE_BEHIND_NOTICE
-    if step == PREVIEW:
-        body["digest"] = save_draft(module, DELETE, payload, fingerprint, root=draft_root)
-        from essay_writer.specialists.grok_bot import delete_confirm_card
+    return body
 
-        body["card"] = delete_confirm_card(
-            module,
-            body["digest"],
-            body["next"],
-            version=body.get("version") if isinstance(body.get("version"), str) else None,
-        )
-        return speak(body)
+
+def _preview_delete_reply(
+    module: str,
+    body: dict[str, Any],
+    payload: dict[str, Any],
+    fingerprint: dict[str, Any],
+    draft_root: Path | None,
+) -> dict[str, Any]:
+    """Save the delete draft, attach the Confirm card, and return the preview reply."""
+    body["digest"] = save_draft(module, DELETE, payload, fingerprint, root=draft_root)
+    from essay_writer.specialists.grok_bot import delete_confirm_card
+
+    body["card"] = delete_confirm_card(
+        module,
+        body["digest"],
+        body["next"],
+        version=body.get("version") if isinstance(body.get("version"), str) else None,
+    )
+    return speak(body)
+
+
+def _verify_delete_confirm(
+    module: str,
+    payload: dict[str, Any],
+    fingerprint: dict[str, Any],
+    draft_root: Path | None,
+    *,
+    card_action: str | None,
+    preview_fingerprint: str | None,
+) -> dict[str, Any] | None:
+    """Verify the saved draft, Confirm card action, and preview fingerprint."""
     ready = confirm_ready(module, DELETE, payload, fingerprint, root=draft_root)
     if ready.get("ok") is False:
         ready["step"] = SAVE
         return ready
     from essay_writer.specialists.grok_bot import accept_card_pick
 
-    blocked_card = accept_card_pick(cardAction)
+    blocked_card = accept_card_pick(card_action)
     if blocked_card:
         blocked_card["step"] = SAVE
         blocked_card["deleted"] = False
         blocked_card["deleted_local"] = False
         return blocked_card
-    if previewFingerprint != ready.get("digest"):
+    if preview_fingerprint != ready.get("digest"):
         return refuse(
             "confirm-card",
             "That card does not match this list. Show the list again in this chat.",
             deleted=False,
             deleted_local=False,
         )
-    if local_scope:
-        mismatch = _recheck_local(pins)
-        if mismatch:
-            if mismatch.get("step") is None:
-                mismatch["step"] = SAVE
-            return mismatch
-        removed: list[str] = []
-        try:
-            for pin in pins:
-                path = Path(pin["path"])
-                if path.is_symlink() or not path.is_file() or file_sha256(path) != pin["sha256"]:
-                    raise OSError(pin["path"])
-                path.unlink()
-                removed.append(pin["path"])
-        except OSError:
-            return refuse(
+    return None
+
+
+def _delete_local_files(
+    chosen: str,
+    pins: list[dict[str, str]],
+) -> tuple[list[str], dict[str, Any] | None]:
+    """Recheck and remove pinned local Word/zip copies without touching the workspace."""
+    mismatch = _recheck_local(pins)
+    if mismatch:
+        if mismatch.get("step") is None:
+            mismatch["step"] = SAVE
+        return [], mismatch
+    removed: list[str] = []
+    try:
+        for pin in pins:
+            path = Path(pin["path"])
+            if path.is_symlink() or not path.is_file() or file_sha256(path) != pin["sha256"]:
+                raise OSError(pin["path"])
+            path.unlink()
+            removed.append(pin["path"])
+    except OSError:
+        return (
+            [],
+            refuse(
                 "delete",
                 "I could not remove every named file. The essay workspace was left in place.",
                 where=chosen,
                 step=SAVE,
                 removed_local=removed,
                 next="Name the files again. The essay folder was left in place.",
-            )
-        body["removed_local"] = removed
-        body["deleted_local"] = True
-    if one_sequence is not None and workspace_scope:
+            ),
+        )
+    return removed, None
+
+
+def _delete_workspace_target(
+    module: str,
+    one_sequence: tuple[str, int] | None,
+    payload: dict[str, Any],
+    draft_root: Path | None,
+) -> None:
+    """Remove either one sequence or the whole module from the workspace and KB1."""
+    if one_sequence is not None:
         number = one_sequence[1]
         prior = read_last_saved(module)
         _remove_tree(sequence_dir(module, number), essay_dir(module))
@@ -1119,17 +1138,155 @@ def essay_project_delete(
                 write_last_saved(module, remaining[-1])
             elif marker.is_file():
                 marker.unlink()
-        body["deleted"] = True
-        body["scope"] = "sequence"
-        from essay_writer.confirm import consume_draft
-
         consume_draft(module, DELETE, payload, root=draft_root, unlink=True)
-    elif workspace_scope:
-        _remove_tree(essay_dir(module), essay_dir(module).parent)
-        _remove_tree(uploads_dir(module), uploads_root())
-        _remove_tree(kb1_module_dir(module), kb1_root())
+        return
+    _remove_tree(essay_dir(module), essay_dir(module).parent)
+    _remove_tree(uploads_dir(module), uploads_root())
+    _remove_tree(kb1_module_dir(module), kb1_root())
+
+
+class _DeleteTarget(NamedTuple):
+    chosen: str
+    local_scope: bool
+    workspace_scope: bool
+    one_sequence: tuple[str, int] | None
+    pins: list[dict[str, str]]
+    reused: bool
+
+
+def _resolve_delete_target(
+    module: str,
+    step: str | None,
+    where: str | None,
+    local_paths: list[str] | str | None,
+    version: str | None,
+) -> _DeleteTarget | dict[str, Any]:
+    """Validate delete inputs, gate where, and collect verified local/workspace targets."""
+    error = _module_error(module)
+    if error:
+        return refuse("essay-id", error)
+    phase = phase_refusal(step)
+    if phase:
+        return phase
+    from essay_writer.chat_rules import delete_where_gate
+
+    gated = delete_where_gate(module, where, version=version)
+    if isinstance(gated, dict):
+        return gated
+    chosen = _delete_where(gated)
+    if isinstance(chosen, dict):
+        return chosen
+    paths, path_error = _coerce_local_paths(local_paths)
+    if path_error:
+        return path_error
+    local_scope = chosen in {WHERE_LOCAL, WHERE_BOTH}
+    workspace_scope = chosen in {WHERE_GROKBOT, WHERE_BOTH}
+    if not local_scope and paths:
+        return refuse(
+            "delete",
+            "A workspace-only delete does not remove files on your computer. "
+            "Choose local or both to include those Word and zip files. Nothing was removed.",
+        )
+    one_sequence, sequence_error = _sequence_delete_target(module, version, chosen)
+    if sequence_error:
+        return sequence_error
+    pins, reused, pin_error = (
+        _resolve_delete_local_pins(module, chosen, one_sequence, paths)
+        if local_scope
+        else ([], False, None)
+    )
+    if pin_error:
+        return pin_error
+    if workspace_scope and module not in modules_on_disk():
+        if chosen == WHERE_BOTH:
+            return refuse(
+                "delete",
+                f"{module} is not in this essay workspace. "
+                "Choose local to remove only the Word and zip files on your computer. Nothing was removed.",
+                where=chosen,
+            )
+        return refuse("delete", f"{module} is not on disk.")
+    return _DeleteTarget(
+        chosen=chosen,
+        local_scope=local_scope,
+        workspace_scope=workspace_scope,
+        one_sequence=one_sequence,
+        pins=pins,
+        reused=reused,
+    )
+
+
+def essay_project_delete(
+    module: str,
+    step: str | None = None,
+    where: str | None = None,
+    localPaths: list[str] | str | None = None,
+    version: str | None = None,
+    *,
+    cardAction: str | None = None,
+    previewFingerprint: str | None = None,
+) -> dict[str, Any]:
+    """Preview lists what will be removed. Save removes only that same list.
+
+    where grokbot, or no where, clears this essay workspace and leaves copies
+    on the student's computer. where local requires localPaths. where both
+    reuses saved and default Mac copies when localPaths is omitted, for one
+    sequence or across the sequences in the module, and asks for a path only
+    when those files are not there. A path the caller names is the list.
+    The preview returns a Confirm card. Save removes the list only when
+    cardAction is save and previewFingerprint is that card. A typed yes does not.
+    The computer list still has to say those files on the computer will be removed.
+    sequence, such as MOD1004AA-2, removes only that sequence. The brief,
+    uploads, and every other sequence stay.
+    """
+    target = _resolve_delete_target(module, step, where, localPaths, version)
+    if isinstance(target, dict):
+        return target
+    snapshot, payload, fingerprint = _delete_snapshot_and_binding(
+        module, target.chosen, target.one_sequence, target.pins
+    )
+    draft_root = _local_draft_root(module) if target.chosen == WHERE_LOCAL else None
+    notice = _local_notice(target.pins) if target.local_scope else ""
+    if target.local_scope and LOCAL_REMOVAL_SENTENCE not in notice:
+        return refuse(
+            "delete",
+            "The confirm did not say the files on your computer will be removed. Nothing was removed.",
+            where=target.chosen,
+        )
+    body = _build_delete_body(
+        module,
+        step,
+        target.chosen,
+        target.one_sequence,
+        snapshot,
+        target.pins,
+        notice,
+        reused=target.reused,
+    )
+    if step == PREVIEW:
+        return _preview_delete_reply(module, body, payload, fingerprint, draft_root)
+    blocked = _verify_delete_confirm(
+        module,
+        payload,
+        fingerprint,
+        draft_root,
+        card_action=cardAction,
+        preview_fingerprint=previewFingerprint,
+    )
+    if blocked:
+        return blocked
+    if target.local_scope:
+        removed, remove_error = _delete_local_files(target.chosen, target.pins)
+        if remove_error:
+            return remove_error
+        body["removed_local"] = removed
+        body["deleted_local"] = True
+    if target.workspace_scope:
+        _delete_workspace_target(module, target.one_sequence, payload, draft_root)
         body["deleted"] = True
-    if chosen == WHERE_LOCAL:
+        if target.one_sequence is not None:
+            body["scope"] = "sequence"
+    if target.chosen == WHERE_LOCAL:
         _clear_local_drafts(module)
     body["wrote"] = True
     body["stored"] = True
@@ -1224,11 +1381,9 @@ def _rewrite_docx(path: Path, old: str, new: str) -> None:
     Covers body paragraphs (including an id split across runs), tables, headers,
     footers, text boxes, and core properties. `-1` does not replace `-10`.
     """
-    from essay_writer.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
-
     try:
-        document = open_docx_safe(path)
-    except DOCX_OPEN_ERRORS:
+        document = docx_primitives.open_docx_safe(path)
+    except docx_primitives.DOCX_OPEN_ERRORS:
         return
     changed = _rewrite_story(document.element, old, new)
     for rel in document.part.rels.values():
@@ -1238,12 +1393,10 @@ def _rewrite_docx(path: Path, old: str, new: str) -> None:
             try:
                 target_part = getattr(rel, "target_part", None)
                 element = getattr(target_part, "element", None)
-            except DOCX_OPEN_ERRORS:
+            except docx_primitives.DOCX_OPEN_ERRORS:
                 continue
             if element is not None and _rewrite_story(element, old, new):
                 changed = True
-    from essay_writer.word import WORD_TITLE_LIMIT, WORD_TITLE_SPARE, save_docx
-
     try:
         props = document.core_properties
         for name in _CORE_FIELDS:
@@ -1264,7 +1417,7 @@ def _rewrite_docx(path: Path, old: str, new: str) -> None:
                 changed = True
         if changed:
             save_docx(path, document)
-    except DOCX_OPEN_ERRORS:
+    except docx_primitives.DOCX_OPEN_ERRORS:
         return
 
 
@@ -1382,8 +1535,6 @@ def clone_sequence(module: str, parent: int, child: int, *, reason: str) -> None
         snapshot_inherited_locks(staging, old)
         init_cloned_sequence_pointer(staging)
         rebind_cloned_confirms(staging, new)
-        from essay_writer.new_version import shape_cloned_child
-
         shape_cloned_child(staging, new)
         os.replace(staging, target)
         published = True
