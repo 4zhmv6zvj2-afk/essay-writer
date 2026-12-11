@@ -707,10 +707,25 @@ def student_chat_path(raw: object) -> str:
     try:
         under_home = resolved.resolve().relative_to(home.resolve())
     except (OSError, ValueError):
-        return resolved.as_posix()
-    if under_home.parts and under_home.parts[0].casefold() == "documents":
-        documents_tail = "/".join(under_home.parts[1:])
-        return f"Documents/{documents_tail}" if documents_tail else "Documents"
+        under_home = None
+    if under_home is not None:
+        if under_home.parts and under_home.parts[0].casefold() == "documents":
+            documents_tail = "/".join(under_home.parts[1:])
+            return f"Documents/{documents_tail}" if documents_tail else "Documents"
+        return "a folder you named on this computer"
+    for candidate in (Path(text).expanduser(), resolved):
+        parts = candidate.parts
+        if parts[:2] == ("/", "Volumes") or parts[:3] == ("/", "private", "Volumes"):
+            return "a folder you named on this computer"
+        if parts[:2] == ("/", "private"):
+            parts = ("/",) + parts[2:]
+        elif parts[:4] == ("/", "System", "Volumes", "Data"):
+            parts = ("/",) + parts[4:]
+        if parts[:2] in {("/", "Users"), ("/", "home")} and len(parts) >= 3:
+            if len(parts) >= 4 and parts[3].casefold() == "documents":
+                documents_tail = "/".join(parts[4:])
+                return f"Documents/{documents_tail}" if documents_tail else "Documents"
+            return "a folder you named on this computer"
     return resolved.as_posix()
 
 

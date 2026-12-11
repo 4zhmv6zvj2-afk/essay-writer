@@ -9,6 +9,7 @@ A lenient note keeps ordinary English and the academic verb confirm.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 from essay_writer.paths import student_chat_path
 
@@ -170,12 +171,43 @@ _PATH_KEYS = frozenset(
         "kb1",
         "setup",
         "path",
+        "source",
+        "module_path",
+        "shared_path",
         "mac_path",
         "tracking_path",
         "localPaths",
+        "computer_list",
+        "removed_local",
     }
 )
-_TILDE_PATH = re.compile(r"(?<![\w.])~(?:/[\w.-]+)+")
+_BINARY_PATH_KEYS = frozenset({"python_executable"})
+_DOC_LABEL_KEYS = frozenset({"handbook", "csl"})
+_CHAT_TEXT_KEYS = frozenset({"local_notice", "local_discovery", "targets"})
+_SKIP_SCRUB_KEYS = frozenset(
+    {
+        "docx_base64",
+        "zip_base64",
+        "sha256",
+        "digest",
+        "previewFingerprint",
+        "cardDigest",
+        "code",
+        "refused",
+        "stage",
+        "essay_id",
+        "version_id",
+        "module",
+        "verdict",
+        "step",
+    }
+)
+_SPACE_STOP = r"(?!and\b|or\b|to\b|in\b|on\b|at\b|for\b|from\b|with\b|by\b|of\b|is\b|was\b|are\b|were\b|the\b|a\b|an\b)"
+_SEG = r"[A-Za-z0-9_.+-]+"
+_SPACE_SEG = rf"{_SEG}(?: {_SPACE_STOP}{_SEG}){{0,3}}"
+_TILDE_PATH = re.compile(rf"(?<![\w.])~(?:/{_SPACE_SEG})+")
+_VOLUME_TEXT_PATH = re.compile(rf"/Volumes/{_SPACE_SEG}(?:/(?:{_SPACE_SEG}/)*{_SEG})?")
+_ABS_TEXT_PATH = re.compile(rf"(?:/Users/|/home/|/private/|/workspace/)(?:{_SPACE_SEG}/)*{_SEG}")
 
 
 def _scrub_paths_in_text(text: str) -> str:
@@ -184,15 +216,8 @@ def _scrub_paths_in_text(text: str) -> str:
         return cleaned if cleaned else match.group(0)
 
     text = _TILDE_PATH.sub(replace, text)
-    for match in re.finditer(
-        r"(?:/Users/|/Volumes/|/private/|/workspace/)(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+",
-        text,
-    ):
-        raw = match.group(0)
-        cleaned = student_chat_path(raw)
-        if cleaned != raw:
-            text = text.replace(raw, cleaned, 1)
-    return text
+    text = _VOLUME_TEXT_PATH.sub(replace, text)
+    return _ABS_TEXT_PATH.sub(replace, text)
 
 
 def say(text: str) -> str:
@@ -279,27 +304,75 @@ def for_word(text: str) -> str:
     return _tidy(_DIG_WORD.sub("look-up", cleaned))
 
 
+def _binary_label(value: str) -> str:
+    if "/" in value or "\\" in value:
+        name = Path(value.replace("\\", "/")).name
+        return name or "python"
+    return value
+
+
+def _doc_label(value: str) -> str:
+    normalized = value.strip().replace("\\", "/")
+    is_drive = len(normalized) >= 3 and normalized[0].isalpha() and normalized[1:3] == ":/"
+    if normalized.startswith("/") or normalized.startswith("~") or is_drive:
+        path = Path(normalized)
+        if path.parent.name == "docs" and path.name:
+            return f"docs/{path.name}"
+        return path.name or normalized
+    return value
+
+
+def _scrub_value(value: object, *, key: str | None = None, parent_key: str | None = None) -> object:
+    if key in _SKIP_SCRUB_KEYS:
+        return value
+    if isinstance(value, str):
+        if key in {"reason", "next"}:
+            return say(value)
+        if key in _BINARY_PATH_KEYS or (parent_key == "grokbuild" and key == "path"):
+            return _binary_label(value)
+        if key in _DOC_LABEL_KEYS:
+            return _doc_label(value)
+        if key in _PATH_KEYS:
+            return student_chat_path(value)
+        if key in _CHAT_TEXT_KEYS or (parent_key == "card" and key == "text"):
+            return _scrub_paths_in_text(value)
+        return value
+    if isinstance(value, list):
+        if key == "targets":
+            return [
+                _scrub_paths_in_text(item)
+                if isinstance(item, str)
+                else _scrub_value(item, parent_key=key)
+                for item in value
+            ]
+        if key in _PATH_KEYS:
+            return [
+                student_chat_path(item)
+                if isinstance(item, str)
+                else _scrub_value(item, parent_key=key)
+                for item in value
+            ]
+        return [_scrub_value(item, parent_key=key) for item in value]
+    if isinstance(value, dict):
+        scrubbed: dict[object, object] = {}
+        for sub_key, sub_value in value.items():
+            if sub_key == "show_image":
+                continue
+            key_name = sub_key if isinstance(sub_key, str) else None
+            scrubbed[sub_key] = _scrub_value(sub_value, key=key_name, parent_key=key)
+        return scrubbed
+    return value
+
+
 def speak(body: dict) -> dict:
     """Clean the strings a person reads on a tool reply. Codes stay."""
-    reason = body.get("reason")
-    if isinstance(reason, str):
-        body["reason"] = say(reason)
+    body.pop("show_image", None)
+    for key, value in list(body.items()):
+        if key == "next":
+            continue
+        key_name = key if isinstance(key, str) else None
+        body[key] = _scrub_value(value, key=key_name)
     nxt = body.get("next")
     if isinstance(nxt, str):
         body["next"] = say(nxt)
-    for key, value in list(body.items()):
-        if key in _PATH_KEYS:
-            if isinstance(value, str):
-                body[key] = student_chat_path(value)
-            elif isinstance(value, list) and key == "localPaths":
-                body[key] = [
-                    student_chat_path(item) if isinstance(item, str) else item for item in value
-                ]
-    for key in ("issues", "blockers", "notes"):
-        items = body.get(key)
-        if not isinstance(items, list):
-            continue
-        for item in items:
-            if isinstance(item, dict) and isinstance(item.get("reason"), str):
-                item["reason"] = say(item["reason"])
     return body

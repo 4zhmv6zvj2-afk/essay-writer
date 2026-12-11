@@ -40,7 +40,7 @@ def test_student_chat_path_never_shows_tilde_internal_volume_or_ssd(monkeypatch)
     assert "~/" not in student_chat_path("~/Documents/Essays/MOD1004AA")
     assert student_chat_path("~/Documents/Essays/MOD1004AA") == "Documents/Essays/MOD1004AA"
     assert student_chat_path("/Users/student/Documents/work") == "Documents/work"
-    assert student_chat_path("/Users/student/my-app") == "/Users/student/my-app"
+    assert student_chat_path("/Users/student/my-app") == "a folder you named on this computer"
     assert "ResearchDrive" not in student_chat_path("/Volumes/ResearchDrive/out/essay.docx")
     assert (
         student_chat_path("/Volumes/ResearchDrive/out/essay.docx")

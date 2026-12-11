@@ -234,10 +234,10 @@ def _export_sequence(step: str | None, essay_id: str | None) -> dict[str, Any]:
     for arcname, path in collected:
         try:
             data = path.read_bytes()
-        except OSError as exc:
+        except OSError:
             return refuse(
                 "handoff",
-                f"Could not read {path.name} for export: {exc}",
+                f"Could not read {path.name} for export.",
                 next="Check that the essay files can be read, then try exporting again.",
             )
         total_bytes += len(data)
@@ -483,10 +483,10 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
         )
     try:
         archive_sha256 = file_sha256(raw_path)
-    except OSError as exc:
+    except OSError:
         return None, refuse(
             "handoff",
-            f"I could not read that handoff zip file: {exc}",
+            "I could not read that handoff zip file.",
             next="Check permissions on the zip file and try importing again.",
         )
 
@@ -896,11 +896,11 @@ def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, An
             replace_bytes(dest, data)
         _sanitize_imported_state(staging, target_essay_id, target_num, remapped=remapped)
         os.replace(staging, final_seq_dir)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError):
         shutil.rmtree(staging, ignore_errors=True)
         return refuse(
             "handoff",
-            f"Could not write the imported sequence: {exc}",
+            "Could not write the imported sequence.",
             next="Check folder permissions and try importing again.",
         )
 
@@ -910,10 +910,10 @@ def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, An
     for target_root, rel, data in shared_entries:
         try:
             dest = confine(target_root, rel)
-        except ValueError as exc:
+        except ValueError:
             return refuse(
                 "handoff",
-                f"Invalid shared file path during import: {exc}",
+                "Invalid shared file path during import.",
                 next="Export a fresh handoff zip from the source app and try again.",
             )
         if dest.is_symlink() or dest.exists():

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import sys
 from collections.abc import AsyncIterator, Callable
@@ -44,6 +45,7 @@ from essay_writer.stage_llm import (
     stage_settings,
 )
 from essay_writer.stage_run import essay_stage
+from essay_writer.student_voice import speak
 from essay_writer.tools import DOORS
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
@@ -106,10 +108,12 @@ def intake_with_image(
     from mcp.server.mcpserver.utilities.types import Image
 
     body = essay_intake(name, step, module, create, rollForward, reading)
-    shown = body.get("show_image") if isinstance(body, dict) else None
+    shown = body.pop("show_image", None) if isinstance(body, dict) else None
+    if isinstance(body, dict):
+        body = speak(body)
     if not isinstance(shown, str) or not shown:
         return body
-    media = body.get("media_type")
+    media = body.get("media_type") if isinstance(body, dict) else None
     image_format = media.split("/", 1)[1] if isinstance(media, str) and "/" in media else None
     return [body, Image(path=shown, format=image_format)]
 
@@ -237,8 +241,14 @@ def build_review_server() -> MCPServer:
         log_level="ERROR",
         lifespan=_status_lifespan,
     )
+
+    @functools.wraps(essay_review)
+    def _spoken_review(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        result = essay_review(*args, **kwargs)
+        return speak(result) if isinstance(result, dict) else result
+
     server.add_tool(
-        traced("essay_review", essay_review),
+        traced("essay_review", _spoken_review),
         name="essay_review",
         description=(
             "Essay: essay_review (Confirm two-step, reviewer seat only). "

@@ -424,8 +424,13 @@ def ensure_sequence_mac_folder(essay_id: str) -> dict[str, Any]:
         module_dir.mkdir(parents=True, exist_ok=True)
         shared_dir.mkdir(parents=True, exist_ok=True)
         folder.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        return {"ok": False, "created": False, "remembered": True, "reason": str(exc)}
+    except OSError:
+        return {
+            "ok": False,
+            "created": False,
+            "remembered": True,
+            "reason": "Could not create the Mac copy folder.",
+        }
     if not folder.is_dir():
         return {
             "ok": False,
@@ -672,8 +677,13 @@ def copy_deliverable_to_mac(source: Path, *, mac_dir: Path | None = None) -> dic
 
             copy_mac_quarantine(path, target)
         cleared = _clear_delivered(target, generated=generated)
-    except OSError as exc:
-        return {"ok": False, "copied": False, "source": str(path), "reason": str(exc)}
+    except OSError:
+        return {
+            "ok": False,
+            "copied": False,
+            "source": str(path),
+            "reason": "Could not copy the deliverable to the Mac folder.",
+        }
     remember_mac_deliverable(path, target)
     return {
         "ok": True,
