@@ -39,6 +39,11 @@ def _essay_output_path(workspace, essay_id: str, seq: str):
 def _write_essay_docx(workspace, payload=None, essay_id=ESSAY, *, seq=None, setup=True):
     if setup:
         write_upload(workspace, essay_id=essay_id)
+        brief = essay_dir(essay_id) / "brief.md"
+        brief.parent.mkdir(parents=True, exist_ok=True)
+        if not brief.is_file():
+            genre = "report" if essay_id == ESSAY else "essay"
+            brief.write_text(f"Genre: {genre}\n", encoding="utf-8")
         seq = open_sequence(essay_id)
         essay_research_summary(seq, "chokepoints", "preview", [source(essay_id)])
         essay_research_summary(

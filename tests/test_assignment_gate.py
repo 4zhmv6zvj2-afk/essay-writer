@@ -49,9 +49,9 @@ def test_daily_use_does_not_block_and_does_not_invent_a_band(workspace):
     drafted = essay_stage(seq, "1", "preview", "Pass.")
     assert drafted["ok"] is True
     assert essay_stage(seq, "1", "save", "", **picked(drafted))["stored"] is True
+    _plant_saved_draft(seq, "The corridor stays open.")
     draft = essay_review(seq, "6", "PASS", "preview")
     assert draft["ok"] is True
-    _plant_saved_draft(seq, "The corridor stays open.")
     assert essay_review(seq, "6", "PASS", "save")["stored"] is True
     mechanical = essay_gates(seq, pack())
     assert mechanical["gates"][0]["name"] == "brief"
@@ -75,6 +75,7 @@ def test_brief_without_a_mark_scheme_asks_format_and_question(workspace):
     assert empty["ok"] is False, empty
     assert empty["refused"] == "guidance-only"
     assert "band" not in str(empty.get("reason", "")).casefold()
+    _plant_saved_draft(seq, "Unrelated corridor note.")
     bare = essay_review(seq, "6", "PASS", "preview")
     assert bare["ok"] is False
     assert bare["refused"] == "review"
@@ -85,8 +86,8 @@ def test_brief_without_a_mark_scheme_asks_format_and_question(workspace):
     drafted = essay_stage(seq, "1", "preview", note)
     assert drafted["ok"] is True
     assert essay_stage(seq, "1", "save", note, **picked(drafted))["stored"] is True
-    assert essay_review(seq, "6", "PASS", "preview", constitution=note)["ok"] is True
     _plant_saved_draft(seq, note)
+    assert essay_review(seq, "6", "PASS", "preview", constitution=note)["ok"] is True
     stored = essay_review(seq, "6", "PASS", "save", constitution=note)
     assert stored["stored"] is True, stored
 

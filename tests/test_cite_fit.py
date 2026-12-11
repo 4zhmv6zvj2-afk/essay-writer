@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from helpers import open_sequence, picked
+from helpers import open_sequence, picked, plant_stage6_pass_record
 
 import essay_writer.specialists.writer as writer
 from essay_writer.citation_limits import (
@@ -94,6 +94,8 @@ def _walk(seq: str, stop: str, *, stage3: str, start: str | None = None) -> None
         if stage == "5":
             assert draft["stored"] is True, draft
             continue
+        if stage == "6":
+            plant_stage6_pass_record(seq)
         saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, (stage, saved)
 

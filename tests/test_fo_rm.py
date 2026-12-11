@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from helpers import open_sequence, picked, plant_gathered_source
+from helpers import open_sequence, picked, plant_gathered_source, plant_stage6_pass_record
 
 from essay_writer.build_status import (
     HEARTBEAT_SECONDS,
@@ -218,6 +218,8 @@ def test_stage7_draft_leads_with_questions(workspace):
             assert "card" not in draft
             assert draft["next"] == STAGE6_OPEN
             continue
+        if stage == "6":
+            plant_stage6_pass_record(seq)
         saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, saved
     asked = essay_stage(seq, "7", "preview", "Kept. This sentence belongs to stage 7.")

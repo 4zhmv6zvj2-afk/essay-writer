@@ -8,7 +8,7 @@ launch settings row. No new residual.
 
 from pathlib import Path
 
-from helpers import open_sequence, picked, plant_gathered_source
+from helpers import open_sequence, picked, plant_gathered_source, plant_stage6_pass_record
 
 from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.server import INSTRUCTIONS
@@ -143,6 +143,8 @@ def test_ac6_stage9_save_names_title_opening_and_one_body_paragraph(workspace):
             plant_gathered_source(seq)
         if stage == "5":
             continue
+        if stage == "6":
+            plant_stage6_pass_record(seq)
         saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, saved
     asked = essay_stage(seq, "7", "preview", "Kept. This sentence belongs to stage 7.")

@@ -217,7 +217,8 @@ def test_a_broken_or_unreviewed_draft_does_not_write_a_word_file(workspace):
     """
     seq = open_sequence()
     shown = essay_review(seq, "6", "PASS", "preview", constitution=OPENER)
-    assert shown["ok"] is True, shown
+    assert shown["ok"] is False, shown
+    assert shown.get("reason") == "The saved draft is not intact. Ask me to show this step again."
     recorded = essay_review(seq, "6", "PASS", "save", constitution=OPENER)
     assert recorded["stored"] is not True, recorded
     assert (

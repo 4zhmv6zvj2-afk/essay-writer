@@ -113,6 +113,9 @@ def test_word_bytes_omit_house_labels(workspace):
     assert "The authors confirm the limit." in _plain(_zip_text(folder / "annotation.docx"))
 
     write_upload(workspace)
+    brief = workspace / "Essay-writer" / ESSAY / "brief.md"
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text("Genre: report\n", encoding="utf-8")
     seq = open_sequence()
     essay_research_summary(seq, TOPIC, "preview", [marker_source()])
     essay_research_summary(

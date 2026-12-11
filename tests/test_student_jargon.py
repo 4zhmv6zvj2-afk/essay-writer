@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from docx import Document
-from helpers import ESSAY, open_sequence
+from helpers import ESSAY, open_sequence, plant_saved_draft
 
 from essay_writer import (
     brief_contract,
@@ -380,6 +380,7 @@ def test_heard_lines_use_stage_titles_and_plain_sentence(workspace) -> None:
     brief = paths.essay_dir(ESSAY) / "brief.md"
     brief.parent.mkdir(parents=True, exist_ok=True)
     brief.write_text("Question: Why do ports congest?\n", encoding="utf-8")
+    plant_saved_draft(seq, "Unrelated weather.")
     stage6_miss = review.essay_review(
         seq, "6", "PASS", "preview", constitution="Unrelated weather."
     )

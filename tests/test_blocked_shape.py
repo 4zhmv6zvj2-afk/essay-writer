@@ -15,6 +15,7 @@ from helpers import (
     open_sequence,
     picked,
     plant_gathered_source,
+    plant_stage6_pass_record,
     write_upload,
 )
 
@@ -67,6 +68,8 @@ def _advance(seq: str, stop: str, look: str = "Kept.") -> dict:
             assert draft["stored"] is True, draft
             last = draft
             continue
+        if stage == "6":
+            plant_stage6_pass_record(seq)
         last = essay_stage(seq, stage, "save", look, **picked(draft))
         assert last["ok"] is True, last
     return last
@@ -124,6 +127,7 @@ def test_user_facing_place_and_stage6_master(workspace):
     named = essay_stage(seq, "6", "preview", "Kept.", master="renamed-draft.docx")
     assert named["ok"] is True
     assert named["master_ask"] is False
+    plant_stage6_pass_record(seq)
     kept = essay_stage(seq, "6", "save", "Kept.", master="renamed-draft.docx", **picked(named))
     assert kept["ok"] is True
     assert kept["current"] == "7"
@@ -378,6 +382,12 @@ def test_word_save_rewrites_sequence_draft_note(workspace):
         [marker_source()],
         previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
+    brief = workspace / "Essay-writer" / ESSAY / "brief.md"
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text(
+        "Genre: report\nQuestion: How do chokepoints constrain the corridor?\n",
+        encoding="utf-8",
+    )
     payload = marker_pack()
     essay_pack_validate(seq, payload, "preview")
     essay_pack_validate(seq, payload, "save")
@@ -385,6 +395,7 @@ def test_word_save_rewrites_sequence_draft_note(workspace):
     missing = essay_pack_render_word(seq, payload, "preview", stage="7")
     assert missing["ok"] is False
     assert not note.exists()
+    plant_stage6_pass_record(seq)
     note_questions(seq)
     note_edits(
         seq,
@@ -400,11 +411,6 @@ def test_word_save_rewrites_sequence_draft_note(workspace):
     assert note.is_file()
     assert "first-draft.md" not in written7["next"]
     assert "Introduction" in note.read_text(encoding="utf-8")
-    brief = workspace / "Essay-writer" / ESSAY / "brief.md"
-    brief.write_text(
-        "Genre: report\nQuestion: How do chokepoints constrain the corridor?\n",
-        encoding="utf-8",
-    )
     note_text = "This is a report. How do chokepoints constrain the corridor?"
     essay_review(seq, "9", "PASS", "preview", constitution=note_text)
     essay_review(seq, "9", "PASS", "save", constitution=note_text)

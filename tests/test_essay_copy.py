@@ -215,6 +215,9 @@ def test_essay_copy_b1_student_lines_name_the_save(workspace, monkeypatch):
     """essay-copy-b1. The named drafts tell the student how to save, on a fresh sequence and a copied child."""
     _stub_lookups(monkeypatch)
     write_upload(workspace)
+    brief = essay_dir(ESSAY) / "brief.md"
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text("Genre: report\n", encoding="utf-8")
     write_upload(workspace, OTHER)
     fresh = _open(ESSAY)
     _no_card(fresh)

@@ -8,7 +8,7 @@ import hashlib
 from pathlib import Path
 
 from docx import Document
-from helpers import OTHER, open_sequence, picked, plant_gathered_source
+from helpers import OTHER, open_sequence, picked, plant_gathered_source, plant_stage6_pass_record
 
 from essay_writer.build_status import (
     HEARTBEAT_SECONDS,
@@ -55,6 +55,8 @@ def _through(seq: str, stop: str) -> None:
         if stage == "5":
             assert draft["stored"] is True, draft
             continue
+        if stage == "6":
+            plant_stage6_pass_record(seq)
         saved = essay_stage(seq, stage, "save", LOOK, **picked(draft))
         assert saved["stored"] is True, saved
 

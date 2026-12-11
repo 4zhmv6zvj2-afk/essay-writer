@@ -726,7 +726,10 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
     )
 
 
-def _rewrite_remapped_state(staging: Path, target_essay_id: str, target_num: int) -> None:
+def _sanitize_imported_state(
+    staging: Path, target_essay_id: str, target_num: int, *, remapped: bool
+) -> None:
+    """Strip any imported EQR verdicts and remap essay identifiers when required."""
     state_path = staging / "state.json"
     if not state_path.is_file():
         return
@@ -736,12 +739,19 @@ def _rewrite_remapped_state(staging: Path, target_essay_id: str, target_num: int
         return
     if not isinstance(data, dict):
         return
-    data["essay_id"] = target_essay_id
-    if "sequence" in data:
-        data["sequence"] = target_num
-    if "sequence_id" in data:
-        data["sequence_id"] = target_essay_id
-    replace_text(state_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    changed = False
+    if "eqr" in data:
+        data.pop("eqr", None)
+        changed = True
+    if remapped:
+        data["essay_id"] = target_essay_id
+        if "sequence" in data:
+            data["sequence"] = target_num
+        if "sequence_id" in data:
+            data["sequence_id"] = target_essay_id
+        changed = True
+    if changed:
+        replace_text(state_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
 def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, Any]:
@@ -869,8 +879,7 @@ def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, An
             dest = confine(staging, rel)
             dest.parent.mkdir(parents=True, exist_ok=True)
             replace_bytes(dest, data)
-        if remapped:
-            _rewrite_remapped_state(staging, target_essay_id, target_num)
+        _sanitize_imported_state(staging, target_essay_id, target_num, remapped=remapped)
         os.replace(staging, final_seq_dir)
     except (OSError, ValueError) as exc:
         shutil.rmtree(staging, ignore_errors=True)

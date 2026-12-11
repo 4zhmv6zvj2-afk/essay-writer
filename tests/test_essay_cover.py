@@ -317,6 +317,9 @@ def test_the_conclusion_stays_on_the_pack_and_in_chat(case_id, workspace):
     """essay-cover-b1: Keep the conclusion on the pack. Say it in chat when Word is written. Do not print it on the cover."""
     assert case_id == "essay-cover-b1"
     write_upload(workspace)
+    brief = essay_dir("MOD1004AA") / "brief.md"
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text(f"Genre: report\nQuestion: {QUESTION}\n", encoding="utf-8")
     seq = open_sequence()
     essay_research_summary(seq, QUESTION, "preview", [marker_source()])
     essay_research_summary(

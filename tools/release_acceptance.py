@@ -441,6 +441,17 @@ def check_bundle_and_wipe(workspace: Path) -> None:
     ok("wipe removed incident.jsonl and incident.jsonl.1")
 
 
+def _review_stage6_pass(seq: str) -> None:
+    from essay_writer.review import essay_review
+
+    preview = essay_review(seq, "6", "PASS", "preview")
+    if preview.get("ok") is not True:
+        fail(f"stage 6 review preview failed: {preview}")
+    saved = essay_review(seq, "6", "PASS", "save")
+    if saved.get("stored") is not True:
+        fail(f"stage 6 review save failed: {saved}")
+
+
 def check_upgrade(fixtures: Path) -> None:
     from essay_writer.stage_notes import note_look
     from essay_writer.stage_state import load_pointer
@@ -456,6 +467,7 @@ def check_upgrade(fixtures: Path) -> None:
     look = note_look(seq, "5")
     if look != "The corridor depends on a narrow strait.":
         fail(f"upgrade stage-5 look {look!r}")
+    _review_stage6_pass(seq)
     saved = advance(seq, "6", LOOK_STAGE6)
     if saved.get("stored") is not True:
         fail(f"upgrade advance failed: {saved}")
@@ -500,6 +512,7 @@ def probe_main(version: str, fixtures: Path, workspace: Path) -> int:
     if not isinstance(look, str) or not look.strip():
         fail(f"stage-5 look missing: {look!r}")
     check_word(seq, look)
+    _review_stage6_pass(seq)
     saved = advance(seq, "6", LOOK_STAGE6)
     if load_pointer(seq).get("current") != "7":
         fail(f"after Word, current {load_pointer(seq).get('current')!r} != '7'")

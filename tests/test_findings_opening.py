@@ -155,12 +155,17 @@ def test_diary_how_to_score_high_clears_word(workspace):
     rewritten = findings.replace(line, "The mark scheme scores 70+.", 1)
     assert findings_note_clears(rewritten, seq) is False
 
+    from helpers import plant_saved_draft
+
+    diary_look = "How to score high: 70+. Reflective diary entry answering the practice aim."
+    plant_saved_draft(seq, diary_look)
     state = load_state(seq)
     state["eqr"] = {
         "6": {
             "verdict": "PASS",
             "seat": "reviewer",
             "stage": "6",
+            "draft_text": diary_look,
             "findings": findings,
         }
     }

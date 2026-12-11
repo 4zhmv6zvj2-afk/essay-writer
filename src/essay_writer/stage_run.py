@@ -1061,6 +1061,18 @@ def _build_stage_body(
                 choices=body["choices"],
                 master_ask=True,
             )
+        if step == SAVE:
+            from essay_writer.review import PERSON_BLOCK, eqr_verdict, writer_clears_left
+
+            verdict6 = eqr_verdict(essay_id, "6")
+            if verdict6 != "PASS":
+                return refuse(
+                    "eqr",
+                    f"Re-read and make changes is waiting on the independent review pass. {PERSON_BLOCK}",
+                    eqr=verdict6 or "missing",
+                    blocked=True,
+                    writer_clears_left=writer_clears_left(),
+                )
     stage7_refusal, answers, edited, webCheck = _stage7_draft_body(
         args,
         text,

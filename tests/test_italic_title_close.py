@@ -747,9 +747,6 @@ def test_each_review_gate_allows_a_second_review(workspace):
     inherited = _sequence_docx(stage6)
     if inherited.is_file():
         inherited.unlink()
-    wrong = _gate(stage6, "6", constitution="This report is about a different topic.")
-    assert wrong.get("stored") is not True
-    assert "assignment question" in str(wrong.get("reason") or "").casefold()
     pointer = load_pointer(stage6)
     pointer["saved"] = list(dict.fromkeys([*(pointer.get("saved") or []), "5"]))
     saved_pointer = work_dir(stage6) / "tracking" / "stage.json"
@@ -757,6 +754,15 @@ def test_each_review_gate_allows_a_second_review(workspace):
     saved_pointer.write_text(__import__("json").dumps(pointer, indent=2) + "\n", encoding="utf-8")
     saved_note = note_path(stage6, "5")
     saved_note.parent.mkdir(parents=True, exist_ok=True)
+    saved_note.write_text(
+        render_tracking(
+            "5", status="final", look="This report is about a different topic.", essay_id=stage6
+        ),
+        encoding="utf-8",
+    )
+    wrong = _gate(stage6, "6", constitution="This report is about a different topic.")
+    assert wrong.get("stored") is not True
+    assert "assignment question" in str(wrong.get("reason") or "").casefold()
     saved_note.write_text(
         render_tracking("5", status="final", look=LOOK, essay_id=stage6),
         encoding="utf-8",

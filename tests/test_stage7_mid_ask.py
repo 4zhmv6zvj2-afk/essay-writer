@@ -22,7 +22,7 @@ import os
 import pytest
 import test_confirm_card_save as card_save
 from docx import Document
-from helpers import OTHER, open_sequence, picked, plant_gathered_source
+from helpers import OTHER, open_sequence, picked, plant_gathered_source, plant_stage6_pass_record
 
 from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office_call
@@ -61,6 +61,8 @@ def _through(seq: str, stop: str) -> None:
         if stage == "5":
             assert draft["stored"] is True, draft
             continue
+        if stage == "6":
+            plant_stage6_pass_record(seq)
         saved = essay_stage(seq, stage, "save", LOOK, **picked(draft))
         assert saved["stored"] is True, saved
 

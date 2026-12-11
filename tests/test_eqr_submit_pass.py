@@ -14,7 +14,16 @@ import inspect
 import json
 
 from docx import Document
-from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, pack, source, write_upload
+from helpers import (
+    ESSAY,
+    TOPIC,
+    card_digest_for,
+    open_sequence,
+    pack,
+    plant_stage6_pass_record,
+    source,
+    write_upload,
+)
 
 from essay_writer.late_chain import finish_stage_reply
 from essay_writer.paths import work_dir
@@ -144,6 +153,7 @@ def test_false_and_stale_pass_cannot_unlock_the_submit_file(workspace):
     stage7 = load_stage7(seq)
     stage7["edited"] = True
     save_stage7(seq, stage7)
+    plant_stage6_pass_record(seq)
     assert essay_pack_render_word(seq, _pack(), "preview", stage="7")["wrote"] is False
     written = essay_pack_render_word(seq, _pack(), "save", stage="7")
     assert written["wrote"] is True, written

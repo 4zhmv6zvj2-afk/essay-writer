@@ -540,14 +540,32 @@ def write_first_draft_word(essay_id: str) -> dict[str, object]:
     }
 
 
+def _gate_failure_body(
+    body: dict[str, Any], gate_report: dict[str, Any], failed: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Attach the mechanical gate failure fields to a Word render reply."""
+    body["ok"] = False
+    body["refused"] = "gates"
+    body["failed_gates"] = failed
+    prefix = "Mechanical gates 1–11 did not pass. Word was not written."
+    if failed:
+        detail = "; ".join(
+            f"gate {item['number']} ({item['name']}): {item['reason']}" for item in failed[:4]
+        )
+        body["reason"] = say(f"{prefix} {detail}")
+    else:
+        body["reason"] = say(prefix)
+    return body
+
+
 def _reviewer_holds_word(
     essay_id: str, stage: str | None, planned: str, identity: str
 ) -> dict[str, object] | None:
-    """The reviewer refusal for stage 6, or nothing when the write may continue."""
-    if stage == "6":
+    """The reviewer refusal for stages 6 and 7, or nothing when the write may continue."""
+    if stage in {"6", "7"}:
         from essay_writer.review import eqr_verdict
 
-        verdict = eqr_verdict(essay_id, stage)
+        verdict = eqr_verdict(essay_id, "6")
         if verdict != "PASS":
             from essay_writer.specialists.grok_bot import attach_eqr_first_run_speech
 
@@ -729,7 +747,8 @@ def essay_pack_render_word(
         reason = hard[0]["reason"]
         body["reason"] = say(reason) if isinstance(reason, str) else reason
         return body
-    if stage == "6":
+    gate_report: dict[str, Any] | None = None
+    if stage in {"6", "7"}:
         from essay_writer.gates import evaluate_gates, failed_gate_summaries
         from essay_writer.review import eqr_verdict
 
@@ -739,7 +758,7 @@ def essay_pack_render_word(
         flagged = gate_report.get("questionable_citations")
         if isinstance(flagged, list) and flagged:
             body["questionable_citations"] = flagged
-        body["eqr"] = eqr_verdict(essay_id, stage) or "missing"
+        body["eqr"] = eqr_verdict(essay_id, "6") or "missing"
         if not gate_report["plagiarism"]["passed"]:
             body["ok"] = False
             code = gate_report["plagiarism"].get("code")
@@ -747,25 +766,12 @@ def essay_pack_render_word(
             reason = gate_report["plagiarism"]["reason"]
             body["reason"] = say(reason) if isinstance(reason, str) else reason
             return body
-        if not gate_report["passed"]:
-            failed = failed_gate_summaries(gate_report)
-            body["ok"] = False
-            body["refused"] = "gates"
-            body["failed_gates"] = failed
-            prefix = "Mechanical gates 1–11 did not pass. Word was not written."
-            if failed:
-                detail = "; ".join(
-                    f"gate {item['number']} ({item['name']}): {item['reason']}"
-                    for item in failed[:4]
-                )
-                body["reason"] = say(f"{prefix} {detail}")
-            else:
-                body["reason"] = say(prefix)
-            return body
+        if stage == "6" and not gate_report["passed"]:
+            return _gate_failure_body(body, gate_report, failed_gate_summaries(gate_report))
     if step == PREVIEW:
         body["ok"] = True
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
-        if stage == "6" and body.get("eqr") != "PASS":
+        if stage in {"6", "7"} and body.get("eqr") != "PASS":
             body["writer_clears_left"] = writer_clears_left()
             body["next"] = say(f"The first Word file is not written yet. {PERSON_BLOCK}")
             from essay_writer.specialists.grok_bot import attach_eqr_first_run_speech
@@ -809,6 +815,8 @@ def essay_pack_render_word(
             pack_digest=identity,
             next="Ask me to validate again, then save.",
         )
+    if stage == "7" and gate_report is not None and not gate_report["passed"]:
+        return _gate_failure_body(body, gate_report, failed_gate_summaries(gate_report))
     held = _reviewer_holds_word(essay_id, stage, planned, identity)
     if held is not None:
         return held

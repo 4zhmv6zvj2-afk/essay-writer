@@ -138,6 +138,9 @@ def test_word_keeps_ordinary_english_and_drops_builder_labels(workspace):
         assert banned not in HONESTY
 
     write_upload(workspace)
+    brief = workspace / "Essay-writer" / ESSAY / "brief.md"
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text("Genre: report\n", encoding="utf-8")
     seq = open_sequence()
     essay_research_summary(seq, TOPIC, "preview", [source()])
     essay_research_summary(
@@ -442,6 +445,9 @@ def test_write_seat_reads_the_notes_and_reviewer_does_not():
 
 def test_missing_excerpt_list_is_measurement_not_invent_forbid(workspace):
     write_upload(workspace)
+    brief = workspace / "Essay-writer" / ESSAY / "brief.md"
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text("Genre: report\n", encoding="utf-8")
     seq = open_sequence()
     bare = marker_source()
     bare.pop("quote")
@@ -466,6 +472,9 @@ def test_missing_excerpt_list_is_measurement_not_invent_forbid(workspace):
 
 def test_excerpt_not_in_the_file_is_invent_forbid(workspace):
     write_upload(workspace)
+    brief = workspace / "Essay-writer" / ESSAY / "brief.md"
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text("Genre: report\n", encoding="utf-8")
     seq = open_sequence()
     essay_research_summary(seq, TOPIC, "preview", [marker_source()])
     essay_research_summary(

@@ -46,6 +46,8 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
   Reason: out of scope / unsupported platform (POSIX `fcntl` required). Source: `README.md`.
 - N8 Opt-in (non-default) Sigstore signature verification (`--verify-signature`) during `essay-writer --update`.
   Reason: accepted risk (target users are non-coding users who do not use terminals and prioritize UX over requiring a `cosign` install; default updates rely on HTTPS to allowlisted GitHub hosts plus `SHA256SUMS`). Source: owner decision, `SECURITY.md#scope`, `README.md`.
+- N9 Mounting `essay-reviewer` alongside `essay-writer` in one Antigravity plugin `mcp_config.json` (and Grok Build `.grok/config.toml`) by default.
+  Reason: accepted risk (target users are non-coding users who prioritize single-plugin, zero-friction UX over manually configuring separate host profiles; independent review relies on prompt/workflow separation plus deterministic server-side Word, citation, gate, and Confirm checks in attended sessions, and `--no-reviewer` remains available for stricter separation). Source: owner decision, `README.md`, `docs/antigravity-setup.md`.
 
 ## Validation
 - V1 A finding must name the principal (`P1`–`P5`), entry point (MCP tool, CLI flag, or workflow trigger), controlled input, violated invariant or missing check (file and symbol), and concrete impact on an asset (`A1`–`A5`).

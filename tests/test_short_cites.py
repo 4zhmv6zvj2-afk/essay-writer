@@ -11,7 +11,7 @@ AC4: the revision door reads the same ask, and a proposed draft is cut to it.
 
 from __future__ import annotations
 
-from helpers import open_sequence, picked
+from helpers import open_sequence, picked, plant_stage6_pass_record
 
 import essay_writer.revise as revise
 import essay_writer.stage_run as stage_run
@@ -107,6 +107,8 @@ def _walk(seq: str, stop: str, *, stage3: str) -> None:
         if stage == "5":
             assert draft["stored"] is True, draft
             continue
+        if stage == "6":
+            plant_stage6_pass_record(seq)
         saved = essay_stage(seq, stage, "save", look, **picked(draft))
         assert saved["stored"] is True, (stage, saved)
 
@@ -178,6 +180,7 @@ def test_a_long_cited_stretch_stays_at_the_stage_door(workspace):
     assert "beldad, 2019" not in load_record(seq)["withheld"]
     assert limit_for(seq) is None
 
+    plant_stage6_pass_record(seq)
     saved = essay_stage(
         seq,
         "6",

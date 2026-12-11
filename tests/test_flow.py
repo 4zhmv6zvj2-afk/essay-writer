@@ -24,6 +24,9 @@ from essay_writer.word import essay_pack_render_word
 def test_research_validate_word_and_local_shelf(workspace):
     write_upload(workspace)
     write_upload(workspace, name="unread.md", text="Not gathered.\n")
+    brief = workspace / "Essay-writer" / ESSAY / "brief.md"
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text("Genre: report\n", encoding="utf-8")
     seq = open_sequence()
     listed = essay_originals(ESSAY, "list")
     assert {item["name"] for item in listed["uploads"]} == {"smith.md", "unread.md"}

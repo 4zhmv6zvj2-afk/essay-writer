@@ -88,6 +88,9 @@ def test_stage5_stays_quiet_until_the_word_file_exists(workspace):
 
 def test_word_preview_is_quiet_and_confirm_shows_the_draft(workspace):
     write_upload(workspace)
+    brief = workspace / "Essay-writer" / ESSAY / "brief.md"
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    brief.write_text("Genre: report\n", encoding="utf-8")
     seq = open_sequence()
     essay_research_summary(seq, TOPIC, "preview", [marker_source()])
     essay_research_summary(
@@ -124,6 +127,12 @@ def test_word_preview_is_quiet_and_confirm_shows_the_draft(workspace):
     assert written["path"] not in written["next"]
     assert "Essay-writer/" not in written["next"]
 
+    from essay_writer.paths import work_dir
+    from essay_writer.stage_state import blank_pointer
+
+    brief.unlink()
+    stage_json = work_dir(seq) / "tracking" / "stage.json"
+    stage_json.write_text(json.dumps(blank_pointer(), indent=2) + "\n", encoding="utf-8")
     _save_through(seq, "critical-review")
     draft = essay_stage(seq, "5", "preview", "Kept.")
     assert draft["stored"] is True
