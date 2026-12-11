@@ -645,6 +645,8 @@ def _all_empty(questions: list[dict[str, Any]]) -> bool:
 
 
 def _refusal_sentence(questions: list[dict[str, Any]]) -> str:
+    from essay_writer import debug_log
+
     lines: list[str] = []
     for item in questions:
         for name, key in (("OpenAlex", "openalex"), ("Consensus", "consensus")):
@@ -657,6 +659,8 @@ def _refusal_sentence(questions: list[dict[str, Any]]) -> str:
             detail = refused.get("detail")
             if not isinstance(detail, str) or not detail.strip():
                 detail = "no reason given"
+            else:
+                detail = debug_log.scrub(detail)
             status = refused.get("status")
             code = (
                 f"HTTP {status}: "

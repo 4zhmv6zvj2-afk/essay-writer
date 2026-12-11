@@ -35,6 +35,14 @@ from essay_writer.paths import (
 
 PART_LIMIT = 20_000_000
 GAPS_NAME = "pdf-read-gaps.json"
+MAX_CHOP_PARTS = 64
+MAX_STREAM_BYTES = 4 * 1024 * 1024
+MAX_DOC_STREAM_BYTES = 16 * 1024 * 1024
+MAX_DOC_TEXT_CHARS = 4_000_000
+MAX_PDF_PAGES = 512
+MAX_BLANK_PAGE_GAPS = 64
+MAX_TOTAL_GAPS = 256
+MAX_GAPS_FILE_BYTES = 2 * 1024 * 1024
 
 _YEAR = r"1[6-9]\d{2}|20\d{2}"
 _WORD = r"[A-Z][A-Za-z'’\-]+"
@@ -111,10 +119,15 @@ def readable_pdf(data: bytes) -> bool:
     return b"%%EOF" in tail
 
 
-def _concatenated(data: bytes) -> list[bytes]:
+def _concatenated(data: bytes, *, max_parts: int = MAX_CHOP_PARTS) -> tuple[list[bytes], bool]:
     parts: list[bytes] = []
     start = 0
+    overflowed = False
     while start < len(data):
+        if len(parts) >= max_parts:
+            if data[start:].strip():
+                overflowed = True
+            break
         eof = data.find(b"%%EOF", start)
         if eof < 0:
             remainder = data[start:]
@@ -128,13 +141,15 @@ def _concatenated(data: bytes) -> list[bytes]:
         if chunk.strip():
             parts.append(chunk)
         start = end
-    return parts or [data]
+    return (parts or [data]), overflowed
 
 
 def _load_gaps(path: Path) -> list[dict[str, Any]]:
     if not path.is_file():
         return []
     try:
+        if path.stat().st_size > MAX_GAPS_FILE_BYTES:
+            return []
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return []
@@ -156,9 +171,21 @@ def record_read_gaps(folder: Path, gaps: list[dict[str, Any]]) -> Path | None:
     path = folder / GAPS_NAME
     refuse_repo_write(path)
     folder.mkdir(parents=True, exist_ok=True)
+    merged: list[dict[str, Any]] = []
+    seen: set[tuple[object, ...]] = set()
+    for item in [*_load_gaps(path), *gaps]:
+        if not isinstance(item, dict):
+            continue
+        key = _gap_key(item)
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append(item)
+        if len(merged) >= MAX_TOTAL_GAPS:
+            break
     payload = {
         "bytes_leave_machine": False,
-        "gaps": _load_gaps(path) + gaps,
+        "gaps": merged,
     }
     replace_text(
         path,
@@ -194,11 +221,15 @@ def chop_pdf(path: Path, *, limit: int = PART_LIMIT) -> dict[str, Any]:
             "gaps": [gap],
             "gaps_path": None,
         }
-    pieces = _concatenated(data)
+    pieces, overflowed = _concatenated(data, max_parts=MAX_CHOP_PARTS)
     parts: list[dict[str, Any]] = []
     gaps: list[dict[str, Any]] = []
     single_fit = (
-        len(pieces) == 1 and pieces[0] == data and len(data) <= limit and readable_pdf(data)
+        not overflowed
+        and len(pieces) == 1
+        and pieces[0] == data
+        and len(data) <= limit
+        and readable_pdf(data)
     )
     if single_fit:
         return {
@@ -210,7 +241,7 @@ def chop_pdf(path: Path, *, limit: int = PART_LIMIT) -> dict[str, Any]:
         }
     folder = target.parent / f"{target.stem}-read-parts"
     index = 0
-    for piece in pieces:
+    for piece in pieces[:MAX_CHOP_PARTS]:
         index += 1
         if readable_pdf(piece) and len(piece) <= limit:
             folder.mkdir(parents=True, exist_ok=True)
@@ -238,6 +269,17 @@ def chop_pdf(path: Path, *, limit: int = PART_LIMIT) -> dict[str, Any]:
                 "bytes_on_machine": target.is_file(),
                 "offset": 0,
                 "length": len(piece),
+            }
+        )
+    if overflowed:
+        gaps.append(
+            {
+                "source": target.name,
+                "part": len(pieces) + 1,
+                "reason": f"too many PDF parts (over {MAX_CHOP_PARTS})",
+                "bytes_on_machine": target.is_file(),
+                "offset": 0,
+                "length": 0,
             }
         )
     gaps_path = record_read_gaps(target.parent, gaps)
@@ -431,16 +473,23 @@ def _objects(data: bytes) -> dict[int, bytes]:
     return found
 
 
-def _streams(body: bytes) -> list[bytes]:
+def _streams(body: bytes, *, budget: list[int] | None = None) -> list[bytes]:
     chunks: list[bytes] = []
     for match in re.finditer(rb"stream\r?\n(.*?)endstream", body, re.DOTALL):
+        remaining = budget[0] if budget is not None else MAX_DOC_STREAM_BYTES
+        if remaining <= 0:
+            break
         raw = match.group(1).rstrip(b"\r\n")
         header = body[max(0, match.start() - 200) : match.start()]
         if b"FlateDecode" in header:
+            cap = min(MAX_STREAM_BYTES, remaining)
             try:
-                raw = zlib.decompress(raw)
+                decompressor = zlib.decompressobj()
+                raw = decompressor.decompress(raw, cap)
             except zlib.error:
-                pass
+                raw = raw[:cap]
+            if budget is not None:
+                budget[0] = max(0, budget[0] - len(raw))
         chunks.append(raw)
     return chunks
 
@@ -452,28 +501,55 @@ def _paren_text(blob: bytes) -> str:
 
 def _page_texts(data: bytes) -> list[str]:
     objects = _objects(data)
-    pages: list[tuple[int, str]] = []
+    budget = [MAX_DOC_STREAM_BYTES]
+    content_text_cache: dict[int, str] = {}
+    matched_pages: list[tuple[int, bytes]] = []
     for number, body in objects.items():
-        if not re.search(rb"/Type\s*/Page(?!s)\b", body):
-            continue
-        contents = re.findall(rb"/Contents\s+(\d+)\s+0\s+R", body)
-        blobs: list[bytes] = []
-        for content_id in contents:
-            content = objects.get(int(content_id))
-            if content is None:
+        if re.search(rb"/Type\s*/Page(?!s)\b", body):
+            matched_pages.append((number, body))
+    if matched_pages:
+        matched_pages.sort(key=lambda pair: pair[0])
+        matched_pages = matched_pages[:MAX_PDF_PAGES]
+        pages: list[str] = []
+        total_chars = 0
+        for _number, body in matched_pages:
+            if total_chars >= MAX_DOC_TEXT_CHARS:
+                pages.append("")
                 continue
-            streams = _streams(content)
-            blobs.append(b"\n".join(streams) if streams else content)
-        if not blobs:
-            streams = _streams(body)
-            blobs = streams or [body]
-        pages.append((number, "\n".join(_paren_text(blob) for blob in blobs)))
-    if pages:
-        pages.sort()
-        return [text for _, text in pages]
-    streams = _streams(data)
+            contents = re.findall(rb"/Contents\s+(\d+)\s+0\s+R", body)
+            page_chunks: list[str] = []
+            for content_id in contents:
+                cid = int(content_id)
+                cached = content_text_cache.get(cid)
+                if cached is None:
+                    content = objects.get(cid)
+                    if content is None:
+                        continue
+                    streams = _streams(content, budget=budget)
+                    blob = b"\n".join(streams) if streams else content
+                    cached = _paren_text(blob)
+                    content_text_cache[cid] = cached
+                if cached:
+                    page_chunks.append(cached)
+                    if sum(len(chunk) for chunk in page_chunks) + total_chars >= MAX_DOC_TEXT_CHARS:
+                        break
+            if not page_chunks and not contents:
+                streams = _streams(body, budget=budget)
+                blobs = streams or [body]
+                for blob in blobs:
+                    chunk = _paren_text(blob)
+                    if chunk:
+                        page_chunks.append(chunk)
+            page_text = "\n".join(page_chunks)
+            remaining_chars = MAX_DOC_TEXT_CHARS - total_chars
+            if len(page_text) > remaining_chars:
+                page_text = page_text[:remaining_chars]
+            total_chars += len(page_text)
+            pages.append(page_text)
+        return pages
+    streams = _streams(data, budget=budget)
     blob = b"\n".join(streams) if streams else data
-    return [_paren_text(blob)]
+    return [_paren_text(blob)[:MAX_DOC_TEXT_CHARS]]
 
 
 def _mask_gaps(data: bytes, gaps: list[dict[str, Any]]) -> bytes:
@@ -636,6 +712,7 @@ def _record_blank_pages(
 ) -> list[dict[str, Any]]:
     known = {_gap_key(gap) for gap in existing}
     fresh: list[dict[str, Any]] = []
+    overflow_count = 0
     for index, text in enumerate(page_texts, start=1):
         if text.strip():
             continue
@@ -648,7 +725,21 @@ def _record_blank_pages(
         }
         if _gap_key(gap) in known:
             continue
-        fresh.append(gap)
+        if len(fresh) < MAX_BLANK_PAGE_GAPS:
+            fresh.append(gap)
+        else:
+            overflow_count += 1
+    if overflow_count:
+        overflow_gap: dict[str, Any] = {
+            "source": path.name,
+            "part": "overflow",
+            "reason": "too many blank pages",
+            "omitted": overflow_count,
+            "bytes_on_machine": True,
+            "quoted": False,
+        }
+        if _gap_key(overflow_gap) not in known:
+            fresh.append(overflow_gap)
     if fresh and _can_record_gaps(path.parent, essay_id):
         try:
             record_read_gaps(path.parent, fresh)

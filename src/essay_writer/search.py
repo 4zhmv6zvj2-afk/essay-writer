@@ -10,6 +10,7 @@ not in the sources holds. The same handler serves every writing type.
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import os
@@ -18,7 +19,7 @@ import urllib.error
 import urllib.parse
 from typing import Any
 
-from essay_writer import safe_url
+from essay_writer import debug_log, safe_url
 from essay_writer.confirm import (
     NO_MATCHING_DRAFT,
     PREVIEW,
@@ -145,6 +146,15 @@ def openalex_status() -> dict[str, Any]:
     return {"key_present": openalex_api_key() is not None}
 
 
+def _redact_remote_detail(text: str) -> str:
+    secrets = [
+        value
+        for value in (openalex_api_key(), consensus_api_key(), unpaywall_email())
+        if isinstance(value, str) and value.strip()
+    ]
+    return debug_log.scrub(text, secrets)
+
+
 def _refusal_detail(status: int, body: bytes) -> str:
     """One short reason from the error body. Never a request key."""
     try:
@@ -155,23 +165,24 @@ def _refusal_detail(status: int, body: bytes) -> str:
         for name in ("detail", "message", "error"):
             value = payload.get(name)
             if isinstance(value, str) and value.strip():
-                return value.strip()[:200]
+                return _redact_remote_detail(value.strip())[:200]
     return f"HTTP {status}" if status else "the look-up did not answer"
 
 
 def _student_lookup_detail(detail: str) -> str:
     """Card text. A resolved internal address is logged for the operator and removed here."""
-    match = _NON_PUBLIC_ADDRESS.search(detail)
+    scrubbed = _redact_remote_detail(detail)
+    match = _NON_PUBLIC_ADDRESS.search(scrubbed)
     if match is None:
-        return detail[:200]
-    _OPERATOR.warning("look-up refused: %s", detail)
-    rest = detail[match.end() :].lstrip(" .")
+        return scrubbed[:200]
+    _OPERATOR.warning("look-up refused: %s", scrubbed)
+    rest = scrubbed[match.end() :].lstrip(" .")
     if rest.endswith(">"):
         rest = rest[:-1].rstrip()
     student = "the host resolves to a non-public address"
     if rest:
         student = f"{student}. {rest}"
-    return student[:200]
+    return _redact_remote_detail(student)[:200]
 
 
 def _get_json(url: str, headers: dict[str, str] | None = None) -> dict[str, Any] | None:
@@ -205,7 +216,13 @@ def _get_json(url: str, headers: dict[str, str] | None = None) -> dict[str, Any]
             step="json",
         )
         raise LookupRefused(0, "The look-up did not return JSON. Try this look-up again.") from None
-    except (safe_url.Refused, urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (
+        safe_url.Refused,
+        urllib.error.URLError,
+        http.client.HTTPException,
+        TimeoutError,
+        OSError,
+    ) as exc:
         detail = str(exc).strip() or "the look-up did not answer"
         raise LookupRefused(0, _student_lookup_detail(detail)) from None
     if not isinstance(payload, dict):

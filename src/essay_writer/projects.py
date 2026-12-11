@@ -1212,13 +1212,11 @@ def _rewrite_docx(path: Path, old: str, new: str) -> None:
     Covers body paragraphs (including an id split across runs), tables, headers,
     footers, text boxes, and core properties. `-1` does not replace `-10`.
     """
-    import zipfile
-
-    from docx import Document
+    from essay_writer.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
 
     try:
-        document = Document(str(path))
-    except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+        document = open_docx_safe(path)
+    except DOCX_OPEN_ERRORS:
         return
     changed = _rewrite_story(document.element, old, new)
     for rel in document.part.rels.values():

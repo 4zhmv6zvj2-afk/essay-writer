@@ -21,6 +21,7 @@ host, or a bad redirect is an empty download, never a truncated paper.
 
 from __future__ import annotations
 
+import http.client
 import re
 import urllib.error
 from collections.abc import Callable
@@ -145,7 +146,14 @@ def fetch_url(url: str) -> tuple[int, str | None, bytes]:
         ) as response:
             header = response.headers.get("Content-Type") if response.headers is not None else None
             return int(response.status or 200), header, response.read()
-    except (safe_url.Refused, urllib.error.URLError, TimeoutError, OSError, ValueError):
+    except (
+        safe_url.Refused,
+        urllib.error.URLError,
+        http.client.HTTPException,
+        TimeoutError,
+        OSError,
+        ValueError,
+    ):
         return 0, None, b""
     return 0, None, b""
 

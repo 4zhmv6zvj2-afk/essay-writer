@@ -323,20 +323,14 @@ def _reference_lines_from_docx(document) -> list[str]:
             continue
         if child.tag != qn("w:tbl") or not current:
             continue
+        from essay_writer.docx_primitives import MAX_DOCX_TABLE_CELLS, iter_table_tc_elements
+
         table = Table(child, document)
         stop = False
-        for row in table.rows:
-            seen: set[int] = set()
-            for cell in row.cells:
-                ident = id(cell._tc)
-                if ident in seen:
-                    continue
-                seen.add(ident)
-                for paragraph in cell.paragraphs:
-                    if consume(paragraph):
-                        stop = True
-                        break
-                if stop:
+        for tc in iter_table_tc_elements(table, max_cells=MAX_DOCX_TABLE_CELLS):
+            for paragraph_el in tc.findall(qn("w:p")):
+                if consume(Paragraph(paragraph_el, document)):
+                    stop = True
                     break
             if stop:
                 break
@@ -346,11 +340,11 @@ def _reference_lines_from_docx(document) -> list[str]:
 
 
 def _reference_lines_in_docx(path: Path) -> int:
-    from docx import Document
+    from essay_writer.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
 
     try:
-        document = Document(str(path))
-    except Exception:
+        document = open_docx_safe(path)
+    except DOCX_OPEN_ERRORS:
         return 0
     return len(_reference_lines_from_docx(document))
 
@@ -427,13 +421,12 @@ def _pack_from_citation_fields(
     source: Path,
 ) -> tuple[dict[str, Any], list[str], list[str], str] | None:
     """Recover an essay pack through ``read_citation_fields``."""
-    from docx import Document
-
+    from essay_writer.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
     from essay_writer.word import read_citation_fields
 
     try:
-        document = Document(str(source))
-    except Exception:
+        document = open_docx_safe(source)
+    except DOCX_OPEN_ERRORS:
         return None
     saved_sources = _saved_sources_for_citation_fields(essay_id)
     field_read = read_citation_fields(document, saved_sources)
@@ -1007,11 +1000,11 @@ def _stage10_manifest(
 
 def _docx_reference_words(source: Path, *, exclude_citations: bool) -> int:
     """Count words printed in the existing sequence Word file's References section."""
-    from docx import Document
+    from essay_writer.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
 
     try:
-        document = Document(str(source))
-    except Exception:
+        document = open_docx_safe(source)
+    except DOCX_OPEN_ERRORS:
         return 0
     lines = _reference_lines_from_docx(document)
     if not lines:

@@ -223,17 +223,13 @@ def _handbook_problem() -> str | None:
 
 
 def _open(path: Path):
-    from zipfile import BadZipFile
-
-    from docx.opc.exceptions import PackageNotFoundError
+    from essay_writer.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
 
     if not Path(path).is_file():
         return None
     try:
-        from docx import Document
-
-        return Document(str(path))
-    except (OSError, ValueError, KeyError, BadZipFile, PackageNotFoundError):
+        return open_docx_safe(path)
+    except DOCX_OPEN_ERRORS:
         return None
 
 

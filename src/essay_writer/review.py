@@ -145,9 +145,8 @@ def _has_citation_fields(document: Any) -> bool:
 def _read_docx(path: Path) -> dict[str, Any]:
     """Open one Word file. A missing file is not invented."""
     import hashlib
-    from zipfile import BadZipFile
 
-    from docx.opc.exceptions import PackageNotFoundError
+    from essay_writer.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
 
     if not path.is_file():
         return {
@@ -161,14 +160,12 @@ def _read_docx(path: Path) -> dict[str, Any]:
             "has_citation_fields": False,
         }
     try:
-        from docx import Document
-
-        document = Document(str(path))
+        document = open_docx_safe(path)
         texts = [
             paragraph.text.strip() for paragraph in document.paragraphs if paragraph.text.strip()
         ]
         has_fields = _has_citation_fields(document)
-    except (OSError, ValueError, KeyError, BadZipFile, PackageNotFoundError):
+    except DOCX_OPEN_ERRORS:
         return {
             "exists": True,
             "opened": False,

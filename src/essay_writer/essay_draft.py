@@ -781,12 +781,12 @@ def _list_rows(essay_id: str, sources: list[dict[str, Any]]) -> list[dict[str, A
 
 def _append_citation(essay_id: str, annotation: Path, paper: dict[str, Any]) -> None:
     """Add one citation line. An existing paragraph on that line stays."""
-    from docx import Document
+    from essay_writer.docx_primitives import open_docx_safe
 
     cited = _with_pdf_year(essay_id, paper)
     line = reference_line(cited)
     if annotation.is_file():
-        document = Document(str(annotation))
+        document = open_docx_safe(annotation)
         if any(line in (paragraph.text or "") for paragraph in document.paragraphs):
             return
     else:

@@ -4,9 +4,8 @@ text of this essay contains it. Sample reference-list lines are not sources.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
-
-from docx import Document
 
 from essay_writer.cite_open import (
     author_kept,
@@ -48,20 +47,44 @@ def read_gathered_text(path: Any, essay_id: str | None = None) -> str:
     if suffix == ".pdf":
         return open_for_citation(path, essay_id).text
     if suffix == ".docx":
-        document = Document(str(path))
-        chunks = [paragraph.text for paragraph in document.paragraphs]
+        from essay_writer.docx_primitives import (
+            MAX_DOCX_TABLE_CELLS,
+            MAX_DOCX_TEXT_CHARS,
+            iter_table_tc_elements,
+            open_docx_safe,
+            tc_text,
+        )
+
+        document = open_docx_safe(path)
+        chunks: list[str] = []
+        total_chars = 0
+        for paragraph in document.paragraphs:
+            text = paragraph.text
+            chunks.append(text)
+            total_chars += len(text) + 1
+            if total_chars >= MAX_DOCX_TEXT_CHARS:
+                return "\n".join(chunks)[:MAX_DOCX_TEXT_CHARS]
         for table in document.tables:
-            for row in table.rows:
-                for cell in row.cells:
-                    chunks.append(cell.text)
+            for tc in iter_table_tc_elements(table, max_cells=MAX_DOCX_TABLE_CELLS):
+                text = tc_text(tc)
+                chunks.append(text)
+                total_chars += len(text) + 1
+                if total_chars >= MAX_DOCX_TEXT_CHARS:
+                    return "\n".join(chunks)[:MAX_DOCX_TEXT_CHARS]
         return "\n".join(chunks)
     if is_image_suffix(suffix):
         return saved_photo_words(path)
     if suffix in TEXT_SUFFIXES:
+        from essay_writer.docx_primitives import MAX_DOCX_FILE_BYTES
         from essay_writer.textutil import decode_stored_text
 
+        target = Path(path)
         try:
-            return decode_stored_text(path.read_bytes())
+            if target.is_symlink():
+                raise ValueError(f"{target.name} cannot be a symlink.")
+            if target.stat().st_size > MAX_DOCX_FILE_BYTES:
+                raise ValueError(f"{target.name} exceeds the maximum readable file size.")
+            return decode_stored_text(target.read_bytes())
         except UnicodeDecodeError as exc:
             raise ValueError(
                 f"{path.name} is not UTF-8. Re-save it as UTF-8 and run this check again."
