@@ -8,8 +8,10 @@ from helpers import picked
 from essay_writer.health import essay_health
 from essay_writer.intake import essay_intake, essay_unassigned_collect
 from essay_writer.paths import (
+    essay_dir,
     kb1_module_dir,
     kb1_sequence_dir,
+    read_last_saved,
     recommended_paths,
     sequence_dir,
     uploads_dir,
@@ -434,3 +436,27 @@ def test_unchanged_word_file_does_not_start_a_sequence(workspace):
     assert report["summary"]["same_file"] is True
     assert report["wrote"] is False
     assert not sequence_dir(MODULE, 2).exists()
+
+
+def test_deleting_only_sequence_clears_last_saved_and_keeps_module_brief(workspace):
+    _confirm_new()
+    brief = essay_dir(MODULE) / "brief.md"
+    brief.write_text("module brief\n", encoding="utf-8")
+    target = f"{MODULE}-1"
+    assert read_last_saved(MODULE) == 1
+
+    draft = essay_project_delete(MODULE, "preview", version=target)
+    assert draft["ok"] is True
+    assert draft["scope"] == "sequence"
+    assert draft["version"] == target
+
+    deleted = essay_project_delete(MODULE, "save", version=target, **picked(draft))
+    assert deleted["ok"] is True
+    assert deleted["deleted"] is True
+    assert deleted["scope"] == "sequence"
+    assert not sequence_dir(MODULE, 1).exists()
+    assert read_last_saved(MODULE) is None
+    assert brief.read_text(encoding="utf-8") == "module brief\n"
+
+    replay = essay_project_delete(MODULE, "save", version=target, **picked(draft))
+    assert replay["ok"] is False
