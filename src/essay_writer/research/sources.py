@@ -90,7 +90,6 @@ ABSTRACT_FIELDS = (
 _SUPPLIED = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$")
 _DOI_URL = re.compile(r"^(?:https?://(?:dx\.)?doi\.org/|doi\.org/)", re.IGNORECASE)
 _DOI_LABEL = re.compile(r"^doi:\s*", re.IGNORECASE)
-_FLOOR_DOI = re.compile(r"^(?:https?://(?:dx\.)?doi\.org/)", re.IGNORECASE)
 _YEAR_TAIL = r"\d{4}[a-z]?"
 
 
@@ -119,19 +118,20 @@ def is_retracted_source(source: object) -> bool:
 
 def canonical_doi(value: object) -> str:
     """DOI with the URL and ``doi:`` label removed, trailing dot dropped, case folded."""
-    raw = text(value)
-    if not raw:
-        return ""
-    raw = _DOI_URL.sub("", raw)
-    raw = _DOI_LABEL.sub("", raw)
-    return raw.strip().rstrip(".").casefold()
+    raw = text(value).casefold()
+    while raw:
+        updated = _DOI_LABEL.sub("", _DOI_URL.sub("", raw)).strip().rstrip(".")
+        if updated == raw:
+            break
+        raw = updated
+    return raw
 
 
 def doi_key(value: object) -> str:
     """DOI key used when counting distinct works. A non-string is blank."""
     if not isinstance(value, str):
         return ""
-    return _FLOOR_DOI.sub("", value.strip()).casefold()
+    return canonical_doi(value)
 
 
 def fold_piece(value: str) -> str:

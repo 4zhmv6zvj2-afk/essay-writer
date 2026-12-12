@@ -1,4 +1,4 @@
-"""Hypothesis property tests for parsers, SSRF guards, .docx opening, and handoff paths."""
+"""Hypothesis property tests for parsers, SSRF guards, sources, .docx opening, and handoff paths."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import os
 import zipfile
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from essay_writer.citations.cite_open import (
@@ -17,6 +17,13 @@ from essay_writer.citations.cite_open import (
     page_value_kind,
 )
 from essay_writer.research import safe_url
+from essay_writer.research.sources import (
+    canonical_doi,
+    distinct_works,
+    doi_key,
+    mint_source_id,
+    same_source,
+)
 from essay_writer.word.docx_primitives import open_docx_safe
 from essay_writer.word.draft_record import read_markers
 from essay_writer.workspace.sequence_handoff import _embedded_path_error, _validate_arcname
@@ -197,3 +204,77 @@ def test_sequence_handoff_embedded_path_error_blocks_escapes_and_cross_module(
     bad_path: str,
 ) -> None:
     assert _embedded_path_error(bad_path, "MOD1004AA") is not None
+
+
+_DOI_PREFIX = st.sampled_from(
+    ["", "https://doi.org/", "http://dx.doi.org/", "doi.org/", "doi:", "DOI: "]
+)
+_DOI_BODY = st.sampled_from(["", "10.1000/xyz", "10.1000/XYZ", "10.1000/other"])
+_DOI_SUFFIX = st.sampled_from(["", ".", "..", " "])
+_DOI_STRING = st.one_of(
+    st.tuples(_DOI_PREFIX, _DOI_PREFIX, _DOI_BODY, _DOI_SUFFIX).map("".join),
+    st.text(max_size=80),
+)
+_SOURCE_RECORD = st.fixed_dictionaries(
+    {
+        "source_id": st.one_of(st.just(""), st.text(max_size=24)),
+        "id": st.one_of(st.just(""), st.text(max_size=24)),
+        "doi": _DOI_STRING,
+        "title": st.one_of(st.just(""), st.text(max_size=40)),
+        "author": st.one_of(st.just(""), st.text(max_size=30)),
+        "year": st.one_of(st.just(""), st.integers(1900, 2030).map(str)),
+        "locator": st.one_of(st.just(""), st.text(max_size=30)),
+    }
+)
+
+
+@_FAST
+@example(raw="DOI: https://doi.org/10.1016/j.jclepro.2022.130001")
+@example(raw="doi:doi:10.1000/xyz.")
+@example(raw="https://doi.org/https://doi.org/10.1000/xyz")
+@given(raw=_DOI_STRING)
+def test_sources_canonical_doi_is_idempotent_and_matches_doi_key(raw: str) -> None:
+    cleaned = canonical_doi(raw)
+    assert canonical_doi(cleaned) == cleaned
+    assert doi_key(raw) == cleaned
+
+
+def test_sources_canonical_doi_strips_labeled_doi_url() -> None:
+    assert (
+        canonical_doi("DOI: https://doi.org/10.1016/j.jclepro.2022.130001.")
+        == "10.1016/j.jclepro.2022.130001"
+    )
+    assert doi_key(12345) == ""
+
+
+@_FAST
+@example(doi1="10.1000/xyz", doi2="doi:10.1000/xyz")
+@example(doi1="10.1000/xyz", doi2="10.1000/xyz.")
+@example(doi1="10.1000/xyz", doi2="DOI: https://doi.org/10.1000/xyz.")
+@given(
+    doi1=st.tuples(_DOI_PREFIX, _DOI_PREFIX, _DOI_BODY, _DOI_SUFFIX).map("".join),
+    doi2=st.tuples(_DOI_PREFIX, _DOI_PREFIX, _DOI_BODY, _DOI_SUFFIX).map("".join),
+)
+def test_sources_distinct_works_agrees_with_same_source_on_doi_variants(
+    doi1: str, doi2: str
+) -> None:
+    left = {"title": "Supply Chain", "author": "Smith, J.", "year": "2022", "doi": doi1}
+    right = {"title": "Supply Chain", "author": "Smith, J.", "year": "2022", "doi": doi2}
+    c1, c2 = canonical_doi(doi1), canonical_doi(doi2)
+    if c1 and c2 and c1 != c2:
+        assert not same_source(left, right)
+        assert len(distinct_works([left, right])) == 2
+    else:
+        assert same_source(left, right)
+        assert len(distinct_works([left, right])) == 1
+
+
+@_FAST
+@given(left=_SOURCE_RECORD, right=_SOURCE_RECORD)
+def test_sources_same_source_is_symmetric_and_mint_source_id_is_stable(
+    left: dict[str, str], right: dict[str, str]
+) -> None:
+    assert same_source(left, right) == same_source(right, left)
+    minted = mint_source_id(left)
+    if minted:
+        assert mint_source_id({**left, "source_id": minted}) == minted
