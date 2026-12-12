@@ -248,9 +248,13 @@ def test_render_plugin_rules_specifies_mixed_workflow_swarm_and_portable_tiering
         # Strict Stage 6 and Stage 9 independent review isolation.
         assert "never call `essay_review` directly from the main writer chat" in lowered
         assert "never share a swarm board" in lowered
+        assert "persistent swarm board" in lowered
+        assert "inside a fresh stage 9" in lowered
+        assert "never directly from the main essay conversation" in lowered
         assert "claim-auditor" in lowered
         assert "craft-spotter" in lowered
         assert "rubric-marker" in lowered
+        assert "cross-model" in lowered
         assert "1 cross-check round" in lowered
 
         # Portable role-based model binding.

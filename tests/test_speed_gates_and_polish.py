@@ -235,6 +235,8 @@ def test_antigravity_orchestration_parity_across_skill_setup_and_architecture() 
         assert "stage 6" in lowered and "stage 9" in lowered, name
         assert "single-writer" in lowered or "single main writer" in lowered, name
         assert "isolated" in lowered, name
+        assert "inside a fresh stage 9" in lowered, name
+        assert "own clean board" in lowered or "own brand-new board" in lowered, name
         assert "hardcode" in lowered or "hardcoded" in lowered, name
 
     setup_lower = setup_doc.casefold()
@@ -246,6 +248,7 @@ def test_antigravity_orchestration_parity_across_skill_setup_and_architecture() 
     assert "claim-auditor" in setup_lower
     assert "craft-spotter" in setup_lower
     assert "rubric-marker" in setup_lower
+    assert "cross-model" in setup_lower
     assert "kill" in setup_lower
 
 
