@@ -16,7 +16,7 @@ from essay_writer.harvard import _field
 from essay_writer.harvard_ref_check import compliance_misses, sources_the_file_accounts_for
 from essay_writer.paths import work_dir
 from essay_writer.reference_line import prose_issues, reference_line, reference_parts
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.review import essay_review, read_submit_word
 from essay_writer.revise import essay_revise
 from essay_writer.validate import _cited_sentences

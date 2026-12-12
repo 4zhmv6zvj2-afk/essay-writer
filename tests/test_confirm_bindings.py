@@ -26,8 +26,8 @@ from essay_writer.confirm import card_digest
 from essay_writer.fingerprint import digest
 from essay_writer.install.setup import essay_setup
 from essay_writer.paths import work_dir
-from essay_writer.research import essay_research_full, essay_research_summary
-from essay_writer.search import essay_dig
+from essay_writer.research.research import essay_research_full, essay_research_summary
+from essay_writer.research.search import essay_dig
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import load_pointer
 from essay_writer.writing_basics import STAGE_ORDER
@@ -159,7 +159,9 @@ def test_setup_old_draft_without_hashes_cannot_be_confirmed(tmp_path, monkeypatc
 
 
 def _stub_empty_lookups(monkeypatch):
-    monkeypatch.setattr("essay_writer.search._get_json", lambda url, headers=None: {"results": []})
+    monkeypatch.setattr(
+        "essay_writer.research.search._get_json", lambda url, headers=None: {"results": []}
+    )
 
 
 def test_dig_card_digest_is_returned_and_a_confirm_without_it_is_refused(workspace, monkeypatch):

@@ -26,10 +26,10 @@ from typing import Any
 from essay_writer.durable import replace_text
 from essay_writer.paths import work_dir, workspace_root
 from essay_writer.records import read_json, write_json
-from essay_writer.sources import (
+from essay_writer.research.sources import (
     ABSTRACT_FIELDS as KEPT_ON_ABSTRACT,
 )
-from essay_writer.sources import (
+from essay_writer.research.sources import (
     _issued_count,
     assign_short_ids,
     canonical_doi,
@@ -43,7 +43,7 @@ from essay_writer.sources import (
     structured_authors,
     token_matches,
 )
-from essay_writer.sources import (
+from essay_writer.research.sources import (
     text as _source_text,
 )
 from essay_writer.textutil import PAREN, fold_name
@@ -784,7 +784,7 @@ def first_write_block(essay_id: str) -> dict[str, Any] | None:
     does not.
     """
     from essay_writer.confirm import refuse
-    from essay_writer.min_sources import draft_block
+    from essay_writer.research.min_sources import draft_block
 
     waiting = draft_block(essay_id)
     if waiting:

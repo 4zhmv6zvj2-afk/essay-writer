@@ -1,11 +1,12 @@
 """Mid-build progress: a start, a finished step, and a line about every five minutes."""
 
 import json
+from pathlib import Path
 
 import pytest
 from helpers import ESSAY, open_sequence, picked, plant_gathered_source, write_upload
 
-from essay_writer.build_status import (
+from essay_writer.diagnostics.build_status import (
     HEARTBEAT_SECONDS,
     arm_idle_clock,
     begin_mid_build,
@@ -39,7 +40,7 @@ def _clear_status():
 
 
 def _clock(monkeypatch, clock: dict[str, float]) -> None:
-    monkeypatch.setattr("essay_writer.build_status._now", lambda: clock["t"])
+    monkeypatch.setattr("essay_writer.diagnostics.build_status._now", lambda: clock["t"])
 
 
 def _plain(line: str) -> None:
@@ -97,7 +98,7 @@ def test_a_finished_step_resets_the_five_minute_gap(monkeypatch):
 
 
 def note_finished():
-    from essay_writer.build_status import note_milestone
+    from essay_writer.diagnostics.build_status import note_milestone
 
     return note_milestone("MOD1004AA-2", "annotation", activity="annotating")
 
@@ -325,7 +326,7 @@ def test_stage5_draft_that_stores_says_the_first_draft_is_ready(workspace, monke
 
 def test_idle_clock_thread_is_a_daemon_and_only_arms_once(monkeypatch):
     """The idle loop cannot keep a process alive: it is a daemon and arms once."""
-    import essay_writer.build_status as build_status
+    import essay_writer.diagnostics.build_status as build_status
 
     made: list[dict] = []
 
@@ -346,7 +347,7 @@ def test_idle_clock_thread_is_a_daemon_and_only_arms_once(monkeypatch):
 
 def test_idle_clock_explicit_no_start_policy(monkeypatch):
     """A caller can record the clock as handled without leaving a thread behind."""
-    import essay_writer.build_status as build_status
+    import essay_writer.diagnostics.build_status as build_status
 
     made: list[dict] = []
 
@@ -358,3 +359,17 @@ def test_idle_clock_explicit_no_start_policy(monkeypatch):
     assert arm_idle_clock(start=False) is False
     assert arm_idle_clock() is False
     assert made == []
+
+
+def test_build_status_load_payload_refuses_index_outside_essay_writer(
+    workspace: Path, tmp_path: Path
+) -> None:
+    import essay_writer.diagnostics.build_status as build_status
+
+    seq1 = open_sequence()
+    outside_session = tmp_path / ".build-session.json"
+    outside_session.write_text(json.dumps({"pid": 999999, "activity": "x"}), encoding="utf-8")
+    index_path = workspace / ".build-sessions.json"
+    index_path.write_text(json.dumps({seq1: str(outside_session)}), encoding="utf-8")
+    assert build_status._load_payload(seq1) is None
+    assert outside_session.is_file()  # must not be unlinked

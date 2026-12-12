@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import stat
 import threading
 import zipfile
 from pathlib import Path
@@ -11,8 +12,9 @@ from pathlib import Path
 import pytest
 
 from essay_writer.confirm import refuse
-from essay_writer.debug_log import essay_debug_wipe, support_bundle, traced
-from essay_writer.incident import (
+from essay_writer.diagnostics import incident
+from essay_writer.diagnostics.debug_log import essay_debug_wipe, support_bundle, traced
+from essay_writer.diagnostics.incident import (
     ALLOWED_MESSAGES,
     FILENAME,
     incident_path,
@@ -72,7 +74,7 @@ def test_a_refusal_is_recorded_with_debug_off(workspace, monkeypatch) -> None:
 def test_an_exception_keeps_the_class_and_drops_the_message(workspace, monkeypatch) -> None:
     monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
     monkeypatch.setenv("ESSAY_WRITER_BUILD", "build-p910")
-    from essay_writer import incident
+    from essay_writer.diagnostics import incident
 
     incident._CACHE.pop("build", None)
 
@@ -144,7 +146,7 @@ def test_the_two_hundredth_line_rotates(workspace) -> None:
 
 
 def test_a_byte_cap_rotates(workspace, monkeypatch) -> None:
-    from essay_writer import incident
+    from essay_writer.diagnostics import incident
 
     monkeypatch.setattr(incident, "MAX_BYTES", 80)
     monkeypatch.setattr(incident, "MAX_LINES", 1000)
@@ -155,7 +157,7 @@ def test_a_byte_cap_rotates(workspace, monkeypatch) -> None:
 
 
 def test_concurrent_appends_do_not_drop_a_line(workspace, monkeypatch) -> None:
-    from essay_writer import incident
+    from essay_writer.diagnostics import incident
 
     monkeypatch.setattr(incident, "MAX_LINES", 15)
     for index in range(15):
@@ -190,7 +192,7 @@ def test_concurrent_appends_do_not_drop_a_line(workspace, monkeypatch) -> None:
 
 
 def test_wipe_removes_the_record_and_the_rotated_file(workspace, monkeypatch) -> None:
-    from essay_writer import incident
+    from essay_writer.diagnostics import incident
 
     monkeypatch.setattr(incident, "MAX_LINES", 1)
     _plant("row-0")
@@ -205,7 +207,7 @@ def test_wipe_removes_the_record_and_the_rotated_file(workspace, monkeypatch) ->
 
 
 def test_a_logging_failure_does_not_stop_the_student(workspace, monkeypatch) -> None:
-    from essay_writer import incident
+    from essay_writer.diagnostics import incident
     from essay_writer.docx_primitives import WORD_TITLE_SPARE, document_title
 
     def boom(_path, _data):
@@ -217,7 +219,7 @@ def test_a_logging_failure_does_not_stop_the_student(workspace, monkeypatch) -> 
 
 def test_the_bundle_names_the_failure_and_hides_the_essay(workspace, monkeypatch) -> None:
     monkeypatch.setenv("ESSAY_WRITER_BUILD", "build-p910")
-    from essay_writer import incident
+    from essay_writer.diagnostics import incident
 
     incident._CACHE.pop("build", None)
     note(
@@ -336,7 +338,7 @@ def test_the_cli_writes_the_bundle(workspace, capsys) -> None:
 
 
 def test_the_build_and_the_prompt_hash_are_read_once(workspace, monkeypatch) -> None:
-    from essay_writer import incident
+    from essay_writer.diagnostics import incident
 
     incident._CACHE.clear()
     calls = {"build": 0, "prompt": 0}
@@ -390,7 +392,7 @@ def test_a_hand_built_refusal_is_recorded_on_the_door(workspace) -> None:
 
 
 def test_concurrent_notes_read_the_prompt_once(workspace, monkeypatch) -> None:
-    from essay_writer import incident
+    from essay_writer.diagnostics import incident
 
     incident._CACHE.clear()
     calls = {"n": 0}
@@ -438,3 +440,15 @@ def test_the_operator_doc_names_the_mode_and_the_dev_fallback() -> None:
     assert "incident.jsonl" in ignored
     assert "incident.jsonl.1" in ignored
     assert "support.zip" in ignored
+
+
+def test_incident_support_zip_mode_0600_and_sequence_length_cap(tmp_path: Path) -> None:
+    dest = tmp_path / "support.zip"
+    incident._write_zip(dest, [("a.txt", b"hello")])
+    assert dest.is_file()
+    assert stat.S_IMODE(dest.stat().st_mode) == 0o600
+
+    long_seq = "MOD1004AA-" + ("9" * 200)
+    assert incident._sequence({"essay_id": long_seq}) == ""
+    assert incident._kept_sequence(long_seq) == ""
+    assert incident._kept_sequence("MOD1004AA-1") == "MOD1004AA-1"

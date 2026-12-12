@@ -15,7 +15,7 @@ from essay_writer.chat_rules import (
     inherited_locks,
     prior_saved_lock_line,
 )
-from essay_writer.debug_log import debug_log_path, land_sha, ml_events_path
+from essay_writer.diagnostics.debug_log import debug_log_path, land_sha, ml_events_path
 from essay_writer.install.first_run import mac_deliverables_record
 from essay_writer.new_version import load_record
 from essay_writer.paths import essay_dir, sequence_dir, work_dir

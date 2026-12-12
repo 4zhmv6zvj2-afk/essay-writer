@@ -21,8 +21,9 @@ from helpers import OTHER, card_digest_for, open_sequence, write_proof
 import essay_writer.shells as shells
 from essay_writer.assignment_gate import confirmed_question
 from essay_writer.essay_draft import ship_4a
-from essay_writer.min_sources import ASK_QUESTION
-from essay_writer.papers_to_download import (
+from essay_writer.paths import essay_dir, work_dir
+from essay_writer.research.min_sources import ASK_QUESTION
+from essay_writer.research.papers_to_download import (
     PLAN_STEP,
     QUESTION_STEP,
     choose_downloads,
@@ -30,9 +31,8 @@ from essay_writer.papers_to_download import (
     return_sentence,
     rows_for_download,
 )
-from essay_writer.paths import essay_dir, work_dir
-from essay_writer.search import _open_candidates, essay_dig
-from essay_writer.sources import stable_source_id
+from essay_writer.research.search import _open_candidates, essay_dig
+from essay_writer.research.sources import stable_source_id
 from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_notes import render_tracking
@@ -124,8 +124,8 @@ def _install(monkeypatch, calls: list[str]) -> None:
             return 200, "text/html", HTML
         return 200, "application/pdf", PDF
 
-    monkeypatch.setattr("essay_writer.search._get_json", fake)
-    monkeypatch.setattr("essay_writer.downloads.fetch_url", fetch)
+    monkeypatch.setattr("essay_writer.research.search._get_json", fake)
+    monkeypatch.setattr("essay_writer.research.downloads.fetch_url", fetch)
 
 
 def _confirm(seq: str, door) -> dict:
@@ -549,7 +549,7 @@ def _missing(monkeypatch, *, question: bool, plan: bool):
         searched.append(str(url))
         return {"results": []}
 
-    monkeypatch.setattr("essay_writer.search._get_json", fake)
+    monkeypatch.setattr("essay_writer.research.search._get_json", fake)
     saved = essay_dig(seq, "fishery closure", "preview")
     assert searched == [], searched
     assert saved["ok"] is False, saved

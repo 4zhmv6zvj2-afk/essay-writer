@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from essay_writer.build_status import follow_mid_process, join_mid_readers, reset_status
+from essay_writer.diagnostics.build_status import follow_mid_process, join_mid_readers, reset_status
 from essay_writer.stage_launch import open_mid_child
 
 

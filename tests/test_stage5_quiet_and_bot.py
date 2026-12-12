@@ -23,7 +23,7 @@ from essay_writer.install.first_run_mac import build_deliverable_handoff
 from essay_writer.install.host_env import RESIDUALS
 from essay_writer.late_chain import STAGE6_OPEN
 from essay_writer.projects import essay_project_delete
-from essay_writer.research import essay_research_full, essay_research_summary
+from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.revise import essay_revise
 from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings

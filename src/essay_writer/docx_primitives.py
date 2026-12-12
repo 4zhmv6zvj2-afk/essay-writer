@@ -441,7 +441,7 @@ def document_title(
             return chosen
     spare = flat_title(fallback)
     if not spare or len(spare) > WORD_TITLE_LIMIT or (banned and spare == banned):
-        from essay_writer.incident import note
+        from essay_writer.diagnostics.incident import note
 
         note(
             "word-title-spare",

@@ -58,7 +58,7 @@ def test_review_opens_the_saved_word_and_can_write_findings(workspace, monkeypat
         encoding="utf-8",
     )
     seq = _open()
-    from essay_writer.research import essay_research_summary
+    from essay_writer.research.research import essay_research_summary
 
     essay_research_summary(seq, "chokepoints", "preview", [marker_source()])
     essay_research_summary(

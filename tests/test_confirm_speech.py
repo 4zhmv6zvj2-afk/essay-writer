@@ -7,7 +7,7 @@ import re
 import pytest
 from helpers import ESSAY, open_sequence, picked, plant_gathered_source
 
-from essay_writer.build_status import reset_status, start_sentence
+from essay_writer.diagnostics.build_status import reset_status, start_sentence
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office_call

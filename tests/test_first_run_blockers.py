@@ -6,9 +6,9 @@ from pathlib import Path
 
 from helpers import ESSAY, open_sequence, picked
 
+from essay_writer.diagnostics.health import essay_health
 from essay_writer.files import essay_originals
 from essay_writer.gates import essay_gates
-from essay_writer.health import essay_health
 from essay_writer.install.first_run import (
     attach_build_mcp,
     mcp_launch_command,
@@ -525,7 +525,7 @@ def test_skip_needs_a_warning_confirm_and_the_plan_sets_the_paid_flag(tmp_path, 
 
 
 def test_free_pdf_lookup_uses_the_doi_endpoint_and_openalex_best_oa_location():
-    from essay_writer.resolvers import openalex_oa_url, unpaywall_doi_url
+    from essay_writer.research.resolvers import openalex_oa_url, unpaywall_doi_url
 
     url = unpaywall_doi_url("10.1038/nature12373", "reader@example.com")
     assert url.startswith("https://api.unpaywall.org/v2/")

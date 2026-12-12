@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from essay_writer.incident import call_frame
+from essay_writer.diagnostics.incident import call_frame
 from essay_writer.server import HANDLERS, REVIEW_HANDLERS
 
 

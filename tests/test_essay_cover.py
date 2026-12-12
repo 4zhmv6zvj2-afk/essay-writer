@@ -28,12 +28,12 @@ from helpers import (
 )
 
 from essay_writer import __version__
+from essay_writer.diagnostics.health import essay_health
 from essay_writer.diary import cover_field_rows, cover_lines_from_field_rows, title_page_spec
-from essay_writer.health import essay_health
 from essay_writer.late_chain import _hydrate_pack_from_docx_cover, _say_written_conclusion
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.programme import PROGRAMME
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.specialists.grok_bot import STAGE5_SAVE_LINE, confirm_line, saved_next
 from essay_writer.stage_llm import advances_without_confirm, stage_title, stage_uses_confirm_card
 from essay_writer.stage_run import essay_stage

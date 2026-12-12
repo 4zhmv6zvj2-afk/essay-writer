@@ -19,7 +19,7 @@ from helpers import (
 )
 
 from essay_writer.copy import essay_shelf_put
-from essay_writer.health import essay_health
+from essay_writer.diagnostics.health import essay_health
 from essay_writer.intake import essay_intake
 from essay_writer.paths import essay_dir, read_last_saved, sequence_dir
 from essay_writer.projects import (
@@ -29,7 +29,7 @@ from essay_writer.projects import (
     essay_sequence_new,
     save_sequence_state,
 )
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
 

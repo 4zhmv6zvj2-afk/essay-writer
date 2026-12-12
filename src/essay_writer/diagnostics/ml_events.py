@@ -3,14 +3,14 @@ from __future__ import annotations
 import hashlib
 import re
 
-from essay_writer.debug_log import (
+from essay_writer.diagnostics.debug_log import (
     DEBUG_WIPE_TOOL,
     _cover_audit_fields,
     _secret_values,
     debug_enabled,
     scrub,
 )
-from essay_writer.operator_event import OperatorEvent, emit
+from essay_writer.diagnostics.operator_event import OperatorEvent, emit
 from essay_writer.paths import ESSAY_ID, SEQUENCE_ID, work_dir
 
 _STAGE_IDS = frozenset(

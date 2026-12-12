@@ -282,7 +282,7 @@ def _health_land_snapshot() -> bytes | None:
     if not isinstance(land, str) or not land.strip() or land.strip().casefold() == "unknown":
         return None
     try:
-        from essay_writer.health import essay_health
+        from essay_writer.diagnostics.health import essay_health
 
         health = essay_health()
     except Exception:
@@ -343,7 +343,7 @@ def _disk_pack_paths(essay_ids: set[str]) -> set[str]:
 def _health_run_ids() -> tuple[set[str], set[str]]:
     """Essay and pack ids already on the health record. Empty when health is down."""
     try:
-        from essay_writer.health import essay_health
+        from essay_writer.diagnostics.health import essay_health
 
         health = essay_health()
     except Exception:
@@ -585,7 +585,7 @@ def essay_debug_wipe(speech: str | None = None) -> dict[str, Any]:
             "That request does not clear the run log.",
             next="Ask again with delete the logs, or clear debug log.",
         )
-    from essay_writer.incident import incident_path, rotated_path, wipe_incident_files
+    from essay_writer.diagnostics.incident import incident_path, rotated_path, wipe_incident_files
 
     removed = wipe_operator_log_files()
     cleared_incident = wipe_incident_files()
@@ -612,7 +612,7 @@ def essay_debug_wipe(speech: str | None = None) -> dict[str, Any]:
 
 def support_bundle() -> dict[str, Any]:
     """Write support.zip in the app folder. A failure does not raise."""
-    from essay_writer.incident import (
+    from essay_writer.diagnostics.incident import (
         BUNDLE_NAME,
         incident_path,
         locked_incident_files,
@@ -852,7 +852,7 @@ def _body(result: Any) -> dict[str, Any] | None:
 
 
 def _package_dir() -> Path:
-    return Path(__file__).resolve().parent
+    return Path(__file__).resolve().parents[1]
 
 
 def _checkout_root() -> Path | None:
@@ -1030,7 +1030,7 @@ def log_word_step(
     if reason:
         event["reason"] = reason
     try:
-        from essay_writer.operator_event import emit
+        from essay_writer.diagnostics.operator_event import emit
 
         emit(event)
     except Exception:
@@ -1105,7 +1105,7 @@ def note_call(
         return
     args = arguments if isinstance(arguments, dict) else {}
     try:
-        from essay_writer.ml_events import note_events
+        from essay_writer.diagnostics.ml_events import note_events
 
         note_events(tool, args, result=result, error=error)
     except Exception:
@@ -1128,7 +1128,7 @@ def traced(tool: str, handler: Callable[..., object]) -> Callable[..., object]:
     @functools.wraps(handler)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         arguments = _bound(handler, args, kwargs)
-        from essay_writer.incident import call_frame, note_exception
+        from essay_writer.diagnostics.incident import call_frame, note_exception
 
         with call_frame(tool, arguments):
             try:

@@ -1,18 +1,22 @@
 """PDF sniff, bad-download classification, and stuck download stops."""
 
+import http.client
 import json
 import re
+import urllib.error
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import is_typeddict
+from typing import Any, is_typeddict
 
+import pytest
 from docx import Document
 from helpers import ESSAY, card_digest_for, confirm_download_words, open_sequence
 
-from essay_writer.downloads import classify_download, run_downloads
 from essay_writer.not_in_sources import gather_sources
-from essay_writer.search import essay_dig
+from essay_writer.research import downloads, safe_url
+from essay_writer.research.downloads import classify_download, run_downloads
+from essay_writer.research.search import essay_dig
 
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
 HTML = (
@@ -279,8 +283,8 @@ def test_dig_confirm_saves_only_real_pdfs_and_lists_the_html_page(workspace, mon
             return 200, "application/pdf", PDF
         return 200, "text/html", HTML
 
-    monkeypatch.setattr("essay_writer.search._get_json", fake_json)
-    monkeypatch.setattr("essay_writer.downloads.fetch_url", fake_fetch)
+    monkeypatch.setattr("essay_writer.research.search._get_json", fake_json)
+    monkeypatch.setattr("essay_writer.research.downloads.fetch_url", fake_fetch)
     draft = essay_dig(seq, "zara supply chain", "preview")
     assert draft["wrote"] is False
     assert "downloads" not in draft
@@ -329,8 +333,8 @@ def _assert_matches_typeddict(value: dict, schema: type) -> None:
 
 
 def test_download_typeddict_schemas_match_runtime_outputs(workspace, monkeypatch):
-    from essay_writer import downloads
-    from essay_writer.download_state import (
+    from essay_writer.research import downloads
+    from essay_writer.research.download_state import (
         DownloadCandidate,
         DownloadFailureRow,
         DownloadRunSummary,
@@ -388,3 +392,44 @@ def test_download_typeddict_schemas_match_runtime_outputs(workspace, monkeypatch
     assert len(loaded["failures"]) == 1
     _assert_matches_typeddict(loaded["papers"][0], SavedPaperRow)
     _assert_matches_typeddict(loaded["failures"][0], DownloadFailureRow)
+
+
+def test_downloads_fetch_url_catches_http_exception(monkeypatch) -> None:
+    def raise_bad_status(*_args: Any, **_kwargs: Any) -> Any:
+        raise http.client.BadStatusLine("HTTP/1.1 999 BAD")
+
+    monkeypatch.setattr(safe_url, "open_url", raise_bad_status)
+    assert downloads.fetch_url("https://api.example.org/paper.pdf") == (0, None, b"")
+
+
+def test_downloads_fetch_uses_single_attempt_and_caps_candidates_and_bytes(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorded_max_attempts: list[int | None] = []
+
+    def _fake_open_url(url: str, **kwargs: Any) -> Any:
+        recorded_max_attempts.append(kwargs.get("max_attempts"))
+        raise urllib.error.URLError("down")
+
+    monkeypatch.setattr(downloads.safe_url, "open_url", _fake_open_url)
+    assert downloads.fetch_url("https://example.org/a.pdf") == (0, None, b"")
+    assert recorded_max_attempts == [1]
+
+    seq = open_sequence()
+    monkeypatch.setattr(downloads, "MAX_CANDIDATES_PER_RUN", 2)
+    monkeypatch.setattr(downloads, "MAX_RUN_BYTES", 500)
+    fetched: list[str] = []
+
+    def _fetch(url: str) -> tuple[int, str | None, bytes]:
+        fetched.append(url)
+        return 404, "text/html", b"x" * 600
+
+    rows = [
+        {"url": "https://example.org/1.pdf"},
+        {"url": "https://example.org/2.pdf"},
+        {"url": "https://example.org/3.pdf"},
+    ]
+    result = downloads.run_downloads(seq, rows, fetch=_fetch, now=datetime(2026, 1, 1, tzinfo=UTC))
+    assert result["stopped"] is True
+    assert result["stop_reason"] == "budget"
+    assert fetched == ["https://example.org/1.pdf"]

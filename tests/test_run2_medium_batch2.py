@@ -14,7 +14,7 @@ from helpers import (
 
 from essay_writer import draft_record, gates, validate, word, writer_markers
 from essay_writer.paths import work_dir
-from essay_writer.research import essay_research_full, essay_research_summary
+from essay_writer.research.research import essay_research_full, essay_research_summary
 
 
 def test_m03_m06_m19_m24_body_paragraphs_and_headings_stay_aligned(workspace) -> None:

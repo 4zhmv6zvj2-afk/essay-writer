@@ -764,7 +764,7 @@ def _note_exit_on_bound_folder(
     office = "Build" if str(shell or "") == "grok" else None
     if not office:
         return
-    from essay_writer.debug_log import note_mid_office
+    from essay_writer.diagnostics.debug_log import note_mid_office
 
     if exit_code != 0:
         note_mid_office(
@@ -873,7 +873,7 @@ def _finish_mid_process(
     if session is not None and not _mark_closed(essay_id, reader_token=reader_token):
         return []
     if office:
-        from essay_writer.debug_log import note_mid_office
+        from essay_writer.diagnostics.debug_log import note_mid_office
 
         if code != 0:
             note_mid_office(

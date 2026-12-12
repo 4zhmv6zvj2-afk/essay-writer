@@ -251,8 +251,12 @@ def _parse(args: list[str]) -> dict[str, Any]:
 
 def _record_copy_handoff(copy_path: str | None, result: dict[str, Any]) -> None:
     """One ml-events row for --copy-to-mac. The stream stays off when debug is off."""
+    from essay_writer.diagnostics.ml_events import (
+        handoff_outcome,
+        handoff_refuse_reason,
+        note_cli_handoff,
+    )
     from essay_writer.install.first_run_mac import essay_id_from_deliverable_path
-    from essay_writer.ml_events import handoff_outcome, handoff_refuse_reason, note_cli_handoff
 
     payload = result if isinstance(result, dict) else None
     essay_id = payload.get("essay_id") if isinstance(payload, dict) else None

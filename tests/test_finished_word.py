@@ -30,7 +30,7 @@ from helpers import (
 from essay_writer import late_chain
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, module_code, work_dir
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.review import essay_review, read_submit_word, submit_word_path
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office

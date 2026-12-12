@@ -65,7 +65,7 @@ That command places `brief.md` in `loose/`, files it with `essay_intake`, opens 
 
 OpenAlex is called. Consensus is called when a key is already in the environment and `ESSAY_WRITER_CONSENSUS` is not `0`. Unpaywall runs only when an email is already in the environment. Save writes `Essay-writer/<module>/versions/<n>/search-results.json` and does not call the catalogs again.
 
-The distinct citation-list work count is the number of gathered records that have a title, an author, and a year. The helper counts those with `essay_writer.min_sources.distinct_works` on the OpenAlex and Consensus hits stored on the card.
+The distinct citation-list work count is the number of gathered records that have a title, an author, and a year. The helper counts those with `essay_writer.research.min_sources.distinct_works` on the OpenAlex and Consensus hits stored on the card.
 
 When the gather is not blocked and search saved an abstract or a PDF, the helper calls `essay_research_full` preview then save. Sources are the locators search returned whose text uses a word from the assignment question. Clarify fields are left open. The saved sources file, when the critical review stage writes it, is `Essay-writer/<module>/versions/<n>/sources.json`.
 

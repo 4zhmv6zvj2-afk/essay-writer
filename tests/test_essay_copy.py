@@ -21,21 +21,21 @@ from helpers import (
 )
 
 from essay_writer.assignment_gate import assignment_gate
-from essay_writer.build_status import (
+from essay_writer.confirm import NO_MATCHING_DRAFT, phase_refusal
+from essay_writer.copy import essay_shelf_put
+from essay_writer.diagnostics.build_status import (
     begin_mid_build,
     reset_status,
     spawn_exit_status,
     start_sentence,
 )
-from essay_writer.confirm import NO_MATCHING_DRAFT, phase_refusal
-from essay_writer.copy import essay_shelf_put
-from essay_writer.free_copies import essay_download_leftovers
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.projects import essay_project_delete, essay_sequence_new
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.research import essay_research_full, essay_research_summary
+from essay_writer.research.free_copies import essay_download_leftovers
+from essay_writer.research.research import essay_research_full, essay_research_summary
+from essay_writer.research.search import essay_dig
 from essay_writer.revise import essay_revise
-from essay_writer.search import essay_dig
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stage_launch import start_stage_mid
@@ -107,7 +107,9 @@ def _no_card(body: dict) -> None:
 
 
 def _stub_lookups(monkeypatch) -> None:
-    monkeypatch.setattr("essay_writer.search._get_json", lambda url, headers=None: {"results": []})
+    monkeypatch.setattr(
+        "essay_writer.research.search._get_json", lambda url, headers=None: {"results": []}
+    )
 
 
 def _research_draft(seq: str, *, confirm: bool) -> None:
@@ -548,7 +550,7 @@ def test_essay_copy_r2_b5_the_flag_is_a_host_record(workspace):
 
 def test_essay_copy_r2_c1_free_alt_drops_the_invent_line(workspace, monkeypatch):
     """essay-copy-r2-c1. The free_alt next keeps Nothing was fetched and drops the invent-address line."""
-    from essay_writer.free_copies import essay_download_leftovers
+    from essay_writer.research.free_copies import essay_download_leftovers
 
     seq = _open(ESSAY)["version_id"]
     plant_gathered_source(seq)

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.confirm import PERSON_BLOCK, refuse, writer_clears_left
-from essay_writer.sources import TOKEN_MIN, author_year_present, canonical_doi, surname
+from essay_writer.research.sources import TOKEN_MIN, author_year_present, canonical_doi, surname
 from essay_writer.state import load_state
 
 HANDBOOK_NAME = "docs/referencing-harvard.md"
@@ -142,7 +142,7 @@ def reference_sources(essay_id: str) -> list[dict[str, object]]:
 
     When the saved sources has been written, the reviewer reads that list.
     """
-    from essay_writer.saved_sources import reviewer_sources
+    from essay_writer.research.saved_sources import reviewer_sources
 
     listed = reviewer_sources(essay_id)
     if listed is not None:

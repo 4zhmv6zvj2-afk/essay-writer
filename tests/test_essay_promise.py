@@ -22,7 +22,7 @@ from essay_writer.assignment_gate import (
     QUESTION_NAMED_ONE,
     read_assignment,
 )
-from essay_writer.health import essay_health
+from essay_writer.diagnostics.health import essay_health
 from essay_writer.paths import essay_dir
 from essay_writer.prompt_loader import render_tokens, text
 from essay_writer.server import INSTRUCTIONS

@@ -23,7 +23,7 @@ from essay_writer.confirm import refuse
 from essay_writer.known_paths import refuse_repo_write
 from essay_writer.paths import confine, sequence_write_error, work_dir, workspace_root
 from essay_writer.records import read_json, write_json
-from essay_writer.sources import TOKEN_MIN, token_overlap
+from essay_writer.research.sources import TOKEN_MIN, token_overlap
 
 RECORD = "roll-forward.json"
 REFERENCE = "reference"
@@ -251,7 +251,7 @@ def attach_stage_roll(body: dict[str, Any], essay_id: str, stage: str) -> None:
 
 def _unlist(essay_id: str, paper: dict[str, Any]) -> None:
     """Take the paper off the download list. Do not delete the file."""
-    from essay_writer.download_state import load_download_state, save_download_state
+    from essay_writer.research.download_state import load_download_state, save_download_state
 
     state = load_download_state(essay_id)
     state["papers"] = [
@@ -422,7 +422,7 @@ def four_b_action(essay_id: str) -> str | None:
 
 def without_keepers(essay_id: str, rows: list[Any] | None) -> list[Any]:
     """Drop leftover rows that name a kept paper. Other rows stay."""
-    from essay_writer.download_state import without_keepers as _without_keepers
+    from essay_writer.research.download_state import without_keepers as _without_keepers
 
     return _without_keepers(essay_id, rows)
 

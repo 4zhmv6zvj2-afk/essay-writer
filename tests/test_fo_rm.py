@@ -4,7 +4,7 @@ from pathlib import Path
 
 from helpers import open_sequence, picked, plant_gathered_source, plant_stage6_pass_record
 
-from essay_writer.build_status import (
+from essay_writer.diagnostics.build_status import (
     HEARTBEAT_SECONDS,
     attach_launch_status,
     begin_mid_build,
@@ -92,7 +92,7 @@ def test_stage7_lead_names_the_questions_and_the_confirm_card():
 def test_idle_clock_posts_a_heartbeat_without_a_door_reply(monkeypatch):
     reset_status()
     clock = {"t": 0.0}
-    monkeypatch.setattr("essay_writer.build_status._now", lambda: clock["t"])
+    monkeypatch.setattr("essay_writer.diagnostics.build_status._now", lambda: clock["t"])
     begin_mid_build("MOD1004AA-2", "gathering", subject="the Inditex question")
     clock["t"] = HEARTBEAT_SECONDS
     posted = pump_idle()

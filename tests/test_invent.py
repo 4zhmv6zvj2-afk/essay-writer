@@ -1,6 +1,6 @@
 from helpers import ESSAY, TOPIC, open_sequence, source, write_upload
 
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 
 
 def test_fabricated_source_is_refused(workspace):
@@ -197,7 +197,7 @@ def test_cross_essay_source_is_refused(workspace):
 
 
 def test_matched_crossref_sample_adds_doi(workspace, monkeypatch):
-    from essay_writer.resolvers import FIXTURE_TITLE
+    from essay_writer.research.resolvers import FIXTURE_TITLE
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "fixture")
     text = f"Patel, A. (2019) {FIXTURE_TITLE}.\nEvidence line for the corridor.\n"

@@ -174,7 +174,7 @@ def stage_launch(
     _refuse_fast(item)
     saved_sources: list[str] = []
     if essay_id and stage in {"5", "6", "7", "8", "9"}:
-        from essay_writer.saved_sources import writer_sources_lines
+        from essay_writer.research.saved_sources import writer_sources_lines
 
         saved_sources = writer_sources_lines(essay_id)
     command = [
@@ -203,7 +203,7 @@ def stage_launch(
 
         window = item["context_window"] if budget is None else budget
         launch["context_fit"] = fit_critical_reviews(reviews, reopens=reopens, budget=window)
-    from essay_writer.build_status import attach_launch_status
+    from essay_writer.diagnostics.build_status import attach_launch_status
 
     attach_launch_status(launch, stage)
     return launch
@@ -297,7 +297,7 @@ def start_stage_mid(
     report: Callable[[str, str], list[str]] | None = None,
 ) -> dict[str, Any]:
     """Start the Grok Build file-work job for one stage. Arm only when it starts."""
-    from essay_writer.build_status import (
+    from essay_writer.diagnostics.build_status import (
         HEARTBEAT_SECONDS,
         begin_mid_build,
         bind_job,
@@ -306,7 +306,7 @@ def start_stage_mid(
         signal_phase,
         spawn_exit_status,
     )
-    from essay_writer.debug_log import note_mid_office
+    from essay_writer.diagnostics.debug_log import note_mid_office
 
     activity = _MID_ACTIVITY.get(stage)
     if activity is None:

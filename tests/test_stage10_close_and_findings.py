@@ -27,13 +27,13 @@ from essay_writer import __version__
 from essay_writer.essay_draft import ship_4a, ship_4b
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import module_code, work_dir
+from essay_writer.research.saved_sources import list_written, load_citation_list, short_in_text
 from essay_writer.review import (
     CLAIM_CHECKS,
     NORTH_STAR,
     student_findings_text,
     write_findings_note,
 )
-from essay_writer.saved_sources import list_written, load_citation_list, short_in_text
 from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import HOUSE_MODEL
 from essay_writer.stage_notes import render_tracking
@@ -216,7 +216,7 @@ def test_long_harvard_lines_stay_covered(workspace):
     rows = _rows()
     lines = []
     body = _body(rows)
-    from essay_writer.saved_sources import full_reference
+    from essay_writer.research.saved_sources import full_reference
 
     for row in rows:
         line = full_reference(row)

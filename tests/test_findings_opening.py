@@ -15,7 +15,12 @@ from essay_writer.brief_contract import (
     register_mapping,
     unregister_mapping,
 )
-from essay_writer.build_status import MID_BUILD_STATUS, basis_for, reset_status, signal_phase
+from essay_writer.diagnostics.build_status import (
+    MID_BUILD_STATUS,
+    basis_for,
+    reset_status,
+    signal_phase,
+)
 from essay_writer.diary import title_page_spec
 from essay_writer.paths import essay_dir
 from essay_writer.projects import essay_sequence_new

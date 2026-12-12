@@ -19,8 +19,8 @@ try:
 except ImportError:  # pragma: no cover - exercised by the no-fcntl subprocess test
     fcntl = None  # type: ignore[assignment]
 
+from essay_writer.diagnostics.incident import note
 from essay_writer.durable import replace_text
-from essay_writer.incident import note
 from essay_writer.known_paths import refuse_repo_write
 from essay_writer.paths import work_dir
 from essay_writer.stage_llm import POINTER_FILE, STAGE_ORDER, tracking_file

@@ -24,7 +24,7 @@ from helpers import (
 
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.validate import essay_pack_validate, inspect_pack
 from essay_writer.word import cover_lines, write_docx
 

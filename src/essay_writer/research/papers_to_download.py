@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from essay_writer.sources import stable_source_id
+from essay_writer.research.sources import stable_source_id
 from essay_writer.textutil import fold_name
 
 # The earlier step the student completes before any download is chosen.
@@ -67,7 +67,7 @@ def essay_cite_bounds(essay_id: str) -> dict[str, Any]:
     A stated count is the minimum. When it is above the rate cap, it is also
     the maximum. The rate is not added to the stated number.
     """
-    from essay_writer.min_sources import assignment_floor, cap_for_words
+    from essay_writer.research.min_sources import assignment_floor, cap_for_words
 
     floor = assignment_floor(essay_id)
     raw_floor = floor.get("floor")
@@ -363,7 +363,7 @@ def download_hold(essay_id: str, works: list[dict[str, Any]]) -> dict[str, Any] 
 
 def _on_shortlist(row: dict[str, Any], other: dict[str, Any]) -> bool:
     """True when the stable id matches, or the opened-file tokens overlap."""
-    from essay_writer.sources import token_overlap
+    from essay_writer.research.sources import token_overlap
 
     ident = stable_source_id(row)
     if ident and ident == stable_source_id(other):

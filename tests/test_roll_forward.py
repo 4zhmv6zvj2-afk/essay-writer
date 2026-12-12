@@ -18,15 +18,15 @@ from pathlib import Path
 from helpers import picked, store_confirmed_question
 
 from essay_writer.diary import extract_marking_table
-from essay_writer.free_copies import leftover_addresses
 from essay_writer.paths import sequence_dir, uploads_dir, work_dir
 from essay_writer.projects import (
     essay_sequence_new,
     save_sequence_state,
     sequence_id,
 )
+from essay_writer.research.free_copies import leftover_addresses
+from essay_writer.research.search import essay_dig
 from essay_writer.review import engagement_misses
-from essay_writer.search import essay_dig
 from essay_writer.shells import front_office
 from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_run import essay_stage
@@ -467,7 +467,7 @@ def test_ac7_keepers_are_not_redug_or_relisted(workspace, monkeypatch):
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_UNPAYWALL_EMAIL", "study@example.test")
-    monkeypatch.setattr("essay_writer.search._get_json", fake)
+    monkeypatch.setattr("essay_writer.research.search._get_json", fake)
     store_confirmed_question(child, "ports")
     card = essay_dig(child, "ports", "preview")
     assert card["ok"] is True, card

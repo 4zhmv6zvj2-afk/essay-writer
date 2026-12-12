@@ -15,7 +15,7 @@ from __future__ import annotations
 from helpers import open_sequence, picked
 
 from essay_writer.citation_limits import apply_body_cites, load_record, withhold_body_cites
-from essay_writer.pack_backup import backups_dir, essay_pack_restore
+from essay_writer.diagnostics.pack_backup import backups_dir, essay_pack_restore
 from essay_writer.paths import module_code
 from essay_writer.reference_line import reference_line as _reference_line
 from essay_writer.shells import front_office_call

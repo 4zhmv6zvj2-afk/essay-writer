@@ -15,8 +15,8 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-from essay_writer.build_status import finish_mid_process, reset_status
-from essay_writer.debug_log import (
+from essay_writer.diagnostics.build_status import finish_mid_process, reset_status
+from essay_writer.diagnostics.debug_log import (
     LOG_FILENAME,
     ML_EVENTS_FILENAME,
     debug_enabled,
@@ -27,8 +27,8 @@ from essay_writer.debug_log import (
     note_mid_office,
     operator_debug_default,
 )
+from essay_writer.diagnostics.ml_events import events_enabled
 from essay_writer.install.first_run import main as first_run_main
-from essay_writer.ml_events import events_enabled
 from essay_writer.paths import load_saved_setup
 from essay_writer.shells import front_office_call
 from essay_writer.stage_launch import start_stage_mid
@@ -152,7 +152,7 @@ def test_ac7_cloud_where_keeps_logs_off_for_copy_and_export(workspace, monkeypat
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(mac))
     first_run_main(["--copy-to-mac", str(out)])
     capsys.readouterr()
-    monkeypatch.setattr("essay_writer.debug_log.land_sha", lambda: "unknown")
+    monkeypatch.setattr("essay_writer.diagnostics.debug_log.land_sha", lambda: "unknown")
     refused = essay_debug_export()
     assert refused["ok"] is False
     _assert_operator_logs_absent(workspace)

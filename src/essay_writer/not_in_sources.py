@@ -19,8 +19,8 @@ from essay_writer.cite_open import (
 from essay_writer.fingerprint import file_sha256
 from essay_writer.paths import TEXT_SUFFIXES, locator_target
 from essay_writer.programme import PAID_RESOLVERS
-from essay_writer.resolvers import RESOLVER_FILLABLE
-from essay_writer.sources import (
+from essay_writer.research.resolvers import RESOLVER_FILLABLE
+from essay_writer.research.sources import (
     ABSTRACT_KEPT,
     BIBLIO_FIELDS,
     FILE,
@@ -288,7 +288,7 @@ def gather_source(
     canon_entry: dict[str, Any] | None = None
     conflicting_id_owner = False
     if essay_id:
-        from essay_writer.saved_sources import list_written, raw_saved_entries
+        from essay_writer.research.saved_sources import list_written, raw_saved_entries
 
         written_list = list_written(essay_id)
         if written_list:
@@ -325,7 +325,7 @@ def gather_source(
         kept["short_id"] = raw_short_id
     folded = text.casefold()
     field_sources: dict[str, str] = {}
-    from essay_writer.saved_sources import abstract_lookup_fields, same_lookup_value
+    from essay_writer.research.saved_sources import abstract_lookup_fields, same_lookup_value
 
     abstract_kept = abstract_lookup_fields(essay_id, locator_key)
     lookup_kept = _lookup_kept(essay_id, locator)
@@ -432,8 +432,8 @@ def gather_source(
         kept["field_sources"] = field_sources
     if issues:
         return None, issues
-    from essay_writer.saved_sources import saved_source_id
-    from essay_writer.sources import mint_source_id
+    from essay_writer.research.saved_sources import saved_source_id
+    from essay_writer.research.sources import mint_source_id
     from essay_writer.state import load_state
 
     saved = saved_source_id(essay_id, kept["locator"])

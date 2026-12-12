@@ -14,17 +14,17 @@ from datetime import UTC, datetime
 from docx import Document
 from helpers import ESSAY, open_sequence, write_upload
 
-from essay_writer import safe_url
 from essay_writer.citation_limits import (
     apply_body_cites,
     same_idea,
     withhold_body_cites,
 )
 from essay_writer.cite_open import citation_year, page_span_printed, publication_year
-from essay_writer.downloads import classify_download, links_card
 from essay_writer.gates import _gathered_texts, unquoted_exact
 from essay_writer.not_in_sources import check_claims
-from essay_writer.resolvers import doi_org_lookup
+from essay_writer.research import safe_url
+from essay_writer.research.downloads import classify_download, links_card
+from essay_writer.research.resolvers import doi_org_lookup
 
 
 def _escape(text: str) -> str:

@@ -36,15 +36,15 @@ PACKAGE = REPO / "src" / "essay_writer"
 PACKAGE_NAME = "essay_writer"
 
 # Directed (importer, imported). Hoisting any pair to module level cycles the
-# load graph. Includes the map-only specialists.researcher → research edge.
+# load graph. Includes the map-only specialists.researcher → research.research edge.
 CYCLE_BREAKERS: frozenset[tuple[str, str]] = frozenset(
     {
         ("assignment_gate", "brief_contract"),
-        ("debug_log", "health"),
-        ("debug_log", "ml_events"),
-        ("debug_log", "operator_event"),
+        ("diagnostics.debug_log", "diagnostics.health"),
+        ("diagnostics.debug_log", "diagnostics.ml_events"),
+        ("diagnostics.debug_log", "diagnostics.operator_event"),
         ("durable", "known_paths"),
-        ("install.setup", "search"),
+        ("install.setup", "research.search"),
         ("known_paths", "confirm"),
         ("not_in_sources", "validate"),
         ("projects", "chat_rules"),
@@ -62,14 +62,14 @@ MUTUAL_PAIRS: frozenset[tuple[str, str]] = frozenset(
         ("assignment_gate", "brief_contract"),
         ("assignment_handoff", "essay_draft"),
         ("brief_contract", "validate"),
-        ("build_status", "specialists.grok_bot"),
         ("chat_rules", "projects"),
-        ("debug_log", "health"),
-        ("debug_log", "ml_events"),
-        ("debug_log", "operator_event"),
-        ("install.setup", "search"),
+        ("diagnostics.build_status", "specialists.grok_bot"),
+        ("diagnostics.debug_log", "diagnostics.health"),
+        ("diagnostics.debug_log", "diagnostics.ml_events"),
+        ("diagnostics.debug_log", "diagnostics.operator_event"),
+        ("diagnostics.pack_backup", "validate"),
+        ("install.setup", "research.search"),
         ("not_in_sources", "validate"),
-        ("pack_backup", "validate"),
         ("projects", "specialists.grok_bot"),
         ("review", "specialists.grok_bot"),
         ("review", "word"),
@@ -388,7 +388,9 @@ def test_the_walk_covers_vendor_and_package_inits() -> None:
     assert "__init__" in graph.modules
     assert "_vendor" in graph.modules
     assert "_vendor.python_mcp_bootstrap" in graph.modules
+    assert "diagnostics" in graph.modules
     assert "install" in graph.modules
+    assert "research" in graph.modules
     assert "specialists" in graph.modules
     assert "tools" in graph.modules
     assert "prompts" in graph.modules

@@ -8,7 +8,7 @@ from conversations.shell import FakeShell
 from helpers import ESSAY, open_sequence
 
 from essay_writer.confirm import refuse
-from essay_writer.debug_log import (
+from essay_writer.diagnostics.debug_log import (
     debug_enabled,
     debug_log_path,
     essay_debug_export,
@@ -16,8 +16,8 @@ from essay_writer.debug_log import (
     note_call,
     support_bundle,
 )
-from essay_writer.incident import incident_path, note, rotated_path
-from essay_writer.operator_event import MAX_BYTES, MAX_LINES, debug_tail, emit
+from essay_writer.diagnostics.incident import incident_path, note, rotated_path
+from essay_writer.diagnostics.operator_event import MAX_BYTES, MAX_LINES, debug_tail, emit
 from essay_writer.paths import essay_dir
 from essay_writer.server import main
 from essay_writer.specialists.grok_bot import read_basics_opening
@@ -239,7 +239,7 @@ def test_a_failed_rename_skips_the_append(workspace, monkeypatch) -> None:
     def _fail(*_args: object, **_kwargs: object) -> None:
         raise OSError("rename failed")
 
-    monkeypatch.setattr("essay_writer.operator_event.os.replace", _fail)
+    monkeypatch.setattr("essay_writer.diagnostics.operator_event.os.replace", _fail)
     emit({"t": "", "tool": "essay_search", "phase": "read", "query": "skipped"})
     assert debug_log_path().read_bytes() == b"x" * MAX_BYTES
     assert ml_events_path().read_text(encoding="utf-8") == '{"tool":"essay_health"}\n'

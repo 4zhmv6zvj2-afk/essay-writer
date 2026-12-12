@@ -78,7 +78,7 @@ def _write_docx(seq: str) -> None:
 
 
 def _ask_stage7(seq: str) -> dict:
-    from essay_writer.build_status import reset_status
+    from essay_writer.diagnostics.build_status import reset_status
 
     _through(seq, "7")
     _write_docx(seq)

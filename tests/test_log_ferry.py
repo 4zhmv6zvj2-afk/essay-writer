@@ -18,8 +18,8 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-from essay_writer import debug_log
-from essay_writer.debug_log import (
+from essay_writer.diagnostics import debug_log
+from essay_writer.diagnostics.debug_log import (
     CHAT_PASTE_CEILING,
     EXPORT_FILENAME,
     FERRY_FILENAME,
@@ -36,7 +36,7 @@ from essay_writer.debug_log import (
     note_call,
     operator_debug_default,
 )
-from essay_writer.health import essay_health
+from essay_writer.diagnostics.health import essay_health
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.stage_launch import start_stage_mid
@@ -222,7 +222,7 @@ def test_ac3_default_debug_stays_off_unless_setup_or_env(workspace, monkeypatch)
     assert report["ferry_tip"] == FERRY_ZIP_TIP
     assert not debug_log_path().exists()
     assert not ml_events_path().exists()
-    monkeypatch.setattr("essay_writer.debug_log.land_sha", lambda: "unknown")
+    monkeypatch.setattr("essay_writer.diagnostics.debug_log.land_sha", lambda: "unknown")
     refused = essay_debug_export()
     assert refused["ok"] is False
     assert refused["refused"] == "debug-export"
@@ -296,7 +296,7 @@ def test_ac4_fo_docs_health_tip_names_zip_for_ferry(workspace, monkeypatch):
 
 def test_ac5_mid_office_export_zip_opens_both_logs(workspace, monkeypatch):
     """AC5. Mid-office with debug on exports a zip. Grok Build opens both logs. No paste."""
-    from essay_writer.build_status import finish_mid_process, reset_status
+    from essay_writer.diagnostics.build_status import finish_mid_process, reset_status
 
     reset_status()
     try:

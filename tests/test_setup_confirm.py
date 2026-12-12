@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from helpers import ESSAY
 
-from essay_writer.health import essay_health
+from essay_writer.diagnostics.health import essay_health
 from essay_writer.install import setup
 from essay_writer.install.setup import essay_setup, write_secret_text
 from essay_writer.known_paths import RepoSaveRefused, repo_root
@@ -145,7 +145,7 @@ def test_optional_secrets_are_stored_and_not_echoed(tmp_path, monkeypatch):
     assert secrets["ESSAY_WRITER_CONSENSUS_PAID"] == "1"
     assert secrets["OPENALEX_API_KEY"] == "openalex-secret-value"
     monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
-    from essay_writer.resolvers import openalex_api_key as stored_openalex
+    from essay_writer.research.resolvers import openalex_api_key as stored_openalex
 
     assert stored_openalex() == "openalex-secret-value"
     mode = (tmp_path / "setup.secrets.json").stat().st_mode
@@ -489,7 +489,7 @@ def test_consensus_switch_is_on_the_health_reminder(workspace, monkeypatch):
 
 
 def test_health_reports_whether_a_unpaywall_email_is_stored(monkeypatch):
-    from essay_writer.health import essay_health
+    from essay_writer.diagnostics.health import essay_health
 
     monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
     monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda name: None)

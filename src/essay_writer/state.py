@@ -127,7 +127,7 @@ def state_path(essay_id: str):
 
 
 def _note_state(code: str, *, disposition: str, severity: str = "info") -> None:
-    from essay_writer.incident import note
+    from essay_writer.diagnostics.incident import note
 
     note(code, severity=severity, disposition=disposition, tool="state", step="load")
 

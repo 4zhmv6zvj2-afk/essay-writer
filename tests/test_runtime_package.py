@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from essay_writer.build_status import tip_sheet
+from essay_writer.diagnostics.build_status import tip_sheet
 from essay_writer.referencing_guide import read_handbook
 from essay_writer.runtime_data import HANDBOOK, TIP_SHEET, handbook_text, tip_sheet_text
 

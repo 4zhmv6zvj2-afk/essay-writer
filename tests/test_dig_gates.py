@@ -4,6 +4,7 @@ import ast
 import json
 import logging
 from pathlib import Path
+from typing import Any
 
 import pytest
 from helpers import (
@@ -19,12 +20,11 @@ from helpers import (
 )
 
 from essay_writer import stage_launch
+from essay_writer.diagnostics.health import essay_health
 from essay_writer.gates import essay_gates
-from essay_writer.health import essay_health
 from essay_writer.install.setup import SETUP_PROMPT, essay_setup
-from essay_writer.research import essay_research_summary
-from essay_writer.review import essay_review
-from essay_writer.search import (
+from essay_writer.research.research import essay_research_summary
+from essay_writer.research.search import (
     LookupRefused,
     _card_markdown,
     _dig_reply,
@@ -33,6 +33,7 @@ from essay_writer.search import (
     essay_dig,
     openalex_search,
 )
+from essay_writer.review import essay_review
 from essay_writer.server import HANDLERS, INSTRUCTIONS, build_review_server, tool_names
 from essay_writer.shells import front_office
 from essay_writer.state import load_state
@@ -111,7 +112,7 @@ def _lookup(monkeypatch, calls):
             }
         return None
 
-    monkeypatch.setattr("essay_writer.search._get_json", fake)
+    monkeypatch.setattr("essay_writer.research.search._get_json", fake)
 
 
 def test_dig_card_is_local_and_does_not_invent(workspace, monkeypatch):
@@ -151,7 +152,7 @@ def test_openalex_abstract_is_saved_when_there_is_no_pdf(workspace, monkeypatch)
     The title stays on the source record. It is not added to the file. No author
     is printed or stored when the look-up did not return one.
     """
-    from essay_writer.search import _save_openalex_abstracts
+    from essay_writer.research.search import _save_openalex_abstracts
 
     seq = open_sequence()
     store_confirmed_question(seq, "chokepoints")
@@ -176,7 +177,7 @@ def test_openalex_abstract_is_saved_when_there_is_no_pdf(workspace, monkeypatch)
             }
         return None
 
-    monkeypatch.setattr("essay_writer.search._get_json", fake)
+    monkeypatch.setattr("essay_writer.research.search._get_json", fake)
     draft = essay_dig(seq, "chokepoints", "preview")
     hit = draft["card"]["openalex"]["hits"][0]
     assert hit["abstract"] == "Supply chains collaborate."
@@ -209,7 +210,7 @@ def test_consensus_free_tier_is_recorded_without_echoing_the_key(workspace, monk
             return {"plan": "free", "results": [{"title": "Free hit", "publish_year": 2018}]}
         return {"results": []}
 
-    monkeypatch.setattr("essay_writer.search._get_json", fake)
+    monkeypatch.setattr("essay_writer.research.search._get_json", fake)
     draft = essay_dig(seq, "ports", "preview")
     assert draft["wrote"] is False
     assert draft["card"]["consensus"]["tier"] == "free"
@@ -270,7 +271,7 @@ def test_missing_key_leaves_consensus_off_for_dig(workspace, monkeypatch):
     _lookup(monkeypatch, calls)
     monkeypatch.delenv("ESSAY_WRITER_CONSENSUS", raising=False)
     monkeypatch.delenv("CONSENSUS_API_KEY", raising=False)
-    monkeypatch.setattr("essay_writer.search.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.research.search.read_setup_secret", lambda name: None)
     draft = essay_dig(seq, "ports", "preview")
     assert draft["ok"] is True
     assert draft["wrote"] is False
@@ -318,7 +319,7 @@ def test_an_openalex_key_is_sent_only_when_one_is_stored(monkeypatch):
         seen["url"] = url
         return {"results": []}
 
-    monkeypatch.setattr("essay_writer.search._get_json", fake)
+    monkeypatch.setattr("essay_writer.research.search._get_json", fake)
     openalex_search("chokepoints")
     assert "api_key=oa-key-not-echoed" in seen["url"]
     monkeypatch.delenv("OPENALEX_API_KEY")
@@ -336,7 +337,7 @@ def test_a_refused_lookup_is_not_reported_as_no_hits(monkeypatch):
     def refused(url, headers=None):
         raise LookupRefused(429, "daily budget used up")
 
-    monkeypatch.setattr("essay_writer.search._get_json", refused)
+    monkeypatch.setattr("essay_writer.research.search._get_json", refused)
     openalex = openalex_search("chokepoints")
     consensus = consensus_search("chokepoints")
     assert openalex["refused"] == {"status": 429, "detail": "daily budget used up"}
@@ -351,12 +352,12 @@ def test_a_refused_lookup_is_not_reported_as_no_hits(monkeypatch):
 )
 def test_a_refusal_card_hides_the_resolved_address(monkeypatch, caplog, address):
     """The student card names a non-public address. The operator log keeps the address."""
-    from essay_writer import search
+    from essay_writer.research import search
 
     monkeypatch.setattr(
         search.safe_url, "_resolve_addresses", lambda host, port, clock=None: [address]
     )
-    with caplog.at_level(logging.WARNING, logger="essay_writer.search"):
+    with caplog.at_level(logging.WARNING, logger="essay_writer.research.search"):
         with pytest.raises(LookupRefused) as caught:
             search._get_json("https://api.openalex.org/works?search=x")
     detail = caught.value.detail
@@ -626,3 +627,28 @@ def test_writer_server_has_no_review_tool_and_stage_word_needs_eqr(workspace):
     assert final["refused"] == "stage"
     assert final["wrote"] is False
     assert target.read_bytes() == before
+
+
+def test_search_abstract_index_and_unpaywall_lookup_bounds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.research import search
+
+    huge_index = {("word" * 100): list(range(5000))}
+    rebuilt = search._abstract_from_index(huge_index)
+    assert len(rebuilt) <= search.MAX_ABSTRACT_CHARS
+    assert len(rebuilt.split()) <= search.MAX_ABSTRACT_WORDS
+
+    monkeypatch.setattr(search, "MAX_UNPAYWALL_LOOKUPS", 2)
+    monkeypatch.setattr(search, "unpaywall_email", lambda: "student@example.org")
+    called_dois: list[str] = []
+    monkeypatch.setattr(
+        search, "unpaywall_lookup", lambda doi: called_dois.append(doi) or {"doi": doi}
+    )
+    slot: dict[str, Any] = {
+        "openalex": {"hits": [{"doi": f"10.1/{i}"} for i in range(10)]},
+        "consensus": {"hits": []},
+        "unpaywall": [],
+    }
+    search._remember_unpaywall(slot, set())
+    assert len(called_dois) == 2

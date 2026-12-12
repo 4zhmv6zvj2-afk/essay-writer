@@ -358,7 +358,7 @@ jobs:
           import tempfile
 
           import essay_writer
-          from essay_writer.build_status import reset_status, tip_sheet
+          from essay_writer.diagnostics.build_status import reset_status, tip_sheet
           from essay_writer.referencing_guide import read_handbook
           from essay_writer.projects import essay_sequence_new
           from essay_writer.stage_run import essay_stage

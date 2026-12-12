@@ -45,13 +45,13 @@ from test_word_title_limit import (
 
 from essay_writer import __version__
 from essay_writer.brief_contract import remember_registration
-from essay_writer.download_state import save_download_docx
 from essay_writer.essay_draft import ship_4b, write_annotation_docx
 from essay_writer.late_chain import _write_comments, write_stage10
 from essay_writer.paths import module_code, work_dir
 from essay_writer.projects import _rewrite_docx
+from essay_writer.research.download_state import save_download_docx
+from essay_writer.research.saved_sources import list_written, load_citation_list, short_in_text
 from essay_writer.review import NORTH_STAR, write_findings_note
-from essay_writer.saved_sources import list_written, load_citation_list, short_in_text
 from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import HOUSE_MODEL
 from essay_writer.stage_notes import render_tracking

@@ -37,8 +37,8 @@ from essay_writer.late_chain import write_stage10
 from essay_writer.new_version import has_critical_note
 from essay_writer.paths import uploads_dir, work_dir
 from essay_writer.prompt_content import CHECKLISTS
+from essay_writer.research.search import _save_lookup_abstracts, _save_lookup_pdfs, essay_dig
 from essay_writer.review import PERSON_BLOCK, essay_review, writer_clears_left
-from essay_writer.search import _save_lookup_abstracts, _save_lookup_pdfs, essay_dig
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.specialists.writer import UNREADABLE_DRAFT, first_draft_unreadable
 from essay_writer.stage_launch import stage_launch

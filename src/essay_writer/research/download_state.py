@@ -14,7 +14,7 @@ from essay_writer.durable import replace_text
 from essay_writer.known_paths import research_file
 from essay_writer.paths import relative, work_dir
 from essay_writer.records import read_json
-from essay_writer.sources import TOKEN_MIN, slug, token_overlap
+from essay_writer.research.sources import TOKEN_MIN, slug, token_overlap
 from essay_writer.student_voice import _scrub_paths_in_text, prose_for_surface, say
 
 STATE_NAME = "download-run.json"

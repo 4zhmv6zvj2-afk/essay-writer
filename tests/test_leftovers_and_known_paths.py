@@ -22,14 +22,12 @@ from helpers import (
 from essay_writer.brief_checks import SAFE_DEFAULT, decorative_citations, section_budgets
 from essay_writer.cite_open import citation_year, open_for_citation, pdf_from_source
 from essay_writer.copy import essay_shelf_get, essay_shelf_put
-from essay_writer.downloads import fetch_url
 from essay_writer.essay_draft import (
     _pdf_path,
     _review_body,
     open_critical_markdown,
     write_annotation_docx,
 )
-from essay_writer.free_copies import essay_download_leftovers
 from essay_writer.gates import essay_gates
 from essay_writer.install.setup import essay_setup
 from essay_writer.intake import essay_intake, essay_unassigned_collect
@@ -47,9 +45,11 @@ from essay_writer.projects import (
     essay_sequence_new,
 )
 from essay_writer.referencing_guide import read_handbook
-from essay_writer.research import essay_research_full, essay_research_summary
+from essay_writer.research.downloads import fetch_url
+from essay_writer.research.free_copies import essay_download_leftovers
+from essay_writer.research.research import essay_research_full, essay_research_summary
+from essay_writer.research.search import consensus_search, essay_dig, unpaywall_lookup
 from essay_writer.revise import essay_revise
-from essay_writer.search import consensus_search, essay_dig, unpaywall_lookup
 from essay_writer.server import HANDLERS
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
@@ -146,10 +146,10 @@ def test_leftover_door_fetches_stored_addresses_only(workspace, monkeypatch):
         calls["fetch"].append(address)
         return 200, "application/pdf", PDF
 
-    monkeypatch.setattr("essay_writer.search.unpaywall_lookup", explode)
-    monkeypatch.setattr("essay_writer.search.consensus_search", explode)
-    monkeypatch.setattr("essay_writer.resolvers.unpaywall_lookup", explode)
-    monkeypatch.setattr("essay_writer.downloads.fetch_url", fetch)
+    monkeypatch.setattr("essay_writer.research.search.unpaywall_lookup", explode)
+    monkeypatch.setattr("essay_writer.research.search.consensus_search", explode)
+    monkeypatch.setattr("essay_writer.research.resolvers.unpaywall_lookup", explode)
+    monkeypatch.setattr("essay_writer.research.downloads.fetch_url", fetch)
 
     draft = essay_download_leftovers(seq, "preview")
     assert draft["ok"] is True

@@ -119,7 +119,7 @@ Grok Build handles this via `essay_writer.vision.prepare_photo`.
 
 ## Research search, gates, and the reviewer
 
-`essay_search` runs preview then save, writing `search-results.json` and `search-results.md` on the sequence. Grok Build invokes `essay_writer.search.essay_dig`.
+`essay_search` runs preview then save, writing `search-results.json` and `search-results.md` on the sequence. Grok Build invokes `essay_writer.research.search.essay_dig`.
 
 - **Providers and flags:** A Consensus key turns Consensus on for the search. No key leaves Consensus off and the search stays on OpenAlex. `ESSAY_WRITER_CONSENSUS=0` disables Consensus and `ESSAY_WRITER_CONSENSUS=1` enables it when a key is stored (`essay_health` reports the active setting). OpenAlex runs without a key on a small IP-shared daily budget; `OPENALEX_API_KEY` raises that budget. Unpaywall runs only when an email is stored.
 - **Honest status reporting (`not-in-sources`):** A paper appears on the results card only if a lookup actually returned it. Refused lookups (due to keys, plan limits, budgets, or network errors) record their status and reason on the card and in `lookup_note` instead of reporting "no papers found".

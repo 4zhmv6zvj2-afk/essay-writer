@@ -17,7 +17,7 @@ from essay_writer.reference_line import (
     WEB_SHAPE,
     reference_line,
 )
-from essay_writer.research import essay_research_full, essay_research_summary
+from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.server import house_instructions
 from essay_writer.stage_llm import stage_settings
 from essay_writer.tools import DOORS

@@ -377,7 +377,7 @@ def test_docx_log_counts_references_apart_from_sources(monkeypatch):
     def capture(step, essay_id, **kwargs):
         seen[step] = {"essay_id": essay_id, **kwargs}
 
-    monkeypatch.setattr("essay_writer.debug_log.log_word_step", capture)
+    monkeypatch.setattr("essay_writer.diagnostics.debug_log.log_word_step", capture)
     report = {"sources": [{}, {}], "references": [{}]}
     pack = {"title": "Corridor", "conclusion": "open"}
     log_word_manifest("MOD1004AA-1", pack, report)

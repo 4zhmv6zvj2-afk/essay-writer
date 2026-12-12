@@ -52,7 +52,7 @@ def essay_revise(
             "revise",
             "Nothing is confirmed yet. Confirm research, or Word, before revise.",
         )
-    from essay_writer.saved_sources import (
+    from essay_writer.research.saved_sources import (
         list_written,
         load_citation_list,
         writer_sources_lines,
@@ -141,7 +141,7 @@ def essay_revise(
     if step == PREVIEW:
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
         if body.get("quiet") is not True:
-            from essay_writer.build_status import begin_mid_build
+            from essay_writer.diagnostics.build_status import begin_mid_build
 
             body["status"] = begin_mid_build(essay_id, "work")
             body["mid_started"] = True
@@ -170,7 +170,7 @@ def essay_revise(
     body["confirmed_at"] = entry["confirmed_at"]
     _quiet_revise(essay_id, body)
     if body.get("quiet") is not True:
-        from essay_writer.build_status import complete_job
+        from essay_writer.diagnostics.build_status import complete_job
 
         body["status"] = complete_job(essay_id)
     return body

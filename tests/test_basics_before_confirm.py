@@ -134,7 +134,7 @@ def test_findings_first_section_is_north_star(workspace, monkeypatch, tmp_path):
     write_upload(workspace)
     _brief(ESSAY, "Genre: report\nQuestion: How do chokepoints constrain the corridor?\n")
     seq = open_sequence()
-    from essay_writer.research import essay_research_summary
+    from essay_writer.research.research import essay_research_summary
 
     essay_research_summary(seq, "chokepoints", "preview", [marker_source()])
     essay_research_summary(
@@ -240,7 +240,7 @@ def test_ac3_stage5_argument_not_paper_digest(workspace):
         encoding="utf-8",
     )
     seq = open_sequence(OTHER)
-    from essay_writer.research import essay_research_summary
+    from essay_writer.research.research import essay_research_summary
 
     essay_research_summary(seq, "recycling", "preview", [marker_source(OTHER)])
     essay_research_summary(

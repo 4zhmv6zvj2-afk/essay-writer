@@ -18,18 +18,18 @@ from helpers import (
 )
 
 from essay_writer import stage_launch
-from essay_writer.debug_log import essay_debug_wipe
-from essay_writer.draft_from_review import stored_critical_reviews
-from essay_writer.install.first_run import main as first_run_main
-from essay_writer.install.first_run_mac import _STAGE_DELIVERABLES
-from essay_writer.pack_backup import (
+from essay_writer.diagnostics.debug_log import essay_debug_wipe
+from essay_writer.diagnostics.pack_backup import (
     backups_dir,
     essay_pack_restore,
     snapshot_after_pack_validate,
     snapshot_after_stage_save,
 )
+from essay_writer.draft_from_review import stored_critical_reviews
+from essay_writer.install.first_run import main as first_run_main
+from essay_writer.install.first_run_mac import _STAGE_DELIVERABLES
 from essay_writer.paths import work_dir
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office
 from essay_writer.stage_run import essay_stage
@@ -336,5 +336,5 @@ def test_ac6_build_covered_one_restore_door():
     assert front_office()["handlers"]["essay_draft_restore"] is essay_pack_restore
     door = next(item for item in DOORS if item["tool"] == "essay_draft_restore")
     assert door["confirm"] == "draft-then-confirm"
-    assert snapshot_after_stage_save.__module__ == "essay_writer.pack_backup"
-    assert snapshot_after_pack_validate.__module__ == "essay_writer.pack_backup"
+    assert snapshot_after_stage_save.__module__ == "essay_writer.diagnostics.pack_backup"
+    assert snapshot_after_pack_validate.__module__ == "essay_writer.diagnostics.pack_backup"

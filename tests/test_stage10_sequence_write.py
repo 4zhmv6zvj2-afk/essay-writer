@@ -22,7 +22,7 @@ from helpers import (
 )
 
 from essay_writer.brief_contract import remember_registration
-from essay_writer.debug_log import LOG_FILENAME, debug_log_path
+from essay_writer.diagnostics.debug_log import LOG_FILENAME, debug_log_path
 from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new

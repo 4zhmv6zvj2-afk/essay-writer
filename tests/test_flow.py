@@ -16,7 +16,7 @@ from helpers import (
 
 from essay_writer.copy import essay_shelf_get, essay_shelf_put
 from essay_writer.files import essay_originals
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
 
@@ -94,7 +94,7 @@ def test_research_validate_word_and_local_shelf(workspace):
 
 
 def test_research_pack_on_confirm_with_fixture_lookup(workspace, monkeypatch):
-    from essay_writer.resolvers import FIXTURE_TITLE
+    from essay_writer.research.resolvers import FIXTURE_TITLE
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "fixture")
     text = f"Smith, J. (2020) {FIXTURE_TITLE}.\nThe Strait handles a large share of flows.\n"

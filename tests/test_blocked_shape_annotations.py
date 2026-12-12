@@ -19,7 +19,7 @@ from essay_writer.reference_line import (
     reference_line,
     reference_parts,
 )
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office
 from essay_writer.stage_launch import stage_launch

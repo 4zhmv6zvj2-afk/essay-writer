@@ -4,19 +4,26 @@ import asyncio
 import inspect
 import json
 import os
+import stat
 from pathlib import Path
 
+import pytest
 from helpers import open_sequence, store_confirmed_question
 
-from essay_writer.debug_log import (
+from essay_writer import paths
+from essay_writer.diagnostics import debug_log, operator_event
+from essay_writer.diagnostics.debug_log import (
     LOG_FILENAME,
     ML_EVENTS_FILENAME,
+    REDACTED,
     debug_enabled,
     debug_log_path,
+    redact_text,
     traced,
 )
 from essay_writer.install.setup import essay_setup
 from essay_writer.paths import workspace_root
+from essay_writer.research import min_sources, search
 from essay_writer.server import INSTRUCTIONS, build_review_server, build_server
 from essay_writer.shells import front_office_call
 from essay_writer.tools import DOORS
@@ -88,7 +95,7 @@ def test_debug_log_on_writes_lines_for_delete_dig_and_setup(workspace, monkeypat
         },
     )
     assert prepared["wrote"] is False
-    from essay_writer.debug_log import debug_log_path
+    from essay_writer.diagnostics.debug_log import debug_log_path
 
     global_text = debug_log_path().read_text(encoding="utf-8") if debug_log_path().is_file() else ""
     seq_text = (
@@ -115,7 +122,7 @@ def test_debug_log_on_writes_lines_for_delete_dig_and_setup(workspace, monkeypat
 def test_secrets_are_redacted(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     monkeypatch.setenv("CONSENSUS_API_KEY", KEY)
-    from essay_writer.debug_log import note_call
+    from essay_writer.diagnostics.debug_log import note_call
 
     note_call(
         "essay_setup",
@@ -324,7 +331,7 @@ def test_student_install_stays_off_and_cloud_where_does_not_turn_the_log_on(work
 
 def test_health_reads_land_sha_from_dot_land_sha_file(workspace, monkeypatch, tmp_path):
     """AC5. essay_health names the pinned land SHA when .land-sha is present."""
-    from essay_writer import debug_log
+    from essay_writer.diagnostics import debug_log
 
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     pinned = "deadbeef" * 5
@@ -335,7 +342,7 @@ def test_health_reads_land_sha_from_dot_land_sha_file(workspace, monkeypatch, tm
     debug_log._LAND_SHA = None
     try:
         front_office_call("essay_health", {})
-        from essay_writer.debug_log import debug_log_path, note_call
+        from essay_writer.diagnostics.debug_log import debug_log_path, note_call
 
         note_call(
             "essay_search",
@@ -355,7 +362,7 @@ def test_health_and_confirm_lines_name_the_card_and_the_land(workspace, monkeypa
     """Health names land, pid, and tool count. Confirm names the card beside what would be posted."""
     import subprocess
 
-    from essay_writer import debug_log
+    from essay_writer.diagnostics import debug_log
 
     debug_log._LAND_SHA = None
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
@@ -382,7 +389,7 @@ def test_health_and_confirm_lines_name_the_card_and_the_land(workspace, monkeypa
         },
     )
     assert saved["stored"] is True, saved
-    from essay_writer.debug_log import debug_log_path
+    from essay_writer.diagnostics.debug_log import debug_log_path
 
     seq_text = (
         debug_log_path(sequence).read_text(encoding="utf-8")
@@ -406,8 +413,8 @@ def test_health_and_confirm_lines_name_the_card_and_the_land(workspace, monkeypa
 
 def test_mid_office_logs_start_and_done_only_when_the_process_did(workspace, monkeypatch):
     """A missing CLI does not invent a start. A real start and a real exit name the shell."""
-    from essay_writer.build_status import begin_mid_build, bind_job, finish_mid_process
-    from essay_writer.debug_log import debug_log_path, note_mid_office
+    from essay_writer.diagnostics.build_status import begin_mid_build, bind_job, finish_mid_process
+    from essay_writer.diagnostics.debug_log import debug_log_path, note_mid_office
     from essay_writer.stage_launch import start_stage_mid
 
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
@@ -459,3 +466,280 @@ def test_mid_office_logs_start_and_done_only_when_the_process_did(workspace, mon
     assert "shell=Cursor" not in text
     assert "shell_event=done" in text
     assert "neither" not in text
+
+
+def test_logs_and_remote_errors_redact_stored_secrets_tokens_and_paths(
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
+    monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
+    setup_dir = workspace / ".essay-writer"
+    setup_dir.mkdir(parents=True, exist_ok=True)
+    stored_key = "stored-secret-consensus-key-9876"
+    stored_email = "author-secret@example.org"
+    (setup_dir / "setup.secrets.json").write_text(
+        json.dumps(
+            {
+                "CONSENSUS_API_KEY": stored_key,
+                "ESSAY_WRITER_UNPAYWALL_EMAIL": stored_email,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    gh_tok = "ghp_" + "A1B2C3D4E5F6G7H8I9J0"
+    aws_tok = "AKIA" + "0123456789ABCDEF"
+    slack_tok = "xoxb-" + "1234567890-abcdef"
+    sample = (
+        f"key={stored_key} mail={stored_email} {gh_tok} {aws_tok} {slack_tok} "
+        "x-api-key: secret-hdr https://api.example.org/?api_key=querysecret "
+        "/Users/alice/Documents/paper.pdf /Volumes/Data/work"
+    )
+    cleaned = debug_log.scrub(sample)
+    for sensitive in (
+        stored_key,
+        stored_email,
+        gh_tok,
+        aws_tok,
+        slack_tok,
+        "secret-hdr",
+        "querysecret",
+        "/Users/alice",
+        "/Volumes/Data",
+    ):
+        assert sensitive not in cleaned
+    assert "<home>/Documents/paper.pdf" in cleaned
+    assert "<volume>/work" in cleaned
+
+    operator_event.emit(
+        {
+            "tool": "essay_search",
+            "reason": f"failed for {stored_key} at /Users/alice/Desktop/secret.txt x-api-key: hdrval",
+        }
+    )
+    log_path = debug_log.debug_log_path()
+    events_path = log_path.with_name(debug_log.ML_EVENTS_FILENAME)
+    assert log_path.is_file() and events_path.is_file()
+    assert stat.S_IMODE(log_path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(events_path.stat().st_mode) == 0o600
+    assert stored_key not in log_path.read_text(encoding="utf-8")
+    assert "hdrval" not in events_path.read_text(encoding="utf-8")
+    assert "/Users/alice" not in log_path.read_text(encoding="utf-8")
+
+    monkeypatch.setenv("OPENALEX_API_KEY", stored_key)
+    detail = search._refusal_detail(
+        401,
+        json.dumps({"error": f"bad api_key={stored_key} for {stored_email}"}).encode("utf-8"),
+    )
+    assert stored_key not in detail
+    assert stored_email not in detail
+
+    sentence = min_sources._refusal_sentence(
+        [{"openalex": {"refused": {"status": 401, "detail": f"bad {stored_key} {gh_tok}"}}}]
+    )
+    assert stored_key not in sentence
+    assert gh_tok not in sentence
+
+
+def test_debug_log_redacts_midline_secrets_auth_schemes_and_escaped_json() -> None:
+    midline = "failed step token=abc12345secret password=my-pass authorization=rawval done"
+    cleaned_mid = redact_text(midline)
+    assert "abc12345secret" not in cleaned_mid
+    assert "my-pass" not in cleaned_mid
+    assert "rawval" not in cleaned_mid
+    assert f"token={REDACTED}" in cleaned_mid
+    assert f"password={REDACTED}" in cleaned_mid
+    assert f"authorization={REDACTED}" in cleaned_mid
+
+    headers = (
+        "req Authorization: Basic dXNlcjpwYXNz\n"
+        "req Authorization: Token tok987654\n"
+        "req Authorization: rawheaderval done\n"
+    )
+    cleaned_hdr = redact_text(headers)
+    assert "dXNlcjpwYXNz" not in cleaned_hdr
+    assert "tok987654" not in cleaned_hdr
+    assert "rawheaderval" not in cleaned_hdr
+    assert f"Authorization: Basic {REDACTED}" in cleaned_hdr
+    assert f"Authorization: Token {REDACTED}" in cleaned_hdr
+
+    escaped_json = '{"api_key": "part1\\"secret\\"part2", "ok": true}'
+    cleaned_json = redact_text(escaped_json)
+    assert "part1" not in cleaned_json
+    assert "part2" not in cleaned_json
+    assert f'"api_key": "{REDACTED}"' in cleaned_json
+
+
+def test_scrub_caches_unchanged_secret_file_and_invalidates_on_edit_or_delete(
+    workspace, monkeypatch
+) -> None:
+    secrets_file = workspace / paths.SETUP_DIRNAME / "setup.secrets.json"
+    secrets_file.parent.mkdir(parents=True, exist_ok=True)
+    secret_v1 = "consensus-val-alpha-1111"
+    secrets_file.write_text(json.dumps({"CONSENSUS_API_KEY": secret_v1}), encoding="utf-8")
+
+    read_count = 0
+    orig_read_text = Path.read_text
+    target = secrets_file.resolve()
+
+    def counted_read_text(self: Path, *args, **kwargs) -> str:
+        nonlocal read_count
+        if self.resolve() == target:
+            read_count += 1
+        return orig_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counted_read_text)
+
+    # Repeated scrub() calls on unchanged file read from disk only once.
+    for _ in range(3):
+        cleaned = debug_log.scrub(f"payload value={secret_v1}")
+        assert secret_v1 not in cleaned
+        assert REDACTED in cleaned
+    assert read_count == 1
+
+    # Modifying the file (different size) invalidates immediately and drops the old secret.
+    secret_v2 = "consensus-val-beta-22222222"
+    secrets_file.write_text(json.dumps({"CONSENSUS_API_KEY": secret_v2}), encoding="utf-8")
+    cleaned_v2 = debug_log.scrub(f"prev={secret_v1} curr={secret_v2}")
+    assert secret_v1 in cleaned_v2
+    assert secret_v2 not in cleaned_v2
+    assert read_count == 2
+
+    # Unchanged after edit stays cached.
+    cleaned_v2_again = debug_log.scrub(f"curr={secret_v2}")
+    assert secret_v2 not in cleaned_v2_again
+    assert read_count == 2
+
+    # Same-size rotation with updated mtime_ns also invalidates immediately.
+    secret_v3 = "consensus-val-gama-33333333"
+    assert len(secret_v3) == len(secret_v2)
+    prior_stat = secrets_file.stat()
+    secrets_file.write_text(json.dumps({"CONSENSUS_API_KEY": secret_v3}), encoding="utf-8")
+    os.utime(secrets_file, ns=(prior_stat.st_atime_ns, prior_stat.st_mtime_ns + 1_000_000))
+    cleaned_v3 = debug_log.scrub(f"prev={secret_v2} curr={secret_v3}")
+    assert secret_v2 in cleaned_v3
+    assert secret_v3 not in cleaned_v3
+    assert read_count == 3
+
+    # Deleting the file immediately invalidates cached secrets without reading disk.
+    secrets_file.unlink()
+    cleaned_deleted = debug_log.scrub(f"deleted={secret_v3}")
+    assert secret_v3 in cleaned_deleted
+    assert read_count == 3
+
+
+def test_scrub_env_secrets_take_effect_immediately_without_re_reading_file(
+    workspace, monkeypatch
+) -> None:
+    secrets_file = workspace / paths.SETUP_DIRNAME / "setup.secrets.json"
+    secrets_file.parent.mkdir(parents=True, exist_ok=True)
+    file_secret = "stored-openalex-val-9999"
+    secrets_file.write_text(json.dumps({"OPENALEX_API_KEY": file_secret}), encoding="utf-8")
+
+    read_count = 0
+    orig_read_text = Path.read_text
+    target = secrets_file.resolve()
+
+    def counted_read_text(self: Path, *args, **kwargs) -> str:
+        nonlocal read_count
+        if self.resolve() == target:
+            read_count += 1
+        return orig_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counted_read_text)
+    monkeypatch.delenv("CONSENSUS_API_KEY", raising=False)
+
+    assert file_secret not in debug_log.scrub(f"f={file_secret}")
+    assert read_count == 1
+
+    env_v1 = "env-consensus-val-1111"
+    monkeypatch.setenv("CONSENSUS_API_KEY", env_v1)
+    cleaned_1 = debug_log.scrub(f"e={env_v1} f={file_secret}")
+    assert env_v1 not in cleaned_1
+    assert file_secret not in cleaned_1
+    assert read_count == 1
+
+    env_v2 = "env-consensus-val-2222"
+    monkeypatch.setenv("CONSENSUS_API_KEY", env_v2)
+    cleaned_2 = debug_log.scrub(f"prev={env_v1} curr={env_v2} f={file_secret}")
+    assert env_v1 in cleaned_2
+    assert env_v2 not in cleaned_2
+    assert file_secret not in cleaned_2
+    assert read_count == 1
+
+    monkeypatch.delenv("CONSENSUS_API_KEY", raising=False)
+    cleaned_3 = debug_log.scrub(f"gone={env_v2} f={file_secret}")
+    assert env_v2 in cleaned_3
+    assert file_secret not in cleaned_3
+    assert read_count == 1
+
+
+def test_scrub_handles_symlink_and_unreadable_secret_file_without_stale_cache(
+    workspace, tmp_path, monkeypatch
+) -> None:
+    secrets_file = workspace / paths.SETUP_DIRNAME / "setup.secrets.json"
+    secrets_file.parent.mkdir(parents=True, exist_ok=True)
+    regular_secret = "regular-secret-val-4444"
+    secrets_file.write_text(json.dumps({"CONSENSUS_API_KEY": regular_secret}), encoding="utf-8")
+    assert regular_secret not in debug_log.scrub(f"v={regular_secret}")
+
+    # Replacing the cached regular file with a symlink evicts the stale cache and ignores the target.
+    symlink_target = tmp_path / "outside-secrets.json"
+    symlink_secret = "symlink-secret-val-5555"
+    symlink_target.write_text(json.dumps({"CONSENSUS_API_KEY": symlink_secret}), encoding="utf-8")
+    secrets_file.unlink()
+    secrets_file.symlink_to(symlink_target)
+    cleaned_link = debug_log.scrub(f"old={regular_secret} link={symlink_secret}")
+    assert regular_secret in cleaned_link
+    assert symlink_secret in cleaned_link
+
+    # A transient read error must not poison the cache for the same (mtime_ns, st_size).
+    secrets_file.unlink()
+    retry_secret = "retry-secret-val-6666"
+    secrets_file.write_text(json.dumps({"CONSENSUS_API_KEY": retry_secret}), encoding="utf-8")
+    target = secrets_file.resolve()
+    orig_read_text = Path.read_text
+    fail_once = {"fail": True}
+
+    def flaky_read_text(self: Path, *args, **kwargs) -> str:
+        if self.resolve() == target and fail_once["fail"]:
+            fail_once["fail"] = False
+            raise PermissionError("temporary read failure")
+        return orig_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", flaky_read_text)
+    assert retry_secret in debug_log.scrub(f"v={retry_secret}")
+    assert retry_secret not in debug_log.scrub(f"v={retry_secret}")
+
+    # Overwriting a cached file with malformed JSON evicts the stale secret.
+    secrets_file.write_text("{not-valid-json", encoding="utf-8")
+    assert retry_secret in debug_log.scrub(f"v={retry_secret}")
+
+
+def test_m01_m02_debug_log_redacts_escaped_json_quoted_kv_apikey_and_short_cli_line() -> None:
+    escaped = r"{\"api_key\":\"secret-escaped-1\",\"x-api-key\":\"secret-xapi-2\"}"
+    red_escaped = debug_log.redact_text(escaped)
+    assert "secret-escaped-1" not in red_escaped
+    assert "secret-xapi-2" not in red_escaped
+
+    single_quoted = "{'api_key': 'secret-single-3', 'x-api-key': 'secret-xapi-4'}"
+    red_single = debug_log.redact_text(single_quoted)
+    assert "secret-single-3" not in red_single
+    assert "secret-xapi-4" not in red_single
+
+    quoted_mid = (
+        "err api_key=\"secret-q5\" token=\\'secret-q6\\' authorization=Basic secret-b7 done"
+    )
+    red_mid = debug_log.redact_text(quoted_mid)
+    assert "secret-q5" not in red_mid
+    assert "secret-b7" not in red_mid
+
+    hdr_multi = "Authorization: ApiKey multi-secret-tail"
+    red_hdr = debug_log.redact_text(hdr_multi)
+    assert "multi-secret-tail" not in red_hdr
+
+    long_tail = ("x " * 100) + "token=topsecret999"
+    short = debug_log._short_cli_line(long_tail)
+    assert "topsecret999" not in short
+    assert debug_log.REDACTED in short

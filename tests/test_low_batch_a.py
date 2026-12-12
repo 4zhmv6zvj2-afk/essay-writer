@@ -2,21 +2,11 @@
 
 from __future__ import annotations
 
-import json
-import stat
 from pathlib import Path
 
 from helpers import ESSAY, open_sequence
 
-from essay_writer import (
-    assignment_gate,
-    build_status,
-    essay_draft,
-    incident,
-    known_paths,
-    new_version,
-    user_place,
-)
+from essay_writer import assignment_gate, essay_draft, known_paths, new_version, user_place
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -41,19 +31,7 @@ def test_ci_and_reproduce_workflows_harden_grep_wheel_and_ref_checks() -> None:
     assert '"uv", "sync"' not in gates
 
 
-def test_incident_support_zip_mode_0600_and_sequence_length_cap(tmp_path: Path) -> None:
-    dest = tmp_path / "support.zip"
-    incident._write_zip(dest, [("a.txt", b"hello")])
-    assert dest.is_file()
-    assert stat.S_IMODE(dest.stat().st_mode) == 0o600
-
-    long_seq = "MOD1004AA-" + ("9" * 200)
-    assert incident._sequence({"essay_id": long_seq}) == ""
-    assert incident._kept_sequence(long_seq) == ""
-    assert incident._kept_sequence("MOD1004AA-1") == "MOD1004AA-1"
-
-
-def test_assignment_gate_build_status_known_paths_new_version_and_user_place_confinement(
+def test_assignment_gate_known_paths_new_version_and_user_place_confinement(
     workspace: Path, tmp_path: Path
 ) -> None:
     seq1 = open_sequence()
@@ -66,15 +44,7 @@ def test_assignment_gate_build_status_known_paths_new_version_and_user_place_con
     (mod_folder / "mark-scheme.txt").symlink_to(scheme_real)
     assert assignment_gate._scheme_file(seq1) == ""
 
-    # 2. build_status._load_payload refuses index entries pointing outside Essay-writer
-    outside_session = tmp_path / ".build-session.json"
-    outside_session.write_text(json.dumps({"pid": 999999, "activity": "x"}), encoding="utf-8")
-    index_path = workspace / ".build-sessions.json"
-    index_path.write_text(json.dumps({seq1: str(outside_session)}), encoding="utf-8")
-    assert build_status._load_payload(seq1) is None
-    assert outside_session.is_file()  # must not be unlinked
-
-    # 3. known_paths excludes sibling sequence versions/<other> and _gathered_texts skips external files
+    # 2. known_paths excludes sibling sequence versions/<other> and _gathered_texts skips external files
     seq2_note = workspace / "Essay-writer" / ESSAY / "versions" / "2" / "tracking" / "notes.md"
     seq2_note.parent.mkdir(parents=True, exist_ok=True)
     seq2_note.write_text("sibling secret note", encoding="utf-8")

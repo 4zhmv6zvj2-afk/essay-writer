@@ -29,10 +29,19 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, TypedDict, cast
 
-from essay_writer import safe_url
 from essay_writer.cite_open import PART_LIMIT, chop_pdf, pdf_magic, readable_pdf
 from essay_writer.confirm import refuse
-from essay_writer.download_state import (
+from essay_writer.durable import replace_bytes
+from essay_writer.known_paths import guard_write_door, research_file
+from essay_writer.paths import (
+    relative,
+    sequence_write_error,
+    uploads_dir,
+    work_dir,
+    workspace_root,
+)
+from essay_writer.research import safe_url
+from essay_writer.research.download_state import (
     BUCKET_LABELS,
     DownloadCandidate,
     DownloadFailureRow,
@@ -47,15 +56,6 @@ from essay_writer.download_state import (
     partition_download_list,
     save_download_state,
     write_download_list,
-)
-from essay_writer.durable import replace_bytes
-from essay_writer.known_paths import guard_write_door, research_file
-from essay_writer.paths import (
-    relative,
-    sequence_write_error,
-    uploads_dir,
-    work_dir,
-    workspace_root,
 )
 
 Fetch = Callable[[str], tuple[int, str | None, bytes]]

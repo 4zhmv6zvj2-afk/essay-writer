@@ -202,7 +202,7 @@ def _public_address(
 
 
 def _note_read(code: str, *, disposition: str) -> None:
-    from essay_writer.incident import note
+    from essay_writer.diagnostics.incident import note
 
     severity = "info" if disposition == "retry" else "warn"
     note(code, severity=severity, disposition=disposition, tool="read", step="fetch")

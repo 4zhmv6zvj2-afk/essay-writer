@@ -51,7 +51,7 @@ from essay_writer.confirm import (
     refuse,
     save_draft,
 )
-from essay_writer.databases import database_view, remember_databases
+from essay_writer.diagnostics.pack_backup import snapshot_after_stage_save
 from essay_writer.draft_from_review import stage5_draft_blockers
 from essay_writer.essay_draft import (
     deliver_critical_reviews,
@@ -91,16 +91,16 @@ from essay_writer.next_step import (
     write_stage_next,
 )
 from essay_writer.outline_primary import outline_speech, read_outline
-from essay_writer.pack_backup import snapshot_after_stage_save
 from essay_writer.paths import relative, sequence_write_error, work_dir
-from essay_writer.review import PERSON_BLOCK, eqr_verdict, writer_clears_left
-from essay_writer.saved_sources import (
+from essay_writer.research.databases import database_view, remember_databases
+from essay_writer.research.saved_sources import (
     first_write_block,
     list_written,
     load_citation_list,
     unfinished_stage_reason,
     writer_sources_lines,
 )
+from essay_writer.review import PERSON_BLOCK, eqr_verdict, writer_clears_left
 from essay_writer.specialists.grok_bot import (
     CARD_CONFIRM,
     CHECKLIST_WALK,

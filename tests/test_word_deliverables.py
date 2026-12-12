@@ -17,7 +17,7 @@ from helpers import (
 
 from essay_writer.essay_draft import write_annotation_docx
 from essay_writer.paths import essay_dir, sequence_number
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.review import NORTH_STAR, write_findings_note
 from essay_writer.server import HANDLERS
 from essay_writer.specialists.writer import body_is_justified

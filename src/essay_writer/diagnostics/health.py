@@ -34,7 +34,7 @@ from essay_writer.projects import (
     strip_duplicate_card_ids,
 )
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.search import consensus_status
+from essay_writer.research.search import consensus_status
 from essay_writer.stage_state import DAMAGED_COMMIT, DamagedStageCommit, load_pointer
 from essay_writer.state import DamagedState, load_state
 from essay_writer.tools import DOORS
@@ -170,9 +170,9 @@ def essay_health() -> dict[str, Any]:
             packs.append(strip_duplicate_card_ids(item))
             continue
         packs.append(_pack(essay_id, state, sequence))
-    from essay_writer.debug_log import FERRY_ZIP_TIP, _known_land, ferry_tip_sha
-    from essay_writer.resolvers import unpaywall_email
-    from essay_writer.search import openalex_status
+    from essay_writer.diagnostics.debug_log import FERRY_ZIP_TIP, _known_land, ferry_tip_sha
+    from essay_writer.research.resolvers import unpaywall_email
+    from essay_writer.research.search import openalex_status
 
     body: dict[str, Any] = {
         "ok": True,

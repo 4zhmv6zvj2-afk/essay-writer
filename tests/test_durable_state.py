@@ -181,7 +181,7 @@ def test_a_replace_keeps_the_previous_mode(tmp_path):
 
 
 def test_mid_status_in_a_checkout_returns_a_line(tmp_path, monkeypatch):
-    from essay_writer.build_status import begin_mid_build, reset_status
+    from essay_writer.diagnostics.build_status import begin_mid_build, reset_status
     from essay_writer.paths import work_dir
 
     install = tmp_path / "checkout"

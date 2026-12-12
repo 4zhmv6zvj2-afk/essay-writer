@@ -764,7 +764,7 @@ def build_deliverable_handoff(source: Path, *, mac_dir: Path | None = None) -> d
         result["handoff"] = "stage-deliverables"
         result["essay_id"] = essay_id
         result["deliverables"] = [path.name for path in staged]
-        from essay_writer.build_status import saved_pack_status
+        from essay_writer.diagnostics.build_status import saved_pack_status
 
         result["status"] = saved_pack_status(essay_id)
         ids: list[str] = []

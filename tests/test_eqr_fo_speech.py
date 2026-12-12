@@ -19,7 +19,7 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.grok_bot import EQR_FIRST_RUN_SPEECH
 from essay_writer.validate import essay_pack_validate

@@ -110,7 +110,7 @@ def refuse(code: str, reason: str, **extra: Any) -> dict[str, Any]:
     }
     body = {**base, **extra}
     try:
-        from essay_writer.incident import note
+        from essay_writer.diagnostics.incident import note
 
         note(code, severity="error", disposition="refuse")
     except Exception:

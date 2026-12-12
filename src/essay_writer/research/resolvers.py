@@ -12,9 +12,10 @@ import urllib.parse
 from collections.abc import Callable
 from typing import Any
 
-from essay_writer import __version__, safe_url
+from essay_writer import __version__
 from essay_writer.cite_open import page_value_kind
 from essay_writer.programme import FREE_RESOLVERS, PAID_RESOLVERS
+from essay_writer.research import safe_url
 
 MAX_LOOKUP_BYTES = 1024 * 1024
 LOOKUP_TIMEOUT = 15.0

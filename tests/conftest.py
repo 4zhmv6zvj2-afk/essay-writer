@@ -24,7 +24,7 @@ def _isolated_home(tmp_path_factory, monkeypatch):
 @pytest.fixture
 def workspace(tmp_path, monkeypatch):
     """One run folder. A mid-office reader still finishing stays on the previous folder."""
-    from essay_writer.build_status import reset_status
+    from essay_writer.diagnostics.build_status import reset_status
     from essay_writer.paths import workspace_root_lock
 
     real_which = shutil.which

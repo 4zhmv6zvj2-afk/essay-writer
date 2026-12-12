@@ -32,7 +32,7 @@ from essay_writer.assignment_gate import assignment_requirements
 from essay_writer.draft_record import record_from_pack, resolve_saved_sources
 from essay_writer.harvard import in_text, reference_list
 from essay_writer.paths import essay_dir, module_code, relative, work_dir
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.state import load_state
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word, render_word

@@ -15,7 +15,7 @@ from helpers import (
 
 from essay_writer.paths import student_chat_path
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK
 from essay_writer.stage_llm import stage_settings
