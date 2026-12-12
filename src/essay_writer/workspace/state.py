@@ -212,18 +212,7 @@ class StateInspection(NamedTuple):
     damaged: bool
 
 
-def _read_state_file(path: Path, essay_id: str) -> tuple[StateInspection, BaseException | None]:
-    data: dict[str, Any] | None = None
-    if path.is_file():
-        try:
-            loaded = json.loads(path.read_text(encoding="utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            _note_state("state-damaged", disposition="refuse", severity="warn")
-            return StateInspection(state=empty_state(essay_id), damaged=True), exc
-        if not isinstance(loaded, dict):
-            _note_state("state-damaged", disposition="refuse", severity="warn")
-            return StateInspection(state=empty_state(essay_id), damaged=True), None
-        data = loaded
+def _normalize_loaded_state(data: dict[str, Any] | None, essay_id: str) -> dict[str, Any]:
     base = empty_state(essay_id)
     if data is not None:
         if any(key not in data for key in base):
@@ -237,7 +226,35 @@ def _read_state_file(path: Path, essay_id: str) -> tuple[StateInspection, BaseEx
             if key not in base:
                 base[key] = value
     base["essay_id"] = essay_id
-    return StateInspection(state=base, damaged=False), None
+    return base
+
+
+def _read_state_bytes(raw: bytes, essay_id: str) -> tuple[StateInspection, BaseException | None]:
+    try:
+        loaded = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        _note_state("state-damaged", disposition="refuse", severity="warn")
+        return StateInspection(state=empty_state(essay_id), damaged=True), exc
+    if not isinstance(loaded, dict):
+        _note_state("state-damaged", disposition="refuse", severity="warn")
+        return StateInspection(state=empty_state(essay_id), damaged=True), None
+    return StateInspection(state=_normalize_loaded_state(loaded, essay_id), damaged=False), None
+
+
+def _read_state_file(path: Path, essay_id: str) -> tuple[StateInspection, BaseException | None]:
+    if not path.is_file():
+        return StateInspection(state=_normalize_loaded_state(None, essay_id), damaged=False), None
+    return _read_state_bytes(path.read_bytes(), essay_id)
+
+
+def parse_state_bytes(raw: bytes, essay_id: str) -> dict[str, Any]:
+    """Decode and normalize raw ``state.json`` bytes, raising DamagedState on damage."""
+    inspection, cause = _read_state_bytes(raw, essay_id)
+    if inspection.damaged:
+        if cause is not None:
+            raise DamagedState() from cause
+        raise DamagedState()
+    return inspection.state
 
 
 def inspect_state(essay_id: str, *, path: Path | None = None) -> StateInspection:

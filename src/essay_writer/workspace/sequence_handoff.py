@@ -35,7 +35,7 @@ from essay_writer.workspace.confirm import (
     refuse,
     save_draft,
 )
-from essay_writer.workspace.durable import replace_bytes, replace_text
+from essay_writer.workspace.durable import replace_bytes
 from essay_writer.workspace.fingerprint import digest, file_sha256
 from essay_writer.workspace.known_paths import guard_write_door
 from essay_writer.workspace.paths import (
@@ -56,7 +56,14 @@ from essay_writer.workspace.paths import (
     write_last_saved,
 )
 from essay_writer.workspace.projects import stage_name
-from essay_writer.workspace.state import inspect_state
+from essay_writer.workspace.state import (
+    DamagedState,
+    guard_damaged_records,
+    load_state,
+    parse_state_bytes,
+    state_file_refusal,
+    write_staged_state,
+)
 
 TOOL = "essay_handoff"
 HANDOFF_FORMAT = "essay-writer-sequence-handoff"
@@ -88,7 +95,7 @@ def _sequence_stage(essay_id: str, module: str, seq_num: int) -> str:
         current = load_pointer(essay_id).get("current")
         if isinstance(current, str) and current.strip():
             return current.strip()
-    return stage_name(inspect_state(essay_id).state)
+    return stage_name(load_state(essay_id))
 
 
 def _is_hidden_parts(parts: tuple[str, ...]) -> bool:
@@ -222,6 +229,8 @@ def _export_sequence(step: str | None, essay_id: str | None) -> dict[str, Any]:
             "Name the essay sequence id to export.",
             next="Name a saved essay sequence id to export.",
         )
+
+    load_state(essay_id)
 
     collected = _collect_export_files(essay_id)
     if len(collected) > MAX_ARCHIVE_FILES:
@@ -386,10 +395,13 @@ def _validate_embedded_json_paths(arcname: str, data: bytes, module: str) -> str
         return None
     if folded in {"sequence/mac-deliverables.json", "sequence/tracking/mac-deliverables.json"}:
         return "The handoff archive contains machine-specific deliverable paths."
-    try:
-        parsed = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return f"The handoff archive contains an unreadable JSON file ({arcname})."
+    if folded == "sequence/state.json":
+        parsed: Any = parse_state_bytes(data, module)
+    else:
+        try:
+            parsed = json.loads(data.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return f"The handoff archive contains an unreadable JSON file ({arcname})."
 
     def walk(value: object) -> str | None:
         if isinstance(value, dict):
@@ -720,7 +732,10 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
         )
 
     for arcname, (data, _sha, _size) in entries.items():
-        embedded_error = _validate_embedded_json_paths(arcname, data, module)
+        try:
+            embedded_error = _validate_embedded_json_paths(arcname, data, module)
+        except DamagedState:
+            return None, state_file_refusal()
         if embedded_error is not None:
             return None, refuse(
                 "handoff",
@@ -752,25 +767,20 @@ def _sanitize_imported_state(
     state_path = staging / "state.json"
     if not state_path.is_file():
         return
-    try:
-        data = json.loads(state_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return
-    if not isinstance(data, dict):
-        return
+    state = load_state(target_essay_id, path=state_path)
     changed = False
-    if "eqr" in data:
-        data.pop("eqr", None)
+    if "eqr" in state:
+        state.pop("eqr", None)
         changed = True
     if remapped:
-        data["essay_id"] = target_essay_id
-        if "sequence" in data:
-            data["sequence"] = target_num
-        if "sequence_id" in data:
-            data["sequence_id"] = target_essay_id
+        state["essay_id"] = target_essay_id
+        if "sequence" in state:
+            state["sequence"] = target_num
+        if "sequence_id" in state:
+            state["sequence_id"] = target_essay_id
         changed = True
     if changed:
-        replace_text(state_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        write_staged_state(staging, state)
 
 
 def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, Any]:
@@ -900,6 +910,9 @@ def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, An
             replace_bytes(dest, data)
         _sanitize_imported_state(staging, target_essay_id, target_num, remapped=remapped)
         os.replace(staging, final_seq_dir)
+    except DamagedState:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
     except (OSError, ValueError):
         shutil.rmtree(staging, ignore_errors=True)
         return refuse(
@@ -961,6 +974,7 @@ def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, An
     )
 
 
+@guard_damaged_records
 def essay_handoff(
     action: str,
     step: str | None = None,

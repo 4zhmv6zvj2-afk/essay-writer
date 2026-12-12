@@ -807,3 +807,107 @@ def test_m14_m15_sequence_handoff_case_insensitive_and_blocks_mac_deliverables(
     _parsed, refused = sequence_handoff._inspect_archive(zpath)
     assert refused is not None
     assert refused["ok"] is False
+
+
+def test_import_refuses_damaged_or_non_object_state_and_records_telemetry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.diagnostics.incident import incident_path
+    from essay_writer.workspace.state import DamagedState
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+
+    for idx, bad_bytes in enumerate((b"{not json", b"[]\n", b"null\n", b"\xff\xfe")):
+        bundle = _build_handoff_zip(
+            tmp_path / f"bad-state-{idx}.zip",
+            {"sequence/state.json": bad_bytes},
+        )
+        preview = essay_handoff("import", step="preview", archive_path=str(bundle))
+        assert preview["ok"] is False, preview
+        assert preview["refused"] == "state"
+        assert preview["wrote"] is False
+        assert preview["stored"] is False
+        assert not (ws / "Essay-writer" / "MOD1004AA" / "versions" / "1").exists()
+
+        saved = essay_handoff("import", step="save", archive_path=str(bundle))
+        assert saved["ok"] is False
+        assert not (ws / "Essay-writer" / "MOD1004AA" / "versions" / "1").exists()
+
+        staging = tmp_path / f"staging-{idx}"
+        staging.mkdir()
+        (staging / "state.json").write_bytes(bad_bytes)
+        with pytest.raises(DamagedState):
+            sequence_handoff._sanitize_imported_state(staging, "MOD1004AA-1", 1, remapped=False)
+
+    codes = {
+        json.loads(line)["code"]
+        for line in incident_path().read_text(encoding="utf-8").splitlines()
+    }
+    assert "state-damaged" in codes
+
+
+def test_import_sanitization_uses_write_staged_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.workspace import state as workspace_state
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+
+    calls: list[Path] = []
+    real_write = workspace_state.write_staged_state
+
+    def spy_write(folder: Path, data: dict[str, Any]) -> None:
+        calls.append(folder)
+        real_write(folder, data)
+
+    monkeypatch.setattr(sequence_handoff, "write_staged_state", spy_write)
+
+    forged = {
+        "essay_id": "MOD1004AA-1",
+        "sequence": 1,
+        "sequence_id": "MOD1004AA-1",
+        "eqr": {"6": {"verdict": "PASS"}},
+    }
+    bundle = _build_handoff_zip(
+        tmp_path / "valid-eqr.zip",
+        {"sequence/state.json": (json.dumps(forged) + "\n").encode("utf-8")},
+    )
+    assert essay_handoff("import", step="preview", archive_path=str(bundle))["ok"] is True
+    imported = essay_handoff("import", step="save", archive_path=str(bundle))
+    assert imported["ok"] is True, imported
+    assert len(calls) == 1
+    assert "eqr" not in load_state("MOD1004AA-1")
+
+
+def test_export_refuses_damaged_state_with_or_without_stage_pointer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.diagnostics.incident import incident_path
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+    seq_dir = _seed_sequence(ws, "MOD1004AA-1")
+
+    for remove_pointer in (False, True):
+        if remove_pointer:
+            pointer = seq_dir / "tracking" / "stage.json"
+            if pointer.is_file():
+                pointer.unlink()
+        for bad_bytes in (b"{not json", b"[]\n"):
+            (seq_dir / "state.json").write_bytes(bad_bytes)
+            preview = essay_handoff("export", step="preview", essay_id="MOD1004AA-1")
+            assert preview["ok"] is False, preview
+            assert preview["refused"] == "state"
+            assert preview["wrote"] is False
+            assert preview["stored"] is False
+
+    codes = {
+        json.loads(line)["code"]
+        for line in incident_path().read_text(encoding="utf-8").splitlines()
+    }
+    assert "state-damaged" in codes
