@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import inspect
 
-from essay_writer.citations.reference_line import (
+from essay_writer.citations.annotation_prose import (
     ANNOTATION_FORMAT,
     ANNOTATION_PARTS,
     ANNOTATION_SENTENCES,

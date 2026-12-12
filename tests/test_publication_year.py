@@ -14,18 +14,19 @@ from helpers import ESSAY, open_sequence
 import essay_writer.citations.cite_open as cite_open
 from essay_writer.citations.cite_open import (
     apply_citation_year,
+    apply_opened_citation,
     citation_year,
     open_for_citation,
     publication_year,
 )
-from essay_writer.citations.reference_line import reference_line as _reference_line
+from essay_writer.citations.harvard import format_reference
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.word.essay_draft import ship_4a, ship_4b
 from essay_writer.workspace.paths import work_dir
 
 
 def reference_line(source: dict) -> str:
-    return _reference_line(source, apply_opened=True)
+    return format_reference(apply_opened_citation(source)).text
 
 
 REPO = Path(__file__).resolve().parents[1]

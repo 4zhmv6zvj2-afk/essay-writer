@@ -9,7 +9,7 @@ from helpers import open_sequence
 from test_first_draft_word import _first_draft_word, _save_intact, note_path
 
 from essay_writer.citations.citation_limits import apply_body_cites
-from essay_writer.citations.harvard_ref_check import compliance_misses
+from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.specialists.writer import (
     UNREADABLE_DRAFT,
     finish_first_draft,
@@ -27,6 +27,11 @@ from essay_writer.word.word import (
 from essay_writer.workspace.new_version import has_critical_note
 from essay_writer.workspace.paths import essay_dir, module_code, work_dir
 from essay_writer.workspace.state import load_state, save_state
+
+
+def compliance_misses(path, sources):
+    return HarvardCatalog.from_sources(sources).verify(path).miss_dicts()
+
 
 QUESTION = "Whose interests count when a river allocates water?"
 OPENING = "Water moves downhill through the named reach."

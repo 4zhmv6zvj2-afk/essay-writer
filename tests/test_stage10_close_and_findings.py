@@ -24,6 +24,7 @@ from test_word_references_4a import (
 )
 
 from essay_writer import __version__
+from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.research.saved_sources import list_written, load_citation_list, short_in_text
 from essay_writer.stages.late_chain import write_stage10
 from essay_writer.stages.stage_launch import stage_launch
@@ -39,7 +40,6 @@ from essay_writer.word.review import (
     write_findings_note,
 )
 from essay_writer.word.word import write_first_draft_word
-from essay_writer.word.word_references import cite_reference_gaps, token_is_covered
 from essay_writer.workspace.paths import module_code, work_dir
 
 REPO = Path(__file__).resolve().parents[1]
@@ -225,14 +225,19 @@ def test_long_harvard_lines_stay_covered(workspace):
             assert _year_at(line) > 250
         else:
             assert _year_at(line) < 80
-    assert cite_reference_gaps(lines, [{"heading": "Body", "body": body}]) == []
+    assert HarvardCatalog.from_sources(rows).uncovered_markers(lines, [body]) == []
     seq = open_sequence(MODULE)
-    _listed(seq)
-    assert token_is_covered("pell-marlow et al., 2010", [], seq) is True
-    assert token_is_covered(f"pell{HYPHEN}marlow et al., 2010", [], seq) is True
-    assert token_is_covered("keel et al., 2013", [], seq) is True
-    assert token_is_covered("quinn et al., 2026", [], seq) is True
-    assert token_is_covered("alden and marlow, 2012", [], seq) is True
+    listed_body = _listed(seq)
+    entries = load_citation_list(seq)["entries"]
+    stored_refs = {
+        str(e["short_id"]): str(e.get("reference") or "") for e in entries if e.get("short_id")
+    }
+    assert (
+        HarvardCatalog.from_sources(entries).uncovered_markers(
+            [], [listed_body], stored_references=stored_refs
+        )
+        == []
+    )
     assert workspace is not None
 
 
@@ -312,8 +317,16 @@ def test_the_close_uses_the_stored_short_form(workspace):
     """AC-span-1: The last step reads the citation list and the stored short form with the draft."""
     seq = open_sequence(MODULE)
     body = _listed(seq)
-    sections = [{"heading": "One decision", "body": body}]
-    assert cite_reference_gaps([], sections, seq) == []
+    entries = load_citation_list(seq)["entries"]
+    stored_refs = {
+        str(e["short_id"]): str(e.get("reference") or "") for e in entries if e.get("short_id")
+    }
+    assert (
+        HarvardCatalog.from_sources(entries).uncovered_markers(
+            [], [body], stored_references=stored_refs
+        )
+        == []
+    )
     assert workspace is not None
 
 

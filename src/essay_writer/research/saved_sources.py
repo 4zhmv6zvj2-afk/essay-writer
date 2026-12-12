@@ -195,9 +195,9 @@ def short_in_text(author: object, year: object) -> str:
 
 def full_reference(source: dict[str, Any]) -> str:
     """Full Harvard line stored on the entry. The later print copies this string."""
-    from essay_writer.citations.reference_line import reference_line
+    from essay_writer.citations.harvard import format_reference
 
-    return reference_line(source)
+    return format_reference(source).text
 
 
 def _label(entry: dict[str, Any]) -> str:

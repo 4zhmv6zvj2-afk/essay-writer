@@ -11,15 +11,19 @@ from essay_writer.citations.cite_open import (
     compound_author,
     in_text_page_issues,
 )
+from essay_writer.citations.harvard import format_reference
 from essay_writer.citations.not_in_sources import read_gathered_text
-from essay_writer.citations.reference_line import reference_line as raw_reference_line
 from essay_writer.research.research import essay_research_summary
 from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.word.word import write_docx
 
 
+def raw_reference_line(source: dict) -> str:
+    return format_reference(source).text
+
+
 def reference_line(source: dict) -> str:
-    return raw_reference_line(source, apply_opened=True)
+    return format_reference(apply_opened_citation(source)).text
 
 
 REPO = Path(__file__).resolve().parents[1]

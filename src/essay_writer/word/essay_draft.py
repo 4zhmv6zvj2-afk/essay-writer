@@ -17,8 +17,9 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from essay_writer.citations.annotation_prose import annotation_note_issue, prose_issues
 from essay_writer.citations.cite_open import apply_citation_year, pdf_magic
-from essay_writer.citations.reference_line import reference_line, reference_parts
+from essay_writer.citations.harvard import format_reference
 from essay_writer.research.download_state import (
     download_links,
     download_state_path,
@@ -334,7 +335,7 @@ def _entries(
         cited = _with_pdf_year(essay_id, source)
         entries.append(
             {
-                "parts": reference_parts(cited),
+                "parts": format_reference(cited).runs,
                 "paragraph": _kept_paragraph(source, notes),
             }
         )
@@ -447,8 +448,6 @@ def ship_annotation_issues(
     notes: dict[str, str],
 ) -> list[dict[str, str]]:
     """Same annotation bar as essay_research_summary. Refuse stubs before writing files."""
-    from essay_writer.citations.reference_line import annotation_note_issue, prose_issues
-
     texts = _gathered_texts(essay_id, sources)
     issues: list[dict[str, str]] = []
     for source in sources:
@@ -544,7 +543,7 @@ def _review_body(essay_id: str, source: dict[str, Any], supplied: str | None) ->
     """
     from essay_writer.word.draft_length import trim_model_line
 
-    line = reference_line(_with_pdf_year(essay_id, source))
+    line = format_reference(_with_pdf_year(essay_id, source)).text
     if supplied:
         body = supplied.strip()
         if line not in body:
@@ -797,7 +796,8 @@ def _append_citation(essay_id: str, annotation: Path, paper: dict[str, Any]) -> 
     from essay_writer.word.docx_primitives import open_docx_safe
 
     cited = _with_pdf_year(essay_id, paper)
-    line = reference_line(cited)
+    styled = format_reference(cited)
+    line = styled.text
     if annotation.is_file():
         document = open_docx_safe(annotation)
         if any(line in (paragraph.text or "") for paragraph in document.paragraphs):
@@ -805,7 +805,7 @@ def _append_citation(essay_id: str, annotation: Path, paper: dict[str, Any]) -> 
     else:
         write_annotation_docx(
             annotation,
-            [{"parts": reference_parts(cited), "paragraph": None}],
+            [{"parts": styled.runs, "paragraph": None}],
             empty_note="No gathered source is on this bibliography.",
         )
         return
@@ -1006,7 +1006,7 @@ def download_annotation(
 ) -> None:
     """Stop-path Word file. Same citation line. Failed downloads are not entries."""
     cited = [_with_pdf_year(essay_id or "", item) for item in papers]
-    entries = [{"parts": reference_parts(item), "paragraph": None} for item in cited]
+    entries = [{"parts": format_reference(item).runs, "paragraph": None} for item in cited]
     write_annotation_docx(path, entries, empty_note="No PDF was saved.")
 
 

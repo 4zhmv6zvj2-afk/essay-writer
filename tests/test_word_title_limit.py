@@ -45,6 +45,7 @@ from test_word_references_4a import (
 
 from essay_writer import __version__
 from essay_writer.brief.brief_contract import remember_registration
+from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.research.download_state import save_download_docx
 from essay_writer.research.saved_sources import list_written, load_citation_list, short_in_text
 from essay_writer.stages.late_chain import _write_comments, write_stage10
@@ -56,7 +57,6 @@ from essay_writer.stages.stage_state import blank_pointer, load_pointer, note_pa
 from essay_writer.word.essay_draft import write_annotation_docx
 from essay_writer.word.review import NORTH_STAR, write_findings_note
 from essay_writer.word.word import write_critical_review_docx, write_docx, write_first_draft_word
-from essay_writer.word.word_references import cite_reference_gaps
 from essay_writer.workspace.paths import essay_dir, module_code, work_dir
 from essay_writer.workspace.projects import _rewrite_docx
 from essay_writer.workspace.state import load_state, save_state
@@ -230,7 +230,16 @@ def test_stage10_close_writes_the_final_when_the_opening_is_long(workspace, monk
     seq = open_sequence(MODULE)
     assert seq == STORED_TITLE
     body = _listed(seq)
-    assert cite_reference_gaps([], [{"heading": "One decision", "body": body}], seq) == []
+    entries = load_citation_list(seq)["entries"]
+    stored_refs = {
+        str(e["short_id"]): str(e.get("reference") or "") for e in entries if e.get("short_id")
+    }
+    assert (
+        HarvardCatalog.from_sources(entries).uncovered_markers(
+            [], [body], stored_references=stored_refs
+        )
+        == []
+    )
     _plant(seq, body, title=OPENING)
     draft_path = _draft_file(seq, STORED_TITLE, [OPENING, "The opened file states the limit."])
     assert _title_of(draft_path) == STORED_TITLE
@@ -525,7 +534,16 @@ def test_the_word_write_sets_a_short_title_after_the_citation_check(
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
     seq = open_sequence(MODULE)
     body = _listed(seq)
-    assert cite_reference_gaps([], [{"heading": "One decision", "body": body}], seq) == []
+    entries = load_citation_list(seq)["entries"]
+    stored_refs = {
+        str(e["short_id"]): str(e.get("reference") or "") for e in entries if e.get("short_id")
+    }
+    assert (
+        HarvardCatalog.from_sources(entries).uncovered_markers(
+            [], [body], stored_references=stored_refs
+        )
+        == []
+    )
     _plant(seq, body, title=OPENING)
     _draft_file(seq, STORED_TITLE, [OPENING])
     written = write_stage10(seq)

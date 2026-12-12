@@ -9,8 +9,9 @@ from typing import Any
 from essay_writer.brief.brief_checks import check_genre, genre_for, word_rules_for
 from essay_writer.brief.diary import blocked_identity_keys
 from essay_writer.brief.programme import STYLE_ID
+from essay_writer.citations.cite_open import apply_opened_citation
+from essay_writer.citations.harvard import format_reference
 from essay_writer.citations.not_in_sources import gather_sources, load_text_for
-from essay_writer.citations.reference_line import reference_line
 from essay_writer.citations.textutil import (
     complete_citation_sources,
     figure_source_line,
@@ -427,7 +428,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
     if pack.get("voice") == "third-person":
         notes.extend(_voice_notes(clean_sections))
     files = {source["locator"]: source["sha256"] for source in sources}
-    references = [reference_line(source, apply_opened=True) for source in sources]
+    references = [format_reference(apply_opened_citation(source)).text for source in sources]
     return {
         "passed": not blockers,
         "blockers": blockers,

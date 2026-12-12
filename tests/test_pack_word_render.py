@@ -34,7 +34,7 @@ from helpers import (
 )
 
 from essay_writer.brief.assignment_gate import assignment_requirements
-from essay_writer.citations.harvard import in_text, reference_list
+from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.word import gates, validate
 from essay_writer.word import word as word_mod
@@ -43,6 +43,18 @@ from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word, render_word
 from essay_writer.workspace.paths import essay_dir, module_code, relative, work_dir
 from essay_writer.workspace.state import load_state, save_state
+
+
+def in_text(markers: list[dict], sources: list[dict], cited_ids: list[str] | None = None) -> str:
+    return HarvardCatalog.from_sources(sources, cited_ids=cited_ids).cite(markers)
+
+
+def reference_list(cited_ids: list[str], sources: list[dict]) -> list[str]:
+    return [
+        entry.text
+        for entry in HarvardCatalog.from_sources(sources, cited_ids=cited_ids).reference_entries()
+    ]
+
 
 QUESTION = "How do chokepoints constrain the corridor?"
 MODULE = "MOD1012AA"

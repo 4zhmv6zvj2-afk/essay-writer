@@ -6,17 +6,22 @@ import ast
 from pathlib import Path
 
 from docx import Document
-from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, source, write_upload
-
-import essay_writer.citations.harvard_ref_check as harvard_ref_check
-import essay_writer.citations.reference_line as ref_line_mod
-from essay_writer.citations import textutil
-from essay_writer.citations.harvard import _field
-from essay_writer.citations.harvard_ref_check import (
-    compliance_misses,
-    sources_the_file_accounts_for,
+from helpers import (
+    ESSAY,
+    TOPIC,
+    add_citation_field,
+    card_digest_for,
+    open_sequence,
+    source,
+    write_upload,
 )
-from essay_writer.citations.reference_line import prose_issues, reference_line, reference_parts
+
+import essay_writer.citations.annotation_prose as annotation_prose_mod
+import essay_writer.citations.harvard._verify as harvard_verify_mod
+from essay_writer.citations import textutil
+from essay_writer.citations.annotation_prose import prose_issues
+from essay_writer.citations.cite_open import apply_opened_citation
+from essay_writer.citations.harvard import HarvardCatalog, format_reference
 from essay_writer.research.research import essay_research_summary
 from essay_writer.word import review as eqr
 from essay_writer.word import revise, validate
@@ -51,7 +56,7 @@ def _write_docx(path: Path, paragraphs: list[str], *, citation_field: bool = Fal
     for line in paragraphs:
         paragraph = document.add_paragraph(line)
         if citation_field:
-            _field(paragraph, ' CITATION "src-1" ', "(Smith, 2020)")
+            add_citation_field(paragraph, ' CITATION "src-1" ', "(Smith, 2020)")
             citation_field = False
     document.save(str(path))
 
@@ -63,9 +68,8 @@ def test_decide_and_refuse_callers_do_not_call_prose_citation_reader():
         (validate, "_cited_sentences"),
         (validate, "inspect_pack"),
         (revise, "essay_revise"),
-        (ref_line_mod, "prose_issues"),
-        (harvard_ref_check, "sources_the_file_accounts_for"),
-        (harvard_ref_check, "compliance_misses"),
+        (annotation_prose_mod, "prose_issues"),
+        (harvard_verify_mod, "verify_references"),
     )
     assert not hasattr(validate, "_stand_back_noted")
     for mod, func_name in targets:
@@ -160,16 +164,18 @@ def test_harvard_ref_check_keeps_paragraph_match_without_prose_token_scan(tmp_pa
     document.add_paragraph("The corridor stayed narrow (Lee, 2018).")
     document.add_paragraph("References")
     paragraph = document.add_paragraph()
-    for text, italic in reference_parts(smith, apply_opened=True):
+    styled = format_reference(apply_opened_citation(smith))
+    for text, italic in styled.runs:
         run = paragraph.add_run(text)
         run.italic = italic
-    assert reference_line(smith, apply_opened=True)
+    assert styled.text
     document.save(str(path))
 
-    accounted = sources_the_file_accounts_for(path, [smith, lee])
-    assert [row["id"] for row in accounted] == ["src-1"]
+    # Prose "(Lee, 2018)" without a marker or CITATION field does not pull lee into accounted verification.
+    accounted_report = HarvardCatalog.from_sources([smith, lee]).verify(path, accounted_only=True)
+    assert accounted_report.ok is True, accounted_report.misses
 
-    misses = compliance_misses(path, [smith])
+    misses = HarvardCatalog.from_sources([smith]).verify(path).miss_dicts()
     assert [item for item in misses if item["code"] == "author-date"] == []
 
 

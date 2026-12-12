@@ -26,8 +26,8 @@ from essay_writer.stages.stage_notes import note_look
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.writing_basics import STAGE_ORDER
 from essay_writer.word.gates import essay_gates
+from essay_writer.word.reference_gates import stage10_reference_block
 from essay_writer.word.review import PERSON_BLOCK, essay_review, writer_clears_left
-from essay_writer.word.word_references import stage10_reference_block
 from essay_writer.workspace.paths import module_code, uploads_dir, work_dir
 from essay_writer.workspace.state import load_state, save_state
 

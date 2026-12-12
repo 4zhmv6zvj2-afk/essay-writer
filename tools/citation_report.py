@@ -18,9 +18,9 @@ _SRC = _ROOT / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from essay_writer.citations.harvard import _PARTICLES, _sort_name  # noqa: E402
-from essay_writer.citations.harvard_ref_check import _open, _split  # noqa: E402
-from essay_writer.citations.reference_line import reference_line  # noqa: E402
+from essay_writer.citations.harvard import HarvardCatalog, format_reference  # noqa: E402
+from essay_writer.citations.harvard._authors import PARTICLES as _PARTICLES  # noqa: E402
+from essay_writer.citations.harvard._authors import sort_name as _sort_name  # noqa: E402
 from essay_writer.citations.textutil import (  # noqa: E402
     YEAR,
     decode_stored_text,
@@ -29,10 +29,51 @@ from essay_writer.citations.textutil import (  # noqa: E402
     same_author_initials,
 )
 from essay_writer.citations.writer_markers import marker_ids, mask_markers  # noqa: E402
+from essay_writer.word.docx_primitives import (  # noqa: E402
+    DOCX_OPEN_ERRORS,
+    docx_style_names,
+    open_docx_safe,
+    paragraph_style_name,
+)
 from essay_writer.word.review import stored_review_word_hashes  # noqa: E402
 from essay_writer.word.word import _paragraph_segments  # noqa: E402
-from essay_writer.word.word_references import cite_reference_gaps  # noqa: E402
 from essay_writer.workspace.fingerprint import file_sha256  # noqa: E402
+
+_REF_HEADINGS = frozenset({"references", "reference list", "list of references", "bibliography"})
+
+
+def _open(path: Path) -> Any:
+    if not Path(path).is_file():
+        return None
+    try:
+        return open_docx_safe(path)
+    except DOCX_OPEN_ERRORS:
+        return None
+
+
+def _split(document: Any) -> tuple[list[Any], list[Any]]:
+    style_names = docx_style_names(document)
+    body: list[Any] = []
+    references: list[Any] = []
+    seen = False
+    for paragraph in document.paragraphs:
+        text = paragraph.text.strip()
+        style = paragraph_style_name(paragraph, style_names)
+        heading = style.startswith("Heading")
+        normalized = text.casefold().rstrip(": ")
+        if not seen and normalized in _REF_HEADINGS:
+            seen = True
+            continue
+        if seen:
+            if heading and text and normalized not in _REF_HEADINGS:
+                break
+            if text:
+                references.append(paragraph)
+            continue
+        if text:
+            body.append(paragraph)
+    return body, references
+
 
 _TEXT = frozenset({".md", ".txt"})
 _WORD = frozenset({".docx"})
@@ -421,7 +462,7 @@ def _entry_matching_refs(
     if stored_ref:
         candidates_text.append(norm_space(fold_name(stored_ref)).casefold())
     try:
-        built_ref = reference_line(dict(entry)).strip()
+        built_ref = format_reference(dict(entry)).text
     except Exception:
         built_ref = ""
     if built_ref:
@@ -574,10 +615,9 @@ def _word_lines(path: Path, sequence: Path | None) -> list[str]:
             opened.append("references-alphabetical\tabsent")
             opened.append("same-author-same-year-lacks-letter\tabsent")
         field_gaps, cited_refs = _check_word_fields(fields, refs, saved_sources)
-        marker_gaps = cite_reference_gaps(
+        marker_gaps = HarvardCatalog.from_sources(saved_sources or ()).uncovered_markers(
             reference_lines,
-            [{"heading": "Body", "body": plain_body}],
-            sources=saved_sources,
+            [plain_body],
         )
         gaps = list(dict.fromkeys([*field_gaps, *marker_gaps]))
         if gaps:

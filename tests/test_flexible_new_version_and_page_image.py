@@ -8,10 +8,9 @@ import struct
 from pathlib import Path
 
 from docx import Document
-from helpers import open_sequence, write_upload
+from helpers import add_citation_field, open_sequence, write_upload
 
-from essay_writer.citations.harvard import _field
-from essay_writer.citations.reference_line import reference_parts
+from essay_writer.citations.harvard import format_reference
 from essay_writer.install.antigravity_plugin import render_plugin_rules
 from essay_writer.research.saved_sources import receive_sources
 from essay_writer.server import build_server
@@ -225,13 +224,13 @@ def _plant_stage9_pass(
     )
     doc = Document()
     para = doc.add_paragraph(constitution + " ")
-    _field(para, ' CITATION "src-1" ', "(Smith, 2020)")
+    add_citation_field(para, ' CITATION "src-1" ', "(Smith, 2020)")
     para.add_run(" ")
     if embed_seq_id:
         doc.add_paragraph(f"Sequence tag: {seq}")
     doc.add_heading("References", level=1)
     ref_p = doc.add_paragraph()
-    for chunk, is_italic in reference_parts(entry, apply_opened=False):
+    for chunk, is_italic in format_reference(entry).runs:
         run = ref_p.add_run(chunk)
         run.italic = bool(is_italic)
     out_docx = folder / "output" / f"{seq}.docx"

@@ -8,9 +8,28 @@ from pathlib import Path
 
 from docx import Document
 
-from essay_writer.citations.harvard import in_text, reference_list
-from essay_writer.citations.reference_line import reference_line, reference_parts
+from essay_writer.citations.harvard import HarvardCatalog, format_reference
 from essay_writer.word.word import render_word
+
+
+def in_text(markers: list[dict], sources: list[dict], cited_ids: list[str] | None = None) -> str:
+    return HarvardCatalog.from_sources(sources, cited_ids=cited_ids).cite(markers)
+
+
+def reference_list(cited_ids: list[str], sources: list[dict]) -> list[str]:
+    return [
+        entry.text
+        for entry in HarvardCatalog.from_sources(sources, cited_ids=cited_ids).reference_entries()
+    ]
+
+
+def reference_line(source: dict) -> str:
+    return format_reference(source).text
+
+
+def reference_parts(source: dict) -> list[tuple[str, bool]]:
+    return list(format_reference(source).runs)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 _SPEC = importlib.util.spec_from_file_location(

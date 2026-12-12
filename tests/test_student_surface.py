@@ -17,8 +17,8 @@ from helpers import (
     write_upload,
 )
 
+from essay_writer.citations.annotation_prose import ANNOTATION_PARTS
 from essay_writer.citations.not_in_sources import check_claims
-from essay_writer.citations.reference_line import ANNOTATION_PARTS
 from essay_writer.research.research import essay_research_summary
 from essay_writer.stages.stage_llm import all_stage_settings, stage_settings
 from essay_writer.stages.writing_basics import CHECKLISTS

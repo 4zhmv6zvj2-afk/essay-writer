@@ -128,13 +128,41 @@ def with_word_references(pack: dict) -> dict:
     return body
 
 
+def add_citation_field(paragraph, instruction: str, shown: str) -> None:
+    """Append a Word CITATION complex field run sequence to a test paragraph."""
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    for kind, text in (("begin", None), (None, instruction), ("separate", None)):
+        el = OxmlElement("w:fldChar" if kind else "w:instrText")
+        el.set(qn("w:fldCharType" if kind else "xml:space"), kind or "preserve")
+        if text is not None:
+            el.text = text
+        paragraph.add_run()._r.append(el)
+    paragraph.add_run(shown)
+    end_el = OxmlElement("w:fldChar")
+    end_el.set(qn("w:fldCharType"), "end")
+    paragraph.add_run()._r.append(end_el)
+
+
 def append_sample_references(document, sources=None) -> None:
     """Append a Harvard References heading and italicised lines for any listed sources."""
-    from essay_writer.citations.harvard_ref_check import reference_sources
-    from essay_writer.citations.reference_line import reference_parts
+    from essay_writer.citations.harvard import format_reference
+    from essay_writer.research.saved_sources import reviewer_sources
+    from essay_writer.word.word_log import pack_sources
+    from essay_writer.workspace.state import load_state
 
     if isinstance(sources, str):
-        rows = reference_sources(sources)
+        listed = reviewer_sources(sources)
+        if listed is not None:
+            rows = [row for row in listed if isinstance(row, dict)]
+        else:
+            pack = load_state(sources).get("saved_pack")
+            rows = [
+                row
+                for row in pack_sources(sources, pack if isinstance(pack, dict) else {})
+                if isinstance(row, dict)
+            ]
     elif sources is None:
         rows = [source()]
     else:
@@ -146,7 +174,7 @@ def append_sample_references(document, sources=None) -> None:
         if not isinstance(row, dict):
             continue
         para = document.add_paragraph()
-        for part_text, italic in reference_parts(row, apply_opened=False):
+        for part_text, italic in format_reference(row).runs:
             if part_text:
                 run = para.add_run(part_text)
                 if italic:

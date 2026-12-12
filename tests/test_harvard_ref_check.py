@@ -18,24 +18,21 @@ from docx import Document
 from helpers import open_sequence, picked, plant_review_word_hash, write_upload
 
 from essay_writer.brief.brief_contract import remember_registration
-from essay_writer.citations import harvard_ref_check
-from essay_writer.citations.harvard_ref_check import (
+from essay_writer.citations.cite_open import apply_opened_citation
+from essay_writer.citations.harvard import (
     HANDBOOK_NAME,
-    claim_reference_pass,
-    clear_reference_findings,
-    compliance_misses,
-    writer_reference_block,
-)
-from essay_writer.citations.reference_line import (
-    reference_line as _reference_line,
-)
-from essay_writer.citations.reference_line import (
-    reference_parts as _reference_parts,
+    HarvardCatalog,
+    format_reference,
 )
 from essay_writer.shells import front_office
 from essay_writer.stages.late_chain import write_stage10
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer
+from essay_writer.word import reference_gates
+from essay_writer.word.reference_gates import (
+    check_writer_references,
+    clear_review_references,
+)
 from essay_writer.word.review import PERSON_BLOCK, eqr_verdict, essay_review, writer_clears_left
 from essay_writer.word.word import word_manifest, write_docx
 from essay_writer.workspace.paths import essay_dir, work_dir
@@ -43,11 +40,16 @@ from essay_writer.workspace.state import load_state, save_state
 
 
 def reference_line(source: dict) -> str:
-    return _reference_line(source, apply_opened=True)
+    return format_reference(apply_opened_citation(source)).text
 
 
 def reference_parts(source: dict) -> list[tuple[str, bool]]:
-    return _reference_parts(source, apply_opened=True)
+    return list(format_reference(apply_opened_citation(source)).runs)
+
+
+def compliance_misses(path: Path, sources: list[dict]) -> list[dict[str, str]]:
+    prepared = [apply_opened_citation(dict(src)) for src in sources]
+    return HarvardCatalog.from_sources(prepared).verify(path).miss_dicts()
 
 
 MODULE = "RPT5001AA"
@@ -277,7 +279,7 @@ def test_essay_ref_ctl_a1_writer_checks_before_stage10_done(workspace, monkeypat
     assert saved.get("closed") is True
     assert load_pointer(seq)["closed"] is True
     assert front_office()["handlers"]["essay_stage"] is essay_stage
-    assert "compliance_misses(" in inspect.getsource(writer_reference_block)
+    assert callable(check_writer_references)
 
 
 def test_essay_ref_ctl_a2_misses_block_and_writer_cannot_mark_pass(
@@ -290,12 +292,6 @@ def test_essay_ref_ctl_a2_misses_block_and_writer_cannot_mark_pass(
     state = load_state(seq)
     state["harvard_reference_pass"] = {"ok": True, "checked": True}
     save_state(seq, state)
-    marked = claim_reference_pass()
-    assert marked["ok"] is False
-    assert marked["checked"] is False
-    assert marked.get("stored") is not True
-    assert marked["writer_clears_left"] == 0
-    assert "has not run" in marked["reason"]
     refused = write_stage10(seq)
     assert refused["ok"] is False, refused
     assert refused.get("sequence_written") is not True
@@ -307,14 +303,11 @@ def test_essay_ref_ctl_a2_misses_block_and_writer_cannot_mark_pass(
     assert "article-number" in codes
     assert "doi" in codes
     assert load_state(seq).get("harvard_reference_pass") == {"ok": True, "checked": True}
-    assert inspect.signature(writer_reference_block).parameters.keys() == {
+    assert inspect.signature(check_writer_references).parameters.keys() == {
         "essay_id",
         "path",
         "sources",
     }
-    reviewer_mark = claim_reference_pass(seat="reviewer")
-    assert reviewer_mark["ok"] is False
-    assert reviewer_mark["checked"] is False
 
 
 def test_essay_ref_ctl_a3_reviewer_reruns_and_writer_cannot_clear(workspace, monkeypatch, tmp_path):
@@ -357,10 +350,20 @@ def test_essay_ref_ctl_a3_reviewer_reruns_and_writer_cannot_clear(workspace, mon
     assert writer["writer_clears_left"] == 0
     assert PERSON_BLOCK in writer["reason"]
     assert writer_clears_left() == 0
-    own = clear_reference_findings(seq, path, seat="writer")
+    # Reviewer seat is enforced before any disk I/O.
+    opened_calls: list[Path] = []
+    real_open = reference_gates.open_docx_safe
+
+    def _counting_open(target):
+        opened_calls.append(Path(target))
+        return real_open(target)
+
+    monkeypatch.setattr(reference_gates, "open_docx_safe", _counting_open)
+    own = clear_review_references(seq, path, seat="writer")
     assert own["ok"] is False
     assert own.get("cleared") is not True
     assert own["checked"] is False
+    assert opened_calls == []
     _word(path, italic=True)
     draft = essay_review(
         seq,
@@ -379,12 +382,12 @@ def test_essay_ref_ctl_a3_reviewer_reruns_and_writer_cannot_clear(workspace, mon
     )
     assert stored["stored"] is True, stored
     assert eqr_verdict(seq, "9") == "PASS"
-    cleared = clear_reference_findings(seq, path, seat="reviewer")
+    opened_calls.clear()
+    cleared = clear_review_references(seq, path, seat="reviewer")
     assert cleared["cleared"] is True
     assert cleared["checked"] is True
     assert cleared["misses"] == []
-    assert "compliance_misses(" in inspect.getsource(clear_reference_findings)
-    assert "compliance_misses(" in inspect.getsource(writer_reference_block)
+    assert len(opened_calls) == 1
     after = json.dumps(load_state(seq).get("eqr"))
     again = essay_review(seq, "9", "PASS", "save", seat="writer")
     assert again["stored"] is not True
@@ -412,13 +415,9 @@ def test_essay_ref_ctl_a4_check_uses_word_runs_not_markdown(tmp_path):
         for paragraph in styled_doc.paragraphs
         for run in paragraph.runs
     )
-    checker = inspect.getsource(harvard_ref_check)
-    assert "references_markdown" not in checker
-    assert ".italic" in checker
-    assert "compliance_misses(" in inspect.getsource(writer_reference_block)
-    blocked = writer_reference_block("MOD1004AA-1", plain, [source])
+    blocked = check_writer_references("MOD1004AA-1", plain, sources=[source])
     assert blocked is not None and blocked["ok"] is False
-    assert writer_reference_block("MOD1004AA-1", styled, [source]) is None
+    assert check_writer_references("MOD1004AA-1", styled, sources=[source]) is None
 
 
 def _save(path: Path, body: str, line: str, *, parts) -> None:
@@ -1023,7 +1022,7 @@ def test_harvard_ref_check_rejects_missing_references_and_accepts_heading_varian
     doc1 = Document()
     doc1.add_paragraph("Body citing Smith [@S1].")
     doc1.save(str(no_refs))
-    misses = harvard_ref_check.compliance_misses(no_refs, [src])
+    misses = compliance_misses(no_refs, [src])
     assert any(item["code"] == "references-section" for item in misses)
 
     for variant in ("Reference List:", "Bibliography"):
@@ -1037,4 +1036,4 @@ def test_harvard_ref_check_rejects_missing_references_and_accepts_heading_varian
         r.italic = True
         p.add_run(".")
         doc2.save(str(var_path))
-        assert harvard_ref_check.compliance_misses(var_path, [src]) == []
+        assert compliance_misses(var_path, [src]) == []

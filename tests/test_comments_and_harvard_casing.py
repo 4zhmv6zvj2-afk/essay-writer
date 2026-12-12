@@ -13,10 +13,8 @@ from essay_writer.citations.cite_open import (
     compound_author,
     in_text_page_issues,
 )
-from essay_writer.citations.harvard import in_text, reference_list
-from essay_writer.citations.harvard_ref_check import compliance_misses
+from essay_writer.citations.harvard import HarvardCatalog, format_reference
 from essay_writer.citations.not_in_sources import gather_source
-from essay_writer.citations.reference_line import reference_line, reference_parts
 from essay_writer.stages.late_chain import _write_comments
 from essay_writer.stages.stage7 import save_stage7
 from essay_writer.word.docx_primitives import (
@@ -26,6 +24,31 @@ from essay_writer.word.docx_primitives import (
     style_document,
 )
 from essay_writer.workspace.state import load_state, save_state
+
+
+def in_text(markers: list[dict], sources: list[dict], cited_ids: list[str] | None = None) -> str:
+    return HarvardCatalog.from_sources(sources, cited_ids=cited_ids).cite(markers)
+
+
+def reference_list(cited_ids: list[str], sources: list[dict]) -> list[str]:
+    return [
+        entry.text
+        for entry in HarvardCatalog.from_sources(sources, cited_ids=cited_ids).reference_entries()
+    ]
+
+
+def reference_line(source: dict) -> str:
+    return format_reference(source).text
+
+
+def reference_parts(source: dict, *, apply_opened: bool = False) -> list[tuple[str, bool]]:
+    row = apply_opened_citation(source) if apply_opened else source
+    return list(format_reference(row).runs)
+
+
+def compliance_misses(path: Path, sources: list[dict]) -> list[dict[str, str]]:
+    prepared = [apply_opened_citation(dict(src)) for src in sources]
+    return HarvardCatalog.from_sources(prepared).verify(path).miss_dicts()
 
 
 def _minimal_pdf(pages: list[str]) -> bytes:

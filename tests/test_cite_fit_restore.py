@@ -19,7 +19,8 @@ from essay_writer.citations.citation_limits import (
     load_record,
     withhold_body_cites,
 )
-from essay_writer.citations.reference_line import reference_line as _reference_line
+from essay_writer.citations.cite_open import apply_opened_citation
+from essay_writer.citations.harvard import format_reference
 from essay_writer.diagnostics.pack_backup import backups_dir, essay_pack_restore
 from essay_writer.shells import front_office_call
 from essay_writer.stages.stage_notes import note_look
@@ -30,7 +31,7 @@ from essay_writer.workspace.state import load_state, save_state
 
 
 def reference_line(source: dict) -> str:
-    return _reference_line(source, apply_opened=True)
+    return format_reference(apply_opened_citation(source)).text
 
 
 STUDENT = "Privacy risk reduces willingness to disclose personal data."
@@ -282,15 +283,16 @@ def test_ac3_word_door_drops_a_rejected_paper_whose_token_was_never_recorded(wor
     assert "Beldad" not in _refs(sources)
 
     # A saved reference list is dropped for the same paper, and a kept paper stays.
-    from essay_writer.word.word_references import without_withheld_reference_lines
+    from essay_writer.word.reference_gates import resolve_sequence_references
 
     beldad_line = reference_line(_source(seq, "beldad", "Beldad, A.", "2019", FITS))
     kept_line = reference_line(_source(seq, "yamoah", "Yamoah, F.", "2020", TOPIC_ONLY))
     assert beldad_line and kept_line
-    kept = without_withheld_reference_lines(
-        seq,
-        [beldad_line, kept_line],
+    kept = resolve_sequence_references(
         [_source(seq, "yamoah", "Yamoah, F.", "2020", TOPIC_ONLY)],
+        {"essay_id": seq, "references_markdown": f"{beldad_line}\n{kept_line}"},
+        essay_id=seq,
+        include_saved_sources=False,
     )
     assert kept == [kept_line]
 

@@ -32,7 +32,6 @@ from essay_writer.brief.assignment_gate import (
     numeric_band,
 )
 from essay_writer.brief.diary import cover_residue_line, title_page_cover_lines
-from essay_writer.citations.harvard_ref_check import clear_reference_findings
 from essay_writer.citations.not_in_sources import read_gathered_text
 from essay_writer.citations.textutil import count_words
 from essay_writer.citations.writer_markers import has_markers
@@ -64,6 +63,7 @@ from essay_writer.word.docx_primitives import (
 from essay_writer.word.docx_primitives import (
     paragraph as add_paragraph,
 )
+from essay_writer.word.reference_gates import clear_review_references
 from essay_writer.word.rewrite_baseline import rewrite_vs_opened_word, stricter_invented_max
 from essay_writer.workspace.confirm import (
     PERSON_BLOCK,
@@ -1945,7 +1945,7 @@ def essay_review(
         if blocked:
             return blocked
     if verdict == "PASS" and opened.get("opened") is True:
-        reviewed = clear_reference_findings(
+        reviewed = clear_review_references(
             essay_id,
             finished_word_path(essay_id),
             seat="reviewer",

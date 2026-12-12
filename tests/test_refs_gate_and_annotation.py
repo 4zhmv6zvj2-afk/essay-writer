@@ -22,7 +22,7 @@ from helpers import (
 )
 
 from essay_writer.brief.brief_contract import remember_registration
-from essay_writer.citations.reference_line import prose_issues
+from essay_writer.citations.annotation_prose import prose_issues
 from essay_writer.research.research import essay_research_summary
 from essay_writer.stages.late_chain import write_stage10
 from essay_writer.stages.stage_run import essay_stage

@@ -28,7 +28,7 @@ from test_word_references_4a import NUMBER, _park_stage10
 
 from essay_writer import __version__
 from essay_writer.brief.brief_contract import remember_registration
-from essay_writer.citations.harvard_ref_check import compliance_misses
+from essay_writer.citations.harvard import HarvardCatalog, style_reference_line
 from essay_writer.citations.textutil import count_words
 from essay_writer.research.min_sources import rate_for_words
 from essay_writer.research.papers_to_download import (
@@ -55,9 +55,24 @@ from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer, note_path
 from essay_writer.word.essay_draft import ship_4b
 from essay_writer.word.review import REVIEW_PROMPT, essay_review, opened_word_gate
-from essay_writer.word.word_references import reference_runs_for_stored, styled_reference_runs
 from essay_writer.workspace.paths import essay_dir, work_dir
 from essay_writer.workspace.state import load_state
+
+
+def compliance_misses(path: Path, sources: list[dict]) -> list[dict[str, str]]:
+    return HarvardCatalog.from_sources(sources).verify(path).miss_dicts()
+
+
+def styled_reference_runs(line: str, sources: list[dict]) -> list[tuple[str, bool]]:
+    return list(style_reference_line(line, sources).runs)
+
+
+def reference_runs_for_stored(entry: dict) -> list[tuple[str, bool]]:
+    line = entry.get("reference")
+    if not isinstance(line, str) or not line.strip():
+        return []
+    return list(style_reference_line(line, [entry]).runs)
+
 
 MODULE = "MOD4401ZZ"
 QUESTION = "How does a lantern-lane closure let night traffic recover?"
@@ -239,9 +254,9 @@ def _write_word(
     paragraph = document.add_paragraph(body)
     paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
     if sources:
-        from essay_writer.citations.harvard import _field
+        from helpers import add_citation_field
 
-        _field(paragraph, f' CITATION "{sources[0]["id"]}" ', "")
+        add_citation_field(paragraph, f' CITATION "{sources[0]["id"]}" ', "")
     document.add_heading("References", level=1)
     for line in lines:
         written = document.add_paragraph()

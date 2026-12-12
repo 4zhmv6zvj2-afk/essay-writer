@@ -419,20 +419,14 @@ MISMATCH_LINE = "Smith, J. (2020) The 2021 reform. Bristol: Harbour Press."
 
 def test_ac7_cite_year_has_to_sit_with_its_name_in_the_list(workspace):
     """AC7. A year printed elsewhere in an entry does not cover that cite."""
-    from essay_writer.word.word_references import cite_reference_gaps, token_is_covered
-
-    assert token_is_covered("smith, 2021", [MISMATCH_LINE]) is False
-    assert token_is_covered("smith, 2020", [MISMATCH_LINE]) is True
+    from essay_writer.citations.harvard import HarvardCatalog
 
     smith_2021 = {"short_id": "S1", "author": "Smith, J.", "year": "2021"}
     smith_2020 = {"short_id": "S2", "author": "Smith, J.", "year": "2020"}
+    catalog = HarvardCatalog.from_sources([smith_2021, smith_2020])
 
     def gaps(body: str) -> list[str]:
-        return cite_reference_gaps(
-            [MISMATCH_LINE],
-            [{"heading": "Body", "body": body}],
-            sources=[smith_2021, smith_2020],
-        )
+        return catalog.uncovered_markers([MISMATCH_LINE], [body])
 
     assert gaps("The point is old (Smith, 2021).") == []
     assert gaps("The point is old [@S1].") == ["[@S1]"]
@@ -441,23 +435,17 @@ def test_ac7_cite_year_has_to_sit_with_its_name_in_the_list(workspace):
     assert gaps("@S2 writes.") == []
 
     two = "Smith, J. and Jones, K. (2020) 'Joint work', Practice, 1, pp. 1-2."
-    assert token_is_covered("smith and jones, 2020", [two]) is True
     assert (
-        cite_reference_gaps(
-            [two],
-            [{"heading": "Body", "body": "Both agree [@S1]."}],
-            sources=[{"short_id": "S1", "author": "Smith, J. and Jones, K.", "year": "2020"}],
-        )
+        HarvardCatalog.from_sources(
+            [{"short_id": "S1", "author": "Smith, J. and Jones, K.", "year": "2020"}]
+        ).uncovered_markers([two], ["Both agree [@S1]."])
         == []
     )
     lettered = "Smith, J. (2020a) 'First', Practice, 1, pp. 1-2."
-    assert token_is_covered("smith, 2020a", [lettered]) is True
     assert (
-        cite_reference_gaps(
-            [lettered],
-            [{"heading": "Body", "body": "One point [@S1]."}],
-            sources=[{"short_id": "S1", "author": "Smith, J.", "year": "2020a"}],
-        )
+        HarvardCatalog.from_sources(
+            [{"short_id": "S1", "author": "Smith, J.", "year": "2020a"}]
+        ).uncovered_markers([lettered], ["One point [@S1]."])
         == []
     )
 
@@ -467,7 +455,7 @@ def test_ac8_withheld_line_is_matched_on_the_family_name(workspace):
     import json
 
     from essay_writer.citations.citation_limits import _record_path
-    from essay_writer.word.word_references import without_withheld_reference_lines
+    from essay_writer.word.reference_gates import resolve_sequence_references
 
     essay_id = f"{MODULE}-1"
     path = _record_path(essay_id)
@@ -478,10 +466,23 @@ def test_ac8_withheld_line_is_matched_on_the_family_name(workspace):
     )
     line = "Jones, J. (2020) 'Withheld work', Practice, 1, pp. 1-2."
     kept = [{"author": "Smith, J.", "year": "2020"}]
-    assert without_withheld_reference_lines(essay_id, [line], kept) == []
+    assert (
+        resolve_sequence_references(
+            kept,
+            {"essay_id": essay_id, "references_markdown": line},
+            essay_id=essay_id,
+            include_saved_sources=False,
+        )
+        == []
+    )
 
     own_line = "Smith, J. (2020) 'Kept work', Practice, 2, pp. 3-4."
-    assert without_withheld_reference_lines(essay_id, [own_line], kept) == [own_line]
+    assert resolve_sequence_references(
+        kept,
+        {"essay_id": essay_id, "references_markdown": own_line},
+        essay_id=essay_id,
+        include_saved_sources=False,
+    ) == [own_line]
 
 
 PAGE_CITE_LINE = "Smith, J. (2020) 'Chokepoints and crude', Maritime Policy, 12(3), pp. 4-9."
@@ -489,22 +490,16 @@ PAGE_CITE_LINE = "Smith, J. (2020) 'Chokepoints and crude', Maritime Policy, 12(
 
 def test_ac9_a_cite_with_a_page_still_needs_its_reference_line(workspace):
     """AC9. A page locator does not hide the cited source from the close gate."""
-    from essay_writer.word.word_references import cite_reference_gaps, token_is_covered
-
-    assert token_is_covered("patel, 2019", [PAGE_CITE_LINE]) is False
-    assert token_is_covered("smith, 2020", [PAGE_CITE_LINE]) is True
+    from essay_writer.citations.harvard import HarvardCatalog
 
     sources = [
         {"short_id": "S1", "author": "Smith, J.", "year": "2020"},
         {"short_id": "S2", "author": "Patel, A.", "year": "2019"},
     ]
+    catalog = HarvardCatalog.from_sources(sources)
 
     def gaps(body: str) -> list[str]:
-        return cite_reference_gaps(
-            [PAGE_CITE_LINE],
-            [{"heading": "Body", "body": body}],
-            sources=sources,
-        )
+        return catalog.uncovered_markers([PAGE_CITE_LINE], [body])
 
     assert gaps("The point (Patel, 2019, p. 4) stands.") == []
     assert gaps("The point [@S2, p. 4] stands.") == ["[@S2]"]
@@ -516,32 +511,19 @@ def test_ac9_a_cite_with_a_page_still_needs_its_reference_line(workspace):
 
 def test_a_narrative_et_al_cite_needs_its_reference_line(workspace):
     """AC10. Narrative markers and et al. citations are matched to their reference line."""
-    from essay_writer.word.word_references import cite_reference_gaps, token_is_covered
+    from essay_writer.citations.harvard import HarvardCatalog
 
     line = "Patel, A. (2019) 'Other work', Practice, 1, pp. 1-2."
-    assert token_is_covered("smith et al., 2020", [line]) is False
     smith_et_al = {
         "short_id": "S1",
         "author": "Smith, J., Lee, C., Patel, A., and Wu, B.",
         "year": "2020",
     }
-    assert (
-        cite_reference_gaps(
-            [line], [{"heading": "Body", "body": "Smith et al. (2020) argue this."}]
-        )
-        == []
-    )
-    assert cite_reference_gaps(
-        [line], [{"heading": "Body", "body": "@S1 argue this."}], sources=[smith_et_al]
-    ) == ["[@S1]"]
+    catalog = HarvardCatalog.from_sources([smith_et_al])
+    assert catalog.uncovered_markers([line], ["Smith et al. (2020) argue this."]) == []
+    assert catalog.uncovered_markers([line], ["@S1 argue this."]) == ["[@S1]"]
     smith = "Smith, J., Lee, C., Patel, A., and Wu, B. (2020) 'Team', Practice, 2, pp. 3-4."
-    assert token_is_covered("smith et al., 2020", [smith]) is True
-    assert (
-        cite_reference_gaps(
-            [smith], [{"heading": "Body", "body": "@S1 argue this."}], sources=[smith_et_al]
-        )
-        == []
-    )
+    assert catalog.uncovered_markers([smith], ["@S1 argue this."]) == []
 
 
 JOINT_CITE_LINE = "Smith, J., Jones, A. and Brown, B. (2020) 'Team work', Practice, 2, pp. 3-4."
@@ -550,22 +532,18 @@ JONES_ONLY_LINE = "Jones, A. (2020) 'Second author alone', Practice, 1, pp. 1-2.
 
 def test_a_joint_cite_is_read_on_its_first_named_author(workspace):
     """AC11. A joint cite is matched on the family name that comes first."""
-    from essay_writer.word.word_references import cite_reference_gaps, token_is_covered
-
-    assert token_is_covered("smith, jones and brown, 2020", [JONES_ONLY_LINE]) is False
-    assert token_is_covered("smith, jones and brown, 2020", [JOINT_CITE_LINE]) is True
+    from essay_writer.citations.harvard import HarvardCatalog
 
     joint_source = {
         "short_id": "S1",
         "author": "Smith, J., Jones, A. and Brown, B.",
         "year": "2020",
     }
+    catalog = HarvardCatalog.from_sources([joint_source])
     body = "The team agree [@S1]."
 
     def gaps(lines: list[str], text: str) -> list[str]:
-        return cite_reference_gaps(
-            lines, [{"heading": "Body", "body": text}], sources=[joint_source]
-        )
+        return catalog.uncovered_markers(lines, [text])
 
     assert gaps([JONES_ONLY_LINE], "The team agree (Smith, Jones and Brown, 2020).") == []
     assert gaps([JONES_ONLY_LINE], body) == ["[@S1]"]
@@ -625,12 +603,7 @@ STRAIGHT_LINE = "O'Brien, S. (2020) 'Straight title', Practice, 1, pp. 1-2."
 
 def test_a_curly_apostrophe_is_the_same_name(workspace):
     """AC14. A name with a curly apostrophe is the same name as a straight one."""
-    from essay_writer.word.word_references import cite_reference_gaps, token_is_covered
-
-    assert token_is_covered("o'brien, 2020", [CURLY_LINE]) is True
-    assert token_is_covered("o’brien, 2020", [STRAIGHT_LINE]) is True
-    assert token_is_covered("o'brien, 2019", [CURLY_LINE]) is False
-    assert token_is_covered("brown, 2020", [CURLY_LINE]) is False
+    from essay_writer.citations.harvard import HarvardCatalog
 
     sources = [
         {"short_id": "S1", "author": "O'Brien, S.", "year": "2020"},
@@ -638,9 +611,10 @@ def test_a_curly_apostrophe_is_the_same_name(workspace):
         {"short_id": "S3", "author": "O'Brien, S.", "year": "2019"},
         {"short_id": "S4", "author": "Brown, A.", "year": "2020"},
     ]
+    catalog = HarvardCatalog.from_sources(sources)
 
     def gaps(lines: list[str], body: str) -> list[str]:
-        return cite_reference_gaps(lines, [{"heading": "Body", "body": body}], sources=sources)
+        return catalog.uncovered_markers(lines, [body])
 
     assert gaps([CURLY_LINE], "The point (O'Brien, 2019) stands.") == []
     assert gaps([CURLY_LINE], "The point [@S1] stands.") == []
@@ -651,21 +625,19 @@ def test_a_curly_apostrophe_is_the_same_name(workspace):
 
 def test_a_name_in_a_title_is_not_the_entry_author(workspace):
     """AC15. A surname printed in a title does not cover that citation."""
-    from essay_writer.word.word_references import cite_reference_gaps, token_is_covered
+    from essay_writer.citations.harvard import HarvardCatalog
 
     title_name = "Jones, A. (2020) 'Smith (2020) and the port', Practice, 1, pp. 1-2."
-    assert token_is_covered("smith, 2020", [title_name]) is False
-    assert token_is_covered("jones, 2020", [title_name]) is True
     own = "Smith, J. (2020) 'Own work', Practice, 1, pp. 1-2."
-    assert token_is_covered("smith, 2020", [own]) is True
 
     sources = [
         {"short_id": "S1", "author": "Smith, J.", "year": "2020"},
         {"short_id": "S2", "author": "Jones, A.", "year": "2020"},
     ]
+    catalog = HarvardCatalog.from_sources(sources)
 
     def gaps(lines: list[str], body: str) -> list[str]:
-        return cite_reference_gaps(lines, [{"heading": "Body", "body": body}], sources=sources)
+        return catalog.uncovered_markers(lines, [body])
 
     assert gaps([title_name], "The point (Smith, 2020) stands.") == []
     assert gaps([title_name], "The point [@S1] stands.") == ["[@S1]"]

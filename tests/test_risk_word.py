@@ -23,7 +23,8 @@ from lxml import etree
 
 from essay_writer import student_voice
 from essay_writer.brief.diary import top_column_quote
-from essay_writer.citations import harvard_ref_check, not_in_sources
+from essay_writer.citations import not_in_sources
+from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.stages import late_chain
 from essay_writer.stages.late_chain import _reference_lines_from_docx, write_stage10
 from essay_writer.word import docx_primitives, rewrite_baseline, word
@@ -535,8 +536,8 @@ def test_docx_readers_handle_xpath_hostile_style_ids(workspace: Path, tmp_path: 
     assert docx_primitives.paragraph_style_name(doc.paragraphs[0], styles).startswith("Heading")
 
     # Every migrated reader should succeed without XPathEvalError.
-    body, refs = harvard_ref_check._split(doc)
-    assert isinstance(body, list) and isinstance(refs, list)
+    report = HarvardCatalog.from_sources(()).verify(bad_docx)
+    assert report.ok is True, report.misses
     headings, paras = intake._docx_parts(bad_docx)
     assert paras
     text, style = late_chain._paragraph_text_style(doc.paragraphs[0], styles)
