@@ -453,11 +453,12 @@ def test_download_worker_errors_and_safe_url_refusals_do_not_abort_valid_pdfs(
     ]
 
     def fake_open_url(url: str, **_kwargs: Any) -> safe_url.Response:
-        if "blocked.example.org" in url:
+        host = urlparse(url).hostname
+        if host == "blocked.example.org":
             raise safe_url.BlockedURL("the host resolves to a non-public address")
-        if "toolarge.example.org" in url:
+        if host == "toolarge.example.org":
             raise safe_url.TooLarge(safe_url.TOO_LARGE_COPY)
-        if "timeout.example.org" in url:
+        if host == "timeout.example.org":
             raise TimeoutError("socket timed out")
         return safe_url.Response(200, {"Content-Type": "application/pdf"}, PDF)
 
@@ -487,10 +488,11 @@ def test_download_budget_stop_preserved_under_concurrency(
     b_done = threading.Event()
 
     def fetch_big(url: str) -> tuple[int, str | None, bytes]:
-        if "b.example.org" in url:
+        host = urlparse(url).hostname
+        if host == "b.example.org":
             b_done.set()
             return 404, "text/html", b"x" * 300
-        if "a.example.org" in url:
+        if host == "a.example.org":
             assert b_done.wait(timeout=2.0)
             return 200, "application/pdf", PDF
         return 200, "application/pdf", PDF
@@ -515,7 +517,7 @@ def test_download_retry_stop_preserved_under_concurrency(workspace: Path) -> Non
 
     def fetch_retry(url: str) -> tuple[int, str | None, bytes]:
         calls.append(url)
-        if "bad.pdf" in url:
+        if urlparse(url).path == "/bad.pdf":
             return 404, "text/html", HTML
         return 200, "application/pdf", PDF
 
