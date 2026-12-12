@@ -417,6 +417,7 @@ def write_docx(
     justify = body_is_justified(essay_id)
 
     layout = layout_for(essay_id)
+    body_pt = int(layout.get("body_pt") or 12)
     heading_size = int(layout.get("heading_pt") or 14)
     document = Document()
     style_document(document, essay_id)
@@ -435,9 +436,46 @@ def write_docx(
         add_heading(document, str(section["heading"]), size=heading_size)
         write_body(document, str(section["body"]), justify=justify, heading_size=heading_size)
     for visual in list(report["figures"]) + list(report["tables"]):
-        paragraph(document, visual["label"], bold=True)
+        paragraph(document, visual["label"], size=body_pt, bold=True)
+        if visual.get("headers") is not None or visual.get("rows") is not None:
+            headers, rows = _validate_table_grid(
+                visual.get("headers"), visual.get("rows"), strict=False
+            )
+            if headers is not None or rows is not None:
+                tbl_lookup: Mapping[str, Any] | None = None
+                tbl_prepared: Any = None
+                tbl_cited: Sequence[str] = ()
+                cells_iter = [*(headers or ()), *(c for r in (rows or ()) for c in r)]
+                if any("@S" in cell for cell in cells_iter):
+                    try:
+                        fallback_sources: list[dict[str, Any]] | None = (
+                            None
+                            if list_written(essay_id)
+                            else [
+                                dict(item) for item in printed_sources if isinstance(item, Mapping)
+                            ]
+                        )
+                        resolved_tbl_sources = resolve_saved_sources(essay_id, fallback_sources)
+                        tbl_prepared, tbl_lookup, tbl_cited = _prepare_render_sources(
+                            resolved_tbl_sources,
+                            [],
+                            visuals=[{"headers": headers, "rows": rows}],
+                        )
+                    except ValueError:
+                        tbl_lookup = None
+                        tbl_prepared = None
+                        tbl_cited = ()
+                _render_visual_table(
+                    document,
+                    headers,
+                    rows,
+                    body_pt,
+                    by_lookup=tbl_lookup,
+                    prepared=tbl_prepared,
+                    cited_ids=tbl_cited,
+                )
         if visual.get("source_line"):
-            paragraph(document, visual["source_line"])
+            paragraph(document, visual["source_line"], size=body_pt)
     reference_heading = document.add_heading("References", level=1)
     reference_heading.alignment = WD_ALIGN_PARAGRAPH.LEFT
     for run in reference_heading.runs:
@@ -649,21 +687,29 @@ def _reviewer_holds_word(
     return None
 
 
-def _visual_entries(items: object) -> list[dict[str, str]]:
-    """Copy validated figure or table entries as label/source_line dicts."""
+def _visual_entries(items: object) -> list[dict[str, Any]]:
+    """Copy validated figure or table entries as label/source_line dicts plus optional table grid."""
     if not _is_seq(items):
         return []
-    entries: list[dict[str, str]] = []
+    entries: list[dict[str, Any]] = []
     for item in items:
         if not isinstance(item, Mapping):
             continue
         label = item.get("label")
         if not isinstance(label, str) or not label.strip():
             continue
-        entry: dict[str, str] = {"label": label.strip()}
+        entry: dict[str, Any] = {"label": label.strip()}
         source_line = item.get("source_line")
         if isinstance(source_line, str) and source_line.strip():
             entry["source_line"] = source_line.strip()
+        if item.get("headers") is not None or item.get("rows") is not None:
+            headers, rows = _validate_table_grid(
+                item.get("headers"), item.get("rows"), strict=False
+            )
+            if headers is not None:
+                entry["headers"] = headers
+            if rows is not None:
+                entry["rows"] = rows
         entries.append(entry)
     return entries
 
@@ -1141,7 +1187,124 @@ def _is_seq(v: object) -> TypeGuard[Sequence[Any]]:
     return isinstance(v, Sequence) and not isinstance(v, (str, bytes))
 
 
-def _validate_draft(draft: object) -> tuple[str, list[dict[str, Any]], list[dict[str, str]]]:
+_BULLET_LINE = re.compile(r"^[ \t]*[-*•][ \t]+(\S.*)$")
+_RULE_ONLY = re.compile(r"^[-*•\s]+$")
+
+
+def _bullet_item_text(text: str) -> str | None:
+    """Return stripped bullet text for a `- `, `* `, or `• ` paragraph, or None for ordinary prose."""
+    match = _BULLET_LINE.match(text)
+    if match is None:
+        return None
+    item = match.group(1)
+    if _RULE_ONLY.fullmatch(item):
+        return None
+    return item
+
+
+def _validate_table_grid(
+    raw_headers: object,
+    raw_rows: object,
+    *,
+    strict: bool = True,
+) -> tuple[list[str] | None, list[list[str]] | None]:
+    """Validate optional structured table headers and rows."""
+    if raw_headers is None and raw_rows is None:
+        return None, None
+    clean_headers: list[str] | None = None
+    if raw_headers is not None:
+        if (
+            not _is_seq(raw_headers)
+            or not raw_headers
+            or any(not isinstance(cell, str) for cell in raw_headers)
+            or not any(cell.strip() for cell in raw_headers)
+        ):
+            if strict:
+                raise ValueError("Draft table headers must be a non-empty list of text cells.")
+            return None, None
+        clean_headers = [cell.strip() for cell in raw_headers]
+    clean_rows: list[list[str]] | None = None
+    if raw_rows is not None:
+        if not _is_seq(raw_rows) or not raw_rows:
+            if strict:
+                raise ValueError("Draft table rows must be a non-empty list of rows.")
+            return None, None
+        expected_cols = len(clean_headers) if clean_headers is not None else None
+        clean_rows = []
+        for row in raw_rows:
+            if not _is_seq(row) or not row or any(not isinstance(cell, str) for cell in row):
+                if strict:
+                    raise ValueError("Each draft table row must be a non-empty list of text cells.")
+                return None, None
+            if expected_cols is None:
+                expected_cols = len(row)
+            elif len(row) != expected_cols:
+                if strict:
+                    raise ValueError("Draft table rows must match the table column count.")
+                return None, None
+            clean_rows.append([cell.strip() for cell in row])
+    return clean_headers, clean_rows
+
+
+def _style_table_header_row(row: Any) -> None:
+    """Mark a table header row to repeat across pages and give it light neutral shading."""
+    tr_pr = row._tr.get_or_add_trPr()
+    if tr_pr.find(qn("w:tblHeader")) is None:
+        tr_pr.append(OxmlElement("w:tblHeader"))
+    for cell in row.cells:
+        tc_pr = cell._tc.get_or_add_tcPr()
+        if tc_pr.find(qn("w:shd")) is None:
+            shd = OxmlElement("w:shd")
+            shd.set(qn("w:val"), "clear")
+            shd.set(qn("w:color"), "auto")
+            shd.set(qn("w:fill"), "EDEDED")
+            tc_pr.append(shd)
+
+
+def _render_visual_table(
+    document: DocumentType,
+    headers: Sequence[str] | None,
+    rows: Sequence[Sequence[str]] | None,
+    body_pt: int,
+    *,
+    by_lookup: Mapping[str, Any] | None = None,
+    prepared: Any = None,
+    cited_ids: Sequence[str] = (),
+) -> None:
+    """Render a styled python-docx table with optional bold header row and cell citation support."""
+    cols = len(headers) if headers else (len(rows[0]) if rows else 0)
+    total_rows = (1 if headers else 0) + (len(rows) if rows else 0)
+    if cols <= 0 or total_rows <= 0:
+        return
+    table = document.add_table(rows=total_rows, cols=cols)
+    if "Table Grid" in document.styles:
+        table.style = "Table Grid"
+
+    def _fill_row(doc_row: Any, values: Sequence[str], *, bold: bool) -> None:
+        for col_idx, raw_value in enumerate(values[:cols]):
+            cell = doc_row.cells[col_idx]
+            para = cell.paragraphs[0]
+            para.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            para.paragraph_format.line_spacing = 1.15
+            cleaned = prose_for_surface(raw_value, "word")
+            if not cleaned:
+                continue
+            if by_lookup is not None and prepared is not None:
+                _render_span_text(para, cleaned, by_lookup, prepared, cited_ids, body_pt, bold=bold)
+            else:
+                font(para.add_run(cleaned), body_pt, bold=bold)
+
+    row_offset = 0
+    if headers:
+        _style_table_header_row(table.rows[0])
+        _fill_row(table.rows[0], headers, bold=True)
+        row_offset = 1
+    if rows:
+        for idx, data_row in enumerate(rows):
+            _fill_row(table.rows[row_offset + idx], data_row, bold=False)
+
+
+def _validate_draft(draft: object) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
     if not isinstance(draft, Mapping):
         raise ValueError("The draft record is not readable.")
     title, raw_sec = draft.get("title"), draft.get("sections")
@@ -1155,7 +1318,7 @@ def _validate_draft(draft: object) -> tuple[str, list[dict[str, Any]], list[dict
         if not _is_seq(paras) or any(not isinstance(p, str) for p in paras):
             raise ValueError("The draft record is not readable.")
         sections.append({"heading": sec["heading"], "paragraphs": list(paras)})
-    visuals: list[dict[str, str]] = []
+    visuals: list[dict[str, Any]] = []
     for kind in ("figures", "tables"):
         raw = draft.get(kind)
         if raw is None:
@@ -1168,16 +1331,28 @@ def _validate_draft(draft: object) -> tuple[str, list[dict[str, Any]], list[dict
             label = _clean_text(item.get("label"))
             if not label or not isinstance(item.get("label"), str):
                 raise ValueError(f"Draft {kind} entry is invalid.")
-            entry = {"label": label}
+            entry: dict[str, Any] = {"label": label}
             src_line = item.get("source_line")
             if isinstance(src_line, str) and src_line.strip():
                 entry["source_line"] = src_line.strip()
+            if kind == "tables" and (
+                item.get("headers") is not None or item.get("rows") is not None
+            ):
+                headers, rows = _validate_table_grid(
+                    item.get("headers"), item.get("rows"), strict=True
+                )
+                if headers is not None:
+                    entry["headers"] = headers
+                if rows is not None:
+                    entry["rows"] = rows
             visuals.append(entry)
     return title.strip(), sections, visuals
 
 
 def _prepare_render_sources(
-    sources: object, sections: Sequence[Mapping[str, Any]]
+    sources: object,
+    sections: Sequence[Mapping[str, Any]],
+    visuals: Sequence[Mapping[str, Any]] = (),
 ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], list[str]]:
     if not _is_seq(sources):
         raise ValueError("Sources must be a sequence.")
@@ -1204,25 +1379,38 @@ def _prepare_render_sources(
             by_lookup[key] = row
     cited: list[str] = []
     seen: set[str] = set()
+    chunks: list[str] = []
     for sec in sections:
         head = str(sec.get("heading") or "")
-        for text in ([head] if head.strip() else []) + list(sec.get("paragraphs") or ()):
-            spans, broken = read_markers(text)
-            if broken:
-                raise ValueError(f"Unreadable citation marker: {broken[0]}")
-            for span in spans:
-                for item in span.items:
-                    if item.source_id in dups:
-                        raise ValueError(f"{item.source_id}: duplicate source id.")
-                    src = by_lookup.get(item.source_id)
-                    if src is None:
-                        raise ValueError(f"{item.source_id}: that source is not on the list.")
-                    canon = _clean_text(src.get("source_id"))
-                    if not canon:
-                        raise ValueError(f"{item.source_id}: missing source id.")
-                    if canon not in seen:
-                        seen.add(canon)
-                        cited.append(canon)
+        if head.strip():
+            chunks.append(head)
+        chunks.extend(sec.get("paragraphs") or ())
+    for visual in visuals:
+        raw_headers = visual.get("headers")
+        if _is_seq(raw_headers):
+            chunks.extend(cell for cell in raw_headers if isinstance(cell, str))
+        raw_rows = visual.get("rows")
+        if _is_seq(raw_rows):
+            for row in raw_rows:
+                if _is_seq(row):
+                    chunks.extend(cell for cell in row if isinstance(cell, str))
+    for text in chunks:
+        spans, broken = read_markers(text)
+        if broken:
+            raise ValueError(f"Unreadable citation marker: {broken[0]}")
+        for span in spans:
+            for item in span.items:
+                if item.source_id in dups:
+                    raise ValueError(f"{item.source_id}: duplicate source id.")
+                src = by_lookup.get(item.source_id)
+                if src is None:
+                    raise ValueError(f"{item.source_id}: that source is not on the list.")
+                canon = _clean_text(src.get("source_id"))
+                if not canon:
+                    raise ValueError(f"{item.source_id}: missing source id.")
+                if canon not in seen:
+                    seen.add(canon)
+                    cited.append(canon)
     return prepared, by_lookup, cited
 
 
@@ -1310,7 +1498,7 @@ def render_word(
     if not isinstance(requirements, Mapping):
         raise ValueError("Requirements must be an object.")
     title, sections, visuals = _validate_draft(draft)
-    prepared, by_lookup, cited_ids = _prepare_render_sources(sources, sections)
+    prepared, by_lookup, cited_ids = _prepare_render_sources(sources, sections, visuals=visuals)
 
     excl = requirements.get("exclude_in_text_citations")
     if not isinstance(excl, bool):
@@ -1369,6 +1557,13 @@ def render_word(
                 hpara.alignment, hpara.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
                 _render_span_text(hpara, htext, by_lookup, prepared, cited_ids, head_pt, bold=True)
                 continue
+            bullet_text = _bullet_item_text(cleaned_para)
+            if bullet_text is not None:
+                bpara = document.add_paragraph(style="List Bullet")
+                bpara.alignment = WD_ALIGN_PARAGRAPH.LEFT
+                bpara.paragraph_format.line_spacing = 1.5
+                _render_span_text(bpara, bullet_text, by_lookup, prepared, cited_ids, body_pt)
+                continue
             para = document.add_paragraph()
             para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY if justify else WD_ALIGN_PARAGRAPH.LEFT
             para.paragraph_format.line_spacing = 1.5
@@ -1376,6 +1571,16 @@ def render_word(
 
     for visual in visuals:
         paragraph(document, visual["label"], size=body_pt, bold=True)
+        if visual.get("headers") is not None or visual.get("rows") is not None:
+            _render_visual_table(
+                document,
+                visual.get("headers"),
+                visual.get("rows"),
+                body_pt,
+                by_lookup=by_lookup,
+                prepared=prepared,
+                cited_ids=cited_ids,
+            )
         if visual.get("source_line"):
             paragraph(document, visual["source_line"], size=body_pt)
 

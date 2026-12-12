@@ -12,6 +12,7 @@ from typing import Any
 from essay_writer.brief.assignment_gate import (
     assignment_requirements,
     mark_scheme_text,
+    referencing_style_notice,
     study_defaults_allowed,
 )
 from essay_writer.brief.brief_io import module_brief_text
@@ -578,6 +579,7 @@ def before_word(
 ) -> dict[str, Any]:
     """Checks a person must see before Word confirm."""
     brief = module_brief_text(essay_id)
+    scheme = mark_scheme_text(essay_id)
     rows, budget_issues = section_budget_issues(
         essay_id,
         sections,
@@ -586,6 +588,7 @@ def before_word(
     )
     clashes = brief_contradictions(brief)
     word_clash = word_total_clash(brief)
+    style_notice = referencing_style_notice("\n".join(part for part in (brief, scheme) if part))
     noticed = simulation_in_brief(brief)
     blockers: list[dict[str, object]] = []
     notes: list[dict[str, object]] = []
@@ -614,6 +617,8 @@ def before_word(
             blockers.append(item)
     if word_clash:
         notes.append({"code": "brief-word-clash", "reason": word_clash})
+    if style_notice:
+        notes.append({"code": "referencing-style-notice", "reason": style_notice})
     blockers.extend(invented_simulation(sections, brief, gathered or []))
     return {
         "section_budgets": rows,
