@@ -1,6 +1,6 @@
 """A crash before replace leaves the previous state file, and a retry converges.
 
-The public seams are replace_bytes, save_sequence_state, and load_pointer
+The public seams are replace_bytes, save_state, and load_pointer
 after a stage confirm. A failed fsync or replace is injected. The expected
 bytes are literals, not a second copy of the writer.
 """
@@ -20,7 +20,7 @@ from essay_writer.server import mount_handler
 from essay_writer.stages.stage_state import load_pointer
 from essay_writer.workspace.durable import replace_bytes
 from essay_writer.workspace.paths import essay_dir, work_dir
-from essay_writer.workspace.projects import load_sequence_state, save_sequence_state
+from essay_writer.workspace.state import load_state, save_state
 
 OLD = b'{"kept": 1}\n'
 NEW = b'{"kept": 2}\n'
@@ -113,8 +113,6 @@ replace_bytes(path, b'{"kept": 2}\\n')
 
 def test_a_failed_replace_keeps_the_saved_sequence_state(workspace, monkeypatch):
     seq = open_sequence(ESSAY)
-    module, _, number_text = seq.rpartition("-")
-    number = int(number_text)
     state_path = work_dir(seq) / "state.json"
     before = state_path.read_text(encoding="utf-8")
     assert "p91-sentinel" not in before
@@ -123,12 +121,12 @@ def test_a_failed_replace_keeps_the_saved_sequence_state(workspace, monkeypatch)
         raise OSError("replace failed")
 
     monkeypatch.setattr(os, "replace", boom)
-    state = load_sequence_state(module, number)
+    state = load_state(seq)
     state["p91"] = "sentinel"
     with pytest.raises(OSError, match="replace failed"):
-        save_sequence_state(module, number, state)
+        save_state(seq, state)
     assert state_path.read_text(encoding="utf-8") == before
-    loaded = load_sequence_state(module, number)
+    loaded = load_state(seq)
     assert loaded.get("p91") != "sentinel"
 
 

@@ -27,9 +27,9 @@ from essay_writer.workspace.paths import (
 from essay_writer.workspace.projects import (
     essay_projects,
     essay_sequence_new,
-    save_sequence_state,
     stage_name,
 )
+from essay_writer.workspace.state import save_state
 
 MODULE = "MOD1011AA"
 OTHER = "MOD1008AA"
@@ -78,9 +78,8 @@ def _rewrite(path: Path) -> None:
 
 
 def _research(module: str = MODULE, number: int = 1) -> None:
-    save_sequence_state(
-        module,
-        number,
+    save_state(
+        f"{module}-{number}",
         {
             "essay_id": module,
             "sequence": number,

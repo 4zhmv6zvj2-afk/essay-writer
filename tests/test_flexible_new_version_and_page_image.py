@@ -21,7 +21,7 @@ from essay_writer.stages.writing_basics import STAGE_ORDER
 from essay_writer.word.review import essay_record_fingerprint, essay_review, submit_pass_unlocked
 from essay_writer.workspace.files import MAX_PAGE_IMAGE_SIDE, essay_originals
 from essay_writer.workspace.paths import essay_dir, relative, sequence_dir, uploads_dir, work_dir
-from essay_writer.workspace.projects import essay_sequence_new, save_sequence_state, sequence_id
+from essay_writer.workspace.projects import essay_sequence_new, sequence_id
 from essay_writer.workspace.state import load_state, save_state
 
 
@@ -102,9 +102,8 @@ def _plant_parent_through_stage(
     last_idx = STAGE_ORDER.index(last_saved_stage)
     saved = list(STAGE_ORDER[: last_idx + 1])
     next_current = STAGE_ORDER[last_idx + 1] if last_idx + 1 < len(STAGE_ORDER) else STAGE_ORDER[-1]
-    save_sequence_state(
-        module,
-        number,
+    save_state(
+        seq,
         {
             "essay_id": seq,
             "sequence": number,
