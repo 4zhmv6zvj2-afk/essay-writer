@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.11.0 — 2026-12-12
+
+- Added Antigravity App macOS plugin attachment (`--attach-antigravity`), on-demand student skill (`skills/essay-writer/SKILL.md`), zero-GitHub single-paste onboarding (`docs/antigravity-setup.md` and `README.md`), and zero-terminal update support (`essay-writer --check-update` / `--update`, which automatically refreshes `~/.gemini/config/plugins/essay-writer` when installed).
+- Improved daily non-technical student UX across the Antigravity skill and native macOS search-keys dialogs (`--set-keys`): streamlined Quick Start, `Step X of 10` progress headers, chat drag-and-drop PDF/DOCX ingestion, Stage 4a paywall choices, guided cross-chat resume, 1-click Word open / Show in Finder at Stage 10, silent self-healing for internal gate refusals, and plain-language optional key dialogs.
+- Added Confirm-gated portable sequence handoff (`essay_handoff`) for exporting and importing in-progress essays between Grok Bot and Antigravity App, and renamed MCP tools to underscore `essay_*` names.
+- Added styled Word table rendering (`headers` and `rows` with inline citation fields, caption, and source line), bullet-list rendering (`List Bullet`), and early non-blocking referencing-style notices when a brief requests a non-Harvard style (such as APA, Chicago, MLA, IEEE, Vancouver, or OSCOLA).
+- Fixed end-to-end Harvard citation, cover-spec, and Stage 9/10 gate defects: isolated 4-digit article-number promotion on opened PDFs, Unicode-hyphen initials (`J.-C.`, `W.-Q.`), corporate authors (e.g. `World Bank`), `cover page` / `justified text` / `Programme` / `Title` parsing, rubric-range percentage false contradictions (`70–100%`), canonical `source_id` recovery on critical reviews, and `ESSAY_WRITER_DEBUG=1` preview isolation.
+- Hardened security boundaries across path confinement, secret redaction, PDF/DOCX parsing bounds, Confirm draft consumption, reviewer-seat isolation, and re-vendored `python-mcp-bootstrap` v0.3.1.
+- Grouped `src/essay_writer/` modules into subpackages (`brief/`, `citations/`, `diagnostics/`, `install/`, `research/`, `stages/`, `word/`, `workspace/`, `specialists/`) and updated release verification and updater URLs to `4zhmv6zvj2-afk/essay-writer`.
+
 ## 0.10.0 — 2026-12-10
 
 - Removed `mid_office_shell`, `--cursor-stage-launch`, `--install-cursor`, and `--cursor-sha256`, with no aliases. Essays already in progress stay on 0.9.25.
