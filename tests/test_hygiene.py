@@ -204,8 +204,8 @@ def test_legacy_setup_for_an_unrelated_home_folder_is_refused(tmp_path, monkeypa
 
 
 def test_essay_intake_mount_and_front_office_share_the_no_photo_shape(workspace):
-    from essay_writer.server import intake_with_image
-    from essay_writer.shells import front_office_call, mount_handler
+    from essay_writer.server import HANDLERS, intake_with_image, mount_handler
+    from essay_writer.shells import front_office_call
 
     holding = workspace / "loose"
     holding.mkdir(exist_ok=True)
@@ -216,7 +216,7 @@ def test_essay_intake_mount_and_front_office_share_the_no_photo_shape(workspace)
     arguments = {"name": "brief.md", "step": "preview", "module": "MOD1004AA"}
 
     mounted = mount_handler("essay_intake")
-    assert mounted is intake_with_image
+    assert getattr(mounted, "__wrapped__", None) is HANDLERS["essay_intake"]
     assert "essay_intake" in intake_with_image.__code__.co_names
     reply = mounted(**arguments)
     spoken = front_office_call("essay_intake", dict(arguments))
@@ -226,10 +226,8 @@ def test_essay_intake_mount_and_front_office_share_the_no_photo_shape(workspace)
     assert set(reply) == set(spoken)
     for key in ("ok", "essay_id", "kind", "step", "wrote", "stored", "digest", "sha256"):
         assert reply[key] == spoken[key]
-    # Intended exception: the mount returns the door body verbatim, while the
-    # front office cleans learner-facing speech. Only the `next` wording moves.
+    assert reply["next"] == spoken["next"]
     assert isinstance(reply["next"], str) and reply["next"]
-    assert isinstance(spoken["next"], str) and spoken["next"]
 
 
 def test_pyproject_declares_posix_and_keeps_the_existing_classifiers():

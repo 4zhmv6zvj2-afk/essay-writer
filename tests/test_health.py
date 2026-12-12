@@ -4,7 +4,7 @@ from pathlib import Path
 from essay_writer.citations import referencing_guide
 from essay_writer.diagnostics.health import essay_health
 from essay_writer.server import HANDLERS
-from essay_writer.specialists.grok_bot import front_office_call
+from essay_writer.shells import front_office_call
 
 
 def test_health_lists_doors_and_packs(workspace):

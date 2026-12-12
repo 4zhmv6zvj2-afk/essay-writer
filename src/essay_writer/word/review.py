@@ -659,7 +659,7 @@ def _draft_does_assignment(record: dict[str, Any], opened_text: str) -> str:
 
 def build_findings(essay_id: str, opened: OpenedWordReport, claim: dict[str, Any]) -> str:
     """Overall judgement first, then claim checks against opened PDFs."""
-    from essay_writer.specialists.grok_bot import basics_pass_lines
+    from essay_writer.brief.basics_opening import basics_pass_lines
 
     record = essay_assignment_gate.read_assignment(essay_id)
     scores, format_line, _question_line = basics_pass_lines(essay_id)
@@ -708,7 +708,7 @@ def findings_note_clears(findings: object, essay_id: str | None = None) -> bool:
     """
     expected_opening: str | None = None
     if isinstance(essay_id, str) and essay_id.strip():
-        from essay_writer.specialists.grok_bot import standard_opening
+        from essay_writer.brief.basics_opening import standard_opening
 
         expected_opening = standard_opening(essay_id)
     return findings_shape_clears(findings, expected_opening)
@@ -1486,7 +1486,7 @@ def eqr_verdict(essay_id: str, stage: str) -> str | None:
     if verdict not in {"PASS", "FAIL"}:
         return None
     if verdict == "PASS":
-        from essay_writer.specialists.grok_bot import standard_opening
+        from essay_writer.brief.basics_opening import standard_opening
 
         expected_opening = (
             standard_opening(essay_id) if isinstance(essay_id, str) and essay_id.strip() else None
@@ -1813,6 +1813,26 @@ def _store_review_record(
     save_state(essay_id, state)
 
 
+def findings_delivery_next(
+    filename: str,
+    *,
+    unmounted: bool,
+    next_line: str | None = None,
+) -> str:
+    """Name the findings Word file in chat after a review save."""
+    if unmounted:
+        lead = (
+            f"The review opened the saved Word file. "
+            f"{filename} is attached in this chat. "
+            "The Mac folder is not on this computer, so the findings stay on this sequence."
+        )
+    else:
+        lead = f"The review opened the saved Word file. {filename} is attached in this chat."
+    if isinstance(next_line, str) and next_line.strip():
+        return f"{lead} {next_line.strip()}"
+    return lead
+
+
 def _finalize_review_save_body(
     essay_id: str,
     opened: OpenedWordReport,
@@ -1822,7 +1842,6 @@ def _finalize_review_save_body(
     body: dict[str, object],
 ) -> dict[str, object]:
     from essay_writer.brief.assignment_handoff import chat_word_metadata
-    from essay_writer.specialists.grok_bot import findings_delivery_next
 
     body["wrote"] = True
     body["stored"] = True

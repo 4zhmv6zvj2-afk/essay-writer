@@ -25,11 +25,11 @@ from essay_writer.brief.assignment_gate import (
     percentage_weights_only,
     read_assignment,
 )
+from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.brief.brief_io import module_brief_text
 from essay_writer.brief.mark_scheme_fit import mark_fit_notes
 from essay_writer.chat_rules import FO_STAGES_ROLL_FORWARD
 from essay_writer.server import HANDLERS, INSTRUCTIONS
-from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stages.next_step import ANSWER_NEXT, CLEARED_NEXT, IGNORED_NEXT
 from essay_writer.stages.stage_context import StageArgs
 from essay_writer.stages.stage_llm import stage_tool_description

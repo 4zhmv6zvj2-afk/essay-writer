@@ -1957,7 +1957,7 @@ def essay_sequence_new(
         if isinstance(nxt, str) and nxt.strip():
             body["next"] = nxt
     else:
-        from essay_writer.specialists.grok_bot import saved_next
+        from essay_writer.stages.next_step import saved_next
         from essay_writer.stages.stage_llm import brief_genre, stage_title
 
         body["next"] = saved_next(

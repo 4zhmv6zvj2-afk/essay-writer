@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
+from essay_writer.prompt_content import CHECKLIST_WALK
 from essay_writer.server import INSTRUCTIONS, house_instructions
-from essay_writer.specialists.grok_bot import CHECKLIST_WALK
 from essay_writer.stages.stage_llm import (
     HOUSE_MODEL,
     STAGE_KEYS,

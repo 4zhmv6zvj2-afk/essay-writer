@@ -9,17 +9,16 @@ from pathlib import Path
 import pytest
 from helpers import ESSAY, open_sequence
 
-from essay_writer.brief import assignment_gate
-from essay_writer.diagnostics.build_status import basis_for
-from essay_writer.server import HANDLERS
-from essay_writer.shells import front_office
-from essay_writer.specialists import grok_bot
-from essay_writer.specialists.grok_bot import (
+from essay_writer.brief import assignment_gate, basics_opening
+from essay_writer.brief.basics_opening import (
     basics_pass_block,
     maybe_seed_basics_on_draft,
     read_basics_opening,
     remember_approved_look,
 )
+from essay_writer.diagnostics.build_status import basis_for
+from essay_writer.server import HANDLERS
+from essay_writer.shells import front_office
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_run import (
     _collect_stage_misses,
@@ -131,7 +130,7 @@ def test_one_reader_loads_once_per_ask(case_id: str, workspace, monkeypatch) -> 
     """AC-ew-basics-1: one reader and the once-per-ask load rule hold."""
     assert case_id == "AC-ew-basics-1"
     del workspace
-    bot = PACKAGE / "specialists" / "grok_bot.py"
+    bot = PACKAGE / "brief" / "basics_opening.py"
     tree = ast.parse(bot.read_text(encoding="utf-8"))
     readers = {
         node.name
@@ -186,7 +185,7 @@ def test_one_reader_loads_once_per_ask(case_id: str, workspace, monkeypatch) -> 
         owners.append(_owner())
         return real_open(essay_id)
 
-    monkeypatch.setattr(grok_bot, "read_basics_opening", spy_open)
+    monkeypatch.setattr(basics_opening, "read_basics_opening", spy_open)
     draft = essay_stage(seq, "1", "preview", "The corridor is the case.")
     assert draft["ok"] is True, draft
     assert owners == ["maybe_seed_basics_on_draft", "basics_pass_block"]
@@ -228,7 +227,7 @@ def test_draft_body_reuses_the_one_brief_read(case_id: str, workspace, monkeypat
         seen.append(lines)
         return real_look(essay_id, stage, genre, text, lines)
 
-    monkeypatch.setattr(grok_bot, "read_basics_opening", spy_open)
+    monkeypatch.setattr(basics_opening, "read_basics_opening", spy_open)
     monkeypatch.setattr("essay_writer.stages.stage_run.look_is_confirmable", spy_look)
 
     quiet = essay_stage(seq, "1", "preview", "\n".join(expected))
@@ -280,8 +279,8 @@ def test_miss_collector_refuses_once_on_its_own_ask(case_id: str, workspace, mon
         seed_calls.append("seed")
         return real_seed(*args, **kwargs)
 
-    monkeypatch.setattr(grok_bot, "basics_pass_block", spy_block)
-    monkeypatch.setattr(grok_bot, "maybe_seed_basics_on_draft", spy_seed)
+    monkeypatch.setattr(basics_opening, "basics_pass_block", spy_block)
+    monkeypatch.setattr(basics_opening, "maybe_seed_basics_on_draft", spy_seed)
     pointer = {"current": "1"}
 
     file_only = "annotation.docx"
@@ -418,9 +417,9 @@ def test_opener_findings_and_status_stay_outside(case_id: str, workspace, monkey
         outside.append("refusal")
         return real_block(*args, **kwargs)
 
-    monkeypatch.setattr(grok_bot, "read_basics_opening", spy_open)
-    monkeypatch.setattr(grok_bot, "maybe_seed_basics_on_draft", spy_seed)
-    monkeypatch.setattr(grok_bot, "basics_pass_block", spy_block)
+    monkeypatch.setattr(basics_opening, "read_basics_opening", spy_open)
+    monkeypatch.setattr(basics_opening, "maybe_seed_basics_on_draft", spy_seed)
+    monkeypatch.setattr(basics_opening, "basics_pass_block", spy_block)
 
     assert _opening_look(bare) == ""
     assert _opening_look(seq) == "\n".join(lines)
@@ -433,7 +432,7 @@ def test_opener_findings_and_status_stay_outside(case_id: str, workspace, monkey
     assert outside == []
 
     note = build_findings(marked, {"text": "A report about the corridor."}, {})
-    from essay_writer.specialists.grok_bot import standard_opening
+    from essay_writer.brief.basics_opening import standard_opening
 
     scores = standard_opening(marked)
     assert scores in note

@@ -1645,6 +1645,22 @@ def stage7_fields(essay_id: str) -> dict[str, Any]:
     }
 
 
+def front_office_stage9(essay_id: str) -> dict[str, object]:
+    """Thin stop before the final Word. Read the submit-file pass. Do not mark again."""
+    from essay_writer.word.review import submit_pass_unlocked
+
+    report = submit_pass_unlocked(essay_id)
+    unlocked = report.get("unlocked") is True
+    return {
+        "stopped": not unlocked,
+        "remarked": False,
+        "freeflow": False,
+        "gap_fill": False,
+        "eqr": report.get("eqr") or "missing",
+        "reason": report.get("reason") or "",
+    }
+
+
 def finish_stage_reply(
     body: dict[str, Any],
     essay_id: str,
@@ -1658,8 +1674,6 @@ def finish_stage_reply(
 
     body["executed_runs"] = [stage] if body.get("stored") else []
     if stage == "9":
-        from essay_writer.specialists.grok_bot import front_office_stage9
-
         stop = front_office_stage9(essay_id)
         body["remarked"] = False
         body["freeflow"] = False

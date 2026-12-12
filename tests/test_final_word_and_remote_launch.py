@@ -17,8 +17,8 @@ from helpers import (
 )
 from test_stage10_sequence_write import MODULE, NUMBER, _brief, _kick, _output, _pack, _park
 
+from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.brief.brief_contract import remember_registration
-from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stages.late_chain import finish_stage_reply
 from essay_writer.stages.stage_launch import (
     REMOTE_CLOUD_BANNED,

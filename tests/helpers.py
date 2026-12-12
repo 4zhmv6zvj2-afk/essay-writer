@@ -270,7 +270,7 @@ def plant_stage9_pass(seq: str, source_path=None) -> str:
     """Record a passing stage 9 review matching the existing sequence Word file."""
     from pathlib import Path
 
-    from essay_writer.specialists.grok_bot import standard_opening
+    from essay_writer.brief.basics_opening import standard_opening
     from essay_writer.word.review import CLAIM_CHECKS, NORTH_STAR
     from essay_writer.workspace.paths import work_dir
     from essay_writer.workspace.state import load_state, save_state
@@ -347,7 +347,7 @@ def plant_stage6_pass(
 
 def plant_stage6_pass_record(seq: str, look: str | None = None) -> None:
     """Record a valid stage 6 PASS tied to a saved stage 5 draft without creating output .docx."""
-    from essay_writer.specialists.grok_bot import standard_opening
+    from essay_writer.brief.basics_opening import standard_opening
     from essay_writer.word.review import CLAIM_CHECKS, NORTH_STAR
     from essay_writer.word.word import saved_first_draft_text
     from essay_writer.workspace.state import load_state, save_state

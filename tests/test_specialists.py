@@ -13,11 +13,11 @@ from essay_writer.shells import (
 )
 from essay_writer.specialists import ROLES
 from essay_writer.specialists.grok_bot import LANGUAGE
-from essay_writer.specialists.grok_bot import front_office_call as grok_speak
 from essay_writer.specialists.writer import FIRST_DRAFT_NOTE
 from essay_writer.stages import late_chain, stage_launch, stage_run
 from essay_writer.stages.stage_llm import first_draft_note
 from essay_writer.stages.stage_run import essay_stage as stage_run_stage
+from essay_writer.tool_reply import invoke_tool
 from essay_writer.word import word
 from essay_writer.word.essay_draft import ship_4a
 from essay_writer.word.review import REVIEW_PROMPT, eqr_verdict, essay_review
@@ -51,7 +51,8 @@ def test_personality_has_one_source():
     assert "current message" in LANGUAGE.casefold()
     assert "reply in the same language family" in LANGUAGE
     assert "Default to English" in sheet
-    assert front_office_call is grok_speak
+    assert callable(front_office_call)
+    assert callable(invoke_tool)
     assert REVIEW_PROMPT
 
 

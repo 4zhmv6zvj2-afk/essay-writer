@@ -6,8 +6,7 @@ from typing import Any
 from helpers import ESSAY, open_sequence, write_upload
 
 from essay_writer.brief import outline_primary
-from essay_writer.instructions import seat_reading
-from essay_writer.server import INSTRUCTIONS
+from essay_writer.server import INSTRUCTIONS, seat_reading
 from essay_writer.stages import follow_up, stage_llm
 from essay_writer.stages.stage_llm import UNTRUSTED_FENCE, stage_settings, stage_title
 from essay_writer.stages.stage_run import essay_stage

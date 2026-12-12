@@ -46,7 +46,7 @@ from essay_writer.research.saved_sources import (
     stored_in_text,
 )
 from essay_writer.research.search import essay_dig, openalex_search
-from essay_writer.shells import mount_handler
+from essay_writer.server import mount_handler
 from essay_writer.stages.late_chain import write_stage10
 from essay_writer.word.essay_draft import abstract_only_ids, ship_4b
 from essay_writer.word.gates import essay_gates

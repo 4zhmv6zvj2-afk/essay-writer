@@ -33,6 +33,13 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from essay_writer.brief.assignment_gate import north_star_gate
+from essay_writer.brief.basics_opening import (
+    BasicsOpening,
+    attach_basics_pass,
+    cached_approved_look,
+    confirm_gate,
+    remember_approved_look,
+)
 from essay_writer.brief.brief_contract import (
     assignment_silence_gaps,
     opening_card_lines,
@@ -44,6 +51,7 @@ from essay_writer.citations.writer_markers import check_writer_text
 from essay_writer.diagnostics.pack_backup import snapshot_after_stage_save
 from essay_writer.install.first_run import ensure_sequence_mac_folder
 from essay_writer.model_contract import ContractRefusal, parse_stage_draft, prose_of
+from essay_writer.prompt_content import CHECKLIST_WALK
 from essay_writer.research.databases import database_view, remember_databases
 from essay_writer.research.saved_sources import (
     first_write_block,
@@ -54,20 +62,11 @@ from essay_writer.research.saved_sources import (
 )
 from essay_writer.specialists.grok_bot import (
     CARD_CONFIRM,
-    CHECKLIST_WALK,
-    BasicsOpening,
     accept_card_pick,
-    attach_basics_pass,
-    cached_approved_look,
-    card_next,
     confirm_card,
-    confirm_gate,
-    confirm_line,
     confirm_reply_fields,
     delivery_file_only,
-    missing_confirm_next,
     press_confirm_stage,
-    remember_approved_look,
     typed_save_word,
 )
 from essay_writer.specialists.writer import finish_first_draft, first_draft_unreadable
@@ -83,6 +82,9 @@ from essay_writer.stages.late_chain import (
 )
 from essay_writer.stages.next_step import (
     answer_next,
+    card_next,
+    confirm_line,
+    missing_confirm_next,
     write_blocked_card_next,
     write_closed_stage_next,
     write_critical_reviews_next,
@@ -729,7 +731,7 @@ def _guidance_pieces(
     ``lines`` is the opening this build already loaded. A call without them
     loads once for that ask.
     """
-    from essay_writer.specialists.grok_bot import read_basics_opening
+    from essay_writer.brief.basics_opening import read_basics_opening
 
     if lines is None:
         lines = read_basics_opening(essay_id).lines
@@ -816,7 +818,7 @@ def _prepare_stage_text(
     The returned opening is the one brief read for this build. Stage 5 returns
     none because that stage does not read the brief here.
     """
-    from essay_writer.specialists.grok_bot import maybe_seed_basics_on_draft
+    from essay_writer.brief.basics_opening import maybe_seed_basics_on_draft
 
     text, basics_seeded, opening = maybe_seed_basics_on_draft(
         args.essay_id,
@@ -1969,7 +1971,7 @@ def _collect_stage_misses(
             blocked_contract["stage"] = stage
             blocked_contract["step"] = step
             add(blocked_contract)
-    from essay_writer.specialists.grok_bot import basics_pass_block
+    from essay_writer.brief.basics_opening import basics_pass_block
 
     def take_basics_refusal() -> None:
         blocked_pass = basics_pass_block(essay_id, text)
