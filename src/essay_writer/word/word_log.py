@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from essay_writer.brief.cover_spec import _cover_stored_title
+from essay_writer.brief.cover_spec import cover_stored_title
 from essay_writer.student_voice import say
 from essay_writer.workspace.state import load_state
 
@@ -189,8 +189,8 @@ def word_pack(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
         filled["sources"] = sources
 
     assessment = filled.get("assessment")
-    if not _cover_stored_title(assessment):
-        title = _cover_stored_title(filled.get("title"))
+    if not cover_stored_title(assessment):
+        title = cover_stored_title(filled.get("title"))
         if title:
             filled["assessment"] = title
     if not filled.get("referencing"):

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import platform
 import sys
 from typing import Any
@@ -30,14 +29,13 @@ from essay_writer.workspace.paths import (
 )
 from essay_writer.workspace.projects import (
     is_archived,
-    load_sequence_state,
     module_sequence_label,
     sequence_id,
     sequence_numbers,
     stage_name,
     strip_duplicate_card_ids,
 )
-from essay_writer.workspace.state import DamagedState, load_state
+from essay_writer.workspace.state import STATE_DAMAGED, inspect_state
 
 
 def health_read(payload: dict[str, Any] | object) -> dict[str, Any]:
@@ -145,31 +143,29 @@ def essay_health() -> dict[str, Any]:
             )
             continue
         sequence = sequence_id(essay_id, saved) if saved else None
-        try:
-            state = load_sequence_state(essay_id, saved) if saved else load_state(essay_id)
-        except (json.JSONDecodeError, DamagedState):
-            packs.append(
-                {
-                    "essay_id": essay_id,
-                    "state": "unreadable",
-                    "next": "The state file is damaged.",
-                }
-            )
-            continue
-        if state.get("unreadable"):
-            item: dict[str, Any] = {
-                "essay_id": module_sequence_label(essay_id, sequence=sequence),
-                "state": "unreadable",
-            }
+        inspection = inspect_state(sequence or essay_id)
+        if inspection.damaged:
             if sequence:
-                item["version_id"] = sequence
-                item["next"] = (
-                    f"I can't read the saved state for {sequence}, "
-                    "so I won't treat it as ready to continue."
+                item: dict[str, Any] = {
+                    "essay_id": module_sequence_label(essay_id, sequence=sequence),
+                    "version_id": sequence,
+                    "state": "unreadable",
+                    "next": (
+                        f"I can't read the saved state for {sequence}, "
+                        "so I won't treat it as ready to continue."
+                    ),
+                }
+                packs.append(strip_duplicate_card_ids(item))
+            else:
+                packs.append(
+                    {
+                        "essay_id": essay_id,
+                        "state": "unreadable",
+                        "next": STATE_DAMAGED,
+                    }
                 )
-            packs.append(strip_duplicate_card_ids(item))
             continue
-        packs.append(_pack(essay_id, state, sequence))
+        packs.append(_pack(essay_id, inspection.state, sequence))
     from essay_writer.diagnostics.debug_log import FERRY_ZIP_TIP, _known_land, ferry_tip_sha
     from essay_writer.research.resolvers import unpaywall_email
     from essay_writer.research.search import openalex_status

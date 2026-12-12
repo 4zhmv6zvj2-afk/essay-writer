@@ -16,7 +16,7 @@ from essay_writer.brief.brief_contract import (
     register_mapping,
     unregister_mapping,
 )
-from essay_writer.brief.diary import title_page_spec
+from essay_writer.brief.cover_spec import title_page_spec
 from essay_writer.diagnostics.build_status import (
     MID_BUILD_STATUS,
     basis_for,

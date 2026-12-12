@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from docx import Document
 
-from essay_writer.brief.diary import blocked_identity_keys
+from essay_writer.brief.cover_spec import blocked_identity_keys
 from essay_writer.brief.programme import STUDENT_KEYS
 
 ROOT = Path(__file__).resolve().parents[1]

@@ -22,7 +22,7 @@ from helpers import (
 from lxml import etree
 
 from essay_writer import student_voice
-from essay_writer.brief.diary import top_column_quote
+from essay_writer.brief.assignment_gate import top_column_quote
 from essay_writer.citations import not_in_sources
 from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.stages import late_chain

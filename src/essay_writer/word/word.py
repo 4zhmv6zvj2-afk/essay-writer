@@ -20,17 +20,15 @@ from docx.oxml.ns import qn
 from lxml import etree
 
 from essay_writer.brief.assignment_gate import assignment_requirements, gate_content_words
-from essay_writer.brief.assignment_handoff import attach_word_chat
 from essay_writer.brief.brief_contract import (
     pack_with_registration,
     student_fields_label,
     word_contract_refusal,
 )
-from essay_writer.brief.cover_spec import _cover_stored_title
-from essay_writer.brief.diary import (
-    conclusion_chat_line,
+from essay_writer.brief.cover_spec import (
     cover_field_rows,
     cover_lines_from_field_rows,
+    cover_stored_title,
     layout_for,
 )
 from essay_writer.brief.outline_primary import apply_outline_primary
@@ -220,24 +218,6 @@ def empty_footer_refusal(path) -> dict[str, object] | None:
 def _footer_has_page(document: DocumentType) -> bool:
     xml = document.sections[0].footer._element.xml
     return "PAGE" in xml and "instrText" in xml
-
-
-def attach_conclusion_chat(body: dict[str, Any], pack: dict[str, Any]) -> dict[str, Any]:
-    """Say the pack conclusion in chat once Word is written. It is not a cover line."""
-    if body.get("wrote") is not True:
-        return body
-    line = say(conclusion_chat_line(pack))
-    if not line:
-        return body
-    body["conclusion_line"] = line
-    for key in ("next", "chat"):
-        current = body.get(key)
-        if isinstance(current, str) and current.strip():
-            if line not in current:
-                body[key] = f"{current.rstrip()} {line}"
-        elif key == "chat":
-            body["chat"] = line
-    return body
 
 
 def cover_lines(essay_id: str, pack: dict[str, Any], report: dict[str, Any]) -> list[str]:
@@ -430,7 +410,7 @@ def _word_document_title(
     raw_stored, file_opening = _title_and_opening(
         work_dir(essay_id) / "output" / f"{essay_id}.docx"
     )
-    stored = _cover_stored_title(raw_stored)
+    stored = cover_stored_title(raw_stored)
     if len(stored) > WORD_TITLE_LIMIT:
         stored = ""
     section_opening = _section_opening(report.get("sections")) or _section_opening(
@@ -452,24 +432,6 @@ def _word_document_title(
         opening=opening,
         fallback=str(essay_id) or stem,
     )
-
-
-def write_critical_review_docx(path: Path, prose: str) -> None:
-    """One critical-review note as Word for the student zip."""
-    from essay_writer.word.draft_length import student_review_text
-
-    prose = student_review_text(prose)
-    document = Document()
-    style_document(document)
-    document.core_properties.title = document_title("Critical review", fallback="Critical review")
-    document.core_properties.author = ""
-    document.core_properties.last_modified_by = ""
-    if prose:
-        for line in prose.splitlines():
-            if not line.strip():
-                continue
-            paragraph(document, line.rstrip(), justify=True, clean=False)
-    save_docx(path, document)
 
 
 def write_docx(
@@ -1392,6 +1354,8 @@ def _finalize_word_save(
     body["stored"] = True
     body["path"] = relative(target)
     body["digest"] = digest
+    from essay_writer.word.essay_draft import attach_word_chat
+
     attach_word_chat(body, target)
     body["next"] = say(
         "Word is written. A later change goes through revise, then validation and Word again."
@@ -1399,7 +1363,7 @@ def _finalize_word_save(
     consume_draft(essay_id, TOOL, payload)
     if stage is None:
         body = quiet_word_step(body, pack)
-    return attach_conclusion_chat(body, pack)
+    return body
 
 
 @guard_damaged_records
@@ -1827,10 +1791,10 @@ def _render_cover_lines(
 ) -> list[str]:
     """Cover lines from requirements: title, programme, module, and counted words (never a student name)."""
     alts = (
-        _cover_stored_title(req.get(k)) or _clean_text(req.get(k))
+        cover_stored_title(req.get(k)) or _clean_text(req.get(k))
         for k in ("title", "assignment_title", "question")
     )
-    resolved = _cover_stored_title(title) or next((v for v in alts if v), "") or _clean_text(title)
+    resolved = cover_stored_title(title) or next((v for v in alts if v), "") or _clean_text(title)
     programme_raw = _clean_text(req.get("programme"))
     programme = (
         programme_raw

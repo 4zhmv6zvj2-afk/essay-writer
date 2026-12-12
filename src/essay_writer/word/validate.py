@@ -7,7 +7,7 @@ import re
 from typing import Any
 
 from essay_writer.brief.brief_checks import check_genre, genre_for, word_rules_for
-from essay_writer.brief.diary import blocked_identity_keys
+from essay_writer.brief.cover_spec import blocked_identity_keys
 from essay_writer.brief.programme import STYLE_ID
 from essay_writer.citations.cite_open import apply_opened_citation
 from essay_writer.citations.harvard import format_reference

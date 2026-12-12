@@ -17,7 +17,7 @@ from pathlib import Path
 
 from helpers import picked, store_confirmed_question
 
-from essay_writer.brief.diary import extract_marking_table
+from essay_writer.brief.assignment_gate import extract_marking_table
 from essay_writer.research.free_copies import leftover_addresses
 from essay_writer.research.search import essay_dig
 from essay_writer.shells import front_office
@@ -29,9 +29,9 @@ from essay_writer.word.review import engagement_misses
 from essay_writer.workspace.paths import sequence_dir, uploads_dir, work_dir
 from essay_writer.workspace.projects import (
     essay_sequence_new,
-    save_sequence_state,
     sequence_id,
 )
+from essay_writer.workspace.state import save_state
 
 MODULE = "MOD2002AA"
 LOOK = "The task is a short report."
@@ -64,9 +64,8 @@ def _write_pointer(module: str, number: int, pointer: dict) -> None:
 
 
 def _state(module: str, number: int, *, topic: str = "ports") -> None:
-    save_sequence_state(
-        module,
-        number,
+    save_state(
+        sequence_id(module, number),
         {
             "essay_id": sequence_id(module, number),
             "sequence": number,
@@ -522,3 +521,49 @@ def test_ac9_build_covered_cursor_and_grok_build_share_roll_forward():
     assert "shape_cloned_child" not in source
     assert "four_b_action" not in source
     assert "paperChoice" in inspect.getsource(stage)
+
+
+def test_roll_forward_leaf_owns_record_persistence_and_keeper_matching(workspace):
+    """roll-forward.json persistence and keeper matching have one leaf owner."""
+    from essay_writer import chat_rules
+    from essay_writer.research import download_state
+    from essay_writer.workspace import new_version, roll_forward
+
+    seq = sequence_id(MODULE, 1)
+    folder = work_dir(seq)
+    record = {
+        "essay_id": seq,
+        "papers": [
+            {"id": KEEPER_DOI, "doi": KEEPER_DOI, "title": KEEPER_TITLE, "choice": "keep"},
+            {"id": OTHER_DOI, "doi": OTHER_DOI, "title": "Dropped paper", "choice": "drop"},
+        ],
+    }
+    assert roll_forward.RECORD == "roll-forward.json"
+    assert roll_forward.valid_roll_record(record) is True
+    assert roll_forward.valid_roll_record({"papers": "not-a-list"}) is False
+    assert roll_forward.valid_roll_record({}) is False
+    assert roll_forward.valid_roll_record({"inherited_locks": [{"stage": "2"}]}) is True
+
+    roll_forward.write_roll_record(folder, record)
+    assert roll_forward.read_roll_record(folder) == record
+    assert roll_forward.load_roll_record(seq) == record
+    assert len(roll_forward.keepers(seq)) == 1
+    assert roll_forward.keepers(seq)[0]["doi"] == KEEPER_DOI
+
+    kept_probe = {"oa_url": KEEPER_OA, "doi": KEEPER_DOI}
+    other_probe = {"doi": OTHER_DOI, "title": "Unrelated work"}
+    assert roll_forward.same_paper(kept_probe, record["papers"][0]) is True
+    assert roll_forward.without_keepers(seq, [kept_probe, other_probe]) == [other_probe]
+
+    assert download_state.without_keepers is roll_forward.without_keepers
+    assert not hasattr(download_state, "ROLL_RECORD")
+    assert not hasattr(download_state, "valid_roll_record")
+    assert not hasattr(download_state, "same_paper")
+    assert not hasattr(download_state, "keepers")
+    assert new_version.keepers is roll_forward.keepers
+    assert new_version.load_record is roll_forward.load_roll_record
+    assert new_version.save_record is roll_forward.save_roll_record
+    assert not hasattr(new_version, "_write_record")
+    assert not hasattr(new_version, "_valid_record")
+    assert not hasattr(new_version, "_same_paper")
+    assert "_write_record" not in inspect.getsource(chat_rules)

@@ -18,7 +18,8 @@ from essay_writer.brief.brief_contract import (
     register_mapping,
     unregister_mapping,
 )
-from essay_writer.brief.diary import entry_count, named_entries, title_page_spec
+from essay_writer.brief.cover_spec import title_page_spec
+from essay_writer.brief.diary import entry_count, named_entries
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.paths import work_dir

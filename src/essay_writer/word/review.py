@@ -31,7 +31,11 @@ from essay_writer.brief.assignment_gate import (
     mark_scheme_text,
     numeric_band,
 )
-from essay_writer.brief.diary import cover_residue_line, title_page_cover_lines
+from essay_writer.brief.cover_spec import (
+    cover_residue_line,
+    cover_stored_title,
+    title_page_cover_lines,
+)
 from essay_writer.citations.not_in_sources import read_gathered_text
 from essay_writer.citations.textutil import count_words
 from essay_writer.citations.writer_markers import has_markers
@@ -1259,8 +1263,6 @@ def _missed_word_band(
 
 def _stored_cover_context(essay_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
     """Non-sensitive cover fields from saved_pack or draft.json for Stage 9 cover matching."""
-    from essay_writer.brief.cover_spec import _cover_stored_title
-
     saved_pack = load_state(essay_id).get("saved_pack")
     cover_pack: dict[str, Any] = {}
     stored_title = ""
@@ -1268,12 +1270,12 @@ def _stored_cover_context(essay_id: str) -> tuple[dict[str, Any], dict[str, Any]
         for key in ("module_title", "title_page_fields", "programme"):
             if key in saved_pack:
                 cover_pack[key] = saved_pack[key]
-        real_title = _cover_stored_title(saved_pack.get("title"))
+        real_title = cover_stored_title(saved_pack.get("title"))
         if real_title:
             stored_title = real_title
             cover_pack["title"] = real_title
         else:
-            real_assessment = _cover_stored_title(saved_pack.get("assessment"))
+            real_assessment = cover_stored_title(saved_pack.get("assessment"))
             if real_assessment:
                 stored_title = real_assessment
                 cover_pack["assessment"] = real_assessment
@@ -1285,7 +1287,7 @@ def _stored_cover_context(essay_id: str) -> tuple[dict[str, Any], dict[str, Any]
             except (OSError, UnicodeError, json.JSONDecodeError):
                 draft_obj = None
             if isinstance(draft_obj, dict):
-                real_title = _cover_stored_title(draft_obj.get("title"))
+                real_title = cover_stored_title(draft_obj.get("title"))
                 if real_title:
                     stored_title = real_title
                     cover_pack["title"] = real_title
@@ -1841,7 +1843,7 @@ def _finalize_review_save_body(
     ready: dict[str, Any],
     body: dict[str, object],
 ) -> dict[str, object]:
-    from essay_writer.brief.assignment_handoff import chat_word_metadata
+    from essay_writer.word.essay_draft import chat_word_metadata
 
     body["wrote"] = True
     body["stored"] = True

@@ -12,8 +12,8 @@ from pathlib import Path
 from essay_writer.workspace.state import _KNOWN_STATE_KEYS
 
 ROOT = Path(__file__).resolve().parents[1] / "src" / "essay_writer"
-_SAVERS = {"save_state", "_save_state", "save_sequence_state"}
-_FACTORIES = {"empty_state", "empty_sequence_state", "load_state", "load_sequence_state"}
+_SAVERS = {"save_state", "_save_state", "write_staged_state"}
+_FACTORIES = {"empty_state", "empty_sequence_state", "load_state"}
 _CONSTRUCTORS = {"empty_state", "empty_sequence_state"}
 
 
@@ -30,10 +30,8 @@ def _call_name(node: ast.AST) -> str | None:
 
 def _saved_name(call: ast.Call) -> str | None:
     name = _call_name(call)
-    if name in {"save_state", "_save_state"} and len(call.args) >= 2:
+    if name in {"save_state", "_save_state", "write_staged_state"} and len(call.args) >= 2:
         arg = call.args[1]
-    elif name == "save_sequence_state" and len(call.args) >= 3:
-        arg = call.args[2]
     else:
         return None
     if isinstance(arg, ast.Name):

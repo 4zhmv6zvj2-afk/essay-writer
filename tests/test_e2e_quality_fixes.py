@@ -9,8 +9,7 @@ from pathlib import Path
 from docx import Document
 
 from essay_writer.brief.brief_checks import brief_contradictions
-from essay_writer.brief.cover_spec import title_page_spec
-from essay_writer.brief.diary import custom_cover_value, layout_spec
+from essay_writer.brief.cover_spec import custom_cover_value, layout_spec, title_page_spec
 from essay_writer.citations.harvard import HarvardCatalog, ReferenceDocument
 from essay_writer.diagnostics import operator_event
 from essay_writer.research.sources import is_organisation_name, structured_authors
