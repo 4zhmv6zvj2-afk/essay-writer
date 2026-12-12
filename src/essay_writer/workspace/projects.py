@@ -21,15 +21,18 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from essay_writer.stages.writing_basics import STAGE_ORDER
 from essay_writer.student_voice import say, speak
-from essay_writer.word import docx_primitives
-from essay_writer.word.word import WORD_TITLE_LIMIT, WORD_TITLE_SPARE, save_docx
+from essay_writer.word.docx_primitives import (
+    replace_sequence_token as _replace_token,
+)
+from essay_writer.word.docx_primitives import (
+    rewrite_docx_token,
+)
 from essay_writer.workspace.confirm import (
     NO_MATCHING_DRAFT,
     PREVIEW,
@@ -68,7 +71,16 @@ from essay_writer.workspace.paths import (
     workspace_root,
     write_last_saved,
 )
-from essay_writer.workspace.state import empty_state
+from essay_writer.workspace.state import (
+    DamagedState,
+    empty_state,
+    guard_damaged_records,
+    inspect_state,
+    load_state,
+    save_state,
+    state_lock,
+    write_staged_state,
+)
 
 SEQUENCE_NEW = "essay_version_new"
 ARCHIVE = "essay_project_archive"
@@ -194,34 +206,6 @@ def empty_sequence_state(
     return state
 
 
-def load_sequence_state(module: str, number: int) -> dict[str, Any]:
-    path = sequence_dir(module, number) / "state.json"
-    base = empty_sequence_state(module, number, parent=None, reason="new")
-    if not path.is_file():
-        return base
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
-        base["unreadable"] = True
-        return base
-    if isinstance(data, dict):
-        base.update(data)
-    base["essay_id"] = sequence_id(module, number)
-    base["sequence"] = number
-    base["sequence_id"] = sequence_id(module, number)
-    return base
-
-
-def save_sequence_state(module: str, number: int, state: dict[str, Any]) -> None:
-    path = sequence_dir(module, number) / "state.json"
-    replace_text(
-        path,
-        json.dumps(state, indent=2, ensure_ascii=False) + "\n",
-        mkdir=True,
-    )
-    write_last_saved(module, number)
-
-
 def _module_error(module: object) -> str | None:
     if not isinstance(module, str):
         return "Name the module code, such as MOD1011AA."
@@ -277,21 +261,21 @@ def _continue_row(module: str) -> dict[str, Any]:
         continue_row.update(_roll_forward_fields(module, numbers))
         return strip_duplicate_card_ids(continue_row)
     saved_id = sequence_id(module, saved)
-    state = load_sequence_state(module, saved)
+    inspection = inspect_state(saved_id)
     row: dict[str, Any] = {
         "module": module,
         "essay_id": saved_id,
         "version_id": saved_id,
         "version": saved,
     }
-    if state.get("unreadable"):
+    if inspection.damaged:
         row["state"] = "unreadable"
         row["next"] = say(
             f"I can't read the saved state for {saved_id}, "
             "so I won't treat it as ready to continue."
         )
     else:
-        row["stage"] = stage_name(state)
+        row["stage"] = stage_name(inspection.state)
     if sequential is not None and sequential != saved:
         row["last_sequential_id"] = sequence_id(module, sequential)
         row["last_sequential"] = sequential
@@ -1301,11 +1285,6 @@ def essay_project_delete(
     return speak(body)
 
 
-def _replace_token(text: str, old: str, new: str) -> str:
-    """Replace old only when it is not the prefix of a longer number."""
-    return re.sub(re.escape(old) + r"(?!\d)", new, text)
-
-
 def _rewrite(value: Any, old: str, new: str) -> Any:
     if isinstance(value, str):
         return _replace_token(value, old, new)
@@ -1314,119 +1293,6 @@ def _rewrite(value: Any, old: str, new: str) -> Any:
     if isinstance(value, dict):
         return {key: _rewrite(item, old, new) for key, item in value.items()}
     return value
-
-
-_W_P = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p"
-_W_T = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t"
-_XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
-_CORE_FIELDS = (
-    "title",
-    "subject",
-    "keywords",
-    "category",
-    "comments",
-    "identifier",
-    "content_status",
-)
-
-
-def _set_text(node: Any, text: str) -> None:
-    node.text = text
-    if text[:1].isspace() or text[-1:].isspace():
-        node.set(_XML_SPACE, "preserve")
-
-
-def _paragraph_text_nodes(paragraph: Any) -> list[Any]:
-    """Text nodes of this paragraph, not text inside a nested paragraph (a text box)."""
-    nodes: list[Any] = []
-    for node in paragraph.iter(_W_T):
-        ancestor = node.getparent()
-        nested = False
-        while ancestor is not None and ancestor is not paragraph:
-            if ancestor.tag == _W_P:
-                nested = True
-                break
-            ancestor = ancestor.getparent()
-        if not nested:
-            nodes.append(node)
-    return nodes
-
-
-def _rewrite_paragraph(paragraph: Any, old: str, new: str) -> bool:
-    nodes = _paragraph_text_nodes(paragraph)
-    if not nodes:
-        return False
-    joined = "".join(node.text or "" for node in nodes)
-    updated = _replace_token(joined, old, new)
-    if updated == joined:
-        return False
-    per_node = [_replace_token(node.text or "", old, new) for node in nodes]
-    if "".join(per_node) == updated:
-        changed = False
-        for node, text in zip(nodes, per_node, strict=False):
-            if (node.text or "") != text:
-                _set_text(node, text)
-                changed = True
-        return changed
-    # The id was split across runs. Keep the rewritten paragraph text.
-    _set_text(nodes[0], updated)
-    for node in nodes[1:]:
-        _set_text(node, "")
-    return True
-
-
-def _rewrite_story(element: Any, old: str, new: str) -> bool:
-    changed = False
-    for paragraph in element.iter(_W_P):
-        if _rewrite_paragraph(paragraph, old, new):
-            changed = True
-    return changed
-
-
-def _rewrite_docx(path: Path, old: str, new: str) -> None:
-    """Update a copied Word file so the sequence id is the child's, including the cover.
-
-    Covers body paragraphs (including an id split across runs), tables, headers,
-    footers, text boxes, and core properties. `-1` does not replace `-10`.
-    """
-    try:
-        document = docx_primitives.open_docx_safe(path)
-    except docx_primitives.DOCX_OPEN_ERRORS:
-        return
-    changed = _rewrite_story(document.element, old, new)
-    for rel in document.part.rels.values():
-        if getattr(rel, "is_external", False):
-            continue
-        if rel.reltype.endswith("/header") or rel.reltype.endswith("/footer"):
-            try:
-                target_part = getattr(rel, "target_part", None)
-                element = getattr(target_part, "element", None)
-            except docx_primitives.DOCX_OPEN_ERRORS:
-                continue
-            if element is not None and _rewrite_story(element, old, new):
-                changed = True
-    try:
-        props = document.core_properties
-        for name in _CORE_FIELDS:
-            if not hasattr(props, name):
-                continue
-            current = getattr(props, name) or ""
-            if not isinstance(current, str):
-                continue
-            updated = _replace_token(current, old, new)
-            if len(updated) > WORD_TITLE_LIMIT:
-                stem = path.stem.strip()
-                spare = (
-                    stem if stem and len(stem) <= WORD_TITLE_LIMIT else (stem or WORD_TITLE_SPARE)
-                )
-                updated = spare[:WORD_TITLE_LIMIT]
-            if updated != current:
-                setattr(props, name, updated)
-                changed = True
-        if changed:
-            save_docx(path, document)
-    except docx_primitives.DOCX_OPEN_ERRORS:
-        return
 
 
 def _rewrite_tree(root: Path, old: str, new: str) -> None:
@@ -1453,7 +1319,7 @@ def _rewrite_tree(root: Path, old: str, new: str) -> None:
             if updated != text:
                 replace_text(path, updated)
         elif suffix == ".docx":
-            _rewrite_docx(path, old, new)
+            rewrite_docx_token(path, old, new)
         renamed = _replace_token(path.name, old, new)
         if renamed != path.name:
             path.rename(path.with_name(renamed))
@@ -1472,7 +1338,7 @@ def _discard_tree(path: Path) -> None:
         shutil.rmtree(path)
 
 
-def _write_cloned_state(
+def _prepare_cloned_state(
     folder: Path,
     module: str,
     child: int,
@@ -1483,28 +1349,22 @@ def _write_cloned_state(
     start_stage: str = "1",
     carried_eqr: dict[str, Any] | None = None,
 ) -> None:
-    path = folder / "state.json"
-    base = empty_sequence_state(module, child, parent=old, reason=reason)
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            data = None
-        if isinstance(data, dict):
-            base.update(data)
-    base["essay_id"] = new
-    base["sequence"] = child
-    base["sequence_id"] = new
-    base["branched_from"] = old
-    base["branch_reason"] = reason
+    state = empty_sequence_state(module, child, parent=old, reason=reason)
+    copied = load_state(new, path=folder / "state.json")
+    state.update(copied)
+    state["essay_id"] = new
+    state["sequence"] = child
+    state["sequence_id"] = new
+    state["branched_from"] = old
+    state["branch_reason"] = reason
     start_idx = STAGE_ORDER.index(start_stage) if start_stage in STAGE_ORDER else 0
     if start_idx < STAGE_ORDER.index("6"):
-        base.pop("validations", None)
+        state.pop("validations", None)
     if carried_eqr:
-        base["eqr"] = carried_eqr
+        state["eqr"] = carried_eqr
     else:
-        base.pop("eqr", None)
-    replace_text(path, json.dumps(base, indent=2, ensure_ascii=False) + "\n")
+        state.pop("eqr", None)
+    write_staged_state(folder, state)
 
 
 def _snapshot_carried_notes(folder: Path, start_stage: str) -> dict[str, str]:
@@ -1554,15 +1414,8 @@ def _extract_carried_eqr(
     carried: dict[str, Any] = {}
     review_drafts: dict[str, str] = {}
     start_idx = STAGE_ORDER.index(start_stage)
-    state_path = staging / "state.json"
-    raw_state: dict[str, Any] = {}
-    if state_path.is_file():
-        try:
-            loaded = json.loads(state_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                raw_state = loaded
-        except (OSError, json.JSONDecodeError):
-            raw_state = {}
+    inspection = inspect_state(new, path=staging / "state.json")
+    raw_state: dict[str, Any] = {} if inspection.damaged else inspection.state
     raw_eqr_val = raw_state.get("eqr")
     raw_eqr: dict[str, Any] = raw_eqr_val if isinstance(raw_eqr_val, dict) else {}
     child_word = staging / "output" / f"{new}.docx"
@@ -1666,8 +1519,13 @@ def clone_sequence(
                 parent_stage9_word_sha = word_sha9
 
         if source.is_dir():
-            with stage_lock(old):
-                shutil.copytree(source, staging)
+            with stage_lock(old), state_lock(old):
+                load_state(old)
+                shutil.copytree(
+                    source,
+                    staging,
+                    ignore=shutil.ignore_patterns("state.json.lock"),
+                )
         else:
             staging.mkdir(parents=True)
         _rewrite_tree(staging, old, new)
@@ -1691,7 +1549,7 @@ def clone_sequence(
                 parent_stage9_word_sha=parent_stage9_word_sha,
             )
 
-        _write_cloned_state(
+        _prepare_cloned_state(
             staging,
             module,
             child,
@@ -1722,7 +1580,7 @@ def clone_sequence(
             os.replace(kb1_staging, kb1_target)
             kb1_published = True
         write_last_saved(module, child)
-    except (DamagedStageCommit, FileExistsError, StartStageGateError):
+    except (DamagedStageCommit, DamagedState, FileExistsError, StartStageGateError):
         _discard_tree(staging)
         _discard_tree(kb1_staging)
         if published:
@@ -1740,6 +1598,7 @@ def clone_sequence(
         raise SequenceCloneError(sequence_id(module, child)) from exc
 
 
+@guard_damaged_records
 def essay_sequence_new(
     module: str,
     step: str | None = None,
@@ -1791,6 +1650,8 @@ def essay_sequence_new(
     child = 1 if not numbers else max(numbers) + 1
     child_id = sequence_id(module, child)
 
+    if parent_id is not None:
+        load_state(parent_id)
     start_info = inspect_parent_start_options(module, parent_number, child_id=child_id)
     available_stages: list[str] = list(start_info["available_start_stages"])
     recommended_stage: str = str(start_info["recommended_start_stage"])
@@ -1898,9 +1759,7 @@ def essay_sequence_new(
         ready["step"] = SAVE
         return ready
     if parent_number is None:
-        save_sequence_state(
-            module, child, empty_sequence_state(module, child, parent=None, reason="new")
-        )
+        save_state(child_id, empty_sequence_state(module, child, parent=None, reason="new"))
     else:
         from essay_writer.stages.stage_state import DAMAGED_COMMIT, DamagedStageCommit
 

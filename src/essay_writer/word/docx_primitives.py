@@ -476,3 +476,121 @@ def document_title(
         )
         spare = WORD_TITLE_SPARE
     return spare[:WORD_TITLE_LIMIT]
+
+
+_W_P = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}p"
+_W_T = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t"
+_XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
+_CORE_FIELDS = (
+    "title",
+    "subject",
+    "keywords",
+    "category",
+    "comments",
+    "identifier",
+    "content_status",
+)
+
+
+def replace_sequence_token(text: str, old: str, new: str) -> str:
+    """Replace old only when it is not the prefix of a longer number."""
+    return re.sub(re.escape(old) + r"(?!\d)", new, text)
+
+
+def _set_xml_text(node: Any, text: str) -> None:
+    node.text = text
+    if text[:1].isspace() or text[-1:].isspace():
+        node.set(_XML_SPACE, "preserve")
+
+
+def _paragraph_text_nodes(paragraph: Any) -> list[Any]:
+    """Text nodes of this paragraph, not text inside a nested paragraph (a text box)."""
+    nodes: list[Any] = []
+    for node in paragraph.iter(_W_T):
+        ancestor = node.getparent()
+        nested = False
+        while ancestor is not None and ancestor is not paragraph:
+            if ancestor.tag == _W_P:
+                nested = True
+                break
+            ancestor = ancestor.getparent()
+        if not nested:
+            nodes.append(node)
+    return nodes
+
+
+def _rewrite_paragraph(paragraph: Any, old: str, new: str) -> bool:
+    nodes = _paragraph_text_nodes(paragraph)
+    if not nodes:
+        return False
+    joined = "".join(node.text or "" for node in nodes)
+    updated = replace_sequence_token(joined, old, new)
+    if updated == joined:
+        return False
+    per_node = [replace_sequence_token(node.text or "", old, new) for node in nodes]
+    if "".join(per_node) == updated:
+        changed = False
+        for node, text in zip(nodes, per_node, strict=False):
+            if (node.text or "") != text:
+                _set_xml_text(node, text)
+                changed = True
+        return changed
+    # The id was split across runs. Keep the rewritten paragraph text.
+    _set_xml_text(nodes[0], updated)
+    for node in nodes[1:]:
+        _set_xml_text(node, "")
+    return True
+
+
+def _rewrite_story(element: Any, old: str, new: str) -> bool:
+    changed = False
+    for paragraph in element.iter(_W_P):
+        if _rewrite_paragraph(paragraph, old, new):
+            changed = True
+    return changed
+
+
+def rewrite_docx_token(path: Path, old: str, new: str) -> None:
+    """Update a copied Word file so a sequence token matches the child, including the cover.
+
+    Covers body paragraphs (including an id split across runs), tables, headers,
+    footers, text boxes, and core properties. ``-1`` does not replace ``-10``.
+    """
+    try:
+        document = open_docx_safe(path)
+    except DOCX_OPEN_ERRORS:
+        return
+    changed = _rewrite_story(document.element, old, new)
+    for rel in document.part.rels.values():
+        if getattr(rel, "is_external", False):
+            continue
+        if rel.reltype.endswith("/header") or rel.reltype.endswith("/footer"):
+            try:
+                target_part = getattr(rel, "target_part", None)
+                element = getattr(target_part, "element", None)
+            except DOCX_OPEN_ERRORS:
+                continue
+            if element is not None and _rewrite_story(element, old, new):
+                changed = True
+    try:
+        props = document.core_properties
+        for name in _CORE_FIELDS:
+            if not hasattr(props, name):
+                continue
+            current = getattr(props, name) or ""
+            if not isinstance(current, str):
+                continue
+            updated = replace_sequence_token(current, old, new)
+            if len(updated) > WORD_TITLE_LIMIT:
+                stem = path.stem.strip()
+                spare = (
+                    stem if stem and len(stem) <= WORD_TITLE_LIMIT else (stem or WORD_TITLE_SPARE)
+                )
+                updated = spare[:WORD_TITLE_LIMIT]
+            if updated != current:
+                setattr(props, name, updated)
+                changed = True
+        if changed:
+            save_docx(path, document)
+    except DOCX_OPEN_ERRORS:
+        return
