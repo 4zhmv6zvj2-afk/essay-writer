@@ -15,6 +15,7 @@ from essay_writer.citations.not_in_sources import (
     read_gathered_text,
 )
 from essay_writer.research.research import essay_research_full
+from essay_writer.word.gates import unquoted_exact
 from essay_writer.workspace.files import essay_originals
 from essay_writer.workspace.paths import essay_dir, work_dir
 
@@ -77,12 +78,13 @@ def _plant_search_results(seq: str, payload: dict) -> None:
 def test_pdf_text_cache_writes_outside_uploads_refreshes_and_matches_read(workspace, monkeypatch):
     module = "CAC1001AA"
     seq = open_sequence(module)
+    first_sentence = "The Strait handles a large share of seaborne crude flows."
     pdf_path = _write_pdf(
         workspace,
         module,
         "corridor.pdf",
         [
-            "Smith, J. (2020) Chokepoints and crude\nThe Strait handles a large share of flows.\n32",
+            f"{first_sentence}\nSmith, J. (2020) Chokepoints and crude\n32",
             "Regional rerouting raises freight costs.\n33",
         ],
     )
@@ -110,16 +112,23 @@ def test_pdf_text_cache_writes_outside_uploads_refreshes_and_matches_read(worksp
     assert upload_names == ["corridor.pdf", "notes.md"]
 
     cached_text = cached.read_text(encoding="utf-8")
-    assert "Page 1" in cached_text
-    assert "Page 2" in cached_text
-    assert "The Strait handles a large share of flows." in cached_text
+    assert "--- Page 1 ---" in cached_text
+    assert "--- Page 2 ---" in cached_text
+    assert first_sentence in cached_text
     assert "Regional rerouting raises freight costs." in cached_text
 
-    # Unchanged PDF must not be re-parsed and must match read_gathered_text 1:1.
-    assert read_gathered_text(pdf_path, seq) == cached_text
-    assert essay_originals(seq, "read", name="corridor.pdf", kind="upload")["text"] == cached_text
+    # Unchanged PDF must not be re-parsed, and read_gathered_text strips synthetic
+    # page markers so sentence/quote/anti-copying checks match the opened PDF 1:1.
+    plain_text = read_gathered_text(pdf_path, seq)
+    assert "--- Page 1 ---" not in plain_text
+    assert "--- Page 2 ---" not in plain_text
+    assert plain_text.startswith(first_sentence)
+    assert essay_originals(seq, "read", name="corridor.pdf", kind="upload")["text"] == plain_text
     assert cached_pdf_text_path(seq, pdf_path) == expected_path
     assert calls == 1
+    assert first_sentence in unquoted_exact(first_sentence, [plain_text])
+    assert plain_text == cite_open.open_for_citation(pdf_path, seq).text
+    assert calls == 2
 
     # essay_files surfaces a safe relative extracted_text path for PDFs on sequences only.
     listed = essay_originals(seq, "list")
@@ -135,7 +144,7 @@ def test_pdf_text_cache_writes_outside_uploads_refreshes_and_matches_read(worksp
     assert "/Users/" not in pdf_item["extracted_text"]
     assert "/Volumes/" not in pdf_item["extracted_text"]
     assert "extracted_text" not in uploads_by_name["notes.md"]
-    assert calls == 1
+    assert calls == 2
 
     # Bare module listing does not write work-dir caches or leak host paths.
     module_list = essay_originals(module, "list")
@@ -153,12 +162,16 @@ def test_pdf_text_cache_writes_outside_uploads_refreshes_and_matches_read(worksp
     )
     refreshed = cached_pdf_text_path(seq, pdf_path)
     assert refreshed == expected_path
-    assert calls == 2
+    assert calls == 3
     refreshed_text = refreshed.read_text(encoding="utf-8")
+    assert "--- Page 1 ---" in refreshed_text
     assert "Updated throughput measurement." in refreshed_text
     assert "Regional rerouting raises freight costs." not in refreshed_text
-    assert read_gathered_text(pdf_path, seq) == refreshed_text
-    assert calls == 2
+    refreshed_plain = read_gathered_text(pdf_path, seq)
+    assert "--- Page 1 ---" not in refreshed_plain
+    assert "Updated throughput measurement." in refreshed_plain
+    assert "Regional rerouting raises freight costs." not in refreshed_plain
+    assert calls == 3
 
 
 # ---------------------------------------------------------------- 2. Author reconciliation

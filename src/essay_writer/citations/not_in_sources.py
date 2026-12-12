@@ -59,12 +59,38 @@ def _pdf_gaps_sig(pdf_path: Path) -> list[int]:
     return [0, 0]
 
 
+_PAGE_MARKER = re.compile(r"^--- Page \d+ ---$")
+
+
 def _format_pdf_pages(page_texts: list[str]) -> str:
     chunks: list[str] = []
     for index, page in enumerate(page_texts, start=1):
         if page.strip():
             chunks.append(f"--- Page {index} ---\n{page}")
     return "\n\n".join(chunks)
+
+
+def _strip_pdf_page_markers(text: str) -> str:
+    """Recover exact plain page-joined text from a cached page-numbered sidecar."""
+    if not text:
+        return ""
+    pages: list[str] = []
+    current: list[str] = []
+    in_page = False
+    for line in text.split("\n"):
+        if _PAGE_MARKER.fullmatch(line):
+            if in_page:
+                if current and current[-1] == "":
+                    current.pop()
+                pages.append("\n".join(current))
+                current = []
+            in_page = True
+            continue
+        current.append(line)
+    if in_page:
+        pages.append("\n".join(current))
+        return "\n".join(pages)
+    return text
 
 
 def _extract_pdf_page_text(target: Path, essay_id: str | None) -> str:
@@ -159,10 +185,10 @@ def read_gathered_text(path: Any, essay_id: str | None = None) -> str:
             cached = cached_pdf_text_path(essay_id, path)
             if cached is not None:
                 try:
-                    return cached.read_text(encoding="utf-8")
+                    return _strip_pdf_page_markers(cached.read_text(encoding="utf-8"))
                 except OSError:
                     pass
-        return _extract_pdf_page_text(Path(path), essay_id)
+        return open_for_citation(path, essay_id).text
     if suffix == ".docx":
         from essay_writer.word.docx_primitives import (
             MAX_DOCX_TABLE_CELLS,
