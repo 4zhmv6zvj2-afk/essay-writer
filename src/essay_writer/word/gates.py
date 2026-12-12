@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import essay_writer.brief.brief_checks as brief_checks
-from essay_writer.brief.diary import blocked_identity_keys
+from essay_writer.brief.cover_spec import blocked_identity_keys
 from essay_writer.citations.not_in_sources import read_gathered_text
 from essay_writer.citations.textutil import decode_stored_text, sentences
 from essay_writer.research.min_sources import gate_block

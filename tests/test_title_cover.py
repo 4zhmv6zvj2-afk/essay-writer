@@ -21,7 +21,7 @@ from essay_writer.brief.brief_contract import (
     remember_registration,
     word_contract_refusal,
 )
-from essay_writer.brief.diary import diary_cover_lines, title_page_spec
+from essay_writer.brief.cover_spec import title_page_cover_lines, title_page_spec
 from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, front_office_call
@@ -289,7 +289,7 @@ def test_do_not_include_your_name_is_forbidden(workspace, monkeypatch, tmp_path)
         MODULE,
         _diary(MODULE, "Title page: registration number.\nDO NOT include your name."),
     )
-    only_lines = diary_cover_lines(seq, filled, _report(pack))
+    only_lines = title_page_cover_lines(seq, filled, _report(pack))
     assert only_lines[0] == "Individual reflective diary"
     assert only_lines == ["Individual reflective diary", f"Registration number: {NUMBER}", seq]
     assert "Practice module" not in only_lines
@@ -362,7 +362,7 @@ def test_asked_address_is_a_blank_label(workspace, monkeypatch, tmp_path):
     assert NAME not in "\n".join(paragraphs)
 
     _write(MODULE, table)
-    table_lines = diary_cover_lines(seq, pack_with_registration(seq, pack), report)
+    table_lines = title_page_cover_lines(seq, pack_with_registration(seq, pack), report)
     assert "Student address:" in table_lines
     assert all(
         item == "Student address:" for item in table_lines if item.startswith("Student address:")

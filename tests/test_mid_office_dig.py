@@ -20,7 +20,7 @@ from pathlib import Path
 
 from helpers import ESSAY, open_sequence, picked, store_confirmed_question
 
-from essay_writer.brief.diary import diary_cover_lines
+from essay_writer.brief.cover_spec import title_page_cover_lines
 from essay_writer.diagnostics.build_status import finish_mid_process
 from essay_writer.diagnostics.debug_log import ml_events_path
 from essay_writer.research.search import essay_dig
@@ -197,7 +197,7 @@ def test_ac5_diary_cover_prints_the_sequence_id(workspace):
         "sections": [{"heading": "Quay watch", "body": "A decision in the workshop."}],
     }
     report = {"title": "Workshop notes", "word_count": {"counted": 6}, "sections": pack["sections"]}
-    diary = diary_cover_lines(seq, pack, report)
+    diary = title_page_cover_lines(seq, pack, report)
     assert seq in diary
     assert cover_lines(seq, pack, report).count(seq) == 1
     report_folder = essay_dir(ESSAY)

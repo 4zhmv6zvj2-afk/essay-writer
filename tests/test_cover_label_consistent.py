@@ -17,7 +17,7 @@ from essay_writer.brief.brief_contract import (
     pack_with_registration,
     remember_registration,
 )
-from essay_writer.brief.diary import (
+from essay_writer.brief.cover_spec import (
     cover_label_kept,
     scrub_title_page_labels,
     title_page_spec,

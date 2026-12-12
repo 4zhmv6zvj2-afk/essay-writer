@@ -21,7 +21,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from essay_writer.brief.cover_spec import _cover_stored_title, _real_title
+from essay_writer.brief.cover_spec import cover_stored_title, real_title
 from essay_writer.student_voice import speak
 from essay_writer.workspace import paths as essay_paths
 from essay_writer.workspace.confirm import refuse
@@ -976,13 +976,13 @@ def _cover_audit_fields(essay_id: str, cover: list[str] | None) -> dict[str, int
 def pack_log_title(pack: dict[str, Any]) -> str:
     """Cover-facing title for operator logs. Draft is not logged as the title."""
 
-    text = _cover_stored_title(pack.get("assessment")) or _cover_stored_title(pack.get("title"))
+    text = cover_stored_title(pack.get("assessment")) or cover_stored_title(pack.get("title"))
     return text or "empty"
 
 
 def pack_log_assessment(pack: dict[str, Any]) -> str:
 
-    text = _real_title(pack.get("assessment"))
+    text = real_title(pack.get("assessment"))
     return text or "empty"
 
 

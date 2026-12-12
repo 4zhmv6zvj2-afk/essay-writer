@@ -23,7 +23,8 @@ from essay_writer.brief.brief_checks import (
     genre_for,
     word_rules_for,
 )
-from essay_writer.brief.diary import section_plan_for, title_page_spec
+from essay_writer.brief.cover_spec import title_page_spec
+from essay_writer.brief.diary import section_plan_for
 from essay_writer.stages.stage_llm import brief_genre
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.word.word import essay_pack_render_word

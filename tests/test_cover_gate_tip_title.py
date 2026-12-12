@@ -6,12 +6,12 @@ AC2: RPT5001AA-style diary cover prints the brief assignment title when the pack
 
 from helpers import pack
 
-from essay_writer.brief.diary import (
+from essay_writer.brief.cover_spec import (
     assignment_on_cover,
     cover_field_rows,
     cover_lines_from_field_rows,
-    diary_cover_lines,
     gate_tip_cover_title,
+    title_page_cover_lines,
 )
 
 MODULE = "RPT5001AA"
@@ -74,6 +74,6 @@ def test_diary_cover_uses_brief_title_when_pack_carries_gate_tip(workspace, monk
     assert ASSIGNMENT in lines
     assert not any(gate_tip_cover_title(line) for line in lines)
     assert lines.count(ASSIGNMENT) == 1
-    diary = diary_cover_lines(SEQ, saved, report)
+    diary = title_page_cover_lines(SEQ, saved, report)
     assert ASSIGNMENT in diary
     assert not any(gate_tip_cover_title(line) for line in diary)

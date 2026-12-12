@@ -17,7 +17,7 @@ from pathlib import Path
 
 from helpers import picked, store_confirmed_question
 
-from essay_writer.brief.diary import extract_marking_table
+from essay_writer.brief.assignment_gate import extract_marking_table
 from essay_writer.research.free_copies import leftover_addresses
 from essay_writer.research.search import essay_dig
 from essay_writer.shells import front_office

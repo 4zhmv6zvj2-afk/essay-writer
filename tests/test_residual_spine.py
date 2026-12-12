@@ -13,7 +13,7 @@ from helpers import (
 )
 
 from essay_writer.brief.assignment_gate import read_assignment
-from essay_writer.brief.diary import genre_from_brief_text
+from essay_writer.brief.brief_contract import genre_from_brief_text
 from essay_writer.diagnostics.build_status import subject_for
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import INSTRUCTIONS
