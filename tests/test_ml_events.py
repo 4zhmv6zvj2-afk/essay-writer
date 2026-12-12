@@ -20,9 +20,9 @@ from essay_writer.debug_log import (
     essay_debug_wipe,
     ml_events_path,
 )
+from essay_writer.install.setup import essay_setup
 from essay_writer.ml_events import events_enabled, note_events
 from essay_writer.server import HANDLERS, INSTRUCTIONS
-from essay_writer.setup import essay_setup
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.tools import DOORS
 from essay_writer.word import essay_pack_render_word
@@ -293,7 +293,7 @@ def test_cursor_and_build_share_one_stream(workspace, monkeypatch):
 
     finish_mid_process(sequence)
 
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: "grok_build")
+    monkeypatch.setattr("essay_writer.install.setup.persisted_shell", lambda: "grok_build")
     monkeypatch.setattr(
         "essay_writer.stage_launch.spawn_grok",
         lambda command: {

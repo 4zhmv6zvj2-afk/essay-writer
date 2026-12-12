@@ -24,9 +24,9 @@ from essay_writer.build_status import (
     reset_status,
     tip_sheet,
 )
+from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.paths import work_dir
 from essay_writer.server import HANDLERS, INSTRUCTIONS
-from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.stage7 import _QUESTIONS
 from essay_writer.stage_launch import stage_launch
@@ -161,7 +161,7 @@ def test_stage2_confirm_does_not_save_stage3(workspace):
 
 def test_press_with_card_saves_in_one_call(workspace, monkeypatch):
     """AC2: Press Confirm plus the waiting card saves. A second poke is not the save."""
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
+    monkeypatch.setattr("essay_writer.install.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     chain = open_sequence()
     _through(chain, "critical-review")
     assert load_pointer(chain)["current"] == "critical-review"
@@ -252,7 +252,7 @@ def test_press_with_card_saves_in_one_call(workspace, monkeypatch):
     assert load_pointer(seq)["room_lock"] is True
 
     assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
+    monkeypatch.setattr("essay_writer.install.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     assert stage_launch("critical-review")["status"] == launch_status("critical-review")
 
 
@@ -310,7 +310,7 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
     for stage in ("annotated-bibliography", "critical-review", "5"):
         assert launch_status(stage)
         assert stage_launch(stage)["status"] == launch_status(stage)
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
+    monkeypatch.setattr("essay_writer.install.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     build_launch = stage_launch("critical-review")
     assert build_launch["command"][0] == "grok"
     assert build_launch["status"] == launch_status("critical-review")

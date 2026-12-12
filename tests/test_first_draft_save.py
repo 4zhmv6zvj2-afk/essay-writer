@@ -153,7 +153,7 @@ def _install(monkeypatch) -> dict[str, list[str]]:
     monkeypatch.setenv("ESSAY_WRITER_UNPAYWALL_EMAIL", "person@example.com")
     monkeypatch.delenv("CONSENSUS_API_KEY", raising=False)
     monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
-    monkeypatch.setattr("essay_writer.setup.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda name: None)
 
     def fake(url, headers=None):  # noqa: ARG001
         host = (urlparse(str(url)).hostname or "").casefold()

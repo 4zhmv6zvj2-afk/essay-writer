@@ -140,7 +140,7 @@ def _park_finals(folder: Path) -> list[str]:
 
 def _drop_parent_mac_record(folder: Path) -> None:
     """The parent's computer paths name that sequence's copies, not the child's."""
-    from essay_writer.first_run import MAC_DELIVERABLES_NAME
+    from essay_writer.install.first_run import MAC_DELIVERABLES_NAME
 
     for target in (
         folder / MAC_DELIVERABLES_NAME,

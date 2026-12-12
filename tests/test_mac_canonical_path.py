@@ -4,7 +4,7 @@ import inspect
 import json
 from pathlib import Path
 
-from essay_writer.first_run import (
+from essay_writer.install.first_run import (
     UPGRADE_REREAD_MARKER,
     UPGRADE_REREAD_SPEECH,
     attach_friend_upgrade_fo_card,
@@ -17,9 +17,9 @@ from essay_writer.first_run import (
     package_root,
     visible_canonical_mac_handoff_dir,
 )
-from essay_writer.first_run_mac import build_deliverable_handoff
+from essay_writer.install.first_run_mac import build_deliverable_handoff
+from essay_writer.install.setup import SETUP_PROMPT
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.setup import SETUP_PROMPT
 from essay_writer.stage_launch import stage_launch
 
 FIRST_RUN_MAC_SPEECH = prompt_text("install/operator.md", "first_run_mac")
@@ -34,8 +34,8 @@ def _bot_and_mac(tmp_path, monkeypatch):
     mac.mkdir(parents=True)
     cloud = tmp_path / "workspace"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.host_env.on_mac", lambda: False)
-    monkeypatch.setattr("essay_writer.first_run_mac._process_home", lambda: linux)
+    monkeypatch.setattr("essay_writer.install.host_env.on_mac", lambda: False)
+    monkeypatch.setattr("essay_writer.install.first_run_mac._process_home", lambda: linux)
     monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
     monkeypatch.setenv("ESSAY_WRITER_MAC_HOME", str(mac))
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
@@ -66,7 +66,7 @@ def test_unmounted_leaves_mac_file_and_returns_mac_not_mounted(tmp_path, monkeyp
     monkeypatch.delenv("ESSAY_WRITER_MAC_HOME", raising=False)
     # The mounted-home discovery collaborator is faked so this test never sees
     # the real /Users or the real home.
-    monkeypatch.setattr("essay_writer.first_run_mac._one_mounted_mac_home", lambda: None)
+    monkeypatch.setattr("essay_writer.install.first_run_mac._one_mounted_mac_home", lambda: None)
     source = tmp_path / "essay.docx"
     source.write_bytes(b"keep-me")
     missing = copy_deliverable_to_mac(source)
@@ -173,13 +173,13 @@ def test_ac7_attach_mcp_upgrade_path_self_checks_and_fo_card(tmp_path, monkeypat
     repo_marker_existed = (repo_root / UPGRADE_REREAD_MARKER).is_file()
     marker = tmp_path / UPGRADE_REREAD_MARKER
     assert not marker.exists()
-    monkeypatch.setattr("essay_writer.host_env.package_root", lambda: tmp_path)
+    monkeypatch.setattr("essay_writer.install.host_env.package_root", lambda: tmp_path)
     monkeypatch.setattr(
-        "essay_writer.first_run_install.ensure_grok",
+        "essay_writer.install.first_run_install.ensure_grok",
         lambda **kwargs: {"ok": True, "installed": False},
     )
     monkeypatch.setattr(
-        "essay_writer.first_run_host.attach_build_mcp",
+        "essay_writer.install.first_run_host.attach_build_mcp",
         lambda *args, **kwargs: {"ok": True, "servers": ["essay-writer"]},
     )
     code = main(["--attach-mcp", "--no-reviewer"])

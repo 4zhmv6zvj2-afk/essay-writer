@@ -77,7 +77,9 @@ def test_configured_handoff_names_the_essay_bot_folder(workspace, monkeypatch, t
 def test_fallback_uses_project_10_when_no_handoff(workspace, monkeypatch, tmp_path):
     """AC2. With no Mac handoff, Documents/<project>-10/ is the folder the tool returns."""
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
-    monkeypatch.setattr("essay_writer.first_run_mac.mac_deliverables_dir", lambda **_kwargs: None)
+    monkeypatch.setattr(
+        "essay_writer.install.first_run_mac.mac_deliverables_dir", lambda **_kwargs: None
+    )
     documents = tmp_path / "Documents"
     documents.mkdir()
     _brief()

@@ -247,7 +247,7 @@ def _with_link(command: list[str]) -> list[str]:
 
 def _patch_binaries(monkeypatch) -> _Launcher:
     launch = _Launcher()
-    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: "/bin/grok")
+    monkeypatch.setattr("essay_writer.install.setup.grokbuild_binary", lambda: "/bin/grok")
     monkeypatch.setattr("essay_writer.stage_launch.open_mid_child", launch)
     return launch
 

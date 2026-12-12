@@ -12,8 +12,8 @@ from essay_writer.debug_log import (
     essay_debug_wipe,
     wipe_operator_log_files,
 )
+from essay_writer.install.setup import essay_setup
 from essay_writer.server import HANDLERS, INSTRUCTIONS
-from essay_writer.setup import essay_setup
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.tools import DOORS
 

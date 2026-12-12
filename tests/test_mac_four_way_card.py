@@ -3,7 +3,7 @@
 import inspect
 import json
 
-from essay_writer.first_run import (
+from essay_writer.install.first_run import (
     MAC_FOUR_WAY_CARD,
     choose_mac_handoff,
     copy_deliverable_to_mac,
@@ -12,8 +12,8 @@ from essay_writer.first_run import (
     package_root,
     visible_canonical_mac_handoff_dir,
 )
+from essay_writer.install.setup import SETUP_PROMPT
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.setup import SETUP_PROMPT
 from essay_writer.stage_launch import stage_launch
 
 FIRST_RUN_MAC_SPEECH = prompt_text("install/operator.md", "first_run_mac")
@@ -26,8 +26,8 @@ def _bot_and_mac(tmp_path, monkeypatch):
     mac.mkdir(parents=True)
     cloud = tmp_path / "workspace"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.host_env.on_mac", lambda: False)
-    monkeypatch.setattr("essay_writer.first_run_mac._process_home", lambda: linux)
+    monkeypatch.setattr("essay_writer.install.host_env.on_mac", lambda: False)
+    monkeypatch.setattr("essay_writer.install.first_run_mac._process_home", lambda: linux)
     monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
     monkeypatch.setenv("ESSAY_WRITER_MAC_HOME", str(mac))
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)

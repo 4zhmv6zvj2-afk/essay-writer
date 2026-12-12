@@ -1,9 +1,10 @@
 """First-run revise: install Grok Build when it is missing, and keep operator steps out of the friend paste."""
 
 import ast
+import subprocess
 
-from essay_writer import first_run, first_run_host
-from essay_writer.first_run import (
+from essay_writer.install import first_run, first_run_host
+from essay_writer.install.first_run import (
     GROK_INSTALL_HASH_MISMATCH,
     GROK_INSTALL_NEEDS_CONSENT,
     GROK_INSTALL_NEEDS_HASH,
@@ -17,8 +18,8 @@ from essay_writer.first_run import (
     package_root,
     write_bot_share,
 )
-from essay_writer.first_run import main as first_run_main
-from essay_writer.setup import SETUP_PROMPT, _file_work_report
+from essay_writer.install.first_run import main as first_run_main
+from essay_writer.install.setup import SETUP_PROMPT, _file_work_report
 from essay_writer.tools import DOORS
 
 LOGIN_CARD = (
@@ -92,7 +93,7 @@ def test_the_public_package_does_not_ship_a_friend_prompt():
 
 def test_ac3_installer_runs_only_when_agent_is_absent(monkeypatch):
     """AC3. Consent gates a fake installer. Version is required before enable."""
-    monkeypatch.setattr("essay_writer.host_env.on_mac", lambda: False)
+    monkeypatch.setattr("essay_writer.install.host_env.on_mac", lambda: False)
     monkeypatch.delenv("ESSAY_WRITER_ALLOW_GROK_INSTALL", raising=False)
     calls: list[str] = []
     state = {"binary": None, "version": None}
@@ -109,10 +110,10 @@ def test_ac3_installer_runs_only_when_agent_is_absent(monkeypatch):
         state["version"] = "grok 2.0.0 [unified]"
         return {"returncode": 0, "stdout": "", "stderr": ""}
 
-    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", binary)
-    monkeypatch.setattr("essay_writer.setup.grokbuild_version", version)
+    monkeypatch.setattr("essay_writer.install.setup.grokbuild_binary", binary)
+    monkeypatch.setattr("essay_writer.install.setup.grokbuild_version", version)
     monkeypatch.setattr(
-        "essay_writer.first_run_install.subprocess.run",
+        "essay_writer.install.first_run_install.subprocess.run",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(
             AssertionError("grok or curl must not run here")
         ),
@@ -138,7 +139,7 @@ def test_ac3_installer_runs_only_when_agent_is_absent(monkeypatch):
 
     state["binary"] = None
     state["version"] = None
-    monkeypatch.setattr("essay_writer.host_env.on_mac", lambda: True)
+    monkeypatch.setattr("essay_writer.install.host_env.on_mac", lambda: True)
     mac = ensure_grok(installer=fake, allow_install=True)
     assert calls == []
     assert mac["ran_install"] is False
@@ -154,10 +155,12 @@ def test_ac3_installer_runs_only_when_agent_is_absent(monkeypatch):
     assert report["grokbuild"]["ran_install"] is False
     assert "unified" in report["grokbuild"]
 
-    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: "/opt/grok")
-    monkeypatch.setattr("essay_writer.setup.grokbuild_version", lambda _p: "grok 2.0.15 [unified]")
+    monkeypatch.setattr("essay_writer.install.setup.grokbuild_binary", lambda: "/opt/grok")
+    monkeypatch.setattr(
+        "essay_writer.install.setup.grokbuild_version", lambda _p: "grok 2.0.15 [unified]"
+    )
     assert _file_work_report("cloud")["grokbuild"]["unified"] is True
-    monkeypatch.setattr("essay_writer.setup.grokbuild_version", lambda _p: "grok 1.9.0")
+    monkeypatch.setattr("essay_writer.install.setup.grokbuild_version", lambda _p: "grok 1.9.0")
     assert _file_work_report("cloud")["grokbuild"]["unified"] is False
     assert "https://x.ai/cli/unified/install.sh" in SETUP_PROMPT
     assert "cursor-agent update --channel grok" in SETUP_PROMPT
@@ -179,7 +182,7 @@ def test_ac3_installer_runs_only_when_agent_is_absent(monkeypatch):
 
 def test_ac3_install_uploaded_copy_uses_the_same_installer(tmp_path, monkeypatch):
     """The first-run install path calls the installer only when grok is absent and consent is given."""
-    monkeypatch.setattr("essay_writer.host_env.on_mac", lambda: False)
+    monkeypatch.setattr("essay_writer.install.host_env.on_mac", lambda: False)
     calls: list[int] = []
     state = {"binary": None}
 
@@ -191,9 +194,9 @@ def test_ac3_install_uploaded_copy_uses_the_same_installer(tmp_path, monkeypatch
         state["binary"] = "/opt/grok"
         return {"returncode": 0}
 
-    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", binary)
+    monkeypatch.setattr("essay_writer.install.setup.grokbuild_binary", binary)
     monkeypatch.setattr(
-        "essay_writer.setup.grokbuild_version", lambda _path: "grok 2.0.0 [unified]"
+        "essay_writer.install.setup.grokbuild_version", lambda _path: "grok 2.0.0 [unified]"
     )
     source = tmp_path / "tree"
     source.mkdir()
@@ -240,30 +243,33 @@ def test_ac4_install_and_attach_write_grok_build_only_not_cursor_mcp(monkeypatch
     home = tmp_path / "home"
     (home / ".cursor").mkdir(parents=True)
     (home / ".grok").mkdir(parents=True)
-    monkeypatch.setattr("essay_writer.first_run_host.Path.home", lambda: home)
+    monkeypatch.setattr("essay_writer.install.first_run_host.Path.home", lambda: home)
     monkeypatch.delenv("GROK_HOME", raising=False)
-    monkeypatch.setattr("essay_writer.host_env.on_mac", lambda: False)
-    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: "/opt/grok")
+    monkeypatch.setattr("essay_writer.install.host_env.on_mac", lambda: False)
+    monkeypatch.setattr("essay_writer.install.setup.grokbuild_binary", lambda: "/opt/grok")
     monkeypatch.setattr(
-        "essay_writer.setup.grokbuild_version", lambda _path: "grok 2.0.0 [unified]"
+        "essay_writer.install.setup.grokbuild_version", lambda _path: "grok 2.0.0 [unified]"
     )
 
     ran: list[list[str]] = []
+    real_run = subprocess.run
 
     class Completed:
         returncode = 0
         stdout = ""
         stderr = ""
 
-    def fake_run(argv, **_kwargs):
-        ran.append(list(argv))
-        return Completed()
+    def fake_run(argv, **kwargs):
+        if argv and argv[0] == "/opt/grok":
+            ran.append(list(argv))
+            return Completed()
+        return real_run(argv, **kwargs)
 
     monkeypatch.setattr(
-        "essay_writer.first_run_host.shutil.which",
+        "essay_writer.install.first_run_host.shutil.which",
         lambda name: "/opt/grok" if name == "grok" else None,
     )
-    monkeypatch.setattr("essay_writer.first_run_host.subprocess.run", fake_run)
+    monkeypatch.setattr("essay_writer.install.first_run_host.subprocess.run", fake_run)
 
     source = tmp_path / "tree"
     source.mkdir()
@@ -297,13 +303,13 @@ def test_ac4_install_and_attach_write_grok_build_only_not_cursor_mcp(monkeypatch
     ]
 
     ran.clear()
-    monkeypatch.setattr("essay_writer.host_env.package_root", lambda: source)
+    monkeypatch.setattr("essay_writer.install.host_env.package_root", lambda: source)
     monkeypatch.setattr(
-        "essay_writer.first_run_install.install_self_check",
+        "essay_writer.install.first_run_install.install_self_check",
         lambda: {"ok": True, "tool": "essay_health"},
     )
     monkeypatch.setattr(
-        "essay_writer.first_run_mac.attach_friend_upgrade_fo_card",
+        "essay_writer.install.first_run_mac.attach_friend_upgrade_fo_card",
         lambda payload, **_kwargs: payload,
     )
     assert first_run_main(["--attach-mcp"]) == 0

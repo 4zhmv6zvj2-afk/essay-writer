@@ -23,9 +23,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from essay_writer import first_run_host, first_run_mac, host_env
 from essay_writer import paths as essay_paths
-from essay_writer.host_env import (
+from essay_writer.install import first_run_host, first_run_mac, host_env
+from essay_writer.install.host_env import (
     RESIDUALS,
     Enable,
     PipRunner,
@@ -620,7 +620,7 @@ def ensure_grok(
     the report says grok-install-needs-consent. With consent and no pin it
     says grok-install-needs-hash and reports the downloaded file's hash.
     """
-    from essay_writer.setup import grokbuild_binary, grokbuild_version, unified_grok_2
+    from essay_writer.install.setup import grokbuild_binary, grokbuild_version, unified_grok_2
 
     binary = grokbuild_binary()
     if binary:

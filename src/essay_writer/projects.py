@@ -794,7 +794,7 @@ def _known_mac_pins(essay_id: str) -> list[dict[str, str]]:
 
     A missing path is skipped. Documents and the Mac folder are not listed.
     """
-    from essay_writer.first_run import sequence_mac_candidates
+    from essay_writer.install.first_run import sequence_mac_candidates
 
     pins: list[dict[str, str]] = []
     seen: set[Path] = set()

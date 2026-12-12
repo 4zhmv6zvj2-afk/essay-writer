@@ -13,10 +13,10 @@ from pathlib import Path
 from helpers import open_sequence
 
 from essay_writer.confirm import save_draft
+from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import HANDLERS, INSTRUCTIONS
-from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office, mount_handler
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stage_launch import stage_launch
@@ -449,7 +449,7 @@ def test_ac4_build_covered_shares_the_confirm_next_card_path(monkeypatch):
     assert HANDLERS["essay_stage"] is essay_stage
     assert mount_handler("essay_stage").__wrapped__ is essay_stage
     assert "_commit_with_next_card" not in inspect.getsource(stage_launch)
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
+    monkeypatch.setattr("essay_writer.install.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     assert stage_launch("1")["settings"]["rules"]
     assert front_office()["entry"]["command"] == "essay-writer"
 

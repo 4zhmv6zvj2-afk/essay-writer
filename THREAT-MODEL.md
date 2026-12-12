@@ -57,7 +57,7 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
 
 ## Surfaces
 ### S1 MCP Writer & Reviewer Tools (Confirm, State & Seat Isolation)
-- paths: `src/essay_writer/server.py`, `src/essay_writer/shells.py`, `src/essay_writer/confirm.py`, `src/essay_writer/stage_*.py`, `src/essay_writer/review.py`, `src/essay_writer/projects.py`, `src/essay_writer/setup.py`, `src/essay_writer/word*.py`, `src/essay_writer/validate.py`, `src/essay_writer/gates.py`, `src/essay_writer/revise.py`, `src/essay_writer/copy.py`, `src/essay_writer/pack_backup.py`, `src/essay_writer/new_version.py`, `src/essay_writer/state.py`, `src/essay_writer/durable.py`, `src/essay_writer/known_paths.py`, `src/essay_writer/prompts/**`
+- paths: `src/essay_writer/server.py`, `src/essay_writer/shells.py`, `src/essay_writer/confirm.py`, `src/essay_writer/stage_*.py`, `src/essay_writer/review.py`, `src/essay_writer/projects.py`, `src/essay_writer/install/setup.py`, `src/essay_writer/word*.py`, `src/essay_writer/validate.py`, `src/essay_writer/gates.py`, `src/essay_writer/revise.py`, `src/essay_writer/copy.py`, `src/essay_writer/pack_backup.py`, `src/essay_writer/new_version.py`, `src/essay_writer/state.py`, `src/essay_writer/durable.py`, `src/essay_writer/known_paths.py`, `src/essay_writer/prompts/**`
 - reached by: P3, P2
 - input: MCP JSON tool arguments (essay/sequence IDs, stage prose, `step`, `previewFingerprint`, setup paths/keys, review verdicts).
 - invariants:
@@ -65,12 +65,12 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
   - I2 `essay_review` is mounted only on `--reviewer` and refuses any non-`reviewer` seat. Enforced: `src/essay_writer/server.py` `build_review_server`, `src/essay_writer/review.py` `essay_review`.
   - I3 Stage pointer and tracking-note commits serialize behind a POSIX `fcntl` lock, journal atomically, and reject backward stage/revision rolls. Enforced: `src/essay_writer/stage_state.py` `_pointer_lock`, `_commit_pointer`, `_rolls_backward`.
   - I4 Durable writes (unless `host_config=True`) refuse destinations inside the code checkout (`src/`, `tests/`, `docs/`, dotfiles). Enforced: `src/essay_writer/durable.py` `replace_bytes`, `src/essay_writer/known_paths.py` `repo_save_refused`, `refuse_repo_write`.
-  - I5 `essay_setup` binds secret inputs by SHA-256 hash in the preview payload, omits them from replies, and writes `setup.secrets.json` directly with mode `0600`. Enforced: `src/essay_writer/setup.py` `essay_setup`, `write_secret_text`.
+  - I5 `essay_setup` binds secret inputs by SHA-256 hash in the preview payload, omits them from replies, and writes `setup.secrets.json` directly with mode `0600`. Enforced: `src/essay_writer/install/setup.py` `essay_setup`, `write_secret_text`.
   - I6 Server instructions, stage rules, and original-file reads fence external text as untrusted evidence (`UNTRUSTED_FENCE`, `"untrusted": True`). Enforced: `src/essay_writer/stage_llm.py` `stage_settings`, `src/essay_writer/files.py` `essay_originals`.
 - sinks: workspace file writes, `.docx` creation, `setup.json` / `setup.secrets.json` writes, stage pointer and EQR verdict storage.
 
 ### S2 Workspace Path Resolution, Intake & File Reads
-- paths: `src/essay_writer/paths.py`, `src/essay_writer/files.py`, `src/essay_writer/intake.py`, `src/essay_writer/vision.py`, `src/essay_writer/brief_*.py`, `src/essay_writer/not_in_sources.py`, `src/essay_writer/quarantine.py`, `src/essay_writer/user_place.py`
+- paths: `src/essay_writer/paths.py`, `src/essay_writer/files.py`, `src/essay_writer/intake.py`, `src/essay_writer/vision.py`, `src/essay_writer/brief_*.py`, `src/essay_writer/not_in_sources.py`, `src/essay_writer/install/quarantine.py`, `src/essay_writer/user_place.py`
 - reached by: P2, P3
 - input: filenames, relative locators, module/sequence IDs, uploaded briefs, PDFs, `.docx` drafts, photos.
 - invariants:
@@ -99,23 +99,23 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
 - sinks: zip decompression, staging and writing files into `Essay-writer/`, `uploads/`, and `KB1/`.
 
 ### S5 Bootstrap, Upload Installer & Release Self-Updater
-- paths: `first_run.py`, `src/essay_writer/python_bootstrap.py`, `src/essay_writer/_vendor/**`, `src/essay_writer/first_run*.py`, `src/essay_writer/update.py`, `src/essay_writer/host_env.py`
+- paths: `first_run.py`, `src/essay_writer/install/python_bootstrap.py`, `src/essay_writer/_vendor/**`, `src/essay_writer/install/first_run*.py`, `src/essay_writer/install/update.py`, `src/essay_writer/install/host_env.py`
 - reached by: P1, P5
 - input: CLI flags, uploaded release zip + checksums, GitHub Releases JSON/Atom XML, downloaded `.tar.gz`, `SHA256SUMS`, `.sigstore.json`, remote `install.sh`.
 - invariants:
-  - I15 Bootstrap, `--install-upload`, and `--update` require hash-pinned `requirements-runtime.txt` (`--require-hashes`) before installing the package with `--no-deps`, with no unpinned fallback. Enforced: `src/essay_writer/python_bootstrap.py` `_requirements_missing`, `src/essay_writer/first_run_install.py` `_install_commands`, `src/essay_writer/update.py` `apply_update`.
-  - I16 `--update` fetches only over HTTPS from allowlisted GitHub hosts via `safe_url`, rejects XML DTD/entities in the Atom feed, verifies `SHA256SUMS` (refusing conflicts) and optional `cosign` OIDC identity, and blocks symlinks/traversal in tar extraction. Enforced: `src/essay_writer/update.py` `_checked_asset_url`, `_feed_tag`, `_sum_for`, `_verify_cosign_bundle`, `_safe_extract`.
-  - I17 Automated Grok Build install is refused on macOS, requires explicit consent to download `https://x.ai/cli/unified/install.sh`, and executes with fixed argv (`shell=False`) only when `--grok-sha256` matches the downloaded SHA-256. Enforced: `src/essay_writer/first_run_install.py` `ensure_grok`, `_run_grok_installer`.
+  - I15 Bootstrap, `--install-upload`, and `--update` require hash-pinned `requirements-runtime.txt` (`--require-hashes`) before installing the package with `--no-deps`, with no unpinned fallback. Enforced: `src/essay_writer/install/python_bootstrap.py` `_requirements_missing`, `src/essay_writer/install/first_run_install.py` `_install_commands`, `src/essay_writer/install/update.py` `apply_update`.
+  - I16 `--update` fetches only over HTTPS from allowlisted GitHub hosts via `safe_url`, rejects XML DTD/entities in the Atom feed, verifies `SHA256SUMS` (refusing conflicts) and optional `cosign` OIDC identity, and blocks symlinks/traversal in tar extraction. Enforced: `src/essay_writer/install/update.py` `_checked_asset_url`, `_feed_tag`, `_sum_for`, `_verify_cosign_bundle`, `_safe_extract`.
+  - I17 Automated Grok Build install is refused on macOS, requires explicit consent to download `https://x.ai/cli/unified/install.sh`, and executes with fixed argv (`shell=False`) only when `--grok-sha256` matches the downloaded SHA-256. Enforced: `src/essay_writer/install/first_run_install.py` `ensure_grok`, `_run_grok_installer`.
 - sinks: `pip install`, `bash <downloaded-script>`, `tarfile.extractall`, `zipfile` extraction, `cosign` execution.
 
 ### S6 Host Integrations & Subprocess Runners
-- paths: `src/essay_writer/antigravity_plugin.py`, `src/essay_writer/mac_keys_dialog.py`, `src/essay_writer/stage_launch.py`, `placeholders/mcp.config.json`
+- paths: `src/essay_writer/install/antigravity_plugin.py`, `src/essay_writer/install/mac_keys_dialog.py`, `src/essay_writer/stage_launch.py`, `placeholders/mcp.config.json`
 - reached by: P3, P5
 - input: CLI flags (`--attach-antigravity`, `--plugin-dir`, `--set-keys`, `--stage-launch`), desktop dialog text, stage launch argv.
 - invariants:
-  - I18 `--set-keys` runs only static AppleScript templates via fixed `/usr/bin/osascript -` (`shell=False`, no interpolation), masks API keys, omits raw secrets from responses, and writes `setup.secrets.json` as `0600`. Enforced: `src/essay_writer/mac_keys_dialog.py` `_run_osascript`, `set_keys_via_mac_dialog`, `_persist_updates`.
+  - I18 `--set-keys` runs only static AppleScript templates via fixed `/usr/bin/osascript -` (`shell=False`, no interpolation), masks API keys, omits raw secrets from responses, and writes `setup.secrets.json` as `0600`. Enforced: `src/essay_writer/install/mac_keys_dialog.py` `_run_osascript`, `set_keys_via_mac_dialog`, `_persist_updates`.
   - I19 Grok Build stage launch accepts only the exact 8-token local `grok` argv, rejects remote/cloud agent flags and endpoint URLs, and spawns with `shell=False`. Enforced: `src/essay_writer/stage_launch.py` `valid_grok_argv`, `remote_cloud_argv`, `open_mid_child`.
-  - I20 Antigravity plugin attach and MCP entry builders emit only local stdio executable commands and reject remote URL fields (`url`, `uri`, `serverUrl`). Enforced: `src/essay_writer/antigravity_plugin.py` `antigravity_launch_entry`, `src/essay_writer/shells.py` `mcp_entry`.
+  - I20 Antigravity plugin attach and MCP entry builders emit only local stdio executable commands and reject remote URL fields (`url`, `uri`, `serverUrl`). Enforced: `src/essay_writer/install/antigravity_plugin.py` `antigravity_launch_entry`, `src/essay_writer/shells.py` `mcp_entry`.
 - sinks: `subprocess.run` / `subprocess.Popen` (`osascript`, `grok`), writing plugin config under `~/.gemini/config/plugins/essay-writer/`.
 
 ### S7 Diagnostics, Incident Logging & Debug Export
@@ -137,6 +137,6 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
 - sinks: publishing signed GitHub release artifacts, CI execution on untrusted PRs.
 
 ## Global invariants
-- G1 Production subprocess calls pass fixed argv lists with `shell=False` (no shell interpolation). Enforced: `pyproject.toml` `[tool.ruff.lint]` (`S` rules) and callers in `stage_launch.py`, `mac_keys_dialog.py`, `first_run_install.py`, `update.py`.
-- G2 Secret files (`setup.secrets.json`, `incident.jsonl`) are created directly with `0600` via `os.open` before any bytes are written. Enforced: `src/essay_writer/setup.py` `write_secret_text`, `src/essay_writer/incident.py` `_append_bytes`.
+- G1 Production subprocess calls pass fixed argv lists with `shell=False` (no shell interpolation). Enforced: `pyproject.toml` `[tool.ruff.lint]` (`S` rules) and callers in `stage_launch.py`, `install/mac_keys_dialog.py`, `install/first_run_install.py`, `install/update.py`.
+- G2 Secret files (`setup.secrets.json`, `incident.jsonl`) are created directly with `0600` via `os.open` before any bytes are written. Enforced: `src/essay_writer/install/setup.py` `write_secret_text`, `src/essay_writer/incident.py` `_append_bytes`.
 - G3 Tracked repository files contain no private key blocks, common token prefixes, local notes, or non-placeholder home/volume paths. Enforced: `tools/check_repo_hygiene.py` `scan_repo`, `.github/workflows/ci.yml`.

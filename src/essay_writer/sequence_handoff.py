@@ -34,7 +34,7 @@ from essay_writer.confirm import (
 )
 from essay_writer.durable import replace_bytes, replace_text
 from essay_writer.fingerprint import digest, file_sha256
-from essay_writer.first_run_mac import copy_deliverable_to_mac
+from essay_writer.install.first_run_mac import copy_deliverable_to_mac
 from essay_writer.known_paths import guard_write_door
 from essay_writer.paths import (
     BRIEF_NAMES,

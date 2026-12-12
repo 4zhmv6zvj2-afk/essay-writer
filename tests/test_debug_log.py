@@ -15,9 +15,9 @@ from essay_writer.debug_log import (
     debug_log_path,
     traced,
 )
+from essay_writer.install.setup import essay_setup
 from essay_writer.paths import workspace_root
 from essay_writer.server import INSTRUCTIONS, build_review_server, build_server
-from essay_writer.setup import essay_setup
 from essay_writer.shells import front_office_call
 from essay_writer.tools import DOORS
 from essay_writer.word import essay_pack_render_word
@@ -442,7 +442,7 @@ def test_mid_office_logs_start_and_done_only_when_the_process_did(workspace, mon
     assert "shell_event=start" in text
     finish_mid_process(sequence)
 
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: "grok_build")
+    monkeypatch.setattr("essay_writer.install.setup.persisted_shell", lambda: "grok_build")
     built = start_stage_mid(sequence, "8")
     assert built["started"] is True
     assert built["shell"] == "grok"

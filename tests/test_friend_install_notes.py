@@ -3,7 +3,7 @@
 import subprocess
 from pathlib import Path
 
-from essay_writer.first_run import (
+from essay_writer.install.first_run import (
     MAC_FOUR_WAY_CARD,
     first_run_prompt,
     package_root,

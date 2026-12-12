@@ -30,8 +30,8 @@ from essay_writer.build_status import (
     student_inbox,
 )
 from essay_writer.debug_log import debug_log_path, note_mid_office
+from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.paths import work_dir, workspace_root_lock
-from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office_call
 from essay_writer.stage_launch import spawn_grok, start_stage_mid
 
@@ -191,7 +191,7 @@ def test_ac4_early_exit_surfaces_exit_reason_to_fo_and_logs(workspace, monkeypat
     inbox = student_inbox(seq)
     assert any("stopped before it finished" in line.casefold() for line in inbox)
 
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
+    monkeypatch.setattr("essay_writer.install.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     reset_status()
     monkeypatch.setattr(
         "essay_writer.stage_launch.spawn_grok",

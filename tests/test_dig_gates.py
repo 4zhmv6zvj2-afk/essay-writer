@@ -21,6 +21,7 @@ from helpers import (
 from essay_writer import stage_launch
 from essay_writer.gates import essay_gates
 from essay_writer.health import essay_health
+from essay_writer.install.setup import SETUP_PROMPT, essay_setup
 from essay_writer.research import essay_research_summary
 from essay_writer.review import essay_review
 from essay_writer.search import (
@@ -33,7 +34,6 @@ from essay_writer.search import (
     openalex_search,
 )
 from essay_writer.server import HANDLERS, INSTRUCTIONS, build_review_server, tool_names
-from essay_writer.setup import SETUP_PROMPT, essay_setup
 from essay_writer.shells import front_office
 from essay_writer.state import load_state
 from essay_writer.tools import DOORS
@@ -301,7 +301,7 @@ def test_missing_key_leaves_consensus_off_for_dig(workspace, monkeypatch):
 
 def test_health_reports_whether_an_openalex_key_is_stored(monkeypatch):
     monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
-    monkeypatch.setattr("essay_writer.setup.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda name: None)
     assert essay_health()["openalex"] == {"key_present": False}
     monkeypatch.setenv("OPENALEX_API_KEY", "oa-key-not-echoed")
     health = essay_health()
@@ -322,7 +322,7 @@ def test_an_openalex_key_is_sent_only_when_one_is_stored(monkeypatch):
     openalex_search("chokepoints")
     assert "api_key=oa-key-not-echoed" in seen["url"]
     monkeypatch.delenv("OPENALEX_API_KEY")
-    monkeypatch.setattr("essay_writer.setup.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda name: None)
     openalex_search("chokepoints")
     assert "api_key" not in seen["url"]
     assert "oa-key-not-echoed" not in json.dumps(seen)

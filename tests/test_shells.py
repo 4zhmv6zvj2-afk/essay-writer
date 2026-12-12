@@ -8,7 +8,7 @@ import pytest
 
 from essay_writer import shells
 from essay_writer import tools as tool_catalogue
-from essay_writer.first_run import (
+from essay_writer.install.first_run import (
     install_uploaded_copy,
     package_root,
     render_server_table,
@@ -153,7 +153,7 @@ def test_install_writes_both_configs_from_that_template(tmp_path):
         allow_grok_install=False,
     )
     assert result["ok"] is True
-    from essay_writer.first_run import mcp_launch_command
+    from essay_writer.install.first_run import mcp_launch_command
 
     launch = mcp_launch_command()
     assert not (source / ".cursor" / "mcp.json").exists()
@@ -173,7 +173,7 @@ def test_hosted_template_is_refused(monkeypatch):
             }
         }
 
-    monkeypatch.setattr("essay_writer.first_run.mcp_template", hosted)
+    monkeypatch.setattr("essay_writer.install.first_run.mcp_template", hosted)
     with pytest.raises(RuntimeError, match="local"):
         mcp_entry()
 

@@ -33,6 +33,7 @@ from essay_writer.confirm import (
 from essay_writer.download_state import BUCKET_LABELS
 from essay_writer.downloads import run_downloads
 from essay_writer.durable import replace_text
+from essay_writer.install.setup import read_setup_secret
 from essay_writer.known_paths import guard_write_door
 from essay_writer.paths import module_code, sequence_write_error, uploads_dir, work_dir
 from essay_writer.resolvers import (
@@ -41,7 +42,6 @@ from essay_writer.resolvers import (
     unpaywall_doi_url,
     unpaywall_email,
 )
-from essay_writer.setup import read_setup_secret
 from essay_writer.sources import (
     ABSTRACT_FIELDS,
     LOOKUP,

@@ -734,7 +734,7 @@ def ship_4b(
         )
     archive = _output(essay_id) / REVIEWS_ZIP_NAME
     _write_zip(archive, members)
-    from essay_writer.first_run import copy_deliverable_to_mac
+    from essay_writer.install.first_run import copy_deliverable_to_mac
 
     mac_copy = copy_deliverable_to_mac(archive)
     messages = [item for item in presented.get("already") or [] if isinstance(item, str) and item]

@@ -18,13 +18,13 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.first_run import (
+from essay_writer.install.first_run import (
     copy_deliverable_to_mac,
     ensure_sequence_mac_folder,
     module_shared_mac_deliverables_dir,
     sequence_mac_deliverables_dir,
 )
-from essay_writer.first_run_mac import build_deliverable_handoff
+from essay_writer.install.first_run_mac import build_deliverable_handoff
 from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_run import essay_stage
 
@@ -130,7 +130,7 @@ def test_ac4_two_sequences_do_not_overwrite_fixed_deliverable_names(
 
 def test_ac5_build_covered_mac_copy_and_stage_1_confirm_path():
     """AC5. Mac copy and Stage 1 Confirm share one implementation slice."""
-    from essay_writer import first_run
+    from essay_writer.install import first_run
 
     copy_src = inspect.getsource(copy_deliverable_to_mac)
     ensure_src = inspect.getsource(ensure_sequence_mac_folder)

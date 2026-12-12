@@ -24,7 +24,7 @@ ENTRY_SOURCE = "placeholders/mcp.config.json"
 
 
 def _servers() -> dict[str, Any]:
-    from essay_writer.first_run import mcp_template
+    from essay_writer.install.first_run import mcp_template
 
     servers = mcp_template()
     if not isinstance(servers, dict):

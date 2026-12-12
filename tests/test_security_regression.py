@@ -69,7 +69,7 @@ def test_loopback_private_link_local_and_metadata_addresses_are_blocked(url: str
 def test_trusted_egress_is_honored_only_when_opted_in(monkeypatch) -> None:
     """A trusted CIDR allows its range only after the opt-in. Other private ranges stay blocked."""
     monkeypatch.delenv(safe_url.TRUSTED_EGRESS_ENV, raising=False)
-    monkeypatch.setattr("essay_writer.setup.read_setup_secret", lambda name: None)
+    monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda name: None)
     monkeypatch.setattr(
         safe_url, "_resolve_addresses", lambda host, port, clock=None: ["198.18.0.1"]
     )

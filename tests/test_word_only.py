@@ -19,8 +19,8 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.first_run import DELIVERABLE_SUFFIXES, copy_deliverable_to_mac
-from essay_writer.first_run_mac import (
+from essay_writer.install.first_run import DELIVERABLE_SUFFIXES, copy_deliverable_to_mac
+from essay_writer.install.first_run_mac import (
     build_deliverable_handoff,
     write_stage_deliverables,
 )

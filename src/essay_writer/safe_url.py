@@ -122,7 +122,7 @@ def _trusted_networks() -> tuple[ipaddress.IPv4Network, ...]:
     raw = os.environ.get(TRUSTED_EGRESS_ENV, "").strip()
     if not raw:
         try:
-            from essay_writer.setup import read_setup_secret
+            from essay_writer.install.setup import read_setup_secret
         except ImportError:
             raw = ""
         else:

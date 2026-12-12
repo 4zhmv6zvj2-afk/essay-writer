@@ -13,10 +13,10 @@ import os
 from pathlib import Path
 from typing import Any
 
-from essay_writer import host_env
 from essay_writer import paths as essay_paths
 from essay_writer.durable import replace_bytes, replace_text
-from essay_writer.host_env import RESIDUALS, internal_volume, under
+from essay_writer.install import host_env
+from essay_writer.install.host_env import RESIDUALS, internal_volume, under
 from essay_writer.known_paths import RepoSaveRefused, refuse_repo_write, repo_save_refused
 from essay_writer.paths import SETUP_DIRNAME, kb1_root, work_dir, workspace_root
 from essay_writer.prompt_loader import text
@@ -193,7 +193,7 @@ def _folder_on_friend_mac(path: Path | str) -> tuple[Path | None, str | None]:
 
 
 def _mac_handoff_store_path() -> Path | None:
-    from essay_writer.setup import secrets_path
+    from essay_writer.install.setup import secrets_path
 
     record = essay_paths.saved_setup_path()
     if record is not None:
@@ -211,7 +211,7 @@ def read_mac_handoff_dir() -> Path | None:
         if not text or text.casefold() == "open":
             return None
         return Path(text).expanduser()
-    from essay_writer.setup import read_setup_secret
+    from essay_writer.install.setup import read_setup_secret
 
     stored = read_setup_secret(MAC_HANDOFF_SECRET)
     if stored:
@@ -328,7 +328,7 @@ def remember_mac_handoff_dir(path: Path | str) -> dict[str, Any]:
                     if isinstance(key, str) and isinstance(value, str) and value.strip()
                 }
         existing[MAC_HANDOFF_SECRET] = resolved
-        from essay_writer.setup import write_secret_text
+        from essay_writer.install.setup import write_secret_text
 
         try:
             store.parent.mkdir(parents=True, exist_ok=True)
@@ -673,7 +673,7 @@ def copy_deliverable_to_mac(source: Path, *, mac_dir: Path | None = None) -> dic
         replaced = target.is_file()
         replace_bytes(target, path.read_bytes())
         if not generated:
-            from essay_writer.quarantine import copy_mac_quarantine
+            from essay_writer.install.quarantine import copy_mac_quarantine
 
             copy_mac_quarantine(path, target)
         cleared = _clear_delivered(target, generated=generated)
@@ -800,7 +800,7 @@ def _clear_delivered(path: Path, *, generated: bool) -> dict[str, Any]:
     An operator-named .docx or .zip crossing the same copy path keeps its
     marks: ``skipped`` and ``reason`` report that nothing was cleared.
     """
-    from essay_writer.quarantine import clear_mac_quarantine
+    from essay_writer.install.quarantine import clear_mac_quarantine
 
     if not generated:
         return {

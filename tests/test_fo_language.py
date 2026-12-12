@@ -10,7 +10,7 @@ import inspect
 import json
 from pathlib import Path
 
-from essay_writer.first_run import repo_bot_share
+from essay_writer.install.first_run import repo_bot_share
 from essay_writer.shells import bot_share_document, front_office
 from essay_writer.specialists.grok_bot import LANGUAGE
 

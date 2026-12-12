@@ -19,13 +19,14 @@ from pathlib import Path
 
 import pytest
 
-from essay_writer import server, update
-from essay_writer.first_run_install import install_self_check, install_uploaded_copy
+from essay_writer import server
 from essay_writer.health import essay_health, health_read
-from essay_writer.host_env import first_run_prompt
+from essay_writer.install import update
+from essay_writer.install.first_run_install import install_self_check, install_uploaded_copy
+from essay_writer.install.host_env import first_run_prompt
+from essay_writer.install.setup import SETUP_PROMPT, setup_prompt
 from essay_writer.prompt_loader import raw, render_tokens, sections, text
 from essay_writer.server import INSTRUCTIONS, house_instructions
-from essay_writer.setup import SETUP_PROMPT, setup_prompt
 
 REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "src" / "essay_writer"
@@ -193,8 +194,8 @@ def test_the_short_read_is_one_function_and_names_no_install() -> None:
 
     # The install report, the attach check, and the update check all read it.
     for module, names in (
-        ("first_run_install.py", ("install_self_check", "_health_summary")),
-        ("update.py", ("apply_update",)),
+        ("install/first_run_install.py", ("install_self_check", "_health_summary")),
+        ("install/update.py", ("apply_update",)),
     ):
         source = (PACKAGE / module).read_text(encoding="utf-8")
         assert "health_read" in source, module

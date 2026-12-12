@@ -31,8 +31,8 @@ from helpers import (
 from essay_writer import stage_launch as stage_launch_mod
 from essay_writer import textutil
 from essay_writer.debug_log import debug_log_path, log_word_step, ml_events_path
-from essay_writer.first_run import main as first_run_main
 from essay_writer.gates import essay_gates
+from essay_writer.install.first_run import main as first_run_main
 from essay_writer.late_chain import write_stage10
 from essay_writer.ml_events import handoff_outcome, handoff_refuse_reason
 from essay_writer.paths import essay_dir

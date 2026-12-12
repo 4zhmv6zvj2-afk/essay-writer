@@ -33,7 +33,7 @@ Main = _core.Main
 
 
 def _package_main(args: list[str]) -> int:
-    from essay_writer.first_run import main
+    from essay_writer.install.first_run import main
 
     return main(args)
 

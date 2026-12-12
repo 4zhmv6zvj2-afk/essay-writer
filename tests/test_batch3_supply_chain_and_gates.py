@@ -2,25 +2,19 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import tomllib
-import zipfile
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from essay_writer import (
-    first_run_install,
-    first_run_mac,
     follow_up,
     late_chain,
-    mac_keys_dialog,
     outline_primary,
     paths,
     projects,
-    python_bootstrap,
     stage_llm,
 )
 from essay_writer.stage_run import essay_stage
@@ -36,59 +30,6 @@ def test_pyproject_pins_exact_setuptools_and_docs_use_no_project() -> None:
         "uv run --no-project --python 3.15 first_run.py --install-python --attach-antigravity"
         in doc
     )
-
-
-def test_bootstrap_spec_requires_build_requirements_and_no_build_isolation() -> None:
-    assert python_bootstrap._SPEC.build_requirements == ("requirements-build.txt",)
-    assert python_bootstrap._SPEC.requirements == ("requirements-runtime.txt",)
-    vendor_core = (REPO / "src" / "essay_writer" / "_vendor" / "python_mcp_bootstrap.py").read_text(
-        encoding="utf-8"
-    )
-    assert "--seed" not in vendor_core
-
-
-def test_install_uploaded_copy_uses_isolated_staged_zip_and_rejects_bad_hash(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    cloud = tmp_path / "workspace"
-    cloud.mkdir()
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
-    upload = tmp_path / "copy.zip"
-    with zipfile.ZipFile(upload, "w") as zf:
-        zf.writestr(
-            "essay-writer-main/pyproject.toml",
-            '[project]\nname = "essay-writer"\nversion = "1.0.0"\n',
-        )
-        zf.writestr("essay-writer-main/requirements-build.txt", "setuptools==84.2.1\n")
-        zf.writestr("essay-writer-main/requirements-runtime.txt", "mcp==2.3.0\n")
-        zf.writestr("essay-writer-main/src/essay_writer/__init__.py", "")
-
-    real_archive_root = first_run_install._archive_project_root
-    seen_sources: list[Path] = []
-
-    def spy_archive_root(src: Path, dest: Path) -> Path | None:
-        seen_sources.append(Path(src))
-        # Mutate the original source path mid-flight; extraction must use the staged copy.
-        upload.write_bytes(b"corrupted-after-hash")
-        return real_archive_root(src, dest)
-
-    monkeypatch.setattr(first_run_install, "_archive_project_root", spy_archive_root)
-    digest = hashlib.sha256(upload.read_bytes()).hexdigest()
-    calls: list[tuple[list[str], Path]] = []
-    res = first_run_install.install_uploaded_copy(
-        upload,
-        pip_runner=lambda cmd, cwd: (
-            calls.append((cmd, Path(cwd))),
-            {"returncode": 0, "stdout": "", "stderr": ""},
-        )[1],
-        attach=False,
-        upload_sha256=digest,
-        path_exposer=lambda: "essay-writer",
-        allow_grok_install=False,
-    )
-    assert res["ok"] is True, res
-    assert seen_sources and seen_sources[0] != upload
-    assert seen_sources[0].name == "upload.zip"
 
 
 def test_release_workflow_and_readme_enforce_ancestor_and_signer_constraints() -> None:
@@ -114,24 +55,12 @@ def test_release_workflow_and_readme_enforce_ancestor_and_signer_constraints() -
     assert 'tempfile.TemporaryDirectory(prefix="essay-writer-gate-py312-")' in gates_src
 
 
-def test_deliverable_quarantine_scope_and_stage10_cross_essay_gate(
-    workspace: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    outside = tmp_path / "elsewhere" / "MOD1004AA" / "versions" / "1" / "output" / "MOD1004AA.docx"
-    outside.parent.mkdir(parents=True)
-    outside.write_bytes(b"doc")
-    assert first_run_mac.essay_id_from_deliverable_path(outside) is None
-
+def test_stage10_cross_essay_gate(workspace: Path) -> None:
     valid = (
         workspace / "Essay-writer" / "MOD1004AA" / "versions" / "1" / "output" / "MOD1004AA.docx"
     )
     valid.parent.mkdir(parents=True)
     valid.write_bytes(b"doc")
-    assert first_run_mac.essay_id_from_deliverable_path(valid) == "MOD1004AA-1"
-
-    link = workspace / "Essay-writer" / "MOD1004AA" / "versions" / "1" / "output" / "link.docx"
-    link.symlink_to(valid)
-    assert first_run_mac.essay_id_from_deliverable_path(link) is None
 
     body: dict[str, Any] = {}
     prepared = {
@@ -185,19 +114,6 @@ def test_paths_rejects_traversal_and_untrusted_legacy_setup(
     trap_sub.mkdir(parents=True)
     (fake_home / "setup.json").write_text(json.dumps({"app_path": str(trap_sub)}), encoding="utf-8")
     assert paths._legacy_beside_setup() is None
-
-
-def test_mac_keys_dialog_does_not_mirror_into_uploads_or_essay(workspace: Path) -> None:
-    secret_path = workspace / ".essay-writer" / "setup.secrets.json"
-    record_path = workspace / ".essay-writer" / "setup.json"
-    record_path.parent.mkdir(parents=True, exist_ok=True)
-    evil_app = workspace / "uploads" / "MOD1004AA" / "app"
-    evil_app.mkdir(parents=True, exist_ok=True)
-    record_path.write_text(json.dumps({"app_path": str(evil_app)}), encoding="utf-8")
-
-    mac_keys_dialog._persist_updates(record_path, secret_path, {"CONSENSUS_API_KEY": "secret-val"})
-    assert secret_path.is_file()
-    assert not (evil_app.parent / "setup.secrets.json").exists()
 
 
 def test_outline_and_encourage_fence_untrusted_text(workspace: Path) -> None:

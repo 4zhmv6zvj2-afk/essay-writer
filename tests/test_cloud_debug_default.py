@@ -27,7 +27,7 @@ from essay_writer.debug_log import (
     note_mid_office,
     operator_debug_default,
 )
-from essay_writer.first_run import main as first_run_main
+from essay_writer.install.first_run import main as first_run_main
 from essay_writer.ml_events import events_enabled
 from essay_writer.paths import load_saved_setup
 from essay_writer.shells import front_office_call

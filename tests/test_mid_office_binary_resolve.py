@@ -6,7 +6,7 @@ branch with a fake binary and a fake launcher. No CLI starts.
 
 from pathlib import Path
 
-from essay_writer.setup import grokbuild_binary
+from essay_writer.install.setup import grokbuild_binary
 from essay_writer.stage_launch import spawn_grok
 
 _VALID_GROK = [
@@ -42,7 +42,7 @@ class _Launcher:
 def _thin_path(monkeypatch):
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     monkeypatch.setattr(
-        "essay_writer.setup.shutil.which",
+        "essay_writer.install.setup.shutil.which",
         lambda _name: None,
     )
 
@@ -53,7 +53,7 @@ def _home_with_binary(monkeypatch, tmp_path: Path, rel: str) -> Path:
     binary.parent.mkdir(parents=True, exist_ok=True)
     binary.write_text("#!/bin/sh\n", encoding="utf-8")
     binary.chmod(0o755)
-    monkeypatch.setattr("essay_writer.setup.Path.home", lambda: home)
+    monkeypatch.setattr("essay_writer.install.setup.Path.home", lambda: home)
     return binary
 
 
@@ -78,7 +78,7 @@ def test_spawn_missing_only_when_no_candidate(monkeypatch, tmp_path):
     _thin_path(monkeypatch)
     home = tmp_path / "empty-home"
     home.mkdir()
-    monkeypatch.setattr("essay_writer.setup.Path.home", lambda: home)
+    monkeypatch.setattr("essay_writer.install.setup.Path.home", lambda: home)
     launch = _Launcher()
     missing_grok = spawn_grok(_VALID_GROK, launch=launch)
     assert missing_grok["started"] is False
@@ -88,7 +88,7 @@ def test_spawn_missing_only_when_no_candidate(monkeypatch, tmp_path):
 
 def test_spawn_runs_in_pytest_without_an_env_branch(monkeypatch):
     """The real branch runs here. No PYTEST_CURRENT_TEST short-circuit exists."""
-    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: "/bin/grok")
+    monkeypatch.setattr("essay_writer.install.setup.grokbuild_binary", lambda: "/bin/grok")
     grok_launch = _Launcher()
     grok = spawn_grok(_VALID_GROK, launch=grok_launch)
     assert grok["started"] is True
@@ -112,7 +112,7 @@ def test_spawn_refuses_remote_cloud_and_disallowed_shapes_before_binary(monkeypa
 
 
 def test_spawn_launch_oserror_is_a_missing_tool(monkeypatch):
-    monkeypatch.setattr("essay_writer.setup.grokbuild_binary", lambda: "/bin/grok")
+    monkeypatch.setattr("essay_writer.install.setup.grokbuild_binary", lambda: "/bin/grok")
 
     def no_terminal(_argv):
         raise OSError("openpty: out of pty devices")

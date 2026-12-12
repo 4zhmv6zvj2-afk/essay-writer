@@ -2,7 +2,7 @@
 
 import json
 
-from essay_writer.first_run import (
+from essay_writer.install.first_run import (
     _parse,
     attach_build_mcp,
     first_run_prompt,
@@ -11,8 +11,8 @@ from essay_writer.first_run import (
     recommended_mac_handoff_dir,
     remember_mac_handoff_dir,
 )
+from essay_writer.install.setup import SETUP_PROMPT
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.setup import SETUP_PROMPT
 
 FIRST_RUN_MAC_SPEECH = prompt_text("install/operator.md", "first_run_mac")
 

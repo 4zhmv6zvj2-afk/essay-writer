@@ -58,8 +58,8 @@ from essay_writer.essay_draft import (
     real_4a_bibliography,
 )
 from essay_writer.fingerprint import digest as payload_digest
-from essay_writer.first_run import ensure_sequence_mac_folder
 from essay_writer.follow_up import answer_encourage, attach_plan_encourage, student_facts
+from essay_writer.install.first_run import ensure_sequence_mac_folder
 from essay_writer.known_paths import guard_write_door
 from essay_writer.late_chain import (
     MISSING_FINAL_WORD,

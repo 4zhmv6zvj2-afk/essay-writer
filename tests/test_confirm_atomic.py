@@ -15,10 +15,10 @@ import json
 from helpers import open_sequence, plant_renderable_pack
 
 from essay_writer.confirm import save_draft
+from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
 from essay_writer.server import HANDLERS
-from essay_writer.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office, mount_handler
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stage_launch import stage_launch
@@ -255,7 +255,7 @@ def test_ac4_cursor_and_grok_build_share_confirm(monkeypatch):
     assert HANDLERS["essay_stage"] is essay_stage
     assert mount_handler("essay_stage").__wrapped__ is essay_stage
     assert "_commit_with_next_card" not in inspect.getsource(stage_launch)
-    monkeypatch.setattr("essay_writer.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
+    monkeypatch.setattr("essay_writer.install.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     assert stage_launch("1")["settings"]["rules"]
     assert front_office()["entry"]["command"] == "essay-writer"
 

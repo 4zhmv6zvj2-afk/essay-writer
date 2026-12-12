@@ -23,8 +23,8 @@ from essay_writer.essay_draft import (
     ship_4a,
     ship_4b,
 )
-from essay_writer.first_run import copy_deliverable_to_mac
-from essay_writer.quarantine import clear_mac_quarantine
+from essay_writer.install.first_run import copy_deliverable_to_mac
+from essay_writer.install.quarantine import clear_mac_quarantine
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.stage_llm import HOUSE_MODEL, stage_settings
 from essay_writer.stage_run import essay_stage

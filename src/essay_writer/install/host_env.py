@@ -54,11 +54,11 @@ def package_root() -> Path:
     for parent in here.parents:
         if (parent / "pyproject.toml").is_file() and (parent / "src" / "essay_writer").is_dir():
             return parent
-    return here.parents[2]
+    return here.parents[3]
 
 
 def prompt_path() -> Path:
-    packaged = Path(__file__).resolve().parent / "FIRST-RUN.txt"
+    packaged = Path(__file__).resolve().parents[1] / "FIRST-RUN.txt"
     if packaged.is_file():
         return packaged
     return package_root() / "FIRST-RUN.txt"

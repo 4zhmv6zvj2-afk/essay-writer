@@ -7,15 +7,15 @@ from pathlib import Path
 from helpers import ESSAY, open_sequence, picked
 
 from essay_writer.files import essay_originals
-from essay_writer.first_run import (
+from essay_writer.gates import essay_gates
+from essay_writer.health import essay_health
+from essay_writer.install.first_run import (
     attach_build_mcp,
     mcp_launch_command,
 )
-from essay_writer.gates import essay_gates
-from essay_writer.health import essay_health
+from essay_writer.install.setup import essay_setup
 from essay_writer.intake import essay_intake
 from essay_writer.paths import student_chat_path
-from essay_writer.setup import essay_setup
 from essay_writer.stage_llm import brief_genre
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import load_pointer
@@ -58,7 +58,7 @@ def test_mcp_command_is_absolute_when_the_bare_name_is_off_path(tmp_path, monkey
     script.chmod(0o755)
     monkeypatch.setattr(Path, "home", lambda: home)
     monkeypatch.setattr(sysconfig, "get_path", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr("essay_writer.first_run_host.shutil.which", lambda _name: None)
+    monkeypatch.setattr("essay_writer.install.first_run_host.shutil.which", lambda _name: None)
 
     command = mcp_launch_command()
     assert command == str(script.resolve())
@@ -83,7 +83,7 @@ def test_mcp_command_is_absolute_when_the_bare_name_is_off_path(tmp_path, monkey
 
 def test_bare_mcp_name_stays_when_the_script_is_already_on_path(monkeypatch):
     monkeypatch.setattr(
-        "essay_writer.first_run_host.shutil.which",
+        "essay_writer.install.first_run_host.shutil.which",
         lambda name: "/usr/bin/essay-writer" if name == "essay-writer" else None,
     )
     assert mcp_launch_command() == "essay-writer"
@@ -331,10 +331,10 @@ def test_health_shows_the_writing_stage_and_the_app_folder(workspace):
 
 
 def test_secret_card_speech_cites_the_provider_pages():
-    from essay_writer.first_run import first_run_prompt
+    from essay_writer.install.first_run import first_run_prompt
+    from essay_writer.install.setup import SETUP_PROMPT
     from essay_writer.prompt_loader import text as prompt_text
     from essay_writer.server import INSTRUCTIONS
-    from essay_writer.setup import SETUP_PROMPT
     from essay_writer.tools import DOORS
 
     ordinary_setup = prompt_text("install/operator.md", "ordinary_setup")

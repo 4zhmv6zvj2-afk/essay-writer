@@ -176,7 +176,7 @@ def documents_root(override: Path | None = None) -> Path | None:
 
 
 def final_place(essay_id: str) -> str:
-    from essay_writer.first_run import (
+    from essay_writer.install.first_run import (
         sequence_mac_deliverables_dir,
         sequence_mac_handoff_place,
     )
@@ -188,7 +188,7 @@ def final_place(essay_id: str) -> str:
 
 
 def comments_place(essay_id: str) -> str:
-    from essay_writer.first_run import (
+    from essay_writer.install.first_run import (
         sequence_mac_deliverables_dir,
         sequence_mac_handoff_place,
     )
@@ -239,7 +239,7 @@ def finished_word_copies(
     if root is None:
         return copies
     project = module_code(essay_id)
-    from essay_writer.first_run import sequence_mac_deliverables_dir
+    from essay_writer.install.first_run import sequence_mac_deliverables_dir
 
     seq_mac = sequence_mac_deliverables_dir(essay_id)
     if seq_mac is not None:

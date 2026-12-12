@@ -4,7 +4,7 @@ from pathlib import Path
 
 from essay_writer import late_chain, stage_launch, stage_run, word
 from essay_writer.essay_draft import ship_4a
-from essay_writer.first_run import package_root
+from essay_writer.install.first_run import package_root
 from essay_writer.known_paths import allow_research_path
 from essay_writer.research import essay_research_full, essay_research_summary
 from essay_writer.review import REVIEW_PROMPT, eqr_verdict, essay_review

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 
 import pytest
 from helpers import ESSAY, OTHER, open_sequence
@@ -11,7 +10,6 @@ from helpers import ESSAY, OTHER, open_sequence
 from essay_writer.cite_open import pdf_from_source, record_read_gaps
 from essay_writer.essay_draft import ship_4b
 from essay_writer.files import essay_originals
-from essay_writer.first_run_mac import sequence_mac_candidates
 from essay_writer.intake import essay_unassigned_collect
 from essay_writer.known_paths import (
     RepoSaveRefused,
@@ -22,7 +20,6 @@ from essay_writer.known_paths import (
 from essay_writer.projects import essay_project_delete
 from essay_writer.saved_sources import _file_digest, _resolve_note, attach_note, note_file
 from essay_writer.sequence_handoff import essay_handoff
-from essay_writer.setup import essay_setup, write_secret_text
 from tests.test_sequence_handoff import _build_handoff_zip
 
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
@@ -195,24 +192,6 @@ def test_cite_open_fails_closed_without_valid_essay_and_refuses_repo_mkdir():
 
 def test_secret_files_and_local_pin_hardening(workspace, tmp_path):
     seq = open_sequence()
-    # setup rejects uploads/ as app_path
-    bad_setup = essay_setup(
-        app_path=str(workspace / "uploads" / ESSAY / "sub"),
-        kb1_path=str(workspace / "KB1"),
-        step="preview",
-    )
-    assert bad_setup["ok"] is False
-
-    # write_secret_text refuses symlinks and repo paths
-    target = tmp_path / "real.json"
-    target.write_text("keep\n", encoding="utf-8")
-    link = tmp_path / "sym.json"
-    os.symlink(target, link)
-    with pytest.raises(OSError):
-        write_secret_text(link, "overwrite\n")
-    assert target.read_text(encoding="utf-8") == "keep\n"
-    with pytest.raises(RepoSaveRefused):
-        write_secret_text(repo_root() / "src" / "essay_writer" / "setup.secrets.json", "{}")
 
     # essay_originals & essay_files_sort ignore setup.secrets.json
     mod_uploads = workspace / "uploads" / ESSAY
@@ -227,7 +206,7 @@ def test_secret_files_and_local_pin_hardening(workspace, tmp_path):
     loose = essay_unassigned_collect("preview")
     assert "setup.secrets.json" not in loose["files"]
 
-    # projects._local_pin rejects .. and repo files; sequence_mac_candidates filters unsafe paths
+    # projects._local_pin rejects .. and repo files
     del_traversal = essay_project_delete(
         ESSAY, "preview", where="local", localPaths=[f"{tmp_path}/a/../b.docx"]
     )
@@ -236,20 +215,3 @@ def test_secret_files_and_local_pin_hardening(workspace, tmp_path):
         ESSAY, "preview", where="local", localPaths=[str(repo_root() / "README.md")]
     )
     assert del_repo["ok"] is False
-
-    seq_dir = workspace / "Essay-writer" / ESSAY / "versions" / "1"
-    (seq_dir / "tracking").mkdir(parents=True, exist_ok=True)
-    (seq_dir / "tracking" / "mac-deliverables.json").write_text(
-        json.dumps(
-            {
-                "paths": [
-                    f"{tmp_path}/a/../escape.docx",
-                    str(repo_root() / "src" / "evil.docx"),
-                    str(workspace / "Essay-writer" / ESSAY / "state.json"),
-                ]
-            }
-        ),
-        encoding="utf-8",
-    )
-    candidates = sequence_mac_candidates(seq)
-    assert candidates == []

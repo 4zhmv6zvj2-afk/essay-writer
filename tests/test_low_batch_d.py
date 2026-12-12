@@ -12,14 +12,13 @@ from mcp.server.mcpserver.utilities.types import Image
 
 from essay_writer import (
     debug_log,
-    first_run_mac,
     paths,
     referencing_guide,
     sequence_handoff,
     server,
-    setup,
 )
 from essay_writer.debug_log import REDACTED, redact_text
+from essay_writer.install import first_run_mac, setup
 from essay_writer.review import essay_review
 from essay_writer.specialists.grok_bot import front_office_call
 from essay_writer.student_voice import say, speak

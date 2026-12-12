@@ -20,7 +20,7 @@ from essay_writer.debug_log import (
     essay_debug_export,
     ml_events_path,
 )
-from essay_writer.first_run import main as first_run_main
+from essay_writer.install.first_run import main as first_run_main
 from essay_writer.ml_events import handoff_outcome
 from essay_writer.server import HANDLERS
 from essay_writer.server import main as server_main
@@ -270,6 +270,6 @@ def _assert_launch_fields(row: dict, stage: str, sequence: str) -> None:
 
 
 def _record_source():
-    from essay_writer import first_run
+    from essay_writer.install import first_run
 
     return first_run._record_copy_handoff

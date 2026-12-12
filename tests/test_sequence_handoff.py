@@ -9,8 +9,8 @@ import zipfile
 from pathlib import Path
 
 from essay_writer import __version__
-from essay_writer.antigravity_plugin import render_plugin_rules
 from essay_writer.confirm import NO_MATCHING_DRAFT
+from essay_writer.install.antigravity_plugin import render_plugin_rules
 from essay_writer.known_paths import repo_root
 from essay_writer.projects import essay_projects
 from essay_writer.sequence_handoff import (
@@ -245,7 +245,7 @@ def test_export_without_mac_folder_does_not_invent_documents(tmp_path, monkeypat
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     monkeypatch.setattr(
-        "essay_writer.first_run_mac.visible_canonical_mac_handoff_dir", lambda: None
+        "essay_writer.install.first_run_mac.visible_canonical_mac_handoff_dir", lambda: None
     )
     _seed_sequence(root, "MOD1004AA-1")
 
@@ -263,7 +263,7 @@ def test_cross_workspace_export_then_import_and_collision_remap(tmp_path, monkey
     ws_b.mkdir()
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     monkeypatch.setattr(
-        "essay_writer.first_run_mac.visible_canonical_mac_handoff_dir", lambda: None
+        "essay_writer.install.first_run_mac.visible_canonical_mac_handoff_dir", lambda: None
     )
 
     # Export from workspace A.

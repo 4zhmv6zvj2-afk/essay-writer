@@ -11,7 +11,7 @@ from docx import Document
 from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, write_upload
 
 from essay_writer.essay_draft import deliver_bibliography, ship_4a, write_annotation_docx
-from essay_writer.first_run_mac import write_stage_deliverables
+from essay_writer.install.first_run_mac import write_stage_deliverables
 from essay_writer.reference_line import (
     ANNOTATION_FORMAT,
     ANNOTATION_PARTS,

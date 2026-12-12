@@ -482,7 +482,7 @@ def _student_final_destination(essay_id: str, *, documents: Path | None = None) 
         return None
     project = module_code(essay_id)
     leaf = f"{project}-final.docx"
-    from essay_writer.first_run import sequence_mac_deliverables_dir
+    from essay_writer.install.first_run import sequence_mac_deliverables_dir
 
     seq_mac = sequence_mac_deliverables_dir(essay_id)
     if seq_mac is not None:
@@ -544,7 +544,7 @@ def copy_final_word(
         dest.parent.mkdir(parents=True, exist_ok=True)
         replace_bytes(dest, data)
     if student_final is not None:
-        from essay_writer.quarantine import clear_mac_quarantine
+        from essay_writer.install.quarantine import clear_mac_quarantine
 
         clear_mac_quarantine(student_final)
     dest_hashes = {dest: (file_sha256(dest) if dest.is_file() else "") for dest in destinations}
@@ -598,7 +598,7 @@ def _mounted_final_docx(essay_id: str) -> Path | None:
     """The copied final Word file when Documents is mounted for this sequence."""
     project = module_code(essay_id)
     leaf = f"{project}-final.docx"
-    from essay_writer.first_run import sequence_mac_deliverables_dir
+    from essay_writer.install.first_run import sequence_mac_deliverables_dir
 
     folder = sequence_mac_deliverables_dir(essay_id)
     if folder is not None:
@@ -1389,7 +1389,7 @@ def _deliver_stage10(
         body["ok"] = True
         body["sequence_written"] = True
         return body
-    from essay_writer.first_run import (
+    from essay_writer.install.first_run import (
         ensure_sequence_mac_folder,
         sequence_mac_deliverables_dir,
     )
@@ -1414,7 +1414,7 @@ def _deliver_stage10(
     if note.get("wrote"):
         body["findings_place"] = note.get("place") or ""
     _write_comments(essay_id, comments)
-    from essay_writer.quarantine import clear_mac_quarantine
+    from essay_writer.install.quarantine import clear_mac_quarantine
 
     clear_mac_quarantine(comments)
     if note.get("wrote"):

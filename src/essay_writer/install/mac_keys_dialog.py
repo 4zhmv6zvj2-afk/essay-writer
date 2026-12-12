@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer import paths as essay_paths
-from essay_writer import setup
 from essay_writer.durable import replace_text
+from essay_writer.install import setup
 from essay_writer.known_paths import (
     RepoSaveRefused,
     refuse_repo_write,

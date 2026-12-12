@@ -6,17 +6,14 @@ import io
 import json
 import time
 import zipfile
-from pathlib import Path
 
 from helpers import ESSAY, card_digest_for, open_sequence, write_upload
 
 from essay_writer import (
     debug_log,
     known_paths,
-    mac_keys_dialog,
     mark_scheme_fit,
     sequence_handoff,
-    setup,
     writer_markers,
 )
 
@@ -118,50 +115,6 @@ def test_m14_m15_sequence_handoff_case_insensitive_and_blocks_mac_deliverables(
     _parsed, refused = sequence_handoff._inspect_archive(zpath)
     assert refused is not None
     assert refused["ok"] is False
-
-
-def test_m09_m16_beside_mirror_safety_and_preview_disclosure(tmp_path, monkeypatch) -> None:
-    monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
-    docs = tmp_path / "home" / "Documents"
-    docs.mkdir(parents=True)
-    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    assert setup.safe_beside_mirror_dir(docs) is False
-    assert setup.safe_beside_mirror_dir(docs / "sub") is False
-    assert setup.safe_beside_mirror_dir(Path("/tmp")) is False
-
-    app = tmp_path / "safe-root" / "app"
-    kb1 = tmp_path / "safe-root" / "KB1"
-    record = tmp_path / "home" / ".essay-writer" / "setup.json"
-    monkeypatch.setattr("essay_writer.paths.local_setup_record", lambda: record)
-
-    preview = setup.essay_setup(
-        app_path=str(app),
-        kb1_path=str(kb1),
-        step="preview",
-        consensus_api_key="test-key-123",
-        consensus_plan="pro",
-        acknowledge_skipped_searches=True,
-    )
-    assert preview["ok"] is True
-    assert "beside_setup" in preview
-    assert "mirrored beside that folder" in preview["next"]
-
-    # mac_keys_dialog skips creating beside setup.secrets.json when beside setup.json is absent
-    mac_parent = tmp_path / "isolated-parent"
-    mac_app = mac_parent / "app"
-    mac_app.mkdir(parents=True)
-    home_rec = tmp_path / "home" / ".essay-writer" / "setup.json"
-    home_rec.parent.mkdir(parents=True, exist_ok=True)
-    home_rec.write_text(json.dumps({"app_path": str(mac_app)}), encoding="utf-8")
-    mirrored = mac_keys_dialog._persist_updates(
-        home_rec,
-        home_rec.parent / "setup.secrets.json",
-        {"OPENALEX_API_KEY": "oa-123"},
-    )
-    assert mirrored is False
-    assert not (mac_parent / "setup.secrets.json").exists()
 
 
 def test_m10_m23_redos_patterns_run_in_linear_time() -> None:

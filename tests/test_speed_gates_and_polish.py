@@ -16,11 +16,11 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer import first_run_mac
 from essay_writer import paths as essay_paths
-from essay_writer.antigravity_plugin import render_plugin_rules, render_plugin_skill
 from essay_writer.brief_checks import invented_simulation
 from essay_writer.gates import failed_gate_summaries
+from essay_writer.install import first_run_mac
+from essay_writer.install.antigravity_plugin import render_plugin_rules, render_plugin_skill
 from essay_writer.research import essay_research_summary
 from essay_writer.server import HANDLERS
 
@@ -153,7 +153,7 @@ def test_non_workspace_test_isolates_home_and_path_home(tmp_path: Path, monkeypa
     assert essay_paths.Path.home() == isolated_home
     assert essay_paths.local_setup_record() == isolated_home / ".essay-writer" / "setup.json"
 
-    monkeypatch.setattr("essay_writer.host_env.on_mac", lambda: True)
+    monkeypatch.setattr("essay_writer.install.host_env.on_mac", lambda: True)
     assert first_run_mac.recommended_mac_handoff_dir() == (
         isolated_home / "Documents" / first_run_mac.RECOMMENDED_MAC_HANDOFF_NAME
     )

@@ -13,18 +13,18 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from essay_writer import (
+from essay_writer.install import (
     antigravity_plugin,
     first_run_host,
     first_run_install,
     first_run_mac,
     host_env,
 )
-from essay_writer.antigravity_plugin import (
+from essay_writer.install.antigravity_plugin import (
     attach_antigravity_plugin,
     default_antigravity_plugin_dir,
 )
-from essay_writer.first_run_host import (
+from essay_writer.install.first_run_host import (
     attach_build_mcp,
     enable_build_mcp,
     expose_writer_on_path,
@@ -36,7 +36,7 @@ from essay_writer.first_run_host import (
     resolve_build_config,
     write_bot_share,
 )
-from essay_writer.first_run_install import (
+from essay_writer.install.first_run_install import (
     GROK_INSTALL_HASH_MISMATCH,
     GROK_INSTALL_NEEDS_CONSENT,
     GROK_INSTALL_NEEDS_HASH,
@@ -49,7 +49,7 @@ from essay_writer.first_run_install import (
     install_self_check,
     install_uploaded_copy,
 )
-from essay_writer.first_run_mac import (
+from essay_writer.install.first_run_mac import (
     DELIVERABLE_SUFFIXES,
     MAC_DELIVERABLES_NAME,
     MAC_FOUR_WAY_CARD,
@@ -74,7 +74,7 @@ from essay_writer.first_run_mac import (
     upgrade_reread_tip_sha,
     visible_canonical_mac_handoff_dir,
 )
-from essay_writer.host_env import HostEnv, first_run_prompt, package_root
+from essay_writer.install.host_env import HostEnv, first_run_prompt, package_root
 
 __all__ = [
     # CLI and install entry points.
@@ -251,7 +251,7 @@ def _parse(args: list[str]) -> dict[str, Any]:
 
 def _record_copy_handoff(copy_path: str | None, result: dict[str, Any]) -> None:
     """One ml-events row for --copy-to-mac. The stream stays off when debug is off."""
-    from essay_writer.first_run_mac import essay_id_from_deliverable_path
+    from essay_writer.install.first_run_mac import essay_id_from_deliverable_path
     from essay_writer.ml_events import handoff_outcome, handoff_refuse_reason, note_cli_handoff
 
     payload = result if isinstance(result, dict) else None
