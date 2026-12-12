@@ -1,7 +1,7 @@
 ## skill
 ---
 name: essay-writer
-description: Use ONLY when the user asks to write, plan, research, edit, review, set up, export, import, or continue an essay, report, or reflective diary. Never activate during coding, debugging, repository maintenance, or unrelated chats.
+description: Use ONLY when the user asks to write, plan, research, edit, review, set up, update, export, import, or continue an essay, report, or reflective diary. Never activate during coding, debugging, repository maintenance, or unrelated chats.
 ---
 
 ## rules
@@ -18,6 +18,13 @@ description: Use ONLY when the user asks to write, plan, research, edit, review,
 - Set up the student's deliverable folder `~/Documents/Essay Bot` with an `ask_question` four-way card ("Word copies go to Documents/Essay Bot — OK, another folder, later, or skip.") and run `essay-writer --remember-mac-dir ok` when confirmed.
 - Walk through the optional search helpers in plain language—using `ask_question` with `is_multi_select: true` to pick which helpers to set up: Consensus key (plus plan tier), Unpaywall email for free PDF lookup, and OpenAlex key to raise the daily search budget. Never ask the student to paste API keys or emails into chat; instead run `essay-writer --set-keys` (or `essay-writer --set-keys --key openalex|unpaywall|consensus` for a single helper) quietly behind the scenes to open the private macOS dialog, without exposing raw CLI flags to the student. If the student skips any of them, explain the impact in plain language and confirm once via `ask_question` before saving with `acknowledge_skipped_searches`.
 - Never install `grok` on the Mac.
+
+### Checking for and Installing Updates
+- When the student asks to check for or install an Essay Writer update, run `~/Library/Application Support/EssayWriter/install/.venv/bin/essay-writer --check-update` (falling back to `essay-writer --check-update` if installed elsewhere) quietly behind the scenes without exposing raw CLI flags or system paths.
+- If already up to date, reassure the student in plain language.
+- If a newer version is available, explain in plain language that a newer version is ready and that their essays, saved settings, and `~/Documents/Essay Bot` folder will not be changed, then ask for confirmation via `ask_question` with concrete choices (for example, `(Recommended) Update now` and `Not now`). Treat `Skip` as not confirmed.
+- When confirmed, run `~/Library/Application Support/EssayWriter/install/.venv/bin/essay-writer --update` quietly behind the scenes (which upgrades the local install and refreshes `~/.gemini/config/plugins/essay-writer`).
+- After updating succeeds, tell the student the new version in plain language and ask them to quit and reopen Antigravity (or toggle `[Essay Writer](customization://essay-writer)` and start a new chat) so the updated tools take effect.
 
 ### Gates and Academic Integrity
 - Respect every two-step preview-then-Confirm gate. Never skip Confirm, and never submit work on the student's behalf.

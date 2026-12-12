@@ -17,7 +17,7 @@ If this computer's proxy resolves external names to 198.18.0.0/15, set ESSAY_WRI
 
 First install from a download. In this same turn, download the copy on this computer and install it. Do not split download, install, and Custom MCP attach across turns, and do not ask the user to do those steps.
 
-Get the latest release at https://github.com/4zhmv6zvj2-afk/grokbot-essay-writer/releases/latest. Download the essay_writer-<version>.tar.gz source archive and SHA256SUMS, verify the archive against that file, and unpack it. Do not use the Source code zip for this download.
+Get the latest release at https://github.com/4zhmv6zvj2-afk/essay-writer/releases/latest. Download the essay_writer-<version>.tar.gz source archive and SHA256SUMS, verify the archive against that file, and unpack it. Do not use the Source code zip for this download.
 
 When /workspace exists, unpack to /workspace/essay-writer-install. Otherwise unpack only to a folder the user names on this computer. Do not fall back to Documents and call it this computer.
 

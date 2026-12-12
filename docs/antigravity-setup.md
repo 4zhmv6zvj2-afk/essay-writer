@@ -66,6 +66,14 @@ When guiding the student, use Antigravity's `ask_question` tool for questions, c
    Never ask the student to paste API keys or emails into chat. Instead, run `essay-writer --set-keys` (or `essay-writer --set-keys --key openalex|unpaywall|consensus` for a single helper) quietly in the background to collect credentials through a private macOS dialog and save them locally to `~/.essay-writer/setup.secrets.json` (mode `0600`), without exposing raw CLI flags to the student.
    If the student chooses to skip any of these, explain what will be turned off or limited and ask one explicit confirmation before saving with `acknowledge_skipped_searches=true`.
 
+## Updating Essay Writer (Zero-Terminal)
+
+Students do not need Terminal or GitHub to update to a newer release. Open **Antigravity App** and ask in plain language (in any language you prefer):
+
+> Check if there is a newer version of Essay Writer and update it for me. Ask before installing anything and do not ask me to open Terminal.
+
+Behind the scenes, Antigravity runs `~/Library/Application Support/EssayWriter/install/.venv/bin/essay-writer --check-update` quietly, asks for one-click confirmation via `ask_question`, and then runs `essay-writer --update`. The updater verifies `SHA256SUMS`, installs the new release into the existing `.venv`, automatically refreshes `~/.gemini/config/plugins/essay-writer` (`plugin.json`, `mcp_config.json`, and `skills/essay-writer/SKILL.md`), and leaves saved essays, settings, keys, and `~/Documents/Essay Bot` untouched. After updating, quit and reopen Antigravity (or toggle `[Essay Writer](customization://essay-writer)`) and start a new chat so the updated MCP server loads.
+
 ## Moving an Essay Between Grok Bot and Antigravity App
 
 If you started an essay in **Grok Bot** (for example on a cloud workspace) and want to continue in **Antigravity App** on your Mac, or move work back, you do not need Terminal or folder paths. Attach the handoff zip when importing and ask in plain language (in any language you prefer):

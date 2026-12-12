@@ -26,9 +26,10 @@ from typing import Any, BinaryIO
 
 from essay_writer import __version__
 from essay_writer.diagnostics.health import health_read
+from essay_writer.install.antigravity_plugin import default_antigravity_plugin_dir
 from essay_writer.research import safe_url
 
-REPO = "4zhmv6zvj2-afk/grokbot-essay-writer"
+REPO = "4zhmv6zvj2-afk/essay-writer"
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases/latest"
 RELEASES_FEED = f"https://github.com/{REPO}/releases.atom"
@@ -477,6 +478,58 @@ def _health_report() -> dict[str, Any]:
     return payload
 
 
+def _antigravity_reviewer_enabled(plugin_dir: Path) -> bool:
+    """Preserve whether the installed Antigravity plugin includes essay-reviewer."""
+    mcp_path = plugin_dir / "mcp_config.json"
+    if not mcp_path.is_file() or mcp_path.is_symlink():
+        return True
+    try:
+        payload = json.loads(mcp_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return True
+    servers = payload.get("mcpServers") if isinstance(payload, dict) else None
+    if isinstance(servers, dict) and servers:
+        return "essay-reviewer" in servers
+    return True
+
+
+def _refresh_antigravity_plugin() -> dict[str, Any] | None:
+    """Refresh an existing Antigravity plugin using the newly installed code.
+
+    Returns None when no Antigravity plugin is installed in this user's home.
+    """
+    plugin_dir = default_antigravity_plugin_dir()
+    if plugin_dir.is_symlink():
+        return {"ok": False, "reason": "Antigravity plugin directory is a symbolic link"}
+    manifest_path = plugin_dir / "plugin.json"
+    mcp_path = plugin_dir / "mcp_config.json"
+    if not (manifest_path.is_file() or mcp_path.is_file()):
+        return None
+    command = [sys.executable, "-m", "essay_writer", "--attach-antigravity"]
+    if not _antigravity_reviewer_enabled(plugin_dir):
+        command.append("--no-reviewer")
+    env = dict(os.environ)
+    env.setdefault("ESSAY_WRITER_INTERPRETER", sys.executable)
+    try:
+        completed = subprocess.run(
+            command,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env=env,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"ok": False, "reason": f"Antigravity plugin refresh did not finish: {exc}"}
+    try:
+        payload = json.loads(completed.stdout)
+    except json.JSONDecodeError:
+        return {"ok": False, "reason": "Antigravity plugin refresh did not return JSON"}
+    if not isinstance(payload, dict):
+        return {"ok": False, "reason": "Antigravity plugin refresh did not return an object"}
+    return payload
+
+
 def _verify_cosign_bundle(artifact: Path, bundle: Path) -> None:
     """Verify artifact against its Sigstore bundle using the pinned release workflow identity."""
     cosign = shutil.which("cosign")
@@ -518,6 +571,7 @@ def apply_update(
     signature_verifier: Callable[[Path, Path], None] | None = None,
     pip_runner: Callable[[list[str], Path], dict[str, Any]] | None = None,
     health_runner: Callable[[], dict[str, Any]] | None = None,
+    antigravity_refresher: Callable[[], dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     """Install the newest release over this copy. Never touches the essay tree."""
     current = __version__
@@ -570,6 +624,7 @@ def apply_update(
     verify_sig = signature_verifier or _verify_cosign_bundle
     run_pip = pip_runner or _pip
     run_health = health_runner or _health_report
+    refresh_antigravity = antigravity_refresher or _refresh_antigravity_plugin
     with tempfile.TemporaryDirectory(prefix="essay-writer-update-") as temporary:
         folder = Path(temporary)
         archive = folder / wanted
@@ -719,7 +774,25 @@ def apply_update(
             "health": health,
             "url": check["url"],
         }
-    return {
+    antigravity_plugin = refresh_antigravity()
+    if antigravity_plugin is not None and antigravity_plugin.get("ok") is not True:
+        return {
+            "ok": False,
+            "updated": False,
+            "installed": True,
+            "environment_changed": True,
+            "rolled_back": False,
+            "current": current,
+            "latest": latest,
+            "reason": (
+                "The new version installed, but refreshing the Antigravity plugin failed. "
+                "The environment was not rolled back."
+            ),
+            "health": health,
+            "antigravity_plugin": antigravity_plugin,
+            "url": check["url"],
+        }
+    result: dict[str, Any] = {
         "ok": True,
         "updated": True,
         "from": current,
@@ -730,3 +803,6 @@ def apply_update(
         "restart_required": True,
         "url": check["url"],
     }
+    if antigravity_plugin is not None:
+        result["antigravity_plugin"] = antigravity_plugin
+    return result

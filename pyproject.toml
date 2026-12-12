@@ -35,10 +35,10 @@ dev = ["pytest>=9.2.0", "pytest-cov>=6.0", "pytest-xdist==3.8.0", "execnet==2.1.
 essay-writer = "essay_writer.server:main"
 
 [project.urls]
-Homepage = "https://github.com/4zhmv6zvj2-afk/grokbot-essay-writer"
-Issues = "https://github.com/4zhmv6zvj2-afk/grokbot-essay-writer/issues"
-Releases = "https://github.com/4zhmv6zvj2-afk/grokbot-essay-writer/releases"
-Changelog = "https://github.com/4zhmv6zvj2-afk/grokbot-essay-writer/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/4zhmv6zvj2-afk/essay-writer"
+Issues = "https://github.com/4zhmv6zvj2-afk/essay-writer/issues"
+Releases = "https://github.com/4zhmv6zvj2-afk/essay-writer/releases"
+Changelog = "https://github.com/4zhmv6zvj2-afk/essay-writer/blob/main/CHANGELOG.md"
 
 [build-system]
 requires = ["setuptools==84.2.1"]

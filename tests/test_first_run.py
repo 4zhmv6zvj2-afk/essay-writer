@@ -73,7 +73,7 @@ def test_prompt_text_ships_with_the_copy():
     assert "a normal git clone of the public repo is for developers" in text.casefold()
     assert "a friend install downloads the github release" in text.casefold()
     assert "releases/latest" in text
-    cited = ("https://github.com/4zhmv6zvj2-afk/grokbot-essay-writer/releases/latest",)
+    cited = ("https://github.com/4zhmv6zvj2-afk/essay-writer/releases/latest",)
     assert "rate-limits-and-authentication.md" not in text
     assert "OpenAlex ignores mailto" in text
     leftover = text
