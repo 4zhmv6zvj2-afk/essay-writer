@@ -33,7 +33,6 @@ from essay_writer.workspace.projects import (
     essay_project_unarchive,
     essay_projects,
     essay_sequence_new,
-    save_sequence_state,
 )
 from essay_writer.workspace.state import load_state, save_state
 
@@ -149,9 +148,8 @@ def test_roll_forward_parent_allocates_last_plus_one_not_parent_plus_one(workspa
         if parent_number == 1:
             assert _confirm_new()["version_id"] == f"{MODULE}-1"
         else:
-            save_sequence_state(
-                MODULE,
-                parent_number,
+            save_state(
+                f"{MODULE}-{parent_number}",
                 {
                     "essay_id": f"{MODULE}-{parent_number}",
                     "sequence": parent_number,
@@ -327,9 +325,8 @@ def test_changed_word_draft_branches_and_updates_references(workspace):
     ]
     output = sequence_dir(MODULE, 1) / "output" / f"{MODULE}-1.docx"
     _docx(output, original, headings=["Findings"])
-    save_sequence_state(
-        MODULE,
-        1,
+    save_state(
+        f"{MODULE}-1",
         {
             "essay_id": MODULE,
             "sequence": 1,
@@ -506,7 +503,8 @@ def test_vision_and_rewrite_docx_bounds(tmp_path: Path, monkeypatch: pytest.Monk
     with pytest.raises(ValueError):
         vision.saved_photo_words(photo)
 
-    # External relationship in _rewrite_docx should not crash.
+    # External relationship in rewrite_docx_token should not crash.
+    assert not hasattr(projects, "_rewrite_docx")
     doc_path = tmp_path / "ext.docx"
     doc = Document()
     doc.add_paragraph("MOD1004AA-1 sample")
@@ -524,7 +522,7 @@ def test_vision_and_rewrite_docx_bounds(tmp_path: Path, monkeypatch: pytest.Monk
         return d
 
     monkeypatch.setattr(docx_primitives, "open_docx_safe", _patched_open)
-    projects._rewrite_docx(doc_path, "MOD1004AA-1", "MOD1004AA-2")
+    docx_primitives.rewrite_docx_token(doc_path, "MOD1004AA-1", "MOD1004AA-2")
 
 
 def test_m13_cloned_sequence_strips_eqr_validations_word_and_stage7(workspace) -> None:
@@ -546,3 +544,139 @@ def test_m13_cloned_sequence_strips_eqr_validations_word_and_stage7(workspace) -
     assert "validations" not in child_state
     assert not (sequence_dir(ESSAY, 2) / "tracking" / "stage7.json").exists()
     assert not (sequence_dir(ESSAY, 2) / "draft.json").exists()
+
+
+def test_inspect_state_reports_damage_without_raising_and_logs_telemetry(workspace) -> None:
+    from essay_writer.diagnostics.incident import incident_path
+    from essay_writer.workspace.state import inspect_state
+
+    seq = open_sequence(MODULE)
+    path = work_dir(seq) / "state.json"
+
+    for payload in (b"{not json", b"[]\n", b"null\n", b"\xff\xfe"):
+        path.write_bytes(payload)
+        inspected = inspect_state(seq)
+        assert inspected.damaged is True
+        assert path.read_bytes() == payload
+
+    path.write_text('{"custom_legacy_key": true}\n', encoding="utf-8")
+    drifted = inspect_state(seq)
+    assert drifted.damaged is False
+    assert drifted.state["custom_legacy_key"] is True
+    assert drifted.state["shelf"] == {}
+
+    codes = {
+        json.loads(line)["code"]
+        for line in incident_path().read_text(encoding="utf-8").splitlines()
+    }
+    assert {"state-damaged", "state-field-filled", "state-unknown-field"} <= codes
+
+
+def test_continue_and_health_treat_non_object_state_as_unreadable_and_log_damage(
+    workspace,
+) -> None:
+    from essay_writer.diagnostics.incident import incident_path
+
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
+    state_path = sequence_dir(MODULE, 1) / "state.json"
+    state_path.write_text("[]\n", encoding="utf-8")
+
+    row = essay_projects("continue")["rows"][0]
+    assert row["essay_id"] == f"{MODULE}-1"
+    assert row["state"] == "unreadable"
+    assert "stage" not in row
+
+    pack_row = essay_health()["packs"][0]
+    assert pack_row["essay_id"] == f"{MODULE}-1"
+    assert pack_row["state"] == "unreadable"
+    assert "stage" not in pack_row
+    assert state_path.read_text(encoding="utf-8") == "[]\n"
+
+    codes = [
+        json.loads(line)["code"]
+        for line in incident_path().read_text(encoding="utf-8").splitlines()
+    ]
+    assert "state-damaged" in codes
+
+
+def test_projects_and_intake_refuse_damaged_parent_state(workspace) -> None:
+    from essay_writer.workspace.state import DamagedState
+
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
+    output = sequence_dir(MODULE, 1) / "output" / f"{MODULE}-1.docx"
+    _docx(output, ["The port handles containers.", "Reference List"])
+    incoming = workspace / "loose" / "draft.docx"
+    _docx(incoming, ["The port handles containers and barges.", "Reference List"])
+
+    state_path = sequence_dir(MODULE, 1) / "state.json"
+    for bad in ("{not json", "[]\n"):
+        state_path.write_text(bad, encoding="utf-8")
+
+        refused_new = essay_sequence_new(MODULE, "preview", f"{MODULE}-1")
+        assert refused_new["ok"] is False
+        assert refused_new["refused"] == "state"
+        assert refused_new["wrote"] is False
+        assert refused_new["stored"] is False
+        assert state_path.read_text(encoding="utf-8") == bad
+
+        with pytest.raises(DamagedState):
+            projects.clone_sequence(MODULE, 1, 2, reason="test-damaged")
+        assert not sequence_dir(MODULE, 2).exists()
+
+        refused_intake_preview = essay_intake("draft.docx", "preview", MODULE)
+        assert refused_intake_preview["ok"] is False
+        assert refused_intake_preview["refused"] == "state"
+        assert refused_intake_preview["wrote"] is False
+        assert incoming.is_file()
+
+        refused_intake_save = essay_intake("draft.docx", "save", MODULE)
+        assert refused_intake_save["ok"] is False
+        assert refused_intake_save["refused"] == "state"
+        assert refused_intake_save["wrote"] is False
+        assert incoming.is_file()
+
+
+def test_projects_and_intake_honour_state_lock(workspace, monkeypatch) -> None:
+    from contextlib import contextmanager
+
+    from essay_writer.workspace import state as workspace_state
+
+    assert not hasattr(projects, "load_sequence_state")
+    assert not hasattr(projects, "save_sequence_state")
+
+    locked_ids: list[str] = []
+    real_lock = workspace_state.state_lock
+
+    @contextmanager
+    def tracking_lock(essay_id: str):
+        locked_ids.append(essay_id)
+        with real_lock(essay_id):
+            yield
+
+    monkeypatch.setattr(workspace_state, "state_lock", tracking_lock)
+    monkeypatch.setattr(projects, "state_lock", tracking_lock)
+    from essay_writer.workspace import intake as workspace_intake
+
+    monkeypatch.setattr(workspace_intake, "state_lock", tracking_lock)
+
+    # Fresh sequence via essay_sequence_new
+    assert _confirm_new()["version_id"] == f"{MODULE}-1"
+    assert f"{MODULE}-1" in locked_ids
+
+    # Clone via essay_sequence_new takes parent state_lock while copying
+    locked_ids.clear()
+    assert _confirm_new()["version_id"] == f"{MODULE}-2"
+    assert f"{MODULE}-1" in locked_ids
+
+    # Intake roll-forward takes child state_lock across read-modify-write
+    output = sequence_dir(MODULE, 2) / "output" / f"{MODULE}-2.docx"
+    _docx(output, ["The port handles containers.", "Reference List"])
+    incoming = workspace / "loose" / "draft.docx"
+    _docx(incoming, ["The port handles containers and barges.", "Reference List"])
+    locked_ids.clear()
+    assert essay_intake("draft.docx", "preview", MODULE)["ok"] is True
+    filed = essay_intake("draft.docx", "save", MODULE)
+    assert filed["ok"] is True
+    assert filed["essay_id"] == f"{MODULE}-3"
+    assert f"{MODULE}-2" in locked_ids
+    assert f"{MODULE}-3" in locked_ids

@@ -114,11 +114,11 @@ class _RecordingFcntl:
 
 
 def test_save_state_takes_the_lock_and_writes_one_atomic_record(workspace, monkeypatch):
-    from essay_writer.stages import stage_state
+    from essay_writer.workspace import state as workspace_state
     from essay_writer.workspace.state import load_state, save_state, state_lock
 
     recorder = _RecordingFcntl()
-    monkeypatch.setattr(stage_state, "fcntl", recorder)
+    monkeypatch.setattr(workspace_state, "fcntl", recorder)
     state = {"essay_id": "MOD1004AA", "shelf": {"kept": True}}
     save_state("MOD1004AA", state)
 

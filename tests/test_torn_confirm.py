@@ -24,9 +24,9 @@ from essay_writer.workspace.paths import sequence_dir, work_dir
 from essay_writer.workspace.projects import (
     clone_sequence,
     essay_sequence_new,
-    save_sequence_state,
     sequence_id,
 )
+from essay_writer.workspace.state import save_state
 
 LOOK = "Look A stays."
 NEWER = "Look B replaces."
@@ -393,9 +393,8 @@ def test_ac4_closed_parent_notes_are_not_finals(workspace):
     """AC4: a closed parent clone does not present stages 1–10 as final notes."""
     number = 2
     parent = sequence_id(ESSAY, number)
-    save_sequence_state(
-        ESSAY,
-        number,
+    save_state(
+        parent,
         {
             "essay_id": parent,
             "sequence": number,

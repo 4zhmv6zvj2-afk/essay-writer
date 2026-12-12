@@ -19,7 +19,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from essay_writer.research.sources import TOKEN_MIN, canonical_doi, same_source, token_overlap
+from essay_writer.research.sources import TOKEN_MIN, canonical_doi, same_source
 from essay_writer.stages.writing_basics import STAGE_ORDER
 from essay_writer.student_voice import say
 from essay_writer.workspace.confirm import refuse
@@ -33,9 +33,20 @@ from essay_writer.workspace.paths import (
     work_dir,
     workspace_root,
 )
-from essay_writer.workspace.records import read_json, write_json
+from essay_writer.workspace.roll_forward import (
+    as_source,
+    keepers,
+    read_roll_record,
+    same_paper,
+    write_roll_record,
+)
+from essay_writer.workspace.roll_forward import (
+    load_roll_record as load_record,
+)
+from essay_writer.workspace.roll_forward import (
+    save_roll_record as save_record,
+)
 
-RECORD = "roll-forward.json"
 REFERENCE = "reference"
 _CHOICES = frozenset({"keep", "drop", "replace"})
 _SLUG = re.compile(r"[^a-z0-9]+")
@@ -49,37 +60,6 @@ def _slug(value: object) -> str:
     if not isinstance(value, str):
         return ""
     return _SLUG.sub("-", value.casefold()).strip("-")
-
-
-def _record_path(folder: Path) -> Path:
-    return folder / RECORD
-
-
-def _valid_record(data: dict[str, Any]) -> bool:
-    """A new version from the edited file record carries a papers list, or inherited locks and nothing to pick."""
-    papers = data.get("papers")
-    if papers is not None and not isinstance(papers, list):
-        return False
-    return not (papers is None and not data.get("inherited_locks"))
-
-
-def _read_record(folder: Path) -> dict[str, Any] | None:
-    return read_json(_record_path(folder), validate=_valid_record)
-
-
-def load_record(essay_id: str) -> dict[str, Any] | None:
-
-    return _read_record(work_dir(essay_id))
-
-
-def _write_record(folder: Path, record: dict[str, Any]) -> None:
-
-    write_json(_record_path(folder), record, mkdir=True)
-
-
-def save_record(essay_id: str, record: dict[str, Any]) -> None:
-
-    _write_record(work_dir(essay_id), record)
 
 
 def _paper_id(row: dict[str, Any]) -> str:
@@ -189,10 +169,10 @@ def shape_cloned_child(folder: Path, essay_id: str, *, start_stage: str = "1") -
     if carried_past_bib:
         for paper in papers:
             paper["choice"] = "keep"
-    record = _read_record(folder) or {}
+    record = read_roll_record(folder) or {}
     record["essay_id"] = essay_id
     record["papers"] = papers
-    _write_record(folder, record)
+    write_roll_record(folder, record)
 
 
 def normalize_start_stage(raw: object) -> tuple[str | None, dict[str, Any] | None]:
@@ -404,7 +384,7 @@ def _compute_recommended_stage(
     if not parent_saved_set or len(available) <= 1:
         return "1"
 
-    roll = _read_record(parent_folder)
+    roll = read_roll_record(parent_folder)
     if isinstance(roll, dict):
         papers = [item for item in roll.get("papers") or [] if isinstance(item, dict)]
         if papers:
@@ -474,19 +454,6 @@ def apply_cloned_start_stage(
             replace_text(review_dir / name, text, mkdir=True)
 
 
-def _same_paper(left: dict[str, Any], right: dict[str, Any]) -> bool:
-    return token_overlap(_as_source(left), _as_source(right))
-
-
-def _as_source(row: dict[str, Any]) -> dict[str, Any]:
-    item = dict(row)
-    if not isinstance(item.get("url"), str):
-        oa = item.get("oa_url")
-        if isinstance(oa, str) and oa.strip():
-            item["url"] = oa.strip()
-    return item
-
-
 def _match_paper(papers: list[dict[str, Any]], which: object) -> dict[str, Any] | None:
     if not isinstance(which, str) or not which.strip():
         return None
@@ -498,7 +465,7 @@ def _match_paper(papers: list[dict[str, Any]], which: object) -> dict[str, Any] 
         "path": which.strip(),
     }
     for paper in papers:
-        if paper.get("id") == which.strip() or _same_paper(paper, probe):
+        if paper.get("id") == which.strip() or same_paper(paper, probe):
             return paper
     return None
 
@@ -564,7 +531,7 @@ def _norm_locator(value: object) -> str:
 
 
 def _source_matches_paper(row: dict[str, Any], paper: dict[str, Any]) -> bool:
-    probe = _as_source(paper)
+    probe = as_source(paper)
     paper_loc = _norm_locator(probe.get("path") or probe.get("locator"))
     if paper_loc and not probe.get("locator"):
         probe["locator"] = paper_loc
@@ -577,7 +544,7 @@ def _source_matches_paper(row: dict[str, Any], paper: dict[str, Any]) -> bool:
     row_loc = _norm_locator(row.get("locator") or row.get("path"))
     if paper_loc and row_loc and paper_loc == row_loc:
         return True
-    return _same_paper(row, probe)
+    return same_paper(row, probe)
 
 
 def _prune_research_state(essay_id: str, paper: dict[str, Any]) -> None:
@@ -633,7 +600,7 @@ def _unlist(essay_id: str, paper: dict[str, Any]) -> None:
     state["papers"] = [
         item
         for item in state.get("papers") or []
-        if isinstance(item, dict) and not _same_paper(item, paper)
+        if isinstance(item, dict) and not same_paper(item, paper)
     ]
     save_download_state(essay_id, state)
     prune_dropped_source(essay_id, paper)
@@ -729,17 +696,6 @@ def choose_paper(essay_id: str, choice: object) -> dict[str, Any]:
     }
 
 
-def keepers(essay_id: str) -> list[dict[str, Any]]:
-    record = load_record(essay_id)
-    if record is None:
-        return []
-    return [
-        item
-        for item in record.get("papers") or []
-        if isinstance(item, dict) and item.get("choice") == "keep"
-    ]
-
-
 _CRITICAL_MARKER = re.compile(r"(?im)^\s*critical note\b")
 
 
@@ -802,13 +758,6 @@ def four_b_action(essay_id: str) -> str | None:
     return "research"
 
 
-def without_keepers(essay_id: str, rows: list[Any] | None) -> list[Any]:
-    """Drop leftover rows that name a kept paper. Other rows stay."""
-    from essay_writer.research.download_state import without_keepers as _without_keepers
-
-    return _without_keepers(essay_id, rows)
-
-
 def omit_keepers_from_card(essay_id: str, card: dict[str, Any]) -> dict[str, Any]:
     """A kept paper is not dug again. Its recorded doi, title, and url stay."""
     kept = keepers(essay_id)
@@ -816,7 +765,7 @@ def omit_keepers_from_card(essay_id: str, card: dict[str, Any]) -> dict[str, Any
         return card
 
     def held(row: dict[str, Any]) -> bool:
-        return any(_same_paper(row, paper) for paper in kept)
+        return any(same_paper(row, paper) for paper in kept)
 
     for bucket in ("openalex", "consensus"):
         block = card.get(bucket)

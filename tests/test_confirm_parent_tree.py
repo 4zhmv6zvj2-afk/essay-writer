@@ -8,8 +8,8 @@ from essay_writer.workspace.paths import kb1_sequence_dir, sequence_dir, uploads
 from essay_writer.workspace.projects import (
     essay_project_delete,
     essay_sequence_new,
-    save_sequence_state,
 )
+from essay_writer.workspace.state import save_state
 
 
 def test_sequence_new_refuses_when_the_parent_tree_drifts(workspace):
@@ -57,9 +57,8 @@ def test_intake_locks_the_latest_docx_used_for_comparison(workspace):
         "Smith, A. (2020) Port pricing. Journal of Ports.",
     ]
     _docx(output, original, headings=["Findings"])
-    save_sequence_state(
-        MODULE,
-        1,
+    save_state(
+        f"{MODULE}-1",
         {
             "essay_id": MODULE,
             "sequence": 1,

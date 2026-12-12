@@ -55,7 +55,8 @@ from essay_writer.workspace.paths import (
     work_dir,
     write_last_saved,
 )
-from essay_writer.workspace.projects import load_sequence_state, stage_name
+from essay_writer.workspace.projects import stage_name
+from essay_writer.workspace.state import inspect_state
 
 TOOL = "essay_handoff"
 HANDOFF_FORMAT = "essay-writer-sequence-handoff"
@@ -87,7 +88,7 @@ def _sequence_stage(essay_id: str, module: str, seq_num: int) -> str:
         current = load_pointer(essay_id).get("current")
         if isinstance(current, str) and current.strip():
             return current.strip()
-    return stage_name(load_sequence_state(module, seq_num))
+    return stage_name(inspect_state(essay_id).state)
 
 
 def _is_hidden_parts(parts: tuple[str, ...]) -> bool:

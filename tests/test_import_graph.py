@@ -52,7 +52,6 @@ CYCLE_BREAKERS: frozenset[tuple[str, str]] = frozenset(
         ("workspace.durable", "workspace.known_paths"),
         ("workspace.known_paths", "workspace.confirm"),
         ("workspace.projects", "chat_rules"),
-        ("workspace.state", "stages.stage_state"),
     }
 )
 

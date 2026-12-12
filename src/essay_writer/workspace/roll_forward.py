@@ -1,0 +1,88 @@
+"""Single owner of roll-forward.json persistence and kept-paper matching."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from essay_writer.research.sources import token_overlap
+from essay_writer.workspace.paths import work_dir
+from essay_writer.workspace.records import read_json, write_json
+
+RECORD = "roll-forward.json"
+
+
+def roll_record_path(folder: Path) -> Path:
+    """Path to roll-forward.json inside a sequence or staging folder."""
+    return folder / RECORD
+
+
+def valid_roll_record(data: Mapping[str, object]) -> bool:
+    """A new version record carries a papers list, or inherited locks with nothing to pick."""
+    papers = data.get("papers")
+    if papers is not None and not isinstance(papers, list):
+        return False
+    return not (papers is None and not data.get("inherited_locks"))
+
+
+def read_roll_record(folder: Path) -> dict[str, Any] | None:
+    """Read and validate roll-forward.json inside a sequence or staging folder."""
+    return read_json(roll_record_path(folder), validate=valid_roll_record)
+
+
+def load_roll_record(essay_id: str) -> dict[str, Any] | None:
+    """Read and validate one sequence's roll-forward.json."""
+    return read_roll_record(work_dir(essay_id))
+
+
+def write_roll_record(folder: Path, record: dict[str, Any]) -> None:
+    """Write roll-forward.json atomically inside a sequence or staging folder."""
+    write_json(roll_record_path(folder), record, mkdir=True)
+
+
+def save_roll_record(essay_id: str, record: dict[str, Any]) -> None:
+    """Write one sequence's roll-forward.json atomically."""
+    write_roll_record(work_dir(essay_id), record)
+
+
+def as_source(row: Mapping[str, object]) -> dict[str, Any]:
+    """Normalize a paper or download row for source token matching."""
+    item: dict[str, Any] = dict(row)
+    if not isinstance(item.get("url"), str):
+        oa = item.get("oa_url")
+        if isinstance(oa, str) and oa.strip():
+            item["url"] = oa.strip()
+    return item
+
+
+def same_paper(left: Mapping[str, object], right: Mapping[str, object]) -> bool:
+    """True when two paper or download rows match by normalised source tokens."""
+    return token_overlap(as_source(left), as_source(right))
+
+
+def keepers(essay_id: str) -> list[dict[str, Any]]:
+    """Saved parent papers marked as keep on the sequence's roll-forward record."""
+    record = load_roll_record(essay_id)
+    if record is None:
+        return []
+    return [
+        item
+        for item in record.get("papers") or []
+        if isinstance(item, dict) and item.get("choice") == "keep"
+    ]
+
+
+def without_keepers[T](essay_id: str, rows: Sequence[T] | None) -> list[T]:
+    """Drop leftover rows that name a kept paper. Other rows stay."""
+    if not isinstance(rows, list):
+        return []
+    kept = keepers(essay_id)
+    if not kept:
+        return list(rows)
+    found: list[T] = []
+    for row in rows:
+        if isinstance(row, dict) and any(same_paper(row, paper) for paper in kept):
+            continue
+        found.append(row)
+    return found
