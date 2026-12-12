@@ -35,6 +35,7 @@ from essay_writer.research.sources import (
     canonical_doi,
     field_is_known,
     identifier_keys,
+    is_retracted_source,
     part_names,
     same_source,
     short_form,
@@ -611,9 +612,16 @@ def _present_entry(essay_id: str, entry: dict[str, Any]) -> dict[str, Any]:
                 shown.update(_part_names(_text(shown.get("source_id"))))
         gap = _fill_note_gaps(shown["note"], source_fields, _label(shown), essay_id)
         conflict = _fields_conflict(shown, source_fields, shown["note"], essay_id)
+    retracted = is_retracted_source(entry)
+    if retracted:
+        shown["retracted"] = True
+        notice = _text(entry.get("retraction_doi"))
+        if notice:
+            shown["retraction_doi"] = notice
+        gap = f"{_label(shown)} has been retracted and cannot be used."
     shown["gap"] = gap
     shown["conflict"] = conflict
-    shown["usable"] = not gap and not conflict
+    shown["usable"] = not gap and not conflict and not retracted
     return shown
 
 
@@ -744,6 +752,11 @@ def _enrich_frozen(
     enriched_official: dict[str, str] = {}
     if not isinstance(incoming, Mapping) or _text(incoming.get("conflict")):
         return kept, enriched_official
+    if is_retracted_source(incoming):
+        kept["retracted"] = True
+        notice = _text(incoming.get("retraction_doi"))
+        if notice:
+            kept["retraction_doi"] = notice
     if not _text(kept.get("source_id")):
         incoming_id = _text(incoming.get("id") or incoming.get("source_id"))
         if incoming_id:

@@ -92,7 +92,10 @@ def draft_refusals(
     """Refusals for a draft record. An empty list means the markers are usable."""
     if not _readable(record):
         return ["The draft record is not readable."]
+    from essay_writer.research.sources import is_retracted_source
+
     counts = _short_counts(sources)
+    by_short = _unique_short_sources(sources)
     refusals: list[str] = []
     for section in record["sections"]:
         heading = section["heading"]
@@ -115,6 +118,17 @@ def draft_refusals(
                             else "that source is not on the list."
                         )
                         refusals.append(_line(heading, number, shown, reason))
+                        continue
+                    matched_source = by_short.get(item.source_id)
+                    if matched_source is not None and is_retracted_source(matched_source):
+                        refusals.append(
+                            _line(
+                                heading,
+                                number,
+                                shown,
+                                "that source has been retracted and cannot be cited.",
+                            )
+                        )
                         continue
                     if not item.page:
                         continue
@@ -310,6 +324,8 @@ _FROZEN_SAVED_FIELDS = frozenset(
         "note",
         "usable",
         "withheld",
+        "retracted",
+        "retraction_doi",
     }
 )
 
@@ -610,7 +626,10 @@ def check_record_citations(
             "below_minimum": False,
         }
 
+    from essay_writer.research.sources import is_retracted_source
+
     counts = _short_counts(sources)
+    by_short = _unique_short_sources(sources)
     issues: list[dict[str, str]] = []
     distinct_ids: list[str] = []
     distinct_seen: set[str] = set()
@@ -660,6 +679,18 @@ def check_record_citations(
                                 "code": "not-in-sources",
                                 "kind": "duplicate-source" if count > 1 else "unknown-source",
                                 "reason": f"{label}, {shown}: {reason}",
+                            }
+                        )
+                        continue
+                    matched_source = by_short.get(item.source_id)
+                    if matched_source is not None and is_retracted_source(matched_source):
+                        issues.append(
+                            {
+                                "code": "retracted-source",
+                                "kind": "retracted",
+                                "reason": (
+                                    f"{label}, {shown}: that source has been retracted and cannot be cited."
+                                ),
                             }
                         )
                         continue

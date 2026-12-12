@@ -851,7 +851,7 @@ def _gate_references(cite_check: dict[str, Any]) -> dict[str, Any]:
         marker_errors = [
             issue
             for issue in cite_check["issues"]
-            if issue["kind"] in {"broken", "unknown-source", "duplicate-source"}
+            if issue["kind"] in {"broken", "unknown-source", "duplicate-source", "retracted"}
         ]
         if marker_errors:
             refs_ok = False

@@ -247,10 +247,22 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
             }
         )
     from essay_writer.research.saved_sources import list_written, saved_source_id
+    from essay_writer.research.sources import is_retracted_source
 
     written_sources = bool(essay_id) and list_written(essay_id)
     for source in sources:
         prior = allowed.get(source["locator"])
+        if is_retracted_source(source) or (prior is not None and is_retracted_source(prior)):
+            label = str(source.get("title") or source.get("doi") or source["locator"])
+            blockers.append(
+                {
+                    "code": "retracted-source",
+                    "reason": (
+                        f"{label} has been retracted and cannot be used in this essay. "
+                        "Remove it from the sources and draft."
+                    ),
+                }
+            )
         if prior is None:
             blockers.append(
                 {

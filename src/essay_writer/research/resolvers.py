@@ -9,7 +9,7 @@ import re
 import unicodedata
 import urllib.error
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from essay_writer import __version__
@@ -138,6 +138,22 @@ def _doi_in_text(doi: str, text: str) -> bool:
     return needle in text.casefold()
 
 
+def crossref_retraction_info(message: Mapping[str, Any]) -> tuple[bool, str]:
+    """Return (True, notice_doi) when Crossref updated-by marks a work retracted."""
+    updates = message.get("updated-by")
+    if not isinstance(updates, list):
+        return False, ""
+    for item in updates:
+        if not isinstance(item, Mapping):
+            continue
+        kind = str(item.get("type") or "").strip().casefold()
+        label = str(item.get("label") or "").strip().casefold()
+        if kind == "retraction" or label == "retraction":
+            notice_doi = str(item.get("DOI") or "").strip()
+            return True, notice_doi
+    return False, ""
+
+
 def _record_from_crossref_message(message: dict[str, Any]) -> LookupRecord:
     record: LookupRecord = {}
     doi = message.get("DOI")
@@ -168,6 +184,11 @@ def _record_from_crossref_message(message: dict[str, Any]) -> LookupRecord:
             record["pages"] = page.strip()
     if record.get("doi"):
         record["url"] = f"https://doi.org/{record['doi']}"
+    retracted, notice_doi = crossref_retraction_info(message)
+    if retracted:
+        record["retracted"] = "true"
+        if notice_doi:
+            record["retraction_doi"] = notice_doi
     return record
 
 
@@ -232,6 +253,57 @@ def _crossref_has_author(item: dict[str, Any], wanted: str) -> bool:
     return False
 
 
+_CROSSREF_SELECT = (
+    "DOI,title,container-title,volume,issue,page,article-number,"
+    "publisher,publisher-location,issued,author,updated-by"
+)
+_CROSSREF_BOOK_REPORT_FILTER = "type:book,type:book-chapter,type:report"
+
+
+def _match_crossref_items(
+    items: list[Any],
+    query: str,
+    wanted_year: int | None,
+    wanted_author: str,
+) -> LookupRecord | None:
+    if not items:
+        return None
+    if wanted_year is None and not wanted_author:
+        matches = [item for item in items if _exact_crossref_title(item, query)]
+        if len(matches) != 1:
+            return None
+        return _record_from_crossref_message(matches[0])
+    for item in items:
+        if not _exact_crossref_title(item, query):
+            continue
+        if wanted_year is not None and _crossref_year(item) != wanted_year:
+            continue
+        if wanted_author and not _crossref_has_author(item, wanted_author):
+            continue
+        return _record_from_crossref_message(item)
+    return None
+
+
+def crossref_doi_lookup(doi: str) -> LookupRecord | None:
+    """Direct Crossref /works/{doi} lookup for metadata and Retraction Watch updates."""
+    if resolver_mode() == "fixture":
+        return None
+    cleaned = doi.strip()
+    if not cleaned:
+        return None
+    url = f"https://api.crossref.org/works/{urllib.parse.quote(cleaned, safe='')}"
+    email = unpaywall_email()
+    if email:
+        url += "?" + urllib.parse.urlencode({"mailto": email})
+    payload = _lookup_json(url)
+    if payload is None:
+        return None
+    message = payload.get("message")
+    if not isinstance(message, dict):
+        return None
+    return _record_from_crossref_message(message)
+
+
 def crossref_lookup(
     query: str,
     *,
@@ -250,53 +322,51 @@ def crossref_lookup(
     wanted_year = _year_int(year)
     surname = _surname(author)
     wanted_author = _name_key(surname) if surname else ""
-    if fetch is None:
-        terms = [query]
-        if surname:
-            terms.insert(0, surname)
-        if wanted_year is not None:
-            terms.append(str(wanted_year))
-        params = {
-            "query.bibliographic": " ".join(terms),
-            "rows": 5,
-            "select": (
-                "DOI,title,container-title,volume,issue,page,article-number,"
-                "publisher,publisher-location,issued,author"
-            ),
-        }
-        if wanted_year is not None or wanted_author:
-            # Dataset rows are mostly "Faculty Opinions recommendation of ..."
-            # entries and crowd the real work out of the first page. The REST
-            # API documents the type filter with one type; journal articles are
-            # the Crossref case, and OpenAlex still covers books and reports.
-            params["filter"] = "type:journal-article"
-        email = unpaywall_email()
-        if email:
-            # Documented polite pool: add the contact email to the request.
-            params["mailto"] = email
-        url = "https://api.crossref.org/works?" + urllib.parse.urlencode(params)
-        payload = _lookup_json(url)
-        if payload is None:
-            return None
-    else:
+    if fetch is not None:
         payload = fetch(query)
-    message = payload.get("message")
-    items = message.get("items", []) if isinstance(message, dict) else []
-    if not items:
-        return None
-    if wanted_year is None and not wanted_author:
-        matches = [item for item in items if _exact_crossref_title(item, query)]
-        if len(matches) != 1:
-            return None
-        return _record_from_crossref_message(matches[0])
-    for item in items:
-        if not _exact_crossref_title(item, query):
+        message = payload.get("message")
+        items = message.get("items", []) if isinstance(message, dict) else []
+        return _match_crossref_items(items, query, wanted_year, wanted_author)
+
+    terms = [query]
+    if surname:
+        terms.insert(0, surname)
+    if wanted_year is not None:
+        terms.append(str(wanted_year))
+    base_params: dict[str, Any] = {
+        "query.bibliographic": " ".join(terms),
+        "rows": 5,
+        "select": _CROSSREF_SELECT,
+    }
+    email = unpaywall_email()
+    if email:
+        # Documented polite pool: add the contact email to the request.
+        base_params["mailto"] = email
+
+    if wanted_year is not None or wanted_author:
+        # Dataset rows ("Faculty Opinions recommendation of ...") crowd the
+        # real work out of the first page. Try journal articles first, then
+        # fall back to books, book chapters, and reports on a miss.
+        filters: tuple[str | None, ...] = (
+            "type:journal-article",
+            _CROSSREF_BOOK_REPORT_FILTER,
+        )
+    else:
+        filters = (None,)
+
+    for type_filter in filters:
+        params = dict(base_params)
+        if type_filter is not None:
+            params["filter"] = type_filter
+        url = "https://api.crossref.org/works?" + urllib.parse.urlencode(params)
+        fetched = _lookup_json(url)
+        if fetched is None:
             continue
-        if wanted_year is not None and _crossref_year(item) != wanted_year:
-            continue
-        if wanted_author and not _crossref_has_author(item, wanted_author):
-            continue
-        return _record_from_crossref_message(item)
+        message = fetched.get("message")
+        items = message.get("items", []) if isinstance(message, dict) else []
+        matched = _match_crossref_items(items, query, wanted_year, wanted_author)
+        if matched is not None:
+            return matched
     return None
 
 
@@ -361,6 +431,8 @@ def _record_from_openalex_work(work: dict[str, Any]) -> LookupRecord:
     oa_url = openalex_oa_url(work)
     if oa_url:
         record["url"] = oa_url
+    if work.get("is_retracted") is True:
+        record["retracted"] = "true"
     return record
 
 
@@ -476,6 +548,11 @@ def _merge_record(target: LookupRecord, incoming: LookupRecord) -> None:
         if key in RESOLVER_FILLABLE and isinstance(value, str) and value.strip():
             if key not in target:
                 target[key] = value.strip()
+    if incoming.get("retracted") == "true":
+        target["retracted"] = "true"
+    notice = incoming.get("retraction_doi")
+    if isinstance(notice, str) and notice.strip() and "retraction_doi" not in target:
+        target["retraction_doi"] = notice.strip()
 
 
 def _lookup_chain(
@@ -493,6 +570,7 @@ def _lookup_chain(
 
     fetch = fixture_crossref_fetch if mode == "fixture" else None
 
+    crossref_matched_doi = ""
     if title:
         looked_up = title.strip()
         if fetch:
@@ -504,6 +582,7 @@ def _lookup_chain(
         if record:
             calls.append({"name": "crossref", "looked_up": looked_up, "result": "matched"})
             _merge_record(merged, record)
+            crossref_matched_doi = str(record.get("doi") or "").strip().casefold()
         else:
             calls.append({"name": "crossref", "looked_up": looked_up, "result": "missed"})
         oa = openalex_lookup(looked_up, year=year, author=author)
@@ -516,6 +595,13 @@ def _lookup_chain(
     doi_key = doi_in_file or merged.get("doi")
     if doi_key:
         looked_up = doi_key.strip()
+        if mode != "fixture" and looked_up.casefold() != crossref_matched_doi:
+            cr_doi = crossref_doi_lookup(looked_up)
+            if cr_doi:
+                calls.append({"name": "crossref", "looked_up": looked_up, "result": "matched"})
+                _merge_record(merged, cr_doi)
+            else:
+                calls.append({"name": "crossref", "looked_up": looked_up, "result": "missed"})
         record = doi_org_lookup(looked_up)
         if record:
             calls.append({"name": "doi.org", "looked_up": looked_up, "result": "matched"})
@@ -589,6 +675,13 @@ def apply_lookup_fields(
         if isinstance(value, str) and value.strip():
             updated[field] = value.strip()
             provenance[field] = "lookup"
+    if record.get("retracted") == "true":
+        updated["retracted"] = True
+        provenance["retracted"] = "lookup"
+        notice = record.get("retraction_doi")
+        if isinstance(notice, str) and notice.strip():
+            updated["retraction_doi"] = notice.strip()
+            provenance["retraction_doi"] = "lookup"
     if provenance:
         updated["field_sources"] = provenance
     return updated, calls, provenance

@@ -75,6 +75,7 @@ from essay_writer.word.docx_primitives import (
     add_heading,
     document_title,
     docx_style_names,
+    drop_stale_styles_with_effects,
     flat_title,
     font,
     hanging_paragraph,
@@ -1720,6 +1721,12 @@ def _prepare_render_sources(
                 src = by_lookup.get(item.source_id)
                 if src is None:
                     raise ValueError(f"{item.source_id}: that source is not on the list.")
+                from essay_writer.research.sources import is_retracted_source
+
+                if is_retracted_source(src):
+                    raise ValueError(
+                        f"{item.source_id}: that source has been retracted and cannot be cited."
+                    )
                 canon = _clean_text(src.get("source_id"))
                 if not canon:
                     raise ValueError(f"{item.source_id}: missing source id.")
@@ -2041,6 +2048,7 @@ def render_word(
                 if piece:
                     font(para.add_run(piece), body_pt, italic=italic)
 
+    drop_stale_styles_with_effects(document)
     buffer = io.BytesIO()
     document.save(buffer)
     return buffer.getvalue()

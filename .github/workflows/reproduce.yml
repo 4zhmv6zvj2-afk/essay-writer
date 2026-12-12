@@ -69,6 +69,7 @@ jobs:
       - name: Verify the checked-out tag sits on main
         env:
           GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           if ! gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
@@ -81,7 +82,7 @@ jobs:
             echo "::error::Checked-out commit ${head_commit} is not tag ${TAG} (${tag_commit})."
             exit 1
           fi
-          default_branch="${{ github.event.repository.default_branch }}"
+          default_branch="${DEFAULT_BRANCH}"
           default_commit="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${default_branch}" --jq '.object.sha')"
           if ! git cat-file -e "${default_commit}^{commit}" 2>/dev/null; then
             git fetch --no-tags origin "${default_commit}"

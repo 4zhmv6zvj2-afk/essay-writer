@@ -52,6 +52,8 @@ include .github/workflows/reproduce.yml
 include .github/dependabot.yml
 include .github/ISSUE_TEMPLATE/bug_report.md
 include .github/workflows/scorecard.yml
+include .github/workflows/zizmor.yml
+include .github/workflows/osv-scanner.yml
 
 # Tests: the suite and everything it imports or reads.
 graft tests
