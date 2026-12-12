@@ -771,8 +771,102 @@ def _issued_count(value: object) -> int:
     return value
 
 
+_ORG_EXACT = frozenset(
+    {
+        "world bank",
+        "the world bank",
+        "world bank group",
+        "united nations",
+        "european union",
+        "european commission",
+        "european parliament",
+        "world health organization",
+        "world health organisation",
+        "international monetary fund",
+        "intergovernmental panel on climate change",
+        "world meteorological organization",
+        "world meteorological organisation",
+        "world trade organization",
+        "world trade organisation",
+        "food and agriculture organization",
+        "international energy agency",
+        "international labour organization",
+        "international labour organisation",
+        "organisation for economic co-operation and development",
+        "organization for economic cooperation and development",
+    }
+)
+_ORG_WORDS = frozenset(
+    {
+        "agency",
+        "association",
+        "authority",
+        "bureau",
+        "centre",
+        "center",
+        "commission",
+        "committee",
+        "consortium",
+        "corporation",
+        "council",
+        "department",
+        "directorate",
+        "federation",
+        "foundation",
+        "government",
+        "institute",
+        "institution",
+        "ministry",
+        "office",
+        "organisation",
+        "organization",
+        "parliament",
+        "partnership",
+        "programme",
+        "program",
+        "secretariat",
+        "society",
+        "university",
+    }
+)
+_BANK_QUALIFIERS = frozenset(
+    {
+        "african",
+        "asian",
+        "central",
+        "development",
+        "european",
+        "federal",
+        "inter-american",
+        "international",
+        "national",
+        "reserve",
+        "world",
+    }
+)
+
+
+def is_organisation_name(value: str) -> bool:
+    """True when an author string names a corporate or institutional body."""
+    cleaned = re.sub(r"\s+", " ", value).strip()
+    if not cleaned:
+        return False
+    folded = cleaned.casefold()
+    if folded in _ORG_EXACT:
+        return True
+    words = [
+        re.sub(r"^[^A-Za-z0-9]+|[^A-Za-z0-9]+$", "", token).casefold() for token in cleaned.split()
+    ]
+    words = [w for w in words if w]
+    if len(words) < 2:
+        return False
+    if any(word in _ORG_WORDS for word in words):
+        return True
+    return words[-1] == "bank" and any(word in _BANK_QUALIFIERS for word in words[:-1])
+
+
 def _parse_person(value: str) -> dict[str, str] | None:
-    """One person. A comma stores family, then given. Otherwise the last word is the family name."""
+    """One person or corporate author. A comma stores family, then given."""
     raw = value.strip()
     if not raw:
         return None
@@ -784,6 +878,8 @@ def _parse_person(value: str) -> dict[str, str] | None:
         if given.strip():
             person["given"] = given.strip()
         return person or None
+    if is_organisation_name(raw):
+        return {"organisation": raw}
     words = raw.split()
     if len(words) == 1:
         return {"family": words[0]}

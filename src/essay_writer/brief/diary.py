@@ -80,7 +80,9 @@ _PAGE_RIGHT = re.compile(
 )
 _SIZE = re.compile(r"(?i)\bsize\s+12\b")
 _HEADING_LARGER = re.compile(r"(?i)heading[^\n]{0,40}\b(?:14|16|18|larger)\b")
-_JUSTIFY = re.compile(r"(?i)fully justified|body text[^\n]{0,40}justif")
+_JUSTIFY = re.compile(
+    r"(?i)fully justified|body text[^\n]{0,40}justif|\bjustif\w*\s+(?:body\s+)?text\b"
+)
 
 NAME_KEYS = frozenset({"student_name", "student"})
 NUMBER_KEYS = frozenset({"student_number", "student_id", "student_no", "registration_number"})
@@ -352,7 +354,16 @@ def title_page_extra_values(pack: dict[str, Any]) -> dict[str, str]:
 
 def custom_cover_value(label: str, pack: dict[str, Any]) -> str | None:
     """Stored value for a brief-named cover label. Nothing is invented."""
-    return title_page_extra_values(pack).get(label.casefold())
+    key = label.casefold()
+    found = title_page_extra_values(pack).get(key)
+    if found:
+        return found
+    alias = key.replace(" ", "_")
+    if alias in {"title", "essay_title", "programme"}:
+        raw = pack.get("title" if alias == "essay_title" else alias)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    return None
 
 
 def blank_field_labels(spec: dict[str, Any], brief: str = "") -> list[str]:

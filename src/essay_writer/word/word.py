@@ -944,6 +944,7 @@ def _write_word_pair(
     planned: str,
     *,
     written: bool,
+    pack: Mapping[str, Any] | None = None,
 ) -> dict[str, object] | None:
     """Attach visuals/layout, resolve sources, and write the draft.json + .docx pair."""
     try:
@@ -955,6 +956,25 @@ def _write_word_pair(
             draft_record["tables"] = tables
         render_sources = _resolve_word_render_sources(essay_id, report, written=written)
         requirements = dict(assignment_requirements(essay_id))
+        tp_spec = requirements.get("title_page")
+        tp_labels = (
+            {str(lbl).casefold() for lbl in (tp_spec.get("labels") or ())}
+            if isinstance(tp_spec, Mapping)
+            else set()
+        )
+        tp_prog = isinstance(tp_spec, Mapping) and (
+            tp_spec.get("programme") is True or "programme" in tp_labels
+        )
+        if isinstance(pack, Mapping):
+            if tp_prog and not _clean_text(requirements.get("programme")):
+                prog = _clean_text(pack.get("programme"))
+                if prog:
+                    requirements["programme"] = prog
+            reg = _clean_text(pack.get("registration_number")) or _clean_text(
+                pack.get("student_number")
+            )
+            if reg and not _clean_text(requirements.get("registration_number")):
+                requirements["registration_number"] = reg
         merged_layout = dict(layout_for(essay_id))
         raw_req_layout = requirements.get("page_layout")
         if isinstance(raw_req_layout, Mapping):
@@ -1103,7 +1123,9 @@ def essay_pack_render_word(
     held = _reviewer_holds_word(essay_id, stage, planned, identity, draft_record=draft_record)
     if held is not None:
         return held
-    write_refusal = _write_word_pair(essay_id, draft_record, report, planned, written=written)
+    write_refusal = _write_word_pair(
+        essay_id, draft_record, report, planned, written=written, pack=pack
+    )
     if write_refusal is not None:
         return write_refusal
     return _finalize_word_save(
@@ -1255,13 +1277,19 @@ def _render_span_text(
 def _render_cover_lines(
     title: str, sections: Sequence[Mapping[str, Any]], req: Mapping[str, Any], counted: int
 ) -> list[str]:
-    """Cover lines from requirements: title, module, and counted words (never a student name)."""
+    """Cover lines from requirements: title, programme, module, and counted words (never a student name)."""
     alts = (_clean_text(req.get(k)) for k in ("title", "assignment_title", "question"))
     resolved = title or next((v for v in alts if v), "")
+    programme_raw = _clean_text(req.get("programme"))
+    programme = (
+        programme_raw
+        if not programme_raw or programme_raw.casefold().startswith("programme:")
+        else f"Programme: {programme_raw}"
+    )
     mod = _clean_text(req.get("module")) or " ".join(
         p for p in (_clean_text(req.get("module_code")), _clean_text(req.get("module_title"))) if p
     )
-    candidates = [item for item in dict.fromkeys((resolved, mod)) if item]
+    candidates = [item for item in dict.fromkeys((resolved, programme, mod)) if item]
     tp = req.get("title_page")
     if isinstance(tp, Mapping) and tp.get("registration"):
         reg = _clean_text(req.get("registration_number")) or _clean_text(req.get("student_number"))

@@ -1410,13 +1410,28 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
         record["reason"] = str(contract.get("reason") or "")
     title_page = record.get("title_page")
     if isinstance(title_page, dict):
-        from essay_writer.brief.cover_spec import scrub_title_page_labels, title_page_spec
+        from essay_writer.brief.cover_spec import (
+            module_id_from_brief,
+            scrub_title_page_labels,
+            title_page_spec,
+        )
 
         if writing_type_of(prescribed) in {None, "essay", "report", "diary"} and brief_body:
             table_span = marking_table_span(brief)
             if table_span:
                 title_page = title_page_spec(f"{brief_body}\n{table_span}")
-        record["title_page"] = scrub_title_page_labels(title_page, brief_body or brief)
+        cleaned_tp = scrub_title_page_labels(title_page, brief_body or brief)
+        record["title_page"] = cleaned_tp
+        tp_fields = set(cleaned_tp.get("fields") or ())
+        tp_labels = {str(lbl).casefold() for lbl in (cleaned_tp.get("labels") or ())}
+        if "module_code" in tp_fields:
+            found_code = module_id_from_brief(brief_body or brief) or module_code(essay_id)
+            if found_code:
+                record["module_code"] = found_code
+        if cleaned_tp.get("programme") is True or "programme" in tp_labels:
+            prog_match = re.search(r"(?im)^\s*programme\s*:\s*(.+?)\s*$", brief_body or brief)
+            if prog_match and prog_match.group(1).strip():
+                record["programme"] = prog_match.group(1).strip()
     return record
 
 

@@ -29,8 +29,10 @@ _TITLE_OTHER = re.compile(r"(?im)^(?:assignment(?:\s+title)?(?:\s+\d+)?|title)\s
 
 _MODULE_CODE = re.compile(r"(?i)\bmodule\s+code\b\s*[:\-]?\s*([A-Z]{2,6}\d{3,4}[A-Z]{2,8})\b")
 _MODULE_TITLE = re.compile(r"(?im)^\s*module\s+title\s*:\s*(.+)$")
-_TITLE_PAGE = re.compile(r"(?im)^\s*title\s+page\s*:\s*(.+)$")
-_TITLE_PAGE_SAYS = re.compile(r"(?im)^\s*title\s+page\s+(?:should|must|needs to|needs)\s+(.+)$")
+_TITLE_PAGE = re.compile(r"(?im)^\s*(?:title|cover)\s+page\s*:\s*(.+)$")
+_TITLE_PAGE_SAYS = re.compile(
+    r"(?im)(?:^\s*|[.!?]\s+)(?:title|cover)\s+page\s+(?:should|must|needs to|needs)\s+([^.\n]+)"
+)
 _MINT_STOP = frozenset({"the", "a", "an", "of", "and", "for", "module", "assignment", "individual"})
 
 _TABLE_HEADING = re.compile(
@@ -108,6 +110,8 @@ _TITLE_LABELS = (
     ("module title", "module_title"),
     ("module code", "module_code"),
     ("assignment title", "assignment_title"),
+    ("essay title", "assignment_title"),
+    ("report title", "assignment_title"),
     ("registration numbers", "registration"),
     ("registration number", "registration"),
     ("registration nos", "registration"),
@@ -636,6 +640,8 @@ def _known_phrase(phrase: str) -> bool:
         remainder = re.sub(r"\s+", " ", remainder).strip(" .:-")
         if not remainder:
             return True
+    if folded in {"title", "essay title", "report title"}:
+        return True
     if _PROGRAMME_ASK.search(folded) and not _PROGRAMME_ASK.sub(" ", folded).strip():
         return True
     return False

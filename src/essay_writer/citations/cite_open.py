@@ -1144,7 +1144,19 @@ def apply_opened_citation(source: dict[str, Any], essay_id: str | None = None) -
     if page_text:
         kind = page_value_kind(page_text)
         looked_up = _pages_marked_lookup(updated, page_text)
-        if looked_up and kind in {"range", "page"}:
+        printed_set = set(opened.printed_pages)
+        is_isolated_article_id = (
+            kind == "page"
+            and re.fullmatch(r"\d{4}", page_text) is not None
+            and {"1", "2"} <= printed_set
+            and str(int(page_text) - 1) not in printed_set
+            and str(int(page_text) + 1) not in printed_set
+        )
+        if is_isolated_article_id:
+            updated.pop("pages", None)
+            if not updated.get("article_number"):
+                updated["article_number"] = page_text
+        elif looked_up and kind in {"range", "page"}:
             # A matching look-up keeps its page, including a lone page. A
             # page range stays even when the file prints no page lines.
             updated["pages"] = page_text
