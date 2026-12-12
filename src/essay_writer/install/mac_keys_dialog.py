@@ -34,7 +34,7 @@ _PICKER_LABELS: tuple[tuple[str, str], ...] = (
 )
 
 _PICKER_SCRIPT = """\
-set chosen to choose from list {"OpenAlex API key (free)", "Unpaywall email (free PDFs)", "Consensus API key (optional)"} with title "Essay Writer — Search Keys" with prompt "Select any optional search helpers to add or update (Cancel to skip):" with multiple selections allowed
+set chosen to choose from list {"OpenAlex API key (free)", "Unpaywall email (free PDFs)", "Consensus API key (optional)"} with title "Essay Writer — Search Keys" with prompt "These optional helpers find more academic papers and free PDFs for your essay — pick any to add or update, or click Cancel to skip for now:" with multiple selections allowed
 if chosen is false then
     return "false"
 end if
@@ -43,22 +43,22 @@ return chosen as text
 """
 
 _OPENALEX_DIALOG_SCRIPT = """\
-set reply to display dialog "Enter your free OpenAlex API key (leave blank to skip):" with title "Essay Writer — OpenAlex" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip" with hidden answer
+set reply to display dialog "A free OpenAlex key gives you a higher daily search limit for academic papers, and it is completely optional (leave blank or click Skip to use OpenAlex without a key):" with title "Essay Writer — OpenAlex" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip" with hidden answer
 return text returned of reply
 """
 
 _UNPAYWALL_DIALOG_SCRIPT = """\
-set reply to display dialog "Enter your email address for Unpaywall free PDF lookup (leave blank to skip):" with title "Essay Writer — Unpaywall" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip"
+set reply to display dialog "Unpaywall uses your email address to unlock free legal PDF copies of journal articles, and it is completely optional (leave blank or click Skip):" with title "Essay Writer — Unpaywall" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip"
 return text returned of reply
 """
 
 _CONSENSUS_DIALOG_SCRIPT = """\
-set reply to display dialog "Enter your Consensus API key (leave blank to skip):" with title "Essay Writer — Consensus" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip" with hidden answer
+set reply to display dialog "A Consensus key adds an extra evidence-focused academic search alongside OpenAlex, and it is completely optional (leave blank or click Skip):" with title "Essay Writer — Consensus" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip" with hidden answer
 return text returned of reply
 """
 
 _CONSENSUS_PLAN_SCRIPT = """\
-set reply to display dialog "Which Consensus plan does this key use?" with title "Essay Writer — Consensus Plan" buttons {"Cancel", "Free", "Pro / Paid"} default button "Free" cancel button "Cancel"
+set reply to display dialog "Choose your Consensus plan so Essay Writer stays within your account's search limits (optional — click Cancel to skip saving this key):" with title "Essay Writer — Consensus Plan" buttons {"Cancel", "Free", "Pro / Paid"} default button "Free" cancel button "Cancel"
 return button returned of reply
 """
 

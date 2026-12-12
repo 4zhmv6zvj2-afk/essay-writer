@@ -465,6 +465,41 @@ def test_applescripts_are_static_standardadditions_without_jargon(isolated_home:
             assert entered not in script
 
 
+def test_dialog_prompts_explain_usefulness_and_optionality_in_plain_language(
+    isolated_home: Path,
+) -> None:
+    runner = _ScriptedRunner(
+        [
+            "OpenAlex API key (free)\nUnpaywall email (free PDFs)\nConsensus API key (optional)\n",
+            "oa-plain-123\n",
+            "plain@example.org\n",
+            "con-plain-456\n",
+            "Free\n",
+        ]
+    )
+    result = set_keys_via_mac_dialog(runner=runner, platform="darwin")
+    assert result["ok"] is True
+    assert len(runner.calls) == 5
+
+    picker, oa, uw, con, plan = (call["input"].casefold() for call in runner.calls)
+
+    # Picker order and labels stay clear and stable.
+    assert mac_keys_dialog._PICKER_LABELS == (
+        ("OpenAlex API key (free)", "openalex"),
+        ("Unpaywall email (free PDFs)", "unpaywall"),
+        ("Consensus API key (optional)", "consensus"),
+    )
+
+    # Every dialog states usefulness and optionality in plain language with zero jargon.
+    assert "optional" in picker and "papers" in picker and "skip" in picker
+    assert "optional" in oa and "daily search limit" in oa
+    assert "optional" in uw and "free" in uw and "pdf" in uw
+    assert "optional" in con and "academic search" in con
+    assert "optional" in plan and "search limits" in plan
+    for script in (picker, oa, uw, con, plan):
+        assert not JARGON_RE.search(script), script
+
+
 def test_server_main_cli_routing_exit_codes_and_usage(
     isolated_home: Path,
     monkeypatch: pytest.MonkeyPatch,
