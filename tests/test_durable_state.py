@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from helpers import ESSAY, open_sequence
 
-from essay_writer.shells import mount_handler
+from essay_writer.server import mount_handler
 from essay_writer.stages.stage_state import load_pointer
 from essay_writer.workspace.durable import replace_bytes
 from essay_writer.workspace.paths import essay_dir, work_dir

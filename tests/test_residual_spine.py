@@ -32,7 +32,7 @@ LOOK = f"This is a report. {QUESTION}"
 
 
 def _stage_look(seq: str) -> str:
-    from essay_writer.specialists.grok_bot import basics_pass_lines
+    from essay_writer.brief.basics_opening import basics_pass_lines
 
     return "\n".join(basics_pass_lines(seq)) + "\n" + LOOK
 

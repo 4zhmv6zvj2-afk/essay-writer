@@ -4,8 +4,8 @@ from pathlib import Path
 
 from helpers import ESSAY, open_sequence, picked, plant_gathered_source
 
+from essay_writer.brief.basics_opening import basics_pass_lines, cached_approved_look
 from essay_writer.server import HANDLERS
-from essay_writer.specialists.grok_bot import basics_pass_lines, cached_approved_look
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.stages.stage_run import _opening_look, essay_stage

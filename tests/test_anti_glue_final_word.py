@@ -13,7 +13,7 @@ from helpers import open_sequence, picked, plant_gathered_source, plant_stage6_p
 from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office_call
-from essay_writer.specialists.grok_bot import STAGE9_OWN_WORDS, saved_next
+from essay_writer.stages.next_step import STAGE9_OWN_WORDS, saved_next
 from essay_writer.stages.stage7 import questions_for
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import stage_settings, stage_title

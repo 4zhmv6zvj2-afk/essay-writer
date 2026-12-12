@@ -10,6 +10,7 @@ from pathlib import Path
 
 from helpers import picked
 
+from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.chat_rules import (
     FO_STAGES_ROLL_FORWARD,
     inherited_locks,
@@ -19,7 +20,6 @@ from essay_writer.diagnostics.debug_log import debug_log_path, land_sha, ml_even
 from essay_writer.install.first_run import mac_deliverables_record
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.shells import front_office, front_office_call
-from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import stage_tool_description
 from essay_writer.stages.stage_run import essay_stage

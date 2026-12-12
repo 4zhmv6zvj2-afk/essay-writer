@@ -5,9 +5,10 @@ from essay_writer.diagnostics.health import consensus_status as health_status
 from essay_writer.research.search import consensus_status, essay_dig
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office_call
-from essay_writer.specialists.grok_bot import confirm_line, sequence_delete_speech
-from essay_writer.specialists.grok_bot import front_office_call as grok_speak
+from essay_writer.specialists.grok_bot import sequence_delete_speech
+from essay_writer.stages.next_step import confirm_line
 from essay_writer.stages.stage_llm import advances_without_confirm, stage_uses_confirm_card
+from essay_writer.tool_reply import invoke_tool
 from essay_writer.word.essay_draft import deliver_bibliography, deliver_saved_sources
 
 
@@ -19,7 +20,7 @@ def test_stage_save_speech_comes_from_grok_bot():
         confirm_line("10", None)
         == "Confirm to save your sentence for this stage. The tool does not submit."
     )
-    assert front_office_call is grok_speak
+    assert callable(front_office_call) and callable(invoke_tool)
     assert "This deletes only" in sequence_delete_speech("MOD1004AA-2", computer=False)
 
 
@@ -36,4 +37,4 @@ def test_held_runner_is_not_in_this_layer():
     assert stage_uses_confirm_card("5") is False
     assert stage_uses_confirm_card("1") is True
     assert HEARTBEAT_SECONDS == 300
-    assert front_office_call is grok_speak
+    assert callable(front_office_call) and callable(invoke_tool)

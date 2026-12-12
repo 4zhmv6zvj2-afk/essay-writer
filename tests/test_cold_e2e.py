@@ -101,7 +101,7 @@ def test_ac3_stage1_gate_accepts_title_and_assignment_ask(workspace):
 
 
 def _assert_stage1_pass(module: str, brief: str, question: str) -> None:
-    from essay_writer.specialists.grok_bot import basics_pass_lines
+    from essay_writer.brief.basics_opening import basics_pass_lines
 
     folder = essay_dir(module)
     folder.mkdir(parents=True, exist_ok=True)

@@ -11,10 +11,10 @@ from essay_writer.diagnostics.build_status import reset_status, start_sentence
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office_call
-from essay_writer.specialists.grok_bot import card_next
+from essay_writer.stages.next_step import card_next
 from essay_writer.stages.stage_launch import start_stage_mid
 from essay_writer.stages.stage_run import essay_stage
-from essay_writer.student_progress import (
+from essay_writer.tool_reply import (
     may_speak_confirm,
     shape_student_reply,
     upload_reconcile_next,

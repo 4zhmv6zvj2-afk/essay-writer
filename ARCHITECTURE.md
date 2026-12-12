@@ -5,7 +5,8 @@ Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. 
 ## Layout
 
 - `src/essay_writer/` — the package.
-  - `server.py` — MCP entry point and tool registration.
+  - `server.py` — MCP entry point, seat briefing assembly (`seat_reading`), and tool registration via `tool_reply.py`.
+  - `tool_reply.py` — single MCP tool reply envelope, speech/progress shaper, curtain filter, standing heading, first-run review intro, defensive refusal `next` fallback, and mount layer (`writer` mode for all `build_server()` doors including `essay_intake` image layering, and `reviewer` mode for `essay_review` on `build_review_server()`).
   - `tools.py` — tool catalogue and descriptions.
   - `stages/` — stage pipeline orchestration, state, notes, settings, launch, and writing-basics subpackage (`follow_up.py`, `late_chain.py`, `next_step.py`, `stage7.py`, `stage_context.py`, `stage_launch.py`, `stage_llm.py`, `stage_notes.py`, `stage_run.py`, `stage_state.py`, and `writing_basics.py`):
     - `stage_run.py` — stage orchestrator holding `essay_stage` and its branch helpers (confirm path, stage body builder, draft/save replies, landing helpers, and held/refused replies). Card-only and inherited-lock paths are invoked directly; see [Stage flow](#stage-flow).
@@ -13,8 +14,8 @@ Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. 
     - `stage_llm.py` — stage settings, auto-start transitions, and prompt assembly.
     - `stage_context.py` — typed pipeline structures (`StageArgs`, `StageContext`, `ConfirmState`).
     - `stage_notes.py` — tracking-note renderer and look reader (no writes to the progress record or save log).
-    - `next_step.py` — single writer for `next` sentences on `essay_stage` replies (upload notices, stage 7 prompts, mid-run status, and Confirm stripping during file work). Replies that only repeat a sentence already chosen call `write_stage_next` directly. Other reply modules (`research/search`, `workspace/copy`, `install/setup`, `workspace/intake`, `word/review`, `workspace/projects`, `research/research`, `word/word`, `word/validate`, `stages/follow_up`, `research/free_copies`, `stages/late_chain`, `specialists/grok_bot`, `student_progress`, `student_voice`) format their own next sentences.
-  - `brief/` — assignment brief parsing, contracts, cover specs, mark schemes, reflective diary, and photo vision subpackage (`assignment_gate.py`, `assignment_handoff.py`, `brief_checks.py`, `brief_contract.py`, `brief_io.py`, `cover_spec.py`, `diary.py`, `mark_scheme_fit.py`, `outline_primary.py`, `programme.py`, and `vision.py`).
+    - `next_step.py` — single writer for `next` sentences on `essay_stage` replies (upload notices, stage 7 prompts, confirm-card/stage-next speech helpers, mid-run status, and Confirm stripping during file work). Replies that only repeat a sentence already chosen call `write_stage_next` directly. Other reply modules (`research/search`, `workspace/copy`, `install/setup`, `workspace/intake`, `word/review`, `workspace/projects`, `research/research`, `word/word`, `word/validate`, `stages/follow_up`, `research/free_copies`, `stages/late_chain`, `tool_reply`, `student_voice`) format their own next sentences.
+  - `brief/` — assignment brief parsing, contracts, cover specs, mark schemes, Basics-opening rubric summaries (`basics_opening.py`), reflective diary, and photo vision subpackage (`assignment_gate.py`, `assignment_handoff.py`, `basics_opening.py`, `brief_checks.py`, `brief_contract.py`, `brief_io.py`, `cover_spec.py`, `diary.py`, `mark_scheme_fit.py`, `outline_primary.py`, `programme.py`, and `vision.py`).
   - `citations/` — Harvard referencing, citation limits, marker parsing, reference checks, source verification, and PDF citation reading subpackage (`citation_limits.py`, `cite_open.py`, `harvard.py`, `harvard_ref_check.py`, `not_in_sources.py`, `reference_line.py`, `referencing_guide.py`, `shorter_citations.py`, `textutil.py`, and `writer_markers.py`).
   - `diagnostics/` — diagnostics, health, debug logging, incident logging, event telemetry, and pack backup subpackage (`build_status.py`, `debug_log.py`, `health.py`, `incident.py`, `ml_events.py`, `operator_event.py`, and `pack_backup.py`).
   - `install/` — setup, first-run bootstrap, host attach, Mac handoff, and update subpackage (`first_run.py`, `first_run_install.py`, `first_run_host.py`, `first_run_mac.py`, `host_env.py`, `python_bootstrap.py`, `quarantine.py`, `setup.py`, `update.py`, `antigravity_plugin.py`, and `mac_keys_dialog.py`):
@@ -44,16 +45,15 @@ Every product module under `src/essay_writer/` is named here.
 They are not product modules. `brief/`, `citations/`, `diagnostics/`, `install/`, `research/`, `specialists/`, `stages/`, `word/`, and `workspace/` are subpackages, already named in Layout.
 
 - `chat_rules.py`
-- `instructions.py`
 - `model_contract.py`
 - `prompt_content.py`
 - `prompt_loader.py`
 - `runtime_data.py`
 - `server.py`
 - `shells.py`
-- `student_progress.py`
 - `student_turns.py`
 - `student_voice.py`
+- `tool_reply.py`
 - `tools.py`
 
 ## Sources

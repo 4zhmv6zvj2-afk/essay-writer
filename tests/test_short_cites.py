@@ -21,6 +21,7 @@ from helpers import ESSAY, open_sequence, picked, plant_gathered_source, plant_s
 
 import essay_writer.stages.stage_run as stage_run
 import essay_writer.word.revise as revise
+from essay_writer.brief import basics_opening
 from essay_writer.citations import shorter_citations
 from essay_writer.citations.citation_limits import load_record
 from essay_writer.citations.shorter_citations import (
@@ -30,7 +31,6 @@ from essay_writer.citations.shorter_citations import (
     shorten,
 )
 from essay_writer.shells import front_office_call
-from essay_writer.specialists import grok_bot
 from essay_writer.stages.stage_notes import note_look
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.writing_basics import STAGE_ORDER
@@ -441,7 +441,7 @@ def test_revise_short_cites_handoff_essay_id_and_grok_bot_state_lock(
 
     # remember_approved_look acquires state_lock.
     lock_calls: list[str] = []
-    real_lock = grok_bot.state_lock
+    real_lock = basics_opening.state_lock
 
     class _TrackedLock:
         def __init__(self, eid: str) -> None:
@@ -454,8 +454,8 @@ def test_revise_short_cites_handoff_essay_id_and_grok_bot_state_lock(
         def __exit__(self, *args: Any) -> Any:
             return self._inner.__exit__(*args)
 
-    monkeypatch.setattr(grok_bot, "state_lock", _TrackedLock)
-    grok_bot.remember_approved_look(seq, "Look line")
+    monkeypatch.setattr(basics_opening, "state_lock", _TrackedLock)
+    basics_opening.remember_approved_look(seq, "Look line")
     assert lock_calls == [seq]
     assert (
         json.loads(

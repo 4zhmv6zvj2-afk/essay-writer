@@ -18,6 +18,7 @@ import pytest
 from docx import Document
 from helpers import open_sequence
 
+from essay_writer.brief import basics_opening
 from essay_writer.brief.assignment_gate import (
     FORMAT_NAMED_ONE,
     FORMAT_UNREAD,
@@ -29,9 +30,8 @@ from essay_writer.brief.assignment_gate import (
     percentage_weights_only,
     read_assignment,
 )
+from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.citations.textutil import word_band_from_brief_text
-from essay_writer.specialists import grok_bot
-from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.specialists.writer import document_word_band
 from essay_writer.stages.stage_llm import brief_genre, stage_title
 from essay_writer.stages.stage_run import essay_stage
@@ -574,11 +574,11 @@ def test_essay_cues_d1_a_failed_update_does_not_guess_into_a_file(case_id, works
     def unavailable(_essay_id: str):
         raise OSError("the spoken lines are unavailable")
 
-    showing = grok_bot.read_basics_opening
-    monkeypatch.setattr(grok_bot, "read_basics_opening", unavailable)
+    showing = basics_opening.read_basics_opening
+    monkeypatch.setattr(basics_opening, "read_basics_opening", unavailable)
     with pytest.raises(OSError, match="spoken lines are unavailable"):
         essay_stage(seq, "1", "preview", "The corridor is the case here.")
-    monkeypatch.setattr(grok_bot, "read_basics_opening", showing)
+    monkeypatch.setattr(basics_opening, "read_basics_opening", showing)
 
     assert brief.read_bytes() == before
     assert "Genre:" not in brief.read_text(encoding="utf-8")

@@ -30,7 +30,7 @@ from essay_writer.stages.stage7 import _QUESTIONS
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer
 from essay_writer.stages.writing_basics import STAGE_ORDER
-from essay_writer.student_progress import mid_run_wait_next, shape_student_reply
+from essay_writer.tool_reply import mid_run_wait_next, shape_student_reply
 
 ALL_FINE = "If the draft is fine as it is, say all fine."
 WAIT_LINE = "Wait while this step finishes in this chat."

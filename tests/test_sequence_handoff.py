@@ -14,10 +14,10 @@ import pytest
 from helpers import ESSAY, OTHER, open_sequence, plant_saved_draft, write_upload
 
 from essay_writer import __version__
+from essay_writer.brief.basics_opening import standard_opening
 from essay_writer.install.antigravity_plugin import render_plugin_rules
 from essay_writer.server import HANDLERS, REVIEW_HANDLERS, build_review_server, build_server
 from essay_writer.shells import front_office_call
-from essay_writer.specialists.grok_bot import standard_opening
 from essay_writer.word.review import CLAIM_CHECKS, NORTH_STAR, eqr_verdict
 from essay_writer.workspace import fingerprint, sequence_handoff
 from essay_writer.workspace.confirm import NO_MATCHING_DRAFT
