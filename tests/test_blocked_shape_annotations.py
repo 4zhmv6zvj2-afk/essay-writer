@@ -10,13 +10,12 @@ import inspect
 from docx import Document
 from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, write_upload
 
-from essay_writer.citations.reference_line import (
+from essay_writer.citations.annotation_prose import (
     ANNOTATION_FORMAT,
     ANNOTATION_PARTS,
     ANNOTATION_SENTENCES,
-    reference_line,
-    reference_parts,
 )
+from essay_writer.citations.harvard import format_reference
 from essay_writer.install.first_run_mac import write_stage_deliverables
 from essay_writer.research.research import essay_research_summary
 from essay_writer.server import HANDLERS
@@ -29,6 +28,15 @@ from essay_writer.student_voice import (
     prose_for_surface,
 )
 from essay_writer.word.essay_draft import deliver_bibliography, ship_4a, write_annotation_docx
+
+
+def reference_line(source: dict) -> str:
+    return format_reference(source).text
+
+
+def reference_parts(source: dict) -> list[tuple[str, bool]]:
+    return list(format_reference(source).runs)
+
 
 JOURNAL_TEXT = (
     "Smith, J. (2020) Chokepoints and crude. Maritime Policy 12(3) pp. 4-9. doi:10.1000/strait\n"

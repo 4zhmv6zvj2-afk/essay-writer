@@ -20,7 +20,7 @@ import pytest
 from docx import Document
 from helpers import docx_citation_fields, recorded_marker_draft
 
-from essay_writer.citations.harvard import _author_key
+from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.citations.textutil import count_words
 from essay_writer.citations.writer_markers import marker_ids
 from essay_writer.research.min_sources import cap_for_words
@@ -308,12 +308,21 @@ def _same_year_pair(brief: str) -> tuple[dict[str, object], dict[str, object]]:
     return receiver, donor
 
 
+def _share_lettering_author(left: dict[str, object], right: dict[str, object]) -> bool:
+    pair = [
+        {**left, "source_id": "left", "year": "2020", "title": "Alpha"},
+        {**right, "source_id": "right", "year": "2020", "title": "Beta"},
+    ]
+    years = [entry.year_display for entry in HarvardCatalog.from_sources(pair).reference_entries()]
+    return years == ["2020a", "2020b"]
+
+
 def test_changed_entry_shares_the_donor_lettering_authors() -> None:
     """A structured citation list plants the donor's stored authors on the changed entry."""
     receiver, donor = _same_year_pair("synth-mark-brief-v1")
     assert isinstance(donor.get("authors"), list) and donor["authors"]
     assert receiver["authors"] == donor["authors"]
-    assert _author_key(receiver) == _author_key(donor)
+    assert _share_lettering_author(receiver, donor)
     assert receiver.get("year") == donor.get("year")
 
 
@@ -322,8 +331,8 @@ def test_markdown_list_entries_keep_their_display_author_key() -> None:
     note = _note("okavango-brief-v1", "same-year-change.txt")
     receiver, donor = _same_year_pair("okavango-brief-v1")
     assert "authors" not in receiver and "authors" not in donor
-    assert _author_key(receiver) == _author_key({"author": note["new"]})
-    assert _author_key(receiver) == _author_key(donor)
+    assert _share_lettering_author(receiver, {"author": note["new"]})
+    assert _share_lettering_author(receiver, donor)
 
 
 def test_an_empty_author_list_is_left_alone() -> None:

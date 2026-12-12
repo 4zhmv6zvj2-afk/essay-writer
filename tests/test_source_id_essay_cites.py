@@ -28,7 +28,8 @@ from test_word_references_4a import (
     _plant_stage10_pack,
 )
 
-from essay_writer.citations.harvard_ref_check import compliance_misses
+from essay_writer.citations.cite_open import apply_opened_citation
+from essay_writer.citations.harvard import HarvardCatalog, format_reference
 from essay_writer.citations.not_in_sources import gather_sources
 from essay_writer.research.papers_to_download import (
     cited_source_ids,
@@ -51,8 +52,18 @@ from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_notes import render_tracking
 from essay_writer.stages.stage_state import load_pointer, note_path
 from essay_writer.word.essay_draft import ship_4b
-from essay_writer.word.word_references import token_is_covered
 from essay_writer.workspace.paths import essay_dir, module_code, work_dir
+
+
+def compliance_misses(
+    path: Path,
+    sources: list[dict],
+    *,
+    essay_id: str | None = None,
+) -> list[dict[str, str]]:
+    prepared = [apply_opened_citation(dict(src), essay_id) for src in sources]
+    return HarvardCatalog.from_sources(prepared).verify(path).miss_dicts()
+
 
 REPO = Path(__file__).resolve().parents[1]
 NOTE = "The opened file states the limit, and the year is the one stored on the list."
@@ -271,7 +282,6 @@ def test_a_shared_short_form_stays_two_works(tmp_path):
     inner = shared[1:-1]
     assert match_token(seq, inner) is None
     assert len(reference_entries_for_token(seq, inner)) == 2
-    from essay_writer.citations.reference_line import reference_parts
     from essay_writer.research.saved_sources import full_reference
 
     lines = [full_reference(first), full_reference(second)]
@@ -281,13 +291,22 @@ def test_a_shared_short_form_stays_two_works(tmp_path):
     document.add_paragraph("References")
     for source in (first, second):
         paragraph = document.add_paragraph()
-        for piece, italic in reference_parts(source, apply_opened=True):
+        for piece, italic in format_reference(apply_opened_citation(source)).runs:
             run = paragraph.add_run(piece)
             run.italic = italic
     document.save(str(path))
     misses = compliance_misses(path, [first, second], essay_id=seq)
     assert misses == []
-    assert token_is_covered(inner, lines, seq) is True
+    entries = load_citation_list(seq)["entries"]
+    stored_refs = {
+        str(e["short_id"]): str(e.get("reference") or "") for e in entries if e.get("short_id")
+    }
+    assert (
+        HarvardCatalog.from_sources(entries).uncovered_markers(
+            lines, ["The closure is discussed [@S1; @S2]."], stored_references=stored_refs
+        )
+        == []
+    )
     write_proof(
         "shared-short-form-close.txt",
         "\n".join(
@@ -537,7 +556,9 @@ def test_a_matched_line_can_still_fail_the_harvard_close(tmp_path):
     codes = [item["code"] for item in misses]
     assert "journal-italic" in codes
     assert "url" in codes
-    checker = inspect.getsource(compliance_misses)
+    import essay_writer.citations.harvard._verify as harvard_verify
+
+    checker = inspect.getsource(harvard_verify)
     assert "Figshare" not in checker
     write_proof(
         "harvard-leftover.txt",

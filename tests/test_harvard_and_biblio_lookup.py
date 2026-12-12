@@ -16,7 +16,7 @@ from helpers import (
 )
 
 from essay_writer.brief.brief_contract import remember_registration
-from essay_writer.citations.harvard_ref_check import compliance_misses
+from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.citations.not_in_sources import gather_source
 from essay_writer.research.saved_sources import abstract_lookup_fields, same_lookup_value
 from essay_writer.research.search import essay_dig, openalex_search
@@ -24,6 +24,11 @@ from essay_writer.stages.late_chain import write_stage10
 from essay_writer.word.word import word_manifest, write_docx
 from essay_writer.workspace.paths import essay_dir, module_code, work_dir
 from essay_writer.workspace.state import load_state, save_state
+
+
+def compliance_misses(path, sources):
+    return HarvardCatalog.from_sources(sources).verify(path).miss_dicts()
+
 
 MODULE = "RPT5001AA"
 NUMBER = "445566"

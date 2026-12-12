@@ -7,16 +7,17 @@ from pathlib import Path
 
 from helpers import open_sequence
 
+import essay_writer.citations.harvard as harvard
 import essay_writer.citations.textutil as textutil
 import essay_writer.research.papers_to_download as essay_cites
 import essay_writer.research.saved_sources as citation_list
 import essay_writer.stages.late_chain as late_chain
-import essay_writer.word.word_references as word_references
+from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.research.papers_to_download import cited_source_ids
 from essay_writer.research.saved_sources import load_citation_list, stored_reference_lines
 from essay_writer.stages.late_chain import _draft_reference_lines
 from essay_writer.word.essay_draft import ship_4b
-from essay_writer.word.word_references import cite_reference_gaps, stage10_reference_block
+from essay_writer.word.reference_gates import stage10_reference_block
 
 NOTE = "The opened file states the limit, and the year is the one stored on the list."
 
@@ -72,7 +73,7 @@ def test_reference_line_matchers_do_not_call_prose_citation_reader():
     targets = (
         (citation_list, "stored_reference_lines"),
         (late_chain, "_draft_reference_lines"),
-        (word_references, "cite_reference_gaps"),
+        (harvard, "uncovered_markers"),
         (essay_cites, "cited_source_ids"),
     )
     for mod, func_name in targets:
@@ -112,8 +113,10 @@ def test_prose_only_selects_no_line_gap_or_source_id(workspace):
         is None
     )
     assert _draft_reference_lines(seq, prose) == []
-    assert cite_reference_gaps([], [{"heading": "Body", "body": prose}], seq) == []
-    assert cite_reference_gaps([patel_ref], [{"heading": "Body", "body": prose}]) == []
+    catalog = HarvardCatalog.from_sources(list(by_short.values()))
+    stored_refs = {sid: str(entry.get("reference") or "") for sid, entry in by_short.items()}
+    assert catalog.uncovered_markers([], [prose], stored_references=stored_refs) == []
+    assert catalog.uncovered_markers([patel_ref], [prose]) == []
     assert (
         cited_source_ids(
             prose,
@@ -166,32 +169,34 @@ def test_cite_reference_gaps_and_stage10_block_follow_markers(workspace):
     by_short = _ship_rows(seq, [_smith_source()])
     s1_ref = str(by_short["S1"]["reference"])
 
+    catalog = HarvardCatalog.from_sources(list(by_short.values()))
+    stored_refs = {sid: str(entry.get("reference") or "") for sid, entry in by_short.items()}
     assert (
-        cite_reference_gaps(
-            [s1_ref], [{"heading": "Body", "body": "The corridor held [@S1]."}], seq
+        catalog.uncovered_markers(
+            [s1_ref], ["The corridor held [@S1]."], stored_references=stored_refs
         )
         == []
     )
 
-    wrong_line_gaps = cite_reference_gaps(
+    wrong_line_gaps = catalog.uncovered_markers(
         ["Jones, A. (2019) 'Other', Practice, 1, pp. 1-2."],
-        [{"heading": "Body", "body": "The corridor held [@S1]."}],
-        seq,
+        ["The corridor held [@S1]."],
+        stored_references=stored_refs,
     )
     assert wrong_line_gaps
     assert any("S1" in gap for gap in wrong_line_gaps)
 
-    s9_gaps_with_seq = cite_reference_gaps(
+    s9_gaps_with_seq = catalog.uncovered_markers(
         [s1_ref],
-        [{"heading": "Body", "body": "The corridor held [@S9]."}],
-        seq,
+        ["The corridor held [@S9]."],
+        stored_references=stored_refs,
     )
     assert s9_gaps_with_seq
     assert any("S9" in gap for gap in s9_gaps_with_seq)
 
-    s9_gaps_no_seq = cite_reference_gaps(
+    s9_gaps_no_seq = HarvardCatalog.from_sources(()).uncovered_markers(
         [s1_ref],
-        [{"heading": "Body", "body": "The corridor held [@S9]."}],
+        ["The corridor held [@S9]."],
     )
     assert s9_gaps_no_seq
     assert any("S9" in gap for gap in s9_gaps_no_seq)

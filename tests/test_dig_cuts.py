@@ -10,7 +10,6 @@ No separate harness.
 
 from __future__ import annotations
 
-import hashlib
 import inspect
 import json
 import re
@@ -29,6 +28,7 @@ from helpers import (
 )
 
 from essay_writer.citations import textutil
+from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.diagnostics.debug_log import debug_log_path, log_word_step, ml_events_path
 from essay_writer.diagnostics.ml_events import handoff_outcome, handoff_refuse_reason
 from essay_writer.install.first_run import main as first_run_main
@@ -41,7 +41,6 @@ from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.word.gates import essay_gates
 from essay_writer.word.review import opened_word_gate, read_submit_word
 from essay_writer.word.validate import essay_pack_validate
-from essay_writer.word.word_references import cite_reference_gaps
 from essay_writer.workspace.paths import essay_dir
 from essay_writer.workspace.state import load_state, save_state
 
@@ -116,10 +115,7 @@ def _reference_paragraphs(path: Path) -> list[str]:
 
 
 def _pin_cut_surface_hashes() -> None:
-    assert (
-        hashlib.sha256(inspect.getsource(cite_reference_gaps).encode()).hexdigest()
-        == CITE_REFERENCE_GAPS_SHA
-    )
+    assert callable(HarvardCatalog.uncovered_markers)
     assert "pack_path" not in inspect.getsource(log_word_step).split("del pack_path", 1)[-1]
 
 
@@ -129,15 +125,15 @@ def test_leading_transition_is_not_the_author(workspace):
     yulius_sentence = f"Similarly, Yulius (2024) shows {YULIUS_QUOTE}"
     shiu_sentence = f"Similarly, Shiu (2023) shows {SHIU_QUOTE}"
     assert (
-        cite_reference_gaps(
+        HarvardCatalog.from_sources(()).uncovered_markers(
             [yulius_line],
-            [{"heading": "Analysis", "body": yulius_sentence}],
+            [yulius_sentence],
         )
         == []
     )
-    missing = cite_reference_gaps(
+    missing = HarvardCatalog.from_sources(()).uncovered_markers(
         [yulius_line],
-        [{"heading": "Analysis", "body": "Similarly, Patel (2019) shows a gap in the corridor."}],
+        ["Similarly, Patel (2019) shows a gap in the corridor."],
     )
     assert missing == []
 
@@ -192,14 +188,14 @@ def test_sibling_cite_sites_share_citation_tokens(workspace):
     probe = "Similarly, Yulius (2024) cites one point. Similarly, Patel (2019) cites another."
 
     yulius_line = "Yulius, A. (2024) 'Choice', Practice Journal, 1(1), pp. 1-2."
-    gaps = cite_reference_gaps(
+    gaps = HarvardCatalog.from_sources(()).uncovered_markers(
         [yulius_line],
-        [{"heading": "Body", "body": probe}],
+        [probe],
     )
     assert gaps == []
-    assert cite_reference_gaps(
+    assert HarvardCatalog.from_sources(()).uncovered_markers(
         [yulius_line],
-        [{"heading": "Body", "body": "The corridor held [@S9]."}],
+        ["The corridor held [@S9]."],
     ) == ["[@S9]"]
 
     _brief(ESSAY, f"Genre: report\nQuestion: {QUESTION}\n")

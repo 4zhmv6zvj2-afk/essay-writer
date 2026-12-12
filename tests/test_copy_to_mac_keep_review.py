@@ -11,7 +11,7 @@ import pytest
 from docx import Document
 from helpers import mac_handoff_sequence_dir, open_sequence, plant_gathered_source
 
-from essay_writer.citations.reference_line import reference_line
+from essay_writer.citations.harvard import format_reference
 from essay_writer.install import first_run_mac
 from essay_writer.install.first_run import main as first_run_main
 from essay_writer.server import HANDLERS
@@ -19,6 +19,11 @@ from essay_writer.server import main as server_main
 from essay_writer.shells import front_office
 from essay_writer.stages import stage_launch
 from essay_writer.word.essay_draft import bibliography_sources, deliver_critical_reviews, ship_4b
+
+
+def reference_line(source: dict) -> str:
+    return format_reference(source).text
+
 
 LONG = (
     "The corridor limit is argued across several pages, not as a citation line alone.\n"

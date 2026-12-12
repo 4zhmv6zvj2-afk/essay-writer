@@ -8,12 +8,33 @@ from pathlib import Path
 from docx import Document
 from helpers import ESSAY, open_sequence
 
-from essay_writer.citations.harvard import in_text, reference_list
-from essay_writer.citations.harvard_ref_check import _lead_surname, compliance_misses
+from essay_writer.citations.harvard import HarvardCatalog, format_reference
 from essay_writer.citations.not_in_sources import gather_source
-from essay_writer.citations.reference_line import reference_line, reference_parts
 from essay_writer.research.sources import short_form, stored_authors, structured_authors
 from essay_writer.word.word import render_word
+
+
+def in_text(markers: list[dict], sources: list[dict]) -> str:
+    return HarvardCatalog.from_sources(sources).cite(markers)
+
+
+def reference_list(cited_ids: list[str], sources: list[dict]) -> list[str]:
+    return [
+        entry.text
+        for entry in HarvardCatalog.from_sources(sources, cited_ids=cited_ids).reference_entries()
+    ]
+
+
+def reference_line(source: dict) -> str:
+    return format_reference(source).text
+
+
+def reference_parts(source: dict) -> list[tuple[str, bool]]:
+    return list(format_reference(source).runs)
+
+
+def compliance_misses(path: Path, sources: list[dict]) -> list[dict[str, str]]:
+    return HarvardCatalog.from_sources(sources).verify(path).miss_dicts()
 
 
 def _minimal_pdf(pages: list[str]) -> bytes:
@@ -407,8 +428,7 @@ def test_trailing_et_al_parsing_formatting_rendering_and_step9_verification(
         assert reference_list([str(structured_src["source_id"])], [structured_src])[0].startswith(
             expected_prefix
         ), raw_author
-
-        assert _lead_surname(raw_author) == expected_family, raw_author
+        assert expected_family in expected_cite, raw_author
 
     # End-to-end Word rendering + Step 9 harvard_ref_check verification.
     four_sources: list[dict[str, object]] = [

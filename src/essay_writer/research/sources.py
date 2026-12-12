@@ -155,7 +155,7 @@ _SURNAME_PART_SPLIT = re.compile(r"([-\u2010\u2011\u2012\u2013'’])")
 _SURNAME_WORD = re.compile(r"^[^\W\d_]+(?:[-\u2010\u2011\u2012\u2013'’][^\W\d_]+)*$")
 _ROMAN_SUFFIXES = frozenset({"II", "III", "IV", "VI", "VII", "VIII"})
 _ET_AL_TAIL = re.compile(r"(?:,\s*|\s+)(?:et\s+al\.?|and\s+others)\s*$", re.IGNORECASE)
-_PARTICLES = frozenset(
+AUTHOR_PARTICLES = frozenset(
     {
         "af",
         "av",
@@ -167,12 +167,14 @@ _PARTICLES = frozenset(
         "della",
         "den",
         "der",
+        "des",
         "di",
         "dos",
         "du",
         "ibn",
         "la",
         "le",
+        "op",
         "te",
         "ten",
         "ter",
@@ -180,9 +182,11 @@ _PARTICLES = frozenset(
         "vom",
         "von",
         "zu",
+        "zum",
         "zur",
     }
 )
+_PARTICLES = AUTHOR_PARTICLES
 
 
 def _is_initial(token: str) -> bool:
@@ -203,9 +207,13 @@ def _is_initials_only(value: str) -> bool:
     return bool(words) and all(_is_initial(word) for word in words)
 
 
-def _is_particle(word: str) -> bool:
+def is_surname_particle(word: str) -> bool:
+    """True when ``word`` is a lowercase surname particle (e.g. ``van``, ``de``)."""
     bare = word.rstrip(".")
-    return bare == bare.casefold() and bare.casefold() in _PARTICLES
+    return bare == bare.casefold() and bare.casefold() in AUTHOR_PARTICLES
+
+
+_is_particle = is_surname_particle
 
 
 def _is_personal_given_token(token: str) -> bool:
@@ -220,32 +228,43 @@ def _lower_surname_tail(value: str) -> str:
     return value.replace("\u0130", "i").lower().replace("i\u0307", "i")
 
 
-def _normalize_surname_case(value: str) -> str:
+def is_all_caps_surname_word(word: str) -> bool:
+    """True when ``word`` is an ALL-CAPS personal surname token (excluding Roman suffixes)."""
+    if not word or word in _ROMAN_SUFFIXES or _SURNAME_WORD.fullmatch(word) is None:
+        return False
+    letters = [ch for ch in word if ch.isalpha()]
+    return len(letters) >= 2 and all(ch.isupper() for ch in letters)
+
+
+def title_caps_surname_word(word: str) -> str:
+    """Convert an ALL-CAPS surname token into Harvard title case across hyphens and apostrophes."""
+    parts = _SURNAME_PART_SPLIT.split(word)
+    rendered = [
+        part
+        if not part or _SURNAME_PART_SPLIT.fullmatch(part) is not None
+        else part[0] + _lower_surname_tail(part[1:])
+        for part in parts
+    ]
+    return "".join(rendered)
+
+
+def normalize_surname_case(value: str) -> str:
+    """Normalize ALL-CAPS personal surname tokens into standard Harvard title case."""
     words = value.split()
     if not words:
         return value
     changed = False
     out: list[str] = []
     for word in words:
-        letters = [ch for ch in word if ch.isalpha()]
-        if (
-            word not in _ROMAN_SUFFIXES
-            and _SURNAME_WORD.fullmatch(word) is not None
-            and len(letters) >= 2
-            and all(ch.isupper() for ch in letters)
-        ):
-            parts = _SURNAME_PART_SPLIT.split(word)
-            rendered = [
-                part
-                if not part or _SURNAME_PART_SPLIT.fullmatch(part) is not None
-                else part[0] + _lower_surname_tail(part[1:])
-                for part in parts
-            ]
-            out.append("".join(rendered))
+        if is_all_caps_surname_word(word):
+            out.append(title_caps_surname_word(word))
             changed = True
         else:
             out.append(word)
     return " ".join(out) if changed else value
+
+
+_normalize_surname_case = normalize_surname_case
 
 
 def family_name(author: str) -> str:

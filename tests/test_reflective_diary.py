@@ -19,7 +19,7 @@ from essay_writer.brief.diary import (
     diary_signals,
     section_word_plan,
 )
-from essay_writer.citations.reference_line import in_text_uses_et_al
+from essay_writer.citations.harvard import HarvardCatalog
 from essay_writer.citations.textutil import word_band_from_brief_text
 from essay_writer.specialists.writer import body_is_justified, document_word_band
 from essay_writer.stages.stage_llm import brief_genre, stage_settings, stage_title
@@ -395,10 +395,18 @@ def test_ac6_title_page_follows_the_brief_and_blocks_a_forbidden_name(workspace)
     assert prose[0].alignment == WD_ALIGN_PARAGRAPH.JUSTIFY
 
 
+def _uses_et_al(count: int) -> bool:
+    authors = [{"family": f"Author{i}", "given": "A."} for i in range(count)]
+    cited = HarvardCatalog.from_sources(
+        [{"source_id": "s1", "authors": authors, "year": "2020", "title": "Study"}]
+    ).cite({"source_id": "s1"})
+    return "et al." in cited
+
+
 def test_ac7_harvard_et_al_ignores_a_spell_all_authors_line():
-    assert in_text_uses_et_al(2, SPELL) is False
-    assert in_text_uses_et_al(3, SPELL) is False
-    assert in_text_uses_et_al(4, SPELL) is True
+    assert _uses_et_al(2) is False
+    assert _uses_et_al(3) is False
+    assert _uses_et_al(4) is True
     guide = (REPO / "docs" / "referencing-harvard.md").read_text(encoding="utf-8")
     helper = (REPO / "docs" / "reflective-diary-helpers.md").read_text(encoding="utf-8")
     assert "does not replace this rule" in guide

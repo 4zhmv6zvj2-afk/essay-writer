@@ -11,11 +11,7 @@ import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
-from essay_writer.citations.cite_open import (
-    normalize_author_string,
-    normalize_personal_surname,
-    page_value_kind,
-)
+from essay_writer.citations.harvard import normalize_author, page_value_kind
 from essay_writer.research import safe_url
 from essay_writer.research.sources import (
     canonical_doi,
@@ -95,12 +91,12 @@ def test_safe_url_rejects_non_http_schemes(scheme: str, tail: str) -> None:
 @_FAST
 @given(text=st.text(max_size=120))
 def test_cite_open_surname_and_author_normalizers_never_crash(text: str) -> None:
-    surname = normalize_personal_surname(text)
+    surname = normalize_author(text, surname_only=True)
     assert isinstance(surname, str)
-    assert normalize_personal_surname(surname) == surname
-    author = normalize_author_string(text)
+    assert normalize_author(surname, surname_only=True) == surname
+    author = normalize_author(text)
     assert isinstance(author, str)
-    org = normalize_author_string(text, organisation=True)
+    org = normalize_author(text, organisation=True)
     assert isinstance(org, str)
 
 

@@ -820,7 +820,8 @@ def _draft_reference_lines(essay_id: str, text: str) -> list[str]:
     draft has no reference lines and the list has not been written.
     Nothing is invented.
     """
-    from essay_writer.citations.reference_line import reference_line
+    from essay_writer.citations.cite_open import apply_opened_citation
+    from essay_writer.citations.harvard import format_reference
     from essay_writer.citations.writer_markers import marker_ids
     from essay_writer.research.saved_sources import entry_for_short_id, list_written
 
@@ -846,7 +847,7 @@ def _draft_reference_lines(essay_id: str, text: str) -> list[str]:
             return lines
         return []
     for source in pack_sources(essay_id, {"essay_id": essay_id}):
-        keep(reference_line(source, apply_opened=True))
+        keep(format_reference(apply_opened_citation(source, essay_id)).text)
     return lines
 
 
@@ -1143,7 +1144,7 @@ def _stage10_gate(
             body["refused"] = "word-count"
             body["reason"] = reason
             return None, body
-    from essay_writer.word.word_references import stage10_reference_block
+    from essay_writer.word.reference_gates import stage10_reference_block
 
     checked_pack = dict(pack)
     checked_pack["essay_id"] = essay_id
@@ -1151,6 +1152,7 @@ def _stage10_gate(
         report.get("sources") or [],
         checked_pack,
         list(report.get("sections") or []),
+        essay_id=essay_id,
     )
     if blocked_refs:
         body["ok"] = False
@@ -1274,11 +1276,8 @@ def _write_stage10_sequence(
         body["refused"] = "empty-references"
         body["reason"] = reason
         return None, body
-    from essay_writer.citations.harvard_ref_check import (
-        sources_the_file_accounts_for,
-        writer_reference_block,
-    )
     from essay_writer.research.saved_sources import reviewer_sources
+    from essay_writer.word.reference_gates import check_writer_references
 
     report_sources = list(report.get("sources") or [])
     saved_list = reviewer_sources(essay_id) if report_sources else None
@@ -1287,14 +1286,10 @@ def _write_stage10_sequence(
         if saved_list is not None
         else report_sources
     )
-    blocked_harvard = writer_reference_block(
+    blocked_harvard = check_writer_references(
         essay_id,
         source,
-        sources_the_file_accounts_for(
-            source,
-            stage10_sources,
-            essay_id,
-        ),
+        sources=stage10_sources,
     )
     if blocked_harvard:
         reason = str(blocked_harvard.get("reason") or "")

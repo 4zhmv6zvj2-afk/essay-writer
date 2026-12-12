@@ -9,6 +9,7 @@ from typing import Any
 
 from essay_writer.brief import assignment_gate as essay_assignment_gate
 from essay_writer.brief.assignment_gate import ask_content_words, ask_word_in_text
+from essay_writer.citations.annotation_prose import annotation_notes, review_markdowns
 from essay_writer.citations.not_in_sources import (
     _lookup_kept,
     check_claims,
@@ -16,7 +17,6 @@ from essay_writer.citations.not_in_sources import (
     load_text_for,
     read_gathered_text,
 )
-from essay_writer.citations.reference_line import annotation_notes, review_markdowns
 from essay_writer.citations.textutil import fold_name
 from essay_writer.research.resolvers import enrich_sources, field_provenance, find_opposing_point
 from essay_writer.research.saved_sources import abstract_lookup_fields, same_lookup_value

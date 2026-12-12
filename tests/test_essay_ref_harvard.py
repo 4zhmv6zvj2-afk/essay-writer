@@ -24,8 +24,8 @@ from helpers import (
 )
 
 from essay_writer.citations.cite_open import apply_opened_citation
+from essay_writer.citations.harvard import format_reference
 from essay_writer.citations.not_in_sources import gather_source
-from essay_writer.citations.reference_line import reference_line as _reference_line
 from essay_writer.research.research import essay_research_summary
 from essay_writer.research.resolvers import crossref_lookup
 from essay_writer.stages.late_chain import write_stage10
@@ -38,7 +38,7 @@ from essay_writer.workspace.state import load_state, save_state
 
 
 def reference_line(source: dict) -> str:
-    return _reference_line(source, apply_opened=True)
+    return format_reference(apply_opened_citation(source)).text
 
 
 JOURNAL = "Journal of Practice"

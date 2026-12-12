@@ -23,7 +23,8 @@ from helpers import (
 )
 
 from essay_writer.brief.basics_opening import basics_pass_lines
-from essay_writer.citations.reference_line import reference_line as _reference_line
+from essay_writer.citations.cite_open import apply_opened_citation
+from essay_writer.citations.harvard import format_reference
 from essay_writer.citations.textutil import count_words
 from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office
@@ -37,7 +38,7 @@ from essay_writer.workspace.state import load_state, save_state
 
 
 def reference_line(source: dict) -> str:
-    return _reference_line(source, apply_opened=True)
+    return format_reference(apply_opened_citation(source)).text
 
 
 DRAFT = "The corridor depends on a narrow strait [@S1]."

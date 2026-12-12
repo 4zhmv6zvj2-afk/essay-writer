@@ -22,7 +22,8 @@ from essay_writer.citations.citation_limits import (
     load_record,
     withhold_body_cites,
 )
-from essay_writer.citations.reference_line import reference_line as _reference_line
+from essay_writer.citations.cite_open import apply_opened_citation
+from essay_writer.citations.harvard import format_reference
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.stages.stage_launch import stage_launch
@@ -36,7 +37,7 @@ from essay_writer.workspace.state import load_state, save_state
 
 
 def reference_line(source: dict) -> str:
-    return _reference_line(source, apply_opened=True)
+    return format_reference(apply_opened_citation(source)).text
 
 
 REPO = Path(__file__).resolve().parents[1]

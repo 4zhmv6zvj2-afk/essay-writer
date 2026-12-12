@@ -10,19 +10,27 @@ from docx import Document
 
 from essay_writer.brief.brief_checks import brief_contradictions
 from essay_writer.brief.cover_spec import custom_cover_value, layout_spec, title_page_spec
-from essay_writer.citations.harvard import in_text, reference_list
-from essay_writer.citations.harvard_ref_check import (
-    _flat_harvard_author_text,
-    writer_reference_block,
-)
+from essay_writer.citations.harvard import HarvardCatalog, ReferenceDocument
 from essay_writer.diagnostics import operator_event
 from essay_writer.research.sources import is_organisation_name, structured_authors
 from essay_writer.server import HANDLERS
 from essay_writer.word.draft_from_review import stored_critical_reviews
 from essay_writer.word.draft_record import _sync_opened_pages
+from essay_writer.word.reference_gates import check_writer_references
 from essay_writer.word.validate import _pack_assignment_text
 from essay_writer.word.word import render_word
 from essay_writer.workspace.paths import essay_dir, uploads_dir, work_dir
+
+
+def in_text(markers: list[dict], sources: list[dict]) -> str:
+    return HarvardCatalog.from_sources(sources).cite(markers)
+
+
+def reference_list(cited_ids: list[str], sources: list[dict]) -> list[str]:
+    return [
+        entry.text
+        for entry in HarvardCatalog.from_sources(sources, cited_ids=cited_ids).reference_entries()
+    ]
 
 
 def test_unicode_hyphen_given_names_match_between_writer_and_checker() -> None:
@@ -42,9 +50,13 @@ def test_unicode_hyphen_given_names_match_between_writer_and_checker() -> None:
         "article_number": "105665",
         "doi": "10.1016/j.landurbplan.2026.105665",
     }
-    rendered = reference_list(["doi:10.1016/j.landurbplan.2026.105665"], [source])[0]
+    catalog = HarvardCatalog.from_sources(
+        [source], cited_ids=["doi:10.1016/j.landurbplan.2026.105665"]
+    )
+    entries = catalog.reference_entries()
+    rendered = entries[0].text
     assert "Chen, W.-Q." in rendered
-    assert "Chen, W.-Q." in _flat_harvard_author_text(wen_author)
+    assert catalog.verify(ReferenceDocument.from_entries(entries)).ok is True
 
     draft = {
         "title": "Urban Metabolism",
@@ -77,10 +89,12 @@ def test_corporate_author_world_bank_not_split_as_person() -> None:
     assert in_text([{"source_id": "doi:10.1596/36507", "form": "parenthetical"}], [source]) == (
         "(World Bank, 2021)"
     )
-    ref = reference_list(["doi:10.1596/36507"], [source])[0]
+    catalog = HarvardCatalog.from_sources([source], cited_ids=["doi:10.1596/36507"])
+    entries = catalog.reference_entries()
+    ref = entries[0].text
     assert ref.startswith("World Bank (2021)")
     assert "Bank, W." not in ref
-    assert _flat_harvard_author_text("World Bank") == "World Bank"
+    assert catalog.verify(ReferenceDocument.from_entries(entries)).ok is True
 
 
 def _minimal_pdf(pages: list[str]) -> bytes:
@@ -175,7 +189,7 @@ def test_isolated_four_digit_article_number_promoted_for_opened_pdf(
         "sections": [{"heading": "Body", "paragraphs": ["Green spaces cool cities [@S1]."]}],
     }
     docx_path.write_bytes(render_word(draft, [opened], {"module_code": "ENV5004AA"}))
-    blocked = writer_reference_block("ENV5004AA-1", docx_path, [source])
+    blocked = check_writer_references("ENV5004AA-1", docx_path, sources=[source])
     assert blocked is None, blocked
 
 

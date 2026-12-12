@@ -17,10 +17,25 @@ from docx.oxml.ns import qn
 from helpers import recorded_marker_draft
 
 from essay_writer.brief.assignment_gate import assignment_requirements
-from essay_writer.citations.harvard import in_text, reference_list
+from essay_writer.citations.harvard import HarvardCatalog, style_reference_line
 from essay_writer.word.draft_record import read_markers
 from essay_writer.word.word import empty_footer_refusal, render_word
-from essay_writer.word.word_references import styled_reference_runs
+
+
+def in_text(markers: list[dict], sources: list[dict], cited_ids: list[str] | None = None) -> str:
+    return HarvardCatalog.from_sources(sources, cited_ids=cited_ids).cite(markers)
+
+
+def reference_list(cited_ids: list[str], sources: list[dict]) -> list[str]:
+    return [
+        entry.text
+        for entry in HarvardCatalog.from_sources(sources, cited_ids=cited_ids).reference_entries()
+    ]
+
+
+def styled_reference_runs(line: str, sources: list[dict]) -> list[tuple[str, bool]]:
+    return list(style_reference_line(line, sources).runs)
+
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "tests" / "fixtures" / "runs"

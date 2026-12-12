@@ -173,7 +173,10 @@ def test_the_live_modules_do_not_read_the_draft_record() -> None:
         if path.name != "draft_record.py" and pattern.search(path.read_text(encoding="utf-8"))
     }
     assert hits == {"word/gates.py", "specialists/writer.py", "word/validate.py", "word/word.py"}
-    assert "draft_record" not in (root / "citations" / "harvard.py").read_text(encoding="utf-8")
+    harvard_files = sorted((root / "citations" / "harvard").glob("*.py"))
+    assert harvard_files
+    for path in harvard_files:
+        assert "draft_record" not in path.read_text(encoding="utf-8"), path
 
 
 def test_m03_m06_m19_m24_body_paragraphs_and_headings_stay_aligned(workspace) -> None:

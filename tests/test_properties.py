@@ -32,11 +32,7 @@ import pytest
 from helpers import open_sequence
 
 from essay_writer.citations.citation_limits import apply_body_cites, carry_subject_gap
-from essay_writer.citations.reference_line import (
-    in_text_uses_et_al,
-    reference_line,
-    reference_parts,
-)
+from essay_writer.citations.harvard import HarvardCatalog, format_reference
 from essay_writer.citations.textutil import word_band_from_brief_text
 from essay_writer.research.min_sources import cap_for_words, rate_for_words
 from essay_writer.research.papers_to_download import essay_cite_bounds
@@ -51,6 +47,24 @@ from essay_writer.research.sources import (
 from essay_writer.specialists.writer import first_draft_unreadable
 from essay_writer.word.docx_primitives import document_title
 from essay_writer.workspace.paths import essay_dir
+
+
+def reference_line(source: dict) -> str:
+    return format_reference(source).text
+
+
+def reference_parts(source: dict) -> list[tuple[str, bool]]:
+    return list(format_reference(source).runs)
+
+
+def in_text_uses_et_al(author_count: int, brief: str = "") -> bool:
+    del brief
+    names = [{"family": f"Author{i}", "given": "A."} for i in range(author_count)]
+    cited = HarvardCatalog.from_sources(
+        [{"source_id": "s1", "authors": names, "year": "2020", "title": "Work"}]
+    ).cite({"source_id": "s1"})
+    return "et al." in cited
+
 
 SEED = 20261125
 ROUNDS = 40

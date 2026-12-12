@@ -34,8 +34,8 @@ from essay_writer.brief.cover_spec import (
 from essay_writer.brief.outline_primary import apply_outline_primary
 from essay_writer.brief.programme import STYLE_ID
 from essay_writer.citations.citation_limits import withhold_body_cites
-from essay_writer.citations.harvard import in_text, reference_list
-from essay_writer.citations.reference_line import reference_parts
+from essay_writer.citations.cite_open import apply_opened_citation
+from essay_writer.citations.harvard import HarvardCatalog, format_reference
 from essay_writer.citations.textutil import (
     complete_citation_sources,
     without_surname_stub_lists,
@@ -92,6 +92,7 @@ from essay_writer.word.draft_record import (
     record_from_pack,
     resolve_saved_sources,
 )
+from essay_writer.word.reference_gates import resolve_sequence_references
 from essay_writer.word.validate import (
     TOOL as VALIDATE_TOOL,
 )
@@ -106,12 +107,6 @@ from essay_writer.word.word_log import (
     log_word_manifest,
     quiet_word_step,
     word_pack,
-)
-from essay_writer.word.word_references import (
-    references_markdown_lines,
-    styled_reference_runs,
-    usable_word_reference_lines,
-    without_withheld_reference_lines,
 )
 from essay_writer.workspace.confirm import (
     NO_MATCHING_DRAFT,
@@ -273,13 +268,19 @@ def word_manifest(
     report["sections"] = kept_sections
     _sync_rendered_word_count(essay_id, prepared, report)
     stamped = dict(report)
-    reference_lines = without_withheld_reference_lines(
-        essay_id,
-        usable_word_reference_lines(list(report.get("sources") or []), prepared, essay_id),
+    reference_lines = resolve_sequence_references(
         list(report.get("sources") or []),
+        prepared,
+        essay_id=essay_id,
     )
     stamped["references"] = reference_lines
-    if references_markdown_lines(prepared):
+    if resolve_sequence_references(
+        [],
+        prepared,
+        essay_id=essay_id,
+        drop_withheld=False,
+        include_saved_sources=False,
+    ):
         prepared = dict(prepared)
         if reference_lines:
             prepared["references_markdown"] = "\n".join(reference_lines)
@@ -513,33 +514,52 @@ def write_docx(
     reference_heading.alignment = WD_ALIGN_PARAGRAPH.LEFT
     for run in reference_heading.runs:
         font(run, heading_size, bold=True)
-    markdown_lines = without_withheld_reference_lines(
-        essay_id,
-        references_markdown_lines(pack),
-        printed_sources,
+    has_markdown = bool(
+        resolve_sequence_references(
+            [],
+            pack,
+            essay_id=essay_id,
+            drop_withheld=False,
+            include_saved_sources=False,
+        )
     )
+    markdown_lines = (
+        resolve_sequence_references(
+            printed_sources,
+            pack,
+            essay_id=essay_id,
+            drop_withheld=True,
+            include_saved_sources=False,
+        )
+        if has_markdown
+        else []
+    )
+    opened_printed = [
+        apply_opened_citation(dict(source), essay_id)
+        for source in printed_sources
+        if isinstance(source, dict)
+    ]
 
     if markdown_lines:
+        catalog = HarvardCatalog.from_sources(opened_printed)
         for line in markdown_lines:
             cleaned = strip_word_labels(line)
             if not cleaned.strip():
                 continue
             para = hanging_paragraph(document)
-            for text, italic in styled_reference_runs(cleaned, printed_sources):
+            for text, italic in catalog.style_saved_line(cleaned).runs:
                 piece = strip_word_labels(text)
                 if not piece:
                     continue
                 run = para.add_run(piece)
                 font(run, 12, italic=italic)
     else:
-        for source in printed_sources:
-            if not isinstance(source, dict):
-                continue
-            parts = reference_parts(source, apply_opened=True)
-            if not "".join(text for text, _italic in parts).strip():
+        for source in opened_printed:
+            styled = format_reference(source)
+            if not styled.text:
                 continue
             para = hanging_paragraph(document)
-            for text, italic in parts:
+            for text, italic in styled.runs:
                 run = para.add_run(strip_word_labels(text))
                 font(run, 12, italic=italic)
     save_docx(path, document)
@@ -1550,6 +1570,7 @@ def _render_visual_table(
     by_lookup: Mapping[str, Any] | None = None,
     prepared: Any = None,
     cited_ids: Sequence[str] = (),
+    catalog: HarvardCatalog | None = None,
 ) -> None:
     """Render a styled python-docx table with optional bold header row and cell citation support."""
     cols = len(headers) if headers else (len(rows[0]) if rows else 0)
@@ -1570,7 +1591,16 @@ def _render_visual_table(
             if not cleaned:
                 continue
             if by_lookup is not None and prepared is not None:
-                _render_span_text(para, cleaned, by_lookup, prepared, cited_ids, body_pt, bold=bold)
+                _render_span_text(
+                    para,
+                    cleaned,
+                    by_lookup,
+                    prepared,
+                    cited_ids,
+                    body_pt,
+                    bold=bold,
+                    catalog=catalog,
+                )
             else:
                 font(para.add_run(cleaned), body_pt, bold=bold)
 
@@ -1700,12 +1730,19 @@ def _prepare_render_sources(
     return prepared, by_lookup, cited
 
 
-def _span_in_text(span: Any, by_id: Mapping[str, Any], sources: Any, cited: Sequence[str]) -> str:
-    mk = [
-        {"source_id": str(by_id[i.source_id]["source_id"]), "form": span.form, "page": i.page}
-        for i in span.items
-    ]
-    return in_text(mk, sources, cited)
+def _span_in_text(
+    span: Any,
+    by_id: Mapping[str, Any],
+    sources: Any,
+    cited: Sequence[str],
+    *,
+    catalog: HarvardCatalog | None = None,
+) -> str:
+    del by_id
+    active = (
+        catalog if catalog is not None else HarvardCatalog.from_sources(sources, cited_ids=cited)
+    )
+    return active.cite(span)
 
 
 def _render_span_text(
@@ -1716,6 +1753,7 @@ def _render_span_text(
     cited: Sequence[str],
     size: int,
     bold: bool = False,
+    catalog: HarvardCatalog | None = None,
 ) -> None:
     spans, broken = read_markers(text)
     if broken:
@@ -1725,7 +1763,7 @@ def _render_span_text(
     for span in spans:
         if span.start > cursor:
             font(para.add_run(text[cursor : span.start]), size, bold=bold)
-        shown = _span_in_text(span, by_id, sources, cited)
+        shown = _span_in_text(span, by_id, sources, cited, catalog=catalog)
         items = [(str(by_id[i.source_id]["source_id"]), i.page) for i in span.items]
         parts = [f'CITATION "{q(items[0][0])}" \\p "{q(items[0][1])}"']
         parts.extend(f'\\m "{q(sid)}" \\p "{q(pg)}"' for sid, pg in items[1:])
@@ -1907,6 +1945,7 @@ def render_word(
         raise ValueError("Requirements must be an object.")
     title, sections, visuals = _validate_draft(draft)
     prepared, by_lookup, cited_ids = _prepare_render_sources(sources, sections, visuals=visuals)
+    catalog = HarvardCatalog.from_sources(prepared, cited_ids=cited_ids)
 
     excl = requirements.get("exclude_in_text_citations")
     if not isinstance(excl, bool):
@@ -1920,7 +1959,7 @@ def render_word(
         prepared,
         cited_ids,
         exclude_citations=excl is True,
-        span_renderer=_span_in_text,
+        span_renderer=lambda span, *_rest: catalog.cite(span),
     )
 
     raw_layout = requirements.get("page_layout")
@@ -1952,7 +1991,14 @@ def render_word(
                 hpara = document.add_heading("", level=level)
                 hpara.alignment, hpara.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
                 _render_span_text(
-                    hpara, cleaned_head, by_lookup, prepared, cited_ids, head_pt, bold=True
+                    hpara,
+                    cleaned_head,
+                    by_lookup,
+                    prepared,
+                    cited_ids,
+                    head_pt,
+                    bold=True,
+                    catalog=catalog,
                 )
         for ptext in sec["paragraphs"]:
             if not ptext.strip():
@@ -1964,19 +2010,44 @@ def render_word(
                 level, htext = heading_parts(cleaned_para)
                 hpara = document.add_heading("", level=level)
                 hpara.alignment, hpara.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
-                _render_span_text(hpara, htext, by_lookup, prepared, cited_ids, head_pt, bold=True)
+                _render_span_text(
+                    hpara,
+                    htext,
+                    by_lookup,
+                    prepared,
+                    cited_ids,
+                    head_pt,
+                    bold=True,
+                    catalog=catalog,
+                )
                 continue
             bullet_text = _bullet_item_text(cleaned_para)
             if bullet_text is not None:
                 bpara = document.add_paragraph(style="List Bullet")
                 bpara.alignment = WD_ALIGN_PARAGRAPH.LEFT
                 bpara.paragraph_format.line_spacing = 1.5
-                _render_span_text(bpara, bullet_text, by_lookup, prepared, cited_ids, body_pt)
+                _render_span_text(
+                    bpara,
+                    bullet_text,
+                    by_lookup,
+                    prepared,
+                    cited_ids,
+                    body_pt,
+                    catalog=catalog,
+                )
                 continue
             para = document.add_paragraph()
             para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY if justify else WD_ALIGN_PARAGRAPH.LEFT
             para.paragraph_format.line_spacing = 1.5
-            _render_span_text(para, cleaned_para, by_lookup, prepared, cited_ids, body_pt)
+            _render_span_text(
+                para,
+                cleaned_para,
+                by_lookup,
+                prepared,
+                cited_ids,
+                body_pt,
+                catalog=catalog,
+            )
 
     for visual in visuals:
         paragraph(document, visual["label"], size=body_pt, bold=True)
@@ -1989,6 +2060,7 @@ def render_word(
                 by_lookup=by_lookup,
                 prepared=prepared,
                 cited_ids=cited_ids,
+                catalog=catalog,
             )
         if visual.get("source_line"):
             paragraph(document, visual["source_line"], size=body_pt)
@@ -2002,12 +2074,12 @@ def render_word(
         ref_h.alignment, ref_h.paragraph_format.line_spacing = WD_ALIGN_PARAGRAPH.LEFT, 1.5
         for run in ref_h.runs:
             font(run, head_pt, bold=True)
-        for line in reference_list(listed_ids, prepared):
-            cleaned = strip_word_labels(line)
+        for entry in catalog.reference_entries(listed_ids):
+            cleaned = strip_word_labels(entry.text)
             if not cleaned.strip():
                 continue
             para = hanging_paragraph(document)
-            for piece_text, italic in styled_reference_runs(cleaned, list(prepared)):
+            for piece_text, italic in entry.runs:
                 piece = strip_word_labels(piece_text)
                 if piece:
                     font(para.add_run(piece), body_pt, italic=italic)

@@ -19,7 +19,7 @@ from essay_writer import (
 )
 from essay_writer.brief import brief_contract, cover_spec
 from essay_writer.brief.basics_opening import basics_pass_block
-from essay_writer.citations import reference_line
+from essay_writer.citations import annotation_prose, harvard
 from essay_writer.install import first_run_mac, setup
 from essay_writer.specialists.grok_bot import confirm_card
 from essay_writer.stages import (
@@ -103,7 +103,7 @@ def test_ordinary_words_and_plain_sentences_are_not_refused_as_house_jargon(work
     """Ordinary words in student notes and plain prose checks are not refused as jargon."""
     assert not hasattr(student_voice, "student_surface_hits")
     assert not hasattr(student_voice, "STUDENT_SURFACE_BANS")
-    assert not hasattr(reference_line, "note_ban_words")
+    assert not hasattr(annotation_prose, "note_ban_words")
 
     expected_tools = {
         "essay_search",
@@ -154,7 +154,7 @@ def test_ordinary_words_and_plain_sentences_are_not_refused_as_house_jargon(work
     row = {"author": "Smith, A.", "year": "2020"}
     gathered = "The strait carries a steady share of corridor flows."
     assert (
-        reference_line.prose_issues(
+        annotation_prose.prose_issues(
             "src-1 annotation",
             row,
             gathered,
@@ -162,7 +162,7 @@ def test_ordinary_words_and_plain_sentences_are_not_refused_as_house_jargon(work
         )
         == []
     )
-    quote_issues = reference_line.prose_issues(
+    quote_issues = annotation_prose.prose_issues(
         "src-1 annotation", row, gathered, 'The paper claims "not in the file".'
     )
     assert any(item["code"] == "not-in-sources" for item in quote_issues)
@@ -185,9 +185,10 @@ def test_ordinary_words_and_plain_sentences_are_not_refused_as_house_jargon(work
         "word.essay_draft",
     ):
         assert importlib.import_module(pkg_prefix + new_name) is not None
-    ref_mod = importlib.import_module(pkg_prefix + "citations.reference_line")
-    for sym in ("reference_line", "reference_parts", "ANNOTATION_PARTS", "ANNOTATION_FORMAT"):
-        assert hasattr(ref_mod, sym)
+    for sym in ("ANNOTATION_PARTS", "ANNOTATION_FORMAT", "prose_issues"):
+        assert hasattr(annotation_prose, sym)
+    for sym in ("HarvardCatalog", "format_reference", "style_reference_line", "normalize_author"):
+        assert hasattr(harvard, sym)
     legacy_mod = "harvard_" + "4a"
     for old_sym in (
         legacy_mod + "_line",
@@ -195,8 +196,18 @@ def test_ordinary_words_and_plain_sentences_are_not_refused_as_house_jargon(work
         "FOUR_" + "A_PARTS",
         "FOUR_" + "A_FORMAT",
     ):
-        assert not hasattr(ref_mod, old_sym)
-    for old_name in ("doors", "dig", "cursor_office", "handbook", "research_packs", legacy_mod):
+        assert not hasattr(annotation_prose, old_sym)
+    for old_name in (
+        "doors",
+        "dig",
+        "cursor_office",
+        "handbook",
+        "research_packs",
+        legacy_mod,
+        "citations.reference_line",
+        "citations.harvard_ref_check",
+        "word.word_references",
+    ):
         with pytest.raises(ModuleNotFoundError):
             importlib.import_module(pkg_prefix + old_name)
 

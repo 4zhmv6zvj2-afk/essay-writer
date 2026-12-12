@@ -22,17 +22,10 @@ import time
 from pathlib import Path
 
 from docx import Document
-from helpers import ESSAY, open_sequence, write_upload
+from helpers import ESSAY, add_citation_field, open_sequence, write_upload
 
-from essay_writer.citations.harvard import _field
-from essay_writer.citations.harvard_ref_check import (
-    _parse_citation_ids,
-    clear_reference_findings,
-    reference_sources,
-    sources_the_file_accounts_for,
-    writer_reference_block,
-)
-from essay_writer.citations.reference_line import reference_parts
+from essay_writer.citations.harvard import format_reference
+from essay_writer.citations.harvard._docx import _parse_citation_ids
 from essay_writer.research.saved_sources import (
     all_gathered,
     load_citation_list,
@@ -40,6 +33,10 @@ from essay_writer.research.saved_sources import (
     uncovered_notes,
 )
 from essay_writer.stages.stage_run import essay_stage
+from essay_writer.word.reference_gates import (
+    check_writer_references,
+    clear_review_references,
+)
 from essay_writer.word.review import essay_review
 from essay_writer.workspace.paths import (
     essay_dir,
@@ -113,7 +110,7 @@ def _append_ref_paragraph(
     document: Document, source: dict[str, object], *, italic: bool = True
 ) -> None:
     para = document.add_paragraph()
-    for chunk, is_italic in reference_parts(source, apply_opened=False):
+    for chunk, is_italic in format_reference(source).runs:
         run = para.add_run(chunk)
         run.italic = bool(is_italic and italic)
 
@@ -137,7 +134,7 @@ def _write_cited_docx(
         else:
             sid = str(src.get("id") or src.get("source_id") or "")
             shown = str(src.get("in_text") or f"({src.get('author')}, {src.get('year')})")
-            _field(para, f' CITATION "{sid}" ', shown)
+            add_citation_field(para, f' CITATION "{sid}" ', shown)
             para.add_run(" ")
     if include_references_heading:
         document.add_heading("References", level=1)
@@ -186,14 +183,11 @@ def test_stage9_clears_when_uncited_unlisted_13th_source_sits_in_sources_json(
     word_path = work_dir(seq) / "output" / f"{seq}.docx"
     _write_cited_docx(word_path, used_twelve, used_twelve, use_markers=False)
 
-    ref_sources = reference_sources(seq)
-    accounted = sources_the_file_accounts_for(word_path, ref_sources, seq)
-    assert [row["id"] for row in accounted] == [f"src-{idx}" for idx in range(1, 13)]
-
-    cleared = clear_reference_findings(seq, word_path, seat="reviewer")
+    cleared = clear_review_references(seq, word_path, seat="reviewer")
     assert cleared["ok"] is True, cleared
     assert cleared["cleared"] is True, cleared
     assert cleared["misses"] == []
+    assert check_writer_references(seq, word_path) is None
 
     preview = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
     assert preview["ok"] is True, preview
@@ -212,17 +206,13 @@ def test_stage9_and_stage10_refuse_body_cited_source_missing_reference_line(
     field_doc = work_dir(seq) / "output" / f"{seq}.docx"
     _write_cited_docx(field_doc, entries, [entries[0]], use_markers=False)
 
-    ref_sources = reference_sources(seq)
-    accounted_field = sources_the_file_accounts_for(field_doc, ref_sources, seq)
-    assert [row["id"] for row in accounted_field] == ["src-1", "src-2"]
-
-    stage9_field = clear_reference_findings(seq, field_doc, seat="reviewer")
+    stage9_field = clear_review_references(seq, field_doc, seat="reviewer")
     assert stage9_field["ok"] is False
     assert stage9_field["cleared"] is False
     assert stage9_field["refused"] == "harvard-references"
     assert any(item["code"] == "source-line" for item in stage9_field["misses"])
 
-    stage10_field = writer_reference_block(seq, field_doc, accounted_field)
+    stage10_field = check_writer_references(seq, field_doc)
     assert stage10_field is not None
     assert stage10_field["refused"] == "harvard-references"
     assert any(item["code"] == "source-line" for item in stage10_field["misses"])
@@ -231,10 +221,7 @@ def test_stage9_and_stage10_refuse_body_cited_source_missing_reference_line(
     marker_doc = work_dir(seq) / "output" / "marker-missing-ref.docx"
     _write_cited_docx(marker_doc, entries, [entries[0]], use_markers=True)
 
-    accounted_marker = sources_the_file_accounts_for(marker_doc, ref_sources, seq)
-    assert [row["id"] for row in accounted_marker] == ["src-1", "src-2"]
-
-    stage9_marker = clear_reference_findings(seq, marker_doc, seat="reviewer")
+    stage9_marker = clear_review_references(seq, marker_doc, seat="reviewer")
     assert stage9_marker["ok"] is False
     assert any(item["code"] == "source-line" for item in stage9_marker["misses"])
 
@@ -255,7 +242,7 @@ def test_stage9_refuses_malformed_listed_reference_and_empty_references(
         entries[:2],
         italic_map={"src-1": True, "src-2": False},
     )
-    bad = clear_reference_findings(seq, malformed_doc, seat="reviewer")
+    bad = clear_review_references(seq, malformed_doc, seat="reviewer")
     assert bad["ok"] is False
     assert bad["cleared"] is False
     codes = {item["code"] for item in bad["misses"]}
@@ -269,7 +256,7 @@ def test_stage9_refuses_malformed_listed_reference_and_empty_references(
         [],
         include_references_heading=False,
     )
-    missing_section = clear_reference_findings(seq, empty_refs_doc, seat="reviewer")
+    missing_section = clear_review_references(seq, empty_refs_doc, seat="reviewer")
     assert missing_section["ok"] is False
     assert any(item["code"] == "references-section" for item in missing_section["misses"])
 

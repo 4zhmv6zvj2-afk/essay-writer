@@ -55,3 +55,19 @@ _Avoid_: Cover config, title metadata, front-page schema
 **Download State**:
 The persisted sequence record of attempted source links, saved open-access PDFs, and unresolved candidate items carried into the leftover download list.
 _Avoid_: Fetch cache, link manifest, download ledger
+
+**Harvard Referencing**:
+The Cite Them Right author-date citation and reference-list system enforced across in-text formatting, italicised reference runs, A–Z ordering, year-letter disambiguation, and final Word compliance verification.
+_Avoid_: Bibliography style, citation formatting, ref style
+
+**Citation Marker**:
+A source-id placeholder (`[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or narrative `@S3`) written in drafts so Word export resolves exact in-text citations and reference entries from saved sources.
+_Avoid_: Inline tag, citation token, short-id placeholder
+
+**Roll-Forward**:
+Creating a new numbered sequence version from an existing sequence by carrying forward kept sources, brief state, and confirmed structure while pruning dropped works.
+_Avoid_: Version clone, sequence copy, carry-over
+
+**Inherited Lock**:
+A thesis, purpose, or structure commitment carried over from a prior version or confirmed stage that remains fixed unless explicitly reopened.
+_Avoid_: Sticky lock, carried lock, legacy commitment

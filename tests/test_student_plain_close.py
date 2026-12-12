@@ -41,9 +41,9 @@ from essay_writer.stages.stage_notes import note_look
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.word.draft_length import MODEL_LINE, student_review_text
 from essay_writer.word.essay_draft import ship_4a, ship_4b
+from essay_writer.word.reference_gates import stage10_reference_block
 from essay_writer.word.review import PERSON_BLOCK, essay_review, writer_clears_left
 from essay_writer.word.word_log import FIRST_DRAFT_READY
-from essay_writer.word.word_references import stage10_reference_block
 from essay_writer.workspace.new_version import has_critical_note
 from essay_writer.workspace.paths import uploads_dir, work_dir
 
