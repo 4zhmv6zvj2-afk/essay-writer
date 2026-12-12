@@ -31,18 +31,20 @@ _MODULE_CODE = re.compile(
     r"(?i:\bmodule(?:\s+code\b\s*[:\-]?|\s*[:\-]))\s*([A-Z]{2,6}\d{3,4}(?:[A-Z]{2,8})?)\b"
 )
 _MODULE_TITLE = re.compile(r"(?im)^\s*module\s+title\s*:\s*(.+)$")
+_LIST_MARKER = r"(?:(?:[-*•]|\d{1,2}[.)])[ \t]+)"
+_TITLE_LEAD = rf"(?:^[ \t]*{_LIST_MARKER}?|[.!?]\s+)"
 _TITLE_PAGE = re.compile(
-    r"(?im)^\s*(?:[-*•]\s+)?(?:title|cover)\s+(?:page|sheet)(?:\s*\([^()\n]{1,40}\))?\s*:\s*(.+)$"
+    rf"(?im)^[ \t]*{_LIST_MARKER}?(?:title|cover)\s+(?:page|sheet)(?:\s*\([^()\n]{{1,40}}\))?\s*:\s*(.+)$"
 )
 _TITLE_PAGE_SAYS = re.compile(
-    r"(?im)(?:^\s*|[.!?]\s+)"
+    rf"(?im){_TITLE_LEAD}"
     r"(?:(?:the|a|an|your)\s+)?(?:anonymous\s+)?"
     r"(?:title|cover)\s+(?:page|sheet)\s+"
     r"(?:(?:should|must|needs\s+to|needs)\s+|(?:with|showing|containing|including|listing)\s+)"
     r"([^.\n]+)"
 )
 _TITLE_PAGE_WITH = re.compile(
-    r"(?im)(?:^\s*|[.!?]\s+)"
+    rf"(?im){_TITLE_LEAD}"
     r"(?:please\s+)?"
     r"(?:include|provide|attach|add|use|submit)\s+"
     r"(?:(?:a|an|the|your)\s+)?(?:anonymous\s+)?"
@@ -51,7 +53,7 @@ _TITLE_PAGE_WITH = re.compile(
     r"([^.\n]+)"
 )
 _TITLE_PAGE_ON = re.compile(
-    r"(?im)(?:^\s*|[.!?]\s+)"
+    rf"(?im){_TITLE_LEAD}"
     r"(?:"
     r"on\s+(?:the|a|an|your)\s+(?:anonymous\s+)?(?:title|cover)\s+(?:page|sheet)\s*,?\s*"
     r"(?:please\s+)?(?:include|show|list|state|provide|put|give)\s+([^.\n]+)"
@@ -136,7 +138,7 @@ _REG_NEG = re.compile(r"(?i)\b(?:do not|don't|must not|should not|without|no)\b"
 _TITLE_HEADING = re.compile(
     r"(?i)^\s*#{0,3}\s*(?:anonymous\s+)?(?:title|cover)\s+(?:page|sheet)\s*:?\s*$"
 )
-_TITLE_BULLET = re.compile(r"^\s*(?:[-*]|\d{1,2}[.)])\s+")
+_TITLE_BULLET = re.compile(r"^\s*(?:[-*•]|\d{1,2}[.)])\s+")
 _TITLE_NEXT = re.compile(
     r"(?i)^\s*#{0,3}\s*(?:aim|assignment(?:\s+task|\s+question)?|question|task|"
     r"format|genre|module\s+code|module\s+title|word\s+count|submission|pages|"
@@ -171,12 +173,19 @@ _TITLE_LABELS = (
 # "programme name", "name of the programme", and "programme's name" ask for the
 # programme. The leftover word "name" is not the student's name.
 _PROGRAMME_NAME = (
-    r"programme name"
-    r"|name of (?:the |a |an )?programme"
-    r"|programme['\u2019]s name"
+    r"(?:(?:degree|course)\s+)?program(?:me)? name"
+    r"|name of (?:(?:the|a|an)\s+)?(?:(?:degree|course)\s+)?program(?:me)?"
+    r"|(?:(?:degree|course)\s+)?program(?:me)?['\u2019]s name"
 )
-_PROGRAMME_ASK = re.compile(rf"(?i)\b(?:{_PROGRAMME_NAME}|programme code|partner institution)\b")
 _PROGRAMME_NAME_ASK = re.compile(rf"(?i)\b(?:{_PROGRAMME_NAME})\b")
+_PROGRAMME_FIELD = re.compile(
+    r"(?i)^(?:"
+    r"(?:(?:degree|course|study|academic)\s+)?program(?:me)?(?:\s+(?:name|code|title|of\s+study))?"
+    r"|name\s+of\s+(?:(?:the|a|an)\s+)?(?:(?:degree|course)\s+)?program(?:me)?"
+    r"|(?:(?:degree|course)\s+)?program(?:me)?['\u2019]s\s+name"
+    r"|partner\s+institution"
+    r")$"
+)
 _BANDISH = re.compile(
     r"(?i)\b(?:thin|partial|sound|clear|exact|consistent|coherent|competent|"
     r"satisfactory|appropriate|relevant|poor|good|excellent|adequate|"
@@ -184,7 +193,9 @@ _BANDISH = re.compile(
 )
 # A thousands separator is part of a number. It is not a new field.
 _ASK_SPLIT = re.compile(r"\s*(?:(?<!\d),(?!\d)|;|\band\b)\s*")
-_ASK_LEAD = re.compile(r"(?i)^(?:please\s+)?(?:include|show|print|state|list|give|with)\s+")
+_ASK_LEAD = re.compile(
+    r"(?i)^(?:please\s+)?(?:include|show|print|state|list|give|with|contain|specify|provide)\s+"
+)
 # "It should specify the module title, ..." is a list of fields, not one field.
 _FIELD_CUE = re.compile(
     r"(?i)^(?:please\s+)?"
@@ -693,7 +704,7 @@ def _known_phrase(phrase: str) -> bool:
             return True
     if folded in {"title", "essay title", "report title"}:
         return True
-    if _PROGRAMME_ASK.search(folded) and not _PROGRAMME_ASK.sub(" ", folded).strip():
+    if _PROGRAMME_FIELD.fullmatch(folded):
         return True
     return False
 
@@ -893,7 +904,6 @@ def title_page_spec(text: str) -> dict[str, Any]:
     elif _NAME_ON.search(labels):
         spec["name"] = "required"
     spec["registration"] = _registration_asked(labels)
-    spec["programme"] = _PROGRAMME_ASK.search(labels) is not None
     ask = "\n".join(
         part for part in (_title_page_blob(labels), _marking_title_asks(labels)) if part
     )
@@ -908,11 +918,18 @@ def title_page_spec(text: str) -> dict[str, Any]:
                 continue
             if _has_label(folded, label) and key not in spec["fields"]:
                 spec["fields"].append(key)
+        phrases = _phrase_items(ask)
         if "assignment_title" not in spec["fields"]:
-            for phrase in _phrase_items(ask):
+            for phrase in phrases:
                 cleaned = _ASK_ARTICLE.sub("", phrase.casefold().strip()).strip()
                 if cleaned == "title":
                     spec["fields"].append("assignment_title")
+                    break
+        if not spec["programme"]:
+            for phrase in phrases:
+                cleaned = _ASK_ARTICLE.sub("", phrase.casefold().strip()).strip()
+                if _PROGRAMME_FIELD.fullmatch(cleaned):
+                    spec["programme"] = True
                     break
         if "name" in spec["fields"] and spec["name"] == "silent":
             spec["name"] = "required"
