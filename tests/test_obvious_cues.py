@@ -18,7 +18,7 @@ import pytest
 from docx import Document
 from helpers import open_sequence
 
-from essay_writer.assignment_gate import (
+from essay_writer.brief.assignment_gate import (
     FORMAT_NAMED_ONE,
     FORMAT_UNREAD,
     NO_MARK_SCHEME,
@@ -29,13 +29,13 @@ from essay_writer.assignment_gate import (
     percentage_weights_only,
     read_assignment,
 )
+from essay_writer.citations.textutil import word_band_from_brief_text
 from essay_writer.paths import essay_dir
 from essay_writer.specialists import grok_bot
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.specialists.writer import document_word_band
 from essay_writer.stage_llm import brief_genre, stage_title
 from essay_writer.stage_run import essay_stage
-from essay_writer.textutil import word_band_from_brief_text
 
 EVALUATE = (
     "Evaluate how a named supply chain should integrate sustainability for competitive advantage."
@@ -451,7 +451,13 @@ def test_essay_cues_b4_one_reader_serves_every_seat(case_id, workspace):
     assert shared["format"] == "report"
     assert shared["question"] == EVALUATE
 
-    source = Path(__file__).resolve().parents[1] / "src" / "essay_writer" / "assignment_gate.py"
+    source = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "essay_writer"
+        / "brief"
+        / "assignment_gate.py"
+    )
     tree = ast.parse(source.read_text(encoding="utf-8"))
     imported: list[str] = []
     for node in ast.walk(tree):
@@ -468,7 +474,7 @@ def test_essay_cues_b4_one_reader_serves_every_seat(case_id, workspace):
         "Evaluate how a rival sentence could be taken.\n",
     )
     assert read_assignment(labelled)["question"] == "How do chokepoints constrain the corridor?"
-    from essay_writer.mark_scheme_fit import specialist_lookup_query
+    from essay_writer.brief.mark_scheme_fit import specialist_lookup_query
 
     query = specialist_lookup_query(labelled, ["industry source"])
     assert "How do chokepoints constrain the corridor?" in query

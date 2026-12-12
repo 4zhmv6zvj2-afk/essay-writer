@@ -9,14 +9,8 @@ from typing import Any
 
 import pytest
 
-from essay_writer import (
-    follow_up,
-    late_chain,
-    outline_primary,
-    paths,
-    projects,
-    stage_llm,
-)
+from essay_writer import follow_up, late_chain, paths, projects, stage_llm
+from essay_writer.brief import outline_primary
 from essay_writer.stage_run import essay_stage
 
 REPO = Path(__file__).resolve().parents[1]

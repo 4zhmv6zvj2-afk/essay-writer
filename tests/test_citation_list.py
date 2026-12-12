@@ -14,11 +14,11 @@ from test_student_plain_close import _assert_plain, _close_pack, _final_file
 from test_word_references_4a import JONES_LINE, MODULE, QIN_LINE, _plant_stage10_pack
 
 from essay_writer import __version__
-from essay_writer.citation_limits import apply_body_cites
+from essay_writer.citations.citation_limits import apply_body_cites
+from essay_writer.citations.reference_line import reference_line
 from essay_writer.essay_draft import ship_4b
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import module_code, work_dir
-from essay_writer.reference_line import reference_line
 from essay_writer.research.saved_sources import (
     _stored_for_part,
     attach_note,
@@ -228,7 +228,7 @@ def test_later_reference_lines_come_from_the_list(workspace, monkeypatch):
     def _rebuilt(_source: dict) -> str:
         raise AssertionError("reference line rebuilt")
 
-    monkeypatch.setattr("essay_writer.reference_line.reference_line", _rebuilt)
+    monkeypatch.setattr("essay_writer.citations.reference_line.reference_line", _rebuilt)
     pack = {
         "essay_id": seq,
         "sections": [
@@ -831,7 +831,7 @@ def test_each_entry_stores_the_short_form_and_the_full_line(workspace, monkeypat
         return "A different reference line."
 
     monkeypatch.setattr("essay_writer.research.saved_sources.full_reference", _rebuilt)
-    monkeypatch.setattr("essay_writer.reference_line.reference_line", _rebuilt)
+    monkeypatch.setattr("essay_writer.citations.reference_line.reference_line", _rebuilt)
     lines = usable_word_reference_lines(
         rows,
         {"essay_id": seq, "sections": [{"heading": "Findings", "body": DRAFT}]},

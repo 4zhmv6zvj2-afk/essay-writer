@@ -22,9 +22,10 @@ from helpers import (
     write_upload,
 )
 
+from essay_writer.citations.reference_line import reference_line as _reference_line
+from essay_writer.citations.textutil import count_words
 from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.paths import essay_dir, module_code, work_dir, workspace_root
-from essay_writer.reference_line import reference_line as _reference_line
 from essay_writer.shells import front_office
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stage_launch import stage_launch
@@ -32,7 +33,6 @@ from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
-from essay_writer.textutil import count_words
 from essay_writer.validate import essay_pack_validate
 
 

@@ -11,13 +11,13 @@ Grok Build delegate to assignment_gate.assignment_requirements.
 
 from helpers import open_sequence
 
-from essay_writer.assignment_gate import assignment_requirements, read_assignment
-from essay_writer.brief_contract import (
+from essay_writer.brief.assignment_gate import assignment_requirements, read_assignment
+from essay_writer.brief.brief_contract import (
     missing_title_fields,
     pack_with_registration,
     remember_registration,
 )
-from essay_writer.diary import (
+from essay_writer.brief.diary import (
     cover_label_kept,
     scrub_title_page_labels,
     title_page_spec,
@@ -111,7 +111,7 @@ def test_polluted_assignment_labels_scrub_on_read(workspace, monkeypatch):
     dirty = dict(record)
     dirty["title_page"] = page
     monkeypatch.setattr(
-        "essay_writer.assignment_gate.read_assignment",
+        "essay_writer.brief.assignment_gate.read_assignment",
         lambda _essay_id: dirty,
     )
     scrubbed = scrub_title_page_labels(page, BRIEF)

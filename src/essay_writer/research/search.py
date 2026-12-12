@@ -1474,7 +1474,7 @@ def essay_dig(
     blocked = guard_write_door(work_dir(essay_id))
     if blocked:
         return blocked
-    from essay_writer.assignment_gate import confirmed_question
+    from essay_writer.brief.assignment_gate import confirmed_question
     from essay_writer.research.min_sources import ASK_QUESTION
 
     question = confirmed_question(essay_id)

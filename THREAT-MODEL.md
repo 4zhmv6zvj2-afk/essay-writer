@@ -70,7 +70,7 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
 - sinks: workspace file writes, `.docx` creation, `setup.json` / `setup.secrets.json` writes, stage pointer and EQR verdict storage.
 
 ### S2 Workspace Path Resolution, Intake & File Reads
-- paths: `src/essay_writer/paths.py`, `src/essay_writer/files.py`, `src/essay_writer/intake.py`, `src/essay_writer/vision.py`, `src/essay_writer/brief_*.py`, `src/essay_writer/not_in_sources.py`, `src/essay_writer/install/quarantine.py`, `src/essay_writer/user_place.py`
+- paths: `src/essay_writer/paths.py`, `src/essay_writer/files.py`, `src/essay_writer/intake.py`, `src/essay_writer/brief/vision.py`, `src/essay_writer/brief/brief_*.py`, `src/essay_writer/citations/not_in_sources.py`, `src/essay_writer/install/quarantine.py`, `src/essay_writer/user_place.py`
 - reached by: P2, P3
 - input: filenames, relative locators, module/sequence IDs, uploaded briefs, PDFs, `.docx` drafts, photos.
 - invariants:
@@ -80,7 +80,7 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
 - sinks: local file reads, `python-docx` parsing, copies/moves into `uploads/` and `Essay-writer/`, macOS `removexattr` (`clear_mac_quarantine`).
 
 ### S3 Outbound Network Fetches (Search, Resolvers & Paper Downloads)
-- paths: `src/essay_writer/research/safe_url.py`, `src/essay_writer/research/search.py`, `src/essay_writer/research/downloads.py`, `src/essay_writer/research/download_state.py`, `src/essay_writer/research/free_copies.py`, `src/essay_writer/research/resolvers.py`, `src/essay_writer/research/research.py`, `src/essay_writer/cite_open.py`
+- paths: `src/essay_writer/research/safe_url.py`, `src/essay_writer/research/search.py`, `src/essay_writer/research/downloads.py`, `src/essay_writer/research/download_state.py`, `src/essay_writer/research/free_copies.py`, `src/essay_writer/research/resolvers.py`, `src/essay_writer/research/research.py`, `src/essay_writer/citations/cite_open.py`
 - reached by: P1, P3
 - input: URLs from model arguments or scholarly APIs, DNS responses, redirect `Location` headers, HTTP bodies.
 - invariants:

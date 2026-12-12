@@ -11,8 +11,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from essay_writer import assignment_gate as essay_assignment_gate
-from essay_writer.brief_io import module_brief_text
+from essay_writer.brief import assignment_gate as essay_assignment_gate
+from essay_writer.brief.brief_io import module_brief_text
 
 _TABLE_ROW = re.compile(r"^\s*\|(.+)\|\s*$")
 _PERCENT = re.compile(r"(\d{1,3})\s*%")

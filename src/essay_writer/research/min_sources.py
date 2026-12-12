@@ -105,10 +105,10 @@ def accept_smaller_questions(question: str, reply: Any = None) -> list[str]:
 
 def assignment_floor(essay_id: str) -> dict[str, Any]:
     """The stored floor for this sequence. A stated count wins over the word rate."""
-    from essay_writer.assignment_gate import mark_scheme_text
-    from essay_writer.brief_checks import stated_word_totals, word_total_clash
-    from essay_writer.brief_io import module_brief_text
-    from essay_writer.textutil import word_band_from_brief_text
+    from essay_writer.brief.assignment_gate import mark_scheme_text
+    from essay_writer.brief.brief_checks import stated_word_totals, word_total_clash
+    from essay_writer.brief.brief_io import module_brief_text
+    from essay_writer.citations.textutil import word_band_from_brief_text
 
     scheme = mark_scheme_text(essay_id)
     brief = module_brief_text(essay_id)
@@ -147,7 +147,7 @@ def is_gap(record: dict[str, Any]) -> bool:
 
 def countable_upload(essay_id: str, raw: dict[str, Any]) -> dict[str, Any] | None:
     """A student file that would be kept and can be cited. The brief is not one."""
-    from essay_writer.not_in_sources import gather_source
+    from essay_writer.citations.not_in_sources import gather_source
 
     if not isinstance(raw, dict):
         return None

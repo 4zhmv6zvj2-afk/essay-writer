@@ -6,9 +6,13 @@ from pathlib import Path
 from docx import Document
 from helpers import ESSAY, TOPIC, card_digest_for, open_sequence
 
-from essay_writer.cite_open import apply_opened_citation, compound_author, in_text_page_issues
-from essay_writer.not_in_sources import read_gathered_text
-from essay_writer.reference_line import reference_line as raw_reference_line
+from essay_writer.citations.cite_open import (
+    apply_opened_citation,
+    compound_author,
+    in_text_page_issues,
+)
+from essay_writer.citations.not_in_sources import read_gathered_text
+from essay_writer.citations.reference_line import reference_line as raw_reference_line
 from essay_writer.research.research import essay_research_summary
 from essay_writer.stage_llm import stage_settings
 from essay_writer.word import write_docx
@@ -93,9 +97,9 @@ def test_overlays_and_notes_record_citation_shape():
     assert "**References**" in printer
     assert "Available at: doi:" in printer
     assert "stays blank" in printer
-    assert "[online]" not in (REPO / "src" / "essay_writer" / "textutil.py").read_text(
-        encoding="utf-8"
-    )
+    assert "[online]" not in (
+        REPO / "src" / "essay_writer" / "citations" / "textutil.py"
+    ).read_text(encoding="utf-8")
 
 
 def test_citation_check_opens_a_large_pdf(workspace):
@@ -629,7 +633,7 @@ def test_in_text_page_check_reads_a_joint_narrative_label(workspace):
 
 def test_a_page_of_a_word_export_footer_is_a_printed_page(workspace):
     """`Page 32 of 40` in a footer counts as page 32, not as no printed page."""
-    from essay_writer.cite_open import open_for_citation
+    from essay_writer.citations.cite_open import open_for_citation
 
     folder = workspace / "uploads" / ESSAY
     folder.mkdir(parents=True)

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from essay_writer.citations.not_in_sources import read_gathered_text
 from essay_writer.confirm import refuse
 from essay_writer.fingerprint import file_sha256
-from essay_writer.not_in_sources import read_gathered_text
 from essay_writer.paths import (
     BRIEF_NAMES,
     confine,

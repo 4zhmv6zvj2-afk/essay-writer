@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from helpers import open_sequence
 
-from essay_writer.assignment_gate import (
+from essay_writer.brief.assignment_gate import (
     NO_MARK_SCHEME,
     PERCENTAGE_WEIGHTS,
     _brief_without_scheme,
@@ -22,7 +22,7 @@ from essay_writer.assignment_gate import (
     percentage_weights_only,
     read_assignment,
 )
-from essay_writer.diary import marking_table_span
+from essay_writer.brief.diary import marking_table_span
 from essay_writer.paths import essay_dir
 from essay_writer.specialists.grok_bot import basics_pass_lines
 

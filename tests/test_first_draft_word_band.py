@@ -5,6 +5,7 @@ The hyphen acceptance ids for this file live in the docstrings below.
 
 from helpers import open_sequence, plant_gathered_source, write_upload
 
+from essay_writer.citations.textutil import count_words
 from essay_writer.late_chain import STAGE6_OPEN
 from essay_writer.paths import essay_dir, module_code
 from essay_writer.review import essay_review, writer_clears_left
@@ -16,7 +17,6 @@ from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
 from essay_writer.stage_notes import note_look
 from essay_writer.stage_run import essay_stage
-from essay_writer.textutil import count_words
 from essay_writer.word_log import FIRST_DRAFT_READY
 
 QUESTION = "How do chokepoints constrain tanker flows through the corridor?"

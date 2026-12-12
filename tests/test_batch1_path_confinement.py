@@ -4,15 +4,12 @@ from __future__ import annotations
 
 import json
 
-import pytest
 from helpers import ESSAY, OTHER, open_sequence
 
-from essay_writer.cite_open import pdf_from_source, record_read_gaps
 from essay_writer.essay_draft import ship_4b
 from essay_writer.files import essay_originals
 from essay_writer.intake import essay_unassigned_collect
 from essay_writer.known_paths import (
-    RepoSaveRefused,
     allow_research_path,
     known_recorded_paths,
     repo_root,
@@ -179,15 +176,6 @@ def test_known_paths_blocks_poisoned_fields_and_save_bypass(workspace, tmp_path)
     # Even a valid listed path cannot be used with save=True
     assert allow_research_path(seq, str(outside_doc), save=True)["allowed"] is False
     assert allow_research_path(seq, str(secret_file), save=False)["allowed"] is False
-
-
-def test_cite_open_fails_closed_without_valid_essay_and_refuses_repo_mkdir():
-    assert pdf_from_source({"path": "/etc/passwd.pdf"}) is None
-    assert pdf_from_source({"locator": "uploads/../secret.pdf"}) is None
-    repo_bad = repo_root() / "src" / "essay_writer" / "nonexistent_dir_x"
-    with pytest.raises(RepoSaveRefused):
-        record_read_gaps(repo_bad, [{"source": "x.pdf", "part": 1, "reason": "unreadable"}])
-    assert not repo_bad.exists()
 
 
 def test_secret_files_and_local_pin_hardening(workspace, tmp_path):

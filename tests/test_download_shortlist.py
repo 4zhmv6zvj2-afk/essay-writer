@@ -19,7 +19,7 @@ from docx import Document
 from helpers import OTHER, card_digest_for, open_sequence, write_proof
 
 import essay_writer.shells as shells
-from essay_writer.assignment_gate import confirmed_question
+from essay_writer.brief.assignment_gate import confirmed_question
 from essay_writer.essay_draft import ship_4a
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research.min_sources import ASK_QUESTION

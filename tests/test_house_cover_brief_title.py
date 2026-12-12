@@ -6,7 +6,7 @@ AC2: sequence id and Counted words still print (no regression).
 
 from helpers import ESSAY, pack
 
-from essay_writer.diary import (
+from essay_writer.brief.diary import (
     assignment_on_cover,
     cover_field_rows,
     cover_lines_from_field_rows,
@@ -49,11 +49,11 @@ def test_house_cover_uses_brief_title_when_pack_is_body_only(workspace, monkeypa
     assert assignment_on_cover(saved, report, REPORT_BRIEF) == BRIEF_TITLE
 
     monkeypatch.setattr(
-        "essay_writer.assignment_gate.read_assignment",
+        "essay_writer.brief.assignment_gate.read_assignment",
         lambda _essay_id: _gate_record(),
     )
     monkeypatch.setattr(
-        "essay_writer.brief_io.module_brief_text",
+        "essay_writer.brief.brief_io.module_brief_text",
         lambda _essay_id: REPORT_BRIEF,
     )
     rows = cover_field_rows(SEQ, saved, report, essay=True)
@@ -68,11 +68,11 @@ def test_house_cover_keeps_sequence_id_and_counted_words_with_body_only_pack(
     saved = _body_only_pack()
     report = _report(88)
     monkeypatch.setattr(
-        "essay_writer.assignment_gate.read_assignment",
+        "essay_writer.brief.assignment_gate.read_assignment",
         lambda _essay_id: _gate_record(),
     )
     monkeypatch.setattr(
-        "essay_writer.brief_io.module_brief_text",
+        "essay_writer.brief.brief_io.module_brief_text",
         lambda _essay_id: REPORT_BRIEF,
     )
     rows = cover_field_rows(SEQ, saved, report, essay=True)

@@ -38,7 +38,8 @@ from test_first_draft_save import (
 
 import essay_writer.shells as shells
 from essay_writer import word as word_mod
-from essay_writer.assignment_gate import assignment_requirements
+from essay_writer.brief.assignment_gate import assignment_requirements
+from essay_writer.citations.textutil import count_words
 from essay_writer.draft_record import record_from_pack, resolve_saved_sources
 from essay_writer.paths import essay_dir, module_code, relative, work_dir
 from essay_writer.review import (
@@ -53,7 +54,6 @@ from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_notes import note_look, render_tracking
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import _pointer_path, blank_pointer, note_path
-from essay_writer.textutil import count_words
 from essay_writer.word import (
     intact_saved_first_draft,
     render_word,

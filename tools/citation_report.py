@@ -18,21 +18,21 @@ _SRC = _ROOT / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from essay_writer.fingerprint import file_sha256  # noqa: E402
-from essay_writer.harvard import _PARTICLES, _sort_name  # noqa: E402
-from essay_writer.harvard_ref_check import _open, _split  # noqa: E402
-from essay_writer.reference_line import reference_line  # noqa: E402
-from essay_writer.review import stored_review_word_hashes  # noqa: E402
-from essay_writer.textutil import (  # noqa: E402
+from essay_writer.citations.harvard import _PARTICLES, _sort_name  # noqa: E402
+from essay_writer.citations.harvard_ref_check import _open, _split  # noqa: E402
+from essay_writer.citations.reference_line import reference_line  # noqa: E402
+from essay_writer.citations.textutil import (  # noqa: E402
     YEAR,
     decode_stored_text,
     fold_name,
     norm_space,
     same_author_initials,
 )
+from essay_writer.citations.writer_markers import marker_ids, mask_markers  # noqa: E402
+from essay_writer.fingerprint import file_sha256  # noqa: E402
+from essay_writer.review import stored_review_word_hashes  # noqa: E402
 from essay_writer.word import _paragraph_segments  # noqa: E402
 from essay_writer.word_references import cite_reference_gaps  # noqa: E402
-from essay_writer.writer_markers import marker_ids, mask_markers  # noqa: E402
 
 _TEXT = frozenset({".md", ".txt"})
 _WORD = frozenset({".docx"})

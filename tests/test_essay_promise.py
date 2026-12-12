@@ -17,7 +17,7 @@ import pytest
 from helpers import open_sequence
 
 from essay_writer import __version__
-from essay_writer.assignment_gate import (
+from essay_writer.brief.assignment_gate import (
     FORMAT_NAMED_ONE,
     QUESTION_NAMED_ONE,
     read_assignment,

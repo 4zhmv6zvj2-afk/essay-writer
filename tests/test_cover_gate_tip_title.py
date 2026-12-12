@@ -6,7 +6,7 @@ AC2: RPT5001AA-style diary cover prints the brief assignment title when the pack
 
 from helpers import pack
 
-from essay_writer.diary import (
+from essay_writer.brief.diary import (
     assignment_on_cover,
     cover_field_rows,
     cover_lines_from_field_rows,
@@ -66,7 +66,7 @@ def test_diary_cover_uses_brief_title_when_pack_carries_gate_tip(workspace, monk
     }
     report = {"title": "How to score high: 70+.", "word_count": {"counted": 42}}
     monkeypatch.setattr(
-        "essay_writer.brief_io.module_brief_text",
+        "essay_writer.brief.brief_io.module_brief_text",
         lambda _essay_id: BRIEF,
     )
     rows = cover_field_rows(SEQ, saved, report, essay=False)

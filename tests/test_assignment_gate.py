@@ -2,7 +2,7 @@
 
 from helpers import ESSAY, pack, picked
 
-from essay_writer.assignment_gate import assignment_gate, read_assignment
+from essay_writer.brief.assignment_gate import assignment_gate, read_assignment
 from essay_writer.gates import essay_gates
 from essay_writer.paths import essay_dir
 from essay_writer.projects import essay_sequence_new

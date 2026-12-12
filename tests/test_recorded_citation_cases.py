@@ -20,14 +20,14 @@ import pytest
 from docx import Document
 from helpers import docx_citation_fields, recorded_marker_draft
 
+from essay_writer.citations.harvard import _author_key
+from essay_writer.citations.textutil import count_words
+from essay_writer.citations.writer_markers import marker_ids
 from essay_writer.gates import evaluate_gates
-from essay_writer.harvard import _author_key
 from essay_writer.research.min_sources import cap_for_words
 from essay_writer.research.saved_sources import _source_lookup, stored_authors
 from essay_writer.specialists.writer import finish_first_draft
-from essay_writer.textutil import count_words
 from essay_writer.word import render_word
-from essay_writer.writer_markers import marker_ids
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "tests" / "fixtures" / "runs"

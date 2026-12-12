@@ -11,7 +11,7 @@ from pathlib import Path
 
 from essay_writer.fingerprint import file_sha256
 
-SOURCE = "essay_writer.vision.prepare_photo"
+SOURCE = "essay_writer.brief.vision.prepare_photo"
 MAX_PHOTO_BYTES = 2_000_000
 MAX_READING_CHARS = 200_000
 

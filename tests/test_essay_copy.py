@@ -20,7 +20,7 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.assignment_gate import assignment_gate
+from essay_writer.brief.assignment_gate import assignment_gate
 from essay_writer.confirm import NO_MATCHING_DRAFT, phase_refusal
 from essay_writer.copy import essay_shelf_put
 from essay_writer.diagnostics.build_status import (

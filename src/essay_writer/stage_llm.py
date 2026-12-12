@@ -27,11 +27,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from essay_writer.assignment_gate import (
+from essay_writer.brief.assignment_gate import (
     assignment_requirements,
     study_defaults_allowed,
 )
-from essay_writer.brief_checks import BRIEF_GENRE, brief_file_genre
+from essay_writer.brief.brief_checks import BRIEF_GENRE, brief_file_genre
 from essay_writer.paths import module_code
 from essay_writer.prompt_content import (
     CRAFT_BY_STAGE,
@@ -198,7 +198,7 @@ def stage_title(stage: str, genre: str | None = None) -> str:
         if titled:
             return titled
     elif isinstance(genre, str) and genre not in {"essay", "report", "diary"}:
-        from essay_writer.brief_contract import has_mapping
+        from essay_writer.brief.brief_contract import has_mapping
 
         if stage in {"2", "3"}:
             if has_mapping(genre):
@@ -316,7 +316,7 @@ def prompt_overlay(stage: str, genre: str | None = None) -> str:
 
         return REVIEW_PROMPT
     if isinstance(genre, str) and genre not in {"essay", "report", "diary"}:
-        from essay_writer.brief_contract import (
+        from essay_writer.brief.brief_contract import (
             MAPPED_TYPE_OVERLAY,
             UNMAPPED_REASON,
             has_mapping,

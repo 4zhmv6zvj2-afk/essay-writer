@@ -14,14 +14,14 @@ from datetime import UTC, datetime
 from docx import Document
 from helpers import ESSAY, open_sequence, write_upload
 
-from essay_writer.citation_limits import (
+from essay_writer.citations.citation_limits import (
     apply_body_cites,
     same_idea,
     withhold_body_cites,
 )
-from essay_writer.cite_open import citation_year, page_span_printed, publication_year
+from essay_writer.citations.cite_open import citation_year, page_span_printed, publication_year
+from essay_writer.citations.not_in_sources import check_claims
 from essay_writer.gates import _gathered_texts, unquoted_exact
-from essay_writer.not_in_sources import check_claims
 from essay_writer.research import safe_url
 from essay_writer.research.downloads import classify_download, links_card
 from essay_writer.research.resolvers import doi_org_lookup
@@ -178,7 +178,7 @@ def test_same_idea_needs_most_claim_words_not_half():
 
 def test_withheld_page_cite_stays_unchanged_in_the_returned_text(workspace):
     """apply_body_cites and withhold_body_cites leave draft prose untouched."""
-    from essay_writer.citation_limits import _write_record
+    from essay_writer.citations.citation_limits import _write_record
 
     page_text = "The claim (Peng, 2018, p. 12) stands."
     et_al_text = "Peng et al. (2018) found the same."
@@ -210,7 +210,7 @@ def test_withheld_page_cite_stays_unchanged_in_the_returned_text(workspace):
 
 
 def test_cite_look_is_absent():
-    import essay_writer.cite_open as cite_open
+    import essay_writer.citations.cite_open as cite_open
 
     assert not hasattr(cite_open, "cite_look")
 

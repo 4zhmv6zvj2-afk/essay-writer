@@ -153,7 +153,7 @@ def test_in_text_cites_match_the_reference_list(workspace):
 
 def test_ac3_build_covered_cursor_and_grok_share_ctr_rules():
     """AC3. Grok Bot and Grok Build read one stage 6 rule, and Word uses reference_parts."""
-    from essay_writer import textutil
+    from essay_writer.citations import textutil
     from essay_writer.validate import inspect_pack
     from essay_writer.word import write_docx as writer
 

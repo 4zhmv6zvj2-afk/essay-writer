@@ -10,8 +10,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from essay_writer import brief_io as essay_brief_io
-from essay_writer.cover_spec import (
+from essay_writer.brief import brief_io as essay_brief_io
+from essay_writer.brief.cover_spec import (
     _ASSIGNMENT_LINE,
     _BRIEF_TITLE_LINE,
     _CRUMB_LABEL,
@@ -26,17 +26,17 @@ from essay_writer.cover_spec import (
     stored_cover_title,
     title_page_spec,
 )
-from essay_writer.cover_spec import diary_ask as diary_ask
-from essay_writer.cover_spec import diary_signals as diary_signals
-from essay_writer.cover_spec import extract_marking_table as extract_marking_table
-from essay_writer.cover_spec import genre_from_brief_text as genre_from_brief_text
-from essay_writer.cover_spec import marking_table_bounds as marking_table_bounds
-from essay_writer.cover_spec import marking_table_span as marking_table_span
-from essay_writer.cover_spec import mint_module_id as mint_module_id
-from essay_writer.cover_spec import scrub_title_page_labels as scrub_title_page_labels
-from essay_writer.cover_spec import top_column_quote as top_column_quote
+from essay_writer.brief.cover_spec import diary_ask as diary_ask
+from essay_writer.brief.cover_spec import diary_signals as diary_signals
+from essay_writer.brief.cover_spec import extract_marking_table as extract_marking_table
+from essay_writer.brief.cover_spec import genre_from_brief_text as genre_from_brief_text
+from essay_writer.brief.cover_spec import marking_table_bounds as marking_table_bounds
+from essay_writer.brief.cover_spec import marking_table_span as marking_table_span
+from essay_writer.brief.cover_spec import mint_module_id as mint_module_id
+from essay_writer.brief.cover_spec import scrub_title_page_labels as scrub_title_page_labels
+from essay_writer.brief.cover_spec import top_column_quote as top_column_quote
+from essay_writer.citations.textutil import section_word_band, word_band_from_brief_text
 from essay_writer.paths import module_code, sequence_number
-from essay_writer.textutil import section_word_band, word_band_from_brief_text
 
 MAX_DIARY_ENTRIES = 100
 _OCCASION = re.compile(r"(?i)one entry for each [^:\n]{0,60}:\s*([^\n.]+)")
@@ -240,7 +240,7 @@ def section_word_plan(
 
 def section_plan_for(essay_id: str) -> dict[str, Any]:
     """Section lengths from the assignment record, not a second parse."""
-    from essay_writer.assignment_gate import assignment_requirements
+    from essay_writer.brief.assignment_gate import assignment_requirements
 
     record = assignment_requirements(essay_id)
     if record.get("mapped") is False:
@@ -461,8 +461,8 @@ def cover_field_rows(
     Programme rows print only when the brief asks. A diary cover and an essay
     cover use that same rule. A real stored title is the first line.
     """
-    from essay_writer.assignment_gate import assignment_requirements, read_assignment
-    from essay_writer.programme import PROGRAMME
+    from essay_writer.brief.assignment_gate import assignment_requirements, read_assignment
+    from essay_writer.brief.programme import PROGRAMME
 
     brief = essay_brief_io.module_brief_text(essay_id)
     seen = assignment_requirements(essay_id)
@@ -580,7 +580,7 @@ def cover_lines_from_field_rows(
     rows: list[CoverFieldRow],
 ) -> list[str]:
     """Print cover rows. Registration is ordered before counted words when stored."""
-    from essay_writer.assignment_gate import assignment_requirements
+    from essay_writer.brief.assignment_gate import assignment_requirements
 
     seen = assignment_requirements(essay_id)
     stored = seen.get("title_page")
@@ -601,7 +601,7 @@ def ensure_house_cover_lines(
     lines: list[str],
 ) -> list[str]:
     """Module or sequence id, assignment title, and report word count when the brief stayed silent."""
-    from essay_writer.assignment_gate import read_assignment
+    from essay_writer.brief.assignment_gate import read_assignment
 
     record = read_assignment(essay_id)
     if record.get("active") is True and record.get("mapped") is False:
@@ -682,7 +682,7 @@ def layout_spec(text: str) -> dict[str, Any]:
 
 def layout_for(essay_id: str) -> dict[str, Any]:
     """Page layout on the assignment record. The brief is read once into that record."""
-    from essay_writer.assignment_gate import read_assignment
+    from essay_writer.brief.assignment_gate import read_assignment
 
     stored = read_assignment(essay_id).get("page_layout")
     if isinstance(stored, dict):
@@ -729,7 +729,7 @@ def missing_cover_fields(
     report: dict[str, Any],
 ) -> list[str]:
     """Required cover fields with no stored value. Custom labels use title_page_fields."""
-    from essay_writer.assignment_gate import assignment_requirements
+    from essay_writer.brief.assignment_gate import assignment_requirements
 
     record = assignment_requirements(essay_id)
     if record.get("mapped") is False:
@@ -789,8 +789,8 @@ def blocked_identity_keys(essay_id: str, pack: dict[str, Any]) -> list[str]:
     is allowed when the brief asks, and a name only when the brief asks.
     An unmapped writing type blocks every student field.
     """
-    from essay_writer.assignment_gate import read_assignment
-    from essay_writer.programme import STUDENT_KEYS
+    from essay_writer.brief.assignment_gate import read_assignment
+    from essay_writer.brief.programme import STUDENT_KEYS
 
     record = read_assignment(essay_id)
     stored = record.get("title_page")

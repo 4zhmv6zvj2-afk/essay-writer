@@ -642,7 +642,7 @@ def tied_sources(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Keep gathered files that use a word from the assignment question."""
     sys.path.insert(0, str(SRC))
     os.environ["ESSAY_WRITER_ROOT"] = str(STUDENT)
-    from essay_writer.assignment_gate import ask_word_in_text
+    from essay_writer.brief.assignment_gate import ask_word_in_text
 
     kept: list[dict[str, Any]] = []
     for source in sources:

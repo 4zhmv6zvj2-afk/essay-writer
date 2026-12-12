@@ -6,8 +6,9 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from helpers import ESSAY, pack, picked
 
-from essay_writer.assignment_gate import read_assignment
-from essay_writer.diary import (
+from essay_writer.brief import diary
+from essay_writer.brief.assignment_gate import read_assignment
+from essay_writer.brief.diary import (
     blocked_identity_keys,
     diary_signals,
     genre_from_brief_text,
@@ -15,15 +16,15 @@ from essay_writer.diary import (
     module_id_from_brief,
     section_word_plan,
 )
+from essay_writer.citations.reference_line import in_text_uses_et_al
+from essay_writer.citations.textutil import word_band_from_brief_text
 from essay_writer.gates import essay_gates
 from essay_writer.paths import essay_dir, essay_id_error
 from essay_writer.projects import essay_sequence_new
-from essay_writer.reference_line import in_text_uses_et_al
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.specialists.writer import body_is_justified, document_word_band
 from essay_writer.stage_llm import brief_genre, stage_settings, stage_title
 from essay_writer.stage_run import essay_stage
-from essay_writer.textutil import word_band_from_brief_text
 from essay_writer.word import cover_lines, write_docx
 
 REPO = Path(__file__).resolve().parents[1]
@@ -190,7 +191,7 @@ def test_brief_table_is_extracted_and_the_top_band_is_printed(workspace):
         "Clarity of the decisions is one criterion.\n"
         "There is no band column on this table.\n"
     )
-    from essay_writer.assignment_gate import _highest_band
+    from essay_writer.brief.assignment_gate import _highest_band
 
     assert _highest_band(bare) is None
     assert (
@@ -403,3 +404,10 @@ def test_ac7_harvard_et_al_ignores_a_spell_all_authors_line():
     assert "spell every author" in helper.casefold()
     assert "et al." in helper
     assert "invent-forbid" not in (guide).casefold()
+
+
+def test_diary_caps_entry_count_and_word_plan() -> None:
+    brief = "Diary brief with 9999999 entries of 200 words each."
+    assert diary.entry_count(brief) == diary.MAX_DIARY_ENTRIES
+    plan = diary.section_word_plan(brief, part_count=50000)
+    assert len(plan["sections"]) == diary.MAX_DIARY_ENTRIES

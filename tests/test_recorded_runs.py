@@ -12,8 +12,8 @@ from pathlib import Path
 import pytest
 from docx import Document
 
-from essay_writer.diary import blocked_identity_keys
-from essay_writer.programme import STUDENT_KEYS
+from essay_writer.brief.diary import blocked_identity_keys
+from essay_writer.brief.programme import STUDENT_KEYS
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "tests" / "fixtures" / "runs"

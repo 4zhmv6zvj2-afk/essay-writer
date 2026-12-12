@@ -13,7 +13,7 @@ import copy
 import re
 from typing import Any
 
-from essay_writer.brief_io import module_brief_text
+from essay_writer.brief.brief_io import module_brief_text
 from essay_writer.paths import work_dir
 from essay_writer.records import read_json, write_json
 from essay_writer.state import load_state

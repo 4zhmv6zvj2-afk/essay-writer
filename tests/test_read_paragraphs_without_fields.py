@@ -262,7 +262,7 @@ def test_reviewed_word_file_with_no_conclusion_still_delivers_and_saved_draft_om
     seq = open_sequence(ESSAY)
     _clear_saved_pack(seq)
 
-    from essay_writer.brief_contract import remember_registration
+    from essay_writer.brief.brief_contract import remember_registration
 
     remember_registration(seq, "123456")
 

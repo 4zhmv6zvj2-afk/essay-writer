@@ -7,7 +7,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from essay_writer.cite_open import (
+from essay_writer.brief.programme import PAID_RESOLVERS
+from essay_writer.brief.vision import is_image_suffix, saved_photo_words
+from essay_writer.citations.cite_open import (
     author_kept,
     open_for_citation,
     page_span_printed,
@@ -18,7 +20,6 @@ from essay_writer.cite_open import (
 )
 from essay_writer.fingerprint import file_sha256
 from essay_writer.paths import TEXT_SUFFIXES, locator_target
-from essay_writer.programme import PAID_RESOLVERS
 from essay_writer.research.resolvers import RESOLVER_FILLABLE
 from essay_writer.research.sources import (
     ABSTRACT_KEPT,
@@ -29,7 +30,6 @@ from essay_writer.research.sources import (
     LOOKUP_KEPT,
 )
 from essay_writer.state import load_state
-from essay_writer.vision import is_image_suffix, saved_photo_words
 
 CLAIM_FIELDS = BIBLIO_FIELDS + ("quote",)
 
@@ -75,8 +75,8 @@ def read_gathered_text(path: Any, essay_id: str | None = None) -> str:
     if is_image_suffix(suffix):
         return saved_photo_words(path)
     if suffix in TEXT_SUFFIXES:
+        from essay_writer.citations.textutil import decode_stored_text
         from essay_writer.docx_primitives import MAX_DOCX_FILE_BYTES
-        from essay_writer.textutil import decode_stored_text
 
         target = Path(path)
         try:

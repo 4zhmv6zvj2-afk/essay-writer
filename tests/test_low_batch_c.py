@@ -18,15 +18,8 @@ from helpers import (
     plant_gathered_source,
 )
 
-from essay_writer import (
-    harvard_ref_check,
-    intake,
-    new_version,
-    review,
-    revise,
-    sequence_handoff,
-    shorter_citations,
-)
+from essay_writer import intake, new_version, review, revise, sequence_handoff
+from essay_writer.citations import shorter_citations
 from essay_writer.paths import work_dir
 from essay_writer.specialists import grok_bot
 from essay_writer.stage_run import essay_stage
@@ -66,36 +59,6 @@ def test_confirm_consumes_drafts_on_save_while_preserving_review_hash_index(
     assert review.stored_review_word_hashes(workspace / "Essay-writer" / ESSAY / "versions" / "1")
     rev_replay = review.essay_review(seq, "9", "PASS", "save")
     assert rev_replay["ok"] is False
-
-
-def test_harvard_ref_check_rejects_missing_references_and_accepts_heading_variants(
-    tmp_path: Path,
-) -> None:
-    src = {
-        "id": "S1",
-        "author": "Smith, J.",
-        "year": "2020",
-        "title": "Chokepoints and crude",
-    }
-    no_refs = tmp_path / "no-refs.docx"
-    doc1 = Document()
-    doc1.add_paragraph("Body citing Smith [@S1].")
-    doc1.save(str(no_refs))
-    misses = harvard_ref_check.compliance_misses(no_refs, [src])
-    assert any(item["code"] == "references-section" for item in misses)
-
-    for variant in ("Reference List:", "Bibliography"):
-        var_path = tmp_path / f"{variant.replace(' ', '_')}.docx"
-        doc2 = Document()
-        doc2.add_paragraph("Body citing Smith [@S1].")
-        doc2.add_heading(variant, level=1)
-        p = doc2.add_paragraph()
-        p.add_run("Smith, J. (2020) ")
-        r = p.add_run("Chokepoints and crude")
-        r.italic = True
-        p.add_run(".")
-        doc2.save(str(var_path))
-        assert harvard_ref_check.compliance_misses(var_path, [src]) == []
 
 
 def test_intake_fences_and_caps_untrusted_docx_headings_and_refs(tmp_path: Path) -> None:

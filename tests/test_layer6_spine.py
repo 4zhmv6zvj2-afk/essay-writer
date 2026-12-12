@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from essay_writer import essay_draft, review, stage_run
-from essay_writer.assignment_gate import north_star_gate
+from essay_writer.brief.assignment_gate import north_star_gate
 from essay_writer.essay_draft import deliver_bibliography
 from essay_writer.review import final_review
 from essay_writer.server import HANDLERS
@@ -16,7 +16,7 @@ from essay_writer.stage_run import essay_stage as tracked
 
 def test_stage_door_is_the_track_export():
     assert tracked is HANDLERS["essay_stage"]
-    assert north_star_gate.__module__ == "essay_writer.assignment_gate"
+    assert north_star_gate.__module__ == "essay_writer.brief.assignment_gate"
     assert (
         confirm_line("10", None)
         == "Confirm to save your sentence for this stage. The tool does not submit."
@@ -35,8 +35,8 @@ def test_spine_does_not_keep_a_second_constitution_check(case_id):
     assert "def assignment_gate" not in draft_src
     assert "def assignment_gate(" not in stage
     # The brief-answer store rides in on its own import; a second check does not.
-    assert "from essay_writer.assignment_gate import store_brief_answer" in stage
-    assert stage.count("essay_writer.assignment_gate import north_star_gate") == 1
+    assert "from essay_writer.brief.assignment_gate import store_brief_answer" in stage
+    assert stage.count("essay_writer.brief.assignment_gate import north_star_gate") == 1
     assert stage.count("essay_writer.review import final_review") == 1
     assert stage.count("essay_writer.essay_draft import deliver_bibliography") == 1
     assert "quiet_stage5" in stage

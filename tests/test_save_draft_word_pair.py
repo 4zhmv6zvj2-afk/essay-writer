@@ -17,7 +17,7 @@ from docx import Document
 from helpers import recorded_marker_draft
 
 from essay_writer import word
-from essay_writer.assignment_gate import assignment_requirements
+from essay_writer.brief.assignment_gate import assignment_requirements
 from essay_writer.docx_primitives import EmptyFooter
 from essay_writer.known_paths import RepoSaveRefused, repo_root
 from essay_writer.word import (

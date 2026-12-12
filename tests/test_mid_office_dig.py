@@ -20,9 +20,9 @@ from pathlib import Path
 
 from helpers import ESSAY, open_sequence, picked, store_confirmed_question
 
+from essay_writer.brief.diary import diary_cover_lines
 from essay_writer.diagnostics.build_status import finish_mid_process
 from essay_writer.diagnostics.debug_log import ml_events_path
-from essay_writer.diary import diary_cover_lines
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research.search import essay_dig
 from essay_writer.shells import front_office_call

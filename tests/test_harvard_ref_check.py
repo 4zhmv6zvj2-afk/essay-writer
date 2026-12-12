@@ -17,23 +17,23 @@ from pathlib import Path
 from docx import Document
 from helpers import open_sequence, picked, plant_review_word_hash, write_upload
 
-from essay_writer import harvard_ref_check
-from essay_writer.brief_contract import remember_registration
-from essay_writer.harvard_ref_check import (
+from essay_writer.brief.brief_contract import remember_registration
+from essay_writer.citations import harvard_ref_check
+from essay_writer.citations.harvard_ref_check import (
     HANDBOOK_NAME,
     claim_reference_pass,
     clear_reference_findings,
     compliance_misses,
     writer_reference_block,
 )
-from essay_writer.late_chain import write_stage10
-from essay_writer.paths import essay_dir, work_dir
-from essay_writer.reference_line import (
+from essay_writer.citations.reference_line import (
     reference_line as _reference_line,
 )
-from essay_writer.reference_line import (
+from essay_writer.citations.reference_line import (
     reference_parts as _reference_parts,
 )
+from essay_writer.late_chain import write_stage10
+from essay_writer.paths import essay_dir, work_dir
 from essay_writer.review import PERSON_BLOCK, eqr_verdict, essay_review, writer_clears_left
 from essay_writer.shells import front_office
 from essay_writer.stage_run import essay_stage
@@ -1008,3 +1008,33 @@ def test_harvard_check_accepts_structured_author_order_and_refuses_surname_stub(
     )
     misses = compliance_misses(stub_path, [source])
     assert [item["code"] for item in misses] == ["author"]
+
+
+def test_harvard_ref_check_rejects_missing_references_and_accepts_heading_variants(
+    tmp_path: Path,
+) -> None:
+    src = {
+        "id": "S1",
+        "author": "Smith, J.",
+        "year": "2020",
+        "title": "Chokepoints and crude",
+    }
+    no_refs = tmp_path / "no-refs.docx"
+    doc1 = Document()
+    doc1.add_paragraph("Body citing Smith [@S1].")
+    doc1.save(str(no_refs))
+    misses = harvard_ref_check.compliance_misses(no_refs, [src])
+    assert any(item["code"] == "references-section" for item in misses)
+
+    for variant in ("Reference List:", "Bibliography"):
+        var_path = tmp_path / f"{variant.replace(' ', '_')}.docx"
+        doc2 = Document()
+        doc2.add_paragraph("Body citing Smith [@S1].")
+        doc2.add_heading(variant, level=1)
+        p = doc2.add_paragraph()
+        p.add_run("Smith, J. (2020) ")
+        r = p.add_run("Chokepoints and crude")
+        r.italic = True
+        p.add_run(".")
+        doc2.save(str(var_path))
+        assert harvard_ref_check.compliance_misses(var_path, [src]) == []

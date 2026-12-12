@@ -14,16 +14,16 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from essay_writer import assignment_gate as essay_assignment_gate
-from essay_writer.assignment_gate import mark_scheme_text
-from essay_writer.confirm import refuse
-from essay_writer.diary import (
+from essay_writer.brief import assignment_gate as essay_assignment_gate
+from essay_writer.brief.assignment_gate import mark_scheme_text
+from essay_writer.brief.diary import (
     entry_count,
     layout_spec,
     missing_cover_fields,
     named_entries,
     title_page_spec,
 )
+from essay_writer.confirm import refuse
 from essay_writer.state import load_state, save_state
 
 FINDINGS_HOW_TO_SCORE_HIGH = "how_to_score_high"

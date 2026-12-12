@@ -11,13 +11,13 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from essay_writer.cite_open import (
+from essay_writer.citations.cite_open import (
     apply_opened_citation,
     page_span_printed,
     page_value_kind,
     printed_pages_for,
 )
-from essay_writer.textutil import (
+from essay_writer.citations.textutil import (
     bare_surname,
     family_name,
 )

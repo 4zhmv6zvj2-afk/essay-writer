@@ -17,7 +17,7 @@ from pathlib import Path
 
 from helpers import picked, store_confirmed_question
 
-from essay_writer.diary import extract_marking_table
+from essay_writer.brief.diary import extract_marking_table
 from essay_writer.paths import sequence_dir, uploads_dir, work_dir
 from essay_writer.projects import (
     essay_sequence_new,

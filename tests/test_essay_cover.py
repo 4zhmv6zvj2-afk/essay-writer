@@ -10,6 +10,7 @@ Ids are seated once. The id is the docstring and the pytest id.
 from __future__ import annotations
 
 import json
+import time
 import zipfile
 from pathlib import Path
 
@@ -28,11 +29,12 @@ from helpers import (
 )
 
 from essay_writer import __version__
+from essay_writer.brief import cover_spec
+from essay_writer.brief.diary import cover_field_rows, cover_lines_from_field_rows, title_page_spec
+from essay_writer.brief.programme import PROGRAMME
 from essay_writer.diagnostics.health import essay_health
-from essay_writer.diary import cover_field_rows, cover_lines_from_field_rows, title_page_spec
 from essay_writer.late_chain import _hydrate_pack_from_docx_cover, _say_written_conclusion
 from essay_writer.paths import essay_dir, work_dir
-from essay_writer.programme import PROGRAMME
 from essay_writer.research.research import essay_research_summary
 from essay_writer.specialists.grok_bot import STAGE5_SAVE_LINE, confirm_line, saved_next
 from essay_writer.stage_llm import advances_without_confirm, stage_title, stage_uses_confirm_card
@@ -283,7 +285,7 @@ def test_programme_values_are_not_filler(case_id, workspace):
 def test_an_unmapped_brief_keeps_the_rows_it_asks_for(case_id, workspace):
     """essay-cover-a3: An unmapped brief still prints the programme and title-page rows it asks for."""
     assert case_id == "essay-cover-a3"
-    from essay_writer.assignment_gate import read_assignment
+    from essay_writer.brief.assignment_gate import read_assignment
 
     brief = (
         "Genre: fieldnote\n"
@@ -542,7 +544,7 @@ def test_parent_packs_still_hold(case_id, workspace):
     assert reply["ok"] is True, reply
     assert reply.get("refused") != "guidance-only"
     assert brief.read_bytes() == before
-    from essay_writer.assignment_gate import read_assignment
+    from essay_writer.brief.assignment_gate import read_assignment
 
     seen = read_assignment(seq)
     assert seen["format"] == "report"
@@ -599,3 +601,11 @@ def test_a_failed_cover_write_keeps_the_rules(case_id, workspace, monkeypatch):
     assert cover_lines(seq, body, report)[0] == TITLE
     assert advances_without_confirm("5") == "6"
     assert stage_uses_confirm_card("5") is False
+
+
+def test_cover_spec_resists_redos() -> None:
+    start_cover = time.monotonic()
+    items = cover_spec._phrase_items("Title page: " + ("(" * 50_000))
+    elapsed_cover = time.monotonic() - start_cover
+    assert elapsed_cover < 0.5
+    assert isinstance(items, list)

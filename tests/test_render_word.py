@@ -16,9 +16,9 @@ from docx import Document
 from docx.oxml.ns import qn
 from helpers import recorded_marker_draft
 
-from essay_writer.assignment_gate import assignment_requirements
+from essay_writer.brief.assignment_gate import assignment_requirements
+from essay_writer.citations.harvard import in_text, reference_list
 from essay_writer.draft_record import read_markers
-from essay_writer.harvard import in_text, reference_list
 from essay_writer.word import empty_footer_refusal, render_word
 from essay_writer.word_references import styled_reference_runs
 

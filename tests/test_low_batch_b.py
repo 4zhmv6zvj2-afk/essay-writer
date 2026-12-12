@@ -15,41 +15,19 @@ from docx.oxml.ns import qn
 from helpers import ESSAY, open_sequence
 
 from essay_writer import (
-    cite_open,
-    diary,
     docx_primitives,
     essay_draft,
     fingerprint,
-    harvard_ref_check,
     intake,
     late_chain,
     projects,
     rewrite_baseline,
     sequence_handoff,
     student_voice,
-    vision,
     word,
 )
-
-
-def test_cite_open_linear_scanners_handle_unclosed_tokens_quickly() -> None:
-    n = 10_000
-    assert cite_open._objects(b"1 0 obj " * n) == {}
-    assert cite_open._streams(b"stream\n" * n) == []
-    assert cite_open._paren_text(b"(abc\\" * n) == ""
-    sample = b"1 0 obj\n<< /Length 20 >>\nstream\nBT (Hello \\(World\\)) Tj ET\nendstream\nendobj\n"
-    objs = cite_open._objects(sample)
-    assert 1 in objs
-    streams = cite_open._streams(objs[1])
-    assert streams == [b"BT (Hello \\(World\\)) Tj ET"]
-    assert cite_open._paren_text(streams[0]) == "Hello (World)"
-
-
-def test_diary_caps_entry_count_and_word_plan() -> None:
-    brief = "Diary brief with 9999999 entries of 200 words each."
-    assert diary.entry_count(brief) == diary.MAX_DIARY_ENTRIES
-    plan = diary.section_word_plan(brief, part_count=50000)
-    assert len(plan["sections"]) == diary.MAX_DIARY_ENTRIES
+from essay_writer.brief import vision
+from essay_writer.citations import harvard_ref_check
 
 
 def test_write_papers_zip_streams_pdfs_and_skips_symlinks(

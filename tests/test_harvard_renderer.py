@@ -14,14 +14,14 @@ from pathlib import Path
 
 from test_recorded_citation_cases import _note, _same_year_sources
 
-from essay_writer.harvard import (
+from essay_writer.citations.harvard import (
     in_text,
     load_style,
     reference_list,
     word_control_document,
     word_field_document,
 )
-from essay_writer.reference_line import reference_line
+from essay_writer.citations.reference_line import reference_line
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "tests" / "fixtures" / "runs"
@@ -47,7 +47,9 @@ FIELD_DOC = ROOT / "tests" / "fixtures" / "citation-forms" / "citation-field.doc
 CONTROL_DOC = ROOT / "tests" / "fixtures" / "citation-forms" / "citation-control.docx"
 RECORDED_CITE = "Saeed and Kersten (2019)"
 RECORDED_SOURCE = "doi:10.3390/su11041137"
-_RENDER = re.compile(r"essay_writer\.harvard(?![\w.])|(?:from|import)\s+harvard(?![\w.])")
+_RENDER = re.compile(
+    r"essay_writer\.citations\.harvard(?![\w.])|(?:from|import)\s+harvard(?![\w.])"
+)
 
 
 def _entries(brief: str, module: str) -> list[dict]:
@@ -1294,7 +1296,7 @@ def test_labels_are_read_from_the_style_file(monkeypatch) -> None:
     style["page_single"] = "pg"
     style["et_al_from"] = 3
     style["missing_year"] = "n.d."
-    monkeypatch.setattr("essay_writer.harvard.load_style", lambda: style)
+    monkeypatch.setattr("essay_writer.citations.harvard.load_style", lambda: style)
     three = {
         "source_id": "three",
         "author": "Ann Alpha and Bea Beta and Cal Gamma",

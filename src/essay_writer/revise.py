@@ -52,12 +52,12 @@ def essay_revise(
             "revise",
             "Nothing is confirmed yet. Confirm research, or Word, before revise.",
         )
+    from essay_writer.citations.writer_markers import check_writer_pack, check_writer_text
     from essay_writer.research.saved_sources import (
         list_written,
         load_citation_list,
         writer_sources_lines,
     )
-    from essay_writer.writer_markers import check_writer_pack, check_writer_text
 
     written = list_written(essay_id)
     listed_entries = load_citation_list(essay_id)["entries"] if written else []
@@ -88,7 +88,7 @@ def essay_revise(
     note = message.strip()
     # A revision note can carry the ask for shorter citations. The limit is
     # kept on the sequence, and a proposed draft is cut to it here.
-    from essay_writer.shorter_citations import (
+    from essay_writer.citations.shorter_citations import (
         apply_short_cite_request,
         remember_limit,
         shorten_sections,
@@ -187,8 +187,8 @@ def _attach_short_report(body: dict[str, object], report: dict[str, object] | No
     cut = raw_cut if isinstance(raw_cut, list) else []
     if report.get("applied") is not True and not cut and report.get("asked") is not True:
         return
-    from essay_writer.citation_limits import in_line
-    from essay_writer.shorter_citations import short_line
+    from essay_writer.citations.citation_limits import in_line
+    from essay_writer.citations.shorter_citations import short_line
 
     body["cite_short"] = {"limit": limit, "cut": len(cut)}
     body["cite_short_line"] = short_line(limit)

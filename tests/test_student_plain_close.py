@@ -30,7 +30,7 @@ from test_word_references_4a import (
 )
 
 import essay_writer.shells as shells
-from essay_writer.citation_limits import apply_body_cites
+from essay_writer.citations.citation_limits import apply_body_cites
 from essay_writer.draft_length import MODEL_LINE, student_review_text
 from essay_writer.essay_draft import ship_4a, ship_4b
 from essay_writer.late_chain import write_stage10
@@ -139,7 +139,7 @@ def _final_file(seq: str) -> Path:
 
 def _close_pack(seq: str, *, references: str, body: str) -> dict:
     _brief()
-    from essay_writer.brief_contract import remember_registration
+    from essay_writer.brief.brief_contract import remember_registration
 
     remember_registration(seq, NUMBER)
     _park_stage10(seq)

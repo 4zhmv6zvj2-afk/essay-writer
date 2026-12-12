@@ -214,7 +214,7 @@ def subject_for(essay_id: str) -> str:
     question = ""
     record: dict[str, Any] = {}
     try:
-        from essay_writer.assignment_gate import read_assignment
+        from essay_writer.brief.assignment_gate import read_assignment
 
         loaded = read_assignment(essay_id)
         if isinstance(loaded, dict):
@@ -239,8 +239,8 @@ def basis_for(essay_id: str) -> str:
     A band is never invented. The diary line is not renamed to the mark scheme.
     """
     try:
-        from essay_writer.assignment_gate import mark_scheme_text, read_assignment
-        from essay_writer.brief_contract import FINDINGS_NONE
+        from essay_writer.brief.assignment_gate import mark_scheme_text, read_assignment
+        from essay_writer.brief.brief_contract import FINDINGS_NONE
         from essay_writer.specialists.grok_bot import standard_opening
 
         record = read_assignment(essay_id)

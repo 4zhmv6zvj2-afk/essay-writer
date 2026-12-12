@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import re
 
+from essay_writer.citations.reference_line import reference_line, reference_parts
+from essay_writer.citations.textutil import fold_name
 from essay_writer.confirm import refuse
-from essay_writer.reference_line import reference_line, reference_parts
-from essay_writer.textutil import fold_name
 
 PACK_REFERENCES_MARKDOWN = "references_markdown"
 _CITE_TOKEN = re.compile(r"(.+),\s*(\d{4}[a-z]?)\Z", re.IGNORECASE)
@@ -300,7 +300,7 @@ def without_withheld_reference_lines(
     changed. A rejected surname counts on its own, so a saved reference list
     that a snapshot restore brought back does not print that paper again.
     """
-    from essay_writer.citation_limits import load_record, rejected_names
+    from essay_writer.citations.citation_limits import load_record, rejected_names
 
     record = load_record(essay_id)
     withheld = [
@@ -318,7 +318,7 @@ def without_withheld_reference_lines(
         author = source.get("author")
         year = source.get("year")
         if author and year is not None and year != "":
-            from essay_writer.textutil import family_name
+            from essay_writer.citations.textutil import family_name
 
             kept_tokens.append(f"{family_name(str(author))}, {year}")
     kept: list[str] = []
@@ -471,7 +471,7 @@ def _short_id_source(
     essay_id: str | None,
     sources: list[object] | None = None,
 ) -> dict[str, object] | None:
-    from essay_writer.cite_open import source_by_short_id
+    from essay_writer.citations.cite_open import source_by_short_id
 
     ident = essay_id.strip() if isinstance(essay_id, str) else ""
     if ident:
@@ -579,7 +579,7 @@ def cite_reference_gaps(
     sources: list[object] | None = None,
 ) -> list[str]:
     """In-text source markers that the saved sources and the reference lines do not cover."""
-    from essay_writer.writer_markers import marker_ids
+    from essay_writer.citations.writer_markers import marker_ids
 
     missing: list[str] = []
     seen: set[str] = set()

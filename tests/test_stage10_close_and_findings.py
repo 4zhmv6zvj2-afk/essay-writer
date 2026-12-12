@@ -140,7 +140,7 @@ def _stored_markdown(seq: str) -> str:
 
 def _plant(seq: str, body: str) -> dict:
     _brief()
-    from essay_writer.brief_contract import remember_registration
+    from essay_writer.brief.brief_contract import remember_registration
 
     remember_registration(seq, NUMBER)
     _park_stage10(seq)

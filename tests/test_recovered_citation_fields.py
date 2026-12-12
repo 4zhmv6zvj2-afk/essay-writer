@@ -9,7 +9,7 @@ from typing import Any
 from docx import Document
 from helpers import ESSAY, open_sequence, plant_review_word_hash
 
-from essay_writer.brief_contract import remember_registration
+from essay_writer.brief.brief_contract import remember_registration
 from essay_writer.late_chain import (
     _load_stage10_pack,
     _reference_lines_from_docx,

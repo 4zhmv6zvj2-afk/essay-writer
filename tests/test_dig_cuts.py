@@ -29,7 +29,7 @@ from helpers import (
 )
 
 from essay_writer import stage_launch as stage_launch_mod
-from essay_writer import textutil
+from essay_writer.citations import textutil
 from essay_writer.diagnostics.debug_log import debug_log_path, log_word_step, ml_events_path
 from essay_writer.diagnostics.ml_events import handoff_outcome, handoff_refuse_reason
 from essay_writer.gates import essay_gates
@@ -48,7 +48,7 @@ from essay_writer.word_references import cite_reference_gaps
 REPO = Path(__file__).resolve().parents[1]
 
 # Pinned dig-cut surfaces. A silent rewrite fails here before behaviour drifts.
-CITE_REFERENCE_GAPS_SHA = "846227ec508e1cf3c9150b7a5b0add835c6d0659a9bb9e0ea474aaec979c483c"
+CITE_REFERENCE_GAPS_SHA = "afdfcb469e201b6376576604a0a4e99b69d86af7eab5fbb504cb2b13c1144373"
 
 QUESTION = "How do chokepoints constrain the corridor?"
 YULIUS_QUOTE = "The Strait handles a large share of flows."

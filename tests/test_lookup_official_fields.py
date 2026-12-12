@@ -23,8 +23,8 @@ from helpers import (
 )
 
 import essay_writer.shells as shells
-from essay_writer.cite_open import apply_opened_citation
-from essay_writer.not_in_sources import gather_source, read_gathered_text
+from essay_writer.citations.cite_open import apply_opened_citation
+from essay_writer.citations.not_in_sources import gather_source, read_gathered_text
 from essay_writer.paths import module_code, work_dir
 from essay_writer.research.search import essay_dig, openalex_search
 

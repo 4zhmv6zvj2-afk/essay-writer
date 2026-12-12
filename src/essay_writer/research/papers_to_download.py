@@ -17,8 +17,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from essay_writer.citations.textutil import fold_name
 from essay_writer.research.sources import stable_source_id
-from essay_writer.textutil import fold_name
 
 # The earlier step the student completes before any download is chosen.
 QUESTION_STEP = "question-confirm"
@@ -157,8 +157,8 @@ def works_for_token(token: str, sources: list[dict[str, Any]]) -> list[dict[str,
 
 def cited_source_ids(text: str, sources: list[dict[str, Any]]) -> list[str]:
     """Distinct source ids the essay text cites via source markers."""
-    from essay_writer.cite_open import source_by_short_id
-    from essay_writer.writer_markers import marker_ids
+    from essay_writer.citations.cite_open import source_by_short_id
+    from essay_writer.citations.writer_markers import marker_ids
 
     found: list[str] = []
     seen: set[str] = set()
@@ -219,7 +219,7 @@ def _work_id(work: dict[str, Any]) -> str:
 
 
 def _question_text(essay_id: str) -> str:
-    from essay_writer.assignment_gate import confirmed_question
+    from essay_writer.brief.assignment_gate import confirmed_question
 
     return confirmed_question(essay_id)
 
@@ -282,7 +282,7 @@ def return_sentence(essay_id: str, step: str) -> str:
 
         opening = saved_next("3", stage_title("3", brief_genre(essay_id)))
         return f"{opening} No papers are downloaded until that plan is saved."
-    from essay_writer.assignment_gate import question_gap_line, read_assignment
+    from essay_writer.brief.assignment_gate import question_gap_line, read_assignment
 
     record = read_assignment(essay_id)
     gap = question_gap_line(essay_id, record.get("question"))

@@ -17,7 +17,7 @@ import pytest
 from docx import Document
 from helpers import open_sequence, picked
 
-from essay_writer.assignment_gate import (
+from essay_writer.brief.assignment_gate import (
     FORMAT_NAMED_ONE,
     PERCENTAGE_WEIGHTS,
     QUESTION_NAMED_ONE,
@@ -25,9 +25,9 @@ from essay_writer.assignment_gate import (
     percentage_weights_only,
     read_assignment,
 )
-from essay_writer.brief_io import module_brief_text
+from essay_writer.brief.brief_io import module_brief_text
+from essay_writer.brief.mark_scheme_fit import mark_fit_notes
 from essay_writer.chat_rules import FO_STAGES_ROLL_FORWARD
-from essay_writer.mark_scheme_fit import mark_fit_notes
 from essay_writer.next_step import ANSWER_NEXT, CLEARED_NEXT, IGNORED_NEXT
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_project_delete
@@ -295,7 +295,7 @@ def test_no_brief_and_no_scheme_stores_nothing(case_id, workspace, monkeypatch):
     leftover.write_text('{"brief_sha256": "leftover", "format": "report"}\n', encoding="utf-8")
     before = leftover.read_bytes()
 
-    from essay_writer import assignment_gate as gate
+    from essay_writer.brief import assignment_gate as gate
 
     def denied(*_args, **_kwargs):
         raise AssertionError("the side file was read")
@@ -587,7 +587,9 @@ def test_the_student_readme_says_the_answer_is_stored_beside_the_brief(case_id):
 def test_weight_notes_use_the_stored_format(case_id, workspace):
     """essay-ask-b4: Weight notes follow the stored format. The file does not set a band."""
     assert case_id == "essay-ask-b4"
-    source = (REPO / "src" / "essay_writer" / "mark_scheme_fit.py").read_text(encoding="utf-8")
+    source = (REPO / "src" / "essay_writer" / "brief" / "mark_scheme_fit.py").read_text(
+        encoding="utf-8"
+    )
     assert "genre_from_brief_text" not in source
     notes = inspect.getsource(mark_fit_notes)
     assert "read_assignment" in notes

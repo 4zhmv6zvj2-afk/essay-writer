@@ -13,16 +13,16 @@ import re
 from pathlib import Path
 from typing import Any
 
-from essay_writer import assignment_gate as essay_assignment_gate
-from essay_writer import brief_checks as essay_brief_checks
-from essay_writer import brief_io as essay_brief_io
-from essay_writer import textutil as essay_textutil
 from essay_writer import user_place as essay_user_place
-from essay_writer.cover_spec import _real_title, _stated_cover_values
-from essay_writer.diary import (
+from essay_writer.brief import assignment_gate as essay_assignment_gate
+from essay_writer.brief import brief_checks as essay_brief_checks
+from essay_writer.brief import brief_io as essay_brief_io
+from essay_writer.brief.cover_spec import _real_title, _stated_cover_values
+from essay_writer.brief.diary import (
     assignment_on_cover,
     cover_residue_line,
 )
+from essay_writer.citations import textutil as essay_textutil
 from essay_writer.durable import replace_bytes, replace_text
 from essay_writer.known_paths import refuse_repo_write
 from essay_writer.paths import module_code, work_dir
@@ -154,7 +154,7 @@ def quiet_stage5(body: dict[str, Any], essay_id: str) -> dict[str, Any]:
 
     quiet["read_lead"] = say(STAGE6_LEAD_IN)
     quiet["read_list"] = say(STAGE6_READ_LIST)
-    from essay_writer.citation_limits import speak_cite_ask
+    from essay_writer.citations.citation_limits import speak_cite_ask
 
     return speak_cite_ask(quiet)
 
@@ -229,7 +229,7 @@ _REGISTRATION_COVER = re.compile(r"(?i)^registration number:\s*(.+)\s*$")
 
 
 def _programme_cover_lines() -> set[str]:
-    from essay_writer.programme import PROGRAMME
+    from essay_writer.brief.programme import PROGRAMME
 
     return {str(value).casefold() for value in PROGRAMME.values()}
 
@@ -724,7 +724,7 @@ def _reuse_stage10(
     project = module_code(source.stem)
     sequence_final = source.parent / f"{project}-10" / f"{project}-final.docx"
     if sequence_final.is_file():
-        from essay_writer.assignment_handoff import attach_word_chat
+        from essay_writer.brief.assignment_handoff import attach_word_chat
 
         attach_word_chat(body, sequence_final)
     return body
@@ -819,9 +819,9 @@ def _draft_reference_lines(essay_id: str, text: str) -> list[str]:
     draft has no reference lines and the list has not been written.
     Nothing is invented.
     """
-    from essay_writer.reference_line import reference_line
+    from essay_writer.citations.reference_line import reference_line
+    from essay_writer.citations.writer_markers import marker_ids
     from essay_writer.research.saved_sources import entry_for_short_id, list_written
-    from essay_writer.writer_markers import marker_ids
 
     lines: list[str] = []
     seen: set[str] = set()
@@ -1070,7 +1070,7 @@ def _stage10_gate(
     prepared: dict[str, Any],
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """The contract, word-count, reference, and repeat-run gates."""
-    from essay_writer.brief_contract import word_contract_refusal
+    from essay_writer.brief.brief_contract import word_contract_refusal
 
     pack = dict(prepared["pack"])
     pack_id = pack.get("essay_id")
@@ -1273,7 +1273,7 @@ def _write_stage10_sequence(
         body["refused"] = "empty-references"
         body["reason"] = reason
         return None, body
-    from essay_writer.harvard_ref_check import (
+    from essay_writer.citations.harvard_ref_check import (
         sources_the_file_accounts_for,
         writer_reference_block,
     )
@@ -1368,7 +1368,7 @@ def _deliver_stage10(
             or (source.parent / f"{project}-10" / f"{project}-final.docx")
         )
     )
-    from essay_writer.assignment_handoff import attach_word_chat
+    from essay_writer.brief.assignment_handoff import attach_word_chat
 
     attach_word_chat(body, sequence_final)
     body["sequence_written"] = True
@@ -1667,7 +1667,7 @@ def finish_stage_reply(
         stage,
         place=final_place(essay_id),
     )
-    from essay_writer.citation_limits import in_line, speak_cite_ask
+    from essay_writer.citations.citation_limits import in_line, speak_cite_ask
 
     speak_cite_ask(body)
     in_line(body, "student_outline_line")

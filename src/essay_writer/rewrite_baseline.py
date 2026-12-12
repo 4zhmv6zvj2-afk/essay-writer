@@ -15,7 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, TypeGuard
 
-from essay_writer.diary import section_plan_for
+from essay_writer.brief.diary import section_plan_for
 
 _REFERENCES = frozenset({"references", "reference list", "bibliography"})
 
@@ -47,7 +47,7 @@ def band_edges(rules: dict[str, Any] | None) -> tuple[int | None, int | None]:
 
 def _count(text: str, *, counter: str, exclude_citations: bool) -> int:
     if counter == "words":
-        from essay_writer.textutil import count_words
+        from essay_writer.citations.textutil import count_words
 
         return count_words(text, exclude_citations=exclude_citations)
     return len(text.split())
@@ -107,7 +107,7 @@ def _known_headings(essay_id: str, sections: list[dict[str, Any]] | None) -> set
             if isinstance(heading, str) and heading.strip():
                 names.add(_key(heading))
     try:
-        from essay_writer.diary import section_plan_for
+        from essay_writer.brief.diary import section_plan_for
 
         plan = section_plan_for(essay_id)
     except (OSError, ValueError):

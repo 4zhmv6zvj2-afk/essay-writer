@@ -372,7 +372,7 @@ def main(argv: list[str] | None = None) -> None:
     if args[:1] == ["--read-photo"]:
         if len(args) != 2:
             raise SystemExit("usage: essay-writer --read-photo PATH")
-        from essay_writer.vision import prepare_photo
+        from essay_writer.brief.vision import prepare_photo
 
         payload = prepare_photo(Path(args[1]))
         json.dump(payload, sys.stdout, indent=2)

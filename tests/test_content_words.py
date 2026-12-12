@@ -6,7 +6,8 @@ words.
 
 from __future__ import annotations
 
-from essay_writer import assignment_gate, citation_limits, textutil
+from essay_writer.brief import assignment_gate
+from essay_writer.citations import citation_limits, textutil
 
 SENTENCE = "Privacy risk reduces willingness to disclose personal data."
 STOP = frozenset({"privacy", "data"})

@@ -13,8 +13,8 @@ from collections.abc import Callable
 from typing import Any
 
 from essay_writer import __version__
-from essay_writer.cite_open import page_value_kind
-from essay_writer.programme import FREE_RESOLVERS, PAID_RESOLVERS
+from essay_writer.brief.programme import FREE_RESOLVERS, PAID_RESOLVERS
+from essay_writer.citations.cite_open import page_value_kind
 from essay_writer.research import safe_url
 
 MAX_LOOKUP_BYTES = 1024 * 1024

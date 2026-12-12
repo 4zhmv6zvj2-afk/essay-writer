@@ -12,7 +12,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeGuard
 
-from essay_writer.cite_open import page_printed_for_id, page_span_printed, source_by_short_id
+from essay_writer.citations.cite_open import (
+    page_printed_for_id,
+    page_span_printed,
+    source_by_short_id,
+)
 
 _ITEM = re.compile(r"@S(\d+)(?:,\s*(p|pp)\.\s+(\d+(?:\s*[-–—]\s*\d+)?))?\Z")
 _NARRATIVE = re.compile(r"@S(\d+)")

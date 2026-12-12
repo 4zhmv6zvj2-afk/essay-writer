@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from helpers import ESSAY, open_sequence
 
-from essay_writer import assignment_gate
+from essay_writer.brief import assignment_gate
 from essay_writer.diagnostics.build_status import basis_for
 from essay_writer.paths import essay_dir
 from essay_writer.review import build_findings

@@ -8,14 +8,18 @@ from pathlib import Path
 from docx import Document
 from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, source, write_upload
 
-import essay_writer.harvard_ref_check as harvard_ref_check
-import essay_writer.reference_line as ref_line_mod
+import essay_writer.citations.harvard_ref_check as harvard_ref_check
+import essay_writer.citations.reference_line as ref_line_mod
 from essay_writer import review as eqr
-from essay_writer import revise, textutil, validate
-from essay_writer.harvard import _field
-from essay_writer.harvard_ref_check import compliance_misses, sources_the_file_accounts_for
+from essay_writer import revise, validate
+from essay_writer.citations import textutil
+from essay_writer.citations.harvard import _field
+from essay_writer.citations.harvard_ref_check import (
+    compliance_misses,
+    sources_the_file_accounts_for,
+)
+from essay_writer.citations.reference_line import prose_issues, reference_line, reference_parts
 from essay_writer.paths import work_dir
-from essay_writer.reference_line import prose_issues, reference_line, reference_parts
 from essay_writer.research.research import essay_research_summary
 from essay_writer.review import essay_review, read_submit_word
 from essay_writer.revise import essay_revise
