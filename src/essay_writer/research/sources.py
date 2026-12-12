@@ -250,7 +250,10 @@ def surname(author: str) -> str:
     """The last word of the family name. A blank author is blank."""
     if not author:
         return ""
-    family = family_name(author)
+    cleaned = _ET_AL_TAIL.sub("", author.strip()).strip()
+    if not cleaned:
+        return ""
+    family = family_name(cleaned)
     if not family:
         return ""
     return family.split()[-1]
@@ -723,25 +726,34 @@ def short_form(record: SourceRecord | Mapping[str, Any]) -> str:
     else:
         author = text(data.get("author"))
         year = text(data.get("year"))
-    if not year or not author:
+    if not year:
         return ""
-    if data.get("organisation") is True:
-        return f"({author}, {year})"
-    stripped = author.strip()
-    if "," not in stripped and is_organisation_name(stripped):
-        return f"({stripped}, {year})"
-    has_et_al = _ET_AL_TAIL.search(stripped) is not None
-    core = _ET_AL_TAIL.sub("", stripped).strip()
-    if not core:
-        return ""
-    people = _from_display(core)
+    if not author:
+        raw_authors = data.get("authors")
+        if not isinstance(raw_authors, (list, tuple)) or not raw_authors:
+            return ""
+        people = structured_authors(list(raw_authors))
+        has_et_al = any(person.get("et_al") is True for person in people)
+    else:
+        if data.get("organisation") is True:
+            return f"({author}, {year})"
+        stripped = author.strip()
+        if "," not in stripped and is_organisation_name(stripped):
+            return f"({stripped}, {year})"
+        has_et_al = _ET_AL_TAIL.search(stripped) is not None
+        core = _ET_AL_TAIL.sub("", stripped).strip()
+        if not core:
+            return ""
+        people = _from_display(core)
+        has_et_al = has_et_al or any(person.get("et_al") is True for person in people)
     surnames: list[str] = []
     for person in people:
         org = person.get("organisation")
-        if org:
+        if isinstance(org, str) and org:
             surnames.append(org)
             continue
-        family = person.get("family", "").strip()
+        raw_family = person.get("family")
+        family = raw_family.strip() if isinstance(raw_family, str) else ""
         if not family:
             continue
         if person.get("given"):
@@ -1078,41 +1090,53 @@ def _parse_comma_chunk(chunk: str) -> list[dict[str, str]]:
     return found
 
 
-def _from_display(value: str) -> list[dict[str, str]]:
+def _from_display(value: str) -> list[dict[str, Any]]:
     raw = value.strip()
     if not raw:
         return []
+    has_et_al = _ET_AL_TAIL.search(raw) is not None
+    if has_et_al:
+        raw = _ET_AL_TAIL.sub("", raw).strip()
+        if not raw:
+            return []
+    found: list[dict[str, Any]] = []
     if ";" in raw:
-        found: list[dict[str, str]] = []
         for piece in raw.split(";"):
             found.extend(_from_display(piece))
-        return found
-    if "," not in raw and raw.casefold() in _ORG_EXACT:
-        return [{"organisation": raw}]
-    found = []
-    for part in _JOINED_NAMES.split(raw):
-        found.extend(_parse_comma_chunk(part))
+    elif "," not in raw and raw.casefold() in _ORG_EXACT:
+        found = [{"organisation": raw}]
+    else:
+        for part in _JOINED_NAMES.split(raw):
+            found.extend(_parse_comma_chunk(part))
+    if has_et_al and found:
+        found[-1]["et_al"] = True
     return found
 
 
-def _structured_name(item: Mapping[str, Any]) -> dict[str, str] | None:
+def _structured_name(item: Mapping[str, Any]) -> dict[str, Any] | None:
     """Copy family and given, or an organisation. A display name is not read once those fields exist."""
+    et_al = item.get("et_al") is True
     family = _clean(item.get("family"))
     given = _clean(item.get("given"))
     if family or given:
-        person: dict[str, str] = {}
+        person: dict[str, Any] = {}
         if family:
             person["family"] = family
         if given:
             person["given"] = given
+        if et_al:
+            person["et_al"] = True
         return person
     organisation = _clean(item.get("organisation")) or _clean(item.get("organization"))
     if organisation:
-        return {"organisation": organisation}
+        org: dict[str, Any] = {"organisation": organisation}
+        if et_al:
+            org["et_al"] = True
+        return org
     return None
 
 
-def _expand_author(item: object) -> list[dict[str, str]]:
+def _expand_author(item: object) -> list[dict[str, Any]]:
     if isinstance(item, dict):
         copied = _structured_name(item)
         if copied:
@@ -1126,15 +1150,16 @@ def _expand_author(item: object) -> list[dict[str, str]]:
     return []
 
 
-def structured_authors(value: object) -> list[dict[str, str]]:
+def structured_authors(value: object) -> list[dict[str, Any]]:
     """Authors copied from a look-up field.
 
-    Each item is ``{family, given}`` or ``{organisation}``. A display name
-    is left unread when family, given, or organisation is already present.
+    Each item is ``{family, given}`` or ``{organisation}`` (plus ``et_al: True``
+    when the display string carries a trailing ``et al.`` / ``et al``). A display
+    name is left unread when family, given, or organisation is already present.
     A display string is split only when those fields are absent.
     """
     if isinstance(value, list):
-        found: list[dict[str, str]] = []
+        found: list[dict[str, Any]] = []
         for item in value:
             found.extend(_expand_author(item))
         return found
@@ -1162,7 +1187,7 @@ def _authors_ready(value: object) -> bool:
     return True
 
 
-def stored_authors(existing: Mapping[str, Any] | None, lookup: object) -> list[dict[str, str]]:
+def stored_authors(existing: Mapping[str, Any] | None, lookup: object) -> list[dict[str, Any]]:
     """Authors to store.
 
     Structured look-up fields win, and a display string is not parsed when

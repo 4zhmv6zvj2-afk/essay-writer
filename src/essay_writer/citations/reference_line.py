@@ -66,7 +66,7 @@ _PAGE_RANGE = re.compile(r"^\d+\s*[-–—]\s*\d+$")
 _ORDINAL_EDITION = re.compile(r"^(\d+)(st|nd|rd|th)$", re.IGNORECASE)
 _HYPHEN_CHARS = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-"})
 _AUTHOR_SPLIT = re.compile(r"\s+(?:and|&)\s+", re.IGNORECASE)
-_ET_AL_TAIL = re.compile(r"(\s+et\s+al\.?\s*)$", re.IGNORECASE)
+_ET_AL_TAIL = re.compile(r"(?:,\s*|\s+)et\s+al\.?\s*$", re.IGNORECASE)
 
 
 def given_initials(given: str) -> str:
@@ -111,17 +111,19 @@ def format_harvard_author(author: str, *, organisation: bool = False) -> str:
     if organisation:
         return cleaned
     normalized = normalize_author_string(cleaned, organisation=False)
-    if is_organisation_name(normalized) or "," in normalized or ";" in normalized:
+    if is_organisation_name(normalized) or ";" in normalized:
         return normalized
     suffix = ""
     et_al = _ET_AL_TAIL.search(normalized)
     if et_al is not None:
         head = normalized[: et_al.start()].strip()
-        suffix = et_al.group(1)
+        suffix = " et al."
     else:
         head = normalized
     if not head or is_organisation_name(head):
         return normalized
+    if "," in head:
+        return f"{head}{suffix}" if suffix else normalized
     chunks = [chunk.strip() for chunk in _AUTHOR_SPLIT.split(head) if chunk.strip()]
     if not chunks:
         return normalized
@@ -142,9 +144,9 @@ def format_harvard_author(author: str, *, organisation: bool = False) -> str:
         if len(chunk.split()) == 1:
             rendered.append(chunk)
             continue
-        return normalized
+        return f"{head}{suffix}" if suffix else normalized
     if not converted:
-        return normalized
+        return f"{head}{suffix}" if suffix else normalized
     return _join_harvard_authors(rendered) + suffix
 
 
@@ -255,9 +257,13 @@ def reference_parts(
         source = dict(apply_opened_citation(source))
     author = _clean(source.get("author"))
     if author:
+        if "\n" in author or "\r" in author:
+            author = re.sub(r"\s+", " ", author).strip()
         author = format_harvard_author(author, organisation=source.get("organisation") is True)
     year = _clean(source.get("year"))
     title = _clean(source.get("title"))
+    if title and ("\n" in title or "\r" in title):
+        title = re.sub(r"\s+", " ", title).strip()
     container = _clean(source.get("container"))
     volume = _volume_label(source.get("volume"))
     issue = _issue_label(source.get("issue"))

@@ -30,7 +30,7 @@ from essay_writer.research.sources import is_organisation_name, split_natural_pe
 Form = Literal["parenthetical", "narrative"]
 _STYLE = files("essay_writer.runtime").joinpath("cite-them-right.json")
 _CONJUNCTION = re.compile(r"\s+(?:and|&)\s+", re.IGNORECASE)
-_ET_AL = re.compile(r"\s+et al\.?\s*$", re.IGNORECASE)
+_ET_AL = re.compile(r"(?:,\s*|\s+)et\s+al\.?\s*$", re.IGNORECASE)
 _PAGE_LABEL = re.compile(r"^pp?\.\s*", re.IGNORECASE)
 _YEAR_NUMBER = re.compile(r"(\d{4})")
 _PARTICLES = frozenset(
@@ -268,7 +268,7 @@ def _cite_name(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
     names = structured if structured else _family_names(author)
     if not names:
         return author or _clean(source.get("title")) or ""
-    if len(names) >= int(style["et_al_from"]):
+    if (structured and _structured_has_et_al(source)) or len(names) >= int(style["et_al_from"]):
         return f"{names[0]} {style['et_al_label']}"
     if len(names) == 1:
         return names[0]
@@ -289,7 +289,7 @@ def _sort_name(source: Mapping[str, Any]) -> str:
         return raw_author
     if not structured and source.get("organisation") is True:
         return _clean(source.get("title")) or ""
-    author = normalize_author_string(raw_author)
+    author = _ET_AL.sub("", normalize_author_string(raw_author)).strip()
     names = structured if structured else _family_names(author)
     if names:
         return names[0]
@@ -300,6 +300,18 @@ def _family_names(author: str) -> list[str]:
     return _parse_authors(author.strip())
 
 
+def _structured_has_et_al(source: Mapping[str, Any]) -> bool:
+    records = source.get("authors")
+    if not isinstance(records, (list, tuple)) or not records:
+        return False
+    for record in records:
+        if isinstance(record, Mapping) and record.get("et_al") is True:
+            return True
+        if isinstance(record, str) and _ET_AL.search(record.strip()) is not None:
+            return True
+    return False
+
+
 def _structured_families(source: Mapping[str, Any]) -> list[str] | None:
     """One family name per structured author, when a list is provided."""
     records = source.get("authors")
@@ -308,7 +320,8 @@ def _structured_families(source: Mapping[str, Any]) -> list[str] | None:
     names: list[str] = []
     for record in records:
         if isinstance(record, str):
-            name = _one_author(normalize_author_string(record))
+            cleaned = _ET_AL.sub("", record.strip()).strip()
+            name = _one_author(normalize_author_string(cleaned)) if cleaned else ""
         elif isinstance(record, Mapping):
             name = _structured_name(record)
         else:
@@ -352,16 +365,27 @@ def _list_author(source: Mapping[str, Any], style: Mapping[str, Any] | None = No
     if not isinstance(records, (list, tuple)) or not records:
         return ""
     parts: list[str] = []
+    has_et_al = False
     for record in records:
         if isinstance(record, str):
-            piece = format_harvard_author(record.strip())
+            raw = record.strip()
+            if _ET_AL.search(raw) is not None:
+                has_et_al = True
+                raw = _ET_AL.sub("", raw).strip()
+            piece = format_harvard_author(raw) if raw else ""
         elif isinstance(record, Mapping):
+            if record.get("et_al") is True:
+                has_et_al = True
             piece = _record_text(record)
         else:
             continue
         if piece:
             parts.append(piece)
-    return _join_authors(parts, style)
+    joined = _join_authors(parts, style)
+    if has_et_al and joined:
+        label = str(style["et_al_label"]) if style is not None else "et al."
+        return f"{joined} {label}"
+    return joined
 
 
 def _record_text(record: Mapping[str, Any]) -> str:
@@ -392,10 +416,17 @@ def _identity_author(source: Mapping[str, Any]) -> str:
     records = source.get("authors")
     if isinstance(records, (list, tuple)) and records:
         parts: list[str] = []
+        has_et_al = False
         for record in records:
             if isinstance(record, str):
-                piece = _normalize_person_string(normalize_author_string(record))
+                raw = record.strip()
+                if _ET_AL.search(raw) is not None:
+                    has_et_al = True
+                    raw = _ET_AL.sub("", raw).strip()
+                piece = _normalize_person_string(normalize_author_string(raw)) if raw else ""
             elif isinstance(record, Mapping):
+                if record.get("et_al") is True:
+                    has_et_al = True
                 organisation = record.get("organisation")
                 if isinstance(organisation, str) and organisation.strip():
                     piece = organisation.strip()
@@ -409,10 +440,14 @@ def _identity_author(source: Mapping[str, Any]) -> str:
                 continue
             if piece:
                 parts.append(piece)
-        return " and ".join(parts)
+        joined = " and ".join(parts)
+        return f"{joined} et al." if has_et_al and joined else joined
     author = _clean(source.get("author")) or ""
     if author:
         author = normalize_author_string(author, organisation=source.get("organisation") is True)
+        if _ET_AL.search(author) is not None:
+            head = _ET_AL.sub("", author).strip()
+            return f"{_normalize_person_string(head)} et al." if head else ""
     return _normalize_person_string(author) if author else ""
 
 
