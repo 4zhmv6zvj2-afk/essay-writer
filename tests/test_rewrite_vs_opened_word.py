@@ -10,8 +10,8 @@ Grok Bot and Grok Build call the same function.
 from docx import Document
 from helpers import open_sequence, source, write_upload
 
+from essay_writer.brief.basics_opening import confirm_gate
 from essay_writer.brief.diary import section_plan_for
-from essay_writer.specialists.grok_bot import confirm_gate
 from essay_writer.specialists.writer import document_word_band
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.word.gates import essay_gates

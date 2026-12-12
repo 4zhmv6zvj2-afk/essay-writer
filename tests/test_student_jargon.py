@@ -18,9 +18,10 @@ from essay_writer import (
     tools,
 )
 from essay_writer.brief import brief_contract, diary
+from essay_writer.brief.basics_opening import basics_pass_block
 from essay_writer.citations import annotation_prose, harvard
 from essay_writer.install import first_run_mac, setup
-from essay_writer.specialists.grok_bot import basics_pass_block, confirm_card, confirm_line
+from essay_writer.specialists.grok_bot import confirm_card
 from essay_writer.stages import (
     late_chain,
     stage_launch,
@@ -29,6 +30,7 @@ from essay_writer.stages import (
     stage_run,
     writing_basics,
 )
+from essay_writer.stages.next_step import confirm_line
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.student_voice import say
 from essay_writer.word import draft_from_review, review, word

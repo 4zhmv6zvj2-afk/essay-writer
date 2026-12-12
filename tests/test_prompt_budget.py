@@ -16,7 +16,6 @@ from pathlib import Path
 import pytest
 
 from essay_writer.install.setup import SETUP_PROMPT
-from essay_writer.instructions import seat_reading
 from essay_writer.prompt_content import (
     CRAFT_BY_STAGE,
     CRAFT_SECTIONS,
@@ -27,7 +26,7 @@ from essay_writer.prompt_content import (
 )
 from essay_writer.prompt_loader import sections
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.server import INSTRUCTIONS, house_instructions
+from essay_writer.server import INSTRUCTIONS, house_instructions, seat_reading
 from essay_writer.stages.stage_llm import UNTRUSTED_FENCE, stage_rules_briefing, stage_settings
 from essay_writer.stages.writing_basics import STAGE_ORDER
 from essay_writer.tools import DOORS

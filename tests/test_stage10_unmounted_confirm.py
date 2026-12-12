@@ -22,12 +22,12 @@ from helpers import (
     write_upload,
 )
 
+from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.citations.cite_open import apply_opened_citation
 from essay_writer.citations.harvard import format_reference
 from essay_writer.citations.textutil import count_words
 from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office
-from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.stages.stage_run import essay_stage

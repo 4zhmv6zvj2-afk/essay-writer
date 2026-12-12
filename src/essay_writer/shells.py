@@ -12,9 +12,10 @@ that host and does not carry a second stage table.
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Any
 
-from essay_writer.specialists.grok_bot import LANGUAGE, front_office_call
+from essay_writer.specialists.grok_bot import LANGUAGE
+from essay_writer.tool_reply import invoke_tool
 
 SHELL_GROK_BOT = "grok_bot"
 SHELLS = (SHELL_GROK_BOT,)
@@ -112,27 +113,6 @@ def front_office() -> dict[str, Any]:
     }
 
 
-def mount_handler(tool: str) -> Any:
-    """Function the stdio server mounts for one writer door.
-
-    A photo on essay_intake is shown to the model by a transport wrapper.
-    The product function stays HANDLERS['essay_intake'].
-    """
-    handlers = writer_handlers()
-    if tool not in handlers:
-        raise KeyError(tool)
-    if tool == "essay_intake":
-        from essay_writer.server import intake_with_image
-
-        if "essay_intake" not in intake_with_image.__code__.co_names:
-            raise RuntimeError("photo mount must call essay_intake")
-        return intake_with_image
-    raw = handlers[tool]
-
-    def mounted(**arguments: Any) -> Any:
-        """Live MCP speech. Same door, with status, next, and no launch payload."""
-        return front_office_call(tool, arguments)
-
-    cast(Any, mounted).__wrapped__ = raw
-    mounted.__name__ = getattr(raw, "__name__", tool)
-    return mounted
+def front_office_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Say one writer-door reply. The function is HANDLERS[name]."""
+    return invoke_tool(name, writer_handlers()[name], arguments, mode="writer")

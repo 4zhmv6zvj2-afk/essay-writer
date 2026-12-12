@@ -159,7 +159,7 @@ def test_brief_genre_and_word_band_set_one_label_and_gates(workspace):
     (folder / "brief.md").write_text(BRIEF, encoding="utf-8")
     seq = open_sequence(MODULE)
     assert brief_genre(seq) == "report"
-    from essay_writer.specialists.grok_bot import basics_pass_lines
+    from essay_writer.brief.basics_opening import basics_pass_lines
 
     prefix = "\n".join(basics_pass_lines(seq))
     stage_one = essay_stage(seq, "1", "preview", prefix + "\nThe task is a short public report.")

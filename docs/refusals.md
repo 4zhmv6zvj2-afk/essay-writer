@@ -151,8 +151,8 @@ The where column is a file name. The test owns the codes.
 | engagement | (built at the tool) | refuse | The reason sentence names the next step. | review.py |
 | assignment-gate | (built at the tool) | refuse | The reason sentence names the next step. | review.py |
 | confirm-card | A typed reply does not save this step. Pick the card in the draft reply. | refuse | The reason sentence names the next step. | specialists/grok_bot.py |
-| basics-pass | (built at the tool) | refuse | The reason sentence names the next step. | specialists/grok_bot.py |
-| assignment-gate | (built at the tool) | refuse | The reason sentence names the next step. | specialists/grok_bot.py |
+| basics-pass | (built at the tool) | refuse | The reason sentence names the next step. | brief/basics_opening.py |
+| assignment-gate | (built at the tool) | refuse | The reason sentence names the next step. | brief/basics_opening.py |
 | confirm-card | Not yet leaves this step unsaved. | refuse | The reason sentence names the next step. | specialists/grok_bot.py |
 | word-band | (built at the tool) | refuse | The reason sentence names the next step. | specialists/writer.py |
 | citation-cap | (built at the tool) | refuse | The reason sentence names the next step. | specialists/writer.py |

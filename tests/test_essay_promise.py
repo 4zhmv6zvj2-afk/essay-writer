@@ -25,7 +25,7 @@ from essay_writer.brief.assignment_gate import (
 from essay_writer.diagnostics.health import essay_health
 from essay_writer.prompt_loader import render_tokens, text
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.specialists.grok_bot import STAGE5_SAVE_LINE, confirm_line, saved_next
+from essay_writer.stages.next_step import STAGE5_SAVE_LINE, confirm_line, saved_next
 from essay_writer.stages.stage_llm import (
     STAGE_TITLES,
     advances_without_confirm,
@@ -317,7 +317,7 @@ def test_stored_answers_cues_and_gap_lines_still_hold(case_id, workspace):
     silent = _plant("PRM4103AA", "Module code: PRM4103AA\n")
     assert read_assignment(silent)["format"] is None
     assert read_assignment(silent)["question"] is None
-    from essay_writer.specialists.grok_bot import basics_pass_lines
+    from essay_writer.brief.basics_opening import basics_pass_lines
 
     _scores, format_line, question_line = basics_pass_lines(silent)
     assert format_line == FORMAT_NAMED_ONE

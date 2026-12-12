@@ -5,7 +5,8 @@ Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. 
 ## Layout
 
 - `src/essay_writer/` — the package.
-  - `server.py` — MCP entry point and tool registration.
+  - `server.py` — MCP entry point, seat briefing assembly (`seat_reading`), and tool registration via `tool_reply.py`.
+  - `tool_reply.py` — single MCP tool reply envelope, speech/progress shaper, curtain filter, standing heading, first-run review intro, defensive refusal `next` fallback, and mount layer (`writer` mode for all `build_server()` doors including `essay_intake` image layering, and `reviewer` mode for `essay_review` on `build_review_server()`).
   - `tools.py` — tool catalogue and descriptions.
   - `stages/` — stage pipeline orchestration, state, notes, settings, launch, and writing-basics subpackage (`follow_up.py`, `late_chain.py`, `next_step.py`, `stage7.py`, `stage_context.py`, `stage_launch.py`, `stage_llm.py`, `stage_notes.py`, `stage_run.py`, `stage_state.py`, and `writing_basics.py`):
     - `stage_run.py` — stage orchestrator holding `essay_stage` and its branch helpers (confirm path, stage body builder, draft/save replies, landing helpers, and held/refused replies). Card-only and inherited-lock paths are invoked directly; see [Stage flow](#stage-flow).
@@ -13,8 +14,8 @@ Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. 
     - `stage_llm.py` — stage settings, auto-start transitions, and prompt assembly.
     - `stage_context.py` — typed pipeline structures (`StageArgs`, `StageContext`, `ConfirmState`).
     - `stage_notes.py` — tracking-note renderer and look reader (no writes to the progress record or save log).
-    - `next_step.py` — single writer for `next` sentences on `essay_stage` replies (upload notices, stage 7 prompts, mid-run status, and Confirm stripping during file work). Replies that only repeat a sentence already chosen call `write_stage_next` directly. Other reply modules (`research/search`, `workspace/copy`, `install/setup`, `workspace/intake`, `word/review`, `workspace/projects`, `research/research`, `word/word`, `word/validate`, `stages/follow_up`, `research/free_copies`, `stages/late_chain`, `specialists/grok_bot`, `student_progress`, `student_voice`) format their own next sentences.
-  - `brief/` — assignment brief parsing, contracts, cover specs, mark schemes, reflective diary, and photo vision subpackage (`assignment_gate.py`, `assignment_handoff.py`, `brief_checks.py`, `brief_contract.py`, `brief_io.py`, `cover_spec.py`, `diary.py`, `mark_scheme_fit.py`, `outline_primary.py`, `programme.py`, and `vision.py`).
+    - `next_step.py` — single writer for `next` sentences on `essay_stage` replies (upload notices, stage 7 prompts, confirm-card/stage-next speech helpers, mid-run status, and Confirm stripping during file work). Replies that only repeat a sentence already chosen call `write_stage_next` directly. Other reply modules (`research/search`, `workspace/copy`, `install/setup`, `workspace/intake`, `word/review`, `workspace/projects`, `research/research`, `word/word`, `word/validate`, `stages/follow_up`, `research/free_copies`, `stages/late_chain`, `tool_reply`, `student_voice`) format their own next sentences.
+  - `brief/` — assignment brief parsing, contracts, cover specs, mark schemes, Basics-opening rubric summaries (`basics_opening.py`), reflective diary, and photo vision subpackage (`assignment_gate.py`, `assignment_handoff.py`, `basics_opening.py`, `brief_checks.py`, `brief_contract.py`, `brief_io.py`, `cover_spec.py`, `diary.py`, `mark_scheme_fit.py`, `outline_primary.py`, `programme.py`, and `vision.py`).
   - `citations/` — Harvard referencing, annotation prose validation, citation limits, marker parsing, source verification, and PDF citation reading subpackage (`annotation_prose.py`, `citation_limits.py`, `cite_open.py`, `harvard/`, `not_in_sources.py`, `referencing_guide.py`, `shorter_citations.py`, `textutil.py`, and `writer_markers.py`):
     - `harvard/` — pure Cite Them Right author-date core (`HarvardCatalog`, `format_reference`, `style_reference_line`, `normalize_author`, `page_value_kind`, and lazy `.docx` projection/verification via `_docx.py`), sharing leaf author primitives from `research/sources.py` with zero `python-docx`, `cite_open`, `saved_sources`, `citation_limits`, `workspace`, or `word` imports at load time.
     - `annotation_prose.py` — Stage 4a/4b annotation and critical-review prose validators and format rules shared by `research/research.py` and `word/essay_draft.py`.
@@ -44,16 +45,15 @@ Every product module under `src/essay_writer/` is named here.
 They are not product modules. `brief/`, `citations/`, `diagnostics/`, `install/`, `research/`, `specialists/`, `stages/`, `word/`, and `workspace/` are subpackages, already named in Layout.
 
 - `chat_rules.py`
-- `instructions.py`
 - `model_contract.py`
 - `prompt_content.py`
 - `prompt_loader.py`
 - `runtime_data.py`
 - `server.py`
 - `shells.py`
-- `student_progress.py`
 - `student_turns.py`
 - `student_voice.py`
+- `tool_reply.py`
 - `tools.py`
 
 ## Sources

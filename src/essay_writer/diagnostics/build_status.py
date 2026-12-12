@@ -388,8 +388,8 @@ def basis_for(essay_id: str) -> str:
     """
     try:
         from essay_writer.brief.assignment_gate import mark_scheme_text, read_assignment
+        from essay_writer.brief.basics_opening import standard_opening
         from essay_writer.brief.brief_contract import FINDINGS_NONE
-        from essay_writer.specialists.grok_bot import standard_opening
 
         record = read_assignment(essay_id)
     except Exception:

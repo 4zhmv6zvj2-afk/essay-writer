@@ -154,6 +154,7 @@ GENRE_GOALS: dict[tuple[str, str], str] = {
     if f"{stage}_goal" in _GENRE_SECTIONS[genre]
 }
 _SHARED = sections("chat/chat.md")
+CHECKLIST_WALK: str = _SHARED["checklist_walk"]
 STANDING_STOPS: str = _SHARED["standing_stops"]
 STAGE7_AGENT = _SHARED["stage7_agent"]
 SHARED_REVISIT = _SHARED["shared_revisit"]
@@ -192,6 +193,7 @@ __all__ = [
     "CHECKLISTS",
     "SHARED_STAGES",
     "GENRE_ADDITIONS",
+    "CHECKLIST_WALK",
     "STAGE7_AGENT",
     "STANDING_STOPS",
     "STAGE_GOALS",

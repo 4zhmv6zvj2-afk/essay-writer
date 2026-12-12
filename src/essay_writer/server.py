@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 import json
 import sys
 from collections.abc import AsyncIterator, Callable
@@ -17,14 +16,12 @@ from essay_writer.diagnostics.debug_log import (
     essay_debug_export,
     essay_debug_wipe,
     support_bundle,
-    traced,
 )
 from essay_writer.diagnostics.health import essay_health
 from essay_writer.diagnostics.operator_event import debug_tail
 from essay_writer.diagnostics.pack_backup import essay_pack_restore
 from essay_writer.install.setup import essay_setup, setup_prompt
-from essay_writer.instructions import seat_reading
-from essay_writer.prompt_loader import render_tokens, text
+from essay_writer.prompt_loader import raw, render_tokens, text
 from essay_writer.research.free_copies import essay_download_leftovers
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.research.search import essay_dig
@@ -36,7 +33,7 @@ from essay_writer.stages.stage_llm import (
     stage_settings,
 )
 from essay_writer.stages.stage_run import essay_stage
-from essay_writer.student_voice import speak
+from essay_writer.tool_reply import invoke_tool, mount_tool
 from essay_writer.tools import DOORS
 from essay_writer.word.gates import essay_gates
 from essay_writer.word.review import REVIEW_INSTRUCTIONS, REVIEW_PROMPT, essay_review
@@ -54,6 +51,19 @@ from essay_writer.workspace.projects import (
     essay_sequence_new,
 )
 from essay_writer.workspace.sequence_handoff import essay_handoff
+
+
+def seat_reading(seat: str) -> str:
+    """The write seat reads the stage rules and Harvard Referencing.
+
+    The reviewer seat reads neither. The old research seat was never wired and
+    is gone; the research stages read the writing helpers from the server
+    instructions.
+    """
+    if seat == "write":
+        return raw("writer/write.md")
+    return ""
+
 
 INSTRUCTIONS = render_tokens(text("chat/briefing.md", "server"))
 INSTRUCTIONS = (
@@ -110,17 +120,31 @@ def intake_with_image(
     reading: str | None = None,
 ) -> Any:
     """essay_intake, plus the photo itself so the model can see the words."""
-    from mcp.server.mcpserver.utilities.types import Image
+    arguments: dict[str, Any] = {
+        "name": name,
+        "step": step,
+        "module": module,
+        "create": create,
+        "rollForward": rollForward,
+        "reading": reading,
+    }
+    return invoke_tool("essay_intake", essay_intake, arguments, mode="writer", attach_image=True)
 
-    body = essay_intake(name, step, module, create, rollForward, reading)
-    shown = body.pop("show_image", None) if isinstance(body, dict) else None
-    if isinstance(body, dict):
-        body = speak(body)
-    if not isinstance(shown, str) or not shown:
-        return body
-    media = body.get("media_type") if isinstance(body, dict) else None
-    image_format = media.split("/", 1)[1] if isinstance(media, str) and "/" in media else None
-    return [body, Image(path=shown, format=image_format)]
+
+def mount_handler(tool: str) -> Callable[..., Any]:
+    """Function the stdio server mounts for one writer door.
+
+    A photo on essay_intake is layered outside the shaped reply dict.
+    The product function stays HANDLERS['essay_intake'].
+    """
+    if tool not in HANDLERS:
+        raise KeyError(tool)
+    return mount_tool(
+        tool,
+        HANDLERS[tool],
+        mode="writer",
+        attach_image=(tool == "essay_intake"),
+    )
 
 
 def _mount(
@@ -129,19 +153,14 @@ def _mount(
     handlers: dict[str, Any],
 ) -> None:
     """Mount the writer doors. The map is HANDLERS. Shells do not pass another."""
-    from essay_writer.shells import mount_handler
-
     if handlers is not HANDLERS:
         raise RuntimeError("the writer server mounts HANDLERS")
     for door in doors:
         tool = door["tool"]
         if tool not in handlers:
             raise KeyError(tool)
-        handler = mount_handler(tool)
-        if tool == "essay_intake":
-            handler = traced(tool, handler)
         server.add_tool(
-            handler,
+            mount_handler(tool),
             name=tool,
             description=door["description"],
             structured_output=False,
@@ -247,13 +266,8 @@ def build_review_server() -> MCPServer:
         lifespan=_status_lifespan,
     )
 
-    @functools.wraps(essay_review)
-    def _spoken_review(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        result = essay_review(*args, **kwargs)
-        return speak(result) if isinstance(result, dict) else result
-
     server.add_tool(
-        traced("essay_review", _spoken_review),
+        mount_tool("essay_review", essay_review, mode="reviewer"),
         name="essay_review",
         description=(
             "Essay: essay_review (Confirm two-step, reviewer seat only). "
@@ -417,6 +431,4 @@ def tool_names() -> list[str]:
 
 def call_local(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """In-process call. Essay Bot and Grok Build use this same handler map."""
-    from essay_writer.shells import front_office_call
-
-    return front_office_call(name, arguments)
+    return invoke_tool(name, HANDLERS[name], arguments, mode="writer")
