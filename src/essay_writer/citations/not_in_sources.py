@@ -4,11 +4,15 @@ text of this essay contains it. Sample reference-list lines are not sources.
 
 from __future__ import annotations
 
+import json
+import re
+import unicodedata
 from pathlib import Path
 from typing import Any
 
 from essay_writer.brief.programme import PAID_RESOLVERS
 from essay_writer.brief.vision import is_image_suffix, saved_photo_words
+from essay_writer.citations import cite_open
 from essay_writer.citations.cite_open import (
     author_kept,
     open_for_citation,
@@ -18,6 +22,7 @@ from essay_writer.citations.cite_open import (
     printed_pages_for,
     quote_refusal,
 )
+from essay_writer.citations.textutil import fold_name
 from essay_writer.research.resolvers import RESOLVER_FILLABLE
 from essay_writer.research.sources import (
     ABSTRACT_KEPT,
@@ -26,12 +31,143 @@ from essay_writer.research.sources import (
     FILE_BIBLIO_FIELDS,
     LOOKUP,
     LOOKUP_KEPT,
+    canonical_doi,
+    is_organisation_name,
 )
+from essay_writer.workspace.durable import replace_text
 from essay_writer.workspace.fingerprint import file_sha256
-from essay_writer.workspace.paths import TEXT_SUFFIXES, locator_target
+from essay_writer.workspace.paths import (
+    TEXT_SUFFIXES,
+    locator_target,
+    relative,
+    sequence_number,
+    work_dir,
+)
 from essay_writer.workspace.state import load_state
 
 CLAIM_FIELDS = BIBLIO_FIELDS + ("quote",)
+
+
+def _pdf_gaps_sig(pdf_path: Path) -> list[int]:
+    gaps_path = pdf_path.parent / cite_open.GAPS_NAME
+    try:
+        if gaps_path.is_file() and not gaps_path.is_symlink():
+            st = gaps_path.stat()
+            return [st.st_mtime_ns, st.st_size]
+    except OSError:
+        pass
+    return [0, 0]
+
+
+_PAGE_MARKER = re.compile(r"^--- Page \d+ ---$")
+
+
+def _format_pdf_pages(page_texts: list[str]) -> str:
+    chunks: list[str] = []
+    for index, page in enumerate(page_texts, start=1):
+        if page.strip():
+            chunks.append(f"--- Page {index} ---\n{page}")
+    return "\n\n".join(chunks)
+
+
+def _strip_pdf_page_markers(text: str) -> str:
+    """Recover exact plain page-joined text from a cached page-numbered sidecar."""
+    if not text:
+        return ""
+    pages: list[str] = []
+    current: list[str] = []
+    in_page = False
+    for line in text.split("\n"):
+        if _PAGE_MARKER.fullmatch(line):
+            if in_page:
+                if current and current[-1] == "":
+                    current.pop()
+                pages.append("\n".join(current))
+                current = []
+            in_page = True
+            continue
+        current.append(line)
+    if in_page:
+        pages.append("\n".join(current))
+        return "\n".join(pages)
+    return text
+
+
+def _extract_pdf_page_text(target: Path, essay_id: str | None) -> str:
+    if target.is_symlink():
+        return ""
+    source_gaps = [
+        gap for gap in cite_open.load_gaps(target.parent) if gap.get("source") == target.name
+    ]
+    try:
+        data = target.read_bytes()
+    except OSError:
+        return ""
+    page_texts = cite_open._page_texts(cite_open._mask_gaps(data, source_gaps))
+    cite_open._record_blank_pages(target, page_texts, source_gaps, essay_id=essay_id)
+    return _format_pdf_pages(page_texts)
+
+
+def _pdf_cache_paths(essay_id: str, target: Path) -> tuple[Path, Path]:
+    folder = work_dir(essay_id) / "extracted-text"
+    return folder / f"{target.stem}.txt", folder / f".{target.stem}.meta.json"
+
+
+def cached_pdf_text_path(essay_id: str, pdf_path: Path | str) -> Path | None:
+    """Return the cached page-numbered UTF-8 text path for a gathered PDF.
+
+    Writes under ``work_dir(essay_id) / "extracted-text" / f"{pdf_path.stem}.txt"``
+    (never inside ``uploads/``) and keys freshness by ``(mtime_ns, size)`` plus
+    any ``pdf-read-gaps.json`` sidecar stat so unchanged PDFs are never re-parsed
+    and stale caches refresh automatically.
+    """
+    if not isinstance(essay_id, str) or not essay_id.strip():
+        return None
+    from essay_writer.workspace.known_paths import research_file
+
+    allowed = research_file(essay_id, str(pdf_path))
+    if allowed is None or allowed.is_symlink() or not allowed.is_file():
+        return None
+    if allowed.suffix.lower() != ".pdf":
+        return None
+    try:
+        st = allowed.stat()
+    except OSError:
+        return None
+    expected_meta = {
+        "source": relative(allowed),
+        "mtime_ns": st.st_mtime_ns,
+        "size": st.st_size,
+        "gaps": _pdf_gaps_sig(allowed),
+    }
+    cache_path, meta_path = _pdf_cache_paths(essay_id, allowed)
+    if (
+        cache_path.is_file()
+        and not cache_path.is_symlink()
+        and meta_path.is_file()
+        and not meta_path.is_symlink()
+    ):
+        try:
+            stored = json.loads(meta_path.read_text(encoding="utf-8"))
+            if stored == expected_meta:
+                return cache_path
+        except (OSError, json.JSONDecodeError):
+            pass
+    text = _extract_pdf_page_text(allowed, essay_id)
+    if not text.strip():
+        cache_path.unlink(missing_ok=True)
+        meta_path.unlink(missing_ok=True)
+        return None
+    try:
+        replace_text(cache_path, text, mkdir=True)
+        replace_text(
+            meta_path,
+            json.dumps(expected_meta, sort_keys=True) + "\n",
+            mkdir=True,
+        )
+    except OSError:
+        return None
+    return cache_path
 
 
 def read_gathered_text(path: Any, essay_id: str | None = None) -> str:
@@ -45,6 +181,13 @@ def read_gathered_text(path: Any, essay_id: str | None = None) -> str:
         path = allowed
     suffix = path.suffix.lower()
     if suffix == ".pdf":
+        if essay_id and sequence_number(essay_id) is not None:
+            cached = cached_pdf_text_path(essay_id, path)
+            if cached is not None:
+                try:
+                    return _strip_pdf_page_markers(cached.read_text(encoding="utf-8"))
+                except OSError:
+                    pass
         return open_for_citation(path, essay_id).text
     if suffix == ".docx":
         from essay_writer.word.docx_primitives import (
@@ -119,6 +262,185 @@ def _paid(raw: dict[str, Any]) -> str | None:
 _LOOKUP_KEPT = LOOKUP_KEPT
 _ABSTRACT_KEPT = ABSTRACT_KEPT
 _LOOKUP_AUTOFILL = frozenset({"container", "volume", "issue", "pages"})
+
+
+def _norm_personal_piece(value: str) -> str:
+    return unicodedata.normalize("NFC", fold_name(value)).strip().casefold()
+
+
+def _is_initial_token(token: str) -> bool:
+    bare = token.strip().rstrip(".")
+    return len(bare) == 1 and bare.isalpha()
+
+
+def _looks_given_first(segment: str) -> bool:
+    words = [word for word in segment.split() if word]
+    if len(words) < 2:
+        return False
+    return not _is_initial_token(words[-1])
+
+
+def _tokenize_given(given: str) -> list[str]:
+    cleaned = _norm_personal_piece(given)
+    if not cleaned:
+        return []
+    tokens: list[str] = []
+    for raw_part in re.split(r"[\s.\-]+", cleaned):
+        part = raw_part.strip(",;:")
+        if not part:
+            continue
+        if not any(ch.isalpha() for ch in part):
+            return []
+        tokens.append(part)
+    return tokens
+
+
+def _parse_single_person(
+    segment: str, *, inverted: tuple[str, str] | None = None
+) -> tuple[list[str], str] | None:
+    if inverted is not None:
+        surname_raw, given_raw = inverted
+        if is_organisation_name(f"{surname_raw}, {given_raw}") or is_organisation_name(surname_raw):
+            return None
+        surname = _norm_personal_piece(surname_raw)
+        given = _tokenize_given(given_raw)
+        if not surname or not given or not any(ch.isalpha() for ch in surname):
+            return None
+        return given, surname
+    text = segment.strip()
+    if not text or is_organisation_name(text):
+        return None
+    words = [word for word in text.split() if word]
+    if len(words) < 2:
+        return None
+    surname_raw = words[-1].strip(",;:")
+    if _is_initial_token(surname_raw):
+        return None
+    surname = _norm_personal_piece(surname_raw)
+    given = _tokenize_given(" ".join(words[:-1]))
+    if not surname or not given or not any(ch.isalpha() for ch in surname):
+        return None
+    return given, surname
+
+
+def _parse_personal_authors(raw: str) -> list[tuple[list[str], str]] | None:
+    text = raw.strip()
+    if not text:
+        return None
+    if re.search(r"(?i)(?:\bet\s+al\.?|\band\s+others)\s*$", text):
+        return None
+    if ";" in text:
+        chunks = [
+            re.sub(r"^(?:and|&)\s+", "", part.strip(), flags=re.IGNORECASE)
+            for part in text.split(";")
+            if part.strip()
+        ]
+    else:
+        chunks = [
+            part.strip()
+            for part in re.split(r",\s*(?:and|&)\s+|\s+(?:and|&)\s+", text, flags=re.IGNORECASE)
+            if part.strip()
+        ]
+    if not chunks:
+        return None
+    people: list[tuple[list[str], str]] = []
+    for chunk in chunks:
+        if "," not in chunk:
+            person = _parse_single_person(chunk)
+            if person is None:
+                return None
+            people.append(person)
+            continue
+        parts = [part.strip() for part in chunk.split(",") if part.strip()]
+        if not parts:
+            return None
+        if len(parts) >= 2 and all(_looks_given_first(part) for part in parts):
+            for part in parts:
+                person = _parse_single_person(part)
+                if person is None:
+                    return None
+                people.append(person)
+            continue
+        if len(parts) % 2 == 0:
+            for idx in range(0, len(parts), 2):
+                person = _parse_single_person("", inverted=(parts[idx], parts[idx + 1]))
+                if person is None:
+                    return None
+                people.append(person)
+            continue
+        return None
+    return people or None
+
+
+def _given_token_compatible(left: str, right: str) -> bool:
+    if left == right:
+        return True
+    if len(left) == 1 and right.startswith(left):
+        return True
+    return len(right) == 1 and left.startswith(right)
+
+
+def _reconcilable_personal_author(claimed: str, remembered: str) -> bool:
+    """True when claimed and remembered name the same personal authors in order
+    with exact (case-insensitive, accent-aware) surnames and compatible
+    given-name/initial abbreviations or expansions."""
+    left = _parse_personal_authors(claimed)
+    right = _parse_personal_authors(remembered)
+    if left is None or right is None or len(left) != len(right):
+        return False
+    for (left_given, left_surname), (right_given, right_surname) in zip(left, right, strict=True):
+        if left_surname != right_surname:
+            return False
+        short, long = (
+            (left_given, right_given)
+            if len(left_given) <= len(right_given)
+            else (right_given, left_given)
+        )
+        if not short:
+            return False
+        if not all(_given_token_compatible(a, b) for a, b in zip(short, long, strict=False)):
+            return False
+    return True
+
+
+def _doi_lookup_author(essay_id: str, raw_doi: str | None, folded_text: str) -> str | None:
+    """Stored lookup author for a canonical DOI that is verified in the gathered text."""
+    target = canonical_doi(raw_doi)
+    if not essay_id or not target or target not in folded_text:
+        return None
+    path = work_dir(essay_id) / "search-results.json"
+    if path.is_file():
+        try:
+            stored = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            stored = None
+        if isinstance(stored, dict):
+            for key in ("pdf_files", "abstract_files"):
+                rows = stored.get(key)
+                if not isinstance(rows, list):
+                    continue
+                for row in rows:
+                    if not isinstance(row, dict):
+                        continue
+                    if canonical_doi(row.get("doi")) != target:
+                        continue
+                    author = _as_text(row.get("author"))
+                    if author:
+                        return author
+    from essay_writer.word.validate import research_index
+
+    allowed, _digests = research_index(load_state(essay_id))
+    for prior in allowed.values():
+        if not isinstance(prior, dict):
+            continue
+        if canonical_doi(prior.get("doi")) != target:
+            continue
+        provenance = prior.get("field_sources")
+        if isinstance(provenance, dict) and provenance.get("author") == LOOKUP:
+            author = _as_text(prior.get("author"))
+            if author:
+                return author
+    return None
 
 
 def _lookup_kept(essay_id: str, locator: str) -> dict[str, str]:
@@ -329,6 +651,16 @@ def gather_source(
 
     abstract_kept = abstract_lookup_fields(essay_id, locator_key)
     lookup_kept = _lookup_kept(essay_id, locator)
+    raw_doi = _as_text(raw.get("doi"))
+    remembered_doi = lookup_kept.get("doi") or abstract_kept.get("doi")
+    doi_conflict = bool(
+        raw_doi and remembered_doi and canonical_doi(raw_doi) != canonical_doi(remembered_doi)
+    )
+    doi_author = (
+        None
+        if ("author" in lookup_kept or "author" in abstract_kept or doi_conflict)
+        else _doi_lookup_author(essay_id, raw_doi, folded)
+    )
     for field in BIBLIO_FIELDS:
         text_value = _as_text(raw.get(field))
         if field in lookup_kept:
@@ -341,6 +673,14 @@ def gather_source(
             # A matching look-up author, year, title, or DOI stays, including on a
             # kept PDF. A different claimed value refuses the source.
             if text_value is None or same_lookup_value(field, text_value, remembered):
+                kept[field] = remembered
+                field_sources[field] = LOOKUP
+                continue
+            if (
+                field == "author"
+                and not doi_conflict
+                and _reconcilable_personal_author(text_value, remembered)
+            ):
                 kept[field] = remembered
                 field_sources[field] = LOOKUP
                 continue
@@ -362,6 +702,23 @@ def gather_source(
                 else:
                     kept[field] = remembered
                     field_sources[field] = LOOKUP
+            continue
+        if field == "author" and doi_author:
+            if same_lookup_value("author", text_value, doi_author) or _reconcilable_personal_author(
+                text_value, doi_author
+            ):
+                kept["author"] = doi_author
+                field_sources["author"] = LOOKUP
+                continue
+            issues.append(
+                {
+                    "code": "not-in-sources",
+                    "reason": (
+                        f"{label} author {text_value!r} does not match "
+                        f"the looked-up value {doi_author!r}."
+                    ),
+                }
+            )
             continue
         if field == "author" and opened is not None:
             corrected = author_kept(text_value, opened)
