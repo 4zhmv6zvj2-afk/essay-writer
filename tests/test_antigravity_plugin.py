@@ -198,6 +198,71 @@ def test_render_plugin_skill_has_yaml_frontmatter_and_ux_speed_rules():
     assert "ask_question" in skill
 
 
+def test_render_plugin_rules_specifies_mixed_workflow_swarm_and_portable_tiering():
+    rules = render_plugin_rules()
+    skill = render_plugin_skill()
+
+    for content in (rules, skill):
+        lowered = content.casefold()
+        assert "pack" not in lowered
+        assert "invent-forbid" not in lowered
+        assert "中文" not in content
+        for codename in ("hydrogen", "neon", "grok-4.7"):
+            assert codename not in lowered
+
+        # Stage 4a & Stage 4b two-tier run_workflow with invoke_subagent fallback.
+        assert "run_workflow" in content
+        assert "flash_lite" in content
+        assert "stage 4a" in lowered and "stage 4b" in lowered
+        assert "3 to 4 parallel" in lowered
+        assert "batches of 3 to 4" in lowered
+        assert "invoke_subagent" in content
+        assert "source_id" in content
+        assert "needs_visual_check" in content
+        assert "extracted_text" in content
+        assert "page_image" in content
+        assert "eyeballing" in lowered
+        assert "without naming any model" in lowered
+
+        # Post-Stage 4b evidence-grounded debate swarm.
+        assert "swarm" in lowered
+        assert "argumentative tension" in lowered
+        assert "never by word count" in lowered
+        assert "student-outline.md" in content
+        assert "reflective diar" in lowered and "descriptive report" in lowered
+        assert "advocate" in lowered
+        assert "challenger" in lowered
+        assert "brief-auditor" in lowered
+        assert 'swarm(action="models")' in content
+        assert "sources.json" in content
+        assert "fork" in lowered
+        assert "essay_stage" in content
+        assert "evidence map" in lowered
+        assert "kill" in lowered
+
+        # Single-writer Stage 5 and Stage 8.
+        assert "stage 5" in lowered and "stage 8" in lowered
+        assert "single main writer" in lowered or "single writer" in lowered
+        assert "never swarm-draft" in lowered
+
+        # Strict Stage 6 and Stage 9 independent review isolation.
+        assert "never call `essay_review` directly from the main writer chat" in lowered
+        assert "never share a swarm board" in lowered
+        assert "persistent swarm board" in lowered
+        assert "inside a fresh stage 9" in lowered
+        assert "never directly from the main essay conversation" in lowered
+        assert "claim-auditor" in lowered
+        assert "craft-spotter" in lowered
+        assert "rubric-marker" in lowered
+        assert "cross-model" in lowered
+        assert "1 cross-check round" in lowered
+
+        # Portable role-based model binding.
+        assert "never hardcode model codenames" in lowered
+        assert 'model="inherit"' in lowered
+        assert 'model="flash"' in lowered
+
+
 def test_antigravity_launch_entry_resolves_absolute_stdio_precedence(tmp_path, monkeypatch):
     entry_with_bad_fields = {
         "command": "essay-writer",

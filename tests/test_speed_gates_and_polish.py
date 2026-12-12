@@ -207,6 +207,51 @@ def test_antigravity_rules_and_docs_match_stage6_flash_batching_and_scope() -> N
         assert "inherit" in lowered
 
 
+def test_antigravity_orchestration_parity_across_skill_setup_and_architecture() -> None:
+    rules = render_plugin_rules()
+    skill = render_plugin_skill()
+    setup_doc = (REPO / "docs" / "antigravity-setup.md").read_text(encoding="utf-8")
+    arch_doc = (REPO / "ARCHITECTURE.md").read_text(encoding="utf-8")
+
+    for name, content in (
+        ("rules", rules),
+        ("skill", skill),
+        ("docs/antigravity-setup.md", setup_doc),
+        ("ARCHITECTURE.md", arch_doc),
+    ):
+        lowered = content.casefold()
+        for codename in ("hydrogen", "neon", "grok-4.7"):
+            assert codename not in lowered, (name, codename)
+        assert "run_workflow" in content, name
+        assert "flash_lite" in content, name
+        assert "flash" in lowered, name
+        assert "inherit" in lowered, name
+        assert "swarm" in lowered, name
+        assert 'swarm(action="models")' in content, name
+        assert "invoke_subagent" in content, name
+        assert "student-outline.md" in content, name
+        assert "stage 4a" in lowered and "stage 4b" in lowered, name
+        assert "stage 5" in lowered and "stage 8" in lowered, name
+        assert "stage 6" in lowered and "stage 9" in lowered, name
+        assert "single-writer" in lowered or "single main writer" in lowered, name
+        assert "isolated" in lowered, name
+        assert "inside a fresh stage 9" in lowered, name
+        assert "own clean board" in lowered or "own brand-new board" in lowered, name
+        assert "hardcode" in lowered or "hardcoded" in lowered, name
+
+    setup_lower = setup_doc.casefold()
+    assert "argumentative tension" in setup_lower
+    assert "never by word count" in setup_lower
+    assert "advocate" in setup_lower
+    assert "challenger" in setup_lower
+    assert "brief-auditor" in setup_lower
+    assert "claim-auditor" in setup_lower
+    assert "craft-spotter" in setup_lower
+    assert "rubric-marker" in setup_lower
+    assert "cross-model" in setup_lower
+    assert "kill" in setup_lower
+
+
 def test_invented_simulation_docstring_matches_behavior() -> None:
     doc = (invented_simulation.__doc__ or "").casefold()
     assert "[]" in doc
