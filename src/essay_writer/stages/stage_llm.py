@@ -33,6 +33,7 @@ from essay_writer.brief.assignment_gate import (
 )
 from essay_writer.brief.brief_checks import BRIEF_GENRE, brief_file_genre
 from essay_writer.prompt_content import (
+    CHECKLIST_WALK,
     CRAFT_BY_STAGE,
     CRAFT_SECTIONS,
     GENRE_GOALS,
@@ -50,7 +51,6 @@ from essay_writer.prompt_content import (
     STANDING_STOPS,
 )
 from essay_writer.prompt_loader import render_tokens, text
-from essay_writer.specialists.grok_bot import CHECKLIST_WALK
 from essay_writer.stages.writing_basics import (
     CHECKLISTS,
     STAGE_ORDER,

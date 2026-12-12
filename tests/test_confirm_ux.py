@@ -9,7 +9,7 @@ plain next action.
 from helpers import open_sequence
 
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.specialists.grok_bot import (
+from essay_writer.stages.next_step import (
     STAGE9_OWN_WORDS,
     missing_confirm_next,
     saved_next,

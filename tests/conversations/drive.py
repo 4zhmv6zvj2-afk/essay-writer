@@ -280,7 +280,7 @@ def store_final_pack(seq: str) -> None:
 def final_word(shell: FakeShell, seq: str) -> dict[str, Any]:
     from helpers import plant_reviewed_word, plant_stage9_pass
 
-    from essay_writer.specialists.grok_bot import basics_pass_lines
+    from essay_writer.brief.basics_opening import basics_pass_lines
 
     store_final_pack(seq)
     park_at_stage10(seq)

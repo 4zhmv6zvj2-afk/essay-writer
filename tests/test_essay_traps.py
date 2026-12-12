@@ -24,7 +24,8 @@ from essay_writer.brief.cover_spec import title_page_spec
 from essay_writer.prompt_loader import text
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, front_office_call
-from essay_writer.specialists.grok_bot import (
+from essay_writer.stages.follow_up import DEPTH_PROMPT
+from essay_writer.stages.next_step import (
     STAGE5_SAVE_LINE,
     card_next,
     confirm_line,
@@ -32,7 +33,6 @@ from essay_writer.specialists.grok_bot import (
     saved_next,
     stage7_lead,
 )
-from essay_writer.stages.follow_up import DEPTH_PROMPT
 from essay_writer.stages.stage7 import _QUESTIONS, answers_mean_no_change
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import (

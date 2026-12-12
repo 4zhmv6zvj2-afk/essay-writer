@@ -657,7 +657,7 @@ def _reviewer_holds_word(
 ) -> dict[str, object] | None:
     """The reviewer refusal for stages 6 and 7, or nothing when the write may continue."""
     if stage in {"6", "7"}:
-        from essay_writer.specialists.grok_bot import attach_eqr_first_run_speech
+        from essay_writer.tool_reply import attach_eqr_first_run_speech
         from essay_writer.word.review import eqr_record, eqr_verdict
 
         verdict = eqr_verdict(essay_id, "6")
@@ -1140,7 +1140,7 @@ def _handle_word_preview(
     body["digest"] = draft_digest
     body["previewFingerprint"] = draft_digest
     if stage in {"6", "7"} and body.get("eqr") != "PASS":
-        from essay_writer.specialists.grok_bot import attach_eqr_first_run_speech
+        from essay_writer.tool_reply import attach_eqr_first_run_speech
 
         body["writer_clears_left"] = writer_clears_left()
         body["next"] = say(f"The first Word file is not written yet. {PERSON_BLOCK}")

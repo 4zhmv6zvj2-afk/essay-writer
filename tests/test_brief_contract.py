@@ -12,6 +12,7 @@ from docx import Document
 from helpers import ESSAY, pack, picked
 
 from essay_writer.brief.assignment_gate import read_assignment
+from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.brief.brief_contract import (
     CONTRACT_STAGES,
     FINDINGS_HOW_TO_SCORE_HIGH,
@@ -36,7 +37,6 @@ from essay_writer.brief.diary import (
     section_plan_for,
     section_word_plan,
 )
-from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stages.late_chain import (
     _deliver_stage10,
     _stage10_gate,

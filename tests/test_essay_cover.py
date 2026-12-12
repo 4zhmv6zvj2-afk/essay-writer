@@ -38,8 +38,8 @@ from essay_writer.brief.cover_spec import (
 from essay_writer.brief.programme import PROGRAMME
 from essay_writer.diagnostics.health import essay_health
 from essay_writer.research.research import essay_research_summary
-from essay_writer.specialists.grok_bot import STAGE5_SAVE_LINE, confirm_line, saved_next
 from essay_writer.stages.late_chain import _hydrate_pack_from_docx_cover, _say_written_conclusion
+from essay_writer.stages.next_step import STAGE5_SAVE_LINE, confirm_line, saved_next
 from essay_writer.stages.stage_llm import (
     advances_without_confirm,
     stage_title,

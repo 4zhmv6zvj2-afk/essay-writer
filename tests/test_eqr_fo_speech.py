@@ -21,7 +21,7 @@ from helpers import (
 
 from essay_writer.research.research import essay_research_summary
 from essay_writer.shells import front_office_call
-from essay_writer.specialists.grok_bot import EQR_FIRST_RUN_SPEECH
+from essay_writer.tool_reply import EQR_FIRST_RUN_SPEECH
 from essay_writer.word.validate import essay_pack_validate
 
 REPO = Path(__file__).resolve().parents[1]
@@ -107,15 +107,13 @@ def test_first_eqr_fo_speech_has_no_phantom_stage_confirm(workspace):
 
 
 def test_ac3_build_covered_shared_fo_word_path():
-    """AC3. One grok_bot helper; word and FO shells share it."""
+    """AC3. One tool_reply helper; word and FO shells share it."""
     word_src = (REPO / "src" / "essay_writer" / "word" / "word.py").read_text(encoding="utf-8")
     assert "attach_eqr_first_run_speech" in word_src
-    assert "from essay_writer.specialists.grok_bot import attach_eqr_first_run_speech" in word_src
-    grok_bot_src = (REPO / "src" / "essay_writer" / "specialists" / "grok_bot.py").read_text(
-        encoding="utf-8"
-    )
-    assert "EQR_FIRST_RUN_SPEECH" in grok_bot_src
-    assert "def attach_eqr_first_run_speech" in grok_bot_src
+    assert "from essay_writer.tool_reply import attach_eqr_first_run_speech" in word_src
+    tool_reply_src = (REPO / "src" / "essay_writer" / "tool_reply.py").read_text(encoding="utf-8")
+    assert "EQR_FIRST_RUN_SPEECH" in tool_reply_src
+    assert "def attach_eqr_first_run_speech" in tool_reply_src
     shells_src = (REPO / "src" / "essay_writer" / "shells.py").read_text(encoding="utf-8")
     assert "front_office_call" in shells_src
     bot = (REPO / "docs" / "templates" / "bot.md").read_text(encoding="utf-8")

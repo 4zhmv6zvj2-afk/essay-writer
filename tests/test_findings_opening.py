@@ -8,6 +8,7 @@ A later writing type uses that same function. It does not grow a second sentence
 import inspect
 
 from essay_writer.brief.assignment_gate import read_assignment
+from essay_writer.brief.basics_opening import basics_pass_lines, standard_opening
 from essay_writer.brief.brief_contract import (
     FINDINGS_HOW_TO_SCORE_HIGH,
     FINDINGS_MARK_SCHEME,
@@ -22,7 +23,6 @@ from essay_writer.diagnostics.build_status import (
     reset_status,
     signal_phase,
 )
-from essay_writer.specialists.grok_bot import basics_pass_lines, standard_opening
 from essay_writer.word.review import (
     CLAIM_CHECKS,
     NORTH_STAR,

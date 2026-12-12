@@ -23,7 +23,7 @@ from essay_writer.brief.assignment_gate import (
     percentage_weights_only,
     read_assignment,
 )
-from essay_writer.specialists.grok_bot import basics_pass_lines
+from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.workspace.paths import essay_dir
 
 

@@ -26,6 +26,7 @@ from helpers import (
 )
 
 from essay_writer.brief.assignment_gate import read_assignment
+from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.brief.brief_contract import pack_with_registration, remember_registration
 from essay_writer.brief.cover_spec import (
     blank_field_labels,
@@ -33,7 +34,6 @@ from essay_writer.brief.cover_spec import (
     title_page_spec,
 )
 from essay_writer.shells import front_office_call
-from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stages.late_chain import _load_stage10_pack, write_stage10
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer

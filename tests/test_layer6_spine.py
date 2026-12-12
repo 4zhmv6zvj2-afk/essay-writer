@@ -6,8 +6,8 @@ import pytest
 
 from essay_writer.brief.assignment_gate import north_star_gate
 from essay_writer.server import HANDLERS
-from essay_writer.specialists.grok_bot import confirm_line
 from essay_writer.stages import stage_run
+from essay_writer.stages.next_step import confirm_line
 from essay_writer.stages.stage_llm import advances_without_confirm
 from essay_writer.stages.stage_run import essay_stage as tracked
 from essay_writer.word import essay_draft, review

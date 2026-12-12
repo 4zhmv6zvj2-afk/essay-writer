@@ -277,7 +277,7 @@ def return_sentence(essay_id: str, step: str) -> str:
     The question sentence uses the same gap line the opening already speaks.
     """
     if step == PLAN_STEP:
-        from essay_writer.specialists.grok_bot import saved_next
+        from essay_writer.stages.next_step import saved_next
         from essay_writer.stages.stage_llm import brief_genre, stage_title
 
         opening = saved_next("3", stage_title("3", brief_genre(essay_id)))
