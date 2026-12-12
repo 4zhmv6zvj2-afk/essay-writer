@@ -82,7 +82,7 @@
       "use_saved_draft"
     ],
     "writes": "validation record for this draft",
-    "description": "Essay: essay_draft_validate (Confirm two-step). Checks one draft before Word: one essay id, sources in confirmed research, not-in-sources, saved markers only ([@S3], [@S3, p. 12], [@S3; @S7], @S3), no author-year text, no model reference lines, no student name or number. A changed draft needs a fresh preview. On save, omit draft (or pass previewFingerprint / use_saved_draft) to reuse the pending preview. First draft uses critical-review markdowns, one markdown per paper; omit critical_reviews when Stage 4b is saved on disk, and use reopen only for uncovered gaps. Out-of-band word count blocks Word; host sets word_count_acknowledged only after student acceptance."
+    "description": "Essay: essay_draft_validate (Confirm two-step). Checks one draft before Word: one essay id, sources in confirmed research, not-in-sources, saved markers only ([@S3], [@S3, p. 12], [@S3; @S7], @S3), no author-year text, no model reference lines, no student name or number. A changed draft needs a fresh preview. On save, omit draft (or pass previewFingerprint / use_saved_draft) to reuse the pending preview. First draft uses critical-review markdowns, one markdown per paper; omit critical_reviews when Stage 4b is saved on disk, and use reopen only for uncovered gaps. Out-of-band word count blocks Word; host sets word_count_acknowledged only after the student accepts the length, and the tool never sets that flag."
   },
   {
     "id": "draft.restore",
