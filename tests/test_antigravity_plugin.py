@@ -56,6 +56,7 @@ def test_render_plugin_manifest_uses_only_valid_fields():
         "Start a new essay",
         "Continue my essay",
         "Check where my essay is up to",
+        "Check for Essay Writer updates",
     ]
 
 
@@ -112,6 +113,61 @@ def test_render_plugin_rules_is_plain_markdown_with_student_and_subagent_rules()
     assert "--check-update" in rules
     assert "--update" in rules
     assert "customization://essay-writer" in rules
+
+
+def test_render_plugin_rules_covers_daily_student_ux_flows():
+    rules = render_plugin_rules()
+    lowered = rules.casefold()
+
+    assert "pack" not in lowered
+    assert "invent-forbid" not in lowered
+    assert "中文" not in rules
+
+    # 1. Streamlined Quick Start onboarding.
+    assert "quick start" in lowered
+    assert "~/Documents/Essay Bot" in rules
+    assert "skip for now" in lowered or "skip-for-now" in lowered
+    assert "essay_setup" in rules
+    assert "acknowledge_skipped_searches" in rules
+
+    # 2. Step progress header, slow-step heads-up, and action-oriented buttons.
+    assert "step x of 10" in lowered
+    assert "heads-up" in lowered
+    assert "first draft" in lowered
+    assert "action-oriented" in lowered
+
+    # 3. Chat drag-and-drop PDF/DOCX ingestion.
+    assert "case study" in lowered
+    assert "company report" in lowered
+    assert "paywalled" in lowered
+    assert "upload folder" in lowered
+    assert "essay_intake" in rules
+
+    # 4. Stage 4a paywall choice card.
+    assert "stage 4a" in lowered
+    assert "university library" in lowered
+    assert "open-access" in lowered
+    assert "clickable" in lowered and "link" in lowered
+
+    # 5. Guided resume across chats.
+    assert "essay_projects" in rules
+    assert "essay_gates" in rules
+    assert "essay_version_new" in rules
+    assert "switch" in lowered and "fresh version" in lowered
+
+    # 6. 1-click Stage 10 finish card.
+    assert "stage 10" in lowered
+    assert "(Recommended) Open the Word file now" in rules
+    assert "Show in Finder" in rules
+    assert "open -R" in rules
+    assert "Done for now" in rules
+    assert "submission" in lowered
+
+    # 7. Silent self-healing for mechanical internal gate refusals.
+    assert "self-heal" in lowered or "silently" in lowered
+    assert "word-band" in lowered or "word band" in lowered
+    assert "marker" in lowered
+    assert "jargon" in lowered
 
 
 def test_render_plugin_skill_has_yaml_frontmatter_and_ux_speed_rules():

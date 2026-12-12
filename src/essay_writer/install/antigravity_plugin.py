@@ -68,6 +68,7 @@ def render_plugin_manifest() -> dict[str, Any]:
             "Start a new essay",
             "Continue my essay",
             "Check where my essay is up to",
+            "Check for Essay Writer updates",
         ],
     }
 
