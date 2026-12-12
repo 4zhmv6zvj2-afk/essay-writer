@@ -477,16 +477,18 @@ def load_gaps(folder: Path) -> list[dict[str, Any]]:
 
 
 def clear_read_gaps(folder: Path, source_name: str) -> bool:
-    """Remove stale gap entries for ``source_name`` from pdf-read-gaps.json.
+    """Remove stale non-mask gap entries for ``source_name`` from pdf-read-gaps.json.
 
-    Entries for other PDFs stay untouched, and the file is not rewritten when
-    no entry for ``source_name`` exists.
+    Active byte-mask entries and entries for other PDFs stay untouched, and
+    the file is not rewritten when nothing changes.
     """
     path = Path(folder) / GAPS_NAME
     if not path.is_file() or path.is_symlink():
         return False
     existing = _load_gaps(path)
-    remaining = [item for item in existing if item.get("source") != source_name]
+    remaining = [
+        item for item in existing if item.get("source") != source_name or _is_byte_mask_gap(item)
+    ]
     if len(remaining) == len(existing):
         return False
     refuse_repo_write(path)
@@ -1363,8 +1365,8 @@ def _record_blank_pages(
 ) -> list[dict[str, Any]]:
     has_blank = not page_texts or any(not text.strip() for text in page_texts)
     if not has_blank:
-        has_mask_gap = any(_is_byte_mask_gap(gap) for gap in existing)
-        if existing and not has_mask_gap and _can_record_gaps(path.parent, essay_id):
+        has_stale = any(not _is_byte_mask_gap(gap) for gap in existing)
+        if has_stale and _can_record_gaps(path.parent, essay_id):
             try:
                 clear_read_gaps(path.parent, path.name)
             except (OSError, RepoSaveRefused):
@@ -1465,9 +1467,8 @@ def open_for_citation(path: Path, essay_id: str | None = None) -> OpenedPaper:
     number = article_number_in(text)
     blank = _record_blank_pages(target, page_texts, source_gaps, essay_id=essay_id)
     has_blank = not page_texts or any(not page.strip() for page in page_texts)
-    has_mask_gap = any(_is_byte_mask_gap(gap) for gap in source_gaps)
-    if not has_blank and not has_mask_gap:
-        source_gaps = []
+    if not has_blank:
+        source_gaps = [gap for gap in source_gaps if _is_byte_mask_gap(gap)]
     unquoted = bool(blank or source_gaps)
     first_page = page_texts[0] if page_texts else ""
     return OpenedPaper(

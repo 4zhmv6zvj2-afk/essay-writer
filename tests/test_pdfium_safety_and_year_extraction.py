@@ -453,3 +453,80 @@ def test_stale_pdf_read_gaps_cleared_when_pdf_reads_cleanly(tmp_path: Path) -> N
     saved_after_blank = json.loads(gaps_path.read_text(encoding="utf-8"))
     assert any(g["source"] == "still-blank.pdf" for g in saved_after_blank["gaps"])
     assert any(g["source"] == "other-still-broken.pdf" for g in saved_after_blank["gaps"])
+
+
+def test_stale_gap_cleared_while_preserving_active_byte_mask_gap_on_same_pdf(
+    tmp_path: Path,
+) -> None:
+    """A clean read removes stale page gaps for a PDF while preserving its active byte-mask gap."""
+    marker = b"MASKED-TAIL-SEGMENT"
+    pdf_bytes = _standard_pages_pdf(
+        [
+            [
+                "Smith, J. (2023) Joint gap test",
+                "Visible text on page one.",
+                marker.decode("ascii"),
+            ]
+        ]
+    )
+    offset = pdf_bytes.find(marker)
+    assert offset > 0
+
+    paper = tmp_path / "paper.pdf"
+    paper.write_bytes(pdf_bytes)
+    gaps_path = tmp_path / cite_open.GAPS_NAME
+    mask_gap = {
+        "source": "paper.pdf",
+        "part": 2,
+        "reason": "read past 20MB is not a separate readable PDF",
+        "bytes_on_machine": True,
+        "offset": offset,
+        "length": len(marker),
+    }
+    other_gap = {
+        "source": "other.pdf",
+        "part": 1,
+        "reason": "no extractable text",
+        "bytes_on_machine": True,
+        "quoted": False,
+    }
+    gaps_path.write_text(
+        json.dumps(
+            {
+                "bytes_leave_machine": False,
+                "gaps": [
+                    {
+                        "source": "paper.pdf",
+                        "part": 1,
+                        "reason": "no extractable text",
+                        "bytes_on_machine": True,
+                        "quoted": False,
+                    },
+                    mask_gap,
+                    other_gap,
+                ],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    opened = cite_open.open_for_citation(paper)
+    assert "Visible text on page one." in opened.text
+    assert marker.decode("ascii") not in opened.text
+    assert opened.unquoted is True
+
+    saved = json.loads(gaps_path.read_text(encoding="utf-8"))["gaps"]
+    assert saved == [mask_gap, other_gap]
+
+    # A subsequent clean read with only the active byte-mask gap must leave the file untouched.
+    past = 1_700_000_000
+    os.utime(gaps_path, (past, past))
+    before_mtime = gaps_path.stat().st_mtime_ns
+    before_text = gaps_path.read_text(encoding="utf-8")
+
+    opened_again = cite_open.open_for_citation(paper)
+    assert opened_again.unquoted is True
+    assert gaps_path.stat().st_mtime_ns == before_mtime
+    assert gaps_path.read_text(encoding="utf-8") == before_text
