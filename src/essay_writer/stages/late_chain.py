@@ -1277,13 +1277,21 @@ def _write_stage10_sequence(
         sources_the_file_accounts_for,
         writer_reference_block,
     )
+    from essay_writer.research.saved_sources import reviewer_sources
 
+    report_sources = list(report.get("sources") or [])
+    saved_list = reviewer_sources(essay_id) if report_sources else None
+    stage10_sources = (
+        [dict(item) for item in saved_list if isinstance(item, dict)]
+        if saved_list is not None
+        else report_sources
+    )
     blocked_harvard = writer_reference_block(
         essay_id,
         source,
         sources_the_file_accounts_for(
             source,
-            list(report.get("sources") or []),
+            stage10_sources,
             essay_id,
         ),
     )

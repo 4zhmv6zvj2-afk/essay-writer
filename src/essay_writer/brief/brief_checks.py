@@ -449,7 +449,8 @@ def brief_contradictions(text: str) -> list[str]:
     found: list[str] = []
     if _GROUP.search(text) and _INDIVIDUAL.search(text):
         found.append("The brief says the work is both a group assessment and individual.")
-    if "50%" in text and "100%" in text:
+    without_band_ranges = re.sub(r"\b\d{1,3}\s*[-–—]\s*100\s*%", " ", text)
+    if "50%" in without_band_ranges and "100%" in without_band_ranges:
         found.append("The brief states both 50% and 100%.")
     if _HARVARD_APA.search(text):
         found.append('The brief names both Harvard and APA ("Harvard/APA" when written that way).')

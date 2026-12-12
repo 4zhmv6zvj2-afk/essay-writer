@@ -290,10 +290,13 @@ def _structured_name(record: Mapping[str, Any]) -> str:
     return _clean(record.get("family")) or ""
 
 
+_HYPHEN_CHARS = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-"})
+
+
 def _given_initials(given: str) -> str:
     """Initials for a given-name string, preserving hyphenated initials."""
     parts: list[str] = []
-    for token in given.split():
+    for token in given.translate(_HYPHEN_CHARS).split():
         if "-" in token:
             subparts: list[str] = []
             for sub in token.split("-"):

@@ -686,9 +686,9 @@ def _visuals(
 
 
 def _pack_assignment_text(pack: dict[str, Any]) -> str:
-    """Title, format words, and section text the assignment requirements can see."""
+    """Title, format words, target band, and section text the assignment requirements can see."""
     parts: list[str] = []
-    for key in ("title", "assessment", "genre"):
+    for key in ("title", "assessment", "genre", "target_band"):
         value = pack.get(key)
         if isinstance(value, str):
             parts.append(value)

@@ -477,6 +477,7 @@ def look_sections(text: str) -> list[dict[str, str]]:
 
 def stored_critical_reviews(essay_id: str) -> list[dict[str, str]]:
     """Critical review markdowns already on this sequence. Missing notes are not invented."""
+    import json
 
     folder = work_dir(essay_id) / "output" / "reviews"
     if not folder.is_dir():
@@ -487,8 +488,20 @@ def stored_critical_reviews(essay_id: str) -> list[dict[str, str]]:
             markdown = path.read_text(encoding="utf-8")
         except OSError:
             continue
-        if markdown.strip():
-            rows.append({"paper_id": path.stem, "markdown": markdown})
+        if not markdown.strip():
+            continue
+        paper_id = path.stem
+        record_path = path.with_name(f"{path.stem}.record.json")
+        if record_path.is_file():
+            try:
+                meta = json.loads(record_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                meta = None
+            if isinstance(meta, dict):
+                raw_id = meta.get("source_id") or meta.get("id")
+                if isinstance(raw_id, str) and raw_id.strip():
+                    paper_id = raw_id.strip()
+        rows.append({"paper_id": paper_id, "markdown": markdown})
     return rows
 
 

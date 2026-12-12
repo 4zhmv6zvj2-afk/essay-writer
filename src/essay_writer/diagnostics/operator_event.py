@@ -19,7 +19,7 @@ from essay_writer.diagnostics.debug_log import (
     redact_text,
     scrub,
 )
-from essay_writer.workspace.paths import ESSAY_ID, SEQUENCE_ID
+from essay_writer.workspace.paths import ESSAY_ID, SEQUENCE_ID, work_dir
 
 MAX_LINES = 200
 MAX_BYTES = 256 * 1024
@@ -368,8 +368,16 @@ def emit(event: Mapping[str, object]) -> None:
             return
         essay_id = record.get("essay_id")
         found = essay_id if isinstance(essay_id, str) else None
+        target_id = found
+        if (
+            target_id
+            and SEQUENCE_ID.fullmatch(target_id)
+            and record.get("phase") == "preview"
+            and not work_dir(target_id).is_dir()
+        ):
+            target_id = None
         with _LOCK:
-            _append(debug_log_path(found).parent, record, found)
+            _append(debug_log_path(target_id).parent, record, target_id)
     except Exception:
         return
 

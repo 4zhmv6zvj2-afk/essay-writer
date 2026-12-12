@@ -338,6 +338,24 @@ def _source_matches_entry(entry: Mapping[str, Any], source: Mapping[str, Any]) -
     return same_source(dict(entry), dict(source))
 
 
+def _sync_opened_pages(entry: dict[str, Any], essay_id: str) -> dict[str, Any]:
+    """Sync opened-PDF page/article-number normalisation onto a saved source entry."""
+    locator = entry.get("locator")
+    if not isinstance(locator, str) or not locator.strip().lower().endswith(".pdf"):
+        return entry
+    from essay_writer.citations.cite_open import apply_opened_citation
+
+    opened = apply_opened_citation(dict(entry), essay_id)
+    out = dict(entry)
+    if opened.get("pages"):
+        out["pages"] = opened["pages"]
+    else:
+        out.pop("pages", None)
+    if opened.get("article_number"):
+        out["article_number"] = opened["article_number"]
+    return out
+
+
 def resolve_saved_sources(
     essay_id: str, pack_sources: Sequence[Mapping[str, Any]] | None = None
 ) -> list[dict[str, Any]]:
@@ -347,7 +365,7 @@ def resolve_saved_sources(
 
         if list_written(essay_id):
             entries = [
-                dict(entry)
+                _sync_opened_pages(dict(entry), essay_id)
                 for entry in (load_citation_list(essay_id).get("entries") or [])
                 if isinstance(entry, Mapping)
             ]

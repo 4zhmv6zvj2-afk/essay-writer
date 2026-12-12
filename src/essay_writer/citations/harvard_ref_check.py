@@ -273,7 +273,12 @@ def _normalized(source: dict[str, object], essay_id: str | None) -> dict[str, ob
     from essay_writer.citations.cite_open import apply_opened_citation
 
     opened = apply_opened_citation(source, essay_id)
-    return opened if isinstance(opened, dict) else dict(source)
+    if not isinstance(opened, dict):
+        return dict(source)
+    merged = dict(opened)
+    if not merged.get("year") and source.get("year"):
+        merged["year"] = source["year"]
+    return merged
 
 
 def _text(value: object) -> str:
@@ -422,8 +427,11 @@ def _flat_harvard_author_text(author: str) -> str:
     if not author or "," in author:
         return ""
     from essay_writer.citations.textutil import fold_name
+    from essay_writer.research.sources import is_organisation_name
 
     cleaned = fold_name(author).strip()
+    if is_organisation_name(cleaned):
+        return cleaned
     chunks = [chunk.strip() for chunk in _AUTHOR_SPLIT.split(cleaned) if chunk.strip()]
     if not chunks:
         return ""
@@ -440,10 +448,13 @@ def _flat_harvard_author_text(author: str) -> str:
     return _join_authors(parts)
 
 
+_HYPHEN_CHARS = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-"})
+
+
 def _given_initials(given: str) -> str:
     """Initials for a given-name string, preserving hyphenated initials."""
     parts: list[str] = []
-    for token in given.split():
+    for token in given.translate(_HYPHEN_CHARS).split():
         if "-" in token:
             subparts: list[str] = []
             for sub in token.split("-"):
