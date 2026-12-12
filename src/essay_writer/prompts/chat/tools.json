@@ -73,12 +73,16 @@
     "read_only": false,
     "requires": [
       "essay_id",
-      "draft",
       "step",
       "confirmed research"
     ],
+    "optional": [
+      "draft",
+      "previewFingerprint",
+      "use_saved_draft"
+    ],
     "writes": "validation record for this draft",
-    "description": "Essay: essay_draft_validate (Confirm two-step). Checks one essay draft before Word: one essay id, sources covered by confirmed research, not-in-sources, saved source markers only ([@S3], [@S3, p. 12], [@S3; @S7], or @S3), no typed author-year text, no model-supplied reference lines, and no student name or number. A changed draft needs a fresh preview. The first draft is authored from the critical-review markdowns, one markdown per paper. Pass critical_reviews on the draft. Re-open a source paper only with reopen when that markdown does not cover the gap. A count outside the word band blocks Word. The host sets word_count_acknowledged on the draft only after the student accepts the stated length; the tool never sets that flag."
+    "description": "Essay: essay_draft_validate (Confirm two-step). Checks one essay draft before Word: one essay id, sources covered by confirmed research, not-in-sources, saved source markers only ([@S3], [@S3, p. 12], [@S3; @S7], or @S3), no typed author-year text, no model-supplied reference lines, and no student name or number. A changed draft needs a fresh preview. On step save, omit draft (or pass previewFingerprint / use_saved_draft) to reuse the pending preview on disk. Omit critical_reviews when Stage 4b reviews are saved on disk; otherwise pass critical_reviews on the draft and re-open a source paper only with reopen when that markdown does not cover the gap. A count outside the word band blocks Word. The host sets word_count_acknowledged on the draft only after the student accepts the stated length; the tool never sets that flag."
   },
   {
     "id": "draft.restore",
@@ -100,12 +104,17 @@
     "read_only": false,
     "requires": [
       "essay_id",
-      "draft",
       "step",
       "confirmed validation"
     ],
+    "optional": [
+      "draft",
+      "stage",
+      "previewFingerprint",
+      "use_saved_draft"
+    ],
     "writes": "docx",
-    "description": "Essay: essay_draft_render_word (Confirm two-step). Preview writes nothing. Save writes a .docx only for the same draft after validation save. Draft text uses saved source markers only ([@S3], [@S3, p. 12], [@S3; @S7], or @S3); author-year text and model-supplied reference lines are never accepted. The essay id must be a sequence id. A bare module code is refused, so Word is not written at Essay-writer/<module>/output/. Say that reply to the user. File work does not own the chat. A sequence id writes that sequence's Word file, not the module's other sequences. Word only. No student name unless the assignment record requires it. When that record requires a registration number, print the number stored on the sequence. Do not invent it. Put the page number where the record says. Never save a changed draft. The first draft is authored from the critical-review markdowns, one markdown per paper. Pass critical_reviews on the draft. Re-open a source paper only with reopen when that markdown does not cover the gap. Pass stage 6 for the first Word file or stage 7 after edits. Stage 6 needs an EQR PASS from the reviewer seat. This writer tool does not review itself."
+    "description": "Essay: essay_draft_render_word (Confirm two-step). Preview writes nothing. Save writes a .docx only for the same draft after validation save. Omit draft (or set use_saved_draft) on preview after essay_draft_validate save to load the saved validated draft, and omit draft (or pass previewFingerprint) on save to reuse the pending preview. Draft text uses saved source markers only ([@S3], [@S3, p. 12], [@S3; @S7], or @S3); author-year text and model-supplied reference lines are never accepted. The essay id must be a sequence id; a bare module code is refused so Word is not written at Essay-writer/<module>/output/. Say that reply to the user; file work does not own the chat. Word only. No student name unless required; print the stored registration number when required. Put the page number where the record says. Never save a changed draft. Omit critical_reviews when Stage 4b reviews are saved on disk; re-open a source paper only with reopen. Pass stage 6 for the first Word file or stage 7 after edits. Stage 6 needs an EQR PASS from the reviewer seat; this writer tool does not review itself."
   },
   {
     "id": "stage",

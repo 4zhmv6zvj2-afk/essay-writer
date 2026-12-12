@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import re
 from typing import Any
 
@@ -24,10 +25,13 @@ from essay_writer.word.draft_from_review import (
     stored_critical_reviews,
 )
 from essay_writer.workspace.confirm import (
+    NO_MATCHING_DRAFT,
     PREVIEW,
     SAVE,
     confirm_ready,
     consume_draft,
+    latest_draft,
+    load_draft_by_digest,
     now,
     phase_refusal,
     refuse,
@@ -771,11 +775,55 @@ def _pack_assignment_text(pack: dict[str, Any]) -> str:
     return "\n".join(parts)
 
 
+def _resolve_pending_validate_draft(
+    essay_id: str,
+    preview_fingerprint: str | None,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Load the pending validate preview draft from disk, strictly verifying fingerprint/status."""
+    if preview_fingerprint is not None:
+        fp = preview_fingerprint.strip() if isinstance(preview_fingerprint, str) else ""
+        record = load_draft_by_digest(essay_id, TOOL, fp) if fp else None
+    else:
+        record = latest_draft(essay_id, TOOL, include_consumed=True)
+    if record is None or record.get("consumed") is True:
+        return None, speak(
+            refuse(
+                "preview",
+                NO_MATCHING_DRAFT,
+                step=SAVE,
+                next="Ask me to show the draft again, then save.",
+            )
+        )
+    payload = record.get("payload")
+    if not isinstance(payload, dict) or payload.get("essay_id") not in (None, essay_id):
+        return None, speak(
+            refuse(
+                "preview",
+                NO_MATCHING_DRAFT,
+                step=SAVE,
+                next="Ask me to show the draft again, then save.",
+            )
+        )
+    pack = payload.get("pack")
+    if not isinstance(pack, dict):
+        return None, speak(
+            refuse(
+                "preview",
+                NO_MATCHING_DRAFT,
+                step=SAVE,
+                next="Ask me to show the draft again, then save.",
+            )
+        )
+    return copy.deepcopy(pack), None
+
+
 @guard_damaged_records
 def essay_pack_validate(
     essay_id: str,
-    draft: dict[str, Any],
+    draft: dict[str, Any] | None = None,
     step: str | None = None,
+    previewFingerprint: str | None = None,
+    use_saved_draft: bool = False,
 ) -> dict[str, Any]:
     id_error = sequence_write_error(essay_id)
     if id_error:
@@ -787,6 +835,11 @@ def essay_pack_validate(
     blocked = guard_write_door(_work_dir(essay_id))
     if blocked:
         return blocked
+    if step == SAVE and (draft is None or use_saved_draft):
+        loaded_draft, refusal = _resolve_pending_validate_draft(essay_id, previewFingerprint)
+        if refusal is not None:
+            return refusal
+        draft = loaded_draft
     if not isinstance(draft, dict):
         return refuse(
             "draft",
@@ -876,12 +929,26 @@ def essay_pack_validate(
         )
         return speak(body)
     if step == PREVIEW:
-        body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
+        draft_digest = save_draft(essay_id, TOOL, payload, fingerprint)
+        body["digest"] = draft_digest
+        body["previewFingerprint"] = draft_digest
         body["ok"] = True
         body["next"] = (
             "Say yes to keep this step. If this draft changed, ask me to show it again before saving."
         )
         return speak(body)
+    if previewFingerprint is not None:
+        caller_fp = previewFingerprint.strip() if isinstance(previewFingerprint, str) else ""
+        if caller_fp != digest(payload):
+            return speak(
+                refuse(
+                    "preview",
+                    NO_MATCHING_DRAFT,
+                    step=SAVE,
+                    pack_digest=identity,
+                    next="Ask me to show the draft again, then save.",
+                )
+            )
     ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
     if ready.get("ok") is False:
         ready["step"] = SAVE

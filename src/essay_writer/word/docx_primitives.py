@@ -263,6 +263,7 @@ def style_document(
     essay_id: str | None = None,
     *,
     page_layout: Mapping[str, Any] | None = None,
+    different_first_page: bool = False,
 ) -> None:
     """Apply page size, margins, Normal typography, footer page field, and blank author properties."""
     if page_layout is not None:
@@ -294,6 +295,8 @@ def style_document(
     else:
         footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
     page_number(footer)
+    if different_first_page:
+        section.different_first_page_header_footer = True
     document.core_properties.author = ""
     document.core_properties.last_modified_by = ""
     document.core_properties.comments = ""
