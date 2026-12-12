@@ -30,16 +30,6 @@ from pathlib import Path
 from typing import Any, Literal, TypedDict, cast
 
 from essay_writer.citations.cite_open import PART_LIMIT, chop_pdf, pdf_magic, readable_pdf
-from essay_writer.confirm import refuse
-from essay_writer.durable import replace_bytes
-from essay_writer.known_paths import guard_write_door, research_file
-from essay_writer.paths import (
-    relative,
-    sequence_write_error,
-    uploads_dir,
-    work_dir,
-    workspace_root,
-)
 from essay_writer.research import safe_url
 from essay_writer.research.download_state import (
     BUCKET_LABELS,
@@ -56,6 +46,16 @@ from essay_writer.research.download_state import (
     partition_download_list,
     save_download_state,
     write_download_list,
+)
+from essay_writer.workspace.confirm import refuse
+from essay_writer.workspace.durable import replace_bytes
+from essay_writer.workspace.known_paths import guard_write_door, research_file
+from essay_writer.workspace.paths import (
+    relative,
+    sequence_write_error,
+    uploads_dir,
+    work_dir,
+    workspace_root,
 )
 
 Fetch = Callable[[str], tuple[int, str | None, bytes]]

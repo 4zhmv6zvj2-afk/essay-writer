@@ -6,24 +6,26 @@ computer are removed only when where is local or both and the confirm names them
 
 from pathlib import Path
 
-from helpers import picked
+from helpers import open_sequence, picked
 from test_projects import MODULE, _confirm_new
 
-from essay_writer.paths import (
+from essay_writer.server import HANDLERS, INSTRUCTIONS, call_local
+from essay_writer.shells import front_office
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.tools import DOORS
+from essay_writer.workspace import paths, projects
+from essay_writer.workspace.paths import (
     essay_dir,
     kb1_module_dir,
     sequence_dir,
     uploads_dir,
     workspace_root,
 )
-from essay_writer.projects import (
+from essay_writer.workspace.projects import (
     LOCAL_REMOVAL_SENTENCE,
     essay_project_delete,
     essay_projects,
 )
-from essay_writer.server import HANDLERS, INSTRUCTIONS, call_local
-from essay_writer.shells import front_office
-from essay_writer.tools import DOORS
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -333,3 +335,50 @@ def test_plain_english_and_shared_handler(workspace):
     assert "where" in bot and "grokbot" in bot
     assert HANDLERS["essay_project_delete"] is essay_project_delete
     assert front_office()["handlers"]["essay_project_delete"] is essay_project_delete
+
+
+def test_single_sequence_delete_pins_sequence_files_and_consumes_draft(workspace: Path) -> None:
+    seq = open_sequence()
+    created = essay_stage(seq, "1", "preview", "First draft sentence.")
+    assert created["ok"] is True
+    saved = essay_stage(seq, "1", "save", "First draft sentence.", **picked(created))
+    assert saved["stored"] is True
+    assert seq in [f"MOD1004AA-{n}" for n in paths.sequence_numbers("MOD1004AA")]
+
+    mod = paths.module_code(seq)
+    preview = projects.essay_project_delete(mod, "preview", where="grokbot", version=seq)
+    assert preview["ok"] is True, preview
+    # Modify a sequence file after preview
+    extra = paths.work_dir(seq) / "tracking" / "tampered.txt"
+    extra.write_text("changed after preview", encoding="utf-8")
+    refused = projects.essay_project_delete(
+        mod,
+        "save",
+        where="grokbot",
+        version=seq,
+        **picked(preview),
+    )
+    assert refused["ok"] is False
+
+    # Fresh preview + confirm deletes and consumes the draft
+    preview2 = projects.essay_project_delete(mod, "preview", where="grokbot", version=seq)
+    assert preview2["ok"] is True, preview2
+    deleted = projects.essay_project_delete(
+        mod,
+        "save",
+        where="grokbot",
+        version=seq,
+        **picked(preview2),
+    )
+    assert deleted["ok"] is True and deleted["deleted"] is True
+
+    # Re-create directory manually and ensure stale draft cannot replay
+    paths.work_dir(seq).mkdir(parents=True, exist_ok=True)
+    replay = projects.essay_project_delete(
+        mod,
+        "save",
+        where="grokbot",
+        version=seq,
+        **picked(preview2),
+    )
+    assert replay["ok"] is False

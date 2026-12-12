@@ -27,7 +27,6 @@ from helpers import (
 import essay_writer.shells as shells
 from essay_writer.citations.not_in_sources import gather_source
 from essay_writer.citations.textutil import word_band_from_brief_text
-from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research.research import essay_research_summary
 from essay_writer.research.search import (
     _provided_details,
@@ -38,6 +37,7 @@ from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_notes import note_look
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.word.word_log import FIRST_DRAFT_READY
+from essay_writer.workspace.paths import essay_dir, module_code, work_dir
 
 REPO = Path(__file__).resolve().parents[1]
 FIXTURE = REPO / "tests" / "fixtures" / "lookup-abstract-paywall-v1.json"
@@ -382,7 +382,7 @@ def test_a_later_first_draft_uses_the_kept_name_and_year(workspace, monkeypatch)
 
     from essay_writer.research.saved_sources import load_citation_list
     from essay_writer.specialists.writer import exact_draft_word_count
-    from essay_writer.state import load_state
+    from essay_writer.workspace.state import load_state
 
     kept_entry = load_citation_list(seq)["entries"][0]
     short_id = kept_entry["short_id"]

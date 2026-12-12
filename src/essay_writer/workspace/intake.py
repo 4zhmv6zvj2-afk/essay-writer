@@ -22,7 +22,9 @@ from essay_writer.brief.vision import (
     photo_words_path,
     prepare_photo,
 )
-from essay_writer.confirm import (
+from essay_writer.student_voice import say
+from essay_writer.word.docx_primitives import open_docx_safe
+from essay_writer.workspace.confirm import (
     PREVIEW,
     SAVE,
     confirm_ready,
@@ -32,9 +34,9 @@ from essay_writer.confirm import (
     refuse,
     save_draft,
 )
-from essay_writer.fingerprint import digest, dump, file_sha256
-from essay_writer.known_paths import guard_write_door
-from essay_writer.paths import (
+from essay_writer.workspace.fingerprint import digest, dump, file_sha256
+from essay_writer.workspace.known_paths import guard_write_door
+from essay_writer.workspace.paths import (
     BRIEF_NAMES,
     confine,
     essay_dir,
@@ -46,7 +48,7 @@ from essay_writer.paths import (
     uploads_root,
     workspace_root,
 )
-from essay_writer.projects import (
+from essay_writer.workspace.projects import (
     SequenceCloneError,
     _rewrite_docx,
     clone_sequence,
@@ -60,8 +62,6 @@ from essay_writer.projects import (
     sequence_id,
     sequence_numbers,
 )
-from essay_writer.student_voice import say
-from essay_writer.word.docx_primitives import open_docx_safe
 
 TOOL = "essay_intake"
 GENERIC_LINES = frozenset({"reference list", "references", "bibliography"})
@@ -664,7 +664,7 @@ def _draft_body(
     next_text: str,
     create: bool,
 ) -> dict[str, Any]:
-    from essay_writer.projects import strip_duplicate_card_ids
+    from essay_writer.workspace.projects import strip_duplicate_card_ids
 
     body = {
         "ok": True,

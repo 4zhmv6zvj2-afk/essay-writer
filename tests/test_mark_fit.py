@@ -17,8 +17,8 @@ from essay_writer.brief.mark_scheme_fit import (
     unweighted_headings,
     weighted_sections,
 )
-from essay_writer.paths import essay_dir
 from essay_writer.word.validate import essay_pack_validate
+from essay_writer.workspace.paths import essay_dir
 
 REPO = Path(__file__).resolve().parents[1]
 FIXTURES = REPO / "tests" / "fixtures"

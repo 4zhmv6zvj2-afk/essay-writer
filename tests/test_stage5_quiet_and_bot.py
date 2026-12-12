@@ -20,7 +20,6 @@ from helpers import (
 from essay_writer.install.first_run import attach_build_mcp, repo_bot_share
 from essay_writer.install.first_run_mac import build_deliverable_handoff
 from essay_writer.install.host_env import RESIDUALS
-from essay_writer.projects import essay_project_delete
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.stages.late_chain import STAGE6_OPEN
 from essay_writer.stages.stage_launch import stage_launch
@@ -32,6 +31,7 @@ from essay_writer.word.revise import essay_revise
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word
 from essay_writer.word.word_log import FIRST_DRAFT_READY
+from essay_writer.workspace.projects import essay_project_delete
 
 REPO = Path(__file__).resolve().parents[1]
 SHARE = REPO / "docs" / "templates" / "essay-bot.share.json"
@@ -127,8 +127,8 @@ def test_word_preview_is_quiet_and_confirm_shows_the_draft(workspace):
     assert written["path"] not in written["next"]
     assert "Essay-writer/" not in written["next"]
 
-    from essay_writer.paths import work_dir
     from essay_writer.stages.stage_state import blank_pointer
+    from essay_writer.workspace.paths import work_dir
 
     brief.unlink()
     stage_json = work_dir(seq) / "tracking" / "stage.json"
@@ -359,7 +359,7 @@ def test_bot_share_json_and_delete_lists(workspace, tmp_path):
     assert "computer_list" in bot
     assert "essay_project_delete" in bot
 
-    from essay_writer.projects import essay_sequence_new
+    from essay_writer.workspace.projects import essay_sequence_new
 
     essay_sequence_new(ESSAY, "preview")
     essay_sequence_new(ESSAY, "save")

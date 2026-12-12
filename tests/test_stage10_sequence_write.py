@@ -25,8 +25,6 @@ from helpers import (
 from essay_writer.brief.brief_contract import remember_registration
 from essay_writer.diagnostics.debug_log import LOG_FILENAME, debug_log_path
 from essay_writer.install.setup import SHELL_GROK_BUILD
-from essay_writer.paths import essay_dir, work_dir
-from essay_writer.projects import essay_sequence_new
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stages.stage_launch import stage_launch
@@ -34,8 +32,10 @@ from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.stages.stage_run import _commit_pointer as hold_commit
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer
-from essay_writer.state import load_state, save_state
 from essay_writer.word.word import write_docx
+from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.projects import essay_sequence_new
+from essay_writer.workspace.state import load_state, save_state
 
 MODULE = "RPT5001AA"
 NUMBER = "445566"

@@ -72,9 +72,9 @@ def test_pull_requests_run_macos_only_for_a_sensitive_path() -> None:
     # The path decision and the job guard name the same sensitive files.
     for path in (
         "src/essay_writer/install/first_run_mac.py",
-        "src/essay_writer/intake.py",
+        "src/essay_writer/workspace/intake.py",
         "src/essay_writer/word/word.py",
-        "src/essay_writer/paths.py",
+        "src/essay_writer/workspace/paths.py",
         "src/essay_writer/install/setup.py",
         "src/essay_writer/server.py",
         "pyproject.toml",

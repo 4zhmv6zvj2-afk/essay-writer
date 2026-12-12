@@ -31,8 +31,6 @@ from test_word_references_4a import (
 
 import essay_writer.shells as shells
 from essay_writer.citations.citation_limits import apply_body_cites
-from essay_writer.new_version import has_critical_note
-from essay_writer.paths import uploads_dir, work_dir
 from essay_writer.prompt_content import CHECKLISTS
 from essay_writer.research.search import _save_lookup_abstracts, _save_lookup_pdfs, essay_dig
 from essay_writer.server import INSTRUCTIONS
@@ -46,6 +44,8 @@ from essay_writer.word.essay_draft import ship_4a, ship_4b
 from essay_writer.word.review import PERSON_BLOCK, essay_review, writer_clears_left
 from essay_writer.word.word_log import FIRST_DRAFT_READY
 from essay_writer.word.word_references import stage10_reference_block
+from essay_writer.workspace.new_version import has_critical_note
+from essay_writer.workspace.paths import uploads_dir, work_dir
 
 REPO = Path(__file__).resolve().parents[1]
 HYPHEN = "\u2010"

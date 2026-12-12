@@ -38,8 +38,8 @@ from essay_writer.install.first_run import (
     grok_install_consent,
     package_root,
 )
-from essay_writer.known_paths import repo_root
 from essay_writer.server import first_run_request
+from essay_writer.workspace.known_paths import repo_root
 
 INSTALLER_PAYLOAD = b"#!/bin/sh\necho fake-grok-install\n"
 INSTALLER_SHA = hashlib.sha256(INSTALLER_PAYLOAD).hexdigest()
@@ -493,7 +493,7 @@ def test_optional_secrets_are_created_0600(tmp_path, monkeypatch):
     from essay_writer.install.setup import essay_setup
 
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
     arguments = {
         "app_path": str(tmp_path / "app"),
         "kb1_path": str(tmp_path / "KB1"),
@@ -519,7 +519,7 @@ def test_mac_handoff_store_is_created_0600(tmp_path, monkeypatch):
     """The remembered Mac folder store is a secret file at 0600."""
     cloud = tmp_path / "workspace"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     folder = tmp_path / "Documents" / "Essay Bot"
 
@@ -755,7 +755,7 @@ def test_install_uploaded_copy_uses_isolated_staged_zip_and_rejects_bad_hash(
 ) -> None:
     cloud = tmp_path / "workspace"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     upload = tmp_path / "copy.zip"
     with zipfile.ZipFile(upload, "w") as zf:
         zf.writestr(

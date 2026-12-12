@@ -23,7 +23,6 @@ from essay_writer.brief.assignment_gate import (
     read_assignment,
 )
 from essay_writer.diagnostics.health import essay_health
-from essay_writer.paths import essay_dir
 from essay_writer.prompt_loader import render_tokens, text
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.specialists.grok_bot import STAGE5_SAVE_LINE, confirm_line, saved_next
@@ -42,6 +41,7 @@ from essay_writer.student_turns import (
     OPENING_NEW,
     OPENING_ROLL,
 )
+from essay_writer.workspace.paths import essay_dir
 
 REPO = Path(__file__).resolve().parents[1]
 BOT = REPO / "docs" / "templates" / "bot.md"

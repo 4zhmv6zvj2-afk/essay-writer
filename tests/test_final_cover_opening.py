@@ -45,8 +45,6 @@ from test_word_title_limit import (
 
 from essay_writer import __version__
 from essay_writer.brief.brief_contract import remember_registration
-from essay_writer.paths import module_code, work_dir
-from essay_writer.projects import _rewrite_docx
 from essay_writer.research.download_state import save_download_docx
 from essay_writer.research.saved_sources import list_written, load_citation_list, short_in_text
 from essay_writer.stages.late_chain import _write_comments, write_stage10
@@ -55,7 +53,6 @@ from essay_writer.stages.stage_llm import HOUSE_MODEL
 from essay_writer.stages.stage_notes import render_tracking
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import blank_pointer, load_pointer, note_path
-from essay_writer.state import load_state, save_state
 from essay_writer.word.essay_draft import ship_4b, write_annotation_docx
 from essay_writer.word.review import NORTH_STAR, write_findings_note
 from essay_writer.word.word import (
@@ -64,6 +61,9 @@ from essay_writer.word.word import (
     write_docx,
     write_first_draft_word,
 )
+from essay_writer.workspace.paths import module_code, work_dir
+from essay_writer.workspace.projects import _rewrite_docx
+from essay_writer.workspace.state import load_state, save_state
 
 REPO = Path(__file__).resolve().parents[1]
 

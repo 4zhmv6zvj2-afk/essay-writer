@@ -9,20 +9,20 @@ from docx import Document
 from helpers import picked
 
 from essay_writer.diagnostics.pack_backup import backups_dir, essay_pack_restore
-from essay_writer.intake import essay_intake
-from essay_writer.paths import (
+from essay_writer.stages.stage_state import load_pointer
+from essay_writer.workspace.intake import essay_intake
+from essay_writer.workspace.paths import (
     essay_dir,
     kb1_module_dir,
     sequence_dir,
     uploads_dir,
     work_dir,
 )
-from essay_writer.projects import (
+from essay_writer.workspace.projects import (
     essay_project_delete,
     essay_sequence_new,
     save_sequence_state,
 )
-from essay_writer.stages.stage_state import load_pointer
 
 MODULE = "MOD1004AA"
 

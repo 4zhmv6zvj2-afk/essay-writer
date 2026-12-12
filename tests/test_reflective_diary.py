@@ -18,14 +18,14 @@ from essay_writer.brief.diary import (
 )
 from essay_writer.citations.reference_line import in_text_uses_et_al
 from essay_writer.citations.textutil import word_band_from_brief_text
-from essay_writer.paths import essay_dir, essay_id_error
-from essay_writer.projects import essay_sequence_new
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.specialists.writer import body_is_justified, document_word_band
 from essay_writer.stages.stage_llm import brief_genre, stage_settings, stage_title
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.word.gates import essay_gates
 from essay_writer.word.word import cover_lines, write_docx
+from essay_writer.workspace.paths import essay_dir, essay_id_error
+from essay_writer.workspace.projects import essay_sequence_new
 
 REPO = Path(__file__).resolve().parents[1]
 DIARY = "RPT5001AA"

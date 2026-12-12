@@ -3,23 +3,33 @@
 import json
 from pathlib import Path
 
+import pytest
 from docx import Document
 from helpers import ESSAY, TOPIC, open_sequence, source, write_upload
 
 from essay_writer.diagnostics.health import essay_health
-from essay_writer.intake import essay_intake
-from essay_writer.paths import essay_dir, kb1_module_dir, sequence_dir, uploads_dir
-from essay_writer.projects import (
+from essay_writer.research.research import essay_research_summary
+from essay_writer.server import INSTRUCTIONS
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
+from essay_writer.stages.writing_basics import basics_lines
+from essay_writer.tools import DOORS
+from essay_writer.word.revise import essay_revise
+from essay_writer.workspace import new_version
+from essay_writer.workspace.intake import essay_intake
+from essay_writer.workspace.paths import (
+    essay_dir,
+    kb1_module_dir,
+    sequence_dir,
+    uploads_dir,
+    work_dir,
+)
+from essay_writer.workspace.projects import (
     essay_projects,
     essay_sequence_new,
     save_sequence_state,
     stage_name,
 )
-from essay_writer.research.research import essay_research_summary
-from essay_writer.server import INSTRUCTIONS
-from essay_writer.stages.writing_basics import basics_lines
-from essay_writer.tools import DOORS
-from essay_writer.word.revise import essay_revise
 
 MODULE = "MOD1011AA"
 OTHER = "MOD1008AA"
@@ -480,3 +490,34 @@ def test_kb1_vault_excerpt_is_not_a_gathered_source(workspace):
     assert opened["ok"] is True
     assert opened["sources"][0]["quote"] == "The quay was measured in 2019."
     assert opened["sources"][0]["locator"] == f"kb1/{ESSAY}/ports.md"
+
+
+def test_stage_and_new_version_guards_card_only_lock_choice_and_closed_sequence(
+    workspace: Path,
+) -> None:
+    seq = open_sequence()
+    with pytest.raises(TypeError):
+        essay_stage(seq, "1", "preview", card_only=True)  # type: ignore[call-arg]
+
+    # Stripped lockChoice handling & closed-sequence guards on encourageChoice/paperChoice.
+    pointer = load_pointer(seq)
+    pointer["closed"] = True
+    stage_file = work_dir(seq) / "tracking" / "stage.json"
+    stage_file.parent.mkdir(parents=True, exist_ok=True)
+    stage_file.write_text(json.dumps(pointer, indent=2) + "\n", encoding="utf-8")
+
+    closed_enc = essay_stage(seq, "1", encourageChoice="skip")
+    assert closed_enc["ok"] is False
+    assert closed_enc["refused"] == "stage"
+
+    closed_paper = essay_stage(
+        seq, "1", paperChoice={"choice": "keep", "url": "https://example.org/a.pdf"}
+    )
+    assert closed_paper["ok"] is False
+    assert closed_paper["refused"] == "stage"
+
+    closed_nv = new_version.choose_paper(
+        seq, {"choice": "keep", "url": "https://example.org/a.pdf"}
+    )
+    assert closed_nv["ok"] is False
+    assert closed_nv["refused"] == "papers"

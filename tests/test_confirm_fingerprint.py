@@ -21,14 +21,14 @@ from helpers import (
 )
 
 from essay_writer.brief.diary import genre_from_brief_text
-from essay_writer.confirm import consume_draft, latest_draft, load_draft, save_draft
-from essay_writer.paths import work_dir
 from essay_writer.research.research import SUMMARY, essay_research_summary
 from essay_writer.research.search import TOOL as DIG_TOOL
 from essay_writer.research.search import essay_dig
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office
-from essay_writer.state import load_state
+from essay_writer.workspace.confirm import consume_draft, latest_draft, load_draft, save_draft
+from essay_writer.workspace.paths import work_dir
+from essay_writer.workspace.state import load_state
 
 DRAFT_URL = "https://oa.example/draft-copy.pdf"
 OTHER_URL = "https://oa.example/confirm-flip.pdf"
@@ -105,7 +105,7 @@ def _stub_lookups(monkeypatch):
 
 
 def _dig_flip(seq, query, phase, calls, fetched):
-    from essay_writer.paths import essay_dir
+    from essay_writer.workspace.paths import essay_dir
 
     brief = essay_dir(seq) / "brief.md"
     if brief.is_file() and "draft" not in brief.read_text(encoding="utf-8").casefold():
@@ -366,7 +366,7 @@ def test_same_file_clock_keeps_the_later_draft(workspace, monkeypatch):
     whichever name came last.
     """
     seq = open_sequence("NOTEBOOK")
-    monkeypatch.setattr("essay_writer.confirm.now", lambda: "2026-11-11T16:42:55+00:00")
+    monkeypatch.setattr("essay_writer.workspace.confirm.now", lambda: "2026-11-11T16:42:55+00:00")
     first_card = {"title": "first"}
     second_card = {"title": "harbour"}
     first = save_draft(
@@ -413,7 +413,7 @@ def test_same_file_clock_keeps_the_later_draft(workspace, monkeypatch):
 def test_consumed_draft_is_skipped_by_latest_draft_and_cannot_shadow_newer(workspace, monkeypatch):
     """Consuming an older draft advances its mtime but never returns or shadows a waiting draft."""
     seq = open_sequence("NOTEBOOK")
-    monkeypatch.setattr("essay_writer.confirm.now", lambda: "2026-11-11T16:42:55+00:00")
+    monkeypatch.setattr("essay_writer.workspace.confirm.now", lambda: "2026-11-11T16:42:55+00:00")
     first_payload = {"essay_id": seq, "query": "first lock"}
     second_payload = {"essay_id": seq, "query": "harbour lock"}
     first = save_draft(
@@ -463,7 +463,7 @@ def test_consumed_draft_is_skipped_by_latest_draft_and_cannot_shadow_newer(works
 
 def test_draft_record_schema_matches_saved_and_consumed_keys(workspace):
     """DraftRecord and RefusalBase keys match what save_draft, consume_draft, and refuse emit."""
-    from essay_writer.confirm import DraftRecord, RefusalBase, refuse
+    from essay_writer.workspace.confirm import DraftRecord, RefusalBase, refuse
 
     seq = open_sequence("NOTEBOOK")
     plain_payload = {"essay_id": seq, "query": "plain lock"}

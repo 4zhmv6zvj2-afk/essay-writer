@@ -14,8 +14,12 @@ from essay_writer.brief.programme import (
     STYLE_ID,
     referencing_record,
 )
-from essay_writer.files import material_locators
-from essay_writer.paths import (
+from essay_writer.prompt_loader import text as prompt_text
+from essay_writer.research.search import consensus_status
+from essay_writer.stages.stage_state import DAMAGED_COMMIT, DamagedStageCommit, load_pointer
+from essay_writer.tools import DOORS
+from essay_writer.workspace.files import material_locators
+from essay_writer.workspace.paths import (
     ESSAY_ID,
     essay_dir,
     local_pack_index,
@@ -24,7 +28,7 @@ from essay_writer.paths import (
     work_dir,
     workspace_root,
 )
-from essay_writer.projects import (
+from essay_writer.workspace.projects import (
     is_archived,
     load_sequence_state,
     module_sequence_label,
@@ -33,11 +37,7 @@ from essay_writer.projects import (
     stage_name,
     strip_duplicate_card_ids,
 )
-from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.research.search import consensus_status
-from essay_writer.stages.stage_state import DAMAGED_COMMIT, DamagedStageCommit, load_pointer
-from essay_writer.state import DamagedState, load_state
-from essay_writer.tools import DOORS
+from essay_writer.workspace.state import DamagedState, load_state
 
 
 def health_read(payload: dict[str, Any] | object) -> dict[str, Any]:

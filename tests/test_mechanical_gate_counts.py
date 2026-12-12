@@ -195,7 +195,7 @@ def test_narrative_and_parenthetical_cites_use_the_gathered_source(workspace):
 
 def test_pack_band_keeps_its_max_and_copies_only_the_citation_flag(workspace):
     """A tighter pack maximum stays. The missing citation flag is copied onto it."""
-    from essay_writer.paths import essay_dir
+    from essay_writer.workspace.paths import essay_dir
 
     body = "one two three four five six seven eight nine ten [@S1]"
     pack = {
@@ -330,7 +330,7 @@ def test_an_unreadable_gathered_file_is_not_labelled_as_bad_utf8(workspace, monk
 def test_mark_scheme_citation_flag_is_the_band_and_the_section_budget(workspace, monkeypatch):
     """The mark scheme flag is used once. A pack maximum stays."""
     from essay_writer.brief.brief_checks import before_word
-    from essay_writer.paths import essay_dir
+    from essay_writer.workspace.paths import essay_dir
 
     seq = open_sequence()
     scheme = essay_dir("MOD1004AA") / "mark-scheme.md"

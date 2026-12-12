@@ -30,8 +30,8 @@ from conversations.fixtures import (
     YEAR,
 )
 from conversations.shell import FakeShell
-from essay_writer.paths import module_code, work_dir
 from essay_writer.specialists.writer import UNREADABLE_DRAFT
+from essay_writer.workspace.paths import module_code, work_dir
 
 
 def source_row(module: str = MODULE) -> dict[str, str]:
@@ -60,7 +60,7 @@ def _prepare_uploads(module: str = MODULE) -> None:
 
 
 def _write_brief(seq: str) -> None:
-    from essay_writer.paths import essay_dir
+    from essay_writer.workspace.paths import essay_dir
 
     folder = essay_dir(module_code(seq))
     folder.mkdir(parents=True, exist_ok=True)
@@ -84,7 +84,7 @@ def _confirm_digest(seq: str, tool: str, draft: dict[str, Any]) -> str:
     shown = draft.get("previewFingerprint")
     if isinstance(shown, str) and shown:
         return shown
-    from essay_writer.confirm import latest_draft
+    from essay_writer.workspace.confirm import latest_draft
 
     record = latest_draft(seq, tool)
     if isinstance(record, dict) and isinstance(record.get("previewFingerprint"), str):
@@ -259,7 +259,7 @@ def park_at_stage10(seq: str) -> None:
 
 def store_final_pack(seq: str) -> None:
     """The pack a confirmed validate leaves for the stage 10 door."""
-    from essay_writer.state import load_state, save_state
+    from essay_writer.workspace.state import load_state, save_state
 
     state = load_state(seq)
     state["saved_pack"] = {

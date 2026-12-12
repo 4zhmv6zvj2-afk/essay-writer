@@ -433,7 +433,7 @@ def _current_stage(seq: str) -> str | None:
 
 
 def _fault_malformed(shell: Any, seq: str, root: Path, persona: PersonaName) -> FaultResult | Stop:
-    from essay_writer.paths import work_dir
+    from essay_writer.workspace.paths import work_dir
 
     stage = _current_stage(seq)
     if stage is None:
@@ -517,14 +517,14 @@ def _fault_timeout(shell: Any, seq: str, root: Path, persona: PersonaName) -> Fa
 
 def _fault_crash(shell: Any, seq: str, root: Path, persona: PersonaName) -> FaultResult | Stop:
     del shell, seq
-    from essay_writer.durable import replace_bytes
+    from essay_writer.workspace.durable import replace_bytes
 
     path = root / "crash-state.json"
     replace_bytes(path, OLD_STATE)
     code = (
         "import sys\n"
         "from pathlib import Path\n"
-        "from essay_writer.durable import replace_bytes\n"
+        "from essay_writer.workspace.durable import replace_bytes\n"
         "replace_bytes(Path(sys.argv[1]), b'{\"kept\": 2}\\n')\n"
     )
     proc = subprocess.Popen(

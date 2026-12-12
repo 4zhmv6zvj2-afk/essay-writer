@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import re
 
-from essay_writer.confirm import (
+from essay_writer.student_voice import say
+from essay_writer.word.validate import inspect_pack, pack_identity
+from essay_writer.workspace.confirm import (
     PREVIEW,
     SAVE,
     confirm_ready,
@@ -14,19 +16,17 @@ from essay_writer.confirm import (
     refuse,
     save_draft,
 )
-from essay_writer.fingerprint import file_sha256
-from essay_writer.known_paths import guard_write_door
-from essay_writer.paths import (
+from essay_writer.workspace.fingerprint import file_sha256
+from essay_writer.workspace.known_paths import guard_write_door
+from essay_writer.workspace.paths import (
     module_code,
     relative,
     sequence_number,
     sequence_write_error,
     work_dir,
 )
-from essay_writer.records import read_json, write_json
-from essay_writer.state import guard_damaged_records, load_state, save_state
-from essay_writer.student_voice import say
-from essay_writer.word.validate import inspect_pack, pack_identity
+from essay_writer.workspace.records import read_json, write_json
+from essay_writer.workspace.state import guard_damaged_records, load_state, save_state
 
 PUT = "essay_copy_save"
 GET = "essay_copy_open"

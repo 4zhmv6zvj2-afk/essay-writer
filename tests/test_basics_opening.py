@@ -11,7 +11,6 @@ from helpers import ESSAY, open_sequence
 
 from essay_writer.brief import assignment_gate
 from essay_writer.diagnostics.build_status import basis_for
-from essay_writer.paths import essay_dir
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office
 from essay_writer.specialists import grok_bot
@@ -30,6 +29,7 @@ from essay_writer.stages.stage_run import (
 )
 from essay_writer.stages.stage_state import note_path
 from essay_writer.word.review import build_findings
+from essay_writer.workspace.paths import essay_dir
 
 REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "src" / "essay_writer"

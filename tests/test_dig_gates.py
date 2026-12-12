@@ -34,12 +34,12 @@ from essay_writer.research.search import (
 from essay_writer.server import HANDLERS, INSTRUCTIONS, build_review_server, tool_names
 from essay_writer.shells import front_office
 from essay_writer.stages import stage_launch
-from essay_writer.state import load_state
 from essay_writer.tools import DOORS
 from essay_writer.word.gates import essay_gates
 from essay_writer.word.review import essay_review
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word
+from essay_writer.workspace.state import load_state
 
 REPO = Path(__file__).resolve().parents[1]
 CONSENSUS_RULE = (
@@ -435,7 +435,7 @@ def test_confirm_without_draft_writes_nothing_when_consensus_is_on(workspace, mo
 
 def test_a_stored_setup_key_turns_consensus_on_without_echoing_it(tmp_path, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
     monkeypatch.delenv("CONSENSUS_API_KEY", raising=False)
     monkeypatch.delenv("ESSAY_WRITER_CONSENSUS", raising=False)
     app = tmp_path / "app"
@@ -471,7 +471,9 @@ def test_a_stored_setup_key_turns_consensus_on_without_echoing_it(tmp_path, monk
     assert saved["consensus"]["enabled"] is True
     assert key not in json.dumps(saved)
     monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
-    monkeypatch.setattr("essay_writer.paths.saved_setup_path", lambda: tmp_path / "setup.json")
+    monkeypatch.setattr(
+        "essay_writer.workspace.paths.saved_setup_path", lambda: tmp_path / "setup.json"
+    )
     status = consensus_status()
     assert status["enabled"] is True
     assert status["key_present"] is True

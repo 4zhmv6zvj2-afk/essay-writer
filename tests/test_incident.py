@@ -11,7 +11,6 @@ from pathlib import Path
 
 import pytest
 
-from essay_writer.confirm import refuse
 from essay_writer.diagnostics import incident
 from essay_writer.diagnostics.debug_log import essay_debug_wipe, support_bundle, traced
 from essay_writer.diagnostics.incident import (
@@ -21,8 +20,9 @@ from essay_writer.diagnostics.incident import (
     note,
     rotated_path,
 )
-from essay_writer.paths import workspace_root
 from essay_writer.server import main
+from essay_writer.workspace.confirm import refuse
+from essay_writer.workspace.paths import workspace_root
 
 ROOT = Path(__file__).resolve().parents[1]
 ESSAY = "The fisheries opening stayed on the page."

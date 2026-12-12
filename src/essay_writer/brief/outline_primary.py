@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from essay_writer.paths import work_dir
+from essay_writer.workspace.paths import work_dir
 
 FOLDER = "student-outline"
 SUFFIXES = frozenset({".md", ".txt"})

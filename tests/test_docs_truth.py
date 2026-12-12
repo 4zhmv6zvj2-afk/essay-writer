@@ -425,3 +425,9 @@ def test_antigravity_docs_describe_on_demand_skill_and_ux_rules() -> None:
         assert "flash" in content.casefold(), name
         assert "stage 6" in content.casefold() and "stage 9" in content.casefold(), name
         assert "inherit" in content.casefold(), name
+
+
+def test_threat_model_records_n9_plugin_ux_tradeoff() -> None:
+    threat_model = (ROOT / "THREAT-MODEL.md").read_text(encoding="utf-8")
+    assert "- N9 " in threat_model
+    assert "essay-reviewer" in threat_model

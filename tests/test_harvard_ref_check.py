@@ -32,14 +32,14 @@ from essay_writer.citations.reference_line import (
 from essay_writer.citations.reference_line import (
     reference_parts as _reference_parts,
 )
-from essay_writer.paths import essay_dir, work_dir
 from essay_writer.shells import front_office
 from essay_writer.stages.late_chain import write_stage10
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer
-from essay_writer.state import load_state, save_state
 from essay_writer.word.review import PERSON_BLOCK, eqr_verdict, essay_review, writer_clears_left
 from essay_writer.word.word import word_manifest, write_docx
+from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.state import load_state, save_state
 
 
 def reference_line(source: dict) -> str:

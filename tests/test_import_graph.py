@@ -44,15 +44,15 @@ CYCLE_BREAKERS: frozenset[tuple[str, str]] = frozenset(
         ("diagnostics.debug_log", "diagnostics.health"),
         ("diagnostics.debug_log", "diagnostics.ml_events"),
         ("diagnostics.debug_log", "diagnostics.operator_event"),
-        ("durable", "known_paths"),
         ("install.setup", "research.search"),
-        ("known_paths", "confirm"),
-        ("projects", "chat_rules"),
         ("specialists.grok_bot", "chat_rules"),
         ("specialists.grok_bot", "server"),
         ("specialists.grok_bot", "stages.stage_llm"),
-        ("state", "stages.stage_state"),
         ("tools", "server"),
+        ("workspace.durable", "workspace.known_paths"),
+        ("workspace.known_paths", "workspace.confirm"),
+        ("workspace.projects", "chat_rules"),
+        ("workspace.state", "stages.stage_state"),
     }
 )
 
@@ -62,7 +62,7 @@ MUTUAL_PAIRS: frozenset[tuple[str, str]] = frozenset(
         ("brief.assignment_gate", "brief.brief_contract"),
         ("brief.assignment_handoff", "word.essay_draft"),
         ("brief.brief_contract", "word.validate"),
-        ("chat_rules", "projects"),
+        ("chat_rules", "workspace.projects"),
         ("citations.not_in_sources", "word.validate"),
         ("diagnostics.build_status", "specialists.grok_bot"),
         ("diagnostics.debug_log", "diagnostics.health"),
@@ -70,11 +70,11 @@ MUTUAL_PAIRS: frozenset[tuple[str, str]] = frozenset(
         ("diagnostics.debug_log", "diagnostics.operator_event"),
         ("diagnostics.pack_backup", "word.validate"),
         ("install.setup", "research.search"),
-        ("projects", "specialists.grok_bot"),
         ("server", "shells"),
         ("server", "tools"),
         ("specialists.grok_bot", "stages.stage_llm"),
         ("specialists.grok_bot", "word.review"),
+        ("specialists.grok_bot", "workspace.projects"),
         ("specialists.writer", "word.rewrite_baseline"),
         ("word.review", "word.word"),
     }
@@ -87,8 +87,8 @@ STAGE_LAYERS = frozenset(
     }
 )
 STAGE_RUN_IMPORTS = (
-    ("projects", "function", ("door_card_reply",)),
     ("server", "module", ("essay_stage",)),
+    ("workspace.projects", "function", ("door_card_reply",)),
 )
 
 
@@ -398,6 +398,7 @@ def test_the_walk_covers_vendor_and_package_inits() -> None:
     assert "tools" in graph.modules
     assert "prompts" in graph.modules
     assert "word" in graph.modules
+    assert "workspace" in graph.modules
 
 
 def test_load_graph_is_a_dag() -> None:

@@ -9,8 +9,8 @@ import re
 from typing import Any
 
 from essay_writer.brief.programme import PAID_RESOLVERS
-from essay_writer.paths import BRIEF_NAMES, essay_dir, work_dir
-from essay_writer.records import read_json, write_json
+from essay_writer.workspace.paths import BRIEF_NAMES, essay_dir, work_dir
+from essay_writer.workspace.records import read_json, write_json
 
 _SLOT = "student-held file"
 _LINE = re.compile(r"(?im)^\s*databases?\s*:\s*(.+)$")

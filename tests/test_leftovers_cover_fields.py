@@ -23,11 +23,11 @@ from essay_writer.brief.brief_checks import (
     word_rules_for,
 )
 from essay_writer.brief.diary import section_plan_for, title_page_spec
-from essay_writer.paths import essay_dir, work_dir
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stages.stage_llm import brief_genre
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.word.word import essay_pack_render_word
+from essay_writer.workspace.paths import essay_dir, work_dir
 
 ESSAY_BRIEF = (
     "Genre: essay\n"

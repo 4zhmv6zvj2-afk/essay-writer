@@ -32,7 +32,7 @@ def _bot_and_mac(tmp_path, monkeypatch):
     monkeypatch.setattr("essay_writer.install.host_env.on_mac", lambda: False)
     monkeypatch.setattr("essay_writer.install.first_run_mac._process_home", lambda: linux)
     monkeypatch.setattr("essay_writer.install.first_run_mac._one_mounted_mac_home", lambda: None)
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     monkeypatch.setenv("ESSAY_WRITER_MAC_HOME", str(mac))
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     assert friend_mac_home() == mac

@@ -23,10 +23,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, TypedDict, cast
 
-from essay_writer.fingerprint import digest, dump
-from essay_writer.paths import work_dir
-from essay_writer.records import write_json
 from essay_writer.student_voice import speak
+from essay_writer.workspace.fingerprint import digest, dump
+from essay_writer.workspace.paths import work_dir
+from essay_writer.workspace.records import write_json
 
 PREVIEW = "preview"
 SAVE = "save"

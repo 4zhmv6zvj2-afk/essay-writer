@@ -39,7 +39,6 @@ from test_first_draft_save import (
 import essay_writer.shells as shells
 from essay_writer.brief.assignment_gate import assignment_requirements
 from essay_writer.citations.textutil import count_words
-from essay_writer.paths import essay_dir, module_code, relative, work_dir
 from essay_writer.server import HANDLERS, REVIEW_HANDLERS
 from essay_writer.specialists.writer import draft_word_count, first_draft_unreadable
 from essay_writer.stages.stage_launch import stage_launch
@@ -60,6 +59,7 @@ from essay_writer.word.word import (
     saved_first_draft_text,
     write_first_draft_word,
 )
+from essay_writer.workspace.paths import essay_dir, module_code, relative, work_dir
 
 REPO = Path(__file__).resolve().parents[1]
 QUESTION = "Whose interests count when a river allocates water?"
@@ -116,7 +116,7 @@ def _inside_band() -> str:
 
 def _save_intact(module: str | None = None, text: str | None = None) -> tuple[str, str]:
     seq = open_sequence(module)
-    from essay_writer.paths import essay_dir, module_code
+    from essay_writer.workspace.paths import essay_dir, module_code
 
     folder = essay_dir(module_code(seq))
     folder.mkdir(parents=True, exist_ok=True)
@@ -319,7 +319,7 @@ def test_the_first_draft_save_still_keeps_official_fields(workspace, monkeypatch
     rows = _by_doi(saved["pdf_files"])
     _lookup_row(rows[CHAPTER_DOI])
     assert "author" not in rows["10.1000/no-author"]
-    from essay_writer.paths import work_dir
+    from essay_writer.workspace.paths import work_dir
 
     card = json.loads((work_dir(seq) / "search-results.json").read_text(encoding="utf-8"))
     consensus = card["consensus"]

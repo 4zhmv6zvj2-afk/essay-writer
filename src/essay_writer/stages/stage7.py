@@ -10,9 +10,9 @@ import re
 from typing import Any
 
 from essay_writer.citations.textutil import sentences
-from essay_writer.durable import replace_text
-from essay_writer.paths import work_dir
-from essay_writer.records import read_json, write_json
+from essay_writer.workspace.durable import replace_text
+from essay_writer.workspace.paths import work_dir
+from essay_writer.workspace.records import read_json, write_json
 
 _QUESTIONS = (
     "Does the structure still match the brief?",

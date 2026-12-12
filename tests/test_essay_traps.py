@@ -21,7 +21,6 @@ from helpers import open_sequence, pack, picked, plant_gathered_source, plant_st
 from essay_writer import __version__
 from essay_writer.brief.assignment_gate import read_assignment
 from essay_writer.brief.diary import title_page_spec
-from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, front_office_call
@@ -44,7 +43,6 @@ from essay_writer.stages.stage_llm import (
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer
 from essay_writer.stages.writing_basics import CHECKLISTS, STAGE_ORDER
-from essay_writer.state import load_state, save_state
 from essay_writer.student_turns import _LIMIT as REDIRECT_LIMIT
 from essay_writer.student_turns import (
     REDIRECT_ORDER,
@@ -53,6 +51,8 @@ from essay_writer.student_turns import (
     redirect_for,
 )
 from essay_writer.word.word import cover_lines
+from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.state import load_state, save_state
 
 REPO = Path(__file__).resolve().parents[1]
 SENTENCE = "The corridor depends on one narrow strait."

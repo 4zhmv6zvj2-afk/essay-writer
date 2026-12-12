@@ -13,7 +13,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-from essay_writer import user_place as essay_user_place
 from essay_writer.brief import assignment_gate as essay_assignment_gate
 from essay_writer.brief import brief_checks as essay_brief_checks
 from essay_writer.brief import brief_io as essay_brief_io
@@ -23,18 +22,9 @@ from essay_writer.brief.diary import (
     cover_residue_line,
 )
 from essay_writer.citations import textutil as essay_textutil
-from essay_writer.durable import replace_bytes, replace_text
-from essay_writer.known_paths import refuse_repo_write
-from essay_writer.paths import module_code, work_dir
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.stages.stage7 import comment_text, load_stage7
-from essay_writer.state import load_state
 from essay_writer.student_voice import say
-from essay_writer.user_place import (
-    comments_place,
-    final_place,
-    master_word,
-)
 from essay_writer.word.word_log import (
     FIRST_DRAFT_READY,
     chat_leaks,
@@ -47,6 +37,16 @@ from essay_writer.word.word_log import (
 )
 from essay_writer.word.word_log import (
     quiet_word_step as quiet_word_step,
+)
+from essay_writer.workspace import user_place as essay_user_place
+from essay_writer.workspace.durable import replace_bytes, replace_text
+from essay_writer.workspace.known_paths import refuse_repo_write
+from essay_writer.workspace.paths import module_code, work_dir
+from essay_writer.workspace.state import load_state
+from essay_writer.workspace.user_place import (
+    comments_place,
+    final_place,
+    master_word,
 )
 
 _LATE = frozenset({"7", "8", "9", "10"})
@@ -499,12 +499,12 @@ def copy_final_word(
     documents: Path | None = None,
 ) -> dict[str, Any]:
     """Copy a reviewed Word file byte-for-byte only when its hash matches stored review."""
-    from essay_writer.fingerprint import file_sha256
     from essay_writer.word.review import (
         essay_record_fingerprint,
         stored_review_record_hash,
         stored_review_word_hashes,
     )
+    from essay_writer.workspace.fingerprint import file_sha256
 
     source_path = Path(source)
     if not source_path.is_file():
@@ -660,7 +660,7 @@ def _stage10_pack_sha(pack: dict[str, Any]) -> str:
 def _remember_stage10(source: Path, pack: dict[str, Any], body: dict[str, Any]) -> None:
     import json
 
-    from essay_writer.fingerprint import file_sha256
+    from essay_writer.workspace.fingerprint import file_sha256
 
     record = {
         "pack_sha256": _stage10_pack_sha(pack),
@@ -696,7 +696,7 @@ def _reuse_stage10(
         return None
     recorded_source = record.get("source_sha256")
     if isinstance(recorded_source, str) and recorded_source:
-        from essay_writer.fingerprint import file_sha256
+        from essay_writer.workspace.fingerprint import file_sha256
 
         if file_sha256(source) != recorded_source:
             return None
@@ -861,9 +861,9 @@ def _host_accepted_length(essay_id: str) -> bool:
     essay_draft_validate, including a call that did not store. This tool does
     not set the field and does not store it.
     """
-    from essay_writer.confirm import latest_draft
     from essay_writer.diagnostics.pack_backup import _durable_pack
     from essay_writer.word.validate import TOOL as VALIDATE_TOOL
+    from essay_writer.workspace.confirm import latest_draft
 
     record = latest_draft(essay_id, VALIDATE_TOOL, include_consumed=True)
     if isinstance(record, dict):

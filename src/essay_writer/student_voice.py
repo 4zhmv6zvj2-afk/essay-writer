@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from essay_writer.paths import student_chat_path
+from essay_writer.workspace.paths import student_chat_path
 
 # Tool names and search-results paths stay. previewFingerprint is an argument name.
 _KEEP = re.compile(

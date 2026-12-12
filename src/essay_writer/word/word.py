@@ -44,27 +44,6 @@ from essay_writer.citations.writer_markers import (
     check_writer_pack,
     mask_markers,
 )
-from essay_writer.confirm import (
-    PERSON_BLOCK,
-    PREVIEW,
-    SAVE,
-    confirm_ready,
-    consume_draft,
-    now,
-    phase_refusal,
-    refuse,
-    save_draft,
-    writer_clears_left,
-)
-from essay_writer.durable import replace_bytes
-from essay_writer.known_paths import guard_write_door, refuse_repo_write
-from essay_writer.paths import (
-    module_code,
-    relative,
-    sequence_number,
-    sequence_write_error,
-    work_dir,
-)
 from essay_writer.research.saved_sources import (
     list_written,
     load_citation_list,
@@ -77,7 +56,6 @@ from essay_writer.specialists.writer import (
     first_draft_unreadable,
 )
 from essay_writer.stages.stage7 import rewrite_first_draft_md, stage7_edited
-from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import (
     prose_for_surface,
     say,
@@ -130,6 +108,28 @@ from essay_writer.word.word_references import (
     usable_word_reference_lines,
     without_withheld_reference_lines,
 )
+from essay_writer.workspace.confirm import (
+    PERSON_BLOCK,
+    PREVIEW,
+    SAVE,
+    confirm_ready,
+    consume_draft,
+    now,
+    phase_refusal,
+    refuse,
+    save_draft,
+    writer_clears_left,
+)
+from essay_writer.workspace.durable import replace_bytes
+from essay_writer.workspace.known_paths import guard_write_door, refuse_repo_write
+from essay_writer.workspace.paths import (
+    module_code,
+    relative,
+    sequence_number,
+    sequence_write_error,
+    work_dir,
+)
+from essay_writer.workspace.state import guard_damaged_records, load_state, save_state
 
 if TYPE_CHECKING:
     from docx.document import Document as DocumentType

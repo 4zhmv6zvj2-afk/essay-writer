@@ -77,7 +77,7 @@ _KEYS = {
 
 def _stream(workspace, essay_id=None):
     if essay_id:
-        from essay_writer.paths import work_dir
+        from essay_writer.workspace.paths import work_dir
 
         return work_dir(essay_id) / ML_EVENTS_FILENAME
     return workspace / ML_EVENTS_FILENAME
@@ -109,7 +109,9 @@ def test_wipe_speech_matches_one_phrase():
 def test_student_default_is_off(workspace, monkeypatch):
     monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
     monkeypatch.delenv("ESSAY_WRITER_OPERATOR_E2E", raising=False)
-    monkeypatch.setattr("essay_writer.paths.load_saved_setup", lambda: {"where": "user-local"})
+    monkeypatch.setattr(
+        "essay_writer.workspace.paths.load_saved_setup", lambda: {"where": "user-local"}
+    )
     assert events_enabled() is False
     assert debug_enabled() is False
     front_office_call("essay_health", {})
@@ -122,7 +124,7 @@ def test_cloud_where_stays_off_and_debug_or_e2e_turns_the_stream_on(workspace, m
     monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
     monkeypatch.delenv("ESSAY_WRITER_OPERATOR_E2E", raising=False)
     monkeypatch.setattr(
-        "essay_writer.paths.load_saved_setup",
+        "essay_writer.workspace.paths.load_saved_setup",
         lambda: {"where": "grokbot-cloud-computer"},
     )
     assert events_enabled() is False
@@ -131,16 +133,18 @@ def test_cloud_where_stays_off_and_debug_or_e2e_turns_the_stream_on(workspace, m
     assert not _stream(workspace).exists()
     assert not (workspace / LOG_FILENAME).exists()
 
-    monkeypatch.setattr("essay_writer.paths.load_saved_setup", lambda: {"debug": True})
+    monkeypatch.setattr("essay_writer.workspace.paths.load_saved_setup", lambda: {"debug": True})
     assert events_enabled() is True
     front_office_call("essay_health", {})
     rows = _events(workspace)
     assert any(row["tool"] == "essay_health" for row in rows)
     assert CHAT not in _stream(workspace).read_text(encoding="utf-8")
 
-    monkeypatch.setattr("essay_writer.paths.load_saved_setup", lambda: {"operator_e2e": True})
+    monkeypatch.setattr(
+        "essay_writer.workspace.paths.load_saved_setup", lambda: {"operator_e2e": True}
+    )
     assert events_enabled() is True
-    monkeypatch.setattr("essay_writer.paths.load_saved_setup", lambda: None)
+    monkeypatch.setattr("essay_writer.workspace.paths.load_saved_setup", lambda: None)
     monkeypatch.setenv("ESSAY_WRITER_OPERATOR_E2E", "1")
     assert events_enabled() is True
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "0")
@@ -151,7 +155,7 @@ def test_cloud_where_stays_off_and_debug_or_e2e_turns_the_stream_on(workspace, m
 def test_explicit_off_writes_neither_file(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "0")
     monkeypatch.setattr(
-        "essay_writer.paths.load_saved_setup",
+        "essay_writer.workspace.paths.load_saved_setup",
         lambda: {"where": "grokbot-cloud-computer", "debug": True, "operator_e2e": True},
     )
     front_office_call("essay_health", {})
@@ -242,7 +246,7 @@ def test_prose_digest_and_local_paths_are_not_copied(workspace, monkeypatch):
 def test_stage10_paths_name_the_file_not_its_bytes(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     sequence = open_sequence()
-    from essay_writer.paths import work_dir
+    from essay_writer.workspace.paths import work_dir
 
     target = work_dir(sequence) / "output" / f"{sequence}.docx"
     target.parent.mkdir(parents=True, exist_ok=True)

@@ -40,16 +40,16 @@ from essay_writer.diagnostics.build_status import (
     student_inbox,
 )
 from essay_writer.install.setup import SHELL_GROK_BUILD
-from essay_writer.paths import work_dir
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.writer import FIRST_DRAFT_NOTE
 from essay_writer.stages.late_chain import STAGE6_OPEN
 from essay_writer.stages.stage_launch import open_mid_child, spawn_grok, start_stage_mid
 from essay_writer.stages.stage_state import load_pointer
-from essay_writer.state import load_state, save_state
 from essay_writer.word.review import essay_review
 from essay_writer.word.revise import essay_revise
+from essay_writer.workspace.paths import work_dir
+from essay_writer.workspace.state import load_state, save_state
 
 QUESTION = "How should Inditex manage its supply chain?"
 LOOK = (

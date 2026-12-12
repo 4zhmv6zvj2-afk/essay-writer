@@ -28,7 +28,7 @@ def _bot_and_mac(tmp_path, monkeypatch):
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.install.host_env.on_mac", lambda: False)
     monkeypatch.setattr("essay_writer.install.first_run_mac._process_home", lambda: linux)
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     monkeypatch.setenv("ESSAY_WRITER_MAC_HOME", str(mac))
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     return linux, mac, cloud

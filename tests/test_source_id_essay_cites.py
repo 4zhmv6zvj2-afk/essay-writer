@@ -30,7 +30,6 @@ from test_word_references_4a import (
 
 from essay_writer.citations.harvard_ref_check import compliance_misses
 from essay_writer.citations.not_in_sources import gather_sources
-from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research.papers_to_download import (
     cited_source_ids,
     essay_cite_bounds,
@@ -53,6 +52,7 @@ from essay_writer.stages.stage_notes import render_tracking
 from essay_writer.stages.stage_state import load_pointer, note_path
 from essay_writer.word.essay_draft import ship_4b
 from essay_writer.word.word_references import token_is_covered
+from essay_writer.workspace.paths import essay_dir, module_code, work_dir
 
 REPO = Path(__file__).resolve().parents[1]
 NOTE = "The opened file states the limit, and the year is the one stored on the list."
@@ -230,7 +230,7 @@ def test_a_later_field_fill_keeps_the_first_source_id(workspace):
     assert source_record["source_id"] == minted
     note_path = Path(entry["note"])
     if not note_path.is_file():
-        from essay_writer.paths import workspace_root
+        from essay_writer.workspace.paths import workspace_root
 
         note_path = workspace_root() / entry["note"]
     note_record = json.loads(note_path.with_name(f"{note_path.stem}.record.json").read_text())

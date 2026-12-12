@@ -22,11 +22,9 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.paths import work_dir
 from essay_writer.research.research import essay_research_summary
 from essay_writer.specialists.grok_bot import front_office_stage9
 from essay_writer.stages.stage_launch import stage_launch
-from essay_writer.state import load_state, save_state
 from essay_writer.word.review import (
     PERSON_BLOCK,
     REVIEW_PROMPT,
@@ -38,6 +36,8 @@ from essay_writer.word.review import (
     writer_clears_left,
 )
 from essay_writer.word.validate import essay_pack_validate
+from essay_writer.workspace.paths import work_dir
+from essay_writer.workspace.state import load_state, save_state
 
 QUESTION = "How do chokepoints constrain the corridor?"
 CONSTITUTION = (

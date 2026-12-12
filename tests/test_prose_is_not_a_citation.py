@@ -17,13 +17,13 @@ from essay_writer.citations.harvard_ref_check import (
     sources_the_file_accounts_for,
 )
 from essay_writer.citations.reference_line import prose_issues, reference_line, reference_parts
-from essay_writer.paths import work_dir
 from essay_writer.research.research import essay_research_summary
 from essay_writer.word import review as eqr
 from essay_writer.word import revise, validate
 from essay_writer.word.review import essay_review, read_submit_word
 from essay_writer.word.revise import essay_revise
 from essay_writer.word.validate import _cited_sentences
+from essay_writer.workspace.paths import work_dir
 
 
 def _called_names(module: object, func_name: str) -> set[str]:

@@ -91,7 +91,7 @@ def test_ac3_readme_points_setup_at_first_run():
 def test_remember_mac_handoff_dir_uses_setup_secrets(tmp_path, monkeypatch):
     cloud = tmp_path / "workspace"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     folder = tmp_path / "Documents" / "Essay Bot"
     remembered = remember_mac_handoff_dir(folder)

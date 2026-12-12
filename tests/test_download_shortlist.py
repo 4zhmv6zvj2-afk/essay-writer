@@ -20,7 +20,6 @@ from helpers import OTHER, card_digest_for, open_sequence, write_proof
 
 import essay_writer.shells as shells
 from essay_writer.brief.assignment_gate import confirmed_question
-from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research.min_sources import ASK_QUESTION
 from essay_writer.research.papers_to_download import (
     PLAN_STEP,
@@ -37,6 +36,7 @@ from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.stages.stage_notes import render_tracking
 from essay_writer.stages.stage_state import note_path
 from essay_writer.word.essay_draft import ship_4a
+from essay_writer.workspace.paths import essay_dir, work_dir
 
 REPO = Path(__file__).resolve().parents[1]
 QUESTION = "How should a coastal community judge a fishery closure so a fish stock can recover?"

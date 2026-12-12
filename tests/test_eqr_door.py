@@ -3,11 +3,11 @@
 from docx import Document
 from helpers import ESSAY, card_digest_for, marker_pack, marker_source, write_upload
 
-from essay_writer.paths import essay_dir, work_dir
-from essay_writer.projects import essay_sequence_new
 from essay_writer.server import REVIEW_HANDLERS
 from essay_writer.word.review import HIGHEST_BAND, REVIEW_PROMPT, essay_review
 from essay_writer.word.word import essay_pack_render_word
+from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.projects import essay_sequence_new
 
 
 def _plant_saved_draft(seq: str, look: str) -> None:

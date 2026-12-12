@@ -16,15 +16,6 @@ import essay_writer.brief.brief_checks as brief_checks
 from essay_writer.brief.diary import blocked_identity_keys
 from essay_writer.citations.not_in_sources import read_gathered_text
 from essay_writer.citations.textutil import decode_stored_text, sentences
-from essay_writer.known_paths import research_file
-from essay_writer.paths import (
-    BRIEF_NAMES,
-    essay_dir,
-    locator_target,
-    module_code,
-    sequence_write_error,
-    target_error,
-)
 from essay_writer.research.min_sources import gate_block
 from essay_writer.stages.stage_llm import brief_genre
 from essay_writer.student_voice import say
@@ -38,6 +29,15 @@ from essay_writer.word.rewrite_baseline import (
     band_edges,
     rewrite_vs_opened_word,
     stricter_invented_max,
+)
+from essay_writer.workspace.known_paths import research_file
+from essay_writer.workspace.paths import (
+    BRIEF_NAMES,
+    essay_dir,
+    locator_target,
+    module_code,
+    sequence_write_error,
+    target_error,
 )
 
 

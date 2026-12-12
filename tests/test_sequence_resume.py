@@ -18,20 +18,20 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.copy import essay_shelf_put
 from essay_writer.diagnostics.health import essay_health
-from essay_writer.intake import essay_intake
-from essay_writer.paths import essay_dir, read_last_saved, sequence_dir
-from essay_writer.projects import (
+from essay_writer.research.research import essay_research_summary
+from essay_writer.word.validate import essay_pack_validate
+from essay_writer.word.word import essay_pack_render_word
+from essay_writer.workspace.copy import essay_shelf_put
+from essay_writer.workspace.intake import essay_intake
+from essay_writer.workspace.paths import essay_dir, read_last_saved, sequence_dir
+from essay_writer.workspace.projects import (
     essay_project_archive,
     essay_project_unarchive,
     essay_projects,
     essay_sequence_new,
     save_sequence_state,
 )
-from essay_writer.research.research import essay_research_summary
-from essay_writer.word.validate import essay_pack_validate
-from essay_writer.word.word import essay_pack_render_word
 
 MODULE = "MOD1011AA"
 
@@ -218,7 +218,7 @@ def test_failed_clone_does_not_leave_a_folder_that_could_become_latest(workspace
     def boom(*_args, **_kwargs):
         raise RuntimeError("disk stopped")
 
-    monkeypatch.setattr("essay_writer.projects._rewrite_tree", boom)
+    monkeypatch.setattr("essay_writer.workspace.projects._rewrite_tree", boom)
     draft = essay_sequence_new(MODULE, "preview")
     assert draft["ok"] is True
     refused = essay_sequence_new(MODULE, "save")

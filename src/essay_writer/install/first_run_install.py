@@ -23,7 +23,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from essay_writer import paths as essay_paths
 from essay_writer.install import first_run_host, first_run_mac, host_env
 from essay_writer.install.host_env import (
     RESIDUALS,
@@ -36,6 +35,7 @@ from essay_writer.install.host_env import (
     prompt_path,
     under,
 )
+from essay_writer.workspace import paths as essay_paths
 
 INSTALL_DIRNAME = "essay-writer-install"
 BUILD_REQUIREMENTS = "requirements-build.txt"

@@ -29,8 +29,6 @@ from essay_writer.install.setup import (
     setup_prompt,
 )
 from essay_writer.instructions import seat_reading
-from essay_writer.intake import HONESTY, essay_intake
-from essay_writer.paths import workspace_root
 from essay_writer.research.research import essay_research_summary
 from essay_writer.server import INSTRUCTIONS, house_instructions
 from essay_writer.stages.stage_launch import stage_launch
@@ -43,6 +41,8 @@ from essay_writer.word.review import (
 )
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word
+from essay_writer.workspace.intake import HONESTY, essay_intake
+from essay_writer.workspace.paths import workspace_root
 
 REPO = Path(__file__).resolve().parents[1]
 HELPERS_MARK = "When the brief does not name a module-specific writing guide"
@@ -52,7 +52,7 @@ HARVARD_MARK = "EndNote style to select"
 def test_later_tools_load_app_path_not_recommended_base(tmp_path, monkeypatch):
     cloud = tmp_path / "cloud"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
     app = tmp_path / "real-app"
     (app / "Essay-writer").mkdir(parents=True)
@@ -75,7 +75,7 @@ def test_later_tools_load_app_path_not_recommended_base(tmp_path, monkeypatch):
     def boom():
         raise AssertionError("recommended_base was read")
 
-    monkeypatch.setattr("essay_writer.paths.recommended_base", boom)
+    monkeypatch.setattr("essay_writer.workspace.paths.recommended_base", boom)
     assert workspace_root() == app.resolve()
     report = essay_health()
     assert report["app_path"] == str(app.resolve())
@@ -84,7 +84,7 @@ def test_later_tools_load_app_path_not_recommended_base(tmp_path, monkeypatch):
 
 def test_setup_does_not_clone_or_store_open(tmp_path, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
     assert "git clone" not in SETUP_PROMPT.casefold()
     assert "nothing is cloned" in SETUP_PROMPT.casefold()
     assert "Grok Build" in SETUP_PROMPT
@@ -198,7 +198,7 @@ def test_mid_office_shell_is_persisted_and_not_an_env_flag(tmp_path, monkeypatch
     monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
     cloud = tmp_path / "workspace"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     assert persisted_shell() == "grok_build"
     assert mid_office() == "Grok Build"
     assert "Grok Build is the file-work host." in INSTRUCTIONS
@@ -264,7 +264,7 @@ def test_setup_pick_persists_and_branches_the_prompt(tmp_path, monkeypatch):
     from essay_writer.student_voice import for_word, say
 
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
     assert setup_prompt(None) == SETUP_PROMPT
     assert setup_prompt("Cursor") == SETUP_PROMPT
     assert setup_prompt("SuperGrok") == SETUP_PROMPT

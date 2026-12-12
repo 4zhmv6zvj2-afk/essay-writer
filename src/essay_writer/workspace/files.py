@@ -5,9 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 from essay_writer.citations.not_in_sources import read_gathered_text
-from essay_writer.confirm import refuse
-from essay_writer.fingerprint import file_sha256
-from essay_writer.paths import (
+from essay_writer.workspace.confirm import refuse
+from essay_writer.workspace.fingerprint import file_sha256
+from essay_writer.workspace.paths import (
     BRIEF_NAMES,
     confine,
     essay_dir,
@@ -109,7 +109,7 @@ def essay_originals(
             "files", "that file is not in this essay", next="Name a file that is in this essay."
         )
     try:
-        from essay_writer.known_paths import research_file
+        from essay_writer.workspace.known_paths import research_file
 
         if research_file(essay_id, str(path)) is None:
             return refuse(

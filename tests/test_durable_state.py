@@ -16,11 +16,11 @@ from pathlib import Path
 import pytest
 from helpers import ESSAY, open_sequence
 
-from essay_writer.durable import replace_bytes
-from essay_writer.paths import essay_dir, work_dir
-from essay_writer.projects import load_sequence_state, save_sequence_state
 from essay_writer.shells import mount_handler
 from essay_writer.stages.stage_state import load_pointer
+from essay_writer.workspace.durable import replace_bytes
+from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.projects import load_sequence_state, save_sequence_state
 
 OLD = b'{"kept": 1}\n'
 NEW = b'{"kept": 2}\n'
@@ -87,7 +87,7 @@ def pause(src, dst):
     time.sleep(30)
     real(src, dst)
 os.replace = pause
-from essay_writer.durable import replace_bytes
+from essay_writer.workspace.durable import replace_bytes
 replace_bytes(path, b'{"kept": 2}\\n')
 """
     root = Path(__file__).resolve().parents[1]
@@ -182,13 +182,13 @@ def test_a_replace_keeps_the_previous_mode(tmp_path):
 
 def test_mid_status_in_a_checkout_returns_a_line(tmp_path, monkeypatch):
     from essay_writer.diagnostics.build_status import begin_mid_build, reset_status
-    from essay_writer.paths import work_dir
+    from essay_writer.workspace.paths import work_dir
 
     install = tmp_path / "checkout"
     (install / "src" / "essay_writer").mkdir(parents=True)
     (install / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(install))
-    monkeypatch.setattr("essay_writer.known_paths.repo_root", lambda: install)
+    monkeypatch.setattr("essay_writer.workspace.known_paths.repo_root", lambda: install)
     reset_status()
     work_dir("MOD1004AA-1").mkdir(parents=True)
     lines = begin_mid_build("MOD1004AA-1", "work")
@@ -198,13 +198,13 @@ def test_mid_status_in_a_checkout_returns_a_line(tmp_path, monkeypatch):
 
 
 def test_a_refused_text_write_does_not_create_the_directory(tmp_path, monkeypatch):
-    from essay_writer.durable import replace_text
-    from essay_writer.known_paths import RepoSaveRefused
+    from essay_writer.workspace.durable import replace_text
+    from essay_writer.workspace.known_paths import RepoSaveRefused
 
     install = tmp_path / "install"
     (install / "src" / "essay_writer").mkdir(parents=True)
     (install / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
-    monkeypatch.setattr("essay_writer.known_paths.repo_root", lambda: install)
+    monkeypatch.setattr("essay_writer.workspace.known_paths.repo_root", lambda: install)
     target = install / "src" / "p92-probe-dir" / "note.json"
     with pytest.raises(RepoSaveRefused):
         replace_text(target, "{}\n", mkdir=True)
@@ -212,12 +212,12 @@ def test_a_refused_text_write_does_not_create_the_directory(tmp_path, monkeypatc
 
 
 def test_replace_bytes_refuses_a_checkout_path(tmp_path, monkeypatch):
-    from essay_writer.known_paths import RepoSaveRefused
+    from essay_writer.workspace.known_paths import RepoSaveRefused
 
     install = tmp_path / "install"
     (install / "src" / "essay_writer").mkdir(parents=True)
     (install / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
-    monkeypatch.setattr("essay_writer.known_paths.repo_root", lambda: install)
+    monkeypatch.setattr("essay_writer.workspace.known_paths.repo_root", lambda: install)
     target = install / "src" / "essay_writer" / "probe.json"
     with pytest.raises(RepoSaveRefused):
         replace_bytes(target, b"{}\n")
@@ -230,7 +230,7 @@ def test_host_config_inside_the_install_is_written(tmp_path, monkeypatch):
     install = tmp_path / "install"
     (install / "src" / "essay_writer").mkdir(parents=True)
     (install / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
-    monkeypatch.setattr("essay_writer.known_paths.repo_root", lambda: install)
+    monkeypatch.setattr("essay_writer.workspace.known_paths.repo_root", lambda: install)
     path = install / ".cursor" / "mcp.json"
     _write_json(path, {"mcpServers": {}})
     assert path.read_text(encoding="utf-8").startswith("{")

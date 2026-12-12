@@ -19,21 +19,8 @@ import urllib.error
 import urllib.parse
 from typing import Any
 
-from essay_writer.confirm import (
-    NO_MATCHING_DRAFT,
-    PREVIEW,
-    SAVE,
-    card_digest,
-    confirm_ready,
-    phase_refusal,
-    refuse,
-    save_draft,
-)
 from essay_writer.diagnostics import debug_log
-from essay_writer.durable import replace_text
 from essay_writer.install.setup import read_setup_secret
-from essay_writer.known_paths import guard_write_door
-from essay_writer.paths import module_code, sequence_write_error, uploads_dir, work_dir
 from essay_writer.research import safe_url
 from essay_writer.research.download_state import BUCKET_LABELS
 from essay_writer.research.downloads import run_downloads
@@ -52,6 +39,19 @@ from essay_writer.research.sources import (
     field_value,
 )
 from essay_writer.student_voice import say
+from essay_writer.workspace.confirm import (
+    NO_MATCHING_DRAFT,
+    PREVIEW,
+    SAVE,
+    card_digest,
+    confirm_ready,
+    phase_refusal,
+    refuse,
+    save_draft,
+)
+from essay_writer.workspace.durable import replace_text
+from essay_writer.workspace.known_paths import guard_write_door
+from essay_writer.workspace.paths import module_code, sequence_write_error, uploads_dir, work_dir
 
 TOOL = "essay_search"
 OPENALEX_URL = "https://api.openalex.org/works"
@@ -1367,7 +1367,7 @@ def _build_floor_card(question: str, essay_id: str, reply: Any = None) -> dict[s
         "unpaywall": unpaywall,
         "invent_forbid": True,
     }
-    from essay_writer.new_version import omit_keepers_from_card
+    from essay_writer.workspace.new_version import omit_keepers_from_card
 
     return omit_keepers_from_card(essay_id, card)
 

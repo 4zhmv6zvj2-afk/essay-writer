@@ -7,7 +7,6 @@ import pytest
 from conversations.shell import FakeShell
 from helpers import ESSAY, open_sequence
 
-from essay_writer.confirm import refuse
 from essay_writer.diagnostics.debug_log import (
     debug_enabled,
     debug_log_path,
@@ -18,9 +17,10 @@ from essay_writer.diagnostics.debug_log import (
 )
 from essay_writer.diagnostics.incident import incident_path, note, rotated_path
 from essay_writer.diagnostics.operator_event import MAX_BYTES, MAX_LINES, debug_tail, emit
-from essay_writer.paths import essay_dir
 from essay_writer.server import main
 from essay_writer.specialists.grok_bot import read_basics_opening
+from essay_writer.workspace.confirm import refuse
+from essay_writer.workspace.paths import essay_dir
 
 SENTINEL = "ZEBRASENTINEL"
 SECRET = "github_pat_" + ("a" * 22)

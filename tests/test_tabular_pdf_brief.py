@@ -23,8 +23,8 @@ from essay_writer.brief.assignment_gate import (
     read_assignment,
 )
 from essay_writer.brief.diary import marking_table_span
-from essay_writer.paths import essay_dir
 from essay_writer.specialists.grok_bot import basics_pass_lines
+from essay_writer.workspace.paths import essay_dir
 
 
 def _plant(module: str, brief: str) -> str:

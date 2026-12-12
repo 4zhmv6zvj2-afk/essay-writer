@@ -11,14 +11,11 @@ from docx import Document
 from helpers import ESSAY, open_sequence, plant_saved_draft
 
 from essay_writer import (
-    confirm,
-    paths,
     prompt_loader,
     server,
     shells,
     student_voice,
     tools,
-    user_place,
 )
 from essay_writer.brief import brief_contract, diary
 from essay_writer.citations import reference_line
@@ -35,6 +32,7 @@ from essay_writer.stages import (
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.student_voice import say
 from essay_writer.word import draft_from_review, review, word
+from essay_writer.workspace import confirm, paths, user_place
 
 REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "src" / "essay_writer"

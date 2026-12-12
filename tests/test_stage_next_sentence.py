@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 from helpers import open_sequence, picked, plant_gathered_source
 
-from essay_writer.paths import work_dir
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, mount_handler
 from essay_writer.stages.late_chain import STAGE6_OPEN, finish_stage_reply
@@ -18,6 +17,7 @@ from essay_writer.stages.next_step import (
 from essay_writer.stages.stage_llm import advances_without_confirm
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.student_voice import speak
+from essay_writer.workspace.paths import work_dir
 
 REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "src" / "essay_writer"
@@ -27,13 +27,13 @@ LAYERS = (
 )
 OWN_SENTENCE = {
     "research/search.py": "This source card is not on disk yet. Choose Confirm to keep this step.",
-    "copy.py": "Say yes to keep this step. That stores this copy on this computer.",
+    "workspace/copy.py": "Say yes to keep this step. That stores this copy on this computer.",
     "install/setup.py": "Nothing has been written. Say yes to create these folders.",
-    "intake.py": (
+    "workspace/intake.py": (
         "These loose files will move into loose/. READMEs stay. Nothing moves until you say yes."
     ),
     "word/review.py": "The review opened the saved Word file.",
-    "projects.py": "Archiving this module hides every sequence. Say yes to continue.",
+    "workspace/projects.py": "Archiving this module hides every sequence. Say yes to continue.",
 }
 STAGE_ONE = "A full sentence for stage one."
 DIGEST = "a" * 64

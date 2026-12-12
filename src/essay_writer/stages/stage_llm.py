@@ -32,7 +32,6 @@ from essay_writer.brief.assignment_gate import (
     study_defaults_allowed,
 )
 from essay_writer.brief.brief_checks import BRIEF_GENRE, brief_file_genre
-from essay_writer.paths import module_code
 from essay_writer.prompt_content import (
     CRAFT_BY_STAGE,
     CRAFT_SECTIONS,
@@ -60,6 +59,7 @@ from essay_writer.stages.writing_basics import (
     revisit_note,
 )
 from essay_writer.student_turns import stage6_student_rule, stage7_student_rule
+from essay_writer.workspace.paths import module_code
 
 HOUSE_MODEL = "grok-4.7"
 CONTEXT_WINDOW = 256_000

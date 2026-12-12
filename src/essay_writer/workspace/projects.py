@@ -26,7 +26,10 @@ import shutil
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from essay_writer.confirm import (
+from essay_writer.student_voice import say, speak
+from essay_writer.word import docx_primitives
+from essay_writer.word.word import WORD_TITLE_LIMIT, WORD_TITLE_SPARE, save_docx
+from essay_writer.workspace.confirm import (
     PREVIEW,
     SAVE,
     confirm_ready,
@@ -36,11 +39,11 @@ from essay_writer.confirm import (
     refuse,
     save_draft,
 )
-from essay_writer.durable import replace_text
-from essay_writer.fingerprint import digest, file_sha256
-from essay_writer.known_paths import guard_write_door, repo_save_refused
-from essay_writer.new_version import shape_cloned_child
-from essay_writer.paths import (
+from essay_writer.workspace.durable import replace_text
+from essay_writer.workspace.fingerprint import digest, file_sha256
+from essay_writer.workspace.known_paths import guard_write_door, repo_save_refused
+from essay_writer.workspace.new_version import shape_cloned_child
+from essay_writer.workspace.paths import (
     ESSAY_ID,
     essay_dir,
     essay_id_error,
@@ -57,10 +60,7 @@ from essay_writer.paths import (
     workspace_root,
     write_last_saved,
 )
-from essay_writer.state import empty_state
-from essay_writer.student_voice import say, speak
-from essay_writer.word import docx_primitives
-from essay_writer.word.word import WORD_TITLE_LIMIT, WORD_TITLE_SPARE, save_docx
+from essay_writer.workspace.state import empty_state
 
 SEQUENCE_NEW = "essay_version_new"
 ARCHIVE = "essay_project_archive"

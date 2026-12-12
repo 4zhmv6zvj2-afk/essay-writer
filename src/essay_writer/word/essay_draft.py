@@ -19,15 +19,6 @@ from typing import Any
 
 from essay_writer.citations.cite_open import apply_citation_year, pdf_magic
 from essay_writer.citations.reference_line import reference_line, reference_parts
-from essay_writer.confirm import refuse
-from essay_writer.durable import replace_bytes, replace_text
-from essay_writer.known_paths import (
-    allow_research_path,
-    is_roam_root,
-    known_recorded_paths,
-    research_file,
-)
-from essay_writer.paths import relative, uploads_dir, work_dir
 from essay_writer.research.download_state import (
     download_links,
     download_state_path,
@@ -39,7 +30,6 @@ from essay_writer.research.download_state import (
 )
 from essay_writer.research.sources import TOKEN_MIN, slug
 from essay_writer.stages.stage_llm import HOUSE_MODEL
-from essay_writer.state import load_state
 from essay_writer.student_voice import (
     annotation_prose,
     prose_for_surface,
@@ -52,6 +42,16 @@ from essay_writer.word.docx_primitives import (
     save_docx,
     style_document,
 )
+from essay_writer.workspace.confirm import refuse
+from essay_writer.workspace.durable import replace_bytes, replace_text
+from essay_writer.workspace.known_paths import (
+    allow_research_path,
+    is_roam_root,
+    known_recorded_paths,
+    research_file,
+)
+from essay_writer.workspace.paths import relative, uploads_dir, work_dir
+from essay_writer.workspace.state import load_state
 
 DOCX_MEDIA = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 ZIP_MEDIA = "application/zip"
@@ -565,7 +565,7 @@ def open_critical_markdown(path: Path, essay_id: str | None = None) -> str:
     if path.is_symlink():
         return ""
     if essay_id:
-        from essay_writer.known_paths import research_file
+        from essay_writer.workspace.known_paths import research_file
 
         if research_file(essay_id, str(path)) is None:
             return ""
@@ -593,7 +593,6 @@ def ship_4b(
     absent. A source already on the saved sources keeps that note. Critical review
     confirm uses this same call. The saved sources is written at the end.
     """
-    from essay_writer.known_paths import research_file
     from essay_writer.research.min_sources import (
         NO_PAPERS,
         draft_block,
@@ -610,6 +609,7 @@ def ship_4b(
         writer_sources_lines,
     )
     from essay_writer.word.word import write_critical_review_docx
+    from essay_writer.workspace.known_paths import research_file
 
     blocked = draft_block(essay_id)
     if not blocked:

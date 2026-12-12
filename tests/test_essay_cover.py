@@ -33,7 +33,6 @@ from essay_writer.brief import cover_spec
 from essay_writer.brief.diary import cover_field_rows, cover_lines_from_field_rows, title_page_spec
 from essay_writer.brief.programme import PROGRAMME
 from essay_writer.diagnostics.health import essay_health
-from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research.research import essay_research_summary
 from essay_writer.specialists.grok_bot import STAGE5_SAVE_LINE, confirm_line, saved_next
 from essay_writer.stages.late_chain import _hydrate_pack_from_docx_cover, _say_written_conclusion
@@ -44,9 +43,10 @@ from essay_writer.stages.stage_llm import (
 )
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.writing_basics import STAGE_ORDER
-from essay_writer.state import load_state, save_state
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import cover_lines, essay_pack_render_word, write_docx
+from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.state import load_state, save_state
 
 REPO = Path(__file__).resolve().parents[1]
 QUESTION = "How do chokepoints constrain the corridor?"

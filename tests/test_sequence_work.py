@@ -10,11 +10,11 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.files import essay_originals
-from essay_writer.projects import essay_project_archive, essay_sequence_new
 from essay_writer.research.research import essay_research_summary
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word
+from essay_writer.workspace.files import essay_originals
+from essay_writer.workspace.projects import essay_project_archive, essay_sequence_new
 
 
 def test_work_follows_the_sequence_and_uploads_stay_shared(workspace):

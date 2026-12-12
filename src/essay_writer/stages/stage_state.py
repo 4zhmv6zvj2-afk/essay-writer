@@ -20,10 +20,10 @@ except ImportError:  # pragma: no cover - exercised by the no-fcntl subprocess t
     fcntl = None  # type: ignore[assignment]
 
 from essay_writer.diagnostics.incident import note
-from essay_writer.durable import replace_text
-from essay_writer.known_paths import refuse_repo_write
-from essay_writer.paths import work_dir
 from essay_writer.stages.stage_llm import POINTER_FILE, STAGE_ORDER, tracking_file
+from essay_writer.workspace.durable import replace_text
+from essay_writer.workspace.known_paths import refuse_repo_write
+from essay_writer.workspace.paths import work_dir
 
 TOOL = "essay_stage"
 
@@ -258,7 +258,7 @@ def rebind_cloned_confirms(folder, essay_id: str) -> None:
     still opens is the parent's. This writes the child's hash, or clears a
     waiting digest that does not belong to this sequence.
     """
-    from essay_writer.fingerprint import digest as payload_digest
+    from essay_writer.workspace.fingerprint import digest as payload_digest
 
     root = folder / ".drafts"
     stage_map: dict[str, tuple[str, str | None]] = {}

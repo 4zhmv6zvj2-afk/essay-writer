@@ -12,6 +12,7 @@ reviewed and re-pinned here.
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -184,3 +185,56 @@ def test_reproduce_workflow_rebuilds_and_compares_against_sha256sums() -> None:
     # A hash mismatch must fail the run, not just print a table.
     assert "MISMATCH" in compare
     assert "sys.exit(1)" in compare
+
+
+def test_pyproject_pins_exact_setuptools_and_docs_use_no_project() -> None:
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert pyproject["build-system"]["requires"] == ["setuptools==84.2.1"]
+    doc = (ROOT / "docs" / "antigravity-setup.md").read_text(encoding="utf-8")
+    assert (
+        "uv run --no-project --python 3.15 first_run.py --install-python --attach-antigravity"
+        in doc
+    )
+
+
+def test_release_workflow_and_readme_enforce_ancestor_and_signer_constraints() -> None:
+    workflow = RELEASE.read_text(encoding="utf-8")
+    assert "git merge-base --is-ancestor" in workflow
+    assert workflow.index("Verify the tag exists and was checked out") < workflow.index(
+        "Build twice and require identical hashes"
+    )
+    assert (
+        "--signer-workflow 4zhmv6zvj2-afk/grokbot-essay-writer/.github/workflows/release.yml"
+        in workflow
+    )
+    assert "--source-ref refs/heads/main" in workflow
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert (
+        "--signer-workflow 4zhmv6zvj2-afk/grokbot-essay-writer/.github/workflows/release.yml"
+        in readme
+    )
+    assert "--source-ref refs/heads/main" in readme
+
+    gates_src = (ROOT / "tools" / "run_gates.py").read_text(encoding="utf-8")
+    assert 'tempfile.TemporaryDirectory(prefix="essay-writer-gate-py312-")' in gates_src
+
+
+def test_ci_and_reproduce_workflows_harden_grep_wheel_and_ref_checks() -> None:
+    ci = CI.read_text(encoding="utf-8")
+    assert "git ls-files -z" in ci
+    assert "xargs -0 -r grep -noE --" in ci
+    assert "xargs -0 -r grep -nE --" in ci
+    assert "pip install --require-hashes -r requirements-runtime.txt" in ci
+    assert "pip install --no-deps dist/*.whl" in ci
+
+    reproduce = REPRODUCE.read_text(encoding="utf-8")
+    assert "\nenv:\n  GH_TOKEN:" not in reproduce
+    assert "Verify the checked-out tag sits on main" in reproduce
+    assert "git merge-base --is-ancestor" in reproduce
+    assert "'--jq' '.draft'" not in reproduce  # uses --jq '.draft'
+    assert "--jq '.draft'" in reproduce
+
+    gates = (ROOT / "tools" / "run_gates.py").read_text(encoding="utf-8")
+    assert '"--no-build-isolation"' in gates
+    assert '"uv", "sync"' not in gates

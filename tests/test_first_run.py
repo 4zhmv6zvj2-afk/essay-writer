@@ -102,7 +102,7 @@ def test_project_mcp_attaches_essay_writer_without_the_reviewer():
 def test_unpack_then_pip_install_on_the_cloud_computer(tmp_path, monkeypatch):
     cloud = tmp_path / "workspace"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     upload = tmp_path / "essay-writer.zip"
     _zip(
         upload,
@@ -163,7 +163,7 @@ def test_upload_into_a_folder_with_an_older_copy_installs_the_new_tree(tmp_path,
     """An older copy already in the install folder is not the install target."""
     cloud = tmp_path / "workspace"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     install = cloud / "essay-writer-install"
     older = install / "grokbot-essay-writer-1.2.4"
     older.mkdir(parents=True)
@@ -205,7 +205,7 @@ def test_upload_reports_when_health_still_names_the_old_version(tmp_path, monkey
     """A real install fails loudly when a fresh interpreter still runs the old copy."""
     cloud = tmp_path / "workspace"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     upload = tmp_path / "essay-writer.zip"
     _zip(
         upload,
@@ -263,7 +263,7 @@ def test_upload_reports_when_health_still_names_the_old_version(tmp_path, monkey
 def test_zip_slip_and_clone_urls_do_not_install(tmp_path, monkeypatch):
     cloud = tmp_path / "workspace"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     calls: list[tuple[list[str], Path]] = []
     slipped = tmp_path / "slip.zip"
     _zip(
@@ -315,7 +315,7 @@ def test_zip_slip_and_clone_urls_do_not_install(tmp_path, monkeypatch):
 
 
 def test_missing_cloud_does_not_fall_back_to_documents(tmp_path, monkeypatch):
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing")
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing")
     upload = tmp_path / "copy.zip"
     _zip(upload, {"pyproject.toml": _pyproject().encode()})
     calls: list[tuple[list[str], Path]] = []
@@ -686,7 +686,7 @@ def test_upload_with_runtime_requirements_installs_hashes_first(tmp_path, monkey
     """A zip carrying requirements-runtime.txt installs hashes, then --no-deps."""
     cloud = tmp_path / "workspace"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     upload = _upload_with_requirements(tmp_path)
     calls: list[tuple[list[str], Path]] = []
     result = install_uploaded_copy(
@@ -721,7 +721,7 @@ def test_upload_stops_when_the_hash_pinned_install_fails(tmp_path, monkeypatch):
     """A failed hash install stops before the project install and says so."""
     cloud = tmp_path / "workspace"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     upload = _upload_with_requirements(tmp_path)
     calls: list[tuple[list[str], Path]] = []
 
@@ -747,7 +747,7 @@ def test_upload_stops_when_the_hash_pinned_install_fails(tmp_path, monkeypatch):
 def test_upload_says_when_the_package_install_fails_after_requirements(tmp_path, monkeypatch):
     cloud = tmp_path / "workspace"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     upload = _upload_with_requirements(tmp_path)
 
     def pip_runner(command: list[str], cwd: Path) -> dict:

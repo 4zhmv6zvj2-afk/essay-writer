@@ -22,7 +22,10 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer import __version__
-from essay_writer.confirm import (
+from essay_writer.install.first_run_mac import copy_deliverable_to_mac
+from essay_writer.stages.stage_state import load_pointer
+from essay_writer.student_voice import speak
+from essay_writer.workspace.confirm import (
     PREVIEW,
     SAVE,
     confirm_ready,
@@ -32,11 +35,10 @@ from essay_writer.confirm import (
     refuse,
     save_draft,
 )
-from essay_writer.durable import replace_bytes, replace_text
-from essay_writer.fingerprint import digest, file_sha256
-from essay_writer.install.first_run_mac import copy_deliverable_to_mac
-from essay_writer.known_paths import guard_write_door
-from essay_writer.paths import (
+from essay_writer.workspace.durable import replace_bytes, replace_text
+from essay_writer.workspace.fingerprint import digest, file_sha256
+from essay_writer.workspace.known_paths import guard_write_door
+from essay_writer.workspace.paths import (
     BRIEF_NAMES,
     SEQUENCE_ID,
     confine,
@@ -53,9 +55,7 @@ from essay_writer.paths import (
     work_dir,
     write_last_saved,
 )
-from essay_writer.projects import load_sequence_state, stage_name
-from essay_writer.stages.stage_state import load_pointer
-from essay_writer.student_voice import speak
+from essay_writer.workspace.projects import load_sequence_state, stage_name
 
 TOOL = "essay_handoff"
 HANDOFF_FORMAT = "essay-writer-sequence-handoff"

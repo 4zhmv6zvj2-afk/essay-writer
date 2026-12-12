@@ -1,7 +1,7 @@
 """Essay Bot. Helpful friend.
 
 One student-facing personality, whichever stage is calling. The confirm
-ledger stays in essay_writer.confirm. confirm_gate runs before a stage save.
+ledger stays in essay_writer.workspace.confirm. confirm_gate runs before a stage save.
 Sequence-delete speech stays here. Mid-build progress sentences are said from
 here. A stage save is a clickable Confirm card from this layer.
 Research, writing, and independent review stay behind the curtain.
@@ -17,12 +17,12 @@ from typing import Any, NamedTuple
 
 from essay_writer.brief import assignment_gate as essay_assignment_gate
 from essay_writer.brief.assignment_gate import assignment_gate, mark_scheme_text
-from essay_writer.confirm import PREVIEW, refuse
-from essay_writer.durable import replace_text
-from essay_writer.paths import workspace_root
 from essay_writer.prompt_loader import text
-from essay_writer.state import load_state, refusal_for_damage, save_state, state_lock
 from essay_writer.student_voice import say, speak
+from essay_writer.workspace.confirm import PREVIEW, refuse
+from essay_writer.workspace.durable import replace_text
+from essay_writer.workspace.paths import workspace_root
+from essay_writer.workspace.state import load_state, refusal_for_damage, save_state, state_lock
 
 # Canonical client-language rule. Shells and the bot sheet use this text.
 LANGUAGE = (
@@ -645,7 +645,7 @@ _LAST_STANDING_HEADING: dict[str, str] = {}
 
 def standing_heading_label(value: object, module: str | None = None) -> str | None:
     """Sequence id alone. A module prefix is dropped when the id already starts with it."""
-    from essay_writer.projects import parse_sequence_id, sequence_id
+    from essay_writer.workspace.projects import parse_sequence_id, sequence_id
 
     if not isinstance(value, str):
         return None
@@ -777,7 +777,7 @@ def front_office_call(name: str, arguments: dict[str, object]) -> dict[str, obje
 
         mid_started = spoken.get("mid_started") is True
         lines = reply_status(name, arguments, spoken)
-        from essay_writer.paths import ESSAY_ID, SEQUENCE_ID
+        from essay_writer.workspace.paths import ESSAY_ID, SEQUENCE_ID
 
         found = spoken.get("essay_id")
         raw_essay_id = (

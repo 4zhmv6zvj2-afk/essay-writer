@@ -28,8 +28,6 @@ from essay_writer.brief.assignment_gate import (
 from essay_writer.brief.brief_io import module_brief_text
 from essay_writer.brief.mark_scheme_fit import mark_fit_notes
 from essay_writer.chat_rules import FO_STAGES_ROLL_FORWARD
-from essay_writer.paths import essay_dir, work_dir
-from essay_writer.projects import essay_project_delete
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stages.next_step import ANSWER_NEXT, CLEARED_NEXT, IGNORED_NEXT
@@ -38,6 +36,8 @@ from essay_writer.stages.stage_llm import stage_tool_description
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer
 from essay_writer.tools import DOORS
+from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.projects import essay_project_delete
 
 REPO = Path(__file__).resolve().parents[1]
 QUESTION = "Evaluate how Northwind Components could close the material loop."
@@ -762,7 +762,7 @@ def test_a_failed_write_leaves_the_brief_and_invents_no_band(case_id, workspace,
     def blocked(*_args, **_kwargs):
         raise OSError("disk full")
 
-    monkeypatch.setattr("essay_writer.durable.os.replace", blocked)
+    monkeypatch.setattr("essay_writer.workspace.durable.os.replace", blocked)
     reply = essay_stage(
         seq,
         "1",

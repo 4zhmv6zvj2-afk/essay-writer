@@ -36,7 +36,7 @@ from essay_writer.brief.cover_spec import mint_module_id as mint_module_id
 from essay_writer.brief.cover_spec import scrub_title_page_labels as scrub_title_page_labels
 from essay_writer.brief.cover_spec import top_column_quote as top_column_quote
 from essay_writer.citations.textutil import section_word_band, word_band_from_brief_text
-from essay_writer.paths import module_code, sequence_number
+from essay_writer.workspace.paths import module_code, sequence_number
 
 MAX_DIARY_ENTRIES = 100
 _OCCASION = re.compile(r"(?i)one entry for each [^:\n]{0,60}:\s*([^\n.]+)")

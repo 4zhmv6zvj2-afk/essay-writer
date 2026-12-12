@@ -24,7 +24,6 @@ from test_word_references_4a import (
 )
 
 from essay_writer import __version__
-from essay_writer.paths import module_code, work_dir
 from essay_writer.research.saved_sources import list_written, load_citation_list, short_in_text
 from essay_writer.stages.late_chain import write_stage10
 from essay_writer.stages.stage_launch import stage_launch
@@ -41,6 +40,7 @@ from essay_writer.word.review import (
 )
 from essay_writer.word.word import write_first_draft_word
 from essay_writer.word.word_references import cite_reference_gaps, token_is_covered
+from essay_writer.workspace.paths import module_code, work_dir
 
 REPO = Path(__file__).resolve().parents[1]
 HYPHEN = "\u2010"

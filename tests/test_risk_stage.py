@@ -11,12 +11,12 @@ from __future__ import annotations
 from helpers import open_sequence, picked, plant_gathered_source, plant_stage6_pass_record
 
 from essay_writer.chat_rules import extract_final_look
-from essay_writer.paths import essay_dir, work_dir
-from essay_writer.projects import essay_sequence_new
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stages.stage_llm import STAGE_ORDER
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer
+from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.projects import essay_sequence_new
 
 LOOK = "The task is a short report on the corridor."
 MODULE = "RPT5001AA"

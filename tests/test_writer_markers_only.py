@@ -20,9 +20,7 @@ from helpers import recorded_marker_draft
 from essay_writer import __version__
 from essay_writer.citations import writer_markers
 from essay_writer.citations.writer_markers import check_writer_pack, check_writer_text
-from essay_writer.files import essay_originals
 from essay_writer.instructions import seat_reading
-from essay_writer.paths import work_dir
 from essay_writer.research.min_sources import saved_research_works
 from essay_writer.research.saved_sources import all_gathered, receive_sources, saved_source_id
 from essay_writer.server import INSTRUCTIONS
@@ -31,12 +29,14 @@ from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.stages.stage_notes import note_look
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer
-from essay_writer.state import load_state, save_state
 from essay_writer.tools import DOORS
 from essay_writer.word.essay_draft import ship_4b
 from essay_writer.word.revise import essay_revise
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word
+from essay_writer.workspace.files import essay_originals
+from essay_writer.workspace.paths import work_dir
+from essay_writer.workspace.state import load_state, save_state
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -231,7 +231,7 @@ def _base_pack(seq: str, brief: str, body: str) -> dict:
         locator = f"uploads/{_module(brief)}/{uploads[0].name}"
         text = uploads[0].read_text(encoding="utf-8").strip()
         quote = next(line.strip() for line in text.splitlines() if len(line.strip()) > 20)
-        from essay_writer.fingerprint import file_sha256
+        from essay_writer.workspace.fingerprint import file_sha256
 
         confirmed = [
             {

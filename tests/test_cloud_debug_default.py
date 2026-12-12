@@ -29,9 +29,9 @@ from essay_writer.diagnostics.debug_log import (
 )
 from essay_writer.diagnostics.ml_events import events_enabled
 from essay_writer.install.first_run import main as first_run_main
-from essay_writer.paths import load_saved_setup
 from essay_writer.shells import front_office_call
 from essay_writer.stages.stage_launch import start_stage_mid
+from essay_writer.workspace.paths import load_saved_setup
 
 REPO = Path(__file__).resolve().parents[1]
 CURSOR_LAUNCH = {"command": ["agent", "--print", "stage"], "settings": None}
@@ -75,7 +75,7 @@ def _load_cloud_setup(workspace: Path, monkeypatch, **extra) -> Path:
     monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
     monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
     monkeypatch.delenv("ESSAY_WRITER_OPERATOR_E2E", raising=False)
-    monkeypatch.setattr("essay_writer.paths.saved_setup_path", lambda: path)
+    monkeypatch.setattr("essay_writer.workspace.paths.saved_setup_path", lambda: path)
     return path
 
 

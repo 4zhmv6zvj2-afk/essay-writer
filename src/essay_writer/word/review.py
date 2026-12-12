@@ -36,23 +36,8 @@ from essay_writer.citations.harvard_ref_check import clear_reference_findings
 from essay_writer.citations.not_in_sources import read_gathered_text
 from essay_writer.citations.textutil import count_words
 from essay_writer.citations.writer_markers import has_markers
-from essay_writer.confirm import (
-    PERSON_BLOCK,
-    PREVIEW,
-    SAVE,
-    WRITER_CLEARS_LEFT,
-    confirm_ready,
-    consume_draft,
-    now,
-    phase_refusal,
-    refuse,
-    save_draft,
-    writer_clears_left,
-)
 from essay_writer.diagnostics.build_status import begin_mid_build, complete_job
-from essay_writer.fingerprint import digest, file_sha256
 from essay_writer.install.first_run import copy_deliverable_to_mac
-from essay_writer.known_paths import research_file
 from essay_writer.model_contract import (
     CLAIM_CHECKS,
     NORTH_STAR,
@@ -62,16 +47,8 @@ from essay_writer.model_contract import (
     parse_findings,
     parse_verdict,
 )
-from essay_writer.paths import module_code, sequence_write_error, work_dir
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import say
-from essay_writer.user_place import (
-    FINDINGS_UNMOUNTED,
-    documents_root,
-    findings_place,
-    finished_word_copies,
-)
 from essay_writer.word.docx_primitives import (
     DOCX_OPEN_ERRORS,
     MAX_DOCX_TEXT_CHARS,
@@ -86,6 +63,29 @@ from essay_writer.word.docx_primitives import (
     paragraph as add_paragraph,
 )
 from essay_writer.word.rewrite_baseline import rewrite_vs_opened_word, stricter_invented_max
+from essay_writer.workspace.confirm import (
+    PERSON_BLOCK,
+    PREVIEW,
+    SAVE,
+    WRITER_CLEARS_LEFT,
+    confirm_ready,
+    consume_draft,
+    now,
+    phase_refusal,
+    refuse,
+    save_draft,
+    writer_clears_left,
+)
+from essay_writer.workspace.fingerprint import digest, file_sha256
+from essay_writer.workspace.known_paths import research_file
+from essay_writer.workspace.paths import module_code, sequence_write_error, work_dir
+from essay_writer.workspace.state import guard_damaged_records, load_state, save_state
+from essay_writer.workspace.user_place import (
+    FINDINGS_UNMOUNTED,
+    documents_root,
+    findings_place,
+    finished_word_copies,
+)
 
 TOOL = "essay_review"
 STAGES = frozenset({"6", "9"})

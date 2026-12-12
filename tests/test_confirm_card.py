@@ -125,7 +125,7 @@ def test_stage5_starts_stage6_and_later_stages_keep_their_cards(workspace):
     assert "Say yes" not in done["next"]
     assert done["checklist_in_chat"] is False
     assert "tracking/" not in done["next"]
-    from essay_writer.paths import work_dir
+    from essay_writer.workspace.paths import work_dir
 
     assert not (work_dir(seq) / "tracking" / "6.md").is_file()
     again = essay_stage(seq, "5", "save", "The first draft can start.", cardAction="save")

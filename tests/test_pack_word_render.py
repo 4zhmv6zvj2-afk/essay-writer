@@ -35,14 +35,14 @@ from helpers import (
 
 from essay_writer.brief.assignment_gate import assignment_requirements
 from essay_writer.citations.harvard import in_text, reference_list
-from essay_writer.paths import essay_dir, module_code, relative, work_dir
 from essay_writer.research.research import essay_research_full, essay_research_summary
-from essay_writer.state import load_state, save_state
 from essay_writer.word import gates, validate
 from essay_writer.word import word as word_mod
 from essay_writer.word.draft_record import record_from_pack, resolve_saved_sources
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word, render_word
+from essay_writer.workspace.paths import essay_dir, module_code, relative, work_dir
+from essay_writer.workspace.state import load_state, save_state
 
 QUESTION = "How do chokepoints constrain the corridor?"
 MODULE = "MOD1012AA"

@@ -27,7 +27,6 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research.research import essay_research_summary
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office
@@ -37,10 +36,11 @@ from essay_writer.stages.late_chain import write_stage10
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_run import _commit_pointer, essay_stage
 from essay_writer.stages.stage_state import load_pointer
-from essay_writer.state import load_state, save_state
 from essay_writer.word.review import essay_review, read_submit_word, submit_word_path
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word, word_manifest, write_docx
+from essay_writer.workspace.paths import essay_dir, module_code, work_dir
+from essay_writer.workspace.state import load_state, save_state
 
 REPO = Path(__file__).resolve().parents[1]
 QUESTION = "How do chokepoints constrain the corridor?"

@@ -8,11 +8,11 @@ from helpers import ESSAY, OTHER, open_sequence, picked, plant_gathered_source
 
 import essay_writer.citations.cite_open as cite_open
 from essay_writer.brief.assignment_gate import _question_of, assignment_gate, read_assignment
-from essay_writer.paths import essay_dir, work_dir
 from essay_writer.shells import front_office_call
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer
 from essay_writer.stages.writing_basics import STAGE_ORDER
+from essay_writer.workspace.paths import essay_dir, work_dir
 
 TITLE_QUESTION = "How should the firm manage the corridor?"
 ASK_QUESTION = "Should the council publish the recycling figure?"
@@ -164,7 +164,7 @@ def test_ac4_plan_revisit_cites_the_opened_year_only(workspace):
     folder = workspace / "uploads" / ESSAY
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "hasan-sarker.pdf").write_bytes(_pdf("Hasan and Sarker (2023) Corridor risk"))
-    from essay_writer.state import load_state, save_state
+    from essay_writer.workspace.state import load_state, save_state
 
     state = load_state(seq)
     research = state.setdefault("research", {})

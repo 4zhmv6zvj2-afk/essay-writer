@@ -16,7 +16,6 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import HANDLERS
 from essay_writer.specialists.grok_bot import basics_pass_lines
@@ -25,7 +24,6 @@ from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.writing_basics import CHECKLISTS
-from essay_writer.state import load_state, save_state
 from essay_writer.word.review import (
     CLAIM_CHECKS,
     NORTH_STAR,
@@ -37,6 +35,8 @@ from essay_writer.word.review import (
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word
 from essay_writer.word.word_log import chat_leaks, completed_draft_chat
+from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.state import load_state, save_state
 
 pytestmark = pytest.mark.contract
 

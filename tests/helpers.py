@@ -26,7 +26,7 @@ def store_confirmed_question(seq: str, question: str) -> None:
     """
     import re
 
-    from essay_writer.paths import essay_dir
+    from essay_writer.workspace.paths import essay_dir
 
     words = " ".join(question.split())
     if not words:
@@ -68,8 +68,8 @@ def confirm_download_words(seq: str, text: str) -> None:
 
 def plant_gathered_source(seq: str) -> None:
     """Store one gathered source so stage 4a confirm has a bibliography."""
-    from essay_writer.paths import module_code
-    from essay_writer.state import load_state, save_state
+    from essay_writer.workspace.paths import module_code
+    from essay_writer.workspace.state import load_state, save_state
 
     state = load_state(seq)
     research = state.get("research")
@@ -108,7 +108,7 @@ SAMPLE_REFERENCE_LINE = (
 
 def card_digest_for(seq: str, tool: str) -> str | None:
     """The previewFingerprint the last preview for this tool returned. None when none waits."""
-    from essay_writer.confirm import latest_draft
+    from essay_writer.workspace.confirm import latest_draft
 
     record = latest_draft(seq, tool)
     if not isinstance(record, dict):
@@ -155,7 +155,7 @@ def append_sample_references(document, sources=None) -> None:
 
 def ensure_word_refs(seq: str) -> None:
     """Saved pack carries reference lines so stage 10 Word is not heading-only."""
-    from essay_writer.state import load_state, save_state
+    from essay_writer.workspace.state import load_state, save_state
 
     state = load_state(seq)
     pack = state.get("saved_pack")
@@ -173,7 +173,7 @@ def ensure_word_refs(seq: str) -> None:
 
 def plant_renderable_pack(seq: str) -> None:
     """A small saved pack so stage 10 can deliver the reviewed sequence Word file."""
-    from essay_writer.state import load_state, save_state
+    from essay_writer.workspace.state import load_state, save_state
 
     plant_gathered_source(seq)
     state = load_state(seq)
@@ -213,9 +213,9 @@ def plant_reviewed_word(
     overwrite: bool = True,
 ):
     """Write output/<seq>.docx with footer and references, then store its review hash."""
-    from essay_writer.paths import work_dir
-    from essay_writer.state import load_state
     from essay_writer.word.word import word_manifest, write_docx
+    from essay_writer.workspace.paths import work_dir
+    from essay_writer.workspace.state import load_state
 
     path = work_dir(seq) / "output" / f"{seq}.docx"
     if overwrite or not path.is_file():
@@ -245,10 +245,10 @@ def plant_review_word_hash(seq: str, source_path=None) -> str:
     """Store a reviewer draft fingerprint for the existing sequence Word file."""
     from pathlib import Path
 
-    from essay_writer.confirm import save_draft
-    from essay_writer.fingerprint import file_sha256
-    from essay_writer.paths import work_dir
     from essay_writer.word.review import TOOL as REVIEW_TOOL
+    from essay_writer.workspace.confirm import save_draft
+    from essay_writer.workspace.fingerprint import file_sha256
+    from essay_writer.workspace.paths import work_dir
 
     path = (
         Path(source_path) if source_path is not None else (work_dir(seq) / "output" / f"{seq}.docx")
@@ -270,10 +270,10 @@ def plant_stage9_pass(seq: str, source_path=None) -> str:
     """Record a passing stage 9 review matching the existing sequence Word file."""
     from pathlib import Path
 
-    from essay_writer.paths import work_dir
     from essay_writer.specialists.grok_bot import standard_opening
-    from essay_writer.state import load_state, save_state
     from essay_writer.word.review import CLAIM_CHECKS, NORTH_STAR
+    from essay_writer.workspace.paths import work_dir
+    from essay_writer.workspace.state import load_state, save_state
 
     path = (
         Path(source_path) if source_path is not None else (work_dir(seq) / "output" / f"{seq}.docx")
@@ -312,9 +312,9 @@ def plant_saved_draft(seq: str, look: str) -> None:
     """Store a final stage 5 look so a stage 6 pass has a saved draft."""
     import json
 
-    from essay_writer.paths import work_dir
     from essay_writer.stages.stage_notes import render_tracking
     from essay_writer.stages.stage_state import load_pointer, note_path
+    from essay_writer.workspace.paths import work_dir
 
     pointer = load_pointer(seq)
     pointer["saved"] = list(dict.fromkeys([*(pointer.get("saved") or []), "5"]))
@@ -348,9 +348,9 @@ def plant_stage6_pass(
 def plant_stage6_pass_record(seq: str, look: str | None = None) -> None:
     """Record a valid stage 6 PASS tied to a saved stage 5 draft without creating output .docx."""
     from essay_writer.specialists.grok_bot import standard_opening
-    from essay_writer.state import load_state, save_state
     from essay_writer.word.review import CLAIM_CHECKS, NORTH_STAR
     from essay_writer.word.word import saved_first_draft_text
+    from essay_writer.workspace.state import load_state, save_state
 
     saved = saved_first_draft_text(seq)
     if not isinstance(saved, str) or not saved.strip():
@@ -407,7 +407,7 @@ def mark_stage7_edited(seq: str, *, stage6_pass: bool = True) -> None:
 
 def open_sequence(module=None) -> str:
     """Preview and save sequence 1 (or the next id) and return its sequence id."""
-    from essay_writer.projects import essay_sequence_new
+    from essay_writer.workspace.projects import essay_sequence_new
 
     module = ESSAY if module is None else module
     draft = essay_sequence_new(module, "preview")
@@ -423,7 +423,7 @@ def mac_handoff_sequence_dir(handoff_root, seq: str):
     """Per-sequence folder under a remembered Mac handoff root (Essay Bot or ESSAY_WRITER_MAC_DIR)."""
     from pathlib import Path
 
-    from essay_writer.paths import module_code
+    from essay_writer.workspace.paths import module_code
 
     return Path(handoff_root) / module_code(seq) / seq
 

@@ -62,7 +62,7 @@ def replace_bytes(path: Path, data: bytes, *, host_config: bool = False) -> None
     """
     target = Path(path)
     if not host_config:
-        from essay_writer.known_paths import refuse_repo_write
+        from essay_writer.workspace.known_paths import refuse_repo_write
 
         refuse_repo_write(target)
     if not target.parent.is_dir():
@@ -103,7 +103,7 @@ def replace_text(
     """Publish UTF-8 text. ``mkdir`` creates the parent when the store is new."""
     target = Path(path)
     if not host_config:
-        from essay_writer.known_paths import refuse_repo_write
+        from essay_writer.workspace.known_paths import refuse_repo_write
 
         refuse_repo_write(target)
     if mkdir:

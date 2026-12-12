@@ -23,11 +23,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from essay_writer.durable import replace_text
-from essay_writer.known_paths import RepoSaveRefused
 from essay_writer.prompt_loader import text
 from essay_writer.runtime_data import TIP_SHEET
 from essay_writer.student_voice import say
+from essay_writer.workspace.durable import replace_text
+from essay_writer.workspace.known_paths import RepoSaveRefused
 
 # About five minutes of silence, once. Not a line on a fixed repeating clock.
 HEARTBEAT_SECONDS = 300
@@ -174,7 +174,7 @@ def _short_status_subject(essay_id: str, record: dict[str, Any]) -> str:
     raw = record.get("format") if isinstance(record, dict) else None
     if isinstance(raw, str) and raw.strip().casefold() == "report":
         return "your report"
-    from essay_writer.paths import module_code
+    from essay_writer.workspace.paths import module_code
 
     code = module_code(essay_id) if isinstance(essay_id, str) and essay_id.strip() else ""
     return code or "your report"
@@ -742,7 +742,7 @@ def spawn_exit_status(essay_id: str, spawn_reason: str) -> list[str]:
 
 def _outside_bound_workspace() -> bool:
     """True when this thread is bound to a folder the env has since left."""
-    from essay_writer.paths import bound_workspace_root, live_workspace_root
+    from essay_writer.workspace.paths import bound_workspace_root, live_workspace_root
 
     bound = bound_workspace_root()
     if bound is None:
@@ -817,7 +817,7 @@ def finish_mid_process(
     its session there. It does not open a session, keep one open, or speak on
     the folder ESSAY_WRITER_ROOT names now.
     """
-    from essay_writer.paths import workspace_root_lock
+    from essay_writer.workspace.paths import workspace_root_lock
 
     with workspace_root_lock():
         code = 0 if exit_code is None else int(exit_code)
@@ -955,7 +955,11 @@ def follow_mid_process(
     ESSAY_WRITER_ROOT does not receive its log, its session file, or a spoken
     line.
     """
-    from essay_writer.paths import bind_workspace_root, live_workspace_root, workspace_root_lock
+    from essay_writer.workspace.paths import (
+        bind_workspace_root,
+        live_workspace_root,
+        workspace_root_lock,
+    )
 
     with workspace_root_lock():
         home = live_workspace_root()
@@ -1192,7 +1196,7 @@ def _pid_alive(pid: int) -> bool:
 
 def _index_path() -> Path | None:
     try:
-        from essay_writer.paths import workspace_root
+        from essay_writer.workspace.paths import workspace_root
 
         root = workspace_root()
     except Exception:
@@ -1204,7 +1208,7 @@ def _index_path() -> Path | None:
 
 def _session_path(essay_id: str) -> Path | None:
     try:
-        from essay_writer.paths import work_dir
+        from essay_writer.workspace.paths import work_dir
 
         folder = work_dir(essay_id)
     except Exception:
@@ -1279,7 +1283,7 @@ def _persist(essay_id: str) -> None:
 
 def _valid_session_file(path: Path) -> bool:
     try:
-        from essay_writer.paths import workspace_root
+        from essay_writer.workspace.paths import workspace_root
 
         if path.name != _SESSION_NAME or path.is_symlink() or not path.is_file():
             return False

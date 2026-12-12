@@ -14,11 +14,11 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.copy import essay_shelf_get, essay_shelf_put
-from essay_writer.files import essay_originals
 from essay_writer.research.research import essay_research_summary
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word
+from essay_writer.workspace.copy import essay_shelf_get, essay_shelf_put
+from essay_writer.workspace.files import essay_originals
 
 
 def test_research_validate_word_and_local_shelf(workspace):

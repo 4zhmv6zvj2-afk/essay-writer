@@ -13,8 +13,6 @@ from typing import Any
 
 import pytest
 
-from essay_writer import known_paths
-from essay_writer import paths as essay_paths
 from essay_writer.install import mac_keys_dialog
 from essay_writer.install.mac_keys_dialog import (
     DIALOG_TIMEOUT_SECONDS,
@@ -23,6 +21,8 @@ from essay_writer.install.mac_keys_dialog import (
     set_keys_via_mac_dialog,
 )
 from essay_writer.server import main as server_main
+from essay_writer.workspace import known_paths
+from essay_writer.workspace import paths as essay_paths
 
 JARGON_RE = re.compile(
     r"\b(?:packs?|doors?|shelf|seats?|spine|canon|mint(?:ed)?|house|EQR|invent-forbid)\b",

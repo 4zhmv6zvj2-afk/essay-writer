@@ -26,13 +26,13 @@ from helpers import (
 )
 
 from essay_writer.diagnostics.debug_log import debug_log_path, log_word_step, ml_events_path
-from essay_writer.paths import essay_dir, work_dir
-from essay_writer.projects import essay_sequence_new
 from essay_writer.research.research import essay_research_summary
 from essay_writer.stages.late_chain import write_stage10
 from essay_writer.word.validate import essay_pack_validate, inspect_pack
 from essay_writer.word.word import word_manifest, write_docx
 from essay_writer.word.word_log import log_word_docx_written, log_word_manifest
+from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.projects import essay_sequence_new
 
 MODULE = ESSAY
 SEQ3 = f"{MODULE}-3"
@@ -140,7 +140,7 @@ def _write_good_word(seq: str, body: dict) -> Path:
 
 
 def _null_saved_pack(seq: str) -> None:
-    from essay_writer.state import load_state, save_state
+    from essay_writer.workspace.state import load_state, save_state
 
     state = load_state(seq)
     state["saved_pack"] = None

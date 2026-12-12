@@ -22,11 +22,11 @@ from test_fo_chat_locks import (
 
 from essay_writer.chat_rules import inherited_lock_pending, inherited_locks
 from essay_writer.diagnostics.health import essay_health
-from essay_writer.paths import essay_dir, work_dir
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import STAGE_COMMIT
-from essay_writer.state import load_state, save_state
 from essay_writer.word.revise import essay_revise
+from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.state import load_state, save_state
 
 DAMAGED_COMMIT = "last confirm record was damaged"
 STATE_DAMAGED = "state file is damaged"

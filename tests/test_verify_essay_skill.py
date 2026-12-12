@@ -689,7 +689,7 @@ def test_saved_sources_keep_the_product_id(tmp_path: Path):
     previous = os.environ.get("ESSAY_WRITER_ROOT")
     os.environ["ESSAY_WRITER_ROOT"] = str(student)
     try:
-        from essay_writer.paths import work_dir
+        from essay_writer.workspace.paths import work_dir
 
         root = work_dir("MOD1004AA-1")
         root.mkdir(parents=True, exist_ok=True)

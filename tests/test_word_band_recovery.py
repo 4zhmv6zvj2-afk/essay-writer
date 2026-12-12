@@ -3,10 +3,10 @@
 from helpers import open_sequence, plant_gathered_source, write_upload
 
 import essay_writer.specialists.writer as writer
-from essay_writer.paths import essay_dir
 from essay_writer.specialists.writer import document_word_band
 from essay_writer.word.gates import essay_gates
 from essay_writer.word.word import essay_pack_render_word, word_manifest
+from essay_writer.workspace.paths import essay_dir
 
 MODULE = "MOD1011AA"
 USED = (

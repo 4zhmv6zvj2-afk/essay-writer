@@ -56,7 +56,7 @@ class _Frame:
 
 
 def incident_path() -> Path:
-    from essay_writer.paths import workspace_root
+    from essay_writer.workspace.paths import workspace_root
 
     return workspace_root() / FILENAME
 
@@ -312,7 +312,7 @@ def _health() -> dict[str, Any]:
 
 
 def _file_hashes() -> list[dict[str, str]]:
-    from essay_writer.paths import ESSAY_ID, SETUP_DIRNAME, workspace_root
+    from essay_writer.workspace.paths import ESSAY_ID, SETUP_DIRNAME, workspace_root
 
     root = workspace_root() / SETUP_DIRNAME
     found: list[tuple[float, dict[str, str]]] = []
@@ -449,7 +449,7 @@ _MAX_SEQUENCE_LEN = 64
 
 
 def _sequence(arguments: dict[str, Any]) -> str:
-    from essay_writer.paths import ESSAY_ID, SEQUENCE_ID
+    from essay_writer.workspace.paths import ESSAY_ID, SEQUENCE_ID
 
     for key in ("version_id", "essay_id"):
         value = arguments.get(key)
@@ -464,7 +464,7 @@ def _sequence(arguments: dict[str, Any]) -> str:
 
 
 def _kept_sequence(value: str) -> str:
-    from essay_writer.paths import ESSAY_ID, SEQUENCE_ID
+    from essay_writer.workspace.paths import ESSAY_ID, SEQUENCE_ID
 
     if not isinstance(value, str):
         return ""

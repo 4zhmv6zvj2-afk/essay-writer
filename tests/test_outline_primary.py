@@ -21,12 +21,12 @@ from essay_writer.brief.outline_primary import (
     outline_speech,
     read_outline,
 )
-from essay_writer.paths import module_code, work_dir
 from essay_writer.shells import front_office_call
 from essay_writer.stages.stage_notes import note_look
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.writing_basics import STAGE_ORDER
-from essay_writer.state import load_state, save_state
+from essay_writer.workspace.paths import module_code, work_dir
+from essay_writer.workspace.state import load_state, save_state
 
 STUDENT = "Privacy risk reduces willingness to disclose personal data."
 TOPIC_ONLY = "Surveys of privacy and personal data on government websites discuss trust."
@@ -81,7 +81,7 @@ def _plant(seq: str) -> None:
 
 
 def _plant_brief(seq: str) -> None:
-    from essay_writer.paths import essay_dir
+    from essay_writer.workspace.paths import essay_dir
 
     path = essay_dir(seq) / "brief.md"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -97,7 +97,7 @@ def _plant_outline(seq: str, text: str = OUTLINE) -> None:
 def _write_paper(seq: str, source: dict) -> None:
     from pathlib import Path
 
-    from essay_writer.paths import workspace_root
+    from essay_writer.workspace.paths import workspace_root
 
     path = workspace_root() / Path(source["locator"])
     path.parent.mkdir(parents=True, exist_ok=True)

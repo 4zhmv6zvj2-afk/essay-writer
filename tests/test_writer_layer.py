@@ -13,7 +13,6 @@ from helpers import (
 )
 
 from essay_writer.brief.brief_checks import word_rules_for
-from essay_writer.paths import essay_dir
 from essay_writer.research.research import essay_research_summary
 from essay_writer.specialists.writer import (
     HIGHEST_BAND,
@@ -22,6 +21,7 @@ from essay_writer.specialists.writer import (
 )
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word
+from essay_writer.workspace.paths import essay_dir
 
 
 def _write(workspace, body=None, essay_id=ESSAY):

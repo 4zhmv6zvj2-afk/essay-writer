@@ -15,9 +15,9 @@ import re
 from pathlib import Path
 from typing import Any
 
-from essay_writer.confirm import PERSON_BLOCK, refuse, writer_clears_left
 from essay_writer.research.sources import TOKEN_MIN, author_year_present, canonical_doi, surname
-from essay_writer.state import load_state
+from essay_writer.workspace.confirm import PERSON_BLOCK, refuse, writer_clears_left
+from essay_writer.workspace.state import load_state
 
 HANDBOOK_NAME = "docs/referencing-harvard.md"
 

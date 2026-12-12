@@ -36,7 +36,7 @@ def _bot_and_mac(tmp_path, monkeypatch):
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.install.host_env.on_mac", lambda: False)
     monkeypatch.setattr("essay_writer.install.first_run_mac._process_home", lambda: linux)
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     monkeypatch.setenv("ESSAY_WRITER_MAC_HOME", str(mac))
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     return linux, mac, cloud
@@ -140,7 +140,7 @@ def test_the_upgrade_marker_is_written_inside_a_checkout(tmp_path, monkeypatch):
     root = tmp_path / "checkout"
     (root / "src" / "essay_writer").mkdir(parents=True)
     (root / "pyproject.toml").write_text('[project]\nname = "essay-writer"\n', encoding="utf-8")
-    monkeypatch.setattr("essay_writer.known_paths.repo_root", lambda: root)
+    monkeypatch.setattr("essay_writer.workspace.known_paths.repo_root", lambda: root)
     body = attach_friend_upgrade_fo_card({"ok": True}, root=root)
     assert body["fo_card"] == UPGRADE_REREAD_SPEECH
     marker = root / UPGRADE_REREAD_MARKER
@@ -223,7 +223,7 @@ def test_cli_remember_mac_still_four_way(tmp_path, monkeypatch, capsys):
 
 def test_documents_root_reads_the_mac_documents_but_keeps_test_isolation(tmp_path, monkeypatch):
     """user_place resolves Documents without keying on the test runner."""
-    from essay_writer.user_place import documents_root
+    from essay_writer.workspace.user_place import documents_root
 
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))

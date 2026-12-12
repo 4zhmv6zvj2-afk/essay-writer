@@ -7,19 +7,19 @@ from pathlib import Path
 from helpers import ESSAY, open_sequence, picked
 
 from essay_writer.diagnostics.health import essay_health
-from essay_writer.files import essay_originals
 from essay_writer.install.first_run import (
     attach_build_mcp,
     mcp_launch_command,
 )
 from essay_writer.install.setup import essay_setup
-from essay_writer.intake import essay_intake
-from essay_writer.paths import student_chat_path
 from essay_writer.stages.stage_llm import brief_genre
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer
-from essay_writer.state import load_state, save_state
 from essay_writer.word.gates import essay_gates
+from essay_writer.workspace.files import essay_originals
+from essay_writer.workspace.intake import essay_intake
+from essay_writer.workspace.paths import student_chat_path
+from essay_writer.workspace.state import load_state, save_state
 
 MODULE = "RPT6001AA"
 BRIEF = (
@@ -93,7 +93,7 @@ def test_setup_confirm_names_distinct_folders_and_health_uses_the_app(tmp_path, 
     monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
     cloud = tmp_path / "cloud"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     essay_setup(step="preview", acknowledge_skipped_searches=True)
     confirmed = essay_setup(step="save", acknowledge_skipped_searches=True)
     assert confirmed["ok"] is True
@@ -391,7 +391,7 @@ def workflow_text() -> str:
 
 def test_skip_needs_a_warning_confirm_and_the_plan_sets_the_paid_flag(tmp_path, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
     app = tmp_path / "app"
     kb1 = tmp_path / "KB1"
     bare = essay_setup(app_path=str(app), kb1_path=str(kb1), step="preview")

@@ -235,7 +235,7 @@ def run_probe(python: Path, *, version: str, fixtures: Path, work: Path) -> None
 
 
 def plant_fixture(seq: str, fixtures: Path) -> None:
-    from essay_writer.paths import work_dir
+    from essay_writer.workspace.paths import work_dir
 
     dest = work_dir(seq)
     dest.mkdir(parents=True, exist_ok=True)
@@ -261,7 +261,7 @@ def plant_fixture(seq: str, fixtures: Path) -> None:
 
 
 def open_sequence() -> str:
-    from essay_writer.projects import essay_sequence_new
+    from essay_writer.workspace.projects import essay_sequence_new
 
     draft = essay_sequence_new("MOD1004AA", "preview")
     if draft.get("ok") is not True:
@@ -303,8 +303,8 @@ def advance(seq: str, stage: str, look: str) -> dict:
 def check_word(seq: str, expected_paragraph: str) -> Path:
     from docx import Document
 
-    from essay_writer.paths import work_dir
     from essay_writer.word.word import write_first_draft_word
+    from essay_writer.workspace.paths import work_dir
 
     written = write_first_draft_word(seq)
     if written.get("wrote") is not True:
@@ -324,7 +324,7 @@ def check_word(seq: str, expected_paragraph: str) -> Path:
 
 
 def check_crash(workspace: Path) -> None:
-    from essay_writer.durable import replace_bytes
+    from essay_writer.workspace.durable import replace_bytes
 
     path = workspace / "crash-state.json"
     path.write_bytes(OLD_STATE)
@@ -342,7 +342,7 @@ def check_crash(workspace: Path) -> None:
         "    time.sleep(30)\n"
         "    real(src, dst)\n"
         "os.replace = pause\n"
-        "from essay_writer.durable import replace_bytes\n"
+        "from essay_writer.workspace.durable import replace_bytes\n"
         "replace_bytes(path, b'{\\\"kept\\\": 2}\\n')\n"
     )
     env = os.environ.copy()
@@ -461,7 +461,7 @@ def _review_stage6_pass(seq: str) -> None:
 def check_upgrade(fixtures: Path) -> None:
     from essay_writer.stages.stage_notes import note_look
     from essay_writer.stages.stage_state import load_pointer
-    from essay_writer.state import load_state
+    from essay_writer.workspace.state import load_state
 
     seq = open_sequence()
     plant_fixture(seq, fixtures)
@@ -485,10 +485,10 @@ def check_upgrade(fixtures: Path) -> None:
 def probe_main(version: str, fixtures: Path, workspace: Path) -> int:
     # Probe imports are deferred so the outer stdlib path never needs them.
     from essay_writer.diagnostics.build_status import reset_status
-    from essay_writer.paths import workspace_root_lock
     from essay_writer.stages.stage_notes import note_look
     from essay_writer.stages.stage_state import load_pointer
-    from essay_writer.state import load_state
+    from essay_writer.workspace.paths import workspace_root_lock
+    from essay_writer.workspace.state import load_state
 
     if not fixtures.is_dir():
         fail(f"fixtures missing: {fixtures}", code=2)

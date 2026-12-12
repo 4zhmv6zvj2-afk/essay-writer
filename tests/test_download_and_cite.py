@@ -6,7 +6,6 @@ contract. This file locks the rest of that
 
 from helpers import ESSAY, open_sequence, picked, plant_gathered_source
 
-from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, front_office_call
@@ -15,6 +14,7 @@ from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer
 from essay_writer.stages.writing_basics import STAGE_ORDER, basics_lines
+from essay_writer.workspace.paths import essay_dir, work_dir
 
 BASICS_FIRST_LINES = prompt_text("chat/chat.md", "basics_first_lines")
 

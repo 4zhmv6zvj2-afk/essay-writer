@@ -79,7 +79,7 @@ def test_stage_lock_guard_when_fcntl_is_absent(workspace, monkeypatch):
 
 def test_state_lock_is_exclusive_across_processes(workspace):
     pytest.importorskip("fcntl")
-    from essay_writer.state import state_lock
+    from essay_writer.workspace.state import state_lock
 
     lock_path = workspace / "Essay-writer" / "MOD1004AA" / "state.json.lock"
     child = """
@@ -115,7 +115,7 @@ class _RecordingFcntl:
 
 def test_save_state_takes_the_lock_and_writes_one_atomic_record(workspace, monkeypatch):
     from essay_writer.stages import stage_state
-    from essay_writer.state import load_state, save_state, state_lock
+    from essay_writer.workspace.state import load_state, save_state, state_lock
 
     recorder = _RecordingFcntl()
     monkeypatch.setattr(stage_state, "fcntl", recorder)
@@ -140,7 +140,7 @@ def test_save_state_takes_the_lock_and_writes_one_atomic_record(workspace, monke
 
 def _local_home(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "no-cloud")
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "no-cloud")
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
 
 
@@ -164,7 +164,7 @@ def test_legacy_setup_is_adopted_for_a_named_product_folder(tmp_path, monkeypatc
     app = tmp_path / "Documents" / "Essay-writer" / "app"
     _legacy_record(app, api_key="old-key")
 
-    from essay_writer.paths import load_saved_setup, resolve_setup_record, workspace_root
+    from essay_writer.workspace.paths import load_saved_setup, resolve_setup_record, workspace_root
 
     home_record = tmp_path / ".essay-writer" / "setup.json"
     assert resolve_setup_record() == home_record
@@ -184,7 +184,7 @@ def test_legacy_setup_is_adopted_beside_a_product_checkout(tmp_path, monkeypatch
     (checkout / "pyproject.toml").write_text('[project]\nname = "essay-writer"\n', encoding="utf-8")
     (checkout / "src" / "essay_writer").mkdir(parents=True)
 
-    from essay_writer.paths import load_saved_setup
+    from essay_writer.workspace.paths import load_saved_setup
 
     loaded = load_saved_setup()
     assert loaded is not None
@@ -196,7 +196,7 @@ def test_legacy_setup_for_an_unrelated_home_folder_is_refused(tmp_path, monkeypa
     app = tmp_path / "Documents" / "local-writer" / "app"
     _legacy_record(app, api_key="attacker-key")
 
-    from essay_writer.paths import load_saved_setup, resolve_setup_record
+    from essay_writer.workspace.paths import load_saved_setup, resolve_setup_record
 
     assert resolve_setup_record() is None
     assert not (tmp_path / ".essay-writer" / "setup.json").exists()

@@ -57,7 +57,7 @@ def _arm(monkeypatch, script: Path, stored_shell: str) -> None:
 
 
 def _rows(essay_id: str) -> list[dict]:
-    from essay_writer.paths import work_dir
+    from essay_writer.workspace.paths import work_dir
 
     path = work_dir(essay_id) / "ml-events.jsonl"
     assert path.is_file(), path

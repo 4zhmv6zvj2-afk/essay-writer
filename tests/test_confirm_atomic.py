@@ -14,10 +14,7 @@ import json
 
 from helpers import open_sequence, plant_renderable_pack
 
-from essay_writer.confirm import save_draft
 from essay_writer.install.setup import SHELL_GROK_BUILD
-from essay_writer.paths import essay_dir, work_dir
-from essay_writer.projects import essay_sequence_new
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, mount_handler
 from essay_writer.specialists.grok_bot import basics_pass_lines
@@ -25,6 +22,9 @@ from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import TOOL, load_pointer
 from essay_writer.stages.writing_basics import STAGE_ORDER
+from essay_writer.workspace.confirm import save_draft
+from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.projects import essay_sequence_new
 
 DIARY = """
 Assignment title: Individual reflective diary

@@ -22,10 +22,7 @@ from essay_writer.diagnostics.build_status import (
     reset_status,
     signal_phase,
 )
-from essay_writer.paths import essay_dir
-from essay_writer.projects import essay_sequence_new
 from essay_writer.specialists.grok_bot import basics_pass_lines, standard_opening
-from essay_writer.state import load_state, save_state
 from essay_writer.word.review import (
     CLAIM_CHECKS,
     NORTH_STAR,
@@ -34,6 +31,9 @@ from essay_writer.word.review import (
     findings_note_clears,
 )
 from essay_writer.word.word import essay_pack_render_word
+from essay_writer.workspace.paths import essay_dir
+from essay_writer.workspace.projects import essay_sequence_new
+from essay_writer.workspace.state import load_state, save_state
 
 DIARY = "LIG9001HK"
 ESSAY = "LIG9002HK"
