@@ -16,10 +16,11 @@ from typing import Any
 from essay_writer.brief import assignment_gate as essay_assignment_gate
 from essay_writer.brief import brief_checks as essay_brief_checks
 from essay_writer.brief import brief_io as essay_brief_io
-from essay_writer.brief.cover_spec import _real_title, _stated_cover_values
-from essay_writer.brief.diary import (
+from essay_writer.brief.cover_spec import (
     assignment_on_cover,
     cover_residue_line,
+    real_title,
+    stated_cover_values,
 )
 from essay_writer.citations import textutil as essay_textutil
 from essay_writer.prompt_loader import text as prompt_text
@@ -207,7 +208,7 @@ def _unwrap_draft(essay_id: str, lines: list[str], cover: list[str]) -> list[dic
     """Drop stacked covers and recover the essay sections inside a Draft wrap."""
 
     compared = list(cover)
-    compared.extend(_stated_cover_values(essay_brief_io.module_brief_text(essay_id)))
+    compared.extend(stated_cover_values(essay_brief_io.module_brief_text(essay_id)))
     kept = [line for line in lines if not cover_residue_line(line, compared)]
     record = essay_assignment_gate.read_assignment(essay_id)
     names: list[str] = []
@@ -256,11 +257,11 @@ def _hydrate_pack_from_docx_cover(
             continue
         if _COUNTED_COVER.match(text):
             continue
-        if text.endswith(":") and not _real_title(text.rstrip(":")):
+        if text.endswith(":") and not real_title(text.rstrip(":")):
             continue
-        if _real_title(text) and not cover_residue_line(text):
+        if real_title(text) and not cover_residue_line(text):
             assignment_lines.append(text)
-    if assignment_lines and not _real_title(out.get("assessment")):
+    if assignment_lines and not real_title(out.get("assessment")):
         chosen = None
         if isinstance(brief_assignment, str) and brief_assignment.strip():
             wanted = brief_assignment.strip()
@@ -276,7 +277,7 @@ def _hydrate_pack_from_docx_cover(
         if chosen is None:
             chosen = assignment_lines[0].strip()
         out["assessment"] = chosen
-        if not _real_title(out.get("title")):
+        if not real_title(out.get("title")):
             out["title"] = chosen
     return out
 
@@ -724,7 +725,7 @@ def _reuse_stage10(
     project = module_code(source.stem)
     sequence_final = source.parent / f"{project}-10" / f"{project}-final.docx"
     if sequence_final.is_file():
-        from essay_writer.brief.assignment_handoff import attach_word_chat
+        from essay_writer.word.essay_draft import attach_word_chat
 
         attach_word_chat(body, sequence_final)
     return body
@@ -1376,7 +1377,7 @@ def _deliver_stage10(
             or (source.parent / f"{project}-10" / f"{project}-final.docx")
         )
     )
-    from essay_writer.brief.assignment_handoff import attach_word_chat
+    from essay_writer.word.essay_draft import attach_word_chat
 
     attach_word_chat(body, sequence_final)
     body["sequence_written"] = True
@@ -1706,7 +1707,7 @@ def finish_stage_reply(
             if isinstance(final_delivery, dict):
                 body["delivery"] = dict(final_delivery)
         elif isinstance(final, dict):
-            from essay_writer.brief.assignment_handoff import chat_word_metadata
+            from essay_writer.word.essay_draft import chat_word_metadata
 
             final = dict(final)
             final.pop("sequence_written", None)

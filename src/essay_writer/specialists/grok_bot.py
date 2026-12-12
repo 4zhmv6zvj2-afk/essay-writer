@@ -451,9 +451,7 @@ def _three_opening_lines(essay_id: str, record: dict[str, Any]) -> tuple[str, st
     # The assignment label picks the sentence. A later type uses the same label.
     kind = record.get("findings_opening")
     if kind == FINDINGS_HOW_TO_SCORE_HIGH and record.get("mark_scheme") and band:
-        from essay_writer.brief.diary import top_column_quote
-
-        quoted = top_column_quote(scheme, band)
+        quoted = essay_assignment_gate.top_column_quote(scheme, band)
         scores = f"How to score high: {quoted}."
     elif kind == FINDINGS_NONE or not record.get("mark_scheme"):
         if essay_assignment_gate.percentage_weights_only(essay_id):

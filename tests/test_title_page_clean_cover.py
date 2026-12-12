@@ -13,7 +13,8 @@ from docx import Document
 from helpers import mac_handoff_sequence_dir, plant_reviewed_word, with_word_references
 
 from essay_writer.brief.brief_contract import pack_with_registration, remember_registration
-from essay_writer.brief.diary import diary_cover_lines, named_entries, title_page_spec
+from essay_writer.brief.cover_spec import title_page_cover_lines, title_page_spec
+from essay_writer.brief.diary import named_entries
 from essay_writer.specialists.grok_bot import front_office_call
 from essay_writer.stages.late_chain import write_stage10
 from essay_writer.word.word import write_docx
@@ -168,7 +169,7 @@ def test_ac3_asked_label_stays_empty_and_name_stays_off(workspace):
     _write(BRIEF)
     seq = _kick()
     pack = _pack(seq)
-    lines = diary_cover_lines(seq, pack, _report(pack))
+    lines = title_page_cover_lines(seq, pack, _report(pack))
     assert lines.count("Student address:") == 1
     assert all(line == "Student address:" for line in lines if "address" in line.casefold())
     assert "Registration number:" in lines
@@ -189,7 +190,7 @@ def test_ac4_registration_module_assignment_and_word_count(workspace):
     seq = _kick()
     assert remember_registration(seq, NUMBER) == NUMBER
     pack = pack_with_registration(seq, _pack(seq))
-    lines = diary_cover_lines(seq, pack, _report(pack))
+    lines = title_page_cover_lines(seq, pack, _report(pack))
     assert lines[:6] == [
         MODULE_TITLE,
         MODULE,

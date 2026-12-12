@@ -20,7 +20,7 @@ from essay_writer.brief.assignment_gate import (
     mark_scheme_text,
 )
 from essay_writer.brief.brief_io import module_brief_text
-from essay_writer.brief.diary import layout_for
+from essay_writer.brief.cover_spec import layout_for
 from essay_writer.citations.textutil import count_words
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.workspace.confirm import refuse

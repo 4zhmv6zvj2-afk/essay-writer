@@ -25,12 +25,6 @@ from collections.abc import Callable
 from typing import Any
 
 from essay_writer.brief.brief_io import module_brief_text
-from essay_writer.brief.cover_spec import (
-    extract_marking_table,
-    genre_from_brief_text,
-    marking_table_bounds,
-    marking_table_span,
-)
 from essay_writer.citations.textutil import (
     citations_excluded_from_text,
     content_words,
@@ -54,6 +48,32 @@ _SCHEME_NAMES = (
 )
 _SCHEME_HEAD = re.compile(r"(?im)^#{0,3}\s*(mark scheme|marking guidelines?|rubric)\s*:?\s*(.*)$")
 _WEIGHTS_HEAD = re.compile(r"(?im)^#{0,3}\s*(section\s+weights?)\s*:?\s*(.*)$")
+_TABLE_HEADING = re.compile(
+    r"(?i)^#{0,3}\s*(?:marking criteria(?:\s*/\s*feedback form)?|"
+    r"assessment criteria|grade descriptors|marking table|feedback form)\b"
+)
+_KNOWN_SCHEME = re.compile(r"(?i)^#{0,3}\s*(?:mark scheme|marking guidelines?|rubric)\b")
+_FORM_FIELD = re.compile(
+    r"(?i)^(?:#{0,3}\s*)?(?:participant number|comments|strengths|"
+    r"areas for improvement|marker(?:'s|s)? comments)\b"
+)
+_HAS_BAND = re.compile(
+    r"(?i)(?:\d{1,3}\s*\+|\d{1,3}\s*[-–]\s*\d{1,3}|"
+    r"\b(?:high distinction|distinction|merit|credit)\b)"
+)
+_RUBRIC_LEAD = re.compile(
+    r"(?i)^(?:\|\s*)?(?:item\s*/\s*criteria|item\s*/\s*criterion|criteria|criterion|"
+    r"marking\s+criteria|assessment\s+criteria|component|dimension|aspect)\b"
+)
+_BAND_RANGE_TOKEN = re.compile(r"(?<!\d)(?:\d{1,3}\s*\+|\d{1,3}\s*[-–]\s*\d{1,3})(?!\d)")
+_NAMED_BAND_TOKEN = re.compile(
+    r"(?i)\b(?:1st|first(?:\s+class)?|2:1|2:2|3rd|high\s+distinction|distinction|merit|credit|pass|fail)\b"
+)
+_TABULAR_SEP = re.compile(r"\||\t| {2,}")
+_RUBRIC_STOP_LABEL = re.compile(
+    r"(?i)^#{0,3}\s*(?:assignment\s+question|essay\s+question|report\s+question|"
+    r"question|assignment\s+task|task|assignment\s+ask|ask)\s*:?\s*$"
+)
 _REPORT_MOD = (
     r"(?:(?:individual[ \t]+)?(?:academic|research|technical|business|analytical|"
     r"critical|consultancy|consulting|policy|management|project|diagnostic|"
@@ -761,9 +781,149 @@ def _line_is_ambiguous_format(line: str) -> bool:
     return False
 
 
+def _rubric_band_count(text: str) -> int:
+    """Count grade-band columns on a candidate rubric header line."""
+    ranges = _BAND_RANGE_TOKEN.findall(text)
+    if len(ranges) >= 2:
+        return len(ranges)
+    if _TABULAR_SEP.search(text):
+        return max(len(ranges), len(_NAMED_BAND_TOKEN.findall(text)))
+    return 0
+
+
+def _is_rubric_header(lines: list[str], index: int) -> bool:
+    """True when a rubric table opens with a criterion lead and multiple grade-band columns."""
+    raw = unmarked_labels(lines[index]).strip()
+    if not raw or not _RUBRIC_LEAD.match(raw):
+        return False
+    if _rubric_band_count(raw) >= 2:
+        return True
+    if index + 1 < len(lines):
+        nxt = unmarked_labels(lines[index + 1]).strip()
+        if nxt and len(_BAND_RANGE_TOKEN.findall(f"{raw} {nxt}")) >= 2:
+            return True
+    return False
+
+
+def _heading_reaches_band(lines: list[str], start: int) -> bool:
+    """True when a table heading reaches a grade band in its first block."""
+    if _HAS_BAND.search(lines[start]):
+        return True
+    seen_content = False
+    for line in lines[start + 1 :]:
+        stripped = line.strip()
+        if not stripped:
+            if seen_content:
+                return False
+            continue
+        if _FORM_FIELD.match(stripped) or _RUBRIC_STOP_LABEL.match(stripped):
+            return False
+        if stripped.startswith("#") and not _TABLE_HEADING.match(stripped):
+            return False
+        seen_content = True
+        if _HAS_BAND.search(stripped):
+            return True
+    return False
+
+
+def marking_table_bounds(brief: str) -> tuple[int, int] | None:
+    """Line-index bounds (start, end) of the brief's marking table, or None."""
+    if not isinstance(brief, str) or not brief.strip():
+        return None
+    lines = brief.splitlines()
+    start: int | None = None
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if _KNOWN_SCHEME.match(stripped):
+            continue
+        if _TABLE_HEADING.match(stripped) and _heading_reaches_band(lines, index):
+            start = index
+            break
+        if _is_rubric_header(lines, index):
+            start = index
+            break
+    if start is None:
+        return None
+    end = start
+    for index in range(start, len(lines)):
+        stripped = lines[index].strip()
+        if index > start and _FORM_FIELD.match(stripped):
+            break
+        if index > start and stripped.startswith("#") and not _TABLE_HEADING.match(stripped):
+            break
+        if index > start and _RUBRIC_STOP_LABEL.match(stripped):
+            break
+        end = index + 1
+    while end > start and not lines[end - 1].strip():
+        end -= 1
+    text = "\n".join(lines[start:end]).strip()
+    if not text or not _HAS_BAND.search(text):
+        return None
+    return start, end
+
+
+def marking_table_span(brief: str) -> str:
+    """The mark table printed in the brief, without the marker's form fields."""
+    bounds = marking_table_bounds(brief)
+    if bounds is None:
+        return ""
+    start, end = bounds
+    lines = brief.splitlines()[start:end]
+    return "\n".join(lines).strip() + "\n"
+
+
+def extract_marking_table(essay_id: str) -> str:
+    """Copy a brief-only mark table to marking-table.md. Return that copy."""
+    from essay_writer.workspace.durable import replace_text
+
+    span = marking_table_span(module_brief_text(essay_id))
+    if not span:
+        return ""
+    folder = essay_dir(module_code(essay_id))
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "marking-table.md"
+    if not path.is_file():
+        replace_text(path, span)
+    return path.read_text(encoding="utf-8")
+
+
+def top_column_quote(scheme: str, label: str) -> str:
+    """The printed top-column label, plus the cells under it when a table has them."""
+    if not label:
+        return ""
+    rows = [line for line in scheme.splitlines() if line.strip().startswith("|")]
+    if len(rows) < 2:
+        return label
+    header = [cell.strip() for cell in rows[0].strip().strip("|").split("|")]
+    index = None
+    for place, cell in enumerate(header):
+        if (
+            label.casefold() in re.sub(r"\s+", "", cell).casefold()
+            or label.casefold() in cell.casefold()
+        ):
+            index = place
+            break
+    if index is None:
+        return label
+    cells: list[str] = []
+    for row in rows[1:]:
+        cols = [cell.strip() for cell in row.strip().strip("|").split("|")]
+        if index >= len(cols):
+            continue
+        cell = cols[index]
+        if not cell or set(cell) <= set("-: "):
+            continue
+        cells.append(cell)
+    printed = header[index]
+    if not cells:
+        return printed
+    return f"{printed}. " + "; ".join(cells)
+
+
 def _format_of(text: str) -> str | None:
     if not text:
         return None
+    from essay_writer.brief.brief_contract import genre_from_brief_text
 
     plain = unmarked_labels(text)
     genre = genre_from_brief_text(text)
@@ -1536,15 +1696,22 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
     saved_answer = _accepted_brief_meta(essay_id, brief) if prescribed is None else None
     if prescribed is None and saved_answer is not None:
         prescribed = _allowed_format(saved_answer.get("format"))
+    from essay_writer.brief.brief_contract import (
+        contract_for,
+        contract_question,
+        finalize_contract_title_page,
+        writing_type_of,
+    )
+
     if (
         brief_format == "reflective diary"
         or scheme_format == "reflective diary"
         or prescribed == "reflective diary"
     ):
-        from essay_writer.brief.cover_spec import diary_ask
-
         question = (
-            diary_ask(brief_body) or _question_of(brief_body) or _question_of(scheme, cues=False)
+            contract_question("diary", brief_body)
+            or _question_of(brief_body)
+            or _question_of(scheme, cues=False)
         )
     else:
         question = _question_of(brief_body) or _question_of(scheme, cues=False)
@@ -1560,7 +1727,6 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
         mode = "both" if has_brief else "mark_scheme"
     else:
         mode = "brief"
-    from essay_writer.brief.brief_contract import contract_for, writing_type_of
 
     contract = contract_for(
         writing_type_of(prescribed),
@@ -1606,33 +1772,15 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
     }
     if not mapped:
         record["reason"] = str(contract.get("reason") or "")
-    title_page = record.get("title_page")
-    if isinstance(title_page, dict):
-        from essay_writer.brief.cover_spec import (
-            module_id_from_brief,
-            scrub_title_page_labels,
-            title_page_spec,
+    if isinstance(record.get("title_page"), dict):
+        finalize_contract_title_page(
+            record,
+            essay_id=essay_id,
+            writing_type=writing_type_of(prescribed),
+            brief_body=brief_body,
+            brief=brief,
+            table_span=marking_table_span(brief) if brief_body else "",
         )
-
-        if writing_type_of(prescribed) in {None, "essay", "report", "diary"} and brief_body:
-            table_span = marking_table_span(brief)
-            if table_span:
-                title_page = title_page_spec(f"{brief_body}\n{table_span}")
-        cleaned_tp = scrub_title_page_labels(title_page, brief_body or brief)
-        record["title_page"] = cleaned_tp
-        tp_fields = set(cleaned_tp.get("fields") or ())
-        tp_labels = {str(lbl).casefold() for lbl in (cleaned_tp.get("labels") or ())}
-        if "module_code" in tp_fields:
-            found_code = module_id_from_brief(brief_body or brief) or module_code(essay_id)
-            if found_code:
-                record["module_code"] = found_code
-        if cleaned_tp.get("programme") is True or "programme" in tp_labels:
-            prog_match = re.search(
-                r"(?im)^\s*(?:(?:degree|course)\s+)?program(?:me)?\s*:\s*(.+?)\s*$",
-                brief_body or brief,
-            )
-            if prog_match and prog_match.group(1).strip():
-                record["programme"] = prog_match.group(1).strip()
     style_notice = referencing_style_notice("\n".join(part for part in (brief, scheme) if part))
     if style_notice:
         record["referencing_style_notice"] = style_notice
@@ -1755,9 +1903,9 @@ def confirmed_question(essay_id: str) -> str:
     if not question:
         record = read_assignment(essay_id)
         if record.get("format") == "reflective diary":
-            from essay_writer.brief.cover_spec import diary_ask
+            from essay_writer.brief.brief_contract import contract_question
 
-            question = diary_ask(brief_body)
+            question = contract_question("diary", brief_body)
     if not question:
         saved = _accepted_brief_meta(essay_id, brief)
         if isinstance(saved, dict):

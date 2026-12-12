@@ -19,7 +19,7 @@ from helpers import (
 )
 
 from essay_writer.brief.brief_contract import remember_registration
-from essay_writer.brief.diary import title_page_spec
+from essay_writer.brief.cover_spec import title_page_spec
 from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import HANDLERS, INSTRUCTIONS

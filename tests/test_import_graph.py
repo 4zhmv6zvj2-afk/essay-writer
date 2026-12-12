@@ -60,7 +60,6 @@ CYCLE_BREAKERS: frozenset[tuple[str, str]] = frozenset(
 MUTUAL_PAIRS: frozenset[tuple[str, str]] = frozenset(
     {
         ("brief.assignment_gate", "brief.brief_contract"),
-        ("brief.assignment_handoff", "word.essay_draft"),
         ("brief.brief_contract", "word.validate"),
         ("chat_rules", "workspace.projects"),
         ("citations.not_in_sources", "word.validate"),
@@ -495,3 +494,41 @@ def test_the_minting_contextvar_name_stays_absent() -> None:
     track = PACKAGE / "stages" / "stage_run.py"
     source += track.read_text(encoding="utf-8")
     assert "_MINTING" not in source
+
+
+_PRIVATE_COVER_HELPERS = frozenset({"_cover_stored_title", "_real_title", "_stated_cover_values"})
+
+
+def test_brief_diary_and_cover_spec_boundaries() -> None:
+    """diary.py and cover_spec.py stay free of re-export shims and cross-module private imports."""
+    diary_path = PACKAGE / "brief" / "diary.py"
+    cover_path = PACKAGE / "brief" / "cover_spec.py"
+    assert not (PACKAGE / "brief" / "assignment_handoff.py").exists()
+    assert _redundant_aliases(diary_path) == []
+    assert _redundant_aliases(cover_path) == []
+
+    graph = import_graph()
+    diary_edges = {
+        target
+        for source, target in (graph.load_edges | graph.deferred_edges)
+        if source == "brief.diary"
+    }
+    assert "brief.cover_spec" not in diary_edges
+
+    diary_defs = {
+        node.name
+        for node in ast.walk(ast.parse(diary_path.read_text(encoding="utf-8")))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    assert "conclusion_chat_line" not in diary_defs
+    assert "diary_cover_lines" not in diary_defs
+
+    leaked: list[tuple[str, str]] = []
+    for path in sorted(PACKAGE.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    if alias.name in _PRIVATE_COVER_HELPERS:
+                        leaked.append((_module_id(path), alias.name))
+    assert leaked == []

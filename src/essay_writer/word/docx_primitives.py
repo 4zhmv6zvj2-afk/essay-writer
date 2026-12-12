@@ -269,7 +269,7 @@ def style_document(
     if page_layout is not None:
         layout = dict(page_layout)
     elif essay_id:
-        from essay_writer.brief.diary import layout_for
+        from essay_writer.brief.cover_spec import layout_for
 
         layout = layout_for(essay_id)
     else:

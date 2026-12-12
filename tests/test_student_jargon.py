@@ -17,7 +17,7 @@ from essay_writer import (
     student_voice,
     tools,
 )
-from essay_writer.brief import brief_contract, diary
+from essay_writer.brief import brief_contract, cover_spec
 from essay_writer.citations import reference_line
 from essay_writer.install import first_run_mac, setup
 from essay_writer.specialists.grok_bot import basics_pass_block, confirm_card, confirm_line
@@ -486,7 +486,9 @@ def _docx_bytes(lines: list[str]) -> bytes:
 def test_plain_student_words_for_count_submit_opening_checklist_and_installer(workspace) -> None:
     """Plain student words replace old jargon while legacy Counted words lines still parse."""
     assert (
-        diary.print_cover_row(diary.CoverFieldRow("Word count", "88", "house", "word_count"))
+        cover_spec.print_cover_row(
+            cover_spec.CoverFieldRow("Word count", "88", "house", "word_count")
+        )
         == "Word count: 88"
     )
     cover = word._render_cover_lines(
@@ -505,8 +507,8 @@ def test_plain_student_words_for_count_submit_opening_checklist_and_installer(wo
     assert new_match is not None and new_match.group(1) == "88"
     assert legacy_match is not None and legacy_match.group(1) == "77"
 
-    assert diary.cover_residue_line("Word count: 88") is True
-    assert diary.cover_residue_line("Counted words: 77") is True
+    assert cover_spec.cover_residue_line("Word count: 88") is True
+    assert cover_spec.cover_residue_line("Counted words: 77") is True
 
     assert "file to hand in" in server.INSTRUCTIONS
     assert "submit file" not in server.INSTRUCTIONS.casefold()

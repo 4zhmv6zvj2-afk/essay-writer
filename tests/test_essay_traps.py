@@ -20,7 +20,7 @@ from helpers import open_sequence, pack, picked, plant_gathered_source, plant_st
 
 from essay_writer import __version__
 from essay_writer.brief.assignment_gate import read_assignment
-from essay_writer.brief.diary import title_page_spec
+from essay_writer.brief.cover_spec import title_page_spec
 from essay_writer.prompt_loader import text
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, front_office_call

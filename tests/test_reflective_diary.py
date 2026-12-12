@@ -8,12 +8,14 @@ from helpers import ESSAY, pack, picked
 
 from essay_writer.brief import diary
 from essay_writer.brief.assignment_gate import read_assignment
-from essay_writer.brief.diary import (
+from essay_writer.brief.brief_contract import genre_from_brief_text
+from essay_writer.brief.cover_spec import (
     blocked_identity_keys,
-    diary_signals,
-    genre_from_brief_text,
     layout_for,
     module_id_from_brief,
+)
+from essay_writer.brief.diary import (
+    diary_signals,
     section_word_plan,
 )
 from essay_writer.citations.reference_line import in_text_uses_et_al

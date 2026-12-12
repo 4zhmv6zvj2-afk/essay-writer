@@ -13,7 +13,7 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.brief.diary import CoverFieldRow, conclusion_chat_line, print_cover_row
+from essay_writer.brief.cover_spec import CoverFieldRow, print_cover_row
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.word.gates import essay_gates
 from essay_writer.word.validate import essay_pack_validate
@@ -225,10 +225,7 @@ def test_research_previews_have_no_conclusion_choices(workspace):
     assert "conclusion_choices" not in full
 
 
-def test_conclusion_chat_and_cover_helpers_omit_noted_and_open():
-    assert conclusion_chat_line({"conclusion": "noted"}) == ""
-    assert conclusion_chat_line({"conclusion": "open"}) == ""
-    assert conclusion_chat_line({}) == ""
+def test_cover_helpers_omit_noted_and_open():
     assert (
         print_cover_row(
             CoverFieldRow(label="Conclusion", value="", kind="house", key="conclusion_noted")
