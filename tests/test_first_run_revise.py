@@ -1,6 +1,7 @@
 """First-run revise: install Grok Build when it is missing, and keep operator steps out of the friend paste."""
 
 import ast
+import subprocess
 
 from essay_writer.install import first_run, first_run_host
 from essay_writer.install.first_run import (
@@ -251,15 +252,18 @@ def test_ac4_install_and_attach_write_grok_build_only_not_cursor_mcp(monkeypatch
     )
 
     ran: list[list[str]] = []
+    real_run = subprocess.run
 
     class Completed:
         returncode = 0
         stdout = ""
         stderr = ""
 
-    def fake_run(argv, **_kwargs):
-        ran.append(list(argv))
-        return Completed()
+    def fake_run(argv, **kwargs):
+        if argv and argv[0] == "/opt/grok":
+            ran.append(list(argv))
+            return Completed()
+        return real_run(argv, **kwargs)
 
     monkeypatch.setattr(
         "essay_writer.install.first_run_host.shutil.which",
