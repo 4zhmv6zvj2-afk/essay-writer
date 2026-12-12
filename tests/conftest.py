@@ -7,45 +7,77 @@ from pty_support import pty_reason, pty_required
 
 
 @pytest.fixture(autouse=True)
-def _isolated_home(tmp_path_factory, monkeypatch):
-    """Isolate HOME and Path.home for tests that do not use the workspace fixture."""
+def _isolated_incident_cache():
+    """Reset cached incident metadata before and after every test."""
+    from essay_writer.diagnostics import incident
+
+    with incident._CACHE_LOCK:
+        incident._CACHE.clear()
+    yield
+    with incident._CACHE_LOCK:
+        incident._CACHE.clear()
+
+
+@pytest.fixture(autouse=True)
+def _isolated_home(tmp_path_factory):
+    """Isolate HOME, Path.home, and default workspace root for every test."""
+    from essay_writer.workspace import paths as essay_paths
+
     isolated_home = tmp_path_factory.mktemp("home")
-    monkeypatch.setenv("HOME", str(isolated_home))
-    monkeypatch.setattr(
-        Path,
-        "home",
-        classmethod(
-            lambda cls: Path(os.environ["HOME"]) if os.environ.get("HOME") else isolated_home
-        ),
-    )
-    return isolated_home
+    isolated_root = tmp_path_factory.mktemp("workspace")
+    real_live_workspace_root = essay_paths.live_workspace_root
+
+    def _isolated_live_workspace_root() -> Path:
+        if os.environ.get("ESSAY_WRITER_ROOT"):
+            return real_live_workspace_root()
+        saved = essay_paths.load_saved_setup()
+        app = essay_paths._folder_from_setup(saved) if saved else None
+        if app:
+            return Path(app).expanduser().resolve()
+        return isolated_root.resolve()
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("HOME", str(isolated_home))
+        mp.setenv("ESSAY_WRITER_ROOT", str(isolated_root))
+        mp.setattr(
+            Path,
+            "home",
+            classmethod(
+                lambda cls: Path(os.environ["HOME"]) if os.environ.get("HOME") else isolated_home
+            ),
+        )
+        mp.setattr(essay_paths, "live_workspace_root", _isolated_live_workspace_root)
+        yield isolated_home
 
 
 @pytest.fixture
-def workspace(tmp_path, monkeypatch):
+def workspace(tmp_path):
     """One run folder. A mid-office reader still finishing stays on the previous folder."""
     from essay_writer.diagnostics.build_status import reset_status
     from essay_writer.workspace.paths import workspace_root_lock
 
     real_which = shutil.which
 
-    with workspace_root_lock():
-        monkeypatch.setenv("HOME", str(tmp_path))
-        monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path))
-        monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "off")
-        monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
-        monkeypatch.setattr(
-            "essay_writer.install.setup.shutil.which",
-            lambda name, *args, **kwargs: (
-                None if name in {"agent", "grok"} else real_which(name, *args, **kwargs)
-            ),
-        )
-        reset_status()
-    (tmp_path / "uploads").mkdir()
-    (tmp_path / "Essay-writer").mkdir()
-    yield tmp_path
-    with workspace_root_lock():
-        reset_status()
+    with pytest.MonkeyPatch.context() as mp:
+        with workspace_root_lock():
+            mp.setenv("HOME", str(tmp_path))
+            mp.setenv("ESSAY_WRITER_ROOT", str(tmp_path))
+            mp.setenv("ESSAY_WRITER_RESOLVERS", "off")
+            mp.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+            mp.setattr(
+                "essay_writer.install.setup.shutil.which",
+                lambda name, *args, **kwargs: (
+                    None if name in {"agent", "grok"} else real_which(name, *args, **kwargs)
+                ),
+            )
+            reset_status()
+        (tmp_path / "uploads").mkdir()
+        (tmp_path / "Essay-writer").mkdir()
+        try:
+            yield tmp_path
+        finally:
+            with workspace_root_lock():
+                reset_status()
 
 
 @pytest.fixture
