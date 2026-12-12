@@ -26,7 +26,7 @@ from helpers import (
 )
 
 from essay_writer.research.research import essay_research_summary
-from essay_writer.specialists.grok_bot import front_office_stage9
+from essay_writer.stages.late_chain import front_office_stage9
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.word.review import (
     HIGHEST_BAND,

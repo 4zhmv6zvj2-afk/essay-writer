@@ -12,11 +12,11 @@ from pathlib import Path
 
 from helpers import open_sequence
 
+from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.server import HANDLERS, INSTRUCTIONS
-from essay_writer.shells import front_office, mount_handler
-from essay_writer.specialists.grok_bot import basics_pass_lines
+from essay_writer.server import HANDLERS, INSTRUCTIONS, mount_handler
+from essay_writer.shells import front_office
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import TOOL, load_pointer
@@ -165,7 +165,7 @@ def test_confirm_names_the_next_stage_and_does_not_mint_its_card(workspace):
     note = (work_dir(seq) / "tracking" / "1.md").read_text(encoding="utf-8")
     assert STUDENT in note
     assert "## Final look" in note
-    from essay_writer.specialists.grok_bot import saved_next
+    from essay_writer.stages.next_step import saved_next
 
     assert CARD_SENTENCE not in saved_next("2", "Title")
     assert CARD_SENTENCE not in saved_next("5", "Title")
@@ -298,7 +298,7 @@ def test_stage1_rule_refuses_a_basics_only_reply(workspace):
     """
     import json
 
-    from essay_writer.specialists.grok_bot import CHECKLIST_WALK
+    from essay_writer.prompt_content import CHECKLIST_WALK
     from essay_writer.stages.stage_llm import stage_rules
 
     for genre in (None, "essay", "report", "diary"):
@@ -466,7 +466,7 @@ def _confirm_new_sequence(module: str, parent: str | None = None) -> dict:
 
 
 def _stage1_saved_next(body: dict) -> None:
-    from essay_writer.specialists.grok_bot import saved_next
+    from essay_writer.stages.next_step import saved_next
     from essay_writer.stages.stage_llm import brief_genre, stage_title
 
     child_id = body["version_id"]
@@ -509,7 +509,7 @@ def test_copied_child_parent_look_is_guidance_only(workspace):
     That look is not the child's own sentence. The draft is refused, Confirm
     writes nothing, and the child's stage 1 note is not stored.
     """
-    from essay_writer.specialists.grok_bot import cached_approved_look
+    from essay_writer.brief.basics_opening import cached_approved_look
 
     module = "MOD1004AA"
     _brief(module, REPORT, SCHEME)

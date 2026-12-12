@@ -29,11 +29,11 @@ from helpers import (
 )
 
 from essay_writer.brief.assignment_handoff import attach_word_chat
+from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.brief.brief_contract import remember_registration
 from essay_writer.research import downloads, search
 from essay_writer.research.research import essay_research_summary
 from essay_writer.research.search import essay_dig
-from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stages.late_chain import finish_stage_reply, write_stage10
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import STAGE_ORDER, load_pointer

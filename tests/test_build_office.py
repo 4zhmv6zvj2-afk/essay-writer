@@ -8,8 +8,8 @@ import pytest
 from essay_writer.install.first_run import attach_build_mcp, install_uploaded_copy, package_root
 from essay_writer.install.first_run_mac import build_deliverable_handoff
 from essay_writer.install.host_env import RESIDUALS
+from essay_writer.prompt_content import CHECKLIST_WALK
 from essay_writer.server import main as server_main
-from essay_writer.specialists.grok_bot import CHECKLIST_WALK
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import STAGE_KEYS, stage_settings
 from essay_writer.stages.stage_llm import stage_settings as shared_settings

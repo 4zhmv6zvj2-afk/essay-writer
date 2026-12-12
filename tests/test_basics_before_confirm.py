@@ -16,9 +16,9 @@ from helpers import (
     write_upload,
 )
 
+from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import HANDLERS
-from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.specialists.writer import FIRST_DRAFT_NOTE
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import stage_settings

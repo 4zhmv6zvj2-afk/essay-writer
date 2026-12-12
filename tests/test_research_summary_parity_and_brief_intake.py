@@ -15,9 +15,9 @@ from docx import Document
 from helpers import CLARIFY_OPEN, TOPIC, open_sequence, store_confirmed_question
 
 from essay_writer.brief.assignment_gate import confirmed_question, read_assignment
+from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.research.search import essay_dig
-from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.workspace.files import essay_originals
 from essay_writer.workspace.intake import essay_intake

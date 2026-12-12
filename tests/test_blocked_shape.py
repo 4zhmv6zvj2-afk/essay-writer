@@ -20,9 +20,9 @@ from helpers import (
 )
 
 from essay_writer.citations.not_in_sources import gather_source
+from essay_writer.prompt_content import CHECKLIST_WALK
 from essay_writer.research.databases import database_view, names_from_brief, remember_databases
 from essay_writer.research.research import essay_research_summary
-from essay_writer.specialists.grok_bot import CHECKLIST_WALK
 from essay_writer.stages.late_chain import next_run
 from essay_writer.stages.stage7 import claim_delta, note_edits, note_questions
 from essay_writer.stages.stage_llm import stage_settings

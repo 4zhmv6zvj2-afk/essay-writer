@@ -11,14 +11,14 @@ from essay_writer.brief.assignment_gate import (
     confirmed_question,
     mark_scheme_text,
 )
-from essay_writer.brief.cover_spec import module_id_from_brief
-from essay_writer.brief.mark_scheme_fit import weighted_sections
-from essay_writer.specialists.grok_bot import (
+from essay_writer.brief.basics_opening import (
     basics_pass_lines,
     basics_pass_opens,
     confirm_gate,
     standard_opening,
 )
+from essay_writer.brief.cover_spec import module_id_from_brief
+from essay_writer.brief.mark_scheme_fit import weighted_sections
 from essay_writer.word.review import build_findings, findings_note_clears
 from essay_writer.workspace.paths import (
     ESSAY_ID,

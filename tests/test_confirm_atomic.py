@@ -14,10 +14,10 @@ import json
 
 from helpers import open_sequence, plant_renderable_pack
 
+from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.install.setup import SHELL_GROK_BUILD
-from essay_writer.server import HANDLERS
-from essay_writer.shells import front_office, mount_handler
-from essay_writer.specialists.grok_bot import basics_pass_lines
+from essay_writer.server import HANDLERS, mount_handler
+from essay_writer.shells import front_office
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import TOOL, load_pointer

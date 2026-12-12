@@ -80,7 +80,7 @@ def test_brief_without_a_mark_scheme_asks_format_and_question(workspace):
     assert bare["ok"] is False
     assert bare["refused"] == "review"
     assert "answers the assignment question" in bare["reason"]
-    from essay_writer.specialists.grok_bot import basics_pass_lines
+    from essay_writer.brief.basics_opening import basics_pass_lines
 
     note = "\n".join(basics_pass_lines(seq)) + "\nThe report answers the question."
     drafted = essay_stage(seq, "1", "preview", note)
@@ -144,7 +144,7 @@ def test_mark_scheme_alone_does_not_invent_a_question(workspace):
     assert seen["mode"] == "mark_scheme"
     assert seen["brief"] is False
     assert seen["highest_band"] == "Distinction"
-    from essay_writer.specialists.grok_bot import basics_pass_lines
+    from essay_writer.brief.basics_opening import basics_pass_lines
 
     seeded = essay_stage(seq, "1", "preview", "Pass.")
     assert seeded["ok"] is True
