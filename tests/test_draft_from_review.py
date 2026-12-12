@@ -44,7 +44,7 @@ def _confirmed(workspace):
     write_upload(workspace)
     from helpers import ESSAY
 
-    from essay_writer.paths import essay_dir
+    from essay_writer.workspace.paths import essay_dir
 
     folder = essay_dir(ESSAY)
     folder.mkdir(parents=True, exist_ok=True)

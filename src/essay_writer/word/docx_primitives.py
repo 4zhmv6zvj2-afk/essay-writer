@@ -19,8 +19,8 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Inches, Pt, RGBColor
 from lxml import etree
 
-from essay_writer.durable import replace_bytes
 from essay_writer.student_voice import for_word, prose_for_surface, strip_word_labels
+from essay_writer.workspace.durable import replace_bytes
 
 if TYPE_CHECKING:
     from docx.document import Document as DocumentType
@@ -315,7 +315,7 @@ def docx_temp(path: Path) -> Path:
 
 def save_docx(path: Path, document) -> None:
     """Write a Word file to a temp file, fsync it, then replace the destination."""
-    from essay_writer.known_paths import refuse_repo_write
+    from essay_writer.workspace.known_paths import refuse_repo_write
 
     destination = Path(path)
     refuse_repo_write(destination)

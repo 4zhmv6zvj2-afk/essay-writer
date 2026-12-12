@@ -6,7 +6,10 @@ from pathlib import Path
 from helpers import picked
 
 from essay_writer.install.first_run import MAC_DELIVERABLES_NAME, copy_deliverable_to_mac
-from essay_writer.paths import (
+from essay_writer.server import HANDLERS
+from essay_writer.shells import front_office, front_office_call
+from essay_writer.specialists.grok_bot import sequence_delete_speech
+from essay_writer.workspace.paths import (
     essay_dir,
     kb1_module_dir,
     kb1_sequence_dir,
@@ -14,10 +17,7 @@ from essay_writer.paths import (
     sequence_dir,
     uploads_dir,
 )
-from essay_writer.projects import essay_project_delete, essay_sequence_new
-from essay_writer.server import HANDLERS
-from essay_writer.shells import front_office, front_office_call
-from essay_writer.specialists.grok_bot import sequence_delete_speech
+from essay_writer.workspace.projects import essay_project_delete, essay_sequence_new
 
 MODULE = "MOD1011AA"
 

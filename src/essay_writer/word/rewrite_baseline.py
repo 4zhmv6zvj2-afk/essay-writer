@@ -83,7 +83,7 @@ def stricter_invented_max(
 
 
 def _baseline_path(essay_id: str) -> Path | None:
-    from essay_writer.user_place import finished_word_copies
+    from essay_writer.workspace.user_place import finished_word_copies
 
     try:
         copies = finished_word_copies(essay_id)

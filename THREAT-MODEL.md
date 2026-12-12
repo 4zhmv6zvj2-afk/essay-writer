@@ -57,26 +57,26 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
 
 ## Surfaces
 ### S1 MCP Writer & Reviewer Tools (Confirm, State & Seat Isolation)
-- paths: `src/essay_writer/server.py`, `src/essay_writer/shells.py`, `src/essay_writer/confirm.py`, `src/essay_writer/stages/stage_*.py`, `src/essay_writer/word/review.py`, `src/essay_writer/projects.py`, `src/essay_writer/install/setup.py`, `src/essay_writer/word/word*.py`, `src/essay_writer/word/validate.py`, `src/essay_writer/word/gates.py`, `src/essay_writer/word/revise.py`, `src/essay_writer/copy.py`, `src/essay_writer/diagnostics/pack_backup.py`, `src/essay_writer/new_version.py`, `src/essay_writer/state.py`, `src/essay_writer/durable.py`, `src/essay_writer/known_paths.py`, `src/essay_writer/prompts/**`
+- paths: `src/essay_writer/server.py`, `src/essay_writer/shells.py`, `src/essay_writer/workspace/confirm.py`, `src/essay_writer/stages/stage_*.py`, `src/essay_writer/word/review.py`, `src/essay_writer/workspace/projects.py`, `src/essay_writer/install/setup.py`, `src/essay_writer/word/word*.py`, `src/essay_writer/word/validate.py`, `src/essay_writer/word/gates.py`, `src/essay_writer/word/revise.py`, `src/essay_writer/workspace/copy.py`, `src/essay_writer/diagnostics/pack_backup.py`, `src/essay_writer/workspace/new_version.py`, `src/essay_writer/workspace/state.py`, `src/essay_writer/workspace/durable.py`, `src/essay_writer/workspace/known_paths.py`, `src/essay_writer/prompts/**`
 - reached by: P3, P2
 - input: MCP JSON tool arguments (essay/sequence IDs, stage prose, `step`, `previewFingerprint`, setup paths/keys, review verdicts).
 - invariants:
-  - I1 Mutating saves (except Stage 5) require a matching on-disk preview ledger, unchanged file fingerprint, and bound `previewFingerprint` when a card is shown. Enforced: `src/essay_writer/confirm.py` `confirm_ready`, `_card_refusal`.
+  - I1 Mutating saves (except Stage 5) require a matching on-disk preview ledger, unchanged file fingerprint, and bound `previewFingerprint` when a card is shown. Enforced: `src/essay_writer/workspace/confirm.py` `confirm_ready`, `_card_refusal`.
   - I2 `essay_review` is mounted only on `--reviewer` and refuses any non-`reviewer` seat. Enforced: `src/essay_writer/server.py` `build_review_server`, `src/essay_writer/word/review.py` `essay_review`.
   - I3 Stage pointer and tracking-note commits serialize behind a POSIX `fcntl` lock, journal atomically, and reject backward stage/revision rolls. Enforced: `src/essay_writer/stages/stage_state.py` `_pointer_lock`, `_commit_pointer`, `_rolls_backward`.
-  - I4 Durable writes (unless `host_config=True`) refuse destinations inside the code checkout (`src/`, `tests/`, `docs/`, dotfiles). Enforced: `src/essay_writer/durable.py` `replace_bytes`, `src/essay_writer/known_paths.py` `repo_save_refused`, `refuse_repo_write`.
+  - I4 Durable writes (unless `host_config=True`) refuse destinations inside the code checkout (`src/`, `tests/`, `docs/`, dotfiles). Enforced: `src/essay_writer/workspace/durable.py` `replace_bytes`, `src/essay_writer/workspace/known_paths.py` `repo_save_refused`, `refuse_repo_write`.
   - I5 `essay_setup` binds secret inputs by SHA-256 hash in the preview payload, omits them from replies, and writes `setup.secrets.json` directly with mode `0600`. Enforced: `src/essay_writer/install/setup.py` `essay_setup`, `write_secret_text`.
-  - I6 Server instructions, stage rules, and original-file reads fence external text as untrusted evidence (`UNTRUSTED_FENCE`, `"untrusted": True`). Enforced: `src/essay_writer/stages/stage_llm.py` `stage_settings`, `src/essay_writer/files.py` `essay_originals`.
+  - I6 Server instructions, stage rules, and original-file reads fence external text as untrusted evidence (`UNTRUSTED_FENCE`, `"untrusted": True`). Enforced: `src/essay_writer/stages/stage_llm.py` `stage_settings`, `src/essay_writer/workspace/files.py` `essay_originals`.
 - sinks: workspace file writes, `.docx` creation, `setup.json` / `setup.secrets.json` writes, stage pointer and EQR verdict storage.
 
 ### S2 Workspace Path Resolution, Intake & File Reads
-- paths: `src/essay_writer/paths.py`, `src/essay_writer/files.py`, `src/essay_writer/intake.py`, `src/essay_writer/brief/vision.py`, `src/essay_writer/brief/brief_*.py`, `src/essay_writer/citations/not_in_sources.py`, `src/essay_writer/install/quarantine.py`, `src/essay_writer/user_place.py`
+- paths: `src/essay_writer/workspace/paths.py`, `src/essay_writer/workspace/files.py`, `src/essay_writer/workspace/intake.py`, `src/essay_writer/brief/vision.py`, `src/essay_writer/brief/brief_*.py`, `src/essay_writer/citations/not_in_sources.py`, `src/essay_writer/install/quarantine.py`, `src/essay_writer/workspace/user_place.py`
 - reached by: P2, P3
 - input: filenames, relative locators, module/sequence IDs, uploaded briefs, PDFs, `.docx` drafts, photos.
 - invariants:
-  - I7 Relative reads and locators reject absolute paths, `..`, NUL bytes, dotfiles, cross-essay locators, and resolved escapes outside the base folder. Enforced: `src/essay_writer/paths.py` `confine`, `locator_target`, `ESSAY_ID`, `SEQUENCE_ID`.
-  - I8 Research path checks refuse roaming roots (home, whole `Documents`, `/Volumes`, `/`) and checkout saves. Enforced: `src/essay_writer/known_paths.py` `allow_research_path`, `is_roam_root`.
-  - I9 Legacy beside-app setup adoption accepts only records naming a real product folder beside the record. Enforced: `src/essay_writer/paths.py` `_legacy_record`, `_legacy_app_is_product`.
+  - I7 Relative reads and locators reject absolute paths, `..`, NUL bytes, dotfiles, cross-essay locators, and resolved escapes outside the base folder. Enforced: `src/essay_writer/workspace/paths.py` `confine`, `locator_target`, `ESSAY_ID`, `SEQUENCE_ID`.
+  - I8 Research path checks refuse roaming roots (home, whole `Documents`, `/Volumes`, `/`) and checkout saves. Enforced: `src/essay_writer/workspace/known_paths.py` `allow_research_path`, `is_roam_root`.
+  - I9 Legacy beside-app setup adoption accepts only records naming a real product folder beside the record. Enforced: `src/essay_writer/workspace/paths.py` `_legacy_record`, `_legacy_app_is_product`.
 - sinks: local file reads, `python-docx` parsing, copies/moves into `uploads/` and `Essay-writer/`, macOS `removexattr` (`clear_mac_quarantine`).
 
 ### S3 Outbound Network Fetches (Search, Resolvers & Paper Downloads)
@@ -90,12 +90,12 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
 - sinks: outbound TCP/TLS connections, writing downloaded PDFs to `uploads/<module>/`, sending API credentials to external search endpoints.
 
 ### S4 Portable Sequence Handoff (`essay_handoff`)
-- paths: `src/essay_writer/sequence_handoff.py`
+- paths: `src/essay_writer/workspace/sequence_handoff.py`
 - reached by: P2, P3, P5
 - input: `.zip` archive path, zip entries/headers, `manifest.json` metadata and payload bytes.
 - invariants:
-  - I13 Import rejects symlinks on the zip path (`lstat`) and inside zip entries, duplicate entries, traversal, dotfiles, setup files (`setup.json`, `setup.secrets.json`), and paths outside `sequence/`, `module/`, `uploads/`, `kb1/` or reserved module names. Enforced: `src/essay_writer/sequence_handoff.py` `_inspect_archive`, `_validate_arcname`, `_is_zip_symlink`.
-  - I14 Import enforces a shared 512 MiB decompressed cap, 2,000-file cap, strict integer `format_version == 1`, and 1:1 manifest SHA-256 + byte-length verification, staging atomically without overwriting existing sequences. Enforced: `src/essay_writer/sequence_handoff.py` `_read_bounded_member`, `_inspect_archive`, `_import_sequence`.
+  - I13 Import rejects symlinks on the zip path (`lstat`) and inside zip entries, duplicate entries, traversal, dotfiles, setup files (`setup.json`, `setup.secrets.json`), and paths outside `sequence/`, `module/`, `uploads/`, `kb1/` or reserved module names. Enforced: `src/essay_writer/workspace/sequence_handoff.py` `_inspect_archive`, `_validate_arcname`, `_is_zip_symlink`.
+  - I14 Import enforces a shared 512 MiB decompressed cap, 2,000-file cap, strict integer `format_version == 1`, and 1:1 manifest SHA-256 + byte-length verification, staging atomically without overwriting existing sequences. Enforced: `src/essay_writer/workspace/sequence_handoff.py` `_read_bounded_member`, `_inspect_archive`, `_import_sequence`.
 - sinks: zip decompression, staging and writing files into `Essay-writer/`, `uploads/`, and `KB1/`.
 
 ### S5 Bootstrap, Upload Installer & Release Self-Updater

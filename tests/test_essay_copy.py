@@ -21,16 +21,12 @@ from helpers import (
 )
 
 from essay_writer.brief.assignment_gate import assignment_gate
-from essay_writer.confirm import NO_MATCHING_DRAFT, phase_refusal
-from essay_writer.copy import essay_shelf_put
 from essay_writer.diagnostics.build_status import (
     begin_mid_build,
     reset_status,
     spawn_exit_status,
     start_sentence,
 )
-from essay_writer.paths import essay_dir, module_code, work_dir
-from essay_writer.projects import essay_project_delete, essay_sequence_new
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.research.free_copies import essay_download_leftovers
 from essay_writer.research.research import essay_research_full, essay_research_summary
@@ -40,11 +36,15 @@ from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stages.stage_launch import start_stage_mid
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer
-from essay_writer.state import load_state
 from essay_writer.student_voice import for_word, say, strip_word_labels
 from essay_writer.word.revise import essay_revise
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word
+from essay_writer.workspace.confirm import NO_MATCHING_DRAFT, phase_refusal
+from essay_writer.workspace.copy import essay_shelf_put
+from essay_writer.workspace.paths import essay_dir, module_code, work_dir
+from essay_writer.workspace.projects import essay_project_delete, essay_sequence_new
+from essay_writer.workspace.state import load_state
 
 REPO = Path(__file__).resolve().parents[1]
 SHELL = REPO / "tools" / "doc_templates" / "bot.md"

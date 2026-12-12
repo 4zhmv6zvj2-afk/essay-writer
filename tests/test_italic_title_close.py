@@ -30,7 +30,6 @@ from essay_writer import __version__
 from essay_writer.brief.brief_contract import remember_registration
 from essay_writer.citations.harvard_ref_check import compliance_misses
 from essay_writer.citations.textutil import count_words
-from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research.min_sources import rate_for_words
 from essay_writer.research.papers_to_download import (
     PLAN_STEP,
@@ -54,10 +53,11 @@ from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.stages.stage_notes import render_tracking
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer, note_path
-from essay_writer.state import load_state
 from essay_writer.word.essay_draft import ship_4b
 from essay_writer.word.review import REVIEW_PROMPT, essay_review, opened_word_gate
 from essay_writer.word.word_references import reference_runs_for_stored, styled_reference_runs
+from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.state import load_state
 
 MODULE = "MOD4401ZZ"
 QUESTION = "How does a lantern-lane closure let night traffic recover?"
@@ -204,7 +204,7 @@ def _plant(seq: str, body: str, rows: list[dict[str, str]]) -> None:
         "references_markdown": "\n".join(_stored_lines(seq)),
         "sections": [{"heading": "Fishery closure", "body": body}],
     }
-    from essay_writer.state import save_state
+    from essay_writer.workspace.state import save_state
 
     save_state(seq, state)
 
@@ -419,7 +419,7 @@ def test_an_off_list_cite_still_refuses_and_keeps_the_first_draft(workspace):
             }
         ],
     }
-    from essay_writer.state import save_state
+    from essay_writer.workspace.state import save_state
 
     save_state(other, state)
     copied_list = work_dir(other) / "sources.json"
@@ -725,7 +725,7 @@ def test_each_review_gate_allows_a_second_review(workspace):
         },
         "full": None,
     }
-    from essay_writer.state import save_state
+    from essay_writer.workspace.state import save_state
 
     save_state(copied, state)
     _plain_word(copied, [f"This report answers the assignment. {QUESTION} {COPIED} [@S1]."])

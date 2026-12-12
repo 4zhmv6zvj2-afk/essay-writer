@@ -107,14 +107,14 @@ def test_ac4_two_sequences_do_not_overwrite_fixed_deliverable_names(
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(bot))
     write_upload(workspace)
     seq1 = open_sequence()
-    from essay_writer.projects import essay_sequence_new
+    from essay_writer.workspace.projects import essay_sequence_new
 
     draft2 = essay_sequence_new(ESSAY, "preview")
     assert draft2["ok"] is True
     opened2 = essay_sequence_new(ESSAY, "save")
     seq2 = opened2["version_id"]
     assert seq2 != seq1
-    from essay_writer.paths import sequence_number
+    from essay_writer.workspace.paths import sequence_number
 
     for seq, tag in ((seq1, b"one"), (seq2, b"two")):
         number = sequence_number(seq)

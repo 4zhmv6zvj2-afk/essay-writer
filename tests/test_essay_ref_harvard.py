@@ -26,15 +26,15 @@ from helpers import (
 from essay_writer.citations.cite_open import apply_opened_citation
 from essay_writer.citations.not_in_sources import gather_source
 from essay_writer.citations.reference_line import reference_line as _reference_line
-from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research.research import essay_research_summary
 from essay_writer.research.resolvers import crossref_lookup
 from essay_writer.stages.late_chain import write_stage10
 from essay_writer.stages.stage_launch import stage_launch
-from essay_writer.state import load_state, save_state
 from essay_writer.word import word
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word, write_docx
+from essay_writer.workspace.paths import essay_dir, module_code, work_dir
+from essay_writer.workspace.state import load_state, save_state
 
 
 def reference_line(source: dict) -> str:

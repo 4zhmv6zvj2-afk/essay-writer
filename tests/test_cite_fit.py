@@ -23,16 +23,16 @@ from essay_writer.citations.citation_limits import (
     withhold_body_cites,
 )
 from essay_writer.citations.reference_line import reference_line as _reference_line
-from essay_writer.paths import module_code
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_notes import note_look
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.writing_basics import STAGE_ORDER
-from essay_writer.state import load_state, save_state
 from essay_writer.word.revise import essay_revise
 from essay_writer.word.word import word_manifest
+from essay_writer.workspace.paths import module_code
+from essay_writer.workspace.state import load_state, save_state
 
 
 def reference_line(source: dict) -> str:
@@ -105,7 +105,7 @@ def _cited(name: str, year: str) -> str:
 
 
 def _write_paper(source: dict) -> None:
-    from essay_writer.paths import workspace_root
+    from essay_writer.workspace.paths import workspace_root
 
     locator = Path(source["locator"])
     path = workspace_root() / locator

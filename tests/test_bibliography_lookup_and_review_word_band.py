@@ -5,19 +5,21 @@ from __future__ import annotations
 import json
 
 from essay_writer.install.setup import essay_setup
-from essay_writer.intake import essay_intake
-from essay_writer.paths import bind_workspace_root
-from essay_writer.projects import essay_sequence_new
 from essay_writer.research.saved_sources import load_citation_list
 from essay_writer.word.essay_draft import bibliography_sources, ship_4b
 from essay_writer.word.review import _body_for_word_band
+from essay_writer.workspace.intake import essay_intake
+from essay_writer.workspace.paths import bind_workspace_root
+from essay_writer.workspace.projects import essay_sequence_new
 
 
 def test_bibliography_sources_fills_author_and_year_from_pdf_files(monkeypatch, tmp_path):
     try:
         run = tmp_path / "run"
         run.mkdir(parents=True, exist_ok=True)
-        monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
+        monkeypatch.setattr(
+            "essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud"
+        )
         monkeypatch.setenv("ESSAY_WRITER_ROOT", str(run))
         loose = run / "loose"
         loose.mkdir(parents=True, exist_ok=True)

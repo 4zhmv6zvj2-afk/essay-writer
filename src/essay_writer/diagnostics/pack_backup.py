@@ -20,7 +20,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from essay_writer.confirm import (
+from essay_writer.student_voice import speak
+from essay_writer.workspace.confirm import (
     PREVIEW,
     SAVE,
     confirm_ready,
@@ -30,10 +31,9 @@ from essay_writer.confirm import (
     refuse,
     save_draft,
 )
-from essay_writer.known_paths import guard_write_door, refuse_repo_write
-from essay_writer.paths import essay_dir, sequence_write_error, work_dir
-from essay_writer.state import guard_damaged_records, load_state, save_state
-from essay_writer.student_voice import speak
+from essay_writer.workspace.known_paths import guard_write_door, refuse_repo_write
+from essay_writer.workspace.paths import essay_dir, sequence_write_error, work_dir
+from essay_writer.workspace.state import guard_damaged_records, load_state, save_state
 
 TOOL = "essay_draft_restore"
 REASON_STAGE = "stage-save"
@@ -553,6 +553,6 @@ def _apply_snapshot(essay_id: str, loaded: dict[str, Any]) -> None:
 
 
 def _replace_bytes(path: Path, data: bytes) -> None:
-    from essay_writer.durable import replace_bytes
+    from essay_writer.workspace.durable import replace_bytes
 
     replace_bytes(path, data)

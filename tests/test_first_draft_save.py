@@ -28,7 +28,6 @@ from helpers import (
 import essay_writer.shells as shells
 from essay_writer.citations.not_in_sources import gather_source
 from essay_writer.citations.textutil import count_words
-from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research.research import essay_research_summary
 from essay_writer.research.search import essay_dig
 from essay_writer.specialists.writer import (
@@ -43,6 +42,7 @@ from essay_writer.stages.stage_notes import note_look
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.word.review import essay_review, writer_clears_left
 from essay_writer.word.word_log import FIRST_DRAFT_READY
+from essay_writer.workspace.paths import essay_dir, module_code, work_dir
 
 REPO = Path(__file__).resolve().parents[1]
 BROKEN = REPO / "tests" / "fixtures" / "first-draft-broken-v1.md"

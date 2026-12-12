@@ -17,9 +17,6 @@ from essay_writer.chat_rules import (
 )
 from essay_writer.diagnostics.debug_log import debug_log_path, land_sha, ml_events_path
 from essay_writer.install.first_run import mac_deliverables_record
-from essay_writer.new_version import load_record
-from essay_writer.paths import essay_dir, sequence_dir, work_dir
-from essay_writer.projects import essay_project_delete, essay_sequence_new
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.specialists.grok_bot import basics_pass_lines
@@ -27,6 +24,9 @@ from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import stage_tool_description
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer
+from essay_writer.workspace.new_version import load_record
+from essay_writer.workspace.paths import essay_dir, sequence_dir, work_dir
+from essay_writer.workspace.projects import essay_project_delete, essay_sequence_new
 
 MODULE = "RPT5001AA"
 DIARY_BRIEF = """
@@ -176,9 +176,9 @@ def test_ac4_no_silent_grokbot_when_mac_may_exist(workspace):
 
 def test_ac5_suite_hooks_and_build_covered(workspace):
     """AC5. Shared handlers and FO copy are wired."""
-    assert "delete_where_gate" in (REPO / "src" / "essay_writer" / "projects.py").read_text(
-        encoding="utf-8"
-    )
+    assert "delete_where_gate" in (
+        REPO / "src" / "essay_writer" / "workspace" / "projects.py"
+    ).read_text(encoding="utf-8")
     assert FO_STAGES_ROLL_FORWARD in stage_tool_description()
     assert "Mac-local" in INSTRUCTIONS or "Mac-local copies" in INSTRUCTIONS
     assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]

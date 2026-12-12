@@ -12,7 +12,6 @@ from essay_writer.diagnostics.build_status import (
     pump_idle,
     reset_status,
 )
-from essay_writer.projects import essay_project_delete, essay_projects
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office_call, mount_handler
 from essay_writer.specialists.grok_bot import (
@@ -32,6 +31,7 @@ from essay_writer.stages.stage_llm import AUTO_START
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.student_turns import STAGE7_LINE
 from essay_writer.student_voice import say
+from essay_writer.workspace.projects import essay_project_delete, essay_projects
 
 
 def test_role_note_is_a_helpful_friend():

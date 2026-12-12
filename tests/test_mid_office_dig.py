@@ -23,13 +23,13 @@ from helpers import ESSAY, open_sequence, picked, store_confirmed_question
 from essay_writer.brief.diary import diary_cover_lines
 from essay_writer.diagnostics.build_status import finish_mid_process
 from essay_writer.diagnostics.debug_log import ml_events_path
-from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research.search import essay_dig
 from essay_writer.shells import front_office_call
 from essay_writer.stages.stage_launch import start_stage_mid
 from essay_writer.stages.stage_run import _collect_stage_misses, essay_stage
 from essay_writer.stages.stage_state import load_pointer
 from essay_writer.word.word import cover_lines
+from essay_writer.workspace.paths import essay_dir, work_dir
 
 REPO = Path(__file__).resolve().parents[1]
 GROK_LAUNCH = {

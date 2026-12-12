@@ -22,8 +22,8 @@ from essay_writer.brief.assignment_gate import (
 from essay_writer.brief.brief_io import module_brief_text
 from essay_writer.brief.diary import layout_for
 from essay_writer.citations.textutil import count_words
-from essay_writer.confirm import refuse
 from essay_writer.prompt_loader import text as prompt_text
+from essay_writer.workspace.confirm import refuse
 
 HIGHEST_BAND = prompt_text("craft/draft.md", "writer_highest_band")
 

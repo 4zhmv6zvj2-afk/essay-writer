@@ -13,8 +13,8 @@ from docx import Document
 from helpers import ESSAY, open_sequence
 from test_source_floor import _DENY, _grams
 
-from essay_writer.paths import essay_dir, work_dir
 from essay_writer.word.review import essay_review, stored_review_word_hashes
+from essay_writer.workspace.paths import essay_dir, work_dir
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"

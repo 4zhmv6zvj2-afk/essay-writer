@@ -13,14 +13,14 @@ import os
 from pathlib import Path
 from typing import Any
 
-from essay_writer import paths as essay_paths
-from essay_writer.durable import replace_bytes, replace_text
 from essay_writer.install import host_env
 from essay_writer.install.host_env import RESIDUALS, internal_volume, under
-from essay_writer.known_paths import RepoSaveRefused, refuse_repo_write, repo_save_refused
-from essay_writer.paths import SETUP_DIRNAME, kb1_root, work_dir, workspace_root
 from essay_writer.prompt_loader import text
 from essay_writer.student_voice import say
+from essay_writer.workspace import paths as essay_paths
+from essay_writer.workspace.durable import replace_bytes, replace_text
+from essay_writer.workspace.known_paths import RepoSaveRefused, refuse_repo_write, repo_save_refused
+from essay_writer.workspace.paths import SETUP_DIRNAME, kb1_root, work_dir, workspace_root
 
 MAC_DIRNAME = "Essay-writer-deliverables"
 MAC_HANDOFF_SECRET = "ESSAY_WRITER_MAC_DIR"

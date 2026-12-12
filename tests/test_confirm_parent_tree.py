@@ -3,9 +3,9 @@
 from helpers import picked
 from test_projects import MODULE, _confirm_new, _docx
 
-from essay_writer.intake import essay_intake
-from essay_writer.paths import kb1_sequence_dir, sequence_dir, uploads_dir
-from essay_writer.projects import (
+from essay_writer.workspace.intake import essay_intake
+from essay_writer.workspace.paths import kb1_sequence_dir, sequence_dir, uploads_dir
+from essay_writer.workspace.projects import (
     essay_project_delete,
     essay_sequence_new,
     save_sequence_state,

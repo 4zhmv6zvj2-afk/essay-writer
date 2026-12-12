@@ -24,7 +24,6 @@ from helpers import (
 )
 
 from essay_writer.install.setup import SHELL_GROK_BUILD
-from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.research.research import essay_research_summary
 from essay_writer.server import HANDLERS, INSTRUCTIONS
@@ -38,6 +37,7 @@ from essay_writer.stages.writing_basics import STAGE_ORDER
 from essay_writer.tools import DOORS
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word
+from essay_writer.workspace.paths import essay_dir, work_dir
 
 ROOM_CONFIRM_PATH = prompt_text("chat/confirm.md", "room_confirm_path")
 STAGE7_AFTER_ANSWERS = prompt_text("chat/confirm.md", "stage7_after_answers")

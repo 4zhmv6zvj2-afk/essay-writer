@@ -32,7 +32,7 @@ def test_tip_sheet_and_handbook_load_without_checkout_docs(monkeypatch, tmp_path
         lambda: tmp_path / "missing" / "referencing-harvard.md",
     )
     monkeypatch.setattr(
-        "essay_writer.known_paths.repo_root",
+        "essay_writer.workspace.known_paths.repo_root",
         lambda: tmp_path / "not-a-checkout",
     )
     loaded = tip_sheet()

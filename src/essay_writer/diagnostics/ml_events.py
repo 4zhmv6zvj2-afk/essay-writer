@@ -11,7 +11,7 @@ from essay_writer.diagnostics.debug_log import (
     scrub,
 )
 from essay_writer.diagnostics.operator_event import OperatorEvent, emit
-from essay_writer.paths import ESSAY_ID, SEQUENCE_ID, work_dir
+from essay_writer.workspace.paths import ESSAY_ID, SEQUENCE_ID, work_dir
 
 _STAGE_IDS = frozenset(
     {

@@ -41,30 +41,9 @@ from essay_writer.brief.brief_contract import (
 from essay_writer.brief.brief_io import begin_brief_ask, end_brief_ask
 from essay_writer.brief.outline_primary import outline_speech, read_outline
 from essay_writer.citations.writer_markers import check_writer_text
-from essay_writer.confirm import (
-    NO_MATCHING_DRAFT,
-    PREVIEW,
-    SAVE,
-    confirm_ready,
-    consume_draft,
-    latest_draft,
-    load_draft_by_digest,
-    phase_refusal,
-    refuse,
-    save_draft,
-)
 from essay_writer.diagnostics.pack_backup import snapshot_after_stage_save
-from essay_writer.fingerprint import digest as payload_digest
 from essay_writer.install.first_run import ensure_sequence_mac_folder
-from essay_writer.known_paths import guard_write_door
 from essay_writer.model_contract import ContractRefusal, parse_stage_draft, prose_of
-from essay_writer.new_version import (
-    attach_stage_roll,
-    choose_paper,
-    four_b_action,
-    pending_choice_reason,
-)
-from essay_writer.paths import relative, sequence_write_error, work_dir
 from essay_writer.research.databases import database_view, remember_databases
 from essay_writer.research.saved_sources import (
     first_write_block,
@@ -157,7 +136,6 @@ from essay_writer.stages.stage_state import (
     load_pointer,
     note_path,
 )
-from essay_writer.state import DamagedState, record_damage_refusal, state_file_refusal
 from essay_writer.student_turns import redirect_for
 from essay_writer.student_voice import say
 from essay_writer.word.draft_from_review import stage5_draft_blockers
@@ -166,6 +144,28 @@ from essay_writer.word.essay_draft import (
     real_4a_bibliography,
 )
 from essay_writer.word.review import PERSON_BLOCK, eqr_verdict, writer_clears_left
+from essay_writer.workspace.confirm import (
+    NO_MATCHING_DRAFT,
+    PREVIEW,
+    SAVE,
+    confirm_ready,
+    consume_draft,
+    latest_draft,
+    load_draft_by_digest,
+    phase_refusal,
+    refuse,
+    save_draft,
+)
+from essay_writer.workspace.fingerprint import digest as payload_digest
+from essay_writer.workspace.known_paths import guard_write_door
+from essay_writer.workspace.new_version import (
+    attach_stage_roll,
+    choose_paper,
+    four_b_action,
+    pending_choice_reason,
+)
+from essay_writer.workspace.paths import relative, sequence_write_error, work_dir
+from essay_writer.workspace.state import DamagedState, record_damage_refusal, state_file_refusal
 
 
 def _stage_label(stage: str, genre: str | None = None) -> str:

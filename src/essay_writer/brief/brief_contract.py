@@ -23,8 +23,8 @@ from essay_writer.brief.diary import (
     named_entries,
     title_page_spec,
 )
-from essay_writer.confirm import refuse
-from essay_writer.state import load_state, save_state
+from essay_writer.workspace.confirm import refuse
+from essay_writer.workspace.state import load_state, save_state
 
 FINDINGS_HOW_TO_SCORE_HIGH = "how_to_score_high"
 FINDINGS_MARK_SCHEME = "mark_scheme"

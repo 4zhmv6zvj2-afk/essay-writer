@@ -13,7 +13,6 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 
 from essay_writer import __version__
-from essay_writer.copy import essay_shelf_get, essay_shelf_put
 from essay_writer.diagnostics.debug_log import (
     essay_debug_export,
     essay_debug_wipe,
@@ -23,22 +22,12 @@ from essay_writer.diagnostics.debug_log import (
 from essay_writer.diagnostics.health import essay_health
 from essay_writer.diagnostics.operator_event import debug_tail
 from essay_writer.diagnostics.pack_backup import essay_pack_restore
-from essay_writer.files import essay_originals
 from essay_writer.install.setup import essay_setup, setup_prompt
 from essay_writer.instructions import seat_reading
-from essay_writer.intake import essay_intake, essay_unassigned_collect
-from essay_writer.projects import (
-    essay_project_archive,
-    essay_project_delete,
-    essay_project_unarchive,
-    essay_projects,
-    essay_sequence_new,
-)
 from essay_writer.prompt_loader import render_tokens, text
 from essay_writer.research.free_copies import essay_download_leftovers
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.research.search import essay_dig
-from essay_writer.sequence_handoff import essay_handoff
 from essay_writer.stages.stage_llm import (
     eqr_llm_note,
     first_draft_note,
@@ -54,6 +43,17 @@ from essay_writer.word.review import REVIEW_INSTRUCTIONS, REVIEW_PROMPT, essay_r
 from essay_writer.word.revise import essay_revise
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word
+from essay_writer.workspace.copy import essay_shelf_get, essay_shelf_put
+from essay_writer.workspace.files import essay_originals
+from essay_writer.workspace.intake import essay_intake, essay_unassigned_collect
+from essay_writer.workspace.projects import (
+    essay_project_archive,
+    essay_project_delete,
+    essay_project_unarchive,
+    essay_projects,
+    essay_sequence_new,
+)
+from essay_writer.workspace.sequence_handoff import essay_handoff
 
 INSTRUCTIONS = render_tokens(text("chat/briefing.md", "server"))
 INSTRUCTIONS = (

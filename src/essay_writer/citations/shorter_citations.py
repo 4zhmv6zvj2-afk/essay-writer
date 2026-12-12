@@ -18,8 +18,8 @@ import re
 from datetime import UTC
 from typing import Any
 
-from essay_writer.paths import work_dir
-from essay_writer.records import read_json, write_json
+from essay_writer.workspace.paths import work_dir
+from essay_writer.workspace.records import read_json, write_json
 
 # A verb a student uses for the ask, then the word for the citation itself.
 _ASK = re.compile(

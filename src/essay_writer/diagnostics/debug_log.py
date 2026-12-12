@@ -21,10 +21,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from essay_writer import paths as essay_paths
 from essay_writer.brief.cover_spec import _cover_stored_title, _real_title
-from essay_writer.confirm import refuse
-from essay_writer.paths import (
+from essay_writer.student_voice import speak
+from essay_writer.workspace import paths as essay_paths
+from essay_writer.workspace.confirm import refuse
+from essay_writer.workspace.paths import (
     ESSAY_ID,
     SEQUENCE_ID,
     SETUP_DIRNAME,
@@ -32,7 +33,6 @@ from essay_writer.paths import (
     work_dir,
     workspace_root,
 )
-from essay_writer.student_voice import speak
 
 LOG_FILENAME = "debug.log"
 ML_EVENTS_FILENAME = "ml-events.jsonl"

@@ -16,10 +16,8 @@ from essay_writer.citations.citation_limits import apply_body_cites
 from essay_writer.citations.cite_open import page_printed_for_id
 from essay_writer.citations.not_in_sources import file_sha256
 from essay_writer.model_contract import StripReport
-from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research.research import essay_research_summary
 from essay_writer.specialists.writer import finish_first_draft
-from essay_writer.state import load_state, save_state
 from essay_writer.word.draft_record import (
     check_record_citations,
     count_record_words,
@@ -28,6 +26,8 @@ from essay_writer.word.draft_record import (
 )
 from essay_writer.word.gates import evaluate_gates
 from essay_writer.word.validate import essay_pack_validate, inspect_pack
+from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.state import load_state, save_state
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "tests" / "fixtures" / "runs"

@@ -9,7 +9,7 @@ from essay_writer.specialists.grok_bot import basics_pass_lines, cached_approved
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.stages.stage_run import _opening_look, essay_stage
-from essay_writer.state import load_state
+from essay_writer.workspace.state import load_state
 
 REPO = Path(__file__).resolve().parents[1]
 QUESTION = "How should the firm manage the corridor?"
@@ -21,7 +21,7 @@ DUMP = (
 
 
 def _brief(text: str) -> None:
-    from essay_writer.paths import essay_dir
+    from essay_writer.workspace.paths import essay_dir
 
     folder = essay_dir(ESSAY)
     folder.mkdir(parents=True, exist_ok=True)

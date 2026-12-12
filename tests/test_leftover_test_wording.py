@@ -36,8 +36,8 @@ from test_essay_voice import (
     _seat_parents,
 )
 
-from essay_writer.paths import essay_dir
 from essay_writer.stages.stage_run import essay_stage
+from essay_writer.workspace.paths import essay_dir
 
 REPO = Path(__file__).resolve().parents[1]
 SRC = REPO / "src" / "essay_writer"

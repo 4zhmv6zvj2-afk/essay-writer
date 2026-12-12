@@ -80,7 +80,7 @@ def under(path: Path, root: Path) -> bool:
 
 def internal_volume(path: Path) -> bool:
     """True when ``path`` hits a reserved host volume (ResearchDrive/BackupDrive/ArchiveDrive)."""
-    from essay_writer.paths import refuse_internal_volume
+    from essay_writer.workspace.paths import refuse_internal_volume
 
     return refuse_internal_volume(path)
 

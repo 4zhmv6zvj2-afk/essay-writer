@@ -22,9 +22,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from essay_writer.durable import replace_bytes, replace_text
-from essay_writer.known_paths import RepoSaveRefused, refuse_repo_write, research_file
-from essay_writer.paths import (
+from essay_writer.workspace.durable import replace_bytes, replace_text
+from essay_writer.workspace.known_paths import RepoSaveRefused, refuse_repo_write, research_file
+from essay_writer.workspace.paths import (
     ESSAY_ID,
     SEQUENCE_ID,
     module_code,

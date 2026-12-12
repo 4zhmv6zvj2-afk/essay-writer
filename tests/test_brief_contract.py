@@ -34,8 +34,6 @@ from essay_writer.brief.diary import (
     section_word_plan,
     title_page_spec,
 )
-from essay_writer.paths import essay_dir, work_dir
-from essay_writer.projects import essay_sequence_new
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stages.late_chain import (
     _deliver_stage10,
@@ -47,6 +45,8 @@ from essay_writer.stages.late_chain import (
 from essay_writer.stages.stage_llm import POINTER_FILE, stage_settings, stage_title
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.word.word import cover_lines, essay_pack_render_word, write_docx
+from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.projects import essay_sequence_new
 
 REPO = Path(__file__).resolve().parents[1]
 TITLES = ("Quay watch", "Tide log", "Crane turn", "Gate count")

@@ -29,10 +29,10 @@ from essay_writer.citations.textutil import (  # noqa: E402
     same_author_initials,
 )
 from essay_writer.citations.writer_markers import marker_ids, mask_markers  # noqa: E402
-from essay_writer.fingerprint import file_sha256  # noqa: E402
 from essay_writer.word.review import stored_review_word_hashes  # noqa: E402
 from essay_writer.word.word import _paragraph_segments  # noqa: E402
 from essay_writer.word.word_references import cite_reference_gaps  # noqa: E402
+from essay_writer.workspace.fingerprint import file_sha256  # noqa: E402
 
 _TEXT = frozenset({".md", ".txt"})
 _WORD = frozenset({".docx"})

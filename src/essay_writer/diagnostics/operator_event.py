@@ -19,7 +19,7 @@ from essay_writer.diagnostics.debug_log import (
     redact_text,
     scrub,
 )
-from essay_writer.paths import ESSAY_ID, SEQUENCE_ID
+from essay_writer.workspace.paths import ESSAY_ID, SEQUENCE_ID
 
 MAX_LINES = 200
 MAX_BYTES = 256 * 1024

@@ -15,8 +15,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from essay_writer.durable import replace_text
 from essay_writer.install.host_env import RESIDUALS, Enable, package_root
+from essay_writer.workspace.durable import replace_text
 
 
 def _writer_script_candidates() -> list[Path]:

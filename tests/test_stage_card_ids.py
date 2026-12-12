@@ -3,11 +3,11 @@
 from helpers import ESSAY, open_sequence, picked
 
 from essay_writer.diagnostics.health import essay_health
-from essay_writer.projects import essay_projects
 from essay_writer.server import HANDLERS
 from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.stages.stage_notes import render_tracking
 from essay_writer.stages.stage_run import essay_stage
+from essay_writer.workspace.projects import essay_projects
 
 MODULE = ESSAY
 

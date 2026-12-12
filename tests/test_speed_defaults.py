@@ -5,7 +5,6 @@ from __future__ import annotations
 from helpers import open_sequence
 from test_prompt_budget import MAX_ASSEMBLED_TOKENS
 
-from essay_writer.paths import module_code
 from essay_writer.research.search import (
     MAX_SAVED_ABSTRACTS,
     _save_lookup_abstracts,
@@ -14,6 +13,7 @@ from essay_writer.research.search import (
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.stages.stage_llm import stage_rules_briefing
 from essay_writer.tools import DOORS
+from essay_writer.workspace.paths import module_code
 
 
 def test_saved_abstracts_capped_at_20_in_rank_order_while_pdfs_uncapped(workspace) -> None:

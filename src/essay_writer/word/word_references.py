@@ -6,7 +6,7 @@ import re
 
 from essay_writer.citations.reference_line import reference_line, reference_parts
 from essay_writer.citations.textutil import fold_name
-from essay_writer.confirm import refuse
+from essay_writer.workspace.confirm import refuse
 
 PACK_REFERENCES_MARKDOWN = "references_markdown"
 _CITE_TOKEN = re.compile(r"(.+),\s*(\d{4}[a-z]?)\Z", re.IGNORECASE)
@@ -500,7 +500,7 @@ def _short_id_source(
             found = source_by_short_id(short_id, dicts)
             if found is not None:
                 return dict(found)
-        from essay_writer.state import load_state
+        from essay_writer.workspace.state import load_state
 
         state = load_state(ident)
         pools: list[object] = []

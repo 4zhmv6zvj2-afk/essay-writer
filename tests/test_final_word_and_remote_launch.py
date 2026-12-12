@@ -18,7 +18,6 @@ from helpers import (
 from test_stage10_sequence_write import MODULE, NUMBER, _brief, _kick, _output, _pack, _park
 
 from essay_writer.brief.brief_contract import remember_registration
-from essay_writer.paths import work_dir
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stages.late_chain import finish_stage_reply
 from essay_writer.stages.stage_launch import (
@@ -30,7 +29,8 @@ from essay_writer.stages.stage_launch import (
 from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.stages.stage_run import _commit_pointer, essay_stage
 from essay_writer.stages.stage_state import load_pointer
-from essay_writer.state import load_state, save_state
+from essay_writer.workspace.paths import work_dir
+from essay_writer.workspace.state import load_state, save_state
 
 MISSING = "The final Word file is missing."
 LINK = (

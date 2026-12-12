@@ -10,9 +10,9 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer import __version__
-from essay_writer.durable import replace_text
 from essay_writer.install.first_run_host import mcp_template, serving_interpreter, writer_script
 from essay_writer.prompt_loader import text
+from essay_writer.workspace.durable import replace_text
 
 PLUGIN_NAME = "essay-writer"
 

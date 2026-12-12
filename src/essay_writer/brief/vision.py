@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from essay_writer.fingerprint import file_sha256
+from essay_writer.workspace.fingerprint import file_sha256
 
 SOURCE = "essay_writer.brief.vision.prepare_photo"
 MAX_PHOTO_BYTES = 2_000_000

@@ -21,16 +21,16 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.confirm import card_digest
-from essay_writer.fingerprint import digest
 from essay_writer.install.setup import essay_setup
-from essay_writer.paths import work_dir
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.research.search import essay_dig
 from essay_writer.stages import stage_llm
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer
 from essay_writer.stages.writing_basics import STAGE_ORDER
+from essay_writer.workspace.confirm import card_digest
+from essay_writer.workspace.fingerprint import digest
+from essay_writer.workspace.paths import work_dir
 
 SETUP_TOOL_DIR = "essay_setup"
 DIG_TOOL_DIR = "essay_search"
@@ -78,7 +78,7 @@ def _setup_args(tmp_path):
 
 def _setup_env(tmp_path, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
 
 
 def test_setup_draft_binds_key_and_email_by_hash(tmp_path, monkeypatch):

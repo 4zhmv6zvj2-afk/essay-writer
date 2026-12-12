@@ -4,8 +4,8 @@ from pathlib import Path
 
 from helpers import mark_stage7_edited, open_sequence, write_upload
 
-from essay_writer.paths import essay_dir
 from essay_writer.word.word import essay_pack_render_word, word_manifest
+from essay_writer.workspace.paths import essay_dir
 
 MODULE = "MOD1012AA"
 SENTENCE = (

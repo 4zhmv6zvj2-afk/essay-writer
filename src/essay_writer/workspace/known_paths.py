@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from essay_writer.paths import (
+from essay_writer.workspace.paths import (
     essay_dir,
     kb1_module_dir,
     kb1_root,
@@ -104,7 +104,7 @@ def repo_root() -> Path:
     for parent in here.parents:
         if (parent / "pyproject.toml").is_file() and (parent / "src" / "essay_writer").is_dir():
             return parent
-    return here.parents[2]
+    return here.parents[3]
 
 
 def is_roam_root(path: Path) -> bool:
@@ -361,7 +361,7 @@ def repo_save_refused(path: Path) -> bool:
 
 def guard_write_door(*paths: object) -> dict[str, object] | None:
     """Refuse a write door whose destination is the code checkout."""
-    from essay_writer.confirm import refuse
+    from essay_writer.workspace.confirm import refuse
 
     for raw in paths:
         if raw is None:

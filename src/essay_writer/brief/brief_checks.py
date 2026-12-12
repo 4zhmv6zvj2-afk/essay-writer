@@ -18,7 +18,7 @@ from essay_writer.brief.brief_io import module_brief_text
 from essay_writer.brief.cover_spec import genre_from_brief_text
 from essay_writer.brief.programme import MODULE_EXAMPLES
 from essay_writer.citations.textutil import WORD, count_words, norm_space, sentences
-from essay_writer.paths import module_code
+from essay_writer.workspace.paths import module_code
 
 # Word-count bands and citation counting from synthetic module briefs (`docs/samples-study.md`).
 # Document and record rules win when stated; pack `word_rules` fill in only what the documents leave silent.

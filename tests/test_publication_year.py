@@ -19,9 +19,9 @@ from essay_writer.citations.cite_open import (
     publication_year,
 )
 from essay_writer.citations.reference_line import reference_line as _reference_line
-from essay_writer.paths import work_dir
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.word.essay_draft import ship_4a, ship_4b
+from essay_writer.workspace.paths import work_dir
 
 
 def reference_line(source: dict) -> str:
@@ -61,7 +61,7 @@ def _look_body(seq: str, stage: str) -> str:
 
 
 def _plant(seq: str, name: str, **source: object) -> dict:
-    from essay_writer.state import load_state, save_state
+    from essay_writer.workspace.state import load_state, save_state
 
     row = {
         "id": "src-author",

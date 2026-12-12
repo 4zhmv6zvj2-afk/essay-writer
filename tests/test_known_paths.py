@@ -3,18 +3,24 @@
 import json
 from pathlib import Path
 
-from helpers import ESSAY, OTHER, open_sequence
+import pytest
+from helpers import ESSAY, OTHER, open_sequence, write_upload
 
-from essay_writer.known_paths import (
+from essay_writer.brief import assignment_gate
+from essay_writer.research.saved_sources import _file_digest, _resolve_note, attach_note, note_file
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.word import essay_draft
+from essay_writer.word.essay_draft import gathered_pdfs, reconcile_before_4b, ship_4b
+from essay_writer.workspace import known_paths, new_version, paths, user_place
+from essay_writer.workspace.known_paths import (
     KNOWN_PATHS_LINE,
     RESEARCH_STAGES,
     allow_research_path,
     guard_write_door,
     is_roam_root,
+    known_recorded_paths,
     repo_root,
 )
-from essay_writer.stages.stage_llm import stage_settings
-from essay_writer.word.essay_draft import gathered_pdfs, reconcile_before_4b
 
 REPO = Path(__file__).resolve().parents[1]
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
@@ -39,14 +45,16 @@ def test_research_overlays_carry_the_allowlist():
     assert KNOWN_PATHS_LINE not in stage_settings("5")["prompt_overlay"]
     assert KNOWN_PATHS_LINE not in stage_settings("10")["prompt_overlay"]
 
-    blocked = guard_write_door(repo_root() / "src" / "essay_writer" / "known_paths.py")
+    blocked = guard_write_door(
+        repo_root() / "src" / "essay_writer" / "workspace" / "known_paths.py"
+    )
     assert blocked is not None
     assert blocked["refused"] == "repo-not-save"
 
 
 def test_allowlist_accepts_known_paths_and_refuses_the_rest(workspace, tmp_path):
     seq = open_sequence()
-    code = repo_root() / "src" / "essay_writer" / "known_paths.py"
+    code = repo_root() / "src" / "essay_writer" / "workspace" / "known_paths.py"
     reading = allow_research_path(seq, str(code))
     assert reading["allowed"] is True
     assert reading["kind"] == "repo"
@@ -142,3 +150,209 @@ def test_reconcile_does_not_search_home_documents_or_volumes(workspace, monkeypa
     assert all(not is_roam_root(path) for path in walked)
     reconcile_before_4b(seq, documents=Path("/Volumes"))
     assert all(not is_roam_root(path) for path in walked)
+
+
+def test_saved_sources_and_ship_4b_confine_notes_to_reviews(workspace, tmp_path):
+    seq = open_sequence()
+    outside = tmp_path / "secret.md"
+    outside.write_text("TOP SECRET\n", encoding="utf-8")
+
+    assert _resolve_note(str(outside), seq) is None
+    assert _resolve_note("../../secret.md", seq) is None
+    assert _resolve_note(f"Essay-writer/{ESSAY}/versions/1/setup.secrets.json", seq) is None
+    assert note_file({"note": str(outside)}, seq) is None
+    assert _file_digest(str(outside), seq) == ""
+
+    # Poisoned sources.json cannot escape output/reviews during attach_note or ship_4b
+    seq_dir = workspace / "Essay-writer" / ESSAY / "versions" / "1"
+    sources_file = seq_dir / "sources.json"
+    sources_file.write_text(
+        json.dumps(
+            {
+                "written": True,
+                "entries": [
+                    {
+                        "source_id": "S1",
+                        "title": "Paper",
+                        "author": "Smith, J.",
+                        "year": "2020",
+                        "note": str(outside),
+                    }
+                ],
+                "gap": "",
+            }
+        ),
+        encoding="utf-8",
+    )
+    attached = attach_note(seq, "S1", "Trying to overwrite outside file")
+    assert attached["ok"] is False
+    assert outside.read_text(encoding="utf-8") == "TOP SECRET\n"
+
+    # ship_4b ignores out-of-reviews reuse path and creates its own confined review instead
+    upload = workspace / "uploads" / ESSAY / "paper.pdf"
+    upload.parent.mkdir(parents=True, exist_ok=True)
+    upload.write_bytes(PDF)
+    shipped = ship_4b(
+        seq,
+        [
+            {
+                "id": "S1",
+                "title": "Paper",
+                "author": "Smith, J.",
+                "year": "2020",
+                "locator": f"uploads/{ESSAY}/paper.pdf",
+            }
+        ],
+        None,
+    )
+    assert shipped.get("blocked") is not True
+    assert outside.read_text(encoding="utf-8") == "TOP SECRET\n"
+    assert not (tmp_path / "secret.docx").exists()
+
+
+def test_known_paths_blocks_poisoned_fields_and_save_bypass(workspace, tmp_path):
+    seq = open_sequence()
+    seq_dir = workspace / "Essay-writer" / ESSAY / "versions" / "1"
+    other_pdf = workspace / "uploads" / OTHER / "other.pdf"
+    other_pdf.parent.mkdir(parents=True, exist_ok=True)
+    other_pdf.write_bytes(PDF)
+    outside_doc = tmp_path / "outside.pdf"
+    outside_doc.write_bytes(PDF)
+    secret_file = workspace / "Essay-writer" / "setup.secrets.json"
+    secret_file.write_text('{"CONSENSUS_API_KEY":"x"}\n', encoding="utf-8")
+
+    (seq_dir / "state.json").write_text(
+        json.dumps(
+            {
+                "industry": [{"locator": str(outside_doc)}],
+                "host_voice": {"path": str(other_pdf)},
+                "saved_pack": {"file": str(secret_file)},
+                "research": {
+                    "summary": {
+                        "sources": [
+                            {"locator": str(other_pdf)},
+                            {"locator": str(secret_file)},
+                            {"locator": str(outside_doc)},
+                        ]
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    recorded = known_recorded_paths(seq)
+    assert other_pdf.resolve() not in recorded
+    assert secret_file.resolve() not in recorded
+    # Even a valid listed path cannot be used with save=True
+    assert allow_research_path(seq, str(outside_doc), save=True)["allowed"] is False
+    assert allow_research_path(seq, str(secret_file), save=False)["allowed"] is False
+
+
+def test_paths_rejects_traversal_and_untrusted_legacy_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for bad in (
+        "../MOD1004AA",
+        "MOD1004AA/1",
+        "MOD1004AA\\1",
+        "MOD1004AA\x00x",
+        ".hidden",
+        "C:MOD",
+    ):
+        with pytest.raises(ValueError):
+            paths.module_code(bad)
+        with pytest.raises(ValueError):
+            paths.essay_dir(bad)
+        with pytest.raises(ValueError):
+            paths.work_dir(bad)
+    assert paths.module_code("MOD1004AA-1") == "MOD1004AA"
+    assert paths.module_code("setup") == "setup"
+    assert paths.module_code("handoff-import-MOD1004AA") == "handoff-import-MOD1004AA"
+
+    fake_home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+    trap_dl = fake_home / "Downloads" / "app"
+    trap_dl.mkdir(parents=True)
+    (fake_home / "Downloads" / "setup.json").write_text(
+        json.dumps({"app_path": str(trap_dl)}), encoding="utf-8"
+    )
+    trap_sub = fake_home / "not-essay-writer-trap"
+    trap_sub.mkdir(parents=True)
+    (fake_home / "setup.json").write_text(json.dumps({"app_path": str(trap_sub)}), encoding="utf-8")
+    assert paths._legacy_beside_setup() is None
+
+
+def test_assignment_gate_known_paths_new_version_and_user_place_confinement(
+    workspace: Path, tmp_path: Path
+) -> None:
+    seq1 = open_sequence()
+    open_sequence()
+
+    # 1. assignment_gate._scheme_file ignores symlinks and passes essay_id confinement
+    scheme_real = tmp_path / "outside-scheme.txt"
+    scheme_real.write_text("secret rubric", encoding="utf-8")
+    mod_folder = workspace / "Essay-writer" / ESSAY
+    (mod_folder / "mark-scheme.txt").symlink_to(scheme_real)
+    assert assignment_gate._scheme_file(seq1) == ""
+
+    # 2. known_paths excludes sibling sequence versions/<other> and _gathered_texts skips external files
+    seq2_note = workspace / "Essay-writer" / ESSAY / "versions" / "2" / "tracking" / "notes.md"
+    seq2_note.parent.mkdir(parents=True, exist_ok=True)
+    seq2_note.write_text("sibling secret note", encoding="utf-8")
+    assert known_paths.allow_research_path(seq1, str(seq2_note), save=False)["allowed"] is False
+
+    external_doc = tmp_path / "outside.txt"
+    external_doc.write_text("outside body", encoding="utf-8")
+    assert essay_draft._gathered_texts(seq1, [{"locator": str(external_doc)}]) == {}
+
+    # 4. new_version._file_still_there rejects traversal and symlinks outside workspace
+    assert new_version._file_still_there({"path": "../outside.txt"}) is False
+    assert new_version._file_still_there({"path": "/etc/passwd"}) is False
+    sym_paper = workspace / "uploads" / "sym.pdf"
+    sym_paper.parent.mkdir(parents=True, exist_ok=True)
+    sym_paper.symlink_to(external_doc)
+    assert new_version._file_still_there({"path": "uploads/sym.pdf"}) is False
+
+    # 5. user_place._folder refuses arbitrary host folders, hidden folders, and symlinks
+    hidden_ws = workspace / ".hidden-folder"
+    hidden_ws.mkdir()
+    sym_ws = workspace / "sym-folder"
+    sym_ws.symlink_to(workspace / "Essay-writer" / ESSAY)
+    assert user_place._folder(str(known_paths.repo_root() / "src")) is None
+    assert user_place._folder(str(hidden_ws)) is None
+    assert user_place._folder(str(sym_ws)) is None
+    assert user_place._folder(str(workspace / "Essay-writer" / ESSAY)) is not None
+
+
+def test_m07_m08_known_paths_repo_fallback_and_case_insensitive_versions(
+    workspace, tmp_path, monkeypatch
+) -> None:
+    write_upload(workspace)
+    seq1 = open_sequence()
+    seq2 = open_sequence()
+    assert seq1 != seq2
+
+    # Mixed-case "VeRsIoNs" sibling sequence path must be blocked
+    sibling_upper = (
+        workspace / "Essay-writer" / ESSAY / "VeRsIoNs" / "2" / "tracking" / "stage.json"
+    )
+    sibling_upper.parent.mkdir(parents=True, exist_ok=True)
+    sibling_upper.write_text("{}\n", encoding="utf-8")
+    assert known_paths._is_cross_essay_product_path(seq1, sibling_upper) is True
+
+    # Simulate workspace == repo_root() fallback
+    fake_repo = workspace
+    (fake_repo / "pyproject.toml").write_text("[project]\nname='x'\n", encoding="utf-8")
+    (fake_repo / "src" / "essay_writer").mkdir(parents=True, exist_ok=True)
+    (fake_repo / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    monkeypatch.setattr(known_paths, "repo_root", lambda: fake_repo)
+
+    assert known_paths.allow_research_path(seq1, str(fake_repo / ".env"))["allowed"] is False
+    assert (
+        known_paths.allow_research_path(seq1, str(fake_repo / "Essay-writer" / "incident.jsonl"))[
+            "allowed"
+        ]
+        is False
+    )
+    assert known_paths.allow_research_path(seq1, str(sibling_upper))["allowed"] is False

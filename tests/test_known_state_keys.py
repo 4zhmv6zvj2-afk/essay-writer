@@ -9,7 +9,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from essay_writer.state import _KNOWN_STATE_KEYS
+from essay_writer.workspace.state import _KNOWN_STATE_KEYS
 
 ROOT = Path(__file__).resolve().parents[1] / "src" / "essay_writer"
 _SAVERS = {"save_state", "_save_state", "save_sequence_state"}

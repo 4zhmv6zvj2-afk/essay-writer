@@ -3,7 +3,6 @@
 from pathlib import Path
 
 from essay_writer.install.first_run import package_root
-from essay_writer.known_paths import allow_research_path
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.research.search import essay_dig
 from essay_writer.server import HANDLERS, REVIEW_HANDLERS
@@ -23,6 +22,7 @@ from essay_writer.word import word
 from essay_writer.word.essay_draft import ship_4a
 from essay_writer.word.review import REVIEW_PROMPT, eqr_verdict, essay_review
 from essay_writer.word.word import essay_pack_render_word as word_render
+from essay_writer.workspace.known_paths import allow_research_path
 
 
 def test_four_roles_and_the_spine():

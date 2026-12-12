@@ -18,13 +18,13 @@ from helpers import open_sequence, store_confirmed_question
 from essay_writer.install.first_run_install import install_uploaded_copy
 from essay_writer.install.first_run_mac import choose_mac_handoff, copy_deliverable_to_mac
 from essay_writer.install.setup import essay_setup, mid_office, persisted_shell
-from essay_writer.paths import student_chat_path
 from essay_writer.research.resolvers import enrich_sources, unpaywall_email
 from essay_writer.research.search import consensus_api_key, essay_dig
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.student_voice import say, speak
-from essay_writer.user_place import chat_place
 from essay_writer.word.word_log import completed_draft_chat
+from essay_writer.workspace.paths import student_chat_path
+from essay_writer.workspace.user_place import chat_place
 
 KEY = "dummy-consensus-key"
 EMAIL = "dummy-reader@example.com"
@@ -51,7 +51,7 @@ def _quiet_lookup_env(monkeypatch) -> None:
 
 def _missing_workspace(monkeypatch, tmp_path: Path) -> Path:
     missing = tmp_path / "no-workspace"
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", missing)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", missing)
     _quiet_lookup_env(monkeypatch)
     return missing
 
@@ -251,7 +251,7 @@ def _shell_record(tmp_path: Path, monkeypatch, body: dict[str, object]) -> None:
     monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
     cloud = tmp_path / "workspace"
     cloud.mkdir(exist_ok=True)
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     record_dir = cloud / "Essay-writer"
     record_dir.mkdir(exist_ok=True)
     (record_dir / "setup.json").write_text(json.dumps(body) + "\n", encoding="utf-8")
@@ -309,7 +309,7 @@ def test_unknown_stored_shell_choice_fails_without_selecting_grok_build(
 def _beside_app_shell(tmp_path: Path, monkeypatch, body: dict[str, object]) -> None:
     """Setup record beside the app, with the override root set and no cloud workspace."""
     missing = tmp_path / "no-workspace"
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", missing)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", missing)
     app = tmp_path / "chosen-app"
     record = dict(body)
     record["app_path"] = str(app)
@@ -358,8 +358,8 @@ def test_beside_app_missing_shell_stays_cursor_with_the_override_root(tmp_path, 
 
 
 def _refuse_save(monkeypatch, tmp_path: Path, folder: Path) -> None:
-    monkeypatch.setattr("essay_writer.paths.saved_setup_path", lambda: None)
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "no-workspace")
+    monkeypatch.setattr("essay_writer.workspace.paths.saved_setup_path", lambda: None)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "no-workspace")
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
     kb1 = tmp_path / "ordinary-kb1"
@@ -432,7 +432,7 @@ def test_ordinary_folder_saves_from_setup_first_run_and_folder_choice(
     assert kb1.is_dir()
     assert not missing.exists()
 
-    monkeypatch.setattr("essay_writer.paths.saved_setup_path", lambda: None)
+    monkeypatch.setattr("essay_writer.workspace.paths.saved_setup_path", lambda: None)
     source = tmp_path / "essay.docx"
     source.write_bytes(b"word-bytes")
     mac = tmp_path / "Documents" / "Course Copies"

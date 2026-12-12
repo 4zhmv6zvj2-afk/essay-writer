@@ -168,7 +168,7 @@ def test_ac9_mid_office_start_logs_stage_settings(workspace, monkeypatch):
         monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
         monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
         monkeypatch.delenv("ESSAY_WRITER_OPERATOR_E2E", raising=False)
-        monkeypatch.setattr("essay_writer.paths.saved_setup_path", lambda: setup)
+        monkeypatch.setattr("essay_writer.workspace.paths.saved_setup_path", lambda: setup)
         monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _started)
         sequence = open_sequence()
         assert debug_enabled() is False

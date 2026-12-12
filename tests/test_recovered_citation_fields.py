@@ -10,16 +10,16 @@ from docx import Document
 from helpers import ESSAY, open_sequence, plant_review_word_hash
 
 from essay_writer.brief.brief_contract import remember_registration
-from essay_writer.paths import essay_dir, work_dir
-from essay_writer.records import write_json
 from essay_writer.stages.late_chain import (
     _load_stage10_pack,
     _reference_lines_from_docx,
     copy_final_word,
     write_stage10,
 )
-from essay_writer.state import load_state, save_state
 from essay_writer.word.word import render_word, write_docx
+from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.records import write_json
+from essay_writer.workspace.state import load_state, save_state
 
 
 def _write_brief(module: str = ESSAY) -> None:

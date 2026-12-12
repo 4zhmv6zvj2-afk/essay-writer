@@ -17,7 +17,6 @@ from docx import Document
 from helpers import recorded_marker_draft
 
 from essay_writer.brief.assignment_gate import assignment_requirements
-from essay_writer.known_paths import RepoSaveRefused, repo_root
 from essay_writer.word import word
 from essay_writer.word.docx_primitives import EmptyFooter
 from essay_writer.word.word import (
@@ -25,6 +24,7 @@ from essay_writer.word.word import (
     render_word,
     save_draft_word_pair,
 )
+from essay_writer.workspace.known_paths import RepoSaveRefused, repo_root
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "tests" / "fixtures" / "runs"

@@ -24,20 +24,7 @@ from essay_writer.brief.programme import referencing_record
 from essay_writer.citations.cite_open import citation_year, open_for_citation, pdf_from_source
 from essay_writer.citations.not_in_sources import read_gathered_text
 from essay_writer.citations.referencing_guide import read_handbook
-from essay_writer.copy import essay_shelf_get, essay_shelf_put
 from essay_writer.install.setup import essay_setup
-from essay_writer.intake import essay_intake, essay_unassigned_collect
-from essay_writer.known_paths import (
-    RepoSaveRefused,
-    repo_root,
-    repo_save_refused,
-    research_file,
-)
-from essay_writer.projects import (
-    essay_project_archive,
-    essay_project_unarchive,
-    essay_sequence_new,
-)
 from essay_writer.research.downloads import fetch_url
 from essay_writer.research.free_copies import essay_download_leftovers
 from essay_writer.research.research import essay_research_full, essay_research_summary
@@ -57,6 +44,19 @@ from essay_writer.word.gates import essay_gates
 from essay_writer.word.revise import essay_revise
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word, write_docx
+from essay_writer.workspace.copy import essay_shelf_get, essay_shelf_put
+from essay_writer.workspace.intake import essay_intake, essay_unassigned_collect
+from essay_writer.workspace.known_paths import (
+    RepoSaveRefused,
+    repo_root,
+    repo_save_refused,
+    research_file,
+)
+from essay_writer.workspace.projects import (
+    essay_project_archive,
+    essay_project_unarchive,
+    essay_sequence_new,
+)
 
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
 QUOTE = "The pack on the house door left a tip in the smoke"
@@ -110,7 +110,7 @@ def _plant_4a(workspace, seq, url=None):
     plant_gathered_source(seq)
     confirm_download_words(seq, "Chokepoints crude")
     if url:
-        from essay_writer.state import load_state, save_state
+        from essay_writer.workspace.state import load_state, save_state
 
         state = load_state(seq)
         source_row = state["research"]["summary"]["sources"][0]
@@ -279,7 +279,7 @@ def test_research_opens_go_through_allow_research_path(workspace, tmp_path):
     assert _pdf_path(seq, str(secret)) is None
     assert open_critical_markdown(note, seq) == ""
 
-    checkout = repo_root() / "src" / "essay_writer" / "known_paths.py"
+    checkout = repo_root() / "src" / "essay_writer" / "workspace" / "known_paths.py"
     assert research_file(seq, str(checkout)) is not None
     assert research_file(seq, str(checkout), save=True) is None
 
@@ -315,7 +315,7 @@ def test_repo_save_is_refused_on_write_doors(workspace, monkeypatch):
         write_docx(seq, {}, report, bad)
     assert not bad.exists()
 
-    monkeypatch.setattr("essay_writer.known_paths.repo_save_refused", lambda _path: True)
+    monkeypatch.setattr("essay_writer.workspace.known_paths.repo_save_refused", lambda _path: True)
     doors = [
         essay_research_summary(seq, TOPIC, "preview"),
         essay_research_full(seq, TOPIC, "preview"),

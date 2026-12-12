@@ -28,15 +28,15 @@ from helpers import (
 from essay_writer.brief.assignment_gate import read_assignment
 from essay_writer.brief.brief_contract import pack_with_registration, remember_registration
 from essay_writer.brief.diary import blank_field_labels, diary_cover_lines, title_page_spec
-from essay_writer.paths import essay_dir, work_dir
-from essay_writer.projects import essay_sequence_new
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stages.late_chain import _load_stage10_pack, write_stage10
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer
-from essay_writer.state import load_state, save_state
 from essay_writer.word.word import cover_lines, word_manifest, write_docx
+from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.projects import essay_sequence_new
+from essay_writer.workspace.state import load_state, save_state
 
 MODULE = "RPT5001AA"
 NUMBER = "445566"
@@ -157,7 +157,7 @@ def _pack(seq: str) -> dict:
 
 
 def _store_pack(seq: str, pack: dict) -> None:
-    from essay_writer.state import load_state, save_state
+    from essay_writer.workspace.state import load_state, save_state
 
     state = load_state(seq)
     state["saved_pack"] = with_word_references(dict(pack))

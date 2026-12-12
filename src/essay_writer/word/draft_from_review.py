@@ -13,7 +13,7 @@ from typing import Any
 
 from essay_writer.brief import assignment_gate as essay_assignment_gate
 from essay_writer.brief.assignment_gate import mark_scheme_text, question_is_answered
-from essay_writer.paths import work_dir
+from essay_writer.workspace.paths import work_dir
 
 CRITICAL_REVIEW = "critical-review"
 INVENT = "not-in-sources"

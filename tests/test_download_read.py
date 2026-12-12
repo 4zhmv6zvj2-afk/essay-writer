@@ -23,7 +23,6 @@ from essay_writer.citations.cite_open import (
 )
 from essay_writer.install.first_run import copy_deliverable_to_mac
 from essay_writer.install.quarantine import clear_mac_quarantine
-from essay_writer.known_paths import RepoSaveRefused, repo_root
 from essay_writer.research.downloads import run_downloads
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.stages.stage_llm import HOUSE_MODEL, stage_settings
@@ -34,6 +33,7 @@ from essay_writer.word.essay_draft import (
     ship_4a,
     ship_4b,
 )
+from essay_writer.workspace.known_paths import RepoSaveRefused, repo_root
 
 REPO = Path(__file__).resolve().parents[1]
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
@@ -224,7 +224,7 @@ def test_reconcile_checks_disk_and_documents_not_the_zip(workspace, tmp_path):
     archive_path = zipped / "papers.zip"
     with zipfile.ZipFile(archive_path, "w") as archive:
         archive.writestr("only-in-zip-paper.pdf", PDF)
-    from essay_writer.state import load_state, save_state
+    from essay_writer.workspace.state import load_state, save_state
 
     state = load_state(seq)
     state["research"] = {

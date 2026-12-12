@@ -5,7 +5,7 @@ from __future__ import annotations
 from contextvars import ContextVar, Token
 from typing import Any
 
-from essay_writer.paths import BRIEF_NAMES, essay_dir
+from essay_writer.workspace.paths import BRIEF_NAMES, essay_dir
 
 _BRIEF_ASK: ContextVar[dict[str, str] | None] = ContextVar("essay_writer_brief_ask", default=None)
 _OPENING_ASK: ContextVar[dict[str, Any] | None] = ContextVar(

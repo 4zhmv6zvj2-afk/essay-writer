@@ -19,11 +19,11 @@ from helpers import (
     plant_gathered_source,
 )
 
-from essay_writer.paths import work_dir
 from essay_writer.shells import front_office_call
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.student_voice import speak
 from essay_writer.word.review import CLAIM_CHECKS, NORTH_STAR, essay_review, write_findings_note
+from essay_writer.workspace.paths import work_dir
 
 REPO = Path(__file__).resolve().parents[1]
 CONSTITUTION = "This is a report. How do chokepoints constrain the corridor?"
@@ -34,7 +34,7 @@ def _essay_bot(tmp_path) -> Path:
 
 
 def _brief() -> None:
-    from essay_writer.paths import essay_dir
+    from essay_writer.workspace.paths import essay_dir
 
     folder = essay_dir(ESSAY)
     folder.mkdir(parents=True, exist_ok=True)

@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from essay_writer.known_paths import repo_root
 from essay_writer.runtime_data import handbook_text
+from essay_writer.workspace.known_paths import repo_root
 
 _ENDNOTE = re.compile(r"(?im)EndNote style to select:\s*\*\*(.+?)\*\*")
 _CSL = re.compile(r"(?im)^[-*]\s*CSL file:\s*(.+?)\s*$")

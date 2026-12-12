@@ -30,12 +30,12 @@ from essay_writer.brief.assignment_gate import (
     read_assignment,
 )
 from essay_writer.citations.textutil import word_band_from_brief_text
-from essay_writer.paths import essay_dir
 from essay_writer.specialists import grok_bot
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.specialists.writer import document_word_band
 from essay_writer.stages.stage_llm import brief_genre, stage_title
 from essay_writer.stages.stage_run import essay_stage
+from essay_writer.workspace.paths import essay_dir
 
 EVALUATE = (
     "Evaluate how a named supply chain should integrate sustainability for competitive advantage."

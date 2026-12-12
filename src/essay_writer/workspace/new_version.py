@@ -19,11 +19,11 @@ import re
 from pathlib import Path
 from typing import Any
 
-from essay_writer.confirm import refuse
-from essay_writer.known_paths import refuse_repo_write
-from essay_writer.paths import confine, sequence_write_error, work_dir, workspace_root
-from essay_writer.records import read_json, write_json
 from essay_writer.research.sources import TOKEN_MIN, token_overlap
+from essay_writer.workspace.confirm import refuse
+from essay_writer.workspace.known_paths import refuse_repo_write
+from essay_writer.workspace.paths import confine, sequence_write_error, work_dir, workspace_root
+from essay_writer.workspace.records import read_json, write_json
 
 RECORD = "roll-forward.json"
 REFERENCE = "reference"
@@ -287,9 +287,9 @@ def choose_paper(essay_id: str, choice: object) -> dict[str, Any]:
     id_error = sequence_write_error(essay_id)
     if id_error:
         return refuse("essay-id", id_error)
-    from essay_writer.known_paths import guard_write_door
     from essay_writer.stages.stage_state import load_pointer
-    from essay_writer.state import record_damage_refusal
+    from essay_writer.workspace.known_paths import guard_write_door
+    from essay_writer.workspace.state import record_damage_refusal
 
     blocked = guard_write_door(work_dir(essay_id))
     if blocked:

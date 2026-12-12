@@ -16,7 +16,6 @@ from test_word_references_4a import JONES_LINE, MODULE, QIN_LINE, _plant_stage10
 from essay_writer import __version__
 from essay_writer.citations.citation_limits import apply_body_cites
 from essay_writer.citations.reference_line import reference_line
-from essay_writer.paths import module_code, work_dir
 from essay_writer.research.saved_sources import (
     _stored_for_part,
     attach_note,
@@ -32,10 +31,11 @@ from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_notes import note_look
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.writing_basics import STAGE_ORDER
-from essay_writer.state import load_state, save_state
 from essay_writer.word.essay_draft import ship_4b
 from essay_writer.word.review import PERSON_BLOCK, essay_review, writer_clears_left
 from essay_writer.word.word_references import stage10_reference_block, usable_word_reference_lines
+from essay_writer.workspace.paths import module_code, work_dir
+from essay_writer.workspace.state import load_state, save_state
 
 REPO = Path(__file__).resolve().parents[1]
 HYPHEN = "\u2010"
@@ -560,7 +560,7 @@ def test_a_missing_research_note_stays_visible(workspace):
     smith = _entry(seq, "smith")
     path = Path(smith["note"])
     if not path.is_absolute():
-        from essay_writer.paths import workspace_root
+        from essay_writer.workspace.paths import workspace_root
 
         path = workspace_root() / smith["note"]
     original = path.read_text(encoding="utf-8")
@@ -642,7 +642,7 @@ def test_a_disagreement_is_named_and_not_silently_resolved(workspace):
     """AC-cite-lib-11: A stored-detail conflict is named, and neither record is rewritten."""
     seq, rows = _ready()
     smith = _entry(seq, "smith")
-    from essay_writer.paths import workspace_root
+    from essay_writer.workspace.paths import workspace_root
 
     path = workspace_root() / smith["note"]
     record_path = path.with_name(f"{path.stem}.record.json")
@@ -748,7 +748,7 @@ def test_a_source_already_listed_is_reused(workspace):
     """AC-cite-lib-12: A source already on the list keeps its entry and its note."""
     seq, rows = _ready()
     smith = _entry(seq, "smith")
-    from essay_writer.paths import workspace_root
+    from essay_writer.workspace.paths import workspace_root
 
     note = workspace_root() / smith["note"]
     before = note.read_bytes()

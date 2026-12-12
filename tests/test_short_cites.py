@@ -11,10 +11,17 @@ AC4: the revision door reads the same ask, and a proposed draft is cut to it.
 
 from __future__ import annotations
 
-from helpers import open_sequence, picked, plant_stage6_pass_record
+import json
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import pytest
+from helpers import ESSAY, open_sequence, picked, plant_gathered_source, plant_stage6_pass_record
 
 import essay_writer.stages.stage_run as stage_run
 import essay_writer.word.revise as revise
+from essay_writer.citations import shorter_citations
 from essay_writer.citations.citation_limits import load_record
 from essay_writer.citations.shorter_citations import (
     apply_short_cite_request,
@@ -23,12 +30,14 @@ from essay_writer.citations.shorter_citations import (
     shorten,
 )
 from essay_writer.shells import front_office_call
+from essay_writer.specialists import grok_bot
 from essay_writer.stages.stage_notes import note_look
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.writing_basics import STAGE_ORDER
-from essay_writer.state import load_state, save_state
 from essay_writer.word.revise import essay_revise
 from essay_writer.word.word import word_manifest
+from essay_writer.workspace import sequence_handoff
+from essay_writer.workspace.state import load_state, save_state
 
 STUDENT = "Privacy risk reduces willingness to disclose personal data."
 TOPIC_ONLY = "Surveys of privacy and personal data on government websites discuss trust."
@@ -54,7 +63,7 @@ MARKER_MINI_REVIEW = (
 
 
 def _source(seq: str, ident: str, author: str, year: str, quote: str) -> dict:
-    from essay_writer.paths import module_code
+    from essay_writer.workspace.paths import module_code
 
     module = module_code(seq)
     return {
@@ -72,7 +81,7 @@ def _write_paper(seq: str, source: dict) -> None:
     """Put the gathered file on disk so a proposed draft can be inspected."""
     from pathlib import Path
 
-    from essay_writer.paths import workspace_root
+    from essay_writer.workspace.paths import workspace_root
 
     path = workspace_root() / Path(source["locator"])
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -404,3 +413,53 @@ def test_stage_and_word_keep_sentences_after_revision_sets_short_limit(workspace
     prepared, report = word_manifest(seq, pack)
     assert prepared["sections"][0]["body"] == MARKER_MINI_REVIEW
     assert report["sections"][0]["body"] == MARKER_MINI_REVIEW
+
+
+def test_revise_short_cites_handoff_essay_id_and_grok_bot_state_lock(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seq = open_sequence()
+    plant_gathered_source(seq)
+    res = revise.essay_revise(seq, "Shorten cites to 2 sentences.", "preview")
+    assert res["ok"] is True, res
+    assert shorter_citations.limit_for(seq) is None
+
+    # Save commits short-cites.json.
+    saved = revise.essay_revise(seq, "Shorten cites to 2 sentences.", "save")
+    assert saved["stored"] is True
+    assert shorter_citations.limit_for(seq) == 2
+
+    # Handoff import refuses unexpected essay_id.
+    zip_path = tmp_path / "handoff.zip"
+    with zipfile.ZipFile(zip_path, "w") as archive:
+        archive.writestr("manifest.json", "{}")
+    blocked = sequence_handoff.essay_handoff(
+        "import", step="preview", essay_id="MOD9999AA-1", archive_path=str(zip_path)
+    )
+    assert blocked["ok"] is False
+    assert blocked["refused"] == "handoff"
+
+    # remember_approved_look acquires state_lock.
+    lock_calls: list[str] = []
+    real_lock = grok_bot.state_lock
+
+    class _TrackedLock:
+        def __init__(self, eid: str) -> None:
+            self._inner = real_lock(eid)
+            lock_calls.append(eid)
+
+        def __enter__(self) -> Any:
+            return self._inner.__enter__()
+
+        def __exit__(self, *args: Any) -> Any:
+            return self._inner.__exit__(*args)
+
+    monkeypatch.setattr(grok_bot, "state_lock", _TrackedLock)
+    grok_bot.remember_approved_look(seq, "Look line")
+    assert lock_calls == [seq]
+    assert (
+        json.loads(
+            (workspace / "Essay-writer" / ESSAY / "versions" / "1" / "state.json").read_text()
+        )["approved_look"]
+        == "Look line"
+    )

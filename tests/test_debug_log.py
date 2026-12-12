@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 from helpers import open_sequence, store_confirmed_question
 
-from essay_writer import paths
 from essay_writer.diagnostics import debug_log, operator_event
 from essay_writer.diagnostics.debug_log import (
     LOG_FILENAME,
@@ -22,12 +21,13 @@ from essay_writer.diagnostics.debug_log import (
     traced,
 )
 from essay_writer.install.setup import essay_setup
-from essay_writer.paths import workspace_root
 from essay_writer.research import min_sources, search
 from essay_writer.server import INSTRUCTIONS, build_review_server, build_server
 from essay_writer.shells import front_office_call
 from essay_writer.tools import DOORS
 from essay_writer.word.word import essay_pack_render_word
+from essay_writer.workspace import paths
+from essay_writer.workspace.paths import workspace_root
 
 REPO = Path(__file__).resolve().parents[1]
 KEY = "consensus-secret-value"
@@ -50,7 +50,7 @@ def test_debug_log_is_off_by_default(workspace, monkeypatch):
 
 def test_explicit_off_beats_the_setup_record(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "0")
-    monkeypatch.setattr("essay_writer.paths.load_saved_setup", lambda: {"debug": True})
+    monkeypatch.setattr("essay_writer.workspace.paths.load_saved_setup", lambda: {"debug": True})
     assert debug_enabled() is False
     front_office_call("essay_health", {})
     assert not _log(workspace).exists()
@@ -60,7 +60,7 @@ def test_explicit_off_beats_the_setup_record(workspace, monkeypatch):
 
 def test_setup_record_turns_the_log_on_when_the_env_is_unset(workspace, monkeypatch):
     monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
-    monkeypatch.setattr("essay_writer.paths.load_saved_setup", lambda: {"debug": True})
+    monkeypatch.setattr("essay_writer.workspace.paths.load_saved_setup", lambda: {"debug": True})
     assert debug_enabled() is True
     front_office_call("essay_health", {})
     text = _log(workspace).read_text(encoding="utf-8")
@@ -218,7 +218,7 @@ def test_mounted_call_writes_a_line_and_keeps_the_door_arguments(workspace, monk
     assert "step" in setup.input_schema["properties"]
     assert "consensus_api_key" in inspect.signature(essay_setup).parameters
     assert "openalex_api_key" in inspect.signature(essay_setup).parameters
-    from essay_writer.paths import work_dir
+    from essay_writer.workspace.paths import work_dir
 
     global_text = _log(workspace).read_text(encoding="utf-8") if _log(workspace).is_file() else ""
     review_log = work_dir("MOD1004AA") / LOG_FILENAME
@@ -236,7 +236,7 @@ def test_mounted_call_writes_a_line_and_keeps_the_door_arguments(workspace, monk
 
 def test_setup_keeps_an_operator_flag_out_of_the_reply(workspace, monkeypatch):
     monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", workspace / "missing-cloud")
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", workspace / "missing-cloud")
     app = workspace / "app"
     kb1 = workspace / "KB1"
     draft = essay_setup(
@@ -306,21 +306,25 @@ def test_student_install_stays_off_and_cloud_where_does_not_turn_the_log_on(work
     """Student where stays off. Cloud-computer where alone stays off. The operator flag still turns the log on."""
     monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
     monkeypatch.delenv("ESSAY_WRITER_OPERATOR_E2E", raising=False)
-    monkeypatch.setattr("essay_writer.paths.load_saved_setup", lambda: {"where": "user-local"})
+    monkeypatch.setattr(
+        "essay_writer.workspace.paths.load_saved_setup", lambda: {"where": "user-local"}
+    )
     assert debug_enabled() is False
     front_office_call("essay_health", {})
     assert not _log(workspace).exists()
 
     monkeypatch.setattr(
-        "essay_writer.paths.load_saved_setup",
+        "essay_writer.workspace.paths.load_saved_setup",
         lambda: {"where": "grokbot-cloud-computer"},
     )
     assert debug_enabled() is False
     front_office_call("essay_health", {})
     assert not _log(workspace).exists()
-    monkeypatch.setattr("essay_writer.paths.load_saved_setup", lambda: {"operator_e2e": True})
+    monkeypatch.setattr(
+        "essay_writer.workspace.paths.load_saved_setup", lambda: {"operator_e2e": True}
+    )
     assert debug_enabled() is True
-    monkeypatch.setattr("essay_writer.paths.load_saved_setup", lambda: None)
+    monkeypatch.setattr("essay_writer.workspace.paths.load_saved_setup", lambda: None)
     monkeypatch.setenv("ESSAY_WRITER_OPERATOR_E2E", "1")
     assert debug_enabled() is True
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "0")

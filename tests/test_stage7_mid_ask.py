@@ -68,7 +68,7 @@ def _through(seq: str, stop: str) -> None:
 
 
 def _write_docx(seq: str) -> None:
-    from essay_writer.paths import work_dir
+    from essay_writer.workspace.paths import work_dir
 
     path = work_dir(seq) / "output" / f"{seq}.docx"
     path.parent.mkdir(parents=True, exist_ok=True)

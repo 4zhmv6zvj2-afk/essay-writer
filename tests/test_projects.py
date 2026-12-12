@@ -1,14 +1,22 @@
 import json
 import shutil
 from pathlib import Path
+from typing import Any
 
+import pytest
 from docx import Document
-from helpers import picked
+from helpers import ESSAY, open_sequence, picked, write_upload
 
+from essay_writer.brief import vision
 from essay_writer.diagnostics.health import essay_health
 from essay_writer.install.setup import SETUP_PROMPT, essay_setup
-from essay_writer.intake import essay_intake, essay_unassigned_collect
-from essay_writer.paths import (
+from essay_writer.server import INSTRUCTIONS
+from essay_writer.word import docx_primitives
+from essay_writer.workspace import projects
+from essay_writer.workspace.files import essay_originals
+from essay_writer.workspace.intake import essay_intake, essay_unassigned_collect
+from essay_writer.workspace.known_paths import repo_root
+from essay_writer.workspace.paths import (
     essay_dir,
     kb1_module_dir,
     kb1_sequence_dir,
@@ -16,8 +24,9 @@ from essay_writer.paths import (
     recommended_paths,
     sequence_dir,
     uploads_dir,
+    work_dir,
 )
-from essay_writer.projects import (
+from essay_writer.workspace.projects import (
     _replace_token,
     essay_project_archive,
     essay_project_delete,
@@ -26,7 +35,7 @@ from essay_writer.projects import (
     essay_sequence_new,
     save_sequence_state,
 )
-from essay_writer.server import INSTRUCTIONS
+from essay_writer.workspace.state import load_state, save_state
 
 MODULE = "MOD1011AA"
 
@@ -76,7 +85,7 @@ def test_setup_prompt_does_not_clone_and_names_the_cloud_folders():
 
 def test_setup_creates_folders_without_installing(tmp_path, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
     app = tmp_path / "app"
     kb1 = tmp_path / "KB1"
     refused = essay_setup(install_grokbuild=True, app_path=str(app), kb1_path=str(kb1))
@@ -122,14 +131,14 @@ def test_setup_creates_folders_without_installing(tmp_path, monkeypatch):
 def test_recommended_paths_use_the_cloud_workspace(monkeypatch, tmp_path):
     cloud = tmp_path / "workspace"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     app, kb1 = recommended_paths()
     assert app == cloud / "Essay-writer" / "app"
     assert kb1 == cloud / "Essay-writer" / "KB1"
 
 
 def test_recommended_paths_without_a_cloud_workspace(monkeypatch, tmp_path):
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing")
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing")
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     assert recommended_paths() is None
     assert not (tmp_path / "Documents").exists()
@@ -460,3 +469,80 @@ def test_deleting_only_sequence_clears_last_saved_and_keeps_module_brief(workspa
 
     replay = essay_project_delete(MODULE, "save", version=target, **picked(draft))
     assert replay["ok"] is False
+
+
+def test_secret_files_and_local_pin_hardening(workspace, tmp_path):
+    seq = open_sequence()
+
+    # essay_originals & essay_files_sort ignore setup.secrets.json
+    mod_uploads = workspace / "uploads" / ESSAY
+    mod_uploads.mkdir(parents=True, exist_ok=True)
+    (mod_uploads / "setup.secrets.json").write_text('{"CONSENSUS_API_KEY": "secret"}\n')
+    listing = essay_originals(seq, "list")
+    assert all(item["name"] != "setup.secrets.json" for item in listing["uploads"])
+    read_secret = essay_originals(seq, "read", "setup.secrets.json")
+    assert read_secret["ok"] is False
+
+    (workspace / "uploads" / "setup.secrets.json").write_text("{}")
+    loose = essay_unassigned_collect("preview")
+    assert "setup.secrets.json" not in loose["files"]
+
+    # projects._local_pin rejects .. and repo files
+    del_traversal = essay_project_delete(
+        ESSAY, "preview", where="local", localPaths=[f"{tmp_path}/a/../b.docx"]
+    )
+    assert del_traversal["ok"] is False
+    del_repo = essay_project_delete(
+        ESSAY, "preview", where="local", localPaths=[str(repo_root() / "README.md")]
+    )
+    assert del_repo["ok"] is False
+
+
+def test_vision_and_rewrite_docx_bounds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    photo = tmp_path / "photo.png"
+    photo.write_bytes(b"\x89PNG")
+    sidecar = Path(str(photo) + ".txt")
+    sidecar.write_text("a" * (vision.MAX_READING_CHARS * 4 + 10), encoding="utf-8")
+    with pytest.raises(ValueError):
+        vision.saved_photo_words(photo)
+
+    # External relationship in _rewrite_docx should not crash.
+    doc_path = tmp_path / "ext.docx"
+    doc = Document()
+    doc.add_paragraph("MOD1004AA-1 sample")
+    doc.save(doc_path)
+
+    class _FakeRel:
+        is_external = True
+        reltype = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header"
+
+    real_open = docx_primitives.open_docx_safe
+
+    def _patched_open(p: Any) -> Any:
+        d = real_open(p)
+        d.part.rels["rId999"] = _FakeRel()
+        return d
+
+    monkeypatch.setattr(docx_primitives, "open_docx_safe", _patched_open)
+    projects._rewrite_docx(doc_path, "MOD1004AA-1", "MOD1004AA-2")
+
+
+def test_m13_cloned_sequence_strips_eqr_validations_word_and_stage7(workspace) -> None:
+    write_upload(workspace, name="smith.md")
+    seq1 = open_sequence()
+    state = load_state(seq1)
+    state["eqr"] = {"6": {"verdict": "PASS"}, "9": {"verdict": "PASS"}}
+    state["word"] = {"wrote": True, "path": "x"}
+    state["validations"] = {"digest-1": {"ok": True}}
+    save_state(seq1, state)
+
+    (work_dir(seq1) / "tracking").mkdir(parents=True, exist_ok=True)
+    (work_dir(seq1) / "tracking" / "stage7.json").write_text('{"edited": true}\n', encoding="utf-8")
+    (work_dir(seq1) / "draft.json").write_text('{"sections": []}\n', encoding="utf-8")
+
+    projects.clone_sequence(ESSAY, 1, 2, reason="test-clone")
+    child_state = json.loads((sequence_dir(ESSAY, 2) / "state.json").read_text(encoding="utf-8"))
+    assert "eqr" not in child_state
+    assert "validations" not in child_state
+    assert not (sequence_dir(ESSAY, 2) / "tracking" / "stage7.json").exists()
+    assert not (sequence_dir(ESSAY, 2) / "draft.json").exists()

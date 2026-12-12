@@ -20,8 +20,6 @@ from helpers import (
 )
 
 from essay_writer.citations.not_in_sources import gather_source
-from essay_writer.files import essay_originals
-from essay_writer.paths import work_dir
 from essay_writer.research.databases import database_view, names_from_brief, remember_databases
 from essay_writer.research.research import essay_research_summary
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK
@@ -32,10 +30,12 @@ from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import blank_pointer, load_pointer
 from essay_writer.stages.writing_basics import CHECKLISTS
 from essay_writer.student_voice import say
-from essay_writer.user_place import CHAT_PLACE, NAMED_PLACE, chat_place
 from essay_writer.word.review import essay_review
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word
+from essay_writer.workspace.files import essay_originals
+from essay_writer.workspace.paths import work_dir
+from essay_writer.workspace.user_place import CHAT_PLACE, NAMED_PLACE, chat_place
 
 REPO = Path(__file__).resolve().parents[1]
 STAGES = ("1", "2", "3", "annotated-bibliography", "critical-review", "5", "6", "7", "8", "9", "10")
@@ -332,7 +332,7 @@ def test_split_chain_shows_blocked_review_then_final_word(workspace, monkeypatch
     essay_review(seq, "9", "PASS", "save")
     from helpers import with_word_references
 
-    from essay_writer.state import load_state, save_state
+    from essay_writer.workspace.state import load_state, save_state
 
     state = load_state(seq)
     state["saved_pack"] = with_word_references(

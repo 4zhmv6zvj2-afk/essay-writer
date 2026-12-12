@@ -17,9 +17,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from essay_writer import known_paths as essay_known_paths
-from essay_writer import paths as essay_paths
-from essay_writer.confirm import (
+from essay_writer.diagnostics.debug_log import record_requests_debug
+from essay_writer.prompt_loader import render_tokens, text
+from essay_writer.student_voice import speak
+from essay_writer.workspace import known_paths as essay_known_paths
+from essay_writer.workspace import paths as essay_paths
+from essay_writer.workspace.confirm import (
     PREVIEW,
     SAVE,
     confirm_ready,
@@ -28,11 +31,8 @@ from essay_writer.confirm import (
     refuse,
     save_draft,
 )
-from essay_writer.diagnostics.debug_log import record_requests_debug
-from essay_writer.durable import replace_text
-from essay_writer.paths import recommended_paths
-from essay_writer.prompt_loader import render_tokens, text
-from essay_writer.student_voice import speak
+from essay_writer.workspace.durable import replace_text
+from essay_writer.workspace.paths import recommended_paths
 
 TOOL = "essay_setup"
 SHELL_GROK_BUILD = "grok_build"

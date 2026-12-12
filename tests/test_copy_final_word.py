@@ -17,14 +17,14 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer import user_place
-from essay_writer.fingerprint import file_sha256
-from essay_writer.known_paths import RepoSaveRefused
-from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.stages import late_chain
-from essay_writer.state import load_state, save_state
 from essay_writer.word.review import essay_review, stored_review_word_hashes
 from essay_writer.word.word import word_manifest, write_docx
+from essay_writer.workspace import user_place
+from essay_writer.workspace.fingerprint import file_sha256
+from essay_writer.workspace.known_paths import RepoSaveRefused
+from essay_writer.workspace.paths import essay_dir, module_code, work_dir
+from essay_writer.workspace.state import load_state, save_state
 
 REPO = Path(__file__).resolve().parents[1]
 CONSTITUTION = "This is a report. How do chokepoints constrain the corridor?"

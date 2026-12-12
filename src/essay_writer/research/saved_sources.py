@@ -24,9 +24,6 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.citations.textutil import PAREN, fold_name
-from essay_writer.durable import replace_text
-from essay_writer.paths import work_dir, workspace_root
-from essay_writer.records import read_json, write_json
 from essay_writer.research.sources import (
     ABSTRACT_FIELDS as KEPT_ON_ABSTRACT,
 )
@@ -47,6 +44,9 @@ from essay_writer.research.sources import (
 from essay_writer.research.sources import (
     text as _source_text,
 )
+from essay_writer.workspace.durable import replace_text
+from essay_writer.workspace.paths import work_dir, workspace_root
+from essay_writer.workspace.records import read_json, write_json
 
 # Fields the Harvard line is built from. The list keeps them so a later check
 # reads the same journal, report, or plan the line was printed from.
@@ -308,7 +308,7 @@ def _file_digest(locator: str, essay_id: str | None = None) -> str:
     if not locator.strip():
         return ""
     if essay_id:
-        from essay_writer.paths import locator_target
+        from essay_writer.workspace.paths import locator_target
 
         try:
             _kind, target = locator_target(essay_id, locator)
@@ -320,7 +320,7 @@ def _file_digest(locator: str, essay_id: str | None = None) -> str:
     if path is None or path.is_symlink() or not path.is_file():
         return ""
     try:
-        from essay_writer.fingerprint import file_sha256
+        from essay_writer.workspace.fingerprint import file_sha256
 
         return file_sha256(path)
     except OSError:
@@ -661,7 +661,7 @@ def _freeze(previous: dict[str, Any], note: str) -> dict[str, Any]:
 
 def all_gathered(essay_id: str) -> list[dict[str, Any]]:
     """Every gathered source on the summary and the full research record."""
-    from essay_writer.state import load_state
+    from essay_writer.workspace.state import load_state
 
     state = load_state(essay_id)
     research = state.get("research") if isinstance(state, dict) else None
@@ -783,8 +783,8 @@ def first_write_block(essay_id: str) -> dict[str, Any] | None:
     stopped because a look-up was refused, also waits. A finished short gather
     does not.
     """
-    from essay_writer.confirm import refuse
     from essay_writer.research.min_sources import draft_block
+    from essay_writer.workspace.confirm import refuse
 
     waiting = draft_block(essay_id)
     if waiting:
@@ -1038,7 +1038,7 @@ def attach_note(essay_id: str, source_id: str, prose: str) -> dict[str, Any]:
             target = entry
             break
     if target is None:
-        from essay_writer.confirm import refuse
+        from essay_writer.workspace.confirm import refuse
 
         return refuse(
             "saved-sources",
@@ -1048,7 +1048,7 @@ def attach_note(essay_id: str, source_id: str, prose: str) -> dict[str, Any]:
         )
     note = _text(target.get("note"))
     if not note:
-        from essay_writer.confirm import refuse
+        from essay_writer.workspace.confirm import refuse
 
         return refuse(
             "saved-sources",
@@ -1058,7 +1058,7 @@ def attach_note(essay_id: str, source_id: str, prose: str) -> dict[str, Any]:
         )
     path = _resolve_note(note, essay_id)
     if path is None:
-        from essay_writer.confirm import refuse
+        from essay_writer.workspace.confirm import refuse
 
         return refuse(
             "saved-sources",

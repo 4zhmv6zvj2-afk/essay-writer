@@ -21,16 +21,17 @@ from helpers import (
 )
 from lxml import etree
 
-from essay_writer import intake
+from essay_writer import student_voice
 from essay_writer.brief.diary import top_column_quote
 from essay_writer.citations import harvard_ref_check, not_in_sources
-from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.stages import late_chain
 from essay_writer.stages.late_chain import _reference_lines_from_docx, write_stage10
-from essay_writer.state import load_state, save_state
 from essay_writer.word import docx_primitives, rewrite_baseline, word
 from essay_writer.word.docx_primitives import MAX_DOCX_MEMBER_BYTES, open_docx_safe
 from essay_writer.word.word import word_manifest, write_docx
+from essay_writer.workspace import intake
+from essay_writer.workspace.paths import essay_dir, module_code, work_dir
+from essay_writer.workspace.state import load_state, save_state
 
 MODULE = "MOD1004AA"
 JONES_LINE = "Jones, A. (2021) 'Port calls', Harbour Journal, 2(1), pp. 1-3."
@@ -657,3 +658,25 @@ def test_open_docx_safe_reads_path_once_and_enforces_bounds(
     bad_zip.write_bytes(b"not a zip")
     with pytest.raises(ValueError, match="could not be opened"):
         docx_primitives.open_docx_safe(bad_zip)
+
+
+def test_student_voice_sentinel_oob_and_word_field_backslash_escape() -> None:
+    text = "Draft text with literal \x00999\x00 marker"
+    assert "\x00999\x00" in student_voice.say(text)
+
+    doc = Document()
+    para = doc.add_paragraph()
+    sources = [
+        {
+            "id": "S1",
+            "short_id": "S1",
+            "source_id": "Smith\\",
+            "author": "Smith",
+            "year": 2024,
+            "title": "T",
+        }
+    ]
+    by_id = {"S1": sources[0]}
+    word._render_span_text(para, "See [@S1, p. 12].", by_id, sources, [], 12)
+    xml = para._p.xml
+    assert 'CITATION "Smith\\\\" \\p "12"' in xml

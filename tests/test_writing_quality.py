@@ -10,7 +10,6 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-from essay_writer.paths import work_dir
 from essay_writer.prompt_loader import text
 from essay_writer.stages.late_chain import (
     FIRST_DRAFT_READY,
@@ -26,6 +25,7 @@ from essay_writer.word.review import (
     REVIEW_PROMPT,
     findings_note_clears,
 )
+from essay_writer.workspace.paths import work_dir
 
 REPO = Path(__file__).resolve().parents[1]
 HELPERS = REPO / "docs" / "academic-writing-helpers.md"

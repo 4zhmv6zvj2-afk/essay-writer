@@ -12,8 +12,8 @@ import json
 import re
 from typing import Any
 
-from essay_writer.durable import replace_text
 from essay_writer.research.sources import distinct_works, title_text, work_key, year_text
+from essay_writer.workspace.durable import replace_text
 
 NO_LENGTH = "The assignment stated no length."
 FOUND = (
@@ -170,7 +170,7 @@ _MAX_UPLOAD_HEADER_BYTES = 8192
 
 def saved_upload_records(essay_id: str) -> list[dict[str, Any]]:
     """Upload files whose own first line already names the author, year, and title."""
-    from essay_writer.paths import module_code, uploads_dir
+    from essay_writer.workspace.paths import module_code, uploads_dir
 
     folder = uploads_dir(essay_id)
     if not folder.is_dir():
@@ -337,7 +337,7 @@ def exhaustion_sentence(essay_id: str) -> str:
 
 def load_gather(essay_id: str) -> dict[str, Any] | None:
     """The gather record on the saved source card. None when the card has none."""
-    from essay_writer.paths import work_dir
+    from essay_writer.workspace.paths import work_dir
 
     path = work_dir(essay_id) / "search-results.json"
     if not path.is_file():
@@ -733,7 +733,7 @@ def _upload_header(text: str) -> dict[str, str] | None:
 
 
 def _citation_path(essay_id: str):
-    from essay_writer.paths import work_dir
+    from essay_writer.workspace.paths import work_dir
 
     return work_dir(essay_id) / "sources.json"
 
@@ -750,8 +750,8 @@ def _read_json(path) -> dict[str, Any] | None:
 
 def saved_research_works(essay_id: str) -> bool:
     """True when a gathered source, a source record, or a citation entry exists."""
-    from essay_writer.paths import work_dir
-    from essay_writer.state import load_state
+    from essay_writer.workspace.paths import work_dir
+    from essay_writer.workspace.state import load_state
 
     state = load_state(essay_id)
     research = state.get("research") if isinstance(state, dict) else None

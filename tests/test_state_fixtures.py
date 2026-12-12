@@ -15,13 +15,13 @@ from pathlib import Path
 from helpers import open_sequence, picked
 
 from essay_writer.diagnostics.incident import incident_path
-from essay_writer.paths import work_dir
 from essay_writer.stages.stage_llm import STAGE_ORDER
 from essay_writer.stages.stage_notes import note_look
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import blank_pointer, load_pointer
-from essay_writer.state import load_state, record_damage_refusal
 from essay_writer.word.word import write_first_draft_word
+from essay_writer.workspace.paths import work_dir
+from essay_writer.workspace.state import load_state, record_damage_refusal
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "state"

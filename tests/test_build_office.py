@@ -167,7 +167,7 @@ def test_build_attach_keeps_other_tables_and_adds_the_reviewer(tmp_path):
 def test_install_uses_the_cloud_folder_and_names_the_install_residual(tmp_path, monkeypatch):
     cloud = tmp_path / "workspace"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     upload = tmp_path / "essay-writer.zip"
     with zipfile.ZipFile(upload, "w") as archive:
         archive.writestr("essay-writer-main/pyproject.toml", '[project]\nname = "essay-writer"\n')

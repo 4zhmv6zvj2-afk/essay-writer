@@ -22,11 +22,11 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research.research import essay_research_summary
 from essay_writer.stages.late_chain import write_stage10
 from essay_writer.word.validate import essay_pack_validate, inspect_pack
 from essay_writer.word.word import cover_lines, write_docx
+from essay_writer.workspace.paths import essay_dir, work_dir
 
 MODULE = ESSAY
 TOPIC = "How should the firm manage corridor risk?"
@@ -149,7 +149,7 @@ def test_report_stage10_cover_has_house_fields(workspace, monkeypatch, tmp_path)
         ),
     )
     parent = open_sequence(MODULE)
-    from essay_writer.projects import essay_sequence_new
+    from essay_writer.workspace.projects import essay_sequence_new
 
     draft = essay_sequence_new(MODULE, "preview", parent=parent)
     assert draft["ok"] is True, draft
@@ -172,7 +172,7 @@ def test_report_stage10_cover_has_house_fields(workspace, monkeypatch, tmp_path)
     stage_path = work_dir(seq) / "output" / f"{seq}.docx"
     write_docx(seq, body, report, stage_path)
     plant_review_word_hash(seq, stage_path)
-    from essay_writer.state import load_state, save_state
+    from essay_writer.workspace.state import load_state, save_state
 
     state = load_state(seq)
     state.pop("saved_pack", None)
@@ -225,7 +225,7 @@ def test_stage10_references_follow_gathered_cites(workspace, monkeypatch, tmp_pa
     write_docx(seq, body, report, stage_path)
     plant_review_word_hash(seq, stage_path)
 
-    from essay_writer.state import load_state, save_state
+    from essay_writer.workspace.state import load_state, save_state
 
     state = load_state(seq)
     state["saved_pack"] = {
@@ -270,7 +270,7 @@ def _report_sequence_before_stage10(workspace, monkeypatch, tmp_path) -> str:
         ),
     )
     parent = open_sequence(MODULE)
-    from essay_writer.projects import essay_sequence_new
+    from essay_writer.workspace.projects import essay_sequence_new
 
     draft = essay_sequence_new(MODULE, "preview", parent=parent)
     assert draft["ok"] is True, draft
@@ -293,7 +293,7 @@ def _report_sequence_before_stage10(workspace, monkeypatch, tmp_path) -> str:
     stage_path = work_dir(seq) / "output" / f"{seq}.docx"
     write_docx(seq, body, report, stage_path)
     plant_review_word_hash(seq, stage_path)
-    from essay_writer.state import load_state, save_state
+    from essay_writer.workspace.state import load_state, save_state
 
     state = load_state(seq)
     state.pop("saved_pack", None)

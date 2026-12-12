@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from essay_writer.durable import replace_text
+from essay_writer.workspace.durable import replace_text
 
 # A brief code such as MOD1004AA or RPT5001AA, or a short id assigned from a title.
 _COURSE_CODE = r"[A-Z]{2,6}\d{3,4}[A-Z]{2,8}"
@@ -429,7 +429,7 @@ def live_workspace_root() -> Path:
     for parent in here.parents:
         if (parent / "pyproject.toml").is_file() and (parent / "src" / "essay_writer").is_dir():
             return parent
-    return here.parents[2]
+    return here.parents[3]
 
 
 def workspace_root() -> Path:

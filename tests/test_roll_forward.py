@@ -18,12 +18,6 @@ from pathlib import Path
 from helpers import picked, store_confirmed_question
 
 from essay_writer.brief.diary import extract_marking_table
-from essay_writer.paths import sequence_dir, uploads_dir, work_dir
-from essay_writer.projects import (
-    essay_sequence_new,
-    save_sequence_state,
-    sequence_id,
-)
 from essay_writer.research.free_copies import leftover_addresses
 from essay_writer.research.search import essay_dig
 from essay_writer.shells import front_office
@@ -32,6 +26,12 @@ from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer
 from essay_writer.stages.writing_basics import STAGE_ORDER
 from essay_writer.word.review import engagement_misses
+from essay_writer.workspace.paths import sequence_dir, uploads_dir, work_dir
+from essay_writer.workspace.projects import (
+    essay_sequence_new,
+    save_sequence_state,
+    sequence_id,
+)
 
 MODULE = "MOD2002AA"
 LOOK = "The task is a short report."
@@ -510,9 +510,9 @@ def test_ac8_engagement_and_marking_table_stay(workspace):
 def test_ac9_build_covered_cursor_and_grok_build_share_roll_forward():
     """AC9. One roll-forward path. Grok Bot and Grok Build do not keep a second copy."""
     assert front_office()["handlers"]["essay_stage"] is essay_stage
-    from essay_writer.projects import clone_sequence as clone
     from essay_writer.stages.stage_run import _attach_mid_run, _draft_reply
     from essay_writer.stages.stage_run import essay_stage as stage
+    from essay_writer.workspace.projects import clone_sequence as clone
 
     assert "shape_cloned_child" in inspect.getsource(clone)
     assert "four_b_action" in inspect.getsource(_attach_mid_run)

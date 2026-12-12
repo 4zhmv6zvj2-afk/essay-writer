@@ -9,7 +9,11 @@ from essay_writer.brief import assignment_gate as essay_assignment_gate
 from essay_writer.brief.assignment_gate import ask_content_words, ask_word_in_text
 from essay_writer.citations.not_in_sources import check_claims, gather_sources, load_text_for
 from essay_writer.citations.reference_line import annotation_notes, review_markdowns
-from essay_writer.confirm import (
+from essay_writer.research.resolvers import enrich_sources, field_provenance, find_opposing_point
+from essay_writer.research.sources import canonical_doi
+from essay_writer.student_voice import say
+from essay_writer.word.essay_draft import ship_4a, ship_4b
+from essay_writer.workspace.confirm import (
     NO_MATCHING_DRAFT,
     PREVIEW,
     SAVE,
@@ -21,15 +25,16 @@ from essay_writer.confirm import (
     refuse,
     save_draft,
 )
-from essay_writer.files import material_locators
-from essay_writer.fingerprint import digest, file_sha256
-from essay_writer.known_paths import guard_write_door
-from essay_writer.paths import local_pack_names, sequence_write_error, work_dir, workspace_root
-from essay_writer.research.resolvers import enrich_sources, field_provenance, find_opposing_point
-from essay_writer.research.sources import canonical_doi
-from essay_writer.state import guard_damaged_records, load_state, save_state
-from essay_writer.student_voice import say
-from essay_writer.word.essay_draft import ship_4a, ship_4b
+from essay_writer.workspace.files import material_locators
+from essay_writer.workspace.fingerprint import digest, file_sha256
+from essay_writer.workspace.known_paths import guard_write_door
+from essay_writer.workspace.paths import (
+    local_pack_names,
+    sequence_write_error,
+    work_dir,
+    workspace_root,
+)
+from essay_writer.workspace.state import guard_damaged_records, load_state, save_state
 
 SUMMARY = "essay_research_summary"
 FULL = "essay_research_full"

@@ -12,7 +12,7 @@ from pathlib import Path
 from helpers import open_sequence
 
 from essay_writer.brief.mark_scheme_fit import final_specialist_lookup, specialist_lookup_query
-from essay_writer.paths import essay_dir
+from essay_writer.workspace.paths import essay_dir
 
 REPO = Path(__file__).resolve().parents[1]
 FIXTURES = REPO / "tests" / "fixtures"

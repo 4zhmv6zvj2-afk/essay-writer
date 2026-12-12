@@ -18,8 +18,6 @@ from essay_writer.citations.cite_open import (
     printed_pages_for,
     quote_refusal,
 )
-from essay_writer.fingerprint import file_sha256
-from essay_writer.paths import TEXT_SUFFIXES, locator_target
 from essay_writer.research.resolvers import RESOLVER_FILLABLE
 from essay_writer.research.sources import (
     ABSTRACT_KEPT,
@@ -29,7 +27,9 @@ from essay_writer.research.sources import (
     LOOKUP,
     LOOKUP_KEPT,
 )
-from essay_writer.state import load_state
+from essay_writer.workspace.fingerprint import file_sha256
+from essay_writer.workspace.paths import TEXT_SUFFIXES, locator_target
+from essay_writer.workspace.state import load_state
 
 CLAIM_FIELDS = BIBLIO_FIELDS + ("quote",)
 
@@ -37,7 +37,7 @@ CLAIM_FIELDS = BIBLIO_FIELDS + ("quote",)
 def read_gathered_text(path: Any, essay_id: str | None = None) -> str:
     """Text of a gathered file. A PDF is opened, including one larger than 2MB."""
     if essay_id:
-        from essay_writer.known_paths import research_file
+        from essay_writer.workspace.known_paths import research_file
 
         allowed = research_file(essay_id, str(path))
         if allowed is None:
@@ -434,7 +434,7 @@ def gather_source(
         return None, issues
     from essay_writer.research.saved_sources import saved_source_id
     from essay_writer.research.sources import mint_source_id
-    from essay_writer.state import load_state
+    from essay_writer.workspace.state import load_state
 
     saved = saved_source_id(essay_id, kept["locator"])
     if saved:

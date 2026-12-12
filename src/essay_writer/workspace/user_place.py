@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from essay_writer.known_paths import is_roam_root, repo_save_refused
-from essay_writer.paths import (
+from essay_writer.workspace.known_paths import is_roam_root, repo_save_refused
+from essay_writer.workspace.paths import (
     module_code,
     refuse_internal_volume,
     student_chat_path,

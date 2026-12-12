@@ -20,9 +20,7 @@ from helpers import (
 
 from essay_writer.brief.brief_contract import remember_registration
 from essay_writer.brief.diary import title_page_spec
-from essay_writer.confirm import save_draft
 from essay_writer.install.setup import SHELL_GROK_BUILD
-from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.shells import front_office
@@ -31,9 +29,11 @@ from essay_writer.stages.late_chain import write_stage10
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.stages.stage_state import TOOL, load_pointer
-from essay_writer.state import load_state, save_state
 from essay_writer.tools import DOORS
 from essay_writer.word.word import write_docx
+from essay_writer.workspace.confirm import save_draft
+from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.state import load_state, save_state
 
 STAGE_CONFIRM_EACH = prompt_text("chat/confirm.md", "stage_confirm_each")
 

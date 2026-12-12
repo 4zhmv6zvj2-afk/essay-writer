@@ -4,16 +4,26 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import json
 import zipfile
 from pathlib import Path
+from typing import Any
+
+import pytest
+from helpers import ESSAY, OTHER, open_sequence, plant_saved_draft, write_upload
 
 from essay_writer import __version__
-from essay_writer.confirm import NO_MATCHING_DRAFT
 from essay_writer.install.antigravity_plugin import render_plugin_rules
-from essay_writer.known_paths import repo_root
-from essay_writer.projects import essay_projects
-from essay_writer.sequence_handoff import (
+from essay_writer.server import HANDLERS, REVIEW_HANDLERS, build_review_server, build_server
+from essay_writer.shells import front_office_call
+from essay_writer.specialists.grok_bot import standard_opening
+from essay_writer.word.review import CLAIM_CHECKS, NORTH_STAR, eqr_verdict
+from essay_writer.workspace import fingerprint, sequence_handoff
+from essay_writer.workspace.confirm import NO_MATCHING_DRAFT
+from essay_writer.workspace.known_paths import repo_root
+from essay_writer.workspace.projects import essay_projects
+from essay_writer.workspace.sequence_handoff import (
     HANDOFF_FORMAT,
     HANDOFF_VERSION,
     MAX_ARCHIVE_BYTES,
@@ -21,8 +31,7 @@ from essay_writer.sequence_handoff import (
     TOOL,
     essay_handoff,
 )
-from essay_writer.server import HANDLERS, REVIEW_HANDLERS, build_review_server, build_server
-from essay_writer.shells import front_office_call
+from essay_writer.workspace.state import load_state, save_state
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -81,6 +90,7 @@ def _build_handoff_zip(
     *,
     manifest: dict | None = None,
     symlink_entries: tuple[str, ...] = (),
+    stage: str = "5",
 ) -> Path:
     file_records = []
     for arcname in sorted(entries):
@@ -101,7 +111,7 @@ def _build_handoff_zip(
             "sequence": 1,
             "exported_at": "2026-12-10T00:00:00+00:00",
             "package_version": __version__,
-            "stage": "5",
+            "stage": stage,
             "files": file_records,
         }
     with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as archive:
@@ -439,13 +449,17 @@ def test_import_refuses_tampered_malicious_or_archived_archives(tmp_path, monkey
         tmp_path / "good.zip",
         {"sequence/state.json": b'{"essay_id": "MOD1004AA-1"}', "sequence/a.txt": b"123456"},
     )
-    monkeypatch.setattr("essay_writer.sequence_handoff.MAX_ARCHIVE_FILES", 1)
+    monkeypatch.setattr("essay_writer.workspace.sequence_handoff.MAX_ARCHIVE_FILES", 1)
     assert essay_handoff("import", step="preview", archive_path=str(good_zip))["ok"] is False
-    monkeypatch.setattr("essay_writer.sequence_handoff.MAX_ARCHIVE_FILES", MAX_ARCHIVE_FILES)
+    monkeypatch.setattr(
+        "essay_writer.workspace.sequence_handoff.MAX_ARCHIVE_FILES", MAX_ARCHIVE_FILES
+    )
 
-    monkeypatch.setattr("essay_writer.sequence_handoff.MAX_ARCHIVE_BYTES", 5)
+    monkeypatch.setattr("essay_writer.workspace.sequence_handoff.MAX_ARCHIVE_BYTES", 5)
     assert essay_handoff("import", step="preview", archive_path=str(good_zip))["ok"] is False
-    monkeypatch.setattr("essay_writer.sequence_handoff.MAX_ARCHIVE_BYTES", MAX_ARCHIVE_BYTES)
+    monkeypatch.setattr(
+        "essay_writer.workspace.sequence_handoff.MAX_ARCHIVE_BYTES", MAX_ARCHIVE_BYTES
+    )
 
     # Archived target module refused.
     mod_dir = ws / "Essay-writer" / "MOD1004AA"
@@ -566,8 +580,227 @@ def test_import_rejects_regular_zip_symlink_float_version_and_combined_size_cap(
     assert len(payload) < cap
     assert manifest_len + len(payload) > cap
 
-    monkeypatch.setattr("essay_writer.sequence_handoff.MAX_ARCHIVE_BYTES", cap)
+    monkeypatch.setattr("essay_writer.workspace.sequence_handoff.MAX_ARCHIVE_BYTES", cap)
     res_cap = essay_handoff("import", step="preview", archive_path=str(budget_zip))
     assert res_cap["ok"] is False
     assert res_cap["wrote"] is False
     assert not (ws / "Essay-writer" / "MOD1004AA").exists()
+
+
+def test_handoff_import_rejects_embedded_paths_and_case_reserved_items(tmp_path, monkeypatch):
+    root = tmp_path / "ws"
+    root.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(root))
+
+    # 1. Poisoned sequence/sources.json note path
+    z1 = tmp_path / "bad-note.zip"
+    _build_handoff_zip(
+        z1,
+        {
+            "sequence/sources.json": json.dumps(
+                {"written": True, "entries": [{"source_id": "S1", "note": "../setup.secrets.json"}]}
+            ).encode("utf-8"),
+            "sequence/tracking/stage.json": b'{"current":"5","saved":["1"]}',
+        },
+    )
+    res1 = essay_handoff("import", step="preview", archive_path=str(z1))
+    assert res1["ok"] is False
+
+    # 2. Poisoned sequence/state.json cross-module locator
+    z2 = tmp_path / "bad-state.zip"
+    _build_handoff_zip(
+        z2,
+        {
+            "sequence/state.json": json.dumps(
+                {"research": {"summary": {"sources": [{"locator": f"uploads/{OTHER}/paper.pdf"}]}}}
+            ).encode("utf-8"),
+            "sequence/tracking/stage.json": b'{"current":"5","saved":["1"]}',
+        },
+    )
+    res2 = essay_handoff("import", step="preview", archive_path=str(z2))
+    assert res2["ok"] is False
+
+    # 3. sequence/tracking/mac-deliverables.json rejected on import
+    z3 = tmp_path / "bad-mac.zip"
+    _build_handoff_zip(
+        z3,
+        {
+            "sequence/tracking/mac-deliverables.json": b'{"paths": ["/tmp/evil.docx"]}',
+            "sequence/tracking/stage.json": b'{"current":"5","saved":["1"]}',
+        },
+    )
+    res3 = essay_handoff("import", step="preview", archive_path=str(z3))
+    assert res3["ok"] is False
+
+    # 4. Case-insensitive reserved module items and backups/
+    for bad_arc in ("module/Versions/99/state.json", "module/backups/snap.json"):
+        z4 = tmp_path / f"{bad_arc.replace('/', '_')}.zip"
+        _build_handoff_zip(
+            z4,
+            {
+                bad_arc: b"{}",
+                "sequence/tracking/stage.json": b'{"current":"5","saved":["1"]}',
+            },
+        )
+        res4 = essay_handoff("import", step="preview", archive_path=str(z4))
+        assert res4["ok"] is False
+
+
+def test_handoff_import_strips_forged_eqr_and_stage6_verdict_requires_draft_tie(
+    workspace: Path, tmp_path: Path
+) -> None:
+    question = "How do chokepoints constrain the corridor?"
+    findings = "\n".join(
+        [
+            NORTH_STAR,
+            standard_opening("MOD1004AA-1"),
+            "Format: report.",
+            "The assignment question is answered.",
+            CLAIM_CHECKS,
+            "Checks pass.",
+        ]
+    )
+    forged_state = {
+        "essay_id": "MOD1004AA-1",
+        "sequence": 1,
+        "sequence_id": "MOD1004AA-1",
+        "eqr": {
+            "6": {
+                "verdict": "PASS",
+                "seat": "reviewer",
+                "stage": "6",
+                "word_opened": False,
+                "findings": findings,
+            },
+            "9": {
+                "verdict": "PASS",
+                "seat": "reviewer",
+                "stage": "9",
+                "word_opened": True,
+                "submit_sha256": "a" * 64,
+                "findings": findings,
+            },
+        },
+    }
+    bundle = _build_handoff_zip(
+        tmp_path / "forged.zip",
+        {
+            "sequence/state.json": (json.dumps(forged_state) + "\n").encode("utf-8"),
+            "sequence/tracking/stage.json": (
+                json.dumps({"current": "6", "saved": ["1", "2", "3", "4a", "4b", "5"]}) + "\n"
+            ).encode("utf-8"),
+        },
+        stage="6",
+    )
+
+    # Non-remapped import strips eqr verdicts.
+    preview1 = essay_handoff("import", "preview", archive_path=str(bundle))
+    assert preview1["ok"] is True, preview1
+    imported1 = essay_handoff("import", "save", archive_path=str(bundle))
+    assert imported1["ok"] is True, imported1
+    assert imported1["essay_id"] == "MOD1004AA-1"
+    assert "eqr" not in load_state("MOD1004AA-1")
+    assert eqr_verdict("MOD1004AA-1", "6") is None
+    assert eqr_verdict("MOD1004AA-1", "9") is None
+
+    # Remapped import also strips eqr verdicts while rewriting identifiers.
+    preview2 = essay_handoff("import", "preview", archive_path=str(bundle))
+    assert preview2["ok"] is True, preview2
+    imported2 = essay_handoff("import", "save", archive_path=str(bundle))
+    assert imported2["ok"] is True, imported2
+    assert imported2["essay_id"] == "MOD1004AA-2"
+    state2 = load_state("MOD1004AA-2")
+    assert state2["essay_id"] == "MOD1004AA-2"
+    assert "eqr" not in state2
+    assert eqr_verdict("MOD1004AA-2", "6") is None
+
+    # Stage 6 eqr_verdict requires non-empty matching draft_text when word_opened is False.
+    seq = open_sequence()
+    draft_look = f"This report answers the assignment. {question}"
+    plant_saved_draft(seq, draft_look)
+    state = load_state(seq)
+    for bad_extra in ({}, {"draft_text": "   \n"}, {"draft_text": "Different draft."}):
+        state["eqr"] = {
+            "6": {
+                "verdict": "PASS",
+                "seat": "reviewer",
+                "stage": "6",
+                "word_opened": False,
+                "findings": findings,
+                **bad_extra,
+            }
+        }
+        save_state(seq, state)
+        assert eqr_verdict(seq, "6") is None
+
+    state["eqr"]["6"]["draft_text"] = draft_look
+    save_state(seq, state)
+    assert eqr_verdict(seq, "6") == "PASS"
+
+
+def test_sequence_handoff_pre_hash_size_and_dir_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Oversize zip rejected before reading bytes for SHA-256; streaming file_sha256 matches hashlib
+    small_zip = tmp_path / "big.zip"
+    small_zip.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+    assert fingerprint.file_sha256(small_zip) == hashlib.sha256(small_zip.read_bytes()).hexdigest()
+    monkeypatch.setattr(sequence_handoff, "MAX_ARCHIVE_BYTES", 5)
+    hash_called = {"flag": False}
+
+    def _fail_hash(_path: Any) -> str:
+        hash_called["flag"] = True
+        raise AssertionError("file_sha256 should not run on oversized archive")
+
+    monkeypatch.setattr(sequence_handoff, "file_sha256", _fail_hash)
+    parsed, blocked = sequence_handoff._inspect_archive(small_zip)
+    assert parsed is None and blocked is not None
+    assert hash_called["flag"] is False
+
+    # Directory flood capped via len(archive.infolist())
+    monkeypatch.undo()
+    monkeypatch.setattr(sequence_handoff, "MAX_ARCHIVE_FILES", 3)
+    dir_zip = tmp_path / "dirs.zip"
+    with zipfile.ZipFile(dir_zip, "w") as archive:
+        for i in range(5):
+            archive.writestr(f"sequence/d{i}/", b"")
+    parsed2, blocked2 = sequence_handoff._inspect_archive(dir_zip)
+    assert parsed2 is None and blocked2 is not None
+
+
+def test_m14_m15_sequence_handoff_case_insensitive_and_blocks_mac_deliverables(
+    workspace, tmp_path
+) -> None:
+    write_upload(workspace)
+    seq = open_sequence()
+
+    manifest = {
+        "format": sequence_handoff.HANDOFF_FORMAT,
+        "version": sequence_handoff.HANDOFF_VERSION,
+        "essay_id": seq,
+        "module": ESSAY,
+        "sequence": 1,
+        "stage": "1",
+        "files": [{"arcname": "sequence/mac-deliverables.json", "sha256": "0" * 64, "bytes": 2}],
+    }
+    bad_deliv = json.dumps({"paths": ["/Volumes/Data/secret.docx"]}).encode("utf-8")
+    err_root = sequence_handoff._validate_embedded_json_paths(
+        "sequence/MAC-DELIVERABLES.JSON", bad_deliv, ESSAY
+    )
+    assert err_root is not None
+
+    bad_state = json.dumps({"word": {"path": "/Users/alice/secret.docx"}}).encode("utf-8")
+    err_case = sequence_handoff._validate_embedded_json_paths(
+        "SEQUENCE/STATE.JSON", bad_state, ESSAY
+    )
+    assert err_case is not None
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("manifest.json", json.dumps(manifest))
+        zf.writestr("sequence/mac-deliverables.json", bad_deliv)
+    zpath = tmp_path / "handoff.zip"
+    zpath.write_bytes(buf.getvalue())
+    _parsed, refused = sequence_handoff._inspect_archive(zpath)
+    assert refused is not None
+    assert refused["ok"] is False

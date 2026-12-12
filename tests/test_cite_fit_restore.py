@@ -21,12 +21,12 @@ from essay_writer.citations.citation_limits import (
 )
 from essay_writer.citations.reference_line import reference_line as _reference_line
 from essay_writer.diagnostics.pack_backup import backups_dir, essay_pack_restore
-from essay_writer.paths import module_code
 from essay_writer.shells import front_office_call
 from essay_writer.stages.stage_notes import note_look
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.writing_basics import STAGE_ORDER
-from essay_writer.state import load_state, save_state
+from essay_writer.workspace.paths import module_code
+from essay_writer.workspace.state import load_state, save_state
 
 
 def reference_line(source: dict) -> str:
@@ -316,7 +316,7 @@ def test_ac4_restore_preview_writes_nothing_and_keeps_the_reject(workspace):
     assert load_record(seq) == before
 
     # Nothing on this sequence wrote a Word file from that preview.
-    from essay_writer.paths import work_dir
+    from essay_writer.workspace.paths import work_dir
 
     output = work_dir(seq) / "output"
     assert not (output / f"{seq}.docx").exists()

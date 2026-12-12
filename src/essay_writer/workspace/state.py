@@ -9,9 +9,9 @@ from contextlib import contextmanager
 from functools import wraps
 from typing import Any, cast
 
-from essay_writer.known_paths import refuse_repo_write
-from essay_writer.paths import module_code, sequence_number, work_dir, write_last_saved
-from essay_writer.records import write_json
+from essay_writer.workspace.known_paths import refuse_repo_write
+from essay_writer.workspace.paths import module_code, sequence_number, work_dir, write_last_saved
+from essay_writer.workspace.records import write_json
 
 STATE_DAMAGED = "The state file is damaged."
 
@@ -170,7 +170,7 @@ def load_state(essay_id: str) -> dict[str, Any]:
 
 def state_file_refusal() -> dict[str, Any]:
     """Refusal when state.json exists and cannot be read as an object."""
-    from essay_writer.confirm import refuse
+    from essay_writer.workspace.confirm import refuse
 
     return refuse("state", STATE_DAMAGED, wrote=False, stored=False)
 
@@ -194,7 +194,7 @@ def record_damage_refusal(essay_id: str) -> dict[str, Any] | None:
         reasons.append(DAMAGED_COMMIT)
     if not reasons:
         return None
-    from essay_writer.confirm import refuse
+    from essay_writer.workspace.confirm import refuse
 
     if reasons == [DAMAGED_COMMIT]:
         code = "stage"
@@ -210,7 +210,7 @@ def refusal_for_damage(exc: BaseException) -> dict[str, Any] | None:
     from essay_writer.stages.stage_state import DAMAGED_COMMIT, DamagedStageCommit
 
     if isinstance(exc, DamagedStageCommit):
-        from essay_writer.confirm import refuse
+        from essay_writer.workspace.confirm import refuse
 
         reason = str(exc).strip() or DAMAGED_COMMIT
         return refuse("stage", reason, wrote=False, stored=False)

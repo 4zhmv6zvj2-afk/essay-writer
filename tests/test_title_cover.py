@@ -23,14 +23,14 @@ from essay_writer.brief.brief_contract import (
 )
 from essay_writer.brief.diary import diary_cover_lines, title_page_spec
 from essay_writer.install.setup import SHELL_GROK_BUILD
-from essay_writer.paths import essay_dir, work_dir
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.stages.late_chain import write_stage10
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import stage_settings
-from essay_writer.state import load_state, save_state
 from essay_writer.word.word import write_docx
+from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.state import load_state, save_state
 
 NUMBER = "445566"
 NAME = "Ada Example"

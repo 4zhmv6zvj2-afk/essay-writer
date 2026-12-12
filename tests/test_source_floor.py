@@ -19,7 +19,6 @@ from helpers import ESSAY, card_digest_for, open_sequence, write_proof, write_up
 import essay_writer.specialists.writer as writer
 from essay_writer import shells
 from essay_writer.brief.assignment_gate import confirmed_question
-from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research.min_sources import (
     ASK_QUESTION,
     FOUND,
@@ -51,6 +50,7 @@ from essay_writer.shells import mount_handler
 from essay_writer.stages.late_chain import write_stage10
 from essay_writer.word.essay_draft import abstract_only_ids, ship_4b
 from essay_writer.word.gates import essay_gates
+from essay_writer.workspace.paths import essay_dir, module_code, work_dir
 
 _DENY = {
     "f-1": "5d2c13d6f9fa421125a9f55e56fd0e4df9319ef30087f8f4675cd6f05135f397",

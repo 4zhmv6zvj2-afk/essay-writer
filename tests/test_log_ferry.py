@@ -86,7 +86,7 @@ def _cloud_setup(workspace: Path, monkeypatch, **extra) -> None:
     monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
     monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
     monkeypatch.delenv("ESSAY_WRITER_OPERATOR_E2E", raising=False)
-    monkeypatch.setattr("essay_writer.paths.saved_setup_path", lambda: path)
+    monkeypatch.setattr("essay_writer.workspace.paths.saved_setup_path", lambda: path)
 
 
 def _log_members(archive: zipfile.ZipFile) -> list[str]:

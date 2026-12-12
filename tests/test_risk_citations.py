@@ -44,7 +44,7 @@ def _pdf(lines: list[str]) -> bytes:
 
 
 def _plant(seq: str, name: str, **source: object) -> None:
-    from essay_writer.state import load_state, save_state
+    from essay_writer.workspace.state import load_state, save_state
 
     row = {
         "id": "src-hasan",

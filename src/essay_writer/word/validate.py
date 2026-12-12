@@ -15,7 +15,15 @@ from essay_writer.citations.textutil import (
     figure_source_line,
     without_surname_stub_lists,
 )
-from essay_writer.confirm import (
+from essay_writer.student_voice import speak
+from essay_writer.word.draft_from_review import (
+    ARGUMENT,
+    CRITICAL_REVIEW,
+    argument_blockers,
+    first_draft_blockers,
+    stored_critical_reviews,
+)
+from essay_writer.workspace.confirm import (
     PREVIEW,
     SAVE,
     confirm_ready,
@@ -25,19 +33,11 @@ from essay_writer.confirm import (
     refuse,
     save_draft,
 )
-from essay_writer.fingerprint import digest
-from essay_writer.known_paths import guard_write_door
-from essay_writer.paths import module_code, sequence_write_error
-from essay_writer.paths import work_dir as _work_dir
-from essay_writer.state import guard_damaged_records, load_state, save_state
-from essay_writer.student_voice import speak
-from essay_writer.word.draft_from_review import (
-    ARGUMENT,
-    CRITICAL_REVIEW,
-    argument_blockers,
-    first_draft_blockers,
-    stored_critical_reviews,
-)
+from essay_writer.workspace.fingerprint import digest
+from essay_writer.workspace.known_paths import guard_write_door
+from essay_writer.workspace.paths import module_code, sequence_write_error
+from essay_writer.workspace.paths import work_dir as _work_dir
+from essay_writer.workspace.state import guard_damaged_records, load_state, save_state
 
 TOOL = "essay_draft_validate"
 

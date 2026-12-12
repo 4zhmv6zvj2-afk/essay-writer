@@ -25,12 +25,12 @@ from helpers import (
     TOPIC as CORRIDOR_TOPIC,
 )
 
-from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research.research import essay_research_summary
 from essay_writer.stages.late_chain import write_stage10
-from essay_writer.state import load_state
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word, word_manifest
+from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.state import load_state
 
 MODULE = ESSAY
 TOPIC = "How should the firm manage corridor risk?"
@@ -263,7 +263,7 @@ def test_ac3_body_only_pack_keeps_house_cover_and_refs(workspace, monkeypatch, t
         "conclusion": "noted",
         "sections": full["sections"],
     }
-    from essay_writer.state import load_state, save_state
+    from essay_writer.workspace.state import load_state, save_state
 
     state = load_state(seq)
     state["saved_pack"] = body_only

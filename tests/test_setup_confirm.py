@@ -11,8 +11,8 @@ from helpers import ESSAY
 from essay_writer.diagnostics.health import essay_health
 from essay_writer.install import setup
 from essay_writer.install.setup import essay_setup, write_secret_text
-from essay_writer.known_paths import RepoSaveRefused, repo_root
-from essay_writer.paths import CLOUD_WORKSPACE
+from essay_writer.workspace.known_paths import RepoSaveRefused, repo_root
+from essay_writer.workspace.paths import CLOUD_WORKSPACE
 
 
 def test_a_setup_record_in_the_checkout_is_a_refusal(tmp_path, monkeypatch):
@@ -20,8 +20,8 @@ def test_a_setup_record_in_the_checkout_is_a_refusal(tmp_path, monkeypatch):
     (checkout / "src" / "essay_writer").mkdir(parents=True)
     (checkout / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing")
-    monkeypatch.setattr("essay_writer.known_paths.repo_root", lambda: checkout)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing")
+    monkeypatch.setattr("essay_writer.workspace.known_paths.repo_root", lambda: checkout)
     app = checkout / "Essay-writer"
     kb1 = tmp_path / "KB1"
     kwargs = {
@@ -41,7 +41,7 @@ def test_setup_draft_writes_nothing_and_confirm_builds_the_door_tree(tmp_path, m
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
     cloud = tmp_path / "cloud"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     app = cloud / "Essay-writer" / "app"
     kb1 = cloud / "Essay-writer" / "KB1"
     draft = essay_setup(step="preview", acknowledge_skipped_searches=True)
@@ -63,7 +63,7 @@ def test_setup_draft_writes_nothing_and_confirm_builds_the_door_tree(tmp_path, m
 
 def test_no_documents_fallback_and_internal_volume_is_refused(tmp_path, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing")
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing")
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     missing = essay_setup(step="preview")
     assert missing["ok"] is False
@@ -96,7 +96,7 @@ def test_setup_fail_closed_when_the_path_is_a_file(tmp_path, monkeypatch):
 
 def test_optional_secrets_are_stored_and_not_echoed(tmp_path, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
     app = tmp_path / "app"
     kb1 = tmp_path / "KB1"
     key = "consensus-secret-value"
@@ -154,7 +154,7 @@ def test_optional_secrets_are_stored_and_not_echoed(tmp_path, monkeypatch):
 
 def test_a_later_setup_keeps_the_secrets_it_was_not_given(tmp_path, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
     app = tmp_path / "app"
     kb1 = tmp_path / "KB1"
     essay_setup(
@@ -214,7 +214,7 @@ def test_a_later_setup_keeps_the_secrets_it_was_not_given(tmp_path, monkeypatch)
 
 def test_adding_only_the_openalex_key_does_not_warn(tmp_path, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
     app = tmp_path / "app"
     kb1 = tmp_path / "KB1"
     essay_setup(
@@ -264,7 +264,7 @@ def test_adding_only_the_openalex_key_does_not_warn(tmp_path, monkeypatch):
 
 def test_a_first_setup_with_only_the_openalex_key_still_warns(tmp_path, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
     draft = essay_setup(
         app_path=str(tmp_path / "app"),
         kb1_path=str(tmp_path / "KB1"),
@@ -277,7 +277,7 @@ def test_a_first_setup_with_only_the_openalex_key_still_warns(tmp_path, monkeypa
 
 def test_setup_preview_sees_an_environment_consensus_key(tmp_path, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
     monkeypatch.setenv("CONSENSUS_API_KEY", "env-only-key")
     monkeypatch.delenv("ESSAY_WRITER_CONSENSUS", raising=False)
     draft = essay_setup(
@@ -299,12 +299,12 @@ def test_setup_preview_sees_an_environment_consensus_key(tmp_path, monkeypatch):
 def test_named_save_on_the_cloud_computer_is_the_record_later_tools_read(tmp_path, monkeypatch):
     """A named folder still writes the record where later tools read it."""
     from essay_writer.install.setup import read_setup_secret
-    from essay_writer.paths import load_saved_setup
+    from essay_writer.workspace.paths import load_saved_setup
 
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
     cloud = tmp_path / "cloud"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     app = tmp_path / "named-app"
     kb1 = tmp_path / "named-kb1"
     key = "named-consensus-key"
@@ -391,12 +391,12 @@ def test_a_test_root_does_not_write_the_host_cloud_setup(tmp_path, monkeypatch):
 def test_a_named_save_without_a_cloud_workspace_is_read_later(tmp_path, monkeypatch):
     """With no cloud computer, later tools read the home copy of a named save."""
     from essay_writer.install.setup import read_setup_secret
-    from essay_writer.paths import load_saved_setup
+    from essay_writer.workspace.paths import load_saved_setup
 
     monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
     record = tmp_path / "home" / ".essay-writer" / "setup.json"
-    monkeypatch.setattr("essay_writer.paths.local_setup_record", lambda: record)
+    monkeypatch.setattr("essay_writer.workspace.paths.local_setup_record", lambda: record)
     app = tmp_path / "named-app"
     kb1 = tmp_path / "named-kb1"
     key = "local-consensus-key"
@@ -430,11 +430,11 @@ def test_a_named_save_without_a_cloud_workspace_is_read_later(tmp_path, monkeypa
 def test_a_beside_app_record_is_read_when_the_home_record_is_missing(tmp_path, monkeypatch):
     """A record left beside the app by an older confirm is copied home and then read."""
     from essay_writer.install.setup import read_setup_secret
-    from essay_writer.paths import load_saved_setup, workspace_root
+    from essay_writer.workspace.paths import load_saved_setup, workspace_root
 
     monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
     app = tmp_path / "Documents" / "Essay-writer" / "app"
     app.mkdir(parents=True)
     legacy = app.parent / "setup.json"
@@ -459,7 +459,7 @@ def test_install_refuses_the_app_folder_named_on_the_setup_record(tmp_path, monk
     monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
     cloud = tmp_path / "cloud"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     app = tmp_path / "named-app"
     record_dir = cloud / "Essay-writer"
     record_dir.mkdir()
@@ -558,7 +558,7 @@ def test_setup_fingerprint_binds_disk_state_and_consumes_draft(
 
 def test_beside_mirror_safety_and_preview_disclosure(tmp_path, monkeypatch) -> None:
     monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
     docs = tmp_path / "home" / "Documents"
     docs.mkdir(parents=True)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
@@ -570,7 +570,7 @@ def test_beside_mirror_safety_and_preview_disclosure(tmp_path, monkeypatch) -> N
     app = tmp_path / "safe-root" / "app"
     kb1 = tmp_path / "safe-root" / "KB1"
     record = tmp_path / "home" / ".essay-writer" / "setup.json"
-    monkeypatch.setattr("essay_writer.paths.local_setup_record", lambda: record)
+    monkeypatch.setattr("essay_writer.workspace.paths.local_setup_record", lambda: record)
 
     preview = setup.essay_setup(
         app_path=str(app),

@@ -17,8 +17,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from essay_writer.durable import replace_bytes
-from essay_writer.known_paths import refuse_repo_write
+from essay_writer.workspace.durable import replace_bytes
+from essay_writer.workspace.known_paths import refuse_repo_write
 
 
 def read_json(

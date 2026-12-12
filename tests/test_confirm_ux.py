@@ -8,7 +8,6 @@ plain next action.
 
 from helpers import open_sequence
 
-from essay_writer.confirm import phase_refusal
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.specialists.grok_bot import (
     STAGE9_OWN_WORDS,
@@ -18,6 +17,7 @@ from essay_writer.specialists.grok_bot import (
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer
 from essay_writer.stages.writing_basics import STAGE_ORDER
+from essay_writer.workspace.confirm import phase_refusal
 
 LOOK = "The task is a short report."
 

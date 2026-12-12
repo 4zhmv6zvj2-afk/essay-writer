@@ -22,8 +22,8 @@ from essay_writer.brief.diary import (
     scrub_title_page_labels,
     title_page_spec,
 )
-from essay_writer.paths import essay_dir
 from essay_writer.word.word import cover_lines
+from essay_writer.workspace.paths import essay_dir
 
 MODULE = "RPT5001AA"
 NUMBER = "445566"

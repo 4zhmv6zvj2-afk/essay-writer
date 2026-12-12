@@ -37,7 +37,7 @@ from essay_writer.citations.textutil import (
     unmarked_labels,
     word_band_from_brief_text,
 )
-from essay_writer.paths import essay_dir, module_code, workspace_root
+from essay_writer.workspace.paths import essay_dir, module_code, workspace_root
 
 _SCHEME_NAMES = (
     "mark-scheme.md",
@@ -1128,7 +1128,7 @@ def _accepted_brief_meta(essay_id: str, brief: str) -> dict[str, Any] | None:
 
 
 def _no_brief_refusal() -> dict[str, Any]:
-    from essay_writer.confirm import refuse
+    from essay_writer.workspace.confirm import refuse
 
     return refuse(
         "no-brief",
@@ -1138,7 +1138,7 @@ def _no_brief_refusal() -> dict[str, Any]:
 
 
 def _store_refusal() -> dict[str, Any]:
-    from essay_writer.confirm import refuse
+    from essay_writer.workspace.confirm import refuse
 
     return refuse(
         "answer",
@@ -1149,7 +1149,7 @@ def _store_refusal() -> dict[str, Any]:
 
 def _rollback_brief_meta(path, before: bytes | None) -> None:
     """Put the previous side file back. Drop a new file that is not the old bytes."""
-    from essay_writer.durable import replace_bytes
+    from essay_writer.workspace.durable import replace_bytes
 
     if _linked_answer_path(path):
         return
@@ -1177,7 +1177,7 @@ def _publish_brief_meta(path, record: dict[str, Any]) -> None:
     A symlink is refused before any read, so the link's target is not opened.
     A folder that is itself a link is refused the same way.
     """
-    from essay_writer.records import write_json
+    from essay_writer.workspace.records import write_json
 
     if _linked_answer_path(path):
         raise OSError("the answer file is a link")

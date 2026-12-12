@@ -21,11 +21,11 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.paths import work_dir
 from essay_writer.research.research import essay_research_summary
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.word.word import essay_pack_render_word, word_manifest, write_docx
+from essay_writer.workspace.paths import work_dir
 
 QUOTE = "The Strait handles a large share of flows."
 GATHERED = f"Smith, J. (2020) Chokepoints and crude. Bristol: Harbour Press.\n{QUOTE}\n"

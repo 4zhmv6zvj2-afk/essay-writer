@@ -13,10 +13,10 @@ from essay_writer.install.first_run import (
 )
 from essay_writer.install.first_run_mac import MAC_NOT_MOUNTED_CHAT
 from essay_writer.install.host_env import RESIDUALS
-from essay_writer.projects import essay_project_delete
 from essay_writer.shells import front_office_call
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.student_voice import say
+from essay_writer.workspace.projects import essay_project_delete
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -70,7 +70,7 @@ def test_stage_launch_documents_context_window_on_rules():
 def test_install_json_separates_code_folder_from_grok_home(tmp_path, monkeypatch):
     cloud = tmp_path / "workspace"
     cloud.mkdir()
-    monkeypatch.setattr("essay_writer.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
     monkeypatch.setenv("GROK_HOME", str(tmp_path / "grok-home"))
     upload = tmp_path / "essay-writer.zip"
     with zipfile.ZipFile(upload, "w") as archive:
