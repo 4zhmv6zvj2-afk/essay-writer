@@ -4,17 +4,32 @@ This guide helps a student on a Mac use Essay Writer inside Antigravity App with
 
 ## Student Quick Start
 
-Download the latest `essay_writer-<version>.tar.gz` archive from GitHub Releases (or a release zip), open **Antigravity App**, attach or mention the archive, and paste this prompt:
+You do not need to visit GitHub Releases, pick release assets, download a `.tar.gz` file, or open Terminal. Open **Antigravity App** on your Mac, start a new chat, and paste this prompt:
 
-> Please set up Essay Writer from the attached release archive in Antigravity App on my Mac. Ask me simple yes/no questions before installing anything or saving folders, keep everything in plain language, and do not ask me to open Terminal or edit config files.
+> Please install and set up Essay Writer from https://github.com/4zhmv6zvj2-afk/essay-writer in Antigravity App on my Mac (follow `docs/antigravity-setup.md`). Fetch the latest verified release automatically, ask me simple yes/no questions before installing anything or saving folders, keep everything in plain language, and do not ask me to open Terminal or edit config files.
 
 You can write in any language, and Antigravity will reply in the language you use.
+
+### Offline or Manual Archive Fallback
+
+If you already downloaded `essay_writer-<version>.tar.gz` (or a release zip) from GitHub Releases or received it offline, open **Antigravity App**, attach or mention the archive, and paste this prompt:
+
+> Please set up Essay Writer from the attached release archive in Antigravity App on my Mac. Ask me simple yes/no questions before installing anything or saving folders, keep everything in plain language, and do not ask me to open Terminal or edit config files.
 
 ## Operator Instructions (For Antigravity)
 
 Run these steps quietly in the background. Keep every student-facing message in plain language matching the student's language, with no raw CLI flags, internal tool names, or config paths unless the student asks.
 
-### 1. Brand-New Mac No-Xcode-Popup Check
+### 1. Fetch and Verify the Latest Release (Zero-GitHub Path)
+
+When the student did not attach an archive, fetch the latest release quietly in the background (if the student already attached `essay_writer-<version>.tar.gz` or a release zip, skip straight to step 2):
+
+1. Query `https://api.github.com/repos/4zhmv6zvj2-afk/essay-writer/releases/latest` to find the latest release tag and asset URLs. If the API is blocked or rate-limited, fall back to the public releases feed (`https://github.com/4zhmv6zvj2-afk/essay-writer/releases.atom`) and build the asset URLs from the latest `v<version>` tag under `https://github.com/4zhmv6zvj2-afk/essay-writer/releases/download/v<version>/`.
+2. Download the release `essay_writer-<version>.tar.gz` asset and `SHA256SUMS` into a temporary staging folder. **Never** download or use GitHub's `Source code (zip)` (or `Source code (tar.gz)`), which is not a release artifact listed in `SHA256SUMS`.
+3. Verify the downloaded `essay_writer-<version>.tar.gz` SHA-256 checksum against `SHA256SUMS` (for example with `shasum -a 256` on macOS) **before unpacking**. If `SHA256SUMS` is missing, omits the archive entry, or fails verification, stop and report the error without unpacking.
+4. Once verified, proceed to step 2 (the no-Xcode-popup check) and step 3 (unpack and attach the plugin).
+
+### 2. Brand-New Mac No-Xcode-Popup Check
 
 On a fresh Mac, invoking `/usr/bin/python3` triggers an Apple Command Line Tools ("Xcode") popup when developer tools are not installed. Never invoke `/usr/bin/python3` before checking whether a real Python 3.12+ or `uv` is already present.
 
@@ -24,7 +39,7 @@ On a fresh Mac, invoking `/usr/bin/python3` triggers an Apple Command Line Tools
    - Check `/usr/bin/python3` only if `xcode-select -p` exits with `0`.
 2. Confirm any candidate Python is **3.12 or newer** using `--version`.
 
-### 2. Unpack and Attach the Antigravity Plugin
+### 3. Unpack and Attach the Antigravity Plugin
 
 - **If a real Python 3.12+ already exists:**
   1. Unpack the release archive into `~/Library/Application Support/EssayWriter/install`.
@@ -52,7 +67,7 @@ Never install `grok` on the Mac. After the plugin is written, you may share `[Es
 
 When guiding the student, use Antigravity's `ask_question` tool for questions, choices, and Confirm gates so the student gets clickable options plus the built-in `Other` self-type box: write any readable preview or summary in chat prose first, put the best default first labeled `(Recommended)` on unnumbered options (without adding a manual `Other` option or "select all that apply" wording), use `is_multi_select: true` when multiple choices can be selected together, present concrete choices rather than a bare yes/no for Confirm gates, and treat `Skip` as not confirmed. At Stage 4b (critical review), read batches of downloaded PDFs with 3 to 4 parallel fresh-context subagents using `Model="flash"`, and use `Model="flash"` for the Stage 6 early independent review (`essay_review`), while keeping essay drafting, editing, and the Stage 9 final opened-Word independent review (`essay_review`) on `Model="inherit"`. Batch independent read-only calls in parallel, pair adjacent preview calls in one confirmation turn when valid, include `"essay_id"` in `draft` dicts, check advisory `failed_gates` on `essay_draft_validate`, and pass `previewFingerprint` + `cardAction` on stage saves without ever skipping Confirm.
 
-### 3. Shared Folders and Optional Search Keys
+### 4. Shared Folders and Optional Search Keys
 
 1. **Deliverable folder (`~/Documents/Essay Bot`):** Present the four-way choice via `ask_question` ("Word copies go to Documents/Essay Bot — OK, another folder, later, or skip.") and run `essay-writer --remember-mac-dir ok` when the student confirms.
 2. **Shared local Mac store:** Run `essay_setup` using the shared local Mac paths so `~/.essay-writer/setup.json` and `setup.secrets.json` stay compatible with both Antigravity App and any local Grok Bot install:
