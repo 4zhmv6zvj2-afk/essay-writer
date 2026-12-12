@@ -303,6 +303,7 @@ def start_stage_mid(
         bind_job,
         follow_mid_process,
         live_mid_job,
+        register_mid_process,
         signal_phase,
         spawn_exit_status,
     )
@@ -357,6 +358,7 @@ def start_stage_mid(
     runner = "grok-build"
     status: list[str] = []
     if spawned.get("started"):
+        register_mid_process(essay_id, spawned.get("proc"))
         status = begin_mid_build(essay_id, activity)
         bind_job(essay_id, pid=spawned.get("pid"), stage=stage, shell=shell)
         note_mid_office("start", essay_id, "Build", stage=stage)

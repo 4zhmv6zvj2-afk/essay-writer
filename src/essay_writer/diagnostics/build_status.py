@@ -13,10 +13,13 @@ ends when the process or the job ends.
 
 from __future__ import annotations
 
+import atexit
 import itertools
 import json
 import os
 import re
+import signal
+import subprocess
 import threading
 import time
 from collections.abc import Callable
@@ -68,8 +71,10 @@ _known: set[str] = set()
 _closed: set[str] = set()
 _persisted: set[Path] = set()
 _readers: list[threading.Thread] = []
+_active_procs: dict[str, Any] = {}
 _mcp_session: dict[str, Any] = {}
 _lock = threading.RLock()
+_TERMINATE_GRACE_SECONDS = 0.5
 _clock_started = False
 # One token per session object. A reader captures the token it started with
 # and may close only that session. A later session for the same sequence id
@@ -125,10 +130,150 @@ def _wall() -> float:
     return time.time()
 
 
+def _terminate_process(proc: Any, *, grace_seconds: float = _TERMINATE_GRACE_SECONDS) -> bool:
+    """Terminate one live mid-office child process group (SIGTERM -> short wait -> SIGKILL)."""
+    if proc is None:
+        return False
+    wait_seconds = max(0.0, float(grace_seconds))
+    if isinstance(proc, subprocess.Popen):
+        if proc.poll() is not None:
+            return False
+        pid = getattr(proc, "pid", None)
+        if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+            return False
+        pgid: int | None = None
+        if hasattr(os, "getpgid") and hasattr(os, "killpg"):
+            try:
+                pgid = os.getpgid(pid)
+            except OSError:
+                pgid = None
+        use_pg = pgid is not None and pgid == pid and pgid != os.getpgrp()
+        try:
+            if use_pg and pgid is not None:
+                os.killpg(pgid, signal.SIGTERM)
+            else:
+                proc.terminate()
+        except ProcessLookupError:
+            return False
+        except OSError:
+            try:
+                proc.terminate()
+            except OSError:
+                return False
+        try:
+            proc.wait(timeout=wait_seconds)
+            return True
+        except subprocess.TimeoutExpired:
+            pass
+        except OSError:
+            return True
+        try:
+            if use_pg and pgid is not None:
+                os.killpg(pgid, signal.SIGKILL)
+            else:
+                proc.kill()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=1.0)
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+        return True
+
+    poll = getattr(proc, "poll", None)
+    terminate = getattr(proc, "terminate", None)
+    if not callable(poll) or not callable(terminate):
+        return False
+    try:
+        if poll() is not None:
+            return False
+    except Exception:
+        # Ignore failing poll on test doubles so cleanup stays non-fatal.
+        return False
+    try:
+        terminate()
+    except OSError:
+        return False
+    wait = getattr(proc, "wait", None)
+    kill = getattr(proc, "kill", None)
+    if callable(wait):
+        timed_out = False
+        try:
+            wait(timeout=wait_seconds)
+        except TypeError:
+            try:
+                wait()
+            except (subprocess.TimeoutExpired, OSError):
+                timed_out = True
+        except subprocess.TimeoutExpired:
+            timed_out = True
+        except OSError:
+            pass
+        if timed_out and callable(kill):
+            try:
+                kill()
+            except OSError:
+                pass
+            try:
+                wait(timeout=1.0)
+            except (TypeError, subprocess.TimeoutExpired, OSError):
+                pass
+    return True
+
+
+def register_mid_process(essay_id: str, proc: Any) -> bool:
+    """Track the active mid-office child for essay_id, terminating any earlier live child."""
+    with _lock:
+        if proc is None:
+            previous = _active_procs.pop(essay_id, None)
+        else:
+            previous = _active_procs.get(essay_id)
+            _active_procs[essay_id] = proc
+    if previous is not None and previous is not proc:
+        return _terminate_process(previous)
+    return False
+
+
+def _release_mid_process(essay_id: str, proc: Any) -> None:
+    with _lock:
+        if _active_procs.get(essay_id) is proc:
+            _active_procs.pop(essay_id, None)
+
+
+def terminate_mid_process(
+    essay_id: str,
+    *,
+    proc: Any = None,
+    grace_seconds: float = _TERMINATE_GRACE_SECONDS,
+) -> bool:
+    """Terminate and untrack the active mid-office child for essay_id, if any."""
+    with _lock:
+        if proc is not None:
+            target = _active_procs.pop(essay_id) if _active_procs.get(essay_id) is proc else None
+        else:
+            target = _active_procs.pop(essay_id, None)
+    if target is None:
+        return False
+    return _terminate_process(target, grace_seconds=grace_seconds)
+
+
+def terminate_all_mid_processes(*, grace_seconds: float = _TERMINATE_GRACE_SECONDS) -> int:
+    """Terminate every tracked mid-office child process group. Registered with atexit."""
+    with _lock:
+        procs = list(_active_procs.values())
+        _active_procs.clear()
+    terminated = 0
+    for proc in procs:
+        if _terminate_process(proc, grace_seconds=grace_seconds):
+            terminated += 1
+    return terminated
+
+
 def reset_status() -> None:
     """Drop open work. Tests call this so one run does not leak into the next."""
     with _lock:
         paths = list(_persisted)
+        procs = list(_active_procs.values())
         _sessions.clear()
         _pending.clear()
         _delivered.clear()
@@ -137,6 +282,9 @@ def reset_status() -> None:
         _closed.clear()
         _persisted.clear()
         _readers.clear()
+        _active_procs.clear()
+    for proc in procs:
+        _terminate_process(proc)
     index = _index_path()
     if index is not None:
         paths.append(index)
@@ -719,6 +867,7 @@ def complete_job(essay_id: str) -> list[str]:
     """The save already happened. Do not ask the student to open the Confirm card."""
     subject = _subject_of(essay_id)
     _mark_closed(essay_id)
+    terminate_mid_process(essay_id)
     line = saved_sentence(subject)
     return [line] if line else []
 
@@ -963,6 +1112,8 @@ def follow_mid_process(
 
     with workspace_root_lock():
         home = live_workspace_root()
+    if proc is not None:
+        register_mid_process(essay_id, proc)
     with _lock:
         current = _sessions.get(essay_id)
         reader_token = current.get("token") if current else None
@@ -1014,6 +1165,8 @@ def follow_mid_process(
                     exit_code = int(proc.wait())
             except Exception:
                 exit_code = exit_code if exit_code is not None else 1
+            if proc is not None:
+                _release_mid_process(essay_id, proc)
             if drainer is not None:
                 drainer.join(timeout=2.0)
             try:
@@ -1114,6 +1267,7 @@ def _signaled_lines(essay_id: str, result: dict[str, Any]) -> list[str]:
 
 def _close_session(essay_id: str) -> None:
     _mark_closed(essay_id)
+    terminate_mid_process(essay_id)
 
 
 def reply_status(name: str, arguments: dict[str, Any], result: dict[str, Any]) -> list[str]:
@@ -1355,3 +1509,6 @@ def restore_open_sessions() -> None:
     """Load sessions a previous process left on disk. This does not write stage.json."""
     for essay_id in list(_read_index()):
         _ensure(essay_id)
+
+
+atexit.register(terminate_all_mid_processes)
