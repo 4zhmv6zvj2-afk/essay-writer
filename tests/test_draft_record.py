@@ -10,7 +10,11 @@ import json
 import re
 from pathlib import Path
 
-from essay_writer.draft_record import draft_refusals
+from helpers import open_sequence, plant_gathered_source, write_upload
+
+from essay_writer.citations import writer_markers
+from essay_writer.word import draft_record, gates, validate
+from essay_writer.word.draft_record import draft_refusals
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "tests" / "fixtures" / "runs"
@@ -162,11 +166,86 @@ def test_other_broken_markers_are_named() -> None:
 
 def test_the_live_modules_do_not_read_the_draft_record() -> None:
     root = ROOT / "src" / "essay_writer"
-    pattern = re.compile(r"essay_writer\.draft_record")
+    pattern = re.compile(r"essay_writer\.word\.draft_record")
     hits = {
         path.relative_to(root).as_posix()
         for path in root.rglob("*.py")
         if path.name != "draft_record.py" and pattern.search(path.read_text(encoding="utf-8"))
     }
-    assert hits == {"gates.py", "specialists/writer.py", "validate.py", "word.py"}
+    assert hits == {"word/gates.py", "specialists/writer.py", "word/validate.py", "word/word.py"}
     assert "draft_record" not in (root / "citations" / "harvard.py").read_text(encoding="utf-8")
+
+
+def test_m03_m06_m19_m24_body_paragraphs_and_headings_stay_aligned(workspace) -> None:
+    write_upload(workspace)
+    seq = open_sequence()
+    plant_gathered_source(seq)
+
+    mixed_pack = {
+        "title": "Test Title",
+        "sections": [
+            {
+                "heading": "Introduction [@S1] Smith (2020)",
+                "body": "Body text [@S1].",
+                "paragraphs": ["Paragraph text [@S2]."],
+            }
+        ],
+        "sources": [
+            {
+                "id": "S1",
+                "short_id": "S1",
+                "locator": "uploads/MOD1004AA/paper.md",
+                "author": "Smith, J.",
+                "year": "2020",
+                "title": "Chokepoints and crude",
+                "quote": "The Strait handles a large share of flows.",
+            }
+        ],
+    }
+
+    report = validate.inspect_pack(seq, mixed_pack)
+    assert report["passed"] is False
+    assert any(
+        "must not supply both body and paragraphs" in b["reason"] for b in report["blockers"]
+    )
+
+    rec = draft_record.record_from_pack(mixed_pack)
+    assert rec["sections"][0]["paragraphs"] == ["Body text [@S1]."]
+
+    combined = gates._section_body_text(mixed_pack["sections"][0])
+    assert "Body text [@S1]." in combined
+    assert "Paragraph text [@S2]." in combined
+
+    heading_issue = writer_markers.check_writer_pack(
+        {
+            "title": "T",
+            "sections": [{"heading": "Intro (Jones, 2021)", "paragraphs": ["Claim [@S1]."]}],
+        },
+        sources=mixed_pack["sources"],
+        require_known_ids=True,
+    )
+    assert heading_issue is not None
+
+    para_issue = writer_markers.check_writer_pack(
+        {
+            "title": "T",
+            "sections": [{"heading": "Intro", "paragraphs": ["Claim [@S99]."]}],
+        },
+        sources=mixed_pack["sources"],
+        require_known_ids=True,
+    )
+    assert para_issue is not None
+
+
+def test_m05_draft_record_scans_heading_markers() -> None:
+    sources = [{"short_id": "S1", "author": "Smith, J.", "year": "2020", "title": "Paper"}]
+    rec = {
+        "title": "Title",
+        "sections": [{"heading": "Overview [@S99]", "paragraphs": ["Body paragraph."]}],
+    }
+    refusals = draft_record.draft_refusals(rec, sources)
+    assert any("Overview [@S99]" in r for r in refusals)
+
+    checked = draft_record.check_record_citations(rec, sources)
+    assert checked["ok"] is False
+    assert any("heading" in issue["reason"].casefold() for issue in checked["issues"])

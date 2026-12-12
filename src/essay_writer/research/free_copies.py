@@ -85,9 +85,9 @@ def leftover_addresses(essay_id: str) -> list[dict[str, str]]:
             for source in record.get("sources") or []:
                 if isinstance(source, dict):
                     add(source.get("url"), doi=source.get("doi"), title=source.get("title"))
-    from essay_writer.essay_draft import bibliography_sources
     from essay_writer.research.download_state import without_keepers
     from essay_writer.research.papers_to_download import rows_for_download
+    from essay_writer.word.essay_draft import bibliography_sources
 
     works = bibliography_sources(essay_id) or found
     return without_keepers(essay_id, rows_for_download(essay_id, found, works))
@@ -96,7 +96,7 @@ def leftover_addresses(essay_id: str) -> list[dict[str, str]]:
 @guard_damaged_records
 def essay_download_leftovers(essay_id: str, step: str | None = None) -> dict[str, object]:
     """Preview lists stored remaining addresses. Save fetches those addresses only."""
-    from essay_writer.essay_draft import real_4a_bibliography
+    from essay_writer.word.essay_draft import real_4a_bibliography
 
     id_error = sequence_write_error(essay_id)
     if id_error:

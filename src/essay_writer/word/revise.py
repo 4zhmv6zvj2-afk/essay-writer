@@ -16,7 +16,7 @@ from essay_writer.known_paths import guard_write_door
 from essay_writer.paths import sequence_write_error, work_dir
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import say
-from essay_writer.validate import inspect_pack
+from essay_writer.word.validate import inspect_pack
 
 TOOL = "essay_revise"
 
@@ -197,8 +197,8 @@ def _attach_short_report(body: dict[str, object], report: dict[str, object] | No
 
 def _quiet_revise(essay_id: str, body: dict[str, object]) -> bool:
     """Middle revise during the first draft stays quiet unless the call was refused."""
-    from essay_writer.stage_state import in_first_draft
-    from essay_writer.word_log import QUIET_STEP, mark_quiet
+    from essay_writer.stages.stage_state import in_first_draft
+    from essay_writer.word.word_log import QUIET_STEP, mark_quiet
 
     if body.get("ok") is False or not in_first_draft(essay_id):
         return False

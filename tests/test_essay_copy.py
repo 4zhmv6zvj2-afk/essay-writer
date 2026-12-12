@@ -35,16 +35,16 @@ from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.research.free_copies import essay_download_leftovers
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.research.search import essay_dig
-from essay_writer.revise import essay_revise
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.specialists.grok_bot import basics_pass_lines
-from essay_writer.stage_launch import start_stage_mid
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer
+from essay_writer.stages.stage_launch import start_stage_mid
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
 from essay_writer.state import load_state
 from essay_writer.student_voice import for_word, say, strip_word_labels
-from essay_writer.validate import essay_pack_validate
-from essay_writer.word import essay_pack_render_word
+from essay_writer.word.revise import essay_revise
+from essay_writer.word.validate import essay_pack_validate
+from essay_writer.word.word import essay_pack_render_word
 
 REPO = Path(__file__).resolve().parents[1]
 SHELL = REPO / "tools" / "doc_templates" / "bot.md"
@@ -605,7 +605,7 @@ def test_essay_copy_c1_missing_host_names_the_app(workspace, monkeypatch):
         assert say(cursor_line) == cursor_line
         assert say(grok_line) == grok_line
     monkeypatch.setattr(
-        "essay_writer.stage_launch.spawn_grok",
+        "essay_writer.stages.stage_launch.spawn_grok",
         lambda command, launch=None: {
             "started": False,
             "reason": "grok-cli-missing",

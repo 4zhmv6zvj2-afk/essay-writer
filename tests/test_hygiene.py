@@ -38,7 +38,7 @@ def test_stage_state_imports_without_fcntl_and_names_the_platform():
     code = """
 import sys
 sys.modules["fcntl"] = None
-from essay_writer import stage_state
+from essay_writer.stages import stage_state
 
 assert stage_state.fcntl is None
 try:
@@ -65,7 +65,7 @@ print("ok")
 
 
 def test_stage_lock_guard_when_fcntl_is_absent(workspace, monkeypatch):
-    from essay_writer import stage_state
+    from essay_writer.stages import stage_state
 
     monkeypatch.setattr(stage_state, "fcntl", None)
     # A fresh sequence has no pointer or journal, so reading it takes no lock.
@@ -114,7 +114,7 @@ class _RecordingFcntl:
 
 
 def test_save_state_takes_the_lock_and_writes_one_atomic_record(workspace, monkeypatch):
-    from essay_writer import stage_state
+    from essay_writer.stages import stage_state
     from essay_writer.state import load_state, save_state, state_lock
 
     recorder = _RecordingFcntl()

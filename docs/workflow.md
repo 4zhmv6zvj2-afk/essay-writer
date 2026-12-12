@@ -3,7 +3,7 @@
 Each assignment uses one module ID. A normal semester has around four essays (or more), and each sits in its own folder so nothing in `MOD1004AA` can be read as belonging to `MOD1011AA`.
 
 - **Templates:** `docs/templates/review.md` (person review checklist) and `docs/templates/bot.md` (Essay Bot, switched on). The bot uses the same MCP entry as Grok Build, with the share config in `docs/templates/essay-bot.share.json`. There is no separate bot tool in `essay_health`.
-- **Workplace:** Essay Bot is the chat front end across **Grok Bot** and **Antigravity App**. On Grok Bot, **Grok Build** handles file work on the workspace computer; on a Mac running **Antigravity App** (configured via `--attach-antigravity` in `docs/antigravity-setup.md`), the local host runs the same tools against `~/Library/Application Support/EssayWriter` and shares `~/.essay-writer/setup.json` and `~/Documents/Essay Bot`. Save targets must be named on the local computer; Documents is neither the install folder nor a label for the computer (`src/essay_writer/install/setup.py`). When a Mac handoff folder is configured, the chat names `Documents/Essay Bot/<module>/<essay id>/` (`src/essay_writer/install/first_run_mac.py`). When `Documents` is mounted without a configured handoff folder, the finished file is named `Documents/<module>-10/` (`src/essay_writer/late_chain.py`).
+- **Workplace:** Essay Bot is the chat front end across **Grok Bot** and **Antigravity App**. On Grok Bot, **Grok Build** handles file work on the workspace computer; on a Mac running **Antigravity App** (configured via `--attach-antigravity` in `docs/antigravity-setup.md`), the local host runs the same tools against `~/Library/Application Support/EssayWriter` and shares `~/.essay-writer/setup.json` and `~/Documents/Essay Bot`. Save targets must be named on the local computer; Documents is neither the install folder nor a label for the computer (`src/essay_writer/install/setup.py`). When a Mac handoff folder is configured, the chat names `Documents/Essay Bot/<module>/<essay id>/` (`src/essay_writer/install/first_run_mac.py`). When `Documents` is mounted without a configured handoff folder, the finished file is named `Documents/<module>-10/` (`src/essay_writer/stages/late_chain.py`).
 - **Shared package:** Grok Build, Grok Bot, and Antigravity App all call the same handlers once in `essay_writer.shells`, while Essay Bot speaks the replies.
 
 ```text
@@ -185,11 +185,11 @@ Each Academic skills stage and the reviewer has a model, a reasoning effort, fas
 
 Fast is off on every stage. Context is 256000 on every stage, including critical review, the first draft, and the independent review.
 
-Grok Build loads this table from `essay_writer.stage_llm.stage_settings` through `essay_writer.stage_launch.stage_launch` (`grok --model` and `--effort`).
+Grok Build loads this table from `essay_writer.stages.stage_llm.stage_settings` through `essay_writer.stages.stage_launch.stage_launch` (`grok --model` and `--effort`).
 
 ## Stage rules and tracking
 
-Each stage's guidance is applied as rules loaded from `essay_writer.stage_llm.stage_settings` (`rules`), which Grok Build `stage_launch` passes via `grok --rules`. Those rules include the internal stage checklist walk, and for stages 2, 3, annotated bibliography, critical review, and 5 they also include the post-research plan revisit.
+Each stage's guidance is applied as rules loaded from `essay_writer.stages.stage_llm.stage_settings` (`rules`), which Grok Build `stage_launch` passes via `grok --rules`. Those rules include the internal stage checklist walk, and for stages 2, 3, annotated bibliography, critical review, and 5 they also include the post-research plan revisit.
 
 `essay_stage` writes the tracking note at `Essay-writer/<module>/versions/<n>/tracking/<stage>.md`. Preview keeps the stage in place; Save stores the final look in that file and advances `tracking/stage.json` to the next stage. look is the student's own sentence for this stage; omit it and no final look is written. Stage 10 does not submit. A rolled-forward sequence restarts at stage 1 while keeping research and saved papers, parking the previous final under `reference/`.
 

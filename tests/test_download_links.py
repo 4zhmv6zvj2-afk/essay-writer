@@ -18,12 +18,12 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.essay_draft import ship_4a
 from essay_writer.research.downloads import run_downloads
 from essay_writer.research.research import essay_research_summary
 from essay_writer.research.search import essay_dig
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, front_office_call
+from essay_writer.word.essay_draft import ship_4a
 
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
 HTML = b"<html><h1>Abstract</h1><p>Publisher abstract page.</p></html>"

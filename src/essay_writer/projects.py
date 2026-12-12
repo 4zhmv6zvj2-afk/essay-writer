@@ -26,7 +26,6 @@ import shutil
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from essay_writer import docx_primitives
 from essay_writer.confirm import (
     PREVIEW,
     SAVE,
@@ -60,7 +59,8 @@ from essay_writer.paths import (
 )
 from essay_writer.state import empty_state
 from essay_writer.student_voice import say, speak
-from essay_writer.word import WORD_TITLE_LIMIT, WORD_TITLE_SPARE, save_docx
+from essay_writer.word import docx_primitives
+from essay_writer.word.word import WORD_TITLE_LIMIT, WORD_TITLE_SPARE, save_docx
 
 SEQUENCE_NEW = "essay_version_new"
 ARCHIVE = "essay_project_archive"
@@ -1503,7 +1503,7 @@ def clone_sequence(module: str, parent: int, child: int, *, reason: str) -> None
     kb1_staging = kb1_target.with_name(f".{child}.partial")
     published = False
     kb1_published = False
-    from essay_writer.stage_state import (
+    from essay_writer.stages.stage_state import (
         DamagedStageCommit,
         init_cloned_sequence_pointer,
         rebind_cloned_confirms,
@@ -1652,7 +1652,7 @@ def essay_sequence_new(
             module, child, empty_sequence_state(module, child, parent=None, reason="new")
         )
     else:
-        from essay_writer.stage_state import DAMAGED_COMMIT, DamagedStageCommit
+        from essay_writer.stages.stage_state import DAMAGED_COMMIT, DamagedStageCommit
 
         try:
             clone_sequence(module, parent_number, child, reason="new-sequence")
@@ -1675,7 +1675,7 @@ def essay_sequence_new(
     body["stored"] = True
     body["digest"] = digest(payload)
     consume_draft(module, SEQUENCE_NEW, payload)
-    from essay_writer.stage_run import door_card_reply
+    from essay_writer.stages.stage_run import door_card_reply
 
     opened = door_card_reply(child_id)
     card = opened.get("card") if isinstance(opened, dict) else None
@@ -1690,7 +1690,7 @@ def essay_sequence_new(
             body["next"] = nxt
     else:
         from essay_writer.specialists.grok_bot import saved_next
-        from essay_writer.stage_llm import brief_genre, stage_title
+        from essay_writer.stages.stage_llm import brief_genre, stage_title
 
         body["next"] = saved_next("1", stage_title("1", brief_genre(child_id)))
     return body

@@ -190,7 +190,7 @@ def _durable_pack(essay_id: str) -> dict[str, Any] | None:
             best_digest = digest
     if not best_digest:
         return None
-    from essay_writer.validate import TOOL as VALIDATE_TOOL
+    from essay_writer.word.validate import TOOL as VALIDATE_TOOL
 
     record = load_draft_by_digest(essay_id, VALIDATE_TOOL, best_digest)
     if not isinstance(record, dict):
@@ -208,7 +208,7 @@ def _embed_reviews(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
     """Copy review markdown already on disk into the pack when the pack has none."""
     if "critical_reviews" in pack:
         return pack
-    from essay_writer.draft_from_review import stored_critical_reviews
+    from essay_writer.word.draft_from_review import stored_critical_reviews
 
     rows = stored_critical_reviews(essay_id)
     if not rows:

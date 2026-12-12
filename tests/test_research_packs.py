@@ -16,12 +16,12 @@ from essay_writer.citations.reference_line import (
     WEB_SHAPE,
     reference_line,
 )
-from essay_writer.essay_draft import write_papers_zip
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.server import house_instructions
-from essay_writer.stage_llm import stage_settings
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.stages.writing_basics import basics_lines
 from essay_writer.tools import DOORS
-from essay_writer.writing_basics import basics_lines
+from essay_writer.word.essay_draft import write_papers_zip
 
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
 JOURNAL_LINE = (
@@ -119,7 +119,7 @@ def test_delivery_briefing_covers_grok_build():
     assert "real PDFs only" in grok
     assert "critical-reviews.zip" in grok.casefold()
     assert "word file per paper" in grok.casefold()
-    for name in ("citations/reference_line.py", "essay_draft.py"):
+    for name in ("citations/reference_line.py", "word/essay_draft.py"):
         text = (REPO / "src" / "essay_writer" / name).read_text(encoding="utf-8")
         assert "mid_office" not in text
         assert "_".join(("SHELL", "CURSOR")) not in text

@@ -10,19 +10,19 @@ from test_first_draft_word import _first_draft_word, _save_intact, note_path
 
 from essay_writer.citations.citation_limits import apply_body_cites
 from essay_writer.citations.harvard_ref_check import compliance_misses
-from essay_writer.docx_primitives import document_title
-from essay_writer.draft_length import MODEL_LINE, student_review_text
-from essay_writer.late_chain import _write_comments
 from essay_writer.new_version import has_critical_note
 from essay_writer.paths import essay_dir, module_code, work_dir
-from essay_writer.review import eqr_record, eqr_verdict, essay_review, student_findings_text
 from essay_writer.specialists.writer import (
     UNREADABLE_DRAFT,
     finish_first_draft,
     first_draft_unreadable,
 )
+from essay_writer.stages.late_chain import _write_comments
 from essay_writer.state import load_state, save_state
-from essay_writer.word import (
+from essay_writer.word.docx_primitives import document_title
+from essay_writer.word.draft_length import MODEL_LINE, student_review_text
+from essay_writer.word.review import eqr_record, eqr_verdict, essay_review, student_findings_text
+from essay_writer.word.word import (
     _cover_without_opening,
     _word_document_title,
     saved_first_draft_text,
@@ -34,7 +34,7 @@ OPENING = "Water moves downhill through the named reach."
 
 def test_the_pass_is_recorded_only_after_the_word_write(workspace, monkeypatch):
     """A failed first-draft write leaves the pass unrecorded. A success stores the draft text."""
-    from essay_writer import word as word_mod
+    from essay_writer.word import word as word_mod
 
     real_write = word_mod.write_first_draft_word
     seq, look = _save_intact()
@@ -133,8 +133,8 @@ def test_stage_5_refuses_a_draft_that_loses_its_subject(workspace):
     from test_citation_list import _plant, _source, _walk, _word_path
 
     from essay_writer.citations.citation_limits import apply_body_cites, carry_subject_gap
-    from essay_writer.stage_notes import note_look
-    from essay_writer.stage_run import essay_stage
+    from essay_writer.stages.stage_notes import note_look
+    from essay_writer.stages.stage_run import essay_stage
 
     seq = open_sequence()
     _plant(

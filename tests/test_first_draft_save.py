@@ -28,21 +28,21 @@ from helpers import (
 import essay_writer.shells as shells
 from essay_writer.citations.not_in_sources import gather_source
 from essay_writer.citations.textutil import count_words
-from essay_writer.late_chain import STAGE6_OPEN
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research.research import essay_research_summary
 from essay_writer.research.search import essay_dig
-from essay_writer.review import essay_review, writer_clears_left
 from essay_writer.specialists.writer import (
     UNREADABLE_DRAFT,
     finish_first_draft,
     first_draft_below_minimum,
     first_draft_unreadable,
 )
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_notes import note_look
-from essay_writer.stage_run import essay_stage
-from essay_writer.word_log import FIRST_DRAFT_READY
+from essay_writer.stages.late_chain import STAGE6_OPEN
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_notes import note_look
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.word.review import essay_review, writer_clears_left
+from essay_writer.word.word_log import FIRST_DRAFT_READY
 
 REPO = Path(__file__).resolve().parents[1]
 BROKEN = REPO / "tests" / "fixtures" / "first-draft-broken-v1.md"
@@ -225,7 +225,7 @@ def _research(seq: str, raw: dict, monkeypatch) -> dict:
 
 
 def _walk(seq: str, stop: str, looks: dict[str, str] | None = None) -> None:
-    from essay_writer.writing_basics import STAGE_ORDER
+    from essay_writer.stages.writing_basics import STAGE_ORDER
 
     chosen = looks or {}
     for stage in STAGE_ORDER:

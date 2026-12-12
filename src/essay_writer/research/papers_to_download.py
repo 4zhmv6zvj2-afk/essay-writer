@@ -226,7 +226,7 @@ def _question_text(essay_id: str) -> str:
 
 def _plan_text(essay_id: str) -> str:
     """The saved stage 3 plan. A draft note is not a saved plan."""
-    from essay_writer.stage_notes import note_look
+    from essay_writer.stages.stage_notes import note_look
 
     return (note_look(essay_id, "3", final_only=True) or "").strip()
 
@@ -278,7 +278,7 @@ def return_sentence(essay_id: str, step: str) -> str:
     """
     if step == PLAN_STEP:
         from essay_writer.specialists.grok_bot import saved_next
-        from essay_writer.stage_llm import brief_genre, stage_title
+        from essay_writer.stages.stage_llm import brief_genre, stage_title
 
         opening = saved_next("3", stage_title("3", brief_genre(essay_id)))
         return f"{opening} No papers are downloaded until that plan is saved."

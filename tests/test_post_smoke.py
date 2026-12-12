@@ -32,17 +32,17 @@ from essay_writer.instructions import seat_reading
 from essay_writer.intake import HONESTY, essay_intake
 from essay_writer.paths import workspace_root
 from essay_writer.research.research import essay_research_summary
-from essay_writer.review import (
+from essay_writer.server import INSTRUCTIONS, house_instructions
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.tools import DOORS
+from essay_writer.word.review import (
     PERSON_BLOCK,
     REVIEW_INSTRUCTIONS,
     essay_review,
     writer_clears_left,
 )
-from essay_writer.server import INSTRUCTIONS, house_instructions
-from essay_writer.stage_launch import stage_launch
-from essay_writer.tools import DOORS
-from essay_writer.validate import essay_pack_validate
-from essay_writer.word import essay_pack_render_word
+from essay_writer.word.validate import essay_pack_validate
+from essay_writer.word.word import essay_pack_render_word
 
 REPO = Path(__file__).resolve().parents[1]
 HELPERS_MARK = "When the brief does not name a module-specific writing guide"

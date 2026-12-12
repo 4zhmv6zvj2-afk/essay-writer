@@ -10,11 +10,11 @@ from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, front_office_call
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer
-from essay_writer.writing_basics import STAGE_ORDER, basics_lines
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
+from essay_writer.stages.writing_basics import STAGE_ORDER, basics_lines
 
 BASICS_FIRST_LINES = prompt_text("chat/chat.md", "basics_first_lines")
 
@@ -209,14 +209,14 @@ def test_rest_of_basics_walk_before_confirm(workspace):
 
 def test_ac3_build_covered_shared_confirm_handlers(workspace):
     """Grok Bot and Grok Build share essay_stage. No second Confirm path."""
-    from essay_writer.stage_run import essay_stage as stage_door
+    from essay_writer.stages.stage_run import essay_stage as stage_door
 
     assert HANDLERS["essay_stage"] is stage_door
     assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
 
     item = stage_settings("1", "report")
     build = stage_launch("1")
-    assert build["source"] == "essay_writer.stage_llm.stage_settings"
+    assert build["source"] == "essay_writer.stages.stage_llm.stage_settings"
     assert build["settings"]["rules"] == item["rules"]
     assert "Walk this stage checklist internally before the save." in item["rules"]
     for bullet in basics_lines("1"):

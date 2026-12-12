@@ -15,19 +15,19 @@ from essay_writer.brief.assignment_gate import assignment_requirements
 from essay_writer.citations.citation_limits import apply_body_cites
 from essay_writer.citations.cite_open import page_printed_for_id
 from essay_writer.citations.not_in_sources import file_sha256
-from essay_writer.draft_record import (
-    check_record_citations,
-    count_record_words,
-    draft_refusals,
-    record_from_pack,
-)
-from essay_writer.gates import evaluate_gates
 from essay_writer.model_contract import StripReport
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research.research import essay_research_summary
 from essay_writer.specialists.writer import finish_first_draft
 from essay_writer.state import load_state, save_state
-from essay_writer.validate import essay_pack_validate, inspect_pack
+from essay_writer.word.draft_record import (
+    check_record_citations,
+    count_record_words,
+    draft_refusals,
+    record_from_pack,
+)
+from essay_writer.word.gates import evaluate_gates
+from essay_writer.word.validate import essay_pack_validate, inspect_pack
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "tests" / "fixtures" / "runs"
@@ -247,7 +247,7 @@ def _setup_pack_seq(
             json.dumps({"gather": dig_gather}, indent=2),
             encoding="utf-8",
         )
-    from essay_writer.draft_record import resolve_saved_sources
+    from essay_writer.word.draft_record import resolve_saved_sources
 
     state = load_state(seq)
     research_srcs = (state.get("research") or {}).get("summary", {}).get("sources") or []
@@ -907,8 +907,8 @@ def test_first_draft_word_count_is_exact_for_markers_without_editing(workspace: 
         draft_word_count,
         first_draft_below_minimum,
     )
-    from essay_writer.stage_state import _pointer_path, blank_pointer, note_path
-    from essay_writer.word import write_first_draft_word
+    from essay_writer.stages.stage_state import _pointer_path, blank_pointer, note_path
+    from essay_writer.word.word import write_first_draft_word
 
     seq, _srcs = _setup_pack_seq(
         workspace,
@@ -1006,10 +1006,10 @@ def test_first_draft_word_count_is_exact_for_markers_without_editing(workspace: 
 def test_leftover_helpers_and_duplicate_citation_patterns_removed() -> None:
     import inspect
 
-    from essay_writer import draft_record
     from essay_writer.brief import assignment_gate
     from essay_writer.citations import citation_limits, textutil
     from essay_writer.research import papers_to_download
+    from essay_writer.word import draft_record
 
     for name in ("_CITATIONS_COUNT", "_CITATIONS_EXCLUDE", "_exclude_citations_from_text"):
         assert not hasattr(assignment_gate, name), name

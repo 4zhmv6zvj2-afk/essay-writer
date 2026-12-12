@@ -1,7 +1,7 @@
 """First-run EQR FO speech on the writer Word path. Stable ids: AC1–AC3.
 
 : Grok Bot and Grok Build share essay_writer.shells.front_office_call,
-essay_writer.word.essay_pack_render_word, and essay_writer.specialists.grok_bot.attach_eqr_first_run_speech.
+essay_writer.word.word.essay_pack_render_word, and essay_writer.specialists.grok_bot.attach_eqr_first_run_speech.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from helpers import (
 from essay_writer.research.research import essay_research_summary
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.grok_bot import EQR_FIRST_RUN_SPEECH
-from essay_writer.validate import essay_pack_validate
+from essay_writer.word.validate import essay_pack_validate
 
 REPO = Path(__file__).resolve().parents[1]
 _CONFIRM = re.compile(
@@ -108,7 +108,7 @@ def test_first_eqr_fo_speech_has_no_phantom_stage_confirm(workspace):
 
 def test_ac3_build_covered_shared_fo_word_path():
     """AC3. One grok_bot helper; word and FO shells share it."""
-    word_src = (REPO / "src" / "essay_writer" / "word.py").read_text(encoding="utf-8")
+    word_src = (REPO / "src" / "essay_writer" / "word" / "word.py").read_text(encoding="utf-8")
     assert "attach_eqr_first_run_speech" in word_src
     assert "from essay_writer.specialists.grok_bot import attach_eqr_first_run_speech" in word_src
     grok_bot_src = (REPO / "src" / "essay_writer" / "specialists" / "grok_bot.py").read_text(

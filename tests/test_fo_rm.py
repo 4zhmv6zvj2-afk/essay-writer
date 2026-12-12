@@ -12,12 +12,6 @@ from essay_writer.diagnostics.build_status import (
     pump_idle,
     reset_status,
 )
-from essay_writer.late_chain import (
-    FIRST_DRAFT_READY,
-    QUIET_STEP,
-    STAGE6_OPEN,
-    quiet_next,
-)
 from essay_writer.projects import essay_project_delete, essay_projects
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office_call, mount_handler
@@ -26,10 +20,16 @@ from essay_writer.specialists.grok_bot import (
     hide_curtain,
     stage7_lead,
 )
-from essay_writer.stage7 import _QUESTIONS
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import AUTO_START
-from essay_writer.stage_run import essay_stage
+from essay_writer.stages.late_chain import (
+    FIRST_DRAFT_READY,
+    QUIET_STEP,
+    STAGE6_OPEN,
+    quiet_next,
+)
+from essay_writer.stages.stage7 import _QUESTIONS
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import AUTO_START
+from essay_writer.stages.stage_run import essay_stage
 from essay_writer.student_turns import STAGE7_LINE
 from essay_writer.student_voice import say
 

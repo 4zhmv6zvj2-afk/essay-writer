@@ -35,7 +35,7 @@ from essay_writer.projects import (
 )
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.research.search import consensus_status
-from essay_writer.stage_state import DAMAGED_COMMIT, DamagedStageCommit, load_pointer
+from essay_writer.stages.stage_state import DAMAGED_COMMIT, DamagedStageCommit, load_pointer
 from essay_writer.state import DamagedState, load_state
 from essay_writer.tools import DOORS
 

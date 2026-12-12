@@ -8,8 +8,8 @@ from pathlib import Path
 from essay_writer.install.setup import SETUP_PROMPT
 from essay_writer.instructions import seat_reading
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.stage_llm import stage_settings
-from essay_writer.writing_basics import STAGE_ORDER
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.stages.writing_basics import STAGE_ORDER
 
 SNAPSHOT = Path(__file__).resolve().parent / "snapshots" / "prompts.json"
 

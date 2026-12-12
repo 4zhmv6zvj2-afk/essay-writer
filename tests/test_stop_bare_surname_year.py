@@ -15,7 +15,7 @@ from helpers import (
 import essay_writer.citations.textutil as textutil
 from essay_writer.citations.citation_limits import withhold_body_cites
 from essay_writer.research.research import essay_research_summary
-from essay_writer.validate import inspect_pack
+from essay_writer.word.validate import inspect_pack
 
 
 def test_unused_align_and_prose_reader_are_removed():

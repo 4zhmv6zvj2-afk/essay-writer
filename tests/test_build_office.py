@@ -8,13 +8,13 @@ import pytest
 from essay_writer.install.first_run import attach_build_mcp, install_uploaded_copy, package_root
 from essay_writer.install.first_run_mac import build_deliverable_handoff
 from essay_writer.install.host_env import RESIDUALS
-from essay_writer.review import REVIEW_PROMPT
 from essay_writer.server import main as server_main
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import STAGE_KEYS, stage_settings
-from essay_writer.stage_llm import stage_settings as shared_settings
-from essay_writer.writing_basics import CHECKLISTS
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import STAGE_KEYS, stage_settings
+from essay_writer.stages.stage_llm import stage_settings as shared_settings
+from essay_writer.stages.writing_basics import CHECKLISTS
+from essay_writer.word.review import REVIEW_PROMPT
 
 
 def _rules(command: list[str]) -> str:
@@ -26,7 +26,7 @@ def test_build_imports_the_shared_stage_settings():
     for stage in STAGE_KEYS:
         launch = stage_launch(stage)
         item = shared_settings(stage)
-        assert launch["source"] == "essay_writer.stage_llm.stage_settings"
+        assert launch["source"] == "essay_writer.stages.stage_llm.stage_settings"
         assert launch["settings"] == item
         command = launch["command"]
         assert command[command.index("--model") + 1] == item["model"] == "grok-4.7"
@@ -255,8 +255,8 @@ def test_build_handoff_copies_word_and_zip_and_names_packing(tmp_path, monkeypat
 
 def test_workflow_names_the_build_office():
     workflow = (package_root() / "docs" / "workflow.md").read_text(encoding="utf-8")
-    assert "essay_writer.stage_launch" in workflow
-    assert "essay_writer.stage_llm.stage_settings" in workflow
+    assert "essay_writer.stages.stage_launch" in workflow
+    assert "essay_writer.stages.stage_llm.stage_settings" in workflow
 
 
 def test_stage_launch_cli_prints_the_4b_command(capsys):

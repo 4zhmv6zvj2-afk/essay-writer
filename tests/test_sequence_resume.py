@@ -30,8 +30,8 @@ from essay_writer.projects import (
     save_sequence_state,
 )
 from essay_writer.research.research import essay_research_summary
-from essay_writer.validate import essay_pack_validate
-from essay_writer.word import essay_pack_render_word
+from essay_writer.word.validate import essay_pack_validate
+from essay_writer.word.word import essay_pack_render_word
 
 MODULE = "MOD1011AA"
 

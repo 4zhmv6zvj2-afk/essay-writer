@@ -27,7 +27,10 @@ from helpers import (
 
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research.research import essay_research_summary
-from essay_writer.review import (
+from essay_writer.specialists.grok_bot import front_office_stage9
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.state import load_state, save_state
+from essay_writer.word.review import (
     HIGHEST_BAND,
     PERSON_BLOCK,
     REVIEW_PROMPT,
@@ -39,11 +42,8 @@ from essay_writer.review import (
     submit_pass_unlocked,
     writer_clears_left,
 )
-from essay_writer.specialists.grok_bot import front_office_stage9
-from essay_writer.stage_launch import stage_launch
-from essay_writer.state import load_state, save_state
-from essay_writer.validate import essay_pack_validate
-from essay_writer.word import essay_pack_render_word
+from essay_writer.word.validate import essay_pack_validate
+from essay_writer.word.word import essay_pack_render_word
 
 QUESTION = "How do chokepoints constrain the corridor?"
 CONSTITUTION = (
@@ -288,13 +288,13 @@ def test_stage9_pass_needs_the_top_band_and_citations_still_unlock(workspace, mo
         raise AssertionError("top band was marked again")
 
     real_mark = mark_top_band_rows
-    monkeypatch.setattr("essay_writer.review.mark_top_band_rows", _boom)
+    monkeypatch.setattr("essay_writer.word.review.mark_top_band_rows", _boom)
     assert submit_pass_unlocked(seq)["reason"] == "stale"
     stop = front_office_stage9(seq)
     assert stop["stopped"] is True
     assert stop["remarked"] is False
     assert stop["reason"] == "stale"
-    monkeypatch.setattr("essay_writer.review.mark_top_band_rows", real_mark)
+    monkeypatch.setattr("essay_writer.word.review.mark_top_band_rows", real_mark)
 
     _docx(path, [TOP + " [@S1]."])
     stored_again = essay_review(seq, "9", "PASS", "preview", constitution=CONSTITUTION)
@@ -315,7 +315,7 @@ def test_stage9_pass_needs_the_top_band_and_citations_still_unlock(workspace, mo
     state["eqr"]["9"]["submit_sha256"] = ""
     state["eqr"]["9"]["word_opened"] = False
     save_state(seq, state)
-    monkeypatch.setattr("essay_writer.review.mark_top_band_rows", _boom)
+    monkeypatch.setattr("essay_writer.word.review.mark_top_band_rows", _boom)
     false_pass = submit_pass_unlocked(seq)
     assert false_pass["unlocked"] is False
     assert false_pass["reason"] == "false"
@@ -382,8 +382,8 @@ def test_writer_and_front_office_do_not_mark(workspace, monkeypatch):
     def _boom(*_args, **_kwargs):
         raise AssertionError("top band was marked again")
 
-    monkeypatch.setattr("essay_writer.review.mark_top_band_rows", _boom)
-    monkeypatch.setattr("essay_writer.review.essay_review", _boom)
+    monkeypatch.setattr("essay_writer.word.review.mark_top_band_rows", _boom)
+    monkeypatch.setattr("essay_writer.word.review.essay_review", _boom)
     stop = front_office_stage9(seq)
     assert stop["remarked"] is False
     assert stop["reason"] == "stale"

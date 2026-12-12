@@ -18,7 +18,7 @@ from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.research.research import essay_research_summary
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK
-from essay_writer.stage_llm import stage_settings
+from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.student_voice import say, speak
 from essay_writer.tools import DOORS
 

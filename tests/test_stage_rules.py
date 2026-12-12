@@ -15,22 +15,22 @@ from helpers import (
     plant_stage6_pass_record,
 )
 
-from essay_writer import stage_run
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import INSTRUCTIONS, build_review_server, build_server
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK, cached_approved_look
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import (
+from essay_writer.stages import stage_run
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import (
     STAGE_ORDER,
     brief_genre,
     stage_settings,
     stage_title,
 )
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import _commit_pointer, load_pointer
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import _commit_pointer, load_pointer
+from essay_writer.stages.writing_basics import CHECKLISTS, basics_lines
 from essay_writer.tools import DOORS
-from essay_writer.writing_basics import CHECKLISTS, basics_lines
 
 REVISIT_DOOR = prompt_text("chat/chat.md", "revisit_door")
 DOOR_WALK = prompt_text("chat/chat.md", "door_walk")
@@ -58,7 +58,7 @@ def test_every_stage_loads_its_guidance_as_rules():
         assert CHECKLIST_WALK in item["rules"]
         assert item["tracking_file"] == f"tracking/{stage}.md"
         assert item["pointer_file"] == "tracking/stage.json"
-        assert item["source"] == "essay_writer.stage_llm.stage_settings"
+        assert item["source"] == "essay_writer.stages.stage_llm.stage_settings"
         assert "invent-forbid" not in (item["prompt_overlay"]).casefold()
         assert "invent-forbid" not in (item["rules"]).casefold()
     review = stage_settings("eqr")
@@ -136,7 +136,7 @@ def test_build_launch_carries_the_checklist_walk_and_the_plan_revisit():
         launch = stage_launch(stage)
         rules = _rules(launch["command"])
         item = stage_settings(stage)
-        assert launch["source"] == "essay_writer.stage_llm.stage_settings"
+        assert launch["source"] == "essay_writer.stages.stage_llm.stage_settings"
         assert launch["settings"]["rules"] == item["rules"]
         assert item["rules"] in rules
         assert CHECKLIST_WALK in rules
@@ -171,7 +171,7 @@ def test_draft_writes_the_tracking_note_and_confirm_advances(workspace):
     assert draft["advanced"] is False
     assert draft["current"] == "1"
     assert draft["rules"] == stage_settings("1")["rules"]
-    assert draft["source"] == "essay_writer.stage_llm.stage_settings"
+    assert draft["source"] == "essay_writer.stages.stage_llm.stage_settings"
     assert draft["stage_title"] == "Analyse the task"
     assert draft["confirm_line"] == (
         "Confirm to save your sentence for this stage and go to **Establish purpose and scope**."

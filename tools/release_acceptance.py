@@ -273,7 +273,7 @@ def open_sequence() -> str:
 
 
 def advance(seq: str, stage: str, look: str) -> dict:
-    from essay_writer.stage_run import essay_stage
+    from essay_writer.stages.stage_run import essay_stage
 
     draft = essay_stage(seq, stage, "preview", look)
     if draft.get("ok") is not True:
@@ -304,7 +304,7 @@ def check_word(seq: str, expected_paragraph: str) -> Path:
     from docx import Document
 
     from essay_writer.paths import work_dir
-    from essay_writer.word import write_first_draft_word
+    from essay_writer.word.word import write_first_draft_word
 
     written = write_first_draft_word(seq)
     if written.get("wrote") is not True:
@@ -448,7 +448,7 @@ def check_bundle_and_wipe(workspace: Path) -> None:
 
 
 def _review_stage6_pass(seq: str) -> None:
-    from essay_writer.review import essay_review
+    from essay_writer.word.review import essay_review
 
     preview = essay_review(seq, "6", "PASS", "preview")
     if preview.get("ok") is not True:
@@ -459,8 +459,8 @@ def _review_stage6_pass(seq: str) -> None:
 
 
 def check_upgrade(fixtures: Path) -> None:
-    from essay_writer.stage_notes import note_look
-    from essay_writer.stage_state import load_pointer
+    from essay_writer.stages.stage_notes import note_look
+    from essay_writer.stages.stage_state import load_pointer
     from essay_writer.state import load_state
 
     seq = open_sequence()
@@ -486,8 +486,8 @@ def probe_main(version: str, fixtures: Path, workspace: Path) -> int:
     # Probe imports are deferred so the outer stdlib path never needs them.
     from essay_writer.diagnostics.build_status import reset_status
     from essay_writer.paths import workspace_root_lock
-    from essay_writer.stage_notes import note_look
-    from essay_writer.stage_state import load_pointer
+    from essay_writer.stages.stage_notes import note_look
+    from essay_writer.stages.stage_state import load_pointer
     from essay_writer.state import load_state
 
     if not fixtures.is_dir():

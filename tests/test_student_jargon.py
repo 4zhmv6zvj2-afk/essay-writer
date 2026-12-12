@@ -12,29 +12,29 @@ from helpers import ESSAY, open_sequence, plant_saved_draft
 
 from essay_writer import (
     confirm,
-    draft_from_review,
-    late_chain,
     paths,
     prompt_loader,
-    review,
     server,
     shells,
-    stage_launch,
-    stage_llm,
-    stage_notes,
-    stage_run,
     student_voice,
     tools,
     user_place,
-    word,
-    writing_basics,
 )
 from essay_writer.brief import brief_contract, diary
 from essay_writer.citations import reference_line
 from essay_writer.install import first_run_mac, setup
 from essay_writer.specialists.grok_bot import basics_pass_block, confirm_card, confirm_line
-from essay_writer.stage_run import essay_stage
+from essay_writer.stages import (
+    late_chain,
+    stage_launch,
+    stage_llm,
+    stage_notes,
+    stage_run,
+    writing_basics,
+)
+from essay_writer.stages.stage_run import essay_stage
 from essay_writer.student_voice import say
+from essay_writer.word import draft_from_review, review, word
 
 REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "src" / "essay_writer"
@@ -180,9 +180,9 @@ def test_ordinary_words_and_plain_sentences_are_not_refused_as_house_jargon(work
     for new_name in (
         "tools",
         "research.search",
-        "stage_launch",
+        "stages.stage_launch",
         "citations.referencing_guide",
-        "essay_draft",
+        "word.essay_draft",
     ):
         assert importlib.import_module(pkg_prefix + new_name) is not None
     ref_mod = importlib.import_module(pkg_prefix + "citations.reference_line")
@@ -573,12 +573,12 @@ def test_code_names_docstrings_setup_blocks_and_test_names() -> None:
         if "__pycache__" in path.parts or "_vendor" in path.parts:
             continue
         rel = path.relative_to(PACKAGE).as_posix()
-        if rel in {"word.py", "specialists/writer.py"}:
+        if rel in {"word/word.py", "specialists/writer.py"}:
             docs_by_file[rel] = _fn_docstrings(ast.parse(path.read_text(encoding="utf-8")))
         comment_doc_blob = _all_comments_and_docstrings(path)
         assert "Build covered" not in comment_doc_blob, rel
 
-    assert "Word count" in docs_by_file["word.py"]["_cover_counted_words"]
+    assert "Word count" in docs_by_file["word/word.py"]["_cover_counted_words"]
     assert "Word count" in docs_by_file["specialists/writer.py"]["draft_word_count"]
     assert "Counted words" not in docs_by_file["specialists/writer.py"]["draft_word_count"]
     assert word._cover_counted_words(_docx_bytes(["Title", "Counted words: 77", "Body"])) == 77
@@ -745,7 +745,7 @@ def test_one_grok_build_launch_and_review_notes(monkeypatch) -> None:
     assert "not one of the two setup choices" not in (PACKAGE / "install" / "setup.py").read_text(
         encoding="utf-8"
     )
-    stage_launch_source = (PACKAGE / "stage_launch.py").read_text(encoding="utf-8")
+    stage_launch_source = (PACKAGE / "stages" / "stage_launch.py").read_text(encoding="utf-8")
     assert "not one of the two setup choices" not in stage_launch_source
     assert "for any valid stored setup choice" not in stage_launch_source
     assert "not one of the two setup choices" not in (REPO / "docs" / "refusals.md").read_text(

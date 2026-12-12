@@ -8,17 +8,17 @@ from typing import Any
 from docx import Document
 from helpers import ESSAY, open_sequence, plant_review_word_hash
 
-from essay_writer import late_chain
-from essay_writer.late_chain import (
+from essay_writer.paths import essay_dir, work_dir
+from essay_writer.records import write_json
+from essay_writer.stages import late_chain
+from essay_writer.stages.late_chain import (
     _load_stage10_pack,
     _pack_from_saved_draft,
     _reference_lines_from_docx,
     write_stage10,
 )
-from essay_writer.paths import essay_dir, work_dir
-from essay_writer.records import write_json
 from essay_writer.state import load_state, save_state
-from essay_writer.word import render_word, write_docx
+from essay_writer.word.word import render_word, write_docx
 
 
 def _write_brief(module: str = ESSAY) -> None:
@@ -303,7 +303,7 @@ def test_reviewed_word_file_with_no_conclusion_still_delivers_and_saved_draft_om
     assert source_path.read_bytes() == before
 
     monkeypatch.setattr(
-        "essay_writer.word.saved_first_draft_text", lambda _eid: "First draft body."
+        "essay_writer.word.word.saved_first_draft_text", lambda _eid: "First draft body."
     )
     saved_draft_pack = _pack_from_saved_draft(seq)
     assert saved_draft_pack is not None

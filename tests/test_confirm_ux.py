@@ -15,9 +15,9 @@ from essay_writer.specialists.grok_bot import (
     missing_confirm_next,
     saved_next,
 )
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer
-from essay_writer.writing_basics import STAGE_ORDER
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
+from essay_writer.stages.writing_basics import STAGE_ORDER
 
 LOOK = "The task is a short report."
 

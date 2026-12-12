@@ -7,16 +7,16 @@ from typing import Any
 
 from helpers import ESSAY, open_sequence, write_upload
 
-from essay_writer import late_chain
-from essay_writer.late_chain import (
+from essay_writer.paths import essay_dir, work_dir
+from essay_writer.records import write_json
+from essay_writer.stages import late_chain
+from essay_writer.stages.late_chain import (
     _load_stage10_pack,
     _reference_lines_from_docx,
     copy_final_word,
 )
-from essay_writer.paths import essay_dir, work_dir
-from essay_writer.records import write_json
 from essay_writer.state import load_state, save_state
-from essay_writer.word import write_docx
+from essay_writer.word.word import write_docx
 
 LINE = "Smith, A. (2020) Corridor evidence."
 

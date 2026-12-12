@@ -11,14 +11,14 @@ import pytest
 from docx import Document
 from helpers import mac_handoff_sequence_dir, open_sequence, plant_gathered_source
 
-from essay_writer import stage_launch
 from essay_writer.citations.reference_line import reference_line
-from essay_writer.essay_draft import bibliography_sources, deliver_critical_reviews, ship_4b
 from essay_writer.install import first_run_mac
 from essay_writer.install.first_run import main as first_run_main
 from essay_writer.server import HANDLERS
 from essay_writer.server import main as server_main
 from essay_writer.shells import front_office
+from essay_writer.stages import stage_launch
+from essay_writer.word.essay_draft import bibliography_sources, deliver_critical_reviews, ship_4b
 
 LONG = (
     "The corridor limit is argued across several pages, not as a citation line alone.\n"
@@ -52,9 +52,9 @@ def _refuse_writers(monkeypatch) -> None:
         raise AssertionError("sequence copy must not write stage files")
 
     monkeypatch.setattr(first_run_mac, "write_stage_deliverables", boom)
-    monkeypatch.setattr("essay_writer.essay_draft.deliver_saved_sources", boom)
-    monkeypatch.setattr("essay_writer.essay_draft.ship_4b", boom)
-    monkeypatch.setattr("essay_writer.essay_draft.ship_4a", boom)
+    monkeypatch.setattr("essay_writer.word.essay_draft.deliver_saved_sources", boom)
+    monkeypatch.setattr("essay_writer.word.essay_draft.ship_4b", boom)
+    monkeypatch.setattr("essay_writer.word.essay_draft.ship_4a", boom)
 
 
 def test_copy_to_mac_copies_existing_files_only(workspace, tmp_path, monkeypatch, capsys):
@@ -162,10 +162,10 @@ def test_ac4_build_covered_copy_only_handoff_and_keep_existing_ship_4b(
         ship_calls.append((essay_id, list(sources), supplied))
         return ship_4b(essay_id, sources, supplied)
 
-    monkeypatch.setattr("essay_writer.essay_draft.ship_4b", spy_ship_4b)
+    monkeypatch.setattr("essay_writer.word.essay_draft.ship_4b", spy_ship_4b)
     deliver_critical_reviews(seq)
     assert ship_calls == [(seq, expected_sources, None)]
-    monkeypatch.setattr("essay_writer.essay_draft.ship_4b", ship_4b)
+    monkeypatch.setattr("essay_writer.word.essay_draft.ship_4b", ship_4b)
 
     launch_src = Path(stage_launch.__file__).read_text(encoding="utf-8")
     mac_src = Path(first_run_mac.__file__).read_text(encoding="utf-8")

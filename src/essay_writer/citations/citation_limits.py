@@ -195,7 +195,7 @@ def same_idea(sentence: str, excerpt: str, topic: str = "") -> bool:
 
 
 def _prior_body(essay_id: str, stage: str) -> str:
-    from essay_writer.stage_notes import note_look
+    from essay_writer.stages.stage_notes import note_look
 
     if stage in _BODY_ORDER:
         earlier = _BODY_ORDER[: _BODY_ORDER.index(stage)]
@@ -215,7 +215,7 @@ def _sources(essay_id: str) -> list[dict[str, Any]]:
     listed = usable_sources(essay_id)
     if listed is not None:
         return listed
-    from essay_writer.validate import research_index
+    from essay_writer.word.validate import research_index
 
     allowed, _digests = research_index(load_state(essay_id))
     return [row for row in allowed.values() if isinstance(row, dict)]

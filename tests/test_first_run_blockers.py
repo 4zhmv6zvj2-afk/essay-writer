@@ -8,7 +8,6 @@ from helpers import ESSAY, open_sequence, picked
 
 from essay_writer.diagnostics.health import essay_health
 from essay_writer.files import essay_originals
-from essay_writer.gates import essay_gates
 from essay_writer.install.first_run import (
     attach_build_mcp,
     mcp_launch_command,
@@ -16,10 +15,11 @@ from essay_writer.install.first_run import (
 from essay_writer.install.setup import essay_setup
 from essay_writer.intake import essay_intake
 from essay_writer.paths import student_chat_path
-from essay_writer.stage_llm import brief_genre
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer
+from essay_writer.stages.stage_llm import brief_genre
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
+from essay_writer.word.gates import essay_gates
 
 MODULE = "RPT6001AA"
 BRIEF = (

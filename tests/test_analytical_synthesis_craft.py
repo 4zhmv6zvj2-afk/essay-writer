@@ -11,9 +11,9 @@ from pathlib import Path
 
 from essay_writer.prompt_content import CRAFT_SECTIONS
 from essay_writer.prompt_loader import sections as prompt_sections
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings
-from essay_writer.writing_basics import basics_lines
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.stages.writing_basics import basics_lines
 
 REPO = Path(__file__).resolve().parents[1]
 HELPERS = REPO / "docs" / "academic-writing-helpers.md"
@@ -89,8 +89,8 @@ def test_analytical_synthesis_states_five_rules_public_wording_and_no_code_gate(
     assert "\u2014" not in rule
     assert "--" not in rule
     assert "\n" not in rule
-    gates = (REPO / "src" / "essay_writer" / "gates.py").read_text(encoding="utf-8")
-    validate = (REPO / "src" / "essay_writer" / "validate.py").read_text(encoding="utf-8")
+    gates = (REPO / "src" / "essay_writer" / "word" / "gates.py").read_text(encoding="utf-8")
+    validate = (REPO / "src" / "essay_writer" / "word" / "validate.py").read_text(encoding="utf-8")
     for source in (gates, validate):
         assert "analytical_synthesis" not in source
         assert "ANALYTICAL_SYNTHESIS" not in source

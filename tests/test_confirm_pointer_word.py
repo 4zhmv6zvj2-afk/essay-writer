@@ -25,18 +25,18 @@ from essay_writer.brief.brief_contract import (
     unregister_mapping,
 )
 from essay_writer.install.setup import SHELL_GROK_BUILD
-from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer
+from essay_writer.stages.late_chain import write_stage10
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
+from essay_writer.stages.writing_basics import STAGE_ORDER
 from essay_writer.state import load_state, save_state
-from essay_writer.word import empty_footer_refusal, essay_pack_render_word, write_docx
-from essay_writer.writing_basics import STAGE_ORDER
+from essay_writer.word.word import empty_footer_refusal, essay_pack_render_word, write_docx
 
 REPO = Path(__file__).resolve().parents[1]
 LOOK = "The task is a short report on the corridor."

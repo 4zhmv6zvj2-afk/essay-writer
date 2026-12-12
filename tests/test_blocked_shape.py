@@ -21,21 +21,21 @@ from helpers import (
 
 from essay_writer.citations.not_in_sources import gather_source
 from essay_writer.files import essay_originals
-from essay_writer.late_chain import next_run
 from essay_writer.paths import work_dir
 from essay_writer.research.databases import database_view, names_from_brief, remember_databases
 from essay_writer.research.research import essay_research_summary
-from essay_writer.review import essay_review
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK
-from essay_writer.stage7 import claim_delta, note_edits, note_questions
-from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import blank_pointer, load_pointer
+from essay_writer.stages.late_chain import next_run
+from essay_writer.stages.stage7 import claim_delta, note_edits, note_questions
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import blank_pointer, load_pointer
+from essay_writer.stages.writing_basics import CHECKLISTS
 from essay_writer.student_voice import say
 from essay_writer.user_place import CHAT_PLACE, NAMED_PLACE, chat_place
-from essay_writer.validate import essay_pack_validate
-from essay_writer.word import essay_pack_render_word
-from essay_writer.writing_basics import CHECKLISTS
+from essay_writer.word.review import essay_review
+from essay_writer.word.validate import essay_pack_validate
+from essay_writer.word.word import essay_pack_render_word
 
 REPO = Path(__file__).resolve().parents[1]
 STAGES = ("1", "2", "3", "annotated-bibliography", "critical-review", "5", "6", "7", "8", "9", "10")
@@ -176,7 +176,7 @@ def test_brief_named_database_and_student_file_slot(workspace):
 
 
 def test_stage7_asks_then_edits_and_lists_every_claim(workspace):
-    from essay_writer.stage7 import load_stage7, save_stage7
+    from essay_writer.stages.stage7 import load_stage7, save_stage7
 
     seq = open_sequence()
     _advance(seq, "7")

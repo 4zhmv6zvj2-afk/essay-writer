@@ -50,8 +50,8 @@ def confirm_download_words(seq: str, text: str) -> None:
     those words stays on the download set. An existing question or plan is
     left as it is.
     """
-    from essay_writer.stage_notes import render_tracking
-    from essay_writer.stage_state import note_path
+    from essay_writer.stages.stage_notes import render_tracking
+    from essay_writer.stages.stage_state import note_path
 
     store_confirmed_question(seq, text)
     words = " ".join(text.split())
@@ -197,7 +197,7 @@ def add_page_number_footer(document) -> None:
     """Attach a lower-right PAGE field footer to a python-docx Document."""
     from docx.enum.text import WD_ALIGN_PARAGRAPH
 
-    from essay_writer.docx_primitives import page_number
+    from essay_writer.word.docx_primitives import page_number
 
     footer = document.sections[0].footer
     paragraph = footer.paragraphs[0] if footer.paragraphs else footer.add_paragraph()
@@ -215,7 +215,7 @@ def plant_reviewed_word(
     """Write output/<seq>.docx with footer and references, then store its review hash."""
     from essay_writer.paths import work_dir
     from essay_writer.state import load_state
-    from essay_writer.word import word_manifest, write_docx
+    from essay_writer.word.word import word_manifest, write_docx
 
     path = work_dir(seq) / "output" / f"{seq}.docx"
     if overwrite or not path.is_file():
@@ -248,7 +248,7 @@ def plant_review_word_hash(seq: str, source_path=None) -> str:
     from essay_writer.confirm import save_draft
     from essay_writer.fingerprint import file_sha256
     from essay_writer.paths import work_dir
-    from essay_writer.review import TOOL as REVIEW_TOOL
+    from essay_writer.word.review import TOOL as REVIEW_TOOL
 
     path = (
         Path(source_path) if source_path is not None else (work_dir(seq) / "output" / f"{seq}.docx")
@@ -271,9 +271,9 @@ def plant_stage9_pass(seq: str, source_path=None) -> str:
     from pathlib import Path
 
     from essay_writer.paths import work_dir
-    from essay_writer.review import CLAIM_CHECKS, NORTH_STAR
     from essay_writer.specialists.grok_bot import standard_opening
     from essay_writer.state import load_state, save_state
+    from essay_writer.word.review import CLAIM_CHECKS, NORTH_STAR
 
     path = (
         Path(source_path) if source_path is not None else (work_dir(seq) / "output" / f"{seq}.docx")
@@ -313,8 +313,8 @@ def plant_saved_draft(seq: str, look: str) -> None:
     import json
 
     from essay_writer.paths import work_dir
-    from essay_writer.stage_notes import render_tracking
-    from essay_writer.stage_state import load_pointer, note_path
+    from essay_writer.stages.stage_notes import render_tracking
+    from essay_writer.stages.stage_state import load_pointer, note_path
 
     pointer = load_pointer(seq)
     pointer["saved"] = list(dict.fromkeys([*(pointer.get("saved") or []), "5"]))
@@ -334,7 +334,7 @@ def plant_stage6_pass(
     look: str = "This is a report. How do chokepoints constrain the corridor?",
 ) -> None:
     """Record a stage 6 independent review pass on a saved draft."""
-    from essay_writer.review import essay_review
+    from essay_writer.word.review import essay_review
 
     plant_saved_draft(seq, look)
     draft = essay_review(seq, "6", "PASS", "preview", constitution=look)
@@ -347,10 +347,10 @@ def plant_stage6_pass(
 
 def plant_stage6_pass_record(seq: str, look: str | None = None) -> None:
     """Record a valid stage 6 PASS tied to a saved stage 5 draft without creating output .docx."""
-    from essay_writer.review import CLAIM_CHECKS, NORTH_STAR
     from essay_writer.specialists.grok_bot import standard_opening
     from essay_writer.state import load_state, save_state
-    from essay_writer.word import saved_first_draft_text
+    from essay_writer.word.review import CLAIM_CHECKS, NORTH_STAR
+    from essay_writer.word.word import saved_first_draft_text
 
     saved = saved_first_draft_text(seq)
     if not isinstance(saved, str) or not saved.strip():
@@ -389,8 +389,8 @@ def plant_stage6_pass_record(seq: str, look: str | None = None) -> None:
 
 def mark_stage7_edited(seq: str, *, stage6_pass: bool = True) -> None:
     """Record a stage 7 ask-and-edit pass through the stage 7 functions."""
-    from essay_writer.review import eqr_verdict
-    from essay_writer.stage7 import note_edits, note_questions
+    from essay_writer.stages.stage7 import note_edits, note_questions
+    from essay_writer.word.review import eqr_verdict
 
     if stage6_pass and eqr_verdict(seq, "6") != "PASS":
         plant_stage6_pass_record(seq)

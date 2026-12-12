@@ -28,12 +28,12 @@ from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.paths import work_dir
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.shells import front_office, front_office_call
-from essay_writer.stage7 import _QUESTIONS
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_tool_description
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer
-from essay_writer.writing_basics import STAGE_ORDER
+from essay_writer.stages.stage7 import _QUESTIONS
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_tool_description
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
+from essay_writer.stages.writing_basics import STAGE_ORDER
 
 REPO = Path(__file__).resolve().parents[1]
 LOOK = "Kept."
@@ -262,7 +262,7 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
     def _unavailable(command):
         return {"started": False, "reason": "", "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _unavailable)
+    monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _unavailable)
     reset_status()
     assert MID_BUILD_STATUS_ID == "mid-build-status"
     assert HEARTBEAT_SECONDS == 300

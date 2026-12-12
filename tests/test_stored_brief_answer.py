@@ -28,15 +28,15 @@ from essay_writer.brief.assignment_gate import (
 from essay_writer.brief.brief_io import module_brief_text
 from essay_writer.brief.mark_scheme_fit import mark_fit_notes
 from essay_writer.chat_rules import FO_STAGES_ROLL_FORWARD
-from essay_writer.next_step import ANSWER_NEXT, CLEARED_NEXT, IGNORED_NEXT
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_project_delete
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.specialists.grok_bot import basics_pass_lines
-from essay_writer.stage_context import StageArgs
-from essay_writer.stage_llm import stage_tool_description
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer
+from essay_writer.stages.next_step import ANSWER_NEXT, CLEARED_NEXT, IGNORED_NEXT
+from essay_writer.stages.stage_context import StageArgs
+from essay_writer.stages.stage_llm import stage_tool_description
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
 from essay_writer.tools import DOORS
 
 REPO = Path(__file__).resolve().parents[1]
@@ -362,12 +362,12 @@ def test_a_confirmable_look_stores_the_answer_and_drafts(case_id, workspace, mon
     seq = _plant("ASK8001AA", SILENT)
     brief = essay_dir("ASK8001AA") / "brief.md"
     before = brief.read_bytes()
-    from essay_writer.stage_run import _draft_reply
+    from essay_writer.stages.stage_run import _draft_reply
 
     def stopped(*_args, **_kwargs):
         raise RuntimeError("draft stopped")
 
-    monkeypatch.setattr("essay_writer.stage_run._draft_reply", stopped)
+    monkeypatch.setattr("essay_writer.stages.stage_run._draft_reply", stopped)
     with pytest.raises(RuntimeError, match="draft stopped"):
         essay_stage(
             seq,
@@ -381,7 +381,7 @@ def test_a_confirmable_look_stores_the_answer_and_drafts(case_id, workspace, mon
     assert brief.read_bytes() == before
     assert load_pointer(seq)["waiting_stage"] is None
 
-    monkeypatch.setattr("essay_writer.stage_run._draft_reply", _draft_reply)
+    monkeypatch.setattr("essay_writer.stages.stage_run._draft_reply", _draft_reply)
     reply = essay_stage(
         seq,
         "1",

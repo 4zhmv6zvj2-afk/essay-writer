@@ -32,14 +32,14 @@ from essay_writer.citations.reference_line import (
 from essay_writer.citations.reference_line import (
     reference_parts as _reference_parts,
 )
-from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
-from essay_writer.review import PERSON_BLOCK, eqr_verdict, essay_review, writer_clears_left
 from essay_writer.shells import front_office
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer
+from essay_writer.stages.late_chain import write_stage10
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
-from essay_writer.word import word_manifest, write_docx
+from essay_writer.word.review import PERSON_BLOCK, eqr_verdict, essay_review, writer_clears_left
+from essay_writer.word.word import word_manifest, write_docx
 
 
 def reference_line(source: dict) -> str:
@@ -205,7 +205,7 @@ def _italic_journals(path: Path) -> list[str]:
 
 def test_essay_ref_ctl_a1_writer_checks_before_stage10_done(workspace, monkeypatch, tmp_path):
     """essay-ref-ctl-a1. Stage 10 stays open until the writer check is green."""
-    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.word.review.final_review", lambda _seq: (None, "PASS"))
     seq = _open(workspace, monkeypatch, tmp_path)
     bad_word = _plant_word(seq, _pack(seq, references_markdown=BAD_LINE))
     before_bad = bad_word.read_bytes()

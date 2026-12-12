@@ -23,11 +23,11 @@ from essay_writer import __version__
 from essay_writer.citations.citation_limits import apply_body_cites, load_record
 from essay_writer.paths import uploads_dir, work_dir, workspace_root
 from essay_writer.research.saved_sources import load_citation_list, student_list_text
-from essay_writer.review import PERSON_BLOCK, eqr_verdict, essay_review, writer_clears_left
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_notes import note_look
-from essay_writer.stage_run import essay_stage
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_notes import note_look
+from essay_writer.stages.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
+from essay_writer.word.review import PERSON_BLOCK, eqr_verdict, essay_review, writer_clears_left
 
 REPO = Path(__file__).resolve().parents[1]
 KEITH_ID = "10.1371_journal.pone.0340369"

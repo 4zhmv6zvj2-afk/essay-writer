@@ -31,8 +31,8 @@ from essay_writer.research.research import essay_research_summary
 from essay_writer.server import HANDLERS, INSTRUCTIONS, house_instructions
 from essay_writer.shells import front_office
 from essay_writer.student_turns import FIRST_TURN_CARD
-from essay_writer.validate import essay_pack_validate
-from essay_writer.word import word_manifest, write_docx
+from essay_writer.word.validate import essay_pack_validate
+from essay_writer.word.word import word_manifest, write_docx
 
 REPO = Path(__file__).resolve().parents[1]
 HANDBOOK = REPO / "docs" / "referencing-harvard.md"

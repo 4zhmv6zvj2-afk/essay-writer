@@ -47,7 +47,7 @@ def read_gathered_text(path: Any, essay_id: str | None = None) -> str:
     if suffix == ".pdf":
         return open_for_citation(path, essay_id).text
     if suffix == ".docx":
-        from essay_writer.docx_primitives import (
+        from essay_writer.word.docx_primitives import (
             MAX_DOCX_TABLE_CELLS,
             MAX_DOCX_TEXT_CHARS,
             iter_table_tc_elements,
@@ -76,7 +76,7 @@ def read_gathered_text(path: Any, essay_id: str | None = None) -> str:
         return saved_photo_words(path)
     if suffix in TEXT_SUFFIXES:
         from essay_writer.citations.textutil import decode_stored_text
-        from essay_writer.docx_primitives import MAX_DOCX_FILE_BYTES
+        from essay_writer.word.docx_primitives import MAX_DOCX_FILE_BYTES
 
         target = Path(path)
         try:
@@ -128,7 +128,7 @@ def _lookup_kept(essay_id: str, locator: str) -> dict[str, str]:
     values is not the writer typing them. A different value still has to be
     in the gathered file.
     """
-    from essay_writer.validate import research_index
+    from essay_writer.word.validate import research_index
 
     allowed, _digests = research_index(load_state(essay_id))
     prior = allowed.get(locator.strip().replace("\\", "/"))

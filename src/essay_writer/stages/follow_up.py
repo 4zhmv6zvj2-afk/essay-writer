@@ -271,7 +271,7 @@ def _materials(essay_id: str, plan_text: str) -> tuple[list[str], list[str], lis
 
 def wants_reflection(essay_id: str) -> bool:
     """True when the brief or the diary asks for reflection. The plan alone does not."""
-    from essay_writer.stage_llm import brief_genre
+    from essay_writer.stages.stage_llm import brief_genre
 
     if brief_genre(essay_id) == "diary":
         return True
@@ -324,7 +324,7 @@ def _ask(slot: str, sections: list[str], examples: list[str]) -> dict[str, Any]:
 def _pack(ask: dict[str, Any] | None) -> dict[str, Any]:
     if ask is None:
         return {"count": 0, "ask": None, "speech": ""}
-    from essay_writer.stage_llm import UNTRUSTED_FENCE
+    from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
 
     return {
         "count": 1,

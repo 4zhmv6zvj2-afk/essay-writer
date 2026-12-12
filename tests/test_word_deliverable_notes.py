@@ -3,8 +3,8 @@
 from essay_writer.prompt_content import PRECEDENCE
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings
 
 REPO = __import__("pathlib").Path(__file__).resolve().parents[1]
 

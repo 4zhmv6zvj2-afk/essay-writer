@@ -24,23 +24,23 @@ from test_word_references_4a import (
 )
 
 from essay_writer import __version__
-from essay_writer.essay_draft import ship_4a, ship_4b
-from essay_writer.late_chain import write_stage10
 from essay_writer.paths import module_code, work_dir
 from essay_writer.research.saved_sources import list_written, load_citation_list, short_in_text
-from essay_writer.review import (
+from essay_writer.stages.late_chain import write_stage10
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import HOUSE_MODEL
+from essay_writer.stages.stage_notes import render_tracking
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer, note_path
+from essay_writer.word.essay_draft import ship_4a, ship_4b
+from essay_writer.word.review import (
     CLAIM_CHECKS,
     NORTH_STAR,
     student_findings_text,
     write_findings_note,
 )
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import HOUSE_MODEL
-from essay_writer.stage_notes import render_tracking
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer, note_path
-from essay_writer.word import write_first_draft_word
-from essay_writer.word_references import cite_reference_gaps, token_is_covered
+from essay_writer.word.word import write_first_draft_word
+from essay_writer.word.word_references import cite_reference_gaps, token_is_covered
 
 REPO = Path(__file__).resolve().parents[1]
 HYPHEN = "\u2010"
@@ -167,7 +167,7 @@ def _seed_first_draft(seq: str) -> Path:
 def test_stage10_stores_the_close_and_writes_the_final_file(workspace, monkeypatch, tmp_path):
     """AC-close-1: Stored short forms on long Harvard lines close and write a new final Word file."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
-    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.word.review.final_review", lambda _seq: (None, "PASS"))
     seq = open_sequence(MODULE)
     body = _listed(seq)
     listed = load_citation_list(seq)
@@ -392,7 +392,7 @@ def test_other_student_word_files_stay_plain(workspace, monkeypatch, tmp_path):
         render_tracking("5", status="final", look=look, essay_id=seq),
         encoding="utf-8",
     )
-    from essay_writer.stage_state import blank_pointer
+    from essay_writer.stages.stage_state import blank_pointer
 
     pointer_path = work_dir(seq) / "tracking" / "stage.json"
     pointer = (

@@ -56,7 +56,34 @@ from essay_writer.confirm import (
     save_draft,
     writer_clears_left,
 )
-from essay_writer.docx_primitives import (
+from essay_writer.durable import replace_bytes
+from essay_writer.known_paths import guard_write_door, refuse_repo_write
+from essay_writer.paths import (
+    module_code,
+    relative,
+    sequence_number,
+    sequence_write_error,
+    work_dir,
+)
+from essay_writer.research.saved_sources import (
+    list_written,
+    load_citation_list,
+    writer_sources_lines,
+)
+from essay_writer.specialists.writer import (
+    accept_draft,
+    body_is_justified,
+    first_draft_below_minimum,
+    first_draft_unreadable,
+)
+from essay_writer.stages.stage7 import rewrite_first_draft_md, stage7_edited
+from essay_writer.state import guard_damaged_records, load_state, save_state
+from essay_writer.student_voice import (
+    prose_for_surface,
+    say,
+    strip_word_labels,
+)
+from essay_writer.word.docx_primitives import (
     DOCX_OPEN_ERRORS,
     HASH_HEADING,
     MAX_FOOTER_XML_BYTES,
@@ -78,53 +105,26 @@ from essay_writer.docx_primitives import (
     style_document,
     write_body,
 )
-from essay_writer.draft_from_review import CRITICAL_REVIEW
-from essay_writer.draft_record import (
+from essay_writer.word.draft_from_review import CRITICAL_REVIEW
+from essay_writer.word.draft_record import (
     _WORD,
     read_markers,
     record_from_pack,
     resolve_saved_sources,
 )
-from essay_writer.durable import replace_bytes
-from essay_writer.known_paths import guard_write_door, refuse_repo_write
-from essay_writer.paths import (
-    module_code,
-    relative,
-    sequence_number,
-    sequence_write_error,
-    work_dir,
-)
-from essay_writer.research.saved_sources import (
-    list_written,
-    load_citation_list,
-    writer_sources_lines,
-)
-from essay_writer.specialists.writer import (
-    accept_draft,
-    body_is_justified,
-    first_draft_below_minimum,
-    first_draft_unreadable,
-)
-from essay_writer.stage7 import rewrite_first_draft_md, stage7_edited
-from essay_writer.state import guard_damaged_records, load_state, save_state
-from essay_writer.student_voice import (
-    prose_for_surface,
-    say,
-    strip_word_labels,
-)
-from essay_writer.validate import (
+from essay_writer.word.validate import (
     _pack_assignment_text,
     inspect_pack,
     pack_identity,
     research_index,
 )
-from essay_writer.word_log import (
+from essay_writer.word.word_log import (
     log_word_docx_written,
     log_word_manifest,
     quiet_word_step,
     word_pack,
 )
-from essay_writer.word_references import (
+from essay_writer.word.word_references import (
     references_markdown_lines,
     styled_reference_runs,
     usable_word_reference_lines,
@@ -384,7 +384,7 @@ def _word_document_title(
 
 def write_critical_review_docx(path: Path, prose: str) -> None:
     """One critical-review note as Word for the student zip."""
-    from essay_writer.draft_length import student_review_text
+    from essay_writer.word.draft_length import student_review_text
 
     prose = student_review_text(prose)
     document = Document()
@@ -477,8 +477,8 @@ def write_docx(
 
 def saved_first_draft_text(essay_id: str) -> str | None:
     """Final stage 5 look, when that stage was saved. A working note is not saved."""
-    from essay_writer.stage_notes import note_look
-    from essay_writer.stage_state import load_pointer, note_path
+    from essay_writer.stages.stage_notes import note_look
+    from essay_writer.stages.stage_state import load_pointer, note_path
 
     pointer = load_pointer(essay_id)
     if "5" not in (pointer.get("saved") or []):
@@ -586,8 +586,8 @@ def _reviewer_holds_word(
 ) -> dict[str, object] | None:
     """The reviewer refusal for stages 6 and 7, or nothing when the write may continue."""
     if stage in {"6", "7"}:
-        from essay_writer.review import eqr_record, eqr_verdict
         from essay_writer.specialists.grok_bot import attach_eqr_first_run_speech
+        from essay_writer.word.review import eqr_record, eqr_verdict
 
         verdict = eqr_verdict(essay_id, "6")
         if verdict != "PASS":
@@ -815,8 +815,8 @@ def _evaluate_word_gates(
     """Run mechanical gates and plagiarism checks for stages 6 and 7."""
     if stage not in {"6", "7"}:
         return None, None
-    import essay_writer.gates as gates
-    from essay_writer.review import eqr_verdict
+    import essay_writer.word.gates as gates
+    from essay_writer.word.review import eqr_verdict
 
     gate_report = gates.evaluate_gates(essay_id, validated_pack)
     body["gates"] = {"passed": gate_report["passed"], "gates": gate_report["gates"]}
@@ -908,7 +908,7 @@ def _confirm_word_save(
             next="Ask me to validate again, then save.",
         )
     if stage == "7" and gate_report is not None and not gate_report["passed"]:
-        import essay_writer.gates as gates
+        import essay_writer.word.gates as gates
 
         return _gate_failure_body(body, gate_report, gates.failed_gate_summaries(gate_report))
     return _WordConfirmReady(digest=ready["digest"])

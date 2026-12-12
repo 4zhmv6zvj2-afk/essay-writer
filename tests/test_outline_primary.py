@@ -23,10 +23,10 @@ from essay_writer.brief.outline_primary import (
 )
 from essay_writer.paths import module_code, work_dir
 from essay_writer.shells import front_office_call
-from essay_writer.stage_notes import note_look
-from essay_writer.stage_run import essay_stage
+from essay_writer.stages.stage_notes import note_look
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.writing_basics import STAGE_ORDER
 from essay_writer.state import load_state, save_state
-from essay_writer.writing_basics import STAGE_ORDER
 
 STUDENT = "Privacy risk reduces willingness to disclose personal data."
 TOPIC_ONLY = "Surveys of privacy and personal data on government websites discuss trust."
@@ -127,7 +127,7 @@ def _cited(name: str, year: str) -> str:
 
 
 def _review(seq: str, body: dict) -> dict:
-    from essay_writer.word import word_manifest
+    from essay_writer.word.word import word_manifest
 
     _pack, report = word_manifest(seq, body)
     return report

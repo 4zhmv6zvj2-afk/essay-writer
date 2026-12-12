@@ -54,7 +54,7 @@ from essay_writer.paths import (
     write_last_saved,
 )
 from essay_writer.projects import load_sequence_state, stage_name
-from essay_writer.stage_state import load_pointer
+from essay_writer.stages.stage_state import load_pointer
 from essay_writer.student_voice import speak
 
 TOOL = "essay_handoff"

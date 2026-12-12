@@ -6,9 +6,9 @@ from helpers import ESSAY, open_sequence, picked, plant_gathered_source
 
 from essay_writer.server import HANDLERS
 from essay_writer.specialists.grok_bot import basics_pass_lines, cached_approved_look
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_run import _opening_look, essay_stage
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.stages.stage_run import _opening_look, essay_stage
 from essay_writer.state import load_state
 
 REPO = Path(__file__).resolve().parents[1]
@@ -158,7 +158,7 @@ def test_ac6_build_covered_shared_essay_stage():
     assert HANDLERS["essay_stage"] is essay_stage
     item = stage_settings("annotated-bibliography")
     build = stage_launch("annotated-bibliography")
-    assert build["source"] == "essay_writer.stage_llm.stage_settings"
+    assert build["source"] == "essay_writer.stages.stage_llm.stage_settings"
     assert build["settings"]["rules"] == item["rules"]
     assert "opening summary" in item["prompt_overlay"] or "opening summary" in " ".join(
         item["rules"]

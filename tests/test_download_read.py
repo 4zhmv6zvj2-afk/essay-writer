@@ -21,19 +21,19 @@ from essay_writer.citations.cite_open import (
     readable_pdf,
     record_read_gaps,
 )
-from essay_writer.essay_draft import (
-    open_critical_markdown,
-    reconcile_before_4b,
-    ship_4a,
-    ship_4b,
-)
 from essay_writer.install.first_run import copy_deliverable_to_mac
 from essay_writer.install.quarantine import clear_mac_quarantine
 from essay_writer.known_paths import RepoSaveRefused, repo_root
 from essay_writer.research.downloads import run_downloads
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.stage_llm import HOUSE_MODEL, stage_settings
-from essay_writer.stage_run import essay_stage
+from essay_writer.stages.stage_llm import HOUSE_MODEL, stage_settings
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.word.essay_draft import (
+    open_critical_markdown,
+    reconcile_before_4b,
+    ship_4a,
+    ship_4b,
+)
 
 REPO = Path(__file__).resolve().parents[1]
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
@@ -88,7 +88,9 @@ def test_overlays_name_the_download_locks():
         encoding="utf-8"
     )
     assert "st_mtime" not in year_source
-    stage_llm = (REPO / "src" / "essay_writer" / "stage_llm.py").read_text(encoding="utf-8")
+    stage_llm = (REPO / "src" / "essay_writer" / "stages" / "stage_llm.py").read_text(
+        encoding="utf-8"
+    )
     assert 'HOUSE_MODEL = "grok-4.7"' in stage_llm
 
 

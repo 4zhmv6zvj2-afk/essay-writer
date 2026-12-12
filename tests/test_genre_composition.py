@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from essay_writer.prompt_content import CHECKLISTS, GENRE_ADDITIONS, SHARED_STAGES
-from essay_writer.writing_basics import basics_lines
+from essay_writer.stages.writing_basics import basics_lines
 
 
 def test_rewritten_stages_have_a_shared_body() -> None:

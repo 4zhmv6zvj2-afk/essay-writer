@@ -24,7 +24,10 @@ from helpers import (
 
 from essay_writer.paths import work_dir
 from essay_writer.research.research import essay_research_summary
-from essay_writer.review import (
+from essay_writer.specialists.grok_bot import front_office_stage9
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.state import load_state, save_state
+from essay_writer.word.review import (
     PERSON_BLOCK,
     REVIEW_PROMPT,
     essay_review,
@@ -34,10 +37,7 @@ from essay_writer.review import (
     submit_pass_unlocked,
     writer_clears_left,
 )
-from essay_writer.specialists.grok_bot import front_office_stage9
-from essay_writer.stage_launch import stage_launch
-from essay_writer.state import load_state, save_state
-from essay_writer.validate import essay_pack_validate
+from essay_writer.word.validate import essay_pack_validate
 
 QUESTION = "How do chokepoints constrain the corridor?"
 CONSTITUTION = (
@@ -189,7 +189,7 @@ def test_ac4_writer_fo_and_unlock_unchanged(workspace, monkeypatch):
     def _boom(*_args, **_kwargs):
         raise AssertionError("stage 9 marked again")
 
-    monkeypatch.setattr("essay_writer.review.essay_review", _boom)
+    monkeypatch.setattr("essay_writer.word.review.essay_review", _boom)
     stop = front_office_stage9(seq)
     assert stop["remarked"] is False
     assert stop["reason"] == "stale"

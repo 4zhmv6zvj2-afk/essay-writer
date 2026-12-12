@@ -732,7 +732,7 @@ def essay_id_from_deliverable_path(source: Path) -> str | None:
 
 def write_stage_deliverables(essay_id: str) -> list[str]:
     """Write the annotated bibliography and critical review files from sources already stored."""
-    from essay_writer.essay_draft import deliver_saved_sources
+    from essay_writer.word.essay_draft import deliver_saved_sources
 
     if not deliver_saved_sources(essay_id):
         return []

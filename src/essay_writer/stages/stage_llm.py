@@ -52,14 +52,14 @@ from essay_writer.prompt_content import (
 )
 from essay_writer.prompt_loader import render_tokens, text
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK
-from essay_writer.student_turns import stage6_student_rule, stage7_student_rule
-from essay_writer.writing_basics import (
+from essay_writer.stages.writing_basics import (
     CHECKLISTS,
     STAGE_ORDER,
     basics_lines,
     genre_lock,
     revisit_note,
 )
+from essay_writer.student_turns import stage6_student_rule, stage7_student_rule
 
 HOUSE_MODEL = "grok-4.7"
 CONTEXT_WINDOW = 256_000
@@ -124,7 +124,7 @@ DIARY_STAGE_TITLES: dict[str, str] = {
 
 # Sequence-relative. essay_stage joins this onto the sequence work folder.
 POINTER_FILE = "tracking/stage.json"
-RULES_SOURCE = "essay_writer.stage_llm.stage_settings"
+RULES_SOURCE = "essay_writer.stages.stage_llm.stage_settings"
 
 # Canonical untrusted-content fence. The same sentences stand at the top of the
 # server briefing and at the head of both generated seat files.
@@ -312,7 +312,7 @@ def _assemble_stage_overlay(
 def prompt_overlay(stage: str, genre: str | None = None) -> str:
     """The stage prompt. The checklist walk sits above the four-heading handoff."""
     if stage == "eqr":
-        from essay_writer.review import REVIEW_PROMPT
+        from essay_writer.word.review import REVIEW_PROMPT
 
         return REVIEW_PROMPT
     if isinstance(genre, str) and genre not in {"essay", "report", "diary"}:

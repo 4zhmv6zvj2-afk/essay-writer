@@ -18,7 +18,15 @@ from helpers import (
 
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.review import (
+from essay_writer.server import HANDLERS
+from essay_writer.specialists.grok_bot import basics_pass_lines
+from essay_writer.specialists.writer import FIRST_DRAFT_NOTE
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.writing_basics import CHECKLISTS
+from essay_writer.state import load_state, save_state
+from essay_writer.word.review import (
     CLAIM_CHECKS,
     NORTH_STAR,
     eqr_verdict,
@@ -26,17 +34,9 @@ from essay_writer.review import (
     findings_note_clears,
     write_findings_note,
 )
-from essay_writer.server import HANDLERS
-from essay_writer.specialists.grok_bot import basics_pass_lines
-from essay_writer.specialists.writer import FIRST_DRAFT_NOTE
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_run import essay_stage
-from essay_writer.state import load_state, save_state
-from essay_writer.validate import essay_pack_validate
-from essay_writer.word import essay_pack_render_word
-from essay_writer.word_log import chat_leaks, completed_draft_chat
-from essay_writer.writing_basics import CHECKLISTS
+from essay_writer.word.validate import essay_pack_validate
+from essay_writer.word.word import essay_pack_render_word
+from essay_writer.word.word_log import chat_leaks, completed_draft_chat
 
 pytestmark = pytest.mark.contract
 
@@ -333,7 +333,7 @@ def test_ac4_build_covered_shares_essay_stage():
     assert HANDLERS["essay_stage"] is essay_stage
     item = stage_settings("5")
     build = stage_launch("5")
-    assert build["source"] == "essay_writer.stage_llm.stage_settings"
+    assert build["source"] == "essay_writer.stages.stage_llm.stage_settings"
     assert build["settings"]["rules"] == item["rules"]
     assert item["prompt_overlay"].startswith(BASICS_FIRST_LINES)
     assert BASICS_FIRST_LINES in "\n".join(build["command"])

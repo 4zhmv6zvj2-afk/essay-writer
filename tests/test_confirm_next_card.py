@@ -19,10 +19,10 @@ from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.shells import front_office, mount_handler
 from essay_writer.specialists.grok_bot import basics_pass_lines
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import TOOL, load_pointer
-from essay_writer.writing_basics import STAGE_ORDER
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import TOOL, load_pointer
+from essay_writer.stages.writing_basics import STAGE_ORDER
 
 STAGE_CONFIRM_EACH = prompt_text("chat/confirm.md", "stage_confirm_each")
 
@@ -225,7 +225,7 @@ def test_guidance_blocks_and_the_previous_look_are_refused(workspace):
 
     Joining those blocks in either order is still refused. Confirm does not store.
     """
-    from essay_writer.stage_llm import prompt_overlay
+    from essay_writer.stages.stage_llm import prompt_overlay
 
     seq, previous, _saved = _save_stage1()
     basics = "\n".join(basics_pass_lines(seq))
@@ -299,7 +299,7 @@ def test_stage1_rule_refuses_a_basics_only_reply(workspace):
     import json
 
     from essay_writer.specialists.grok_bot import CHECKLIST_WALK
-    from essay_writer.stage_llm import stage_rules
+    from essay_writer.stages.stage_llm import stage_rules
 
     for genre in (None, "essay", "report", "diary"):
         assert STAGE1_RULE in stage_rules("1", genre)
@@ -326,8 +326,8 @@ def test_stage5_still_stores_a_look_the_predicate_would_refuse(workspace):
 
     There is no second refusal. AUTO_START is unchanged.
     """
-    from essay_writer.stage_llm import AUTO_START
-    from essay_writer.stage_run import look_is_confirmable
+    from essay_writer.stages.stage_llm import AUTO_START
+    from essay_writer.stages.stage_run import look_is_confirmable
 
     assert AUTO_START == {"5": "6"}
     seq = open_sequence("MOD1004AA")
@@ -367,7 +367,7 @@ def test_empty_look_omits_the_heading(workspace):
 
     A non-empty look still gets the heading and the student's sentence under it.
     """
-    from essay_writer.stage_notes import render_tracking
+    from essay_writer.stages.stage_notes import render_tracking
 
     for stage in ("1", "2", "5", "10"):
         for status in ("draft", "final"):
@@ -467,7 +467,7 @@ def _confirm_new_sequence(module: str, parent: str | None = None) -> dict:
 
 def _stage1_saved_next(body: dict) -> None:
     from essay_writer.specialists.grok_bot import saved_next
-    from essay_writer.stage_llm import brief_genre, stage_title
+    from essay_writer.stages.stage_llm import brief_genre, stage_title
 
     child_id = body["version_id"]
     assert brief_genre(child_id) == "essay"

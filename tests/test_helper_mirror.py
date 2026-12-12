@@ -11,10 +11,10 @@ from pathlib import Path
 
 from essay_writer.prompt_content import CRAFT_BY_STAGE, SHARED_STAGE_LINES
 from essay_writer.prompt_loader import bullets, sections
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.stages.writing_basics import CHECKLISTS
 from essay_writer.tools import DOORS
-from essay_writer.writing_basics import CHECKLISTS
 
 REPO = Path(__file__).resolve().parents[1]
 HELPERS = REPO / "docs" / "academic-writing-helpers.md"

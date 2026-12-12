@@ -21,19 +21,19 @@ from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.research.search import essay_dig
 from essay_writer.server import HANDLERS, REVIEW_HANDLERS
 from essay_writer.shells import front_office, front_office_call
-from essay_writer.stage_launch import (
+from essay_writer.stages.stage_launch import (
     REMOTE_CLOUD_BANNED,
     spawn_grok,
     stage_launch,
     start_stage_mid,
 )
-from essay_writer.stage_llm import (
+from essay_writer.stages.stage_llm import (
     advances_without_confirm,
     stage_settings,
     stage_uses_confirm_card,
 )
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
 
 QUESTION = "How should Inditex manage its supply chain?"
 LOOK = (
@@ -120,7 +120,7 @@ def test_stage_4a_launches_grok_build_not_the_front_office(workspace, monkeypatc
         seen.append(list(command))
         return {"started": True, "reason": "", "pid": 7, "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", fake_spawn)
+    monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", fake_spawn)
     seq = open_sequence()
     look = "The task is a short report."
     _save_through(seq, look, ("1", "2", "3"))
@@ -179,7 +179,7 @@ def test_stage_4a_launches_grok_build_not_the_front_office(workspace, monkeypatc
     assert refused_shape["reason"] == "not-grok-build"
     assert refused_shape["runner"] == ""
 
-    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", spawn_grok)
+    monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", spawn_grok)
     monkeypatch.setattr("essay_writer.install.setup.grokbuild_binary", lambda: None)
     missing = spawn_grok(grok_4a)
     assert missing["started"] is False
@@ -188,7 +188,7 @@ def test_stage_4a_launches_grok_build_not_the_front_office(workspace, monkeypatc
     monkeypatch.setattr("essay_writer.install.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     host = stage_launch("annotated-bibliography")
     assert host["command"] == grok_4a
-    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _unavailable_spawn)
+    monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _unavailable_spawn)
     switched = start_stage_mid(seq, "annotated-bibliography")
     assert switched["command"] == host["command"]
     assert switched["runner"] == "grok-build"
@@ -236,7 +236,7 @@ def test_essay_dig_stays_the_shared_handler(workspace, monkeypatch):
     )
     assert draft["ok"] is True, draft
     assert calls["n"] == 0
-    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _unavailable_spawn)
+    monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _unavailable_spawn)
     start_stage_mid(seq, "annotated-bibliography")
     assert calls["n"] == 0
 
@@ -247,7 +247,7 @@ def test_ac3_same_run_posts_start_milestone_and_heartbeat(workspace, monkeypatch
     def _started(command):
         return {"started": True, "reason": "", "pid": 11, "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _started)
+    monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _started)
     clock = {"t": 0.0}
     monkeypatch.setattr("essay_writer.diagnostics.build_status._now", lambda: clock["t"])
     seq = open_sequence()
@@ -291,7 +291,7 @@ def test_ac4_status_does_not_skip_basics_or_confirm(workspace, monkeypatch):
         calls.append(list(command))
         return {"started": True, "reason": "", "pid": 11, "command": list(command)}
 
-    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", fake_spawn)
+    monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", fake_spawn)
     seq = open_sequence()
     brief = workspace / "Essay-writer" / ESSAY / "brief.md"
     brief.parent.mkdir(parents=True, exist_ok=True)

@@ -18,18 +18,18 @@ from essay_writer import __version__
 from essay_writer.citations.citation_limits import apply_body_cites, carry_subject_gap, load_record
 from essay_writer.citations.textutil import family_name
 from essay_writer.citations.writer_markers import has_markers
-from essay_writer.gates import essay_gates
-from essay_writer.late_chain import write_stage10
 from essay_writer.paths import module_code, uploads_dir, work_dir
 from essay_writer.research.search import _save_lookup_abstracts, _save_lookup_pdfs
-from essay_writer.review import PERSON_BLOCK, essay_review, writer_clears_left
 from essay_writer.specialists.writer import UNREADABLE_DRAFT, first_draft_unreadable
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_notes import note_look
-from essay_writer.stage_run import essay_stage
+from essay_writer.stages.late_chain import write_stage10
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_notes import note_look
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.writing_basics import STAGE_ORDER
 from essay_writer.state import load_state, save_state
-from essay_writer.word_references import stage10_reference_block
-from essay_writer.writing_basics import STAGE_ORDER
+from essay_writer.word.gates import essay_gates
+from essay_writer.word.review import PERSON_BLOCK, essay_review, writer_clears_left
+from essay_writer.word.word_references import stage10_reference_block
 
 REPO = Path(__file__).resolve().parents[1]
 HYPHEN = "\u2010"

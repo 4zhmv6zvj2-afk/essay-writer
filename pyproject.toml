@@ -83,7 +83,7 @@ select = ["E", "F", "I", "UP", "B", "S"]
 ignore = ["E501", "S603", "S606", "S607"]
 
 [tool.ruff.lint.per-file-ignores]
-"src/essay_writer/writing_basics.py" = ["E402"]
+"src/essay_writer/stages/writing_basics.py" = ["E402"]
 # pytest asserts are the test mechanism; fixture tokens, temp paths and
 # shell calls exist only in tests.
 "tests/**" = ["S101", "S105", "S108", "S604"]

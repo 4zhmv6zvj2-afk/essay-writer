@@ -3,20 +3,20 @@
 from helpers import ESSAY, pack, picked
 
 from essay_writer.brief.assignment_gate import assignment_gate, read_assignment
-from essay_writer.gates import essay_gates
 from essay_writer.paths import essay_dir
 from essay_writer.projects import essay_sequence_new
-from essay_writer.review import essay_review
-from essay_writer.stage_run import essay_stage
-from essay_writer.validate import essay_pack_validate
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.word.gates import essay_gates
+from essay_writer.word.review import essay_review
+from essay_writer.word.validate import essay_pack_validate
 
 
 def _plant_saved_draft(seq: str, look: str) -> None:
     import json
 
     from essay_writer.paths import work_dir
-    from essay_writer.stage_notes import render_tracking
-    from essay_writer.stage_state import load_pointer, note_path
+    from essay_writer.stages.stage_notes import render_tracking
+    from essay_writer.stages.stage_state import load_pointer, note_path
 
     pointer = load_pointer(seq)
     pointer["saved"] = list(dict.fromkeys([*(pointer.get("saved") or []), "5"]))

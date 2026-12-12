@@ -174,7 +174,7 @@ def _title(body: dict[str, Any]) -> str:
 def write_draft_stage_next(body: dict[str, Any], *, stage: str, essay_id: str) -> dict[str, Any]:
     """The draft sentence: upload line, stage 7 ask, mid-run wait, or the card."""
     from essay_writer.specialists.grok_bot import card_next, stage7_lead
-    from essay_writer.stage7 import stage7_edited
+    from essay_writer.stages.stage7 import stage7_edited
 
     upload_next = upload_reconcile_next(body.get("download_check"))
     stage7_ask = stage == "7" and not stage7_edited(essay_id)
@@ -206,7 +206,7 @@ def write_revisit_stage_next(
 ) -> dict[str, Any]:
     """After a saved revisit, open the plan or the first draft."""
     from essay_writer.specialists.grok_bot import revisit_plan_next, saved_next
-    from essay_writer.stage_llm import stage_title
+    from essay_writer.stages.stage_llm import stage_title
 
     if stage == "2":
         return write_stage_next(body, revisit_plan_next(stage_title("3", genre)))
@@ -357,7 +357,7 @@ def apply_finished_stage_next(
                 say(f"Open {final['place']} and keep a copy.{note} This tool does not submit."),
             )
     elif stage == "10" and not body.get("stored"):
-        from essay_writer.review import final_review
+        from essay_writer.word.review import final_review
 
         blocked_text, _verdict = final_review(essay_id)
         if blocked_text:

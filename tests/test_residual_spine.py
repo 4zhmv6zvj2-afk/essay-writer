@@ -17,13 +17,13 @@ from essay_writer.brief.diary import genre_from_brief_text
 from essay_writer.diagnostics.build_status import subject_for
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.review import essay_review
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.specialists.writer import FIRST_DRAFT_NOTE
-from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer
-from essay_writer.writing_basics import CHECKLISTS, STAGE_ORDER
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
+from essay_writer.stages.writing_basics import CHECKLISTS, STAGE_ORDER
+from essay_writer.word.review import essay_review
 
 OPENING_CHOICE = prompt_text("chat/chat.md", "opening_choice")
 

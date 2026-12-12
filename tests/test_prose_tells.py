@@ -9,8 +9,8 @@ detector chase, and edit_recheck still guards names, numbers, and cites.
 from pathlib import Path
 
 from essay_writer.prompt_loader import sections as prompt_sections
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings
 
 _CRAFT = prompt_sections("craft/voice.md")
 DASH = _CRAFT["dash_connectors"]
@@ -121,8 +121,8 @@ def test_ac4_bullets_name_the_tells_and_stay_prompt_only():
         folded = section.casefold()
         for banned in BANNED:
             assert banned not in folded
-    gates = (REPO / "src" / "essay_writer" / "gates.py").read_text(encoding="utf-8")
-    validate = (REPO / "src" / "essay_writer" / "validate.py").read_text(encoding="utf-8")
+    gates = (REPO / "src" / "essay_writer" / "word" / "gates.py").read_text(encoding="utf-8")
+    validate = (REPO / "src" / "essay_writer" / "word" / "validate.py").read_text(encoding="utf-8")
     for name in ("dash_connectors", "staged_runup", "decorated_format", "model_gap"):
         assert name not in gates
         assert name not in validate

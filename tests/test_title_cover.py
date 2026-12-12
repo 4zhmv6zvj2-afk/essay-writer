@@ -23,14 +23,14 @@ from essay_writer.brief.brief_contract import (
 )
 from essay_writer.brief.diary import diary_cover_lines, title_page_spec
 from essay_writer.install.setup import SHELL_GROK_BUILD
-from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, front_office_call
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings
+from essay_writer.stages.late_chain import write_stage10
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.state import load_state, save_state
-from essay_writer.word import write_docx
+from essay_writer.word.word import write_docx
 
 NUMBER = "445566"
 NAME = "Ada Example"
@@ -121,7 +121,7 @@ def test_registration_on_the_title_page_without_the_name(workspace, monkeypatch,
         ],
     }
     stage6 = work_dir(seq) / "output" / f"{seq}.docx"
-    from essay_writer.word import cover_lines, word_manifest
+    from essay_writer.word.word import cover_lines, word_manifest
 
     seen_cover: list[str] = []
     real_cover = cover_lines
@@ -130,7 +130,7 @@ def test_registration_on_the_title_page_without_the_name(workspace, monkeypatch,
         seen_cover.append(str(essay_id))
         return real_cover(essay_id, *args, **kwargs)
 
-    monkeypatch.setattr("essay_writer.word.cover_lines", cover_spy)
+    monkeypatch.setattr("essay_writer.word.word.cover_lines", cover_spy)
     bare_refs = with_word_references(dict(pack))
     prepared, built_report = word_manifest(seq, bare_refs, product_log=False)
     write_docx(seq, prepared, built_report, stage6)

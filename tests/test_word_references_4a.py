@@ -20,12 +20,12 @@ from helpers import (
 )
 
 from essay_writer.brief.brief_contract import remember_registration
-from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research.research import essay_research_summary
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer
+from essay_writer.stages.late_chain import write_stage10
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 
 MODULE = "RPT5001AA"
@@ -208,7 +208,7 @@ def test_stage10_word_references_match_markdown(workspace, monkeypatch, tmp_path
 def test_stage10_close_refuses_empty_or_unmatched_references(workspace, monkeypatch, tmp_path):
     """AC2. Heading-only References cannot close, and a cite missing from the list cannot close."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
-    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.word.review.final_review", lambda _seq: (None, "PASS"))
     _brief()
     seq = open_sequence(MODULE)
     remember_registration(seq, NUMBER)
@@ -294,7 +294,7 @@ def test_ac3_stage4a_confirm_rejects_surname_stub_and_empty_body(workspace, monk
 def test_ac4_basics_4a_confirm_stage10_word_journey(workspace, monkeypatch, tmp_path):
     """AC4. Basics, a stubbed 4a Confirm, then real notes, then stage 10 Word references."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
-    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.word.review.final_review", lambda _seq: (None, "PASS"))
     for stage in ("annotated-bibliography", "10"):
         build = stage_launch(stage)
         assert build["settings"]["fast"] is False
@@ -345,7 +345,7 @@ SAVED_JOURNAL_LINE = "Smith, J. (2020) 'Chokepoints and crude', Maritime Policy,
 
 def _written_marks(folder: Path, line: str) -> tuple[str, str]:
     """Italic and plain runs, title, and cover read back from the written file."""
-    from essay_writer.word import write_docx
+    from essay_writer.word.word import write_docx
 
     target = folder / "written-reference.docx"
     write_docx(
@@ -419,7 +419,7 @@ MISMATCH_LINE = "Smith, J. (2020) The 2021 reform. Bristol: Harbour Press."
 
 def test_ac7_cite_year_has_to_sit_with_its_name_in_the_list(workspace):
     """AC7. A year printed elsewhere in an entry does not cover that cite."""
-    from essay_writer.word_references import cite_reference_gaps, token_is_covered
+    from essay_writer.word.word_references import cite_reference_gaps, token_is_covered
 
     assert token_is_covered("smith, 2021", [MISMATCH_LINE]) is False
     assert token_is_covered("smith, 2020", [MISMATCH_LINE]) is True
@@ -467,7 +467,7 @@ def test_ac8_withheld_line_is_matched_on_the_family_name(workspace):
     import json
 
     from essay_writer.citations.citation_limits import _record_path
-    from essay_writer.word_references import without_withheld_reference_lines
+    from essay_writer.word.word_references import without_withheld_reference_lines
 
     essay_id = f"{MODULE}-1"
     path = _record_path(essay_id)
@@ -489,7 +489,7 @@ PAGE_CITE_LINE = "Smith, J. (2020) 'Chokepoints and crude', Maritime Policy, 12(
 
 def test_ac9_a_cite_with_a_page_still_needs_its_reference_line(workspace):
     """AC9. A page locator does not hide the cited source from the close gate."""
-    from essay_writer.word_references import cite_reference_gaps, token_is_covered
+    from essay_writer.word.word_references import cite_reference_gaps, token_is_covered
 
     assert token_is_covered("patel, 2019", [PAGE_CITE_LINE]) is False
     assert token_is_covered("smith, 2020", [PAGE_CITE_LINE]) is True
@@ -516,7 +516,7 @@ def test_ac9_a_cite_with_a_page_still_needs_its_reference_line(workspace):
 
 def test_a_narrative_et_al_cite_needs_its_reference_line(workspace):
     """AC10. Narrative markers and et al. citations are matched to their reference line."""
-    from essay_writer.word_references import cite_reference_gaps, token_is_covered
+    from essay_writer.word.word_references import cite_reference_gaps, token_is_covered
 
     line = "Patel, A. (2019) 'Other work', Practice, 1, pp. 1-2."
     assert token_is_covered("smith et al., 2020", [line]) is False
@@ -550,7 +550,7 @@ JONES_ONLY_LINE = "Jones, A. (2020) 'Second author alone', Practice, 1, pp. 1-2.
 
 def test_a_joint_cite_is_read_on_its_first_named_author(workspace):
     """AC11. A joint cite is matched on the family name that comes first."""
-    from essay_writer.word_references import cite_reference_gaps, token_is_covered
+    from essay_writer.word.word_references import cite_reference_gaps, token_is_covered
 
     assert token_is_covered("smith, jones and brown, 2020", [JONES_ONLY_LINE]) is False
     assert token_is_covered("smith, jones and brown, 2020", [JOINT_CITE_LINE]) is True
@@ -625,7 +625,7 @@ STRAIGHT_LINE = "O'Brien, S. (2020) 'Straight title', Practice, 1, pp. 1-2."
 
 def test_a_curly_apostrophe_is_the_same_name(workspace):
     """AC14. A name with a curly apostrophe is the same name as a straight one."""
-    from essay_writer.word_references import cite_reference_gaps, token_is_covered
+    from essay_writer.word.word_references import cite_reference_gaps, token_is_covered
 
     assert token_is_covered("o'brien, 2020", [CURLY_LINE]) is True
     assert token_is_covered("o’brien, 2020", [STRAIGHT_LINE]) is True
@@ -651,7 +651,7 @@ def test_a_curly_apostrophe_is_the_same_name(workspace):
 
 def test_a_name_in_a_title_is_not_the_entry_author(workspace):
     """AC15. A surname printed in a title does not cover that citation."""
-    from essay_writer.word_references import cite_reference_gaps, token_is_covered
+    from essay_writer.word.word_references import cite_reference_gaps, token_is_covered
 
     title_name = "Jones, A. (2020) 'Smith (2020) and the port', Practice, 1, pp. 1-2."
     assert token_is_covered("smith, 2020", [title_name]) is False

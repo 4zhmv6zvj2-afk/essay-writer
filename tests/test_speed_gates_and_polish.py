@@ -18,11 +18,11 @@ from helpers import (
 
 from essay_writer import paths as essay_paths
 from essay_writer.brief.brief_checks import invented_simulation
-from essay_writer.gates import failed_gate_summaries
 from essay_writer.install import first_run_mac
 from essay_writer.install.antigravity_plugin import render_plugin_rules, render_plugin_skill
 from essay_writer.research.research import essay_research_summary
 from essay_writer.server import HANDLERS
+from essay_writer.word.gates import failed_gate_summaries
 
 REPO = Path(__file__).resolve().parents[1]
 JARGON = re.compile(

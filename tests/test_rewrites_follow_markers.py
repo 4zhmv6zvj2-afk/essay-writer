@@ -23,7 +23,7 @@ from essay_writer.citations.citation_limits import (
 )
 from essay_writer.citations.shorter_citations import shorten
 from essay_writer.citations.textutil import count_words
-from essay_writer.word import write_docx
+from essay_writer.word.word import write_docx
 
 
 def _called_names(module: object, func_name: str) -> set[str]:

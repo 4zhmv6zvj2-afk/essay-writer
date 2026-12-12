@@ -27,7 +27,7 @@ from essay_writer.research import min_sources, search
 from essay_writer.server import INSTRUCTIONS, build_review_server, build_server
 from essay_writer.shells import front_office_call
 from essay_writer.tools import DOORS
-from essay_writer.word import essay_pack_render_word
+from essay_writer.word.word import essay_pack_render_word
 
 REPO = Path(__file__).resolve().parents[1]
 KEY = "consensus-secret-value"
@@ -288,7 +288,7 @@ def test_path_is_documented_for_operators_and_shells():
     assert "Grok Bot, and Grok Build" in note and "Essay Bot" in note
     assert "not shown in chat" in note
     assert "not written into Word" in note
-    word = (REPO / "src" / "essay_writer" / "word.py").read_text(encoding="utf-8")
+    word = (REPO / "src" / "essay_writer" / "word" / "word.py").read_text(encoding="utf-8")
     assert "debug.log" not in word
     assert "debug_log" not in word
     assert "debug.log" not in INSTRUCTIONS
@@ -415,7 +415,7 @@ def test_mid_office_logs_start_and_done_only_when_the_process_did(workspace, mon
     """A missing CLI does not invent a start. A real start and a real exit name the shell."""
     from essay_writer.diagnostics.build_status import begin_mid_build, bind_job, finish_mid_process
     from essay_writer.diagnostics.debug_log import debug_log_path, note_mid_office
-    from essay_writer.stage_launch import start_stage_mid
+    from essay_writer.stages.stage_launch import start_stage_mid
 
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     sequence = open_sequence()
@@ -424,7 +424,7 @@ def test_mid_office_logs_start_and_done_only_when_the_process_did(workspace, mon
         return debug_log_path(sequence)
 
     monkeypatch.setattr(
-        "essay_writer.stage_launch.spawn_grok",
+        "essay_writer.stages.stage_launch.spawn_grok",
         lambda command: {"started": False, "reason": "grok-cli-missing", "command": command},
     )
     missed = start_stage_mid(sequence, "6")
@@ -432,7 +432,7 @@ def test_mid_office_logs_start_and_done_only_when_the_process_did(workspace, mon
     assert not seq_log().exists()
 
     monkeypatch.setattr(
-        "essay_writer.stage_launch.spawn_grok",
+        "essay_writer.stages.stage_launch.spawn_grok",
         lambda command: {
             "started": True,
             "reason": "",

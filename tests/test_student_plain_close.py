@@ -31,21 +31,21 @@ from test_word_references_4a import (
 
 import essay_writer.shells as shells
 from essay_writer.citations.citation_limits import apply_body_cites
-from essay_writer.draft_length import MODEL_LINE, student_review_text
-from essay_writer.essay_draft import ship_4a, ship_4b
-from essay_writer.late_chain import write_stage10
 from essay_writer.new_version import has_critical_note
 from essay_writer.paths import uploads_dir, work_dir
 from essay_writer.prompt_content import CHECKLISTS
 from essay_writer.research.search import _save_lookup_abstracts, _save_lookup_pdfs, essay_dig
-from essay_writer.review import PERSON_BLOCK, essay_review, writer_clears_left
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.specialists.writer import UNREADABLE_DRAFT, first_draft_unreadable
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_notes import note_look
-from essay_writer.stage_run import essay_stage
-from essay_writer.word_log import FIRST_DRAFT_READY
-from essay_writer.word_references import stage10_reference_block
+from essay_writer.stages.late_chain import write_stage10
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_notes import note_look
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.word.draft_length import MODEL_LINE, student_review_text
+from essay_writer.word.essay_draft import ship_4a, ship_4b
+from essay_writer.word.review import PERSON_BLOCK, essay_review, writer_clears_left
+from essay_writer.word.word_log import FIRST_DRAFT_READY
+from essay_writer.word.word_references import stage10_reference_block
 
 REPO = Path(__file__).resolve().parents[1]
 HYPHEN = "\u2010"

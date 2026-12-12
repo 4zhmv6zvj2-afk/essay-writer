@@ -201,7 +201,7 @@ jobs:
               case "$candidate" in
                 src/essay_writer/install/first_run_mac.py|\
                 src/essay_writer/intake.py|\
-                src/essay_writer/word.py|\
+                src/essay_writer/word/word.py|\
                 src/essay_writer/paths.py|\
                 src/essay_writer/install/setup.py|\
                 src/essay_writer/server.py|\
@@ -361,7 +361,7 @@ jobs:
           from essay_writer.diagnostics.build_status import reset_status, tip_sheet
           from essay_writer.citations.referencing_guide import read_handbook
           from essay_writer.projects import essay_sequence_new
-          from essay_writer.stage_run import essay_stage
+          from essay_writer.stages.stage_run import essay_stage
 
           package = pathlib.Path(essay_writer.__file__).parent
           for name in (

@@ -25,9 +25,9 @@ from essay_writer.brief.brief_checks import (
 from essay_writer.brief.diary import section_plan_for, title_page_spec
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.specialists.grok_bot import basics_pass_lines
-from essay_writer.stage_llm import brief_genre
-from essay_writer.stage_run import essay_stage
-from essay_writer.word import essay_pack_render_word
+from essay_writer.stages.stage_llm import brief_genre
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.word.word import essay_pack_render_word
 
 ESSAY_BRIEF = (
     "Genre: essay\n"
@@ -94,7 +94,7 @@ def test_essay_cover_prints_custom_field_in_word_bytes(workspace):
         "tables": [],
         "sources": [],
     }
-    from essay_writer.word import cover_lines, write_docx
+    from essay_writer.word.word import cover_lines, write_docx
 
     joined = "\n".join(cover_lines(seq, body, report))
     assert "Teaching partner" not in joined
@@ -142,7 +142,7 @@ def test_ac3_brief_named_section_on_pack_not_invented(workspace):
             {"heading": "Conclusion", "body": "The Strait handles flows (Smith, 2020)."},
         ],
     )
-    from essay_writer.validate import essay_pack_validate
+    from essay_writer.word.validate import essay_pack_validate
 
     ok = essay_pack_validate(seq, payload, "preview")
     assert not any(item.get("code") == "genre" for item in ok.get("blockers") or [])

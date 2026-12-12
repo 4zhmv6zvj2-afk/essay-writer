@@ -421,7 +421,7 @@ def _stages_short(shell: Any, seq: str) -> dict[str, Any]:
 
 
 def _current_stage(seq: str) -> str | None:
-    from essay_writer.stage_state import load_pointer
+    from essay_writer.stages.stage_state import load_pointer
 
     pointer = load_pointer(seq)
     if not isinstance(pointer, dict):

@@ -10,9 +10,9 @@ from mcp.server.mcpserver.utilities.types import Image
 
 from essay_writer import paths, sequence_handoff, server
 from essay_writer.install import first_run_mac, setup
-from essay_writer.review import essay_review
 from essay_writer.student_voice import say, speak
 from essay_writer.user_place import NAMED_PLACE, chat_place
+from essay_writer.word.review import essay_review
 
 
 def test_student_chat_path_and_chat_place_hide_non_documents_home_and_any_volume(

@@ -23,13 +23,13 @@ from helpers import (
 
 from essay_writer.brief.brief_contract import remember_registration
 from essay_writer.citations.reference_line import prose_issues
-from essay_writer.essay_draft import ship_4a
-from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research.research import essay_research_summary
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer
+from essay_writer.stages.late_chain import write_stage10
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
+from essay_writer.word.essay_draft import ship_4a
 
 MODULE = "RPT5001AA"
 NUMBER = "445566"
@@ -169,7 +169,7 @@ def _advance_to_stage10(seq: str) -> None:
 def test_stage10_confirm_refuses_empty_references(workspace, monkeypatch, tmp_path):
     """AC1. No sources and no references_markdown: stage 10 does not close or write heading-only refs."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
-    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.word.review.final_review", lambda _seq: (None, "PASS"))
     _brief()
     seq = open_sequence(MODULE)
     remember_registration(seq, NUMBER)

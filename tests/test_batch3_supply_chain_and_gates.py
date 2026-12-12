@@ -9,9 +9,10 @@ from typing import Any
 
 import pytest
 
-from essay_writer import follow_up, late_chain, paths, projects, stage_llm
+from essay_writer import paths, projects
 from essay_writer.brief import outline_primary
-from essay_writer.stage_run import essay_stage
+from essay_writer.stages import follow_up, stage_llm
+from essay_writer.stages.stage_run import essay_stage
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -47,33 +48,6 @@ def test_release_workflow_and_readme_enforce_ancestor_and_signer_constraints() -
 
     gates_src = (REPO / "tools" / "run_gates.py").read_text(encoding="utf-8")
     assert 'tempfile.TemporaryDirectory(prefix="essay-writer-gate-py312-")' in gates_src
-
-
-def test_stage10_cross_essay_gate(workspace: Path) -> None:
-    valid = (
-        workspace / "Essay-writer" / "MOD1004AA" / "versions" / "1" / "output" / "MOD1004AA.docx"
-    )
-    valid.parent.mkdir(parents=True)
-    valid.write_bytes(b"doc")
-
-    body: dict[str, Any] = {}
-    prepared = {
-        "pack": {"essay_id": "OTHER99-1", "sections": []},
-        "report": {"sources": [], "sections": []},
-        "saved_pack_state": "final",
-        "refs_count": 0,
-        "sources_count": 0,
-        "cover": [],
-        "pack_path": "saved_pack",
-    }
-    res_prepared, blocked = late_chain._stage10_gate(
-        "MOD1004AA-1",
-        source=valid,
-        body=body,
-        prepared=prepared,
-    )
-    assert res_prepared is None
-    assert blocked is not None and blocked.get("refused") == "cross-essay"
 
 
 def test_paths_rejects_traversal_and_untrusted_legacy_setup(

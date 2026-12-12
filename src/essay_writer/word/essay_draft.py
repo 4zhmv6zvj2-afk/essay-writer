@@ -20,13 +20,6 @@ from typing import Any
 from essay_writer.citations.cite_open import apply_citation_year, pdf_magic
 from essay_writer.citations.reference_line import reference_line, reference_parts
 from essay_writer.confirm import refuse
-from essay_writer.docx_primitives import (
-    document_title,
-    font,
-    hanging_paragraph,
-    save_docx,
-    style_document,
-)
 from essay_writer.durable import replace_bytes, replace_text
 from essay_writer.known_paths import (
     allow_research_path,
@@ -45,12 +38,19 @@ from essay_writer.research.download_state import (
     write_download_list,
 )
 from essay_writer.research.sources import TOKEN_MIN, slug
-from essay_writer.stage_llm import HOUSE_MODEL
+from essay_writer.stages.stage_llm import HOUSE_MODEL
 from essay_writer.state import load_state
 from essay_writer.student_voice import (
     annotation_prose,
     prose_for_surface,
     strip_word_labels,
+)
+from essay_writer.word.docx_primitives import (
+    document_title,
+    font,
+    hanging_paragraph,
+    save_docx,
+    style_document,
 )
 
 DOCX_MEDIA = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -542,7 +542,7 @@ def _review_body(essay_id: str, source: dict[str, Any], supplied: str | None) ->
 
     A marker already in the note stays here. The Word copy strips that line.
     """
-    from essay_writer.draft_length import trim_model_line
+    from essay_writer.word.draft_length import trim_model_line
 
     line = reference_line(_with_pdf_year(essay_id, source))
     if supplied:
@@ -609,7 +609,7 @@ def ship_4b(
         student_list_text,
         writer_sources_lines,
     )
-    from essay_writer.word import write_critical_review_docx
+    from essay_writer.word.word import write_critical_review_docx
 
     blocked = draft_block(essay_id)
     if not blocked:
@@ -794,7 +794,7 @@ def _list_rows(essay_id: str, sources: list[dict[str, Any]]) -> list[dict[str, A
 
 def _append_citation(essay_id: str, annotation: Path, paper: dict[str, Any]) -> None:
     """Add one citation line. An existing paragraph on that line stays."""
-    from essay_writer.docx_primitives import open_docx_safe
+    from essay_writer.word.docx_primitives import open_docx_safe
 
     cited = _with_pdf_year(essay_id, paper)
     line = reference_line(cited)

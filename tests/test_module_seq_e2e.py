@@ -22,11 +22,11 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research.research import essay_research_summary
-from essay_writer.validate import essay_pack_validate, inspect_pack
-from essay_writer.word import cover_lines, write_docx
+from essay_writer.stages.late_chain import write_stage10
+from essay_writer.word.validate import essay_pack_validate, inspect_pack
+from essay_writer.word.word import cover_lines, write_docx
 
 MODULE = ESSAY
 TOPIC = "How should the firm manage corridor risk?"
@@ -305,8 +305,8 @@ def test_ac3_build_covered_on_shared_stage10_path(workspace, monkeypatch, tmp_pa
     """AC3. write_docx and cover_lines build the sequence file; stage 10 runs word_manifest and copies."""
     import sys
 
-    import essay_writer.word as word_module
-    from essay_writer import late_chain
+    import essay_writer.word.word as word_module
+    from essay_writer.stages import late_chain
 
     real_write_docx = word_module.write_docx
     real_word_manifest = word_module.word_manifest
@@ -336,14 +336,14 @@ def test_ac3_build_covered_on_shared_stage10_path(workspace, monkeypatch, tmp_pa
     this_mod = sys.modules[__name__]
     monkeypatch.setattr(this_mod, "write_docx", write_docx_spy)
     monkeypatch.setattr(this_mod, "cover_lines", cover_lines_spy)
-    monkeypatch.setattr("essay_writer.word.write_docx", write_docx_spy)
-    monkeypatch.setattr("essay_writer.word.cover_lines", cover_lines_spy)
+    monkeypatch.setattr("essay_writer.word.word.write_docx", write_docx_spy)
+    monkeypatch.setattr("essay_writer.word.word.cover_lines", cover_lines_spy)
     seq = _report_sequence_before_stage10(workspace, monkeypatch, tmp_path)
     assert seq in seen_write_docx
     assert seq in seen_cover_lines
 
     seen_write_docx.clear()
-    monkeypatch.setattr("essay_writer.word.word_manifest", word_manifest_spy)
+    monkeypatch.setattr("essay_writer.word.word.word_manifest", word_manifest_spy)
     monkeypatch.setattr(late_chain, "copy_final_word", copy_spy)
     stage_path = work_dir(seq) / "output" / f"{seq}.docx"
     before = stage_path.read_bytes()

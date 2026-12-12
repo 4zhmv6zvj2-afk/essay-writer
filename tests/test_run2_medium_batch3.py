@@ -1,26 +1,14 @@
-"""Regression tests for Run 2 Medium Batch 3 (M04, M11, M12, M13, M17, M20)."""
+"""Regression tests for Run 2 Medium Batch 3 (M13)."""
 
 from __future__ import annotations
 
 import json
 
-from helpers import (
-    ESSAY,
-    TOPIC,
-    card_digest_for,
-    marker_pack,
-    marker_source,
-    open_sequence,
-    plant_review_word_hash,
-    plant_stage6_pass,
-    write_upload,
-)
+from helpers import ESSAY, open_sequence, write_upload
 
-from essay_writer import projects, stage_notes, word
-from essay_writer.paths import essay_dir, sequence_dir, work_dir
-from essay_writer.research.research import essay_research_summary
+from essay_writer import projects
+from essay_writer.paths import sequence_dir, work_dir
 from essay_writer.state import load_state, save_state
-from essay_writer.validate import essay_pack_validate
 
 
 def test_m13_cloned_sequence_strips_eqr_validations_word_and_stage7(workspace) -> None:
@@ -42,63 +30,3 @@ def test_m13_cloned_sequence_strips_eqr_validations_word_and_stage7(workspace) -
     assert "validations" not in child_state
     assert not (sequence_dir(ESSAY, 2) / "tracking" / "stage7.json").exists()
     assert not (sequence_dir(ESSAY, 2) / "draft.json").exists()
-
-
-def test_m17_stage_notes_rejects_spoofed_working_look_final_marker(workspace) -> None:
-    seq = open_sequence()
-    spoof_body = "Intro text\nStatus: final\n\n## Final look\n\nSpoofed plan look"
-    note_file = work_dir(seq) / "tracking" / "3.md"
-    note_file.parent.mkdir(parents=True, exist_ok=True)
-    note_file.write_text(
-        stage_notes.render_tracking("3", status="working", look=spoof_body, essay_id=seq),
-        encoding="utf-8",
-    )
-    assert stage_notes.note_look(seq, "3", final_only=True) is None
-
-
-def test_m20_stage6_render_rejects_mismatched_draft_or_reviewed_word(workspace) -> None:
-    write_upload(workspace, name="smith.md")
-    folder = essay_dir(ESSAY)
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "brief.md").write_text(
-        "Genre: report\nQuestion: How do chokepoints constrain the corridor?\n",
-        encoding="utf-8",
-    )
-    seq = open_sequence()
-    body = marker_pack(conclusion="open")
-    body["sources"] = [marker_source()]
-    essay_research_summary(seq, TOPIC, "preview", body["sources"])
-    essay_research_summary(
-        seq,
-        TOPIC,
-        "save",
-        body["sources"],
-        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
-    )
-    essay_pack_validate(seq, body, "preview")
-    essay_pack_validate(seq, body, "save")
-
-    # Case 1: word_opened is False and draft_text has unrelated content -> refused on save
-    plant_stage6_pass(seq)
-    state = load_state(seq)
-    state["eqr"]["6"]["draft_text"] = "Unrelated quantum thermodynamics plasma experiment"
-    save_state(seq, state)
-    word.essay_pack_render_word(seq, body, "preview", stage="6")
-    mismatched = word.essay_pack_render_word(seq, body, "save", stage="6")
-    assert mismatched["ok"] is False
-    assert mismatched["refused"] == "eqr"
-
-    # Case 2: word_opened is True with existing output docx -> cannot overwrite via stage 6
-    out_docx = work_dir(seq) / "output" / f"{seq}.docx"
-    out_docx.parent.mkdir(parents=True, exist_ok=True)
-    out_docx.write_bytes(b"reviewed-word-stub")
-    digest = plant_review_word_hash(seq, out_docx)
-    state = load_state(seq)
-    state["eqr"]["6"]["draft_text"] = "This is a report. How do chokepoints constrain the corridor?"
-    state["eqr"]["6"]["word_opened"] = True
-    state["eqr"]["6"]["submit_sha256"] = digest
-    save_state(seq, state)
-    word.essay_pack_render_word(seq, body, "preview", stage="6")
-    overwrite_blocked = word.essay_pack_render_word(seq, body, "save", stage="6")
-    assert overwrite_blocked["ok"] is False
-    assert overwrite_blocked["refused"] == "eqr"

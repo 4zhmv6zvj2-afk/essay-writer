@@ -13,8 +13,8 @@ from __future__ import annotations
 
 from helpers import open_sequence, picked, plant_stage6_pass_record
 
-import essay_writer.revise as revise
-import essay_writer.stage_run as stage_run
+import essay_writer.stages.stage_run as stage_run
+import essay_writer.word.revise as revise
 from essay_writer.citations.citation_limits import load_record
 from essay_writer.citations.shorter_citations import (
     apply_short_cite_request,
@@ -22,13 +22,13 @@ from essay_writer.citations.shorter_citations import (
     parse_limit,
     shorten,
 )
-from essay_writer.revise import essay_revise
 from essay_writer.shells import front_office_call
-from essay_writer.stage_notes import note_look
-from essay_writer.stage_run import essay_stage
+from essay_writer.stages.stage_notes import note_look
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.writing_basics import STAGE_ORDER
 from essay_writer.state import load_state, save_state
-from essay_writer.word import word_manifest
-from essay_writer.writing_basics import STAGE_ORDER
+from essay_writer.word.revise import essay_revise
+from essay_writer.word.word import word_manifest
 
 STUDENT = "Privacy risk reduces willingness to disclose personal data."
 TOPIC_ONLY = "Surveys of privacy and personal data on government websites discuss trust."

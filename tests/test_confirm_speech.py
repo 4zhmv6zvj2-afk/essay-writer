@@ -12,8 +12,8 @@ from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.grok_bot import card_next
-from essay_writer.stage_launch import start_stage_mid
-from essay_writer.stage_run import essay_stage
+from essay_writer.stages.stage_launch import start_stage_mid
+from essay_writer.stages.stage_run import essay_stage
 from essay_writer.student_progress import (
     may_speak_confirm,
     shape_student_reply,
@@ -49,7 +49,7 @@ def test_upload_success_names_the_file_without_confirm(workspace, monkeypatch):
 
     digest = "a" * 64
     monkeypatch.setattr(
-        "essay_writer.essay_draft.reconcile_before_4b",
+        "essay_writer.word.essay_draft.reconcile_before_4b",
         lambda essay_id, documents=None: check,
     )
     for stage, look in (
@@ -97,7 +97,7 @@ def test_mid_run_4b_start_is_notes_not_gathering(workspace, monkeypatch):
     """AC2. While stage 4b work runs, the wait is stage 4b, not 4a gathering."""
     seq = open_sequence()
     monkeypatch.setattr(
-        "essay_writer.stage_launch.spawn_grok",
+        "essay_writer.stages.stage_launch.spawn_grok",
         lambda argv: {"started": True, "reason": "", "pid": 99, "command": list(argv)},
     )
     started = start_stage_mid(seq, "critical-review")

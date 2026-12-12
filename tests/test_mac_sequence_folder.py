@@ -25,8 +25,8 @@ from essay_writer.install.first_run import (
     sequence_mac_deliverables_dir,
 )
 from essay_writer.install.first_run_mac import build_deliverable_handoff
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_run import essay_stage
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_run import essay_stage
 
 REPO = Path(__file__).resolve().parents[1]
 

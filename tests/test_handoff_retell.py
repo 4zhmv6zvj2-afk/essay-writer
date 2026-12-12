@@ -6,7 +6,7 @@ five-word runs are all a retell. A short quotation inside an argument, and a
 developed argument, are not.
 """
 
-from essay_writer.draft_from_review import (
+from essay_writer.word.draft_from_review import (
     _copy_overlap,
     _retells_one_paper,
     argument_blockers,

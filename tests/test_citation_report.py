@@ -14,7 +14,7 @@ from helpers import ESSAY, open_sequence
 from test_source_floor import _DENY, _grams
 
 from essay_writer.paths import essay_dir, work_dir
-from essay_writer.review import essay_review, stored_review_word_hashes
+from essay_writer.word.review import essay_review, stored_review_word_hashes
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -386,7 +386,7 @@ def _add_citation_field(paragraph, instruction: str, visible: str) -> None:
 
 def test_loose_years_outside_markers_and_word_fields(tmp_path):
     """Loose bracketed years are printed outside markers and Word citation fields."""
-    from essay_writer.word import render_word
+    from essay_writer.word.word import render_word
 
     markers_only = tmp_path / "markers.md"
     markers_only.write_text(
@@ -436,7 +436,7 @@ def test_loose_years_outside_markers_and_word_fields(tmp_path):
 
 def test_uncited_reference_entries_and_disambiguation_letters(tmp_path):
     """Uncited reference lines are listed, and lettered citations match only their own line."""
-    from essay_writer.word import render_word
+    from essay_writer.word.word import render_word
 
     sources = [
         {

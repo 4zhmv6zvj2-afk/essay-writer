@@ -354,7 +354,7 @@ def missing_title_fields(
 
 def named_heading_issues(essay_id: str, headings: list[str]) -> list[str]:
     """Word headings against the names on the assignment record."""
-    from essay_writer.draft_from_review import scheme_section_titles
+    from essay_writer.word.draft_from_review import scheme_section_titles
 
     if scheme_section_titles(mark_scheme_text(essay_id)):
         # Mark-scheme section titles are already the heading check. They win.
@@ -391,7 +391,7 @@ def word_contract_refusal(
     if record.get("active") is True and record.get("mapped") is False:
         return refuse("brief-mapping", str(record.get("reason") or UNMAPPED_REASON), wrote=False)
     if report is None:
-        from essay_writer.validate import inspect_pack
+        from essay_writer.word.validate import inspect_pack
 
         report = inspect_pack(essay_id, pack)
     missing = missing_title_fields(essay_id, pack, report)

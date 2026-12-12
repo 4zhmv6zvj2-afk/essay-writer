@@ -1,7 +1,7 @@
 """Voice and clarity on the shared stage row. Stable ids: AC1–AC7.
 
 : Grok Bot stage_host_launch and Grok Build stage_launch both
-read essay_writer.stage_llm.stage_settings. The plain-words bullet is that
+read essay_writer.stages.stage_llm.stage_settings. The plain-words bullet is that
 shared row, so every stage 5–8 genre carries it. Prompt text only. No new
 pass/fail in gates.py or validate.py.
 """
@@ -12,10 +12,10 @@ from helpers import open_sequence
 
 from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.specialists.writer import finish_first_draft
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.stages.writing_basics import basics_lines
 from essay_writer.student_voice import for_word, say, strip_word_labels
-from essay_writer.writing_basics import basics_lines
 
 _CRAFT = prompt_sections("craft/voice.md")
 PLAIN_WORDS = _CRAFT["plain_words"]
@@ -85,8 +85,8 @@ def test_ac3_bullet_names_the_three_classes_and_stays_prompt_only():
         "A single hedge stays only when the writer means it.",
     ):
         assert phrase in PLAIN_WORDS
-    gates = (REPO / "src" / "essay_writer" / "gates.py").read_text(encoding="utf-8")
-    validate = (REPO / "src" / "essay_writer" / "validate.py").read_text(encoding="utf-8")
+    gates = (REPO / "src" / "essay_writer" / "word" / "gates.py").read_text(encoding="utf-8")
+    validate = (REPO / "src" / "essay_writer" / "word" / "validate.py").read_text(encoding="utf-8")
     assert "PLAIN_WORDS" not in gates
     assert "PLAIN_WORDS" not in validate
     assert "invent-forbid" not in PLAIN_WORDS.casefold()
@@ -137,7 +137,7 @@ def test_ac5_model_self_reference_is_dropped_from_chat_and_word():
 
 def test_ac6_short_draft_keeps_submitted_sentences_with_no_padding(workspace):
     """AC6. A short draft keeps submitted sentences untouched with no padding or stock opening."""
-    from essay_writer.word import word_manifest
+    from essay_writer.word.word import word_manifest
 
     seq = open_sequence()
     used = (

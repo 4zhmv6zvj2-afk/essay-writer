@@ -24,7 +24,6 @@ from essay_writer.diagnostics.health import essay_health
 from essay_writer.diagnostics.operator_event import debug_tail
 from essay_writer.diagnostics.pack_backup import essay_pack_restore
 from essay_writer.files import essay_originals
-from essay_writer.gates import essay_gates
 from essay_writer.install.setup import essay_setup, setup_prompt
 from essay_writer.instructions import seat_reading
 from essay_writer.intake import essay_intake, essay_unassigned_collect
@@ -39,21 +38,22 @@ from essay_writer.prompt_loader import render_tokens, text
 from essay_writer.research.free_copies import essay_download_leftovers
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.research.search import essay_dig
-from essay_writer.review import REVIEW_INSTRUCTIONS, REVIEW_PROMPT, essay_review
-from essay_writer.revise import essay_revise
 from essay_writer.sequence_handoff import essay_handoff
-from essay_writer.stage_llm import (
+from essay_writer.stages.stage_llm import (
     eqr_llm_note,
     first_draft_note,
     stage_llm_note,
     stage_rules_briefing,
     stage_settings,
 )
-from essay_writer.stage_run import essay_stage
+from essay_writer.stages.stage_run import essay_stage
 from essay_writer.student_voice import speak
 from essay_writer.tools import DOORS
-from essay_writer.validate import essay_pack_validate
-from essay_writer.word import essay_pack_render_word
+from essay_writer.word.gates import essay_gates
+from essay_writer.word.review import REVIEW_INSTRUCTIONS, REVIEW_PROMPT, essay_review
+from essay_writer.word.revise import essay_revise
+from essay_writer.word.validate import essay_pack_validate
+from essay_writer.word.word import essay_pack_render_word
 
 INSTRUCTIONS = render_tokens(text("chat/briefing.md", "server"))
 INSTRUCTIONS = (
@@ -360,7 +360,7 @@ def main(argv: list[str] | None = None) -> None:
     if args[:1] == ["--stage-launch"]:
         if len(args) != 2:
             raise SystemExit("usage: essay-writer --stage-launch STAGE")
-        from essay_writer.stage_launch import stage_launch
+        from essay_writer.stages.stage_launch import stage_launch
 
         try:
             payload = stage_launch(args[1])

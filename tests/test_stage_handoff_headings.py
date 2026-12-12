@@ -15,16 +15,16 @@ from essay_writer.prompt_content import (
     STANDING_STOPS,
 )
 from essay_writer.prompt_loader import raw
-from essay_writer.review import REVIEW_PROMPT
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import (
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import (
     STAGE_KEYS,
     stage_rules_briefing,
     stage_settings,
     stage_title,
 )
-from essay_writer.writing_basics import STAGE_ORDER
+from essay_writer.stages.writing_basics import STAGE_ORDER
+from essay_writer.word.review import REVIEW_PROMPT
 
 REPO = Path(__file__).resolve().parents[1]
 GENRES = (None, "essay", "report", "diary")

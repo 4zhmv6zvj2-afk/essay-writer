@@ -26,13 +26,13 @@ from helpers import (
 )
 
 from essay_writer.diagnostics.debug_log import debug_log_path, log_word_step, ml_events_path
-from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
 from essay_writer.research.research import essay_research_summary
-from essay_writer.validate import essay_pack_validate, inspect_pack
-from essay_writer.word import word_manifest, write_docx
-from essay_writer.word_log import log_word_docx_written, log_word_manifest
+from essay_writer.stages.late_chain import write_stage10
+from essay_writer.word.validate import essay_pack_validate, inspect_pack
+from essay_writer.word.word import word_manifest, write_docx
+from essay_writer.word.word_log import log_word_docx_written, log_word_manifest
 
 MODULE = ESSAY
 SEQ3 = f"{MODULE}-3"
@@ -452,7 +452,7 @@ def test_ac3_module_seq_null_saved_pack_matches_clear_cover_and_refs(
 
 def test_repeat_stage10_reuses_the_same_pack(tmp_path):
     """A second write of the same pack does not build the Word file again."""
-    from essay_writer.late_chain import _remember_stage10, _reuse_stage10
+    from essay_writer.stages.late_chain import _remember_stage10, _reuse_stage10
 
     source = tmp_path / "MOD1004AA-1.docx"
     final = tmp_path / "MOD1004AA-final.docx"
@@ -482,11 +482,11 @@ def test_repeat_stage10_reuses_the_same_pack(tmp_path):
 
 def test_build_covered_shared_word_product_log_doors():
     """Launch assemblers do not redefine the shared Word product log doors."""
-    from essay_writer.stage_launch import stage_launch
+    from essay_writer.stages.stage_launch import stage_launch
 
     assert "log_word_manifest(" in inspect.getsource(word_manifest)
     assert "log_word_docx_written(" in inspect.getsource(write_docx)
-    from essay_writer.late_chain import (
+    from essay_writer.stages.late_chain import (
         _deliver_stage10,
         _log_stage10_word,
         _remember_stage10_result,
@@ -496,8 +496,8 @@ def test_build_covered_shared_word_product_log_doors():
     assert "note_stage10_sha(" in (
         inspect.getsource(_deliver_stage10) + inspect.getsource(_remember_stage10_result)
     )
-    assert log_word_manifest.__module__ == "essay_writer.word_log"
-    assert log_word_docx_written.__module__ == "essay_writer.word_log"
+    assert log_word_manifest.__module__ == "essay_writer.word.word_log"
+    assert log_word_docx_written.__module__ == "essay_writer.word.word_log"
     assert log_word_step.__module__ == "essay_writer.diagnostics.debug_log"
     launch = inspect.getsource(stage_launch)
     for name in ("log_word_manifest", "log_word_docx_written", "log_word_step"):

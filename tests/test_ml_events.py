@@ -25,7 +25,7 @@ from essay_writer.install.setup import essay_setup
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.tools import DOORS
-from essay_writer.word import essay_pack_render_word
+from essay_writer.word.word import essay_pack_render_word
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -266,10 +266,10 @@ def test_stage10_paths_name_the_file_not_its_bytes(workspace, monkeypatch):
 def test_cursor_and_build_share_one_stream(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     sequence = open_sequence()
-    from essay_writer.stage_launch import start_stage_mid
+    from essay_writer.stages.stage_launch import start_stage_mid
 
     monkeypatch.setattr(
-        "essay_writer.stage_launch.spawn_grok",
+        "essay_writer.stages.stage_launch.spawn_grok",
         lambda command: {
             "started": True,
             "reason": "",
@@ -280,7 +280,7 @@ def test_cursor_and_build_share_one_stream(workspace, monkeypatch):
     )
     started = start_stage_mid(sequence, "6")
     assert started["started"] is True
-    from essay_writer.stage_llm import stage_settings
+    from essay_writer.stages.stage_llm import stage_settings
 
     rules = stage_settings("6")["rules"]
     assert len(rules) > 80
@@ -295,7 +295,7 @@ def test_cursor_and_build_share_one_stream(workspace, monkeypatch):
 
     monkeypatch.setattr("essay_writer.install.setup.persisted_shell", lambda: "grok_build")
     monkeypatch.setattr(
-        "essay_writer.stage_launch.spawn_grok",
+        "essay_writer.stages.stage_launch.spawn_grok",
         lambda command: {
             "started": True,
             "reason": "",
@@ -308,7 +308,9 @@ def test_cursor_and_build_share_one_stream(workspace, monkeypatch):
     assert built["shell"] == "grok"
     rows = _events(workspace, sequence)
     assert any(row.get("shell") == "Build" and row.get("shell_event") == "start" for row in rows)
-    launch_src = (REPO / "src" / "essay_writer" / "stage_launch.py").read_text(encoding="utf-8")
+    launch_src = (REPO / "src" / "essay_writer" / "stages" / "stage_launch.py").read_text(
+        encoding="utf-8"
+    )
     assert "ml-events.jsonl" not in launch_src
     assert "ml_events" not in launch_src
     assert front_office()["handlers"]["essay_debug_wipe"] is HANDLERS["essay_debug_wipe"]
@@ -378,7 +380,7 @@ def test_no_second_wipe_door_or_button():
     assert "no chat card" in door["description"].casefold()
     assert "debug.log" not in door["description"]
     assert "ml-events.jsonl" not in door["description"]
-    word = (REPO / "src" / "essay_writer" / "word.py").read_text(encoding="utf-8")
+    word = (REPO / "src" / "essay_writer" / "word" / "word.py").read_text(encoding="utf-8")
     assert "ml-events.jsonl" not in word
     assert "ml_events" not in word
     assert "ml-events.jsonl" not in inspect.getsource(essay_pack_render_word)

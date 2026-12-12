@@ -6,7 +6,7 @@ taken from placeholders/mcp.config.json. It does not keep a second copy of
 a door, and it does not point at a hosted MCP URL.
 
 Essay Bot is the front office: it says the door reply. Grok Build is the
-file-work host (essay_writer.stage_launch). This module does not replace
+file-work host (essay_writer.stages.stage_launch). This module does not replace
 that host and does not carry a second stage table.
 """
 

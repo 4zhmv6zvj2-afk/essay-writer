@@ -19,7 +19,7 @@ from essay_writer.projects import (
     WHERE_GROKBOT,
     WHERE_LABELS,
 )
-from essay_writer.stage_llm import brief_genre, stage_title
+from essay_writer.stages.stage_llm import brief_genre, stage_title
 from essay_writer.student_voice import say
 
 INHERITED_STAGES = frozenset({"2", "3"})

@@ -14,16 +14,16 @@ from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.shells import front_office, front_office_call
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import (
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import (
     AUTO_START,
     advances_without_confirm,
     stage_settings,
     stage_tool_description,
 )
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer
-from essay_writer.writing_basics import STAGE_ORDER
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
+from essay_writer.stages.writing_basics import STAGE_ORDER
 
 STAGE_CONFIRM_EACH = prompt_text("chat/confirm.md", "stage_confirm_each")
 

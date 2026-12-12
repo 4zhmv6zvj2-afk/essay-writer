@@ -25,13 +25,6 @@ from essay_writer.citations.cite_open import citation_year, open_for_citation, p
 from essay_writer.citations.not_in_sources import read_gathered_text
 from essay_writer.citations.referencing_guide import read_handbook
 from essay_writer.copy import essay_shelf_get, essay_shelf_put
-from essay_writer.essay_draft import (
-    _pdf_path,
-    _review_body,
-    open_critical_markdown,
-    write_annotation_docx,
-)
-from essay_writer.gates import essay_gates
 from essay_writer.install.setup import essay_setup
 from essay_writer.intake import essay_intake, essay_unassigned_collect
 from essay_writer.known_paths import (
@@ -49,14 +42,21 @@ from essay_writer.research.downloads import fetch_url
 from essay_writer.research.free_copies import essay_download_leftovers
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.research.search import consensus_search, essay_dig, unpaywall_lookup
-from essay_writer.revise import essay_revise
 from essay_writer.server import HANDLERS
-from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_run import essay_stage
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.stages.stage_run import essay_stage
 from essay_writer.student_voice import QUOTATION_HOUSE_POLICY, prose_for_surface
 from essay_writer.tools import DOORS
-from essay_writer.validate import essay_pack_validate
-from essay_writer.word import essay_pack_render_word, write_docx
+from essay_writer.word.essay_draft import (
+    _pdf_path,
+    _review_body,
+    open_critical_markdown,
+    write_annotation_docx,
+)
+from essay_writer.word.gates import essay_gates
+from essay_writer.word.revise import essay_revise
+from essay_writer.word.validate import essay_pack_validate
+from essay_writer.word.word import essay_pack_render_word, write_docx
 
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
 QUOTE = "The pack on the house door left a tip in the smoke"
@@ -286,7 +286,7 @@ def test_research_opens_go_through_allow_research_path(workspace, tmp_path):
 
 def test_repo_save_is_refused_on_write_doors(workspace, monkeypatch):
     root = repo_root()
-    assert repo_save_refused(root / "src" / "essay_writer" / "word.py") is True
+    assert repo_save_refused(root / "src" / "essay_writer" / "word" / "word.py") is True
     assert repo_save_refused(root / "tests" / "test_leftovers_and_known_paths.py") is True
     assert repo_save_refused(root / "Essay-writer" / ESSAY / "brief.md") is False
     assert repo_save_refused(root / "uploads" / ESSAY / "a.pdf") is False

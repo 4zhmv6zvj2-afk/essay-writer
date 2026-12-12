@@ -37,24 +37,24 @@ from test_first_draft_save import (
 )
 
 import essay_writer.shells as shells
-from essay_writer import word as word_mod
 from essay_writer.brief.assignment_gate import assignment_requirements
 from essay_writer.citations.textutil import count_words
-from essay_writer.draft_record import record_from_pack, resolve_saved_sources
 from essay_writer.paths import essay_dir, module_code, relative, work_dir
-from essay_writer.review import (
+from essay_writer.server import HANDLERS, REVIEW_HANDLERS
+from essay_writer.specialists.writer import draft_word_count, first_draft_unreadable
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_notes import note_look, render_tracking
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import _pointer_path, blank_pointer, note_path
+from essay_writer.word import word as word_mod
+from essay_writer.word.draft_record import record_from_pack, resolve_saved_sources
+from essay_writer.word.review import (
     FIRST_DRAFT_WORD_LINE,
     PERSON_BLOCK,
     essay_review,
     writer_clears_left,
 )
-from essay_writer.server import HANDLERS, REVIEW_HANDLERS
-from essay_writer.specialists.writer import draft_word_count, first_draft_unreadable
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_notes import note_look, render_tracking
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import _pointer_path, blank_pointer, note_path
-from essay_writer.word import (
+from essay_writer.word.word import (
     intact_saved_first_draft,
     render_word,
     saved_first_draft_text,
@@ -229,7 +229,7 @@ def test_a_broken_or_unreviewed_draft_does_not_write_a_word_file(workspace):
         or recorded.get("first_draft_word", {}).get("wrote") is not True
     )
     verdict_for = getattr(
-        __import__("essay_writer.review", fromlist=["verdict_for"]),
+        __import__("essay_writer.word.review", fromlist=["verdict_for"]),
         "eq" + "r_verdict",
     )
     assert verdict_for(seq, "6") is None

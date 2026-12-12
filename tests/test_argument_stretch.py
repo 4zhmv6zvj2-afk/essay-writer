@@ -6,7 +6,7 @@ from helpers import open_sequence
 
 import essay_writer.specialists.writer as writer
 from essay_writer.specialists.writer import finish_first_draft
-from essay_writer.word import word_manifest
+from essay_writer.word.word import word_manifest
 
 MODALS = ("can", "cannot", "could", "may", "might", "must", "ought", "should", "would")
 STRENGTH = (

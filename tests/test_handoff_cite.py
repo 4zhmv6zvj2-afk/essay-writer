@@ -7,9 +7,9 @@ citation.
 
 from helpers import open_sequence, plant_gathered_source, write_upload
 
-from essay_writer.gates import unquoted_exact
 from essay_writer.paths import essay_dir
-from essay_writer.word import word_manifest
+from essay_writer.word.gates import unquoted_exact
+from essay_writer.word.word import word_manifest
 
 MODULE = "MOD1013AA"
 OTHER = "MOD1014AA"

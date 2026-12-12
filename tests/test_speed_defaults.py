@@ -12,7 +12,7 @@ from essay_writer.research.search import (
     _save_lookup_pdfs,
 )
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.stage_llm import stage_rules_briefing
+from essay_writer.stages.stage_llm import stage_rules_briefing
 from essay_writer.tools import DOORS
 
 

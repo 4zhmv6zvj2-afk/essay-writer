@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from essay_writer.stage_llm import HOUSE_MODEL
+from essay_writer.stages.stage_llm import HOUSE_MODEL
 
 MODEL_LINE = f"Critical note: {HOUSE_MODEL}"
 

@@ -26,10 +26,10 @@ from essay_writer.diagnostics.debug_log import ml_events_path
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research.search import essay_dig
 from essay_writer.shells import front_office_call
-from essay_writer.stage_launch import start_stage_mid
-from essay_writer.stage_run import _collect_stage_misses, essay_stage
-from essay_writer.stage_state import load_pointer
-from essay_writer.word import cover_lines
+from essay_writer.stages.stage_launch import start_stage_mid
+from essay_writer.stages.stage_run import _collect_stage_misses, essay_stage
+from essay_writer.stages.stage_state import load_pointer
+from essay_writer.word.word import cover_lines
 
 REPO = Path(__file__).resolve().parents[1]
 GROK_LAUNCH = {
@@ -68,7 +68,7 @@ def _count(calls):
 def test_live_mid_office_refuses_second_start_for_cursor_and_build(workspace, monkeypatch):
     """AC1. A live job blocks the next start."""
     calls = {"n": 0}
-    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _count(calls))
+    monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _count(calls))
     seq = open_sequence()
     try:
         first = start_stage_mid(seq, "6")
@@ -99,7 +99,7 @@ def test_live_mid_office_refuses_second_start_for_cursor_and_build(workspace, mo
 def test_same_stage_digest_returns_waiting_card_without_another_child(workspace, monkeypatch):
     """AC2. The same waiting digest returns the card and does not start another child."""
     calls = {"n": 0}
-    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _count(calls))
+    monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _count(calls))
     seq = open_sequence()
     try:
         for stage in ("1", "2", "3"):
@@ -166,7 +166,9 @@ def test_ac4_build_covered_cursor_and_build_share_the_guards(workspace):
     assert source.count("live_mid_job(") == 1
     assert source.index("live_mid_job") < source.index("spawn_grok")
     assert source.count("note_mid_office(") == 1
-    launch_src = (REPO / "src" / "essay_writer" / "stage_launch.py").read_text(encoding="utf-8")
+    launch_src = (REPO / "src" / "essay_writer" / "stages" / "stage_launch.py").read_text(
+        encoding="utf-8"
+    )
     assert launch_src.count("live_mid_job(") == 1
     assert launch_src.count("note_mid_office(") == 1
 
@@ -256,7 +258,7 @@ def test_ac6_multi_miss_refuse_lists_every_current_miss(workspace):
 def test_ac7_confirm_with_nothing_waiting_is_a_noop(workspace, monkeypatch):
     """AC7. Confirm with no card on disk does not advance and does not start file work."""
     calls = {"n": 0}
-    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _count(calls))
+    monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _count(calls))
     seq = open_sequence()
     drafts = work_dir(seq) / ".drafts"
     if drafts.is_dir():

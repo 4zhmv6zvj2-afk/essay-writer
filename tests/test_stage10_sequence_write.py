@@ -13,6 +13,7 @@ import inspect
 import json
 import zipfile
 from pathlib import Path
+from typing import Any
 
 from helpers import (
     mac_handoff_sequence_dir,
@@ -28,13 +29,13 @@ from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.specialists.grok_bot import basics_pass_lines
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_run import _commit_pointer as hold_commit
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.stages.stage_run import _commit_pointer as hold_commit
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
-from essay_writer.word import write_docx
+from essay_writer.word.word import write_docx
 
 MODULE = "RPT5001AA"
 NUMBER = "445566"
@@ -242,7 +243,7 @@ def test_clone_then_stage10_confirm_writes_the_child_and_documents(
             wrote_before_commit["ok"] = True
         return hold_commit(essay_id, base, proposed, **kwargs)
 
-    monkeypatch.setattr("essay_writer.stage_run._commit_pointer", _commit_after_word)
+    monkeypatch.setattr("essay_writer.stages.stage_run._commit_pointer", _commit_after_word)
 
     saved = front_office_call(
         "essay_stage",
@@ -368,7 +369,7 @@ def test_build_covered_both_shells_share_the_write_and_the_log(workspace, monkey
     """Grok Bot and Grok Build share the stage door, write_docx, and the log."""
     assert front_office()["handlers"]["essay_stage"] is essay_stage
     assert front_office()["entry"]["command"] == "essay-writer"
-    from essay_writer import late_chain
+    from essay_writer.stages import late_chain
 
     _brief()
     seq = _kick()["version_id"]
@@ -396,3 +397,32 @@ def test_build_covered_both_shells_share_the_write_and_the_log(workspace, monkey
     monkeypatch.setattr("essay_writer.install.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     grok = stage_launch("10")
     assert grok["settings"]["rules"] == stage_settings("10")["rules"]
+
+
+def test_stage10_cross_essay_gate(workspace: Path) -> None:
+    from essay_writer.stages import late_chain
+
+    valid = (
+        workspace / "Essay-writer" / "MOD1004AA" / "versions" / "1" / "output" / "MOD1004AA.docx"
+    )
+    valid.parent.mkdir(parents=True)
+    valid.write_bytes(b"doc")
+
+    body: dict[str, Any] = {}
+    prepared = {
+        "pack": {"essay_id": "OTHER99-1", "sections": []},
+        "report": {"sources": [], "sections": []},
+        "saved_pack_state": "final",
+        "refs_count": 0,
+        "sources_count": 0,
+        "cover": [],
+        "pack_path": "saved_pack",
+    }
+    res_prepared, blocked = late_chain._stage10_gate(
+        "MOD1004AA-1",
+        source=valid,
+        body=body,
+        prepared=prepared,
+    )
+    assert res_prepared is None
+    assert blocked is not None and blocked.get("refused") == "cross-essay"

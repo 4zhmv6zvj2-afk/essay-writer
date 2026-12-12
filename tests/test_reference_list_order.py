@@ -10,7 +10,7 @@ from docx import Document
 
 from essay_writer.citations.harvard import in_text, reference_list
 from essay_writer.citations.reference_line import reference_line, reference_parts
-from essay_writer.word import render_word
+from essay_writer.word.word import render_word
 
 ROOT = Path(__file__).resolve().parents[1]
 _SPEC = importlib.util.spec_from_file_location(

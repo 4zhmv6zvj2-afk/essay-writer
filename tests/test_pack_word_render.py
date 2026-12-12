@@ -13,11 +13,17 @@ from typing import Any
 import pytest
 from docx import Document
 from helpers import (
+    ESSAY,
     TOPIC,
     card_digest_for,
     docx_citation_fields,
     mark_stage7_edited,
+    marker_pack,
+    marker_source,
     open_sequence,
+    plant_gathered_source,
+    plant_review_word_hash,
+    plant_stage6_pass,
     write_upload,
 )
 from helpers import (
@@ -27,15 +33,16 @@ from helpers import (
     source as legacy_source,
 )
 
-from essay_writer import word as word_mod
 from essay_writer.brief.assignment_gate import assignment_requirements
 from essay_writer.citations.harvard import in_text, reference_list
-from essay_writer.draft_record import record_from_pack, resolve_saved_sources
 from essay_writer.paths import essay_dir, module_code, relative, work_dir
-from essay_writer.research.research import essay_research_summary
-from essay_writer.state import load_state
-from essay_writer.validate import essay_pack_validate
-from essay_writer.word import essay_pack_render_word, render_word
+from essay_writer.research.research import essay_research_full, essay_research_summary
+from essay_writer.state import load_state, save_state
+from essay_writer.word import gates, validate
+from essay_writer.word import word as word_mod
+from essay_writer.word.draft_record import record_from_pack, resolve_saved_sources
+from essay_writer.word.validate import essay_pack_validate
+from essay_writer.word.word import essay_pack_render_word, render_word
 
 QUESTION = "How do chokepoints constrain the corridor?"
 MODULE = "MOD1012AA"
@@ -656,3 +663,139 @@ def test_withheld_or_rejected_source_keeps_citation_field_and_omits_reference(
         [("doi:10.1000/delays", "")],
         [("doi:10.1000/strait", "")],
     ]
+
+
+def test_m18_validate_loads_stored_critical_reviews_from_disk(workspace) -> None:
+    write_upload(workspace)
+    seq = open_sequence()
+    plant_gathered_source(seq)
+
+    source_row = {
+        "locator": "uploads/MOD1004AA/paper.md",
+        "author": "Smith, J.",
+        "year": "2020",
+        "title": "Chokepoints and crude",
+        "quote": "The Strait handles a large share of flows.",
+    }
+    essay_research_summary(seq, TOPIC, "preview", [source_row])
+    essay_research_summary(
+        seq,
+        TOPIC,
+        "save",
+        [source_row],
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
+    )
+    reviews_dir = work_dir(seq) / "output" / "reviews"
+    reviews_dir.mkdir(parents=True, exist_ok=True)
+    review_md = (
+        "# Critical review\n\n"
+        "The corridor bottleneck concentrates nearly half of seaborne crude flows across "
+        "a very shallow maritime transit channel during peak winter storms.\n"
+    )
+    (reviews_dir / "S1.md").write_text(review_md, encoding="utf-8")
+
+    # Caller omits critical_reviews and sends a spoofed override, yet retelling the disk review blocks!
+    pack = {
+        "title": "Title",
+        "sections": [
+            {
+                "heading": "Body",
+                "body": (
+                    "The corridor bottleneck concentrates nearly half of seaborne crude flows "
+                    "across a very shallow maritime transit channel during peak winter storms."
+                ),
+            }
+        ],
+        "sources": [source_row],
+        "critical_reviews": [{"paper_id": "SPOOF", "markdown": "unrelated fake review note text"}],
+    }
+    report = validate.inspect_pack(seq, pack)
+    assert any(b["code"] in {"critical-review", "argument"} for b in report["blockers"])
+
+
+def test_m21_m22_render_word_uses_validated_sections_and_sources(workspace, monkeypatch) -> None:
+    write_upload(workspace, name="smith.md")
+    seq = open_sequence()
+
+    captured: dict[str, object] = {}
+
+    def fake_evaluate(essay_id: str, passed_pack: dict) -> dict:
+        captured["pack"] = passed_pack
+        return {
+            "passed": True,
+            "gates": [],
+            "plagiarism": {"passed": True, "reason": ""},
+        }
+
+    monkeypatch.setattr(gates, "evaluate_gates", fake_evaluate)
+    monkeypatch.setattr(word_mod, "assignment_requirements", lambda _eid: {})
+
+    src = marker_source()
+    essay_research_summary(seq, TOPIC, "preview", [src])
+    essay_research_summary(
+        seq,
+        TOPIC,
+        "save",
+        [src],
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
+    )
+    assert essay_research_full  # reference kept intentionally
+
+    raw_pack = marker_pack()
+    raw_pack["essay_id"] = seq
+    raw_pack["sections"] = [
+        {"heading": section["heading"], "paragraphs": [section["body"]]}
+        for section in raw_pack["sections"]
+    ]
+    res = word_mod.essay_pack_render_word(seq, raw_pack, "preview", stage="6")
+    assert "pack" in captured, res
+    assert "body" in captured["pack"]["sections"][0]
+    assert "paragraphs" not in captured["pack"]["sections"][0]
+
+
+def test_m20_stage6_render_rejects_mismatched_draft_or_reviewed_word(workspace) -> None:
+    write_upload(workspace, name="smith.md")
+    folder = essay_dir(ESSAY)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "brief.md").write_text(
+        "Genre: report\nQuestion: How do chokepoints constrain the corridor?\n",
+        encoding="utf-8",
+    )
+    seq = open_sequence()
+    body = marker_pack(conclusion="open")
+    body["sources"] = [marker_source()]
+    essay_research_summary(seq, TOPIC, "preview", body["sources"])
+    essay_research_summary(
+        seq,
+        TOPIC,
+        "save",
+        body["sources"],
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
+    )
+    essay_pack_validate(seq, body, "preview")
+    essay_pack_validate(seq, body, "save")
+
+    # Case 1: word_opened is False and draft_text has unrelated content -> refused on save
+    plant_stage6_pass(seq)
+    state = load_state(seq)
+    state["eqr"]["6"]["draft_text"] = "Unrelated quantum thermodynamics plasma experiment"
+    save_state(seq, state)
+    word_mod.essay_pack_render_word(seq, body, "preview", stage="6")
+    mismatched = word_mod.essay_pack_render_word(seq, body, "save", stage="6")
+    assert mismatched["ok"] is False
+    assert mismatched["refused"] == "eqr"
+
+    # Case 2: word_opened is True with existing output docx -> cannot overwrite via stage 6
+    out_docx = work_dir(seq) / "output" / f"{seq}.docx"
+    out_docx.parent.mkdir(parents=True, exist_ok=True)
+    out_docx.write_bytes(b"reviewed-word-stub")
+    digest = plant_review_word_hash(seq, out_docx)
+    state = load_state(seq)
+    state["eqr"]["6"]["draft_text"] = "This is a report. How do chokepoints constrain the corridor?"
+    state["eqr"]["6"]["word_opened"] = True
+    state["eqr"]["6"]["submit_sha256"] = digest
+    save_state(seq, state)
+    word_mod.essay_pack_render_word(seq, body, "preview", stage="6")
+    overwrite_blocked = word_mod.essay_pack_render_word(seq, body, "save", stage="6")
+    assert overwrite_blocked["ok"] is False
+    assert overwrite_blocked["refused"] == "eqr"

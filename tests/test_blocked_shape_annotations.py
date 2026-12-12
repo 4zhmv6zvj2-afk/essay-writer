@@ -17,18 +17,18 @@ from essay_writer.citations.reference_line import (
     reference_line,
     reference_parts,
 )
-from essay_writer.essay_draft import deliver_bibliography, ship_4a, write_annotation_docx
 from essay_writer.install.first_run_mac import write_stage_deliverables
 from essay_writer.research.research import essay_research_summary
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.stages.writing_basics import basics_lines
 from essay_writer.student_voice import (
     annotation_prose,
     prose_for_surface,
 )
-from essay_writer.writing_basics import basics_lines
+from essay_writer.word.essay_draft import deliver_bibliography, ship_4a, write_annotation_docx
 
 JOURNAL_TEXT = (
     "Smith, J. (2020) Chokepoints and crude. Maritime Policy 12(3) pp. 4-9. doi:10.1000/strait\n"
@@ -216,5 +216,5 @@ def test_ac4_build_covered_shared_annotation_path():
     )
     assert "write_annotation_docx" in inspect.getsource(ship_4a)
     assert "deliver_saved_sources" in inspect.getsource(write_stage_deliverables)
-    assert write_annotation_docx.__module__ == "essay_writer.essay_draft"
-    assert ship_4a.__module__ == "essay_writer.essay_draft"
+    assert write_annotation_docx.__module__ == "essay_writer.word.essay_draft"
+    assert ship_4a.__module__ == "essay_writer.word.essay_draft"

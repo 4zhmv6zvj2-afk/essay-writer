@@ -27,7 +27,7 @@ from essay_writer.install.first_run_mac import (
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.research.research import essay_research_full
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.stage_launch import stage_launch
+from essay_writer.stages.stage_launch import stage_launch
 
 STAGE_CONFIRM_EACH = prompt_text("chat/confirm.md", "stage_confirm_each")
 

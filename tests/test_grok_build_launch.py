@@ -8,16 +8,16 @@ from helpers import open_sequence
 from essay_writer.install.host_env import RESIDUALS
 from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.server import main as server_main
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import STAGE_KEYS, stage_settings
-from essay_writer.stage_run import essay_stage
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import STAGE_KEYS, stage_settings
+from essay_writer.stages.stage_run import essay_stage
 
 
 def test_launch_puts_model_effort_rules_and_no_memory_on_grok_command():
     for stage in STAGE_KEYS:
         item = stage_settings(stage)
         launch = stage_launch(stage)
-        assert launch["source"] == "essay_writer.stage_llm.stage_settings"
+        assert launch["source"] == "essay_writer.stages.stage_llm.stage_settings"
         assert launch["settings"] == item
         command = launch["command"]
         assert command[0] == "grok"
@@ -64,7 +64,7 @@ def test_launch_refuses_fast(monkeypatch):
         item["fast"] = True
         return item
 
-    monkeypatch.setattr("essay_writer.stage_launch.stage_settings", fast_on)
+    monkeypatch.setattr("essay_writer.stages.stage_launch.stage_settings", fast_on)
     with pytest.raises(RuntimeError, match="fast"):
         stage_launch("1")
 

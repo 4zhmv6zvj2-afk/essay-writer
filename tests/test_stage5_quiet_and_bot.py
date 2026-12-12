@@ -17,28 +17,28 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.draft_length import fit_critical_reviews
 from essay_writer.install.first_run import attach_build_mcp, repo_bot_share
 from essay_writer.install.first_run_mac import build_deliverable_handoff
 from essay_writer.install.host_env import RESIDUALS
-from essay_writer.late_chain import STAGE6_OPEN
 from essay_writer.projects import essay_project_delete
 from essay_writer.research.research import essay_research_full, essay_research_summary
-from essay_writer.revise import essay_revise
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_run import essay_stage
-from essay_writer.validate import essay_pack_validate
-from essay_writer.word import essay_pack_render_word
-from essay_writer.word_log import FIRST_DRAFT_READY
-from essay_writer.writing_basics import CHECKLISTS
+from essay_writer.stages.late_chain import STAGE6_OPEN
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.writing_basics import CHECKLISTS
+from essay_writer.word.draft_length import fit_critical_reviews
+from essay_writer.word.revise import essay_revise
+from essay_writer.word.validate import essay_pack_validate
+from essay_writer.word.word import essay_pack_render_word
+from essay_writer.word.word_log import FIRST_DRAFT_READY
 
 REPO = Path(__file__).resolve().parents[1]
 SHARE = REPO / "docs" / "templates" / "essay-bot.share.json"
 
 
 def _save_through(seq: str, stop: str) -> None:
-    from essay_writer.writing_basics import STAGE_ORDER
+    from essay_writer.stages.writing_basics import STAGE_ORDER
 
     for stage in STAGE_ORDER:
         look = f"Saved from the brief. This sentence belongs to stage {stage}."
@@ -128,7 +128,7 @@ def test_word_preview_is_quiet_and_confirm_shows_the_draft(workspace):
     assert "Essay-writer/" not in written["next"]
 
     from essay_writer.paths import work_dir
-    from essay_writer.stage_state import blank_pointer
+    from essay_writer.stages.stage_state import blank_pointer
 
     brief.unlink()
     stage_json = work_dir(seq) / "tracking" / "stage.json"
