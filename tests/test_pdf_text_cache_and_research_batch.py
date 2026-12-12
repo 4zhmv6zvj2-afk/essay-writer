@@ -1,0 +1,620 @@
+"""Regression tests for PDF text caching, author reconciliation, and batched 4b research."""
+
+from __future__ import annotations
+
+import json
+import zipfile
+from pathlib import Path
+
+from helpers import CLARIFY_OPEN, TOPIC, open_sequence, store_confirmed_question, write_upload
+
+from essay_writer.citations import cite_open
+from essay_writer.citations.not_in_sources import (
+    cached_pdf_text_path,
+    gather_source,
+    read_gathered_text,
+)
+from essay_writer.research.research import essay_research_full
+from essay_writer.workspace.files import essay_originals
+from essay_writer.workspace.paths import essay_dir, work_dir
+
+
+def _escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _pdf_pages(pages: list[str]) -> bytes:
+    """Build a minimal multi-page PDF with one content stream per page."""
+    chunks = [b"%PDF-1.4\n", b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"]
+    page_ids: list[int] = []
+    next_id = 3
+    body_objs: list[bytes] = []
+    for page_text in pages:
+        content_id = next_id
+        page_id = next_id + 1
+        next_id += 2
+        page_ids.append(page_id)
+        lines = [line for line in page_text.splitlines() if line]
+        ops = " ".join(f"({_escape(line)}) Tj" for line in lines)
+        stream = f"BT /F1 12 Tf 72 720 Td {ops} ET".encode("latin-1", errors="ignore")
+        content = (
+            b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream"
+        )
+        body_objs.append(f"{content_id} 0 obj\n".encode() + content + b"\nendobj\n")
+        body_objs.append(
+            f"{page_id} 0 obj\n<< /Type /Page /Parent 2 0 R /Contents {content_id} 0 R >>\nendobj\n".encode()
+        )
+    kids = " ".join(f"{pid} 0 R" for pid in page_ids).encode()
+    chunks.append(
+        b"2 0 obj\n<< /Type /Pages /Kids ["
+        + kids
+        + b"] /Count "
+        + str(len(page_ids)).encode()
+        + b" >>\nendobj\n"
+    )
+    chunks.extend(body_objs)
+    chunks.append(b"%%EOF\n")
+    return b"".join(chunks)
+
+
+def _write_pdf(workspace: Path, module: str, name: str, pages: list[str]) -> Path:
+    folder = workspace / "uploads" / module
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / name
+    path.write_bytes(_pdf_pages(pages))
+    return path
+
+
+def _plant_search_results(seq: str, payload: dict) -> None:
+    path = work_dir(seq) / "search-results.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+# ---------------------------------------------------------------- 1. PDF cache
+
+
+def test_pdf_text_cache_writes_outside_uploads_refreshes_and_matches_read(workspace, monkeypatch):
+    module = "CAC1001AA"
+    seq = open_sequence(module)
+    pdf_path = _write_pdf(
+        workspace,
+        module,
+        "corridor.pdf",
+        [
+            "Smith, J. (2020) Chokepoints and crude\nThe Strait handles a large share of flows.\n32",
+            "Regional rerouting raises freight costs.\n33",
+        ],
+    )
+    write_upload(workspace, essay_id=module, name="notes.md", text="Plain markdown note.\n")
+
+    calls = 0
+    real_page_texts = cite_open._page_texts
+
+    def counting_page_texts(data: bytes) -> list[str]:
+        nonlocal calls
+        calls += 1
+        return real_page_texts(data)
+
+    monkeypatch.setattr(cite_open, "_page_texts", counting_page_texts)
+
+    cached = cached_pdf_text_path(seq, pdf_path)
+    assert cached is not None
+    expected_path = work_dir(seq) / "extracted-text" / "corridor.txt"
+    assert cached == expected_path
+    assert cached.is_file()
+    assert calls == 1
+
+    # Cache must NEVER live inside uploads/.
+    upload_names = sorted(p.name for p in (workspace / "uploads" / module).iterdir())
+    assert upload_names == ["corridor.pdf", "notes.md"]
+
+    cached_text = cached.read_text(encoding="utf-8")
+    assert "Page 1" in cached_text
+    assert "Page 2" in cached_text
+    assert "The Strait handles a large share of flows." in cached_text
+    assert "Regional rerouting raises freight costs." in cached_text
+
+    # Unchanged PDF must not be re-parsed and must match read_gathered_text 1:1.
+    assert read_gathered_text(pdf_path, seq) == cached_text
+    assert essay_originals(seq, "read", name="corridor.pdf", kind="upload")["text"] == cached_text
+    assert cached_pdf_text_path(seq, pdf_path) == expected_path
+    assert calls == 1
+
+    # essay_files surfaces a safe relative extracted_text path for PDFs on sequences only.
+    listed = essay_originals(seq, "list")
+    assert listed["ok"] is True
+    uploads_by_name = {item["name"]: item for item in listed["uploads"]}
+    assert set(uploads_by_name) == {"corridor.pdf", "notes.md"}
+    pdf_item = uploads_by_name["corridor.pdf"]
+    assert (
+        pdf_item["extracted_text"]
+        == f"Essay-writer/{module}/versions/1/extracted-text/corridor.txt"
+    )
+    assert not pdf_item["extracted_text"].startswith("/")
+    assert "/Users/" not in pdf_item["extracted_text"]
+    assert "/Volumes/" not in pdf_item["extracted_text"]
+    assert "extracted_text" not in uploads_by_name["notes.md"]
+    assert calls == 1
+
+    # Bare module listing does not write work-dir caches or leak host paths.
+    module_list = essay_originals(module, "list")
+    assert module_list["ok"] is True
+    module_pdf = next(item for item in module_list["uploads"] if item["name"] == "corridor.pdf")
+    assert "extracted_text" not in module_pdf
+
+    # Updating the PDF invalidates and refreshes the cache.
+    pdf_path.write_bytes(
+        _pdf_pages(
+            [
+                "Smith, J. (2020) Chokepoints and crude\nUpdated throughput measurement.\n32",
+            ]
+        )
+    )
+    refreshed = cached_pdf_text_path(seq, pdf_path)
+    assert refreshed == expected_path
+    assert calls == 2
+    refreshed_text = refreshed.read_text(encoding="utf-8")
+    assert "Updated throughput measurement." in refreshed_text
+    assert "Regional rerouting raises freight costs." not in refreshed_text
+    assert read_gathered_text(pdf_path, seq) == refreshed_text
+    assert calls == 2
+
+
+# ---------------------------------------------------------------- 2. Author reconciliation
+
+
+def test_verified_lookup_author_reconciles_initials_and_middle_names(workspace):
+    module = "AUT2001AA"
+    seq = open_sequence(module)
+
+    pdf_mcdonald = _write_pdf(
+        workspace,
+        module,
+        "mcdonald.pdf",
+        ["Robert I. McDonald and Jane Doe (2020) Urban water risks.\ndoi:10.1000/urban-water\n12"],
+    )
+    pdf_smith = _write_pdf(
+        workspace,
+        module,
+        "smith.pdf",
+        ["J. Smith (2021) Port scheduling.\ndoi:10.1000/port-sched\n4"],
+    )
+    pdf_singh = _write_pdf(
+        workspace,
+        module,
+        "singh.pdf",
+        ["A. K. Singh (2022) Freight resilience.\ndoi:10.1000/freight-res\n8"],
+    )
+    pdf_accent = _write_pdf(
+        workspace,
+        module,
+        "muller.pdf",
+        ["J. M\u00fcller (2021) Alpine rail corridors.\ndoi:10.1000/alpine-rail\n5"],
+    )
+    pdf_doi_only = _write_pdf(
+        workspace,
+        module,
+        "manual-upload.pdf",
+        [
+            "Robert I. McDonald and Jane Doe (2020) Urban water risks.\ndoi:10.1000/doi-only-match\n9"
+        ],
+    )
+    del pdf_mcdonald, pdf_smith, pdf_singh, pdf_accent, pdf_doi_only
+
+    _plant_search_results(
+        seq,
+        {
+            "pdf_files": [
+                {
+                    "locator": f"uploads/{module}/mcdonald.pdf",
+                    "author": "Robert Ian McDonald and Jane Doe",
+                    "year": "2020",
+                    "title": "Urban water risks",
+                    "doi": "10.1000/urban-water",
+                },
+                {
+                    "locator": f"uploads/{module}/smith.pdf",
+                    "author": "John Smith",
+                    "year": "2021",
+                    "title": "Port scheduling",
+                    "doi": "10.1000/port-sched",
+                },
+                {
+                    "locator": f"uploads/{module}/singh.pdf",
+                    "author": "Amit Kumar Singh",
+                    "year": "2022",
+                    "title": "Freight resilience",
+                    "doi": "10.1000/freight-res",
+                },
+                {
+                    "locator": f"uploads/{module}/muller.pdf",
+                    "author": "Johann M\u00fcller",
+                    "year": "2021",
+                    "title": "Alpine rail corridors",
+                    "doi": "10.1000/alpine-rail",
+                },
+            ],
+            "abstract_files": [
+                {
+                    "locator": f"uploads/{module}/other-file.md",
+                    "author": "Robert Ian McDonald and Jane Doe",
+                    "year": "2020",
+                    "title": "Urban water risks",
+                    "doi": "10.1000/doi-only-match",
+                }
+            ],
+        },
+    )
+
+    cases = [
+        (
+            "mcdonald.pdf",
+            "Robert I. McDonald and Jane Doe",
+            "10.1000/urban-water",
+            "Robert Ian McDonald and Jane Doe",
+        ),
+        ("smith.pdf", "J. Smith", "10.1000/port-sched", "John Smith"),
+        ("singh.pdf", "A. K. Singh", "10.1000/freight-res", "Amit Kumar Singh"),
+        ("singh.pdf", "A.K. Singh", "10.1000/freight-res", "Amit Kumar Singh"),
+        ("muller.pdf", "J. Mu\u0308ller", "10.1000/alpine-rail", "Johann M\u00fcller"),
+        (
+            "manual-upload.pdf",
+            "Robert I. McDonald and Jane Doe",
+            "10.1000/doi-only-match",
+            "Robert Ian McDonald and Jane Doe",
+        ),
+    ]
+    for filename, claimed_author, doi, expected_author in cases:
+        kept, issues = gather_source(
+            seq,
+            {
+                "id": f"src-{filename}",
+                "origin": "upload",
+                "locator": f"uploads/{module}/{filename}",
+                "author": claimed_author,
+                "doi": doi,
+            },
+            0,
+        )
+        assert issues == [], (filename, claimed_author, issues)
+        assert kept is not None
+        assert kept["author"] == expected_author
+        assert kept["field_sources"]["author"] == "lookup"
+
+
+def test_verified_lookup_author_strictly_refuses_mismatches_and_unmatched_works(workspace):
+    module = "AUT2002AA"
+    seq = open_sequence(module)
+    _write_pdf(
+        workspace,
+        module,
+        "mcdonald.pdf",
+        ["Robert I. McDonald and Jane Doe (2020) Urban water risks.\ndoi:10.1000/urban-water\n12"],
+    )
+    _write_pdf(
+        workspace,
+        module,
+        "smith.pdf",
+        ["J. Smith (2021) Port scheduling.\ndoi:10.1000/port-sched\n4"],
+    )
+    _write_pdf(
+        workspace,
+        module,
+        "unmatched.pdf",
+        ["J. Smith (2021) Unlisted working paper.\n4"],
+    )
+    _plant_search_results(
+        seq,
+        {
+            "pdf_files": [
+                {
+                    "locator": f"uploads/{module}/mcdonald.pdf",
+                    "author": "Robert Ian McDonald and Jane Doe",
+                    "year": "2020",
+                    "title": "Urban water risks",
+                    "doi": "10.1000/urban-water",
+                },
+                {
+                    "locator": f"uploads/{module}/smith.pdf",
+                    "author": "John Smith",
+                    "year": "2021",
+                    "title": "Port scheduling",
+                    "doi": "10.1000/port-sched",
+                },
+            ]
+        },
+    )
+
+    refusals = [
+        # Wrong surname
+        ("smith.pdf", "J. Jones", "10.1000/port-sched"),
+        # Wrong initial
+        ("smith.pdf", "M. Smith", "10.1000/port-sched"),
+        # Different full first name with same initial
+        ("smith.pdf", "James Smith", "10.1000/port-sched"),
+        # Wrong middle initial
+        ("mcdonald.pdf", "Robert X. McDonald and Jane Doe", "10.1000/urban-water"),
+        # Different author count (missing co-author)
+        ("mcdonald.pdf", "Robert I. McDonald", "10.1000/urban-water"),
+        # Different author count (extra co-author)
+        ("smith.pdf", "J. Smith and K. Lee", "10.1000/port-sched"),
+        # Reordered authors
+        ("mcdonald.pdf", "Jane Doe and Robert I. McDonald", "10.1000/urban-water"),
+        # Unmatched work with unprinted expanded name
+        ("unmatched.pdf", "John Smith", None),
+        # Unmatched work trying to hijack another work's DOI not printed in file
+        ("unmatched.pdf", "John Smith", "10.1000/port-sched"),
+    ]
+    for filename, claimed_author, doi in refusals:
+        raw: dict[str, object] = {
+            "id": "src-bad",
+            "origin": "upload",
+            "locator": f"uploads/{module}/{filename}",
+            "author": claimed_author,
+        }
+        if doi is not None:
+            raw["doi"] = doi
+        kept, issues = gather_source(seq, raw, 0)
+        assert kept is None, (filename, claimed_author, doi)
+        assert issues, (filename, claimed_author, doi)
+        assert any(item["code"] == "not-in-sources" for item in issues)
+
+
+# ---------------------------------------------------------------- 3. Batched Stage 4b validation
+
+
+def test_research_full_batches_all_validation_issue_classes_in_one_refusal(workspace):
+    module = "BAT3001AA"
+    brief_folder = essay_dir(module)
+    brief_folder.mkdir(parents=True, exist_ok=True)
+    (brief_folder / "brief.md").write_text(
+        "Genre: essay\nQuestion: How do maritime chokepoints constrain tanker flows?\n",
+        encoding="utf-8",
+    )
+    seq = open_sequence(module)
+
+    _write_pdf(
+        workspace,
+        module,
+        "tied.pdf",
+        ["Smith, J. (2020) Maritime chokepoints.\nChokepoints constrain tanker flows.\n14"],
+    )
+    _write_pdf(
+        workspace,
+        module,
+        "untied.pdf",
+        ["Adey, P. (2021) Enrolment forms.\nThe office counted enrolment forms.\n7"],
+    )
+    _plant_search_results(
+        seq,
+        {
+            "pdf_files": [
+                {
+                    "locator": f"uploads/{module}/tied.pdf",
+                    "author": "John Smith",
+                    "year": "2020",
+                    "title": "Maritime chokepoints",
+                    "doi": "10.1000/chokepoints",
+                }
+            ]
+        },
+    )
+
+    # Case A: gathered-set ask-tie failure + review unverified quote + review unprinted page.
+    rows_clean_meta = [
+        {
+            "id": "src-1",
+            "origin": "upload",
+            "locator": f"uploads/{module}/tied.pdf",
+            "author": "John Smith",
+            "year": "2020",
+            "title": "Maritime chokepoints",
+            "doi": "10.1000/chokepoints",
+        },
+        {
+            "id": "src-2",
+            "origin": "upload",
+            "locator": f"uploads/{module}/untied.pdf",
+            "author": "Adey, P.",
+            "year": "2021",
+            "title": "Enrolment forms",
+        },
+    ]
+    bad_reviews = [
+        {
+            "paper_id": "src-1",
+            "markdown": (
+                'Smith argues this point: "Fabricated quote not in PDF." See p. 99 for details.'
+            ),
+        },
+        {
+            "paper_id": "src-2",
+            "markdown": 'Adey states "The office counted enrolment forms." (p. 7).',
+        },
+    ]
+    refused = essay_research_full(
+        seq,
+        TOPIC,
+        "preview",
+        rows_clean_meta,
+        clarify_context=CLARIFY_OPEN,
+        reviews=bad_reviews,
+    )
+    assert refused["ok"] is False
+    assert refused["wrote"] is False
+    codes = {item["code"] for item in refused["issues"]}
+    reasons = [item["reason"] for item in refused["issues"]]
+    assert "gathered-set" in codes
+    assert "not-in-sources" in codes
+    assert any("assignment ask" in reason for reason in reasons)
+    assert any("not an exact span" in reason for reason in reasons)
+    assert any("page 99 is not printed" in reason for reason in reasons)
+    assert refused["reason"] == refused["issues"][0]["reason"]
+    assert refused["refused"] == refused["issues"][0]["code"]
+
+    # Case B: lookup author mismatch + ask-tie failure + review quote/page failure all together.
+    rows_with_lookup_mismatch = [
+        {
+            **rows_clean_meta[0],
+            "author": "M. Smith",
+        },
+        rows_clean_meta[1],
+    ]
+    refused_all = essay_research_full(
+        seq,
+        TOPIC,
+        "preview",
+        rows_with_lookup_mismatch,
+        clarify_context=CLARIFY_OPEN,
+        reviews=bad_reviews,
+    )
+    assert refused_all["ok"] is False
+    all_reasons = [item["reason"] for item in refused_all["issues"]]
+    assert any("does not match the looked-up value" in reason for reason in all_reasons)
+    assert any("assignment ask" in reason for reason in all_reasons)
+    assert any("not an exact span" in reason for reason in all_reasons)
+    assert any("page 99 is not printed" in reason for reason in all_reasons)
+    assert refused_all["reason"] == refused_all["issues"][0]["reason"]
+
+
+# ---------------------------------------------------------------- 4. Preview-payload reuse on save
+
+
+def test_research_full_save_reuses_preview_payload_and_guards_fingerprint(workspace):
+    module = "SAV4001AA"
+    seq = open_sequence(module)
+    store_confirmed_question(seq, "How do chokepoints constrain flows?")
+    pdf_path = _write_pdf(
+        workspace,
+        module,
+        "smith.pdf",
+        ["Smith, J. (2020) Chokepoints and crude.\nThe Strait handles a large share of flows.\n14"],
+    )
+    rows = [
+        {
+            "id": "src-1",
+            "origin": "upload",
+            "locator": f"uploads/{module}/smith.pdf",
+            "author": "Smith, J.",
+            "year": "2020",
+            "title": "Chokepoints and crude",
+            "quote": "The Strait handles a large share of flows.",
+        }
+    ]
+    claims = [
+        {
+            "source_id": "src-1",
+            "quote": "The Strait handles a large share of flows.",
+            "page": "14",
+        }
+    ]
+    reviews = [
+        {
+            "paper_id": "src-1",
+            "markdown": (
+                'Smith (2020) reports "The Strait handles a large share of flows." (p. 14).'
+            ),
+        }
+    ]
+
+    preview = essay_research_full(
+        seq,
+        TOPIC,
+        "preview",
+        rows,
+        claims=claims,
+        clarify_context=CLARIFY_OPEN,
+        reviews=reviews,
+    )
+    assert preview["ok"] is True, preview
+    fp = preview["previewFingerprint"]
+    assert isinstance(fp, str) and len(fp) == 64
+
+    # Mismatched previewFingerprint must be refused.
+    wrong_fp = essay_research_full(seq, TOPIC, "save", previewFingerprint="0" * 64)
+    assert wrong_fp["ok"] is False
+    assert wrong_fp["refused"] == "preview"
+    assert wrong_fp["stored"] is False
+
+    # Different topic with the valid previewFingerprint must be refused.
+    wrong_topic = essay_research_full(seq, "Different topic", "save", previewFingerprint=fp)
+    assert wrong_topic["ok"] is False
+    assert wrong_topic["refused"] == "preview"
+    assert wrong_topic["stored"] is False
+
+    # Valid previewFingerprint with omitted sources/claims/reviews/clarify_context succeeds.
+    saved = essay_research_full(seq, TOPIC, "save", previewFingerprint=fp)
+    assert saved["ok"] is True, saved
+    assert saved["stored"] is True
+    archive = zipfile.ZipFile(work_dir(seq) / "output" / "critical-reviews.zip")
+    assert archive.namelist() == ["src-1.docx"]
+
+    # Replaying the already-consumed previewFingerprint must be refused.
+    replay = essay_research_full(seq, TOPIC, "save", previewFingerprint=fp)
+    assert replay["ok"] is False
+    assert replay["refused"] == "preview"
+    assert replay["stored"] is False
+
+    # A new preview invalidated by a changed PDF on disk must be refused on save.
+    preview2 = essay_research_full(
+        seq,
+        TOPIC,
+        "preview",
+        rows,
+        claims=claims,
+        clarify_context=CLARIFY_OPEN,
+        reviews=reviews,
+    )
+    assert preview2["ok"] is True, preview2
+    pdf_path.write_bytes(
+        _pdf_pages(
+            [
+                "Smith, J. (2020) Chokepoints and crude.\n"
+                "The Strait handles a large share of flows.\n"
+                "Edited after preview.\n14"
+            ]
+        )
+    )
+    stale = essay_research_full(
+        seq,
+        TOPIC,
+        "save",
+        previewFingerprint=preview2["previewFingerprint"],
+    )
+    assert stale["ok"] is False
+    assert stale["refused"] == "preview"
+    assert stale["stored"] is False
+    assert "changed" in stale["reason"].casefold()
+
+    # Passing full arguments on save remains backward compatible.
+    pdf_path.write_bytes(
+        _pdf_pages(
+            [
+                "Smith, J. (2020) Chokepoints and crude.\n"
+                "The Strait handles a large share of flows.\n14"
+            ]
+        )
+    )
+    preview3 = essay_research_full(
+        seq,
+        TOPIC,
+        "preview",
+        rows,
+        claims=claims,
+        clarify_context=CLARIFY_OPEN,
+        reviews=reviews,
+    )
+    assert preview3["ok"] is True, preview3
+    saved_full_args = essay_research_full(
+        seq,
+        TOPIC,
+        "save",
+        rows,
+        claims=claims,
+        clarify_context=CLARIFY_OPEN,
+        reviews=reviews,
+        previewFingerprint=preview3["previewFingerprint"],
+    )
+    assert saved_full_args["ok"] is True, saved_full_args
+    assert saved_full_args["stored"] is True
