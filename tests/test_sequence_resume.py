@@ -30,8 +30,8 @@ from essay_writer.workspace.projects import (
     essay_project_unarchive,
     essay_projects,
     essay_sequence_new,
-    save_sequence_state,
 )
+from essay_writer.workspace.state import save_state
 
 MODULE = "MOD1011AA"
 
@@ -128,9 +128,8 @@ def test_continue_and_health_follow_last_saved_not_the_highest_folder(workspace)
     ten = sequence_dir(MODULE, 10)
     ten.mkdir(parents=True)
     (ten / "state.json").write_text("{}\n", encoding="utf-8")
-    save_sequence_state(
-        MODULE,
-        2,
+    save_state(
+        f"{MODULE}-2",
         {
             "essay_id": f"{MODULE}-2",
             "sequence": 2,

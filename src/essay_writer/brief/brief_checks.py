@@ -16,7 +16,6 @@ from essay_writer.brief.assignment_gate import (
     study_defaults_allowed,
 )
 from essay_writer.brief.brief_io import module_brief_text
-from essay_writer.brief.cover_spec import genre_from_brief_text
 from essay_writer.brief.programme import MODULE_EXAMPLES
 from essay_writer.citations.textutil import WORD, count_words, norm_space, sentences
 from essay_writer.workspace.paths import module_code
@@ -66,6 +65,8 @@ BRIEF_WORD_RULES: dict[str, dict[str, Any]] = {
 
 
 def brief_file_genre(essay_id: str) -> str | None:
+    from essay_writer.brief.brief_contract import genre_from_brief_text
+
     return genre_from_brief_text(module_brief_text(essay_id))
 
 

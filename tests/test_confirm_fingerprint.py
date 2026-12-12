@@ -20,7 +20,7 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.brief.diary import genre_from_brief_text
+from essay_writer.brief.brief_contract import genre_from_brief_text
 from essay_writer.research.research import SUMMARY, essay_research_summary
 from essay_writer.research.search import TOOL as DIG_TOOL
 from essay_writer.research.search import essay_dig

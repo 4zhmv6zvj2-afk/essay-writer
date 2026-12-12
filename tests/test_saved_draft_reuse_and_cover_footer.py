@@ -26,13 +26,13 @@ from helpers import (
 
 from essay_writer.research.research import essay_research_summary
 from essay_writer.server import build_server
+from essay_writer.word.essay_draft import write_critical_review_docx
 from essay_writer.word.validate import essay_pack_validate, pack_identity
 from essay_writer.word.word import (
     empty_footer_refusal,
     essay_pack_render_word,
     render_word,
     word_manifest,
-    write_critical_review_docx,
     write_docx,
 )
 from essay_writer.workspace.paths import work_dir

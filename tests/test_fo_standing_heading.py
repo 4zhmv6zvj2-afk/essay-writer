@@ -17,12 +17,10 @@ from helpers import picked
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import INSTRUCTIONS, call_local
 from essay_writer.shells import front_office_call
-from essay_writer.specialists.grok_bot import (
+from essay_writer.tool_reply import (
     attach_standing_heading,
+    shape_writer_reply,
     standing_heading_label,
-)
-from essay_writer.specialists.grok_bot import (
-    front_office_call as grok_speak,
 )
 
 STANDING_HEADING = prompt_text("chat/chat.md", "standing_heading")
@@ -125,13 +123,12 @@ def test_ac3_heading_updates_on_open_confirm_and_switch(workspace):
 
 def test_ac4_build_covered_shared_fo_heading_path(workspace):
     """AC4. Grok Bot and Grok Build share one FO heading attach."""
-    assert "attach_standing_heading" in inspect.getsource(front_office_call)
-    assert "attach_standing_heading" in inspect.getsource(grok_speak)
-    assert front_office_call is grok_speak
-    assert "front_office_call" in inspect.getsource(call_local)
-    shells = (REPO / "src" / "essay_writer" / "shells.py").read_text(encoding="utf-8")
-    assert "def mount_handler" in shells
-    assert "return front_office_call(tool, arguments)" in shells
+    assert "attach_standing_heading" in inspect.getsource(shape_writer_reply)
+    assert "invoke_tool" in inspect.getsource(front_office_call)
+    assert "invoke_tool" in inspect.getsource(call_local)
+    server_src = (REPO / "src" / "essay_writer" / "server.py").read_text(encoding="utf-8")
+    assert "def mount_handler" in server_src
+    assert "mount_tool(" in server_src
     launch_src = (REPO / "src" / "essay_writer" / "stages" / "stage_launch.py").read_text(
         encoding="utf-8"
     )

@@ -14,6 +14,7 @@ import base64
 import os
 import re
 import zipfile
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,7 @@ from essay_writer.word.docx_primitives import (
     document_title,
     font,
     hanging_paragraph,
+    paragraph,
     save_docx,
     style_document,
 )
@@ -72,6 +74,69 @@ def chat_docx(path: Path) -> dict[str, Any]:
         "media_type": DOCX_MEDIA,
         "docx_base64": base64.b64encode(data).decode("ascii"),
     }
+
+
+def chat_word_file(path: Path) -> dict[str, object]:
+    """Word file the student submits, encoded for chat handoff."""
+    return chat_docx(path)
+
+
+def chat_word_metadata(chat: Mapping[str, Any]) -> dict[str, Any]:
+    """Lightweight Word delivery metadata without repeating docx_base64."""
+    return {name: value for name, value in chat.items() if name != "docx_base64"}
+
+
+def attach_word_chat(
+    body: dict[str, object], path: Path, *, key: str = "word"
+) -> dict[str, object]:
+    """Record a student Word file for chat delivery on this tool result.
+
+    The base64 payload lives once on ``body["delivery"][key]`` while
+    ``body["chat_docx"]`` retains lightweight metadata so one tool reply
+    never serializes identical .docx bytes twice.
+    """
+    chat = chat_word_file(path)
+    body["chat_docx"] = chat_word_metadata(chat)
+    delivery = body.get("delivery")
+    if not isinstance(delivery, dict):
+        delivery = {}
+    delivery[key] = chat
+    body["delivery"] = delivery
+    return chat
+
+
+def papers_zip_pointer(
+    name: str, path: str, *, entries: list[str] | None = None
+) -> dict[str, object]:
+    """Path-only handoff for papers.zip. No zip_base64 in chat."""
+    row: dict[str, object] = {
+        "name": name,
+        "path": path,
+        "deliver": "path",
+    }
+    if entries is not None:
+        row["entries"] = entries
+    return row
+
+
+def write_critical_review_docx(path: Path, prose: str) -> None:
+    """One critical-review note as Word for the student zip."""
+    from docx import Document
+
+    from essay_writer.word.draft_length import student_review_text
+
+    prose = student_review_text(prose)
+    document = Document()
+    style_document(document)
+    document.core_properties.title = document_title("Critical review", fallback="Critical review")
+    document.core_properties.author = ""
+    document.core_properties.last_modified_by = ""
+    if prose:
+        for line in prose.splitlines():
+            if not line.strip():
+                continue
+            paragraph(document, line.rstrip(), justify=True, clean=False)
+    save_docx(path, document)
 
 
 def chat_zip(path: Path) -> dict[str, Any]:
@@ -516,8 +581,6 @@ def ship_4a(essay_id: str, sources: list[dict[str, Any]], notes: dict[str, str])
         opened=opened,
         pdfs=pdfs,
     )
-    from essay_writer.brief.assignment_handoff import papers_zip_pointer
-
     delivered: dict[str, Any] = {
         "stage": "annotated-bibliography",
         "annotation": chat_docx(annotation),
@@ -608,7 +671,6 @@ def ship_4b(
         student_list_text,
         writer_sources_lines,
     )
-    from essay_writer.word.word import write_critical_review_docx
     from essay_writer.workspace.known_paths import research_file
 
     blocked = draft_block(essay_id)

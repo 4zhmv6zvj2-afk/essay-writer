@@ -21,13 +21,13 @@ from essay_writer.server import (
     build_server,
     call_local,
     intake_with_image,
+    mount_handler,
 )
 from essay_writer.shells import (
     SHELLS,
     front_office,
     front_office_call,
     mcp_entry,
-    mount_handler,
 )
 from essay_writer.tools import DOORS
 from essay_writer.word.review import essay_review
@@ -60,10 +60,7 @@ def test_writer_doors_match_the_handler_map_and_exclude_the_reviewer():
     for tool, handler in HANDLERS.items():
         assert handler.__module__.startswith("essay_writer.")
         mounted = mount_handler(tool)
-        if tool == "essay_intake":
-            assert mounted is intake_with_image
-        else:
-            assert getattr(mounted, "__wrapped__", None) is handler
+        assert getattr(mounted, "__wrapped__", None) is handler
     assert "essay_intake" in intake_with_image.__code__.co_names
     with pytest.raises(KeyError):
         mount_handler("essay_review")

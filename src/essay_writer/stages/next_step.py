@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.student_voice import say
 
 _OPERATOR_CONFIRM = re.compile(
@@ -55,6 +56,88 @@ CLEARED_NEXT = (
 )
 IGNORED_NEXT = "I have not stored that answer. This stage still needs one sentence of your own."
 _ANSWER_TAIL = "This stage still needs one sentence of your own."
+CRITICAL_REVIEWS_ZIP = "critical-reviews.zip"
+# One sentence after the stage 9 save. Citations and the brief's person stay.
+STAGE9_OWN_WORDS = prompt_text("chat/chat.md", "stage9_own_words")
+# The one save that happens by itself. Said when stage 5 opens. No Confirm card.
+STAGE5_SAVE_LINE = prompt_text("chat/chat.md", "stage5_save_line")
+
+
+def card_next(stage: str, title: str) -> str:
+    """One next step: the Confirm card, or Not yet. A typed reply does not save."""
+    del stage
+    return f"Open the Confirm card to save {title}, or choose Not yet to keep working in this chat."
+
+
+def saved_next(stage: str, title: str) -> str:
+    """The student-facing step after a save. Host actions stay in the prompt.
+
+    Stage 5 stores on its draft and has no Confirm card between it and stage 6.
+    The line that opens stage 5 says the first full draft is saved when it is
+    written, then shown. After stage 9, the student next line names the
+    own-words rewrite.
+    """
+    lead = f"Start {title} in this chat."
+    if stage == "10":
+        return f"{STAGE9_OWN_WORDS} {lead}"
+    if stage == "5":
+        return f"{lead} {STAGE5_SAVE_LINE}"
+    return lead
+
+
+def missing_confirm_next(stage: str, title: str) -> str:
+    """A refused Confirm still names the card. The turn does not end with no ask."""
+    del stage
+    return (
+        f"Open the Confirm card for {title} in this chat. "
+        "If you cannot use the card, type yes to save that step."
+    )
+
+
+def revisit_plan_next(title: str) -> str:
+    return f"Open {title} in this chat, then start the first draft."
+
+
+def stage7_lead(questions: list[str], title: str) -> str:
+    """Stage 7 opens with the student line, then the questions and the Confirm card."""
+    from essay_writer.student_turns import STAGE7_LINE
+
+    if not questions:
+        return f"{STAGE7_LINE} {card_next('7', title)}"
+    numbered = " ".join(f"{index}. {question}" for index, question in enumerate(questions, 1))
+    return (
+        f"{STAGE7_LINE} "
+        "Please answer these questions in this chat. "
+        f"{numbered} "
+        f"Then open the Confirm card to save {title}, "
+        "or choose Not yet to keep working."
+    )
+
+
+def critical_reviews_delivery_next(next_line: str) -> str:
+    """Name the critical review zip in chat, then the following stage ask."""
+    lead = f"{CRITICAL_REVIEWS_ZIP} is attached in this chat."
+    if not isinstance(next_line, str) or not next_line.strip():
+        return lead
+    return f"{lead} {next_line.strip()}"
+
+
+def confirm_line(stage: str, genre: str | None, *, revisit: bool = False) -> str:
+    """The same save line for every stage. The stage title comes from the overlay."""
+    from essay_writer.stages.stage_llm import stage_settings, stage_title
+
+    if revisit and stage == "2":
+        return (
+            "Confirm to save this kept decision, then save the plan "
+            f"(**{stage_title('3', genre)}**) before the first draft."
+        )
+    if revisit and stage == "3":
+        return f"Confirm to save the plan, then go to **{stage_title('5', genre)}**."
+    item = stage_settings(stage, genre)
+    following = item["next_stage"]
+    if following:
+        return f"Confirm to save your sentence for this stage and go to **{item['next_stage_title']}**."
+    return "Confirm to save your sentence for this stage. The tool does not submit."
 
 
 def write_stage_next(body: dict[str, Any], sentence: str) -> dict[str, Any]:
@@ -173,7 +256,6 @@ def _title(body: dict[str, Any]) -> str:
 
 def write_draft_stage_next(body: dict[str, Any], *, stage: str, essay_id: str) -> dict[str, Any]:
     """The draft sentence: upload line, stage 7 ask, mid-run wait, or the card."""
-    from essay_writer.specialists.grok_bot import card_next, stage7_lead
     from essay_writer.stages.stage7 import stage7_edited
 
     upload_next = upload_reconcile_next(body.get("download_check"))
@@ -195,8 +277,6 @@ def write_following_stage_next(
 ) -> dict[str, Any]:
     """The sentence after a save. The last stage keeps a copy and does not submit."""
     if following:
-        from essay_writer.specialists.grok_bot import saved_next
-
         return write_stage_next(body, saved_next(following, title))
     return write_stage_next(body, _KEEP_COPY)
 
@@ -205,7 +285,6 @@ def write_revisit_stage_next(
     body: dict[str, Any], *, stage: str, genre: str | None
 ) -> dict[str, Any]:
     """After a saved revisit, open the plan or the first draft."""
-    from essay_writer.specialists.grok_bot import revisit_plan_next, saved_next
     from essay_writer.stages.stage_llm import stage_title
 
     if stage == "2":
@@ -254,8 +333,6 @@ def answer_next(format_outcome: str | None, question_outcome: str | None) -> str
 
 def write_critical_reviews_next(body: dict[str, Any]) -> dict[str, Any]:
     """Name the saved critical-review file, then the following sentence."""
-    from essay_writer.specialists.grok_bot import critical_reviews_delivery_next
-
     current = body.get("next")
     text = current if isinstance(current, str) else ""
     body.pop("delivery_speech", None)
@@ -281,8 +358,6 @@ def write_blocked_card_next(
     """Use the open card's sentence, or name the missing card."""
     if isinstance(opened_next, str) and opened_next.strip():
         return write_stage_next(body, opened_next)
-    from essay_writer.specialists.grok_bot import missing_confirm_next
-
     return write_stage_next(body, missing_confirm_next(stage, title))
 
 
@@ -290,8 +365,6 @@ def write_stage7_skip_next(
     body: dict[str, Any], *, reason: str, questions: list[str], title: str
 ) -> dict[str, Any]:
     """A skipped stage 7 ask is said again. It does not save."""
-    from essay_writer.specialists.grok_bot import stage7_lead
-
     lead = stage7_lead(questions, title)
     return write_stage_next(body, say(f"{reason} {lead}"))
 
@@ -308,8 +381,6 @@ def write_reoffer_next(
     if isinstance(lead, str) and lead.strip():
         return write_stage_next(body, say(lead.strip()))
     if not replayed:
-        from essay_writer.specialists.grok_bot import missing_confirm_next
-
         return write_stage_next(body, say(missing_confirm_next(stage, title)))
     return body
 
@@ -363,8 +434,6 @@ def apply_finished_stage_next(
         if blocked_text:
             write_stage_next(body, say(blocked_text))
     if stage == "9" and body.get("stored"):
-        from essay_writer.specialists.grok_bot import STAGE9_OWN_WORDS
-
         current = body.get("next")
         text = current if isinstance(current, str) else ""
         if STAGE9_OWN_WORDS not in text:

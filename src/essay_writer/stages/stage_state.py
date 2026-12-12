@@ -6,24 +6,38 @@ This file owns the progress record, the save log, and the stage lock.
 from __future__ import annotations
 
 import json
-import sys
 import threading
 from collections.abc import Mapping
 from contextlib import contextmanager
 from typing import Any, Literal, Never, TypedDict
-
-# The stage lock is POSIX-only. Importing the package on Windows must succeed;
-# only taking the lock refuses, and the refusal names the platform.
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - exercised by the no-fcntl subprocess test
-    fcntl = None  # type: ignore[assignment]
 
 from essay_writer.diagnostics.incident import note
 from essay_writer.stages.stage_llm import POINTER_FILE, STAGE_ORDER, tracking_file
 from essay_writer.workspace.durable import replace_text
 from essay_writer.workspace.known_paths import refuse_repo_write
 from essay_writer.workspace.paths import work_dir
+from essay_writer.workspace.state import (
+    DAMAGED_COMMIT as DAMAGED_COMMIT,
+)
+from essay_writer.workspace.state import (
+    STAGE_COMMIT,
+    fcntl,
+)
+from essay_writer.workspace.state import (
+    DamagedStageCommit as DamagedStageCommit,
+)
+from essay_writer.workspace.state import (
+    commit_record_ok as _commit_record_ok,
+)
+from essay_writer.workspace.state import (
+    journal_damaged as _journal_damaged,
+)
+from essay_writer.workspace.state import (
+    raise_if_journal_damaged as _raise_if_journal_damaged,
+)
+from essay_writer.workspace.state import (
+    require_fcntl as _require_fcntl,
+)
 
 TOOL = "essay_stage"
 
@@ -35,7 +49,6 @@ def _atomic(path, text: str) -> None:
 
 
 # One file. The note body and the progress record that names it land together.
-STAGE_COMMIT = "tracking/.stage.commit"
 _STAGE_NOTE_RELS = frozenset(tracking_file(stage) for stage in STAGE_ORDER)
 _LOCKS = threading.local()
 _CRASH_RECOVERED: set[str] = set()
@@ -83,59 +96,6 @@ def _apply_commit(root, record: dict[str, object]) -> None:
     journal = root / STAGE_COMMIT
     if journal.is_file():
         journal.unlink()
-
-
-DAMAGED_COMMIT = "The last confirm record was damaged and was not applied."
-
-
-class DamagedStageCommit(Exception):
-    """A stage save log exists and cannot be applied."""
-
-    def __init__(self) -> None:
-        super().__init__(DAMAGED_COMMIT)
-
-
-def _commit_record_ok(record: object) -> bool:
-    """True when the save log can be applied without wiping the progress record."""
-    if not isinstance(record, dict):
-        return False
-    pointer = record.get("pointer")
-    if not isinstance(pointer, dict) or pointer.get("current") not in STAGE_ORDER:
-        return False
-    saved = pointer.get("saved", [])
-    # An unknown saved entry is kept. A value that is not a list still cannot be applied.
-    if not isinstance(saved, list):
-        return False
-    note_rel = record.get("note")
-    note_text = record.get("note_text")
-    if note_rel is None and note_text is None:
-        return True
-    return isinstance(note_rel, str) and note_rel in _STAGE_NOTE_RELS and isinstance(note_text, str)
-
-
-def _journal_damaged(root) -> bool:
-    """True when the save log is present but is not a commit record.
-
-    A missing file is not damage. Damage is not applied.
-    """
-    journal = root / STAGE_COMMIT
-    if not journal.is_file():
-        return False
-    try:
-        record = json.loads(journal.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return True
-    return not _commit_record_ok(record)
-
-
-def _raise_if_journal_damaged(root) -> None:
-    """Stop when the save log exists and is not a commit record.
-
-    A missing file is not damage. The damaged file stays where it is and is
-    not applied.
-    """
-    if _journal_damaged(root):
-        raise DamagedStageCommit()
 
 
 def _read_commit(root) -> dict[str, object] | None:
@@ -580,18 +540,8 @@ def _held_locks() -> set[str]:
 
 
 def require_fcntl() -> Any:
-    """The POSIX ``fcntl`` module, or a clear unsupported-platform refusal.
-
-    This module imports on every platform. Only a caller that actually takes a
-    lock needs fcntl, and only then is the platform named.
-    """
-    if fcntl is None:
-        raise RuntimeError(
-            "Cross-process file locking needs POSIX fcntl, which this platform "
-            f"({sys.platform}) does not provide. Run the essay writer on macOS or Linux; "
-            "Windows is not supported."
-        )
-    return fcntl
+    """The POSIX ``fcntl`` module, or a clear unsupported-platform refusal."""
+    return _require_fcntl(fcntl)
 
 
 @contextmanager

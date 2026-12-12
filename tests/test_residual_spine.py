@@ -13,7 +13,7 @@ from helpers import (
 )
 
 from essay_writer.brief.assignment_gate import read_assignment
-from essay_writer.brief.diary import genre_from_brief_text
+from essay_writer.brief.brief_contract import genre_from_brief_text
 from essay_writer.diagnostics.build_status import subject_for
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.server import INSTRUCTIONS
@@ -32,7 +32,7 @@ LOOK = f"This is a report. {QUESTION}"
 
 
 def _stage_look(seq: str) -> str:
-    from essay_writer.specialists.grok_bot import basics_pass_lines
+    from essay_writer.brief.basics_opening import basics_pass_lines
 
     return "\n".join(basics_pass_lines(seq)) + "\n" + LOOK
 

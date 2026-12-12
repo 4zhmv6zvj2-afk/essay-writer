@@ -281,7 +281,7 @@ def test_the_bundle_names_the_failure_and_hides_the_essay(workspace, monkeypatch
 
 def test_a_door_exception_is_recorded_and_reraised(workspace, monkeypatch) -> None:
     from essay_writer.server import HANDLERS
-    from essay_writer.specialists.grok_bot import front_office_call
+    from essay_writer.shells import front_office_call
 
     def boom(**_kwargs: object) -> None:
         raise RuntimeError(ESSAY)
@@ -301,7 +301,7 @@ def test_a_door_exception_is_recorded_and_reraised(workspace, monkeypatch) -> No
 
 def test_two_door_calls_each_record_the_same_code(workspace, monkeypatch) -> None:
     from essay_writer.server import HANDLERS
-    from essay_writer.specialists.grok_bot import front_office_call
+    from essay_writer.shells import front_office_call
 
     def blocked(**_kwargs: object) -> dict:
         return refuse("stage", "The saved state cannot be read.")
@@ -388,7 +388,7 @@ def test_an_underscore_refusal_code_is_kept(workspace) -> None:
 
 
 def test_a_hand_built_refusal_is_recorded_on_the_door(workspace) -> None:
-    from essay_writer.specialists.grok_bot import front_office_call
+    from essay_writer.shells import front_office_call
 
     reply = front_office_call("essay_gates", {"essay_id": 17})
     assert reply.get("refused") == "essay-id"

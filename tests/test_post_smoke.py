@@ -28,9 +28,8 @@ from essay_writer.install.setup import (
     persisted_shell,
     setup_prompt,
 )
-from essay_writer.instructions import seat_reading
 from essay_writer.research.research import essay_research_summary
-from essay_writer.server import INSTRUCTIONS, house_instructions
+from essay_writer.server import INSTRUCTIONS, house_instructions, seat_reading
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.tools import DOORS
 from essay_writer.word.review import (

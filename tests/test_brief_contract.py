@@ -12,6 +12,7 @@ from docx import Document
 from helpers import ESSAY, pack, picked
 
 from essay_writer.brief.assignment_gate import read_assignment
+from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.brief.brief_contract import (
     CONTRACT_STAGES,
     FINDINGS_HOW_TO_SCORE_HIGH,
@@ -21,20 +22,21 @@ from essay_writer.brief.brief_contract import (
     REQUIRED_MAPPING_KEYS,
     UNMAPPED_REASON,
     UNNAMED_NOTE,
+    genre_from_brief_text,
     register_mapping,
     stage_contract_refusal,
     unregister_mapping,
 )
-from essay_writer.brief.diary import (
+from essay_writer.brief.cover_spec import (
     blocked_identity_keys,
+    title_page_spec,
+)
+from essay_writer.brief.diary import (
     entry_count,
-    genre_from_brief_text,
     named_entries,
     section_plan_for,
     section_word_plan,
-    title_page_spec,
 )
-from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.stages.late_chain import (
     _deliver_stage10,
     _stage10_gate,

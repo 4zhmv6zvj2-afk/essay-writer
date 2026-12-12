@@ -31,7 +31,11 @@ from essay_writer.brief.assignment_gate import (
     mark_scheme_text,
     numeric_band,
 )
-from essay_writer.brief.diary import cover_residue_line, title_page_cover_lines
+from essay_writer.brief.cover_spec import (
+    cover_residue_line,
+    cover_stored_title,
+    title_page_cover_lines,
+)
 from essay_writer.citations.harvard_ref_check import clear_reference_findings
 from essay_writer.citations.not_in_sources import read_gathered_text
 from essay_writer.citations.textutil import count_words
@@ -659,7 +663,7 @@ def _draft_does_assignment(record: dict[str, Any], opened_text: str) -> str:
 
 def build_findings(essay_id: str, opened: OpenedWordReport, claim: dict[str, Any]) -> str:
     """Overall judgement first, then claim checks against opened PDFs."""
-    from essay_writer.specialists.grok_bot import basics_pass_lines
+    from essay_writer.brief.basics_opening import basics_pass_lines
 
     record = essay_assignment_gate.read_assignment(essay_id)
     scores, format_line, _question_line = basics_pass_lines(essay_id)
@@ -708,7 +712,7 @@ def findings_note_clears(findings: object, essay_id: str | None = None) -> bool:
     """
     expected_opening: str | None = None
     if isinstance(essay_id, str) and essay_id.strip():
-        from essay_writer.specialists.grok_bot import standard_opening
+        from essay_writer.brief.basics_opening import standard_opening
 
         expected_opening = standard_opening(essay_id)
     return findings_shape_clears(findings, expected_opening)
@@ -1259,8 +1263,6 @@ def _missed_word_band(
 
 def _stored_cover_context(essay_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
     """Non-sensitive cover fields from saved_pack or draft.json for Stage 9 cover matching."""
-    from essay_writer.brief.cover_spec import _cover_stored_title
-
     saved_pack = load_state(essay_id).get("saved_pack")
     cover_pack: dict[str, Any] = {}
     stored_title = ""
@@ -1268,12 +1270,12 @@ def _stored_cover_context(essay_id: str) -> tuple[dict[str, Any], dict[str, Any]
         for key in ("module_title", "title_page_fields", "programme"):
             if key in saved_pack:
                 cover_pack[key] = saved_pack[key]
-        real_title = _cover_stored_title(saved_pack.get("title"))
+        real_title = cover_stored_title(saved_pack.get("title"))
         if real_title:
             stored_title = real_title
             cover_pack["title"] = real_title
         else:
-            real_assessment = _cover_stored_title(saved_pack.get("assessment"))
+            real_assessment = cover_stored_title(saved_pack.get("assessment"))
             if real_assessment:
                 stored_title = real_assessment
                 cover_pack["assessment"] = real_assessment
@@ -1285,7 +1287,7 @@ def _stored_cover_context(essay_id: str) -> tuple[dict[str, Any], dict[str, Any]
             except (OSError, UnicodeError, json.JSONDecodeError):
                 draft_obj = None
             if isinstance(draft_obj, dict):
-                real_title = _cover_stored_title(draft_obj.get("title"))
+                real_title = cover_stored_title(draft_obj.get("title"))
                 if real_title:
                     stored_title = real_title
                     cover_pack["title"] = real_title
@@ -1486,7 +1488,7 @@ def eqr_verdict(essay_id: str, stage: str) -> str | None:
     if verdict not in {"PASS", "FAIL"}:
         return None
     if verdict == "PASS":
-        from essay_writer.specialists.grok_bot import standard_opening
+        from essay_writer.brief.basics_opening import standard_opening
 
         expected_opening = (
             standard_opening(essay_id) if isinstance(essay_id, str) and essay_id.strip() else None
@@ -1813,6 +1815,26 @@ def _store_review_record(
     save_state(essay_id, state)
 
 
+def findings_delivery_next(
+    filename: str,
+    *,
+    unmounted: bool,
+    next_line: str | None = None,
+) -> str:
+    """Name the findings Word file in chat after a review save."""
+    if unmounted:
+        lead = (
+            f"The review opened the saved Word file. "
+            f"{filename} is attached in this chat. "
+            "The Mac folder is not on this computer, so the findings stay on this sequence."
+        )
+    else:
+        lead = f"The review opened the saved Word file. {filename} is attached in this chat."
+    if isinstance(next_line, str) and next_line.strip():
+        return f"{lead} {next_line.strip()}"
+    return lead
+
+
 def _finalize_review_save_body(
     essay_id: str,
     opened: OpenedWordReport,
@@ -1821,8 +1843,7 @@ def _finalize_review_save_body(
     ready: dict[str, Any],
     body: dict[str, object],
 ) -> dict[str, object]:
-    from essay_writer.brief.assignment_handoff import chat_word_metadata
-    from essay_writer.specialists.grok_bot import findings_delivery_next
+    from essay_writer.word.essay_draft import chat_word_metadata
 
     body["wrote"] = True
     body["stored"] = True

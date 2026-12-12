@@ -15,11 +15,10 @@ from essay_writer.word.docx_primitives import document_title, font, save_docx, s
 from essay_writer.workspace.durable import replace_text
 from essay_writer.workspace.known_paths import research_file
 from essay_writer.workspace.paths import relative, work_dir
-from essay_writer.workspace.records import read_json
+from essay_writer.workspace.roll_forward import without_keepers
 
 STATE_NAME = "download-run.json"
 DOWNLOAD_LIST_NAME = "download-list.docx"
-ROLL_RECORD = "roll-forward.json"
 
 BUCKET_LABELS = {
     "html-abstract": "HTML abstract page",
@@ -281,55 +280,6 @@ def record_is_opened(
     if _source_has_pdf(record, list(saved_pdfs) + _paper_paths(opened)):
         return True
     return any(token_overlap(record, paper) for paper in opened)
-
-
-def valid_roll_record(data: Mapping[str, object]) -> bool:
-    """A new version record carries a papers list, or inherited locks with nothing to pick."""
-    papers = data.get("papers")
-    if papers is not None and not isinstance(papers, list):
-        return False
-    return not (papers is None and not data.get("inherited_locks"))
-
-
-def _as_source(row: Mapping[str, object]) -> dict[str, object]:
-    item = dict(row)
-    if not isinstance(item.get("url"), str):
-        oa = item.get("oa_url")
-        if isinstance(oa, str) and oa.strip():
-            item["url"] = oa.strip()
-    return item
-
-
-def same_paper(left: Mapping[str, object], right: Mapping[str, object]) -> bool:
-    """True when two paper or download rows match by normalised source tokens."""
-    return token_overlap(_as_source(left), _as_source(right))
-
-
-def keepers(essay_id: str) -> list[dict[str, object]]:
-    """Saved parent papers marked as keep on the sequence's roll-forward record."""
-    record = read_json(work_dir(essay_id) / ROLL_RECORD, validate=valid_roll_record)
-    if record is None:
-        return []
-    return [
-        item
-        for item in record.get("papers") or []
-        if isinstance(item, dict) and item.get("choice") == "keep"
-    ]
-
-
-def without_keepers[T](essay_id: str, rows: Sequence[T] | None) -> list[T]:
-    """Drop leftover rows that name a kept paper. Other rows stay."""
-    if not isinstance(rows, list):
-        return []
-    kept = keepers(essay_id)
-    if not kept:
-        return list(rows)
-    found: list[T] = []
-    for row in rows:
-        if isinstance(row, dict) and any(same_paper(row, paper) for paper in kept):
-            continue
-        found.append(row)
-    return found
 
 
 def partition_download_list[

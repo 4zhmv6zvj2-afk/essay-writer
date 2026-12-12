@@ -21,6 +21,11 @@ from essay_writer.workspace.projects import (
     WHERE_GROKBOT,
     WHERE_LABELS,
 )
+from essay_writer.workspace.roll_forward import (
+    load_roll_record,
+    read_roll_record,
+    write_roll_record,
+)
 
 INHERITED_STAGES = frozenset({"2", "3"})
 _FINAL_LOOK = re.compile(r"(?ms)^##\s+Final look\s*\n+(.*)\Z")
@@ -60,25 +65,6 @@ def extract_final_look(note_text: str) -> str:
     return match.group(1).strip()
 
 
-def _load_roll_record(folder: Path) -> dict[str, Any]:
-    from essay_writer.workspace.new_version import RECORD
-
-    path = folder / RECORD
-    if not path.is_file():
-        return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def _write_roll_record(folder: Path, record: dict[str, Any]) -> None:
-    from essay_writer.workspace.new_version import _write_record
-
-    _write_record(folder, record)
-
-
 def snapshot_inherited_locks(folder: Path, parent_essay_id: str) -> None:
     """Remember parent saves on stages 1–3 before the child progress record is reset."""
     pointer = _read_pointer(folder)
@@ -106,18 +92,16 @@ def snapshot_inherited_locks(folder: Path, parent_essay_id: str) -> None:
         )
     if not locks:
         return
-    record = _load_roll_record(folder)
+    record = read_roll_record(folder) or {}
     record["inherited_locks"] = locks
     record["parent_essay_id"] = parent_essay_id
     record.setdefault("papers", [])
     record["essay_id"] = parent_essay_id
-    _write_roll_record(folder, record)
+    write_roll_record(folder, record)
 
 
 def inherited_locks(essay_id: str) -> list[dict[str, Any]]:
-    from essay_writer.workspace.new_version import load_record
-
-    record = load_record(essay_id)
+    record = load_roll_record(essay_id)
     if not isinstance(record, dict):
         return []
     shown: list[dict[str, Any]] = []
@@ -150,16 +134,15 @@ def inherited_lock_pending(essay_id: str, stage: str) -> dict[str, Any] | None:
 
 
 def _mark_lock_resolved(essay_id: str, stage: str) -> None:
-
     folder = work_dir(essay_id)
-    record = _load_roll_record(folder)
+    record = read_roll_record(folder) or {}
     rows = record.get("inherited_locks")
     if not isinstance(rows, list):
         return
     for row in rows:
         if isinstance(row, dict) and row.get("stage") == stage:
             row["resolved"] = True
-    _write_roll_record(folder, record)
+    write_roll_record(folder, record)
 
 
 def prior_saved_lock_line(row: dict[str, Any]) -> str:

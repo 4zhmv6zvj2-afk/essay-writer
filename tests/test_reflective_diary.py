@@ -8,17 +8,19 @@ from helpers import ESSAY, pack, picked
 
 from essay_writer.brief import diary
 from essay_writer.brief.assignment_gate import read_assignment
-from essay_writer.brief.diary import (
+from essay_writer.brief.basics_opening import basics_pass_lines
+from essay_writer.brief.brief_contract import genre_from_brief_text
+from essay_writer.brief.cover_spec import (
     blocked_identity_keys,
-    diary_signals,
-    genre_from_brief_text,
     layout_for,
     module_id_from_brief,
+)
+from essay_writer.brief.diary import (
+    diary_signals,
     section_word_plan,
 )
 from essay_writer.citations.reference_line import in_text_uses_et_al
 from essay_writer.citations.textutil import word_band_from_brief_text
-from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.specialists.writer import body_is_justified, document_word_band
 from essay_writer.stages.stage_llm import brief_genre, stage_settings, stage_title
 from essay_writer.stages.stage_run import essay_stage

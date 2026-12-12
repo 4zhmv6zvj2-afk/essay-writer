@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 from helpers import open_sequence, picked, plant_gathered_source
 
-from essay_writer.server import HANDLERS
-from essay_writer.shells import front_office, mount_handler
+from essay_writer.server import HANDLERS, mount_handler
+from essay_writer.shells import front_office
 from essay_writer.stages.late_chain import STAGE6_OPEN, finish_stage_reply
 from essay_writer.stages.next_step import (
     mid_run_wait_next,

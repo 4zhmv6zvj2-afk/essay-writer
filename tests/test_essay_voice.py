@@ -18,12 +18,12 @@ from helpers import open_sequence, pack, picked, plant_gathered_source, plant_st
 
 from essay_writer import __version__
 from essay_writer.brief.assignment_gate import read_assignment
-from essay_writer.brief.diary import title_page_spec
+from essay_writer.brief.cover_spec import title_page_spec
 from essay_writer.prompt_loader import text
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office_call
-from essay_writer.specialists.grok_bot import STAGE5_SAVE_LINE, saved_next
 from essay_writer.stages.follow_up import DEPTH_PROMPT
+from essay_writer.stages.next_step import STAGE5_SAVE_LINE, saved_next
 from essay_writer.stages.stage7 import _QUESTIONS, ASK_FIRST, answers_mean_no_change, note_edits
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import (

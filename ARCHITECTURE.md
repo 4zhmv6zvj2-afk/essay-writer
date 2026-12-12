@@ -5,7 +5,8 @@ Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. 
 ## Layout
 
 - `src/essay_writer/` — the package.
-  - `server.py` — MCP entry point and tool registration.
+  - `server.py` — MCP entry point, seat briefing assembly (`seat_reading`), and tool registration via `tool_reply.py`.
+  - `tool_reply.py` — single MCP tool reply envelope, speech/progress shaper, curtain filter, standing heading, first-run review intro, defensive refusal `next` fallback, and mount layer (`writer` mode for all `build_server()` doors including `essay_intake` image layering, and `reviewer` mode for `essay_review` on `build_review_server()`).
   - `tools.py` — tool catalogue and descriptions.
   - `stages/` — stage pipeline orchestration, state, notes, settings, launch, and writing-basics subpackage (`follow_up.py`, `late_chain.py`, `next_step.py`, `stage7.py`, `stage_context.py`, `stage_launch.py`, `stage_llm.py`, `stage_notes.py`, `stage_run.py`, `stage_state.py`, and `writing_basics.py`):
     - `stage_run.py` — stage orchestrator holding `essay_stage` and its branch helpers (confirm path, stage body builder, draft/save replies, landing helpers, and held/refused replies). Card-only and inherited-lock paths are invoked directly; see [Stage flow](#stage-flow).
@@ -13,8 +14,8 @@ Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. 
     - `stage_llm.py` — stage settings, auto-start transitions, and prompt assembly.
     - `stage_context.py` — typed pipeline structures (`StageArgs`, `StageContext`, `ConfirmState`).
     - `stage_notes.py` — tracking-note renderer and look reader (no writes to the progress record or save log).
-    - `next_step.py` — single writer for `next` sentences on `essay_stage` replies (upload notices, stage 7 prompts, mid-run status, and Confirm stripping during file work). Replies that only repeat a sentence already chosen call `write_stage_next` directly. Other reply modules (`research/search`, `workspace/copy`, `install/setup`, `workspace/intake`, `word/review`, `workspace/projects`, `research/research`, `word/word`, `word/validate`, `stages/follow_up`, `research/free_copies`, `stages/late_chain`, `specialists/grok_bot`, `student_progress`, `student_voice`) format their own next sentences.
-  - `brief/` — assignment brief parsing, contracts, cover specs, mark schemes, reflective diary, and photo vision subpackage (`assignment_gate.py`, `assignment_handoff.py`, `brief_checks.py`, `brief_contract.py`, `brief_io.py`, `cover_spec.py`, `diary.py`, `mark_scheme_fit.py`, `outline_primary.py`, `programme.py`, and `vision.py`).
+    - `next_step.py` — single writer for `next` sentences on `essay_stage` replies (upload notices, stage 7 prompts, confirm-card/stage-next speech helpers, mid-run status, and Confirm stripping during file work). Replies that only repeat a sentence already chosen call `write_stage_next` directly. Other reply modules (`research/search`, `workspace/copy`, `install/setup`, `workspace/intake`, `word/review`, `workspace/projects`, `research/research`, `word/word`, `word/validate`, `stages/follow_up`, `research/free_copies`, `stages/late_chain`, `tool_reply`, `student_voice`) format their own next sentences.
+  - `brief/` — assignment brief parsing, contracts, cover specs, mark schemes, Basics-opening rubric summaries (`basics_opening.py`), reflective diary, and photo vision subpackage (`assignment_gate.py`, `basics_opening.py`, `brief_checks.py`, `brief_contract.py`, `brief_io.py`, `cover_spec.py`, `diary.py`, `mark_scheme_fit.py`, `outline_primary.py`, `programme.py`, and `vision.py`).
   - `citations/` — Harvard referencing, citation limits, marker parsing, reference checks, source verification, and PDF citation reading subpackage (`citation_limits.py`, `cite_open.py`, `harvard.py`, `harvard_ref_check.py`, `not_in_sources.py`, `reference_line.py`, `referencing_guide.py`, `shorter_citations.py`, `textutil.py`, and `writer_markers.py`).
   - `diagnostics/` — diagnostics, health, debug logging, incident logging, event telemetry, and pack backup subpackage (`build_status.py`, `debug_log.py`, `health.py`, `incident.py`, `ml_events.py`, `operator_event.py`, and `pack_backup.py`).
   - `install/` — setup, first-run bootstrap, host attach, Mac handoff, and update subpackage (`first_run.py`, `first_run_install.py`, `first_run_host.py`, `first_run_mac.py`, `host_env.py`, `python_bootstrap.py`, `quarantine.py`, `setup.py`, `update.py`, `antigravity_plugin.py`, and `mac_keys_dialog.py`):
@@ -27,8 +28,10 @@ Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. 
   - `word/` — Word document rendering, draft validation, revision, mechanical gates, and review subpackage (`docx_primitives.py`, `draft_from_review.py`, `draft_length.py`, `draft_record.py`, `essay_draft.py`, `gates.py`, `review.py`, `revise.py`, `rewrite_baseline.py`, `validate.py`, `word.py`, `word_log.py`, and `word_references.py`):
     - `review.py` — independent review (`essay_review`), opened-Word checks, top-band marking, and findings notes.
     - `validate.py`, `gates.py`, `citations/not_in_sources.py` — draft validation, citation integrity gates, and `not-in-sources` enforcement.
-    - `word.py`, `word_references.py` — Word `.docx` generation, formatting, title limits (shared with `workspace/projects.py`), atomic `.docx.tmp` replacement, and Harvard reference lines.
-  - `workspace/` — workspace paths, storage, confirm, project, version, state, intake, and handoff subpackage (`confirm.py`, `copy.py`, `durable.py`, `files.py`, `fingerprint.py`, `intake.py`, `known_paths.py`, `new_version.py`, `paths.py`, `projects.py`, `records.py`, `sequence_handoff.py`, `state.py`, and `user_place.py`):
+    - `word.py`, `word_references.py` — Word `.docx` generation, formatting, atomic `.docx.tmp` replacement, and Harvard reference lines.
+  - `workspace/` — workspace paths, storage, confirm, project, version, roll-forward, state, intake, and handoff subpackage (`confirm.py`, `copy.py`, `durable.py`, `files.py`, `fingerprint.py`, `intake.py`, `known_paths.py`, `new_version.py`, `paths.py`, `projects.py`, `records.py`, `roll_forward.py`, `sequence_handoff.py`, `state.py`, and `user_place.py`):
+    - `roll_forward.py` — single owner of `roll-forward.json` persistence and kept-paper matching below `workspace/new_version.py`, `research/download_state.py`, and `chat_rules.py`.
+    - `state.py` — single owner of sequence `state.json` persistence, non-raising `inspect_state`, `state_lock`, and guarded POSIX `require_fcntl()` below `workspace/projects.py`, `workspace/intake.py`, `diagnostics/health.py`, and `stages/stage_state.py`.
     - `sequence_handoff.py` — confirm-gated portable sequence export and verified import (`essay_handoff`) between Grok Bot and Antigravity App.
   - `specialists/` — writer and front-office helpers.
 - `tests/` — behaviour tests and synthetic fixtures.
@@ -42,16 +45,15 @@ Every product module under `src/essay_writer/` is named here.
 They are not product modules. `brief/`, `citations/`, `diagnostics/`, `install/`, `research/`, `specialists/`, `stages/`, `word/`, and `workspace/` are subpackages, already named in Layout.
 
 - `chat_rules.py`
-- `instructions.py`
 - `model_contract.py`
 - `prompt_content.py`
 - `prompt_loader.py`
 - `runtime_data.py`
 - `server.py`
 - `shells.py`
-- `student_progress.py`
 - `student_turns.py`
 - `student_voice.py`
+- `tool_reply.py`
 - `tools.py`
 
 ## Sources
@@ -65,7 +67,7 @@ They are not product modules. `brief/`, `citations/`, `diagnostics/`, `install/`
 - **Bootstrap vs. installed setup:** Root `first_run.py` selects or provisions Python before the package can be imported and hands off to `essay_writer.install.first_run`. Inside `src/essay_writer/install/`, `first_run.py` owns CLI parsing and dispatch and delegates to `first_run_install.py` (install/update + Grok Build installer), `first_run_host.py` (Grok Build config attach), `first_run_mac.py` (Mac handoff), and `antigravity_plugin.py` (Antigravity App plugin attach via `--attach-antigravity`), while `host_env.py` holds the shared host probes and residuals cleanly below them.
 - **Portable handoff:** `workspace/sequence_handoff.py` implements `essay_handoff` for confirm-gated sequence export and manifest-verified import between Grok Bot and Antigravity App.
 - **Stage launch:** `stages/stage_launch.py` launches Grok Build stages using `stages/stage_llm.py` (`stage_settings`) inside a pseudo-terminal child, while Mac deliverable handoff (`build_deliverable_handoff`, `write_stage_deliverables`) lives in `install/first_run_mac.py`.
-- **Leaf seams:** `brief/cover_spec.py` holds brief-derived title-page, genre, and marking-table rules below `brief/diary.py` and `brief/assignment_gate.py`; `word/docx_primitives.py` owns shared Word document formatting and title clamping; `research/download_state.py` owns open-copy download state, keeper filtering, and download-list rendering below `research/downloads.py`, `word/essay_draft.py`, and `workspace/new_version.py`; and `word/word_log.py` holds pack hydration, quiet middle-step formatting, and product logging below `word/word.py`, `stages/late_chain.py`, and `citations/harvard_ref_check.py`.
+- **Leaf seams:** `brief/cover_spec.py` owns universal cover-page specification, title sanitising, cover-field resolution, residue/identity checks, and page layout, while `brief/diary.py` owns strictly reflective-diary signals, entry parsing, and section plans, and `word/essay_draft.py` owns bibliography/critical-review Word generation and chat Word/zip handoff; `word/docx_primitives.py` owns shared Word document formatting, title clamping, and sequence-ID `.docx` token rewriting (`rewrite_docx_token`); `workspace/roll_forward.py` owns `roll-forward.json` persistence and kept-paper matching below `workspace/new_version.py`, `research/download_state.py`, and `chat_rules.py`; `research/download_state.py` owns open-copy download state and download-list rendering below `research/downloads.py`, `word/essay_draft.py`, and `workspace/new_version.py`; and `word/word_log.py` holds pack hydration, quiet middle-step formatting, and product logging below `word/word.py`, `stages/late_chain.py`, and `citations/harvard_ref_check.py`.
 - **Lockfiles:** `uv.lock` is the developer lockfile used by `uv sync`; `requirements-ci.txt` pins CI; `requirements-build.txt` pins build tools; and `requirements-runtime.txt` pins runtime packages for verifiable manual installs.
 - **Reproducible releases:** `SOURCE_DATE_EPOCH` comes from the tagged commit, and the release workflow runs two builds requiring identical SHA-256 digests before signing or uploading.
 

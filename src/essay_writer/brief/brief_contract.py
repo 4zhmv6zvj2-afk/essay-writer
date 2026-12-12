@@ -16,14 +16,22 @@ from typing import Any
 
 from essay_writer.brief import assignment_gate as essay_assignment_gate
 from essay_writer.brief.assignment_gate import mark_scheme_text
-from essay_writer.brief.diary import (
-    entry_count,
+from essay_writer.brief.cover_spec import (
     layout_spec,
     missing_cover_fields,
-    named_entries,
+    module_id_from_brief,
+    scrub_title_page_labels,
     title_page_spec,
 )
+from essay_writer.brief.diary import (
+    diary_ask,
+    diary_signals,
+    entry_count,
+    named_entries,
+)
+from essay_writer.citations.textutil import unmarked_labels
 from essay_writer.workspace.confirm import refuse
+from essay_writer.workspace.paths import module_code
 from essay_writer.workspace.state import load_state, save_state
 
 FINDINGS_HOW_TO_SCORE_HIGH = "how_to_score_high"
@@ -52,9 +60,65 @@ CONTRACT_STAGES = frozenset({"2", "3", "5"})
 
 _GENERIC_ENTRY = re.compile(r"(?i)\bentry\s+\d+\b")
 _GENERIC_HEADING = re.compile(r"(?i)^entry\s+\d+$")
+_BRIEF_GENRE_LINE = re.compile(r"(?im)^\s*genre\s*:\s*([a-z][a-z0-9_-]{0,40})\b")
+_PROGRAMME_LINE = re.compile(r"(?im)^\s*(?:(?:degree|course)\s+)?program(?:me)?\s*:\s*(.+?)\s*$")
 
 Mapper = Callable[..., dict[str, Any]]
 _MAPPERS: dict[str, Mapper] = {}
+
+
+def genre_from_brief_text(text: str) -> str | None:
+    """Genre the brief names. Nothing is guessed from the module code.
+
+    A reflective diary of entries is chosen before a missing essay or report
+    label is treated as no format. An explicit essay or report line still wins
+    when the assignment is that kind of writing.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return None
+    if diary_signals(text):
+        return "diary"
+    match = _BRIEF_GENRE_LINE.search(unmarked_labels(text))
+    if match is None:
+        return None
+    return match.group(1).casefold()
+
+
+def contract_question(writing_type: str | None, text: str) -> str | None:
+    """Writing-type-specific question extractor when the brief uses type headings."""
+    if writing_type == "diary":
+        return diary_ask(text)
+    return None
+
+
+def finalize_contract_title_page(
+    record: dict[str, Any],
+    *,
+    essay_id: str,
+    writing_type: str | None,
+    brief_body: str,
+    brief: str,
+    table_span: str,
+) -> None:
+    """Re-parse cover asks with any marking table, scrub crumbs, and extract module/programme."""
+    title_page = record.get("title_page")
+    if not isinstance(title_page, dict):
+        return
+    if writing_type in {None, "essay", "report", "diary"} and brief_body and table_span:
+        title_page = title_page_spec(f"{brief_body}\n{table_span}")
+    source_text = brief_body or brief
+    cleaned_tp = scrub_title_page_labels(title_page, source_text)
+    record["title_page"] = cleaned_tp
+    tp_fields = set(cleaned_tp.get("fields") or ())
+    tp_labels = {str(lbl).casefold() for lbl in (cleaned_tp.get("labels") or ())}
+    if "module_code" in tp_fields:
+        found_code = module_id_from_brief(source_text) or module_code(essay_id)
+        if found_code:
+            record["module_code"] = found_code
+    if cleaned_tp.get("programme") is True or "programme" in tp_labels:
+        prog_match = _PROGRAMME_LINE.search(source_text)
+        if prog_match and prog_match.group(1).strip():
+            record["programme"] = prog_match.group(1).strip()
 
 
 def writing_type_of(prescribed: str | None) -> str | None:
@@ -85,11 +149,6 @@ def unregister_mapping(writing_type: str) -> None:
     _MAPPERS.pop(key, None)
 
 
-def _title_page(text: str) -> dict[str, Any]:
-
-    return title_page_spec(text)
-
-
 def _parts(text: str, *, use_list: bool) -> dict[str, Any]:
 
     names = named_entries(text) if use_list else []
@@ -116,7 +175,7 @@ def _map_essay(text: str, *, has_scheme: bool) -> dict[str, Any]:
     return {
         **_parts(text, use_list=False),
         "lock": "thesis",
-        "title_page": _title_page(text),
+        "title_page": title_page_spec(text),
         "findings_opening": _opening(FINDINGS_MARK_SCHEME, has_scheme=has_scheme),
     }
 
@@ -174,7 +233,7 @@ def _map_report(text: str, *, has_scheme: bool, scheme: str = "") -> dict[str, A
     return {
         **parts,
         "lock": "purpose_and_scope",
-        "title_page": _title_page(text),
+        "title_page": title_page_spec(text),
         "findings_opening": _opening(FINDINGS_MARK_SCHEME, has_scheme=has_scheme),
     }
 
@@ -184,7 +243,7 @@ def _map_diary(text: str, *, has_scheme: bool) -> dict[str, Any]:
         **_parts(text, use_list=True),
         "named_parts_source": "diary",
         "lock": "entries",
-        "title_page": _title_page(text),
+        "title_page": title_page_spec(text),
         "findings_opening": _opening(FINDINGS_HOW_TO_SCORE_HIGH, has_scheme=has_scheme),
     }
 
@@ -218,7 +277,7 @@ def _unlabeled(text: str, *, has_scheme: bool) -> dict[str, Any]:
         "part_count": None,
         "unnamed_note": None,
         "lock": None,
-        "title_page": _title_page(text),
+        "title_page": title_page_spec(text),
         "findings_opening": _opening(FINDINGS_MARK_SCHEME, has_scheme=has_scheme),
     }
 

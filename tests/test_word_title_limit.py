@@ -14,7 +14,7 @@ Sibling Word writes, mapped before the title change:
 - write_critical_review_docx: a source review.
 - downloads._save_docx: the download list.
 - late_chain._write_comments: the comments file copied with the final.
-- projects._rewrite_docx: a copied Word file whose properties are updated.
+- docx_primitives.rewrite_docx_token: a copied Word file whose properties are updated.
 """
 
 from __future__ import annotations
@@ -53,12 +53,12 @@ from essay_writer.stages.stage_llm import HOUSE_MODEL
 from essay_writer.stages.stage_notes import render_tracking
 from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import blank_pointer, load_pointer, note_path
-from essay_writer.word.essay_draft import write_annotation_docx
+from essay_writer.word.docx_primitives import rewrite_docx_token
+from essay_writer.word.essay_draft import write_annotation_docx, write_critical_review_docx
 from essay_writer.word.review import NORTH_STAR, write_findings_note
-from essay_writer.word.word import write_critical_review_docx, write_docx, write_first_draft_word
+from essay_writer.word.word import write_docx, write_first_draft_word
 from essay_writer.word.word_references import cite_reference_gaps
 from essay_writer.workspace.paths import essay_dir, module_code, work_dir
-from essay_writer.workspace.projects import _rewrite_docx
 from essay_writer.workspace.state import load_state, save_state
 
 REPO = Path(__file__).resolve().parents[1]
@@ -430,7 +430,7 @@ def test_sibling_word_writes_survive_a_long_opening(workspace, tmp_path):
     copied.parent.mkdir(parents=True, exist_ok=True)
     document.save(str(copied))
     _force_core_title(copied, OPENING + " TOKEN")
-    _rewrite_docx(copied, "TOKEN", "WORD")
+    rewrite_docx_token(copied, "TOKEN", "WORD")
     rewritten = _assert_short_title(copied, banned=OPENING)
     assert rewritten
     assert OPENING in _docx_text(copied)

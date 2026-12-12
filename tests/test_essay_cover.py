@@ -30,12 +30,16 @@ from helpers import (
 
 from essay_writer import __version__
 from essay_writer.brief import cover_spec
-from essay_writer.brief.diary import cover_field_rows, cover_lines_from_field_rows, title_page_spec
+from essay_writer.brief.cover_spec import (
+    cover_field_rows,
+    cover_lines_from_field_rows,
+    title_page_spec,
+)
 from essay_writer.brief.programme import PROGRAMME
 from essay_writer.diagnostics.health import essay_health
 from essay_writer.research.research import essay_research_summary
-from essay_writer.specialists.grok_bot import STAGE5_SAVE_LINE, confirm_line, saved_next
 from essay_writer.stages.late_chain import _hydrate_pack_from_docx_cover, _say_written_conclusion
+from essay_writer.stages.next_step import STAGE5_SAVE_LINE, confirm_line, saved_next
 from essay_writer.stages.stage_llm import (
     advances_without_confirm,
     stage_title,
@@ -613,3 +617,43 @@ def test_cover_spec_resists_redos() -> None:
     elapsed_cover = time.monotonic() - start_cover
     assert elapsed_cover < 0.5
     assert isinstance(items, list)
+
+
+def test_resolved_cover_spec_and_public_title_helpers(workspace) -> None:
+    """Unified ResolvedCoverSpec and public title-sanitising helpers agree across cover operations."""
+    assert cover_spec.real_title("Draft") == ""
+    assert cover_spec.real_title("  Corridor report  ") == "Corridor report"
+    assert cover_spec.cover_stored_title("How to score high: 70+.") == ""
+    assert cover_spec.cover_stored_title("Corridor report") == "Corridor report"
+    brief_text = (
+        "Genre: report\n"
+        "Module code: RPT5001AA\n"
+        "Module title: Corridor Practice\n"
+        "Assignment title: Corridor Operations Analysis\n"
+        "Title page: module title, module code, assignment title, registration number, word count, and seminar group.\n"
+        "Do not include your name.\n"
+    )
+    stated = cover_spec.stated_cover_values(brief_text)
+    assert "Corridor Practice" in stated
+    assert "Corridor Operations Analysis" in stated
+    assert "RPT5001AA" in stated
+
+    folder = essay_dir("RPT5001AA")
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "brief.md").write_text(brief_text, encoding="utf-8")
+    seq = open_sequence("RPT5001AA")
+    pack_data = {"essay_id": seq, "title": "Draft", "registration_number": "778899"}
+    report_data = {"title": "Draft", "word_count": {"counted": 1200}}
+    resolved = cover_spec.resolve_cover_spec(seq, pack_data, report_data)
+    assert resolved.module_title == "Corridor Practice"
+    assert resolved.module_code == "RPT5001AA"
+    assert resolved.sequence_label == seq
+    assert resolved.assignment_title == "Corridor Operations Analysis"
+    assert resolved.registration_number == "778899"
+    assert resolved.counted_words == 1200
+    assert resolved.custom_fields == (("Seminar group", ""),)
+    assert cover_spec.missing_cover_fields(seq, pack_data, report_data) == ["seminar group"]
+    house = cover_spec.ensure_house_cover_lines(seq, pack_data, report_data, [])
+    assert seq in house
+    assert "Corridor Operations Analysis" in house
+    assert "Word count: 1200" in house

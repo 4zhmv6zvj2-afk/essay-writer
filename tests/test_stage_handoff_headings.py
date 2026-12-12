@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from essay_writer.prompt_content import (
+    CHECKLIST_WALK,
     GENRE_GOALS,
     PRECEDENCE,
     STAGE_BEFORE_YOU_START,
@@ -15,7 +16,6 @@ from essay_writer.prompt_content import (
     STANDING_STOPS,
 )
 from essay_writer.prompt_loader import raw
-from essay_writer.specialists.grok_bot import CHECKLIST_WALK
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import (
     STAGE_KEYS,

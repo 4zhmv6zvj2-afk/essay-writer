@@ -21,8 +21,8 @@ from essay_writer.workspace.paths import (
 from essay_writer.workspace.projects import (
     essay_project_delete,
     essay_sequence_new,
-    save_sequence_state,
 )
+from essay_writer.workspace.state import save_state
 
 MODULE = "MOD1004AA"
 
@@ -164,9 +164,8 @@ def test_changed_word_rolls_forward_and_unchanged_word_stays_unassigned(workspac
         ["Citation line for a saved PDF."],
     )
     parent_bytes = output.read_bytes()
-    save_sequence_state(
-        MODULE,
-        1,
+    save_state(
+        f"{MODULE}-1",
         {
             "essay_id": f"{MODULE}-1",
             "sequence": 1,

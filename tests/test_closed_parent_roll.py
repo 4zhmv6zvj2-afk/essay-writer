@@ -12,7 +12,8 @@ from essay_writer.stages.stage_run import essay_stage
 from essay_writer.stages.stage_state import load_pointer
 from essay_writer.stages.writing_basics import STAGE_ORDER
 from essay_writer.workspace.paths import sequence_dir
-from essay_writer.workspace.projects import essay_sequence_new, save_sequence_state, sequence_id
+from essay_writer.workspace.projects import essay_sequence_new, sequence_id
+from essay_writer.workspace.state import save_state
 
 MODULE = "MOD2001BB"
 PARENT = f"{MODULE}-2"
@@ -47,9 +48,8 @@ def _closed_pointer(number: int) -> dict:
 
 def _plant_closed_parent() -> None:
     number = 2
-    save_sequence_state(
-        MODULE,
-        number,
+    save_state(
+        sequence_id(MODULE, number),
         {
             "essay_id": sequence_id(MODULE, number),
             "sequence": number,

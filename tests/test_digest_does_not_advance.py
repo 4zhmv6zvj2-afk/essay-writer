@@ -10,9 +10,9 @@ from pathlib import Path
 from helpers import ESSAY, open_sequence, picked, plant_gathered_source
 
 from essay_writer.brief.assignment_gate import north_star_gate
+from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.server import HANDLERS
-from essay_writer.shells import front_office
-from essay_writer.specialists.grok_bot import basics_pass_lines, front_office_call
+from essay_writer.shells import front_office, front_office_call
 from essay_writer.stages import stage_run
 from essay_writer.stages.late_chain import STAGE6_OPEN
 from essay_writer.stages.stage_launch import stage_launch

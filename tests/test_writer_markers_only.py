@@ -20,10 +20,9 @@ from helpers import recorded_marker_draft
 from essay_writer import __version__
 from essay_writer.citations import writer_markers
 from essay_writer.citations.writer_markers import check_writer_pack, check_writer_text
-from essay_writer.instructions import seat_reading
 from essay_writer.research.min_sources import saved_research_works
 from essay_writer.research.saved_sources import all_gathered, receive_sources, saved_source_id
-from essay_writer.server import INSTRUCTIONS
+from essay_writer.server import INSTRUCTIONS, seat_reading
 from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.stages.stage_notes import note_look

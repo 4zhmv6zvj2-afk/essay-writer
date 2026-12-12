@@ -28,6 +28,7 @@ from essay_writer.word.docx_primitives import (
     MAX_DOCX_TABLE_CELLS,
     MAX_DOCX_TEXT_CHARS,
     open_docx_safe,
+    rewrite_docx_token,
     tc_text,
 )
 from essay_writer.workspace.confirm import (
@@ -57,17 +58,20 @@ from essay_writer.workspace.paths import (
 )
 from essay_writer.workspace.projects import (
     SequenceCloneError,
-    _rewrite_docx,
     clone_sequence,
     empty_sequence_state,
     is_archived,
-    load_sequence_state,
     module_sequence_label,
     modules_on_disk,
     parent_tree_pin,
-    save_sequence_state,
     sequence_id,
     sequence_numbers,
+)
+from essay_writer.workspace.state import (
+    guard_damaged_records,
+    load_state,
+    save_state,
+    state_lock,
 )
 
 TOOL = "essay_intake"
@@ -809,6 +813,32 @@ def _mark_feedback(state: dict[str, Any]) -> None:
     state["research_on_request"] = True
 
 
+def _apply_uploaded_word_state(
+    state: dict[str, Any],
+    module: str,
+    child: int,
+    child_id: str,
+    dest: Path,
+    paragraphs: list[str],
+    reason: str,
+) -> None:
+    matched, unresolved = _match_references(_reference_lines(paragraphs), _sources(state))
+    word = state.get("word")
+    if not isinstance(word, dict):
+        word = {}
+    word["upload"] = {
+        "path": f"Essay-writer/{module}/versions/{child}/output/{child_id}.docx",
+        "sha256": file_sha256(dest),
+        "source": reason,
+    }
+    state["word"] = word
+    state["reference_index"] = matched
+    state["unresolved_references"] = unresolved
+    state["branch_reason"] = reason
+    if not _research_trail(state):
+        _mark_feedback(state)
+
+
 def _place_word(
     module: str,
     child: int,
@@ -841,45 +871,35 @@ def _place_word(
                 next="Ask me to preview and save this Word draft again.",
             )
         state = empty_sequence_state(module, child, parent=None, reason=reason)
-    else:
-        try:
-            clone_sequence(module, parent_number, child, reason=reason)
-        except FileExistsError:
-            return refuse(
-                "version",
-                f"{child_id} already exists. Preview again.",
-                next="Ask me to preview filing this Word draft again, then save.",
-            )
-        except SequenceCloneError:
-            return refuse(
-                "version",
-                "I couldn't finish the new sequence, so I didn't keep a partial copy. "
-                "Say if you want me to try again.",
-                next="Ask me to preview and save this Word draft again.",
-            )
-        dest = sequence_dir(module, child) / "output" / f"{child_id}.docx"
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(path, dest)
-        _rewrite_docx(dest, sequence_id(module, parent_number), child_id)
-        _rewrite_docx(dest, f"versions/{parent_number}", f"versions/{child}")
-        state = load_sequence_state(module, child)
+        _apply_uploaded_word_state(state, module, child, child_id, dest, paragraphs, reason)
+        save_state(child_id, state)
+        path.unlink()
+        return state, dest
+    try:
+        clone_sequence(module, parent_number, child, reason=reason)
+    except FileExistsError:
+        return refuse(
+            "version",
+            f"{child_id} already exists. Preview again.",
+            next="Ask me to preview filing this Word draft again, then save.",
+        )
+    except SequenceCloneError:
+        return refuse(
+            "version",
+            "I couldn't finish the new sequence, so I didn't keep a partial copy. "
+            "Say if you want me to try again.",
+            next="Ask me to preview and save this Word draft again.",
+        )
+    dest = sequence_dir(module, child) / "output" / f"{child_id}.docx"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(path, dest)
+    rewrite_docx_token(dest, sequence_id(module, parent_number), child_id)
+    rewrite_docx_token(dest, f"versions/{parent_number}", f"versions/{child}")
+    with state_lock(child_id):
+        state = load_state(child_id)
+        _apply_uploaded_word_state(state, module, child, child_id, dest, paragraphs, reason)
+        save_state(child_id, state)
     path.unlink()
-    matched, unresolved = _match_references(_reference_lines(paragraphs), _sources(state))
-    word = state.get("word")
-    if not isinstance(word, dict):
-        word = {}
-    word["upload"] = {
-        "path": f"Essay-writer/{module}/versions/{child}/output/{child_id}.docx",
-        "sha256": file_sha256(dest),
-        "source": reason,
-    }
-    state["word"] = word
-    state["reference_index"] = matched
-    state["unresolved_references"] = unresolved
-    state["branch_reason"] = reason
-    if not _research_trail(state):
-        _mark_feedback(state)
-    save_sequence_state(module, child, state)
     return state, dest
 
 
@@ -1169,6 +1189,7 @@ def _file_photo(
     return body
 
 
+@guard_damaged_records
 def essay_intake(
     name: str,
     step: str | None = None,
@@ -1379,6 +1400,7 @@ def _file_named(
         parent, child = None, None
     child_id = sequence_id(module, child) if child else None
     parent_id = sequence_id(module, parent) if parent else None
+    parent_has_trail = bool(parent_id and _research_trail(load_state(parent_id)))
     brief_target = classified.get("brief_target") or path.name
     if next_text is None:
         if kind == "brief":
@@ -1392,11 +1414,7 @@ def _file_named(
                 f"I'll file this on {module} so every sequence can use it. "
                 "Say yes and I'll move it. Nothing is written until then."
             )
-        elif (
-            parent_id
-            and parent is not None
-            and _research_trail(load_sequence_state(module, parent))
-        ):
+        elif parent_has_trail:
             next_text = (
                 f"This Word file belongs with {module}. "
                 f"I'll leave {parent_id} as it is and roll forward onto {child_id}. "
@@ -1446,9 +1464,7 @@ def _file_named(
         next_text=next_text,
         create=create,
     )
-    if kind not in {"supporting", "brief"} and not (
-        parent_id and _research_trail(load_sequence_state(module, parent) if parent else {})
-    ):
+    if kind not in {"supporting", "brief"} and not parent_has_trail:
         body["stage"] = "user-feedback"
         body["first_draft"] = "done"
     if confirm_phase == PREVIEW:
