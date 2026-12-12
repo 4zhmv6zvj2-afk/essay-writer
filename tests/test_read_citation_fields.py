@@ -1,4 +1,4 @@
-"""Tests for `essay_writer.word.read_citation_fields`."""
+"""Tests for `essay_writer.word.word.read_citation_fields`."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 
 from docx import Document
 
-from essay_writer.word import read_citation_fields, render_word
+from essay_writer.word.word import read_citation_fields, render_word
 
 ROOT = Path(__file__).resolve().parents[1]
 FIELD_DOC = ROOT / "tests" / "fixtures" / "citation-forms" / "citation-field.docx"

@@ -4,12 +4,12 @@ import re
 from pathlib import Path
 
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.tools import DOORS
-from essay_writer.writing_basics import (
+from essay_writer.stages.writing_basics import (
     CHECKLISTS,
     STAGE_ORDER,
     basics_lines,
 )
+from essay_writer.tools import DOORS
 
 BASICS_MARKER = "Stage checklist"
 

@@ -25,19 +25,19 @@ from essay_writer.confirm import (
     refuse,
     save_draft,
 )
-from essay_writer.draft_from_review import (
-    ARGUMENT,
-    CRITICAL_REVIEW,
-    argument_blockers,
-    first_draft_blockers,
-    stored_critical_reviews,
-)
 from essay_writer.fingerprint import digest
 from essay_writer.known_paths import guard_write_door
 from essay_writer.paths import module_code, sequence_write_error
 from essay_writer.paths import work_dir as _work_dir
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import speak
+from essay_writer.word.draft_from_review import (
+    ARGUMENT,
+    CRITICAL_REVIEW,
+    argument_blockers,
+    first_draft_blockers,
+    stored_critical_reviews,
+)
 
 TOOL = "essay_draft_validate"
 
@@ -281,7 +281,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
                     "reason": f"{source['locator']} id does not match the confirmed research record.",
                 }
             )
-    from essay_writer.draft_record import (
+    from essay_writer.word.draft_record import (
         check_record_citations,
         record_from_pack,
         render_marker_text,
@@ -465,7 +465,7 @@ def _word_gate(
     rules: dict[str, Any],
     essay_id: str = "",
 ) -> dict[str, Any]:
-    from essay_writer.rewrite_baseline import band_edges
+    from essay_writer.word.rewrite_baseline import band_edges
 
     stated = pack.get("stated_word_count")
     stated_value = stated if isinstance(stated, int) else None
@@ -488,7 +488,7 @@ def _word_gate(
                 and counted > high
                 and pack.get("word_count_acknowledged") is not True
             ):
-                from essay_writer.rewrite_baseline import (
+                from essay_writer.word.rewrite_baseline import (
                     rewrite_vs_opened_word,
                     stricter_invented_max,
                 )
@@ -795,7 +795,7 @@ def essay_pack_validate(
     }
     if saved_sources:
         body["saved_sources"] = saved_sources
-    from essay_writer.gates import evaluate_gates, failed_gate_summaries
+    from essay_writer.word.gates import evaluate_gates, failed_gate_summaries
 
     failed = failed_gate_summaries(evaluate_gates(essay_id, draft))
     if failed:

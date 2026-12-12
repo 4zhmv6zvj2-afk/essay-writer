@@ -14,7 +14,7 @@ stays on stage 3. The first draft waits until that save. A broken
 lock is saved on stage 2, then the plan is saved again on stage 3.
 
 Grok Bot and Grok Build both read the path and the rules from
-essay_writer.stage_llm.stage_settings. Only the stage state layer writes it.
+essay_writer.stages.stage_llm.stage_settings. Only the stage state layer writes it.
 The note and the progress record fields that name it are one commit under the
 stage lock. A confirm clears waiting_stage and waiting_digest. It does not
 assign the next stage's card, and a missing card does not roll the save back.
@@ -54,43 +54,15 @@ from essay_writer.confirm import (
     save_draft,
 )
 from essay_writer.diagnostics.pack_backup import snapshot_after_stage_save
-from essay_writer.draft_from_review import stage5_draft_blockers
-from essay_writer.essay_draft import (
-    deliver_critical_reviews,
-    real_4a_bibliography,
-)
 from essay_writer.fingerprint import digest as payload_digest
-from essay_writer.follow_up import answer_encourage, attach_plan_encourage, student_facts
 from essay_writer.install.first_run import ensure_sequence_mac_folder
 from essay_writer.known_paths import guard_write_door
-from essay_writer.late_chain import (
-    MISSING_FINAL_WORD,
-    finish_stage_reply,
-    missing_stored_final_word,
-    quiet_stage5,
-    stage5_chat_line,
-    stage6_fields,
-    write_stage10,
-)
 from essay_writer.model_contract import ContractRefusal, parse_stage_draft, prose_of
 from essay_writer.new_version import (
     attach_stage_roll,
     choose_paper,
     four_b_action,
     pending_choice_reason,
-)
-from essay_writer.next_step import (
-    answer_next,
-    write_blocked_card_next,
-    write_closed_stage_next,
-    write_critical_reviews_next,
-    write_draft_stage_next,
-    write_following_stage_next,
-    write_no_card_between_next,
-    write_reoffer_next,
-    write_revisit_stage_next,
-    write_stage7_skip_next,
-    write_stage_next,
 )
 from essay_writer.paths import relative, sequence_write_error, work_dir
 from essay_writer.research.databases import database_view, remember_databases
@@ -101,7 +73,6 @@ from essay_writer.research.saved_sources import (
     unfinished_stage_reason,
     writer_sources_lines,
 )
-from essay_writer.review import PERSON_BLOCK, eqr_verdict, writer_clears_left
 from essay_writer.specialists.grok_bot import (
     CARD_CONFIRM,
     CHECKLIST_WALK,
@@ -121,7 +92,30 @@ from essay_writer.specialists.grok_bot import (
     typed_save_word,
 )
 from essay_writer.specialists.writer import finish_first_draft, first_draft_unreadable
-from essay_writer.stage7 import (
+from essay_writer.stages.follow_up import answer_encourage, attach_plan_encourage, student_facts
+from essay_writer.stages.late_chain import (
+    MISSING_FINAL_WORD,
+    finish_stage_reply,
+    missing_stored_final_word,
+    quiet_stage5,
+    stage5_chat_line,
+    stage6_fields,
+    write_stage10,
+)
+from essay_writer.stages.next_step import (
+    answer_next,
+    write_blocked_card_next,
+    write_closed_stage_next,
+    write_critical_reviews_next,
+    write_draft_stage_next,
+    write_following_stage_next,
+    write_no_card_between_next,
+    write_reoffer_next,
+    write_revisit_stage_next,
+    write_stage7_skip_next,
+    write_stage_next,
+)
+from essay_writer.stages.stage7 import (
     answers_mean_no_change,
     answers_mean_skip,
     load_stage7,
@@ -129,9 +123,9 @@ from essay_writer.stage7 import (
     note_questions,
     questions_for,
 )
-from essay_writer.stage_context import ConfirmState, StageArgs, StageContext
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import (
+from essay_writer.stages.stage_context import ConfirmState, StageArgs, StageContext
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import (
     RULES_SOURCE,
     STAGE_ORDER,
     advances_without_confirm,
@@ -143,9 +137,9 @@ from essay_writer.stage_llm import (
     stage_title,
     stage_uses_confirm_card,
 )
-from essay_writer.stage_notes import note_look as read_note_look
-from essay_writer.stage_notes import render_tracking
-from essay_writer.stage_state import (
+from essay_writer.stages.stage_notes import note_look as read_note_look
+from essay_writer.stages.stage_notes import render_tracking
+from essay_writer.stages.stage_state import (
     DAMAGED_COMMIT,
     TOOL,
     DamagedStageCommit,
@@ -166,6 +160,12 @@ from essay_writer.stage_state import (
 from essay_writer.state import DamagedState, record_damage_refusal, state_file_refusal
 from essay_writer.student_turns import redirect_for
 from essay_writer.student_voice import say
+from essay_writer.word.draft_from_review import stage5_draft_blockers
+from essay_writer.word.essay_draft import (
+    deliver_critical_reviews,
+    real_4a_bibliography,
+)
+from essay_writer.word.review import PERSON_BLOCK, eqr_verdict, writer_clears_left
 
 
 def _stage_label(stage: str, genre: str | None = None) -> str:
@@ -1151,7 +1151,7 @@ def _apply_stage_body_extensions(
     if stage7_refusal is not None:
         return stage7_refusal
     if stage == "10" and step == SAVE:
-        from essay_writer.review import final_review
+        from essay_writer.word.review import final_review
 
         eqr_blocked, verdict = final_review(essay_id)
         if eqr_blocked:
@@ -1163,7 +1163,7 @@ def _apply_stage_body_extensions(
             )
     real_bib = True
     if stage == "critical-review":
-        from essay_writer.essay_draft import reconcile_before_4b
+        from essay_writer.word.essay_draft import reconcile_before_4b
 
         real_bib, check = real_4a_bibliography(essay_id), reconcile_before_4b(essay_id)
         body["download_check"] = check
@@ -1484,7 +1484,7 @@ def _deliver_annotated_bibliography(
             code="papers",
             reason=pending,
         )
-    from essay_writer.essay_draft import deliver_bibliography
+    from essay_writer.word.essay_draft import deliver_bibliography
 
     delivery = deliver_bibliography(essay_id)
     if delivery is None:
@@ -1890,7 +1890,7 @@ def _attach_mid_run(body: dict[str, Any], essay_id: str, stage: str) -> None:
     """
     if stage not in _MID_RUN_STAGES:
         return
-    from essay_writer.stage_launch import start_stage_mid
+    from essay_writer.stages.stage_launch import start_stage_mid
 
     if stage == "critical-review":
         action = four_b_action(essay_id)

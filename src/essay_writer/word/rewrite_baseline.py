@@ -127,7 +127,7 @@ def _read_opened(
     path = _baseline_path(essay_id)
     if path is None:
         return None
-    from essay_writer.docx_primitives import (
+    from essay_writer.word.docx_primitives import (
         DOCX_OPEN_ERRORS,
         docx_style_names,
         open_docx_safe,

@@ -18,7 +18,7 @@ from essay_writer.brief.mark_scheme_fit import (
     weighted_sections,
 )
 from essay_writer.paths import essay_dir
-from essay_writer.validate import essay_pack_validate
+from essay_writer.word.validate import essay_pack_validate
 
 REPO = Path(__file__).resolve().parents[1]
 FIXTURES = REPO / "tests" / "fixtures"
@@ -129,8 +129,8 @@ def test_ac5_an_unweighted_heading_is_named_and_diary_stays_diary(workspace):
 
 def test_ac6_the_reviewer_prompt_names_weighted_gaps_and_invents_no_band():
     """AC6. The reviewer may name a weighted gap. It invents no band or weight."""
-    from essay_writer.review import REVIEW_PROMPT
-    from essay_writer.stage_llm import stage_settings
+    from essay_writer.stages.stage_llm import stage_settings
+    from essay_writer.word.review import REVIEW_PROMPT
 
     assert "may name a weighted section the draft does not carry" in REVIEW_PROMPT
     assert "does not fail the review by itself" in REVIEW_PROMPT
@@ -213,7 +213,7 @@ def test_ac8_a_specialist_source_class_is_read_and_flagged_softly(workspace):
 def test_ac9_the_fixture_band_is_4000_plus_or_minus_ten_percent():
     """AC9. The fixture's 4000 ±10% band is read as 3600–4400, with no new gate."""
     from essay_writer.citations.textutil import word_band_from_brief_text
-    from essay_writer.rewrite_baseline import band_edges
+    from essay_writer.word.rewrite_baseline import band_edges
 
     rules = word_band_from_brief_text(BRIEF)
     assert rules["limit"] == 4000
@@ -248,7 +248,7 @@ def _with_gathered_source(workspace, seq):
 def test_target_a_word_manifest_keeps_submitted_sections_without_lifting(workspace):
     """AC10 (Target A). word_manifest keeps submitted sections and does not lift missing ones."""
     import essay_writer.specialists.writer as writer
-    from essay_writer.word import word_manifest
+    from essay_writer.word.word import word_manifest
 
     assert not hasattr(writer, "lift_missing_sections")
     seq = _plant(workspace)
@@ -271,8 +271,8 @@ def test_target_a_word_manifest_keeps_submitted_sections_without_lifting(workspa
 
 def test_target_b_word_manifest_keeps_sections_and_strong_stays_clean(workspace):
     """AC11 (Target B). The start notes are named, word_manifest keeps submitted sections, strong stays clean."""
-    from essay_writer.review import REVIEW_PROMPT
-    from essay_writer.word import word_manifest
+    from essay_writer.word.review import REVIEW_PROMPT
+    from essay_writer.word.word import word_manifest
 
     seq = _plant(workspace)
     source = _with_gathered_source(workspace, seq)
@@ -359,7 +359,7 @@ def test_target_c_named_case_generalises_to_a_second_fixture(workspace):
 
 def test_target_a_also_holds_on_the_locked_weak_fixture(workspace):
     """AC13. On the weak fixture word_manifest keeps submitted sections and leaves the section notes."""
-    from essay_writer.word import word_manifest
+    from essay_writer.word.word import word_manifest
 
     seq = _plant(workspace)
     source = _with_gathered_source(workspace, seq)

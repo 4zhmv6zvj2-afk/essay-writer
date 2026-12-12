@@ -26,7 +26,7 @@ from essay_writer.paths import (
 from essay_writer.records import read_json, write_json
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import say
-from essay_writer.validate import inspect_pack, pack_identity
+from essay_writer.word.validate import inspect_pack, pack_identity
 
 PUT = "essay_copy_save"
 GET = "essay_copy_open"

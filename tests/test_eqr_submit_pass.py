@@ -26,10 +26,13 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.late_chain import finish_stage_reply
 from essay_writer.paths import work_dir
 from essay_writer.research.research import essay_research_summary
-from essay_writer.review import (
+from essay_writer.specialists.grok_bot import front_office_stage9
+from essay_writer.stages.late_chain import finish_stage_reply
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.state import load_state, save_state
+from essay_writer.word.review import (
     HIGHEST_BAND,
     PERSON_BLOCK,
     REVIEW_PROMPT,
@@ -41,11 +44,8 @@ from essay_writer.review import (
     submit_pass_unlocked,
     writer_clears_left,
 )
-from essay_writer.specialists.grok_bot import front_office_stage9
-from essay_writer.stage_launch import stage_launch
-from essay_writer.state import load_state, save_state
-from essay_writer.validate import essay_pack_validate
-from essay_writer.word import essay_pack_render_word
+from essay_writer.word.validate import essay_pack_validate
+from essay_writer.word.word import essay_pack_render_word
 
 CONSTITUTION = "This is a report. How do chokepoints constrain the corridor?"
 QUESTION = "Chokepoints constrain the corridor."
@@ -150,7 +150,7 @@ def test_false_and_stale_pass_cannot_unlock_the_submit_file(workspace):
     assert refused9["ok"] is False
     assert refused9["wrote"] is False
     assert refused9["refused"] == "stage"
-    from essay_writer.stage7 import load_stage7, save_stage7
+    from essay_writer.stages.stage7 import load_stage7, save_stage7
 
     stage7 = load_stage7(seq)
     stage7["edited"] = True
@@ -245,7 +245,7 @@ def test_front_office_stage9_does_not_remark(workspace, monkeypatch):
     def _boom(*_args, **_kwargs):
         raise AssertionError("stage 9 marked again")
 
-    monkeypatch.setattr("essay_writer.review.essay_review", _boom)
+    monkeypatch.setattr("essay_writer.word.review.essay_review", _boom)
     stop = front_office_stage9(seq)
     assert stop["stopped"] is True
     assert stop["remarked"] is False

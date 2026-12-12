@@ -50,19 +50,6 @@ from essay_writer.confirm import (
     writer_clears_left,
 )
 from essay_writer.diagnostics.build_status import begin_mid_build, complete_job
-from essay_writer.docx_primitives import (
-    DOCX_OPEN_ERRORS,
-    MAX_DOCX_TEXT_CHARS,
-    WORD_TITLE_LIMIT,
-    add_heading,
-    document_title,
-    open_docx_safe,
-    save_docx,
-    style_document,
-)
-from essay_writer.docx_primitives import (
-    paragraph as add_paragraph,
-)
 from essay_writer.fingerprint import digest, file_sha256
 from essay_writer.install.first_run import copy_deliverable_to_mac
 from essay_writer.known_paths import research_file
@@ -77,7 +64,6 @@ from essay_writer.model_contract import (
 )
 from essay_writer.paths import module_code, sequence_write_error, work_dir
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.rewrite_baseline import rewrite_vs_opened_word, stricter_invented_max
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import say
 from essay_writer.user_place import (
@@ -86,6 +72,20 @@ from essay_writer.user_place import (
     findings_place,
     finished_word_copies,
 )
+from essay_writer.word.docx_primitives import (
+    DOCX_OPEN_ERRORS,
+    MAX_DOCX_TEXT_CHARS,
+    WORD_TITLE_LIMIT,
+    add_heading,
+    document_title,
+    open_docx_safe,
+    save_docx,
+    style_document,
+)
+from essay_writer.word.docx_primitives import (
+    paragraph as add_paragraph,
+)
+from essay_writer.word.rewrite_baseline import rewrite_vs_opened_word, stricter_invented_max
 
 TOOL = "essay_review"
 STAGES = frozenset({"6", "9"})
@@ -438,7 +438,7 @@ def claim_check_opened(essay_id: str, text: str) -> dict[str, Any]:
     """Compare the opened Word text with gathered files already stored. No new look-up."""
     if not text.strip():
         return {"ran": False, "matches": []}
-    from essay_writer.gates import unquoted_exact
+    from essay_writer.word.gates import unquoted_exact
 
     gathered: list[str] = []
     pdfs: list[str] = []
@@ -623,7 +623,7 @@ def student_findings_text(findings: str) -> str:
     line that is only the structural marker are removed. A quoted model name
     stays. The stored note keeps the marker. A house heading is renamed.
     """
-    from essay_writer.draft_length import student_review_text
+    from essay_writer.word.draft_length import student_review_text
 
     cleaned = student_review_text(findings if isinstance(findings, str) else "")
     kept: list[str] = []
@@ -667,7 +667,7 @@ def write_findings_note(
     project folder under the mounted root is written when that root is
     visible. The chat names the project folder.
     """
-    from essay_writer.essay_draft import chat_docx
+    from essay_writer.word.essay_draft import chat_docx
 
     project = module_code(essay_id)
     place = findings_place(essay_id, documents=documents)
@@ -1246,7 +1246,7 @@ def eqr_verdict(essay_id: str, stage: str) -> str | None:
                 if current.get("opened") is not True or current.get("sha256") != stored_sha:
                     return None
                 if "draft_text" in record:
-                    from essay_writer.word import saved_first_draft_text
+                    from essay_writer.word.word import saved_first_draft_text
 
                     tied = parse_draft_tie(
                         saved_first_draft_text(essay_id), record.get("draft_text")
@@ -1254,7 +1254,7 @@ def eqr_verdict(essay_id: str, stage: str) -> str | None:
                     if isinstance(tied, ContractRefusal):
                         return None
             else:
-                from essay_writer.word import saved_first_draft_text
+                from essay_writer.word.word import saved_first_draft_text
 
                 draft_text = record.get("draft_text")
                 if not isinstance(draft_text, str) or not draft_text.strip():
@@ -1313,7 +1313,7 @@ def _open_review_subject(
         )
     saved_look = None
     if stage == "6" and not opened.get("opened"):
-        from essay_writer.word import saved_first_draft_text
+        from essay_writer.word.word import saved_first_draft_text
 
         saved_look = saved_first_draft_text(essay_id)
     claim_text = opened.get("text") or ""
@@ -1350,7 +1350,7 @@ def _check_stage6_question_gate(
     judged_word: str,
     saved_look: str | None,
 ) -> dict[str, object] | None:
-    from essay_writer.word import intact_saved_first_draft
+    from essay_writer.word.word import intact_saved_first_draft
 
     if opened.get("opened"):
         judged = judged_word
@@ -1487,7 +1487,7 @@ def _write_stage6_first_draft_word(
     findings: str,
     body: dict[str, object],
 ) -> tuple[str, dict[str, object], str] | dict[str, object]:
-    from essay_writer.word import intact_saved_first_draft, write_first_draft_word
+    from essay_writer.word.word import intact_saved_first_draft, write_first_draft_word
 
     saved_draft = intact_saved_first_draft(essay_id)
     if not isinstance(saved_draft, str) or not saved_draft.strip():

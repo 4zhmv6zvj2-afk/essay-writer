@@ -16,8 +16,8 @@ from pathlib import Path
 
 from essay_writer.prompt_content import CRAFT_BY_STAGE, SHARED_STAGE_LINES
 from essay_writer.prompt_loader import text
-from essay_writer.stage_llm import STAGE_KEYS, UNTRUSTED_FENCE, stage_settings
-from essay_writer.writing_basics import CHECKLISTS
+from essay_writer.stages.stage_llm import STAGE_KEYS, UNTRUSTED_FENCE, stage_settings
+from essay_writer.stages.writing_basics import CHECKLISTS
 
 SHARED_RULES_MARK = "**Shared rules:**"
 
@@ -160,7 +160,7 @@ def render_workflow() -> str:
             "",
             "Fast is off on every stage. Context is 256000 on every stage, including critical review, the first draft, and the independent review.",
             "",
-            "Grok Build loads this table from `essay_writer.stage_llm.stage_settings` through `essay_writer.stage_launch.stage_launch` (`grok --model` and `--effort`).",
+            "Grok Build loads this table from `essay_writer.stages.stage_llm.stage_settings` through `essay_writer.stages.stage_launch.stage_launch` (`grok --model` and `--effort`).",
         ]
     )
     return shell.replace("<!-- generated:stage_llm -->", "\n".join(lines))

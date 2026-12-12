@@ -288,7 +288,7 @@ def choose_paper(essay_id: str, choice: object) -> dict[str, Any]:
     if id_error:
         return refuse("essay-id", id_error)
     from essay_writer.known_paths import guard_write_door
-    from essay_writer.stage_state import load_pointer
+    from essay_writer.stages.stage_state import load_pointer
     from essay_writer.state import record_damage_refusal
 
     blocked = guard_write_door(work_dir(essay_id))

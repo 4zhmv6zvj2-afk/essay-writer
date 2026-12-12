@@ -6,8 +6,9 @@ from pathlib import Path
 
 from helpers import ESSAY, open_sequence
 
-from essay_writer import essay_draft, known_paths, new_version, user_place
+from essay_writer import known_paths, new_version, user_place
 from essay_writer.brief import assignment_gate
+from essay_writer.word import essay_draft
 
 REPO = Path(__file__).resolve().parents[1]
 

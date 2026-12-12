@@ -147,7 +147,7 @@ def test_ac4_one_attempt_is_kept_per_pack(workspace):
 
 def test_ac5_the_look_up_runs_only_at_the_final_write(workspace):
     """AC5. final_specialist_lookup stays defined, and the Word writer no longer calls it."""
-    source = (REPO / "src" / "essay_writer" / "word.py").read_text(encoding="utf-8")
+    source = (REPO / "src" / "essay_writer" / "word" / "word.py").read_text(encoding="utf-8")
     assert "final_specialist_lookup" not in source
     assert " ".join(("references", "confirm")) not in source.casefold()
     assert specialist_lookup_query(MODULE + "-1", ["Statista"]).startswith("Statista")

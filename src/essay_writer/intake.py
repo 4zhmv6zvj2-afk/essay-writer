@@ -32,7 +32,6 @@ from essay_writer.confirm import (
     refuse,
     save_draft,
 )
-from essay_writer.docx_primitives import open_docx_safe
 from essay_writer.fingerprint import digest, dump, file_sha256
 from essay_writer.known_paths import guard_write_door
 from essay_writer.paths import (
@@ -62,6 +61,7 @@ from essay_writer.projects import (
     sequence_numbers,
 )
 from essay_writer.student_voice import say
+from essay_writer.word.docx_primitives import open_docx_safe
 
 TOOL = "essay_intake"
 GENERIC_LINES = frozenset({"reference list", "references", "bibliography"})
@@ -221,7 +221,7 @@ _MAX_INTAKE_REF_CHARS = 300
 
 
 def _docx_parts(path: Path) -> tuple[list[str], list[str]]:
-    from essay_writer.docx_primitives import docx_style_names, paragraph_style_name
+    from essay_writer.word.docx_primitives import docx_style_names, paragraph_style_name
 
     try:
         document = open_docx_safe(path)
@@ -685,7 +685,7 @@ def _draft_body(
         "next": say(next_text),
     }
     if summary.get("headings_added") or summary.get("headings_removed"):
-        from essay_writer.stage_llm import UNTRUSTED_FENCE
+        from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
 
         body["untrusted"] = True
         body["untrusted_notice"] = UNTRUSTED_FENCE
@@ -1160,7 +1160,7 @@ def _file_named(
     body["reference_index"] = ref_index
     body["unresolved_references"] = unresolved_refs
     if ref_index or unresolved_refs:
-        from essay_writer.stage_llm import UNTRUSTED_FENCE
+        from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
 
         body["untrusted"] = True
         body["untrusted_notice"] = UNTRUSTED_FENCE

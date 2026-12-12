@@ -45,21 +45,21 @@ from test_word_references_4a import (
 
 from essay_writer import __version__
 from essay_writer.brief.brief_contract import remember_registration
-from essay_writer.essay_draft import write_annotation_docx
-from essay_writer.late_chain import _write_comments, write_stage10
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.projects import _rewrite_docx
 from essay_writer.research.download_state import save_download_docx
 from essay_writer.research.saved_sources import list_written, load_citation_list, short_in_text
-from essay_writer.review import NORTH_STAR, write_findings_note
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import HOUSE_MODEL
-from essay_writer.stage_notes import render_tracking
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import blank_pointer, load_pointer, note_path
+from essay_writer.stages.late_chain import _write_comments, write_stage10
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import HOUSE_MODEL
+from essay_writer.stages.stage_notes import render_tracking
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import blank_pointer, load_pointer, note_path
 from essay_writer.state import load_state, save_state
-from essay_writer.word import write_critical_review_docx, write_docx, write_first_draft_word
-from essay_writer.word_references import cite_reference_gaps
+from essay_writer.word.essay_draft import write_annotation_docx
+from essay_writer.word.review import NORTH_STAR, write_findings_note
+from essay_writer.word.word import write_critical_review_docx, write_docx, write_first_draft_word
+from essay_writer.word.word_references import cite_reference_gaps
 
 REPO = Path(__file__).resolve().parents[1]
 MODULE = "MOD4401ZZ"
@@ -135,7 +135,7 @@ def _brief() -> None:
 
 
 def _listed(seq: str) -> str:
-    from essay_writer.essay_draft import ship_4b
+    from essay_writer.word.essay_draft import ship_4b
 
     rows = _rows()
     note = "The opened file states the limit, and the year is the one stored on the list."
@@ -226,7 +226,7 @@ def test_stage10_close_writes_the_final_when_the_opening_is_long(workspace, monk
     assert len(OPENING) == 620
     assert len(OPENING) > LIMIT
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
-    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.word.review.final_review", lambda _seq: (None, "PASS"))
     seq = open_sequence(MODULE)
     assert seq == STORED_TITLE
     body = _listed(seq)
@@ -462,7 +462,7 @@ def test_an_off_list_cite_and_a_missing_line_are_still_refused(workspace):
 
     other = open_sequence(MODULE)
     rows = _rows()
-    from essay_writer.essay_draft import ship_4b
+    from essay_writer.word.essay_draft import ship_4b
 
     note = "The opened file states the limit, and the year is the one stored on the list."
     ship_4b(other, rows, {row["id"]: note for row in rows})
@@ -539,8 +539,8 @@ def test_the_word_write_sets_a_short_title_after_the_citation_check(
 
 def test_public_wording_covers_cursor_and_grok_build(workspace):
     """AC-public-1: Public wording only in the repo, commits, and pull request. Grok Bot and Grok Build share the same title rule, or a residual is named. Opaque deny-list test ids."""
-    from essay_writer.docx_primitives import document_title
-    from essay_writer.word import _word_document_title, render_word
+    from essay_writer.word.docx_primitives import document_title
+    from essay_writer.word.word import _word_document_title, render_word
 
     for stage in ("6", "9", "10"):
         build = stage_launch(stage)

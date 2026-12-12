@@ -1,6 +1,6 @@
 """Writer specialist.
 
-Draft and Word enter here. The bytes are still written by essay_writer.word.
+Draft and Word enter here. The bytes are still written by essay_writer.word.word.
 accept_draft is the only draft-accept check. When a mark scheme is present,
 the draft aims at the highest band. That rule is HIGHEST_BAND, applied by
 assignment_gate. A word band stated on the mark scheme wins over the brief,
@@ -76,7 +76,7 @@ def _draft_exclude_citations(essay_id: str) -> bool:
 def exact_draft_word_count(essay_id: str, text: str) -> int:
     """Exact word count for a draft, counting markers as their rendered citations."""
     from essay_writer.citations.writer_markers import has_markers
-    from essay_writer.draft_record import (
+    from essay_writer.word.draft_record import (
         count_record_words,
         record_from_pack,
         resolve_saved_sources,
@@ -93,7 +93,7 @@ def exact_draft_word_count(essay_id: str, text: str) -> int:
 
 def draft_word_count(essay_id: str, text: str) -> int | None:
     """Word count of a first draft when the brief states a word band."""
-    from essay_writer.rewrite_baseline import band_edges
+    from essay_writer.word.rewrite_baseline import band_edges
 
     band = document_word_band(essay_id)
     low, high = band_edges(band)
@@ -107,7 +107,7 @@ def first_draft_below_minimum(essay_id: str, text: str) -> dict[str, Any] | None
 
     Both ends of the band count as inside. A draft with no stated band is left alone.
     """
-    from essay_writer.rewrite_baseline import band_edges
+    from essay_writer.word.rewrite_baseline import band_edges
 
     band = document_word_band(essay_id)
     low, high = band_edges(band)
@@ -273,7 +273,7 @@ def finish_first_draft(essay_id: str, text: Any) -> dict[str, Any]:
     """
     from essay_writer.citations.citation_limits import carry_subject_gap
     from essay_writer.model_contract import StripReport, prose_of
-    from essay_writer.rewrite_baseline import band_edges
+    from essay_writer.word.rewrite_baseline import band_edges
 
     gap = isinstance(text, StripReport) and text.subject_gap
     text = carry_subject_gap(text, gap)
@@ -282,7 +282,7 @@ def finish_first_draft(essay_id: str, text: Any) -> dict[str, Any]:
     if broken is not None:
         return {"ready": False, "text": prose, "block": broken}
     if prose.strip():
-        from essay_writer.draft_record import (
+        from essay_writer.word.draft_record import (
             check_record_citations,
             record_from_pack,
             resolve_saved_sources,

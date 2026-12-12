@@ -1,7 +1,7 @@
 """Human-voice craft on the shared stage row. Stable ids: AC1–AC5.
 
 : Grok Bot stage_host_launch and Grok Build stage_launch both
-read essay_writer.stage_llm.stage_settings. The eight craft rules, the
+read essay_writer.stages.stage_llm.stage_settings. The eight craft rules, the
 thickened anti-glue and voice limits, the stage 8 tone line, and the
 reviewer's stock-line note are that shared row. Prompt text only. No similarity or
 AI score, and no new pass/fail in gates.py or validate.py.
@@ -12,15 +12,15 @@ from pathlib import Path
 
 from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.review import (
+from essay_writer.stages.stage7 import questions_for
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.word.review import (
     CLAIM_CHECKS,
     NORTH_STAR,
     REVIEW_PROMPT,
     findings_note_clears,
 )
-from essay_writer.stage7 import questions_for
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings
 
 _CRAFT = prompt_sections("craft/voice.md")
 ANTI_GLUE = _CRAFT["anti_glue"]
@@ -129,8 +129,8 @@ def test_stages_5_to_8_thicken_glue_and_voice_without_a_gate():
             assert "Use a connective only when the relation is true." in text
             assert "Do not open with a general sentence built only from the topic nouns." in text
             assert "A paragraph closer must not only restate the topic sentence." in text
-    gates = (REPO / "src" / "essay_writer" / "gates.py").read_text(encoding="utf-8")
-    validate = (REPO / "src" / "essay_writer" / "validate.py").read_text(encoding="utf-8")
+    gates = (REPO / "src" / "essay_writer" / "word" / "gates.py").read_text(encoding="utf-8")
+    validate = (REPO / "src" / "essay_writer" / "word" / "validate.py").read_text(encoding="utf-8")
     for source in (gates, validate):
         folded = source.casefold()
         assert "ANTI_GLUE" not in source
@@ -157,7 +157,7 @@ def test_ac3_stage8_tone_and_stage7_vague_lines_question():
     assert questions[-1] == STAGE7_QUESTION
     assert OLD_STAGE7_QUESTION not in questions
     assert len(questions) == 5
-    assert STAGE7_QUESTION in (REPO / "src" / "essay_writer" / "stage7.py").read_text(
+    assert STAGE7_QUESTION in (REPO / "src" / "essay_writer" / "stages" / "stage7.py").read_text(
         encoding="utf-8"
     )
 
@@ -191,7 +191,7 @@ def test_ac5_build_covered_cursor_and_grok_read_the_same_row():
         assert build["settings"]["prompt_overlay"] == shared["prompt_overlay"]
         assert ANTI_GLUE in _rules(build["command"])
         assert VOICE_LIMIT in _rules(build["command"])
-        assert build["source"] == "essay_writer.stage_llm.stage_settings"
+        assert build["source"] == "essay_writer.stages.stage_llm.stage_settings"
         assert "Use a connective only when the relation is true." in _rules(build["command"])
         assert "Use words the writer can define out loud." in _rules(build["command"])
     for stage in ("5", "8"):

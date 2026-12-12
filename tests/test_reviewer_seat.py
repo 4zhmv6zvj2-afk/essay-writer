@@ -6,7 +6,9 @@ A verdict-only pass does not clear. An unmounted Documents folder invents no fil
 
 from pathlib import Path
 
+import pytest
 from docx import Document
+from docx.oxml import OxmlElement
 from helpers import (
     ESSAY,
     append_sample_references,
@@ -16,12 +18,24 @@ from helpers import (
     marker_pack,
     marker_source,
     open_sequence,
+    picked,
+    plant_gathered_source,
+    plant_saved_draft,
     write_upload,
 )
 
-from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
-from essay_writer.review import (
+from essay_writer.server import HANDLERS, REVIEW_HANDLERS, build_review_server
+from essay_writer.stages.late_chain import write_stage10
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer, note_path
+from essay_writer.stages.writing_basics import STAGE_ORDER
+from essay_writer.state import load_state, save_state
+from essay_writer.user_place import findings_place
+from essay_writer.word import review as review_mod
+from essay_writer.word.review import (
     BOTH_PLACES,
     CLAIM_CHECKS,
     NORTH_STAR,
@@ -30,13 +44,8 @@ from essay_writer.review import (
     findings_note_clears,
     writer_clears_left,
 )
-from essay_writer.server import HANDLERS, REVIEW_HANDLERS, build_review_server
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings
-from essay_writer.state import load_state, save_state
-from essay_writer.user_place import findings_place
-from essay_writer.validate import essay_pack_validate
-from essay_writer.word import essay_pack_render_word
+from essay_writer.word.validate import essay_pack_validate
+from essay_writer.word.word import essay_pack_render_word
 
 REPO = Path(__file__).resolve().parents[1]
 QUESTION = "How do chokepoints constrain the corridor?"
@@ -226,7 +235,7 @@ def test_ac3_verdict_only_pass_does_not_clear(workspace):
         },
     }
     save_state(seq, state)
-    from essay_writer.review import eqr_verdict
+    from essay_writer.word.review import eqr_verdict
 
     assert eqr_verdict(seq, "9") is None
     assert eqr_verdict(seq, "6") is None
@@ -285,7 +294,7 @@ def test_ac5_build_covered_reviewer_seat_writer_cannot_self_pass(workspace):
     )
     assert settings["fast"] is False
     grok = stage_launch("eqr")
-    assert grok["source"] == "essay_writer.stage_llm.stage_settings"
+    assert grok["source"] == "essay_writer.stages.stage_llm.stage_settings"
     assert "the place the tool returns, in the project folder, not the stage 10 folder" in " ".join(
         grok["command"]
     )
@@ -314,8 +323,8 @@ def _assert_matches_schema(payload: dict[str, object], schema: type) -> None:
 
 def test_review_record_typed_dicts_match_runtime_outputs(workspace, monkeypatch, tmp_path):
     """Exported review TypedDict schemas match the exact keys returned at runtime."""
-    from essay_writer import review
-    from essay_writer.review import (
+    from essay_writer.word import review
+    from essay_writer.word.review import (
         CopyShaEntry,
         EqrStageRecord,
         OpenedDocxRead,
@@ -421,3 +430,161 @@ def test_review_record_typed_dicts_match_runtime_outputs(workspace, monkeypatch,
     unlocked = submit_pass_unlocked(seq)
     _assert_matches_schema(unlocked, SubmitUnlockReport)
     assert unlocked["unlocked"] is True
+
+
+def test_stage6_pass_preview_requires_intact_draft_and_binds_draft_and_sources(
+    workspace: Path,
+) -> None:
+    report_brief = f"Genre: report\nQuestion: {QUESTION}\n"
+    folder = essay_dir(ESSAY)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "brief.md").write_text(report_brief, encoding="utf-8")
+    seq = open_sequence()
+
+    # Refuses Stage 6 PASS preview without an opened Word file or intact Stage 5 draft.
+    no_draft = essay_review(
+        seq, "6", "PASS", "preview", constitution=f"This report answers {QUESTION}"
+    )
+    assert no_draft["ok"] is False
+    assert no_draft["refused"] == "review"
+    assert "not intact" in str(no_draft.get("reason") or "").casefold()
+
+    look = f"This report explains how chokepoints constrain the corridor. {QUESTION}"
+    plant_saved_draft(seq, look)
+    sources_path = work_dir(seq) / "sources.json"
+    sources_path.write_text('{"written": true, "entries": []}\n', encoding="utf-8")
+
+    # Mutating the Stage 5 draft after preview must fail Confirm fingerprint verification.
+    preview = essay_review(seq, "6", "PASS", "preview")
+    assert preview["ok"] is True, preview
+    note5 = note_path(seq, "5")
+    note5.write_text(
+        note5.read_text(encoding="utf-8").replace(look, look + " Swapped sentence.", 1),
+        encoding="utf-8",
+    )
+    swapped_save = essay_review(seq, "6", "PASS", "save")
+    assert swapped_save["stored"] is not True
+    assert swapped_save["refused"] == "preview"
+
+    # Mutating sources.json after preview must also fail Confirm fingerprint verification.
+    plant_saved_draft(seq, look)
+    preview2 = essay_review(seq, "6", "PASS", "preview")
+    assert preview2["ok"] is True, preview2
+    sources_path.write_text('{"written": true, "entries": [{"id": "X"}]}\n', encoding="utf-8")
+    swapped_sources = essay_review(seq, "6", "PASS", "save")
+    assert swapped_sources["stored"] is not True
+    assert swapped_sources["refused"] == "preview"
+
+
+def test_stage6_confirm_requires_stage6_eqr_pass(workspace: Path) -> None:
+    report_brief = f"Genre: report\nQuestion: {QUESTION}\n"
+    folder = essay_dir(ESSAY)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "brief.md").write_text(report_brief, encoding="utf-8")
+    seq = open_sequence()
+
+    for stage in STAGE_ORDER:
+        if stage == "6":
+            break
+        look = f"This report answers {QUESTION} Sentence for stage {stage}."
+        draft = essay_stage(seq, stage, "preview", look)
+        assert draft["ok"] is True, draft
+        if stage == "annotated-bibliography":
+            plant_gathered_source(seq)
+        if stage == "5":
+            continue
+        saved = essay_stage(seq, stage, "save", look, **picked(draft))
+        assert saved["stored"] is True, saved
+
+    draft6 = essay_stage(seq, "6", "preview", f"Stage 6 preview. {QUESTION}")
+    assert draft6["ok"] is True, draft6
+
+    # Missing EQR PASS refuses Stage 6 confirmation and keeps pointer at 6.
+    blocked_missing = essay_stage(seq, "6", "save", **picked(draft6))
+    assert blocked_missing["ok"] is False
+    assert blocked_missing["refused"] == "eqr"
+    assert load_pointer(seq)["current"] == "6"
+
+    # EQR FAIL also keeps Stage 6 blocked from advancing to Stage 7.
+    assert essay_review(seq, "6", "FAIL", "preview")["ok"] is True
+    assert essay_review(seq, "6", "FAIL", "save")["stored"] is True
+    blocked_fail = essay_stage(seq, "6", "save", **picked(draft6))
+    assert blocked_fail["ok"] is False
+    assert blocked_fail["refused"] == "eqr"
+    assert load_pointer(seq)["current"] == "6"
+
+    # Recording a Stage 6 PASS lets Stage 6 confirm advance cleanly to Stage 7.
+    assert essay_review(seq, "6", "PASS", "preview")["ok"] is True
+    assert essay_review(seq, "6", "PASS", "save")["stored"] is True
+    confirmed6 = essay_stage(seq, "6", "save", **picked(draft6))
+    assert confirmed6["stored"] is True, confirmed6
+    assert load_pointer(seq)["current"] == "7"
+
+
+def test_review_reads_tables_sdt_ins_textboxes_skips_del_and_isolates_secondary_copy(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    docx_path = tmp_path / "complex.docx"
+    doc = Document()
+    doc.add_paragraph("Normal line.")
+    tbl = doc.add_table(rows=1, cols=1)
+    tbl.cell(0, 0).text = "Table cell line."
+    body = doc.element.body
+
+    sdt = OxmlElement("w:sdt")
+    sdt_content = OxmlElement("w:sdtContent")
+    sdt_p = OxmlElement("w:p")
+    sdt_r = OxmlElement("w:r")
+    sdt_t = OxmlElement("w:t")
+    sdt_t.text = "SDT hidden line."
+    sdt_r.append(sdt_t)
+    sdt_p.append(sdt_r)
+    sdt_content.append(sdt_p)
+    sdt.append(sdt_content)
+    body.append(sdt)
+
+    p_ins = doc.add_paragraph()
+    ins = OxmlElement("w:ins")
+    ins_r = OxmlElement("w:r")
+    ins_t = OxmlElement("w:t")
+    ins_t.text = "Tracked insert line."
+    ins_r.append(ins_t)
+    ins.append(ins_r)
+    p_ins._p.append(ins)
+
+    dele = OxmlElement("w:del")
+    del_r = OxmlElement("w:r")
+    del_t = OxmlElement("w:delText")
+    del_t.text = "Deleted secret line."
+    del_r.append(del_t)
+    dele.append(del_r)
+    p_ins._p.append(dele)
+
+    doc.save(str(docx_path))
+    parsed = review_mod._read_docx(docx_path)
+    assert "Normal line." in parsed["text"]
+    assert "Table cell line." in parsed["text"]
+    assert "SDT hidden line." in parsed["text"]
+    assert "Tracked insert line." in parsed["text"]
+    assert "Deleted secret line." not in parsed["text"]
+
+    # Secondary copy text/citation fields must not satisfy primary student copy check.
+    seq = open_sequence()
+    student_docx = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / f"{seq}.docx"
+    student_docx.parent.mkdir(parents=True, exist_ok=True)
+    d1 = Document()
+    d1.add_paragraph("Plain text only.")
+    d1.save(str(student_docx))
+
+    docs_dir = tmp_path / "Documents"
+    monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
+    copy_dir = docs_dir / f"{ESSAY}-10"
+    copy_dir.mkdir(parents=True, exist_ok=True)
+    d2 = Document()
+    d2.add_paragraph("Divergent copy [@S1].")
+    d2.save(str(copy_dir / f"{ESSAY}-final.docx"))
+
+    opened = review_mod.open_finished_word(seq, documents=docs_dir)
+    assert opened["text"] == "Plain text only."
+    assert opened["has_citation_fields"] is False
+    assert len(opened["copies_sha256"]) == 2

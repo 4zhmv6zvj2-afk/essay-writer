@@ -40,16 +40,16 @@ from essay_writer.diagnostics.build_status import (
     student_inbox,
 )
 from essay_writer.install.setup import SHELL_GROK_BUILD
-from essay_writer.late_chain import STAGE6_OPEN
 from essay_writer.paths import work_dir
-from essay_writer.review import essay_review
-from essay_writer.revise import essay_revise
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.writer import FIRST_DRAFT_NOTE
-from essay_writer.stage_launch import open_mid_child, spawn_grok, start_stage_mid
-from essay_writer.stage_state import load_pointer
+from essay_writer.stages.late_chain import STAGE6_OPEN
+from essay_writer.stages.stage_launch import open_mid_child, spawn_grok, start_stage_mid
+from essay_writer.stages.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
+from essay_writer.word.review import essay_review
+from essay_writer.word.revise import essay_revise
 
 QUESTION = "How should Inditex manage its supply chain?"
 LOOK = (
@@ -180,7 +180,7 @@ def test_ac3_mid_stages_arm_when_the_job_starts_and_4b_does_not_fake_it(workspac
     clock = {"t": 0.0}
     _clock(monkeypatch, clock)
     seq = open_sequence()
-    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _started)
+    monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _started)
 
     for stage in ("annotated-bibliography", "critical-review", "5", "6", "7", "8", "9", "10"):
         reset_status()
@@ -221,7 +221,7 @@ def test_ac3_mid_stages_arm_when_the_job_starts_and_4b_does_not_fake_it(workspac
     assert session_open(seq)
     complete_job(seq)
 
-    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _unavailable)
+    monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _unavailable)
     monkeypatch.setattr("essay_writer.install.setup.persisted_shell", lambda: "cursor")
     reset_status()
     clock["t"] = 0.0
@@ -267,7 +267,7 @@ def test_ac4_failed_spawn_does_not_stick_and_exit_clears_the_session(workspace, 
     seq = open_sequence()
     clock = {"t": 0.0}
     _clock(monkeypatch, clock)
-    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _unavailable)
+    monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _unavailable)
     failed = start_stage_mid(seq, "annotated-bibliography")
     assert failed["started"] is False
     assert failed["status"] == []
@@ -284,7 +284,7 @@ def test_ac4_failed_spawn_does_not_stick_and_exit_clears_the_session(workspace, 
     assert session_open(seq) is False
 
     monkeypatch.setattr("essay_writer.install.setup.persisted_shell", lambda: "cursor")
-    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _started)
+    monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _started)
     clock["t"] = 0.0
     running = start_stage_mid(seq, "annotated-bibliography")
     assert running["status"]
@@ -295,7 +295,7 @@ def test_ac4_failed_spawn_does_not_stick_and_exit_clears_the_session(workspace, 
     assert due_lines(seq) == []
     assert not any("still working" in line.casefold() for line in student_inbox(seq))
 
-    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _started)
+    monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _started)
     monkeypatch.setattr("essay_writer.install.setup.persisted_shell", lambda: SHELL_GROK_BUILD)
     clock["t"] = 0.0
     grok_running = start_stage_mid(seq, "8")

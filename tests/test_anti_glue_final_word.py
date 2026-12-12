@@ -1,7 +1,7 @@
 """Anti-glue prompt on every final student Word path. Stable ids: AC1–AC8.
 
 : Grok Bot stage_host_launch and Grok Build stage_launch both
-read essay_writer.stage_llm.stage_settings. The anti-glue line is that shared
+read essay_writer.stages.stage_llm.stage_settings. The anti-glue line is that shared
 row. Grok Build puts it on grok --rules. Grok Bot puts the same rules on the
 launch settings row. No new residual.
 """
@@ -14,12 +14,12 @@ from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.grok_bot import STAGE9_OWN_WORDS, saved_next
-from essay_writer.stage7 import questions_for
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings, stage_title
-from essay_writer.stage_run import essay_stage
+from essay_writer.stages.stage7 import questions_for
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings, stage_title
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.writing_basics import basics_lines
 from essay_writer.tools import DOORS
-from essay_writer.writing_basics import basics_lines
 
 ANTI_GLUE = prompt_sections("craft/voice.md")["anti_glue"]
 
@@ -76,7 +76,7 @@ def test_cursor_and_grok_build_launches_carry_the_same_rules():
         build = stage_launch(stage)
         assert build["settings"]["rules"] == shared["rules"]
         assert ANTI_GLUE in _rules(build["command"])
-        assert build["source"] == "essay_writer.stage_llm.stage_settings"
+        assert build["source"] == "essay_writer.stages.stage_llm.stage_settings"
 
 
 def test_ac3_stage5_quiet_chat_does_not_speak_the_glue_bullet(workspace):

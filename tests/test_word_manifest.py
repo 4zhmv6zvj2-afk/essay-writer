@@ -25,12 +25,12 @@ from helpers import (
     TOPIC as CORRIDOR_TOPIC,
 )
 
-from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research.research import essay_research_summary
+from essay_writer.stages.late_chain import write_stage10
 from essay_writer.state import load_state
-from essay_writer.validate import essay_pack_validate
-from essay_writer.word import essay_pack_render_word, word_manifest
+from essay_writer.word.validate import essay_pack_validate
+from essay_writer.word.word import essay_pack_render_word, word_manifest
 
 MODULE = ESSAY
 TOPIC = "How should the firm manage corridor risk?"
@@ -127,7 +127,7 @@ def _spy(monkeypatch):
         seen.append(str(essay_id))
         return real(essay_id, pack, **kwargs)
 
-    monkeypatch.setattr("essay_writer.word.word_manifest", spy)
+    monkeypatch.setattr("essay_writer.word.word.word_manifest", spy)
     return seen
 
 
@@ -149,7 +149,7 @@ def test_stage7_and_stage9_use_the_same_door(workspace, monkeypatch):
     seen = _spy(monkeypatch)
     seq = open_sequence(MODULE)
     body = pack(seq)
-    from essay_writer.stage7 import load_stage7, save_stage7
+    from essay_writer.stages.stage7 import load_stage7, save_stage7
 
     stage7 = load_stage7(seq)
     stage7["edited"] = True
@@ -298,8 +298,8 @@ def test_build_covered_cursor_and_grok_build_share_word_manifest():
     """Grok Bot and Grok Build mount the same Word door. Neither launch writes its own."""
     from essay_writer.server import HANDLERS
     from essay_writer.shells import front_office
-    from essay_writer.stage_launch import stage_launch
-    from essay_writer.stage_llm import stage_settings
+    from essay_writer.stages.stage_launch import stage_launch
+    from essay_writer.stages.stage_llm import stage_settings
 
     shared = front_office()["handlers"]
     assert shared is HANDLERS

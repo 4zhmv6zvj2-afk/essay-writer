@@ -1,13 +1,13 @@
 """Stage commands always use Grok Build and end with --no-memory."""
 
-from essay_writer.stage_launch import (
+from essay_writer.stages.stage_launch import (
     REMOTE_CLOUD_BANNED,
     remote_cloud_argv,
     spawn_grok,
     stage_launch,
     valid_grok_argv,
 )
-from essay_writer.stage_llm import stage_settings
+from essay_writer.stages.stage_llm import stage_settings
 
 _UNIFIED = "grok 2.4.1 [unified]"
 _REPORTED = "grok 2.0.9 (a43f92cc35ed, public 1.0.100) [unified]"

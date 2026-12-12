@@ -14,9 +14,9 @@ from helpers import (
 )
 
 from essay_writer.brief.diary import CoverFieldRow, conclusion_chat_line, print_cover_row
-from essay_writer.gates import essay_gates
 from essay_writer.research.research import essay_research_full, essay_research_summary
-from essay_writer.validate import essay_pack_validate
+from essay_writer.word.gates import essay_gates
+from essay_writer.word.validate import essay_pack_validate
 
 
 def _confirm_summary(workspace):

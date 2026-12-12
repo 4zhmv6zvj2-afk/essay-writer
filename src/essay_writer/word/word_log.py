@@ -167,7 +167,7 @@ def pack_sources(essay_id: str, pack: dict[str, Any]) -> list[dict[str, Any]]:
         stored = saved.get("sources")
         if isinstance(stored, list) and stored:
             return [item for item in stored if isinstance(item, dict)]
-    from essay_writer.essay_draft import bibliography_sources
+    from essay_writer.word.essay_draft import bibliography_sources
 
     rows: list[dict[str, Any]] = []
     for item in bibliography_sources(essay_id):

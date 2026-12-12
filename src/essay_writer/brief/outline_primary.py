@@ -96,7 +96,7 @@ def read_outline(essay_id: str) -> dict[str, Any] | None:
                 prose.append(line.strip())
     if not headings and not prose:
         return None
-    from essay_writer.stage_llm import UNTRUSTED_FENCE
+    from essay_writer.stages.stage_llm import UNTRUSTED_FENCE
 
     return {
         "files": used,

@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 from docx import Document
 
-from essay_writer.late_chain import _reference_lines_from_docx
-from essay_writer.word import read_citation_fields
+from essay_writer.stages.late_chain import _reference_lines_from_docx
+from essay_writer.word.word import read_citation_fields
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "citation-forms"
 WORD_SAVED = FIXTURES / "citation-field-word-saved.docx"

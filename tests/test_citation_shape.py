@@ -14,8 +14,8 @@ from essay_writer.citations.cite_open import (
 from essay_writer.citations.not_in_sources import read_gathered_text
 from essay_writer.citations.reference_line import reference_line as raw_reference_line
 from essay_writer.research.research import essay_research_summary
-from essay_writer.stage_llm import stage_settings
-from essay_writer.word import write_docx
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.word.word import write_docx
 
 
 def reference_line(source: dict) -> str:

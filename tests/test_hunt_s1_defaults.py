@@ -21,10 +21,10 @@ from essay_writer.install.setup import essay_setup, mid_office, persisted_shell
 from essay_writer.paths import student_chat_path
 from essay_writer.research.resolvers import enrich_sources, unpaywall_email
 from essay_writer.research.search import consensus_api_key, essay_dig
-from essay_writer.stage_launch import stage_launch
+from essay_writer.stages.stage_launch import stage_launch
 from essay_writer.student_voice import say, speak
 from essay_writer.user_place import chat_place
-from essay_writer.word_log import completed_draft_chat
+from essay_writer.word.word_log import completed_draft_chat
 
 KEY = "dummy-consensus-key"
 EMAIL = "dummy-reader@example.com"

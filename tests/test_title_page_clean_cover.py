@@ -14,11 +14,11 @@ from helpers import mac_handoff_sequence_dir, plant_reviewed_word, with_word_ref
 
 from essay_writer.brief.brief_contract import pack_with_registration, remember_registration
 from essay_writer.brief.diary import diary_cover_lines, named_entries, title_page_spec
-from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.specialists.grok_bot import front_office_call
+from essay_writer.stages.late_chain import write_stage10
 from essay_writer.state import load_state, save_state
-from essay_writer.word import write_docx
+from essay_writer.word.word import write_docx
 
 MODULE = "RPT5001AA"
 NUMBER = "445566"

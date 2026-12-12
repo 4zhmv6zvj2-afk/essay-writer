@@ -239,7 +239,7 @@ def _live_papers(essay_id: str, papers: list[SavedPaperRow]) -> list[SavedPaperR
 
 
 def _write_annotation(essay_id: str, papers: Sequence[SavedPaperRow]) -> str:
-    from essay_writer.essay_draft import download_annotation
+    from essay_writer.word.essay_draft import download_annotation
 
     path = work_dir(essay_id) / "output" / ANNOTATION_NAME
     download_annotation(path, cast(list[dict[str, Any]], list(papers)), essay_id)
@@ -247,7 +247,7 @@ def _write_annotation(essay_id: str, papers: Sequence[SavedPaperRow]) -> str:
 
 
 def _write_papers_zip(essay_id: str, papers: Sequence[SavedPaperRow]) -> str | None:
-    from essay_writer.essay_draft import write_papers_zip
+    from essay_writer.word.essay_draft import write_papers_zip
 
     paths = []
     for item in papers:
@@ -359,7 +359,7 @@ def _annotation_chat(annotation: str | None) -> dict[str, object] | None:
     path = workspace_root() / annotation
     if not path.is_file():
         return None
-    from essay_writer.essay_draft import chat_docx
+    from essay_writer.word.essay_draft import chat_docx
 
     return chat_docx(path)
 

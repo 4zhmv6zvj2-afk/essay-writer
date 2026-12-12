@@ -5,10 +5,10 @@ from __future__ import annotations
 import inspect
 from pathlib import Path
 
-from essay_writer import stage_launch as stage_launch_mod
-from essay_writer import stage_llm
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import (
+from essay_writer.stages import stage_launch as stage_launch_mod
+from essay_writer.stages import stage_llm
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import (
     STAGE_KEYS,
     all_stage_settings,
     eqr_llm_note,
@@ -60,7 +60,7 @@ def test_build_covered_cursor_and_grok_show_256000_for_4b():
     item = stage_settings("critical-review")
     built = stage_launch("critical-review")
     assert built["settings"] == item
-    assert built["source"] == "essay_writer.stage_llm.stage_settings"
+    assert built["source"] == "essay_writer.stages.stage_llm.stage_settings"
     assert built["settings"]["context_window"] == 256_000
     rules = built["command"][built["command"].index("--rules") + 1]
     assert "Context window 256000" in rules

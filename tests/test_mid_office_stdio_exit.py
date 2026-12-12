@@ -24,7 +24,7 @@ from essay_writer.diagnostics.build_status import (
     student_inbox,
 )
 from essay_writer.install.setup import SHELL_GROK_BUILD
-from essay_writer.stage_launch import open_mid_child, start_stage_mid
+from essay_writer.stages.stage_launch import open_mid_child, start_stage_mid
 
 _RETRY = "try this step again"
 _TTY_GUARD = """import os, sys

@@ -34,8 +34,8 @@ from essay_writer.paths import essay_dir
 from essay_writer.specialists import grok_bot
 from essay_writer.specialists.grok_bot import basics_pass_lines
 from essay_writer.specialists.writer import document_word_band
-from essay_writer.stage_llm import brief_genre, stage_title
-from essay_writer.stage_run import essay_stage
+from essay_writer.stages.stage_llm import brief_genre, stage_title
+from essay_writer.stages.stage_run import essay_stage
 
 EVALUATE = (
     "Evaluate how a named supply chain should integrate sustainability for competitive advantage."
@@ -600,7 +600,7 @@ def test_essay_cues_d1_a_failed_update_does_not_guess_into_a_file(case_id, works
     other = essay_dir("CUE1302AA")
     other_brief = other / "brief.md"
     other_before = other_brief.read_bytes()
-    from essay_writer import stage_state
+    from essay_writer.stages import stage_state
 
     real = stage_state._atomic
 

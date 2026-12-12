@@ -3,7 +3,7 @@
 Fixture: tests/fixtures/encourage-plan-v1.txt (encourage-plan-v1).
 Brief fixture: tests/fixtures/encourage-brief-reflection-v1.txt.
 : Grok Bot stage_host_launch and Grok Build stage_launch both
-read essay_writer.stage_llm.stage_settings, including the voice limit on
+read essay_writer.stages.stage_llm.stage_settings, including the voice limit on
 stages 5–8 and the reviewer limit on eqr.
 """
 
@@ -12,21 +12,21 @@ from pathlib import Path
 
 from helpers import open_sequence, picked, plant_gathered_source
 
-from essay_writer.follow_up import (
+from essay_writer.prompt_loader import sections as prompt_sections
+from essay_writer.prompt_loader import text as prompt_text
+from essay_writer.shells import front_office_call
+from essay_writer.stages.follow_up import (
     DEPTH_PROMPT,
     EXAMPLE_PROMPT,
     SURPRISED_PROMPT,
     ask_order,
     student_facts,
 )
-from essay_writer.prompt_loader import sections as prompt_sections
-from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.review import REVIEW_PROMPT
-from essay_writer.shells import front_office_call
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
+from essay_writer.word.review import REVIEW_PROMPT
 
 _CRAFT = prompt_sections("craft/voice.md")
 ANTI_GLUE = _CRAFT["anti_glue"]
@@ -109,7 +109,7 @@ def _rules(command: list[str]) -> str:
 
 
 def test_a_failed_encourage_save_asks_the_same_question(workspace, monkeypatch):
-    from essay_writer import follow_up as follow_up
+    from essay_writer.stages import follow_up as follow_up
 
     seq, saved = _confirm_plan(workspace)
     assert saved["encourage"]["ask"]["id"] == "depth"
@@ -328,8 +328,8 @@ def test_ac5_writer_voice_limits_on_stages_5_to_8():
             assert (
                 "invent-forbid" not in (stage_settings(stage, genre)["prompt_overlay"]).casefold()
             )
-    gates = (REPO / "src" / "essay_writer" / "gates.py").read_text(encoding="utf-8")
-    validate = (REPO / "src" / "essay_writer" / "validate.py").read_text(encoding="utf-8")
+    gates = (REPO / "src" / "essay_writer" / "word" / "gates.py").read_text(encoding="utf-8")
+    validate = (REPO / "src" / "essay_writer" / "word" / "validate.py").read_text(encoding="utf-8")
     assert "VOICE_LIMIT" not in gates
     assert "VOICE_LIMIT" not in validate
     assert "Furthermore" not in gates
@@ -366,7 +366,7 @@ def test_ac7_build_covered_cursor_and_grok_launch_the_same_limits():
         assert build["settings"]["rules"] == shared
         assert VOICE_LIMIT in _rules(build["command"])
         assert ANTI_GLUE in _rules(build["command"])
-        assert build["source"] == "essay_writer.stage_llm.stage_settings"
+        assert build["source"] == "essay_writer.stages.stage_llm.stage_settings"
     review = stage_settings("eqr")["rules"]
     build = stage_launch("eqr")
     assert REVIEW_LIMIT in review

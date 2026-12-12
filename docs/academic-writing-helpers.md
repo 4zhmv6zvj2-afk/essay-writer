@@ -48,7 +48,7 @@ Same ids for essay, report, and reflective diary. Chat and status use the genre 
 | 9 | Complete your references and citations | Complete your references and citations | Complete your references and citations | Yes |
 | 10 | Finish the Word file | Finish the Word file | Finish the Word file | Yes |
 
-Labels differ on stages 2, 3, and 8. Stages 1, annotated bibliography, critical review, 5, 6, 7, 9, and 10 use one label. Chat titles come from `essay_writer.stage_llm.stage_title` (`src/essay_writer/stage_llm.py`).
+Labels differ on stages 2, 3, and 8. Stages 1, annotated bibliography, critical review, 5, 6, 7, 9, and 10 use one label. Chat titles come from `essay_writer.stages.stage_llm.stage_title` (`src/essay_writer/stages/stage_llm.py`).
 
 ## Stages with one checklist
 

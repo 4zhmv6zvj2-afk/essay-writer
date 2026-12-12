@@ -20,7 +20,7 @@ from essay_writer.durable import replace_bytes
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import load_sequence_state, save_sequence_state
 from essay_writer.shells import mount_handler
-from essay_writer.stage_state import load_pointer
+from essay_writer.stages.stage_state import load_pointer
 
 OLD = b'{"kept": 1}\n'
 NEW = b'{"kept": 2}\n'

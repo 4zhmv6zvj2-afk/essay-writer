@@ -39,7 +39,7 @@ from essay_writer.diagnostics.debug_log import (
 from essay_writer.diagnostics.health import essay_health
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.shells import front_office, front_office_call
-from essay_writer.stage_launch import start_stage_mid
+from essay_writer.stages.stage_launch import start_stage_mid
 from essay_writer.tools import DOORS
 
 REPO = Path(__file__).resolve().parents[1]
@@ -301,7 +301,7 @@ def test_ac5_mid_office_export_zip_opens_both_logs(workspace, monkeypatch):
     reset_status()
     try:
         _cloud_setup(workspace, monkeypatch)
-        monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _started)
+        monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _started)
         sequence = open_sequence()
         assert debug_enabled() is False
         cursor_off = start_stage_mid(sequence, "critical-review", launch=CURSOR_LAUNCH)
@@ -368,7 +368,9 @@ def test_ac5_mid_office_export_zip_opens_both_logs(workspace, monkeypatch):
 
         assert HANDLERS["essay_debug_export"] is essay_debug_export
         assert front_office()["handlers"]["essay_debug_export"] is essay_debug_export
-        launch_src = (REPO / "src" / "essay_writer" / "stage_launch.py").read_text(encoding="utf-8")
+        launch_src = (REPO / "src" / "essay_writer" / "stages" / "stage_launch.py").read_text(
+            encoding="utf-8"
+        )
         assert "def essay_debug_export" not in launch_src
     finally:
         reset_status()

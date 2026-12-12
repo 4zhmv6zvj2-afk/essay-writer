@@ -18,9 +18,9 @@ from essay_writer.brief.assignment_gate import assignment_gate, read_assignment
 from essay_writer.brief.diary import named_entries, title_page_spec
 from essay_writer.citations.textutil import count_words
 from essay_writer.paths import essay_dir, work_dir
-from essay_writer.review import REVIEW_PROMPT, essay_review, opened_word_gate
 from essay_writer.specialists.writer import document_word_band
 from essay_writer.state import load_state
+from essay_writer.word.review import REVIEW_PROMPT, essay_review, opened_word_gate
 
 REPORT = "This is a report. How do chokepoints constrain the corridor?"
 DIARY_BODY = (

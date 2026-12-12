@@ -34,19 +34,19 @@ from essay_writer.brief.diary import (
     section_word_plan,
     title_page_spec,
 )
-from essay_writer.late_chain import (
+from essay_writer.paths import essay_dir, work_dir
+from essay_writer.projects import essay_sequence_new
+from essay_writer.specialists.grok_bot import basics_pass_lines
+from essay_writer.stages.late_chain import (
     _deliver_stage10,
     _stage10_gate,
     _stage10_manifest,
     _write_stage10_sequence,
     write_stage10,
 )
-from essay_writer.paths import essay_dir, work_dir
-from essay_writer.projects import essay_sequence_new
-from essay_writer.specialists.grok_bot import basics_pass_lines
-from essay_writer.stage_llm import POINTER_FILE, stage_settings, stage_title
-from essay_writer.stage_run import essay_stage
-from essay_writer.word import cover_lines, essay_pack_render_word, write_docx
+from essay_writer.stages.stage_llm import POINTER_FILE, stage_settings, stage_title
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.word.word import cover_lines, essay_pack_render_word, write_docx
 
 REPO = Path(__file__).resolve().parents[1]
 TITLES = ("Quay watch", "Tide log", "Crane turn", "Gate count")
@@ -201,7 +201,7 @@ def test_ac_nt1_brief_record_stages_and_unnamed(workspace, monkeypatch):
     A third type with no mapping fails closed. A thin mapping fails closed.
     A complete mapping fills the record and is not an essay thesis.
     """
-    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _quiet_spawn)
+    monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _quiet_spawn)
 
     _write_brief("UNM9001HK", UNNAMED)
     unnamed = _open("UNM9001HK")
@@ -322,7 +322,7 @@ def test_ac_nt1_brief_record_stages_and_unnamed(workspace, monkeypatch):
 
 def test_ac_nt2_named_entries_shapes(workspace, monkeypatch):
     """Colon, bullets, and numbered lists. Entry N is refused."""
-    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _quiet_spawn)
+    monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _quiet_spawn)
     assert CONTRACT_STAGES == frozenset({"2", "3", "5"})
 
     assert named_entries(COLON) == [
@@ -433,7 +433,7 @@ def test_ac_nt2_named_entries_shapes(workspace, monkeypatch):
 
 def test_ac_nt4_title_page_identity(workspace, monkeypatch):
     """Missing registration is refused. One cover for 6, 7, and final."""
-    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _quiet_spawn)
+    monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _quiet_spawn)
     assert "102938" not in (
         REPO / "src" / "essay_writer" / "brief" / "brief_contract.py"
     ).read_text(encoding="utf-8")

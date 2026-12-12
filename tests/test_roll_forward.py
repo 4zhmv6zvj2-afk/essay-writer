@@ -26,12 +26,12 @@ from essay_writer.projects import (
 )
 from essay_writer.research.free_copies import leftover_addresses
 from essay_writer.research.search import essay_dig
-from essay_writer.review import engagement_misses
 from essay_writer.shells import front_office
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer
-from essay_writer.writing_basics import STAGE_ORDER
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
+from essay_writer.stages.writing_basics import STAGE_ORDER
+from essay_writer.word.review import engagement_misses
 
 MODULE = "MOD2002AA"
 LOOK = "The task is a short report."
@@ -173,7 +173,7 @@ def _watch(monkeypatch):
             "heartbeat_seconds": 300,
         }
 
-    monkeypatch.setattr("essay_writer.stage_launch.start_stage_mid", fake)
+    monkeypatch.setattr("essay_writer.stages.stage_launch.start_stage_mid", fake)
     return calls
 
 
@@ -511,8 +511,8 @@ def test_ac9_build_covered_cursor_and_grok_build_share_roll_forward():
     """AC9. One roll-forward path. Grok Bot and Grok Build do not keep a second copy."""
     assert front_office()["handlers"]["essay_stage"] is essay_stage
     from essay_writer.projects import clone_sequence as clone
-    from essay_writer.stage_run import _attach_mid_run, _draft_reply
-    from essay_writer.stage_run import essay_stage as stage
+    from essay_writer.stages.stage_run import _attach_mid_run, _draft_reply
+    from essay_writer.stages.stage_run import essay_stage as stage
 
     assert "shape_cloned_child" in inspect.getsource(clone)
     assert "four_b_action" in inspect.getsource(_attach_mid_run)

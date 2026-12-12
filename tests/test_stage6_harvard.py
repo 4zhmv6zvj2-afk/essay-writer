@@ -23,9 +23,9 @@ from helpers import (
 
 from essay_writer.paths import work_dir
 from essay_writer.research.research import essay_research_summary
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings
-from essay_writer.word import essay_pack_render_word, word_manifest, write_docx
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.word.word import essay_pack_render_word, word_manifest, write_docx
 
 QUOTE = "The Strait handles a large share of flows."
 GATHERED = f"Smith, J. (2020) Chokepoints and crude. Bristol: Harbour Press.\n{QUOTE}\n"
@@ -154,8 +154,8 @@ def test_in_text_cites_match_the_reference_list(workspace):
 def test_ac3_build_covered_cursor_and_grok_share_ctr_rules():
     """AC3. Grok Bot and Grok Build read one stage 6 rule, and Word uses reference_parts."""
     from essay_writer.citations import textutil
-    from essay_writer.validate import inspect_pack
-    from essay_writer.word import write_docx as writer
+    from essay_writer.word.validate import inspect_pack
+    from essay_writer.word.word import write_docx as writer
 
     grok = stage_launch("6")
     assert grok["settings"]["fast"] is False

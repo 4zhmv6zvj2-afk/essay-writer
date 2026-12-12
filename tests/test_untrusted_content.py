@@ -5,10 +5,10 @@ from helpers import ESSAY, open_sequence, write_upload
 from essay_writer.files import essay_originals
 from essay_writer.instructions import seat_reading
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.stage_llm import UNTRUSTED_FENCE, stage_settings, stage_title
-from essay_writer.stage_run import essay_stage
+from essay_writer.stages.stage_llm import UNTRUSTED_FENCE, stage_settings, stage_title
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.writing_basics import STAGE_ORDER
 from essay_writer.tools import DOORS
-from essay_writer.writing_basics import STAGE_ORDER
 
 # The canonical fence, pinned exactly. Rewording or dropping it fails loudly.
 FENCE = (

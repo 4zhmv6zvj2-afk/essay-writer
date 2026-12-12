@@ -9,11 +9,11 @@ from pathlib import Path
 from docx import Document
 from helpers import ESSAY, ensure_word_refs, mac_handoff_sequence_dir, open_sequence
 
-from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, student_chat_path, work_dir
 from essay_writer.prompt_loader import text
-from essay_writer.review import essay_review
+from essay_writer.stages.late_chain import write_stage10
 from essay_writer.user_place import comments_place, final_place, findings_place
+from essay_writer.word.review import essay_review
 
 QUESTION = "How do chokepoints constrain the corridor?"
 CONSTITUTION = f"This is a report. {QUESTION}"

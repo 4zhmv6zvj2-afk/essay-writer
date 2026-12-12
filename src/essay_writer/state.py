@@ -74,7 +74,7 @@ def _held_locks() -> set[str]:
 
 def _fcntl() -> Any:
     """The guarded POSIX lock module shared with the stage layer."""
-    from essay_writer.stage_state import require_fcntl
+    from essay_writer.stages.stage_state import require_fcntl
 
     return require_fcntl()
 
@@ -186,7 +186,7 @@ def record_damage_refusal(essay_id: str) -> dict[str, Any] | None:
         load_state(essay_id)
     except DamagedState:
         reasons.append(STATE_DAMAGED)
-    from essay_writer.stage_state import DAMAGED_COMMIT, DamagedStageCommit, load_pointer
+    from essay_writer.stages.stage_state import DAMAGED_COMMIT, DamagedStageCommit, load_pointer
 
     try:
         load_pointer(essay_id)
@@ -207,7 +207,7 @@ def refusal_for_damage(exc: BaseException) -> dict[str, Any] | None:
     """Refusal for a damaged state file or confirm record. Other errors stay."""
     if isinstance(exc, DamagedState):
         return state_file_refusal()
-    from essay_writer.stage_state import DAMAGED_COMMIT, DamagedStageCommit
+    from essay_writer.stages.stage_state import DAMAGED_COMMIT, DamagedStageCommit
 
     if isinstance(exc, DamagedStageCommit):
         from essay_writer.confirm import refuse

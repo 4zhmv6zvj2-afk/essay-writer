@@ -12,14 +12,14 @@ import pytest
 from helpers import open_sequence
 
 from essay_writer.diagnostics.health import essay_health
-from essay_writer.late_chain import STAGE6_READ_LIST, quiet_stage5
 from essay_writer.prompt_loader import bullets, render_tokens, text
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.grok_bot import stage7_lead
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_run import essay_stage
+from essay_writer.stages.late_chain import STAGE6_READ_LIST, quiet_stage5
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.stages.stage_run import essay_stage
 from essay_writer.student_turns import (
     FIRST_TURN_CARD,
     OPENING_CONTINUE,

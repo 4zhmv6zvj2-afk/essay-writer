@@ -17,13 +17,14 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer import late_chain, user_place
+from essay_writer import user_place
 from essay_writer.fingerprint import file_sha256
 from essay_writer.known_paths import RepoSaveRefused
 from essay_writer.paths import essay_dir, module_code, work_dir
-from essay_writer.review import essay_review, stored_review_word_hashes
+from essay_writer.stages import late_chain
 from essay_writer.state import load_state, save_state
-from essay_writer.word import word_manifest, write_docx
+from essay_writer.word.review import essay_review, stored_review_word_hashes
+from essay_writer.word.word import word_manifest, write_docx
 
 REPO = Path(__file__).resolve().parents[1]
 CONSTITUTION = "This is a report. How do chokepoints constrain the corridor?"
@@ -209,7 +210,7 @@ def test_destination_inside_code_checkout_raises_repo_save_refused_and_writes_no
     stored_hashes = stored_review_word_hashes(real_work_dir(seq))
     monkeypatch.setattr(late_chain, "work_dir", _work_dir)
     monkeypatch.setattr(
-        "essay_writer.review.stored_review_word_hashes",
+        "essay_writer.word.review.stored_review_word_hashes",
         lambda _folder: stored_hashes,
     )
     with pytest.raises(RepoSaveRefused):
@@ -239,7 +240,7 @@ def _store_pack(seq: str, body: dict, *, research_sources: list | None = None) -
 def test_stage10_has_no_rebuild_and_delivers_via_copy_final_word(
     workspace, monkeypatch, tmp_path
 ) -> None:
-    from essay_writer import word
+    from essay_writer.word import word
 
     assert not hasattr(late_chain, "_".join(("build", "finished", "word")))
     assert not hasattr(late_chain, "_".join(("", "saved", "draft", "lines", "for", "write")))

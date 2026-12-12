@@ -18,18 +18,18 @@ from helpers import (
 from test_stage10_sequence_write import MODULE, NUMBER, _brief, _kick, _output, _pack, _park
 
 from essay_writer.brief.brief_contract import remember_registration
-from essay_writer.late_chain import finish_stage_reply
 from essay_writer.paths import work_dir
 from essay_writer.specialists.grok_bot import basics_pass_lines
-from essay_writer.stage_launch import (
+from essay_writer.stages.late_chain import finish_stage_reply
+from essay_writer.stages.stage_launch import (
     REMOTE_CLOUD_BANNED,
     spawn_grok,
     stage_launch,
     start_stage_mid,
 )
-from essay_writer.stage_llm import stage_settings
-from essay_writer.stage_run import _commit_pointer, essay_stage
-from essay_writer.stage_state import load_pointer
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.stages.stage_run import _commit_pointer, essay_stage
+from essay_writer.stages.stage_state import load_pointer
 from essay_writer.state import load_state, save_state
 
 MISSING = "The final Word file is missing."
@@ -94,13 +94,13 @@ def _confirm(monkeypatch, documents, *, mounted: bool) -> tuple[str, dict]:
             seen["before_close"] = True
         return real(essay_id, base, proposed, note=note, note_text=note_text)
 
-    monkeypatch.setattr("essay_writer.stage_run._commit_pointer", watching)
+    monkeypatch.setattr("essay_writer.stages.stage_run._commit_pointer", watching)
     look = "\n".join(basics_pass_lines(seq)) + "\nThe final file is ready."
     draft = essay_stage(seq, "10", "preview", look)
     assert draft["ok"] is True, draft
     saved = essay_stage(seq, "10", "save", **picked(draft))
     assert seen["before_close"] is True
-    monkeypatch.setattr("essay_writer.stage_run._commit_pointer", real)
+    monkeypatch.setattr("essay_writer.stages.stage_run._commit_pointer", real)
     return seq, saved
 
 
@@ -108,7 +108,7 @@ def _forbid_rewrite(monkeypatch) -> None:
     def forbid(*_args, **_kwargs):
         raise AssertionError("the final Word file was written again")
 
-    monkeypatch.setattr("essay_writer.word.write_docx", forbid)
+    monkeypatch.setattr("essay_writer.word.word.write_docx", forbid)
 
 
 def _says_missing(body: dict) -> None:
@@ -248,7 +248,7 @@ def _with_link(command: list[str]) -> list[str]:
 def _patch_binaries(monkeypatch) -> _Launcher:
     launch = _Launcher()
     monkeypatch.setattr("essay_writer.install.setup.grokbuild_binary", lambda: "/bin/grok")
-    monkeypatch.setattr("essay_writer.stage_launch.open_mid_child", launch)
+    monkeypatch.setattr("essay_writer.stages.stage_launch.open_mid_child", launch)
     return launch
 
 

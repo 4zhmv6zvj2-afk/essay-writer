@@ -147,7 +147,7 @@ def reference_sources(essay_id: str) -> list[dict[str, object]]:
     listed = reviewer_sources(essay_id)
     if listed is not None:
         return [row for row in listed if isinstance(row, dict)]
-    from essay_writer.word_log import pack_sources
+    from essay_writer.word.word_log import pack_sources
 
     state = load_state(essay_id)
     pack = state.get("saved_pack")
@@ -230,7 +230,7 @@ def _handbook_problem() -> str | None:
 
 
 def _open(path: Path):
-    from essay_writer.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
+    from essay_writer.word.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
 
     if not Path(path).is_file():
         return None
@@ -244,7 +244,7 @@ _REF_HEADINGS = frozenset({"references", "reference list", "list of references",
 
 
 def _split(document) -> tuple[list[Any], list[Any]]:
-    from essay_writer.docx_primitives import docx_style_names, paragraph_style_name
+    from essay_writer.word.docx_primitives import docx_style_names, paragraph_style_name
 
     style_names = docx_style_names(document)
     body: list[Any] = []
@@ -373,7 +373,7 @@ def _match_paragraph(paragraphs: list[Any], source: dict[str, object]):
 
 
 def _cite_covered(token: str, paragraphs: list[Any], essay_id: str | None = None) -> bool:
-    from essay_writer.word_references import token_is_covered
+    from essay_writer.word.word_references import token_is_covered
 
     # A stored short form whose Harvard line is already on the list is covered.
     # Otherwise the year is the first bracket after the family name on the line.

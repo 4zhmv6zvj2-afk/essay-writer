@@ -14,7 +14,7 @@ from essay_writer.install.first_run import (
 )
 from essay_writer.install.setup import SETUP_PROMPT
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.stage_launch import stage_launch
+from essay_writer.stages.stage_launch import stage_launch
 
 FIRST_RUN_MAC_SPEECH = prompt_text("install/operator.md", "first_run_mac")
 

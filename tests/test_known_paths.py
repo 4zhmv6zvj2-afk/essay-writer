@@ -5,7 +5,6 @@ from pathlib import Path
 
 from helpers import ESSAY, OTHER, open_sequence
 
-from essay_writer.essay_draft import gathered_pdfs, reconcile_before_4b
 from essay_writer.known_paths import (
     KNOWN_PATHS_LINE,
     RESEARCH_STAGES,
@@ -14,7 +13,8 @@ from essay_writer.known_paths import (
     is_roam_root,
     repo_root,
 )
-from essay_writer.stage_llm import stage_settings
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.word.essay_draft import gathered_pdfs, reconcile_before_4b
 
 REPO = Path(__file__).resolve().parents[1]
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"

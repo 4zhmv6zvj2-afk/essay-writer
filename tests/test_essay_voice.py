@@ -19,22 +19,23 @@ from helpers import open_sequence, pack, picked, plant_gathered_source, plant_st
 from essay_writer import __version__
 from essay_writer.brief.assignment_gate import read_assignment
 from essay_writer.brief.diary import title_page_spec
-from essay_writer.follow_up import DEPTH_PROMPT
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.shells import front_office_call
 from essay_writer.specialists.grok_bot import STAGE5_SAVE_LINE, saved_next
-from essay_writer.stage7 import _QUESTIONS, ASK_FIRST, answers_mean_no_change, note_edits
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import (
+from essay_writer.stages.follow_up import DEPTH_PROMPT
+from essay_writer.stages.stage7 import _QUESTIONS, ASK_FIRST, answers_mean_no_change, note_edits
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import (
     advances_without_confirm,
     stage_settings,
     stage_title,
     stage_uses_confirm_card,
 )
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
+from essay_writer.stages.writing_basics import CHECKLISTS, STAGE_ORDER
 from essay_writer.state import load_state, save_state
 from essay_writer.student_turns import (
     REDIRECT_ORDER,
@@ -43,8 +44,7 @@ from essay_writer.student_turns import (
     STAGE7_LINE,
     redirect_for,
 )
-from essay_writer.word import cover_lines
-from essay_writer.writing_basics import CHECKLISTS, STAGE_ORDER
+from essay_writer.word.word import cover_lines
 
 REPO = Path(__file__).resolve().parents[1]
 FRIEND = "Sound like a helpful friend guiding one step at a time, not a help desk or a system log."

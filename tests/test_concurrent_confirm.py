@@ -9,11 +9,11 @@ import threading
 
 from helpers import open_sequence
 
-from essay_writer import stage_run, stage_state
 from essay_writer.paths import work_dir
 from essay_writer.shells import front_office_call
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer
+from essay_writer.stages import stage_run, stage_state
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
 
 LOOK = "Look A stays."
 NEWER = "Look B replaces."

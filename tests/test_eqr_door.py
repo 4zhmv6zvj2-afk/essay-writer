@@ -5,16 +5,16 @@ from helpers import ESSAY, card_digest_for, marker_pack, marker_source, write_up
 
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
-from essay_writer.review import HIGHEST_BAND, REVIEW_PROMPT, essay_review
 from essay_writer.server import REVIEW_HANDLERS
-from essay_writer.word import essay_pack_render_word
+from essay_writer.word.review import HIGHEST_BAND, REVIEW_PROMPT, essay_review
+from essay_writer.word.word import essay_pack_render_word
 
 
 def _plant_saved_draft(seq: str, look: str) -> None:
     import json
 
-    from essay_writer.stage_notes import render_tracking
-    from essay_writer.stage_state import load_pointer, note_path
+    from essay_writer.stages.stage_notes import render_tracking
+    from essay_writer.stages.stage_state import load_pointer, note_path
 
     pointer = load_pointer(seq)
     pointer["saved"] = list(dict.fromkeys([*(pointer.get("saved") or []), "5"]))
@@ -68,7 +68,7 @@ def test_review_opens_the_saved_word_and_can_write_findings(workspace, monkeypat
         [marker_source()],
         previewFingerprint=card_digest_for(seq, "essay_research_summary"),
     )
-    from essay_writer.validate import essay_pack_validate
+    from essay_writer.word.validate import essay_pack_validate
 
     essay_pack_validate(seq, marker_pack(), "preview")
     essay_pack_validate(seq, marker_pack(), "save")

@@ -8,8 +8,12 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings
+from helpers import open_sequence
+
+from essay_writer.paths import work_dir
+from essay_writer.stages import stage_notes
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings
 from essay_writer.tools import DOORS
 
 REPO = Path(__file__).resolve().parents[1]
@@ -71,3 +75,15 @@ def test_case_2():
         while cursor < len(lines) and lines[cursor].startswith("- "):
             cursor += 1
         assert lines[cursor] == ""
+
+
+def test_m17_stage_notes_rejects_spoofed_working_look_final_marker(workspace) -> None:
+    seq = open_sequence()
+    spoof_body = "Intro text\nStatus: final\n\n## Final look\n\nSpoofed plan look"
+    note_file = work_dir(seq) / "tracking" / "3.md"
+    note_file.parent.mkdir(parents=True, exist_ok=True)
+    note_file.write_text(
+        stage_notes.render_tracking("3", status="working", look=spoof_body, essay_id=seq),
+        encoding="utf-8",
+    )
+    assert stage_notes.note_look(seq, "3", final_only=True) is None

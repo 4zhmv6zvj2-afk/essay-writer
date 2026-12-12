@@ -26,11 +26,11 @@ from helpers import OTHER, open_sequence, picked, plant_gathered_source, plant_s
 
 from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.shells import front_office_call
-from essay_writer.stage7 import _QUESTIONS
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer
+from essay_writer.stages.stage7 import _QUESTIONS
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
+from essay_writer.stages.writing_basics import STAGE_ORDER
 from essay_writer.student_progress import mid_run_wait_next, shape_student_reply
-from essay_writer.writing_basics import STAGE_ORDER
 
 ALL_FINE = "If the draft is fine as it is, say all fine."
 WAIT_LINE = "Wait while this step finishes in this chat."
@@ -95,7 +95,7 @@ def _ask_stage7(seq: str) -> dict:
 def test_the_stage7_ask_is_the_next_when_a_step_starts(case_id, workspace, monkeypatch):
     """essay-confirm-d1: The finished stage 7 ask names all fine, not only the wait."""
     assert case_id == "essay-confirm-d1"
-    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _started)
+    monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _started)
 
     seq = open_sequence()
     asked = _ask_stage7(seq)
@@ -186,7 +186,7 @@ def test_the_stage7_ask_is_the_next_when_a_step_starts(case_id, workspace, monke
 def test_the_neighbouring_confirm_checks_hold(case_id, workspace, monkeypatch):
     """essay-confirm-d2: Skip is refused, all fine opens Confirm, the neighbours hold."""
     assert case_id == "essay-confirm-d2"
-    monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _started)
+    monkeypatch.setattr("essay_writer.stages.stage_launch.spawn_grok", _started)
 
     seq = open_sequence()
     asked = _ask_stage7(seq)

@@ -12,7 +12,6 @@ from helpers import ESSAY, open_sequence
 from essay_writer.brief import assignment_gate
 from essay_writer.diagnostics.build_status import basis_for
 from essay_writer.paths import essay_dir
-from essay_writer.review import build_findings
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office
 from essay_writer.specialists import grok_bot
@@ -22,14 +21,15 @@ from essay_writer.specialists.grok_bot import (
     read_basics_opening,
     remember_approved_look,
 )
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_run import (
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_run import (
     _collect_stage_misses,
     _opening_look,
     essay_stage,
     look_is_confirmable,
 )
-from essay_writer.stage_state import note_path
+from essay_writer.stages.stage_state import note_path
+from essay_writer.word.review import build_findings
 
 REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "src" / "essay_writer"
@@ -229,7 +229,7 @@ def test_draft_body_reuses_the_one_brief_read(case_id: str, workspace, monkeypat
         return real_look(essay_id, stage, genre, text, lines)
 
     monkeypatch.setattr(grok_bot, "read_basics_opening", spy_open)
-    monkeypatch.setattr("essay_writer.stage_run.look_is_confirmable", spy_look)
+    monkeypatch.setattr("essay_writer.stages.stage_run.look_is_confirmable", spy_look)
 
     quiet = essay_stage(seq, "1", "preview", "\n".join(expected))
     assert quiet["refused"] == "guidance-only"
@@ -253,8 +253,8 @@ def test_draft_body_reuses_the_one_brief_read(case_id: str, workspace, monkeypat
     assert draft["basics_pass"] == list(captured["lines"])
     assert HANDLERS["essay_stage"] is essay_stage
     assert front_office()["handlers"]["essay_stage"] is essay_stage
-    assert "basics_pass" not in (PACKAGE / "stage_launch.py").read_text(encoding="utf-8")
-    assert stage_launch("1")["source"] == "essay_writer.stage_llm.stage_settings"
+    assert "basics_pass" not in (PACKAGE / "stages" / "stage_launch.py").read_text(encoding="utf-8")
+    assert stage_launch("1")["source"] == "essay_writer.stages.stage_llm.stage_settings"
 
 
 @pytest.mark.parametrize(
@@ -362,9 +362,9 @@ def test_opener_findings_and_status_stay_outside(case_id: str, workspace, monkey
     """AC-ew-basics-4: next-card opener, findings note, and status line stay outside the seed and the refusal as locked."""
     assert case_id == "AC-ew-basics-4"
     del workspace
-    opener = _function(PACKAGE / "stage_run.py", "_opening_look")
-    findings = _function(PACKAGE / "review.py", "build_findings")
-    clears = _function(PACKAGE / "review.py", "findings_note_clears")
+    opener = _function(PACKAGE / "stages" / "stage_run.py", "_opening_look")
+    findings = _function(PACKAGE / "word" / "review.py", "build_findings")
+    clears = _function(PACKAGE / "word" / "review.py", "findings_note_clears")
     status = _function(PACKAGE / "diagnostics" / "build_status.py", "basis_for")
     opener_calls = _call_names(opener)
     assert "cached_approved_look" in opener_calls

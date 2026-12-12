@@ -8,8 +8,8 @@ save log.
 from __future__ import annotations
 
 from essay_writer.paths import work_dir
-from essay_writer.stage_llm import stage_settings, stage_title
-from essay_writer.stage_state import load_pointer, note_path
+from essay_writer.stages.stage_llm import stage_settings, stage_title
+from essay_writer.stages.stage_state import load_pointer, note_path
 
 
 def render_tracking(

@@ -21,10 +21,10 @@ from essay_writer.citations.citation_limits import (
 )
 from essay_writer.citations.cite_open import citation_year, page_span_printed, publication_year
 from essay_writer.citations.not_in_sources import check_claims
-from essay_writer.gates import _gathered_texts, unquoted_exact
 from essay_writer.research import safe_url
 from essay_writer.research.downloads import classify_download, links_card
 from essay_writer.research.resolvers import doi_org_lookup
+from essay_writer.word.gates import _gathered_texts, unquoted_exact
 
 
 def _escape(text: str) -> str:

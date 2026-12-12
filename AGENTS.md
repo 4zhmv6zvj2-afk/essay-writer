@@ -14,6 +14,6 @@
 ## High-impact couplings
 
 - `tests/conftest.py`: `autouse=True` fixtures affect every test; never write directories into raw `tmp_path` or shadow `HOME` env overrides, and run unrelated modules (`test_durable_state.py`, `test_install_hardening.py`, `test_student_chat_paths.py`) or the full suite after changes.
-- `src/essay_writer/prompts/` and `src/essay_writer/stage_llm.py`: regenerate snapshots (`tools/update_prompt_snapshot.py`) and docs (`tools/generate_docs.py`), then run `pytest -m contract -q`.
+- `src/essay_writer/prompts/` and `src/essay_writer/stages/stage_llm.py`: regenerate snapshots (`tools/update_prompt_snapshot.py`) and docs (`tools/generate_docs.py`), then run `pytest -m contract -q`.
 - Root files and distribution: add any new tracked root file to `MANIFEST.in` so the sdist test job carries it.
 - Tracked-file hygiene: use RFC-reserved test email domains (`example.com`, `example.org`, `example.invalid`) and documented placeholder paths (`student`, `example`, `alice`, `bob`, `user`, `you`).

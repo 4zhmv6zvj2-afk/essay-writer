@@ -27,7 +27,7 @@ from typing import NamedTuple
 
 import pytest
 
-import essay_writer.stage_run as stage_run
+import essay_writer.stages.stage_run as stage_run
 
 pytestmark = pytest.mark.contract
 
@@ -40,7 +40,7 @@ PACKAGE_NAME = "essay_writer"
 CYCLE_BREAKERS: frozenset[tuple[str, str]] = frozenset(
     {
         ("brief.assignment_gate", "brief.brief_contract"),
-        ("citations.not_in_sources", "validate"),
+        ("citations.not_in_sources", "word.validate"),
         ("diagnostics.debug_log", "diagnostics.health"),
         ("diagnostics.debug_log", "diagnostics.ml_events"),
         ("diagnostics.debug_log", "diagnostics.operator_event"),
@@ -50,8 +50,8 @@ CYCLE_BREAKERS: frozenset[tuple[str, str]] = frozenset(
         ("projects", "chat_rules"),
         ("specialists.grok_bot", "chat_rules"),
         ("specialists.grok_bot", "server"),
-        ("specialists.grok_bot", "stage_llm"),
-        ("state", "stage_state"),
+        ("specialists.grok_bot", "stages.stage_llm"),
+        ("state", "stages.stage_state"),
         ("tools", "server"),
     }
 )
@@ -60,30 +60,30 @@ CYCLE_BREAKERS: frozenset[tuple[str, str]] = frozenset(
 MUTUAL_PAIRS: frozenset[tuple[str, str]] = frozenset(
     {
         ("brief.assignment_gate", "brief.brief_contract"),
-        ("brief.assignment_handoff", "essay_draft"),
-        ("brief.brief_contract", "validate"),
+        ("brief.assignment_handoff", "word.essay_draft"),
+        ("brief.brief_contract", "word.validate"),
         ("chat_rules", "projects"),
-        ("citations.not_in_sources", "validate"),
+        ("citations.not_in_sources", "word.validate"),
         ("diagnostics.build_status", "specialists.grok_bot"),
         ("diagnostics.debug_log", "diagnostics.health"),
         ("diagnostics.debug_log", "diagnostics.ml_events"),
         ("diagnostics.debug_log", "diagnostics.operator_event"),
-        ("diagnostics.pack_backup", "validate"),
+        ("diagnostics.pack_backup", "word.validate"),
         ("install.setup", "research.search"),
         ("projects", "specialists.grok_bot"),
-        ("review", "specialists.grok_bot"),
-        ("review", "word"),
-        ("rewrite_baseline", "specialists.writer"),
         ("server", "shells"),
         ("server", "tools"),
-        ("specialists.grok_bot", "stage_llm"),
+        ("specialists.grok_bot", "stages.stage_llm"),
+        ("specialists.grok_bot", "word.review"),
+        ("specialists.writer", "word.rewrite_baseline"),
+        ("word.review", "word.word"),
     }
 )
 
 STAGE_LAYERS = frozenset(
     {
-        "stage_notes",
-        "stage_state",
+        "stages.stage_notes",
+        "stages.stage_state",
     }
 )
 STAGE_RUN_IMPORTS = (
@@ -289,7 +289,7 @@ def import_graph() -> ImportGraph:
                     load.add((module_id, target))
                 elif kind == "function":
                     deferred.add((module_id, target))
-            if "stage_run" in targets:
+            if "stages.stage_run" in targets:
                 stage_hits.append((module_id, kind, _import_names(node)))
     return ImportGraph(
         modules=frozenset(modules),
@@ -394,8 +394,10 @@ def test_the_walk_covers_vendor_and_package_inits() -> None:
     assert "install" in graph.modules
     assert "research" in graph.modules
     assert "specialists" in graph.modules
+    assert "stages" in graph.modules
     assert "tools" in graph.modules
     assert "prompts" in graph.modules
+    assert "word" in graph.modules
 
 
 def test_load_graph_is_a_dag() -> None:
@@ -456,7 +458,7 @@ def _redundant_aliases(path: Path) -> list[str]:
 
 
 def test_stage_run_does_not_reexport_moved_state_names() -> None:
-    track = PACKAGE / "stage_run.py"
+    track = PACKAGE / "stages" / "stage_run.py"
     assert _redundant_aliases(track) == []
     leaked = [name for name in _STATE_NAMES if hasattr(stage_run, name)]
     assert leaked == []
@@ -465,9 +467,9 @@ def test_stage_run_does_not_reexport_moved_state_names() -> None:
 def test_importing_state_and_note_does_not_load_stage_run() -> None:
     code = (
         "import sys\n"
-        "import essay_writer.stage_state\n"
-        "import essay_writer.stage_notes\n"
-        "assert 'essay_writer.stage_run' not in sys.modules, "
+        "import essay_writer.stages.stage_state\n"
+        "import essay_writer.stages.stage_notes\n"
+        "assert 'essay_writer.stages.stage_run' not in sys.modules, "
         "sorted(name for name in sys.modules if name.startswith('essay_writer'))\n"
     )
     env = dict(os.environ)
@@ -487,8 +489,8 @@ def test_importing_state_and_note_does_not_load_stage_run() -> None:
 
 
 def test_the_minting_contextvar_name_stays_absent() -> None:
-    state = PACKAGE / "stage_state.py"
+    state = PACKAGE / "stages" / "stage_state.py"
     source = state.read_text(encoding="utf-8")
-    track = PACKAGE / "stage_run.py"
+    track = PACKAGE / "stages" / "stage_run.py"
     source += track.read_text(encoding="utf-8")
     assert "_MINTING" not in source

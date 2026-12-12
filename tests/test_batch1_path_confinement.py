@@ -6,7 +6,6 @@ import json
 
 from helpers import ESSAY, OTHER, open_sequence
 
-from essay_writer.essay_draft import ship_4b
 from essay_writer.files import essay_originals
 from essay_writer.intake import essay_unassigned_collect
 from essay_writer.known_paths import (
@@ -17,6 +16,7 @@ from essay_writer.known_paths import (
 from essay_writer.projects import essay_project_delete
 from essay_writer.research.saved_sources import _file_digest, _resolve_note, attach_note, note_file
 from essay_writer.sequence_handoff import essay_handoff
+from essay_writer.word.essay_draft import ship_4b
 from tests.test_sequence_handoff import _build_handoff_zip
 
 PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"

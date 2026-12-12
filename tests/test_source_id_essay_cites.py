@@ -30,8 +30,6 @@ from test_word_references_4a import (
 
 from essay_writer.citations.harvard_ref_check import compliance_misses
 from essay_writer.citations.not_in_sources import gather_sources
-from essay_writer.essay_draft import ship_4b
-from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research.papers_to_download import (
     cited_source_ids,
@@ -49,10 +47,12 @@ from essay_writer.research.sources import stable_source_id
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, writer_handlers
 from essay_writer.specialists.writer import finish_first_draft
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_notes import render_tracking
-from essay_writer.stage_state import load_pointer, note_path
-from essay_writer.word_references import token_is_covered
+from essay_writer.stages.late_chain import write_stage10
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_notes import render_tracking
+from essay_writer.stages.stage_state import load_pointer, note_path
+from essay_writer.word.essay_draft import ship_4b
+from essay_writer.word.word_references import token_is_covered
 
 REPO = Path(__file__).resolve().parents[1]
 NOTE = "The opened file states the limit, and the year is the one stored on the list."

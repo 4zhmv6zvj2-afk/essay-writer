@@ -45,20 +45,20 @@ from test_word_title_limit import (
 
 from essay_writer import __version__
 from essay_writer.brief.brief_contract import remember_registration
-from essay_writer.essay_draft import ship_4b, write_annotation_docx
-from essay_writer.late_chain import _write_comments, write_stage10
 from essay_writer.paths import module_code, work_dir
 from essay_writer.projects import _rewrite_docx
 from essay_writer.research.download_state import save_download_docx
 from essay_writer.research.saved_sources import list_written, load_citation_list, short_in_text
-from essay_writer.review import NORTH_STAR, write_findings_note
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import HOUSE_MODEL
-from essay_writer.stage_notes import render_tracking
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import blank_pointer, load_pointer, note_path
+from essay_writer.stages.late_chain import _write_comments, write_stage10
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import HOUSE_MODEL
+from essay_writer.stages.stage_notes import render_tracking
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import blank_pointer, load_pointer, note_path
 from essay_writer.state import load_state, save_state
-from essay_writer.word import (
+from essay_writer.word.essay_draft import ship_4b, write_annotation_docx
+from essay_writer.word.review import NORTH_STAR, write_findings_note
+from essay_writer.word.word import (
     cover_lines,
     write_critical_review_docx,
     write_docx,
@@ -185,7 +185,7 @@ def _assert_opening_once(path: Path, draft: list[str], *, short: str) -> list[st
 def test_stage10_close_writes_the_opening_once_after_the_cover(workspace, monkeypatch, tmp_path):
     """AC-cover-1: When the citation check already passes, Stage 10 writes a new final Word file whose name is not the first-draft name, stores the step, and can close. The essay opening paragraph appears only once in that file, as the first paragraph of the essay body after any short cover. It must not also appear above the cover line."""
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(tmp_path / "Documents"))
-    monkeypatch.setattr("essay_writer.review.final_review", lambda _seq: (None, "PASS"))
+    monkeypatch.setattr("essay_writer.word.review.final_review", lambda _seq: (None, "PASS"))
     seq, paragraphs, draft_path = _synthetic_fixture(title=STORED_TITLE)
     assert seq == STORED_TITLE
     draft = essay_stage(seq, "10", "preview", "The final file is ready.")
@@ -524,7 +524,7 @@ def test_the_final_write_does_not_prepend_the_opening(workspace, monkeypatch, tm
 
 def test_public_wording_covers_cursor_and_grok_build(workspace):
     """AC-public-1: Public wording only in the repo, commits, and pull request. Grok Bot and Grok Build share the same final-file body rule, or a residual is named. Opaque deny-list test ids."""
-    from essay_writer.word import _cover_without_opening
+    from essay_writer.word.word import _cover_without_opening
 
     for stage in ("6", "9", "10"):
         assert stage_launch(stage)["settings"]["rules"]

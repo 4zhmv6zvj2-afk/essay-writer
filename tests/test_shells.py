@@ -13,7 +13,6 @@ from essay_writer.install.first_run import (
     package_root,
     render_server_table,
 )
-from essay_writer.review import essay_review
 from essay_writer.server import (
     HANDLERS,
     INSTRUCTIONS,
@@ -31,6 +30,7 @@ from essay_writer.shells import (
     mount_handler,
 )
 from essay_writer.tools import DOORS
+from essay_writer.word.review import essay_review
 
 
 def test_front_office_holds_the_writer_handlers():

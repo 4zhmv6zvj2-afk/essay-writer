@@ -1,6 +1,6 @@
 """Single stage launch and mid-office file-work runner for Grok Build.
 
-Reads each stage row directly from ``essay_writer.stage_llm.stage_settings``
+Reads each stage row directly from ``essay_writer.stages.stage_llm.stage_settings``
 (model, reasoning effort, rules, context window, and tracking paths) and
 runs only validated local ``grok`` commands in a pseudo-terminal child.
 """
@@ -14,7 +14,7 @@ from collections.abc import Callable
 from typing import IO, Any
 
 from essay_writer.install.host_env import RESIDUALS
-from essay_writer.stage_llm import RULES_SOURCE, stage_settings
+from essay_writer.stages.stage_llm import RULES_SOURCE, stage_settings
 
 SOURCE = RULES_SOURCE
 REMOTE_CLOUD_BANNED = "remote-cloud-banned"
@@ -199,7 +199,7 @@ def stage_launch(
     if saved_sources:
         launch["saved_sources"] = saved_sources
     if stage == "5":
-        from essay_writer.draft_length import fit_critical_reviews
+        from essay_writer.word.draft_length import fit_critical_reviews
 
         window = item["context_window"] if budget is None else budget
         launch["context_fit"] = fit_critical_reviews(reviews, reopens=reopens, budget=window)

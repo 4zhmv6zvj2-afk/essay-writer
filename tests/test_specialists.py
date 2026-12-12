@@ -2,13 +2,10 @@
 
 from pathlib import Path
 
-from essay_writer import late_chain, stage_launch, stage_run, word
-from essay_writer.essay_draft import ship_4a
 from essay_writer.install.first_run import package_root
 from essay_writer.known_paths import allow_research_path
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.research.search import essay_dig
-from essay_writer.review import REVIEW_PROMPT, eqr_verdict, essay_review
 from essay_writer.server import HANDLERS, REVIEW_HANDLERS
 from essay_writer.shells import (
     bot_share_document,
@@ -19,9 +16,13 @@ from essay_writer.specialists import ROLES
 from essay_writer.specialists.grok_bot import LANGUAGE
 from essay_writer.specialists.grok_bot import front_office_call as grok_speak
 from essay_writer.specialists.writer import FIRST_DRAFT_NOTE
-from essay_writer.stage_llm import first_draft_note
-from essay_writer.stage_run import essay_stage as stage_run_stage
-from essay_writer.word import essay_pack_render_word as word_render
+from essay_writer.stages import late_chain, stage_launch, stage_run
+from essay_writer.stages.stage_llm import first_draft_note
+from essay_writer.stages.stage_run import essay_stage as stage_run_stage
+from essay_writer.word import word
+from essay_writer.word.essay_draft import ship_4a
+from essay_writer.word.review import REVIEW_PROMPT, eqr_verdict, essay_review
+from essay_writer.word.word import essay_pack_render_word as word_render
 
 
 def test_four_roles_and_the_spine():
@@ -56,15 +57,15 @@ def test_personality_has_one_source():
 
 def test_spine_and_build_call_consolidated_modules_without_duplicating_gates():
     spine = Path(stage_run.__file__).read_text(encoding="utf-8")
-    assert "essay_writer.essay_draft" in spine
-    assert "essay_writer.review" in spine
+    assert "essay_writer.word.essay_draft" in spine
+    assert "essay_writer.word.review" in spine
     assert "def assignment_gate" not in spine
     office = Path(stage_launch.__file__).read_text(encoding="utf-8")
     assert "def essay_dig" not in office
     assert "def assignment_gate" not in office
     assert "stage_settings" in office
-    assert "essay_writer.review" in Path(word.__file__).read_text(encoding="utf-8")
-    assert "essay_writer.review" in Path(late_chain.__file__).read_text(encoding="utf-8")
+    assert "essay_writer.word.review" in Path(word.__file__).read_text(encoding="utf-8")
+    assert "essay_writer.word.review" in Path(late_chain.__file__).read_text(encoding="utf-8")
 
 
 def test_later_layers_are_not_in_this_ship():

@@ -16,10 +16,10 @@ from essay_writer.projects import (
     stage_name,
 )
 from essay_writer.research.research import essay_research_summary
-from essay_writer.revise import essay_revise
 from essay_writer.server import INSTRUCTIONS
+from essay_writer.stages.writing_basics import basics_lines
 from essay_writer.tools import DOORS
-from essay_writer.writing_basics import basics_lines
+from essay_writer.word.revise import essay_revise
 
 MODULE = "MOD1011AA"
 OTHER = "MOD1008AA"

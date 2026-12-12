@@ -16,12 +16,12 @@ from helpers import open_sequence, picked
 
 from essay_writer.diagnostics.incident import incident_path
 from essay_writer.paths import work_dir
-from essay_writer.stage_llm import STAGE_ORDER
-from essay_writer.stage_notes import note_look
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import blank_pointer, load_pointer
+from essay_writer.stages.stage_llm import STAGE_ORDER
+from essay_writer.stages.stage_notes import note_look
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import blank_pointer, load_pointer
 from essay_writer.state import load_state, record_damage_refusal
-from essay_writer.word import write_first_draft_word
+from essay_writer.word.word import write_first_draft_word
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "state"
@@ -96,7 +96,7 @@ def test_the_current_snapshot_writes_word_and_advances(workspace) -> None:
     written = write_first_draft_word(seq)
     assert written["wrote"] is True, written
     assert Path(str(work_dir(seq) / "output" / f"{seq}.docx")).is_file()
-    from essay_writer.review import essay_review
+    from essay_writer.word.review import essay_review
 
     rev_preview = essay_review(seq, "6", "PASS", "preview")
     assert rev_preview["ok"] is True, rev_preview

@@ -9,9 +9,9 @@ note. No new pass/fail gate.
 from pathlib import Path
 
 from essay_writer.prompt_loader import sections as prompt_sections
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings
-from essay_writer.writing_basics import basics_lines
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.stages.writing_basics import basics_lines
 
 OPEN_GAP = prompt_sections("craft/voice.md")["open_gap"]
 
@@ -65,8 +65,8 @@ def test_ac3_the_bullet_keeps_the_gap_open_and_stays_prompt_only():
     folded = OPEN_GAP.casefold()
     for invented in ("invent a source", "take a side", "state the opposite", "assume the answer"):
         assert invented not in folded
-    gates = (REPO / "src" / "essay_writer" / "gates.py").read_text(encoding="utf-8")
-    validate = (REPO / "src" / "essay_writer" / "validate.py").read_text(encoding="utf-8")
+    gates = (REPO / "src" / "essay_writer" / "word" / "gates.py").read_text(encoding="utf-8")
+    validate = (REPO / "src" / "essay_writer" / "word" / "validate.py").read_text(encoding="utf-8")
     assert "OPEN_GAP" not in gates
     assert "OPEN_GAP" not in validate
     voice = (REPO / "src" / "essay_writer" / "prompts" / "craft" / "voice.md").read_text(

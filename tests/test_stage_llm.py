@@ -2,10 +2,9 @@
 
 from pathlib import Path
 
-from essay_writer.review import REVIEW_INSTRUCTIONS, REVIEW_PROMPT
 from essay_writer.server import INSTRUCTIONS, house_instructions
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK
-from essay_writer.stage_llm import (
+from essay_writer.stages.stage_llm import (
     HOUSE_MODEL,
     STAGE_KEYS,
     UNTRUSTED_FENCE,
@@ -13,8 +12,9 @@ from essay_writer.stage_llm import (
     eqr_llm_note,
     stage_settings,
 )
+from essay_writer.stages.writing_basics import CHECKLISTS, STAGE_ORDER
 from essay_writer.tools import DOORS
-from essay_writer.writing_basics import CHECKLISTS, STAGE_ORDER
+from essay_writer.word.review import REVIEW_INSTRUCTIONS, REVIEW_PROMPT
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -83,7 +83,7 @@ def test_prompt_overlay_is_the_existing_stage_prompt():
 
 
 def test_writer_and_reviewer_briefings_keep_settings_outside_prose():
-    assert "essay_writer.stage_llm" in INSTRUCTIONS
+    assert "essay_writer.stages.stage_llm" in INSTRUCTIONS
     assert "one markdown per paper" in INSTRUCTIONS.casefold()
     folded_instructions = INSTRUCTIONS.casefold()
     for removed in (
@@ -158,7 +158,7 @@ def test_stage_settings_name_model_effort_and_context_not_the_doors():
     assert stage_settings("eqr")["reasoning"] == "xhigh"
     assert stage_settings("eqr")["fast"] is False
     assert stage_settings("eqr")["context_window"] == 256_000
-    assert "essay_writer.stage_llm" in INSTRUCTIONS
+    assert "essay_writer.stages.stage_llm" in INSTRUCTIONS
     assert "256000" not in INSTRUCTIONS
     assert "500000" not in INSTRUCTIONS
 

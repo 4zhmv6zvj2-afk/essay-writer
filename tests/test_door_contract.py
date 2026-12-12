@@ -13,10 +13,10 @@ from test_prompt_budget import MAX_ASSEMBLED_TOKENS
 from essay_writer.prompt_content import SHARED_STAGE_SECTIONS
 from essay_writer.prompt_loader import bullets, sections
 from essay_writer.server import INSTRUCTIONS
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings, stage_tool_description
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings, stage_tool_description
+from essay_writer.stages.writing_basics import CHECKLISTS
 from essay_writer.tools import DOORS
-from essay_writer.writing_basics import CHECKLISTS
 
 REPO = Path(__file__).resolve().parents[1]
 SNAPSHOT = REPO / "tests" / "snapshots" / "prompts.json"

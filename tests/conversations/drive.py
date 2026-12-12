@@ -166,7 +166,7 @@ def docx_text(path: Path) -> str:
 
 def walk_through(shell: FakeShell, seq: str, stop: str) -> dict[str, Any]:
     """Save each stage through ``stop`` with one student sentence."""
-    from essay_writer.writing_basics import STAGE_ORDER
+    from essay_writer.stages.writing_basics import STAGE_ORDER
 
     last: dict[str, Any] = {}
     for stage in STAGE_ORDER:
@@ -233,7 +233,7 @@ def review_first_word(shell: FakeShell, seq: str) -> dict[str, Any]:
 
 def park_at_stage10(seq: str) -> None:
     """The pointer a finished stage 9 leaves. The shell then calls stage 10."""
-    from essay_writer.stage_state import load_pointer
+    from essay_writer.stages.stage_state import load_pointer
 
     pointer = load_pointer(seq)
     pointer["current"] = "10"

@@ -6,8 +6,8 @@ The acceptance label for each case is in the docstring.
 from __future__ import annotations
 
 from essay_writer.prompt_loader import bullets, sections
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings
 
 TOOL_DRAFTS = "The tool drafts."
 STUDENT_DIRECTS = "The student directs and confirms."

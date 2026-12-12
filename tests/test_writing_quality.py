@@ -10,22 +10,22 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-from essay_writer.late_chain import (
+from essay_writer.paths import work_dir
+from essay_writer.prompt_loader import text
+from essay_writer.stages.late_chain import (
     FIRST_DRAFT_READY,
     STAGE6_OPEN,
     STAGE6_READ_LIST,
     quiet_stage5,
 )
-from essay_writer.paths import work_dir
-from essay_writer.prompt_loader import text
-from essay_writer.review import (
+from essay_writer.stages.stage_launch import remote_cloud_argv, stage_launch
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.word.review import (
     CLAIM_CHECKS,
     NORTH_STAR,
     REVIEW_PROMPT,
     findings_note_clears,
 )
-from essay_writer.stage_launch import remote_cloud_argv, stage_launch
-from essay_writer.stage_llm import stage_settings
 
 REPO = Path(__file__).resolve().parents[1]
 HELPERS = REPO / "docs" / "academic-writing-helpers.md"
@@ -150,8 +150,8 @@ def test_review_names_a_stretched_paper_and_still_clears():
     source = inspect.getsource(findings_note_clears)
     for token in ("stretched", "detector", "phrasebank", "read_list"):
         assert token.casefold() not in source.casefold()
-    gates = (REPO / "src" / "essay_writer" / "gates.py").read_text(encoding="utf-8")
-    validate = (REPO / "src" / "essay_writer" / "validate.py").read_text(encoding="utf-8")
+    gates = (REPO / "src" / "essay_writer" / "word" / "gates.py").read_text(encoding="utf-8")
+    validate = (REPO / "src" / "essay_writer" / "word" / "validate.py").read_text(encoding="utf-8")
     for blob in (gates, validate):
         assert "phrasebank" not in blob.casefold()
         assert "read_list" not in blob

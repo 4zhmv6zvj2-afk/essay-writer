@@ -73,7 +73,7 @@ def test_pull_requests_run_macos_only_for_a_sensitive_path() -> None:
     for path in (
         "src/essay_writer/install/first_run_mac.py",
         "src/essay_writer/intake.py",
-        "src/essay_writer/word.py",
+        "src/essay_writer/word/word.py",
         "src/essay_writer/paths.py",
         "src/essay_writer/install/setup.py",
         "src/essay_writer/server.py",

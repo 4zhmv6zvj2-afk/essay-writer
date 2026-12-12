@@ -27,7 +27,7 @@ from essay_writer.durable import replace_bytes, replace_text
 from essay_writer.known_paths import refuse_repo_write
 from essay_writer.paths import module_code, work_dir
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.stage7 import comment_text, load_stage7
+from essay_writer.stages.stage7 import comment_text, load_stage7
 from essay_writer.state import load_state
 from essay_writer.student_voice import say
 from essay_writer.user_place import (
@@ -35,17 +35,17 @@ from essay_writer.user_place import (
     final_place,
     master_word,
 )
-from essay_writer.word_log import (
+from essay_writer.word.word_log import (
     FIRST_DRAFT_READY,
     chat_leaks,
     mark_quiet,
     pack_sources,
     word_pack,
 )
-from essay_writer.word_log import (
+from essay_writer.word.word_log import (
     QUIET_STEP as QUIET_STEP,
 )
-from essay_writer.word_log import (
+from essay_writer.word.word_log import (
     quiet_word_step as quiet_word_step,
 )
 
@@ -61,7 +61,7 @@ def next_run(essay_id: str, stage: str) -> dict[str, Any] | None:
     if stage == "8":
         return {"stage": "9", "run": "references", "separate": True, "runs_in_this_step": 1}
     if stage == "9":
-        from essay_writer.review import final_review
+        from essay_writer.word.review import final_review
 
         text, verdict = final_review(essay_id)
         if text:
@@ -89,7 +89,7 @@ STAGE6_READ_LIST = prompt_text("chat/chat.md", "stage6_read_list")
 
 
 def quiet_next(stage: str, *, blocked: bool, place: str) -> str | None:
-    from essay_writer.next_step import quiet_stage_line
+    from essay_writer.stages.next_step import quiet_stage_line
 
     return quiet_stage_line(stage, blocked=blocked, place=place)
 
@@ -115,7 +115,7 @@ def _stage5_shown_line(essay_id: str, line: str) -> tuple[str, int | None]:
         first_draft_below_minimum,
         first_draft_unreadable,
     )
-    from essay_writer.stage_notes import note_look
+    from essay_writer.stages.stage_notes import note_look
 
     saved = note_look(essay_id, "5")
     if not isinstance(saved, str) or not saved.strip():
@@ -146,7 +146,7 @@ def quiet_stage5(body: dict[str, Any], essay_id: str) -> dict[str, Any]:
     if isinstance(counted, int):
         body["counted_words"] = counted
     quiet = mark_quiet(body, line, step="5", speak_next=False)
-    from essay_writer.next_step import write_stage_next
+    from essay_writer.stages.next_step import write_stage_next
 
     write_stage_next(quiet, line)
     quiet["checklist_in_chat"] = False
@@ -282,7 +282,7 @@ def _hydrate_pack_from_docx_cover(
 
 
 def _paragraph_text_style(paragraph, style_names=None) -> tuple[str, str]:
-    from essay_writer.docx_primitives import paragraph_style_name
+    from essay_writer.word.docx_primitives import paragraph_style_name
 
     text = paragraph.text.strip()
     style = paragraph_style_name(paragraph, style_names)
@@ -295,7 +295,7 @@ def _reference_lines_from_docx(document) -> list[str]:
     from docx.table import Table
     from docx.text.paragraph import Paragraph
 
-    from essay_writer.docx_primitives import docx_style_names
+    from essay_writer.word.docx_primitives import docx_style_names
 
     style_names = docx_style_names(document)
     lines: list[str] = []
@@ -326,7 +326,7 @@ def _reference_lines_from_docx(document) -> list[str]:
             continue
         if child.tag != qn("w:tbl") or not current:
             continue
-        from essay_writer.docx_primitives import MAX_DOCX_TABLE_CELLS, iter_table_tc_elements
+        from essay_writer.word.docx_primitives import MAX_DOCX_TABLE_CELLS, iter_table_tc_elements
 
         table = Table(child, document)
         stop = False
@@ -343,7 +343,7 @@ def _reference_lines_from_docx(document) -> list[str]:
 
 
 def _reference_lines_in_docx(path: Path) -> int:
-    from essay_writer.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
+    from essay_writer.word.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
 
     try:
         document = open_docx_safe(path)
@@ -424,13 +424,13 @@ def _pack_from_citation_fields(
     source: Path,
 ) -> tuple[dict[str, Any], list[str], list[str], str] | None:
     """Recover an essay pack through ``read_citation_fields``."""
-    from essay_writer.docx_primitives import (
+    from essay_writer.word.docx_primitives import (
         DOCX_OPEN_ERRORS,
         docx_style_names,
         open_docx_safe,
         paragraph_style_name,
     )
-    from essay_writer.word import read_citation_fields
+    from essay_writer.word.word import read_citation_fields
 
     try:
         document = open_docx_safe(source)
@@ -500,7 +500,7 @@ def copy_final_word(
 ) -> dict[str, Any]:
     """Copy a reviewed Word file byte-for-byte only when its hash matches stored review."""
     from essay_writer.fingerprint import file_sha256
-    from essay_writer.review import (
+    from essay_writer.word.review import (
         essay_record_fingerprint,
         stored_review_record_hash,
         stored_review_word_hashes,
@@ -863,7 +863,7 @@ def _host_accepted_length(essay_id: str) -> bool:
     """
     from essay_writer.confirm import latest_draft
     from essay_writer.diagnostics.pack_backup import _durable_pack
-    from essay_writer.validate import TOOL as VALIDATE_TOOL
+    from essay_writer.word.validate import TOOL as VALIDATE_TOOL
 
     record = latest_draft(essay_id, VALIDATE_TOOL, include_consumed=True)
     if isinstance(record, dict):
@@ -880,7 +880,7 @@ def _pack_from_saved_draft(essay_id: str) -> dict[str, Any] | None:
     folder is not a reason to skip it. word.py calls back into this module,
     so the draft reader stays local to this function.
     """
-    from essay_writer.word import saved_first_draft_text
+    from essay_writer.word.word import saved_first_draft_text
 
     text = saved_first_draft_text(essay_id)
     if not isinstance(text, str) or not text.strip():
@@ -959,7 +959,7 @@ def _stage10_manifest(
     existing_ref_lines: int,
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """Manifest the pack and refuse a recovery that would drop references."""
-    from essay_writer.word import word_manifest
+    from essay_writer.word.word import word_manifest
 
     pack, report = word_manifest(essay_id, pack, product_log=False)
     refs_count = len(report.get("references") or [])
@@ -1009,7 +1009,7 @@ def _stage10_manifest(
 
 def _docx_reference_words(source: Path, *, exclude_citations: bool) -> int:
     """Count words printed in the existing sequence Word file's References section."""
-    from essay_writer.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
+    from essay_writer.word.docx_primitives import DOCX_OPEN_ERRORS, open_docx_safe
 
     try:
         document = open_docx_safe(source)
@@ -1042,7 +1042,7 @@ def _recovered_word_count_reason(
     if low <= total <= high:
         return None
     if total > high:
-        from essay_writer.rewrite_baseline import rewrite_vs_opened_word, stricter_invented_max
+        from essay_writer.word.rewrite_baseline import rewrite_vs_opened_word, stricter_invented_max
 
         if stricter_invented_max(essay_id, rules, high=high) is not None:
             decision = rewrite_vs_opened_word(
@@ -1142,7 +1142,7 @@ def _stage10_gate(
             body["refused"] = "word-count"
             body["reason"] = reason
             return None, body
-    from essay_writer.word_references import stage10_reference_block
+    from essay_writer.word.word_references import stage10_reference_block
 
     checked_pack = dict(pack)
     checked_pack["essay_id"] = essay_id
@@ -1207,7 +1207,7 @@ def _write_stage10_sequence(
 
     A failed check leaves the existing file byte-for-byte unchanged.
     """
-    from essay_writer.word import empty_footer_refusal
+    from essay_writer.word.word import empty_footer_refusal
 
     pack = dict(prepared["pack"])
     pack_id = pack.get("essay_id")
@@ -1407,7 +1407,7 @@ def _deliver_stage10(
         folder = root / f"{project}-10"
     folder.mkdir(parents=True, exist_ok=True)
     comments = folder / f"{project}-comments.docx"
-    from essay_writer.review import place_findings_note
+    from essay_writer.word.review import place_findings_note
 
     note = place_findings_note(essay_id, documents=root)
     body["findings_file"] = note
@@ -1531,14 +1531,14 @@ def write_stage10(essay_id: str, *, documents: Path | None = None) -> dict[str, 
 def _write_comments(essay_id: str, path: Path) -> None:
     from docx import Document
 
-    from essay_writer.docx_primitives import (
+    from essay_writer.word.docx_primitives import (
         WORD_TITLE_LIMIT,
         document_title,
         paragraph,
         save_docx,
         style_document,
     )
-    from essay_writer.review import eqr_record, eqr_verdict, student_findings_text
+    from essay_writer.word.review import eqr_record, eqr_verdict, student_findings_text
 
     document = Document()
     style_document(document)
@@ -1653,13 +1653,13 @@ def finish_stage_reply(
         if isinstance(delivery, dict):
             body["delivery"] = delivery
     elif stage == "10" and not body.get("stored"):
-        from essay_writer.review import final_review
+        from essay_writer.word.review import final_review
 
         blocked_text, verdict = final_review(essay_id)
         if blocked_text:
             body["blocked"] = True
             body["eqr"] = verdict
-    from essay_writer.next_step import apply_finished_stage_next
+    from essay_writer.stages.next_step import apply_finished_stage_next
 
     apply_finished_stage_next(
         body,

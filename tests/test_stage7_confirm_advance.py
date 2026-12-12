@@ -8,20 +8,36 @@ stage 7 and moves to stage 8. A typed yes saves the waiting card.
 from pathlib import Path
 
 from docx import Document
-from helpers import OTHER, open_sequence, picked, plant_gathered_source, plant_stage6_pass_record
+from helpers import (
+    ESSAY,
+    OTHER,
+    TOPIC,
+    card_digest_for,
+    mark_stage7_edited,
+    marker_pack,
+    marker_source,
+    open_sequence,
+    picked,
+    plant_gathered_source,
+    plant_stage6_pass_record,
+    write_upload,
+)
 
 from essay_writer.install.setup import SHELL_GROK_BUILD
-from essay_writer.paths import work_dir
+from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text as prompt_text
+from essay_writer.research.research import essay_research_summary
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.shells import front_office, front_office_call
-from essay_writer.stage7 import NEED_EDIT
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings, stage_tool_description
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer
+from essay_writer.stages.stage7 import NEED_EDIT
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings, stage_tool_description
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
+from essay_writer.stages.writing_basics import STAGE_ORDER
 from essay_writer.tools import DOORS
-from essay_writer.writing_basics import STAGE_ORDER
+from essay_writer.word.validate import essay_pack_validate
+from essay_writer.word.word import essay_pack_render_word
 
 ROOM_CONFIRM_PATH = prompt_text("chat/confirm.md", "room_confirm_path")
 STAGE7_AFTER_ANSWERS = prompt_text("chat/confirm.md", "stage7_after_answers")
@@ -323,3 +339,65 @@ def test_ac4_stage7_confirm_advances(workspace, monkeypatch):
     assert front_office()["handlers"]["essay_stage"] is HANDLERS["essay_stage"]
 
     assert STAGE7_AFTER_ANSWERS.split(".")[0] in INSTRUCTIONS
+
+
+def test_stage7_word_render_enforces_stage6_eqr_and_gates(workspace: Path) -> None:
+    report_brief = "Genre: report\nQuestion: How do chokepoints constrain the corridor?\n"
+    folder = essay_dir(ESSAY)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "brief.md").write_text(report_brief, encoding="utf-8")
+    write_upload(workspace)
+
+    # 1. Missing Stage 6 EQR PASS refuses Stage 7 Word save.
+    seq = open_sequence()
+    essay_research_summary(seq, TOPIC, "preview", [marker_source()])
+    essay_research_summary(
+        seq,
+        TOPIC,
+        "save",
+        [marker_source()],
+        previewFingerprint=card_digest_for(seq, "essay_research_summary"),
+    )
+    body = marker_pack()
+    assert essay_pack_validate(seq, body, "preview")["passed"] is True
+    assert essay_pack_validate(seq, body, "save")["stored"] is True
+    mark_stage7_edited(seq, stage6_pass=False)
+    preview = essay_pack_render_word(seq, body, "preview", stage="7")
+    assert preview["wrote"] is False
+    refused_eqr = essay_pack_render_word(seq, body, "save", stage="7")
+    assert refused_eqr["ok"] is False
+    assert refused_eqr["wrote"] is False
+    assert refused_eqr["refused"] == "eqr"
+    assert not (work_dir(seq) / "output" / f"{seq}.docx").exists()
+
+    # 2. With Stage 6 PASS recorded, unquoted gathered prose triggers plagiarism refusal on Stage 7.
+    plant_stage6_pass_record(seq)
+    copied_pack = marker_pack()
+    copied_pack["sections"][0]["body"] = (
+        "The Strait handles a large share of flows. Corridor delays remain [@S1]."
+    )
+    copied_render = essay_pack_render_word(seq, copied_pack, "preview", stage="7")
+    assert copied_render["ok"] is False
+    assert copied_render["wrote"] is False
+    assert copied_render["refused"] == "unquoted-exact"
+
+    # 3. Missing brief.md triggers mechanical Gate 1 refusal on Stage 7 save.
+    (folder / "brief.md").unlink()
+    no_brief_seq = open_sequence()
+    essay_research_summary(no_brief_seq, TOPIC, "preview", [marker_source()])
+    essay_research_summary(
+        no_brief_seq,
+        TOPIC,
+        "save",
+        [marker_source()],
+        previewFingerprint=card_digest_for(no_brief_seq, "essay_research_summary"),
+    )
+    no_brief_pack = marker_pack()
+    assert essay_pack_validate(no_brief_seq, no_brief_pack, "preview")["passed"] is True
+    assert essay_pack_validate(no_brief_seq, no_brief_pack, "save")["stored"] is True
+    mark_stage7_edited(no_brief_seq, stage6_pass=True)
+    assert essay_pack_render_word(no_brief_seq, no_brief_pack, "preview", stage="7")["ok"] is True
+    refused_gates = essay_pack_render_word(no_brief_seq, no_brief_pack, "save", stage="7")
+    assert refused_gates["ok"] is False
+    assert refused_gates["wrote"] is False
+    assert refused_gates["refused"] == "gates"

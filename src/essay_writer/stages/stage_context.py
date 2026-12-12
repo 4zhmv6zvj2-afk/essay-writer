@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from essay_writer.stage_state import Pointer
+    from essay_writer.stages.stage_state import Pointer
 
 
 @dataclass(frozen=True, slots=True)

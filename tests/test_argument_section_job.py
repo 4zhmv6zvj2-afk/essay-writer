@@ -4,7 +4,7 @@ from helpers import open_sequence, plant_gathered_source, write_upload
 
 import essay_writer.specialists.writer as writer
 from essay_writer.paths import essay_dir, module_code
-from essay_writer.word import word_manifest
+from essay_writer.word.word import word_manifest
 
 ESSAY = [
     {"heading": "Introduction", "body": "One."},

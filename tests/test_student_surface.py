@@ -19,18 +19,18 @@ from helpers import (
 
 from essay_writer.citations.not_in_sources import check_claims
 from essay_writer.citations.reference_line import ANNOTATION_PARTS
-from essay_writer.essay_draft import write_annotation_docx
 from essay_writer.research.research import essay_research_summary
-from essay_writer.review import REVIEW_PROMPT
-from essay_writer.stage_llm import all_stage_settings, stage_settings
+from essay_writer.stages.stage_llm import all_stage_settings, stage_settings
+from essay_writer.stages.writing_basics import CHECKLISTS
 from essay_writer.student_voice import (
     for_word,
     say,
     strip_word_labels,
 )
-from essay_writer.validate import essay_pack_validate
-from essay_writer.word import essay_pack_render_word
-from essay_writer.writing_basics import CHECKLISTS
+from essay_writer.word.essay_draft import write_annotation_docx
+from essay_writer.word.review import REVIEW_PROMPT
+from essay_writer.word.validate import essay_pack_validate
+from essay_writer.word.word import essay_pack_render_word
 
 REPO = Path(__file__).resolve().parents[1]
 JOURNAL = (

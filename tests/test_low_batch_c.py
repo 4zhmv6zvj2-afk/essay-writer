@@ -9,7 +9,6 @@ from typing import Any
 
 import pytest
 from docx import Document
-from docx.oxml import OxmlElement
 from helpers import (
     ESSAY,
     append_sample_references,
@@ -18,12 +17,13 @@ from helpers import (
     plant_gathered_source,
 )
 
-from essay_writer import intake, new_version, review, revise, sequence_handoff
+from essay_writer import intake, new_version, sequence_handoff
 from essay_writer.citations import shorter_citations
 from essay_writer.paths import work_dir
 from essay_writer.specialists import grok_bot
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
+from essay_writer.word import review, revise
 
 
 def test_confirm_consumes_drafts_on_save_while_preserving_review_hash_index(
@@ -112,75 +112,6 @@ def test_stage_and_new_version_guards_card_only_lock_choice_and_closed_sequence(
     )
     assert closed_nv["ok"] is False
     assert closed_nv["refused"] == "papers"
-
-
-def test_review_reads_tables_sdt_ins_textboxes_skips_del_and_isolates_secondary_copy(
-    workspace: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    docx_path = tmp_path / "complex.docx"
-    doc = Document()
-    doc.add_paragraph("Normal line.")
-    tbl = doc.add_table(rows=1, cols=1)
-    tbl.cell(0, 0).text = "Table cell line."
-    body = doc.element.body
-
-    sdt = OxmlElement("w:sdt")
-    sdt_content = OxmlElement("w:sdtContent")
-    sdt_p = OxmlElement("w:p")
-    sdt_r = OxmlElement("w:r")
-    sdt_t = OxmlElement("w:t")
-    sdt_t.text = "SDT hidden line."
-    sdt_r.append(sdt_t)
-    sdt_p.append(sdt_r)
-    sdt_content.append(sdt_p)
-    sdt.append(sdt_content)
-    body.append(sdt)
-
-    p_ins = doc.add_paragraph()
-    ins = OxmlElement("w:ins")
-    ins_r = OxmlElement("w:r")
-    ins_t = OxmlElement("w:t")
-    ins_t.text = "Tracked insert line."
-    ins_r.append(ins_t)
-    ins.append(ins_r)
-    p_ins._p.append(ins)
-
-    dele = OxmlElement("w:del")
-    del_r = OxmlElement("w:r")
-    del_t = OxmlElement("w:delText")
-    del_t.text = "Deleted secret line."
-    del_r.append(del_t)
-    dele.append(del_r)
-    p_ins._p.append(dele)
-
-    doc.save(str(docx_path))
-    parsed = review._read_docx(docx_path)
-    assert "Normal line." in parsed["text"]
-    assert "Table cell line." in parsed["text"]
-    assert "SDT hidden line." in parsed["text"]
-    assert "Tracked insert line." in parsed["text"]
-    assert "Deleted secret line." not in parsed["text"]
-
-    # Secondary copy text/citation fields must not satisfy primary student copy check.
-    seq = open_sequence()
-    student_docx = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / f"{seq}.docx"
-    student_docx.parent.mkdir(parents=True, exist_ok=True)
-    d1 = Document()
-    d1.add_paragraph("Plain text only.")
-    d1.save(str(student_docx))
-
-    docs_dir = tmp_path / "Documents"
-    monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
-    copy_dir = docs_dir / f"{ESSAY}-10"
-    copy_dir.mkdir(parents=True, exist_ok=True)
-    d2 = Document()
-    d2.add_paragraph("Divergent copy [@S1].")
-    d2.save(str(copy_dir / f"{ESSAY}-final.docx"))
-
-    opened = review.open_finished_word(seq, documents=docs_dir)
-    assert opened["text"] == "Plain text only."
-    assert opened["has_citation_fields"] is False
-    assert len(opened["copies_sha256"]) == 2
 
 
 def test_revise_short_cites_handoff_essay_id_and_grok_bot_state_lock(

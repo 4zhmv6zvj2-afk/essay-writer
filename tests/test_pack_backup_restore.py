@@ -17,7 +17,6 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer import stage_launch
 from essay_writer.diagnostics.debug_log import essay_debug_wipe
 from essay_writer.diagnostics.pack_backup import (
     backups_dir,
@@ -25,17 +24,18 @@ from essay_writer.diagnostics.pack_backup import (
     snapshot_after_pack_validate,
     snapshot_after_stage_save,
 )
-from essay_writer.draft_from_review import stored_critical_reviews
 from essay_writer.install.first_run import main as first_run_main
 from essay_writer.install.first_run_mac import _STAGE_DELIVERABLES
 from essay_writer.paths import work_dir
 from essay_writer.research.research import essay_research_summary
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office
-from essay_writer.stage_run import essay_stage
+from essay_writer.stages import stage_launch
+from essay_writer.stages.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
 from essay_writer.tools import DOORS
-from essay_writer.validate import essay_pack_validate
+from essay_writer.word.draft_from_review import stored_critical_reviews
+from essay_writer.word.validate import essay_pack_validate
 
 REVIEW_A = "Alpha critical note stays on the sequence.\n"
 REVIEW_B = "Beta critical note stays on the sequence.\n"

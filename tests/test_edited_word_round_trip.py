@@ -9,14 +9,14 @@ from docx import Document
 from docx.oxml.ns import qn
 from helpers import ESSAY, open_sequence
 
-from essay_writer.late_chain import (
+from essay_writer.paths import essay_dir, work_dir
+from essay_writer.records import write_json
+from essay_writer.stages.late_chain import (
     _load_stage10_pack,
     _reference_lines_from_docx,
 )
-from essay_writer.paths import essay_dir, work_dir
-from essay_writer.records import write_json
 from essay_writer.state import load_state, save_state
-from essay_writer.word import render_word
+from essay_writer.word.word import render_word
 
 
 def _write_brief(module: str = ESSAY) -> None:

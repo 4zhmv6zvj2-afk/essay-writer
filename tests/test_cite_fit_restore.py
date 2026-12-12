@@ -23,10 +23,10 @@ from essay_writer.citations.reference_line import reference_line as _reference_l
 from essay_writer.diagnostics.pack_backup import backups_dir, essay_pack_restore
 from essay_writer.paths import module_code
 from essay_writer.shells import front_office_call
-from essay_writer.stage_notes import note_look
-from essay_writer.stage_run import essay_stage
+from essay_writer.stages.stage_notes import note_look
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.writing_basics import STAGE_ORDER
 from essay_writer.state import load_state, save_state
-from essay_writer.writing_basics import STAGE_ORDER
 
 
 def reference_line(source: dict) -> str:
@@ -182,7 +182,7 @@ def test_failed_swap_leaves_a_gap_and_snapshot_restore_does_not_put_it_back(work
     assert "Beldad" in repr(load_state(seq).get("saved_pack"))
 
     # The restored copy does not include that paper in sources or references.
-    from essay_writer.word import word_manifest
+    from essay_writer.word.word import word_manifest
 
     _pack, report = word_manifest(seq, load_state(seq)["saved_pack"])
     assert "Beldad" not in " ".join(report["references"])
@@ -282,7 +282,7 @@ def test_ac3_word_door_drops_a_rejected_paper_whose_token_was_never_recorded(wor
     assert "Beldad" not in _refs(sources)
 
     # A saved reference list is dropped for the same paper, and a kept paper stays.
-    from essay_writer.word_references import without_withheld_reference_lines
+    from essay_writer.word.word_references import without_withheld_reference_lines
 
     beldad_line = reference_line(_source(seq, "beldad", "Beldad, A.", "2019", FITS))
     kept_line = reference_line(_source(seq, "yamoah", "Yamoah, F.", "2020", TOPIC_ONLY))

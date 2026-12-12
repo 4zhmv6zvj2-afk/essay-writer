@@ -34,10 +34,10 @@ from essay_writer.research.search import (
     _save_lookup_abstracts,
     essay_dig,
 )
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_notes import note_look
-from essay_writer.stage_run import essay_stage
-from essay_writer.word_log import FIRST_DRAFT_READY
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_notes import note_look
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.word.word_log import FIRST_DRAFT_READY
 
 REPO = Path(__file__).resolve().parents[1]
 FIXTURE = REPO / "tests" / "fixtures" / "lookup-abstract-paywall-v1.json"
@@ -191,7 +191,7 @@ def _research(seq: str, locator: str, ident: str, monkeypatch) -> dict:
 
 
 def _walk(seq: str, stop: str) -> None:
-    from essay_writer.writing_basics import STAGE_ORDER
+    from essay_writer.stages.writing_basics import STAGE_ORDER
 
     for stage in STAGE_ORDER:
         look = f"Saved from the brief. This sentence belongs to stage {stage}."

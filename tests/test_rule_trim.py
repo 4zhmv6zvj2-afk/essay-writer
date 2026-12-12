@@ -14,9 +14,9 @@ from essay_writer.citations.reference_line import (
 )
 from essay_writer.prompt_loader import bullets
 from essay_writer.prompt_loader import sections as prompt_sections
-from essay_writer.stage_launch import stage_launch
-from essay_writer.stage_llm import stage_settings
-from essay_writer.writing_basics import CHECKLISTS, basics_lines
+from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.stages.stage_llm import stage_settings
+from essay_writer.stages.writing_basics import CHECKLISTS, basics_lines
 
 STUDENT_VOICE = prompt_sections("craft/voice.md")["student_voice"]
 

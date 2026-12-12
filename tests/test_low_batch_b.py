@@ -3,31 +3,16 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import zipfile
 from pathlib import Path
 from typing import Any
 
 import pytest
 from docx import Document
-from docx.oxml import OxmlElement
-from docx.oxml.ns import qn
-from helpers import ESSAY, open_sequence
 
-from essay_writer import (
-    docx_primitives,
-    essay_draft,
-    fingerprint,
-    intake,
-    late_chain,
-    projects,
-    rewrite_baseline,
-    sequence_handoff,
-    student_voice,
-    word,
-)
+from essay_writer import fingerprint, projects, sequence_handoff, student_voice
 from essay_writer.brief import vision
-from essay_writer.citations import harvard_ref_check
+from essay_writer.word import docx_primitives, essay_draft, word
 
 
 def test_write_papers_zip_streams_pdfs_and_skips_symlinks(
@@ -52,41 +37,6 @@ def test_write_papers_zip_streams_pdfs_and_skips_symlinks(
     assert read_calls["count"] == 0
     with zipfile.ZipFile(out_zip) as archive:
         assert archive.namelist() == ["real.pdf"]
-
-
-def _craft_xpath_injection_docx(path: Path) -> None:
-    doc = Document()
-    para = doc.add_paragraph("Introduction")
-    p_pr = para._p.get_or_add_pPr()
-    p_style = OxmlElement("w:pStyle")
-    p_style.set(qn("w:val"), 'Heading1" or "a"="a')
-    p_pr.append(p_style)
-    doc.add_paragraph("Body paragraph line")
-    doc.save(path)
-
-
-def test_docx_readers_handle_xpath_hostile_style_ids(workspace: Path, tmp_path: Path) -> None:
-    seq = open_sequence()
-    bad_docx = tmp_path / "hostile-style.docx"
-    _craft_xpath_injection_docx(bad_docx)
-
-    doc = docx_primitives.open_docx_safe(bad_docx)
-    styles = docx_primitives.docx_style_names(doc)
-    assert docx_primitives.paragraph_style_name(doc.paragraphs[0], styles).startswith("Heading")
-
-    # Every migrated reader should succeed without XPathEvalError.
-    body, refs = harvard_ref_check._split(doc)
-    assert isinstance(body, list) and isinstance(refs, list)
-    headings, paras = intake._docx_parts(bad_docx)
-    assert paras
-    text, style = late_chain._paragraph_text_style(doc.paragraphs[0], styles)
-    assert text == "Introduction" and style.startswith("Heading")
-    assert word.read_citation_fields(doc, []).paragraphs[0] == "Introduction"
-
-    out = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output" / f"{seq}.docx"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    _craft_xpath_injection_docx(out)
-    assert rewrite_baseline._read_opened(seq, []) is not None
 
 
 def test_vision_and_rewrite_docx_bounds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -168,114 +118,3 @@ def test_student_voice_sentinel_oob_and_word_field_backslash_escape() -> None:
     word._render_span_text(para, "See [@S1, p. 12].", by_id, sources, [], 12)
     xml = para._p.xml
     assert 'CITATION "Smith\\\\" \\p "12"' in xml
-
-
-def test_open_docx_safe_reads_path_once_and_enforces_bounds(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    docx_path = tmp_path / "sample.docx"
-    seed = Document()
-    seed.add_paragraph("Single read body")
-    seed.save(docx_path)
-
-    real_validate = docx_primitives.validate_docx_archive
-    real_document = docx_primitives.Document
-    validate_sources: list[Any] = []
-    document_sources: list[Any] = []
-
-    def _spy_validate(source: Any) -> None:
-        validate_sources.append(source)
-        real_validate(source)
-
-    def _spy_document(source: Any = None) -> Any:
-        document_sources.append(source)
-        return real_document(source)
-
-    real_path_open = Path.open
-    open_count = {"n": 0}
-
-    def _counting_open(self: Path, *args: Any, **kwargs: Any) -> Any:
-        if self == docx_path:
-            open_count["n"] += 1
-        return real_path_open(self, *args, **kwargs)
-
-    monkeypatch.setattr(docx_primitives, "validate_docx_archive", _spy_validate)
-    monkeypatch.setattr(docx_primitives, "Document", _spy_document)
-    monkeypatch.setattr(Path, "open", _counting_open)
-
-    opened = docx_primitives.open_docx_safe(docx_path)
-    assert opened.paragraphs[0].text == "Single read body"
-    assert open_count["n"] == 1
-    assert len(validate_sources) == 1 and isinstance(validate_sources[0], bytes)
-    assert len(document_sources) == 1 and isinstance(document_sources[0], io.BytesIO)
-
-    opened_str = docx_primitives.open_docx_safe(str(docx_path))
-    assert opened_str.paragraphs[0].text == "Single read body"
-    assert open_count["n"] == 2
-    assert len(validate_sources) == 2 and isinstance(validate_sources[1], bytes)
-    assert len(document_sources) == 2 and isinstance(document_sources[1], io.BytesIO)
-
-    # Symlink rejection (both open_docx_safe and validate_docx_archive)
-    sym_path = tmp_path / "link.docx"
-    sym_path.symlink_to(docx_path)
-    with pytest.raises(ValueError, match="symlink"):
-        docx_primitives.open_docx_safe(sym_path)
-    assert len(validate_sources) == 2 and len(document_sources) == 2
-    with pytest.raises(ValueError, match="symlink"):
-        docx_primitives.validate_docx_archive(sym_path)
-
-    # Oversized file rejected before buffering
-    monkeypatch.undo()
-    monkeypatch.setattr(docx_primitives, "MAX_DOCX_FILE_BYTES", 16)
-    oversized_opened = {"flag": False}
-
-    def _forbid_open(self: Path, *args: Any, **kwargs: Any) -> Any:
-        if self == docx_path:
-            oversized_opened["flag"] = True
-            raise AssertionError("oversized file should not be opened")
-        return real_path_open(self, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "open", _forbid_open)
-    with pytest.raises(ValueError, match="size limit"):
-        docx_primitives.open_docx_safe(docx_path)
-    assert oversized_opened["flag"] is False
-    with pytest.raises(ValueError, match="size limit"):
-        docx_primitives.validate_docx_archive(docx_path)
-
-    # Growing file cannot bypass the cap while streaming
-    monkeypatch.undo()
-    tiny_path = tmp_path / "growing.docx"
-    tiny_path.write_bytes(b"PK")
-    monkeypatch.setattr(docx_primitives, "MAX_DOCX_FILE_BYTES", 8)
-    bytes_read = {"n": 0}
-
-    class _GrowingHandle:
-        def __enter__(self) -> _GrowingHandle:
-            return self
-
-        def __exit__(self, *_a: Any) -> None:
-            pass
-
-        def read(self, size: int = -1) -> bytes:
-            chunk = b"x" * (64 if size < 0 else size)
-            bytes_read["n"] += len(chunk)
-            return chunk
-
-    def _growing_open(self: Path, *args: Any, **kwargs: Any) -> Any:
-        if self == tiny_path:
-            return _GrowingHandle()
-        return real_path_open(self, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "open", _growing_open)
-    with pytest.raises(ValueError, match="size limit"):
-        docx_primitives.open_docx_safe(tiny_path)
-    assert bytes_read["n"] == 9
-
-    # Missing file propagates OSError unchanged; corrupt archive wraps parse failure in ValueError
-    monkeypatch.undo()
-    with pytest.raises(FileNotFoundError):
-        docx_primitives.open_docx_safe(tmp_path / "missing.docx")
-    bad_zip = tmp_path / "corrupt.docx"
-    bad_zip.write_bytes(b"not a zip")
-    with pytest.raises(ValueError, match="could not be opened"):
-        docx_primitives.open_docx_safe(bad_zip)

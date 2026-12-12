@@ -14,7 +14,6 @@ from pathlib import Path
 
 from helpers import ESSAY, TOPIC, card_digest_for, marker_source, open_sequence, write_upload
 
-from essay_writer import draft_record
 from essay_writer.citations import not_in_sources
 from essay_writer.paths import work_dir
 from essay_writer.research import saved_sources, sources
@@ -23,6 +22,7 @@ from essay_writer.research.saved_sources import all_gathered, receive_sources
 from essay_writer.research.sources import same_source, stored_authors, structured_authors
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office
+from essay_writer.word import draft_record
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"

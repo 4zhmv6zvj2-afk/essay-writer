@@ -3,9 +3,9 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-from essay_writer import draft_from_review, word
 from essay_writer.citations import citation_limits, textutil
 from essay_writer.research import papers_to_download, saved_sources
+from essay_writer.word import draft_from_review, word
 
 ROOT = Path(__file__).resolve().parents[1]
 

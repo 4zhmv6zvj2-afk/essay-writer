@@ -19,9 +19,7 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer import stage_launch
 from essay_writer.diagnostics.health import essay_health
-from essay_writer.gates import essay_gates
 from essay_writer.install.setup import SETUP_PROMPT, essay_setup
 from essay_writer.research.research import essay_research_summary
 from essay_writer.research.search import (
@@ -33,13 +31,15 @@ from essay_writer.research.search import (
     essay_dig,
     openalex_search,
 )
-from essay_writer.review import essay_review
 from essay_writer.server import HANDLERS, INSTRUCTIONS, build_review_server, tool_names
 from essay_writer.shells import front_office
+from essay_writer.stages import stage_launch
 from essay_writer.state import load_state
 from essay_writer.tools import DOORS
-from essay_writer.validate import essay_pack_validate
-from essay_writer.word import essay_pack_render_word
+from essay_writer.word.gates import essay_gates
+from essay_writer.word.review import essay_review
+from essay_writer.word.validate import essay_pack_validate
+from essay_writer.word.word import essay_pack_render_word
 
 REPO = Path(__file__).resolve().parents[1]
 CONSENSUS_RULE = (

@@ -66,7 +66,7 @@ The tutorial’s own exercise still prints one `et al.` list entry and one `6th 
 
 ## What the Word file prints today
 
-The printer in `src/essay_writer/textutil.py` and `src/essay_writer/word.py` emits the tutorial lines already recorded above. It does not add a source type this note does not record. The first student-facing Word file, including the stage 6 file, uses this same list. A surname alone is not an entry.
+The printer in `src/essay_writer/citations/textutil.py` and `src/essay_writer/word/word.py` emits the tutorial lines already recorded above. It does not add a source type this note does not record. The first student-facing Word file, including the stage 6 file, uses this same list. A surname alone is not an entry.
 
 - Heading: **References**.
 - A journal title is italic. A report title or a book title is italic. An article title is in single quotation marks and is not italic.

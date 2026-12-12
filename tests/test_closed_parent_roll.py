@@ -10,9 +10,9 @@ import json
 from essay_writer.diagnostics.health import essay_health
 from essay_writer.paths import sequence_dir
 from essay_writer.projects import essay_sequence_new, save_sequence_state, sequence_id
-from essay_writer.stage_run import essay_stage
-from essay_writer.stage_state import load_pointer
-from essay_writer.writing_basics import STAGE_ORDER
+from essay_writer.stages.stage_run import essay_stage
+from essay_writer.stages.stage_state import load_pointer
+from essay_writer.stages.writing_basics import STAGE_ORDER
 
 MODULE = "MOD2001BB"
 PARENT = f"{MODULE}-2"

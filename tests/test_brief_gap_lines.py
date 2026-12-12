@@ -35,8 +35,8 @@ from essay_writer.brief.assignment_gate import (
 from essay_writer.paths import essay_dir
 from essay_writer.specialists import grok_bot
 from essay_writer.specialists.grok_bot import basics_pass_lines
-from essay_writer.stage_llm import brief_genre, stage_title
-from essay_writer.stage_run import essay_stage
+from essay_writer.stages.stage_llm import brief_genre, stage_title
+from essay_writer.stages.stage_run import essay_stage
 
 EVALUATE = (
     "Evaluate how a named supply chain should integrate sustainability for competitive advantage."
@@ -577,7 +577,7 @@ def test_essay_brief_d1_a_failed_update_leaves_the_brief_bytes(case_id, workspac
     assert lines[0] == PERCENTAGE_WEIGHTS
     assert lines[1] == "Format: report."
     assert lines[2] == f"Question: {EVALUATE}"
-    from essay_writer import stage_state
+    from essay_writer.stages import stage_state
 
     shared = assignment_requirements(seq)
     assert shared == assignment_requirements(seq)

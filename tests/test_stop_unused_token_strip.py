@@ -6,8 +6,8 @@ import ast
 from pathlib import Path
 
 import essay_writer.citations.textutil as textutil
-import essay_writer.validate as validate
-from essay_writer.validate import _strip_citations
+import essay_writer.word.validate as validate
+from essay_writer.word.validate import _strip_citations
 
 
 def test_strip_citations_does_not_call_citation_tokens_in_source():
