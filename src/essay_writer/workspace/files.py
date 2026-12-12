@@ -9,6 +9,7 @@ import zlib
 from pathlib import Path
 from typing import Any
 
+from essay_writer.citations.cite_open import PDFIUM_LOCK
 from essay_writer.citations.not_in_sources import cached_pdf_text_path, read_gathered_text
 from essay_writer.workspace.confirm import refuse
 from essay_writer.workspace.durable import replace_bytes, replace_text
@@ -473,61 +474,62 @@ def _render_pdf_page_image(
         )
 
     doc = None
-    try:
-        doc = pdfium.PdfDocument(data)
-        page_count = len(doc)
-        if page_count < 1:
-            return refuse(
-                "files",
-                "That PDF has no pages to render.",
-                next="Choose another PDF file from this essay.",
-            )
-        if page < 1 or page > page_count:
-            plural = "page" if page_count == 1 else "pages"
-            return refuse(
-                "files",
-                f"Page {page} is out of range. This PDF has {page_count} {plural}.",
-                page_count=page_count,
-                next=f"Choose a page from 1 to {page_count}.",
-            )
-        pdf_page = doc[page - 1]
+    with PDFIUM_LOCK:
         try:
-            pt_w, pt_h = pdf_page.get_size()
-            if pt_w <= 0 or pt_h <= 0:
+            doc = pdfium.PdfDocument(data)
+            page_count = len(doc)
+            if page_count < 1:
                 return refuse(
                     "files",
-                    "That PDF page could not be rendered.",
-                    next="Choose another page or PDF file from this essay.",
+                    "That PDF has no pages to render.",
+                    next="Choose another PDF file from this essay.",
                 )
-            scale = resolved_dpi / 72.0
-            est_w = pt_w * scale
-            est_h = pt_h * scale
-            if est_w > MAX_PAGE_IMAGE_SIDE or est_h > MAX_PAGE_IMAGE_SIDE:
-                scale *= min(MAX_PAGE_IMAGE_SIDE / est_w, MAX_PAGE_IMAGE_SIDE / est_h)
+            if page < 1 or page > page_count:
+                plural = "page" if page_count == 1 else "pages"
+                return refuse(
+                    "files",
+                    f"Page {page} is out of range. This PDF has {page_count} {plural}.",
+                    page_count=page_count,
+                    next=f"Choose a page from 1 to {page_count}.",
+                )
+            pdf_page = doc[page - 1]
+            try:
+                pt_w, pt_h = pdf_page.get_size()
+                if pt_w <= 0 or pt_h <= 0:
+                    return refuse(
+                        "files",
+                        "That PDF page could not be rendered.",
+                        next="Choose another page or PDF file from this essay.",
+                    )
+                scale = resolved_dpi / 72.0
                 est_w = pt_w * scale
                 est_h = pt_h * scale
-            if est_w * est_h > MAX_PAGE_IMAGE_PIXELS:
-                scale *= (MAX_PAGE_IMAGE_PIXELS / (est_w * est_h)) ** 0.5
-            bitmap = pdf_page.render(scale=scale, rev_byteorder=True)
-            try:
-                width = int(bitmap.width)
-                height = int(bitmap.height)
-                stride = int(bitmap.stride)
-                mode = str(bitmap.mode)
-                raw = bytes(bitmap.buffer)
+                if est_w > MAX_PAGE_IMAGE_SIDE or est_h > MAX_PAGE_IMAGE_SIDE:
+                    scale *= min(MAX_PAGE_IMAGE_SIDE / est_w, MAX_PAGE_IMAGE_SIDE / est_h)
+                    est_w = pt_w * scale
+                    est_h = pt_h * scale
+                if est_w * est_h > MAX_PAGE_IMAGE_PIXELS:
+                    scale *= (MAX_PAGE_IMAGE_PIXELS / (est_w * est_h)) ** 0.5
+                bitmap = pdf_page.render(scale=scale, rev_byteorder=True)
+                try:
+                    width = int(bitmap.width)
+                    height = int(bitmap.height)
+                    stride = int(bitmap.stride)
+                    mode = str(bitmap.mode)
+                    raw = bytes(bitmap.buffer)
+                finally:
+                    bitmap.close()
             finally:
-                bitmap.close()
+                pdf_page.close()
+        except Exception:
+            return refuse(
+                "files",
+                "I could not open that PDF to render a page photo.",
+                next="Try another PDF file from this essay.",
+            )
         finally:
-            pdf_page.close()
-    except Exception:
-        return refuse(
-            "files",
-            "I could not open that PDF to render a page photo.",
-            next="Try another PDF file from this essay.",
-        )
-    finally:
-        if doc is not None:
-            doc.close()
+            if doc is not None:
+                doc.close()
 
     try:
         png_bytes = _encode_png(width, height, raw, stride, mode)

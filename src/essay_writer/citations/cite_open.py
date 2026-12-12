@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import unicodedata
 import zlib
 from collections.abc import Mapping, Sequence
@@ -50,6 +51,9 @@ MAX_BLANK_PAGE_GAPS = 64
 MAX_TOTAL_GAPS = 256
 MAX_GAPS_FILE_BYTES = 2 * 1024 * 1024
 
+# PDFium is not thread-safe; serialize all pypdfium2 calls process-wide.
+PDFIUM_LOCK = threading.Lock()
+
 _YEAR = r"1[6-9]\d{2}|20\d{2}"
 _WORD = r"[A-Z][A-Za-z'’\-]+"
 _NAME = rf"{_WORD}(?:\s+{_WORD})*"
@@ -80,6 +84,101 @@ _AND = re.compile(r"\s+and\s+|\s*&\s*", re.IGNORECASE)
 _DOWNLOAD = re.compile(r"(?i)\b(?:downloaded|download|retrieved)\b")
 _VOLUME_YEAR = re.compile(rf"(?<!\d)\d{{1,3}}\s*\((?P<year>{_YEAR})[a-z]?\)")
 _LOWER_WORD = re.compile(r"\b[a-z][a-z'’\-]{3,}\b")
+_LOWER_TOKEN = re.compile(r"\b[a-z][a-z'’\-]*\b")
+_BODY_SECTION_HEADING = re.compile(
+    r"^(?:\d+\.?\s+)?(?:abstract|summary|introduction|background|keywords|references|acknowledg(?:e)?ments)\s*:?$",
+    re.IGNORECASE,
+)
+_COPYRIGHT_MARKER = re.compile(
+    rf"(?:\bcopyright\s*(?:©|\(c\))|©|\bcopyright\s+(?=(?:{_YEAR}\b|by\b|the\s+author)))",
+    re.IGNORECASE,
+)
+_STANDALONE_YEAR = re.compile(rf"(?<![\w/\-\u2013\u2014.])(?P<year>{_YEAR})(?![\w/\-\u2013\u2014])")
+_AUTHOR_PARTICLES = frozenset(
+    {
+        "and",
+        "et",
+        "al",
+        "de",
+        "da",
+        "di",
+        "du",
+        "del",
+        "della",
+        "des",
+        "dos",
+        "das",
+        "la",
+        "le",
+        "van",
+        "von",
+        "der",
+        "den",
+        "ter",
+        "ten",
+        "te",
+        "op",
+        "af",
+        "av",
+        "zu",
+        "zum",
+        "zur",
+        "ibn",
+        "bin",
+    }
+)
+_CITE_LEAD_INS = frozenset(
+    {
+        "see",
+        "cf",
+        "compare",
+        "following",
+        "after",
+        "before",
+        "like",
+        "unlike",
+        "per",
+        "for",
+        "as",
+        "in",
+        "on",
+        "by",
+        "with",
+        "from",
+        "according",
+        "although",
+        "whereas",
+        "while",
+        "however",
+        "moreover",
+        "furthermore",
+        "also",
+    }
+)
+_NON_BYLINE_LABELS = frozenset(
+    {
+        "abstract",
+        "summary",
+        "introduction",
+        "background",
+        "keywords",
+        "contents",
+        "references",
+        "acknowledgements",
+        "acknowledgments",
+        "appendix",
+        "article",
+        "original paper",
+        "research article",
+        "review article",
+        "short communication",
+        "editorial",
+        "commentary",
+        "open access",
+    }
+)
+_BYLINE_SPLIT = re.compile(r"\s*(?:,|;|·|•|\band\b|&)\s*", re.IGNORECASE)
+_AFFIL_TAIL = re.compile(r"[\d*†‡§¶]+$")
 _ARTICLE = re.compile(
     r"\barticle\s*(?:number|no\.?)\s*[:.]?\s*([A-Za-z]?\d{3,8})\b",
     re.IGNORECASE,
@@ -377,6 +476,34 @@ def load_gaps(folder: Path) -> list[dict[str, Any]]:
     return _load_gaps(Path(folder) / GAPS_NAME)
 
 
+def clear_read_gaps(folder: Path, source_name: str) -> bool:
+    """Remove stale non-mask gap entries for ``source_name`` from pdf-read-gaps.json.
+
+    Active byte-mask entries and entries for other PDFs stay untouched, and
+    the file is not rewritten when nothing changes.
+    """
+    path = Path(folder) / GAPS_NAME
+    if not path.is_file() or path.is_symlink():
+        return False
+    existing = _load_gaps(path)
+    remaining = [
+        item for item in existing if item.get("source") != source_name or _is_byte_mask_gap(item)
+    ]
+    if len(remaining) == len(existing):
+        return False
+    refuse_repo_write(path)
+    payload = {
+        "bytes_leave_machine": False,
+        "gaps": remaining,
+    }
+    replace_text(
+        path,
+        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+        mkdir=False,
+    )
+    return True
+
+
 def record_read_gaps(folder: Path, gaps: list[dict[str, Any]]) -> Path | None:
     """Append missing parts. The later citation pass reads this file."""
     if not gaps:
@@ -549,19 +676,83 @@ def _download_cite(flat: str, start: int) -> bool:
     return _DOWNLOAD.search(window) is not None
 
 
-def _header_cites(flat: str) -> list[tuple[set[str], str]]:
-    """Author+year cite lines. A lowercase word after the year is a cited work."""
-    found: list[tuple[set[str], str]] = []
-    for match in _CITE.finditer(flat):
-        after = (match.group("after") or "").strip()
-        if match.group("close") is None and after:
+def _has_prose_prefix(prefix: str) -> bool:
+    if not prefix.strip():
+        return False
+    return any(token not in _AUTHOR_PARTICLES for token in _LOWER_TOKEN.findall(prefix))
+
+
+def _header_cites(first_page: str) -> list[tuple[set[str], str, bool]]:
+    """Author+year header cite lines. Body-text citations are excluded."""
+    found: list[tuple[set[str], str, bool]] = []
+    prev_line = ""
+    for raw_line in first_page.splitlines():
+        line = _flat(raw_line)
+        if not line:
+            prev_line = ""
             continue
-        if after and after[0].islower():
-            continue
-        if _download_cite(flat, match.start()):
-            continue
-        found.append((_keys(match.group("who")), match.group("year")))
+        if _BODY_SECTION_HEADING.match(line):
+            break
+        prev_unfinished = bool(
+            prev_line
+            and _LOWER_WORD.search(prev_line)
+            and not prev_line.endswith((".", "!", "?", ":"))
+        )
+        for match in _CITE.finditer(line):
+            after = (match.group("after") or "").strip()
+            tail = line[match.end() :]
+            if match.group("close") is None and (after or tail.strip()):
+                continue
+            if after and after[0].islower():
+                continue
+            if not after and (
+                re.match(r"^\s*[,;:]\s*[a-z]", tail) or tail.lstrip().startswith((";", ")"))
+            ):
+                continue
+            if _download_cite(line, match.start()):
+                continue
+            prefix = line[: match.start()].strip()
+            if _has_prose_prefix(prefix):
+                continue
+            if not prefix and prev_unfinished:
+                continue
+            who = match.group("who").strip()
+            who_words = who.split()
+            if len(who_words) >= 2 and who_words[0].casefold() in _CITE_LEAD_INS:
+                continue
+            has_initials = match.group("initials") is not None
+            found.append((_keys(who), match.group("year"), has_initials))
+        prev_line = line
     return found
+
+
+def _copyright_year(first_page: str) -> str | None:
+    """Publication year printed on a standard publisher or author copyright line."""
+    lines = [line.strip() for line in first_page.splitlines() if line.strip()]
+    if not lines and first_page.strip():
+        lines = [first_page.strip()]
+    years: list[str] = []
+    for index, raw_line in enumerate(lines):
+        for match in _COPYRIGHT_MARKER.finditer(raw_line):
+            if _download_cite(raw_line, match.start()):
+                continue
+            tail = raw_line[match.end() :]
+            cut = _DOWNLOAD.search(tail)
+            if cut:
+                tail = tail[: cut.start()]
+            clause = re.split(r"\.\s+(?=[A-Z])", tail, maxsplit=1)[0][:160]
+            found = [m.group("year") for m in _STANDALONE_YEAR.finditer(clause)]
+            if not found:
+                found = [m.group("year") for m in _STANDALONE_YEAR.finditer(tail[:160])]
+            if not found and index + 1 < len(lines):
+                nxt = lines[index + 1]
+                if len(nxt) <= 120 and _DOWNLOAD.search(nxt) is None:
+                    found = [m.group("year") for m in _STANDALONE_YEAR.finditer(nxt)]
+            years.extend(found)
+    unique = list(dict.fromkeys(years))
+    if len(unique) == 1:
+        return unique[0]
+    return None
 
 
 def _header_volume_year(first_page: str) -> str | None:
@@ -584,10 +775,10 @@ def _header_volume_year(first_page: str) -> str | None:
     return None
 
 
-def _one_year(cites: list[tuple[set[str], str]], surnames: set[str]) -> str | None:
+def _one_year(cites: list[tuple[set[str], str, bool]], surnames: set[str]) -> str | None:
     if not surnames:
         return None
-    years = list(dict.fromkeys(year for keys, year in cites if keys & surnames))
+    years = list(dict.fromkeys(year for keys, year, _explicit in cites if keys & surnames))
     if len(years) == 1:
         return years[0]
     return None
@@ -599,9 +790,29 @@ def _byline_keys(text: str) -> set[str]:
         line = re.sub(r"\s+", " ", raw).strip().strip(".")
         if not line or _PLEASE.search(line):
             continue
-        if _YEAR_BYLINE.match(line) is None:
+        if _BODY_SECTION_HEADING.match(line):
+            break
+        if line.casefold() in _NON_BYLINE_LABELS:
             continue
-        keys.add(line.split()[-1].casefold())
+        surname_first = _SURNAME_FIRST.match(line)
+        if surname_first is not None:
+            keys.add(surname_first.group(1).split()[-1].casefold())
+            continue
+        single = _AFFIL_TAIL.sub("", line).strip()
+        if (
+            single
+            and single.casefold() not in _NON_BYLINE_LABELS
+            and _YEAR_BYLINE.match(single) is not None
+        ):
+            keys.add(single.split()[-1].casefold())
+            continue
+        parts = [part.strip() for part in _BYLINE_SPLIT.split(line) if part.strip()]
+        if len(parts) >= 2:
+            cleaned = [_AFFIL_TAIL.sub("", part).strip() for part in parts]
+            if all(part and _YEAR_BYLINE.match(part) is not None for part in cleaned):
+                for part in cleaned:
+                    if part.casefold() not in _NON_BYLINE_LABELS:
+                        keys.add(part.split()[-1].casefold())
     return keys
 
 
@@ -613,13 +824,14 @@ def _please_surnames(body: str) -> set[str]:
 
 
 def publication_year(first_page: str) -> str | None:
-    """Year on this file's own cite line.
+    """Year on this file's own cite or copyright line.
 
-    A please-cite line supplies the year when it prints one. Otherwise the
-    year is the article author's own author+year on the first page, or the
-    year printed beside the volume in the page title or header. A download
-    date, a file timestamp, and a year that belongs only to a cited work
-    are left off. No year is invented when the page prints none.
+    A please-cite line supplies the year when it prints one. Otherwise a
+    standard publisher or author copyright line, the article author's own
+    author+year header cite on the first page, or the year printed beside
+    the volume in the page title or header supplies it. A download date, a
+    file timestamp, and a year that belongs only to a cited work are left
+    off. No year is invented when the page prints none.
     """
     if not isinstance(first_page, str) or not first_page.strip():
         return None
@@ -629,13 +841,23 @@ def publication_year(first_page: str) -> str | None:
         year = _year_in(body)
         if year:
             return year
-        return _one_year(_header_cites(flat), _please_surnames(body))
-    cites = _header_cites(flat)
-    years = list(dict.fromkeys(year for _names, year in cites))
+        return _one_year(_header_cites(first_page), _please_surnames(body))
+    copyright_year = _copyright_year(first_page)
+    if copyright_year:
+        return copyright_year
+    cites = _header_cites(first_page)
+    bylines = _byline_keys(first_page)
+    if bylines:
+        matched = [item for item in cites if item[0] & bylines]
+        if matched:
+            cites = matched
+        else:
+            cites = [item for item in cites if item[2]]
+    years = list(dict.fromkeys(year for _names, year, _explicit in cites))
     if len(years) == 1:
         return years[0]
     if len(years) > 1:
-        return _one_year(cites, _byline_keys(first_page))
+        return _one_year(cites, bylines)
     return _header_volume_year(first_page)
 
 
@@ -775,6 +997,7 @@ _LIGATURE_AND_CONTROL_TABLE = str.maketrans(
         "\ufb05": "st",
         "\ufb06": "st",
         "\u00a0": " ",
+        "\x02": None,
         "\u00ad": None,
         "\ufeff": None,
         "\ufffe": None,
@@ -852,46 +1075,47 @@ def _extract_pages_pypdfium2(data: bytes) -> list[str] | None:
     """
     if not data or not pdf_magic(data):
         return None
-    try:
-        doc = pdfium.PdfDocument(data)
-    except pdfium.PdfiumError as exc:
-        if "password" in str(exc).casefold():
-            return [""]
-        return None
-    pages: list[str] = []
-    total_chars = 0
-    try:
-        page_count = min(len(doc), MAX_PDF_PAGES)
-        for index in range(page_count):
-            if total_chars >= MAX_DOC_TEXT_CHARS:
-                pages.append("")
-                continue
-            try:
-                page = doc[index]
-            except pdfium.PdfiumError:
-                pages.append("")
-                continue
-            try:
-                textpage = page.get_textpage()
+    with PDFIUM_LOCK:
+        try:
+            doc = pdfium.PdfDocument(data)
+        except pdfium.PdfiumError as exc:
+            if "password" in str(exc).casefold():
+                return [""]
+            return None
+        pages: list[str] = []
+        total_chars = 0
+        try:
+            page_count = min(len(doc), MAX_PDF_PAGES)
+            for index in range(page_count):
+                if total_chars >= MAX_DOC_TEXT_CHARS:
+                    pages.append("")
+                    continue
                 try:
-                    raw = _extract_page_text_pypdfium2(page, textpage)
+                    page = doc[index]
+                except pdfium.PdfiumError:
+                    pages.append("")
+                    continue
+                try:
+                    textpage = page.get_textpage()
+                    try:
+                        raw = _extract_page_text_pypdfium2(page, textpage)
+                    finally:
+                        textpage.close()
+                except pdfium.PdfiumError:
+                    raw = ""
                 finally:
-                    textpage.close()
-            except pdfium.PdfiumError:
-                raw = ""
-            finally:
-                page.close()
-            page_text = _normalize_page_text(raw)
-            remaining_chars = MAX_DOC_TEXT_CHARS - total_chars
-            if len(page_text) > remaining_chars:
-                page_text = page_text[:remaining_chars]
-            total_chars += len(page_text)
-            pages.append(page_text)
-    except pdfium.PdfiumError:
-        return None
-    finally:
-        doc.close()
-    return pages
+                    page.close()
+                page_text = _normalize_page_text(raw)
+                remaining_chars = MAX_DOC_TEXT_CHARS - total_chars
+                if len(page_text) > remaining_chars:
+                    page_text = page_text[:remaining_chars]
+                total_chars += len(page_text)
+                pages.append(page_text)
+        except pdfium.PdfiumError:
+            return None
+        finally:
+            doc.close()
+        return pages
 
 
 def _looks_like_text_fallback(data: bytes, fallback_pages: list[str]) -> bool:
@@ -1108,6 +1332,12 @@ def _gap_key(gap: dict[str, Any]) -> tuple[object, ...]:
     return (gap.get("source"), gap.get("part"), gap.get("reason"))
 
 
+def _is_byte_mask_gap(gap: dict[str, Any]) -> bool:
+    offset = gap.get("offset")
+    length = gap.get("length")
+    return isinstance(offset, int) and isinstance(length, int) and offset >= 0 and length > 0
+
+
 def _can_record_gaps(folder: Path, essay_id: str | None) -> bool:
     if folder.is_symlink():
         return False
@@ -1133,6 +1363,23 @@ def _record_blank_pages(
     *,
     essay_id: str | None = None,
 ) -> list[dict[str, Any]]:
+    has_blank = not page_texts or any(not text.strip() for text in page_texts)
+    if not has_blank:
+        has_stale = any(not _is_byte_mask_gap(gap) for gap in existing)
+        if has_stale and _can_record_gaps(path.parent, essay_id):
+            try:
+                clear_read_gaps(path.parent, path.name)
+            except (OSError, RepoSaveRefused):
+                from essay_writer.diagnostics.incident import note
+
+                note(
+                    "pdf-gap-unwritten",
+                    severity="warn",
+                    disposition="fallback",
+                    tool="cite",
+                    step="read",
+                )
+        return []
     known = {_gap_key(gap) for gap in existing}
     fresh: list[dict[str, Any]] = []
     overflow_count = 0
@@ -1219,6 +1466,9 @@ def open_for_citation(path: Path, essay_id: str | None = None) -> OpenedPaper:
     text = "\n".join(page for page in page_texts if page.strip())
     number = article_number_in(text)
     blank = _record_blank_pages(target, page_texts, source_gaps, essay_id=essay_id)
+    has_blank = not page_texts or any(not page.strip() for page in page_texts)
+    if not has_blank:
+        source_gaps = [gap for gap in source_gaps if _is_byte_mask_gap(gap)]
     unquoted = bool(blank or source_gaps)
     first_page = page_texts[0] if page_texts else ""
     return OpenedPaper(
