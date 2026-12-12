@@ -32,9 +32,8 @@ The where column is a file name. The test owns the codes.
 | delete | Ask whether to delete the cloud workspace only, Mac-local copies only, or both. Say grokbot, local, or both. Nothing was removed. | refuse | The reason sentence names the next step. | chat_rules.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | free_copies.py |
 | annotated-bibliography | Confirm the annotated bibliography before fetching leftovers. | refuse | The reason sentence names the next step. | free_copies.py |
-| harvard-references | The independent reviewer cannot clear without running the Harvard reference check. | refuse | Run the Harvard reference check, then clear the review. | harvard_ref_check.py |
-| harvard-references | (built at the tool) | refuse | The reason sentence names the next step. | harvard_ref_check.py |
-| seat | (built at the tool) | refuse | The reason sentence names the next step. | harvard_ref_check.py |
+| harvard-references | (built at the tool) | refuse | The reason sentence names the next step. | word/reference_gates.py |
+| seat | (built at the tool) | refuse | The reason sentence names the next step. | word/reference_gates.py |
 | preview | The latest Word file changed after the draft. Fresh preview required. | refuse | Ask me to show this step again, then save. | intake.py |
 | intake | (built at the tool) | refuse | The reason sentence names the next step. | intake.py |
 | intake | This is a photo, not a Word draft. Name the module and I'll file the words for every sequence. | refuse | The reason sentence names the next step. | intake.py |
@@ -197,8 +196,8 @@ The where column is a file name. The test owns the codes.
 | footer | The page number is missing. An empty footer is refused. | refuse | Add the page number, then save the Word file again. | word.py |
 | eqr | (built at the tool) | refuse | The reason sentence names the next step. | word.py |
 | render-word | (built at the tool) | refuse | The reason sentence names the next step. | word.py |
-| empty-references | The References section has no entries. Add reference lines before this step can close. | refuse | The reason sentence names the next step. | word_references.py |
-| references-cites | (built at the tool) | refuse | The reason sentence names the next step. | word_references.py |
+| empty-references | The References section has no entries. Add reference lines before this step can close. | refuse | The reason sentence names the next step. | word/reference_gates.py |
+| references-cites | (built at the tool) | refuse | The reason sentence names the next step. | word/reference_gates.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | sequence_handoff.py |
 | handoff | (built at the tool) | refuse | The reason sentence names the next step. | sequence_handoff.py |
 | smaller-questions | A missing or refused smaller-question list leaves the confirmed question. | fallback | The gather continues with the confirmed question. | tests/test_source_floor.py |
