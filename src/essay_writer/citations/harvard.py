@@ -16,6 +16,10 @@ from docx.document import Document as DocumentType
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
+from essay_writer.citations.cite_open import (
+    normalize_author_string,
+    normalize_personal_surname,
+)
 from essay_writer.citations.reference_line import reference_line
 
 Form = Literal["parenthetical", "narrative"]
@@ -234,6 +238,8 @@ def _cite_name(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
         if author:
             return author
     author = _clean(source.get("author")) or ""
+    if not structured and author:
+        author = normalize_author_string(author)
     if not structured and author and _ET_AL.search(author):
         names = _family_names(_ET_AL.sub("", author))
         first = names[0] if names else author
@@ -255,7 +261,8 @@ def _sort_name(source: Mapping[str, Any]) -> str:
     structured = _structured_families(source)
     if not structured and source.get("organisation") is True:
         return _clean(source.get("author")) or _clean(source.get("title")) or ""
-    names = structured if structured else _family_names(_clean(source.get("author")) or "")
+    author = normalize_author_string(_clean(source.get("author")) or "")
+    names = structured if structured else _family_names(author)
     if names:
         return names[0]
     return _clean(source.get("title")) or ""
@@ -273,7 +280,7 @@ def _structured_families(source: Mapping[str, Any]) -> list[str] | None:
     names: list[str] = []
     for record in records:
         if isinstance(record, str):
-            name = _one_author(record)
+            name = _one_author(normalize_author_string(record))
         elif isinstance(record, Mapping):
             name = _structured_name(record)
         else:
@@ -287,7 +294,10 @@ def _structured_name(record: Mapping[str, Any]) -> str:
     organisation = record.get("organisation")
     if isinstance(organisation, str) and organisation.strip():
         return organisation.strip()
-    return _clean(record.get("family")) or ""
+    family = _clean(record.get("family")) or ""
+    if family and _clean(record.get("given")):
+        return normalize_personal_surname(family)
+    return family
 
 
 _HYPHEN_CHARS = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-"})
@@ -338,7 +348,7 @@ def _list_author(source: Mapping[str, Any], style: Mapping[str, Any] | None = No
     parts: list[str] = []
     for record in records:
         if isinstance(record, str):
-            piece = record.strip()
+            piece = normalize_author_string(record.strip())
         elif isinstance(record, Mapping):
             piece = _record_text(record)
         else:
@@ -355,6 +365,7 @@ def _record_text(record: Mapping[str, Any]) -> str:
     family = _clean(record.get("family"))
     given = _clean(record.get("given"))
     if given and family:
+        family = normalize_personal_surname(family)
         initials = _given_initials(given)
         return f"{family}, {initials}" if initials else family
     return family or ""
@@ -377,7 +388,7 @@ def _identity_author(source: Mapping[str, Any]) -> str:
         parts: list[str] = []
         for record in records:
             if isinstance(record, str):
-                piece = _normalize_person_string(record)
+                piece = _normalize_person_string(normalize_author_string(record))
             elif isinstance(record, Mapping):
                 organisation = record.get("organisation")
                 if isinstance(organisation, str) and organisation.strip():
@@ -385,6 +396,8 @@ def _identity_author(source: Mapping[str, Any]) -> str:
                 else:
                     family = _clean(record.get("family"))
                     given = _clean(record.get("given"))
+                    if given and family:
+                        family = normalize_personal_surname(family)
                     piece = f"{given} {family}" if given and family else (family or "")
             else:
                 continue
@@ -392,6 +405,8 @@ def _identity_author(source: Mapping[str, Any]) -> str:
                 parts.append(piece)
         return " and ".join(parts)
     author = _clean(source.get("author")) or ""
+    if author:
+        author = normalize_author_string(author, organisation=source.get("organisation") is True)
     return _normalize_person_string(author) if author else ""
 
 

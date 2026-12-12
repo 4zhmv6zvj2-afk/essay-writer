@@ -21,7 +21,6 @@ from essay_writer.specialists.grok_bot import standard_opening
 from essay_writer.word.review import CLAIM_CHECKS, NORTH_STAR, eqr_verdict
 from essay_writer.workspace import fingerprint, sequence_handoff
 from essay_writer.workspace.confirm import NO_MATCHING_DRAFT
-from essay_writer.workspace.known_paths import repo_root
 from essay_writer.workspace.projects import essay_projects
 from essay_writer.workspace.sequence_handoff import (
     HANDOFF_FORMAT,
@@ -470,11 +469,15 @@ def test_import_refuses_tampered_malicious_or_archived_archives(tmp_path, monkey
 
 
 def test_repo_checkout_targets_are_refused(tmp_path, monkeypatch):
+    checkout = tmp_path / "checkout"
+    (checkout / "src" / "essay_writer").mkdir(parents=True)
+    (checkout / "pyproject.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
+    monkeypatch.setattr("essay_writer.workspace.known_paths.repo_root", lambda: checkout)
     good_zip = _build_handoff_zip(
         tmp_path / "good.zip",
         {"sequence/state.json": b'{"essay_id": "MOD1004AA-1"}'},
     )
-    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(repo_root() / "src"))
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(checkout / "src"))
     res_imp = essay_handoff("import", step="preview", archive_path=str(good_zip))
     assert res_imp["ok"] is False
     assert res_imp["refused"] == "repo-not-save"

@@ -7,7 +7,12 @@ from typing import Any
 
 from essay_writer.brief import assignment_gate as essay_assignment_gate
 from essay_writer.brief.assignment_gate import ask_content_words, ask_word_in_text
-from essay_writer.citations.not_in_sources import check_claims, gather_sources, load_text_for
+from essay_writer.citations.not_in_sources import (
+    check_claims,
+    gather_sources,
+    load_text_for,
+    read_gathered_text,
+)
 from essay_writer.citations.reference_line import annotation_notes, review_markdowns
 from essay_writer.research.resolvers import enrich_sources, field_provenance, find_opposing_point
 from essay_writer.research.sources import canonical_doi
@@ -17,9 +22,11 @@ from essay_writer.workspace.confirm import (
     NO_MATCHING_DRAFT,
     PREVIEW,
     SAVE,
+    DraftRecord,
     card_digest,
     confirm_ready,
     consume_draft,
+    load_draft_by_digest,
     now,
     phase_refusal,
     refuse,
@@ -29,7 +36,9 @@ from essay_writer.workspace.files import material_locators
 from essay_writer.workspace.fingerprint import digest, file_sha256
 from essay_writer.workspace.known_paths import guard_write_door
 from essay_writer.workspace.paths import (
+    confine,
     local_pack_names,
+    locator_target,
     sequence_write_error,
     work_dir,
     workspace_root,
@@ -421,6 +430,81 @@ def _surface_refuse(issues: list[dict[str, Any]]) -> dict[str, Any]:
     return refuse("misses", " ".join(reasons), **extra)
 
 
+def _batch_refuse(issues: list[dict[str, Any]]) -> dict[str, Any]:
+    """Report all collected validation issues together, keeping existing codes and first reason."""
+    if any(item.get("code") == "cross-essay" for item in issues):
+        code = "cross-essay"
+    else:
+        code = str(issues[0].get("code") or "not-in-sources")
+    has_source_refusal = any(
+        item.get("code") in {"not-in-sources", "cross-essay"} for item in issues
+    )
+    return refuse(
+        code,
+        str(issues[0].get("reason") or ""),
+        issues=issues,
+        invent_forbid="refuse" if has_source_refusal else "pass",
+    )
+
+
+def _failed_source_stubs(
+    essay_id: str,
+    sources: list[Any] | None,
+    kept: list[dict[str, Any]],
+    texts: dict[str, str],
+) -> tuple[list[dict[str, Any]], dict[str, str], set[str]]:
+    """Readable on-disk stubs for raw sources that failed gather_source, plus unopenable ids."""
+    if not isinstance(sources, list):
+        return [], {}, set()
+    kept_ids = {str(item.get("id") or "") for item in kept}
+    kept_locators = {str(item.get("locator") or "").casefold() for item in kept}
+    stubs: list[dict[str, Any]] = []
+    extra_texts: dict[str, str] = {}
+    unopenable_ids: set[str] = set()
+    for raw in sources:
+        if not isinstance(raw, dict):
+            continue
+        raw_id = raw.get("id")
+        ident = raw_id.strip() if isinstance(raw_id, str) and raw_id.strip() else ""
+        locator = raw.get("locator")
+        loc_text = locator.strip().replace("\\", "/") if isinstance(locator, str) else ""
+        if (ident and ident in kept_ids) or (loc_text and loc_text.casefold() in kept_locators):
+            continue
+        origin = raw.get("origin")
+        opened_ok = False
+        if loc_text and origin in {"upload", "brief", "kb1"}:
+            try:
+                kind, path = locator_target(essay_id, loc_text)
+            except ValueError:
+                kind, path = "", None
+            origin_matches = (
+                (origin == "upload" and kind == "upload")
+                or (origin == "brief" and kind == "brief")
+                or (origin == "kb1" and kind == "kb1-file")
+            )
+            if origin_matches and path is not None and path.is_file():
+                try:
+                    text: str | None = read_gathered_text(path, essay_id)
+                except ValueError:
+                    text = None
+                if text is not None:
+                    stub: dict[str, Any] = {
+                        "id": ident or loc_text,
+                        "origin": origin,
+                        "locator": loc_text,
+                    }
+                    for field in ("author", "year", "title", "doi"):
+                        val = raw.get(field)
+                        if isinstance(val, str) and val.strip():
+                            stub[field] = val.strip()
+                    stubs.append(stub)
+                    extra_texts[loc_text] = text
+                    opened_ok = True
+        if not opened_ok and ident:
+            unopenable_ids.add(ident)
+    return stubs, extra_texts, unopenable_ids
+
+
 def _prepare(
     essay_id: str,
     topic: str,
@@ -440,33 +524,41 @@ def _prepare(
     texts = {source["locator"]: load_text_for(source) for source in kept}
     issues.extend(check_claims(kept, claims, texts, essay_id))
     if issues:
-        code = (
-            "cross-essay"
-            if any(item["code"] == "cross-essay" for item in issues)
-            else "not-in-sources"
-        )
-        return None, refuse(code, issues[0]["reason"], issues=issues, invent_forbid="refuse")
+        stubs, extra_texts, unopenable_ids = _failed_source_stubs(essay_id, sources, kept, texts)
+        check_sources = [*kept, *stubs]
+        check_texts = {**texts, **extra_texts}
+        check_sources, dropped_ids = collapse_same_work(check_sources, check_texts)
+        notes, note_issues = annotation_notes(check_sources, sources, check_texts)
+        issues.extend(note_issues)
+        issues.extend(gathered_set_issues(essay_id, check_sources, check_texts, notes))
+        check_reviews = _without_dropped(reviews, dropped_ids, "paper_id")
+        if isinstance(check_reviews, list) and unopenable_ids:
+            check_reviews = [
+                item
+                for item in check_reviews
+                if not (
+                    isinstance(item, dict)
+                    and isinstance(item.get("paper_id"), str)
+                    and item["paper_id"].strip() in unopenable_ids
+                )
+            ]
+        _, review_issues = review_markdowns(check_sources, check_reviews, check_texts)
+        issues.extend(review_issues)
+        return None, _batch_refuse(issues)
     kept, resolvers_called, _resolver_values = enrich_sources(kept, texts)
     kept, dropped_ids = collapse_same_work(kept, texts)
     claims = _without_dropped(claims, dropped_ids, "source_id")
     notes, note_issues = annotation_notes(kept, sources, texts)
-    if note_issues:
-        return None, _surface_refuse(note_issues)
     gate_issues = gathered_set_issues(essay_id, kept, texts, notes)
-    if gate_issues:
-        return None, refuse(
-            gate_issues[0]["code"],
-            gate_issues[0]["reason"],
-            issues=gate_issues,
-        )
+    reviews = _without_dropped(reviews, dropped_ids, "paper_id")
+    papers, review_issues = review_markdowns(kept, reviews, texts)
+    batch_issues: list[dict[str, Any]] = [*note_issues, *gate_issues, *review_issues]
+    if batch_issues:
+        return None, _batch_refuse(batch_issues)
     for source in kept:
         note = notes.get(source["id"])
         if isinstance(note, str) and note.strip():
             source["annotation"] = note.strip()
-    reviews = _without_dropped(reviews, dropped_ids, "paper_id")
-    papers, review_issues = review_markdowns(kept, reviews, texts)
-    if review_issues:
-        return None, _surface_refuse(review_issues)
     opened_set = {source["locator"] for source in kept}
     gaps = _gaps_for_sources(kept)
     grounded_claims: list[dict[str, Any]] = []
@@ -568,6 +660,59 @@ def _stored_research(record: dict[str, Any]) -> dict[str, Any] | None:
     return shown
 
 
+def _draft_for_preview_fingerprint(
+    essay_id: str,
+    tool: str,
+    preview_fp: str,
+) -> DraftRecord | None:
+    """Find the unconsumed draft in .drafts/<tool>/ matching preview_fp."""
+    target = preview_fp.strip()
+    if not target:
+        return None
+    folder = work_dir(essay_id) / ".drafts" / tool
+    if not folder.is_dir():
+        return None
+    for path in sorted(folder.glob("*.json")):
+        if path.is_symlink() or not path.is_file() or path.name.endswith(".tmp"):
+            continue
+        record = load_draft_by_digest(essay_id, tool, path.stem)
+        if record is None or record.get("consumed") is True:
+            continue
+        payload = record.get("payload")
+        if not isinstance(payload, dict) or payload.get("essay_id") != essay_id:
+            continue
+        if record.get("previewFingerprint") == target:
+            return record
+    return None
+
+
+def _current_files_hashes(essay_id: str, expected_files: dict[str, Any]) -> dict[str, str]:
+    """Re-hash every file recorded in the preview fingerprint on disk."""
+    current: dict[str, str] = {}
+    root = workspace_root()
+    for locator in expected_files:
+        if not isinstance(locator, str) or not locator.strip():
+            current[str(locator)] = "<missing>"
+            continue
+        path = None
+        try:
+            _kind, resolved = locator_target(essay_id, locator)
+            path = resolved
+        except ValueError:
+            try:
+                path = confine(root, locator)
+            except ValueError:
+                path = None
+        if path is None or path.is_symlink() or not path.is_file():
+            current[locator] = "<missing>"
+            continue
+        try:
+            current[locator] = file_sha256(path)
+        except OSError:
+            current[locator] = "<missing>"
+    return current
+
+
 def _run(
     tool: str,
     depth: str,
@@ -597,86 +742,167 @@ def _run(
     blocked = guard_write_door(work_dir(essay_id))
     if blocked:
         return blocked
+    reuse_preview = (
+        depth == "full"
+        and step == SAVE
+        and sources is None
+        and claims is None
+        and reviews is None
+        and clarify_context is None
+        and isinstance(previewFingerprint, str)
+        and bool(previewFingerprint.strip())
+    )
     clarify = None
-    if depth == "full":
-        clarify, errors = parse_clarify(clarify_context)
+    if reuse_preview:
+        assert isinstance(previewFingerprint, str)
+        stored_draft = _draft_for_preview_fingerprint(essay_id, tool, previewFingerprint)
+        if stored_draft is None:
+            return refuse("preview", NO_MATCHING_DRAFT, step=SAVE)
+        stored_payload = stored_draft["payload"]
+        if stored_payload.get("topic") != topic.strip():
+            return refuse("preview", NO_MATCHING_DRAFT, step=SAVE)
+        stored_shown = _stored_research(dict(stored_draft))
+        if stored_shown is None:
+            return refuse("preview", NO_MATCHING_DRAFT, step=SAVE)
+        clarify, errors = parse_clarify(stored_payload.get("clarify_context"))
         if errors:
             return refuse(
                 "clarify",
                 errors[0],
+                step=SAVE,
                 issues=[{"code": "clarify", "reason": item} for item in errors],
             )
-    options, option_refusal = _door_options(
-        essay_id, packs, exclude_section_ids, industry, host_voice
-    )
-    if option_refusal or options is None:
-        if option_refusal is None:
-            raise RuntimeError("a refused option set must carry a refusal body")
-        option_refusal["step"] = step
-        return option_refusal
-    payload = _payload(
-        essay_id,
-        topic,
-        sources,
-        claims,
-        depth,
-        clarify_context if depth == "full" else None,
-        options,
-        reviews if depth == "full" else None,
-    )
-    prepared, refusal = _prepare(
-        essay_id,
-        topic,
-        sources,
-        claims,
-        options,
-        reviews if depth == "full" else None,
-    )
-    if refusal or prepared is None:
-        if refusal is None:
-            raise RuntimeError("a refused preparation must carry a refusal body")
-        refusal["step"] = step
-        return refusal
-    fingerprint = prepared["fingerprint"]
-    body = {
-        "ok": True,
-        "essay_id": essay_id,
-        "depth": depth,
-        "step": step,
-        "wrote": False,
-        "referencing": "harvard",
-        "same_arguments_required": True,
-        **prepared["preview"],
-    }
-    if depth == "full":
-        body["clarify_context"] = clarify
-    if step == PREVIEW:
-        draft_shown = _shown_research(prepared)
-        body["digest"] = save_draft(essay_id, tool, payload, fingerprint, shown=draft_shown)
-        body["previewFingerprint"] = card_digest(payload, draft_shown)
-        body["stored"] = False
-        # A research draft carries no card, so the student is asked to say yes.
-        body["next"] = say("Say yes to keep this step.")
-        return body
-    ready = confirm_ready(
-        essay_id,
-        tool,
-        payload,
-        fingerprint,
-        card_digest=previewFingerprint,
-        require_card=True,
-        card_shown=False,
-    )
-    if ready.get("ok") is False:
-        ready["step"] = SAVE
-        return ready
-    shown = _stored_research(ready)
-    if shown is None:
-        return refuse(
-            "preview",
-            NO_MATCHING_DRAFT,
-            step=SAVE,
+        options, option_refusal = _door_options(
+            essay_id,
+            stored_payload.get("packs") if packs is None else packs,
+            (
+                stored_payload.get("exclude_section_ids")
+                if exclude_section_ids is None
+                else exclude_section_ids
+            ),
+            stored_payload.get("industry") if industry is None else industry,
+            stored_payload.get("host_voice") if host_voice is None else host_voice,
         )
+        if option_refusal or options is None:
+            if option_refusal is None:
+                raise RuntimeError("a refused option set must carry a refusal body")
+            option_refusal["step"] = SAVE
+            return option_refusal
+        for key in ("packs", "exclude_section_ids", "industry", "host_voice"):
+            if options[key] != stored_payload.get(key):
+                return refuse("preview", NO_MATCHING_DRAFT, step=SAVE)
+        payload = dict(stored_payload)
+        fingerprint = {
+            "topic": topic.strip(),
+            "sources": payload.get("sources") or [],
+            "files": _current_files_hashes(essay_id, stored_shown["files"]),
+        }
+        ready = confirm_ready(
+            essay_id,
+            tool,
+            payload,
+            fingerprint,
+            card_digest=previewFingerprint,
+            require_card=True,
+            card_shown=False,
+        )
+        if ready.get("ok") is False:
+            ready["step"] = SAVE
+            return ready
+        shown = _stored_research(ready)
+        if shown is None:
+            return refuse("preview", NO_MATCHING_DRAFT, step=SAVE)
+        body = {
+            "ok": True,
+            "essay_id": essay_id,
+            "depth": depth,
+            "step": step,
+            "wrote": False,
+            "referencing": "harvard",
+            "same_arguments_required": True,
+            **shown["preview"],
+            "clarify_context": clarify,
+        }
+    else:
+        if depth == "full":
+            clarify, errors = parse_clarify(clarify_context)
+            if errors:
+                return refuse(
+                    "clarify",
+                    errors[0],
+                    issues=[{"code": "clarify", "reason": item} for item in errors],
+                )
+        options, option_refusal = _door_options(
+            essay_id, packs, exclude_section_ids, industry, host_voice
+        )
+        if option_refusal or options is None:
+            if option_refusal is None:
+                raise RuntimeError("a refused option set must carry a refusal body")
+            option_refusal["step"] = step
+            return option_refusal
+        payload = _payload(
+            essay_id,
+            topic,
+            sources,
+            claims,
+            depth,
+            clarify_context if depth == "full" else None,
+            options,
+            reviews if depth == "full" else None,
+        )
+        prepared, refusal = _prepare(
+            essay_id,
+            topic,
+            sources,
+            claims,
+            options,
+            reviews if depth == "full" else None,
+        )
+        if refusal or prepared is None:
+            if refusal is None:
+                raise RuntimeError("a refused preparation must carry a refusal body")
+            refusal["step"] = step
+            return refusal
+        fingerprint = prepared["fingerprint"]
+        body = {
+            "ok": True,
+            "essay_id": essay_id,
+            "depth": depth,
+            "step": step,
+            "wrote": False,
+            "referencing": "harvard",
+            "same_arguments_required": True,
+            **prepared["preview"],
+        }
+        if depth == "full":
+            body["clarify_context"] = clarify
+        if step == PREVIEW:
+            draft_shown = _shown_research(prepared)
+            body["digest"] = save_draft(essay_id, tool, payload, fingerprint, shown=draft_shown)
+            body["previewFingerprint"] = card_digest(payload, draft_shown)
+            body["stored"] = False
+            # A research draft carries no card, so the student is asked to say yes.
+            body["next"] = say("Say yes to keep this step.")
+            return body
+        ready = confirm_ready(
+            essay_id,
+            tool,
+            payload,
+            fingerprint,
+            card_digest=previewFingerprint,
+            require_card=True,
+            card_shown=False,
+        )
+        if ready.get("ok") is False:
+            ready["step"] = SAVE
+            return ready
+        shown = _stored_research(ready)
+        if shown is None:
+            return refuse(
+                "preview",
+                NO_MATCHING_DRAFT,
+                step=SAVE,
+            )
     # A second enrich may have filled a field the draft missed. The saved
     # source keeps the draft's fields. The file-hash half already matched.
     body.update(shown["preview"])

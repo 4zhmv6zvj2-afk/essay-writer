@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from essay_writer.citations.not_in_sources import read_gathered_text
+from essay_writer.citations.not_in_sources import cached_pdf_text_path, read_gathered_text
 from essay_writer.workspace.confirm import refuse
 from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.paths import (
@@ -12,6 +12,7 @@ from essay_writer.workspace.paths import (
     confine,
     essay_dir,
     relative,
+    sequence_number,
     target_error,
     uploads_dir,
 )
@@ -70,11 +71,21 @@ def essay_originals(
         from essay_writer.research.databases import database_view
         from essay_writer.research.saved_sources import writer_sources_lines
 
+        upload_folder = uploads_dir(essay_id)
+        uploads = _files(upload_folder)
+        if sequence_number(essay_id) is not None:
+            for item in uploads:
+                rel_name = item.get("name")
+                if isinstance(rel_name, str) and rel_name.lower().endswith(".pdf"):
+                    cached = cached_pdf_text_path(essay_id, upload_folder / rel_name)
+                    if cached is not None:
+                        item["extracted_text"] = relative(cached)
+
         body: dict[str, object] = {
             "ok": True,
             "essay_id": essay_id,
             "read_only": True,
-            "uploads": _files(uploads_dir(essay_id)),
+            "uploads": uploads,
             "brief": [
                 item for item in _files(essay_dir(essay_id)) if item["name"].lower() in BRIEF_NAMES
             ],
