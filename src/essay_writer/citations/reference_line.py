@@ -13,6 +13,7 @@ from typing import Any
 
 from essay_writer.citations.cite_open import (
     apply_opened_citation,
+    normalize_author_string,
     page_span_printed,
     page_value_kind,
     printed_pages_for,
@@ -165,6 +166,8 @@ def reference_parts(
     if apply_opened:
         source = dict(apply_opened_citation(source))
     author = _clean(source.get("author"))
+    if author:
+        author = normalize_author_string(author, organisation=source.get("organisation") is True)
     year = _clean(source.get("year"))
     title = _clean(source.get("title"))
     container = _clean(source.get("container"))
@@ -311,6 +314,8 @@ def _real_sentences(text: str) -> list[str]:
 
 def _drop_in_text(text: str, source: dict[str, Any]) -> str:
     author = _clean(source.get("author"))
+    if author:
+        author = normalize_author_string(author, organisation=source.get("organisation") is True)
     year = _clean(source.get("year"))
     if not author or not year:
         return text
@@ -321,16 +326,19 @@ def _drop_in_text(text: str, source: dict[str, Any]) -> str:
         rf"\b{re.escape(surname)}\s*,\s*(?:[A-Z]\.\s*)+\(\s*{re.escape(year)}\s*\)",
         " ",
         text,
+        flags=re.IGNORECASE,
     )
     text = re.sub(
         rf"\b{re.escape(surname)}\s*\(\s*{re.escape(year)}\s*\)",
         " ",
         text,
+        flags=re.IGNORECASE,
     )
     return re.sub(
         rf"\(\s*{re.escape(surname)}\s*,\s*{re.escape(year)}\s*\)",
         " ",
         text,
+        flags=re.IGNORECASE,
     )
 
 
@@ -342,11 +350,17 @@ def _cite_only(text: str, source: dict[str, Any], line: str) -> bool:
     if re.match(r"^[A-Z][^,\n]{0,80},\s*[A-Z]\.", text) and re.search(r"\(\d{4}\)", text):
         return True
     author = _clean(source.get("author"))
+    if author:
+        author = normalize_author_string(author, organisation=source.get("organisation") is True)
     year = _clean(source.get("year"))
     if not author or not year:
         return False
     surname = author.split(",")[0].strip()
-    if surname and re.search(rf"\b{re.escape(surname)}\b", text) and year in text:
+    if (
+        surname
+        and re.search(rf"\b{re.escape(surname)}\b", text, flags=re.IGNORECASE)
+        and year in text
+    ):
         bare = re.sub(r"['’]", " ", _drop_in_text(text, source))
         return len(_WORD.findall(bare)) < 4
     return False
@@ -415,6 +429,8 @@ def _surname_only(text: str, source: dict[str, Any]) -> bool:
     if bare_surname(token):
         return True
     author = _clean(source.get("author")) or ""
+    if author:
+        author = normalize_author_string(author, organisation=source.get("organisation") is True)
     family = family_name(author) if author else ""
     last = family.split()[-1] if family else ""
     if last and re.fullmatch(

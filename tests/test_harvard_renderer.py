@@ -1321,7 +1321,7 @@ def test_recorded_sources_render_in_list_order() -> None:
         "Siems, E., Seuring, S.A. and Schilling, L. (2022) Stakeholder roles in sustainable supply chain management: a literature review. Available at: doi:10.1007/s11573-022-01117-5.",
         "Türkay, M., Saraçoğlu, Ö. and Arslan, M.C. (2016) Sustainability in Supply Chain Management: Aggregate Planning from Sustainability Perspective. Available at: doi:10.1371/journal.pone.0147502.",
         "Mukhsin, M. and Suryanto, T. (2022) The Effect of Sustainable Supply Chain Management on Company Performance Mediated by Competitive Advantage. Available at: doi:10.3390/su14020818.",
-        "Karcıoğlu, R. and ÖZTÜRK, S. (2022) Sustainable cost management in the supply chain: A case analysis. Available at: doi:10.55094/hoec.1.1.05.",
+        "Karcıoğlu, R. and Öztürk, S. (2022) Sustainable cost management in the supply chain: A case analysis. Available at: doi:10.55094/hoec.1.1.05.",
         "Ivanov, D. (2020) Viable supply chain model: integrating agility, resilience and sustainability perspectives—lessons from and thinking beyond the COVID-19 pandemic. Available at: doi:10.1007/s10479-020-03640-6.",
         "Ruiz‐Benítez, R. and López, C. (2026) Supply chain strategies adoption for sustainability under budgetary pressure. Available at: doi:10.1007/s12063-026-00596-x.",
     ]
@@ -1334,7 +1334,7 @@ def test_recorded_in_text_uses_family_names_in_list_order() -> None:
         "(Siems, Seuring and Schilling, 2022)",
         "(Türkay, Saraçoğlu and Arslan, 2016)",
         "(Mukhsin and Suryanto, 2022)",
-        "(Karcıoğlu and ÖZTÜRK, 2022)",
+        "(Karcıoğlu and Öztürk, 2022)",
         "(Ivanov, 2020)",
         "(Ruiz‐Benítez and López, 2026)",
     ]

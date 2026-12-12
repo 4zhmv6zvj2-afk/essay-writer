@@ -1536,13 +1536,63 @@ def write_stage10(essay_id: str, *, documents: Path | None = None) -> dict[str, 
     return body
 
 
+_COMMENT_SECTION_HEADINGS = frozenset(
+    {
+        "overall judgement",
+        "claim checks",
+        "top band",
+        "questions",
+        "answers",
+        "sentences whose claim or limit changed",
+        "editing notes",
+    }
+)
+_COMMENT_BULLET = re.compile(r"^[ \t]*[-*•][ \t]+(\S.*)$")
+_COMMENT_RULE = re.compile(r"^[-*•\s]+$")
+
+
+def _comment_bullet_text(line: str) -> str | None:
+    match = _COMMENT_BULLET.match(line)
+    if match is None:
+        return None
+    item = match.group(1).strip()
+    if not item or _COMMENT_RULE.fullmatch(item):
+        return None
+    return item
+
+
+def _append_comment_block(document: Any, text: str) -> None:
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+
+    from essay_writer.word.docx_primitives import HASH_HEADING, add_heading, font, paragraph
+
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        if HASH_HEADING.match(stripped):
+            add_heading(document, stripped, level=1, clean=False)
+            continue
+        if stripped.rstrip(":").casefold() in _COMMENT_SECTION_HEADINGS:
+            add_heading(document, stripped, level=2, clean=False)
+            continue
+        bullet_text = _comment_bullet_text(raw_line)
+        if bullet_text is not None:
+            bpara = document.add_paragraph(style="List Bullet")
+            bpara.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            bpara.paragraph_format.line_spacing = 1.5
+            run = bpara.add_run(bullet_text)
+            font(run, 12)
+            continue
+        paragraph(document, stripped, clean=False)
+
+
 def _write_comments(essay_id: str, path: Path) -> None:
     from docx import Document
 
     from essay_writer.word.docx_primitives import (
         WORD_TITLE_LIMIT,
         document_title,
-        paragraph,
         save_docx,
         style_document,
     )
@@ -1570,7 +1620,7 @@ def _write_comments(essay_id: str, path: Path) -> None:
     for paragraph_text in (review, notes):
         if not paragraph_text.strip():
             continue
-        paragraph(document, paragraph_text, clean=False)
+        _append_comment_block(document, paragraph_text)
     save_docx(path, document)
 
 

@@ -27,7 +27,9 @@ _GENRE_LINE = re.compile(r"(?im)^\s*genre\s*:\s*(essay|report)\b")
 _BRIEF_GENRE_LINE = re.compile(r"(?im)^\s*genre\s*:\s*([a-z][a-z0-9_-]{0,40})\b")
 _TITLE_OTHER = re.compile(r"(?im)^(?:assignment(?:\s+title)?(?:\s+\d+)?|title)\s*:\s*([^\n]+)$")
 
-_MODULE_CODE = re.compile(r"(?i)\bmodule\s+code\b\s*[:\-]?\s*([A-Z]{2,6}\d{3,4}[A-Z]{2,8})\b")
+_MODULE_CODE = re.compile(
+    r"(?i:\bmodule(?:\s+code\b\s*[:\-]?|\s*[:\-]))\s*([A-Z]{2,6}\d{3,4}(?:[A-Z]{2,8})?)\b"
+)
 _MODULE_TITLE = re.compile(r"(?im)^\s*module\s+title\s*:\s*(.+)$")
 _TITLE_PAGE = re.compile(r"(?im)^\s*(?:title|cover)\s+page\s*:\s*(.+)$")
 _TITLE_PAGE_SAYS = re.compile(
@@ -58,14 +60,15 @@ _NAMED_BAND_TOKEN = re.compile(
 )
 _TABULAR_SEP = re.compile(r"\||\t| {2,}")
 _RUBRIC_STOP_LABEL = re.compile(
-    r"(?i)^#{0,3}\s*(?:assignment\s+question|question|task|assignment\s+ask|ask)\s*:?\s*$"
+    r"(?i)^#{0,3}\s*(?:assignment\s+question|essay\s+question|report\s+question|"
+    r"question|assignment\s+task|task|assignment\s+ask|ask)\s*:?\s*$"
 )
 
 _AIM = "aim"
 _TASK = "assignment task"
 _BLOCK_END = re.compile(
-    r"(?i)^(?:aim|assignment task|assignment question|question|task|"
-    r"assignment ask|ask|title|format|genre|module code|module title|"
+    r"(?i)^(?:aim|assignment task|assignment question|essay question|report question|"
+    r"question|task|assignment ask|ask|title|format|genre|module code|module title|"
     r"title page|word count|submission|pages|referencing|harvard|"
     r"marking criteria|assessment criteria|mark scheme|marking guidelines?|"
     r"rubric|feedback form)\b"
@@ -309,10 +312,11 @@ def module_id_from_brief(text: str) -> str | None:
     """The code the brief prints, or a short id from the module title."""
     if not isinstance(text, str) or not text.strip():
         return None
-    found = _MODULE_CODE.findall(text)
+    plain = unmarked_labels(text)
+    found = _MODULE_CODE.findall(plain)
     if found:
         return max(found, key=len)
-    title = _MODULE_TITLE.search(text)
+    title = _MODULE_TITLE.search(plain)
     if title and title.group(1).strip():
         return mint_module_id(title.group(1).strip())
     return None
@@ -457,15 +461,18 @@ def top_column_quote(scheme: str, label: str) -> str:
 
 def _block_after(labels: str, heading: str) -> str | None:
     lines = labels.splitlines()
+    heading_pat = re.escape(heading).replace(r"\ ", r"\s+")
+    same_pat = re.compile(rf"(?i)^#{{0,3}}\s*{heading_pat}\s*:\s*(.*)$")
+    bare_pat = re.compile(rf"(?i)^#{{0,3}}\s*{heading_pat}\s*:?$")
     for index, line in enumerate(lines):
         stripped = line.strip()
-        same = re.match(rf"(?i){re.escape(heading)}\s*:\s*(.*)$", stripped)
+        same = same_pat.match(stripped)
         if same:
             rest = same.group(1).strip()
             extra = _paragraph(lines, index + 1)
             joined = " ".join(part for part in (rest, extra) if part).strip()
             return joined or None
-        if stripped.casefold() == heading:
+        if bare_pat.fullmatch(stripped):
             return _paragraph(lines, index + 1)
     return None
 
@@ -478,6 +485,8 @@ def _paragraph(lines: list[str], start: int) -> str:
             if taken:
                 break
             continue
+        if stripped.startswith("#"):
+            break
         if _BLOCK_END.match(stripped) and not taken:
             break
         if _BLOCK_END.match(stripped) and ":" in stripped[:40]:
