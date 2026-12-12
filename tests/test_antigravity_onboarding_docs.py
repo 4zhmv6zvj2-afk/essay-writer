@@ -1,0 +1,114 @@
+"""Contract tests for the zero-GitHub Antigravity App onboarding docs."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.contract
+
+REPO = Path(__file__).resolve().parents[1]
+REPO_URL = "https://github.com/4zhmv6zvj2-afk/essay-writer"
+LATEST_API_URL = "https://api.github.com/repos/4zhmv6zvj2-afk/essay-writer/releases/latest"
+RELEASES_FEED_URL = "https://github.com/4zhmv6zvj2-afk/essay-writer/releases.atom"
+
+
+def _section(text: str, heading: str, next_heading: str) -> str:
+    start = text.index(heading)
+    end = text.index(next_heading, start + len(heading))
+    return text[start:end]
+
+
+def test_student_quick_start_leads_with_zero_github_single_paste_prompt() -> None:
+    doc = (REPO / "docs" / "antigravity-setup.md").read_text(encoding="utf-8")
+    quick_start = _section(
+        doc,
+        "## Student Quick Start",
+        "## Operator Instructions (For Antigravity)",
+    )
+
+    prompts = re.findall(r"(?m)^> (.+)$", quick_start)
+    assert len(prompts) >= 2, "expected primary zero-GitHub prompt plus offline archive fallback"
+
+    primary_prompt = prompts[0]
+    assert REPO_URL in primary_prompt
+    assert "Antigravity App" in primary_prompt
+    assert "terminal" in primary_prompt.casefold()
+    assert "attached release archive" not in primary_prompt.casefold()
+
+    lead_text = quick_start[: quick_start.index(f"> {primary_prompt}")].casefold()
+    assert "github releases" in lead_text
+    assert ".tar.gz" in lead_text
+    assert "terminal" in lead_text
+
+    fallback_prompt = prompts[1]
+    assert "attached release archive" in fallback_prompt.casefold()
+    fallback_pos = quick_start.index(f"> {fallback_prompt}")
+    primary_pos = quick_start.index(f"> {primary_prompt}")
+    assert primary_pos < fallback_pos
+    assert "essay_writer-<version>.tar.gz" in quick_start[primary_pos:fallback_pos]
+    assert "release zip" in quick_start[primary_pos:fallback_pos].casefold()
+
+
+def test_operator_instructions_fetch_verify_sha256_before_unpack_and_forbid_source_zip() -> None:
+    doc = (REPO / "docs" / "antigravity-setup.md").read_text(encoding="utf-8")
+    operator = _section(
+        doc,
+        "## Operator Instructions (For Antigravity)",
+        "## Updating Essay Writer (Zero-Terminal)",
+    )
+
+    assert LATEST_API_URL in operator
+    assert "public releases feed" in operator.casefold()
+    assert RELEASES_FEED_URL in operator
+    assert "essay_writer-<version>.tar.gz" in operator
+    assert "SHA256SUMS" in operator
+
+    # Must explicitly refuse GitHub's Source code (zip) archive.
+    source_zip_lines = [line for line in operator.splitlines() if "Source code (zip)" in line]
+    assert source_zip_lines, "expected explicit rule refusing GitHub's Source code (zip)"
+    assert any(
+        "never" in line.casefold() or "do not" in line.casefold() for line in source_zip_lines
+    )
+
+    # SHA-256 verification against SHA256SUMS must happen before unpacking and before attach.
+    verify_match = re.search(
+        r"SHA-256[^\n]*SHA256SUMS[^\n]*before unpacking",
+        operator,
+        re.IGNORECASE,
+    )
+    assert verify_match is not None, (
+        "expected SHA-256 verification against SHA256SUMS before unpacking"
+    )
+
+    fetch_pos = operator.index(LATEST_API_URL)
+    verify_pos = verify_match.start()
+    xcode_pos = operator.index("Brand-New Mac No-Xcode-Popup Check")
+    unpack_pos = operator.index("Unpack and Attach the Antigravity Plugin")
+    attach_pos = operator.index("--attach-antigravity")
+    assert fetch_pos < verify_pos < xcode_pos < unpack_pos < attach_pos
+
+
+def test_readme_antigravity_section_has_copy_ready_zero_github_prompt() -> None:
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    section = _section(
+        readme,
+        "### Antigravity App (Mac, zero-terminal)",
+        "### Grok Bot",
+    )
+
+    assert "docs/antigravity-setup.md" in section
+    assert "--attach-antigravity" in section
+    assert "~/.essay-writer/setup.json" in section
+    assert "~/Documents/Essay Bot" in section
+    assert "essay_handoff" in section
+
+    blocks = re.findall(r"```text\n(.*?)\n```", section, flags=re.DOTALL)
+    assert blocks, "expected a copy-ready ```text prompt block in README.md"
+    prompt = blocks[0]
+    assert REPO_URL in prompt
+    assert "Antigravity App" in prompt
+    assert "terminal" in prompt.casefold()
+    assert "attached release archive" not in prompt.casefold()

@@ -80,7 +80,13 @@ A citation must be a source marker (`[@S1]`, `@S1`) or a Word citation field. A 
 
 ### Antigravity App (Mac, zero-terminal)
 
-Students on macOS can run Essay Writer inside Antigravity App without opening Terminal or installing `grok`. See [docs/antigravity-setup.md](docs/antigravity-setup.md) for the copy-ready prompt and operator instructions (`--attach-antigravity`), which share `~/.essay-writer/setup.json` and `~/Documents/Essay Bot` with any local Grok Bot install and support moving essays between apps via `essay_handoff`.
+Students on macOS can install and run Essay Writer inside Antigravity App without visiting GitHub Releases, downloading a `.tar.gz` file, opening Terminal, or installing `grok`. Open **Antigravity App** and paste:
+
+```text
+Please install and set up Essay Writer from https://github.com/4zhmv6zvj2-afk/essay-writer in Antigravity App on my Mac (follow docs/antigravity-setup.md). Fetch the latest verified release automatically, ask me simple yes/no questions before installing anything or saving folders, keep everything in plain language, and do not ask me to open Terminal or edit config files.
+```
+
+See [docs/antigravity-setup.md](docs/antigravity-setup.md) for the offline release-archive fallback and full operator instructions (`--attach-antigravity`), which share `~/.essay-writer/setup.json` and `~/Documents/Essay Bot` with any local Grok Bot install and support moving essays between apps via `essay_handoff`.
 
 ### Grok Bot
 
