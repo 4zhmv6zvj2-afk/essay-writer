@@ -260,7 +260,7 @@ jobs:
             echo "Verifying ${artifact}.sigstore.json"
             cosign verify-blob \
               --bundle "${artifact}.sigstore.json" \
-              --certificate-identity "https://github.com/4zhmv6zvj2-afk/grokbot-essay-writer/.github/workflows/release.yml@refs/heads/main" \
+              --certificate-identity "https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml@refs/heads/main" \
               --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
               "${artifact}"
           done
@@ -291,8 +291,8 @@ jobs:
             artifact="$1"
             for attempt in 1 2 3 4 5; do
               if gh attestation verify "${artifact}" \
-                --repo 4zhmv6zvj2-afk/grokbot-essay-writer \
-                --signer-workflow 4zhmv6zvj2-afk/grokbot-essay-writer/.github/workflows/release.yml \
+                --repo 4zhmv6zvj2-afk/essay-writer \
+                --signer-workflow 4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml \
                 --source-ref refs/heads/main; then
                 return 0
               fi

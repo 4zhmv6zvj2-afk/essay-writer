@@ -82,7 +82,7 @@ def test_ac3_readme_points_setup_at_first_run():
     """AC3. The public tree ships FIRST-RUN; the README tells Grok Bot to read it."""
     root = package_root()
     readme = (root / "README.md").read_text(encoding="utf-8")
-    assert "grokbot-essay-writer" in readme
+    assert "essay-writer" in readme
     assert "FIRST-RUN.txt" in readme
     pyproject = (root / "pyproject.toml").read_text(encoding="utf-8")
     assert "FRIEND-PROMPT" not in pyproject

@@ -702,3 +702,110 @@ def test_update_lock_private_dir_and_rejects_symlinks(
     with pytest.raises(update.UpdateError, match="symbolic link"):
         with update._update_lock():
             pass
+
+
+def test_repo_and_certificate_identity_point_to_essay_writer() -> None:
+    assert update.REPO == "4zhmv6zvj2-afk/essay-writer"
+    assert (
+        update.CERTIFICATE_IDENTITY
+        == "https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml@refs/heads/main"
+    )
+
+
+def test_refresh_antigravity_plugin_skips_when_absent_and_refreshes_when_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plugin_dir = tmp_path / ".gemini" / "config" / "plugins" / "essay-writer"
+    monkeypatch.setattr(update, "default_antigravity_plugin_dir", lambda: plugin_dir)
+
+    # Absent plugin dir -> no-op (returns None, does not invoke subprocess).
+    assert update._refresh_antigravity_plugin() is None
+
+    # Installed plugin with reviewer -> invokes --attach-antigravity and pins interpreter.
+    plugin_dir.mkdir(parents=True)
+    (plugin_dir / "plugin.json").write_text('{"name": "essay-writer"}\n', encoding="utf-8")
+    (plugin_dir / "mcp_config.json").write_text(
+        json.dumps({"mcpServers": {"essay-writer": {}, "essay-reviewer": {}}}),
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("ESSAY_WRITER_INTERPRETER", raising=False)
+    seen: list[tuple[list[str], dict[str, str]]] = []
+
+    def fake_run(argv, **kwargs):
+        seen.append((list(argv), dict(kwargs.get("env") or {})))
+
+        class _Result:
+            returncode = 0
+            stdout = json.dumps({"ok": True, "host": "antigravity", "written": ["plugin.json"]})
+            stderr = ""
+
+        return _Result()
+
+    monkeypatch.setattr(update.subprocess, "run", fake_run)
+    refreshed = update._refresh_antigravity_plugin()
+    assert refreshed == {"ok": True, "host": "antigravity", "written": ["plugin.json"]}
+    assert seen[0][0] == [sys.executable, "-m", "essay_writer", "--attach-antigravity"]
+    assert seen[0][1]["ESSAY_WRITER_INTERPRETER"] == sys.executable
+
+    # Installed plugin without reviewer -> preserves --no-reviewer.
+    (plugin_dir / "mcp_config.json").write_text(
+        json.dumps({"mcpServers": {"essay-writer": {}}}),
+        encoding="utf-8",
+    )
+    seen.clear()
+    update._refresh_antigravity_plugin()
+    assert seen[0][0] == [
+        sys.executable,
+        "-m",
+        "essay_writer",
+        "--attach-antigravity",
+        "--no-reviewer",
+    ]
+
+    # Symlinked plugin dir -> refused.
+    sym_dir = tmp_path / "sym-plugin"
+    sym_dir.symlink_to(plugin_dir)
+    monkeypatch.setattr(update, "default_antigravity_plugin_dir", lambda: sym_dir)
+    bad = update._refresh_antigravity_plugin()
+    assert bad is not None and bad["ok"] is False
+    assert "symbolic link" in bad["reason"]
+
+
+def test_apply_update_reports_antigravity_plugin_refresh_success_and_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(update, "__version__", CURRENT)
+    monkeypatch.setattr(update, "is_developer_checkout", lambda: False)
+    archive_bytes = _sdist_bytes(tmp_path)
+    digest = hashlib.sha256(archive_bytes).hexdigest()
+
+    def download(url, path: Path) -> None:
+        if path.name == "SHA256SUMS":
+            path.write_text(f"{digest}  essay_writer-{LATEST}.tar.gz\n", encoding="utf-8")
+        else:
+            path.write_bytes(archive_bytes)
+
+    ok_body = update.apply_update(
+        fetcher=lambda url: _release(),
+        downloader=download,
+        pip_runner=lambda command, cwd: {"returncode": 0, "stdout": "", "stderr": ""},
+        health_runner=lambda: _health_payload(LATEST),
+        antigravity_refresher=lambda: {"ok": True, "host": "antigravity"},
+    )
+    assert ok_body["ok"] is True
+    assert ok_body["updated"] is True
+    assert ok_body["antigravity_plugin"] == {"ok": True, "host": "antigravity"}
+
+    fail_body = update.apply_update(
+        fetcher=lambda url: _release(),
+        downloader=download,
+        pip_runner=lambda command, cwd: {"returncode": 0, "stdout": "", "stderr": ""},
+        health_runner=lambda: _health_payload(LATEST),
+        antigravity_refresher=lambda: {"ok": False, "reason": "disk full"},
+    )
+    assert fail_body["ok"] is False
+    assert fail_body["updated"] is False
+    assert fail_body["installed"] is True
+    assert fail_body["environment_changed"] is True
+    assert fail_body["rolled_back"] is False
+    assert fail_body["antigravity_plugin"] == {"ok": False, "reason": "disk full"}

@@ -109,6 +109,9 @@ def test_render_plugin_rules_is_plain_markdown_with_student_and_subagent_rules()
     assert "is_multi_select" in rules
     assert "unnumbered" in lowered
     assert "skip" in lowered and "not confirmed" in lowered
+    assert "--check-update" in rules
+    assert "--update" in rules
+    assert "customization://essay-writer" in rules
 
 
 def test_render_plugin_skill_has_yaml_frontmatter_and_ux_speed_rules():
@@ -124,6 +127,7 @@ def test_render_plugin_skill_has_yaml_frontmatter_and_ux_speed_rules():
     assert "essay" in front_lower
     assert "report" in front_lower
     assert "reflective diary" in front_lower
+    assert "update" in front_lower
     assert "never" in front_lower and "coding" in front_lower
 
     assert body.startswith("\n")
@@ -476,3 +480,6 @@ def test_antigravity_setup_guide_covers_prompts_xcode_check_and_uv_315():
     assert "ask_question" in doc
     assert "is_multi_select" in doc
     assert "not confirmed" in doc.casefold()
+    assert "--check-update" in doc
+    assert "--update" in doc
+    assert "customization://essay-writer" in doc

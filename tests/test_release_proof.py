@@ -25,11 +25,10 @@ PINNED_RUNNER = "ubuntu-24.04"
 COSIGN_RELEASE = "v3.1.4"
 COSIGN_INSTALLER_ACTION = "sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532"
 CERTIFICATE_IDENTITY = (
-    "https://github.com/4zhmv6zvj2-afk/grokbot-essay-writer"
-    "/.github/workflows/release.yml@refs/heads/main"
+    "https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml@refs/heads/main"
 )
 CERTIFICATE_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
-REPOSITORY = "4zhmv6zvj2-afk/grokbot-essay-writer"
+REPOSITORY = "4zhmv6zvj2-afk/essay-writer"
 CHECKOUT_ACTION = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 SETUP_PYTHON_ACTION = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
 
@@ -203,17 +202,11 @@ def test_release_workflow_and_readme_enforce_ancestor_and_signer_constraints() -
     assert workflow.index("Verify the tag exists and was checked out") < workflow.index(
         "Build twice and require identical hashes"
     )
-    assert (
-        "--signer-workflow 4zhmv6zvj2-afk/grokbot-essay-writer/.github/workflows/release.yml"
-        in workflow
-    )
+    assert "--signer-workflow 4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml" in workflow
     assert "--source-ref refs/heads/main" in workflow
 
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert (
-        "--signer-workflow 4zhmv6zvj2-afk/grokbot-essay-writer/.github/workflows/release.yml"
-        in readme
-    )
+    assert "--signer-workflow 4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml" in readme
     assert "--source-ref refs/heads/main" in readme
 
     gates_src = (ROOT / "tools" / "run_gates.py").read_text(encoding="utf-8")

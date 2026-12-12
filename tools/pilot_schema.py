@@ -31,7 +31,7 @@ StepId = Literal[
     "refused_save",
 ]
 
-REPO = "4zhmv6zvj2-afk/grokbot-essay-writer"
+REPO = "4zhmv6zvj2-afk/essay-writer"
 UNEXPECTED = "unexpected"
 
 

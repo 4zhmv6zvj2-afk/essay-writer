@@ -19,7 +19,7 @@ from essay_writer.research import safe_url
 
 MAX_LOOKUP_BYTES = 1024 * 1024
 LOOKUP_TIMEOUT = 15.0
-USER_AGENT = f"essay-writer/{__version__} (+https://github.com/4zhmv6zvj2-afk/grokbot-essay-writer)"
+USER_AGENT = f"essay-writer/{__version__} (+https://github.com/4zhmv6zvj2-afk/essay-writer)"
 
 RESOLVER_FILLABLE = (
     "doi",

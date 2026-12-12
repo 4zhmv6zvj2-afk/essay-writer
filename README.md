@@ -1,7 +1,7 @@
 # Essay Writer
 
-[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/4zhmv6zvj2-afk/grokbot-essay-writer/badge)](https://securityscorecards.dev/viewer/?uri=github.com/4zhmv6zvj2-afk/grokbot-essay-writer)
-[![CI](https://github.com/4zhmv6zvj2-afk/grokbot-essay-writer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/4zhmv6zvj2-afk/grokbot-essay-writer/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/4zhmv6zvj2-afk/essay-writer/badge)](https://securityscorecards.dev/viewer/?uri=github.com/4zhmv6zvj2-afk/essay-writer)
+[![CI](https://github.com/4zhmv6zvj2-afk/essay-writer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/4zhmv6zvj2-afk/essay-writer/actions/workflows/ci.yml)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16338/badge)](https://www.bestpractices.dev/projects/16338)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
 ![License](https://img.shields.io/badge/license-Apache%202.0-blue)
@@ -87,10 +87,10 @@ Students on macOS can run Essay Writer inside Antigravity App without opening Te
 Setting up Grok Bot on a computer is an operator task. The full procedure is in [FIRST-RUN.txt](FIRST-RUN.txt). For the short setup path, paste this into the Grok Bot chat:
 
 ```text
-Download https://github.com/4zhmv6zvj2-afk/grokbot-essay-writer.
+Download https://github.com/4zhmv6zvj2-afk/essay-writer.
 Read the README and FIRST-RUN.txt.
 Add Essay Bot to this Grok Bot from docs/templates/essay-bot.share.json.
-Set up grokbot-essay-writer.
+Set up essay-writer.
 ```
 
 Essay Bot will prompt in chat for three choices:
@@ -176,30 +176,30 @@ shasum -a 256 -c SHA256SUMS # macOS; Linux: sha256sum -c SHA256SUMS
 # 2. Verify Sigstore signatures against the release workflow identity on main
 cosign verify-blob \
   --bundle essay_writer-0.10.0-py3-none-any.whl.sigstore.json \
-  --certificate-identity "https://github.com/4zhmv6zvj2-afk/grokbot-essay-writer/.github/workflows/release.yml@refs/heads/main" \
+  --certificate-identity "https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml@refs/heads/main" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
   essay_writer-0.10.0-py3-none-any.whl
 
 cosign verify-blob \
   --bundle essay_writer-0.10.0.tar.gz.sigstore.json \
-  --certificate-identity "https://github.com/4zhmv6zvj2-afk/grokbot-essay-writer/.github/workflows/release.yml@refs/heads/main" \
+  --certificate-identity "https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml@refs/heads/main" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
   essay_writer-0.10.0.tar.gz
 
 cosign verify-blob \
   --bundle SHA256SUMS.sigstore.json \
-  --certificate-identity "https://github.com/4zhmv6zvj2-afk/grokbot-essay-writer/.github/workflows/release.yml@refs/heads/main" \
+  --certificate-identity "https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml@refs/heads/main" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
   SHA256SUMS
 
 # 3. Verify GitHub build provenance attestations
 gh attestation verify essay_writer-0.10.0-py3-none-any.whl \
-  --repo 4zhmv6zvj2-afk/grokbot-essay-writer \
-  --signer-workflow 4zhmv6zvj2-afk/grokbot-essay-writer/.github/workflows/release.yml \
+  --repo 4zhmv6zvj2-afk/essay-writer \
+  --signer-workflow 4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml \
   --source-ref refs/heads/main
 gh attestation verify essay_writer-0.10.0.tar.gz \
-  --repo 4zhmv6zvj2-afk/grokbot-essay-writer \
-  --signer-workflow 4zhmv6zvj2-afk/grokbot-essay-writer/.github/workflows/release.yml \
+  --repo 4zhmv6zvj2-afk/essay-writer \
+  --signer-workflow 4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml \
   --source-ref refs/heads/main
 ```
 
