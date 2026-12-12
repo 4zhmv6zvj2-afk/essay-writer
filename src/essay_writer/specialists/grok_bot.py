@@ -333,15 +333,118 @@ class BasicsOpening(NamedTuple):
     lines: tuple[str, str, str]
 
 
+_RUBRIC_FIRST_CELL_HEADERS = frozenset(
+    {
+        "criterion",
+        "criteria",
+        "item/criterion",
+        "item/criteria",
+        "item / criterion",
+        "item / criteria",
+        "marking criterion",
+        "marking criteria",
+        "assessment criterion",
+        "assessment criteria",
+        "component",
+        "dimension",
+        "aspect",
+        "section",
+        "element",
+    }
+)
+_RUBRIC_TOTAL_CELLS = frozenset({"total", "overall"})
+
+
+def _pipe_cells(line: str) -> list[str]:
+    raw = line.strip()
+    if raw.startswith("|"):
+        raw = raw[1:]
+    if raw.endswith("|"):
+        raw = raw[:-1]
+    return [re.sub(r"\s+", " ", re.sub(r"[*_`]+", "", cell)).strip() for cell in raw.split("|")]
+
+
+def _is_markdown_separator_row(cells: list[str]) -> bool:
+    return bool(cells) and all(not cell or set(cell) <= set("-: ") for cell in cells)
+
+
+def _format_plain_list(items: list[str]) -> str:
+    if len(items) == 1:
+        return items[0]
+    if len(items) == 2:
+        return f"{items[0]} and {items[1]}"
+    return f"{', '.join(items[:-1])}, and {items[-1]}"
+
+
+def _markdown_table_scores_summary(scheme: str, matched_index: int, band: str) -> str:
+    """Plain-English summary for a Markdown rubric table row. Never emits raw pipes."""
+    lines = scheme.splitlines()
+    matched_cells = _pipe_cells(lines[matched_index])
+    non_empty = [cell for cell in matched_cells if cell and not set(cell) <= set("-: ")]
+    if not non_empty:
+        return band
+
+    next_is_sep = False
+    for line in lines[matched_index + 1 :]:
+        if not line.strip():
+            break
+        if "|" in line:
+            next_is_sep = _is_markdown_separator_row(_pipe_cells(line))
+        break
+
+    first_folded = non_empty[0].casefold()
+    is_header = next_is_sep or first_folded in _RUBRIC_FIRST_CELL_HEADERS
+    if is_header:
+        top_label = next(
+            (cell for cell in non_empty if band.casefold() in cell.casefold()),
+            band,
+        )
+        criteria: list[str] = []
+        seen: set[str] = set()
+        for line in lines[matched_index + 1 :]:
+            if not line.strip() or "|" not in line:
+                break
+            cells = _pipe_cells(line)
+            if _is_markdown_separator_row(cells) or not cells:
+                continue
+            name = cells[0].strip(" .:—-")
+            folded = name.casefold()
+            if (
+                not name
+                or folded in _RUBRIC_FIRST_CELL_HEADERS
+                or folded in _RUBRIC_TOTAL_CELLS
+                or folded in seen
+            ):
+                continue
+            seen.add(folded)
+            criteria.append(name)
+        if criteria:
+            summary = f"{_format_plain_list(criteria)} (top band: {top_label})"
+        else:
+            summary = top_label
+    elif len(non_empty) >= 2:
+        summary = f"{non_empty[0]}: {'; '.join(non_empty[1:])}"
+    else:
+        summary = non_empty[0]
+
+    summary = re.sub(r"\s+", " ", summary.replace("|", " ")).strip().rstrip(".")
+    if not summary or band.casefold() not in summary.casefold():
+        return band
+    return summary
+
+
 def _three_opening_lines(essay_id: str, record: dict[str, Any]) -> tuple[str, str, str]:
     """The three opening lines from an assignment record this ask already loaded."""
     scheme = mark_scheme_text(essay_id)
     band = record.get("highest_band") if isinstance(record.get("highest_band"), str) else ""
     snippet = ""
     if record.get("mark_scheme") and band:
-        for line in scheme.splitlines():
+        for index, line in enumerate(scheme.splitlines()):
             if band.casefold() in line.casefold() and line.strip():
-                snippet = re.sub(r"\s+", " ", line).strip()
+                if "|" in line:
+                    snippet = _markdown_table_scores_summary(scheme, index, band)
+                else:
+                    snippet = re.sub(r"\s+", " ", line).strip()
                 break
     from essay_writer.brief.brief_contract import FINDINGS_HOW_TO_SCORE_HIGH, FINDINGS_NONE
 

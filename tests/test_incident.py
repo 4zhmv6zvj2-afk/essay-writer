@@ -77,24 +77,27 @@ def test_an_exception_keeps_the_class_and_drops_the_message(workspace, monkeypat
     from essay_writer.diagnostics import incident
 
     incident._CACHE.pop("build", None)
+    try:
 
-    def handler(essay_id: str, stage: str) -> None:
-        raise RuntimeError(f"{ESSAY} {EMAIL} {SECRET}")
+        def handler(essay_id: str, stage: str) -> None:
+            raise RuntimeError(f"{ESSAY} {EMAIL} {SECRET}")
 
-    with pytest.raises(RuntimeError, match="fisheries"):
-        traced("essay_health", handler)("MOD1004AA-1", "3")
-    row = _rows()[-1]
-    text = incident_path().read_text(encoding="utf-8")
-    assert row["code"] == "unhandled"
-    assert row["exc"] == "RuntimeError"
-    assert row["message"] == ""
-    assert row["tool"] == "essay_health"
-    assert row["stage"] == "3"
-    assert row["sequence"] == "MOD1004AA-1"
-    assert row["build"] == "build-p910"
-    assert ESSAY not in text
-    assert EMAIL not in text
-    assert SECRET not in text
+        with pytest.raises(RuntimeError, match="fisheries"):
+            traced("essay_health", handler)("MOD1004AA-1", "3")
+        row = _rows()[-1]
+        text = incident_path().read_text(encoding="utf-8")
+        assert row["code"] == "unhandled"
+        assert row["exc"] == "RuntimeError"
+        assert row["message"] == ""
+        assert row["tool"] == "essay_health"
+        assert row["stage"] == "3"
+        assert row["sequence"] == "MOD1004AA-1"
+        assert row["build"] == "build-p910"
+        assert ESSAY not in text
+        assert EMAIL not in text
+        assert SECRET not in text
+    finally:
+        incident._CACHE.clear()
 
 
 def test_an_allowlisted_exception_message_is_kept(workspace) -> None:
@@ -222,55 +225,58 @@ def test_the_bundle_names_the_failure_and_hides_the_essay(workspace, monkeypatch
     from essay_writer.diagnostics import incident
 
     incident._CACHE.pop("build", None)
-    note(
-        "read-bad-json",
-        severity="warn",
-        disposition="fallback",
-        tool="read",
-        step="json",
-    )
+    try:
+        note(
+            "read-bad-json",
+            severity="warn",
+            disposition="fallback",
+            tool="read",
+            step="json",
+        )
 
-    def handler(essay_id: str, stage: str) -> None:
-        raise RuntimeError(f"{ESSAY} {EMAIL} token={SECRET} /Users/student/essay.txt")
+        def handler(essay_id: str, stage: str) -> None:
+            raise RuntimeError(f"{ESSAY} {EMAIL} token={SECRET} /Users/student/essay.txt")
 
-    with pytest.raises(RuntimeError):
-        traced("essay_draft_render_word", handler)("MOD1004AA-1", "4")
-    state = workspace / "Essay-writer" / "MOD1004AA" / "versions" / "1" / "state.json"
-    state.parent.mkdir(parents=True)
-    body = f'{{"look": "{ESSAY}"}}\n'.encode()
-    state.write_bytes(body)
-    pointer = state.parent / "tracking" / "stage.json"
-    pointer.parent.mkdir()
-    pointer.write_text("{}\n", encoding="utf-8")
-    exported = support_bundle()
-    assert exported["ok"] is True
-    assert exported["name"] == "support.zip"
-    archive = workspace / "support.zip"
-    with zipfile.ZipFile(archive) as zip_file:
-        names = set(zip_file.namelist())
-        blob = b"\n".join(zip_file.read(name) for name in zip_file.namelist())
-        manifest = json.loads(zip_file.read("manifest.json"))
-        files = json.loads(zip_file.read("files.json"))
-        health = json.loads(zip_file.read("health.json"))
-        record = zip_file.read("incident.jsonl").decode("utf-8")
-    assert {"incident.jsonl", "health.json", "files.json", "manifest.json"} <= names
-    assert "debug.log" not in names
-    assert manifest["soft"]["read-bad-json"] == 1
-    assert health["build"] == "build-p910"
-    assert "essay_health" in health["doors"]
-    assert ESSAY not in blob.decode("utf-8")
-    assert EMAIL not in blob.decode("utf-8")
-    assert SECRET not in blob.decode("utf-8")
-    assert "/Users/" not in blob.decode("utf-8")
-    assert str(workspace) not in blob.decode("utf-8")
-    assert body.decode() not in blob.decode("utf-8")
-    assert any(row["sequence"] == "MOD1004AA-1" for row in files)
-    assert files[0]["state_sha256"] == hashlib.sha256(body).hexdigest()
-    assert "pointer_sha256" in files[0]
-    assert '"tool": "essay_draft_render_word"' in record
-    assert '"stage": "4"' in record
-    assert '"code": "unhandled"' in record
-    assert '"build": "build-p910"' in record
+        with pytest.raises(RuntimeError):
+            traced("essay_draft_render_word", handler)("MOD1004AA-1", "4")
+        state = workspace / "Essay-writer" / "MOD1004AA" / "versions" / "1" / "state.json"
+        state.parent.mkdir(parents=True)
+        body = f'{{"look": "{ESSAY}"}}\n'.encode()
+        state.write_bytes(body)
+        pointer = state.parent / "tracking" / "stage.json"
+        pointer.parent.mkdir()
+        pointer.write_text("{}\n", encoding="utf-8")
+        exported = support_bundle()
+        assert exported["ok"] is True
+        assert exported["name"] == "support.zip"
+        archive = workspace / "support.zip"
+        with zipfile.ZipFile(archive) as zip_file:
+            names = set(zip_file.namelist())
+            blob = b"\n".join(zip_file.read(name) for name in zip_file.namelist())
+            manifest = json.loads(zip_file.read("manifest.json"))
+            files = json.loads(zip_file.read("files.json"))
+            health = json.loads(zip_file.read("health.json"))
+            record = zip_file.read("incident.jsonl").decode("utf-8")
+        assert {"incident.jsonl", "health.json", "files.json", "manifest.json"} <= names
+        assert "debug.log" not in names
+        assert manifest["soft"]["read-bad-json"] == 1
+        assert health["build"] == "build-p910"
+        assert "essay_health" in health["doors"]
+        assert ESSAY not in blob.decode("utf-8")
+        assert EMAIL not in blob.decode("utf-8")
+        assert SECRET not in blob.decode("utf-8")
+        assert "/Users/" not in blob.decode("utf-8")
+        assert str(workspace) not in blob.decode("utf-8")
+        assert body.decode() not in blob.decode("utf-8")
+        assert any(row["sequence"] == "MOD1004AA-1" for row in files)
+        assert files[0]["state_sha256"] == hashlib.sha256(body).hexdigest()
+        assert "pointer_sha256" in files[0]
+        assert '"tool": "essay_draft_render_word"' in record
+        assert '"stage": "4"' in record
+        assert '"code": "unhandled"' in record
+        assert '"build": "build-p910"' in record
+    finally:
+        incident._CACHE.clear()
 
 
 def test_a_door_exception_is_recorded_and_reraised(workspace, monkeypatch) -> None:
@@ -402,19 +408,27 @@ def test_concurrent_notes_read_the_prompt_once(workspace, monkeypatch) -> None:
         return "abc123def456"
 
     monkeypatch.setattr(incident, "_prompt_digest", digest)
-    threads = [
-        threading.Thread(
-            target=note,
-            args=(f"row-{index}",),
-            kwargs={"severity": "info", "disposition": "fallback", "tool": "word", "step": "title"},
-        )
-        for index in range(8)
-    ]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    assert calls["n"] == 1
+    try:
+        threads = [
+            threading.Thread(
+                target=note,
+                args=(f"row-{index}",),
+                kwargs={
+                    "severity": "info",
+                    "disposition": "fallback",
+                    "tool": "word",
+                    "step": "title",
+                },
+            )
+            for index in range(8)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert calls["n"] == 1
+    finally:
+        incident._CACHE.clear()
 
 
 def test_a_stuck_record_is_not_called_empty(workspace, monkeypatch) -> None:
@@ -452,3 +466,44 @@ def test_incident_support_zip_mode_0600_and_sequence_length_cap(tmp_path: Path) 
     assert incident._sequence({"essay_id": long_seq}) == ""
     assert incident._kept_sequence(long_seq) == ""
     assert incident._kept_sequence("MOD1004AA-1") == "MOD1004AA-1"
+
+
+def test_incident_cache_isolation_plants_sentinel() -> None:
+    incident._CACHE["build"] = "leaked-build-sentinel"
+    incident._CACHE["prompt"] = "leaked-prompt-sentinel"
+
+
+def test_incident_cache_does_not_leak_across_tests() -> None:
+    assert "build" not in incident._CACHE
+    assert "prompt" not in incident._CACHE
+    assert incident._build() not in {"leaked-build-sentinel", "build-p910"}
+    assert incident._prompt() not in {"leaked-prompt-sentinel", "abc123def456"}
+
+
+def test_without_workspace_incident_path_stays_in_temp_dir(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base_temp = tmp_path_factory.getbasetemp().resolve()
+    repo = ROOT.resolve()
+
+    path = incident_path().resolve()
+    assert path.is_relative_to(base_temp)
+    assert not path.is_relative_to(repo)
+    assert Path.home().resolve().is_relative_to(base_temp)
+
+    monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
+    monkeypatch.undo()
+    after_undo = incident_path().resolve()
+    assert after_undo.is_relative_to(base_temp)
+    assert not after_undo.is_relative_to(repo)
+    assert Path.home().resolve().is_relative_to(base_temp)
+
+    monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", base_temp / "missing-cloud")
+    after_delenv = incident_path().resolve()
+    assert after_delenv.is_relative_to(base_temp)
+    assert not after_delenv.is_relative_to(repo)
+
+    custom = tmp_path_factory.mktemp("custom-root")
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(custom))
+    assert incident_path().resolve() == (custom / FILENAME).resolve()
