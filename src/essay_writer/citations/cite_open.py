@@ -27,6 +27,7 @@ from typing import Any
 import pypdfium2 as pdfium
 
 from essay_writer.citations.harvard import normalize_author, page_value_kind
+from essay_writer.research.sources import AUTHOR_PARTICLES
 from essay_writer.workspace.durable import replace_bytes, replace_text
 from essay_writer.workspace.known_paths import RepoSaveRefused, refuse_repo_write, research_file
 from essay_writer.workspace.paths import (
@@ -94,39 +95,7 @@ _COPYRIGHT_MARKER = re.compile(
     re.IGNORECASE,
 )
 _STANDALONE_YEAR = re.compile(rf"(?<![\w/\-\u2013\u2014.])(?P<year>{_YEAR})(?![\w/\-\u2013\u2014])")
-_AUTHOR_PARTICLES = frozenset(
-    {
-        "and",
-        "et",
-        "al",
-        "de",
-        "da",
-        "di",
-        "du",
-        "del",
-        "della",
-        "des",
-        "dos",
-        "das",
-        "la",
-        "le",
-        "van",
-        "von",
-        "der",
-        "den",
-        "ter",
-        "ten",
-        "te",
-        "op",
-        "af",
-        "av",
-        "zu",
-        "zum",
-        "zur",
-        "ibn",
-        "bin",
-    }
-)
+_PROSE_PREFIX_STOP = AUTHOR_PARTICLES | frozenset({"and", "et", "al"})
 _CITE_LEAD_INS = frozenset(
     {
         "see",
@@ -509,7 +478,7 @@ def _download_cite(flat: str, start: int) -> bool:
 def _has_prose_prefix(prefix: str) -> bool:
     if not prefix.strip():
         return False
-    return any(token not in _AUTHOR_PARTICLES for token in _LOWER_TOKEN.findall(prefix))
+    return any(token not in _PROSE_PREFIX_STOP for token in _LOWER_TOKEN.findall(prefix))
 
 
 def _header_cites(first_page: str) -> list[tuple[set[str], str, bool]]:

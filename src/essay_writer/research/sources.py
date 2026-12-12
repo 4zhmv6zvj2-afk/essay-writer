@@ -167,12 +167,14 @@ AUTHOR_PARTICLES = frozenset(
         "della",
         "den",
         "der",
+        "des",
         "di",
         "dos",
         "du",
         "ibn",
         "la",
         "le",
+        "op",
         "te",
         "ten",
         "ter",
@@ -180,6 +182,7 @@ AUTHOR_PARTICLES = frozenset(
         "vom",
         "von",
         "zu",
+        "zum",
         "zur",
     }
 )

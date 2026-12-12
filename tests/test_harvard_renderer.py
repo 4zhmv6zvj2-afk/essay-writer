@@ -1711,3 +1711,36 @@ def test_harvard_catalog_round_trip_and_import_hygiene() -> None:
     bad_report = HarvardCatalog.from_sources([journal]).verify(roman_doc)
     assert bad_report.ok is False
     assert [miss.code for miss in bad_report.misses] == ["journal-italic"]
+
+
+@pytest.mark.contract
+def test_cite_open_shares_canonical_author_particles() -> None:
+    """cite_open reuses research.sources.AUTHOR_PARTICLES without duplicating a particle table."""
+    from essay_writer.citations import cite_open
+    from essay_writer.research import sources as sources_mod
+
+    for particle in ("vom", "des", "op", "zum", "van", "de"):
+        assert particle in sources_mod.AUTHOR_PARTICLES
+
+    cite_open_path = ROOT / "src" / "essay_writer" / "citations" / "cite_open.py"
+    tree = ast.parse(cite_open_path.read_text(encoding="utf-8"))
+    assigned_names = {
+        target.id
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    assert "_AUTHOR_PARTICLES" not in assigned_names
+    imported_particles = any(
+        isinstance(node, ast.ImportFrom)
+        and node.module == "essay_writer.research.sources"
+        and any(alias.name == "AUTHOR_PARTICLES" for alias in node.names)
+        for node in tree.body
+    )
+    assert imported_particles
+
+    for particle in ("vom", "des", "op", "zum"):
+        assert cite_open._has_prose_prefix(f"Jan {particle} Berg and") is False
+    assert cite_open._has_prose_prefix("Smith et al") is False
+    assert cite_open._has_prose_prefix("as argued by Smith") is True
