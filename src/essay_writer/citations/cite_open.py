@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from essay_writer.research.sources import is_organisation_name
 from essay_writer.workspace.durable import replace_bytes, replace_text
 from essay_writer.workspace.known_paths import RepoSaveRefused, refuse_repo_write, research_file
 from essay_writer.workspace.paths import (
@@ -92,6 +93,213 @@ _BRACKET_WITH_YEAR = re.compile(r"\(([^()\n]*\d{4}[^()\n]*)\)")
 _PAGE_ITEM = re.compile(r"\s*([^,;()\n]+),\s*(\d{4}[a-z]?),\s*pp?\.\s*(\d+(?:\s*[–-]\s*\d+)?)\s*")
 _ET_AL_LABEL = re.compile(r"\s+et\s+al\.?", re.IGNORECASE)
 _UNQUOTED = " A page with no extractable text is recorded in pdf-read-gaps.json and is not quoted."
+
+_SURNAME_SPLIT = re.compile(r"([-\u2010\u2011\u2012\u2013'’])")
+_SURNAME_ALLOWED = re.compile(r"^[^\W\d_]+(?:[-\u2010\u2011\u2012\u2013'’][^\W\d_]+)*$")
+_ROMAN_SUFFIXES = frozenset({"II", "III", "IV", "VI", "VII", "VIII"})
+_AUTHOR_CONJ_SPLIT = re.compile(r"(\s+(?:and|&)\s+)", re.IGNORECASE)
+_AUTHOR_ET_AL_TAIL = re.compile(r"(\s+et\s+al\.?\s*)$", re.IGNORECASE)
+
+
+def _fold_author_case(value: str) -> str:
+    """Casefold an author token cleanly, removing combining dots from Turkish İ (U+0130)."""
+    return value.casefold().replace("i\u0307", "i")
+
+
+def _lower_tail(text: str) -> str:
+    """Lowercase the tail of a surname segment without leaving a stray combining dot."""
+    return text.replace("\u0130", "i").lower().replace("i\u0307", "i")
+
+
+def _is_all_caps_surname_word(word: str) -> bool:
+    if not word or word in _ROMAN_SUFFIXES or _SURNAME_ALLOWED.fullmatch(word) is None:
+        return False
+    letters = [ch for ch in word if ch.isalpha()]
+    return len(letters) >= 2 and all(ch.isupper() for ch in letters)
+
+
+def _title_caps_word(word: str) -> str:
+    parts = _SURNAME_SPLIT.split(word)
+    rendered: list[str] = []
+    for part in parts:
+        if not part or _SURNAME_SPLIT.fullmatch(part) is not None:
+            rendered.append(part)
+            continue
+        rendered.append(part[0] + _lower_tail(part[1:]))
+    return "".join(rendered)
+
+
+def normalize_personal_surname(surname: str) -> str:
+    """Normalize ALL-CAPS personal surname tokens into standard Harvard title case."""
+    words = surname.split()
+    if not words:
+        return surname
+    changed = False
+    out: list[str] = []
+    for word in words:
+        if _is_all_caps_surname_word(word):
+            out.append(_title_caps_word(word))
+            changed = True
+        else:
+            out.append(word)
+    return " ".join(out) if changed else surname
+
+
+def _is_initial_token(token: str) -> bool:
+    if not token:
+        return False
+    pieces = [piece for piece in re.split(r"[.\-\u2010\u2011\u2012\u2013]+", token) if piece]
+    if not pieces:
+        return False
+    if "." not in token and len(token) > 1:
+        return False
+    return all(len(piece) == 1 and piece.isalpha() for piece in pieces)
+
+
+def _is_initial_part(text: str) -> bool:
+    words = text.split()
+    return bool(words) and all(_is_initial_token(word) for word in words)
+
+
+def _is_personal_given_token(token: str) -> bool:
+    if _is_initial_token(token):
+        return True
+    return any(ch.islower() for ch in token)
+
+
+def _multi_word_natural(part: str) -> bool:
+    return len(part.split()) >= 2 and not _is_initial_part(part)
+
+
+def _normalize_natural_person(chunk: str) -> str:
+    stripped = chunk.strip()
+    if not stripped or is_organisation_name(stripped):
+        return chunk
+    words = stripped.split()
+    if len(words) < 2:
+        return chunk
+    start = len(words)
+    while start > 0 and _is_all_caps_surname_word(words[start - 1]):
+        start -= 1
+    if start == len(words) or start == 0:
+        return chunk
+    if not all(_is_personal_given_token(word) for word in words[:start]):
+        return chunk
+    normalized = words[:start] + [_title_caps_word(word) for word in words[start:]]
+    return " ".join(normalized)
+
+
+def _normalize_inverted_chunk(chunk: str) -> str:
+    stripped = chunk.strip()
+    if not stripped or is_organisation_name(stripped):
+        return chunk
+    trailing_comma = stripped.endswith(",")
+    body = stripped[:-1].rstrip() if trailing_comma else stripped
+    parts = [part.strip() for part in body.split(",") if part.strip()]
+    if not parts:
+        return chunk
+    if len(parts) == 1:
+        result = _normalize_natural_person(parts[0])
+    elif len(parts) == 2:
+        if _multi_word_natural(parts[0]) and _multi_word_natural(parts[1]):
+            result = ", ".join(_normalize_natural_person(part) for part in parts)
+        elif (
+            not is_organisation_name(parts[0])
+            and not is_organisation_name(parts[1])
+            and (
+                _is_initial_part(parts[1])
+                or all(_is_personal_given_token(tok) for tok in parts[1].split())
+            )
+        ):
+            result = f"{normalize_personal_surname(parts[0])}, {parts[1]}"
+        else:
+            return chunk
+    elif (
+        len(parts) >= 4
+        and len(parts) % 2 == 0
+        and all(_is_initial_part(parts[index]) for index in range(1, len(parts), 2))
+    ):
+        updated = list(parts)
+        for index in range(0, len(updated), 2):
+            if not is_organisation_name(updated[index]):
+                updated[index] = normalize_personal_surname(updated[index])
+        result = ", ".join(updated)
+    else:
+        result = ", ".join(_normalize_natural_person(part) for part in parts)
+    return f"{result}," if trailing_comma else result
+
+
+def normalize_author_string(author: str, *, organisation: bool = False) -> str:
+    """Normalize ALL-CAPS personal surnames in an author string while preserving organisations."""
+    if not isinstance(author, str) or not author.strip() or organisation:
+        return author
+    stripped = author.strip()
+    if is_organisation_name(stripped):
+        return author
+    suffix = ""
+    et_al = _AUTHOR_ET_AL_TAIL.search(stripped)
+    if et_al is not None:
+        head = stripped[: et_al.start()].strip()
+        suffix = et_al.group(1)
+    else:
+        head = stripped
+    if not head:
+        return author
+    if ";" in head:
+        pieces: list[str] = []
+        for raw_piece in head.split(";"):
+            lead_ws = raw_piece[: len(raw_piece) - len(raw_piece.lstrip())]
+            trail_ws = raw_piece[len(raw_piece.rstrip()) :]
+            inner = raw_piece.strip()
+            norm = normalize_author_string(inner, organisation=False) if inner else ""
+            pieces.append(f"{lead_ws}{norm}{trail_ws}")
+        return ";".join(pieces) + suffix
+    if _AUTHOR_CONJ_SPLIT.search(head):
+        tokens = _AUTHOR_CONJ_SPLIT.split(head)
+        rendered: list[str] = []
+        for index, token in enumerate(tokens):
+            if index % 2 == 1:
+                rendered.append(token)
+            elif "," in token:
+                rendered.append(_normalize_inverted_chunk(token))
+            else:
+                rendered.append(_normalize_natural_person(token))
+        return "".join(rendered) + suffix
+    if "," in head:
+        return _normalize_inverted_chunk(head) + suffix
+    return _normalize_natural_person(head) + suffix
+
+
+def _normalize_source_authors(source: dict[str, Any]) -> dict[str, Any]:
+    """Return a shallow copy of source with ALL-CAPS personal author surnames normalized."""
+    org = source.get("organisation") is True
+    updated = dict(source)
+    author = updated.get("author")
+    if isinstance(author, str) and author.strip():
+        updated["author"] = normalize_author_string(author.strip(), organisation=org)
+    records = updated.get("authors")
+    if isinstance(records, (list, tuple)) and records:
+        normalized_records: list[Any] = []
+        for record in records:
+            if isinstance(record, str):
+                normalized_records.append(normalize_author_string(record.strip(), organisation=org))
+            elif isinstance(record, Mapping):
+                copied = dict(record)
+                if not copied.get("organisation"):
+                    family = copied.get("family")
+                    given = copied.get("given")
+                    if (
+                        isinstance(family, str)
+                        and family.strip()
+                        and isinstance(given, str)
+                        and given.strip()
+                    ):
+                        copied["family"] = normalize_personal_surname(family.strip())
+                normalized_records.append(copied)
+            else:
+                normalized_records.append(record)
+        updated["authors"] = normalized_records
+    return updated
 
 
 @dataclass(frozen=True)
@@ -726,7 +934,7 @@ def compound_author(text: str) -> str | None:
     head = words[:-1]
     if [word[0].upper() for word in head] != extra:
         return None
-    return f"{surname}, {_initials(given)}"
+    return f"{normalize_personal_surname(surname)}, {_initials(given)}"
 
 
 def article_number_in(text: str) -> str | None:
@@ -1043,19 +1251,21 @@ def quote_refusal(quote_missing: bool, opened: OpenedPaper | None) -> str | None
 def _is_inverted_claim(claimed: str, corrected: str) -> bool:
     if "," not in claimed or "," not in corrected:
         return False
-    claim_surname = claimed.split(",", 1)[0].strip().casefold()
+    claim_surname = _fold_author_case(claimed.split(",", 1)[0].strip())
     full = corrected.split(",", 1)[0].strip()
     words = full.split()
     if len(words) < 2:
         return False
-    return claim_surname == words[-1].casefold()
+    return claim_surname == _fold_author_case(words[-1])
 
 
 def author_kept(claimed: str, opened: OpenedPaper) -> str | None:
     """Corrected author when the claim is the author line or the inverted token."""
     if not opened.author:
         return None
-    if claimed.casefold() == opened.author.casefold() or _is_inverted_claim(claimed, opened.author):
+    if _fold_author_case(claimed) == _fold_author_case(opened.author) or _is_inverted_claim(
+        claimed, opened.author
+    ):
         return opened.author
     return None
 
@@ -1121,7 +1331,7 @@ def apply_opened_citation(source: dict[str, Any], essay_id: str | None = None) -
     """
     path = pdf_from_source(source, essay_id)
     if path is None:
-        return promote_lookup_article_page(source)
+        return _normalize_source_authors(promote_lookup_article_page(source))
     opened = open_for_citation(path, essay_id or _essay_from_source(source))
     updated = dict(source)
     provenance = updated.get("field_sources")
@@ -1134,7 +1344,7 @@ def apply_opened_citation(source: dict[str, Any], essay_id: str | None = None) -
         and isinstance(corrected, str)
         and isinstance(claimed, str)
         and (
-            claimed.strip().casefold() == corrected.casefold()
+            _fold_author_case(claimed.strip()) == _fold_author_case(corrected)
             or _is_inverted_claim(claimed, corrected)
         )
     ):
@@ -1170,7 +1380,7 @@ def apply_opened_citation(source: dict[str, Any], essay_id: str | None = None) -
         updated["year"] = opened.year
     else:
         updated.pop("year", None)
-    return promote_lookup_article_page(updated)
+    return _normalize_source_authors(promote_lookup_article_page(updated))
 
 
 def _label_names(label: str) -> list[str]:
@@ -1183,8 +1393,8 @@ def _matches_author(label: str, source: dict[str, Any]) -> bool:
     author = source.get("author")
     if not isinstance(author, str) or not author.strip():
         return False
-    surname = author.split(",", 1)[0].strip().casefold()
-    return any(name.casefold() == surname for name in _label_names(label))
+    surname = _fold_author_case(author.split(",", 1)[0].strip())
+    return any(_fold_author_case(name) == surname for name in _label_names(label))
 
 
 # A short lead-in before the name in a bracket. It is not part of the label.
