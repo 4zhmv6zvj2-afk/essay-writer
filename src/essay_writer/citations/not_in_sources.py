@@ -265,7 +265,75 @@ _LOOKUP_AUTOFILL = frozenset({"container", "volume", "issue", "pages"})
 
 
 def _norm_personal_piece(value: str) -> str:
-    return unicodedata.normalize("NFC", fold_name(value)).strip().casefold()
+    return unicodedata.normalize("NFC", fold_name(value)).strip().casefold().replace("i\u0307", "i")
+
+
+def _fold_for_author_match(text: str) -> str:
+    collapsed = re.sub(r"\s+", " ", text)
+    return (
+        unicodedata.normalize("NFC", fold_name(collapsed))
+        .replace("\u2011", "-")
+        .replace("\u0130", "I")
+        .replace("i\u0307", "i")
+    )
+
+
+def _surname_pattern(surname: str, *, require_cap: bool) -> str:
+    if not require_cap:
+        return rf"(?i:{re.escape(surname)})"
+    parts = surname.split()
+    if not parts:
+        return rf"(?i:{re.escape(surname)})"
+    last = parts[-1]
+    last_pat = f"{re.escape(last[0].upper())}(?i:{re.escape(last[1:])})"
+    if len(parts) == 1:
+        return last_pat
+    prefix = " ".join(parts[:-1])
+    return rf"(?i:{re.escape(prefix)}\s+){last_pat}"
+
+
+def _given_sequence_pattern(tokens: list[str], *, inverted: bool) -> str:
+    pieces: list[str] = []
+    last_idx = len(tokens) - 1
+    for idx, tok in enumerate(tokens):
+        is_last = idx == last_idx
+        if len(tok) == 1:
+            upper = re.escape(tok.upper())
+            if is_last and inverted:
+                pieces.append(rf"{upper}(?:\.|[^\W\d_]*)")
+            else:
+                pieces.append(rf"(?:{upper}\.[\s\-]*|{upper}[^\W\d_]*[\s\-]+)")
+        else:
+            escaped = re.escape(tok)
+            if is_last and inverted:
+                pieces.append(rf"(?i:{escaped})")
+            else:
+                pieces.append(rf"(?i:{escaped})[\s\-]+")
+    return "".join(pieces)
+
+
+def _person_in_gathered_text(given: list[str], surname: str, collapsed_text: str) -> bool:
+    if not given or not surname:
+        return False
+    initials_only = all(len(tok) == 1 for tok in given)
+    surname_pat = _surname_pattern(surname, require_cap=initials_only)
+    given_first = _given_sequence_pattern(given, inverted=False)
+    middle = r"(?:(?!(?i:and)\b)[^\W\d_]+\.?[\s\-]+){0,1}" if len(given) == 1 else ""
+    natural_pat = rf"(?<![^\W\d_]){given_first}{middle}{surname_pat}(?![^\W\d_])"
+    if re.search(natural_pat, collapsed_text) is not None:
+        return True
+    given_inv = _given_sequence_pattern(given, inverted=True)
+    inverted_pat = rf"(?<![^\W\d_]){surname_pat},\s*{given_inv}(?![^\W\d_])"
+    return re.search(inverted_pat, collapsed_text) is not None
+
+
+def _multi_author_in_gathered_text(claimed: str, collapsed_text: str) -> bool:
+    people = _parse_personal_authors(claimed)
+    if not people or len(people) < 2:
+        return False
+    return all(
+        _person_in_gathered_text(given, surname, collapsed_text) for given, surname in people
+    )
 
 
 def _is_initial_token(token: str) -> bool:
@@ -646,6 +714,8 @@ def gather_source(
     elif raw_short_id:
         kept["short_id"] = raw_short_id
     folded = text.casefold()
+    collapsed_folded = re.sub(r"\s+", " ", text).casefold()
+    collapsed_author_text = _fold_for_author_match(text)
     field_sources: dict[str, str] = {}
     from essay_writer.research.saved_sources import abstract_lookup_fields, same_lookup_value
 
@@ -749,6 +819,41 @@ def gather_source(
         if remembered and same_lookup_value(field, text_value, remembered):
             kept[field] = remembered
             field_sources[field] = LOOKUP
+            continue
+        if field == "title":
+            normalized_title = re.sub(r"\s+", " ", text_value).strip()
+            if normalized_title.casefold() not in collapsed_folded:
+                issues.append(
+                    {
+                        "code": "not-in-sources",
+                        "reason": (
+                            f"{label} {field} {text_value!r} is not in the gathered text. "
+                            "Leave it out rather than inventing it."
+                        ),
+                    }
+                )
+                continue
+            kept[field] = normalized_title
+            field_sources[field] = FILE
+            continue
+        if field == "author":
+            normalized_author = re.sub(r"\s+", " ", text_value).strip()
+            if (
+                normalized_author.casefold() not in collapsed_folded
+                and not _multi_author_in_gathered_text(normalized_author, collapsed_author_text)
+            ):
+                issues.append(
+                    {
+                        "code": "not-in-sources",
+                        "reason": (
+                            f"{label} {field} {text_value!r} is not in the gathered text. "
+                            "Leave it out rather than inventing it."
+                        ),
+                    }
+                )
+                continue
+            kept[field] = normalized_author
+            field_sources[field] = FILE
             continue
         if text_value.casefold() not in folded:
             issues.append(

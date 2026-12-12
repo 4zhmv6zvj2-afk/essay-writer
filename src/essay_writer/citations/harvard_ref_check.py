@@ -30,6 +30,7 @@ _URL = re.compile(r"https?://[^\s]+", re.IGNORECASE)
 _ACCESSED = re.compile(r"\(Accessed:\s*([^)]*)\)", re.IGNORECASE)
 _ARTICLE_IN_PAGES = re.compile(r"\bpp?\.\s*([A-Za-z]\d{2,8}|\d{5,8})\b", re.IGNORECASE)
 _AUTHOR_SPLIT = re.compile(r"\s+(?:and|&)\s+", re.IGNORECASE)
+_ET_AL_TAIL = re.compile(r"(?:,\s*|\s+)et\s+al\.?\s*$", re.IGNORECASE)
 _INITIAL_GAP = re.compile(r"(?<=\b[^\W\d_]\.)\s+(?=[^\W\d_]\.)")
 _INSTR_TOKEN = re.compile(r'"([^"\\]*(?:\\.[^"\\]*)*)"|(\S+)')
 
@@ -326,7 +327,7 @@ def compliance_misses(
         for source in prepared:
             paragraph = _match_paragraph(references, source)
             if paragraph is None:
-                author = _text(source.get("author"))
+                author = _text(source.get("author")) or _structured_author_text(source)
                 year = _text(source.get("year"))
                 family = _lead_surname(author)
                 label = (
@@ -496,7 +497,7 @@ def _match_paragraph(paragraphs: list[Any], source: dict[str, object]):
         )
         if hit is not None:
             return hit
-    family = _lead_surname(_text(source.get("author")))
+    family = _lead_surname(_text(source.get("author")) or _structured_author_text(source))
     year = _text(source.get("year"))
     if family and year:
         # One line with this family name and year is that source. Two lines
@@ -552,27 +553,46 @@ def _lead_surname(author: str) -> str:
     """Lead author's surname. Keeps single-author and 'Surname, Initials' behavior."""
     if not author:
         return ""
-    if "," in author:
-        return surname(author)
-    first = _AUTHOR_SPLIT.split(author.strip(), maxsplit=1)[0].strip()
+    cleaned = _ET_AL_TAIL.sub("", author.strip()).strip()
+    if not cleaned:
+        return ""
+    if "," in cleaned:
+        return surname(cleaned)
+    first = _AUTHOR_SPLIT.split(cleaned, maxsplit=1)[0].strip()
     return surname(first)
 
 
 def _flat_harvard_author_text(author: str) -> str:
     """Harvard 'Surname, Initials' form derived from a given-name-first author string."""
-    if not author or "," in author:
+    if not author:
         return ""
     from essay_writer.citations.textutil import fold_name
-    from essay_writer.research.sources import is_organisation_name
+    from essay_writer.research.sources import is_organisation_name, split_natural_person
 
     cleaned = fold_name(author).strip()
     if is_organisation_name(cleaned):
         return cleaned
-    chunks = [chunk.strip() for chunk in _AUTHOR_SPLIT.split(cleaned) if chunk.strip()]
+    has_et_al = _ET_AL_TAIL.search(cleaned) is not None
+    head = _ET_AL_TAIL.sub("", cleaned).strip() if has_et_al else cleaned
+    if not head:
+        return ""
+    if "," in head:
+        return f"{head} et al." if has_et_al else ""
+    if is_organisation_name(head):
+        return f"{head} et al." if has_et_al else head
+    chunks = [chunk.strip() for chunk in _AUTHOR_SPLIT.split(head) if chunk.strip()]
     if not chunks:
         return ""
     parts: list[str] = []
     for chunk in chunks:
+        split = split_natural_person(chunk)
+        if split is not None:
+            family, given = split
+            initials = _given_initials(given)
+            if not initials:
+                return ""
+            parts.append(f"{family}, {initials}")
+            continue
         words = chunk.split()
         if len(words) < 2:
             return ""
@@ -581,7 +601,8 @@ def _flat_harvard_author_text(author: str) -> str:
         if not initials:
             return ""
         parts.append(f"{family}, {initials}")
-    return _join_authors(parts)
+    joined = _join_authors(parts)
+    return f"{joined} et al." if has_et_al and joined else joined
 
 
 _HYPHEN_CHARS = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-"})
@@ -627,10 +648,17 @@ def _structured_author_text(source: dict[str, object]) -> str:
     if not isinstance(records, (list, tuple)) or not records:
         return ""
     parts: list[str] = []
+    has_et_al = False
     for record in records:
         if isinstance(record, str):
-            piece = record.strip()
+            raw = record.strip()
+            if _ET_AL_TAIL.search(raw) is not None:
+                has_et_al = True
+                raw = _ET_AL_TAIL.sub("", raw).strip()
+            piece = raw
         elif isinstance(record, dict):
+            if record.get("et_al") is True:
+                has_et_al = True
             organisation = _text(record.get("organisation"))
             if organisation:
                 piece = organisation
@@ -646,18 +674,19 @@ def _structured_author_text(source: dict[str, object]) -> str:
             continue
         if piece:
             parts.append(piece)
-    return _join_authors(parts)
+    joined = _join_authors(parts)
+    return f"{joined} et al." if has_et_al and joined else joined
 
 
 def _source_misses(paragraph, source: dict[str, object]) -> list[dict[str, str]]:
     misses: list[dict[str, str]] = []
     author = _text(source.get("author"))
+    listed_author = _structured_author_text(source)
     year = _text(source.get("year"))
-    label = _lead_surname(author) or "this source"
+    label = _lead_surname(author or listed_author) or "this source"
     if year:
         label = f"{label} ({year})"
     text = paragraph.text or ""
-    listed_author = _structured_author_text(source)
     harvard_author = "" if source.get("organisation") else _flat_harvard_author_text(author)
     accepted_authors = tuple(
         dict.fromkeys(item for item in (author, listed_author, harvard_author) if item)
@@ -669,7 +698,10 @@ def _source_misses(paragraph, source: dict[str, object]) -> list[dict[str, str]]
         misses.append(
             {
                 "code": "author",
-                "detail": f"Reference for {label} should show {author}, not a surname alone.",
+                "detail": (
+                    f"Reference for {label} should show {author or listed_author}, "
+                    "not a surname alone."
+                ),
             }
         )
     entry_surname = _lead_surname(author or listed_author)
