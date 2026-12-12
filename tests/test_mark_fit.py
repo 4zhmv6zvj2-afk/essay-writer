@@ -11,7 +11,7 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-from essay_writer.mark_scheme_fit import (
+from essay_writer.brief.mark_scheme_fit import (
     mark_fit_notes,
     missing_weighted_sections,
     unweighted_headings,
@@ -141,7 +141,7 @@ def test_ac6_the_reviewer_prompt_names_weighted_gaps_and_invents_no_band():
 
 def test_ac7_a_named_supply_chain_is_required_by_the_brief(workspace):
     """AC7. The brief's chain list is read, and a generic draft gets one note."""
-    from essay_writer.mark_scheme_fit import chain_allow_list, generic_chain_note
+    from essay_writer.brief.mark_scheme_fit import chain_allow_list, generic_chain_note
 
     names = chain_allow_list(BRIEF)
     assert names[:3] == ["Inditex", "Zara", "Toyota"]
@@ -185,7 +185,7 @@ SPECIALIST_SOURCES = [
 
 def test_ac8_a_specialist_source_class_is_read_and_flagged_softly(workspace):
     """AC8. The brief's source class is read; a generic source set gets one note."""
-    from essay_writer.mark_scheme_fit import specialist_source_classes, specialist_source_note
+    from essay_writer.brief.mark_scheme_fit import specialist_source_classes, specialist_source_note
 
     assert specialist_source_classes(BRIEF) == [
         "Statista",
@@ -212,8 +212,8 @@ def test_ac8_a_specialist_source_class_is_read_and_flagged_softly(workspace):
 
 def test_ac9_the_fixture_band_is_4000_plus_or_minus_ten_percent():
     """AC9. The fixture's 4000 ±10% band is read as 3600–4400, with no new gate."""
+    from essay_writer.citations.textutil import word_band_from_brief_text
     from essay_writer.rewrite_baseline import band_edges
-    from essay_writer.textutil import word_band_from_brief_text
 
     rules = word_band_from_brief_text(BRIEF)
     assert rules["limit"] == 4000
@@ -318,7 +318,7 @@ def _okavango_sections(name: str) -> list[dict[str, str]]:
 
 def test_target_c_named_case_generalises_to_a_second_fixture(workspace):
     """AC12 (Target C). A non-MAR named case is read, and a generic draft is noted softly."""
-    from essay_writer.mark_scheme_fit import generic_case_note, named_case_kind
+    from essay_writer.brief.mark_scheme_fit import generic_case_note, named_case_kind
 
     assert named_case_kind(OKAVANGO_BRIEF) == "case"
     assert named_case_kind(BRIEF) is None
@@ -464,8 +464,8 @@ def test_highest_band_is_never_a_section_weight(workspace):
     """A distinction or merit line is a grade band. It is not a weighted section."""
     import inspect
 
-    from essay_writer.assignment_gate import read_assignment
-    from essay_writer.mark_scheme_fit import assignment_weight_text
+    from essay_writer.brief.assignment_gate import read_assignment
+    from essay_writer.brief.mark_scheme_fit import assignment_weight_text
 
     seq = _plant(
         workspace,
@@ -496,7 +496,7 @@ def test_highest_band_is_never_a_section_weight(workspace):
 
 def test_chain_case_and_source_notes_stay_notes(workspace):
     """The chain, named-case, and specialist-source notes stay notes."""
-    from essay_writer.mark_scheme_fit import generic_case_note
+    from essay_writer.brief.mark_scheme_fit import generic_case_note
 
     seq = _plant(workspace)
     notes = mark_fit_notes(seq, _sections("weak"), GENERIC_SOURCES)

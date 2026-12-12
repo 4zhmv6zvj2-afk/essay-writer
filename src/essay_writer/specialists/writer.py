@@ -14,16 +14,16 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from essay_writer.assignment_gate import (
+from essay_writer.brief.assignment_gate import (
     assignment_gate,
     assignment_requirements,
     mark_scheme_text,
 )
-from essay_writer.brief_io import module_brief_text
+from essay_writer.brief.brief_io import module_brief_text
+from essay_writer.brief.diary import layout_for
+from essay_writer.citations.textutil import count_words
 from essay_writer.confirm import refuse
-from essay_writer.diary import layout_for
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.textutil import count_words
 
 HIGHEST_BAND = prompt_text("craft/draft.md", "writer_highest_band")
 
@@ -75,12 +75,12 @@ def _draft_exclude_citations(essay_id: str) -> bool:
 
 def exact_draft_word_count(essay_id: str, text: str) -> int:
     """Exact word count for a draft, counting markers as their rendered citations."""
+    from essay_writer.citations.writer_markers import has_markers
     from essay_writer.draft_record import (
         count_record_words,
         record_from_pack,
         resolve_saved_sources,
     )
-    from essay_writer.writer_markers import has_markers
 
     body = text or ""
     exclude = _draft_exclude_citations(essay_id)
@@ -192,7 +192,7 @@ UNREADABLE_DRAFT = "This first draft is not readable. It is not the finished fir
 
 def _glued_period_comma(text: str) -> bool:
     """A full stop glued to a comma, except the stop that closes an abbreviation."""
-    from essay_writer.textutil import abbreviation_before
+    from essay_writer.citations.textutil import abbreviation_before
 
     start = 0
     while True:
@@ -216,7 +216,7 @@ def _opening_is_bare_verb(text: str) -> bool:
 
 
 def _lowercase_sentence(text: str) -> bool:
-    from essay_writer.textutil import sentences
+    from essay_writer.citations.textutil import sentences
 
     return any(_opening_is_bare_verb(sentence) for sentence in sentences(text))
 
@@ -271,7 +271,7 @@ def finish_first_draft(essay_id: str, text: Any) -> dict[str, Any]:
     ``ready`` False and the word-band block. No sentence is added from
     gathered files. An unreadable draft or a citation-cap draft is refused.
     """
-    from essay_writer.citation_limits import carry_subject_gap
+    from essay_writer.citations.citation_limits import carry_subject_gap
     from essay_writer.model_contract import StripReport, prose_of
     from essay_writer.rewrite_baseline import band_edges
 

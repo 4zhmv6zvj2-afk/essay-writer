@@ -17,7 +17,7 @@ from helpers import (
 )
 from test_stage10_sequence_write import MODULE, NUMBER, _brief, _kick, _output, _pack, _park
 
-from essay_writer.brief_contract import remember_registration
+from essay_writer.brief.brief_contract import remember_registration
 from essay_writer.late_chain import finish_stage_reply
 from essay_writer.paths import work_dir
 from essay_writer.specialists.grok_bot import basics_pass_lines

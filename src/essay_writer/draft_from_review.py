@@ -11,8 +11,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from essay_writer import assignment_gate as essay_assignment_gate
-from essay_writer.assignment_gate import mark_scheme_text, question_is_answered
+from essay_writer.brief import assignment_gate as essay_assignment_gate
+from essay_writer.brief.assignment_gate import mark_scheme_text, question_is_answered
 from essay_writer.paths import work_dir
 
 CRITICAL_REVIEW = "critical-review"
@@ -292,7 +292,7 @@ def scheme_section_titles(text: str) -> list[str]:
 
 
 def _plain_prose(text: str) -> str:
-    from essay_writer.writer_markers import mask_markers
+    from essay_writer.citations.writer_markers import mask_markers
 
     stripped = _CITE.sub(" ", mask_markers(text))
     return re.sub(r"\s+", " ", stripped).strip().casefold()

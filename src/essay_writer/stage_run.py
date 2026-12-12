@@ -32,13 +32,15 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from essay_writer.assignment_gate import north_star_gate
-from essay_writer.brief_contract import (
+from essay_writer.brief.assignment_gate import north_star_gate
+from essay_writer.brief.brief_contract import (
     assignment_silence_gaps,
     opening_card_lines,
     stage_contract_refusal,
 )
-from essay_writer.brief_io import begin_brief_ask, end_brief_ask
+from essay_writer.brief.brief_io import begin_brief_ask, end_brief_ask
+from essay_writer.brief.outline_primary import outline_speech, read_outline
+from essay_writer.citations.writer_markers import check_writer_text
 from essay_writer.confirm import (
     NO_MATCHING_DRAFT,
     PREVIEW,
@@ -90,7 +92,6 @@ from essay_writer.next_step import (
     write_stage7_skip_next,
     write_stage_next,
 )
-from essay_writer.outline_primary import outline_speech, read_outline
 from essay_writer.paths import relative, sequence_write_error, work_dir
 from essay_writer.research.databases import database_view, remember_databases
 from essay_writer.research.saved_sources import (
@@ -165,7 +166,6 @@ from essay_writer.stage_state import (
 from essay_writer.state import DamagedState, record_damage_refusal, state_file_refusal
 from essay_writer.student_turns import redirect_for
 from essay_writer.student_voice import say
-from essay_writer.writer_markers import check_writer_text
 
 
 def _stage_label(stage: str, genre: str | None = None) -> str:
@@ -567,7 +567,7 @@ def _pre_confirm_gate(
         and not minting
         and (args.formatAnswer is not None or args.questionAnswer is not None)
     ):
-        from essay_writer.assignment_gate import store_brief_answer
+        from essay_writer.brief.assignment_gate import store_brief_answer
 
         outcome = store_brief_answer(essay_id, args.formatAnswer, args.questionAnswer)
         if isinstance(outcome, dict):
@@ -1079,7 +1079,7 @@ def _finish_stage5_text(
     if finished_draft.get("ready") is True:
         written = finished_draft.get("text")
         return written if isinstance(written, str) else text
-    from essay_writer.assignment_gate import read_assignment
+    from essay_writer.brief.assignment_gate import read_assignment
 
     named = [
         name

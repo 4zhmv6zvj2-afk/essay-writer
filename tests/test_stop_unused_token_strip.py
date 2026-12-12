@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-import essay_writer.textutil as textutil
+import essay_writer.citations.textutil as textutil
 import essay_writer.validate as validate
 from essay_writer.validate import _strip_citations
 

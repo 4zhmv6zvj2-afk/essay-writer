@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, source, write_upload
 
-from essay_writer.programme import FREE_RESOLVERS, PAID_RESOLVERS
+from essay_writer.brief.programme import FREE_RESOLVERS, PAID_RESOLVERS
 from essay_writer.research.research import essay_research_summary
 from essay_writer.research.resolvers import (
     FIXTURE_TITLE,

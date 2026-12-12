@@ -16,12 +16,12 @@ from helpers import (
     with_word_references,
 )
 
-from essay_writer.brief_contract import (
+from essay_writer.brief.brief_contract import (
     pack_with_registration,
     remember_registration,
     word_contract_refusal,
 )
-from essay_writer.diary import diary_cover_lines, title_page_spec
+from essay_writer.brief.diary import diary_cover_lines, title_page_spec
 from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir

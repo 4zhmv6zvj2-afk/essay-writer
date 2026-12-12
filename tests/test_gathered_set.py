@@ -12,13 +12,13 @@ from pathlib import Path
 from docx import Document
 from helpers import CLARIFY_OPEN, card_digest_for, open_sequence, write_upload
 
-from essay_writer.assignment_gate import read_assignment
-from essay_writer.brief_contract import (
+from essay_writer.brief.assignment_gate import read_assignment
+from essay_writer.brief.brief_contract import (
     FINDINGS_NONE,
     register_mapping,
     unregister_mapping,
 )
-from essay_writer.diary import entry_count, named_entries, title_page_spec
+from essay_writer.brief.diary import entry_count, named_entries, title_page_spec
 from essay_writer.fingerprint import file_sha256
 from essay_writer.paths import work_dir
 from essay_writer.research.research import essay_research_full, essay_research_summary

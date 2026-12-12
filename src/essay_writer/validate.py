@@ -5,7 +5,16 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from essay_writer.brief_checks import check_genre, genre_for, word_rules_for
+from essay_writer.brief.brief_checks import check_genre, genre_for, word_rules_for
+from essay_writer.brief.diary import blocked_identity_keys
+from essay_writer.brief.programme import STYLE_ID
+from essay_writer.citations.not_in_sources import gather_sources, load_text_for
+from essay_writer.citations.reference_line import reference_line
+from essay_writer.citations.textutil import (
+    complete_citation_sources,
+    figure_source_line,
+    without_surname_stub_lists,
+)
 from essay_writer.confirm import (
     PREVIEW,
     SAVE,
@@ -16,7 +25,6 @@ from essay_writer.confirm import (
     refuse,
     save_draft,
 )
-from essay_writer.diary import blocked_identity_keys
 from essay_writer.draft_from_review import (
     ARGUMENT,
     CRITICAL_REVIEW,
@@ -26,18 +34,10 @@ from essay_writer.draft_from_review import (
 )
 from essay_writer.fingerprint import digest
 from essay_writer.known_paths import guard_write_door
-from essay_writer.not_in_sources import gather_sources, load_text_for
 from essay_writer.paths import module_code, sequence_write_error
 from essay_writer.paths import work_dir as _work_dir
-from essay_writer.programme import STYLE_ID
-from essay_writer.reference_line import reference_line
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import speak
-from essay_writer.textutil import (
-    complete_citation_sources,
-    figure_source_line,
-    without_surname_stub_lists,
-)
 
 TOOL = "essay_draft_validate"
 
@@ -67,7 +67,7 @@ def _body_text(sections: list[dict[str, str]]) -> str:
 
 
 def _strip_citations(sentence: str) -> str:
-    from essay_writer.writer_markers import mask_markers
+    from essay_writer.citations.writer_markers import mask_markers
 
     return re.sub(r"\([^)]*\)", " ", mask_markers(sentence))
 
@@ -109,8 +109,8 @@ def _cited_sentences(
     forms: set[str] | None = None,
     by_short_id: dict[str, dict[str, Any]] | None = None,
 ) -> list[str]:
-    from essay_writer.textutil import sentences
-    from essay_writer.writer_markers import marker_ids
+    from essay_writer.citations.textutil import sentences
+    from essay_writer.citations.writer_markers import marker_ids
 
     if not by_short_id:
         return []
@@ -208,7 +208,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
             blockers.append({"code": "draft", "reason": f"sections[{index}].body must be text"})
             section_body = ""
         clean_sections.append({"heading": heading.strip(), "body": section_body})
-    from essay_writer.brief_contract import named_heading_issues
+    from essay_writer.brief.brief_contract import named_heading_issues
 
     for reason in named_heading_issues(
         essay_id,
@@ -331,7 +331,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
     blockers.extend(table_blockers)
     counted = cite_check["word_count"]
     word_count = _word_gate(pack, counted, blockers, notes, rules, essay_id)
-    from essay_writer.brief_contract import missing_title_fields
+    from essay_writer.brief.brief_contract import missing_title_fields
 
     cover_report = {
         "title": pack.get("title") or pack.get("assessment"),
@@ -347,7 +347,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
                 ),
             }
         )
-    from essay_writer.brief_checks import before_word, decorative_citations
+    from essay_writer.brief.brief_checks import before_word, decorative_citations
 
     exclude_citations = bool(rules.get("exclude_in_text_citations"))
     brief_sections = [
@@ -373,7 +373,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
     blockers.extend(brief_view["blockers"])
     notes.extend(brief_view["notes"])
     if clean_sections:
-        from essay_writer.mark_scheme_fit import mark_fit_notes
+        from essay_writer.brief.mark_scheme_fit import mark_fit_notes
 
         notes.extend(mark_fit_notes(essay_id, clean_sections, sources))
     parked = decorative_citations("\n".join(section["body"] for section in clean_sections))
@@ -728,12 +728,12 @@ def essay_pack_validate(
             "The draft was not sent in a form I can read.",
             next="Send the draft again.",
         )
+    from essay_writer.citations.writer_markers import check_writer_pack
     from essay_writer.research.saved_sources import (
         list_written,
         load_citation_list,
         writer_sources_lines,
     )
-    from essay_writer.writer_markers import check_writer_pack
 
     written = list_written(essay_id)
     listed_entries = load_citation_list(essay_id)["entries"] if written else []

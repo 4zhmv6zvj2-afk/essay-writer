@@ -17,7 +17,8 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from essay_writer.cite_open import apply_citation_year, pdf_magic
+from essay_writer.citations.cite_open import apply_citation_year, pdf_magic
+from essay_writer.citations.reference_line import reference_line, reference_parts
 from essay_writer.confirm import refuse
 from essay_writer.docx_primitives import (
     document_title,
@@ -34,7 +35,6 @@ from essay_writer.known_paths import (
     research_file,
 )
 from essay_writer.paths import relative, uploads_dir, work_dir
-from essay_writer.reference_line import reference_line, reference_parts
 from essay_writer.research.download_state import (
     download_links,
     download_state_path,
@@ -307,7 +307,7 @@ def _pdf_path(essay_id: str, raw: object) -> Path | None:
 
 
 def _with_pdf_year(essay_id: str, source: dict[str, Any]) -> dict[str, Any]:
-    from essay_writer.cite_open import apply_opened_citation
+    from essay_writer.citations.cite_open import apply_opened_citation
 
     pdf = _pdf_path(essay_id, source.get("locator")) or _pdf_path(essay_id, source.get("path"))
     if pdf is None:
@@ -402,7 +402,7 @@ def real_4a_bibliography(essay_id: str) -> bool:
 
 
 def _gathered_texts(essay_id: str, sources: list[dict[str, Any]]) -> dict[str, str]:
-    from essay_writer.not_in_sources import read_gathered_text
+    from essay_writer.citations.not_in_sources import read_gathered_text
 
     texts: dict[str, str] = {}
     for source in sources:
@@ -447,7 +447,7 @@ def ship_annotation_issues(
     notes: dict[str, str],
 ) -> list[dict[str, str]]:
     """Same annotation bar as essay_research_summary. Refuse stubs before writing files."""
-    from essay_writer.reference_line import annotation_note_issue, prose_issues
+    from essay_writer.citations.reference_line import annotation_note_issue, prose_issues
 
     texts = _gathered_texts(essay_id, sources)
     issues: list[dict[str, str]] = []
@@ -516,7 +516,7 @@ def ship_4a(essay_id: str, sources: list[dict[str, Any]], notes: dict[str, str])
         opened=opened,
         pdfs=pdfs,
     )
-    from essay_writer.assignment_handoff import papers_zip_pointer
+    from essay_writer.brief.assignment_handoff import papers_zip_pointer
 
     delivered: dict[str, Any] = {
         "stage": "annotated-bibliography",

@@ -20,8 +20,8 @@ from typing import Any, TypedDict, cast
 from docx import Document
 from docx.oxml.ns import qn
 
-from essay_writer import assignment_gate as essay_assignment_gate
-from essay_writer.assignment_gate import (
+from essay_writer.brief import assignment_gate as essay_assignment_gate
+from essay_writer.brief.assignment_gate import (
     BAND_RANGE,
     BAND_RANK,
     assignment_gate,
@@ -31,6 +31,11 @@ from essay_writer.assignment_gate import (
     mark_scheme_text,
     numeric_band,
 )
+from essay_writer.brief.diary import cover_residue_line, title_page_cover_lines
+from essay_writer.citations.harvard_ref_check import clear_reference_findings
+from essay_writer.citations.not_in_sources import read_gathered_text
+from essay_writer.citations.textutil import count_words
+from essay_writer.citations.writer_markers import has_markers
 from essay_writer.confirm import (
     PERSON_BLOCK,
     PREVIEW,
@@ -45,7 +50,6 @@ from essay_writer.confirm import (
     writer_clears_left,
 )
 from essay_writer.diagnostics.build_status import begin_mid_build, complete_job
-from essay_writer.diary import cover_residue_line, title_page_cover_lines
 from essay_writer.docx_primitives import (
     DOCX_OPEN_ERRORS,
     MAX_DOCX_TEXT_CHARS,
@@ -60,7 +64,6 @@ from essay_writer.docx_primitives import (
     paragraph as add_paragraph,
 )
 from essay_writer.fingerprint import digest, file_sha256
-from essay_writer.harvard_ref_check import clear_reference_findings
 from essay_writer.install.first_run import copy_deliverable_to_mac
 from essay_writer.known_paths import research_file
 from essay_writer.model_contract import (
@@ -72,20 +75,17 @@ from essay_writer.model_contract import (
     parse_findings,
     parse_verdict,
 )
-from essay_writer.not_in_sources import read_gathered_text
 from essay_writer.paths import module_code, sequence_write_error, work_dir
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.rewrite_baseline import rewrite_vs_opened_word, stricter_invented_max
 from essay_writer.state import guard_damaged_records, load_state, save_state
 from essay_writer.student_voice import say
-from essay_writer.textutil import count_words
 from essay_writer.user_place import (
     FINDINGS_UNMOUNTED,
     documents_root,
     findings_place,
     finished_word_copies,
 )
-from essay_writer.writer_markers import has_markers
 
 TOOL = "essay_review"
 STAGES = frozenset({"6", "9"})

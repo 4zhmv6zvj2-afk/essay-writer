@@ -15,7 +15,9 @@ from test_student_plain_close import _assert_plain, _close_pack, _final_file
 from test_word_references_4a import JONES_LINE, MODULE, QIN_LINE, _plant_stage10_pack
 
 from essay_writer import __version__
-from essay_writer.citation_limits import apply_body_cites, carry_subject_gap, load_record
+from essay_writer.citations.citation_limits import apply_body_cites, carry_subject_gap, load_record
+from essay_writer.citations.textutil import family_name
+from essay_writer.citations.writer_markers import has_markers
 from essay_writer.gates import essay_gates
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import module_code, uploads_dir, work_dir
@@ -26,9 +28,7 @@ from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_notes import note_look
 from essay_writer.stage_run import essay_stage
 from essay_writer.state import load_state, save_state
-from essay_writer.textutil import family_name
 from essay_writer.word_references import stage10_reference_block
-from essay_writer.writer_markers import has_markers
 from essay_writer.writing_basics import STAGE_ORDER
 
 REPO = Path(__file__).resolve().parents[1]

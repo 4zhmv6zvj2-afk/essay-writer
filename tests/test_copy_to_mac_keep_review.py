@@ -12,10 +12,10 @@ from docx import Document
 from helpers import mac_handoff_sequence_dir, open_sequence, plant_gathered_source
 
 from essay_writer import stage_launch
+from essay_writer.citations.reference_line import reference_line
 from essay_writer.essay_draft import bibliography_sources, deliver_critical_reviews, ship_4b
 from essay_writer.install import first_run_mac
 from essay_writer.install.first_run import main as first_run_main
-from essay_writer.reference_line import reference_line
 from essay_writer.server import HANDLERS
 from essay_writer.server import main as server_main
 from essay_writer.shells import front_office

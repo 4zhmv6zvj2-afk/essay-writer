@@ -18,7 +18,7 @@ from helpers import ESSAY, card_digest_for, open_sequence, write_proof, write_up
 
 import essay_writer.specialists.writer as writer
 from essay_writer import shells
-from essay_writer.assignment_gate import confirmed_question
+from essay_writer.brief.assignment_gate import confirmed_question
 from essay_writer.essay_draft import abstract_only_ids, ship_4b
 from essay_writer.gates import essay_gates
 from essay_writer.late_chain import write_stage10

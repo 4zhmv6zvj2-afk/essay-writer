@@ -13,6 +13,8 @@ Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. 
   - `stage_context.py` — typed pipeline structures (`StageArgs`, `StageContext`, `ConfirmState`).
   - `stage_notes.py` — tracking-note renderer and look reader (no writes to the progress record or save log).
   - `next_step.py` — single writer for `next` sentences on `essay_stage` replies (upload notices, stage 7 prompts, mid-run status, and Confirm stripping during file work). Replies that only repeat a sentence already chosen call `write_stage_next` directly. Other reply modules (`research/search`, `copy`, `install/setup`, `intake`, `review`, `projects`, `research/research`, `word`, `validate`, `follow_up`, `research/free_copies`, `late_chain`, `specialists/grok_bot`, `student_progress`, `student_voice`) format their own next sentences.
+  - `brief/` — assignment brief parsing, contracts, cover specs, mark schemes, reflective diary, and photo vision subpackage (`assignment_gate.py`, `assignment_handoff.py`, `brief_checks.py`, `brief_contract.py`, `brief_io.py`, `cover_spec.py`, `diary.py`, `mark_scheme_fit.py`, `outline_primary.py`, `programme.py`, and `vision.py`).
+  - `citations/` — Harvard referencing, citation limits, marker parsing, reference checks, source verification, and PDF citation reading subpackage (`citation_limits.py`, `cite_open.py`, `harvard.py`, `harvard_ref_check.py`, `not_in_sources.py`, `reference_line.py`, `referencing_guide.py`, `shorter_citations.py`, `textutil.py`, and `writer_markers.py`).
   - `diagnostics/` — diagnostics, health, debug logging, incident logging, event telemetry, and pack backup subpackage (`build_status.py`, `debug_log.py`, `health.py`, `incident.py`, `ml_events.py`, `operator_event.py`, and `pack_backup.py`).
   - `install/` — setup, first-run bootstrap, host attach, Mac handoff, and update subpackage (`first_run.py`, `first_run_install.py`, `first_run_host.py`, `first_run_mac.py`, `host_env.py`, `python_bootstrap.py`, `quarantine.py`, `setup.py`, `update.py`, `antigravity_plugin.py`, and `mac_keys_dialog.py`):
     - `antigravity_plugin.py` — zero-terminal Antigravity App plugin writer (`plugin.json`, absolute-path stdio `mcp_config.json`, and `skills/essay-writer/SKILL.md` under `~/.gemini/config/plugins/essay-writer`, removing any legacy `rules/AGENTS.md` on re-attach; Antigravity loads the skill on demand only for essay, report, or reflective diary chats, never coding or unrelated chats, rather than applying rules globally, and the skill pairs `ask_question` pop-ups and `(Recommended)` defaults with parallel `flash` PDF subagents at Stage 4b and `flash` early Stage 6 independent review while keeping drafting, editing, and Stage 9 final independent review on `inherit`).
@@ -23,7 +25,7 @@ Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. 
     - `sources.py`, `min_sources.py`, `papers_to_download.py` — canonical source identity (`SourceRecord`, `mint_source_id`, `same_source`), gather floors, cited-work counts, and download-set filtering against the saved plan.
   - `sequence_handoff.py` — confirm-gated portable sequence export and verified import (`essay_handoff`) between Grok Bot and Antigravity App.
   - `review.py` — independent review (`essay_review`), opened-Word checks, top-band marking, and findings notes.
-  - `validate.py`, `gates.py`, `not_in_sources.py` — draft validation, citation integrity gates, and `not-in-sources` enforcement.
+  - `validate.py`, `gates.py`, `citations/not_in_sources.py` — draft validation, citation integrity gates, and `not-in-sources` enforcement.
   - `word.py`, `word_references.py` — Word `.docx` generation, formatting, title limits (shared with `projects.py`), atomic `.docx.tmp` replacement, and Harvard reference lines.
   - `specialists/` — writer and front-office helpers.
 - `tests/` — behaviour tests and synthetic fixtures.
@@ -34,20 +36,11 @@ Essay Writer is a model-assisted, confirm-gated essay workflow served over MCP. 
 
 Every product module under `src/essay_writer/` is named here.
 `__init__.py` is the package marker and `__main__.py` is the `python -m` entry.
-They are not product modules. `diagnostics/`, `install/`, `research/`, and `specialists/` are subpackages, already named in Layout.
+They are not product modules. `brief/`, `citations/`, `diagnostics/`, `install/`, `research/`, and `specialists/` are subpackages, already named in Layout.
 
-- `assignment_gate.py`
-- `assignment_handoff.py`
-- `brief_checks.py`
-- `brief_contract.py`
-- `brief_io.py`
 - `chat_rules.py`
-- `citation_limits.py`
-- `cite_open.py`
 - `confirm.py`
 - `copy.py`
-- `cover_spec.py`
-- `diary.py`
 - `docx_primitives.py`
 - `draft_from_review.py`
 - `draft_length.py`
@@ -58,26 +51,18 @@ They are not product modules. `diagnostics/`, `install/`, `research/`, and `spec
 - `fingerprint.py`
 - `follow_up.py`
 - `gates.py`
-- `harvard.py`
-- `harvard_ref_check.py`
 - `instructions.py`
 - `intake.py`
 - `known_paths.py`
 - `late_chain.py`
-- `mark_scheme_fit.py`
 - `model_contract.py`
 - `new_version.py`
 - `next_step.py`
-- `not_in_sources.py`
-- `outline_primary.py`
 - `paths.py`
-- `programme.py`
 - `projects.py`
 - `prompt_content.py`
 - `prompt_loader.py`
 - `records.py`
-- `reference_line.py`
-- `referencing_guide.py`
 - `review.py`
 - `revise.py`
 - `rewrite_baseline.py`
@@ -85,7 +70,6 @@ They are not product modules. `diagnostics/`, `install/`, `research/`, and `spec
 - `sequence_handoff.py`
 - `server.py`
 - `shells.py`
-- `shorter_citations.py`
 - `stage7.py`
 - `stage_context.py`
 - `stage_launch.py`
@@ -97,15 +81,12 @@ They are not product modules. `diagnostics/`, `install/`, `research/`, and `spec
 - `student_progress.py`
 - `student_turns.py`
 - `student_voice.py`
-- `textutil.py`
 - `tools.py`
 - `user_place.py`
 - `validate.py`
-- `vision.py`
 - `word.py`
 - `word_log.py`
 - `word_references.py`
-- `writer_markers.py`
 - `writing_basics.py`
 
 ## Sources
@@ -119,7 +100,7 @@ They are not product modules. `diagnostics/`, `install/`, `research/`, and `spec
 - **Bootstrap vs. installed setup:** Root `first_run.py` selects or provisions Python before the package can be imported and hands off to `essay_writer.install.first_run`. Inside `src/essay_writer/install/`, `first_run.py` owns CLI parsing and dispatch and delegates to `first_run_install.py` (install/update + Grok Build installer), `first_run_host.py` (Grok Build config attach), `first_run_mac.py` (Mac handoff), and `antigravity_plugin.py` (Antigravity App plugin attach via `--attach-antigravity`), while `host_env.py` holds the shared host probes and residuals cleanly below them.
 - **Portable handoff:** `sequence_handoff.py` implements `essay_handoff` for confirm-gated sequence export and manifest-verified import between Grok Bot and Antigravity App.
 - **Stage launch:** `stage_launch.py` launches Grok Build stages using `stage_llm.stage_settings` inside a pseudo-terminal child, while Mac deliverable handoff (`build_deliverable_handoff`, `write_stage_deliverables`) lives in `install/first_run_mac.py`.
-- **Leaf seams:** `cover_spec.py` holds brief-derived title-page, genre, and marking-table rules below `diary.py` and `assignment_gate.py`; `docx_primitives.py` owns shared Word document formatting and title clamping; `research/download_state.py` owns open-copy download state, keeper filtering, and download-list rendering below `research/downloads.py`, `essay_draft.py`, and `new_version.py`; and `word_log.py` holds pack hydration, quiet middle-step formatting, and product logging below `word.py`, `late_chain.py`, and `harvard_ref_check.py`.
+- **Leaf seams:** `brief/cover_spec.py` holds brief-derived title-page, genre, and marking-table rules below `brief/diary.py` and `brief/assignment_gate.py`; `docx_primitives.py` owns shared Word document formatting and title clamping; `research/download_state.py` owns open-copy download state, keeper filtering, and download-list rendering below `research/downloads.py`, `essay_draft.py`, and `new_version.py`; and `word_log.py` holds pack hydration, quiet middle-step formatting, and product logging below `word.py`, `late_chain.py`, and `citations/harvard_ref_check.py`.
 - **Lockfiles:** `uv.lock` is the developer lockfile used by `uv sync`; `requirements-ci.txt` pins CI; `requirements-build.txt` pins build tools; and `requirements-runtime.txt` pins runtime packages for verifiable manual installs.
 - **Reproducible releases:** `SOURCE_DATE_EPOCH` comes from the tagged commit, and the release workflow runs two builds requiring identical SHA-256 digests before signing or uploading.
 

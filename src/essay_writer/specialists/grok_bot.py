@@ -15,8 +15,8 @@ import re
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from essay_writer import assignment_gate as essay_assignment_gate
-from essay_writer.assignment_gate import assignment_gate, mark_scheme_text
+from essay_writer.brief import assignment_gate as essay_assignment_gate
+from essay_writer.brief.assignment_gate import assignment_gate, mark_scheme_text
 from essay_writer.confirm import PREVIEW, refuse
 from essay_writer.durable import replace_text
 from essay_writer.paths import workspace_root
@@ -343,12 +343,12 @@ def _three_opening_lines(essay_id: str, record: dict[str, Any]) -> tuple[str, st
             if band.casefold() in line.casefold() and line.strip():
                 snippet = re.sub(r"\s+", " ", line).strip()
                 break
-    from essay_writer.brief_contract import FINDINGS_HOW_TO_SCORE_HIGH, FINDINGS_NONE
+    from essay_writer.brief.brief_contract import FINDINGS_HOW_TO_SCORE_HIGH, FINDINGS_NONE
 
     # The assignment label picks the sentence. A later type uses the same label.
     kind = record.get("findings_opening")
     if kind == FINDINGS_HOW_TO_SCORE_HIGH and record.get("mark_scheme") and band:
-        from essay_writer.diary import top_column_quote
+        from essay_writer.brief.diary import top_column_quote
 
         quoted = top_column_quote(scheme, band)
         scores = f"How to score high: {quoted}."
@@ -374,7 +374,7 @@ def read_basics_opening(essay_id: str) -> BasicsOpening:
     One draft ask loads the assignment once. A later call in that ask reuses
     the opening. A call outside an ask loads once for itself.
     """
-    from essay_writer.brief_io import (
+    from essay_writer.brief.brief_io import (
         begin_brief_ask,
         brief_ask_active,
         end_brief_ask,

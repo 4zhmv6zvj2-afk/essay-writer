@@ -23,6 +23,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from essay_writer.citations.textutil import PAREN, fold_name
 from essay_writer.durable import replace_text
 from essay_writer.paths import work_dir, workspace_root
 from essay_writer.records import read_json, write_json
@@ -46,7 +47,6 @@ from essay_writer.research.sources import (
 from essay_writer.research.sources import (
     text as _source_text,
 )
-from essay_writer.textutil import PAREN, fold_name
 
 # Fields the Harvard line is built from. The list keeps them so a later check
 # reads the same journal, report, or plan the line was printed from.
@@ -190,7 +190,7 @@ def short_in_text(author: object, year: object) -> str:
 
 def full_reference(source: dict[str, Any]) -> str:
     """Full Harvard line stored on the entry. The later print copies this string."""
-    from essay_writer.reference_line import reference_line
+    from essay_writer.citations.reference_line import reference_line
 
     return reference_line(source)
 
@@ -965,7 +965,7 @@ def stored_reference_lines(
     """
     if not list_written(essay_id):
         return None
-    from essay_writer.writer_markers import marker_ids
+    from essay_writer.citations.writer_markers import marker_ids
 
     ids: list[str] = []
     sections = pack.get("sections") if isinstance(pack, dict) else None
@@ -1274,7 +1274,7 @@ def _printed_pages_label(essay_id: str, entry: Mapping[str, Any]) -> str:
     stored = entry.get("printed_pages")
     if isinstance(stored, (list, tuple)) and stored:
         return _format_printed_pages(stored)
-    from essay_writer.cite_open import printed_pages_for
+    from essay_writer.citations.cite_open import printed_pages_for
 
     opened = printed_pages_for(dict(entry), essay_id)
     if opened:

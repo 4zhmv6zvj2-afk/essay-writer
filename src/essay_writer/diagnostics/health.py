@@ -8,6 +8,12 @@ import sys
 from typing import Any
 
 from essay_writer import __version__, build_commit
+from essay_writer.brief.programme import (
+    MODULE_EXAMPLES,
+    PROGRAMME,
+    STYLE_ID,
+    referencing_record,
+)
 from essay_writer.files import material_locators
 from essay_writer.paths import (
     ESSAY_ID,
@@ -17,12 +23,6 @@ from essay_writer.paths import (
     uploads_dir,
     work_dir,
     workspace_root,
-)
-from essay_writer.programme import (
-    MODULE_EXAMPLES,
-    PROGRAMME,
-    STYLE_ID,
-    referencing_record,
 )
 from essay_writer.projects import (
     is_archived,

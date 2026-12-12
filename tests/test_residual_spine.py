@@ -12,9 +12,9 @@ from helpers import (
     plant_stage6_pass_record,
 )
 
-from essay_writer.assignment_gate import read_assignment
+from essay_writer.brief.assignment_gate import read_assignment
+from essay_writer.brief.diary import genre_from_brief_text
 from essay_writer.diagnostics.build_status import subject_for
-from essay_writer.diary import genre_from_brief_text
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.review import essay_review

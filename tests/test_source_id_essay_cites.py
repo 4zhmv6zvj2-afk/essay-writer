@@ -28,10 +28,10 @@ from test_word_references_4a import (
     _plant_stage10_pack,
 )
 
+from essay_writer.citations.harvard_ref_check import compliance_misses
+from essay_writer.citations.not_in_sources import gather_sources
 from essay_writer.essay_draft import ship_4b
-from essay_writer.harvard_ref_check import compliance_misses
 from essay_writer.late_chain import write_stage10
-from essay_writer.not_in_sources import gather_sources
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research.papers_to_download import (
     cited_source_ids,
@@ -271,7 +271,7 @@ def test_a_shared_short_form_stays_two_works(tmp_path):
     inner = shared[1:-1]
     assert match_token(seq, inner) is None
     assert len(reference_entries_for_token(seq, inner)) == 2
-    from essay_writer.reference_line import reference_parts
+    from essay_writer.citations.reference_line import reference_parts
     from essay_writer.research.saved_sources import full_reference
 
     lines = [full_reference(first), full_reference(second)]
@@ -445,7 +445,7 @@ def _shared_rows() -> list[dict[str, str]]:
 
 
 def _plant_close(seq: str, body: str, rows: list[dict[str, str]]) -> None:
-    from essay_writer.brief_contract import remember_registration
+    from essay_writer.brief.brief_contract import remember_registration
 
     _library(seq, rows)
     _brief()

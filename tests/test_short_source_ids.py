@@ -14,7 +14,8 @@ from pathlib import Path
 
 from helpers import ESSAY, TOPIC, card_digest_for, marker_source, open_sequence, write_upload
 
-from essay_writer import draft_record, not_in_sources
+from essay_writer import draft_record
+from essay_writer.citations import not_in_sources
 from essay_writer.paths import work_dir
 from essay_writer.research import saved_sources, sources
 from essay_writer.research.research import essay_research_full, essay_research_summary

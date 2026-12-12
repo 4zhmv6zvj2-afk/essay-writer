@@ -27,9 +27,10 @@ from test_stage10_close_and_findings import _leaked
 from test_word_references_4a import NUMBER, _park_stage10
 
 from essay_writer import __version__
-from essay_writer.brief_contract import remember_registration
+from essay_writer.brief.brief_contract import remember_registration
+from essay_writer.citations.harvard_ref_check import compliance_misses
+from essay_writer.citations.textutil import count_words
 from essay_writer.essay_draft import ship_4b
-from essay_writer.harvard_ref_check import compliance_misses
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research.min_sources import rate_for_words
@@ -56,7 +57,6 @@ from essay_writer.stage_notes import render_tracking
 from essay_writer.stage_run import essay_stage
 from essay_writer.stage_state import load_pointer, note_path
 from essay_writer.state import load_state
-from essay_writer.textutil import count_words
 from essay_writer.word_references import reference_runs_for_stored, styled_reference_runs
 
 MODULE = "MOD4401ZZ"
@@ -239,7 +239,7 @@ def _write_word(
     paragraph = document.add_paragraph(body)
     paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
     if sources:
-        from essay_writer.harvard import _field
+        from essay_writer.citations.harvard import _field
 
         _field(paragraph, f' CITATION "{sources[0]["id"]}" ', "")
     document.add_heading("References", level=1)

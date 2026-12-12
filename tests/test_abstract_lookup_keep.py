@@ -25,7 +25,8 @@ from helpers import (
 )
 
 import essay_writer.shells as shells
-from essay_writer.not_in_sources import gather_source
+from essay_writer.citations.not_in_sources import gather_source
+from essay_writer.citations.textutil import word_band_from_brief_text
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.research.research import essay_research_summary
 from essay_writer.research.search import (
@@ -36,7 +37,6 @@ from essay_writer.research.search import (
 from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_notes import note_look
 from essay_writer.stage_run import essay_stage
-from essay_writer.textutil import word_band_from_brief_text
 from essay_writer.word_log import FIRST_DRAFT_READY
 
 REPO = Path(__file__).resolve().parents[1]

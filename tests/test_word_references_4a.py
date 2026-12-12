@@ -19,7 +19,7 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.brief_contract import remember_registration
+from essay_writer.brief.brief_contract import remember_registration
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.research.research import essay_research_summary
@@ -466,7 +466,7 @@ def test_ac8_withheld_line_is_matched_on_the_family_name(workspace):
     """AC8. A keyed initial does not keep a line that only covers another author."""
     import json
 
-    from essay_writer.citation_limits import _record_path
+    from essay_writer.citations.citation_limits import _record_path
     from essay_writer.word_references import without_withheld_reference_lines
 
     essay_id = f"{MODULE}-1"
@@ -594,7 +594,7 @@ def test_a_saved_journal_title_keeps_its_whole_span(workspace):
 
 def test_a_stub_fills_only_from_the_same_author(workspace):
     """AC13. Another author with the same family name does not fill a stub."""
-    from essay_writer.textutil import complete_citation_sources
+    from essay_writer.citations.textutil import complete_citation_sources
 
     research = {
         "other.md": {

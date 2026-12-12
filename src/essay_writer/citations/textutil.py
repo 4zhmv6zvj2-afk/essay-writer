@@ -538,7 +538,7 @@ def without_surname_stub_lists(sections: list[Any], sources: list[Any]) -> list[
 
 def count_words(text: str, *, exclude_citations: bool) -> int:
     if exclude_citations:
-        from essay_writer.writer_markers import mask_markers
+        from essay_writer.citations.writer_markers import mask_markers
 
         text = mask_markers(text)
     return len(WORD.findall(text))

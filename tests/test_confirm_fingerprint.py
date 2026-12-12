@@ -20,8 +20,8 @@ from helpers import (
     write_upload,
 )
 
+from essay_writer.brief.diary import genre_from_brief_text
 from essay_writer.confirm import consume_draft, latest_draft, load_draft, save_draft
-from essay_writer.diary import genre_from_brief_text
 from essay_writer.paths import work_dir
 from essay_writer.research.research import SUMMARY, essay_research_summary
 from essay_writer.research.search import TOOL as DIG_TOOL

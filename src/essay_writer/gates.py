@@ -12,8 +12,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
-import essay_writer.brief_checks as brief_checks
-from essay_writer.diary import blocked_identity_keys
+import essay_writer.brief.brief_checks as brief_checks
+from essay_writer.brief.diary import blocked_identity_keys
+from essay_writer.citations.not_in_sources import read_gathered_text
+from essay_writer.citations.textutil import decode_stored_text, sentences
 from essay_writer.draft_record import (
     check_record_citations,
     record_from_pack,
@@ -21,7 +23,6 @@ from essay_writer.draft_record import (
     resolve_saved_sources,
 )
 from essay_writer.known_paths import research_file
-from essay_writer.not_in_sources import read_gathered_text
 from essay_writer.paths import (
     BRIEF_NAMES,
     essay_dir,
@@ -38,7 +39,6 @@ from essay_writer.rewrite_baseline import (
 )
 from essay_writer.stage_llm import brief_genre
 from essay_writer.student_voice import say
-from essay_writer.textutil import decode_stored_text, sentences
 
 
 def _gate(number: int, name: str, passed: bool, reason: str) -> dict[str, Any]:

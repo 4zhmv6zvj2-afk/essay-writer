@@ -7,8 +7,8 @@ none, and a workshop list is not a section list. Nothing is invented.
 
 from pathlib import Path
 
-from essay_writer.assignment_gate import read_assignment
-from essay_writer.brief_contract import named_heading_issues, stage_contract_refusal
+from essay_writer.brief.assignment_gate import read_assignment
+from essay_writer.brief.brief_contract import named_heading_issues, stage_contract_refusal
 from essay_writer.paths import essay_dir
 
 REPORT = (

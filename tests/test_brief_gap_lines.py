@@ -20,7 +20,7 @@ import pytest
 from docx import Document
 from helpers import open_sequence
 
-from essay_writer.assignment_gate import (
+from essay_writer.brief.assignment_gate import (
     FORMAT_NAMED_ONE,
     FORMAT_UNREAD,
     NO_MARK_SCHEME,

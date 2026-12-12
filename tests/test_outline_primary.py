@@ -14,8 +14,8 @@ from __future__ import annotations
 
 from helpers import open_sequence, picked
 
-import essay_writer.outline_primary as outline_primary_module
-from essay_writer.outline_primary import (
+import essay_writer.brief.outline_primary as outline_primary_module
+from essay_writer.brief.outline_primary import (
     apply_outline_primary,
     outline_primary,
     outline_speech,

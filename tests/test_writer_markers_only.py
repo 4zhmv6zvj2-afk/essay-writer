@@ -11,12 +11,15 @@ import importlib.util
 import json
 import re
 import shutil
+import time
 from pathlib import Path
 
 import pytest
 from helpers import recorded_marker_draft
 
 from essay_writer import __version__
+from essay_writer.citations import writer_markers
+from essay_writer.citations.writer_markers import check_writer_pack, check_writer_text
 from essay_writer.essay_draft import ship_4b
 from essay_writer.files import essay_originals
 from essay_writer.instructions import seat_reading
@@ -34,7 +37,6 @@ from essay_writer.state import load_state, save_state
 from essay_writer.tools import DOORS
 from essay_writer.validate import essay_pack_validate
 from essay_writer.word import essay_pack_render_word
-from essay_writer.writer_markers import check_writer_pack, check_writer_text
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -821,3 +823,27 @@ def test_writer_markers_cover_reachable_reference_and_author_year_shapes() -> No
     for text in allowed_shapes:
         issue = check_writer_text(text, sources)
         assert issue is None, (text, issue)
+
+
+def test_writer_markers_resist_redos() -> None:
+    start = time.monotonic()
+    payload1 = "@S1 " + ("A, B, " * 60) + "C (2020)."
+    payload2 = "@S1 " + ("AA " * 60) + "x (2020)."
+    hits1 = writer_markers._author_year_hits(payload1, set())
+    hits2 = writer_markers._author_year_hits(payload2, set())
+    elapsed_markers = time.monotonic() - start
+    assert elapsed_markers < 0.5
+    assert isinstance(hits1, list) and isinstance(hits2, list)
+
+    # Normal multi-author detection remains intact
+    joint_hits = writer_markers._author_year_hits(
+        "Mosepele, Moyle and Merron (2009) argue x.", set()
+    )
+    assert joint_hits
+
+
+def test_writer_markers_has_available_ref_entry_runs_in_linear_time() -> None:
+    hostile_ref = "(2020) " + ("word " * 4000) + "no_url_here"
+    t1 = time.monotonic()
+    assert writer_markers._has_available_ref_entry(hostile_ref) is False
+    assert time.monotonic() - t1 < 0.25

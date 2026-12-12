@@ -136,7 +136,7 @@ def test_mark_scheme_band_still_blocks_a_bare_pass(workspace):
     document = Document()
     document.add_paragraph("Pass.")
     document.save(str(path))
-    from essay_writer.assignment_gate import assignment_gate
+    from essay_writer.brief.assignment_gate import assignment_gate
 
     bare = essay_review(seq, "9", "PASS", "preview", constitution="This is a report. evidence.")
     assert bare.get("refused") != "assignment-gate"

@@ -12,8 +12,8 @@ from pathlib import Path
 import pytest
 from helpers import open_sequence
 
+from essay_writer.citations.not_in_sources import gather_sources, read_gathered_text
 from essay_writer.gates import essay_gates
-from essay_writer.not_in_sources import gather_sources, read_gathered_text
 from essay_writer.paths import essay_dir, module_code
 
 SENTENCE = "The café keeps a written record of every winter closure."

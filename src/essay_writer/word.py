@@ -16,14 +16,34 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
-from essay_writer.assignment_gate import assignment_requirements, gate_content_words
-from essay_writer.assignment_handoff import attach_word_chat
-from essay_writer.brief_contract import (
+from essay_writer.brief.assignment_gate import assignment_requirements, gate_content_words
+from essay_writer.brief.assignment_handoff import attach_word_chat
+from essay_writer.brief.brief_contract import (
     pack_with_registration,
     student_fields_label,
     word_contract_refusal,
 )
-from essay_writer.citation_limits import withhold_body_cites
+from essay_writer.brief.cover_spec import _cover_stored_title
+from essay_writer.brief.diary import (
+    conclusion_chat_line,
+    cover_field_rows,
+    cover_lines_from_field_rows,
+    layout_for,
+)
+from essay_writer.brief.outline_primary import apply_outline_primary
+from essay_writer.brief.programme import STYLE_ID
+from essay_writer.citations.citation_limits import withhold_body_cites
+from essay_writer.citations.harvard import in_text, reference_list
+from essay_writer.citations.reference_line import reference_parts
+from essay_writer.citations.textutil import (
+    complete_citation_sources,
+    without_surname_stub_lists,
+)
+from essay_writer.citations.writer_markers import (
+    _author_year_hits,
+    check_writer_pack,
+    mask_markers,
+)
 from essay_writer.confirm import (
     PERSON_BLOCK,
     PREVIEW,
@@ -35,13 +55,6 @@ from essay_writer.confirm import (
     refuse,
     save_draft,
     writer_clears_left,
-)
-from essay_writer.cover_spec import _cover_stored_title
-from essay_writer.diary import (
-    conclusion_chat_line,
-    cover_field_rows,
-    cover_lines_from_field_rows,
-    layout_for,
 )
 from essay_writer.docx_primitives import (
     DOCX_OPEN_ERRORS,
@@ -73,9 +86,7 @@ from essay_writer.draft_record import (
     resolve_saved_sources,
 )
 from essay_writer.durable import replace_bytes
-from essay_writer.harvard import in_text, reference_list
 from essay_writer.known_paths import guard_write_door, refuse_repo_write
-from essay_writer.outline_primary import apply_outline_primary
 from essay_writer.paths import (
     module_code,
     relative,
@@ -83,8 +94,6 @@ from essay_writer.paths import (
     sequence_write_error,
     work_dir,
 )
-from essay_writer.programme import STYLE_ID
-from essay_writer.reference_line import reference_parts
 from essay_writer.research.saved_sources import (
     list_written,
     load_citation_list,
@@ -103,10 +112,6 @@ from essay_writer.student_voice import (
     say,
     strip_word_labels,
 )
-from essay_writer.textutil import (
-    complete_citation_sources,
-    without_surname_stub_lists,
-)
 from essay_writer.validate import (
     _pack_assignment_text,
     inspect_pack,
@@ -124,11 +129,6 @@ from essay_writer.word_references import (
     styled_reference_runs,
     usable_word_reference_lines,
     without_withheld_reference_lines,
-)
-from essay_writer.writer_markers import (
-    _author_year_hits,
-    check_writer_pack,
-    mask_markers,
 )
 
 if TYPE_CHECKING:

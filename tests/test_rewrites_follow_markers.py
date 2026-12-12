@@ -8,11 +8,11 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-import essay_writer.citation_limits as cite_fit
-import essay_writer.shorter_citations as shorter_citations
+import essay_writer.citations.citation_limits as cite_fit
+import essay_writer.citations.shorter_citations as shorter_citations
+import essay_writer.citations.textutil as textutil
 import essay_writer.specialists.writer as writer
-import essay_writer.textutil as textutil
-from essay_writer.citation_limits import (
+from essay_writer.citations.citation_limits import (
     _bare,
     _claim_words,
     _write_record,
@@ -21,8 +21,8 @@ from essay_writer.citation_limits import (
     load_record,
     withhold_body_cites,
 )
-from essay_writer.shorter_citations import shorten
-from essay_writer.textutil import count_words
+from essay_writer.citations.shorter_citations import shorten
+from essay_writer.citations.textutil import count_words
 from essay_writer.word import write_docx
 
 

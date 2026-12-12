@@ -22,8 +22,8 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer import paths as essay_paths
+from essay_writer.brief.cover_spec import _cover_stored_title, _real_title
 from essay_writer.confirm import refuse
-from essay_writer.cover_spec import _cover_stored_title, _real_title
 from essay_writer.paths import (
     ESSAY_ID,
     SEQUENCE_ID,
@@ -945,7 +945,7 @@ def _cover_audit_fields(essay_id: str, cover: list[str] | None) -> dict[str, int
             "cover_title_line": 0,
             "cover_counted_words": 0,
         }
-    from essay_writer.programme import PROGRAMME
+    from essay_writer.brief.programme import PROGRAMME
 
     programme = {str(value).casefold() for value in PROGRAMME.values()}
     has_sequence = 1 if essay_id in cover else 0

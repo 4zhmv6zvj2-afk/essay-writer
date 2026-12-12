@@ -367,7 +367,7 @@ def test_earlier_steps_do_not_write_the_final_name(case_id: str, workspace, monk
         lookups.append(query)
         return {"called": False, "hits": [], "skipped": "test"}
 
-    monkeypatch.setattr("essay_writer.mark_scheme_fit._default_specialist_search", search)
+    monkeypatch.setattr("essay_writer.brief.mark_scheme_fit._default_specialist_search", search)
     preview = essay_pack_render_word(seq, body, "preview", stage="9")
     assert preview["ok"] is False, preview
     assert preview["refused"] == "stage"

@@ -21,7 +21,7 @@ from helpers import (
     with_word_references,
 )
 
-from essay_writer.brief_contract import remember_registration
+from essay_writer.brief.brief_contract import remember_registration
 from essay_writer.diagnostics.debug_log import LOG_FILENAME, debug_log_path
 from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.paths import essay_dir, work_dir

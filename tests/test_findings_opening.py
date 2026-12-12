@@ -7,21 +7,21 @@ A later writing type uses that same function. It does not grow a second sentence
 
 import inspect
 
-from essay_writer.assignment_gate import read_assignment
-from essay_writer.brief_contract import (
+from essay_writer.brief.assignment_gate import read_assignment
+from essay_writer.brief.brief_contract import (
     FINDINGS_HOW_TO_SCORE_HIGH,
     FINDINGS_MARK_SCHEME,
     FINDINGS_NONE,
     register_mapping,
     unregister_mapping,
 )
+from essay_writer.brief.diary import title_page_spec
 from essay_writer.diagnostics.build_status import (
     MID_BUILD_STATUS,
     basis_for,
     reset_status,
     signal_phase,
 )
-from essay_writer.diary import title_page_spec
 from essay_writer.paths import essay_dir
 from essay_writer.projects import essay_sequence_new
 from essay_writer.review import (

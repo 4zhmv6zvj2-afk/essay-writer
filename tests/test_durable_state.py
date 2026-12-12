@@ -258,7 +258,7 @@ def test_a_failed_mac_copy_keeps_the_previous_deliverable(tmp_path, monkeypatch)
 
 
 def test_a_failed_brief_rollback_does_not_leave_a_partial_file(tmp_path, monkeypatch):
-    from essay_writer.assignment_gate import _rollback_brief_meta
+    from essay_writer.brief.assignment_gate import _rollback_brief_meta
 
     path = tmp_path / "answer.json"
     path.write_bytes(b'{"brief_sha256": "bad"}\n')

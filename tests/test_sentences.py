@@ -7,7 +7,9 @@ one of those modules must segment it the same way.
 
 from __future__ import annotations
 
-from essay_writer import brief_checks, gates, stage7, textutil
+from essay_writer import gates, stage7
+from essay_writer.brief import brief_checks
+from essay_writer.citations import textutil
 
 TRICKY = (
     'Dr. Chen writes, "The port is narrow." That claim is short. '

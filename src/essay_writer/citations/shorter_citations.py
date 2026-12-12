@@ -93,8 +93,8 @@ def parse_limit(text: str | None) -> int | None:
 
 
 def _pairs(sentence: str) -> list[str]:
-    from essay_writer.citation_limits import cited_pairs
-    from essay_writer.writer_markers import marker_ids
+    from essay_writer.citations.citation_limits import cited_pairs
+    from essay_writer.citations.writer_markers import marker_ids
 
     ids = marker_ids(sentence)
     if ids:
@@ -128,7 +128,7 @@ def shorten(text: str, limit: int = DEFAULT_LIMIT) -> tuple[str, dict[str, Any]]
     written = 0
     kept_count = 0
     paragraphs: list[str] = []
-    from essay_writer.textutil import sentences as split_sentences
+    from essay_writer.citations.textutil import sentences as split_sentences
 
     for paragraph in text.split("\n"):
         if not paragraph.strip() or _HEADING.match(paragraph):

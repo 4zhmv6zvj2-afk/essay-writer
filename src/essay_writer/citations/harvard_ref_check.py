@@ -218,7 +218,7 @@ def _reason(misses: list[dict[str, str]]) -> str:
 
 
 def _handbook_problem() -> str | None:
-    from essay_writer.referencing_guide import handbook_body
+    from essay_writer.citations.referencing_guide import handbook_body
 
     loaded = handbook_body()
     if loaded is None:
@@ -270,7 +270,7 @@ def _split(document) -> tuple[list[Any], list[Any]]:
 
 
 def _normalized(source: dict[str, object], essay_id: str | None) -> dict[str, object]:
-    from essay_writer.cite_open import apply_opened_citation
+    from essay_writer.citations.cite_open import apply_opened_citation
 
     opened = apply_opened_citation(source, essay_id)
     return opened if isinstance(opened, dict) else dict(source)
@@ -398,7 +398,7 @@ def _norm_date(value: str) -> str:
 
 
 def _norm_name(value: str) -> str:
-    from essay_writer.textutil import fold_name
+    from essay_writer.citations.textutil import fold_name
 
     return re.sub(r"\s+", " ", fold_name(value)).strip().casefold()
 
@@ -421,7 +421,7 @@ def _flat_harvard_author_text(author: str) -> str:
     """Harvard 'Surname, Initials' form derived from a given-name-first author string."""
     if not author or "," in author:
         return ""
-    from essay_writer.textutil import fold_name
+    from essay_writer.citations.textutil import fold_name
 
     cleaned = fold_name(author).strip()
     chunks = [chunk.strip() for chunk in _AUTHOR_SPLIT.split(cleaned) if chunk.strip()]

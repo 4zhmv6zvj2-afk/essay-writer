@@ -19,8 +19,11 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.brief_checks import SAFE_DEFAULT, decorative_citations, section_budgets
-from essay_writer.cite_open import citation_year, open_for_citation, pdf_from_source
+from essay_writer.brief.brief_checks import SAFE_DEFAULT, decorative_citations, section_budgets
+from essay_writer.brief.programme import referencing_record
+from essay_writer.citations.cite_open import citation_year, open_for_citation, pdf_from_source
+from essay_writer.citations.not_in_sources import read_gathered_text
+from essay_writer.citations.referencing_guide import read_handbook
 from essay_writer.copy import essay_shelf_get, essay_shelf_put
 from essay_writer.essay_draft import (
     _pdf_path,
@@ -37,14 +40,11 @@ from essay_writer.known_paths import (
     repo_save_refused,
     research_file,
 )
-from essay_writer.not_in_sources import read_gathered_text
-from essay_writer.programme import referencing_record
 from essay_writer.projects import (
     essay_project_archive,
     essay_project_unarchive,
     essay_sequence_new,
 )
-from essay_writer.referencing_guide import read_handbook
 from essay_writer.research.downloads import fetch_url
 from essay_writer.research.free_copies import essay_download_leftovers
 from essay_writer.research.research import essay_research_full, essay_research_summary
@@ -401,7 +401,7 @@ def test_endnote_and_csl_come_from_the_handbook_file(tmp_path, monkeypatch):
     record = referencing_record()
     assert record["endnote"] == checked["endnote"]
     assert record["csl"] is None
-    source_text = (repo_root() / "src" / "essay_writer" / "programme.py").read_text(
+    source_text = (repo_root() / "src" / "essay_writer" / "brief" / "programme.py").read_text(
         encoding="utf-8"
     )
     assert "Harvard Referencing 13th Edition" not in source_text
@@ -422,7 +422,7 @@ def test_endnote_and_csl_come_from_the_handbook_file(tmp_path, monkeypatch):
     named = read_handbook(book)
     assert named["endnote"] == "Example Style"
     assert named["csl"] == str(csl.resolve())
-    monkeypatch.setattr("essay_writer.referencing_guide.handbook_path", lambda: book)
+    monkeypatch.setattr("essay_writer.citations.referencing_guide.handbook_path", lambda: book)
     assert referencing_record()["csl"] == str(csl.resolve())
     assert referencing_record()["endnote"] == "Example Style"
 

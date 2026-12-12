@@ -3,18 +3,23 @@
 import json
 import os
 import zipfile
+import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
 from docx import Document
 from helpers import ESSAY, confirm_download_words, open_sequence, picked
 
-from essay_writer.cite_open import (
+from essay_writer.citations import cite_open
+from essay_writer.citations.cite_open import (
     PART_LIMIT,
     apply_citation_year,
     chop_pdf,
     citation_year,
+    pdf_from_source,
     readable_pdf,
+    record_read_gaps,
 )
 from essay_writer.essay_draft import (
     open_critical_markdown,
@@ -24,6 +29,7 @@ from essay_writer.essay_draft import (
 )
 from essay_writer.install.first_run import copy_deliverable_to_mac
 from essay_writer.install.quarantine import clear_mac_quarantine
+from essay_writer.known_paths import RepoSaveRefused, repo_root
 from essay_writer.research.downloads import run_downloads
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.stage_llm import HOUSE_MODEL, stage_settings
@@ -78,7 +84,9 @@ def test_overlays_name_the_download_locks():
     assert "does not name a model" in overlay_4b
     assert "markdown file on disk" in overlay_4b
     assert "page title or header" in INSTRUCTIONS
-    year_source = (REPO / "src" / "essay_writer" / "cite_open.py").read_text(encoding="utf-8")
+    year_source = (REPO / "src" / "essay_writer" / "citations" / "cite_open.py").read_text(
+        encoding="utf-8"
+    )
     assert "st_mtime" not in year_source
     stage_llm = (REPO / "src" / "essay_writer" / "stage_llm.py").read_text(encoding="utf-8")
     assert 'HOUSE_MODEL = "grok-4.7"' in stage_llm
@@ -377,3 +385,73 @@ def test_a_source_review_note_opens_from_the_saved_file(workspace):
     assert HOUSE_MODEL not in opened
     assert "Critical note:" not in opened
     assert "Chokepoints and crude" in opened
+
+
+def test_cite_open_fails_closed_without_valid_essay_and_refuses_repo_mkdir() -> None:
+    assert pdf_from_source({"path": "/etc/passwd.pdf"}) is None
+    assert pdf_from_source({"locator": "uploads/../secret.pdf"}) is None
+    repo_bad = repo_root() / "src" / "essay_writer" / "nonexistent_dir_x"
+    with pytest.raises(RepoSaveRefused):
+        record_read_gaps(repo_bad, [{"source": "x.pdf", "part": 1, "reason": "unreadable"}])
+    assert not repo_bad.exists()
+
+
+def test_chop_pdf_caps_split_parts_and_records_overflow(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "many.pdf"
+    segment = b"%PDF-1.4\n(hello)\n%%EOF\n"
+    pdf_path.write_bytes(segment * 200)
+    result = cite_open.chop_pdf(pdf_path)
+    assert result["ok"] is True
+    assert len(result["parts"]) == cite_open.MAX_CHOP_PARTS
+    assert any("too many PDF parts" in str(g.get("reason", "")) for g in result["gaps"])
+
+
+def test_pdf_flate_bomb_and_repeated_contents_are_bounded(tmp_path: Path) -> None:
+    # A 10 MiB compressed stream of '(' 'A'*N ')' expands fast under zlib but must stay bounded.
+    payload_stream = b"(" + (b"A" * 6_000_000) + b") Tj"
+    compressed = zlib.compress(payload_stream, level=9)
+    page_objs = "\n".join(
+        f"{i} 0 obj\n<< /Type /Page /Contents 2 0 R >>\nendobj" for i in range(3, 43)
+    ).encode("ascii")
+    pdf_bytes = (
+        b"%PDF-1.4\n"
+        b"2 0 obj\n<< /Filter /FlateDecode >>\nstream\n"
+        + compressed
+        + b"\nendstream\nendobj\n"
+        + page_objs
+        + b"\n%%EOF\n"
+    )
+    pdf_path = tmp_path / "bomb.pdf"
+    pdf_path.write_bytes(pdf_bytes)
+    opened = cite_open.open_for_citation(pdf_path)
+    assert len(opened.text) <= cite_open.MAX_DOC_TEXT_CHARS
+
+
+def test_blank_page_gaps_and_total_gaps_are_capped(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "blank.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4\n%%EOF\n")
+    blank_pages = ["" for _ in range(300)]
+    fresh = cite_open._record_blank_pages(pdf_path, blank_pages, [])
+    assert len(fresh) == cite_open.MAX_BLANK_PAGE_GAPS + 1
+    assert fresh[-1]["part"] == "overflow"
+
+    many_gaps = [
+        {"source": f"p-{i}.pdf", "part": i, "reason": "no extractable text"} for i in range(400)
+    ]
+    gaps_path = cite_open.record_read_gaps(tmp_path, many_gaps)
+    assert gaps_path is not None
+    stored = json.loads(gaps_path.read_text(encoding="utf-8"))
+    assert len(stored["gaps"]) == cite_open.MAX_TOTAL_GAPS
+
+
+def test_cite_open_linear_scanners_handle_unclosed_tokens_quickly() -> None:
+    n = 10_000
+    assert cite_open._objects(b"1 0 obj " * n) == {}
+    assert cite_open._streams(b"stream\n" * n) == []
+    assert cite_open._paren_text(b"(abc\\" * n) == ""
+    sample = b"1 0 obj\n<< /Length 20 >>\nstream\nBT (Hello \\(World\\)) Tj ET\nendstream\nendobj\n"
+    objs = cite_open._objects(sample)
+    assert 1 in objs
+    streams = cite_open._streams(objs[1])
+    assert streams == [b"BT (Hello \\(World\\)) Tj ET"]
+    assert cite_open._paren_text(streams[0]) == "Hello (World)"

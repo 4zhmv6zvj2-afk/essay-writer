@@ -9,14 +9,14 @@ from pathlib import Path
 from docx import Document
 from helpers import CLARIFY_OPEN, ESSAY, TOPIC, card_digest_for, open_sequence, source, write_upload
 
-from essay_writer.essay_draft import write_papers_zip
-from essay_writer.reference_line import (
+from essay_writer.citations.reference_line import (
     ANNOTATION_PARTS,
     BOOK_SHAPE,
     JOURNAL_SHAPE,
     WEB_SHAPE,
     reference_line,
 )
+from essay_writer.essay_draft import write_papers_zip
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.server import house_instructions
 from essay_writer.stage_llm import stage_settings
@@ -119,7 +119,7 @@ def test_delivery_briefing_covers_grok_build():
     assert "real PDFs only" in grok
     assert "critical-reviews.zip" in grok.casefold()
     assert "word file per paper" in grok.casefold()
-    for name in ("reference_line.py", "essay_draft.py"):
+    for name in ("citations/reference_line.py", "essay_draft.py"):
         text = (REPO / "src" / "essay_writer" / name).read_text(encoding="utf-8")
         assert "mid_office" not in text
         assert "_".join(("SHELL", "CURSOR")) not in text

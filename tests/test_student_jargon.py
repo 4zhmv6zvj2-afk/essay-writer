@@ -11,14 +11,11 @@ from docx import Document
 from helpers import ESSAY, open_sequence, plant_saved_draft
 
 from essay_writer import (
-    brief_contract,
     confirm,
-    diary,
     draft_from_review,
     late_chain,
     paths,
     prompt_loader,
-    reference_line,
     review,
     server,
     shells,
@@ -32,6 +29,8 @@ from essay_writer import (
     word,
     writing_basics,
 )
+from essay_writer.brief import brief_contract, diary
+from essay_writer.citations import reference_line
 from essay_writer.install import first_run_mac, setup
 from essay_writer.specialists.grok_bot import basics_pass_block, confirm_card, confirm_line
 from essay_writer.stage_run import essay_stage
@@ -182,11 +181,11 @@ def test_ordinary_words_and_plain_sentences_are_not_refused_as_house_jargon(work
         "tools",
         "research.search",
         "stage_launch",
-        "referencing_guide",
+        "citations.referencing_guide",
         "essay_draft",
     ):
         assert importlib.import_module(pkg_prefix + new_name) is not None
-    ref_mod = importlib.import_module(pkg_prefix + "reference_line")
+    ref_mod = importlib.import_module(pkg_prefix + "citations.reference_line")
     for sym in ("reference_line", "reference_parts", "ANNOTATION_PARTS", "ANNOTATION_FORMAT"):
         assert hasattr(ref_mod, sym)
     legacy_mod = "harvard_" + "4a"

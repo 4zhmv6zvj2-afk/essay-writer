@@ -9,7 +9,7 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-from essay_writer.cite_open import _record_blank_pages
+from essay_writer.citations.cite_open import _record_blank_pages
 from essay_writer.diagnostics.incident import incident_path, note
 from essay_writer.docx_primitives import WORD_TITLE_SPARE, document_title
 from essay_writer.paths import work_dir
@@ -205,7 +205,7 @@ def test_an_unwritten_gap_keeps_the_pages(workspace, monkeypatch) -> None:
     def fail(*_args, **_kwargs):
         raise OSError("gap file")
 
-    monkeypatch.setattr("essay_writer.cite_open.record_read_gaps", fail)
+    monkeypatch.setattr("essay_writer.citations.cite_open.record_read_gaps", fail)
     paper = workspace / "paper.pdf"
     fresh = _record_blank_pages(paper, ["", "kept"], [])
     assert fresh and fresh[0]["part"] == 1

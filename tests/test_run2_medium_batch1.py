@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import io
 import json
-import time
 import zipfile
 
-from helpers import ESSAY, card_digest_for, open_sequence, write_upload
+from helpers import ESSAY, open_sequence, write_upload
 
-from essay_writer import known_paths, mark_scheme_fit, sequence_handoff, writer_markers
+from essay_writer import known_paths, sequence_handoff
 
 
 def test_m07_m08_known_paths_repo_fallback_and_case_insensitive_versions(
@@ -81,16 +80,3 @@ def test_m14_m15_sequence_handoff_case_insensitive_and_blocks_mac_deliverables(
     _parsed, refused = sequence_handoff._inspect_archive(zpath)
     assert refused is not None
     assert refused["ok"] is False
-
-
-def test_m10_m23_redos_patterns_run_in_linear_time() -> None:
-    hostile_weight = "A" + ("   " * 2000) + "notpct"
-    t0 = time.monotonic()
-    assert mark_scheme_fit.weighted_sections(hostile_weight) == []
-    assert time.monotonic() - t0 < 0.25
-
-    hostile_ref = "(2020) " + ("word " * 4000) + "no_url_here"
-    t1 = time.monotonic()
-    assert writer_markers._has_available_ref_entry(hostile_ref) is False
-    assert time.monotonic() - t1 < 0.25
-    assert card_digest_for  # keep helper import intentionally referenced

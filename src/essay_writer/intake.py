@@ -16,6 +16,12 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from essay_writer.brief.vision import (
+    clean_reading,
+    is_photo_name,
+    photo_words_path,
+    prepare_photo,
+)
 from essay_writer.confirm import (
     PREVIEW,
     SAVE,
@@ -56,12 +62,6 @@ from essay_writer.projects import (
     sequence_numbers,
 )
 from essay_writer.student_voice import say
-from essay_writer.vision import (
-    clean_reading,
-    is_photo_name,
-    photo_words_path,
-    prepare_photo,
-)
 
 TOOL = "essay_intake"
 GENERIC_LINES = frozenset({"reference list", "references", "bibliography"})

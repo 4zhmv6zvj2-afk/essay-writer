@@ -17,8 +17,8 @@ from docx import Document
 from helpers import open_sequence, pack, picked, plant_gathered_source, plant_stage6_pass_record
 
 from essay_writer import __version__
-from essay_writer.assignment_gate import read_assignment
-from essay_writer.diary import title_page_spec
+from essay_writer.brief.assignment_gate import read_assignment
+from essay_writer.brief.diary import title_page_spec
 from essay_writer.follow_up import DEPTH_PROMPT
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.prompt_loader import text

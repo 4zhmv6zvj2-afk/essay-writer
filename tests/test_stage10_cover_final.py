@@ -25,9 +25,9 @@ from helpers import (
     with_word_references,
 )
 
-from essay_writer.assignment_gate import read_assignment
-from essay_writer.brief_contract import pack_with_registration, remember_registration
-from essay_writer.diary import blank_field_labels, diary_cover_lines, title_page_spec
+from essay_writer.brief.assignment_gate import read_assignment
+from essay_writer.brief.brief_contract import pack_with_registration, remember_registration
+from essay_writer.brief.diary import blank_field_labels, diary_cover_lines, title_page_spec
 from essay_writer.late_chain import _load_stage10_pack, write_stage10
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.projects import essay_sequence_new
@@ -393,7 +393,7 @@ def test_ac3_cached_assignment_labels_stay_off_the_cover(workspace, monkeypatch)
     dirty = dict(record)
     dirty["title_page"] = page
     monkeypatch.setattr(
-        "essay_writer.assignment_gate.read_assignment",
+        "essay_writer.brief.assignment_gate.read_assignment",
         lambda _essay_id: dirty,
     )
     pack_body = _pack(seq)

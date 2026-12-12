@@ -9,16 +9,16 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from essay_writer.assignment_gate import (
+from essay_writer.brief.assignment_gate import (
     assignment_requirements,
     mark_scheme_text,
     study_defaults_allowed,
 )
-from essay_writer.brief_io import module_brief_text
-from essay_writer.cover_spec import genre_from_brief_text
+from essay_writer.brief.brief_io import module_brief_text
+from essay_writer.brief.cover_spec import genre_from_brief_text
+from essay_writer.brief.programme import MODULE_EXAMPLES
+from essay_writer.citations.textutil import WORD, count_words, norm_space, sentences
 from essay_writer.paths import module_code
-from essay_writer.programme import MODULE_EXAMPLES
-from essay_writer.textutil import WORD, count_words, norm_space, sentences
 
 # Word-count bands and citation counting from synthetic module briefs (`docs/samples-study.md`).
 # Document and record rules win when stated; pack `word_rules` fill in only what the documents leave silent.
@@ -551,7 +551,7 @@ def decorative_citations(text: str) -> list[str]:
     """Marker-style parked citations: a citation on a general sentence, or a citation alone."""
     if not isinstance(text, str) or not text.strip():
         return []
-    from essay_writer.writer_markers import has_markers, mask_markers
+    from essay_writer.citations.writer_markers import has_markers, mask_markers
 
     parked: list[str] = []
     for sentence in sentences(text):

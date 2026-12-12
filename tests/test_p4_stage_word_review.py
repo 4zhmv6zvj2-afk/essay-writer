@@ -8,10 +8,10 @@ from docx import Document
 from helpers import open_sequence
 from test_first_draft_word import _first_draft_word, _save_intact, note_path
 
-from essay_writer.citation_limits import apply_body_cites
+from essay_writer.citations.citation_limits import apply_body_cites
+from essay_writer.citations.harvard_ref_check import compliance_misses
 from essay_writer.docx_primitives import document_title
 from essay_writer.draft_length import MODEL_LINE, student_review_text
-from essay_writer.harvard_ref_check import compliance_misses
 from essay_writer.late_chain import _write_comments
 from essay_writer.new_version import has_critical_note
 from essay_writer.paths import essay_dir, module_code, work_dir
@@ -132,7 +132,7 @@ def test_stage_5_refuses_a_draft_that_loses_its_subject(workspace):
     """Stage 5 leaves author-year drafts unedited, refuses author-year text, and refuses unreadable fragments."""
     from test_citation_list import _plant, _source, _walk, _word_path
 
-    from essay_writer.citation_limits import apply_body_cites, carry_subject_gap
+    from essay_writer.citations.citation_limits import apply_body_cites, carry_subject_gap
     from essay_writer.stage_notes import note_look
     from essay_writer.stage_run import essay_stage
 

@@ -17,18 +17,18 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from essay_writer.model_contract import StripReport, prose_of
-from essay_writer.paths import work_dir
-from essay_writer.records import read_json, write_json
-from essay_writer.research.sources import family_token
-from essay_writer.state import load_state
-from essay_writer.textutil import (
+from essay_writer.citations.textutil import (
     PAREN,
     content_words,
     family_name,
     fold_name,
     norm_space,
 )
+from essay_writer.model_contract import StripReport, prose_of
+from essay_writer.paths import work_dir
+from essay_writer.records import read_json, write_json
+from essay_writer.research.sources import family_token
+from essay_writer.state import load_state
 
 BODY_CITE_STAGES = frozenset({"5", "6", "7", "8"})
 _ACTIVE = BODY_CITE_STAGES | {"revise"}
@@ -155,7 +155,7 @@ def _added_names(text: str) -> set[str]:
 
 
 def _bare(text: str) -> str:
-    from essay_writer.writer_markers import mask_markers
+    from essay_writer.citations.writer_markers import mask_markers
 
     cleaned = mask_markers(text)
     cleaned = PAREN.sub(" ", cleaned)
@@ -320,8 +320,8 @@ def _gate_text(
     rejected: set[str],
     withheld: set[str],
 ) -> tuple[str | StripReport, list[dict[str, str]], set[str]]:
-    from essay_writer.cite_open import source_by_short_id
-    from essay_writer.writer_markers import marker_ids
+    from essay_writer.citations.cite_open import source_by_short_id
+    from essay_writer.citations.writer_markers import marker_ids
 
     prior_ids = set(marker_ids(prior))
     held: list[dict[str, str]] = []
@@ -388,7 +388,7 @@ def apply_body_cites(
     edited_text = edited if isinstance(edited, str) else None
     if edited_text is not None:
         edited_text = use_stored_short_form(essay_id, edited_text)
-    from essay_writer.writer_markers import marker_ids
+    from essay_writer.citations.writer_markers import marker_ids
 
     cites = bool(marker_ids(incoming)) or bool(edited_text and marker_ids(edited_text))
     intent = bool(
@@ -463,7 +463,7 @@ def apply_body_cites(
 
 def cited_pairs(text: str) -> list[str]:
     """Source marker ids in the body (`@S1`, ...)."""
-    from essay_writer.writer_markers import marker_ids
+    from essay_writer.citations.writer_markers import marker_ids
 
     return [f"@{ident}" for ident in marker_ids(text)]
 

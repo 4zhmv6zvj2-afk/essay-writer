@@ -6,11 +6,13 @@ punctuation, and nothing else. A section that is really absent still reports
 as missing.
 """
 
+import time
 from pathlib import Path
 
 from helpers import ESSAY
 
-from essay_writer.brief_checks import (
+from essay_writer.brief import mark_scheme_fit
+from essay_writer.brief.brief_checks import (
     before_word,
     section_budgets,
     stated_word_totals,
@@ -331,3 +333,10 @@ def test_inclusive_totals_and_a_real_second_total_still_work(workspace):
     assert len(notes) == 1
     assert "2,000 and 1,800" in str(notes[0]["reason"])
     assert "brief-word-clash" not in _codes(view["blockers"])
+
+
+def test_mark_scheme_fit_weighted_sections_runs_in_linear_time() -> None:
+    hostile_weight = "A" + ("   " * 2000) + "notpct"
+    t0 = time.monotonic()
+    assert mark_scheme_fit.weighted_sections(hostile_weight) == []
+    assert time.monotonic() - t0 < 0.25

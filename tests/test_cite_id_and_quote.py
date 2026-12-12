@@ -20,7 +20,7 @@ from test_citation_list import (
 from test_student_plain_close import _assert_plain
 
 from essay_writer import __version__
-from essay_writer.citation_limits import apply_body_cites, load_record
+from essay_writer.citations.citation_limits import apply_body_cites, load_record
 from essay_writer.paths import uploads_dir, work_dir, workspace_root
 from essay_writer.research.saved_sources import load_citation_list, student_list_text
 from essay_writer.review import PERSON_BLOCK, eqr_verdict, essay_review, writer_clears_left

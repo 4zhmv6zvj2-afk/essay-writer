@@ -41,7 +41,7 @@ def test_word_band_ignores_citations_when_the_rule_says_so(workspace):
 
 def test_narrative_citations_ignore_events_and_accept_joint_authors(workspace):
     """Events and acronyms are not citations. Markers name saved sources."""
-    from essay_writer.textutil import count_words
+    from essay_writer.citations.textutil import count_words
 
     seq = open_sequence()
     pack = {
@@ -273,8 +273,8 @@ def test_plagiarism_scan_refuses_a_non_utf8_text_file(workspace):
         body="A clean sentence stays here.",
     )
     assert encoded["plagiarism"]["code"] != "gathered-encoding"
-    from essay_writer.brief_io import module_brief_text
-    from essay_writer.not_in_sources import read_gathered_text
+    from essay_writer.brief.brief_io import module_brief_text
+    from essay_writer.citations.not_in_sources import read_gathered_text
 
     assert "harbour" in read_gathered_text(folder / "wide.txt", seq).casefold()
     brief = workspace / "Essay-writer" / "MOD1004AA" / "brief.md"
@@ -329,7 +329,7 @@ def test_an_unreadable_gathered_file_is_not_labelled_as_bad_utf8(workspace, monk
 
 def test_mark_scheme_citation_flag_is_the_band_and_the_section_budget(workspace, monkeypatch):
     """The mark scheme flag is used once. A pack maximum stays."""
-    from essay_writer.brief_checks import before_word
+    from essay_writer.brief.brief_checks import before_word
     from essay_writer.paths import essay_dir
 
     seq = open_sequence()
@@ -346,7 +346,7 @@ def test_mark_scheme_citation_flag_is_the_band_and_the_section_budget(workspace,
         seen["exclude"] = kwargs.get("exclude_citations")
         return real(*args, **kwargs)
 
-    monkeypatch.setattr("essay_writer.brief_checks.before_word", capture)
+    monkeypatch.setattr("essay_writer.brief.brief_checks.before_word", capture)
     body = "one two three four five six seven eight nine ten [@S1]"
     pack = {
         "essay_id": seq,

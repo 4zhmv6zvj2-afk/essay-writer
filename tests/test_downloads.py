@@ -13,7 +13,7 @@ import pytest
 from docx import Document
 from helpers import ESSAY, card_digest_for, confirm_download_words, open_sequence
 
-from essay_writer.not_in_sources import gather_sources
+from essay_writer.citations.not_in_sources import gather_sources
 from essay_writer.research import downloads, safe_url
 from essay_writer.research.downloads import classify_download, run_downloads
 from essay_writer.research.search import essay_dig

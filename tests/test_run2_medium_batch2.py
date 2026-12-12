@@ -12,7 +12,8 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer import draft_record, gates, validate, word, writer_markers
+from essay_writer import draft_record, gates, validate, word
+from essay_writer.citations import writer_markers
 from essay_writer.paths import work_dir
 from essay_writer.research.research import essay_research_full, essay_research_summary
 

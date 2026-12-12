@@ -130,8 +130,8 @@ def with_word_references(pack: dict) -> dict:
 
 def append_sample_references(document, sources=None) -> None:
     """Append a Harvard References heading and italicised lines for any listed sources."""
-    from essay_writer.harvard_ref_check import reference_sources
-    from essay_writer.reference_line import reference_parts
+    from essay_writer.citations.harvard_ref_check import reference_sources
+    from essay_writer.citations.reference_line import reference_parts
 
     if isinstance(sources, str):
         rows = reference_sources(sources)

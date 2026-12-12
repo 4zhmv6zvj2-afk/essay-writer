@@ -16,7 +16,7 @@ from docx.document import Document as DocumentType
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
-from essay_writer.reference_line import reference_line
+from essay_writer.citations.reference_line import reference_line
 
 Form = Literal["parenthetical", "narrative"]
 _STYLE = files("essay_writer.runtime").joinpath("cite-them-right.json")

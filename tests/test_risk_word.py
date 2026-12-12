@@ -12,7 +12,7 @@ from helpers import (
     plant_reviewed_word,
 )
 
-from essay_writer.diary import top_column_quote
+from essay_writer.brief.diary import top_column_quote
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import essay_dir, module_code, work_dir
 from essay_writer.state import load_state, save_state

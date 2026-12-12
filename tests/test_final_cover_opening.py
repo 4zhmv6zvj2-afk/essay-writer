@@ -44,7 +44,7 @@ from test_word_title_limit import (
 )
 
 from essay_writer import __version__
-from essay_writer.brief_contract import remember_registration
+from essay_writer.brief.brief_contract import remember_registration
 from essay_writer.essay_draft import ship_4b, write_annotation_docx
 from essay_writer.late_chain import _write_comments, write_stage10
 from essay_writer.paths import module_code, work_dir

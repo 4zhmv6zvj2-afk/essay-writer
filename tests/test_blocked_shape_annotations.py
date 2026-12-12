@@ -10,15 +10,15 @@ import inspect
 from docx import Document
 from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, write_upload
 
-from essay_writer.essay_draft import deliver_bibliography, ship_4a, write_annotation_docx
-from essay_writer.install.first_run_mac import write_stage_deliverables
-from essay_writer.reference_line import (
+from essay_writer.citations.reference_line import (
     ANNOTATION_FORMAT,
     ANNOTATION_PARTS,
     ANNOTATION_SENTENCES,
     reference_line,
     reference_parts,
 )
+from essay_writer.essay_draft import deliver_bibliography, ship_4a, write_annotation_docx
+from essay_writer.install.first_run_mac import write_stage_deliverables
 from essay_writer.research.research import essay_research_summary
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office

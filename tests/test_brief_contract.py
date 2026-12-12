@@ -11,8 +11,8 @@ from pathlib import Path
 from docx import Document
 from helpers import ESSAY, pack, picked
 
-from essay_writer.assignment_gate import read_assignment
-from essay_writer.brief_contract import (
+from essay_writer.brief.assignment_gate import read_assignment
+from essay_writer.brief.brief_contract import (
     CONTRACT_STAGES,
     FINDINGS_HOW_TO_SCORE_HIGH,
     FINDINGS_MARK_SCHEME,
@@ -25,7 +25,7 @@ from essay_writer.brief_contract import (
     stage_contract_refusal,
     unregister_mapping,
 )
-from essay_writer.diary import (
+from essay_writer.brief.diary import (
     blocked_identity_keys,
     entry_count,
     genre_from_brief_text,
@@ -434,10 +434,12 @@ def test_ac_nt2_named_entries_shapes(workspace, monkeypatch):
 def test_ac_nt4_title_page_identity(workspace, monkeypatch):
     """Missing registration is refused. One cover for 6, 7, and final."""
     monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _quiet_spawn)
-    assert "102938" not in (REPO / "src" / "essay_writer" / "brief_contract.py").read_text(
+    assert "102938" not in (
+        REPO / "src" / "essay_writer" / "brief" / "brief_contract.py"
+    ).read_text(encoding="utf-8")
+    assert "102938" not in (REPO / "src" / "essay_writer" / "brief" / "diary.py").read_text(
         encoding="utf-8"
     )
-    assert "102938" not in (REPO / "src" / "essay_writer" / "diary.py").read_text(encoding="utf-8")
     assert "cover_lines(" in inspect.getsource(write_docx)
     assert "cover_lines(" in inspect.getsource(essay_pack_render_word)
     stage10_source = "".join(

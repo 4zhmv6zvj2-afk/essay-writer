@@ -24,20 +24,20 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from essay_writer.brief_io import module_brief_text
-from essay_writer.cover_spec import (
+from essay_writer.brief.brief_io import module_brief_text
+from essay_writer.brief.cover_spec import (
     extract_marking_table,
     genre_from_brief_text,
     marking_table_bounds,
     marking_table_span,
 )
-from essay_writer.paths import essay_dir, module_code, workspace_root
-from essay_writer.textutil import (
+from essay_writer.citations.textutil import (
     citations_excluded_from_text,
     content_words,
     unmarked_labels,
     word_band_from_brief_text,
 )
+from essay_writer.paths import essay_dir, module_code, workspace_root
 
 _SCHEME_NAMES = (
     "mark-scheme.md",
@@ -556,7 +556,7 @@ def percentage_weights_only(essay_id: str) -> bool:
 
 
 def _read(path, essay_id: str | None = None) -> str:
-    from essay_writer.not_in_sources import read_gathered_text
+    from essay_writer.citations.not_in_sources import read_gathered_text
 
     try:
         return read_gathered_text(path, essay_id)
@@ -1036,7 +1036,7 @@ def study_defaults_allowed(essay_id: str) -> bool:
 
 def assignment_silence_gaps(essay_id: str) -> list[str]:
     """Gap sentences when the brief or scheme is active but silent on a requirement."""
-    from essay_writer.brief_contract import assignment_silence_gaps as _gaps
+    from essay_writer.brief.brief_contract import assignment_silence_gaps as _gaps
 
     return _gaps(essay_id)
 
@@ -1343,7 +1343,7 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
         or scheme_format == "reflective diary"
         or prescribed == "reflective diary"
     ):
-        from essay_writer.cover_spec import diary_ask
+        from essay_writer.brief.cover_spec import diary_ask
 
         question = (
             diary_ask(brief_body) or _question_of(brief_body) or _question_of(scheme, cues=False)
@@ -1362,7 +1362,7 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
         mode = "both" if has_brief else "mark_scheme"
     else:
         mode = "brief"
-    from essay_writer.brief_contract import contract_for, writing_type_of
+    from essay_writer.brief.brief_contract import contract_for, writing_type_of
 
     contract = contract_for(
         writing_type_of(prescribed),
@@ -1410,7 +1410,7 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
         record["reason"] = str(contract.get("reason") or "")
     title_page = record.get("title_page")
     if isinstance(title_page, dict):
-        from essay_writer.cover_spec import scrub_title_page_labels, title_page_spec
+        from essay_writer.brief.cover_spec import scrub_title_page_labels, title_page_spec
 
         if writing_type_of(prescribed) in {None, "essay", "report", "diary"} and brief_body:
             table_span = marking_table_span(brief)
@@ -1536,7 +1536,7 @@ def confirmed_question(essay_id: str) -> str:
     if not question:
         record = read_assignment(essay_id)
         if record.get("format") == "reflective diary":
-            from essay_writer.cover_spec import diary_ask
+            from essay_writer.brief.cover_spec import diary_ask
 
             question = diary_ask(brief_body)
     if not question:

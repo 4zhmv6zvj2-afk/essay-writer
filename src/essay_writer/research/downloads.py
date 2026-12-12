@@ -14,7 +14,7 @@ download-list.docx from the PDFs already saved and names what is still missing.
 A later confirm does not fetch those same addresses again.
 
 A PDF body is stored whole on this machine. The 20MB figure is the read chop
-in essay_writer.cite_open, not a cut that drops the tail of the file. The fetch
+in essay_writer.citations.cite_open, not a cut that drops the tail of the file. The fetch
 itself goes through safe_url with a 25MiB cap; an over-cap body, a private
 host, or a bad redirect is an empty download, never a truncated paper.
 """
@@ -29,7 +29,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, TypedDict, cast
 
-from essay_writer.cite_open import PART_LIMIT, chop_pdf, pdf_magic, readable_pdf
+from essay_writer.citations.cite_open import PART_LIMIT, chop_pdf, pdf_magic, readable_pdf
 from essay_writer.confirm import refuse
 from essay_writer.durable import replace_bytes
 from essay_writer.known_paths import guard_write_door, research_file

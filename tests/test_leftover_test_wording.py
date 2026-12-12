@@ -75,7 +75,7 @@ def test_a_partial_leftover_update_leaves_the_product_alone(case_id, workspace):
     assert case_id == "essay-left-d1"
 
     track = _read(SRC / "stage_run.py")
-    assert track.count("from essay_writer.assignment_gate import store_brief_answer") == 1
+    assert track.count("from essay_writer.brief.assignment_gate import store_brief_answer") == 1
     assert "store_brief_answer(essay_id, args.formatAnswer, args.questionAnswer)" in track
     assert "def assignment_gate" not in _read(SRC / "review.py")
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from essay_writer.cover_spec import _cover_stored_title
+from essay_writer.brief.cover_spec import _cover_stored_title
 from essay_writer.state import load_state
 from essay_writer.student_voice import say
 

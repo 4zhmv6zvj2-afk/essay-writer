@@ -10,7 +10,7 @@ from pathlib import Path
 from helpers import ESSAY, open_sequence, picked, plant_gathered_source
 
 from essay_writer import stage_run
-from essay_writer.assignment_gate import north_star_gate
+from essay_writer.brief.assignment_gate import north_star_gate
 from essay_writer.draft_from_review import argument_blockers, notes_shaped
 from essay_writer.late_chain import STAGE6_OPEN
 from essay_writer.paths import essay_dir, work_dir

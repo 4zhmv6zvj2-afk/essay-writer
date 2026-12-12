@@ -10,7 +10,7 @@ from pathlib import Path
 
 from helpers import ESSAY
 
-from essay_writer.diary import missing_cover_fields, title_page_spec
+from essay_writer.brief.diary import missing_cover_fields, title_page_spec
 
 BRIEF = (
     "Genre: report\n"

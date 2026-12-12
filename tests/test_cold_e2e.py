@@ -6,8 +6,8 @@ gate reads Title and assignment ask. Plan revisit cites the opened year only.
 
 from helpers import ESSAY, OTHER, open_sequence, picked, plant_gathered_source
 
-import essay_writer.cite_open as cite_open
-from essay_writer.assignment_gate import _question_of, assignment_gate, read_assignment
+import essay_writer.citations.cite_open as cite_open
+from essay_writer.brief.assignment_gate import _question_of, assignment_gate, read_assignment
 from essay_writer.paths import essay_dir, work_dir
 from essay_writer.shells import front_office_call
 from essay_writer.stage_run import essay_stage

@@ -5,10 +5,10 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from essay_writer import brief_io as essay_brief_io
+from essay_writer.brief import brief_io as essay_brief_io
+from essay_writer.citations.textutil import unmarked_labels
 from essay_writer.durable import replace_text
 from essay_writer.paths import essay_dir, module_code
-from essay_writer.textutil import unmarked_labels
 
 _DIARY_NAME = re.compile(r"(?i)\b(?:reflective diary|learning diary|reflective journal)\b")
 _TITLE_DIARY = re.compile(
