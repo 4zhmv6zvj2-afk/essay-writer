@@ -14,14 +14,14 @@ from typing import Any
 
 import pytest
 
-from essay_writer import safe_url
-from essay_writer.debug_log import (
+from essay_writer.diagnostics.debug_log import (
     EXPORT_FILENAME,
     debug_log_path,
     essay_debug_export,
     note_call,
     redact_text,
 )
+from essay_writer.research import safe_url
 
 PUBLIC = "93.184.216.34"
 

@@ -76,8 +76,8 @@ def _short_id_source_map(essay_id: str, sources: list[dict[str, Any]]) -> dict[s
     """Map saved short ids in sources.json to matching gathered pack sources."""
     if not essay_id:
         return {}
-    from essay_writer.saved_sources import list_written, load_citation_list
-    from essay_writer.sources import same_source
+    from essay_writer.research.saved_sources import list_written, load_citation_list
+    from essay_writer.research.sources import same_source
 
     if not list_written(essay_id):
         return {}
@@ -242,7 +242,7 @@ def inspect_pack(essay_id: str, pack: object) -> dict[str, Any]:
                 "reason": "Confirm research for this essay before validating a pack.",
             }
         )
-    from essay_writer.saved_sources import list_written, saved_source_id
+    from essay_writer.research.saved_sources import list_written, saved_source_id
 
     written_sources = bool(essay_id) and list_written(essay_id)
     for source in sources:
@@ -728,7 +728,7 @@ def essay_pack_validate(
             "The draft was not sent in a form I can read.",
             next="Send the draft again.",
         )
-    from essay_writer.saved_sources import (
+    from essay_writer.research.saved_sources import (
         list_written,
         load_citation_list,
         writer_sources_lines,
@@ -834,7 +834,7 @@ def essay_pack_validate(
         "pack_digest": identity,
     }
     save_state(essay_id, state)
-    from essay_writer.pack_backup import snapshot_after_pack_validate
+    from essay_writer.diagnostics.pack_backup import snapshot_after_pack_validate
 
     snapshot_after_pack_validate(essay_id, draft)
     consume_draft(essay_id, TOOL, payload)

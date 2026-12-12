@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from helpers import ESSAY, open_sequence, plant_gathered_source, write_upload
 
-from essay_writer.build_status import (
+from essay_writer.diagnostics.build_status import (
     HEARTBEAT_SECONDS,
     MID_BUILD_STATUS_ID,
     begin_mid_build,
@@ -29,7 +29,7 @@ from essay_writer.build_status import (
     start_sentence,
     student_inbox,
 )
-from essay_writer.debug_log import debug_log_path, note_mid_office
+from essay_writer.diagnostics.debug_log import debug_log_path, note_mid_office
 from essay_writer.install.setup import SHELL_GROK_BUILD
 from essay_writer.paths import work_dir, workspace_root_lock
 from essay_writer.shells import front_office_call
@@ -105,7 +105,7 @@ def test_mid_tips_only_when_mid_path_signals(workspace):
 def test_ac3_stale_only_on_long_silent_jobs_no_fixed_heartbeat_on_short(workspace, monkeypatch):
     """AC3. Stale-only ~5 min when silent on long jobs; no fixed heartbeat on short jobs."""
     clock = {"t": 0.0}
-    monkeypatch.setattr("essay_writer.build_status._now", lambda: clock["t"])
+    monkeypatch.setattr("essay_writer.diagnostics.build_status._now", lambda: clock["t"])
     seq = open_sequence()
     assert due_lines(seq) == []
     begin_mid_build(seq, "gathering", subject=QUESTION)
@@ -432,7 +432,7 @@ def test_bound_reader_closes_its_session_where_it_started(workspace, monkeypatch
     old subject or stage. The old folder's session file is closed and the new
     folder has none. The log and folder facts still hold.
     """
-    from essay_writer import build_status
+    from essay_writer.diagnostics import build_status
 
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     seq = open_sequence()
@@ -471,7 +471,7 @@ def test_bound_reader_closes_its_session_where_it_started(workspace, monkeypatch
 
 def test_bound_session_closes_with_no_move_and_unknown_shell(workspace, monkeypatch):
     """essay-midlog2-a2. The session closes when the folder stays and when the shell is unknown."""
-    from essay_writer import build_status
+    from essay_writer.diagnostics import build_status
 
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     seq = open_sequence()
@@ -511,7 +511,7 @@ def test_bound_session_closes_with_no_move_and_unknown_shell(workspace, monkeypa
 
 def test_bound_reader_closes_its_session_when_the_log_write_fails(workspace, monkeypatch):
     """essay-midlog2-b1. A refused exit write still closes the session and leaves the new folder clean."""
-    from essay_writer import build_status
+    from essay_writer.diagnostics import build_status
 
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     seq = open_sequence()
@@ -565,9 +565,9 @@ def test_ac5_build_covered_cursor_and_grok_share_rules():
     assert "follow_mid_process" in cursor
     assert "spawn_exit_status" in cursor
     assert inspect.getsource(spawn_grok).count("proc") >= 1
-    from essay_writer.build_status import signal_phase
+    from essay_writer.diagnostics.build_status import signal_phase
 
-    assert signal_phase.__module__ == "essay_writer.build_status"
+    assert signal_phase.__module__ == "essay_writer.diagnostics.build_status"
     cursor_missing = spawn_exit_status("MOD1004AA-2", "agent-cli-missing")
     grok_missing = spawn_exit_status("MOD1004AA-2", "grok-cli-missing")
     assert cursor_missing == grok_missing

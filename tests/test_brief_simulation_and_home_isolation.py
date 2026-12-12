@@ -20,7 +20,7 @@ from essay_writer import paths as essay_paths
 from essay_writer.brief_checks import invented_simulation, simulation_in_brief
 from essay_writer.install import first_run_mac
 from essay_writer.install import setup as essay_setup
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.server import HANDLERS
 
 

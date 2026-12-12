@@ -421,7 +421,7 @@ def attach_plan_encourage(body: dict[str, Any], essay_id: str, plan_text: str) -
     try:
         _save(essay_id, record)
     except OSError:
-        from essay_writer.incident import note
+        from essay_writer.diagnostics.incident import note
 
         note(
             "encourage-unwritten",
@@ -543,7 +543,7 @@ def answer_encourage(essay_id: str, choice: str | None) -> dict[str, Any]:
     try:
         _save(essay_id, advanced)
     except OSError:
-        from essay_writer.incident import note
+        from essay_writer.diagnostics.incident import note
 
         note(
             "encourage-unwritten",

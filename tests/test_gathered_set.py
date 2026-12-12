@@ -21,7 +21,7 @@ from essay_writer.brief_contract import (
 from essay_writer.diary import entry_count, named_entries, title_page_spec
 from essay_writer.fingerprint import file_sha256
 from essay_writer.paths import work_dir
-from essay_writer.research import essay_research_full, essay_research_summary
+from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.state import load_state
 
 QUOTE = "The Strait handles a large share of flows."

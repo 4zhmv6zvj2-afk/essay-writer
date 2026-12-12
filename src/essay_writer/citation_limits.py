@@ -20,7 +20,7 @@ from typing import Any
 from essay_writer.model_contract import StripReport, prose_of
 from essay_writer.paths import work_dir
 from essay_writer.records import read_json, write_json
-from essay_writer.sources import family_token
+from essay_writer.research.sources import family_token
 from essay_writer.state import load_state
 from essay_writer.textutil import (
     PAREN,
@@ -210,7 +210,7 @@ def _prior_body(essay_id: str, stage: str) -> str:
 
 
 def _sources(essay_id: str) -> list[dict[str, Any]]:
-    from essay_writer.saved_sources import usable_sources
+    from essay_writer.research.saved_sources import usable_sources
 
     listed = usable_sources(essay_id)
     if listed is not None:
@@ -381,7 +381,7 @@ def apply_body_cites(
     incoming = text if isinstance(text, str) else ""
     if stage not in _ACTIVE:
         return _passthrough(incoming, edited)
-    from essay_writer.saved_sources import use_stored_short_form
+    from essay_writer.research.saved_sources import use_stored_short_form
 
     incoming = use_stored_short_form(essay_id, incoming)
     answers_text = answers if isinstance(answers, str) else ""

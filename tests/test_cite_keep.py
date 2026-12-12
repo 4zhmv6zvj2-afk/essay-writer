@@ -19,8 +19,8 @@ from essay_writer.citation_limits import apply_body_cites, carry_subject_gap, lo
 from essay_writer.gates import essay_gates
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import module_code, uploads_dir, work_dir
+from essay_writer.research.search import _save_lookup_abstracts, _save_lookup_pdfs
 from essay_writer.review import PERSON_BLOCK, essay_review, writer_clears_left
-from essay_writer.search import _save_lookup_abstracts, _save_lookup_pdfs
 from essay_writer.specialists.writer import UNREADABLE_DRAFT, first_draft_unreadable
 from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_notes import note_look

@@ -24,8 +24,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from essay_writer import __version__, safe_url
-from essay_writer.health import health_read
+from essay_writer import __version__
+from essay_writer.diagnostics.health import health_read
+from essay_writer.research import safe_url
 
 REPO = "4zhmv6zvj2-afk/grokbot-essay-writer"
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"

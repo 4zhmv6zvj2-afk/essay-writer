@@ -9,8 +9,8 @@ from essay_writer.install.setup import essay_setup
 from essay_writer.intake import essay_intake
 from essay_writer.paths import bind_workspace_root
 from essay_writer.projects import essay_sequence_new
+from essay_writer.research.saved_sources import load_citation_list
 from essay_writer.review import _body_for_word_band
-from essay_writer.saved_sources import load_citation_list
 
 
 def test_bibliography_sources_fills_author_and_year_from_pdf_files(monkeypatch, tmp_path):

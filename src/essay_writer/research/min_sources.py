@@ -13,7 +13,7 @@ import re
 from typing import Any
 
 from essay_writer.durable import replace_text
-from essay_writer.sources import distinct_works, title_text, work_key, year_text
+from essay_writer.research.sources import distinct_works, title_text, work_key, year_text
 
 NO_LENGTH = "The assignment stated no length."
 FOUND = (
@@ -649,7 +649,7 @@ def _all_empty(questions: list[dict[str, Any]]) -> bool:
 
 
 def _refusal_sentence(questions: list[dict[str, Any]]) -> str:
-    from essay_writer import debug_log
+    from essay_writer.diagnostics import debug_log
 
     lines: list[str] = []
     for item in questions:

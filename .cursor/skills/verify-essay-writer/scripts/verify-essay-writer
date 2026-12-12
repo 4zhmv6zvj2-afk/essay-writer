@@ -241,8 +241,8 @@ def product_source_id(row: dict[str, Any], essay_id: str) -> str:
         sys.path.insert(0, src)
     if essay_id:
         os.environ["ESSAY_WRITER_ROOT"] = str(STUDENT)
-    from essay_writer.saved_sources import saved_source_id
-    from essay_writer.sources import stable_source_id, valid_source_id
+    from essay_writer.research.saved_sources import saved_source_id
+    from essay_writer.research.sources import stable_source_id, valid_source_id
 
     locator = row.get("locator") if isinstance(row.get("locator"), str) else ""
     stored = saved_source_id(essay_id, locator) if essay_id and locator else ""
@@ -587,8 +587,8 @@ def cmd_doctor() -> None:
 def distinct_records(card: dict[str, Any]) -> list[dict[str, str]]:
     sys.path.insert(0, str(SRC))
     os.environ["ESSAY_WRITER_ROOT"] = str(STUDENT)
-    from essay_writer.min_sources import distinct_works, title_text, year_text
-    from essay_writer.sources import author_text
+    from essay_writer.research.min_sources import distinct_works, title_text, year_text
+    from essay_writer.research.sources import author_text
 
     rows: list[dict[str, Any]] = []
     for catalog in ("openalex", "consensus"):

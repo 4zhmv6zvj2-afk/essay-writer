@@ -67,8 +67,8 @@ def essay_originals(
     if kind not in {"upload", "brief"}:
         return refuse("files", "kind must be upload or brief")
     if action == "list":
-        from essay_writer.databases import database_view
-        from essay_writer.saved_sources import writer_sources_lines
+        from essay_writer.research.databases import database_view
+        from essay_writer.research.saved_sources import writer_sources_lines
 
         body: dict[str, object] = {
             "ok": True,

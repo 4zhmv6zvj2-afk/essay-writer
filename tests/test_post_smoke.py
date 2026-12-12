@@ -20,7 +20,7 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.health import essay_health
+from essay_writer.diagnostics.health import essay_health
 from essay_writer.install.setup import (
     SETUP_PROMPT,
     essay_setup,
@@ -31,7 +31,7 @@ from essay_writer.install.setup import (
 from essay_writer.instructions import seat_reading
 from essay_writer.intake import HONESTY, essay_intake
 from essay_writer.paths import workspace_root
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.review import (
     PERSON_BLOCK,
     REVIEW_INSTRUCTIONS,

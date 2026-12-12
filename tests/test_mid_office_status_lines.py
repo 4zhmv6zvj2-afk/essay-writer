@@ -15,7 +15,7 @@ import sys
 import pytest
 from helpers import ESSAY, open_sequence, picked, plant_gathered_source, write_upload
 
-from essay_writer.build_status import (
+from essay_writer.diagnostics.build_status import (
     HEARTBEAT_SECONDS,
     begin_mid_build,
     complete_job,
@@ -73,7 +73,7 @@ def _clear_status():
 
 
 def _clock(monkeypatch, clock: dict[str, float]) -> None:
-    monkeypatch.setattr("essay_writer.build_status._now", lambda: clock["t"])
+    monkeypatch.setattr("essay_writer.diagnostics.build_status._now", lambda: clock["t"])
 
 
 def _started(command):
@@ -432,7 +432,7 @@ def test_ac6_copy_repeat_unknown_and_session_file(workspace, monkeypatch):
 
     holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     try:
-        from essay_writer.build_status import bind_job
+        from essay_writer.diagnostics.build_status import bind_job
 
         bind_job(seq, pid=holder.pid, stage="annotated-bibliography", shell="cursor")
         holder.kill()

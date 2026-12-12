@@ -21,7 +21,6 @@ from essay_writer.draft_record import (
     resolve_saved_sources,
 )
 from essay_writer.known_paths import research_file
-from essay_writer.min_sources import gate_block
 from essay_writer.not_in_sources import read_gathered_text
 from essay_writer.paths import (
     BRIEF_NAMES,
@@ -31,6 +30,7 @@ from essay_writer.paths import (
     sequence_write_error,
     target_error,
 )
+from essay_writer.research.min_sources import gate_block
 from essay_writer.rewrite_baseline import (
     band_edges,
     rewrite_vs_opened_word,

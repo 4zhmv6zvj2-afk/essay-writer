@@ -29,9 +29,9 @@ import essay_writer.shells as shells
 from essay_writer.late_chain import STAGE6_OPEN
 from essay_writer.not_in_sources import gather_source
 from essay_writer.paths import essay_dir, module_code, work_dir
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
+from essay_writer.research.search import essay_dig
 from essay_writer.review import essay_review, writer_clears_left
-from essay_writer.search import essay_dig
 from essay_writer.specialists.writer import (
     UNREADABLE_DRAFT,
     finish_first_draft,
@@ -181,8 +181,8 @@ def _install(monkeypatch) -> dict[str, list[str]]:
             return 402, "text/html", b"<html><body>paywall</body></html>"
         return 200, "application/pdf", body
 
-    monkeypatch.setattr("essay_writer.search._get_json", fake)
-    monkeypatch.setattr("essay_writer.downloads.fetch_url", fetch)
+    monkeypatch.setattr("essay_writer.research.search._get_json", fake)
+    monkeypatch.setattr("essay_writer.research.downloads.fetch_url", fetch)
     return calls
 
 

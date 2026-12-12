@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from essay_writer import server
-from essay_writer.health import essay_health, health_read
+from essay_writer.diagnostics.health import essay_health, health_read
 from essay_writer.install import update
 from essay_writer.install.first_run_install import install_self_check, install_uploaded_copy
 from essay_writer.install.host_env import first_run_prompt
@@ -184,7 +184,7 @@ def _install_tree(root: Path) -> Path:
 
 def test_the_short_read_is_one_function_and_names_no_install() -> None:
     """One function answers "did health pass?", and no caller mixes that answer with the install write."""
-    tree = ast.parse((PACKAGE / "health.py").read_text(encoding="utf-8"))
+    tree = ast.parse((PACKAGE / "diagnostics" / "health.py").read_text(encoding="utf-8"))
     readers = [
         node.name
         for node in tree.body

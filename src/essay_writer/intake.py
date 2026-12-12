@@ -1113,7 +1113,7 @@ def _file_named(
             if dest.resolve() != path.resolve():
                 shutil.move(str(path), str(dest))
             body["path"] = f"Essay-writer/{module}/{dest.name}"
-            from essay_writer.databases import remember_databases
+            from essay_writer.research.databases import remember_databases
 
             body["databases"] = remember_databases(module)
             body["next"] = say(f"I've filed the brief on {module}.")

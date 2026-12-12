@@ -14,16 +14,20 @@ from mcp.server.mcpserver import MCPServer
 
 from essay_writer import __version__
 from essay_writer.copy import essay_shelf_get, essay_shelf_put
-from essay_writer.debug_log import essay_debug_export, essay_debug_wipe, support_bundle, traced
+from essay_writer.diagnostics.debug_log import (
+    essay_debug_export,
+    essay_debug_wipe,
+    support_bundle,
+    traced,
+)
+from essay_writer.diagnostics.health import essay_health
+from essay_writer.diagnostics.operator_event import debug_tail
+from essay_writer.diagnostics.pack_backup import essay_pack_restore
 from essay_writer.files import essay_originals
-from essay_writer.free_copies import essay_download_leftovers
 from essay_writer.gates import essay_gates
-from essay_writer.health import essay_health
 from essay_writer.install.setup import essay_setup, setup_prompt
 from essay_writer.instructions import seat_reading
 from essay_writer.intake import essay_intake, essay_unassigned_collect
-from essay_writer.operator_event import debug_tail
-from essay_writer.pack_backup import essay_pack_restore
 from essay_writer.projects import (
     essay_project_archive,
     essay_project_delete,
@@ -32,10 +36,11 @@ from essay_writer.projects import (
     essay_sequence_new,
 )
 from essay_writer.prompt_loader import render_tokens, text
-from essay_writer.research import essay_research_full, essay_research_summary
+from essay_writer.research.free_copies import essay_download_leftovers
+from essay_writer.research.research import essay_research_full, essay_research_summary
+from essay_writer.research.search import essay_dig
 from essay_writer.review import REVIEW_INSTRUCTIONS, REVIEW_PROMPT, essay_review
 from essay_writer.revise import essay_revise
-from essay_writer.search import essay_dig
 from essay_writer.sequence_handoff import essay_handoff
 from essay_writer.stage_llm import (
     eqr_llm_note,
@@ -161,7 +166,7 @@ class _StatusServer(MCPServer):
     """Writer or reviewer server that can push a stale line after the tool returns."""
 
     async def _handle_call_tool(self, ctx: Any, params: Any) -> Any:
-        from essay_writer.build_status import bind_mcp_session
+        from essay_writer.diagnostics.build_status import bind_mcp_session
 
         bind_mcp_session(ctx.session)
         return await super()._handle_call_tool(ctx, params)
@@ -178,7 +183,7 @@ async def _status_lifespan(_server: MCPServer) -> AsyncIterator[dict[str, Any]]:
             LoggingMessageNotificationParams,
         )
 
-        from essay_writer.build_status import bound_mcp_session, flush_student_push
+        from essay_writer.diagnostics.build_status import bound_mcp_session, flush_student_push
 
         async def _send(essay_id: str, lines: list[str]) -> None:
             del essay_id
@@ -213,7 +218,7 @@ async def _status_lifespan(_server: MCPServer) -> AsyncIterator[dict[str, Any]]:
 
 
 def build_server() -> MCPServer:
-    from essay_writer.build_status import arm_idle_clock
+    from essay_writer.diagnostics.build_status import arm_idle_clock
 
     arm_idle_clock()
     server = _StatusServer(
@@ -230,7 +235,7 @@ def build_server() -> MCPServer:
 
 def build_review_server() -> MCPServer:
     """Reviewer seat. The writer server does not mount essay_review."""
-    from essay_writer.build_status import arm_idle_clock
+    from essay_writer.diagnostics.build_status import arm_idle_clock
 
     arm_idle_clock()
     server = _StatusServer(

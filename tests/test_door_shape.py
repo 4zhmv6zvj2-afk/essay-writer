@@ -1,7 +1,7 @@
 from helpers import CLARIFY_OPEN, ESSAY, TOPIC, card_digest_for, open_sequence, source, write_upload
 
-from essay_writer.health import essay_health
-from essay_writer.research import essay_research_full, essay_research_summary
+from essay_writer.diagnostics.health import essay_health
+from essay_writer.research.research import essay_research_full, essay_research_summary
 
 
 def _note(root, name="subject.md"):

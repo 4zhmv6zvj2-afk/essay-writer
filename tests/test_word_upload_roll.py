@@ -6,7 +6,7 @@ from pathlib import Path
 from docx import Document
 from helpers import ESSAY, TOPIC, open_sequence, source, write_upload
 
-from essay_writer.health import essay_health
+from essay_writer.diagnostics.health import essay_health
 from essay_writer.intake import essay_intake
 from essay_writer.paths import essay_dir, kb1_module_dir, sequence_dir, uploads_dir
 from essay_writer.projects import (
@@ -15,7 +15,7 @@ from essay_writer.projects import (
     save_sequence_state,
     stage_name,
 )
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.revise import essay_revise
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.tools import DOORS

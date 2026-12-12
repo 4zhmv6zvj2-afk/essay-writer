@@ -18,7 +18,7 @@ from essay_writer.known_paths import (
     repo_root,
 )
 from essay_writer.projects import essay_project_delete
-from essay_writer.saved_sources import _file_digest, _resolve_note, attach_note, note_file
+from essay_writer.research.saved_sources import _file_digest, _resolve_note, attach_note, note_file
 from essay_writer.sequence_handoff import essay_handoff
 from tests.test_sequence_handoff import _build_handoff_zip
 

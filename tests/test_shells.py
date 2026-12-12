@@ -209,7 +209,7 @@ def test_shells_module_does_not_keep_a_second_dig():
     shells_source = (package_root() / "src" / "essay_writer" / "shells.py").read_text(
         encoding="utf-8"
     )
-    assert "essay_writer.search" not in shells_source
+    assert "essay_writer.research.search" not in shells_source
     assert "consensus_status" not in shells_source
     assert "ESSAY_WRITER_CONSENSUS" not in shells_source
     assert "Cursor is the other" not in shells_source

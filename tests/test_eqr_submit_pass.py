@@ -28,7 +28,7 @@ from helpers import (
 
 from essay_writer.late_chain import finish_stage_reply
 from essay_writer.paths import work_dir
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.review import (
     HIGHEST_BAND,
     PERSON_BLOCK,

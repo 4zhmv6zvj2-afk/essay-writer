@@ -329,7 +329,7 @@ def unreadable_draft(shell: FakeShell, seq: str) -> dict[str, Any]:
 
 def _fresh_root():
     """One student folder. A later path does not inherit this folder's saves."""
-    from essay_writer.build_status import reset_status
+    from essay_writer.diagnostics.build_status import reset_status
 
     root = Path(tempfile.mkdtemp(prefix="essay-conversations-"))
     os.environ["ESSAY_WRITER_ROOT"] = str(root)

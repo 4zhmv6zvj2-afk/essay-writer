@@ -7,7 +7,7 @@ accepted. Research is still copied. The writing pointer is not.
 
 import json
 
-from essay_writer.health import essay_health
+from essay_writer.diagnostics.health import essay_health
 from essay_writer.paths import sequence_dir
 from essay_writer.projects import essay_sequence_new, save_sequence_state, sequence_id
 from essay_writer.stage_run import essay_stage

@@ -19,8 +19,8 @@ from essay_writer.install.first_run_install import install_uploaded_copy
 from essay_writer.install.first_run_mac import choose_mac_handoff, copy_deliverable_to_mac
 from essay_writer.install.setup import essay_setup, mid_office, persisted_shell
 from essay_writer.paths import student_chat_path
-from essay_writer.resolvers import enrich_sources, unpaywall_email
-from essay_writer.search import consensus_api_key, essay_dig
+from essay_writer.research.resolvers import enrich_sources, unpaywall_email
+from essay_writer.research.search import consensus_api_key, essay_dig
 from essay_writer.stage_launch import stage_launch
 from essay_writer.student_voice import say, speak
 from essay_writer.user_place import chat_place
@@ -161,8 +161,8 @@ def test_setup_writes_beside_app_and_research_loads_key_and_email(case_id, tmp_p
         research_urls.append(url)
         return None
 
-    monkeypatch.setattr("essay_writer.search._get_json", fake_get)
-    monkeypatch.setattr("essay_writer.resolvers._lookup_json", fake_lookup)
+    monkeypatch.setattr("essay_writer.research.search._get_json", fake_get)
+    monkeypatch.setattr("essay_writer.research.resolvers._lookup_json", fake_lookup)
     seq = open_sequence()
     store_confirmed_question(seq, "chokepoints")
     draft = essay_dig(seq, "chokepoints", "preview")

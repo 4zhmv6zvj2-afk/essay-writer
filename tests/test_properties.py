@@ -33,11 +33,11 @@ from helpers import open_sequence
 
 from essay_writer.citation_limits import apply_body_cites, carry_subject_gap
 from essay_writer.docx_primitives import document_title
-from essay_writer.min_sources import cap_for_words, rate_for_words
-from essay_writer.papers_to_download import essay_cite_bounds
 from essay_writer.paths import essay_dir
 from essay_writer.reference_line import in_text_uses_et_al, reference_line, reference_parts
-from essay_writer.sources import (
+from essay_writer.research.min_sources import cap_for_words, rate_for_words
+from essay_writer.research.papers_to_download import essay_cite_bounds
+from essay_writer.research.sources import (
     author_text,
     distinct_works,
     doi_key,

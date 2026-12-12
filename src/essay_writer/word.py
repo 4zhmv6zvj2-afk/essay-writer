@@ -85,7 +85,7 @@ from essay_writer.paths import (
 )
 from essay_writer.programme import STYLE_ID
 from essay_writer.reference_line import reference_parts
-from essay_writer.saved_sources import (
+from essay_writer.research.saved_sources import (
     list_written,
     load_citation_list,
     writer_sources_lines,

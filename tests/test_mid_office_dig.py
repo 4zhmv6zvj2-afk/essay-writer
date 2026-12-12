@@ -20,11 +20,11 @@ from pathlib import Path
 
 from helpers import ESSAY, open_sequence, picked, store_confirmed_question
 
-from essay_writer.build_status import finish_mid_process
-from essay_writer.debug_log import ml_events_path
+from essay_writer.diagnostics.build_status import finish_mid_process
+from essay_writer.diagnostics.debug_log import ml_events_path
 from essay_writer.diary import diary_cover_lines
 from essay_writer.paths import essay_dir, work_dir
-from essay_writer.search import essay_dig
+from essay_writer.research.search import essay_dig
 from essay_writer.shells import front_office_call
 from essay_writer.stage_launch import start_stage_mid
 from essay_writer.stage_run import _collect_stage_misses, essay_stage
@@ -137,8 +137,8 @@ def test_ac3_second_dig_confirm_is_a_noop(workspace, monkeypatch):
         fetched.append(url)
         return 200, "application/pdf", b"%PDF-1.4"
 
-    monkeypatch.setattr("essay_writer.search._get_json", fake_json)
-    monkeypatch.setattr("essay_writer.downloads.fetch_url", fake_fetch)
+    monkeypatch.setattr("essay_writer.research.search._get_json", fake_json)
+    monkeypatch.setattr("essay_writer.research.downloads.fetch_url", fake_fetch)
     seq = open_sequence()
     query = "corridor chokepoints"
     store_confirmed_question(seq, query)

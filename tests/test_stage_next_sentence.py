@@ -26,7 +26,7 @@ LAYERS = (
     "stage_notes.py",
 )
 OWN_SENTENCE = {
-    "search.py": "This source card is not on disk yet. Choose Confirm to keep this step.",
+    "research/search.py": "This source card is not on disk yet. Choose Confirm to keep this step.",
     "copy.py": "Say yes to keep this step. That stores this copy on this computer.",
     "install/setup.py": "Nothing has been written. Say yes to create these folders.",
     "intake.py": (

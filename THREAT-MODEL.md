@@ -57,7 +57,7 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
 
 ## Surfaces
 ### S1 MCP Writer & Reviewer Tools (Confirm, State & Seat Isolation)
-- paths: `src/essay_writer/server.py`, `src/essay_writer/shells.py`, `src/essay_writer/confirm.py`, `src/essay_writer/stage_*.py`, `src/essay_writer/review.py`, `src/essay_writer/projects.py`, `src/essay_writer/install/setup.py`, `src/essay_writer/word*.py`, `src/essay_writer/validate.py`, `src/essay_writer/gates.py`, `src/essay_writer/revise.py`, `src/essay_writer/copy.py`, `src/essay_writer/pack_backup.py`, `src/essay_writer/new_version.py`, `src/essay_writer/state.py`, `src/essay_writer/durable.py`, `src/essay_writer/known_paths.py`, `src/essay_writer/prompts/**`
+- paths: `src/essay_writer/server.py`, `src/essay_writer/shells.py`, `src/essay_writer/confirm.py`, `src/essay_writer/stage_*.py`, `src/essay_writer/review.py`, `src/essay_writer/projects.py`, `src/essay_writer/install/setup.py`, `src/essay_writer/word*.py`, `src/essay_writer/validate.py`, `src/essay_writer/gates.py`, `src/essay_writer/revise.py`, `src/essay_writer/copy.py`, `src/essay_writer/diagnostics/pack_backup.py`, `src/essay_writer/new_version.py`, `src/essay_writer/state.py`, `src/essay_writer/durable.py`, `src/essay_writer/known_paths.py`, `src/essay_writer/prompts/**`
 - reached by: P3, P2
 - input: MCP JSON tool arguments (essay/sequence IDs, stage prose, `step`, `previewFingerprint`, setup paths/keys, review verdicts).
 - invariants:
@@ -80,13 +80,13 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
 - sinks: local file reads, `python-docx` parsing, copies/moves into `uploads/` and `Essay-writer/`, macOS `removexattr` (`clear_mac_quarantine`).
 
 ### S3 Outbound Network Fetches (Search, Resolvers & Paper Downloads)
-- paths: `src/essay_writer/safe_url.py`, `src/essay_writer/search.py`, `src/essay_writer/downloads.py`, `src/essay_writer/download_state.py`, `src/essay_writer/free_copies.py`, `src/essay_writer/resolvers.py`, `src/essay_writer/research.py`, `src/essay_writer/cite_open.py`
+- paths: `src/essay_writer/research/safe_url.py`, `src/essay_writer/research/search.py`, `src/essay_writer/research/downloads.py`, `src/essay_writer/research/download_state.py`, `src/essay_writer/research/free_copies.py`, `src/essay_writer/research/resolvers.py`, `src/essay_writer/research/research.py`, `src/essay_writer/cite_open.py`
 - reached by: P1, P3
 - input: URLs from model arguments or scholarly APIs, DNS responses, redirect `Location` headers, HTTP bodies.
 - invariants:
-  - I10 Outbound URL opens allow only `http`/`https`, default ports, no userinfo, no control chars, and require every resolved IP to be public (or inside opted-in `198.18.0.0/15` subnets via `ESSAY_WRITER_TRUSTED_EGRESS`). Enforced: `src/essay_writer/safe_url.py` `_checked_url`, `_public_address`, `_trusted_networks`.
-  - I11 Sockets connect directly to validated IPs (blocking DNS rebinding) with original-hostname SNI and TLS 1.2+, re-validate up to 3 same-scheme redirects, and strip auth/cookie headers cross-host. Enforced: `src/essay_writer/safe_url.py` `_open_pinned_socket`, `_GuardedRedirectHandler.redirect_request`, `_configure_tls_context`.
-  - I12 Response bodies enforce hard per-caller byte caps (25 MiB papers, 2 MiB search APIs, 1 MiB lookups), and saved PDFs require `%PDF-` magic and non-HTML content. Enforced: `src/essay_writer/safe_url.py` `_read_capped`, `src/essay_writer/downloads.py` `classify_download`.
+  - I10 Outbound URL opens allow only `http`/`https`, default ports, no userinfo, no control chars, and require every resolved IP to be public (or inside opted-in `198.18.0.0/15` subnets via `ESSAY_WRITER_TRUSTED_EGRESS`). Enforced: `src/essay_writer/research/safe_url.py` `_checked_url`, `_public_address`, `_trusted_networks`.
+  - I11 Sockets connect directly to validated IPs (blocking DNS rebinding) with original-hostname SNI and TLS 1.2+, re-validate up to 3 same-scheme redirects, and strip auth/cookie headers cross-host. Enforced: `src/essay_writer/research/safe_url.py` `_open_pinned_socket`, `_GuardedRedirectHandler.redirect_request`, `_configure_tls_context`.
+  - I12 Response bodies enforce hard per-caller byte caps (25 MiB papers, 2 MiB search APIs, 1 MiB lookups), and saved PDFs require `%PDF-` magic and non-HTML content. Enforced: `src/essay_writer/research/safe_url.py` `_read_capped`, `src/essay_writer/research/downloads.py` `classify_download`.
 - sinks: outbound TCP/TLS connections, writing downloaded PDFs to `uploads/<module>/`, sending API credentials to external search endpoints.
 
 ### S4 Portable Sequence Handoff (`essay_handoff`)
@@ -119,12 +119,12 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
 - sinks: `subprocess.run` / `subprocess.Popen` (`osascript`, `grok`), writing plugin config under `~/.gemini/config/plugins/essay-writer/`.
 
 ### S7 Diagnostics, Incident Logging & Debug Export
-- paths: `src/essay_writer/debug_log.py`, `src/essay_writer/incident.py`, `src/essay_writer/operator_event.py`, `src/essay_writer/ml_events.py`, `src/essay_writer/health.py`
+- paths: `src/essay_writer/diagnostics/debug_log.py`, `src/essay_writer/diagnostics/incident.py`, `src/essay_writer/diagnostics/operator_event.py`, `src/essay_writer/diagnostics/ml_events.py`, `src/essay_writer/diagnostics/health.py`
 - reached by: P3, P4, P5
 - input: tool arguments/results, exception classes/messages, on-disk operator logs packed into `debug.zip` or `support.zip`.
 - invariants:
-  - I21 `debug.zip` export redacts secret fields, `Bearer`/`x-api-key`/query keys, common token prefixes, emails, and home/volume roots before zipping; `note_call` scrubs secret values before writing `debug.log`. Enforced: `src/essay_writer/debug_log.py` `redact_text`, `scrub`, `essay_debug_export`.
-  - I22 Always-on `incident.jsonl` is created directly with mode `0600`, rotates at 200 lines / 256 KiB, and stores only allowlisted codes/messages (no free-form exceptions, essay prose, paths, or secrets). Enforced: `src/essay_writer/incident.py` `note`, `_append_bytes`, `ALLOWED_MESSAGES`.
+  - I21 `debug.zip` export redacts secret fields, `Bearer`/`x-api-key`/query keys, common token prefixes, emails, and home/volume roots before zipping; `note_call` scrubs secret values before writing `debug.log`. Enforced: `src/essay_writer/diagnostics/debug_log.py` `redact_text`, `scrub`, `essay_debug_export`.
+  - I22 Always-on `incident.jsonl` is created directly with mode `0600`, rotates at 200 lines / 256 KiB, and stores only allowlisted codes/messages (no free-form exceptions, essay prose, paths, or secrets). Enforced: `src/essay_writer/diagnostics/incident.py` `note`, `_append_bytes`, `ALLOWED_MESSAGES`.
 - sinks: writing `debug.log`, `incident.jsonl`, `debug.zip`, `support.zip`.
 
 ### S8 CI, Reproducible Build & Release Pipeline
@@ -138,5 +138,5 @@ Runtime ships `src/essay_writer/**`, `first_run.py`, `placeholders/mcp.config.js
 
 ## Global invariants
 - G1 Production subprocess calls pass fixed argv lists with `shell=False` (no shell interpolation). Enforced: `pyproject.toml` `[tool.ruff.lint]` (`S` rules) and callers in `stage_launch.py`, `install/mac_keys_dialog.py`, `install/first_run_install.py`, `install/update.py`.
-- G2 Secret files (`setup.secrets.json`, `incident.jsonl`) are created directly with `0600` via `os.open` before any bytes are written. Enforced: `src/essay_writer/install/setup.py` `write_secret_text`, `src/essay_writer/incident.py` `_append_bytes`.
+- G2 Secret files (`setup.secrets.json`, `incident.jsonl`) are created directly with `0600` via `os.open` before any bytes are written. Enforced: `src/essay_writer/install/setup.py` `write_secret_text`, `src/essay_writer/diagnostics/incident.py` `_append_bytes`.
 - G3 Tracked repository files contain no private key blocks, common token prefixes, local notes, or non-placeholder home/volume paths. Enforced: `tools/check_repo_hygiene.py` `scan_repo`, `.github/workflows/ci.yml`.

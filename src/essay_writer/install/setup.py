@@ -28,7 +28,7 @@ from essay_writer.confirm import (
     refuse,
     save_draft,
 )
-from essay_writer.debug_log import record_requests_debug
+from essay_writer.diagnostics.debug_log import record_requests_debug
 from essay_writer.durable import replace_text
 from essay_writer.paths import recommended_paths
 from essay_writer.prompt_loader import render_tokens, text
@@ -620,8 +620,8 @@ def _build_setup_draft(
         body["skipped_searches"] = ctx.skipped
     if ctx.key and ctx.paid is None:
         body["needs_consensus_plan"] = True
-    from essay_writer.search import consensus_api_key as stored_consensus_key
-    from essay_writer.search import consensus_paid_flag, consensus_status_for
+    from essay_writer.research.search import consensus_api_key as stored_consensus_key
+    from essay_writer.research.search import consensus_paid_flag, consensus_status_for
 
     # The preview follows what essay_search will use, including an environment key.
     # The stored-or-passed check above decides what setup warns about and records.

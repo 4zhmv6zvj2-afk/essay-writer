@@ -14,7 +14,7 @@ from helpers import (
 
 from essay_writer.brief_checks import word_rules_for
 from essay_writer.paths import essay_dir
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.specialists.writer import (
     HIGHEST_BAND,
     body_is_justified,

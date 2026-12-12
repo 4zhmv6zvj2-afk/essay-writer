@@ -32,22 +32,22 @@ from essay_writer.essay_draft import ship_4b
 from essay_writer.harvard_ref_check import compliance_misses
 from essay_writer.late_chain import write_stage10
 from essay_writer.not_in_sources import gather_sources
-from essay_writer.papers_to_download import (
+from essay_writer.paths import essay_dir, module_code, work_dir
+from essay_writer.research.papers_to_download import (
     cited_source_ids,
     essay_cite_bounds,
     work_is_relevant,
 )
-from essay_writer.paths import essay_dir, module_code, work_dir
-from essay_writer.saved_sources import (
+from essay_writer.research.saved_sources import (
     load_citation_list,
     match_token,
     reference_entries_for_token,
     short_in_text,
     source_ids_for,
 )
+from essay_writer.research.sources import stable_source_id
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office, writer_handlers
-from essay_writer.sources import stable_source_id
 from essay_writer.specialists.writer import finish_first_draft
 from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_notes import render_tracking
@@ -272,7 +272,7 @@ def test_a_shared_short_form_stays_two_works(tmp_path):
     assert match_token(seq, inner) is None
     assert len(reference_entries_for_token(seq, inner)) == 2
     from essay_writer.reference_line import reference_parts
-    from essay_writer.saved_sources import full_reference
+    from essay_writer.research.saved_sources import full_reference
 
     lines = [full_reference(first), full_reference(second)]
     path = tmp_path / "shared.docx"
@@ -550,8 +550,8 @@ def test_a_matched_line_can_still_fail_the_harvard_close(tmp_path):
 def test_student_facing_copy_stays_plain(workspace):
     """AC-public-1: Changed student-facing files stay plain. Opaque deny-list ids."""
     files = [
-        REPO / "src" / "essay_writer" / "papers_to_download.py",
-        REPO / "src" / "essay_writer" / "sources.py",
+        REPO / "src" / "essay_writer" / "research" / "papers_to_download.py",
+        REPO / "src" / "essay_writer" / "research" / "sources.py",
     ]
     leaked: list[str] = []
     for path in files:

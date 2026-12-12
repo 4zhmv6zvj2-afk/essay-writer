@@ -5,7 +5,7 @@ from pathlib import Path
 from docx import Document
 from helpers import picked
 
-from essay_writer.health import essay_health
+from essay_writer.diagnostics.health import essay_health
 from essay_writer.install.setup import SETUP_PROMPT, essay_setup
 from essay_writer.intake import essay_intake, essay_unassigned_collect
 from essay_writer.paths import (

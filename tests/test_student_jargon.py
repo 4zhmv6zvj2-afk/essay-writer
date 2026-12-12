@@ -178,7 +178,13 @@ def test_ordinary_words_and_plain_sentences_are_not_refused_as_house_jargon(work
     assert not hasattr(confirm, "CONFIRM")
 
     pkg_prefix = "essay_writer."
-    for new_name in ("tools", "search", "stage_launch", "referencing_guide", "essay_draft"):
+    for new_name in (
+        "tools",
+        "research.search",
+        "stage_launch",
+        "referencing_guide",
+        "essay_draft",
+    ):
         assert importlib.import_module(pkg_prefix + new_name) is not None
     ref_mod = importlib.import_module(pkg_prefix + "reference_line")
     for sym in ("reference_line", "reference_parts", "ANNOTATION_PARTS", "ANNOTATION_FORMAT"):

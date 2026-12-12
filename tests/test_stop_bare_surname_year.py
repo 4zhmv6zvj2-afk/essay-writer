@@ -14,7 +14,7 @@ from helpers import (
 
 import essay_writer.textutil as textutil
 from essay_writer.citation_limits import withhold_body_cites
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.validate import inspect_pack
 
 

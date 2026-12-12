@@ -13,7 +13,7 @@ from essay_writer.files import essay_originals
 from essay_writer.intake import essay_intake
 from essay_writer.not_in_sources import read_gathered_text
 from essay_writer.paths import uploads_dir
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.server import intake_with_image
 from essay_writer.server import main as server_main
 from essay_writer.vision import PHOTO_PROMPT, SOURCE, prepare_photo

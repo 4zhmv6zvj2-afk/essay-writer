@@ -23,9 +23,9 @@ from helpers import (
 from essay_writer.confirm import consume_draft, latest_draft, load_draft, save_draft
 from essay_writer.diary import genre_from_brief_text
 from essay_writer.paths import work_dir
-from essay_writer.research import SUMMARY, essay_research_summary
-from essay_writer.search import TOOL as DIG_TOOL
-from essay_writer.search import essay_dig
+from essay_writer.research.research import SUMMARY, essay_research_summary
+from essay_writer.research.search import TOOL as DIG_TOOL
+from essay_writer.research.search import essay_dig
 from essay_writer.server import HANDLERS
 from essay_writer.shells import front_office
 from essay_writer.state import load_state
@@ -99,8 +99,8 @@ def _stub_lookups(monkeypatch):
         fetched.append(url)
         return 200, "application/pdf", PDF
 
-    monkeypatch.setattr("essay_writer.search._get_json", fake_json)
-    monkeypatch.setattr("essay_writer.downloads.fetch_url", fake_fetch)
+    monkeypatch.setattr("essay_writer.research.search._get_json", fake_json)
+    monkeypatch.setattr("essay_writer.research.downloads.fetch_url", fake_fetch)
     return phase, calls, fetched
 
 
@@ -254,7 +254,9 @@ def test_ac4_essay_and_diary_use_the_same_essay_dig_handler(workspace, monkeypat
 
     monkeypatch.setitem(HANDLERS, "essay_search", wrapped)
     assert front_office()["handlers"]["essay_search"] is wrapped
-    monkeypatch.setattr("essay_writer.search._get_json", lambda url, headers=None: {"results": []})
+    monkeypatch.setattr(
+        "essay_writer.research.search._get_json", lambda url, headers=None: {"results": []}
+    )
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_CONSENSUS", "0")
 
@@ -296,8 +298,8 @@ def test_research_second_unpaywall_keeps_draft_fields(workspace, monkeypatch):
             return None
         return {"url": SECOND_URL}
 
-    monkeypatch.setattr("essay_writer.resolvers.crossref_lookup", crossref_doi_only)
-    monkeypatch.setattr("essay_writer.resolvers.unpaywall_lookup", unpaywall)
+    monkeypatch.setattr("essay_writer.research.resolvers.crossref_lookup", crossref_doi_only)
+    monkeypatch.setattr("essay_writer.research.resolvers.unpaywall_lookup", unpaywall)
 
     draft = essay_research_summary(seq, TOPIC, "preview", [payload])
     assert draft["ok"] is True, draft

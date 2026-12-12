@@ -20,10 +20,10 @@ from essay_writer import __version__
 from essay_writer.essay_draft import ship_4b
 from essay_writer.files import essay_originals
 from essay_writer.instructions import seat_reading
-from essay_writer.min_sources import saved_research_works
 from essay_writer.paths import work_dir
+from essay_writer.research.min_sources import saved_research_works
+from essay_writer.research.saved_sources import all_gathered, receive_sources, saved_source_id
 from essay_writer.revise import essay_revise
-from essay_writer.saved_sources import all_gathered, receive_sources, saved_source_id
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_llm import stage_settings
@@ -322,7 +322,7 @@ def test_writer_sees_saved_sources_in_named_id_form(
     pdf_path.parent.mkdir(parents=True, exist_ok=True)
     pdf_path.write_bytes(_pdf([f"{entries[0]['title']}\n{page}\n" for page in printed]))
 
-    from essay_writer.saved_sources import writer_sources_lines
+    from essay_writer.research.saved_sources import writer_sources_lines
 
     lines = writer_sources_lines(seq)
     assert len(lines) == len(entries)

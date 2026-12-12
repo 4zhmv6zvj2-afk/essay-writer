@@ -22,7 +22,8 @@ from essay_writer.assignment_gate import confirmed_question
 from essay_writer.essay_draft import abstract_only_ids, ship_4b
 from essay_writer.gates import essay_gates
 from essay_writer.late_chain import write_stage10
-from essay_writer.min_sources import (
+from essay_writer.paths import essay_dir, module_code, work_dir
+from essay_writer.research.min_sources import (
     ASK_QUESTION,
     FOUND,
     FURTHER,
@@ -41,15 +42,14 @@ from essay_writer.min_sources import (
     rate_for_words,
     work_key,
 )
-from essay_writer.papers_to_download import essay_cite_bounds
-from essay_writer.paths import essay_dir, module_code, work_dir
-from essay_writer.saved_sources import (
+from essay_writer.research.papers_to_download import essay_cite_bounds
+from essay_writer.research.saved_sources import (
     first_write_block,
     list_written,
     short_in_text,
     stored_in_text,
 )
-from essay_writer.search import essay_dig, openalex_search
+from essay_writer.research.search import essay_dig, openalex_search
 from essay_writer.shells import mount_handler
 
 _DENY = {
@@ -120,7 +120,7 @@ def _install(monkeypatch, pages: dict):
         return handler(str(url))
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
-    monkeypatch.setattr("essay_writer.search._get_json", fake)
+    monkeypatch.setattr("essay_writer.research.search._get_json", fake)
     return seen
 
 
@@ -133,7 +133,7 @@ def _count_reads(monkeypatch) -> dict[str, Any]:
         counted["question"] = question
         return real(question, reply)
 
-    monkeypatch.setattr("essay_writer.min_sources.accept_smaller_questions", wrapped)
+    monkeypatch.setattr("essay_writer.research.min_sources.accept_smaller_questions", wrapped)
     return counted
 
 
@@ -659,14 +659,14 @@ def test_unpaywall_and_crossref_are_not_question_searches(workspace, monkeypatch
     """AC-floor-10. Unpaywall is a DOI fill. Crossref is not sent the question."""
     seq = open_sequence()
     _question_brief(seq, "The assignment is 1,000 words.\n")
-    monkeypatch.setattr("essay_writer.search.unpaywall_email", lambda: "study@example.org")
+    monkeypatch.setattr("essay_writer.research.search.unpaywall_email", lambda: "study@example.org")
     called = {"crossref": 0}
 
     def crossref(*args, **kwargs):
         called["crossref"] += 1
         raise AssertionError("crossref")
 
-    monkeypatch.setattr("essay_writer.resolvers.crossref_lookup", crossref)
+    monkeypatch.setattr("essay_writer.research.resolvers.crossref_lookup", crossref)
 
     def route(url):
         host = _host(url)
@@ -865,8 +865,8 @@ def test_an_empty_catalog_does_not_write_a_sourced_essay(workspace, monkeypatch)
     """AC-floor-14. An empty honest gather names the catalogs and writes no sourced essay."""
     seq = open_sequence()
     _question_brief(seq, "The assignment is 1,000 words.\n")
-    monkeypatch.setattr("essay_writer.search.consensus_api_key", lambda: None)
-    monkeypatch.setattr("essay_writer.search.unpaywall_email", lambda: None)
+    monkeypatch.setattr("essay_writer.research.search.consensus_api_key", lambda: None)
+    monkeypatch.setattr("essay_writer.research.search.unpaywall_email", lambda: None)
     monkeypatch.delenv("ESSAY_WRITER_CONSENSUS", raising=False)
     monkeypatch.delenv("CONSENSUS_API_KEY", raising=False)
     _install(
@@ -902,7 +902,7 @@ def test_a_refused_lookup_leaves_the_gather_unfinished(workspace, monkeypatch):
     monkeypatch.setenv("ESSAY_WRITER_CONSENSUS_PAID", "1")
 
     def openalex(url):
-        from essay_writer.search import LookupRefused
+        from essay_writer.research.search import LookupRefused
 
         raise LookupRefused(429, "rate limit")
 
@@ -934,7 +934,7 @@ def test_a_refused_lookup_leaves_the_gather_unfinished(workspace, monkeypatch):
             return consensus(str(url))
         return {"results": []}
 
-    monkeypatch.setattr("essay_writer.search._get_json", fake)
+    monkeypatch.setattr("essay_writer.research.search._get_json", fake)
     draft = essay_dig(seq, "How do ports shape coastal trade?", "preview")
     assert draft["ok"] is True, draft
     note = draft["gather_note"]
@@ -1110,7 +1110,7 @@ def test_uploaded_files_do_not_meet_the_official_floor(workspace, monkeypatch):
         name="harbour.md",
         text="Smith, J. (2020) 'Harbour capacity and trade'.\nThe harbour handles a large share.\n",
     )
-    monkeypatch.setattr("essay_writer.search.consensus_api_key", lambda: None)
+    monkeypatch.setattr("essay_writer.research.search.consensus_api_key", lambda: None)
     _install(
         monkeypatch,
         {
@@ -1132,7 +1132,7 @@ def test_the_page_budget_saves_the_cursor_or_says_pages_are_finished(workspace, 
     """The page-budget note names the found count, the floor, and the budget."""
     seq = open_sequence()
     _question_brief(seq, "The assignment is 4,000 words.\n")
-    monkeypatch.setattr("essay_writer.search._PAGE_CAP", 1)
+    monkeypatch.setattr("essay_writer.research.search._PAGE_CAP", 1)
 
     page = [_work("Budget paper", 2020, "Ada", "10.20/budget") for _ in range(5)]
 
@@ -1166,7 +1166,7 @@ def test_the_page_budget_saves_the_cursor_or_says_pages_are_finished(workspace, 
             return openalex(url)
         return {"results": []}
 
-    monkeypatch.setattr("essay_writer.search._get_json", remember)
+    monkeypatch.setattr("essay_writer.research.search._get_json", remember)
     essay_dig(seq, "How do ports shape coastal trade?", "preview")
     opened = [item for item in resumed if _host(item) == "api.openalex.org"]
     assert opened
@@ -1221,9 +1221,13 @@ def test_public_wording_and_both_shells_share_the_gather(workspace):
     assert shared()["handlers"]["essay_search"] is essay_dig
     parts = [
         Path(__file__).read_text(encoding="utf-8"),
-        (Path(__file__).resolve().parents[1] / "src" / "essay_writer" / "min_sources.py").read_text(
-            encoding="utf-8"
-        ),
+        (
+            Path(__file__).resolve().parents[1]
+            / "src"
+            / "essay_writer"
+            / "research"
+            / "min_sources.py"
+        ).read_text(encoding="utf-8"),
     ]
     grams: set[str] = set()
     for part in parts:
@@ -1233,3 +1237,18 @@ def test_public_wording_and_both_shells_share_the_gather(workspace):
     assert leaked == []
     assert workspace is not None
     assert module_code(ESSAY)
+
+
+def test_saved_upload_records_skips_symlinks(workspace: Path) -> None:
+    from essay_writer.research import min_sources
+
+    seq = open_sequence()
+    uploads = workspace / "uploads" / ESSAY
+    uploads.mkdir(parents=True, exist_ok=True)
+    real_upload = uploads / "paper.txt"
+    real_upload.write_text("Smith (2024) Valid Title\n" + ("word " * 5000), encoding="utf-8")
+    sym_upload = uploads / "link.txt"
+    sym_upload.symlink_to(real_upload)
+    records = min_sources.saved_upload_records(seq)
+    assert len(records) == 1
+    assert records[0]["locator"].endswith("paper.txt")

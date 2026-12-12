@@ -8,8 +8,8 @@ from pathlib import Path
 from docx import Document
 from helpers import picked
 
+from essay_writer.diagnostics.pack_backup import backups_dir, essay_pack_restore
 from essay_writer.intake import essay_intake
-from essay_writer.pack_backup import backups_dir, essay_pack_restore
 from essay_writer.paths import (
     essay_dir,
     kb1_module_dir,

@@ -311,7 +311,7 @@ _FROZEN_SAVED_FIELDS = frozenset(
 
 
 def _source_matches_entry(entry: Mapping[str, Any], source: Mapping[str, Any]) -> bool:
-    from essay_writer.sources import same_source
+    from essay_writer.research.sources import same_source
 
     src_short = str(source.get("short_id") or "").strip()
     ent_short = str(entry.get("short_id") or "").strip()
@@ -339,7 +339,7 @@ def resolve_saved_sources(
 ) -> list[dict[str, Any]]:
     """Saved source entries for ``essay_id``, filtered and enriched by ``pack_sources`` if given."""
     if essay_id:
-        from essay_writer.saved_sources import list_written, load_citation_list
+        from essay_writer.research.saved_sources import list_written, load_citation_list
 
         if list_written(essay_id):
             entries = [
@@ -388,7 +388,7 @@ def _unique_short_sources(sources: Sequence[Mapping[str, Any]]) -> dict[str, Map
 
 
 def _format_marker_item(source: Mapping[str, Any], short_id: str, page: str, form: str) -> str:
-    from essay_writer.sources import short_form
+    from essay_writer.research.sources import short_form
 
     stored = str(source.get("in_text") or "").strip() or short_form(source)
     inner = stored[1:-1].strip() if stored.startswith("(") and stored.endswith(")") else stored
@@ -468,7 +468,7 @@ def _minimum_and_maximum(
     minimum_sources: int | None = None,
     maximum_sources: int | None = None,
 ) -> tuple[int | None, int | None]:
-    from essay_writer.min_sources import (
+    from essay_writer.research.min_sources import (
         assignment_floor,
         cap_for_words,
         load_gather,
@@ -515,7 +515,7 @@ def _minimum_and_maximum(
         )
         has_written_list = False
         if not has_markers_in_record and not has_saved_short and essay_id:
-            from essay_writer.saved_sources import list_written
+            from essay_writer.research.saved_sources import list_written
 
             has_written_list = list_written(essay_id)
         if not has_markers_in_record and not has_saved_short and not has_written_list:

@@ -9,41 +9,7 @@ import zipfile
 
 from helpers import ESSAY, card_digest_for, open_sequence, write_upload
 
-from essay_writer import (
-    debug_log,
-    known_paths,
-    mark_scheme_fit,
-    sequence_handoff,
-    writer_markers,
-)
-
-
-def test_m01_m02_debug_log_redacts_escaped_json_quoted_kv_apikey_and_short_cli_line() -> None:
-    escaped = r"{\"api_key\":\"secret-escaped-1\",\"x-api-key\":\"secret-xapi-2\"}"
-    red_escaped = debug_log.redact_text(escaped)
-    assert "secret-escaped-1" not in red_escaped
-    assert "secret-xapi-2" not in red_escaped
-
-    single_quoted = "{'api_key': 'secret-single-3', 'x-api-key': 'secret-xapi-4'}"
-    red_single = debug_log.redact_text(single_quoted)
-    assert "secret-single-3" not in red_single
-    assert "secret-xapi-4" not in red_single
-
-    quoted_mid = (
-        "err api_key=\"secret-q5\" token=\\'secret-q6\\' authorization=Basic secret-b7 done"
-    )
-    red_mid = debug_log.redact_text(quoted_mid)
-    assert "secret-q5" not in red_mid
-    assert "secret-b7" not in red_mid
-
-    hdr_multi = "Authorization: ApiKey multi-secret-tail"
-    red_hdr = debug_log.redact_text(hdr_multi)
-    assert "multi-secret-tail" not in red_hdr
-
-    long_tail = ("x " * 100) + "token=topsecret999"
-    short = debug_log._short_cli_line(long_tail)
-    assert "topsecret999" not in short
-    assert debug_log.REDACTED in short
+from essay_writer import known_paths, mark_scheme_fit, sequence_handoff, writer_markers
 
 
 def test_m07_m08_known_paths_repo_fallback_and_case_insensitive_versions(

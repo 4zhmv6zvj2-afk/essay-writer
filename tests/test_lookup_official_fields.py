@@ -26,7 +26,7 @@ import essay_writer.shells as shells
 from essay_writer.cite_open import apply_opened_citation
 from essay_writer.not_in_sources import gather_source, read_gathered_text
 from essay_writer.paths import module_code, work_dir
-from essay_writer.search import essay_dig, openalex_search
+from essay_writer.research.search import essay_dig, openalex_search
 
 REPO = Path(__file__).resolve().parents[1]
 FIXTURE = REPO / "tests" / "fixtures" / "lookup-official-fields-v1.json"
@@ -160,8 +160,8 @@ def _install(monkeypatch, *, pdf_url: str | None = None) -> dict[str, list[str]]
             return 200, "application/pdf", REAL_PDF
         return 402, "text/html", b"<html><body>paywall</body></html>"
 
-    monkeypatch.setattr("essay_writer.search._get_json", fake)
-    monkeypatch.setattr("essay_writer.downloads.fetch_url", fetch)
+    monkeypatch.setattr("essay_writer.research.search._get_json", fake)
+    monkeypatch.setattr("essay_writer.research.downloads.fetch_url", fetch)
     return calls
 
 
@@ -266,7 +266,7 @@ def test_openalex_sends_per_page_and_does_not_send_mailto(monkeypatch):
     assert "api_key=oa-key-not-echoed" in keyed
     assert "mailto" not in keyed
     assert "per_page=" in keyed
-    from essay_writer import resolvers
+    from essay_writer.research import resolvers
 
     seen: dict[str, str] = {}
 

@@ -25,7 +25,7 @@ from conversations.drive import (
 )
 from conversations.fixtures import DRAFT, FINAL_SENTENCE, SHORT
 from conversations.shell import FakeShell
-from essay_writer.min_sources import ASK_QUESTION
+from essay_writer.research.min_sources import ASK_QUESTION
 from essay_writer.specialists.writer import UNREADABLE_DRAFT
 
 

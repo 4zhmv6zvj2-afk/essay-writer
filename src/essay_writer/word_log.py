@@ -107,7 +107,7 @@ def log_word_manifest(
     """Log the resolved cover, source, and reference counts for word_manifest."""
     if not product_log:
         return
-    from essay_writer.debug_log import log_word_step, pack_log_title
+    from essay_writer.diagnostics.debug_log import log_word_step, pack_log_title
 
     cover = report.get("cover") if isinstance(report.get("cover"), list) else []
     log_word_step(
@@ -132,7 +132,7 @@ def log_word_docx_written(
     """Log completion and output path after write_docx saves a sequence Word file."""
     if not product_log:
         return
-    from essay_writer.debug_log import log_word_step, pack_log_title
+    from essay_writer.diagnostics.debug_log import log_word_step, pack_log_title
 
     log_word_step(
         "write_docx",

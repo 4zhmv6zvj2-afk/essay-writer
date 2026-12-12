@@ -411,7 +411,7 @@ def _build_pack_from_paragraphs(
 
 
 def _saved_sources_for_citation_fields(essay_id: str) -> list[dict[str, Any]]:
-    from essay_writer.saved_sources import all_gathered, list_written, load_citation_list
+    from essay_writer.research.saved_sources import all_gathered, list_written, load_citation_list
 
     listed = load_citation_list(essay_id).get("entries") or []
     if list_written(essay_id) or listed:
@@ -820,7 +820,7 @@ def _draft_reference_lines(essay_id: str, text: str) -> list[str]:
     Nothing is invented.
     """
     from essay_writer.reference_line import reference_line
-    from essay_writer.saved_sources import entry_for_short_id, list_written
+    from essay_writer.research.saved_sources import entry_for_short_id, list_written
     from essay_writer.writer_markers import marker_ids
 
     lines: list[str] = []
@@ -862,7 +862,7 @@ def _host_accepted_length(essay_id: str) -> bool:
     not set the field and does not store it.
     """
     from essay_writer.confirm import latest_draft
-    from essay_writer.pack_backup import _durable_pack
+    from essay_writer.diagnostics.pack_backup import _durable_pack
     from essay_writer.validate import TOOL as VALIDATE_TOOL
 
     record = latest_draft(essay_id, VALIDATE_TOOL, include_consumed=True)
@@ -910,7 +910,7 @@ def _missing_stage10_pack(
     """
     body["ok"] = False
     body["reason"] = "The saved draft Word file is not there yet."
-    from essay_writer.debug_log import log_word_step
+    from essay_writer.diagnostics.debug_log import log_word_step
 
     log_word_step(
         "write_stage10",
@@ -934,7 +934,7 @@ def _log_stage10_word(
     **extra: Any,
 ) -> None:
     """One record for every stage 10 Word stop and success."""
-    from essay_writer.debug_log import log_word_step, pack_log_title
+    from essay_writer.diagnostics.debug_log import log_word_step, pack_log_title
 
     log_word_step(
         "write_stage10",
@@ -1433,7 +1433,7 @@ def _remember_stage10_result(
 ) -> dict[str, Any]:
     """Record the delivered pack, then point the ML event log at the new file."""
     _remember_stage10(source, pack, body)
-    from essay_writer.ml_events import note_stage10_sha
+    from essay_writer.diagnostics.ml_events import note_stage10_sha
 
     note_stage10_sha(essay_id)
     return body
@@ -1456,7 +1456,7 @@ def write_stage10(essay_id: str, *, documents: Path | None = None) -> dict[str, 
     root = essay_user_place.documents_root(documents)
     source = work_dir(essay_id) / "output" / f"{essay_id}.docx"
     body = _stage10_body(project=project, source=source, place=place, notes=notes)
-    from essay_writer.min_sources import draft_block
+    from essay_writer.research.min_sources import draft_block
 
     waiting = draft_block(essay_id)
     if waiting:

@@ -3,14 +3,8 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-from essay_writer import (
-    citation_limits,
-    draft_from_review,
-    papers_to_download,
-    saved_sources,
-    textutil,
-    word,
-)
+from essay_writer import citation_limits, draft_from_review, textutil, word
+from essay_writer.research import papers_to_download, saved_sources
 
 ROOT = Path(__file__).resolve().parents[1]
 

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from essay_writer.health import essay_health
+from essay_writer.diagnostics.health import essay_health
 from essay_writer.server import HANDLERS
 
 REPO = Path(__file__).resolve().parents[1]

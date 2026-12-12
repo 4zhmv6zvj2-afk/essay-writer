@@ -314,7 +314,7 @@ def _fresh_root(root: Path) -> None:
     os.environ["ESSAY_WRITER_RESOLVERS"] = "off"
     for name in API_KEYS:
         os.environ.pop(name, None)
-    from essay_writer.build_status import reset_status
+    from essay_writer.diagnostics.build_status import reset_status
 
     reset_status()
 

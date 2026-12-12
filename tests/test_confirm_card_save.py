@@ -10,7 +10,7 @@ from pathlib import Path
 from docx import Document
 from helpers import OTHER, open_sequence, picked, plant_gathered_source, plant_stage6_pass_record
 
-from essay_writer.build_status import (
+from essay_writer.diagnostics.build_status import (
     HEARTBEAT_SECONDS,
     MID_BUILD_DOOR,
     MID_BUILD_STATUS,
@@ -319,7 +319,7 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
         assert "status" not in stage_launch(stage)
 
     clock = {"t": 0.0}
-    monkeypatch.setattr("essay_writer.build_status._now", lambda: clock["t"])
+    monkeypatch.setattr("essay_writer.diagnostics.build_status._now", lambda: clock["t"])
     seq = open_sequence()
     chat = front_office_call(
         "essay_stage",
@@ -377,7 +377,7 @@ def test_ac3_mid_build_status_is_wired_for_both_shells(workspace, monkeypatch):
     assert due_lines("other-seq") == ["I am still working on the edit."]
 
     reset_status()
-    from essay_writer.build_status import signal_phase
+    from essay_writer.diagnostics.build_status import signal_phase
 
     cursor_tip = signal_phase(seq, "list_notes")
     assert "source list and notes" in " ".join(cursor_tip)

@@ -16,7 +16,6 @@ from essay_writer.cite_open import (
     citation_year,
     readable_pdf,
 )
-from essay_writer.downloads import run_downloads
 from essay_writer.essay_draft import (
     open_critical_markdown,
     reconcile_before_4b,
@@ -25,6 +24,7 @@ from essay_writer.essay_draft import (
 )
 from essay_writer.install.first_run import copy_deliverable_to_mac
 from essay_writer.install.quarantine import clear_mac_quarantine
+from essay_writer.research.downloads import run_downloads
 from essay_writer.server import INSTRUCTIONS
 from essay_writer.stage_llm import HOUSE_MODEL, stage_settings
 from essay_writer.stage_run import essay_stage
@@ -354,7 +354,9 @@ def test_pdf_read_chop_keeps_bytes_on_machine(workspace):
     uploads = list((workspace / "uploads" / ESSAY).glob("*.pdf"))
     assert uploads
     assert uploads[0].read_bytes().startswith(b"%PDF-")
-    fetch_source = (REPO / "src" / "essay_writer" / "downloads.py").read_text(encoding="utf-8")
+    fetch_source = (REPO / "src" / "essay_writer" / "research" / "downloads.py").read_text(
+        encoding="utf-8"
+    )
     assert "response.read()" in fetch_source
     assert "read(_MAX_BYTES)" not in fetch_source
 

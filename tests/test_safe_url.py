@@ -10,16 +10,18 @@ behaviour instead of raising into an MCP tool.
 
 from __future__ import annotations
 
+import http.client
 import io
 import socket
 import ssl
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from essay_writer import downloads, resolvers, safe_url, search
+from essay_writer.research import downloads, resolvers, safe_url, search
 
 PUBLIC_V4 = "93.184.216.34"
 PUBLIC_V6 = "2606:4700:4700::1111"
@@ -627,3 +629,132 @@ def test_a_url_with_a_query_email_is_not_userinfo(monkeypatch):
     with safe_url.open_url(clean, max_bytes=1024):
         pass
     assert seen["request"].full_url == clean
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://[64:ff9b::169.254.169.254]/latest/meta-data/",
+        "http://[64:ff9b::127.0.0.1]/",
+        "http://[64:ff9b::10.0.0.1]/",
+        "http://[64:ff9b::192.168.1.1]/",
+    ],
+)
+def test_nat64_non_public_ipv4_targets_are_blocked(url: str) -> None:
+    with pytest.raises(safe_url.BlockedURL):
+        safe_url.validate_url(url)
+
+
+def test_nat64_public_ipv4_target_is_allowed() -> None:
+    cleaned = safe_url.validate_url("http://[64:ff9b::93.184.216.34]/paper.pdf")
+    assert cleaned == "http://[64:ff9b::93.184.216.34]/paper.pdf"
+
+
+def test_redirect_handler_closes_without_reading_body(monkeypatch) -> None:
+    monkeypatch.setattr(
+        safe_url, "_resolve_addresses", lambda host, port, clock=None: ["93.184.216.34"]
+    )
+
+    class ExplodingReadFP:
+        closed = False
+
+        def read(self, *_args, **_kwargs) -> bytes:
+            raise AssertionError("redirect body must never be read")
+
+        def close(self) -> None:
+            self.closed = True
+
+    class DummyParent:
+        def __init__(self) -> None:
+            self.opened: list[str] = []
+
+        def open(self, req: urllib.request.Request, timeout: float | None = None) -> str:
+            self.opened.append(req.full_url)
+            return "final-response"
+
+    handler = safe_url._GuardedRedirectHandler()
+    parent = DummyParent()
+    handler.add_parent(parent)  # type: ignore[arg-type]
+
+    for fn in (handler.http_error_302, handler.http_error_301):
+        fp = ExplodingReadFP()
+        req = urllib.request.Request("https://api.example.org/start")
+        result = fn(req, fp, 302, "Found", {"location": "https://api.example.org/next"})
+        assert result == "final-response"
+        assert fp.closed is True
+
+
+def test_safe_url_read_deadline_and_http_exception_handling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        safe_url,
+        "_checked_url",
+        lambda url, _clock: (str(url), ["93.184.216.34"]),
+    )
+
+    class _AdvancingClock(safe_url.Clock):
+        def __init__(self) -> None:
+            self.t = 0.0
+
+        def now(self) -> float:
+            self.t += 1.0
+            return self.t
+
+        def sleep(self, seconds: float) -> None:
+            pass
+
+    class _DripStream:
+        status = 200
+        headers: dict[str, str] = {}
+
+        def read(self, _size: int) -> bytes:
+            return b"a"
+
+        def close(self) -> None:
+            pass
+
+    with pytest.raises(safe_url.GaveUp):
+        safe_url.open_url(
+            "https://example.org/slow",
+            timeout=1.0,
+            read_timeout=1.0,
+            max_bytes=1024 * 1024,
+            clock=_AdvancingClock(),
+            transport=lambda _req, _t: _DripStream(),
+        )
+
+    attempts = {"n": 0}
+
+    def _flaky_transport(_req: Any, _t: float) -> Any:
+        attempts["n"] += 1
+        if attempts["n"] < 2:
+            raise http.client.IncompleteRead(b"partial")
+
+        class _ChunkedOk:
+            status = 200
+            headers = {"Content-Type": "application/json"}
+
+            def __init__(self) -> None:
+                self._sent = False
+
+            def read(self, _n: int = -1) -> bytes:
+                if self._sent:
+                    return b""
+                self._sent = True
+                return b'{"ok": true}'
+
+            def close(self) -> None:
+                pass
+
+        return _ChunkedOk()
+
+    res = safe_url.open_url(
+        "https://example.org/ok",
+        max_bytes=4096,
+        clock=_AdvancingClock(),
+        transport=_flaky_transport,
+    )
+    assert res.status == 200
+    assert attempts["n"] == 2
+    assert res.read() == b'{"ok": true}'

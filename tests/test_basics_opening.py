@@ -10,7 +10,7 @@ import pytest
 from helpers import ESSAY, open_sequence
 
 from essay_writer import assignment_gate
-from essay_writer.build_status import basis_for
+from essay_writer.diagnostics.build_status import basis_for
 from essay_writer.paths import essay_dir
 from essay_writer.review import build_findings
 from essay_writer.server import HANDLERS
@@ -365,7 +365,7 @@ def test_opener_findings_and_status_stay_outside(case_id: str, workspace, monkey
     opener = _function(PACKAGE / "stage_run.py", "_opening_look")
     findings = _function(PACKAGE / "review.py", "build_findings")
     clears = _function(PACKAGE / "review.py", "findings_note_clears")
-    status = _function(PACKAGE / "build_status.py", "basis_for")
+    status = _function(PACKAGE / "diagnostics" / "build_status.py", "basis_for")
     opener_calls = _call_names(opener)
     assert "cached_approved_look" in opener_calls
     assert "attach_basics_pass" in opener_calls

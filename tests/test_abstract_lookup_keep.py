@@ -27,8 +27,8 @@ from helpers import (
 import essay_writer.shells as shells
 from essay_writer.not_in_sources import gather_source
 from essay_writer.paths import essay_dir, module_code, work_dir
-from essay_writer.research import essay_research_summary
-from essay_writer.search import (
+from essay_writer.research.research import essay_research_summary
+from essay_writer.research.search import (
     _provided_details,
     _save_lookup_abstracts,
     essay_dig,
@@ -136,8 +136,8 @@ def _install_lookup(monkeypatch) -> None:
     def paywall(url):
         return 402, "text/html", b"<html><body>paywall</body></html>"
 
-    monkeypatch.setattr("essay_writer.search._get_json", fake)
-    monkeypatch.setattr("essay_writer.downloads.fetch_url", paywall)
+    monkeypatch.setattr("essay_writer.research.search._get_json", fake)
+    monkeypatch.setattr("essay_writer.research.downloads.fetch_url", paywall)
 
 
 def _confirm(seq: str, door, monkeypatch) -> dict:
@@ -380,7 +380,7 @@ def test_a_later_first_draft_uses_the_kept_name_and_year(workspace, monkeypatch)
     assert note_look(seq, "5") in (None, "")
     assert f"({KEPT_AUTHOR}, {KEPT_YEAR})" not in str(refused_opener)
 
-    from essay_writer.saved_sources import load_citation_list
+    from essay_writer.research.saved_sources import load_citation_list
     from essay_writer.specialists.writer import exact_draft_word_count
     from essay_writer.state import load_state
 
@@ -477,8 +477,8 @@ def test_public_wording_on_the_added_save_text():
 
     The scan uses opaque ids. A match reports the id, not the hashed phrase.
     """
-    from essay_writer.saved_sources import abstract_lookup_fields, same_lookup_value
-    from essay_writer.search import (
+    from essay_writer.research.saved_sources import abstract_lookup_fields, same_lookup_value
+    from essay_writer.research.search import (
         _abstract_text,
         _printed_name_year,
         _save_lookup_abstracts,

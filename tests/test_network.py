@@ -16,10 +16,10 @@ import urllib.request
 import pytest
 from helpers import open_sequence
 
-from essay_writer import safe_url, search
-from essay_writer.incident import incident_path
+from essay_writer.diagnostics.incident import incident_path
 from essay_writer.install import update
 from essay_writer.paths import essay_dir, work_dir
+from essay_writer.research import safe_url, search
 
 PUBLIC = "93.184.216.34"
 

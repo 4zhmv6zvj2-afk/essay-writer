@@ -145,7 +145,7 @@ jobs:
           import pathlib
 
           import essay_writer
-          from essay_writer.build_status import tip_sheet
+          from essay_writer.diagnostics.build_status import tip_sheet
           from essay_writer.referencing_guide import read_handbook
 
           package = pathlib.Path(essay_writer.__file__).parent

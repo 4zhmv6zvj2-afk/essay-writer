@@ -24,7 +24,7 @@ from essay_writer.gates import evaluate_gates
 from essay_writer.model_contract import StripReport
 from essay_writer.not_in_sources import file_sha256
 from essay_writer.paths import essay_dir, work_dir
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.specialists.writer import finish_first_draft
 from essay_writer.state import load_state, save_state
 from essay_writer.validate import essay_pack_validate, inspect_pack
@@ -1006,13 +1006,8 @@ def test_first_draft_word_count_is_exact_for_markers_without_editing(workspace: 
 def test_leftover_helpers_and_duplicate_citation_patterns_removed() -> None:
     import inspect
 
-    from essay_writer import (
-        assignment_gate,
-        citation_limits,
-        draft_record,
-        papers_to_download,
-        textutil,
-    )
+    from essay_writer import assignment_gate, citation_limits, draft_record, textutil
+    from essay_writer.research import papers_to_download
 
     for name in ("_CITATIONS_COUNT", "_CITATIONS_EXCLUDE", "_exclude_citations_from_text"):
         assert not hasattr(assignment_gate, name), name

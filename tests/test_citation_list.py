@@ -19,8 +19,7 @@ from essay_writer.essay_draft import ship_4b
 from essay_writer.late_chain import write_stage10
 from essay_writer.paths import module_code, work_dir
 from essay_writer.reference_line import reference_line
-from essay_writer.review import PERSON_BLOCK, essay_review, writer_clears_left
-from essay_writer.saved_sources import (
+from essay_writer.research.saved_sources import (
     _stored_for_part,
     attach_note,
     load_citation_list,
@@ -28,7 +27,8 @@ from essay_writer.saved_sources import (
     short_in_text,
     student_list_text,
 )
-from essay_writer.search import _open_candidates, _save_lookup_pdfs
+from essay_writer.research.search import _open_candidates, _save_lookup_pdfs
+from essay_writer.review import PERSON_BLOCK, essay_review, writer_clears_left
 from essay_writer.specialists.writer import UNREADABLE_DRAFT, first_draft_unreadable
 from essay_writer.stage_launch import stage_launch
 from essay_writer.stage_notes import note_look
@@ -830,7 +830,7 @@ def test_each_entry_stores_the_short_form_and_the_full_line(workspace, monkeypat
     def _rebuilt(_source: dict) -> str:
         return "A different reference line."
 
-    monkeypatch.setattr("essay_writer.saved_sources.full_reference", _rebuilt)
+    monkeypatch.setattr("essay_writer.research.saved_sources.full_reference", _rebuilt)
     monkeypatch.setattr("essay_writer.reference_line.reference_line", _rebuilt)
     lines = usable_word_reference_lines(
         rows,

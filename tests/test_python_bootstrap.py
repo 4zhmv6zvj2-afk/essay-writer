@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from essay_writer.health import essay_health
+from essay_writer.diagnostics.health import essay_health
 from essay_writer.install import python_bootstrap as boot
 from essay_writer.install.first_run import attach_build_mcp
 

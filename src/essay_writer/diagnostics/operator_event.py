@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Required, TypedDict
 
-from essay_writer.debug_log import (
+from essay_writer.diagnostics.debug_log import (
     LOG_FILENAME,
     ML_EVENTS_FILENAME,
     debug_enabled,

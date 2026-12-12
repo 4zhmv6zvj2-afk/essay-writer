@@ -5,7 +5,7 @@ import json
 
 from helpers import open_sequence
 
-from essay_writer.debug_log import (
+from essay_writer.diagnostics.debug_log import (
     LOG_FILENAME,
     ML_EVENTS_FILENAME,
     debug_log_wipe_speech,

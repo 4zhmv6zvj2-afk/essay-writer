@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from helpers import open_sequence
 
-from essay_writer.build_status import (
+from essay_writer.diagnostics.build_status import (
     join_mid_readers,
     reply_status,
     reset_status,

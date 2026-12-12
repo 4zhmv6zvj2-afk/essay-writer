@@ -19,12 +19,12 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.databases import database_view, names_from_brief, remember_databases
 from essay_writer.files import essay_originals
 from essay_writer.late_chain import next_run
 from essay_writer.not_in_sources import gather_source
 from essay_writer.paths import work_dir
-from essay_writer.research import essay_research_summary
+from essay_writer.research.databases import database_view, names_from_brief, remember_databases
+from essay_writer.research.research import essay_research_summary
 from essay_writer.review import essay_review
 from essay_writer.specialists.grok_bot import CHECKLIST_WALK
 from essay_writer.stage7 import claim_delta, note_edits, note_questions

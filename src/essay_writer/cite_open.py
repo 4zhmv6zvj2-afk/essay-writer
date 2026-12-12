@@ -799,7 +799,7 @@ def _record_blank_pages(
         try:
             record_read_gaps(path.parent, fresh)
         except (OSError, RepoSaveRefused):
-            from essay_writer.incident import note
+            from essay_writer.diagnostics.incident import note
 
             note(
                 "pdf-gap-unwritten",
@@ -837,7 +837,7 @@ def open_for_citation(path: Path, essay_id: str | None = None) -> OpenedPaper:
             try:
                 record_read_gaps(target.parent, [gap])
             except (OSError, RepoSaveRefused):
-                from essay_writer.incident import note
+                from essay_writer.diagnostics.incident import note
 
                 note(
                     "pdf-gap-unwritten",

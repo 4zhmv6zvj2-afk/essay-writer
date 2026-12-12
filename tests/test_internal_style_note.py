@@ -23,11 +23,11 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.health import essay_health
+from essay_writer.diagnostics.health import essay_health
 from essay_writer.instructions import seat_reading
 from essay_writer.paths import work_dir
 from essay_writer.prompt_loader import text
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.server import HANDLERS, INSTRUCTIONS, house_instructions
 from essay_writer.shells import front_office
 from essay_writer.student_turns import FIRST_TURN_CARD

@@ -202,7 +202,7 @@ def test_ac3_verdict_only_pass_does_not_clear(workspace):
     write_upload(workspace)
     _brief()
     seq = open_sequence()
-    from essay_writer.research import essay_research_summary
+    from essay_writer.research.research import essay_research_summary
 
     essay_research_summary(seq, "chokepoints", "preview", [marker_source()])
     essay_research_summary(

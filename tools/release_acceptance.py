@@ -368,8 +368,14 @@ def check_crash(workspace: Path) -> None:
 
 
 def check_bundle_and_wipe(workspace: Path) -> None:
-    from essay_writer.debug_log import essay_debug_wipe, support_bundle
-    from essay_writer.incident import FILENAME, ROTATED_NAME, incident_path, note, rotated_path
+    from essay_writer.diagnostics.debug_log import essay_debug_wipe, support_bundle
+    from essay_writer.diagnostics.incident import (
+        FILENAME,
+        ROTATED_NAME,
+        incident_path,
+        note,
+        rotated_path,
+    )
 
     note(
         "read-bad-json",
@@ -379,7 +385,7 @@ def check_bundle_and_wipe(workspace: Path) -> None:
         step="json",
     )
     # Force a rotated file the way the product does after a line cap.
-    from essay_writer import incident as incident_mod
+    from essay_writer.diagnostics import incident as incident_mod
 
     previous_max_lines = incident_mod.MAX_LINES
     incident_mod.MAX_LINES = 1
@@ -478,7 +484,7 @@ def check_upgrade(fixtures: Path) -> None:
 
 def probe_main(version: str, fixtures: Path, workspace: Path) -> int:
     # Probe imports are deferred so the outer stdlib path never needs them.
-    from essay_writer.build_status import reset_status
+    from essay_writer.diagnostics.build_status import reset_status
     from essay_writer.paths import workspace_root_lock
     from essay_writer.stage_notes import note_look
     from essay_writer.stage_state import load_pointer

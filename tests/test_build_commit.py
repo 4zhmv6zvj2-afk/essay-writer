@@ -10,7 +10,7 @@ import tomllib
 from pathlib import Path
 
 from essay_writer import BUILD_ENV, BUILD_MARKER, __version__, build_commit
-from essay_writer.health import essay_health
+from essay_writer.diagnostics.health import essay_health
 
 REPO = Path(__file__).resolve().parents[1]
 SHA = "03c3928dfb2b63493e40a472b8a95faf244c4aa5"

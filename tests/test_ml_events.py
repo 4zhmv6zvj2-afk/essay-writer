@@ -12,7 +12,7 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-from essay_writer.debug_log import (
+from essay_writer.diagnostics.debug_log import (
     LOG_FILENAME,
     ML_EVENTS_FILENAME,
     debug_enabled,
@@ -20,8 +20,8 @@ from essay_writer.debug_log import (
     essay_debug_wipe,
     ml_events_path,
 )
+from essay_writer.diagnostics.ml_events import events_enabled, note_events
 from essay_writer.install.setup import essay_setup
-from essay_writer.ml_events import events_enabled, note_events
 from essay_writer.server import HANDLERS, INSTRUCTIONS
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.tools import DOORS
@@ -289,7 +289,7 @@ def test_cursor_and_build_share_one_stream(workspace, monkeypatch):
     assert CHAT not in text
     rows = _events(workspace, sequence)
     assert any(row.get("shell") == "Build" and row.get("shell_event") == "start" for row in rows)
-    from essay_writer.build_status import finish_mid_process
+    from essay_writer.diagnostics.build_status import finish_mid_process
 
     finish_mid_process(sequence)
 

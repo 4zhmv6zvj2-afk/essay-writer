@@ -26,15 +26,6 @@ from essay_writer.docx_primitives import (
     save_docx,
     style_document,
 )
-from essay_writer.download_state import (
-    download_links,
-    download_state_path,
-    load_download_state,
-    pdf_matches_row,
-    record_is_opened,
-    save_download_state,
-    write_download_list,
-)
 from essay_writer.durable import replace_bytes, replace_text
 from essay_writer.known_paths import (
     allow_research_path,
@@ -44,7 +35,16 @@ from essay_writer.known_paths import (
 )
 from essay_writer.paths import relative, uploads_dir, work_dir
 from essay_writer.reference_line import reference_line, reference_parts
-from essay_writer.sources import TOKEN_MIN, slug
+from essay_writer.research.download_state import (
+    download_links,
+    download_state_path,
+    load_download_state,
+    pdf_matches_row,
+    record_is_opened,
+    save_download_state,
+    write_download_list,
+)
+from essay_writer.research.sources import TOKEN_MIN, slug
 from essay_writer.stage_llm import HOUSE_MODEL
 from essay_writer.state import load_state
 from essay_writer.student_voice import (
@@ -343,7 +343,7 @@ def _entries(
 
 def bibliography_sources(essay_id: str) -> list[dict[str, Any]]:
     """Gathered sources already stored for this sequence. Nothing is invented."""
-    from essay_writer.saved_sources import abstract_lookup_fields
+    from essay_writer.research.saved_sources import abstract_lookup_fields
 
     found: list[dict[str, Any]] = []
     research = load_state(essay_id).get("research") or {}
@@ -503,7 +503,7 @@ def ship_4a(essay_id: str, sources: list[dict[str, Any]], notes: dict[str, str])
         empty_note="No gathered source is on this bibliography.",
     )
     leftovers = bibliography_leftovers(bibliography, pdfs, opened)
-    from essay_writer.papers_to_download import download_hold, rows_for_download
+    from essay_writer.research.papers_to_download import download_hold, rows_for_download
 
     held = download_hold(essay_id, sources)
     failures = rows_for_download(essay_id, failures, sources)
@@ -594,14 +594,14 @@ def ship_4b(
     confirm uses this same call. The saved sources is written at the end.
     """
     from essay_writer.known_paths import research_file
-    from essay_writer.min_sources import (
+    from essay_writer.research.min_sources import (
         NO_PAPERS,
         draft_block,
         exhaustion_sentence,
         record_empty_gather,
         saved_research_works,
     )
-    from essay_writer.saved_sources import (
+    from essay_writer.research.saved_sources import (
         entry_among,
         matching_entry,
         note_file,
@@ -787,7 +787,7 @@ def _list_rows(essay_id: str, sources: list[dict[str, Any]]) -> list[dict[str, A
     hidden = abstract_only_ids(sources, rows, pdfs, opened)
     visible = [source for source in sources if str(source.get("id")) not in hidden]
     rows.extend(bibliography_leftovers(visible, pdfs, opened))
-    from essay_writer.papers_to_download import rows_for_download
+    from essay_writer.research.papers_to_download import rows_for_download
 
     return rows_for_download(essay_id, rows, sources)
 
@@ -850,7 +850,7 @@ def _refresh_4a(
         if isinstance(paper, dict):
             _append_citation(essay_id, annotation, paper)
     leftovers = bibliography_leftovers(bibliography, pdfs, opened)
-    from essay_writer.papers_to_download import rows_for_download
+    from essay_writer.research.papers_to_download import rows_for_download
 
     failures = rows_for_download(essay_id, failures, sources)
     leftovers = rows_for_download(essay_id, leftovers, sources)

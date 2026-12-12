@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from helpers import open_sequence
 
-from essay_writer.health import essay_health
+from essay_writer.diagnostics.health import essay_health
 from essay_writer.late_chain import STAGE6_READ_LIST, quiet_stage5
 from essay_writer.prompt_loader import bullets, render_tokens, text
 from essay_writer.server import INSTRUCTIONS

@@ -15,7 +15,7 @@ from helpers import (
 
 from essay_writer.diary import CoverFieldRow, conclusion_chat_line, print_cover_row
 from essay_writer.gates import essay_gates
-from essay_writer.research import essay_research_full, essay_research_summary
+from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.validate import essay_pack_validate
 
 

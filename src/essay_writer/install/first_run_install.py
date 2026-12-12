@@ -994,7 +994,7 @@ def install_uploaded_copy(
 
 def install_self_check() -> dict[str, Any]:
     """Read-only essay_health after install or attach. Grok Bot and Grok Build share this."""
-    from essay_writer.health import essay_health, health_read
+    from essay_writer.diagnostics.health import essay_health, health_read
 
     read = health_read(essay_health())
     return {key: value for key, value in read.items() if key != "version"}
@@ -1002,7 +1002,7 @@ def install_self_check() -> dict[str, Any]:
 
 def _health_summary(health: dict[str, Any]) -> dict[str, Any]:
     """The install report's view of a health payload from a fresh interpreter."""
-    from essay_writer.health import health_read
+    from essay_writer.diagnostics.health import health_read
 
     return health_read(health)
 

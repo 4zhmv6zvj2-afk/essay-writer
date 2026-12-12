@@ -7,7 +7,7 @@ that research. Status stays plain English and does not skip Confirm.
 import pytest
 from helpers import ESSAY, open_sequence, picked
 
-from essay_writer.build_status import (
+from essay_writer.diagnostics.build_status import (
     _BANNED,
     HEARTBEAT_SECONDS,
     due_lines,
@@ -18,7 +18,7 @@ from essay_writer.build_status import (
     start_sentence,
 )
 from essay_writer.install.setup import SHELL_GROK_BUILD
-from essay_writer.search import essay_dig
+from essay_writer.research.search import essay_dig
 from essay_writer.server import HANDLERS, REVIEW_HANDLERS
 from essay_writer.shells import front_office, front_office_call
 from essay_writer.stage_launch import (
@@ -249,7 +249,7 @@ def test_ac3_same_run_posts_start_milestone_and_heartbeat(workspace, monkeypatch
 
     monkeypatch.setattr("essay_writer.stage_launch.spawn_grok", _started)
     clock = {"t": 0.0}
-    monkeypatch.setattr("essay_writer.build_status._now", lambda: clock["t"])
+    monkeypatch.setattr("essay_writer.diagnostics.build_status._now", lambda: clock["t"])
     seq = open_sequence()
     brief = workspace / "Essay-writer" / ESSAY / "brief.md"
     brief.parent.mkdir(parents=True, exist_ok=True)

@@ -426,7 +426,7 @@ def _prompt() -> str:
 
 
 def _prompt_digest() -> str:
-    root = Path(__file__).resolve().parent / "prompts"
+    root = Path(__file__).resolve().parents[1] / "prompts"
     if not root.is_dir():
         return ""
     hasher = hashlib.sha256()

@@ -31,7 +31,6 @@ from essay_writer.assignment_gate import (
     mark_scheme_text,
     numeric_band,
 )
-from essay_writer.build_status import begin_mid_build, complete_job
 from essay_writer.confirm import (
     PERSON_BLOCK,
     PREVIEW,
@@ -45,6 +44,7 @@ from essay_writer.confirm import (
     save_draft,
     writer_clears_left,
 )
+from essay_writer.diagnostics.build_status import begin_mid_build, complete_job
 from essay_writer.diary import cover_residue_line, title_page_cover_lines
 from essay_writer.docx_primitives import (
     DOCX_OPEN_ERRORS,

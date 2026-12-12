@@ -1,10 +1,15 @@
-import json
+from __future__ import annotations
 
+import http.client
+import json
+from typing import Any
+
+import pytest
 from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, source, write_upload
 
 from essay_writer.programme import FREE_RESOLVERS, PAID_RESOLVERS
-from essay_writer.research import essay_research_summary
-from essay_writer.resolvers import (
+from essay_writer.research.research import essay_research_summary
+from essay_writer.research.resolvers import (
     FIXTURE_TITLE,
     crossref_lookup,
     fixture_crossref_fetch,
@@ -17,7 +22,7 @@ def test_free_and_paid_allow_lists():
 
 
 def test_openalex_lookup_sends_the_key_when_one_is_stored(monkeypatch):
-    from essay_writer import resolvers
+    from essay_writer.research import resolvers
 
     seen: dict[str, str] = {}
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
@@ -33,7 +38,7 @@ def test_openalex_lookup_sends_the_key_when_one_is_stored(monkeypatch):
 
 
 def test_openalex_lookup_sends_no_key_when_none_is_stored(monkeypatch):
-    from essay_writer import resolvers
+    from essay_writer.research import resolvers
 
     seen: dict[str, str] = {}
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
@@ -119,7 +124,7 @@ def test_crossref_refuses_a_same_title_work_by_another_author():
 
 
 def test_live_lookup_sends_the_gathered_year_and_author(monkeypatch):
-    from essay_writer import resolvers
+    from essay_writer.research import resolvers
 
     seen: list[str] = []
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
@@ -146,7 +151,7 @@ def test_live_lookup_sends_the_gathered_year_and_author(monkeypatch):
 
 
 def test_openalex_skips_a_same_title_work_from_another_year(monkeypatch):
-    from essay_writer import resolvers
+    from essay_writer.research import resolvers
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setattr(
@@ -176,7 +181,7 @@ def test_openalex_skips_a_same_title_work_from_another_year(monkeypatch):
 
 
 def test_lookup_chain_does_not_keep_an_openalex_doi_crossref_rejected(monkeypatch):
-    from essay_writer import resolvers
+    from essay_writer.research import resolvers
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
@@ -221,7 +226,7 @@ def test_lookup_chain_does_not_keep_an_openalex_doi_crossref_rejected(monkeypatc
 
 
 def test_crossref_http_error_is_a_miss_not_an_exception(monkeypatch):
-    from essay_writer import resolvers, safe_url
+    from essay_writer.research import resolvers, safe_url
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
 
@@ -265,7 +270,7 @@ def test_crossref_without_a_citation_accepts_only_one_exact_title():
 
 
 def test_crossref_sends_the_contact_email_and_openalex_does_not(monkeypatch):
-    from essay_writer import resolvers
+    from essay_writer.research import resolvers
 
     seen: list[str] = []
     monkeypatch.setenv("ESSAY_WRITER_UNPAYWALL_EMAIL", "reader@example.com")
@@ -385,3 +390,30 @@ def test_resolver_flip_keeps_the_draft_fields(workspace, monkeypatch):
         )
     )
     assert state["research"]["summary"]["sources"][0]["doi"] == "10.5555/fixture-chokepoint"
+
+
+def test_lookup_json_handles_non_utf8_and_http_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.research import resolvers
+
+    class _BadBytesResp:
+        status = 200
+
+        def __enter__(self) -> _BadBytesResp:
+            return self
+
+        def __exit__(self, *_a: Any) -> None:
+            pass
+
+        def read(self) -> bytes:
+            return b"\xff\xfe\xfd"
+
+    monkeypatch.setattr(resolvers.safe_url, "open_url", lambda *_a, **_k: _BadBytesResp())
+    assert resolvers._lookup_json("https://example.org/bad") is None
+
+    def _raise_http(*_a: Any, **_k: Any) -> Any:
+        raise http.client.BadStatusLine("bad")
+
+    monkeypatch.setattr(resolvers.safe_url, "open_url", _raise_http)
+    assert resolvers._lookup_json("https://example.org/bad2") is None

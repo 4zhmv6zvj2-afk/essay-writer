@@ -20,8 +20,8 @@ from essay_writer.harvard_ref_check import compliance_misses
 from essay_writer.late_chain import write_stage10
 from essay_writer.not_in_sources import gather_source
 from essay_writer.paths import essay_dir, module_code, work_dir
-from essay_writer.saved_sources import abstract_lookup_fields, same_lookup_value
-from essay_writer.search import essay_dig, openalex_search
+from essay_writer.research.saved_sources import abstract_lookup_fields, same_lookup_value
+from essay_writer.research.search import essay_dig, openalex_search
 from essay_writer.state import load_state, save_state
 from essay_writer.word import word_manifest, write_docx
 
@@ -399,9 +399,11 @@ def test_openalex_biblio_fields_saved_on_pdfs_and_abstracts_and_accepted_by_gath
     monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
     monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
     monkeypatch.setattr("essay_writer.install.setup.read_setup_secret", lambda _name: None)
-    monkeypatch.setattr("essay_writer.search._get_json", lambda _url, _headers=None: payload)
     monkeypatch.setattr(
-        "essay_writer.downloads.fetch_url",
+        "essay_writer.research.search._get_json", lambda _url, _headers=None: payload
+    )
+    monkeypatch.setattr(
+        "essay_writer.research.downloads.fetch_url",
         lambda url: (
             (200, "application/pdf", _pdf_bytes(pdf_text))
             if str(url) == pdf_url

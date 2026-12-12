@@ -138,7 +138,7 @@ def test_digest_does_not_auto_advance(workspace):
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text(NOTE, encoding="utf-8")
     from essay_writer.paths import relative
-    from essay_writer.saved_sources import receive_sources
+    from essay_writer.research.saved_sources import receive_sources
 
     receive_sources(
         seq,

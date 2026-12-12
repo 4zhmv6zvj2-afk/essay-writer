@@ -24,7 +24,7 @@ from helpers import (
 
 from essay_writer import __version__
 from essay_writer.paths import essay_dir, work_dir
-from essay_writer.research import essay_research_summary
+from essay_writer.research.research import essay_research_summary
 from essay_writer.review import CLAIM_CHECKS, NORTH_STAR, eqr_verdict, essay_review
 from essay_writer.sequence_handoff import HANDOFF_FORMAT, HANDOFF_VERSION, essay_handoff
 from essay_writer.specialists.grok_bot import standard_opening

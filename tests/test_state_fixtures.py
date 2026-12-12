@@ -14,7 +14,7 @@ from pathlib import Path
 
 from helpers import open_sequence, picked
 
-from essay_writer.incident import incident_path
+from essay_writer.diagnostics.incident import incident_path
 from essay_writer.paths import work_dir
 from essay_writer.stage_llm import STAGE_ORDER
 from essay_writer.stage_notes import note_look
