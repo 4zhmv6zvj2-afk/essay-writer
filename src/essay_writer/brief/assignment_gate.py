@@ -58,7 +58,10 @@ _FORMAT_LINE = re.compile(r"(?im)^\s*format\s*:\s*(essay|report)\b")
 # Same question, whichever field the brief uses. Question wins over Title.
 _QUESTION_FIELDS = (
     re.compile(r"(?im)^[ \t]*assignment\s+question[ \t]*:[ \t]*(.+)$"),
+    re.compile(r"(?im)^[ \t]*essay\s+question[ \t]*:[ \t]*(.+)$"),
+    re.compile(r"(?im)^[ \t]*report\s+question[ \t]*:[ \t]*(.+)$"),
     re.compile(r"(?im)^[ \t]*question[ \t]*:[ \t]*(.+)$"),
+    re.compile(r"(?im)^[ \t]*assignment\s+task[ \t]*:[ \t]*(.+)$"),
     re.compile(r"(?im)^[ \t]*task[ \t]*:[ \t]*(.+)$"),
     re.compile(r"(?im)^[ \t]*assignment\s+ask[ \t]*:[ \t]*(.+)$"),
     re.compile(r"(?im)^[ \t]*ask[ \t]*:[ \t]*(.+)$"),
@@ -66,7 +69,10 @@ _QUESTION_FIELDS = (
 )
 _QUESTION_LABELS = (
     "assignment question",
+    "essay question",
+    "report question",
     "question",
+    "assignment task",
     "task",
     "assignment ask",
     "ask",
@@ -485,8 +491,8 @@ def _opens_weights(first: str) -> bool:
 
 
 _LABELLED_FIELD = re.compile(
-    r"(?i)^\s*(?:genre|format|assignment\s+question|question|task|assignment\s+ask|"
-    r"ask|title|assignment\s+title)\s*:"
+    r"(?i)^\s*(?:genre|format|assignment\s+question|essay\s+question|report\s+question|"
+    r"question|assignment\s+task|task|assignment\s+ask|ask|title|assignment\s+title)\s*:"
 )
 
 
@@ -860,7 +866,11 @@ def _brief_without_scheme(brief: str) -> str:
 
 _QUESTION_PAIRS = tuple(zip(_QUESTION_LABELS, _QUESTION_FIELDS, strict=True))
 _STANDALONE_QUESTION_LABELS = tuple(
-    (label, re.compile(rf"(?i)^#{{0,3}}\s*{re.escape(label)}\s*:?$")) for label in _QUESTION_LABELS
+    (
+        label,
+        re.compile(rf"(?i)^#{{0,3}}\s*{re.escape(label).replace(r'\ ', r'\s+')}\s*:?$"),
+    )
+    for label in _QUESTION_LABELS
 )
 _TASK_UNORDERED_BULLET = re.compile(r"^\s*[-*•–—▪◦●○]\s+(.*)$")
 _TASK_NUMBERED_BULLET = re.compile(r"^\s*(\d{1,2}[.)]\s+.*)$")
@@ -972,18 +982,29 @@ def _question_of(text: str, *, cues: bool = True) -> str | None:
 
     labeled = unmarked_labels(text)
     lines = labeled.splitlines()
-    for (_label, field_pattern), (_std_label, standalone_pattern) in zip(
-        _QUESTION_PAIRS, _STANDALONE_QUESTION_LABELS, strict=True
+    for group in (
+        tuple(
+            pair
+            for pair in zip(_QUESTION_PAIRS, _STANDALONE_QUESTION_LABELS, strict=True)
+            if pair[0][0] != "title"
+        ),
+        tuple(
+            pair
+            for pair in zip(_QUESTION_PAIRS, _STANDALONE_QUESTION_LABELS, strict=True)
+            if pair[0][0] == "title"
+        ),
     ):
-        match = field_pattern.search(labeled)
-        if match and match.group(1).strip():
-            return match.group(1).strip()
-        for index, line in enumerate(lines):
-            if not standalone_pattern.fullmatch(line.strip()):
-                continue
-            block = _standalone_question_block(lines, index + 1)
-            if block:
-                return block
+        for (_label, field_pattern), _standalone in group:
+            match = field_pattern.search(labeled)
+            if match and match.group(1).strip():
+                return match.group(1).strip()
+        for _field, (_std_label, standalone_pattern) in group:
+            for index, line in enumerate(lines):
+                if not standalone_pattern.fullmatch(line.strip()):
+                    continue
+                block = _standalone_question_block(lines, index + 1)
+                if block:
+                    return block
     if not cues:
         return None
     return _question_cue(text)
