@@ -54,7 +54,27 @@ _SCHEME_NAMES = (
 )
 _SCHEME_HEAD = re.compile(r"(?im)^#{0,3}\s*(mark scheme|marking guidelines?|rubric)\s*:?\s*(.*)$")
 _WEIGHTS_HEAD = re.compile(r"(?im)^#{0,3}\s*(section\s+weights?)\s*:?\s*(.*)$")
-_FORMAT_LINE = re.compile(r"(?im)^\s*format\s*:\s*(essay|report)\b")
+_REPORT_MOD = (
+    r"(?:(?:individual[ \t]+)?(?:academic|research|technical|business|analytical|"
+    r"critical|consultancy|consulting|policy|management|project|diagnostic|"
+    r"advisory|scientific|formal|written|case[ \t]+study)|individual)"
+)
+_ESSAY_MOD = (
+    r"(?:(?:individual[ \t]+)?(?:academic|critical|extended|analytical|"
+    r"argumentative|discursive|persuasive|research|reflective|formal|written)|individual)"
+)
+_REPORT_KIND = rf"(?:{_REPORT_MOD}[ \t]+)?report"
+_ESSAY_KIND = rf"(?:{_ESSAY_MOD}[ \t]+)?essay"
+_DIARY_KIND = (
+    r"(?:individual[ \t]+)?(?:reflective[ \t]+(?:diary|journal)|learning[ \t]+(?:diary|journal))"
+)
+_FORMAT_KIND = rf"({_DIARY_KIND}|{_REPORT_KIND}|{_ESSAY_KIND})"
+_FORMAT_LINE = re.compile(
+    rf"(?im)^[ \t]*format[ \t]*:[ \t]*(?:an?[ \t]+)?(?P<kind>{_FORMAT_KIND})\b[^\n]*"
+)
+_GENRE_FORMAT_LINE = re.compile(
+    rf"(?im)^[ \t]*genre[ \t]*:[ \t]*(?:an?[ \t]+)?(?P<kind>{_FORMAT_KIND})\b[^\n]*"
+)
 # Same question, whichever field the brief uses. Question wins over Title.
 _QUESTION_FIELDS = (
     re.compile(r"(?im)^[ \t]*assignment\s+question[ \t]*:[ \t]*(.+)$"),
@@ -150,22 +170,25 @@ _TASK_VERB = re.compile(
 # An obvious format cue. A label still wins; these fill only an empty field.
 # A kind counts only as the assignment type, so a topic that happens to be an
 # annual report, or a type the brief tells the student not to write, is not it.
-_FORMAT_KIND = r"(individual\s+report|reflective\s+diary|essay|report)"
 _ASSIGNMENT_TYPE = re.compile(
     rf"(?i)(?:"
-    rf"\b(?:assessment|assignment)(?:[ \t]+type)?"
-    rf"(?:\s*:\s*|[ \t]*\t[ \t]*| {{2,}})(?:an?[ \t]+)?{_FORMAT_KIND}\b"
+    rf"\b(?:assessment|assignment)(?:[ \t]+(?:type|format))?"
+    rf"(?:\s*:\s*|[ \t]*\t[ \t]*| {{2,}})(?:an?[ \t]+)?(?:\d[\d,]*[- ]word[ \t]+)?{_FORMAT_KIND}\b"
     rf"|"
-    rf"\bthis\s+(?:assignment|assessment|task)\s+is\s+an?\s+{_FORMAT_KIND}\b"
+    rf"\bthis\s+(?:assignment|assessment|task)\s+is\s+an?\s+(?:\d[\d,]*[- ]word[ \t]+)?{_FORMAT_KIND}\b"
     rf"|"
-    rf"\b(?:write|produce|submit)\s+an?\s+{_FORMAT_KIND}\b"
+    rf"\b(?:write|produce|submit)\s+an?\s+(?:\d[\d,]*[- ]word[ \t]+)?{_FORMAT_KIND}\b"
     rf")"
 )
 _EITHER_OR = re.compile(rf"(?i)\b{_FORMAT_KIND}[ \t]+or[ \t]+(?:an?[ \t]+)?{_FORMAT_KIND}\b")
 # A heading line that opens with the type is the type, as in "Individual report,
 # 2,000 words, due 12 December 2026." A mention later in a sentence is not.
 _LINE_START_TYPE = re.compile(
-    r"(?im)^[ \t]*(?:[-*•][ \t]*)?(individual[ \t]+report|reflective[ \t]+diary)\b"
+    rf"(?im)^[ \t]*(?:[-*•][ \t]*)?("
+    rf"individual[ \t]+report|{_DIARY_KIND}"
+    rf"|{_REPORT_MOD}[ \t]+report(?=[ \t]*(?:$|[.,:(–—-]))"
+    rf"|{_ESSAY_MOD}[ \t]+essay(?=[ \t]*(?:$|[.,:(–—-]))"
+    rf")\b"
 )
 _NEGATION = re.compile(r"(?i)\b(?:not|never|no|cannot|can['’]t|don['’]t|doesn['’]t|won['’]t)\b")
 _BULLET = re.compile(r"^\s*(?:[-*•]|\d{1,2}[.)])\s+")
@@ -727,18 +750,36 @@ def _scheme_in_brief(brief: str) -> str:
     return captured
 
 
+def _line_is_ambiguous_format(line: str) -> bool:
+    """True when a Format/Genre line offers two distinct formats via 'or'."""
+    for match in _EITHER_OR.finditer(line):
+        if _negated(line, match.start()):
+            continue
+        kinds = {_kind_name(raw) for raw in match.groups() if raw}
+        if len(kinds) > 1:
+            return True
+    return False
+
+
 def _format_of(text: str) -> str | None:
     if not text:
         return None
 
+    plain = unmarked_labels(text)
     genre = genre_from_brief_text(text)
     if genre == "diary":
         return "reflective diary"
     if genre:
+        genre_match = _GENRE_FORMAT_LINE.search(plain)
+        if genre_match:
+            if _line_is_ambiguous_format(genre_match.group(0)):
+                return None
+            return _kind_name(genre_match.group("kind"))
         return genre
-    match = _FORMAT_LINE.search(unmarked_labels(text))
-    if match:
-        return match.group(1).casefold()
+    for match in _FORMAT_LINE.finditer(plain):
+        if _line_is_ambiguous_format(match.group(0)):
+            continue
+        return _kind_name(match.group("kind"))
     return None
 
 
@@ -762,8 +803,12 @@ def labelled_format(essay_id: str) -> str | None:
 
 def _kind_name(raw: str) -> str:
     name = re.sub(r"\s+", " ", raw).strip().casefold()
-    if name == "individual report":
+    if name.endswith(("diary", "journal")):
+        return "reflective diary"
+    if name.endswith("report"):
         return "report"
+    if name.endswith("essay"):
+        return "essay"
     return name
 
 
@@ -1135,10 +1180,21 @@ def _no_assignment_document(essay_id: str) -> bool:
     return not bool(_scheme_file(essay_id))
 
 
+_ALLOWED_FORMAT_RE = re.compile(rf"(?i)^(?:an?\s+)?{_FORMAT_KIND}$")
+
+
 def _allowed_format(value: object) -> str | None:
     if not isinstance(value, str):
         return None
-    return _FORMAT_ANSWERS.get(re.sub(r"\s+", " ", value).strip().casefold())
+    cleaned = re.sub(r"\s+", " ", value).strip().casefold()
+    if not cleaned:
+        return None
+    direct = _FORMAT_ANSWERS.get(cleaned)
+    if direct is not None:
+        return direct
+    if _ALLOWED_FORMAT_RE.fullmatch(cleaned):
+        return _kind_name(cleaned)
+    return None
 
 
 def _linked_answer_path(path) -> bool:
@@ -1571,7 +1627,10 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
             if found_code:
                 record["module_code"] = found_code
         if cleaned_tp.get("programme") is True or "programme" in tp_labels:
-            prog_match = re.search(r"(?im)^\s*programme\s*:\s*(.+?)\s*$", brief_body or brief)
+            prog_match = re.search(
+                r"(?im)^\s*(?:(?:degree|course)\s+)?program(?:me)?\s*:\s*(.+?)\s*$",
+                brief_body or brief,
+            )
             if prog_match and prog_match.group(1).strip():
                 record["programme"] = prog_match.group(1).strip()
     style_notice = referencing_style_notice("\n".join(part for part in (brief, scheme) if part))
