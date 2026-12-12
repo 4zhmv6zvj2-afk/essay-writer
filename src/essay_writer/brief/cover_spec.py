@@ -177,15 +177,6 @@ _PROGRAMME_NAME = (
     r"|name of (?:(?:the|a|an)\s+)?(?:(?:degree|course)\s+)?program(?:me)?"
     r"|(?:(?:degree|course)\s+)?program(?:me)?['\u2019]s name"
 )
-_PROGRAMME_ASK = re.compile(
-    r"(?i)\b(?:"
-    r"(?:(?:degree|course)\s+)?programme name"
-    r"|name of (?:(?:the|a|an)\s+)?(?:(?:degree|course)\s+)?programme"
-    r"|(?:(?:degree|course)\s+)?programme['\u2019]s name"
-    r"|programme code"
-    r"|partner institution"
-    r")\b"
-)
 _PROGRAMME_NAME_ASK = re.compile(rf"(?i)\b(?:{_PROGRAMME_NAME})\b")
 _PROGRAMME_FIELD = re.compile(
     r"(?i)^(?:"
@@ -713,9 +704,7 @@ def _known_phrase(phrase: str) -> bool:
             return True
     if folded in {"title", "essay title", "report title"}:
         return True
-    if _PROGRAMME_FIELD.fullmatch(folded) or (
-        _PROGRAMME_ASK.search(folded) and not _PROGRAMME_ASK.sub(" ", folded).strip()
-    ):
+    if _PROGRAMME_FIELD.fullmatch(folded):
         return True
     return False
 
@@ -915,7 +904,6 @@ def title_page_spec(text: str) -> dict[str, Any]:
     elif _NAME_ON.search(labels):
         spec["name"] = "required"
     spec["registration"] = _registration_asked(labels)
-    spec["programme"] = _PROGRAMME_ASK.search(labels) is not None
     ask = "\n".join(
         part for part in (_title_page_blob(labels), _marking_title_asks(labels)) if part
     )

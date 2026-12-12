@@ -77,8 +77,10 @@ def test_bullet_and_numbered_cover_page_instructions_parse_fields_and_programme(
         "degree programme name",
         "name of the programme",
         "name of the program",
+        "programme's name",
         "programme code",
         "program code",
+        "partner institution",
     ],
 )
 def test_programme_cover_page_variants_set_flag_without_stray_label_or_student_name(
@@ -132,6 +134,23 @@ def test_bare_programme_preserves_anonymous_name_forbidden_and_ignores_unrelated
     ):
         prose_spec = title_page_spec(prose)
         assert prose_spec["programme"] is False, (prose, prose_spec)
+
+
+@pytest.mark.parametrize(
+    "non_cover_brief",
+    [
+        "Genre: essay\nQuestion: Discuss the programme name used by the council.\n",
+        "Genre: essay\nThe handbook lists the programme code beside the module.\n",
+        "Question: Do not mention the programme name in the essay body.\n",
+        "Genre: report\nQuestion: Evaluate how the name of the programme evolved.\n",
+        "Genre: essay\nThe committee changed the programme's name in 2024.\n",
+        "Genre: report\nQuestion: Assess governance at the partner institution.\n",
+        "Cover page: title and module code. Do not include your programme name or partner institution.\n",
+    ],
+)
+def test_non_cover_page_programme_phrases_stay_false(non_cover_brief: str) -> None:
+    spec = title_page_spec(non_cover_brief)
+    assert spec["programme"] is False, (non_cover_brief, spec)
 
 
 @pytest.mark.parametrize(
