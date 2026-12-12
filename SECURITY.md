@@ -4,14 +4,14 @@
 
 | Version | Supported |
 | --- | --- |
-| 0.10.x | yes |
-| < 0.10 | no |
+| 0.11.x | yes |
+| < 0.11 | no |
 
 ## Reporting
 
 Report vulnerabilities privately through GitHub private vulnerability reporting:
 
-https://github.com/4zhmv6zvj2-afk/grokbot-essay-writer/security/advisories/new
+https://github.com/4zhmv6zvj2-afk/essay-writer/security/advisories/new
 
 This keeps the report off the public timeline. We aim to acknowledge reports within 10 business days (14 calendar days), agree on a disclosure schedule with the reporter, and publish an advisory alongside the fix.
 
