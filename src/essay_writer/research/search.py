@@ -10,13 +10,18 @@ not in the sources holds. The same handler serves every writing type.
 
 from __future__ import annotations
 
+import contextvars
 import http.client
 import json
 import logging
 import os
 import re
+import threading
 import urllib.error
 import urllib.parse
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 from essay_writer.diagnostics import debug_log
@@ -51,7 +56,14 @@ from essay_writer.workspace.confirm import (
 )
 from essay_writer.workspace.durable import replace_text
 from essay_writer.workspace.known_paths import guard_write_door
-from essay_writer.workspace.paths import module_code, sequence_write_error, uploads_dir, work_dir
+from essay_writer.workspace.paths import (
+    bind_workspace_root,
+    bound_workspace_root,
+    module_code,
+    sequence_write_error,
+    uploads_dir,
+    work_dir,
+)
 
 TOOL = "essay_search"
 OPENALEX_URL = "https://api.openalex.org/works"
@@ -63,6 +75,46 @@ UNPAYWALL_URL = "https://api.unpaywall.org/v2/"
 MAX_API_BYTES = 2 * 1024 * 1024
 API_TIMEOUT = 20.0
 MAX_SAVED_ABSTRACTS = 20
+MAX_SEARCH_WORKERS = 4
+MAX_UNPAYWALL_WORKERS = 4
+
+_NETWORK_ERRORS = (
+    safe_url.Refused,
+    urllib.error.URLError,
+    http.client.HTTPException,
+    TimeoutError,
+    OSError,
+)
+_CONSENSUS_LOCK = threading.Lock()
+_OPENALEX_GATE = threading.BoundedSemaphore(MAX_SEARCH_WORKERS)
+_UNPAYWALL_GATE = threading.BoundedSemaphore(MAX_UNPAYWALL_WORKERS)
+
+
+def _call_in_context[T](
+    bound_root: Path | None,
+    ctx: contextvars.Context,
+    fn: Callable[..., T],
+    *args: Any,
+    **kwargs: Any,
+) -> T:
+    """Run one worker task with the caller's bound workspace root and contextvars."""
+
+    def _invoke() -> T:
+        previous = bound_workspace_root()
+        bind_workspace_root(bound_root)
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            bind_workspace_root(previous)
+
+    return ctx.run(_invoke)
+
+
+def _lookup_refused_record(exc: BaseException) -> dict[str, Any]:
+    if isinstance(exc, LookupRefused):
+        return exc.record()
+    detail = str(exc).strip() or "the look-up did not answer"
+    return LookupRefused(0, _student_lookup_detail(detail)).record()
 
 
 class LookupRefused(Exception):
@@ -358,9 +410,15 @@ def openalex_search(query: str, cursor: str | None = None) -> dict[str, Any]:
         params["api_key"] = key
     url = OPENALEX_URL + "?" + urllib.parse.urlencode(params)
     try:
-        payload = _get_json(url, {"User-Agent": "essay-writer"})
-    except LookupRefused as exc:
-        return {"called": True, "hits": [], "miss": "openalex", "refused": exc.record()}
+        with _OPENALEX_GATE:
+            payload = _get_json(url, {"User-Agent": "essay-writer"})
+    except (LookupRefused, *_NETWORK_ERRORS) as exc:
+        return {
+            "called": True,
+            "hits": [],
+            "miss": "openalex",
+            "refused": _lookup_refused_record(exc),
+        }
     if payload is None:
         return {"called": True, "hits": [], "miss": "openalex"}
     results = payload.get("results") or []
@@ -409,14 +467,15 @@ def consensus_search(query: str, page: int | None = None) -> dict[str, Any]:
         params["page"] = page
     url = CONSENSUS_URL + "?" + urllib.parse.urlencode(params)
     try:
-        payload = _get_json(url, {"x-api-key": key, "User-Agent": "essay-writer"})
-    except LookupRefused as exc:
+        with _CONSENSUS_LOCK:
+            payload = _get_json(url, {"x-api-key": key, "User-Agent": "essay-writer"})
+    except (LookupRefused, *_NETWORK_ERRORS) as exc:
         return {
             "called": True,
             "tier": None,
             "hits": [],
             "miss": "consensus",
-            "refused": exc.record(),
+            "refused": _lookup_refused_record(exc),
         }
     if payload is None:
         return {"called": True, "tier": None, "hits": [], "miss": "consensus"}
@@ -478,14 +537,15 @@ def unpaywall_lookup(doi: str) -> dict[str, Any]:
         return {"called": False, "skipped": "resolvers-off", "doi": doi}
     url = unpaywall_doi_url(doi, email)
     try:
-        payload = _get_json(url, {"User-Agent": "essay-writer"})
-    except LookupRefused as exc:
+        with _UNPAYWALL_GATE:
+            payload = _get_json(url, {"User-Agent": "essay-writer"})
+    except (LookupRefused, *_NETWORK_ERRORS) as exc:
         return {
             "called": True,
             "doi": doi,
             "oa_url": None,
             "miss": "unpaywall",
-            "refused": exc.record(),
+            "refused": _lookup_refused_record(exc),
         }
     if payload is None:
         return {"called": True, "doi": doi, "oa_url": None, "miss": "unpaywall"}
@@ -1057,18 +1117,104 @@ def _refresh_gaps(slot: dict[str, Any]) -> None:
     slot["gaps"] = gaps
 
 
-def _remember_unpaywall(slot: dict[str, Any], seen: set[str]) -> None:
+def _collect_unpaywall_dois(slot: dict[str, Any], seen: set[str]) -> list[str]:
     if not unpaywall_email():
         slot["unpaywall_skipped"] = "no-email"
-    lookups = 0
+    pending: list[str] = []
     for hit in _slot_hits(slot["openalex"]) + _slot_hits(slot["consensus"]):
-        if lookups >= MAX_UNPAYWALL_LOOKUPS:
+        if len(pending) >= MAX_UNPAYWALL_LOOKUPS:
             break
         doi = hit.get("doi")
         if isinstance(doi, str) and doi not in seen:
             seen.add(doi)
-            slot["unpaywall"].append(unpaywall_lookup(doi))
-            lookups += 1
+            pending.append(doi)
+    return pending
+
+
+def _remember_unpaywall_slots(slots: list[dict[str, Any]], seen: set[str]) -> None:
+    jobs: list[tuple[int, str]] = []
+    for slot_index, slot in enumerate(slots):
+        for doi in _collect_unpaywall_dois(slot, seen):
+            jobs.append((slot_index, doi))
+    if not jobs:
+        return
+    workers = max(1, min(int(MAX_UNPAYWALL_WORKERS), len(jobs)))
+    if workers <= 1 or not unpaywall_email() or resolver_mode() == "off":
+        for slot_index, doi in jobs:
+            slots[slot_index]["unpaywall"].append(unpaywall_lookup(doi))
+        return
+    bound_root = bound_workspace_root()
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures: list[tuple[int, Future[dict[str, Any]]]] = [
+            (
+                slot_index,
+                pool.submit(
+                    _call_in_context,
+                    bound_root,
+                    contextvars.copy_context(),
+                    unpaywall_lookup,
+                    doi,
+                ),
+            )
+            for slot_index, doi in jobs
+        ]
+        for slot_index, future in futures:
+            slots[slot_index]["unpaywall"].append(future.result())
+
+
+def _remember_unpaywall(slot: dict[str, Any], seen: set[str]) -> None:
+    _remember_unpaywall_slots([slot], seen)
+
+
+def _run_initial_searches(
+    slots: list[dict[str, Any]],
+    question: str,
+    resume: str | None,
+    status: dict[str, Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    cursors = [resume if _same_question(slot["question"], question) else None for slot in slots]
+    run_consensus_async = bool(status.get("enabled")) and resolver_mode() != "off"
+    task_count = len(slots) + (1 if run_consensus_async else 0)
+    workers = max(1, min(int(MAX_SEARCH_WORKERS), task_count))
+    if workers <= 1 or resolver_mode() == "off":
+        oa_results = [
+            openalex_search(slot["question"], cursor=cursor)
+            for slot, cursor in zip(slots, cursors, strict=True)
+        ]
+        cs_results = [consensus_search(slot["question"]) for slot in slots]
+        return oa_results, cs_results
+
+    bound_root = bound_workspace_root()
+
+    def _run_consensus_serial() -> list[dict[str, Any]]:
+        return [consensus_search(slot["question"]) for slot in slots]
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        consensus_future: Future[list[dict[str, Any]]] | None = None
+        if run_consensus_async:
+            consensus_future = pool.submit(
+                _call_in_context,
+                bound_root,
+                contextvars.copy_context(),
+                _run_consensus_serial,
+            )
+        oa_futures: list[Future[dict[str, Any]]] = [
+            pool.submit(
+                _call_in_context,
+                bound_root,
+                contextvars.copy_context(),
+                openalex_search,
+                slot["question"],
+                cursor,
+            )
+            for slot, cursor in zip(slots, cursors, strict=True)
+        ]
+        oa_results = [future.result() for future in oa_futures]
+        if consensus_future is not None:
+            cs_results = consensus_future.result()
+        else:
+            cs_results = [consensus_search(slot["question"]) for slot in slots]
+    return oa_results, cs_results
 
 
 def _take_openalex(slot: dict[str, Any], body: dict[str, Any], *, extend: bool) -> None:
@@ -1213,11 +1359,11 @@ def _build_floor_card(question: str, essay_id: str, reply: Any = None) -> dict[s
     resume = _resume_cursor(essay_id, question)
     if resume:
         seen_cursors.add(resume)
-    for slot in slots:
-        cursor = resume if _same_question(slot["question"], question) else None
-        _take_openalex(slot, openalex_search(slot["question"], cursor=cursor), extend=False)
-        _take_consensus(slot, consensus_search(slot["question"]), status, extend=False)
-        _remember_unpaywall(slot, seen)
+    oa_results, cs_results = _run_initial_searches(slots, question, resume, status)
+    for slot, oa_body, cs_body in zip(slots, oa_results, cs_results, strict=True):
+        _take_openalex(slot, oa_body, extend=False)
+        _take_consensus(slot, cs_body, status, extend=False)
+    _remember_unpaywall_slots(slots, seen)
     count = _count_slots(slots)
     raw_floor = floor.get("floor")
     needed = (
