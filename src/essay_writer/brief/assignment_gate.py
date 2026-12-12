@@ -169,6 +169,50 @@ _TASK_OPEN = re.compile(
     r"summarise|summarize)\b"
 )
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
+_HARVARD_NON_REF = re.compile(
+    r"(?i)\bharvard\s+(?:business|law|medical|kennedy|college|case\s+stud(?:y|ies)|university\s+press)\b"
+)
+_HARVARD_NEGATED = re.compile(
+    r"(?i)\b(?:not|no|rather\s+than|instead\s+of|avoid|do\s+not\s+use|don['’]t\s+use)\s+(?:the\s+)?harvard\b"
+)
+_HARVARD_WORD = re.compile(r"(?i)\bharvard\b")
+_REF_LINE_LABEL = re.compile(
+    r"(?i)^\s*(?:referencing|reference|citation|citations|bibliography|style\s+guide)"
+    r"(?:\s+(?:style|system|format|guide))?\s*:"
+)
+_REF_CONTEXT_CUE = re.compile(
+    r"(?i)\b(?:referenc(?:e|es|ing)|cit(?:e|ed|ing|ation|ations)|bibliograph(?:y|ies)|"
+    r"in-text|reference\s+list|style\s+guide|footnotes?)\b"
+)
+_STYLE_NEGATION = re.compile(
+    r"(?i)\b(?:not|no|avoid|do\s+not\s+use|don['’]t\s+use|never\s+use)\s+(?:the\s+)?$"
+)
+_UNAMBIGUOUS_STYLE = re.compile(
+    r"(?i)\b(?:"
+    r"(?P<apa_ed>APA\s*(?:[67](?:th)?)(?:\s*ed(?:ition)?\.?)?)"
+    r"|(?P<mla_ed>MLA\s*(?:[89](?:th)?)(?:\s*ed(?:ition)?\.?)?)"
+    r"|(?P<oscola>OSCOLA(?:\s*\d+(?:st|nd|rd|th)(?:\s*ed(?:ition)?\.?)?)?)"
+    r"|(?P<named>APA|Chicago|MLA|IEEE|Vancouver)\s+"
+    r"(?:referencing|references?|citations?|style|author-date|notes\s+and\s+bibliography|system|format(?:ting)?)"
+    r")\b"
+)
+_CONTEXT_STYLE = re.compile(
+    r"(?i)\b(?P<style>APA(?:\s*[67](?:th)?)?|Chicago|MLA(?:\s*[89](?:th)?)?|IEEE(?!\s*\d{3,4}\b)|Vancouver|OSCOLA)\b"
+)
+_CITY_STYLE_VERB = re.compile(
+    r"(?i)\b(?:use|using|follow(?:ing)?|adopt(?:ing)?|per|"
+    r"(?:referenc(?:e|ed|es|ing)|cit(?:e|ed|ing|ations?)|bibliograph(?:y|ies)|"
+    r"format(?:ted|ting)?|styled?|written)\s+(?:in|with))\s+(?:the\s+)?$"
+)
+_CITY_STYLES = frozenset({"chicago", "vancouver"})
+_CANONICAL_STYLE = {
+    "apa": "APA",
+    "chicago": "Chicago",
+    "mla": "MLA",
+    "ieee": "IEEE",
+    "vancouver": "Vancouver",
+    "oscola": "OSCOLA",
+}
 _PERCENT = re.compile(r"(?<!\d)(\d{1,3})\s*%")
 # A plain weight row, a column header such as "Section Weight", and a pipe row
 # open a weights block. A labelled field or ordinary prose does not, whatever
@@ -1293,6 +1337,83 @@ def store_brief_answer(
     return ("cleared", "cleared")
 
 
+def _canonical_style_label(raw: str) -> str:
+    cleaned = re.sub(r"\s+", " ", raw).strip()
+    base = cleaned.split(" ", 1)[0].casefold()
+    canon = _CANONICAL_STYLE.get(base, cleaned)
+    ed = re.search(r"\b([6789](?:th)?)\b", cleaned, re.IGNORECASE)
+    if ed and base in {"apa", "mla"}:
+        return f"{canon} {ed.group(1).lower()}"
+    return canon
+
+
+def referencing_style_notice(text: str) -> str | None:
+    """Non-blocking advisory when a brief asks for a non-Harvard referencing style.
+
+    Returns None when the brief permits Harvard, is silent on referencing style,
+    or only mentions city or technical terms outside a referencing instruction.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return None
+    without_non_ref_harvard = _HARVARD_NEGATED.sub(" ", _HARVARD_NON_REF.sub(" ", text))
+    if _HARVARD_WORD.search(without_non_ref_harvard):
+        return None
+
+    found: list[str] = []
+    seen_bases: set[str] = set()
+
+    def _record(raw_label: str) -> None:
+        label = _canonical_style_label(raw_label)
+        base = label.split(" ", 1)[0].casefold()
+        if base not in seen_bases:
+            seen_bases.add(base)
+            found.append(label)
+
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        is_ref_label = _REF_LINE_LABEL.match(line) is not None
+        for sentence in _SENTENCE_BREAK.split(line):
+            if not sentence.strip():
+                continue
+            for match in _UNAMBIGUOUS_STYLE.finditer(sentence):
+                prefix = sentence[: match.start()]
+                if _STYLE_NEGATION.search(prefix):
+                    continue
+                raw = (
+                    match.group("apa_ed")
+                    or match.group("mla_ed")
+                    or match.group("oscola")
+                    or match.group("named")
+                )
+                if raw:
+                    _record(raw)
+            if not (is_ref_label or _REF_CONTEXT_CUE.search(sentence)):
+                continue
+            for match in _CONTEXT_STYLE.finditer(sentence):
+                prefix = sentence[: match.start()]
+                if _STYLE_NEGATION.search(prefix):
+                    continue
+                style_raw = match.group("style")
+                base = style_raw.split(" ", 1)[0].casefold()
+                if base in _CITY_STYLES:
+                    tail = sentence[match.end() :]
+                    if tail.startswith(("'s", "’s")):
+                        continue
+                    if not is_ref_label and not _CITY_STYLE_VERB.search(prefix):
+                        continue
+                _record(style_raw)
+
+    if not found:
+        return None
+    styles_label = " / ".join(found)
+    return (
+        f"This brief asks for {styles_label} referencing. "
+        "Essay Writer formats in-text citations and the reference list in Harvard style; "
+        "check whether Harvard is acceptable or plan to convert the references after export."
+    )
+
+
 def read_assignment(essay_id: str) -> dict[str, Any]:
     """What the documents actually say. Missing documents stay off."""
     brief = _brief_text(essay_id)
@@ -1432,6 +1553,9 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
             prog_match = re.search(r"(?im)^\s*programme\s*:\s*(.+?)\s*$", brief_body or brief)
             if prog_match and prog_match.group(1).strip():
                 record["programme"] = prog_match.group(1).strip()
+    style_notice = referencing_style_notice("\n".join(part for part in (brief, scheme) if part))
+    if style_notice:
+        record["referencing_style_notice"] = style_notice
     return record
 
 

@@ -632,15 +632,70 @@ def _voice_notes(sections: list[dict[str, str]]) -> list[dict[str, str]]:
     return notes
 
 
+def _table_structure(
+    item: dict[str, Any], index: int
+) -> tuple[list[str] | None, list[list[str]] | None, str | None]:
+    """Validate optional structured table headers and rows on a table entry."""
+    raw_headers = item.get("headers")
+    raw_rows = item.get("rows")
+    if raw_headers is None and raw_rows is None:
+        return None, None, None
+    clean_headers: list[str] | None = None
+    if raw_headers is not None:
+        if (
+            not isinstance(raw_headers, list)
+            or not raw_headers
+            or not all(isinstance(cell, str) for cell in raw_headers)
+            or not any(cell.strip() for cell in raw_headers)
+        ):
+            return (
+                None,
+                None,
+                f"tables[{index}].headers must be a non-empty list of text cells.",
+            )
+        clean_headers = [cell.strip() for cell in raw_headers]
+    clean_rows: list[list[str]] | None = None
+    if raw_rows is not None:
+        if not isinstance(raw_rows, list) or not raw_rows:
+            return (
+                None,
+                None,
+                f"tables[{index}].rows must be a non-empty list of rows.",
+            )
+        expected_cols = len(clean_headers) if clean_headers is not None else None
+        clean_rows = []
+        for row_idx, row in enumerate(raw_rows):
+            if (
+                not isinstance(row, list)
+                or not row
+                or not all(isinstance(cell, str) for cell in row)
+            ):
+                return (
+                    None,
+                    None,
+                    f"tables[{index}].rows[{row_idx}] must be a non-empty list of text cells.",
+                )
+            if expected_cols is None:
+                expected_cols = len(row)
+            elif len(row) != expected_cols:
+                return (
+                    None,
+                    None,
+                    f"tables[{index}].rows[{row_idx}] has {len(row)} cells; expected {expected_cols}.",
+                )
+            clean_rows.append([cell.strip() for cell in row])
+    return clean_headers, clean_rows, None
+
+
 def _visuals(
     items: object, sources: list[dict[str, Any]], kind: str
-) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     if items is None:
         return [], []
     if not isinstance(items, list):
         return [], [{"code": "draft", "reason": f"{kind.lower()}s must be a list"}]
     by_id = {source["id"]: source for source in sources}
-    visuals: list[dict[str, str]] = []
+    visuals: list[dict[str, Any]] = []
     blockers: list[dict[str, str]] = []
     for index, item in enumerate(items):
         if not isinstance(item, dict):
@@ -675,13 +730,23 @@ def _visuals(
                 }
             )
             continue
+        headers: list[str] | None = None
+        rows: list[list[str]] | None = None
+        if kind == "Table":
+            headers, rows, grid_error = _table_structure(item, index)
+            if grid_error is not None:
+                blockers.append({"code": "draft", "reason": grid_error})
+                continue
         number = item.get("number", index + 1)
-        visuals.append(
-            {
-                "label": f"{kind} {number}. {title.strip()}",
-                "source_line": line,
-            }
-        )
+        entry: dict[str, Any] = {
+            "label": f"{kind} {number}. {title.strip()}",
+            "source_line": line,
+        }
+        if headers is not None:
+            entry["headers"] = headers
+        if rows is not None:
+            entry["rows"] = rows
+        visuals.append(entry)
     return visuals, blockers
 
 
