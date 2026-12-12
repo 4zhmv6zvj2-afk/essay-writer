@@ -11,6 +11,7 @@ not in the sources holds. The same handler serves every writing type.
 from __future__ import annotations
 
 import contextvars
+import html
 import http.client
 import json
 import logging
@@ -208,17 +209,43 @@ def _redact_remote_detail(text: str) -> str:
     return debug_log.scrub(text, secrets)
 
 
+_QUOTA_CAP_DETAIL = "Usage quota cap reached for this billing period."
+
+
+def _extract_error_strings(payload: dict[str, Any]) -> list[str]:
+    found: list[str] = []
+    for name in ("detail", "message"):
+        value = payload.get(name)
+        if isinstance(value, str) and value.strip():
+            found.append(value.strip())
+    error_val = payload.get("error")
+    if isinstance(error_val, dict):
+        for name in ("message", "detail", "code"):
+            value = error_val.get(name)
+            if isinstance(value, str) and value.strip():
+                found.append(value.strip())
+    elif isinstance(error_val, str) and error_val.strip():
+        found.append(error_val.strip())
+    code_val = payload.get("code")
+    if isinstance(code_val, str) and code_val.strip():
+        found.append(code_val.strip())
+    return found
+
+
 def _refusal_detail(status: int, body: bytes) -> str:
     """One short reason from the error body. Never a request key."""
     try:
         payload = json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         payload = None
-    if isinstance(payload, dict):
-        for name in ("detail", "message", "error"):
-            value = payload.get(name)
-            if isinstance(value, str) and value.strip():
-                return _redact_remote_detail(value.strip())[:200]
+    candidates = _extract_error_strings(payload) if isinstance(payload, dict) else []
+    if status == 429 and safe_url.is_quota_cap_body(body):
+        for candidate in candidates:
+            if " " in candidate:
+                return _redact_remote_detail(candidate)[:200]
+        return _QUOTA_CAP_DETAIL
+    if candidates:
+        return _redact_remote_detail(candidates[0])[:200]
     return f"HTTP {status}" if status else "the look-up did not answer"
 
 
@@ -298,7 +325,9 @@ def _abstract_from_index(index: object) -> str:
     for word, spots in index.items():
         if not isinstance(word, str) or not word.strip() or not isinstance(spots, list):
             continue
-        clean_word = word.strip()[:MAX_ABSTRACT_WORD_LEN]
+        clean_word = html.unescape(word.strip())[:MAX_ABSTRACT_WORD_LEN].strip()
+        if not clean_word:
+            continue
         for spot in spots:
             if isinstance(spot, bool) or not isinstance(spot, int):
                 continue
@@ -310,13 +339,15 @@ def _abstract_from_index(index: object) -> str:
     if not placed:
         return ""
     placed.sort(key=lambda item: item[0])
-    return " ".join(word for _spot, word in placed)[:MAX_ABSTRACT_CHARS].strip()
+    return re.sub(r"\s+", " ", " ".join(word for _spot, word in placed))[
+        :MAX_ABSTRACT_CHARS
+    ].strip()
 
 
 def _clean_author_name(value: object) -> str:
     if not isinstance(value, str):
         return ""
-    return re.sub(r"\s+", " ", value).strip()
+    return re.sub(r"\s+", " ", html.unescape(value)).strip()
 
 
 def _biblio_text(value: object) -> str:
@@ -325,16 +356,19 @@ def _biblio_text(value: object) -> str:
     if isinstance(value, int):
         return str(value)
     if isinstance(value, str):
-        return re.sub(r"\s+", " ", value).strip()
+        return re.sub(r"\s+", " ", html.unescape(value)).strip()
     return ""
 
 
 def _hit(
     title: object, year: object, doi: object, authors: object, source: str
 ) -> dict[str, Any] | None:
-    if not isinstance(title, str) or not title.strip():
+    if not isinstance(title, str):
         return None
-    item: dict[str, Any] = {"title": title.strip(), "source": source}
+    cleaned_title = re.sub(r"\s+", " ", html.unescape(title)).strip()
+    if not cleaned_title:
+        return None
+    item: dict[str, Any] = {"title": cleaned_title, "source": source}
     if isinstance(year, int) and not isinstance(year, bool):
         item["year"] = str(year)
     elif isinstance(year, str) and year.strip().isdigit():
@@ -498,15 +532,20 @@ def consensus_search(query: str, page: int | None = None) -> dict[str, Any]:
         )
         if hit:
             abstract = paper.get("abstract")
-            if isinstance(abstract, str) and abstract.strip():
-                hit["abstract"] = abstract.strip()
-            journal = paper.get("journal_name")
-            if isinstance(journal, str) and journal.strip():
-                hit["journal"] = journal.strip()
-            for key in ("pages", "volume", "issue", "url"):
-                value = paper.get(key)
-                if isinstance(value, str) and value.strip():
-                    hit[key] = value.strip()
+            if isinstance(abstract, str):
+                cleaned_abstract = html.unescape(abstract).strip()
+                if cleaned_abstract:
+                    hit["abstract"] = cleaned_abstract
+            journal = _biblio_text(paper.get("journal_name"))
+            if journal:
+                hit["journal"] = journal
+            for key in ("pages", "volume", "issue"):
+                cleaned = _biblio_text(paper.get(key))
+                if cleaned:
+                    hit[key] = cleaned
+            url_val = paper.get("url")
+            if isinstance(url_val, str) and url_val.strip():
+                hit["url"] = url_val.strip()
             hits.append(hit)
     results = payload.get("results") or []
     row_count = len(results) if isinstance(results, list) else 0
@@ -563,8 +602,10 @@ def unpaywall_lookup(doi: str) -> dict[str, Any]:
                 oa_url = landing.strip()
     row: dict[str, Any] = {"called": True, "doi": doi, "oa_url": oa_url}
     title = payload.get("title")
-    if isinstance(title, str) and title.strip():
-        row["title"] = title.strip()
+    if isinstance(title, str):
+        cleaned_title = re.sub(r"\s+", " ", html.unescape(title)).strip()
+        if cleaned_title:
+            row["title"] = cleaned_title
     year = payload.get("year")
     if isinstance(year, int) and not isinstance(year, bool):
         row["year"] = str(year)
@@ -996,6 +1037,116 @@ def _save_lookup_pdfs(
     return saved
 
 
+def _normalize_locator(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    return value.strip().replace("\\", "/")
+
+
+def _load_prior_pdf_files(essay_id: str) -> list[dict[str, Any]]:
+    """Prior pdf_files lookup metadata saved on search-results.json, if any."""
+    path = work_dir(essay_id) / "search-results.json"
+    if not path.is_file():
+        return []
+    try:
+        stored = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    if not isinstance(stored, dict):
+        return []
+    raw = stored.get("pdf_files")
+    if not isinstance(raw, list):
+        return []
+    return [item for item in raw if isinstance(item, dict)]
+
+
+def _merge_pdf_record(older: dict[str, Any], newer: dict[str, Any]) -> dict[str, Any]:
+    """Merge two pdf_files lookup rows for the same locator/DOI, with newer winning."""
+    merged = dict(older)
+    older_sources = older.get("field_sources")
+    merged_sources: dict[str, str] = (
+        {str(k): str(v) for k, v in older_sources.items() if isinstance(k, str)}
+        if isinstance(older_sources, dict)
+        else {}
+    )
+    for key, value in newer.items():
+        if key == "field_sources":
+            if isinstance(value, dict):
+                for src_key, src_val in value.items():
+                    if isinstance(src_key, str) and isinstance(src_val, str) and src_val.strip():
+                        merged_sources[src_key] = src_val.strip()
+            continue
+        if key == "locator":
+            norm = _normalize_locator(value)
+            if norm:
+                merged["locator"] = norm
+            continue
+        if isinstance(value, str):
+            if value.strip():
+                merged[key] = value.strip()
+        elif value is not None:
+            merged[key] = value
+    if merged_sources:
+        merged["field_sources"] = merged_sources
+    if "locator" in merged:
+        norm = _normalize_locator(merged["locator"])
+        if norm:
+            merged["locator"] = norm
+    return merged
+
+
+def _merge_pdf_files(
+    prior: list[dict[str, Any]],
+    current: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Keep all earlier pdf_files records and let newer metadata win on the same locator."""
+    merged: list[dict[str, Any]] = []
+    by_locator: dict[str, int] = {}
+    by_doi: dict[str, int] = {}
+
+    def _upsert(raw: dict[str, Any]) -> None:
+        entry = dict(raw)
+        norm_loc = _normalize_locator(entry.get("locator"))
+        if norm_loc:
+            entry["locator"] = norm_loc
+        loc_key = norm_loc.casefold()
+        doi_key = canonical_doi(entry.get("doi"))
+        if not loc_key and not doi_key:
+            return
+        match_idx: int | None = None
+        if loc_key and loc_key in by_locator:
+            match_idx = by_locator[loc_key]
+        elif doi_key and doi_key in by_doi:
+            candidate_idx = by_doi[doi_key]
+            existing_loc = _normalize_locator(merged[candidate_idx].get("locator")).casefold()
+            if not existing_loc or not loc_key or existing_loc == loc_key:
+                match_idx = candidate_idx
+        if match_idx is not None:
+            updated = _merge_pdf_record(merged[match_idx], entry)
+            merged[match_idx] = updated
+            updated_loc = _normalize_locator(updated.get("locator")).casefold()
+            updated_doi = canonical_doi(updated.get("doi"))
+            if updated_loc:
+                by_locator[updated_loc] = match_idx
+            if updated_doi:
+                by_doi[updated_doi] = match_idx
+            return
+        idx = len(merged)
+        merged.append(entry)
+        if loc_key:
+            by_locator[loc_key] = idx
+        if doi_key:
+            by_doi[doi_key] = idx
+
+    for row in prior:
+        if isinstance(row, dict):
+            _upsert(row)
+    for row in current:
+        if isinstance(row, dict):
+            _upsert(row)
+    return merged
+
+
 def _save_openalex_abstracts(
     essay_id: str,
     card: dict[str, Any],
@@ -1166,6 +1317,40 @@ def _remember_unpaywall(slot: dict[str, Any], seen: set[str]) -> None:
     _remember_unpaywall_slots([slot], seen)
 
 
+def _is_quota_cap_refusal(body: dict[str, Any]) -> bool:
+    refused = body.get("refused")
+    if not isinstance(refused, dict):
+        return False
+    if refused.get("status") != 429:
+        return False
+    detail = refused.get("detail")
+    return isinstance(detail, str) and safe_url.is_quota_cap_text(detail)
+
+
+def _quota_skipped_consensus(refused: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "called": False,
+        "tier": None,
+        "hits": [],
+        "miss": "consensus",
+        "refused": dict(refused),
+    }
+
+
+def _run_consensus_slots(slots: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    quota_refused: dict[str, Any] | None = None
+    for slot in slots:
+        if quota_refused is not None:
+            results.append(_quota_skipped_consensus(quota_refused))
+            continue
+        body = consensus_search(slot["question"])
+        results.append(body)
+        if _is_quota_cap_refusal(body):
+            quota_refused = dict(body["refused"])
+    return results
+
+
 def _run_initial_searches(
     slots: list[dict[str, Any]],
     question: str,
@@ -1181,13 +1366,13 @@ def _run_initial_searches(
             openalex_search(slot["question"], cursor=cursor)
             for slot, cursor in zip(slots, cursors, strict=True)
         ]
-        cs_results = [consensus_search(slot["question"]) for slot in slots]
+        cs_results = _run_consensus_slots(slots)
         return oa_results, cs_results
 
     bound_root = bound_workspace_root()
 
     def _run_consensus_serial() -> list[dict[str, Any]]:
-        return [consensus_search(slot["question"]) for slot in slots]
+        return _run_consensus_slots(slots)
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         consensus_future: Future[list[dict[str, Any]]] | None = None
@@ -1213,7 +1398,7 @@ def _run_initial_searches(
         if consensus_future is not None:
             cs_results = consensus_future.result()
         else:
-            cs_results = [consensus_search(slot["question"]) for slot in slots]
+            cs_results = _run_consensus_slots(slots)
     return oa_results, cs_results
 
 
@@ -1427,9 +1612,12 @@ def _build_floor_card(question: str, essay_id: str, reply: Any = None) -> dict[s
     if resume:
         seen_cursors.add(resume)
     oa_results, cs_results = _run_initial_searches(slots, question, resume, status)
+    consensus_quota_refused: dict[str, Any] | None = None
     for slot, oa_body, cs_body in zip(slots, oa_results, cs_results, strict=True):
         _take_openalex(slot, oa_body, extend=False)
         _take_consensus(slot, cs_body, status, extend=False)
+        if consensus_quota_refused is None and _is_quota_cap_refusal(cs_body):
+            consensus_quota_refused = dict(cs_body["refused"])
     _remember_unpaywall_slots(slots, seen)
     count = _count_slots(slots)
     raw_floor = floor.get("floor")
@@ -1478,9 +1666,20 @@ def _build_floor_card(question: str, essay_id: str, reply: Any = None) -> dict[s
             if page_key is not None and not slot["consensus"].get("refused"):
                 seen_pages.add(page_key)
                 slot["consensus"].pop("next_page", None)
+                if consensus_quota_refused is not None:
+                    _take_consensus(
+                        slot,
+                        _quota_skipped_consensus(consensus_quota_refused),
+                        status,
+                        extend=True,
+                    )
+                    continue
+                page_body = consensus_search(slot["question"], page=next_page)
+                if _is_quota_cap_refusal(page_body):
+                    consensus_quota_refused = dict(page_body["refused"])
                 _take_consensus(
                     slot,
-                    consensus_search(slot["question"], page=next_page),
+                    page_body,
                     status,
                     extend=True,
                 )
@@ -1828,8 +2027,9 @@ def essay_dig(
     if abstract_files:
         card["abstract_files"] = abstract_files
         body["abstract_files"] = abstract_files
+    prior_pdf_files = _load_prior_pdf_files(essay_id)
     papers = downloads_body.get("papers") if isinstance(downloads_body, dict) else None
-    pdf_files = _save_lookup_pdfs(card, papers)
+    pdf_files = _merge_pdf_files(prior_pdf_files, _save_lookup_pdfs(card, papers))
     if pdf_files:
         card["pdf_files"] = pdf_files
         body["pdf_files"] = pdf_files

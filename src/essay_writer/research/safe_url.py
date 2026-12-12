@@ -23,6 +23,7 @@ from __future__ import annotations
 import errno
 import http.client
 import ipaddress
+import json
 import os
 import re
 import socket
@@ -54,6 +55,56 @@ _FAKE_IP_NETWORK = ipaddress.IPv4Network("198.18.0.0/15")
 _NAT64_WELL_KNOWN = ipaddress.IPv6Network("64:ff9b::/96")
 _READ_CHUNK = 64 * 1024
 _SENSITIVE_HEADERS = frozenset({"authorization", "proxy-authorization", "x-api-key", "cookie"})
+_QUOTA_CAP_PHRASES = (
+    "hard_cap_reached",
+    "hard cap",
+    "usage cap",
+    "usage limit",
+    "monthly cap",
+    "monthly limit",
+    "credit limit",
+    "credits exhausted",
+    "out of credits",
+    "plan limit",
+    "spending limit",
+)
+_QUOTA_QUALIFIERS = ("cap", "limit", "exceed", "reach", "exhaust", "period", "usage")
+
+
+def is_quota_cap_text(text: str) -> bool:
+    """True when error text describes a billing or usage quota cap rather than transient throttling."""
+    if not isinstance(text, str) or not text.strip():
+        return False
+    folded = text.casefold()
+    if any(phrase in folded for phrase in _QUOTA_CAP_PHRASES):
+        return True
+    if "billing" in folded and any(word in folded for word in _QUOTA_QUALIFIERS):
+        return True
+    return "quota" in folded and any(word in folded for word in _QUOTA_QUALIFIERS)
+
+
+def is_quota_cap_body(body: bytes) -> bool:
+    """True when an HTTP 429 body signals a billing or quota cap."""
+    if not body:
+        return False
+    sample = body[:16384].decode("utf-8", errors="ignore")
+    if not sample.strip():
+        return False
+    try:
+        payload = json.loads(sample)
+    except json.JSONDecodeError:
+        payload = None
+    if isinstance(payload, dict):
+        for key in ("error", "code", "type", "detail", "message"):
+            value = payload.get(key)
+            if isinstance(value, str) and is_quota_cap_text(value):
+                return True
+            if isinstance(value, dict):
+                for nested_key in ("code", "type", "detail", "message"):
+                    nested_val = value.get(nested_key)
+                    if isinstance(nested_val, str) and is_quota_cap_text(nested_val):
+                        return True
+    return is_quota_cap_text(sample)
 
 
 class Refused(urllib.error.URLError):
@@ -796,6 +847,18 @@ def open_url(
                 raw = opener(request, connect)
             except urllib.error.HTTPError as exc:
                 status = int(exc.code or 0)
+                if status == 429:
+                    error_body = _read_error_body(
+                        exc, max_bytes, clock=timer, read_budget=error_budget
+                    )
+                    if is_quota_cap_body(error_body):
+                        return Response(status, exc.headers, error_body)
+                    action = _status_action(status, attempt, attempts, timer, exc)
+                    if action == "retry":
+                        continue
+                    if action == "gave_up":
+                        raise GaveUp(_status_copy(status)) from None
+                    return Response(status, exc.headers, error_body)
                 action = _status_action(status, attempt, attempts, timer, exc)
                 if action == "retry":
                     continue
@@ -808,6 +871,21 @@ def open_url(
                 )
             status = int(getattr(raw, "status", 200) or 200)
             last_status = status
+            if status == 429:
+                response_headers = getattr(raw, "headers", None)
+                body = _read_capped(
+                    raw, response_headers, max_bytes, clock=timer, read_budget=error_budget
+                )
+                if is_quota_cap_body(body):
+                    return Response(status, response_headers, body)
+                action = _status_action(status, attempt, attempts, timer, raw)
+                if action == "retry":
+                    raw = None
+                    continue
+                if action == "gave_up":
+                    raw = None
+                    raise GaveUp(_status_copy(status)) from None
+                return Response(status, response_headers, body)
             action = _status_action(status, attempt, attempts, timer, raw)
             if action == "retry":
                 raw = None

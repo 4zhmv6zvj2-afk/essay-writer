@@ -8,8 +8,13 @@ it does not invent an address.
 from __future__ import annotations
 
 import json
+import re
+import urllib.parse
+from pathlib import Path
 from typing import Any
 
+from essay_writer.research.downloads import _pdf_stem
+from essay_writer.research.sources import canonical_doi
 from essay_writer.student_voice import say
 from essay_writer.workspace.confirm import (
     PREVIEW,
@@ -21,7 +26,7 @@ from essay_writer.workspace.confirm import (
     save_draft,
 )
 from essay_writer.workspace.known_paths import guard_write_door
-from essay_writer.workspace.paths import sequence_write_error, work_dir
+from essay_writer.workspace.paths import sequence_write_error, uploads_dir, work_dir
 from essay_writer.workspace.state import guard_damaged_records, load_state
 
 TOOL = "essay_download_remaining"
@@ -36,22 +41,107 @@ def _http(value: object) -> str | None:
     return None
 
 
+_COLLISION_SUFFIX = re.compile(r"-\d+$")
+
+
+def _base_pdf_stem(filename: str) -> str:
+    stem = Path(filename.replace("\\", "/")).stem.casefold()
+    return _COLLISION_SUFFIX.sub("", stem)
+
+
+def _url_pdf_filename(url: str) -> str:
+    try:
+        raw_path = urllib.parse.unquote(urllib.parse.urlsplit(url).path)
+    except ValueError:
+        return ""
+    name = raw_path.rsplit("/", 1)[-1].strip()
+    if name.casefold().endswith(".pdf"):
+        return name.casefold()
+    return ""
+
+
+def _downloaded_index(
+    essay_id: str,
+    state: dict[str, Any],
+    card: dict[str, Any],
+) -> tuple[set[str], set[str], set[str], set[str]]:
+    """Collect URLs, canonical DOIs, PDF filenames, and base stems already downloaded."""
+    saved_urls: set[str] = set()
+    saved_dois: set[str] = set()
+    saved_filenames: set[str] = set()
+
+    def _record_row(item: object) -> None:
+        if not isinstance(item, dict):
+            return
+        for key in ("url", "oa_url", "pdf_url"):
+            raw_url = _http(item.get(key))
+            if raw_url:
+                saved_urls.add(raw_url)
+        doi_key = canonical_doi(item.get("doi"))
+        if doi_key:
+            saved_dois.add(doi_key)
+        for key in ("path", "locator"):
+            raw_path = item.get(key)
+            if isinstance(raw_path, str) and raw_path.strip().casefold().endswith(".pdf"):
+                saved_filenames.add(Path(raw_path.strip().replace("\\", "/")).name.casefold())
+
+    for item in state.get("papers") or []:
+        _record_row(item)
+    downloads_block = card.get("downloads")
+    if isinstance(downloads_block, dict):
+        for item in downloads_block.get("papers") or []:
+            _record_row(item)
+    for item in card.get("pdf_files") or []:
+        _record_row(item)
+
+    folder = uploads_dir(essay_id)
+    if folder.is_dir():
+        for pdf_path in folder.glob("*.pdf"):
+            if pdf_path.is_file():
+                saved_filenames.add(pdf_path.name.casefold())
+
+    saved_stems = {_base_pdf_stem(name) for name in saved_filenames if name}
+    return saved_urls, saved_dois, saved_filenames, saved_stems
+
+
 def leftover_addresses(essay_id: str) -> list[dict[str, str]]:
     """Free-alt addresses already stored for leftovers. Nothing is looked up."""
     from essay_writer.research.download_state import load_download_state
 
     state = load_download_state(essay_id)
-    saved = {
-        item.get("url")
-        for item in state.get("papers") or []
-        if isinstance(item, dict) and isinstance(item.get("url"), str)
-    }
+    card_path = work_dir(essay_id) / "search-results.json"
+    card: dict[str, Any] = {}
+    if card_path.is_file():
+        try:
+            loaded = json.loads(card_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            loaded = {}
+        if isinstance(loaded, dict):
+            card = loaded
+
+    saved_urls, saved_dois, saved_filenames, saved_stems = _downloaded_index(
+        essay_id, dict(state), card
+    )
     found: list[dict[str, str]] = []
     seen: set[str] = set()
 
+    def _already_downloaded(url_text: str, doi_raw: object) -> bool:
+        if url_text in saved_urls:
+            return True
+        doi_key = canonical_doi(doi_raw) or canonical_doi(url_text)
+        if doi_key and doi_key in saved_dois:
+            return True
+        candidate_stem = _pdf_stem(doi_key or None, url_text).casefold()
+        if f"{candidate_stem}.pdf" in saved_filenames or candidate_stem in saved_stems:
+            return True
+        url_name = _url_pdf_filename(url_text)
+        if url_name and (url_name in saved_filenames or _base_pdf_stem(url_name) in saved_stems):
+            return True
+        return False
+
     def add(url: object, **meta: object) -> None:
         text = _http(url)
-        if text is None or text in seen or text in saved:
+        if text is None or text in seen or _already_downloaded(text, meta.get("doi")):
             return
         seen.add(text)
         row: dict[str, str] = {"url": text}
@@ -63,15 +153,6 @@ def leftover_addresses(essay_id: str) -> list[dict[str, str]]:
     for item in state.get("failures") or []:
         if isinstance(item, dict):
             add(item.get("url"), doi=item.get("doi"), title=item.get("title"))
-    card_path = work_dir(essay_id) / "search-results.json"
-    card: dict[str, Any] = {}
-    if card_path.is_file():
-        try:
-            loaded = json.loads(card_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            loaded = {}
-        if isinstance(loaded, dict):
-            card = loaded
     for item in card.get("unpaywall") or []:
         if isinstance(item, dict):
             add(item.get("oa_url"), doi=item.get("doi"))

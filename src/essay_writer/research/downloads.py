@@ -22,6 +22,7 @@ host, or a bad redirect is an empty download, never a truncated paper.
 from __future__ import annotations
 
 import contextvars
+import hashlib
 import http.client
 import re
 import threading
@@ -221,10 +222,14 @@ def _http_url(url: str) -> bool:
     return http_url(url)
 
 
-def _pdf_name(doi: str | None, url: str, taken: set[str]) -> str:
+def _pdf_stem(doi: str | None, url: str) -> str:
     stem = doi or url
     stem = re.sub(r"^https?://", "", stem, flags=re.IGNORECASE)
-    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._")[:80] or "download"
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._")[:80] or "download"
+
+
+def _pdf_name(doi: str | None, url: str, taken: set[str]) -> str:
+    stem = _pdf_stem(doi, url)
     name = f"{stem}.pdf"
     if name not in taken:
         return name
@@ -232,6 +237,36 @@ def _pdf_name(doi: str | None, url: str, taken: set[str]) -> str:
     while f"{stem}-{number}.pdf" in taken:
         number += 1
     return f"{stem}-{number}.pdf"
+
+
+def _sibling_pdfs(folder: Path, stem: str) -> list[Path]:
+    pattern = re.compile(rf"^{re.escape(stem)}(?:-(\d+))?\.pdf$")
+    matches: list[tuple[int, Path]] = []
+    if not folder.is_dir():
+        return []
+    for entry in folder.iterdir():
+        if entry.is_symlink() or not entry.is_file():
+            continue
+        found = pattern.match(entry.name)
+        if found is None:
+            continue
+        rank = 1 if found.group(1) is None else int(found.group(1))
+        matches.append((rank, entry))
+    matches.sort(key=lambda item: (item[0], item[1].name))
+    return [entry for _rank, entry in matches]
+
+
+def _matching_sibling_pdf(folder: Path, stem: str, body: bytes) -> Path | None:
+    """Return an existing sibling PDF for ``stem`` with byte-identical SHA-256 content."""
+    target_digest = hashlib.sha256(body).digest()
+    for sibling in _sibling_pdfs(folder, stem):
+        try:
+            existing_bytes = sibling.read_bytes()
+        except OSError:
+            continue
+        if hashlib.sha256(existing_bytes).digest() == target_digest:
+            return sibling
+    return None
 
 
 def _live_papers(essay_id: str, papers: list[SavedPaperRow]) -> list[SavedPaperRow]:
@@ -907,17 +942,24 @@ def _save_pdf(
         return None
     folder = uploads_dir(essay_id)
     folder.mkdir(parents=True, exist_ok=True)
-    taken = {path.name for path in folder.glob("*.pdf")}
-    for item in papers:
-        raw = item.get("path")
-        if isinstance(raw, str) and raw:
-            taken.add(raw.rsplit("/", 1)[-1])
-    name = _pdf_name(candidate.get("doi"), candidate["url"], taken)
-    path = folder / name
+    stem = _pdf_stem(candidate.get("doi"), candidate["url"])
+    existing = _matching_sibling_pdf(folder, stem, body)
+    reused = existing is not None
+    if existing is not None:
+        path = existing
+    else:
+        taken = {item_path.name for item_path in folder.glob("*.pdf")}
+        for item in papers:
+            raw = item.get("path")
+            if isinstance(raw, str) and raw:
+                taken.add(raw.rsplit("/", 1)[-1])
+        name = _pdf_name(candidate.get("doi"), candidate["url"], taken)
+        path = folder / name
 
     if research_file(essay_id, str(path), save=True) is None:
         return None
-    replace_bytes(path, body)
+    if not reused:
+        replace_bytes(path, body)
 
     if not readable_pdf(body) or len(body) > PART_LIMIT:
         chopped = chop_pdf(path)

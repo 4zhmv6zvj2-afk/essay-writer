@@ -376,6 +376,10 @@ def test_multi_host_downloads_run_concurrently_and_serialize_same_host(
                         beta1_done.set()
                     elif url == "https://alpha.example.org/p1.pdf":
                         assert beta1_done.wait(timeout=2.0)
+                if url == "https://alpha.example.org/p1.pdf":
+                    return 200, "application/pdf", PDF + b"% alpha-p1\n"
+                if url == "https://beta.example.org/p1.pdf":
+                    return 200, "application/pdf", PDF + b"% beta-p1\n"
                 return 200, "application/pdf", PDF
             finally:
                 tracker.leave(host)
