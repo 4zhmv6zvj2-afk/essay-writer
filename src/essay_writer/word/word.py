@@ -823,7 +823,7 @@ def _load_latest_validated_draft(
             "validate",
             "Validate this draft, show it, then save, before Word preview.",
             path=planned,
-            next="Run essay_draft_validate (preview then save), then run essay_draft_render_word.",
+            next="Validate this draft, show it, and save it, then ask me to preview the Word file again.",
         )
     best_key: tuple[str, int, int] | None = None
     best_digest = ""
@@ -856,7 +856,7 @@ def _load_latest_validated_draft(
             "validate",
             "Validate this draft, show it, then save, before Word preview.",
             path=planned,
-            next="Run essay_draft_validate (preview then save), then run essay_draft_render_word.",
+            next="Validate this draft, show it, and save it, then ask me to preview the Word file again.",
         )
     if best_item.get("ok") is not True:
         return None, refuse(
@@ -865,7 +865,7 @@ def _load_latest_validated_draft(
             blockers=best_item.get("blockers") or [],
             path=planned,
             pack_digest=best_digest,
-            next="Fix the blockers, validate and save again, then run essay_draft_render_word.",
+            next="Fix the blockers, validate and save again, then ask me to preview the Word file again.",
         )
     if isinstance(best_record, Mapping):
         payload = best_record.get("payload")
@@ -892,7 +892,7 @@ def _load_latest_validated_draft(
         "No saved validated draft matching the latest validation was found on disk.",
         path=planned,
         pack_digest=best_digest,
-        next="Send the draft or run essay_draft_validate (preview then save) again.",
+        next="Send the draft, or ask me to validate and save it again.",
     )
 
 
