@@ -556,6 +556,18 @@ def gather_source(
                 "reason": f"{label} uses a sample reference list. Those lines were not gathered.",
             }
         ]
+    from essay_writer.research.sources import is_retracted_source
+
+    if is_retracted_source(raw):
+        return None, [
+            {
+                "code": "retracted-source",
+                "reason": (
+                    f"{label} has been retracted and cannot be used in this essay. "
+                    "Remove it from the sources and draft."
+                ),
+            }
+        ]
     paid = _paid(raw)
     if paid:
         return None, [

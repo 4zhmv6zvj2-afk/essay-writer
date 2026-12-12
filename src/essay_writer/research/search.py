@@ -43,6 +43,7 @@ from essay_writer.research.sources import (
     canonical_doi,
     field_is_known,
     field_value,
+    is_retracted_source,
 )
 from essay_writer.student_voice import say
 from essay_writer.workspace.confirm import (
@@ -471,6 +472,8 @@ def openalex_search(query: str, cursor: str | None = None) -> dict[str, Any]:
             work.get("title"), work.get("publication_year"), work.get("doi"), authors, "openalex"
         )
         if hit:
+            if work.get("is_retracted") is True:
+                hit["retracted"] = True
             abstract = _abstract_from_index(work.get("abstract_inverted_index"))
             if abstract:
                 hit["abstract"] = abstract
@@ -824,7 +827,7 @@ def _abstract_hits(card: dict[str, Any]) -> list[dict[str, Any]]:
         if not isinstance(hits, list):
             continue
         for hit in hits:
-            if not isinstance(hit, dict):
+            if not isinstance(hit, dict) or is_retracted_source(hit):
                 continue
             abstract = hit.get("abstract")
             if isinstance(abstract, str) and abstract.strip():
@@ -1169,11 +1172,20 @@ def _open_candidates(card: dict[str, Any]) -> list[dict[str, Any]]:
     """OpenAlex and Unpaywall PDF or open-access URLs already on the card.
 
     A Consensus URL is not fetched. A hit with neither official URL adds nothing.
+    Retracted papers are strictly excluded from downloads.
     """
     titles: dict[str, str] = {}
+    retracted_dois: set[str] = set()
     for hit in list(card["openalex"]["hits"]) + list(card["consensus"]["hits"]):
+        if not isinstance(hit, dict):
+            continue
         doi = hit.get("doi")
         title = hit.get("title")
+        if is_retracted_source(hit):
+            key = canonical_doi(doi)
+            if key:
+                retracted_dois.add(key)
+            continue
         if isinstance(doi, str) and isinstance(title, str) and title.strip():
             titles[doi] = title.strip()
     candidates: list[dict[str, Any]] = []
@@ -1181,6 +1193,9 @@ def _open_candidates(card: dict[str, Any]) -> list[dict[str, Any]]:
 
     def add(url: str | None, doi: object, title: object) -> None:
         if url is None or url in seen:
+            return
+        doi_key = canonical_doi(doi)
+        if doi_key and doi_key in retracted_dois:
             return
         seen.add(url)
         candidate: dict[str, Any] = {"url": url}
@@ -1194,12 +1209,12 @@ def _open_candidates(card: dict[str, Any]) -> list[dict[str, Any]]:
         candidates.append(candidate)
 
     for hit in card["openalex"]["hits"]:
-        if not isinstance(hit, dict):
+        if not isinstance(hit, dict) or is_retracted_source(hit):
             continue
         add(_http_url(hit.get("pdf_url")), hit.get("doi"), hit.get("title"))
         add(_http_url(hit.get("oa_url")), hit.get("doi"), hit.get("title"))
     for item in card["unpaywall"]:
-        if not isinstance(item, dict):
+        if not isinstance(item, dict) or is_retracted_source(item):
             continue
         add(_http_url(item.get("oa_url")), item.get("doi"), None)
     return candidates
@@ -1210,7 +1225,8 @@ def _hit_lines(hits: list[dict[str, Any]]) -> list[str]:
     for hit in hits:
         year = f" ({hit['year']})" if hit.get("year") else ""
         doi = f" https://doi.org/{hit['doi']}" if hit.get("doi") else ""
-        lines.append(f"- {hit['title']}{year}.{doi}")
+        retracted = " [RETRACTED — excluded; do not cite]" if is_retracted_source(hit) else ""
+        lines.append(f"- {hit['title']}{year}.{doi}{retracted}")
     return lines
 
 

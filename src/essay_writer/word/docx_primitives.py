@@ -316,6 +316,26 @@ def docx_temp(path: Path) -> Path:
     return Path(path).with_suffix(".docx.tmp")
 
 
+_STALE_STYLES_WITH_EFFECTS_REL = (
+    "http://schemas.microsoft.com/office/2007/relationships/stylesWithEffects"
+)
+
+
+def drop_stale_styles_with_effects(document) -> None:
+    """Drop python-docx's out-of-sync default stylesWithEffects.xml part before saving."""
+    part = getattr(document, "part", None)
+    rels = getattr(part, "rels", None)
+    if rels is None:
+        return
+    stale_rids = [
+        rid
+        for rid, rel in list(rels.items())
+        if getattr(rel, "reltype", None) == _STALE_STYLES_WITH_EFFECTS_REL
+    ]
+    for rid in stale_rids:
+        del rels[rid]
+
+
 def save_docx(path: Path, document) -> None:
     """Write a Word file to a temp file, fsync it, then replace the destination."""
     from essay_writer.workspace.known_paths import refuse_repo_write
@@ -323,6 +343,7 @@ def save_docx(path: Path, document) -> None:
     destination = Path(path)
     refuse_repo_write(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
+    drop_stale_styles_with_effects(document)
     temporary = docx_temp(destination)
     document.save(str(temporary))
     data = temporary.read_bytes()

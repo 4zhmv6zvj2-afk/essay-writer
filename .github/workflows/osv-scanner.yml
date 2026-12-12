@@ -1,0 +1,45 @@
+name: Dependency vulnerability scan (OSV-Scanner)
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "pyproject.toml"
+      - "uv.lock"
+      - "requirements-*.txt"
+      - "requirements-*.in"
+      - ".github/workflows/osv-scanner.yml"
+  pull_request:
+    paths:
+      - "pyproject.toml"
+      - "uv.lock"
+      - "requirements-*.txt"
+      - "requirements-*.in"
+      - ".github/workflows/osv-scanner.yml"
+  schedule:
+    - cron: "0 2 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan-locks:
+    name: Advisory OSV scan (SARIF)
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932  # v2.7.1
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    with:
+      scan-args: |-
+        --lockfile=uv.lock
+        --lockfile=requirements-runtime.txt
+        --lockfile=requirements-ci.txt
+        --lockfile=requirements-build.txt
+      upload-sarif: true
+      fail-on-vuln: false

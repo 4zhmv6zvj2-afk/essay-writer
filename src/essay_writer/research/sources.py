@@ -105,6 +105,18 @@ def text(value: object) -> str:
     return ""
 
 
+def is_retracted_source(source: object) -> bool:
+    """True when a source record or hit is marked retracted."""
+    if not isinstance(source, Mapping):
+        return False
+    raw = source.get("retracted")
+    if raw is True:
+        return True
+    if isinstance(raw, str) and raw.strip().casefold() == "true":
+        return True
+    return False
+
+
 def canonical_doi(value: object) -> str:
     """DOI with the URL and ``doi:`` label removed, trailing dot dropped, case folded."""
     raw = text(value)
