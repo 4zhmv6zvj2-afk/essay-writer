@@ -181,6 +181,7 @@ The where column is a file name. The test owns the codes.
 | stage | (built at the tool) | refuse | The reason sentence names the next step. | state.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | validate.py |
 | draft | The draft was not sent in a form I can read. | refuse | Send the draft again. | validate.py |
+| preview | (built at the tool) | refuse | The reason sentence names the next step. | validate.py |
 | footer | (built at the tool) | refuse | The reason sentence names the next step. | word.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | word.py |
 | draft | The draft was not sent in a form I can read. | refuse | Send the draft again. | word.py |

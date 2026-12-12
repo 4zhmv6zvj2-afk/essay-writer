@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import copy
 import io
 import json
+import posixpath
 import re
 import zipfile
 from collections.abc import Mapping, Sequence
@@ -15,6 +17,7 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from lxml import etree
 
 from essay_writer.brief.assignment_gate import assignment_requirements, gate_content_words
 from essay_writer.brief.assignment_handoff import attach_word_chat
@@ -64,6 +67,7 @@ from essay_writer.student_voice import (
 from essay_writer.word.docx_primitives import (
     DOCX_OPEN_ERRORS,
     HASH_HEADING,
+    MAX_DOCX_MEMBER_BYTES,
     MAX_FOOTER_XML_BYTES,
     WORD_TITLE_LIMIT,
     WORD_TITLE_SPARE,
@@ -91,6 +95,9 @@ from essay_writer.word.draft_record import (
     resolve_saved_sources,
 )
 from essay_writer.word.validate import (
+    TOOL as VALIDATE_TOOL,
+)
+from essay_writer.word.validate import (
     _pack_assignment_text,
     inspect_pack,
     pack_identity,
@@ -109,11 +116,14 @@ from essay_writer.word.word_references import (
     without_withheld_reference_lines,
 )
 from essay_writer.workspace.confirm import (
+    NO_MATCHING_DRAFT,
     PERSON_BLOCK,
     PREVIEW,
     SAVE,
     confirm_ready,
     consume_draft,
+    latest_draft,
+    load_draft_by_digest,
     now,
     phase_refusal,
     refuse,
@@ -121,6 +131,7 @@ from essay_writer.workspace.confirm import (
     writer_clears_left,
 )
 from essay_writer.workspace.durable import replace_bytes
+from essay_writer.workspace.fingerprint import digest
 from essay_writer.workspace.known_paths import guard_write_door, refuse_repo_write
 from essay_writer.workspace.paths import (
     module_code,
@@ -137,11 +148,70 @@ if TYPE_CHECKING:
 TOOL = "essay_draft_render_word"
 
 
+_R_ID_ATTR = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+
+
+def _default_footer_members(archive: zipfile.ZipFile) -> tuple[bool, list[str]]:
+    """Resolve main (default) section footer archive members from document.xml and rels."""
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=False)
+    try:
+        doc_bytes = read_zip_member_bounded(archive, "word/document.xml", MAX_DOCX_MEMBER_BYTES)
+        doc_root = etree.fromstring(doc_bytes, parser=parser)
+    except (KeyError, ValueError, etree.LxmlError):
+        return False, []
+    footer_refs = doc_root.findall(".//" + qn("w:footerReference"))
+    if not footer_refs:
+        return False, []
+    default_rids: list[str] = []
+    for ref in footer_refs:
+        ref_type = ref.get(qn("w:type")) or "default"
+        rid = ref.get(_R_ID_ATTR)
+        if ref_type == "default" and isinstance(rid, str) and rid.strip():
+            default_rids.append(rid.strip())
+    if not default_rids:
+        return True, []
+    try:
+        rels_bytes = read_zip_member_bounded(
+            archive, "word/_rels/document.xml.rels", MAX_FOOTER_XML_BYTES
+        )
+        rels_root = etree.fromstring(rels_bytes, parser=parser)
+    except (KeyError, ValueError, etree.LxmlError):
+        return True, []
+    targets_by_id: dict[str, str] = {}
+    for rel in rels_root:
+        rel_id = rel.get("Id")
+        target = rel.get("Target")
+        if isinstance(rel_id, str) and isinstance(target, str):
+            targets_by_id[rel_id] = target
+    members: list[str] = []
+    for rid in default_rids:
+        raw_target = targets_by_id.get(rid)
+        if not raw_target:
+            continue
+        cleaned = raw_target.lstrip("/")
+        joined = cleaned if cleaned.startswith("word/") else posixpath.join("word", cleaned)
+        normalized = posixpath.normpath(joined)
+        if normalized.startswith("word/") and ".." not in normalized.split("/"):
+            members.append(normalized)
+    return True, members
+
+
 def empty_footer_refusal(path) -> dict[str, object] | None:
-    """Refuse a Word file whose footer has no PAGE field."""
+    """Refuse a Word file whose main section footer has no PAGE field."""
     reason = "The page number is missing. An empty footer is refused."
     try:
         with zipfile.ZipFile(path, "r") as archive:
+            has_refs, targets = _default_footer_members(archive)
+            if has_refs:
+                if not targets:
+                    return refuse("footer", reason, wrote=False)
+                for member in targets:
+                    xml = read_zip_member_bounded(archive, member, MAX_FOOTER_XML_BYTES).decode(
+                        "utf-8"
+                    )
+                    if "PAGE" in xml and "instrText" in xml:
+                        return None
+                return refuse("footer", reason, wrote=False)
             xml = read_zip_member_bounded(archive, "word/footer1.xml", MAX_FOOTER_XML_BYTES).decode(
                 "utf-8"
             )
@@ -419,14 +489,14 @@ def write_docx(
     layout = layout_for(essay_id)
     body_pt = int(layout.get("body_pt") or 12)
     heading_size = int(layout.get("heading_pt") or 14)
-    document = Document()
-    style_document(document, essay_id)
-    if not _footer_has_page(document):
-        raise EmptyFooter()
-    document.core_properties.title = _word_document_title(essay_id, pack, report, Path(path))
     stored_cover = report.get("cover")
     lines = stored_cover if isinstance(stored_cover, list) else cover_lines(essay_id, pack, report)
     lines = _cover_without_opening(lines, printed_sections)
+    document = Document()
+    style_document(document, essay_id, different_first_page=bool(lines))
+    if not _footer_has_page(document):
+        raise EmptyFooter()
+    document.core_properties.title = _word_document_title(essay_id, pack, report, Path(path))
     for index, line in enumerate(lines):
         paragraph(document, line, center=True, size=16 if index == 0 else 14, bold=True)
     document.add_page_break()
@@ -731,6 +801,7 @@ _HARD_WORD_BLOCKERS = frozenset(
 @dataclass(frozen=True)
 class _WordPreflight:
     written: bool
+    raw_draft: dict[str, Any]
     pack: dict[str, Any]
     report: dict[str, Any]
 
@@ -740,11 +811,197 @@ class _WordConfirmReady:
     digest: object
 
 
+def _load_latest_validated_draft(
+    essay_id: str,
+) -> tuple[dict[str, Any] | None, dict[str, object] | None]:
+    """Load the latest saved passing validated draft pack from disk (never unvalidated files)."""
+    state = load_state(essay_id)
+    validations = state.get("validations")
+    planned = _planned(essay_id)
+    if not isinstance(validations, dict) or not validations:
+        return None, refuse(
+            "validate",
+            "Validate this draft, show it, then save, before Word preview.",
+            path=planned,
+            next="Validate this draft, show it, and save it, then ask me to preview the Word file again.",
+        )
+    best_key: tuple[str, int, int] | None = None
+    best_digest = ""
+    best_item: dict[str, Any] | None = None
+    best_record: Mapping[str, Any] | None = None
+    for idx, (key, item) in enumerate(validations.items()):
+        if not isinstance(item, dict):
+            continue
+        raw_digest = item.get("pack_digest")
+        val_digest = (
+            raw_digest
+            if isinstance(raw_digest, str) and raw_digest.strip()
+            else (key if isinstance(key, str) else "")
+        )
+        if not val_digest:
+            continue
+        record = load_draft_by_digest(essay_id, VALIDATE_TOOL, val_digest)
+        raw_ns = record.get("written_ns") if isinstance(record, dict) else None
+        written_ns = raw_ns if isinstance(raw_ns, int) else 0
+        confirmed_at = item.get("confirmed_at")
+        stamp = confirmed_at if isinstance(confirmed_at, str) else ""
+        order = (stamp, written_ns, idx)
+        if best_key is None or order >= best_key:
+            best_key = order
+            best_digest = val_digest
+            best_item = item
+            best_record = record
+    if best_item is None or not best_digest:
+        return None, refuse(
+            "validate",
+            "Validate this draft, show it, then save, before Word preview.",
+            path=planned,
+            next="Validate this draft, show it, and save it, then ask me to preview the Word file again.",
+        )
+    if best_item.get("ok") is not True:
+        return None, refuse(
+            "validate",
+            "The latest saved validation did not pass. Word was not written.",
+            blockers=best_item.get("blockers") or [],
+            path=planned,
+            pack_digest=best_digest,
+            next="Fix the blockers, validate and save again, then ask me to preview the Word file again.",
+        )
+    if isinstance(best_record, Mapping):
+        payload = best_record.get("payload")
+        pack = payload.get("pack") if isinstance(payload, Mapping) else None
+        if isinstance(pack, dict) and pack_identity(essay_id, pack) == best_digest:
+            return copy.deepcopy(pack), None
+    saved_pack = state.get("saved_pack")
+    if isinstance(saved_pack, dict) and pack_identity(essay_id, saved_pack) == best_digest:
+        return copy.deepcopy(saved_pack), None
+    draft_path = work_dir(essay_id) / "draft.json"
+    if draft_path.is_file() and not draft_path.is_symlink():
+        try:
+            candidate = json.loads(draft_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            candidate = None
+        if isinstance(candidate, dict):
+            if pack_identity(essay_id, candidate) == best_digest:
+                return copy.deepcopy(candidate), None
+            normalized = pack_with_registration(essay_id, word_pack(essay_id, candidate))
+            if pack_identity(essay_id, normalized) == best_digest:
+                return copy.deepcopy(candidate), None
+    return None, refuse(
+        "validate",
+        "No saved validated draft matching the latest validation was found on disk.",
+        path=planned,
+        pack_digest=best_digest,
+        next="Send the draft, or ask me to validate and save it again.",
+    )
+
+
+def _load_pending_word_preview(
+    essay_id: str,
+    *,
+    stage: str | None,
+    preview_fingerprint: str | None,
+) -> tuple[dict[str, Any] | None, dict[str, object] | None]:
+    """Load the pending render-word preview pack from disk, verifying fingerprint and stage."""
+    planned = _planned(essay_id)
+    if preview_fingerprint is not None:
+        fp = preview_fingerprint.strip() if isinstance(preview_fingerprint, str) else ""
+        record = load_draft_by_digest(essay_id, TOOL, fp) if fp else None
+    else:
+        record = latest_draft(essay_id, TOOL, stage=stage, include_consumed=True)
+    if record is None or record.get("consumed") is True:
+        return None, refuse(
+            "preview",
+            NO_MATCHING_DRAFT,
+            step=SAVE,
+            wrote=False,
+            path=planned,
+            next="Ask me to preview the Word file again, then save.",
+        )
+    payload = record.get("payload")
+    if not isinstance(payload, dict) or payload.get("essay_id") not in (None, essay_id):
+        return None, refuse(
+            "preview",
+            NO_MATCHING_DRAFT,
+            step=SAVE,
+            wrote=False,
+            path=planned,
+            next="Ask me to preview the Word file again, then save.",
+        )
+    if stage is not None and payload.get("stage") != stage:
+        return None, refuse(
+            "preview",
+            NO_MATCHING_DRAFT,
+            step=SAVE,
+            wrote=False,
+            path=planned,
+            next="Ask me to preview the Word file again, then save.",
+        )
+    pack = payload.get("pack")
+    if not isinstance(pack, dict):
+        return None, refuse(
+            "preview",
+            NO_MATCHING_DRAFT,
+            step=SAVE,
+            wrote=False,
+            path=planned,
+            next="Ask me to preview the Word file again, then save.",
+        )
+    return copy.deepcopy(pack), None
+
+
+def _lookup_validation(
+    essay_id: str,
+    state: Mapping[str, Any],
+    raw_draft: Mapping[str, Any],
+    prepared_pack: dict[str, Any],
+) -> tuple[str, object]:
+    """Find the saved validation matching the prepared or original validated draft."""
+    validations = state.get("validations")
+    identity = pack_identity(essay_id, prepared_pack)
+    if not isinstance(validations, Mapping):
+        return identity, None
+    found = validations.get(identity)
+    if found is not None:
+        return identity, found
+    raw_id = pack_identity(essay_id, dict(raw_draft))
+    raw_found = validations.get(raw_id)
+    if raw_found is not None:
+        return raw_id, raw_found
+    for key, item in validations.items():
+        if not isinstance(item, Mapping) or item.get("ok") is not True:
+            continue
+        raw_digest = item.get("pack_digest")
+        val_id = (
+            raw_digest
+            if isinstance(raw_digest, str) and raw_digest.strip()
+            else (key if isinstance(key, str) else "")
+        )
+        if not val_id:
+            continue
+        rec = load_draft_by_digest(essay_id, VALIDATE_TOOL, val_id)
+        if not isinstance(rec, Mapping):
+            continue
+        payload = rec.get("payload")
+        saved_pack = payload.get("pack") if isinstance(payload, Mapping) else None
+        if not isinstance(saved_pack, dict):
+            continue
+        normalized = apply_outline_primary(
+            essay_id, pack_with_registration(essay_id, word_pack(essay_id, saved_pack))
+        )["pack"]
+        if pack_identity(essay_id, normalized) == identity:
+            return val_id, item
+    return identity, None
+
+
 def _preflight_word_render(
     essay_id: str,
     draft: object,
     step: str | None,
     stage: str | None,
+    *,
+    preview_fingerprint: str | None = None,
+    use_saved_draft: bool = False,
 ) -> _WordPreflight | dict[str, object]:
     """Run phase, path, marker, manifest, contract, draft-gate, and stage checks."""
     id_error = sequence_write_error(essay_id)
@@ -756,6 +1013,24 @@ def _preflight_word_render(
     blocked = guard_write_door(work_dir(essay_id))
     if blocked:
         return blocked
+    if draft is None or use_saved_draft:
+        if stage not in {"6", "7"}:
+            return refuse(
+                "stage",
+                "Word stage is 6 for the first Word file or 7 after the questions and edits.",
+                next="Send stage 6 or stage 7.",
+            )
+        if step == PREVIEW:
+            loaded_draft, refusal = _load_latest_validated_draft(essay_id)
+        else:
+            loaded_draft, refusal = _load_pending_word_preview(
+                essay_id,
+                stage=stage,
+                preview_fingerprint=preview_fingerprint,
+            )
+        if refusal is not None:
+            return refusal
+        draft = loaded_draft
     if not isinstance(draft, dict):
         return refuse(
             "draft",
@@ -803,7 +1078,7 @@ def _preflight_word_render(
         )
     if stage == "7" and not stage7_edited(essay_id):
         return refuse("stage", "Ask, then edit from the answers, before this Word save.")
-    return _WordPreflight(written=written, pack=pack, report=report)
+    return _WordPreflight(written=written, raw_draft=draft, pack=pack, report=report)
 
 
 def _build_word_render_body(
@@ -895,7 +1170,9 @@ def _handle_word_preview(
 ) -> dict[str, object]:
     """Save the preview draft card and attach the next-step reply without writing .docx."""
     body["ok"] = True
-    body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint)
+    draft_digest = save_draft(essay_id, TOOL, payload, fingerprint)
+    body["digest"] = draft_digest
+    body["previewFingerprint"] = draft_digest
     if stage in {"6", "7"} and body.get("eqr") != "PASS":
         from essay_writer.specialists.grok_bot import attach_eqr_first_run_speech
 
@@ -1093,18 +1370,31 @@ def _finalize_word_save(
 @guard_damaged_records
 def essay_pack_render_word(
     essay_id: str,
-    draft: dict[str, Any],
+    draft: dict[str, Any] | None = None,
     step: str | None = None,
     stage: str | None = None,
+    previewFingerprint: str | None = None,
+    use_saved_draft: bool = False,
 ) -> dict[str, object]:
-    preflight = _preflight_word_render(essay_id, draft, step, stage)
+    preflight = _preflight_word_render(
+        essay_id,
+        draft,
+        step,
+        stage,
+        preview_fingerprint=previewFingerprint,
+        use_saved_draft=use_saved_draft,
+    )
     if not isinstance(preflight, _WordPreflight):
         return preflight
-    written, pack, report = preflight.written, preflight.pack, preflight.report
+    written, raw_draft, pack, report = (
+        preflight.written,
+        preflight.raw_draft,
+        preflight.pack,
+        preflight.report,
+    )
     hard = [item for item in report["blockers"] if item["code"] in _HARD_WORD_BLOCKERS]
-    identity = pack_identity(essay_id, pack)
     state = load_state(essay_id)
-    validation = (state.get("validations") or {}).get(identity)
+    identity, validation = _lookup_validation(essay_id, state, raw_draft, pack)
     payload: dict[str, Any] = {"essay_id": essay_id, "pack": pack, "format": "docx"}
     if stage is not None:
         payload["stage"] = stage
@@ -1150,6 +1440,17 @@ def essay_pack_render_word(
         return gate_refusal
     if step == PREVIEW:
         return _handle_word_preview(essay_id, pack, stage, payload, fingerprint, body)
+    if previewFingerprint is not None:
+        caller_fp = previewFingerprint.strip() if isinstance(previewFingerprint, str) else ""
+        if caller_fp != digest(payload):
+            return refuse(
+                "preview",
+                NO_MATCHING_DRAFT,
+                step=SAVE,
+                wrote=False,
+                path=planned,
+                next="Ask me to preview the Word file again, then save.",
+            )
     confirmed = _confirm_word_save(
         essay_id,
         stage,
@@ -1519,12 +1820,12 @@ def render_word(
     body_pt, head_pt = int(layout.get("body_pt") or 12), int(layout.get("heading_pt") or 14)
     justify = layout.get("justify") is True
 
+    cover = _render_cover_lines(title, sections, requirements, counted)
     document = Document()
-    style_document(document, page_layout=layout)
+    style_document(document, page_layout=layout, different_first_page=bool(cover))
     if not _footer_has_page(document):
         raise EmptyFooter()
 
-    cover = _render_cover_lines(title, sections, requirements, counted)
     first = next((p for s in sections for p in s["paragraphs"] if p.strip()), "")
     q_txt = _clean_text(requirements.get("question"))
     mod_fb = _clean_text(requirements.get("module_code")) or _clean_text(requirements.get("module"))
