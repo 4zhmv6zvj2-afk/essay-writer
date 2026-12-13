@@ -183,7 +183,11 @@ def test_antigravity_rules_and_docs_match_stage6_flash_batching_and_scope() -> N
         assert 'model="inherit"' in lowered
         assert "essay_files" in text
         assert "essay_gates" in text
-        assert "essay_copy_open" in text
+        assert "essay_health" in text
+        assert "essay_projects" in text
+        assert 'essay_voice_profile(action="read")' in text
+        assert "essay_copy_open" not in text
+        assert "essay_stage(read)" not in text
         assert "essay_research_full" in text
         assert "essay_draft_validate" in text
         assert "failed_gates" in text

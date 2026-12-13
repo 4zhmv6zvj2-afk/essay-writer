@@ -142,6 +142,23 @@ def test_the_table_codes_are_the_calls_and_the_where_column_is_a_file() -> None:
     refuse_pairs = {(code, file) for code, file, name in recorded if name == "refuse"}
     assert refuse_pairs <= table_pairs
 
+    # Every literal student-copy row for a refuse() entry must match a live refuse() call.
+    literal_reasons: dict[tuple[str, str], set[str]] = {}
+    for path, node in _refuse_calls():
+        code = node.args[0].value
+        reason = node.args[1] if len(node.args) > 1 else None
+        if isinstance(reason, ast.Constant) and isinstance(reason.value, str):
+            literal_reasons.setdefault((code, path.name), set()).add(reason.value)
+    drifted = [
+        (code, where, copy)
+        for code, copy, disposition, _nxt, where in rows
+        if disposition == "refuse"
+        and copy != "(built at the tool)"
+        and (code, Path(where).name) in literal_reasons
+        and copy not in literal_reasons[(code, Path(where).name)]
+    ]
+    assert drifted == []
+
 
 def _all_refuse_calls() -> list[tuple[Path, ast.Call]]:
     found: list[tuple[Path, ast.Call]] = []

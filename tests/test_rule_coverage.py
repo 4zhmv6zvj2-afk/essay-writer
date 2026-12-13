@@ -56,7 +56,12 @@ def test_each_stage_has_its_own_rules() -> None:
 
 
 def test_reviewer_has_rules_but_no_writing_walk() -> None:
+    from essay_writer.server import house_instructions
+    from essay_writer.word.review import REVIEW_INSTRUCTIONS
+
     reviewer = stage_settings("eqr")["rules"]
-    assert reviewer in BRIEFING
+    assert "essay-reviewer" in BRIEFING
+    assert reviewer not in BRIEFING
+    assert reviewer in house_instructions(REVIEW_INSTRUCTIONS)
     assert CHECKLIST_WALK not in reviewer
     assert STAGE_KEYS[-1] == "eqr"

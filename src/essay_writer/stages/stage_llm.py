@@ -464,11 +464,11 @@ def stage_rules_briefing() -> str:
             f"Rules for {title}. Apply every line.\n"
             f"{_stage_briefing_body(stage)}"
         )
-    review = stage_settings("eqr")
     chunks.append(
-        "Independent review. Apply these rules. Follow every line. "
-        "This seat does not write the tracking note and does not advance the stage.\n"
-        f"{review['rules']}"
+        "Independent review. Runs on the separate essay-reviewer server "
+        "(tool essay_review, stage_settings('eqr') rules).\n"
+        "This writer seat does not review its own essay, write a tracking note for review, "
+        "or advance the stage."
     )
     return "\n\n".join(chunks)
 

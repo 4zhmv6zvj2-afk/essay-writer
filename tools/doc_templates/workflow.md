@@ -137,8 +137,8 @@ Gates and independent review:
 
 - `essay_gates` is read-only. It runs mechanical gates 1–11 and blocks unquoted exact sentences copied from gathered files, without recording a review.
 - Independent reviews run on a separate server (`essay-writer --reviewer`, exposing `essay_review`), which the writer server omits so the writer cannot mark its own essay passed.
-- **Stage 6 review:** Runs before the first Word file and checks only whether the draft answers the assignment question. It does not check formatting or citations (the writer owns those) and does not rewrite the draft or fill gaps. When a mark scheme table has a row for argument, evidence, or critical thinking, Stage 6 checks that row at the top band and leaves format and citation rows unchecked.
-- **Stage 9 review:** Checks the same requirement list against the opened working Word file after citations are in place (assignment requirements alone are not that check). A pass recorded without a file to hand in, or against an older file, does not clear Stage 9.
+- **Stage 6 review:** Runs before the first Word file and checks only whether the draft answers the assignment question. It does not check formatting or citations (the writer owns those), does not rewrite the draft or fill gaps, and does not mark top-band mark-scheme rows.
+- **Stage 9 review:** Checks the same requirement list against the opened working Word file after citations are in place (assignment requirements alone are not that check). When a mark scheme table has a row for argument, evidence, or critical thinking, Stage 9 marks that row at the top band and leaves format and citation rows unchecked. A pass recorded without a file to hand in, or against an older file, does not clear Stage 9.
 - Pass `stage="6"` on `essay_draft_render_word` for the first Word file or `stage="7"` after feedback edits; stage 9 does not write a Word file.
 - Findings notes may flag leftover chatbot phrasing, overconfident claims, or a real opened paper stretched beyond what it found without failing the review or blocking the Word file. Invented sources still fail the source check.
 
@@ -180,7 +180,7 @@ Each stage's guidance is applied as rules loaded from `essay_writer.stages.stage
 
 Before Stage 5 drafting (when no student outline already locks the prose), the student chooses between creating a 1-page Microsoft Word writing sheet (`essay_writing_sheet` `create` for typing or Microsoft Word Dictate, then `import` into `student-outline/writing-sheet-draft.md`) or writing a voice-matched first draft that respects any saved Voice Ceiling.
 
-Stage 5 authors the first draft from the critical-review markdown files (one per paper) passed via `critical_reviews`. Source papers are reopened only with `reopen` when a review markdown does not cover a needed detail, and every quotation must be an exact span of the markdown or reopened passage. Both `not-in-sources` and Confirm rules stay in force.
+Stage 5 authors the first draft from the critical-review markdown files (one per paper), omitting `critical_reviews` when Stage 4b notes are already saved on disk. Source papers are reopened only with `reopen` when a review markdown does not cover a needed detail, and every quotation must be an exact span of the markdown or reopened passage. Both `not-in-sources` and Confirm rules stay in force (`essay_stage` Stage 5 saves on preview and starts Stage 6 with no Confirm card, while `essay_draft_validate` and `essay_draft_render_word` keep preview-then-Confirm).
 
 Stage 5 chat stays quiet during drafting:
 
