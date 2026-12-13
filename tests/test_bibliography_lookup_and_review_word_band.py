@@ -43,8 +43,10 @@ def test_bibliography_sources_fills_author_and_year_from_pdf_files(monkeypatch, 
         )
         essay_intake("brief.md", step="preview", module="TEST1001AA", create=True)
         essay_intake("brief.md", step="save", module="TEST1001AA", create=True)
-        essay_sequence_new("TEST1001AA", step="preview")
-        seq = essay_sequence_new("TEST1001AA", step="save")["essay_id"]
+        ver_prev = essay_sequence_new("TEST1001AA", step="preview")
+        seq = essay_sequence_new(
+            "TEST1001AA", step="save", previewFingerprint=ver_prev["previewFingerprint"]
+        )["essay_id"]
 
         pdf_rel = "uploads/TEST1001AA/10.1000_example.pdf"
         pdf_path = run / pdf_rel

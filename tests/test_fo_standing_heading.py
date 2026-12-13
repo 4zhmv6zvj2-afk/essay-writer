@@ -41,7 +41,11 @@ def _confirm_new(module: str) -> dict:
     assert "heading" not in draft
     opened = front_office_call(
         "essay_version_new",
-        {"module": module, "step": "save"},
+        {
+            "module": module,
+            "step": "save",
+            "previewFingerprint": draft["previewFingerprint"],
+        },
     )
     assert opened["ok"] is True, opened
     return opened

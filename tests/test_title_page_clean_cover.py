@@ -99,6 +99,7 @@ def _kick() -> str:
     draft = front_office_call("essay_version_new", args)
     assert draft["ok"] is True, draft
     args["step"] = "save"
+    args["previewFingerprint"] = draft["previewFingerprint"]
     opened = front_office_call("essay_version_new", args)
     assert opened["ok"] is True, opened
     return opened["version_id"]

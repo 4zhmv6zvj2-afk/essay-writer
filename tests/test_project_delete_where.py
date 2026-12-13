@@ -96,8 +96,9 @@ def test_where_must_be_a_known_choice(workspace):
     assert refused["ok"] is False
     assert refused["wrote"] is False
     assert sequence_dir(MODULE, 1).is_dir()
-    assert "grokbot" in refused["reason"]
-    assert "local" in refused["reason"]
+    assert "grokbot" not in refused["reason"].casefold()
+    assert "essay workspace only" in refused["reason"]
+    assert "copies on your computer only" in refused["reason"]
     assert "both" in refused["reason"]
 
 
@@ -382,3 +383,38 @@ def test_single_sequence_delete_pins_sequence_files_and_consumes_draft(workspace
         **picked(preview2),
     )
     assert replay["ok"] is False
+
+
+def test_delete_never_follows_symlinked_module_or_versions_to_sibling(workspace: Path) -> None:
+    mod_a = "MOD1004AA"
+    mod_b = "MOD1011AA"
+    seq_b = open_sequence(mod_b)
+    sibling_sentinel = paths.work_dir(seq_b) / "keep.txt"
+    sibling_sentinel.write_text("sibling data\n", encoding="utf-8")
+
+    # 1. Symlink Essay-writer/MODA -> Essay-writer/MODB
+    link_a = essay_dir(mod_a)
+    link_a.parent.mkdir(parents=True, exist_ok=True)
+    link_a.symlink_to(essay_dir(mod_b), target_is_directory=True)
+    assert projects._owned_tree(link_a, link_a.parent) is None
+
+    prev = essay_project_delete(mod_a, "preview", where="grokbot")
+    if prev.get("ok") is True:
+        essay_project_delete(mod_a, "save", where="grokbot", **picked(prev))
+    assert essay_dir(mod_b).is_dir()
+    assert sibling_sentinel.is_file()
+    assert sibling_sentinel.read_text(encoding="utf-8") == "sibling data\n"
+
+    # 2. Symlink intermediate component Essay-writer/MODA/versions -> Essay-writer/MODB/versions
+    link_a.unlink()
+    link_a.mkdir(parents=True)
+    (link_a / "versions").symlink_to(essay_dir(mod_b) / "versions", target_is_directory=True)
+    assert projects._owned_tree(sequence_dir(mod_a, 1), link_a) is None
+
+    prev_seq = essay_project_delete(mod_a, "preview", where="grokbot", version=f"{mod_a}-1")
+    if prev_seq.get("ok") is True:
+        essay_project_delete(
+            mod_a, "save", where="grokbot", version=f"{mod_a}-1", **picked(prev_seq)
+        )
+    assert sequence_dir(mod_b, 1).is_dir()
+    assert sibling_sentinel.is_file()

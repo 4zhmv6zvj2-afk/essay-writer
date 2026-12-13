@@ -441,7 +441,7 @@ def open_sequence(module=None) -> str:
     draft = essay_sequence_new(module, "preview")
     if draft.get("ok") is not True:
         raise AssertionError(draft)
-    opened = essay_sequence_new(module, "save")
+    opened = essay_sequence_new(module, "save", previewFingerprint=draft["previewFingerprint"])
     if opened.get("ok") is not True:
         raise AssertionError(opened)
     return opened["version_id"]

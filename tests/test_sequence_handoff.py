@@ -751,13 +751,14 @@ def test_sequence_handoff_pre_hash_size_and_dir_cap(
     monkeypatch.setattr(sequence_handoff, "MAX_ARCHIVE_BYTES", 5)
     hash_called = {"flag": False}
 
-    def _fail_hash(_path: Any) -> str:
+    def _fail_fdopen(*_args: Any, **_kwargs: Any) -> Any:
         hash_called["flag"] = True
-        raise AssertionError("file_sha256 should not run on oversized archive")
+        raise AssertionError("os.fdopen/hashing should not run on oversized archive")
 
-    monkeypatch.setattr(sequence_handoff, "file_sha256", _fail_hash)
-    parsed, blocked = sequence_handoff._inspect_archive(small_zip)
+    monkeypatch.setattr(sequence_handoff.os, "fdopen", _fail_fdopen)
+    parsed, blocked = sequence_handoff._inspect_archive(str(small_zip))
     assert parsed is None and blocked is not None
+    assert "exceeds the maximum allowed size" in blocked["reason"]
     assert hash_called["flag"] is False
 
     # Directory flood capped via len(archive.infolist())
@@ -767,8 +768,9 @@ def test_sequence_handoff_pre_hash_size_and_dir_cap(
     with zipfile.ZipFile(dir_zip, "w") as archive:
         for i in range(5):
             archive.writestr(f"sequence/d{i}/", b"")
-    parsed2, blocked2 = sequence_handoff._inspect_archive(dir_zip)
+    parsed2, blocked2 = sequence_handoff._inspect_archive(str(dir_zip))
     assert parsed2 is None and blocked2 is not None
+    assert "more than 3 entries" in blocked2["reason"]
 
 
 def test_m14_m15_sequence_handoff_case_insensitive_and_blocks_mac_deliverables(
@@ -911,3 +913,94 @@ def test_export_refuses_damaged_state_with_or_without_stage_pointer(
         for line in incident_path().read_text(encoding="utf-8").splitlines()
     }
     assert "state-damaged" in codes
+
+
+def test_export_checks_size_and_nofollow_before_reading_into_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+    seq_dir = _seed_sequence(ws, "MOD1004AA-1")
+    big = seq_dir / "output" / "huge.bin"
+    big.write_bytes(b"x" * 2048)
+
+    # Cap below big.stat().st_size: must refuse via fstat before reading file bytes.
+    monkeypatch.setattr(sequence_handoff, "MAX_ARCHIVE_BYTES", 1024)
+    read_called = False
+    real_read_bytes = Path.read_bytes
+
+    def spy_read_bytes(self: Path) -> bytes:
+        nonlocal read_called
+        if self == big:
+            read_called = True
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", spy_read_bytes)
+    res = essay_handoff("export", step="preview", essay_id="MOD1004AA-1")
+    assert res["ok"] is False
+    assert res["refused"] == "handoff"
+    assert "too large" in res["reason"].casefold()
+    assert read_called is False
+
+
+def test_import_rejects_apfs_case_collisions_single_open_and_curtain_safe_format_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.tool_reply import hide_curtain
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+
+    # 1. APFS case collision: sequence/Notes.md vs sequence/notes.md must be refused.
+    case_zip = _build_handoff_zip(
+        tmp_path / "case-collision.zip",
+        {
+            "sequence/state.json": b'{"essay_id": "MOD1004AA-1"}\n',
+            "sequence/Notes.md": b"Upper\n",
+            "sequence/notes.md": b"Lower\n",
+        },
+    )
+    res_case = essay_handoff("import", step="preview", archive_path=str(case_zip))
+    assert res_case["ok"] is False
+    assert res_case["refused"] == "handoff"
+    assert "duplicate" in res_case["reason"].casefold()
+
+    # 2. Wrong format reason does not get swallowed by hide_curtain().
+    wrong_fmt = _build_handoff_zip(
+        tmp_path / "wrong-format.zip",
+        {"sequence/state.json": b'{"essay_id": "MOD1004AA-1"}\n'},
+        manifest={
+            "format": "other-tool-archive",
+            "format_version": 1,
+            "essay_id": "MOD1004AA-1",
+            "module": "MOD1004AA",
+            "sequence": 1,
+            "files": [],
+        },
+    )
+    res_fmt = essay_handoff("import", step="preview", archive_path=str(wrong_fmt))
+    assert res_fmt["ok"] is False
+    assert res_fmt["refused"] == "handoff"
+    assert res_fmt["reason"] == "That zip is not a valid sequence handoff archive."
+    assert hide_curtain(res_fmt["reason"]) == res_fmt["reason"]
+
+    # 3. Single open handle passed to ZipFile (file_sha256 is not re-opening raw_path).
+    valid_zip = _build_handoff_zip(
+        tmp_path / "single-open.zip",
+        {"sequence/state.json": b'{"essay_id": "MOD1004AA-1"}\n'},
+    )
+    zip_inputs: list[object] = []
+    real_zipfile = zipfile.ZipFile
+
+    def spy_zipfile(file: Any, *args: Any, **kwargs: Any) -> zipfile.ZipFile:
+        zip_inputs.append(file)
+        return real_zipfile(file, *args, **kwargs)
+
+    monkeypatch.setattr(sequence_handoff.zipfile, "ZipFile", spy_zipfile)
+    ok_prev = essay_handoff("import", step="preview", archive_path=str(valid_zip))
+    assert ok_prev["ok"] is True, ok_prev
+    assert len(zip_inputs) == 1
+    assert not isinstance(zip_inputs[0], (str, Path))
+    assert hasattr(zip_inputs[0], "read")

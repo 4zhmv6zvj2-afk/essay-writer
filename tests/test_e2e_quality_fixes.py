@@ -223,7 +223,9 @@ def test_debug_preview_does_not_create_phantom_sequence_folder(workspace, monkey
     )
     assert not work_dir(seq_id).exists()
 
-    saved = HANDLERS["essay_version_new"]("ENV5004AA", step="save")
+    saved = HANDLERS["essay_version_new"](
+        "ENV5004AA", step="save", previewFingerprint=prev["previewFingerprint"]
+    )
     assert saved["ok"] is True, saved
     assert saved["stored"] is True
 

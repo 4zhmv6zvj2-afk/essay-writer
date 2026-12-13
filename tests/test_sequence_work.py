@@ -20,7 +20,7 @@ from essay_writer.workspace.projects import essay_project_archive, essay_sequenc
 def test_work_follows_the_sequence_and_uploads_stay_shared(workspace):
     draft = essay_sequence_new(ESSAY, "preview")
     assert draft["wrote"] is False
-    opened = essay_sequence_new(ESSAY, "save")
+    opened = essay_sequence_new(ESSAY, "save", previewFingerprint=draft["previewFingerprint"])
     sequence_id = opened["version_id"]
     brief = workspace / "Essay-writer" / ESSAY / "brief.md"
     brief.parent.mkdir(parents=True, exist_ok=True)
@@ -60,8 +60,11 @@ def test_work_follows_the_sequence_and_uploads_stay_shared(workspace):
     assert (workspace / written["path"]).is_file()
     assert not (workspace / "Essay-writer" / ESSAY / "output" / f"{ESSAY}.docx").exists()
 
-    assert essay_sequence_new(ESSAY, "preview")["ok"] is True
-    child_id = essay_sequence_new(ESSAY, "save")["version_id"]
+    child_prev = essay_sequence_new(ESSAY, "preview")
+    assert child_prev["ok"] is True
+    child_id = essay_sequence_new(
+        ESSAY, "save", previewFingerprint=child_prev["previewFingerprint"]
+    )["version_id"]
     child_topic = TOPIC + " for the next sequence"
     assert essay_research_summary(child_id, child_topic, "preview", [marker_source()])["ok"] is True
     assert (
@@ -87,7 +90,9 @@ def test_work_follows_the_sequence_and_uploads_stay_shared(workspace):
 
 def test_archived_sequence_refuses_further_work(workspace):
     draft = essay_sequence_new(ESSAY, "preview")
-    sequence_id = essay_sequence_new(ESSAY, "save")["version_id"]
+    sequence_id = essay_sequence_new(ESSAY, "save", previewFingerprint=draft["previewFingerprint"])[
+        "version_id"
+    ]
     assert draft["version_id"] == sequence_id
     essay_project_archive(ESSAY, "preview")
     essay_project_archive(ESSAY, "save")

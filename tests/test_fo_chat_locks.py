@@ -79,7 +79,9 @@ def _parent_with_stage2_lock() -> str:
     _brief()
     draft = essay_sequence_new(MODULE, "preview")
     assert draft["ok"] is True, draft
-    parent = essay_sequence_new(MODULE, "save")["version_id"]
+    parent = essay_sequence_new(MODULE, "save", previewFingerprint=draft["previewFingerprint"])[
+        "version_id"
+    ]
     _save_stage(parent, "1", _look(parent, "Task noted for the diary."))
     _save_stage(parent, "2", _look(parent, ENTRY_LOCK, "The entries are the student's own."))
     return parent
@@ -88,7 +90,9 @@ def _parent_with_stage2_lock() -> str:
 def _child_from(parent: str) -> str:
     draft = essay_sequence_new(MODULE, "preview", parent)
     assert draft["ok"] is True, draft
-    opened = essay_sequence_new(MODULE, "save", parent)
+    opened = essay_sequence_new(
+        MODULE, "save", parent, previewFingerprint=draft["previewFingerprint"]
+    )
     assert opened["ok"] is True, opened
     child = opened["version_id"]
     record = load_record(child)
@@ -165,6 +169,8 @@ def test_ac3_delete_scope_refuses_without_where(workspace):
     assert refused["ok"] is False
     assert refused.get("needs_where_choice") is True
     assert refused.get("wrote") is False
+    assert "grokbot" not in refused["reason"].casefold()
+    assert "essay workspace only" in refused["reason"]
     allowed = essay_project_delete(MODULE, "preview", where="grokbot")
     assert allowed["ok"] is True
     assert allowed["where"] == "grokbot"
@@ -330,8 +336,10 @@ def test_failed_essay_gates_outcome_names_refused_or_gate(workspace, monkeypatch
 
 def _parent_stage1_only() -> str:
     _brief()
-    essay_sequence_new(MODULE, "preview")
-    parent = essay_sequence_new(MODULE, "save")["version_id"]
+    draft0 = essay_sequence_new(MODULE, "preview")
+    parent = essay_sequence_new(MODULE, "save", previewFingerprint=draft0["previewFingerprint"])[
+        "version_id"
+    ]
     _save_stage(parent, "1", _look(parent, "Task noted for the diary."))
     return parent
 
@@ -339,7 +347,9 @@ def _parent_stage1_only() -> str:
 def _open_child(parent: str) -> str:
     draft = essay_sequence_new(MODULE, "preview", parent)
     assert draft["ok"] is True, draft
-    opened = essay_sequence_new(MODULE, "save", parent)
+    opened = essay_sequence_new(
+        MODULE, "save", parent, previewFingerprint=draft["previewFingerprint"]
+    )
     assert opened["ok"] is True, opened
     return opened["version_id"]
 

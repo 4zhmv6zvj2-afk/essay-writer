@@ -40,7 +40,9 @@ def _confirm_new(parent: str | None = None) -> dict:
     draft = essay_sequence_new(MODULE, "preview", parent)
     assert draft["ok"] is True
     assert draft["wrote"] is False
-    return essay_sequence_new(MODULE, "save", parent)
+    return essay_sequence_new(
+        MODULE, "save", parent, previewFingerprint=draft["previewFingerprint"]
+    )
 
 
 def _add_textbox(paragraph, text: str) -> None:
@@ -158,7 +160,7 @@ def test_continue_and_health_follow_last_saved_not_the_highest_folder(workspace)
     draft = essay_sequence_new(MODULE, "preview")
     assert draft["parent"] == f"{MODULE}-2"
     assert draft["version_id"] == f"{MODULE}-11"
-    opened = essay_sequence_new(MODULE, "save")
+    opened = essay_sequence_new(MODULE, "save", previewFingerprint=draft["previewFingerprint"])
     assert opened["version_id"] == f"{MODULE}-11"
     assert opened["parent"] == f"{MODULE}-2"
     child = json.loads((sequence_dir(MODULE, 11) / "state.json").read_text(encoding="utf-8"))
@@ -220,7 +222,7 @@ def test_failed_clone_does_not_leave_a_folder_that_could_become_latest(workspace
     monkeypatch.setattr("essay_writer.workspace.projects._rewrite_tree", boom)
     draft = essay_sequence_new(MODULE, "preview")
     assert draft["ok"] is True
-    refused = essay_sequence_new(MODULE, "save")
+    refused = essay_sequence_new(MODULE, "save", previewFingerprint=draft["previewFingerprint"])
     assert refused["ok"] is False
     assert refused["wrote"] is False
     assert "didn't keep a partial copy" in refused["reason"]
@@ -239,7 +241,8 @@ def test_clone_rewrites_docx_id_in_table_header_footer_textbox_and_core(workspac
     parent = sequence_dir(MODULE, 1) / "output" / f"{MODULE}-1.docx"
     _rich_docx(parent, f"{MODULE}-1", f"{MODULE}-10")
     assert _confirm_new()["version_id"] == f"{MODULE}-2"
-    child = sequence_dir(MODULE, 2) / "output" / f"{MODULE}-2.docx"
+    assert not (sequence_dir(MODULE, 2) / "output" / f"{MODULE}-2.docx").exists()
+    child = sequence_dir(MODULE, 2) / "reference" / f"{MODULE}-2-earlier.docx"
     text = _visible_text(child)
     assert f"{MODULE}-10" in text
     assert "versions/2/output" in text

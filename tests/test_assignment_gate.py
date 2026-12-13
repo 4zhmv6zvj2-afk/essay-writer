@@ -32,8 +32,8 @@ def _plant_saved_draft(seq: str, look: str) -> None:
 
 
 def _open(module: str = ESSAY) -> str:
-    essay_sequence_new(module, "preview")
-    opened = essay_sequence_new(module, "save")
+    draft = essay_sequence_new(module, "preview")
+    opened = essay_sequence_new(module, "save", previewFingerprint=draft["previewFingerprint"])
     assert opened["ok"] is True
     return opened["version_id"]
 

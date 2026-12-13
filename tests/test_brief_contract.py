@@ -140,7 +140,7 @@ SCHEME = "High Distinction (80-100): evidenced\nPass (50-59): adequate\n"
 def _open(module: str) -> str:
     draft = essay_sequence_new(module, "preview")
     assert draft["ok"] is True, draft
-    opened = essay_sequence_new(module, "save")
+    opened = essay_sequence_new(module, "save", previewFingerprint=draft["previewFingerprint"])
     assert opened["ok"] is True, opened
     return opened["version_id"]
 

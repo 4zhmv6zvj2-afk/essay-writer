@@ -55,7 +55,9 @@ def _confirm_new(parent: str | None = None) -> dict:
     draft = essay_sequence_new(MODULE, "preview", parent)
     assert draft["ok"] is True
     assert draft["wrote"] is False
-    return essay_sequence_new(MODULE, "save", parent)
+    return essay_sequence_new(
+        MODULE, "save", parent, previewFingerprint=draft["previewFingerprint"]
+    )
 
 
 def test_instructions_ask_for_a_sequence_before_writing():
@@ -174,7 +176,9 @@ def test_roll_forward_parent_allocates_last_plus_one_not_parent_plus_one(workspa
     draft = essay_sequence_new(MODULE, "preview", f"{MODULE}-4")
     assert draft["parent"] == f"{MODULE}-4"
     assert draft["version_id"] == f"{MODULE}-16"
-    opened = essay_sequence_new(MODULE, "save", f"{MODULE}-4")
+    opened = essay_sequence_new(
+        MODULE, "save", f"{MODULE}-4", previewFingerprint=draft["previewFingerprint"]
+    )
     assert opened["version_id"] == f"{MODULE}-16"
     child = json.loads((sequence_dir(MODULE, 16) / "state.json").read_text(encoding="utf-8"))
     assert child["branched_from"] == f"{MODULE}-4"
@@ -237,7 +241,8 @@ def test_clone_rewrites_ids_inside_copied_files(workspace):
     note.parent.mkdir(parents=True)
     note.write_text(f"see {MODULE}-1 and {MODULE}-10\n", encoding="utf-8")
     assert _confirm_new()["version_id"] == f"{MODULE}-2"
-    child = sequence_dir(MODULE, 2) / "output" / f"{MODULE}-2.docx"
+    assert not (sequence_dir(MODULE, 2) / "output" / f"{MODULE}-2.docx").exists()
+    child = sequence_dir(MODULE, 2) / "reference" / f"{MODULE}-2-earlier.docx"
     lines = [
         paragraph.text for paragraph in Document(str(child)).paragraphs if paragraph.text.strip()
     ]
@@ -543,7 +548,7 @@ def test_m13_cloned_sequence_strips_eqr_validations_word_and_stage7(workspace) -
     projects.clone_sequence(ESSAY, 1, 2, reason="test-clone")
     child_state = json.loads((sequence_dir(ESSAY, 2) / "state.json").read_text(encoding="utf-8"))
     assert "eqr" not in child_state
-    assert "validations" not in child_state
+    assert child_state["validations"] == {}
     assert not (sequence_dir(ESSAY, 2) / "tracking" / "stage7.json").exists()
     assert not (sequence_dir(ESSAY, 2) / "draft.json").exists()
 
@@ -726,8 +731,14 @@ def test_continue_row_includes_writing_stage_title_and_updated_at(workspace) -> 
 
 def test_continue_row_stage_title_neutral_and_genre_aware(workspace) -> None:
     neutral_mod = "TST2022AA"
-    assert essay_sequence_new(neutral_mod, "preview")["ok"] is True
-    assert essay_sequence_new(neutral_mod, "save")["version_id"] == f"{neutral_mod}-1"
+    neutral_prev = essay_sequence_new(neutral_mod, "preview")
+    assert neutral_prev["ok"] is True
+    assert (
+        essay_sequence_new(
+            neutral_mod, "save", previewFingerprint=neutral_prev["previewFingerprint"]
+        )["version_id"]
+        == f"{neutral_mod}-1"
+    )
     tracking = sequence_dir(neutral_mod, 1) / "tracking"
     tracking.mkdir(parents=True, exist_ok=True)
     (tracking / "stage.json").write_text(
@@ -853,3 +864,156 @@ def test_continue_row_updated_at_picks_newest_state_or_tracking_mtime(workspace)
     t4 = datetime(2026, 12, 13, 18, 0, 0, tzinfo=UTC).timestamp()
     os.utime(seq_folder / "state.json", (t4, t4))
     assert essay_projects("continue")["rows"][0]["updated_at"] == "2026-12-13T18:00:00+00:00"
+
+
+def test_version_new_save_requires_preview_fingerprint(workspace) -> None:
+    preview = essay_sequence_new(MODULE, "preview")
+    assert preview["ok"] is True
+    missing_fp = essay_sequence_new(MODULE, "save")
+    assert missing_fp["ok"] is False
+    assert missing_fp["refused"] == "preview"
+    assert not sequence_dir(MODULE, 1).exists()
+
+    saved = essay_sequence_new(MODULE, "save", previewFingerprint=preview["previewFingerprint"])
+    assert saved["ok"] is True
+    assert saved["version_id"] == f"{MODULE}-1"
+
+
+def test_clone_parks_word_clears_stale_drops_and_sanitizes_state(workspace) -> None:
+    from essay_writer.diagnostics.incident import incident_path
+    from essay_writer.stages.writing_basics import STAGE_ORDER
+    from essay_writer.workspace.roll_forward import read_roll_record
+
+    p0 = essay_sequence_new(MODULE, "preview")
+    assert p0["ok"] is True
+    s0 = essay_sequence_new(MODULE, "save", previewFingerprint=p0["previewFingerprint"])
+    assert s0["ok"] is True
+    parent = s0["version_id"]
+    parent_dir = sequence_dir(MODULE, 1)
+
+    # Plant rich parent state: validations, shelf, user_feedback, revisions, saved_pack, first_draft.
+    state = load_state(parent)
+    state["validations"] = {"pack-1": {"ok": True}}
+    state["shelf"] = {"copy-1": {"title": "Old copy"}}
+    state["user_feedback"] = [{"note": "Parent feedback"}]
+    state["revisions"] = [{"message": "Parent rev"}]
+    state["saved_pack"] = {"essay_id": parent, "sections": [{"heading": "Intro", "body": "Parent"}]}
+    state["first_draft"] = {"path": "first-draft.md", "sha256": "deadbeef"}
+    state["research"]["summary"] = {"topic": "ports", "sources": []}
+    state["research"]["full"] = {"topic": "ports", "sources": []}
+    save_state(parent, state)
+
+    # Plant parent tracking stages 1..8, draft files, output .docx, and stale dropped roll-forward.json.
+    tracking = parent_dir / "tracking"
+    tracking.mkdir(parents=True, exist_ok=True)
+    for st in STAGE_ORDER[:9]:
+        (tracking / f"{st}.md").write_text(
+            f"# Stage {st}\nStatus: final\n\n## Final look\n\nStage {st} note for {parent}\n",
+            encoding="utf-8",
+        )
+    (tracking / "stage.json").write_text(
+        json.dumps({"current": "9", "saved": list(STAGE_ORDER[:9]), "files": {}, "closed": False})
+        + "\n",
+        encoding="utf-8",
+    )
+    (tracking / "stage7.json").write_text(
+        json.dumps({"questions": ["Q1"]}) + "\n", encoding="utf-8"
+    )
+    (parent_dir / "draft.json").write_text(json.dumps({"title": "Parent"}) + "\n", encoding="utf-8")
+    (parent_dir / "first-draft.md").write_text("Parent draft\n", encoding="utf-8")
+    _docx(parent_dir / "output" / f"{parent}.docx", [f"Body for {parent}"])
+    # Stale roll-forward.json where all papers were dropped (download-run.json has no papers).
+    (parent_dir / "roll-forward.json").write_text(
+        json.dumps(
+            {
+                "essay_id": parent,
+                "papers": [{"id": "doi:10.1/dropped", "choice": "drop"}],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # 1. Clone at start_stage="1": parks output/<child>.docx, clears stale drop entries while
+    #    preserving inherited_locks (joint-state invariant), clears validations/shelf/feedback/revisions/saved_pack/first_draft,
+    #    and emits NO state-field-filled telemetry on load_state.
+    p1 = essay_sequence_new(MODULE, "preview", parent=parent, start_stage="1")
+    assert p1["ok"] is True, p1
+    s1 = essay_sequence_new(
+        MODULE,
+        "save",
+        parent=parent,
+        start_stage="1",
+        previewFingerprint=p1["previewFingerprint"],
+    )
+    assert s1["ok"] is True, s1
+    child1 = s1["version_id"]
+    c1_dir = sequence_dir(MODULE, 2)
+    assert not (c1_dir / "output" / f"{child1}.docx").exists()
+    assert (c1_dir / "reference" / f"{child1}-earlier.docx").is_file()
+    assert not (c1_dir / "draft.json").exists()
+    assert not (c1_dir / "first-draft.md").exists()
+
+    roll1 = read_roll_record(c1_dir)
+    assert roll1 is not None
+    assert roll1.get("papers") == []
+    assert roll1.get("inherited_locks"), "inherited_locks must survive clearing stale drop entries"
+
+    raw_c1_state = json.loads((c1_dir / "state.json").read_text(encoding="utf-8"))
+    assert raw_c1_state["validations"] == {}
+    assert raw_c1_state["shelf"] == {}
+    assert raw_c1_state["revisions"] == []
+    assert "user_feedback" not in raw_c1_state
+    assert "saved_pack" not in raw_c1_state
+    assert "first_draft" not in raw_c1_state
+
+    inc = incident_path()
+    if inc.is_file():
+        inc.unlink()
+    load_state(child1)
+    codes = (
+        [json.loads(line)["code"] for line in inc.read_text(encoding="utf-8").splitlines()]
+        if inc.is_file()
+        else []
+    )
+    assert "state-field-filled" not in codes
+
+    # 2. Clone at start_stage="8": keeps output/<child>.docx, saved_pack, first_draft, user_feedback, revisions;
+    #    always clears shelf.
+    p8 = essay_sequence_new(MODULE, "preview", parent=parent, start_stage="8")
+    assert p8["ok"] is True, p8
+    s8 = essay_sequence_new(
+        MODULE,
+        "save",
+        parent=parent,
+        start_stage="8",
+        previewFingerprint=p8["previewFingerprint"],
+    )
+    assert s8["ok"] is True, s8
+    child8 = s8["version_id"]
+    c8_dir = sequence_dir(MODULE, 3)
+    assert (c8_dir / "output" / f"{child8}.docx").is_file()
+    raw_c8_state = json.loads((c8_dir / "state.json").read_text(encoding="utf-8"))
+    assert raw_c8_state["shelf"] == {}
+    assert raw_c8_state["user_feedback"] == [{"note": "Parent feedback"}]
+    assert raw_c8_state["revisions"] == [{"message": "Parent rev"}]
+    assert raw_c8_state["saved_pack"]["sections"][0]["heading"] == "Intro"
+    assert raw_c8_state["first_draft"]["sha256"] == "deadbeef"
+
+    # 3. Cloning after dropping all papers when no inherited_locks exist removes roll-forward.json.
+    (c1_dir / "roll-forward.json").write_text(
+        json.dumps({"essay_id": child1, "papers": [{"id": "doi:10.1/old", "choice": "drop"}]})
+        + "\n",
+        encoding="utf-8",
+    )
+    p_clean = essay_sequence_new(MODULE, "preview", parent=child1, start_stage="1")
+    assert p_clean["ok"] is True, p_clean
+    s_clean = essay_sequence_new(
+        MODULE,
+        "save",
+        parent=child1,
+        start_stage="1",
+        previewFingerprint=p_clean["previewFingerprint"],
+    )
+    assert s_clean["ok"] is True, s_clean
+    assert read_roll_record(sequence_dir(MODULE, 4)) is None

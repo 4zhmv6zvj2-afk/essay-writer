@@ -44,6 +44,7 @@ from essay_writer.workspace.roll_forward import (
     as_source,
     keepers,
     read_roll_record,
+    roll_record_path,
     same_paper,
     write_roll_record,
 )
@@ -148,6 +149,24 @@ def _drop_parent_mac_record(
             target.unlink()
 
 
+def _park_earlier_word(folder: Path, essay_id: str) -> str | None:
+    """Park an inherited sequence Word draft under reference/ when restarting before Stage 6."""
+    source = folder / "output" / f"{essay_id}.docx"
+    if source.is_symlink() or not source.is_file():
+        return None
+    reference = folder / REFERENCE
+    reference.mkdir(parents=True, exist_ok=True)
+    dest = reference / f"{essay_id}-earlier.docx"
+    refuse_repo_write(dest)
+    number = 2
+    while dest.exists() or dest.is_symlink():
+        dest = reference / f"{essay_id}-earlier-{number}.docx"
+        refuse_repo_write(dest)
+        number += 1
+    os.replace(source, dest)
+    return dest.name
+
+
 def shape_cloned_child(folder: Path, essay_id: str, *, start_stage: str = "1") -> None:
     """Park the old final and remember papers already on the copied sequence.
 
@@ -155,17 +174,29 @@ def shape_cloned_child(folder: Path, essay_id: str, *, start_stage: str = "1") -
     marking table and the brief are outside this folder and are not written.
     The parent's record of Word and zip paths on the computer is not kept.
     When start_stage carries forward past the draft or feedback steps,
-    draft.json, first-draft.md, and stage7.json stay on the child sequence as
-    needed.
+    draft.json, first-draft.md, output/<essay_id>.docx, and stage7.json stay on
+    the child sequence as needed.
     """
     start_idx = STAGE_ORDER.index(start_stage) if start_stage in STAGE_ORDER else 0
     keep_draft = start_idx >= STAGE_ORDER.index("6")
     keep_stage7 = start_idx >= STAGE_ORDER.index("8")
     carried_past_bib = start_idx > STAGE_ORDER.index("annotated-bibliography")
     _park_finals(folder)
+    if not keep_draft:
+        _park_earlier_word(folder, essay_id)
     _drop_parent_mac_record(folder, keep_draft=keep_draft, keep_stage7=keep_stage7)
     papers = _papers_on_folder(folder)
     if not papers:
+        existing = read_roll_record(folder)
+        if existing is not None:
+            if existing.get("inherited_locks"):
+                existing["essay_id"] = essay_id
+                existing["papers"] = []
+                write_roll_record(folder, existing)
+            else:
+                roll_path = roll_record_path(folder)
+                if roll_path.is_symlink() or roll_path.is_file():
+                    roll_path.unlink()
         return
     if carried_past_bib:
         for paper in papers:
@@ -553,43 +584,45 @@ def _prune_research_state(essay_id: str, paper: dict[str, Any]) -> None:
     state_path = work_dir(essay_id) / "state.json"
     if not state_path.is_file():
         return
-    from essay_writer.workspace.state import load_state, save_state
+    from essay_writer.workspace.state import update_state
 
-    state = load_state(essay_id)
-    research = state.get("research") if isinstance(state, dict) else None
-    if not isinstance(research, dict):
-        return
     paper_loc = _norm_locator(paper.get("path") or paper.get("locator"))
-    changed = False
-    for depth in ("summary", "full"):
-        record = research.get(depth)
-        if not isinstance(record, dict):
-            continue
-        sources = record.get("sources")
-        if isinstance(sources, list):
-            kept_sources = [
-                item
-                for item in sources
-                if not (isinstance(item, dict) and _source_matches_paper(item, paper))
-            ]
-            if len(kept_sources) != len(sources):
-                record["sources"] = kept_sources
-                changed = True
-        files = record.get("files")
-        if isinstance(files, list) and paper_loc:
-            kept_files = [
-                item
-                for item in files
-                if not (
-                    isinstance(item, dict)
-                    and _norm_locator(item.get("locator") or item.get("path")) == paper_loc
-                )
-            ]
-            if len(kept_files) != len(files):
-                record["files"] = kept_files
-                changed = True
-    if changed:
-        save_state(essay_id, state)
+
+    def _prune(state: dict[str, Any]) -> bool:
+        research = state.get("research") if isinstance(state, dict) else None
+        if not isinstance(research, dict):
+            return False
+        changed = False
+        for depth in ("summary", "full"):
+            record = research.get(depth)
+            if not isinstance(record, dict):
+                continue
+            sources = record.get("sources")
+            if isinstance(sources, list):
+                kept_sources = [
+                    item
+                    for item in sources
+                    if not (isinstance(item, dict) and _source_matches_paper(item, paper))
+                ]
+                if len(kept_sources) != len(sources):
+                    record["sources"] = kept_sources
+                    changed = True
+            files = record.get("files")
+            if isinstance(files, list) and paper_loc:
+                kept_files = [
+                    item
+                    for item in files
+                    if not (
+                        isinstance(item, dict)
+                        and _norm_locator(item.get("locator") or item.get("path")) == paper_loc
+                    )
+                ]
+                if len(kept_files) != len(files):
+                    record["files"] = kept_files
+                    changed = True
+        return changed
+
+    update_state(essay_id, _prune)
 
 
 def _unlist(essay_id: str, paper: dict[str, Any]) -> None:
@@ -692,7 +725,7 @@ def choose_paper(essay_id: str, choice: object) -> dict[str, Any]:
         return refuse(
             "papers",
             "This sequence has no saved papers to keep, drop, or replace.",
-            next="Choose keep, drop, or replace for a paper that is saved.",
+            next="Gather or upload sources first, or continue without choosing papers to keep, drop, or replace.",
         )
     if record is None:
         record = {"essay_id": essay_id, "papers": []}

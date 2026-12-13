@@ -153,7 +153,9 @@ def test_report_stage10_cover_has_house_fields(workspace, monkeypatch, tmp_path)
 
     draft = essay_sequence_new(MODULE, "preview", parent=parent)
     assert draft["ok"] is True, draft
-    seq = essay_sequence_new(MODULE, "save", parent=parent)["version_id"]
+    seq = essay_sequence_new(
+        MODULE, "save", parent=parent, previewFingerprint=draft["previewFingerprint"]
+    )["version_id"]
     assert seq.endswith("-2")
 
     body = _report_pack(seq)
@@ -274,7 +276,9 @@ def _report_sequence_before_stage10(workspace, monkeypatch, tmp_path) -> str:
 
     draft = essay_sequence_new(MODULE, "preview", parent=parent)
     assert draft["ok"] is True, draft
-    seq = essay_sequence_new(MODULE, "save", parent=parent)["version_id"]
+    seq = essay_sequence_new(
+        MODULE, "save", parent=parent, previewFingerprint=draft["previewFingerprint"]
+    )["version_id"]
     assert seq.endswith("-2")
 
     body = _report_pack(seq)

@@ -107,9 +107,11 @@ def test_clone_before_stage6_avoids_stage6_deadlock_on_stale_parent_docx(
     child = _new_version(MODULE, start_stage="1")
     child_dir = work_dir(child)
 
-    # Working .docx stays cloned (with rewritten IDs), first-draft.md resets, and
-    # inherited parent state['word'] entries are tagged so Stage 6 ignores the stale .docx.
-    assert (child_dir / "output" / f"{child}.docx").is_file()
+    # Inherited parent output/<child>.docx is parked under reference/<child>-earlier.docx,
+    # first-draft.md resets, and inherited parent state['word'] entries are tagged so Stage 6
+    # writes a fresh .docx without hitting already-saved or leaking parent prose into Stage 7.
+    assert not (child_dir / "output" / f"{child}.docx").exists()
+    assert (child_dir / "reference" / f"{child}-earlier.docx").is_file()
     assert not (child_dir / "first-draft.md").exists()
     word_entries = load_state(child).get("word") or {}
     assert all(entry.get("inherited") is True for entry in word_entries.values())
@@ -119,9 +121,14 @@ def test_clone_before_stage6_avoids_stage6_deadlock_on_stale_parent_docx(
     (child_dir / "tracking").mkdir(parents=True, exist_ok=True)
     body_sentence = (
         "This essay critically evaluates urban nature-based solutions in mitigating "
-        "urban heat island effects across high-density cities. "
+        "urban heat island effects across high-density cities [@S1]. "
     )
-    in_band_body = body_sentence * 120
+    in_band_body = (
+        "## Green Infrastructure Cooling\n\n"
+        + (body_sentence * 60)
+        + "\n\n## Municipal Equity Outcomes\n\n"
+        + (body_sentence * 60)
+    )
     (child_dir / "tracking" / "5.md").write_text(
         f"# Stage 5\nStatus: final\n\n## Final look\n\n{in_band_body}\n",
         encoding="utf-8",
@@ -141,11 +148,16 @@ def test_clone_before_stage6_avoids_stage6_deadlock_on_stale_parent_docx(
                         "year": "2024",
                         "title": "Fresh urban cooling study",
                         "doi": "10.1000/fresh.2024",
+                        "reference": "Fresh, A. (2024) Fresh urban cooling study. Available at: https://doi.org/10.1000/fresh.2024.",
                     }
                 ],
             }
         ),
         encoding="utf-8",
+    )
+    constitution = (
+        "The draft answers the assignment question by evaluating urban nature-based "
+        "solutions in mitigating urban heat island effects."
     )
     review_preview = essay_review(
         child,
@@ -153,13 +165,145 @@ def test_clone_before_stage6_avoids_stage6_deadlock_on_stale_parent_docx(
         "PASS",
         "preview",
         seat="reviewer",
-        constitution=(
-            "The draft answers the assignment question by evaluating urban nature-based "
-            "solutions in mitigating urban heat island effects."
-        ),
+        constitution=constitution,
     )
     assert review_preview.get("ok") is True, review_preview
     assert review_preview.get("refused") != "harvard-references"
+    review_save = essay_review(
+        child,
+        "6",
+        "PASS",
+        "save",
+        seat="reviewer",
+        constitution=constitution,
+    )
+    assert review_save.get("ok") is True, review_save
+    assert review_save.get("stored") is True, review_save
+    assert (child_dir / "output" / f"{child}.docx").is_file()
+
+    # Stage 7 questions_for must read the child's fresh .docx, never the parent's stale prose.
+    from essay_writer.stages.stage7 import questions_for
+
+    questions = questions_for(child)
+    assert questions
+    joined_q = " ".join(questions)
+    assert "Stale parent draft" not in joined_q
+    assert "Green Infrastructure Cooling" in joined_q or "Municipal Equity Outcomes" in joined_q
+
+
+def test_clone_at_stage5_through_child_stage6_pass_save_and_stage7_questions(
+    workspace: Path,
+) -> None:
+    """E2E seam: cloning at start_stage='5' parks parent .docx, clears Stage 6 PASS save, and feeds child .docx to Stage 7."""
+    from essay_writer.stages.stage7 import questions_for
+    from essay_writer.stages.writing_basics import STAGE_ORDER
+
+    _plant_brief(MODULE, BRIEF_WITH_PROGRAMME)
+    parent = _new_version(MODULE)
+    parent_dir = work_dir(parent)
+    base_pointer = blank_pointer()
+    pointer = base_pointer
+    carried = STAGE_ORDER[: STAGE_ORDER.index("5")]
+    for idx, st in enumerate(carried):
+        nxt = carried[idx + 1] if idx + 1 < len(carried) else "5"
+        (parent_dir / "tracking").mkdir(parents=True, exist_ok=True)
+        (parent_dir / "tracking" / f"{st}.md").write_text(
+            f"# Stage {st}\nStatus: final\n\n## Final look\n\nParent stage {st} note.\n",
+            encoding="utf-8",
+        )
+        pointer = advance_pointer(pointer, st, nxt, f"tracking/{st}.md", card_save=False)
+    commit_pointer(parent, base_pointer, pointer)
+    pstate = load_state(parent)
+    pstate["research"]["summary"] = {"topic": "urban cooling", "sources": []}
+    pstate["research"]["full"] = {"topic": "urban cooling", "sources": []}
+    pstate["word"] = {
+        "old-digest": {"path": f"Essay-writer/{MODULE}/versions/1/output/{parent}.docx"}
+    }
+    save_state(parent, pstate)
+    _write_docx(
+        parent_dir / "output" / f"{parent}.docx",
+        ["Obsolete parent-only manuscript about medieval bridges."],
+    )
+    (parent_dir / "draft.json").write_text(json.dumps({"title": "Old Parent"}), encoding="utf-8")
+    (parent_dir / "first-draft.md").write_text("Old parent first draft", encoding="utf-8")
+    (parent_dir / "sources.json").write_text(
+        json.dumps(
+            {
+                "written": True,
+                "entries": [
+                    {
+                        "short_id": "S1",
+                        "source_id": "src-fresh",
+                        "author": "Fresh, A.",
+                        "year": "2024",
+                        "title": "Fresh urban cooling study",
+                        "doi": "10.1000/fresh.2024",
+                        "reference": "Fresh, A. (2024) Fresh urban cooling study. Available at: https://doi.org/10.1000/fresh.2024.",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    child = _new_version(MODULE, start_stage="5")
+    child_dir = work_dir(child)
+    assert not (child_dir / "output" / f"{child}.docx").exists()
+    assert (child_dir / "reference" / f"{child}-earlier.docx").is_file()
+    assert not (child_dir / "draft.json").exists()
+    assert not (child_dir / "first-draft.md").exists()
+
+    # Child writes its own Stage 5 draft and passes Stage 6 review save.
+    body_sentence = (
+        "Urban wetland corridors as nature-based solutions mitigate urban heat island effects "
+        "across dense districts [@S1]. "
+    )
+    fresh_draft = (
+        "## Wetland Corridor Cooling\n\n"
+        + (body_sentence * 64)
+        + "\n\n## Neighbourhood Resilience\n\n"
+        + (body_sentence * 64)
+    )
+    (child_dir / "tracking" / "5.md").write_text(
+        f"# Stage 5\nStatus: final\n\n## Final look\n\n{fresh_draft}\n",
+        encoding="utf-8",
+    )
+    from essay_writer.stages.stage_state import load_pointer
+
+    c_base = load_pointer(child)
+    c_ptr = advance_pointer(c_base, "5", "6", "tracking/5.md", card_save=False)
+    commit_pointer(child, c_base, c_ptr)
+
+    constitution = (
+        "The draft answers the assignment question by evaluating urban nature-based "
+        "solutions in mitigating urban heat island effects."
+    )
+    prev = essay_review(
+        child,
+        "6",
+        "PASS",
+        "preview",
+        seat="reviewer",
+        constitution=constitution,
+    )
+    assert prev.get("ok") is True, prev
+    saved = essay_review(
+        child,
+        "6",
+        "PASS",
+        "save",
+        seat="reviewer",
+        constitution=constitution,
+    )
+    assert saved.get("ok") is True, saved
+    assert saved.get("stored") is True, saved
+    assert (child_dir / "output" / f"{child}.docx").is_file()
+
+    questions = questions_for(child)
+    assert questions
+    joined_q = " ".join(questions)
+    assert "medieval bridges" not in joined_q
+    assert "Wetland Corridor Cooling" in joined_q or "Neighbourhood Resilience" in joined_q
 
 
 def test_clone_at_stage7_keeps_working_docx_while_parking_old_final(
