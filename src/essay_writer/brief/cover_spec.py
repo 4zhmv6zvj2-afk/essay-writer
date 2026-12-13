@@ -86,6 +86,19 @@ _REG_TERM = (
     r"candidate numbers?|enrolment numbers?|enrollment numbers?|matriculation numbers?)"
 )
 _REG_ASK = re.compile(rf"(?i)\b{_REG_TERM}\b")
+_REG_NON_COVER = re.compile(
+    r"(?i)\b(?:"
+    r"turnitin|moodle|blackboard|canvas|vle|portal|"
+    r"filename|file\s*name|name\s+(?:your|the)\s+(?:uploaded\s+)?file|"
+    r"save\s+(?:your|the)\s+file\s+as|upload\s+(?:to|via|on)|"
+    r"submit(?:ted|ting)?\s+(?:via|through|on|to)\s+(?:turnitin|moodle|blackboard|canvas|vle|portal)|"
+    r"log\s*in|login|sign\s*in|password|email|e-mail|subject\s+line|"
+    r"extension\s+request|mitigating\s+circumstances"
+    r")\b"
+)
+_REG_COVER_CUE = re.compile(
+    r"(?i)\b(?:title\s+(?:page|sheet)|cover\s+(?:page|sheet)|front\s+(?:page|sheet)|header|footer)\b"
+)
 _REG_NEG = re.compile(
     rf"(?i)(?:"
     rf"\b(?:do not|don['\u2019]t|must not|should not|never|avoid)\s+"
@@ -280,7 +293,11 @@ _PAGE_RIGHT = re.compile(
 _SIZE = re.compile(r"(?i)\bsize\s+12\b")
 _HEADING_LARGER = re.compile(r"(?i)heading[^\n]{0,40}\b(?:14|16|18|larger)\b")
 _JUSTIFY = re.compile(
-    r"(?i)fully justified|body text[^\n]{0,40}justif|\bjustif\w*\s+(?:body\s+)?text\b"
+    r"(?i)(?:"
+    r"(?:body\s+text|text|paragraphs?|margins?|layout|formatting|pages?)\b"
+    r"[^\n.!?]{0,40}\b(?:fully\s+)?justif(?:ied|y)\b"
+    r"|\b(?:fully\s+)?justif(?:ied|y)\s+(?:body\s+)?(?:text|paragraphs?|margins?)\b"
+    r")"
 )
 
 
@@ -330,11 +347,13 @@ def _plain_brief(text: str) -> str:
 
 
 def _registration_asked(labels: str) -> bool:
-    """True when a sentence asks for a registration number and does not cancel that ask."""
+    """True when a sentence asks for a registration number on the cover and does not cancel it."""
     for sentence in re.split(r"[\n.!?]+", labels):
         if _REG_ASK.search(sentence) is None:
             continue
         if _REG_NEG.search(sentence):
+            continue
+        if _REG_NON_COVER.search(sentence) and _REG_COVER_CUE.search(sentence) is None:
             continue
         return True
     return False

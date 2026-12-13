@@ -41,6 +41,7 @@ from essay_writer.workspace.durable import replace_bytes
 from essay_writer.workspace.fingerprint import digest, file_sha256
 from essay_writer.workspace.paths import (
     BRIEF_NAMES,
+    SCHEME_NAMES,
     SEQUENCE_ID,
     confine,
     essay_dir,
@@ -55,9 +56,10 @@ from essay_writer.workspace.paths import (
     sequence_write_error,
     uploads_dir,
     work_dir,
+    workspace_root,
     write_last_saved,
 )
-from essay_writer.workspace.projects import stage_name
+from essay_writer.workspace.projects import rewrite_sequence_tree, stage_name
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES as _EXCLUDED_BASENAMES
 from essay_writer.workspace.state import (
     DamagedState,
@@ -156,6 +158,32 @@ def _skip_sequence_entry(rel_parts: tuple[str, ...]) -> bool:
     return folded in {("mac-deliverables.json",), ("tracking", "mac-deliverables.json")}
 
 
+_MODULE_EXPORT_FILES = frozenset(
+    {
+        *(name.casefold() for name in BRIEF_NAMES),
+        *(name.casefold() for name in SCHEME_NAMES),
+        "brief-meta.json",
+    }
+)
+
+
+def _import_draft_root(module: str) -> Path:
+    """Private draft root for handoff imports; never creates a stray module directory."""
+    return workspace_root() / "Essay-writer" / ".handoff-drafts" / module
+
+
+def _clear_import_drafts(module: str) -> None:
+    root = _import_draft_root(module)
+    if root.is_dir() and not root.is_symlink():
+        shutil.rmtree(root, ignore_errors=True)
+    parent = root.parent
+    try:
+        if parent.is_dir() and not any(parent.iterdir()):
+            parent.rmdir()
+    except OSError:
+        pass
+
+
 def _collect_export_files(essay_id: str) -> list[tuple[str, Path]]:
     seq_root = work_dir(essay_id)
     mod_root = essay_dir(essay_id)
@@ -170,13 +198,27 @@ def _collect_export_files(essay_id: str) -> list[tuple[str, Path]]:
                 or child.is_symlink()
             ):
                 continue
-            if child.name.casefold() in BRIEF_NAMES:
+            if child.name.casefold() in _MODULE_EXPORT_FILES:
                 try:
                     st = child.lstat()
                 except OSError:
                     continue
                 if stat.S_ISREG(st.st_mode):
                     files.append((f"module/{child.name}", child))
+        mod_tracking = mod_root / "tracking"
+        mod_databases = mod_tracking / "databases.json"
+        if (
+            mod_tracking.is_dir()
+            and not mod_tracking.is_symlink()
+            and not mod_databases.is_symlink()
+        ):
+            db_st: os.stat_result | None = None
+            try:
+                db_st = mod_databases.lstat()
+            except OSError:
+                db_st = None
+            if db_st is not None and stat.S_ISREG(db_st.st_mode):
+                files.append(("module/tracking/databases.json", mod_databases))
         files.extend(_collect_tree(mod_root / "kb1", "module/kb1"))
 
     files.extend(_collect_tree(uploads_dir(essay_id), "uploads"))
@@ -916,6 +958,7 @@ def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, An
     target_essay_id = f"{module}-{target_num}"
 
     draft_key = f"handoff-import-{module}"
+    draft_root = _import_draft_root(module)
     payload = {
         "action": "import",
         "archive_path": str(raw_path.resolve()),
@@ -928,7 +971,7 @@ def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, An
     }
 
     if step == PREVIEW:
-        draft_digest = save_draft(draft_key, TOOL, payload, fingerprint)
+        draft_digest = save_draft(draft_key, TOOL, payload, fingerprint, root=draft_root)
         if remapped:
             next_line = (
                 f"Ready to import {source_essay_id} as {target_essay_id} "
@@ -959,7 +1002,7 @@ def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, An
             }
         )
 
-    ready = confirm_ready(draft_key, TOOL, payload, fingerprint)
+    ready = confirm_ready(draft_key, TOOL, payload, fingerprint, root=draft_root)
     if ready.get("ok") is False:
         return ready
 
@@ -976,6 +1019,18 @@ def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, An
             shared_entries.append((up_dir, rel, data))
         elif prefix == "kb1":
             shared_entries.append((kb_dir, rel, data))
+
+    resolved_shared: list[tuple[Path, bytes]] = []
+    for target_root, rel, data in shared_entries:
+        try:
+            dest = confine(target_root, rel)
+        except ValueError:
+            return refuse(
+                "handoff",
+                "Invalid shared file path during import.",
+                next="Export a fresh handoff zip from the source app and try again.",
+            )
+        resolved_shared.append((dest, data))
 
     versions_dir = mod_dir / "versions"
     versions_dir.mkdir(parents=True, exist_ok=True)
@@ -995,7 +1050,20 @@ def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, An
             dest = confine(staging, rel)
             dest.parent.mkdir(parents=True, exist_ok=True)
             replace_bytes(dest, data)
+        if remapped:
+            rewrite_sequence_tree(
+                staging,
+                [
+                    (source_essay_id, target_essay_id),
+                    (f"versions/{seq_num}", f"versions/{target_num}"),
+                ],
+            )
         _sanitize_imported_state(staging, target_essay_id, target_num, remapped=remapped)
+        staged_rels = sorted(
+            path.relative_to(staging).as_posix()
+            for path in staging.rglob("*")
+            if not path.is_symlink() and path.is_file()
+        )
         os.replace(staging, final_seq_dir)
     except DamagedState:
         shutil.rmtree(staging, ignore_errors=True)
@@ -1008,18 +1076,10 @@ def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, An
             next="Check folder permissions and try importing again.",
         )
 
-    for rel, _data in sequence_entries:
+    for rel in staged_rels:
         imported_files.append(relative(final_seq_dir / rel))
 
-    for target_root, rel, data in shared_entries:
-        try:
-            dest = confine(target_root, rel)
-        except ValueError:
-            return refuse(
-                "handoff",
-                "Invalid shared file path during import.",
-                next="Export a fresh handoff zip from the source app and try again.",
-            )
+    for dest, data in resolved_shared:
         if dest.is_symlink() or dest.exists():
             if not dest.is_symlink() and dest.is_file():
                 try:
@@ -1034,7 +1094,8 @@ def _import_sequence(step: str | None, archive_path: str | None) -> dict[str, An
         imported_files.append(relative(dest))
 
     write_last_saved(module, target_num)
-    consume_draft(draft_key, TOOL, payload)
+    consume_draft(draft_key, TOOL, payload, root=draft_root, unlink=True)
+    _clear_import_drafts(module)
     next_line = f"Imported {target_essay_id} at stage {stage}. You can continue this essay now."
     if kept_existing:
         next_line = (

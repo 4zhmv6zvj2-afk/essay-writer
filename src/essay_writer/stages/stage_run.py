@@ -1766,8 +1766,6 @@ def _save_confirm(
         )
     following = next_stage(stage)
     updated = advance_pointer(pointer, stage, following, note_rel, card_save=True)
-    if stage == "1":
-        body["sequence_mac_folder"] = ensure_sequence_mac_folder(essay_id)
     committed_reply = _commit_with_next_card(
         body,
         essay_id,
@@ -1784,6 +1782,8 @@ def _save_confirm(
         open_card=True,
     )
     if isinstance(committed_reply, dict) and committed_reply.get("stored") is True:
+        if stage == "1":
+            committed_reply["sequence_mac_folder"] = ensure_sequence_mac_folder(essay_id)
         consume_draft(essay_id, TOOL, payload)
     return committed_reply
 
@@ -2096,7 +2096,6 @@ def _inherited_lock_keep(
             "The inherited lock is empty. Revise instead.",
             next="Revise this stage with your own note instead of keeping an empty lock.",
         )
-    pointer = clear_waiting_card(essay_id, pointer, stage)
     blocked_save, _stage5_gate = _collect_stage_misses(
         essay_id,
         stage,
@@ -2107,6 +2106,7 @@ def _inherited_lock_keep(
     )
     if blocked_save is not None:
         return blocked_save
+    pointer = clear_waiting_card(essay_id, pointer, stage)
     payload = stage_payload(essay_id, stage, text)
     fingerprint = {"stage": stage, "inherited_keep": True}
     digest = save_draft(essay_id, TOOL, payload, fingerprint)
@@ -2416,8 +2416,9 @@ def _confirm_path(
         probe=probe,
         answer_text=answer_text,
     )
-    # "All fine" or "skip" is the answer. A waiting questions card copied into that same call
-    # does not save, whereas confirming an already-opened no-change Confirm card saves and advances.
+    # "All fine" or "skip" is the answer on stage 7. A waiting questions card copied into that
+    # same call does not save, whereas confirming an already-opened no-change Confirm card saves
+    # and advances. Non-stage-7 saves never bypass Confirm validation via no-change phrasing.
     stage7_no_change = (
         stage == "7"
         and not already_no_change_card
@@ -2428,10 +2429,7 @@ def _confirm_path(
             or answers_mean_skip(answer_text)
         )
     )
-    no_card_no_change = (not card_matches) and (
-        answers_mean_no_change(probe) or answers_mean_no_change(answer_text)
-    )
-    if stage7_no_change or no_card_no_change:
+    if stage7_no_change:
         # "All fine" / "skip" opens the Confirm card. It does not save on this call.
         return _resolve_no_change_preview(args, text, pointer)
     validated = _validate_save_card(

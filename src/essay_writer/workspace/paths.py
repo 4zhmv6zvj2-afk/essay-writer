@@ -23,6 +23,19 @@ _MINTED_CODE = r"[A-Z]{4,16}"
 ESSAY_ID = re.compile(rf"^(?:{_COURSE_CODE}|{_MINTED_CODE})$")
 SEQUENCE_ID = re.compile(rf"^({_COURSE_CODE}|{_MINTED_CODE})-([1-9][0-9]*)$")
 BRIEF_NAMES = frozenset({"brief.md", "brief.txt", "brief.docx"})
+SCHEME_NAMES = (
+    "mark-scheme.md",
+    "mark-scheme.txt",
+    "mark-scheme.docx",
+    "marking-guideline.md",
+    "marking-guideline.txt",
+    "marking-guideline.docx",
+    "rubric.md",
+    "rubric.txt",
+    "rubric.docx",
+    "marking-table.md",
+    "marking-table.txt",
+)
 TEXT_SUFFIXES = frozenset({".md", ".txt", ".csv", ".json", ".html", ".htm"})
 SETUP_DIRNAME = "Essay-writer"
 ARCHIVED_NAME = "archived.json"

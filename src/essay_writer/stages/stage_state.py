@@ -790,19 +790,40 @@ def in_first_draft(essay_id: str) -> bool:
     return pointer.get("current") == "5" and "5" not in pointer.get("saved", [])
 
 
-def snapshot_inherited_locks(folder: Path, parent_essay_id: str) -> None:
+def snapshot_inherited_locks(
+    folder: Path,
+    parent_essay_id: str,
+    *,
+    start_stage: str = "1",
+) -> None:
     """Remember parent saves on stages 2–3 before the child progress record is reset.
 
     Honours WAL commit-journal replay and damaged-journal checks through the
     stage progress loader, and reads final looks through ``stage_notes.note_look``.
+    Stages already carried forward by ``start_stage > "1"`` are not left as
+    unresolved inherited locks.
     """
     pointer = (
         load_pointer(parent_essay_id)
         if folder == work_dir(parent_essay_id)
         else _load_folder_pointer(folder)
     )
-    saved = [item for item in pointer.get("saved") or [] if item in INHERITED_STAGES]
+    carried = (
+        frozenset(STAGE_ORDER[: STAGE_ORDER.index(start_stage)])
+        if start_stage in STAGE_ORDER
+        else frozenset()
+    )
+    saved = [
+        item
+        for item in pointer.get("saved") or []
+        if item in INHERITED_STAGES and item not in carried
+    ]
     if not saved:
+        existing = read_roll_record(folder)
+        if isinstance(existing, dict) and existing.get("inherited_locks"):
+            existing = dict(existing)
+            existing.pop("inherited_locks", None)
+            write_roll_record(folder, existing)
         return
     genre = brief_genre(parent_essay_id)
     locks: list[dict[str, Any]] = []
@@ -819,6 +840,11 @@ def snapshot_inherited_locks(folder: Path, parent_essay_id: str) -> None:
             }
         )
     if not locks:
+        existing = read_roll_record(folder)
+        if isinstance(existing, dict) and existing.get("inherited_locks"):
+            existing = dict(existing)
+            existing.pop("inherited_locks", None)
+            write_roll_record(folder, existing)
         return
     record = read_roll_record(folder) or {}
     record["inherited_locks"] = locks

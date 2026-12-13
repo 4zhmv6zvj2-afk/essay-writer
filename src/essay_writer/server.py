@@ -201,12 +201,17 @@ async def _status_lifespan(_server: MCPServer) -> AsyncIterator[dict[str, Any]]:
     import anyio
 
     async def _drain() -> None:
+        import time
+
         from mcp.types import (
             LoggingMessageNotification,
             LoggingMessageNotificationParams,
         )
 
         from essay_writer.diagnostics.build_status import bound_mcp_session, flush_student_push
+        from essay_writer.diagnostics.incident import note_exception
+
+        last_logged: dict[str, float] = {}
 
         async def _send(essay_id: str, lines: list[str]) -> None:
             del essay_id
@@ -229,7 +234,12 @@ async def _status_lifespan(_server: MCPServer) -> AsyncIterator[dict[str, Any]]:
                 continue
             try:
                 await flush_student_push(_send)
-            except Exception:
+            except Exception as exc:
+                now = time.monotonic()
+                key = type(exc).__name__
+                if now - last_logged.get(key, -60.0) >= 60.0:
+                    last_logged[key] = now
+                    note_exception(exc)
                 continue
 
     async with anyio.create_task_group() as tasks:

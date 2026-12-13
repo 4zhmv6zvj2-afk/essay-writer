@@ -15,11 +15,42 @@ from essay_writer.brief import assignment_gate as essay_assignment_gate
 from essay_writer.brief.brief_io import module_brief_text
 
 _TABLE_ROW = re.compile(r"^\s*\|(.+)\|\s*$")
-_PERCENT = re.compile(r"(\d{1,3})\s*%")
+_PERCENT = re.compile(r"(?<!\d)(\d{1,3})\s*%")
 _PLAIN_WEIGHT = re.compile(
     r"^(?:[-*]\s*)?(?P<name>[A-Za-z][^|%]{1,63}?[^\s|%])(?:\s*[—\-:]\s*|\s+)(?P<pct>\d{1,3})\s*%$"
 )
 _MAX_PLAIN_WEIGHT_LINE = 200
+# Brief metadata labels carrying percentages that are not essay sections.
+_NON_SECTION_METADATA = frozenset(
+    {
+        "pass mark",
+        "pass threshold",
+        "passing mark",
+        "passing grade",
+        "late penalty",
+        "late submission penalty",
+        "submission penalty",
+        "penalty",
+        "module weighting",
+        "module weight",
+        "assessment weighting",
+        "assessment weight",
+        "coursework weighting",
+        "coursework weight",
+        "weighting",
+        "similarity threshold",
+        "similarity limit",
+        "similarity score",
+        "turnitin similarity",
+        "plagiarism threshold",
+        "word count tolerance",
+        "tolerance",
+        "attendance",
+        "minimum attendance",
+        "resit cap",
+        "maximum mark",
+    }
+)
 # Grade-band labels. A percentage on one of these is not a section weight.
 _GRADE_BANDS = frozenset(
     {
@@ -161,6 +192,8 @@ def weighted_sections(text: str) -> list[dict[str, Any]]:
             or key in seen
             or key in _GRADE_BANDS
             or band in _GRADE_BANDS
+            or key in _NON_SECTION_METADATA
+            or any(key.startswith(f"{meta} ") for meta in _NON_SECTION_METADATA)
             or weight <= 0
             or weight > 100
         ):
@@ -273,11 +306,31 @@ def allow_list(brief: str) -> list[str]:
     return []
 
 
+def _scoped_allow_list(brief: str, ask_pattern: re.Pattern[str]) -> list[str]:
+    """Extract allow-list names only from the same paragraph/sentence window as ask_pattern."""
+    if not isinstance(brief, str) or not brief.strip():
+        return []
+    for paragraph in re.split(r"\n\s*\n+", brief):
+        if ask_pattern.search(paragraph) is None:
+            continue
+        sentences = _SENTENCE.split(paragraph)
+        for index, sentence in enumerate(sentences):
+            if ask_pattern.search(sentence) is None:
+                continue
+            window = sentence
+            if index + 1 < len(sentences):
+                window = f"{sentence} {sentences[index + 1]}"
+            names = allow_list(window)
+            if names:
+                return names
+    return []
+
+
 def chain_allow_list(brief: str) -> list[str]:
-    """Supply-chain names the brief offers, from the list sentence."""
+    """Supply-chain names the brief offers, from the list sentence near the chain ask."""
     if not isinstance(brief, str) or _CHAIN_ASK.search(brief) is None:
         return []
-    return allow_list(brief)
+    return _scoped_allow_list(brief, _CHAIN_ASK)
 
 
 def named_case_kind(brief: str) -> str | None:
@@ -296,8 +349,6 @@ def named_case_kind(brief: str) -> str | None:
                 if kind in _NON_CASE_KINDS:
                     return None
                 return kind
-        words = rest.split()
-        return " ".join(words[:2])
     return None
 
 
@@ -306,7 +357,7 @@ def generic_case_note(sections: list[dict[str, Any]], brief: str) -> str | None:
     kind = named_case_kind(brief)
     if not kind:
         return None
-    names = allow_list(brief)
+    names = _scoped_allow_list(brief, _CASE_ASK)
     if not names:
         return None
     body = "\n".join(

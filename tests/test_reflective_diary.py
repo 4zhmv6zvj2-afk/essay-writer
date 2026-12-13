@@ -161,12 +161,17 @@ def test_diary_activates_and_essay_report_stay(workspace):
 
 
 def test_brief_table_is_extracted_and_the_top_band_is_printed(workspace):
+    from essay_writer.brief.assignment_gate import extract_marking_table
+
     _write_brief(DIARY, DIARY_BRIEF)
     seq = _open(DIARY)
     seen = read_assignment(seq)
     table = essay_dir(DIARY) / "marking-table.md"
+    # Read-only read_assignment computes the marking table in memory without mutating disk.
+    assert not table.exists()
+    copied = extract_marking_table(seq)
     assert table.is_file()
-    copied = table.read_text(encoding="utf-8")
+    assert table.read_text(encoding="utf-8") == copied
     assert "70+" in copied
     assert "exact and evidenced" in copied
     for field in ("Participant number", "Comments", "Strengths", "Areas for improvement"):

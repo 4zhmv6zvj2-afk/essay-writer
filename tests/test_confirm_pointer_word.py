@@ -170,13 +170,15 @@ def test_stray_fields_do_not_change_the_card(workspace):
     assert opened["ok"] is True, opened
     quiet = essay_stage(other, "2", "save", look="all fine")
     assert quiet["ok"] is False or quiet.get("card", {}).get("stage") == "1"
-    # Stage 2 is not current yet. No-change on the current stage, which is not stage 7.
+    # Stage 2 is not current yet. No-change on non-stage-7 refuses with confirm-card
+    # and re-offers the waiting Confirm card without mutating the waiting digest.
     held = essay_stage(other, "1", "save", look="all fine")
-    assert held["ok"] is True, held
+    assert held["ok"] is False, held
+    assert held["refused"] == "confirm-card"
     assert held["stored"] is False
     assert held["card"]["kind"] == "confirm"
     assert held["cardAction"] == "save"
-    assert held["previewFingerprint"]
+    assert held["previewFingerprint"] == opened["previewFingerprint"]
     assert load_pointer(other)["current"] == "1"
     assert "1" not in load_pointer(other)["saved"]
     assert "Status: draft" in _note(other, "1")

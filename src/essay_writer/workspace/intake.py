@@ -11,8 +11,10 @@ the user asks.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -42,7 +44,7 @@ from essay_writer.workspace.confirm import (
     refuse,
     save_draft,
 )
-from essay_writer.workspace.durable import replace_text
+from essay_writer.workspace.durable import refuse_repo_write, replace_text
 from essay_writer.workspace.fingerprint import digest, dump, file_sha256
 from essay_writer.workspace.paths import (
     BRIEF_NAMES,
@@ -50,12 +52,15 @@ from essay_writer.workspace.paths import (
     essay_dir,
     essay_id_error,
     is_archived,
+    kb1_sequence_dir,
+    last_saved_path,
     read_last_saved,
     sequence_dir,
     unassigned_dir,
     uploads_dir,
     uploads_root,
     workspace_root,
+    write_last_saved,
 )
 from essay_writer.workspace.projects import (
     SequenceCloneError,
@@ -397,11 +402,7 @@ def _is_module_brief(path: Path, module: str, text: str) -> bool:
     return marker_count >= 2 and (has_header or has_question)
 
 
-def _docx_brief_text(path: Path) -> str:
-    try:
-        document = open_docx_safe(path)
-    except (OSError, ValueError):
-        return ""
+def _docx_brief_text_from_doc(document: Any) -> str:
     chunks: list[str] = []
     total_chars = 0
     for paragraph in document.paragraphs:
@@ -449,6 +450,14 @@ def _docx_brief_text(path: Path) -> str:
     return "\n".join(chunks)
 
 
+def _docx_brief_text(path: Path) -> str:
+    try:
+        document = open_docx_safe(path)
+    except (OSError, ValueError):
+        return ""
+    return _docx_brief_text_from_doc(document)
+
+
 def _extract_brief_text(path: Path) -> str:
     """Read-only text extraction for supported brief formats (.md, .txt, .docx, .pdf)."""
     try:
@@ -482,13 +491,9 @@ def _extract_brief_text(path: Path) -> str:
     return ""
 
 
-def _docx_parts(path: Path) -> tuple[list[str], list[str]]:
+def _docx_parts_from_doc(document: Any) -> tuple[list[str], list[str]]:
     from essay_writer.word.docx_primitives import docx_style_names, paragraph_style_name
 
-    try:
-        document = open_docx_safe(path)
-    except (OSError, ValueError):
-        return [], []
     style_names = docx_style_names(document)
     headings: list[str] = []
     paragraphs: list[str] = []
@@ -501,6 +506,25 @@ def _docx_parts(path: Path) -> tuple[list[str], list[str]]:
             headings.append(text)
         paragraphs.append(text)
     return headings, paragraphs
+
+
+def _docx_parts(path: Path) -> tuple[list[str], list[str]]:
+    try:
+        document = open_docx_safe(path)
+    except (OSError, ValueError):
+        return [], []
+    return _docx_parts_from_doc(document)
+
+
+def _extract_docx_once(path: Path) -> tuple[list[str], list[str], str]:
+    """Open a .docx file once and extract headings, paragraphs, and brief text."""
+    try:
+        document = open_docx_safe(path)
+    except (OSError, ValueError):
+        return [], [], ""
+    headings, paragraphs = _docx_parts_from_doc(document)
+    brief_text = _docx_brief_text_from_doc(document)
+    return headings, paragraphs, brief_text
 
 
 def _words(paragraphs: list[str]) -> int:
@@ -700,30 +724,45 @@ def _summary(
     }
 
 
-def _text_paragraphs(path: Path) -> tuple[list[str], list[str]]:
-    """Headings and paragraphs. Markdown, text, and PDF count the same way as Word."""
-    if path.suffix.lower() == ".docx":
-        return _docx_parts(path)
-    if path.suffix.lower() in {".md", ".txt", ".csv"}:
+def _extract_intake_content(path: Path) -> tuple[list[str], list[str], str]:
+    """Single-pass extraction of headings, paragraphs, and raw brief text."""
+    suffix = path.suffix.lower()
+    if suffix == ".docx":
+        return _extract_docx_once(path)
+    if suffix in {".md", ".txt", ".csv"}:
         try:
             if path.is_symlink() or path.stat().st_size > MAX_INTAKE_TEXT_BYTES:
-                return [], []
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            return [], []
-        paragraphs = [line.strip() for line in text.splitlines() if line.strip()]
-        return [], paragraphs
-    if path.suffix.lower() == ".pdf":
+                return [], [], ""
+            raw = decode_stored_text(path.read_bytes())
+        except (OSError, UnicodeDecodeError, ValueError):
+            return [], [], ""
+        normalized = raw.replace("\r\n", "\n").replace("\r", "\n")
+        paragraphs = [line.strip() for line in normalized.splitlines() if line.strip()]
+        return [], paragraphs, normalized
+    if suffix == ".pdf":
         text = _extract_brief_text(path)
         if not text:
-            return [], []
+            return [], [], ""
         paragraphs = [line.strip() for line in text.splitlines() if line.strip()]
-        return [], paragraphs
-    return [], []
+        return [], paragraphs, text
+    return [], [], ""
 
 
-def _against_module(path: Path, module: str) -> dict[str, Any]:
-    headings, paragraphs = _text_paragraphs(path)
+def _text_paragraphs(path: Path) -> tuple[list[str], list[str]]:
+    """Headings and paragraphs. Markdown, text, and PDF count the same way as Word."""
+    headings, paragraphs, _text = _extract_intake_content(path)
+    return headings, paragraphs
+
+
+def _against_module(
+    path: Path,
+    module: str,
+    *,
+    pre_extracted: tuple[list[str], list[str], str] | None = None,
+) -> dict[str, Any]:
+    headings, paragraphs, extracted_text = (
+        pre_extracted if pre_extracted is not None else _extract_intake_content(path)
+    )
     number = read_last_saved(module)
     latest_headings: list[str] = []
     latest_paragraphs: list[str] = []
@@ -739,16 +778,16 @@ def _against_module(path: Path, module: str) -> dict[str, Any]:
     elif path.suffix.lower() == ".docx" and _is_rewrite(paragraphs, latest_paragraphs):
         kind = "output"
     elif path.suffix.lower() in _BRIEF_SUFFIXES and not _has_module_brief(module):
-        extracted = _extract_brief_text(path)
-        if _is_module_brief(path, module, extracted):
+        if _is_module_brief(path, module, extracted_text):
             kind = "brief"
             brief_target = "brief.md"
-            brief_text = extracted if extracted.endswith("\n") else extracted + "\n"
+            brief_text = extracted_text if extracted_text.endswith("\n") else extracted_text + "\n"
             keep_original_upload = path.suffix.lower() in {".docx", ".pdf"}
         else:
             kind = "supporting"
     else:
         kind = "supporting"
+    sha = file_sha256(path)
     summary = _summary(
         module,
         number,
@@ -756,12 +795,13 @@ def _against_module(path: Path, module: str) -> dict[str, Any]:
         paragraphs,
         latest_headings,
         latest_paragraphs,
-        file_sha256(path),
+        sha,
         latest_path,
     )
     return {
         "kind": kind,
         "summary": summary,
+        "sha256": sha,
         "paragraphs": paragraphs,
         "latest_path": latest_path,
         "brief_target": brief_target,
@@ -849,6 +889,50 @@ def _apply_uploaded_word_state(
         _mark_feedback(state)
 
 
+def _restore_last_saved(module: str, previous: int | None) -> None:
+    if previous is not None:
+        try:
+            write_last_saved(module, previous)
+        except OSError:
+            pass
+    else:
+        marker = last_saved_path(module)
+        if not marker.is_symlink() and marker.is_file():
+            marker.unlink(missing_ok=True)
+
+
+def _atomic_move_file(src: Path, dest: Path) -> None:
+    """Copy src to a sibling temp file, fsync, atomically replace dest, then unlink src."""
+    refuse_repo_write(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=dest.parent,
+            prefix=f".{dest.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            with src.open("rb") as reader:
+                shutil.copyfileobj(reader, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, dest)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+    src.unlink()
+
+
+def _invalidate_stale_marking_table(module_folder: Path) -> None:
+    """Remove any extracted marking-table.md beside a newly filed/replaced brief."""
+    stale = module_folder / "marking-table.md"
+    if not stale.is_symlink() and stale.is_file():
+        stale.unlink(missing_ok=True)
+
+
 def _place_word(
     module: str,
     child: int,
@@ -871,20 +955,23 @@ def _place_word(
         try:
             dest.parent.mkdir(parents=True)
             shutil.copy2(path, dest)
-        except OSError:
+            state = empty_sequence_state(module, child, parent=None, reason=reason)
+            _apply_uploaded_word_state(state, module, child, child_id, dest, paragraphs, reason)
+            save_state(child_id, state)
+        except Exception:
             if folder.exists():
-                shutil.rmtree(folder)
+                shutil.rmtree(folder, ignore_errors=True)
             return refuse(
                 "version",
                 "I couldn't finish the new sequence, so I didn't keep a partial copy. "
                 "Say if you want me to try again.",
                 next="Ask me to preview and save this Word draft again.",
             )
-        state = empty_sequence_state(module, child, parent=None, reason=reason)
-        _apply_uploaded_word_state(state, module, child, child_id, dest, paragraphs, reason)
-        save_state(child_id, state)
         path.unlink()
         return state, dest
+    previous_last = read_last_saved(module)
+    kb1_target = kb1_sequence_dir(module, child)
+    kb1_existed = kb1_target.exists()
     try:
         clone_sequence(module, parent_number, child, reason=reason)
     except FileExistsError:
@@ -900,15 +987,29 @@ def _place_word(
             "Say if you want me to try again.",
             next="Ask me to preview and save this Word draft again.",
         )
-    dest = sequence_dir(module, child) / "output" / f"{child_id}.docx"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(path, dest)
-    rewrite_docx_token(dest, sequence_id(module, parent_number), child_id)
-    rewrite_docx_token(dest, f"versions/{parent_number}", f"versions/{child}")
-    with state_lock(child_id):
-        state = load_state(child_id)
-        _apply_uploaded_word_state(state, module, child, child_id, dest, paragraphs, reason)
-        save_state(child_id, state)
+    target = sequence_dir(module, child)
+    dest = target / "output" / f"{child_id}.docx"
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, dest)
+        rewrite_docx_token(dest, sequence_id(module, parent_number), child_id)
+        rewrite_docx_token(dest, f"versions/{parent_number}", f"versions/{child}")
+        with state_lock(child_id):
+            state = load_state(child_id)
+            _apply_uploaded_word_state(state, module, child, child_id, dest, paragraphs, reason)
+            save_state(child_id, state)
+    except Exception:
+        if target.exists():
+            shutil.rmtree(target, ignore_errors=True)
+        if not kb1_existed and kb1_target.exists():
+            shutil.rmtree(kb1_target, ignore_errors=True)
+        _restore_last_saved(module, previous_last)
+        return refuse(
+            "version",
+            "I couldn't finish the new sequence, so I didn't keep a partial copy. "
+            "Say if you want me to try again.",
+            next="Ask me to preview and save this Word draft again.",
+        )
     path.unlink()
     return state, dest
 
@@ -1305,6 +1406,7 @@ def essay_intake(
         )
 
     identified = False
+    pre_extracted: tuple[list[str], list[str], str] | None = None
     if module is None:
         if path.suffix.lower() != ".docx":
             if confirm_phase == SAVE:
@@ -1314,8 +1416,8 @@ def essay_intake(
                     next="Name the module this file belongs to, then ask me to preview it.",
                 )
             return _module_list(path, confirm_phase, word=False)
-        _, paragraphs = _docx_parts(path)
-        found = _identify(paragraphs)
+        pre_extracted = _extract_intake_content(path)
+        found = _identify(pre_extracted[1])
         if found is None:
             if confirm_phase == SAVE:
                 return refuse(
@@ -1341,10 +1443,10 @@ def essay_intake(
             next=f"Unarchive {module} first, or name an active module to file this document on.",
         )
 
-    classified = _against_module(path, module)
+    classified = _against_module(path, module, pre_extracted=pre_extracted)
     summary = classified["summary"]
     if path.suffix.lower() == ".docx" and summary.get("same_file"):
-        return _unchanged(module, path, confirm_phase, summary, file_sha256(path))
+        return _unchanged(module, path, confirm_phase, summary, classified["sha256"])
     if path.suffix.lower() == ".docx" and (rollForward or identified):
         classified["kind"] = "output"
     return _file_named(
@@ -1567,10 +1669,9 @@ def _file_named(
                         "The brief target cannot be a link.",
                         next="Remove the link inside the module folder, then try again.",
                     )
-                if dest.exists() and dest.resolve() != path.resolve():
-                    dest.unlink()
                 if dest.resolve() != path.resolve():
-                    shutil.move(str(path), str(dest))
+                    _atomic_move_file(path, dest)
+            _invalidate_stale_marking_table(dest_dir)
             body["path"] = f"Essay-writer/{module}/{dest.name}"
             body["brief_path"] = f"Essay-writer/{module}/{dest.name}"
             from essay_writer.research.databases import remember_databases

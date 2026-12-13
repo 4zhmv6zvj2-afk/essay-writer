@@ -16,6 +16,7 @@ import inspect
 import json
 import os
 import re
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
@@ -32,7 +33,7 @@ from essay_writer.stages.next_step import (
     wait_fallback,
 )
 from essay_writer.student_voice import say, speak
-from essay_writer.workspace.durable import replace_text
+from essay_writer.workspace.durable import RepoSaveRefused, replace_text
 from essay_writer.workspace.paths import ESSAY_ID, SEQUENCE_ID, workspace_root
 from essay_writer.workspace.state import refusal_for_damage
 
@@ -92,6 +93,8 @@ _HEADING_SKIP = frozenset(
     }
 )
 _LAST_STANDING_HEADING: dict[str, str] = {}
+_HEADING_LOCK = threading.Lock()
+_MAX_STANDING_HEADING_KEYS = 256
 
 
 def _eqr_first_run_marker_path() -> Path | None:
@@ -106,21 +109,24 @@ def _eqr_first_run_marker_path() -> Path | None:
 
 def _eqr_first_run_seen() -> bool:
     path = _eqr_first_run_marker_path()
-    if path is None or not path.is_file():
+    if path is None or path.is_symlink() or not path.is_file():
         return False
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return False
     return isinstance(data, dict) and data.get("spoken") is True
 
 
 def _mark_eqr_first_run_seen() -> None:
     path = _eqr_first_run_marker_path()
-    if path is None:
+    if path is None or path.is_symlink():
         return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    replace_text(path, json.dumps({"spoken": True}, indent=2) + "\n")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        replace_text(path, json.dumps({"spoken": True}, indent=2) + "\n")
+    except (OSError, RepoSaveRefused):
+        return
 
 
 def _take_eqr_first_run_intro() -> str | None:
@@ -300,12 +306,17 @@ def attach_standing_heading(
     if label is None:
         return body
     key = _heading_workspace_key()
-    previous = _LAST_STANDING_HEADING.get(key)
     opened = tool == "essay_version_new" and phase == "save" and stored
     after_confirm = tool == "essay_stage" and phase == "save" and stored
-    if opened or after_confirm or previous != label:
-        body["heading"] = label
-        _LAST_STANDING_HEADING[key] = label
+    with _HEADING_LOCK:
+        previous = _LAST_STANDING_HEADING.get(key)
+        if opened or after_confirm or previous != label:
+            body["heading"] = label
+            _LAST_STANDING_HEADING.pop(key, None)
+            _LAST_STANDING_HEADING[key] = label
+            while len(_LAST_STANDING_HEADING) > _MAX_STANDING_HEADING_KEYS:
+                oldest = next(iter(_LAST_STANDING_HEADING))
+                del _LAST_STANDING_HEADING[oldest]
     return body
 
 
