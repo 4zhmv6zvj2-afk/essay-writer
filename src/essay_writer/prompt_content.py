@@ -13,6 +13,7 @@ CRAFT_SECTIONS: dict[str, tuple[str, ...]] = {
     "5": (
         "anti_glue",
         "voice_limit",
+        "voice_ceiling",
         "dash_connectors",
         "plain_words",
         "template_openers",
@@ -58,6 +59,7 @@ CRAFT_SECTIONS: dict[str, tuple[str, ...]] = {
     "8": (
         "anti_glue",
         "voice_limit",
+        "voice_ceiling",
         "dash_connectors",
         "plain_words",
         "template_openers",

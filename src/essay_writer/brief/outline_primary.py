@@ -1,7 +1,7 @@
-"""A student outline or base prose is the structure for stages 3 to 6.
+"""A student outline or base prose is the structure for stages 3 to 8.
 
 When the student puts an outline or their own prose on the sequence, that is
-the plan. Stages 3 to 6 keep its headings and their order and keep the
+the plan. Stages 3 to 8 keep its headings and their order and keep the
 submitted sentences without shortening cited stretches or lifting sections.
 
 The outline is read, never written. A heading the student did not name is not

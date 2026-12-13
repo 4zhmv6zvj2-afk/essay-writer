@@ -10,11 +10,13 @@ import errno
 import json
 import os
 import re
+import stat
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypedDict
 
+from essay_writer.student_voice import speak
 from essay_writer.word.docx_primitives import (
     DOCX_OPEN_ERRORS,
     MAX_DOCX_TEXT_CHARS,
@@ -22,9 +24,31 @@ from essay_writer.word.docx_primitives import (
     open_docx_safe,
     paragraph_style_name,
 )
+from essay_writer.workspace.confirm import (
+    PREVIEW,
+    SAVE,
+    card_digest,
+    confirm_ready,
+    consume_draft,
+    phase_refusal,
+    refuse,
+    save_draft,
+)
 from essay_writer.workspace.durable import replace_text
-from essay_writer.workspace.known_paths import refuse_repo_write
+from essay_writer.workspace.fingerprint import file_sha256
+from essay_writer.workspace.known_paths import (
+    RepoSaveRefused,
+    guard_write_door,
+    is_roam_root,
+    refuse_repo_write,
+    repo_save_refused,
+)
 from essay_writer.workspace.paths import workspace_root
+
+VOICE_PROFILE_TOOL = "essay_voice_profile"
+_VOICE_LEDGER_ID = "voice-profile"
+_SENSITIVE_FILENAMES = frozenset({"setup.json", "setup.secrets.json"})
+_SYSTEM_PREFIXES = ("/etc", "/proc", "/sys", "/dev", "/System", "/Library/Keychains")
 
 VOICE_PROFILE_NAME = "voice-profile.json"
 VOICE_PROFILE_VERSION = 1
@@ -491,11 +515,17 @@ def _split_plain_paragraphs(raw_text: str) -> list[tuple[str, bool]]:
     return [(block, False) for block in blocks]
 
 
-def _read_sample_paragraphs(source: str | Path) -> list[tuple[str, bool]]:
+def _read_sample_paragraphs(
+    source: str | Path, *, allow_file: bool = True
+) -> list[tuple[str, bool]]:
     """Return ``(paragraph_text, is_heading_style)`` pairs from plain text or a supported file."""
     if isinstance(source, Path):
+        if not allow_file:
+            raise ValueError("Sample text must be plain text.")
         path: Path = source
     elif isinstance(source, str):
+        if not allow_file:
+            return _split_plain_paragraphs(source)
         probable = _is_probable_file_path(source)
         if probable is None:
             return _split_plain_paragraphs(source)
@@ -559,6 +589,7 @@ def extract_sample_excerpts(
     *,
     max_excerpts: int = MAX_EXCERPTS,
     max_words: int = MAX_EXCERPT_WORDS,
+    allow_file: bool = True,
 ) -> list[str]:
     """Extract up to ``max_excerpts`` clean body excerpts from text or a ``.txt``/``.md``/``.docx`` file.
 
@@ -571,7 +602,7 @@ def extract_sample_excerpts(
     if isinstance(max_words, bool) or not isinstance(max_words, int) or max_words < 1:
         raise ValueError("max_words must be a positive integer.")
 
-    raw_paragraphs = _read_sample_paragraphs(source)
+    raw_paragraphs = _read_sample_paragraphs(source, allow_file=allow_file)
     preferred: list[str] = []
     fallback: list[str] = []
 
@@ -834,3 +865,494 @@ def render_voice_ceiling_block(profile: Mapping[str, Any] | None) -> str:
 
     lines.append("=== END STUDENT VOICE CEILING ===")
     return "\n".join(lines)
+
+
+def _validate_sample_path(raw: object) -> tuple[Path | None, dict[str, Any] | None]:
+    """Validate one user-provided sample file path without allowing symlinks or repo/roaming abuse."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None, refuse(
+            "voice-profile",
+            "Each sample file must be a file path.",
+            next="Choose a .docx, .md, or .txt writing sample file, then try again.",
+        )
+    text = raw.strip()
+    if "\x00" in text or "\n" in text or "\r" in text:
+        return None, refuse(
+            "voice-profile",
+            "That sample file path is not valid.",
+            next="Choose a valid .docx, .md, or .txt writing sample file, then try again.",
+        )
+    normalized_parts = text.replace("\\", "/").split("/")
+    if any(part == ".." for part in normalized_parts):
+        return None, refuse(
+            "voice-profile",
+            "Sample paths cannot climb out of their folder.",
+            next="Choose a direct path to a .docx, .md, or .txt sample file.",
+        )
+    candidate = Path(text).expanduser()
+    is_relative = not candidate.is_absolute()
+    if is_relative:
+        candidate = workspace_root() / text.replace("\\", "/")
+    if candidate.is_symlink():
+        return None, refuse(
+            "voice-profile",
+            "Sample files cannot be symbolic links.",
+            next="Choose the regular .docx, .md, or .txt sample file itself.",
+        )
+    if is_relative:
+        ws = workspace_root()
+        current = ws
+        for part in Path(text.replace("\\", "/")).parts:
+            if part in ("", "."):
+                continue
+            if part.startswith("."):
+                return None, refuse(
+                    "voice-profile",
+                    "Hidden files cannot be used as writing samples.",
+                    next="Choose a regular .docx, .md, or .txt sample file.",
+                )
+            current = current / part
+            if current.is_symlink():
+                return None, refuse(
+                    "voice-profile",
+                    "Sample files cannot pass through symbolic links.",
+                    next="Choose the regular .docx, .md, or .txt sample file itself.",
+                )
+    if candidate.name.startswith(".") or candidate.name.casefold() in _SENSITIVE_FILENAMES:
+        return None, refuse(
+            "voice-profile",
+            "Hidden or setup files cannot be used as writing samples.",
+            next="Choose a past essay saved as .docx, .md, or .txt.",
+        )
+    if candidate.suffix.casefold() not in _SUPPORTED_SAMPLE_SUFFIXES:
+        return None, refuse(
+            "voice-profile",
+            "Writing samples must be .docx, .md, or .txt files.",
+            next="Choose a past essay saved as .docx, .md, or .txt.",
+        )
+    try:
+        st = candidate.lstat()
+    except OSError:
+        return None, refuse(
+            "voice-profile",
+            "That writing sample file could not be found.",
+            next="Check the sample file and try again.",
+        )
+    if stat.S_ISLNK(st.st_mode):
+        return None, refuse(
+            "voice-profile",
+            "Sample files cannot be symbolic links.",
+            next="Choose the regular .docx, .md, or .txt sample file itself.",
+        )
+    if not stat.S_ISREG(st.st_mode):
+        return None, refuse(
+            "voice-profile",
+            "That sample path is not a regular file.",
+            next="Choose a regular .docx, .md, or .txt writing sample file.",
+        )
+    try:
+        resolved = candidate.resolve()
+    except OSError:
+        return None, refuse(
+            "voice-profile",
+            "That writing sample file could not be opened.",
+            next="Check the sample file permissions and try again.",
+        )
+    if is_roam_root(resolved) or repo_save_refused(resolved):
+        return None, refuse(
+            "voice-profile",
+            "That file location cannot be used as a writing sample.",
+            next="Choose a past essay file from your essay folder or documents.",
+        )
+    resolved_posix = resolved.as_posix()
+    for prefix in _SYSTEM_PREFIXES:
+        if resolved_posix == prefix or resolved_posix.startswith(prefix + "/"):
+            return None, refuse(
+                "voice-profile",
+                "System files cannot be used as writing samples.",
+                next="Choose a past essay saved as .docx, .md, or .txt.",
+            )
+    return candidate, None
+
+
+def _voice_profile_read() -> dict[str, Any]:
+    try:
+        profile = load_voice_profile()
+    except (ValueError, RepoSaveRefused) as exc:
+        return refuse(
+            "voice-profile",
+            str(exc) or "Could not read the saved voice profile.",
+            next="Check the workspace folder, then try reading the voice profile again.",
+        )
+    return {
+        "ok": True,
+        "configured": profile is not None,
+        "profile": profile,
+        "presets": sorted(PRESETS),
+    }
+
+
+def _voice_profile_clear(step: str | None, preview_fingerprint: str | None) -> dict[str, Any]:
+    phase = phase_refusal(step)
+    if phase is not None:
+        return phase
+    blocked = guard_write_door(workspace_root())
+    if blocked is not None:
+        return blocked
+    try:
+        target = voice_profile_path()
+        existing = load_voice_profile()
+    except (ValueError, RepoSaveRefused) as exc:
+        return refuse(
+            "voice-profile",
+            str(exc) or "The voice profile location cannot be modified.",
+            next="Check the workspace folder, then try clearing the voice profile again.",
+        )
+    exists = target.is_file()
+    existing_sha = ""
+    if exists:
+        try:
+            existing_sha = file_sha256(target)
+        except OSError:
+            existing_sha = ""
+    payload: dict[str, Any] = {"action": "clear"}
+    fingerprint: dict[str, Any] = {"action": "clear", "exists": exists, "sha256": existing_sha}
+    shown: dict[str, Any] = {
+        "action": "clear",
+        "exists": exists,
+        "configured": existing is not None,
+    }
+    root = workspace_root()
+    if step == PREVIEW:
+        draft_digest = save_draft(
+            _VOICE_LEDGER_ID,
+            VOICE_PROFILE_TOOL,
+            payload,
+            fingerprint,
+            root=root,
+            shown=shown,
+        )
+        preview_fp = card_digest(payload, shown)
+        next_line = (
+            "Your saved voice profile is ready to clear. Confirm to remove it."
+            if exists
+            else "No saved voice profile is on disk. Confirm to finish."
+        )
+        return speak(
+            {
+                "ok": True,
+                "action": "clear",
+                "step": PREVIEW,
+                "wrote": False,
+                "stored": False,
+                "exists": exists,
+                "configured": existing is not None,
+                "digest": draft_digest,
+                "previewFingerprint": preview_fp,
+                "next": next_line,
+            }
+        )
+
+    ready = confirm_ready(
+        _VOICE_LEDGER_ID,
+        VOICE_PROFILE_TOOL,
+        payload,
+        fingerprint,
+        root=root,
+        card_digest=preview_fingerprint,
+        require_card=True,
+        card_shown=False,
+    )
+    if ready.get("ok") is False:
+        return ready
+    try:
+        cleared = clear_voice_profile()
+    except (ValueError, RepoSaveRefused, OSError) as exc:
+        return refuse(
+            "voice-profile",
+            str(exc) or "Could not clear the saved voice profile.",
+            next="Check the workspace folder permissions, then try clearing again.",
+        )
+    consume_draft(_VOICE_LEDGER_ID, VOICE_PROFILE_TOOL, payload, root=root)
+    return speak(
+        {
+            "ok": True,
+            "action": "clear",
+            "step": SAVE,
+            "wrote": cleared,
+            "stored": True,
+            "cleared": cleared,
+            "configured": False,
+            "digest": str(ready["digest"]),
+            "previewFingerprint": str(ready["previewFingerprint"]),
+            "next": (
+                "Cleared your saved voice profile. You can set a new one any time."
+                if cleared
+                else "No saved voice profile was on disk."
+            ),
+        }
+    )
+
+
+def _voice_profile_save(
+    *,
+    step: str | None,
+    mode: str | None,
+    preset: str | None,
+    sample_paths: list[str] | None,
+    sample_text: str | None,
+    ceiling: list[str] | None,
+    source_labels: list[str] | None,
+    preview_fingerprint: str | None,
+) -> dict[str, Any]:
+    phase = phase_refusal(step)
+    if phase is not None:
+        return phase
+    blocked = guard_write_door(workspace_root())
+    if blocked is not None:
+        return blocked
+    try:
+        voice_profile_path()
+    except (ValueError, RepoSaveRefused) as exc:
+        return refuse(
+            "voice-profile",
+            str(exc) or "The voice profile path cannot be saved.",
+            next="Check the workspace folder, then try saving the voice profile again.",
+        )
+
+    if not isinstance(mode, str) or mode.strip() not in VALID_MODES:
+        return refuse(
+            "voice-profile",
+            "Choose either preset or sample mode for the voice profile.",
+            next="Send mode as preset or sample, then show the preview again.",
+        )
+    clean_mode = mode.strip()
+
+    clean_preset: str | None = None
+    if clean_mode == "preset":
+        if not isinstance(preset, str) or preset.strip() not in PRESETS:
+            return refuse(
+                "voice-profile",
+                f"Choose a supported preset: {', '.join(sorted(PRESETS))}.",
+                next="Choose esl_plain or standard, then show the preview again.",
+            )
+        clean_preset = preset.strip()
+    elif preset is not None:
+        if not isinstance(preset, str) or preset.strip() not in PRESETS:
+            return refuse(
+                "voice-profile",
+                f"Choose a supported preset: {', '.join(sorted(PRESETS))}.",
+                next="Choose esl_plain or standard, or omit preset for sample mode.",
+            )
+        clean_preset = preset.strip()
+
+    extracted_excerpts: list[str] = []
+    file_hashes: list[list[str]] = []
+    derived_labels: list[str] = []
+
+    if clean_mode == "sample":
+        if sample_paths is not None:
+            if isinstance(sample_paths, (str, bytes)) or not isinstance(sample_paths, Sequence):
+                return refuse(
+                    "voice-profile",
+                    "sample_paths must be a list of file paths.",
+                    next="Send a list of .docx, .md, or .txt sample file paths, then try again.",
+                )
+            if len(sample_paths) > MAX_SOURCE_LABELS:
+                return refuse(
+                    "voice-profile",
+                    f"Send at most {MAX_SOURCE_LABELS} writing sample files at once.",
+                    next="Choose one or two past essays to sample, then try again.",
+                )
+            for raw_sample in sample_paths:
+                validated, failure = _validate_sample_path(raw_sample)
+                if failure is not None or validated is None:
+                    return failure or refuse(
+                        "voice-profile",
+                        "That writing sample path could not be validated.",
+                        next="Choose a valid .docx, .md, or .txt sample file, then try again.",
+                    )
+                try:
+                    file_hashes.append([validated.name, file_sha256(validated)])
+                    found = extract_sample_excerpts(validated)
+                except (ValueError, OSError) as exc:
+                    return refuse(
+                        "voice-profile",
+                        f"Could not read writing sample {validated.name}: {exc}",
+                        next="Choose a readable .docx, .md, or .txt essay file, then try again.",
+                    )
+                extracted_excerpts.extend(found)
+                derived_labels.append(validated.name)
+
+        if sample_text is not None:
+            if not isinstance(sample_text, str):
+                return refuse(
+                    "voice-profile",
+                    "sample_text must be plain text.",
+                    next="Paste one or two paragraphs of your own writing as plain text.",
+                )
+            if sample_text.strip():
+                extracted_excerpts.extend(extract_sample_excerpts(sample_text, allow_file=False))
+
+    try:
+        cleaned_excerpts = _clean_excerpts(
+            _select_representative(extracted_excerpts, MAX_EXCERPTS) if extracted_excerpts else []
+        )
+        cleaned_labels = _clean_source_labels(
+            source_labels if source_labels is not None else derived_labels
+        )
+        if ceiling is None:
+            if clean_preset is not None:
+                cleaned_ceiling = list(PRESETS[clean_preset]["ceiling"])
+            elif cleaned_excerpts:
+                cleaned_ceiling = list(_DEFAULT_SAMPLE_CEILING)
+            else:
+                cleaned_ceiling = []
+        else:
+            cleaned_ceiling = _clean_ceiling_rules(ceiling)
+    except ValueError as exc:
+        return refuse(
+            "voice-profile",
+            str(exc),
+            next="Fix the voice profile inputs and show the preview again.",
+        )
+
+    if clean_mode == "preset" and not cleaned_ceiling:
+        return refuse(
+            "voice-profile",
+            "A preset voice profile needs at least one ceiling rule.",
+            next="Choose esl_plain or standard, then show the preview again.",
+        )
+    if clean_mode == "sample" and not cleaned_excerpts and not cleaned_ceiling:
+        return refuse(
+            "voice-profile",
+            "No usable body paragraphs were found in the writing sample.",
+            next="Provide a past essay with at least one full paragraph of your own writing, or choose a preset.",
+        )
+
+    payload: dict[str, Any] = {
+        "action": "save",
+        "mode": clean_mode,
+        "preset": clean_preset,
+        "ceiling": cleaned_ceiling,
+        "excerpts": cleaned_excerpts,
+        "source_labels": cleaned_labels,
+    }
+    fingerprint: dict[str, Any] = {
+        **payload,
+        "files": file_hashes,
+    }
+    shown: dict[str, Any] = {
+        "action": "save",
+        "mode": clean_mode,
+        "preset": clean_preset,
+        "ceiling": cleaned_ceiling,
+        "excerpt_count": len(cleaned_excerpts),
+        "source_labels": cleaned_labels,
+    }
+    root = workspace_root()
+    if step == PREVIEW:
+        draft_digest = save_draft(
+            _VOICE_LEDGER_ID,
+            VOICE_PROFILE_TOOL,
+            payload,
+            fingerprint,
+            root=root,
+            shown=shown,
+        )
+        preview_fp = card_digest(payload, shown)
+        return speak(
+            {
+                "ok": True,
+                "action": "save",
+                "step": PREVIEW,
+                "wrote": False,
+                "stored": False,
+                "mode": clean_mode,
+                "preset": clean_preset,
+                "ceiling": cleaned_ceiling,
+                "excerpts": cleaned_excerpts,
+                "excerpt_count": len(cleaned_excerpts),
+                "source_labels": cleaned_labels,
+                "digest": draft_digest,
+                "previewFingerprint": preview_fp,
+                "next": "Review this voice profile preview and confirm to save it for future drafts.",
+            }
+        )
+
+    ready = confirm_ready(
+        _VOICE_LEDGER_ID,
+        VOICE_PROFILE_TOOL,
+        payload,
+        fingerprint,
+        root=root,
+        card_digest=preview_fingerprint,
+        require_card=True,
+        card_shown=False,
+    )
+    if ready.get("ok") is False:
+        return ready
+    try:
+        record = save_voice_profile(
+            mode=clean_mode,
+            preset=clean_preset,
+            ceiling=cleaned_ceiling,
+            excerpts=cleaned_excerpts,
+            source_labels=cleaned_labels,
+        )
+    except (ValueError, RepoSaveRefused, OSError) as exc:
+        return refuse(
+            "voice-profile",
+            str(exc) or "Could not save the voice profile.",
+            next="Check the workspace folder permissions, then try saving again.",
+        )
+    consume_draft(_VOICE_LEDGER_ID, VOICE_PROFILE_TOOL, payload, root=root)
+    return speak(
+        {
+            "ok": True,
+            "action": "save",
+            "step": SAVE,
+            "wrote": True,
+            "stored": True,
+            "configured": True,
+            "profile": record,
+            "digest": str(ready["digest"]),
+            "previewFingerprint": str(ready["previewFingerprint"]),
+            "next": "Saved your voice profile. Future drafts and edits will stay within this level.",
+        }
+    )
+
+
+def essay_voice_profile(
+    action: str = "read",
+    step: str | None = None,
+    mode: str | None = None,
+    preset: str | None = None,
+    sample_paths: list[str] | None = None,
+    sample_text: str | None = None,
+    ceiling: list[str] | None = None,
+    source_labels: list[str] | None = None,
+    previewFingerprint: str | None = None,
+) -> dict[str, Any]:
+    """Read, save (Confirm two-step), or clear (Confirm two-step) the student voice profile."""
+    if not isinstance(action, str) or action.strip() not in {"read", "save", "clear"}:
+        return refuse(
+            "voice-profile",
+            "Choose read, save, or clear for the voice profile.",
+            next="Send action as read, save, or clear, then try again.",
+        )
+    clean_action = action.strip()
+    if clean_action == "read":
+        return _voice_profile_read()
+    if clean_action == "clear":
+        return _voice_profile_clear(step, previewFingerprint)
+    return _voice_profile_save(
+        step=step,
+        mode=mode,
+        preset=preset,
+        sample_paths=sample_paths,
+        sample_text=sample_text,
+        ceiling=ceiling,
+        source_labels=source_labels,
+        preview_fingerprint=previewFingerprint,
+    )

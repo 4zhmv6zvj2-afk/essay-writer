@@ -28,12 +28,17 @@ RECOMMENDED_MAC_HANDOFF_NAME = "Essay Bot"
 MAC_FOUR_WAY_CARD = text("install/operator.md", "four_way_card")
 MAC_FOUR_WAY_FRIEND_SPEECH = text("install/operator.md", "four_way_friend")
 MAC_DELIVERABLES_NAME = "mac-deliverables.json"
-# Names copy_to_mac writes for a sequence. Not a directory listing.
-KNOWN_MAC_DELIVERABLE_NAMES = (
+# Four research stage deliverables written into output/ for a sequence.
+_STAGE_DELIVERABLES = (
     "annotation.docx",
     "download-list.docx",
     "papers.zip",
     "critical-reviews.zip",
+)
+# Names copy_to_mac writes for a sequence. Not a directory listing.
+KNOWN_MAC_DELIVERABLE_NAMES = (
+    *_STAGE_DELIVERABLES,
+    "writing-sheet.docx",
 )
 DELIVERABLE_SUFFIXES = frozenset({".docx", ".zip"})
 
@@ -710,9 +715,6 @@ def _mac_missing(result: dict[str, Any]) -> bool:
     if isinstance(files, list):
         return any(isinstance(item, dict) and _mac_missing(item) for item in files)
     return False
-
-
-_STAGE_DELIVERABLES = KNOWN_MAC_DELIVERABLE_NAMES
 
 
 def essay_id_from_deliverable_path(source: Path) -> str | None:

@@ -40,6 +40,7 @@ from essay_writer.word.review import REVIEW_INSTRUCTIONS, REVIEW_PROMPT, essay_r
 from essay_writer.word.revise import essay_revise
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.word.word import essay_pack_render_word
+from essay_writer.word.writing_sheet import essay_writing_sheet
 from essay_writer.workspace.copy import essay_shelf_get, essay_shelf_put
 from essay_writer.workspace.files import essay_originals
 from essay_writer.workspace.intake import essay_intake, essay_unassigned_collect
@@ -51,6 +52,7 @@ from essay_writer.workspace.projects import (
     essay_sequence_new,
 )
 from essay_writer.workspace.sequence_handoff import essay_handoff
+from essay_writer.workspace.voice_profile import essay_voice_profile
 
 
 def seat_reading(seat: str) -> str:
@@ -104,6 +106,8 @@ HANDLERS: dict[str, Callable[..., dict[str, Any]]] = {
     "essay_download_remaining": essay_download_leftovers,
     "essay_gates": essay_gates,
     "essay_handoff": essay_handoff,
+    "essay_voice_profile": essay_voice_profile,
+    "essay_writing_sheet": essay_writing_sheet,
 }
 
 REVIEW_HANDLERS: dict[str, Callable[..., dict[str, Any]]] = {

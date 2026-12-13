@@ -4,6 +4,9 @@ Keep the person the brief names. A diary keeps that brief voice and is not force
 ## voice_limit
 Vary the sentence rhythm. Cut AI connectors such as Furthermore, Moreover, In conclusion, and It is important to note. Do not open a diary with a polished line such as In this reflective diary I will. A diary may be slightly fragmented. An essay or a report body stays academic and uses Harvard Referencing. Prefer a concrete detail over an abstract line. Do not plant grammar errors. Use words the writer can define out loud. Do not nominalize a verb into -ion, -ment, or -ance to sound scientific, and do not swap in a rarer synonym the writer does not use.
 
+## voice_ceiling
+Respect the student's saved voice ceiling and English level: use everyday academic vocabulary, 1 to 2 clause linear sentences when plain English is set, and grammatically clean phrasing with zero planted errors. Preserve student base prose wording instead of rewriting readable sentences into heavier style.
+
 ## dash_connectors
 Do not use an em dash or a double hyphen as a connector between clauses. Prefer a comma, a colon, a parenthesis, or a full stop. A hyphen stays inside a compound word the writer would say aloud.
 

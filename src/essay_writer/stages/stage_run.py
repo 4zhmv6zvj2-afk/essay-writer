@@ -166,7 +166,7 @@ from essay_writer.workspace.confirm import (
     save_draft,
 )
 from essay_writer.workspace.fingerprint import digest as payload_digest
-from essay_writer.workspace.known_paths import guard_write_door
+from essay_writer.workspace.known_paths import RepoSaveRefused, guard_write_door
 from essay_writer.workspace.new_version import (
     attach_stage_roll,
     choose_paper,
@@ -175,6 +175,7 @@ from essay_writer.workspace.new_version import (
 )
 from essay_writer.workspace.paths import relative, sequence_write_error, work_dir
 from essay_writer.workspace.state import DamagedState, record_damage_refusal, state_file_refusal
+from essay_writer.workspace.voice_profile import load_voice_profile, render_voice_ceiling_block
 
 
 def _stage_label(stage: str, genre: str | None = None) -> str:
@@ -918,6 +919,7 @@ def _attach_stage_reports(
     essay_id = args.essay_id
     stage = args.stage
     _attach_outline_report(body, essay_id, stage)
+    _attach_voice_profile(body, stage)
     if stage in {"5", "6", "7", "8"}:
         body["student_detail"] = student_facts(essay_id)
     if stage5_gate is not None:
@@ -1774,8 +1776,8 @@ def _open_stage6(
 
 
 def _attach_outline_report(body: dict[str, object], essay_id: str, stage: str) -> None:
-    """Name the student outline the draft follows. Stages 3 to 6 only."""
-    if stage not in {"3", "annotated-bibliography", "critical-review", "5", "6"}:
+    """Name the student outline the draft follows. Stages 3 to 8."""
+    if stage not in {"3", "annotated-bibliography", "critical-review", "5", "6", "7", "8"}:
         return
     outline = read_outline(essay_id)
     if outline is None:
@@ -1787,6 +1789,34 @@ def _attach_outline_report(body: dict[str, object], essay_id: str, stage: str) -
     line = outline_speech(essay_id)
     if line:
         body["student_outline_line"] = line
+
+
+def _attach_voice_profile(body: dict[str, Any], stage: str) -> None:
+    """Attach compact voice-profile metadata and append the voice-ceiling block on Stages 5 to 8."""
+    if stage not in {"5", "6", "7", "8"}:
+        return
+    try:
+        profile = load_voice_profile()
+    except (ValueError, RepoSaveRefused):
+        return
+    if profile is None:
+        return
+    block = render_voice_ceiling_block(profile)
+    if not block:
+        return
+    body["voice_profile"] = {
+        "mode": profile.get("mode"),
+        "preset": profile.get("preset"),
+        "ceiling_count": len(profile.get("ceiling") or ()),
+        "excerpt_count": len(profile.get("excerpts") or ()),
+        "source_labels": list(profile.get("source_labels") or ()),
+        "updated_at": profile.get("updated_at"),
+    }
+    existing_rules = body.get("rules")
+    if isinstance(existing_rules, str) and existing_rules:
+        body["rules"] = f"{existing_rules}\n\n{block}"
+    else:
+        body["rules"] = block
 
 
 class _SavedStage(NamedTuple):

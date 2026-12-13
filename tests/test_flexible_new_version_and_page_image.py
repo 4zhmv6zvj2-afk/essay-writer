@@ -721,8 +721,8 @@ def test_mcp_schema_and_antigravity_skill_updates(workspace):
         return await server.list_tools()
 
     tools = {tool.name: tool for tool in asyncio.run(_list())}
-    # MCP tool count stays unchanged at 25.
-    assert len(tools) == 25
+    # MCP tool count matches the 27 writer tools.
+    assert len(tools) == 27
 
     ver_props = tools["essay_version_new"].input_schema.get("properties") or {}
     assert {"module", "step", "parent", "start_stage", "previewFingerprint"} <= set(ver_props)

@@ -88,6 +88,7 @@ _HEADING_SKIP = frozenset(
         "essay_project_delete",
         "essay_files_sort",
         "essay_intake",
+        "essay_voice_profile",
     }
 )
 _LAST_STANDING_HEADING: dict[str, str] = {}
