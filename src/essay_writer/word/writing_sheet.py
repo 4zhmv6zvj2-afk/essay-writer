@@ -500,6 +500,18 @@ def _is_heading_one(style_name: str) -> bool:
     return style_name.casefold().replace(" ", "") == "heading1"
 
 
+def _has_guide_box_shading(para: Any) -> bool:
+    """True when a paragraph carries the generated section-guide box fill."""
+    p_pr = para._p.find(qn("w:pPr"))
+    if p_pr is None:
+        return False
+    shd = p_pr.find(qn("w:shd"))
+    if shd is None:
+        return False
+    fill = shd.get(qn("w:fill"))
+    return isinstance(fill, str) and fill.strip().casefold() == _GUIDE_FILL.casefold()
+
+
 def extract_writing_sheet(source: Path | bytes | bytearray) -> dict[str, Any]:
     """Safely extract student-written prose from a returned ``writing-sheet.docx``."""
     try:
@@ -516,6 +528,7 @@ def extract_writing_sheet(source: Path | bytes | bytearray) -> dict[str, Any]:
     visible_title = ""
     in_instructions = False
     in_guide = False
+    guide_is_shaded = False
     awaiting_draft_start = False
     total_chars = 0
     sections: list[dict[str, Any]] = []
@@ -532,6 +545,7 @@ def extract_writing_sheet(source: Path | bytes | bytearray) -> dict[str, Any]:
         if _is_heading_one(style_name):
             in_instructions = False
             in_guide = False
+            guide_is_shaded = False
             if text:
                 current = {"heading": text, "paragraphs": []}
                 sections.append(current)
@@ -556,25 +570,34 @@ def extract_writing_sheet(source: Path | bytes | bytearray) -> dict[str, Any]:
 
         if text == GUIDE_START_MARKER:
             in_guide = True
+            guide_is_shaded = _has_guide_box_shading(para)
             continue
         if text == GUIDE_END_MARKER:
             in_guide = False
+            guide_is_shaded = False
             awaiting_draft_start = True
             continue
 
         if in_guide:
             if text == DRAFT_LABEL:
                 in_guide = False
+                guide_is_shaded = False
                 awaiting_draft_start = False
                 continue
             if text.startswith(DRAFT_LABEL):
                 remainder = text[len(DRAFT_LABEL) :].strip()
                 in_guide = False
+                guide_is_shaded = False
                 awaiting_draft_start = False
                 if remainder and remainder != DRAFT_PLACEHOLDER:
                     current["paragraphs"].append(remainder)
                 continue
-            continue
+            if guide_is_shaded and not _has_guide_box_shading(para):
+                in_guide = False
+                guide_is_shaded = False
+                awaiting_draft_start = True
+            else:
+                continue
 
         if text == DRAFT_PLACEHOLDER:
             continue

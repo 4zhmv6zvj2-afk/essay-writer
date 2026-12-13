@@ -102,6 +102,7 @@ from essay_writer.stages.next_step import (
 from essay_writer.stages.stage7 import (
     answers_mean_no_change,
     answers_mean_skip,
+    draft_text,
     load_stage7,
     note_edits,
     note_questions,
@@ -1047,6 +1048,7 @@ def _check_writer_draft_gates(
     pointer: Pointer,
     *,
     minting: bool,
+    answers: str | None = None,
 ) -> dict[str, Any] | None:
     """Enforce first-draft readiness and citation marker checks for stages 5 to 9."""
     if minting:
@@ -1069,7 +1071,14 @@ def _check_writer_draft_gates(
     if stage in {"5", "6", "7", "8", "9"}:
         sources_written = list_written(essay_id)
         entries = load_citation_list(essay_id)["entries"] if sources_written else []
-        for candidate in (text, edited if isinstance(edited, str) else ""):
+        candidates = [text]
+        if isinstance(edited, str) and edited.strip():
+            unchanged_stage7_docx = (
+                stage == "7" and answers_mean_no_change(answers) and edited == draft_text(essay_id)
+            )
+            if not unchanged_stage7_docx:
+                candidates.append(edited)
+        for candidate in candidates:
             if not candidate.strip():
                 continue
             issue = check_writer(
@@ -1205,6 +1214,20 @@ def _apply_stage_body_extensions(
     )
     if stage7_refusal is not None:
         return stage7_refusal
+    if stage == "9" and step == SAVE:
+        verdict9 = eqr_verdict(essay_id, "9")
+        if verdict9 == "FAIL":
+            return refuse(
+                "eqr",
+                f"References and citations cannot be saved while the independent review stands at FAIL. {PERSON_BLOCK}",
+                next=(
+                    "Revise the draft, re-validate, rebuild the Word file, and pass the "
+                    "independent review before saving stage 9."
+                ),
+                eqr="FAIL",
+                blocked=True,
+                writer_clears_left=writer_clears_left(),
+            )
     if stage == "10" and step == SAVE:
         from essay_writer.word.review import final_review
 
@@ -1314,6 +1337,7 @@ def _build_stage_body(
         args.edited,
         pointer,
         minting=minting,
+        answers=args.answers,
     )
     if writer_block is not None:
         return writer_block
