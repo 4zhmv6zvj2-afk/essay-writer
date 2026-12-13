@@ -893,7 +893,7 @@ def test_scrub_strips_url_encoded_secrets_and_extended_patterns(
     # Negative-context prose without delimiters or full token lengths stays intact.
     benign = (
         "The cookie policy and mailto guide mention xai-cli and AIza123 "
-        "beside /private/tmp/notes.txt and foo/private/Users/alice."
+        "beside /private/tmp/notes.txt and foo/private/Users/alice/notes.txt"
     )
     assert debug_log.redact_text(benign) == benign
 
