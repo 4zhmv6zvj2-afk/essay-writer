@@ -211,7 +211,9 @@ _VOLUME_TEXT_PATH = re.compile(rf"/Volumes/{_SPACE_SEG}(?:/(?:{_SPACE_SEG}/)*{_S
 _ABS_TEXT_PATH = re.compile(rf"(?:/Users/|/home/|/private/|/workspace/)(?:{_SPACE_SEG}/)*{_SEG}")
 
 
-def _scrub_paths_in_text(text: str) -> str:
+def scrub_paths_in_text(text: str) -> str:
+    """Replace private host, home, and volume paths inside prose with student-safe labels."""
+
     def replace(match: re.Match[str]) -> str:
         cleaned = student_chat_path(match.group(0))
         return cleaned if cleaned else match.group(0)
@@ -226,7 +228,7 @@ def say(text: str) -> str:
     if not isinstance(text, str) or not text:
         return text
     text = _drop_assistant_voice(text)
-    text = _scrub_paths_in_text(text)
+    text = scrub_paths_in_text(text)
     text = text.replace(_CHAT_PLACE, _CHAT_PLACE_TOKEN)
     text = text.replace(_CONFIRM_CARD, _CONFIRM_CARD_TOKEN)
     text = text.replace(_CONFIRM_RECORD, _CONFIRM_RECORD_TOKEN)
@@ -297,7 +299,7 @@ def for_word(text: str) -> str:
     if not isinstance(text, str) or not text:
         return text
     cleaned = _drop_assistant_voice(text)
-    cleaned = _scrub_paths_in_text(cleaned)
+    cleaned = scrub_paths_in_text(cleaned)
     cleaned = _drop_student_identifiers(cleaned)
     for pattern, replacement in _WORD_SWAPS:
         cleaned = pattern.sub(replacement, cleaned)
@@ -336,12 +338,12 @@ def _scrub_value(value: object, *, key: str | None = None, parent_key: str | Non
         if key in _PATH_KEYS:
             return student_chat_path(value)
         if key in _CHAT_TEXT_KEYS or (parent_key == "card" and key == "text"):
-            return _scrub_paths_in_text(value)
+            return scrub_paths_in_text(value)
         return value
     if isinstance(value, list):
         if key == "targets":
             return [
-                _scrub_paths_in_text(item)
+                scrub_paths_in_text(item)
                 if isinstance(item, str)
                 else _scrub_value(item, parent_key=key)
                 for item in value

@@ -1,4 +1,4 @@
-"""Shared open-copy download state, leftover filtering, and download-list rendering."""
+"""Shared open-copy download state, canonical saved-PDF matching, and chat links cards."""
 
 from __future__ import annotations
 
@@ -9,16 +9,12 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Required, TypedDict, cast
 
-from essay_writer.research.sources import TOKEN_MIN, slug, token_overlap
-from essay_writer.student_voice import _scrub_paths_in_text, prose_for_surface, say
-from essay_writer.word.docx_primitives import document_title, font, save_docx, style_document
+from essay_writer.research.sources import TOKEN_MIN, canonical_doi, slug, token_overlap
+from essay_writer.student_voice import say
 from essay_writer.workspace.durable import replace_text
-from essay_writer.workspace.known_paths import research_file
-from essay_writer.workspace.paths import relative, work_dir
-from essay_writer.workspace.roll_forward import without_keepers
+from essay_writer.workspace.paths import uploads_dir, work_dir
 
 STATE_NAME = "download-run.json"
-DOWNLOAD_LIST_NAME = "download-list.docx"
 
 BUCKET_LABELS = {
     "html-abstract": "HTML abstract page",
@@ -30,12 +26,7 @@ BUCKET_LABELS = {
     "read-gap": "Part not readable",
 }
 
-_URL = re.compile(r"https?://[^\s]+")
-_LIST_INTRO = (
-    "Leftovers only: sources not already in the papers zip. "
-    "Citation lines stay on annotation.docx. "
-    "Fetch each file from the university library."
-)
+_COLLISION_SUFFIX = re.compile(r"-\d+$")
 
 
 class DownloadCandidate(TypedDict, total=False):
@@ -127,9 +118,18 @@ def download_state_path(essay_id: str) -> Path:
     return work_dir(essay_id) / STATE_NAME
 
 
-def load_download_state(essay_id: str) -> DownloadStateRecord:
-    """Load open-copy download state for a sequence, returning defaults on missing or invalid JSON."""
-    path = download_state_path(essay_id)
+def load_download_state(
+    essay_id: str | None = None,
+    *,
+    folder: Path | None = None,
+) -> DownloadStateRecord:
+    """Load open-copy download state for a sequence or folder, returning defaults on missing or invalid JSON."""
+    if folder is not None:
+        path = folder / STATE_NAME
+    elif essay_id is not None:
+        path = download_state_path(essay_id)
+    else:
+        return empty_download_state()
     state = empty_download_state()
     if not path.is_file():
         return state
@@ -179,13 +179,9 @@ def load_download_state(essay_id: str) -> DownloadStateRecord:
 def save_download_state(essay_id: str, state: DownloadStateRecord) -> None:
     """Persist open-copy download state to the sequence folder under repo write guards."""
     path = download_state_path(essay_id)
-    if research_file(essay_id, str(path), save=True) is None:
-        from essay_writer.workspace.known_paths import refuse_repo_write
-
-        refuse_repo_write(path)
+    if path.is_symlink():
         return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    replace_text(path, json.dumps(state, indent=2, ensure_ascii=False) + "\n")
+    replace_text(path, json.dumps(state, indent=2, ensure_ascii=False) + "\n", mkdir=True)
 
 
 def http_url(url: str) -> bool:
@@ -239,6 +235,29 @@ def row_url(item: Mapping[str, object]) -> str:
     return doi_url(item.get("doi"))
 
 
+def pdf_stem(doi: str | None, url: str) -> str:
+    """Canonical filename stem (without ``.pdf``) for a downloaded open-copy PDF."""
+    stem = doi or url
+    stem = re.sub(r"^https?://", "", stem, flags=re.IGNORECASE)
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._")[:80] or "download"
+
+
+def _base_pdf_stem(filename: str) -> str:
+    stem = Path(filename.replace("\\", "/")).stem.casefold()
+    return _COLLISION_SUFFIX.sub("", stem)
+
+
+def _url_pdf_filename(url: str) -> str:
+    try:
+        raw_path = urllib.parse.unquote(urllib.parse.urlsplit(url).path)
+    except ValueError:
+        return ""
+    name = raw_path.rsplit("/", 1)[-1].strip()
+    if name.casefold().endswith(".pdf"):
+        return name.casefold()
+    return ""
+
+
 def pdf_matches_row(pdf: Path, row: Mapping[str, object]) -> bool:
     """True when a PDF filename stem matches a source's doi, title, url, or id slug."""
     stem = slug(pdf.stem)
@@ -251,23 +270,115 @@ def pdf_matches_row(pdf: Path, row: Mapping[str, object]) -> bool:
     return False
 
 
-def _source_has_pdf(source: Mapping[str, object], saved_pdfs: Sequence[Path]) -> bool:
-    saved_names = {path.name.casefold() for path in saved_pdfs}
-    locator = source.get("locator")
-    if isinstance(locator, str) and locator.lower().endswith(".pdf"):
-        name = Path(locator.replace("\\", "/")).name.casefold()
-        if name in saved_names:
+class SavedPdfIndex:
+    """Canonical matcher for PDFs already saved on disk or recorded in download state."""
+
+    def __init__(
+        self,
+        saved_pdfs: Sequence[Path] = (),
+        papers: Sequence[Mapping[str, object]] | None = None,
+    ) -> None:
+        self._papers: tuple[Mapping[str, object], ...] = tuple(
+            item for item in (papers or ()) if isinstance(item, Mapping)
+        )
+        pdfs: list[Path] = list(saved_pdfs)
+        urls: set[str] = set()
+        dois: set[str] = set()
+        filenames: set[str] = {path.name.casefold() for path in saved_pdfs if path.name}
+
+        for item in self._papers:
+            for key in ("url", "oa_url", "pdf_url"):
+                raw_url = web_address(item.get(key))
+                if raw_url:
+                    urls.add(raw_url)
+            doi_key = canonical_doi(item.get("doi"))
+            if doi_key:
+                dois.add(doi_key)
+            for key in ("path", "locator"):
+                raw_path = item.get(key)
+                if isinstance(raw_path, str) and raw_path.strip().casefold().endswith(".pdf"):
+                    pdf_path = Path(raw_path.strip().replace("\\", "/"))
+                    pdfs.append(pdf_path)
+                    if pdf_path.name:
+                        filenames.add(pdf_path.name.casefold())
+
+        self._pdfs: tuple[Path, ...] = tuple(pdfs)
+        self._urls: frozenset[str] = frozenset(urls)
+        self._dois: frozenset[str] = frozenset(dois)
+        self._filenames: frozenset[str] = frozenset(filenames)
+        self._base_stems: frozenset[str] = frozenset(
+            _base_pdf_stem(name) for name in filenames if name
+        )
+
+    @classmethod
+    def for_sequence(
+        cls,
+        essay_id: str,
+        *,
+        state: Mapping[str, object] | None = None,
+        card: Mapping[str, object] | None = None,
+    ) -> SavedPdfIndex:
+        """Build an index from download-run state, optional search card, and uploads/ PDFs."""
+        loaded_state: Mapping[str, object] = (
+            load_download_state(essay_id) if state is None else state
+        )
+        paper_rows: list[Mapping[str, object]] = []
+        raw_papers = loaded_state.get("papers")
+        if isinstance(raw_papers, list):
+            paper_rows.extend(item for item in raw_papers if isinstance(item, Mapping))
+        if isinstance(card, Mapping):
+            downloads_block = card.get("downloads")
+            if isinstance(downloads_block, Mapping):
+                card_papers = downloads_block.get("papers")
+                if isinstance(card_papers, list):
+                    paper_rows.extend(item for item in card_papers if isinstance(item, Mapping))
+            pdf_files = card.get("pdf_files")
+            if isinstance(pdf_files, list):
+                paper_rows.extend(item for item in pdf_files if isinstance(item, Mapping))
+
+        saved_pdfs: list[Path] = []
+        folder = uploads_dir(essay_id)
+        if folder.is_dir():
+            saved_pdfs.extend(pdf_path for pdf_path in folder.glob("*.pdf") if pdf_path.is_file())
+        return cls(saved_pdfs, paper_rows)
+
+    def matches(self, record: Mapping[str, object]) -> bool:
+        """True when ``record`` already matches a saved PDF by URL, DOI, filename, stem, or tokens."""
+        candidate_urls: list[str] = []
+        for key in ("url", "oa_url", "pdf_url"):
+            raw_url = web_address(record.get(key))
+            if raw_url:
+                if raw_url in self._urls:
+                    return True
+                candidate_urls.append(raw_url)
+        url_text = candidate_urls[0] if candidate_urls else ""
+
+        doi_key = canonical_doi(record.get("doi")) or (canonical_doi(url_text) if url_text else "")
+        if doi_key and doi_key in self._dois:
             return True
-    return any(pdf_matches_row(path, source) for path in saved_pdfs)
 
+        for key in ("locator", "path"):
+            raw_path = record.get(key)
+            if isinstance(raw_path, str) and raw_path.strip().casefold().endswith(".pdf"):
+                name = Path(raw_path.strip().replace("\\", "/")).name.casefold()
+                if name in self._filenames:
+                    return True
 
-def _paper_paths(papers: Sequence[Mapping[str, object]]) -> list[Path]:
-    paths: list[Path] = []
-    for paper in papers:
-        raw = paper.get("path")
-        if isinstance(raw, str) and raw.lower().endswith(".pdf"):
-            paths.append(Path(raw.replace("\\", "/")))
-    return paths
+        if doi_key or url_text:
+            candidate_stem = pdf_stem(doi_key or None, url_text).casefold()
+            if f"{candidate_stem}.pdf" in self._filenames or candidate_stem in self._base_stems:
+                return True
+
+        for raw_url in candidate_urls:
+            url_name = _url_pdf_filename(raw_url)
+            if url_name and (
+                url_name in self._filenames or _base_pdf_stem(url_name) in self._base_stems
+            ):
+                return True
+
+        if any(pdf_matches_row(path, record) for path in self._pdfs):
+            return True
+        return any(token_overlap(record, paper) for paper in self._papers)
 
 
 def record_is_opened(
@@ -276,10 +387,7 @@ def record_is_opened(
     papers: Sequence[Mapping[str, object]] | None = None,
 ) -> bool:
     """True when this row already has a saved PDF. Filename or the same doi, title, or URL."""
-    opened = [item for item in (papers or []) if isinstance(item, dict)]
-    if _source_has_pdf(record, list(saved_pdfs) + _paper_paths(opened)):
-        return True
-    return any(token_overlap(record, paper) for paper in opened)
+    return SavedPdfIndex(saved_pdfs, papers).matches(record)
 
 
 def partition_download_list[
@@ -294,11 +402,10 @@ def partition_download_list[
     pdfs: Sequence[Path] | None = None,
 ) -> tuple[list[LeftoverT], list[FailureT], list[SkippedT]]:
     """Cannot-open rows only. A saved PDF is not a leftover."""
-    opened_rows = [item for item in (opened or []) if isinstance(item, dict)]
-    saved = list(pdfs or [])
+    index = SavedPdfIndex(pdfs or (), opened)
 
     def keep(item: Mapping[str, object]) -> bool:
-        return not record_is_opened(item, saved, opened_rows)
+        return not index.matches(item)
 
     failed: list[FailureT] = [item for item in failures if isinstance(item, dict) and keep(item)]
     held: list[SkippedT] = [item for item in skipped if isinstance(item, dict) and keep(item)]
@@ -311,108 +418,6 @@ def partition_download_list[
         and not any(token_overlap(item, other) for other in blocked)
     ]
     return waiting, failed, held
-
-
-def _leftover_sentence(item: Mapping[str, object]) -> str:
-    label = bucket_label(str(item.get("bucket") or "leftover"))
-    cite = cite_text(item)
-    url = web_address(item.get("url"))
-    if url and url not in cite:
-        return f"{label}. {cite}. {url}. Fetch a PDF for this gathered source."
-    return f"{label}. {cite}. Fetch a PDF for this gathered source."
-
-
-def _list_line(text: str) -> str:
-    """Student Word line. Titles stay. House labels and private paths do not."""
-    return prose_for_surface(_scrub_paths_in_text(text), "annotation")
-
-
-def _add_hyperlink(paragraph, url: str, text: str) -> None:
-    from docx.opc.constants import RELATIONSHIP_TYPE as RT
-    from docx.oxml import OxmlElement
-    from docx.oxml.ns import qn
-
-    relation = paragraph.part.relate_to(url, RT.HYPERLINK, is_external=True)
-    hyperlink = OxmlElement("w:hyperlink")
-    hyperlink.set(qn("r:id"), relation)
-    run = OxmlElement("w:r")
-    props = OxmlElement("w:rPr")
-    fonts = OxmlElement("w:rFonts")
-    for attribute in ("w:ascii", "w:hAnsi", "w:cs"):
-        fonts.set(qn(attribute), "Arial")
-    props.append(fonts)
-    size = OxmlElement("w:sz")
-    size.set(qn("w:val"), "24")
-    props.append(size)
-    size_cs = OxmlElement("w:szCs")
-    size_cs.set(qn("w:val"), "24")
-    props.append(size_cs)
-    color = OxmlElement("w:color")
-    color.set(qn("w:val"), "0563C1")
-    props.append(color)
-    underline = OxmlElement("w:u")
-    underline.set(qn("w:val"), "single")
-    props.append(underline)
-    run.append(props)
-    node = OxmlElement("w:t")
-    node.set(qn("xml:space"), "preserve")
-    node.text = text
-    run.append(node)
-    hyperlink.append(run)
-    paragraph._p.append(hyperlink)
-
-
-def _write_line(
-    document, text: str, *, bold: bool = False, hang: bool = False, size: int = 12
-) -> None:
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
-    from docx.shared import Inches, Pt
-
-    cleaned = _list_line(text)
-    if not cleaned:
-        return
-    if len(document.paragraphs) == 1 and not document.paragraphs[0].text:
-        para = document.paragraphs[0]
-    else:
-        para = document.add_paragraph()
-    para.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    para.paragraph_format.line_spacing = 1.5
-    if hang:
-        para.paragraph_format.left_indent = Inches(0.5)
-        para.paragraph_format.first_line_indent = Inches(-0.5)
-        para.paragraph_format.space_after = Pt(8)
-    cursor = 0
-    for match in _URL.finditer(cleaned):
-        if match.start() > cursor:
-            run = para.add_run(cleaned[cursor : match.start()])
-            font(run, size, bold=bold)
-        raw = match.group(0)
-        href = raw.rstrip(".,;:")
-        tail = raw[len(href) :]
-        if href:
-            _add_hyperlink(para, href, href)
-        if tail:
-            run = para.add_run(tail)
-            font(run, size, bold=bold)
-        cursor = match.end()
-    if cursor < len(cleaned):
-        run = para.add_run(cleaned[cursor:])
-        font(run, size, bold=bold)
-
-
-def save_download_docx(path: Path, lines: list[tuple[str, bool, bool]]) -> None:
-    """Write download-list lines to a styled Word document."""
-    from docx import Document
-
-    document = Document()
-    style_document(document)
-    document.core_properties.title = document_title(
-        "Sources to download",
-        fallback="Sources to download",
-    )
-    for index, (text, bold, hang) in enumerate(lines):
-        _write_line(document, text, bold=bold, hang=hang, size=14 if index == 0 and bold else 12)
-    save_docx(path, document)
 
 
 def links_card(rows: Sequence[Mapping[str, object]]) -> dict[str, object]:
@@ -466,48 +471,3 @@ def download_links(
     waiting, failed, held = partition_download_list(failures, skipped, leftovers, opened, pdfs)
     combined: list[Mapping[str, object]] = [*waiting, *failed, *held]
     return links_card(combined)
-
-
-def write_download_list(
-    essay_id: str,
-    failures: Sequence[Mapping[str, object]],
-    skipped: Sequence[Mapping[str, object]],
-    *,
-    leftovers: Sequence[Mapping[str, object]] | None = None,
-    opened: Sequence[Mapping[str, object]] | None = None,
-    pdfs: Sequence[Path] | None = None,
-) -> str:
-    """Write download-list.docx for non-keeper leftover, failed, and un-fetched rows."""
-    failures = without_keepers(essay_id, failures)
-    skipped = without_keepers(essay_id, skipped)
-    leftovers = without_keepers(essay_id, leftovers)
-    waiting, failed, held = partition_download_list(failures, skipped, leftovers, opened, pdfs)
-    lines: list[tuple[str, bool, bool]] = [
-        ("Sources to download", True, False),
-        (_LIST_INTRO, False, False),
-    ]
-    if not waiting and not failed and not held:
-        lines.append(("Nothing is waiting on this list.", False, False))
-    for item in waiting:
-        lines.append((_leftover_sentence(item), False, True))
-    for item in failed:
-        lines.append(
-            (
-                f"{bucket_label(str(item.get('bucket')))}. {cite_text(item)}. {item.get('url', '')}. "
-                "This file was not saved and is not a paper.",
-                False,
-                True,
-            ),
-        )
-    for item in held:
-        lines.append(
-            (
-                f"Not fetched. {cite_text(item)}. {item.get('url', '')}. "
-                "The download path stopped before this file was fetched. It is not a paper.",
-                False,
-                True,
-            ),
-        )
-    path = work_dir(essay_id) / "output" / DOWNLOAD_LIST_NAME
-    save_download_docx(path, lines)
-    return relative(path)

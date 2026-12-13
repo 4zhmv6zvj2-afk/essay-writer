@@ -24,6 +24,7 @@ from __future__ import annotations
 import contextvars
 import hashlib
 import http.client
+import json
 import re
 import threading
 import urllib.error
@@ -32,7 +33,7 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal, TypedDict, cast
+from typing import Any, Literal, TypedDict
 
 from essay_writer.citations.cite_open import PART_LIMIT, chop_pdf, pdf_magic, readable_pdf
 from essay_writer.research import safe_url
@@ -43,16 +44,34 @@ from essay_writer.research.download_state import (
     DownloadRunSummary,
     DownloadStateRecord,
     SavedPaperRow,
+    SavedPdfIndex,
     bucket_label,
     cite_text,
     http_url,
     links_card,
     load_download_state,
     partition_download_list,
+    pdf_stem,
     save_download_state,
-    write_download_list,
+    web_address,
 )
-from essay_writer.workspace.confirm import refuse
+from essay_writer.research.papers_to_download import rows_for_download
+from essay_writer.student_voice import say
+from essay_writer.word.essay_draft import (
+    DownloadDeliverables,
+    bibliography_sources,
+    real_4a_bibliography,
+    write_download_deliverables,
+)
+from essay_writer.workspace.confirm import (
+    PREVIEW,
+    SAVE,
+    confirm_ready,
+    consume_draft,
+    phase_refusal,
+    refuse,
+    save_draft,
+)
 from essay_writer.workspace.durable import replace_bytes
 from essay_writer.workspace.known_paths import guard_write_door, research_file
 from essay_writer.workspace.paths import (
@@ -64,8 +83,12 @@ from essay_writer.workspace.paths import (
     work_dir,
     workspace_root,
 )
+from essay_writer.workspace.roll_forward import without_keepers
+from essay_writer.workspace.state import guard_damaged_records, load_state
 
 Fetch = Callable[[str], tuple[int, str | None, bytes]]
+
+LEFTOVERS_TOOL = "essay_download_remaining"
 
 
 class _GapOnlySave(TypedDict):
@@ -75,7 +98,6 @@ class _GapOnlySave(TypedDict):
     bytes_leave_machine: bool
 
 
-ANNOTATION_NAME = "annotation.docx"
 STUCK_AFTER = timedelta(minutes=10)
 MAX_ATTEMPTS = 3
 MAX_PAPER_BYTES = 25 * 1024 * 1024
@@ -222,14 +244,8 @@ def _http_url(url: str) -> bool:
     return http_url(url)
 
 
-def _pdf_stem(doi: str | None, url: str) -> str:
-    stem = doi or url
-    stem = re.sub(r"^https?://", "", stem, flags=re.IGNORECASE)
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._")[:80] or "download"
-
-
 def _pdf_name(doi: str | None, url: str, taken: set[str]) -> str:
-    stem = _pdf_stem(doi, url)
+    stem = pdf_stem(doi, url)
     name = f"{stem}.pdf"
     if name not in taken:
         return name
@@ -289,29 +305,6 @@ def _live_papers(essay_id: str, papers: list[SavedPaperRow]) -> list[SavedPaperR
         if magic:
             kept.append(item)
     return kept
-
-
-def _write_annotation(essay_id: str, papers: Sequence[SavedPaperRow]) -> str:
-    from essay_writer.word.essay_draft import download_annotation
-
-    path = work_dir(essay_id) / "output" / ANNOTATION_NAME
-    download_annotation(path, cast(list[dict[str, Any]], list(papers)), essay_id)
-    return relative(path)
-
-
-def _write_papers_zip(essay_id: str, papers: Sequence[SavedPaperRow]) -> str | None:
-    from essay_writer.word.essay_draft import write_papers_zip
-
-    paths = []
-    for item in papers:
-        raw = item.get("path")
-        if isinstance(raw, str) and raw.strip():
-            paths.append(workspace_root() / raw.strip())
-    if not paths:
-        return None
-    path = work_dir(essay_id) / "output" / "papers.zip"
-    write_papers_zip(path, paths)
-    return relative(path)
 
 
 def _failure_row(candidate: DownloadCandidate, bucket: str, attempts: int) -> DownloadFailureRow:
@@ -374,9 +367,7 @@ def _result(
     *,
     fetched: list[str],
     skipped: list[DownloadCandidate],
-    download_list: str | None,
-    annotation: str | None,
-    papers_zip: str | None = None,
+    deliverables: DownloadDeliverables,
 ) -> DownloadRunSummary:
     papers: list[SavedPaperRow] = state["papers"]
     failures: list[DownloadFailureRow] = state["failures"]
@@ -388,7 +379,7 @@ def _result(
     return {
         "ok": True,
         "essay_id": essay_id,
-        "wrote": bool(download_list or annotation or papers),
+        "wrote": bool(deliverables.download_list or deliverables.annotation or papers),
         "papers": papers,
         "failures": failures,
         "skipped": skipped,
@@ -397,24 +388,37 @@ def _result(
         "missing": [cite_text(item) for item in failed] + [cite_text(item) for item in held],
         "attempts": state["attempts"],
         "fetched": fetched,
-        "download_list": download_list,
-        "annotation": annotation,
-        "annotation_chat": _annotation_chat(annotation),
-        "papers_zip": papers_zip,
+        "download_list": deliverables.download_list,
+        "annotation": deliverables.annotation,
+        "annotation_chat": deliverables.annotation_chat,
+        "papers_zip": deliverables.papers_zip,
         "links": links_card(card_rows),
         "next": _next_text(failed, held, papers, stopped, reason),
     }
 
 
-def _annotation_chat(annotation: str | None) -> dict[str, object] | None:
-    if not isinstance(annotation, str) or not annotation.strip():
-        return None
-    path = workspace_root() / annotation
-    if not path.is_file():
-        return None
-    from essay_writer.word.essay_draft import chat_docx
-
-    return chat_docx(path)
+def _finish_run(
+    essay_id: str,
+    state: DownloadStateRecord,
+    *,
+    fetched: list[str],
+    skipped: list[DownloadCandidate],
+) -> DownloadRunSummary:
+    deliverables = write_download_deliverables(
+        essay_id,
+        papers=state["papers"],
+        failures=state["failures"],
+        skipped=skipped,
+        stopped=bool(state.get("stopped")),
+    )
+    save_download_state(essay_id, state)
+    return _result(
+        essay_id,
+        state,
+        fetched=fetched,
+        skipped=skipped,
+        deliverables=deliverables,
+    )
 
 
 def _normalise_candidates(candidates: Sequence[Mapping[str, object]]) -> list[DownloadCandidate]:
@@ -800,42 +804,9 @@ def run_downloads(
         )
         state["seen_urls"] = sorted(seen)
         state["attempts"] = attempts
-        download_list = None
-        annotation = None
-        if state.get("stopped") or state["failures"]:
-            download_list = write_download_list(
-                essay_id,
-                state["failures"],
-                skipped,
-                opened=state["papers"],
-            )
-        if state.get("stopped"):
-            _listed, annotation = _ship(essay_id, state, skipped)
-            download_list = _listed
-        papers_zip = _write_papers_zip(essay_id, state["papers"])
-        save_download_state(essay_id, state)
-        return _result(
-            essay_id,
-            state,
-            fetched=fetched,
-            skipped=skipped,
-            download_list=download_list,
-            annotation=annotation,
-            papers_zip=papers_zip,
-        )
+        return _finish_run(essay_id, state, fetched=fetched, skipped=skipped)
     if state.get("stopped") and not fresh:
-        listed, noted = _ship(essay_id, state, skipped)
-        zipped = _write_papers_zip(essay_id, state["papers"])
-        save_download_state(essay_id, state)
-        return _result(
-            essay_id,
-            state,
-            fetched=fetched,
-            skipped=skipped,
-            download_list=listed,
-            annotation=noted,
-            papers_zip=zipped,
-        )
+        return _finish_run(essay_id, state, fetched=fetched, skipped=skipped)
     if state.get("stopped") and fresh:
         state["stopped"] = False
         state["stop_reason"] = None
@@ -845,18 +816,7 @@ def run_downloads(
     if idle and not fresh:
         state["stopped"] = True
         state["stop_reason"] = "idle"
-        listed, noted = _ship(essay_id, state, skipped)
-        zipped = _write_papers_zip(essay_id, state["papers"])
-        save_download_state(essay_id, state)
-        return _result(
-            essay_id,
-            state,
-            fetched=fetched,
-            skipped=skipped,
-            download_list=listed,
-            annotation=noted,
-            papers_zip=zipped,
-        )
+        return _finish_run(essay_id, state, fetched=fetched, skipped=skipped)
 
     if state.get("started_at") is None:
         state["started_at"] = _stamp(moment)
@@ -888,28 +848,7 @@ def run_downloads(
 
     state["seen_urls"] = sorted(seen)
     state["attempts"] = url_attempts
-    download_list = None
-    annotation = None
-    if state.get("stopped"):
-        download_list, annotation = _ship(essay_id, state, skipped)
-    elif state["failures"]:
-        download_list = write_download_list(
-            essay_id,
-            state["failures"],
-            skipped,
-            opened=state["papers"],
-        )
-    papers_zip = _write_papers_zip(essay_id, state["papers"])
-    save_download_state(essay_id, state)
-    return _result(
-        essay_id,
-        state,
-        fetched=fetched,
-        skipped=skipped,
-        download_list=download_list,
-        annotation=annotation,
-        papers_zip=papers_zip,
-    )
+    return _finish_run(essay_id, state, fetched=fetched, skipped=skipped)
 
 
 def _fetch_bucket(url: str, getter: Fetch) -> tuple[str, bytes]:
@@ -942,7 +881,7 @@ def _save_pdf(
         return None
     folder = uploads_dir(essay_id)
     folder.mkdir(parents=True, exist_ok=True)
-    stem = _pdf_stem(candidate.get("doi"), candidate["url"])
+    stem = pdf_stem(candidate.get("doi"), candidate["url"])
     existing = _matching_sibling_pdf(folder, stem, body)
     reused = existing is not None
     if existing is not None:
@@ -992,16 +931,129 @@ def _save_pdf(
     return _paper_row(candidate, path)
 
 
-def _ship(
+def leftover_addresses(essay_id: str) -> list[dict[str, str]]:
+    """Free-alt addresses already stored for leftovers. Nothing is looked up."""
+    state = load_download_state(essay_id)
+    card_path = work_dir(essay_id) / "search-results.json"
+    card: dict[str, Any] = {}
+    if card_path.is_file():
+        try:
+            loaded = json.loads(card_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            loaded = {}
+        if isinstance(loaded, dict):
+            card = loaded
+
+    saved_index = SavedPdfIndex.for_sequence(essay_id, state=state, card=card)
+    found: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    def add(url: object, **meta: object) -> None:
+        text = web_address(url)
+        if not text or text in seen:
+            return
+        row: dict[str, str] = {"url": text}
+        for key, value in meta.items():
+            if isinstance(value, str) and value.strip():
+                row[key] = value.strip()
+        if saved_index.matches(row):
+            return
+        seen.add(text)
+        found.append(row)
+
+    for item in state.get("failures") or []:
+        if isinstance(item, dict):
+            add(item.get("url"), doi=item.get("doi"), title=item.get("title"))
+    for item in card.get("unpaywall") or []:
+        if isinstance(item, dict):
+            add(item.get("oa_url"), doi=item.get("doi"))
+
+    research = load_state(essay_id).get("research") or {}
+    if isinstance(research, dict):
+        for depth in ("summary", "full"):
+            record = research.get(depth)
+            if not isinstance(record, dict):
+                continue
+            for source in record.get("sources") or []:
+                if isinstance(source, dict):
+                    add(source.get("url"), doi=source.get("doi"), title=source.get("title"))
+
+    works = bibliography_sources(essay_id) or found
+    return without_keepers(essay_id, rows_for_download(essay_id, found, works))
+
+
+@guard_damaged_records
+def download_leftovers(
     essay_id: str,
-    state: DownloadStateRecord,
-    skipped: list[DownloadCandidate],
-) -> tuple[str, str]:
-    listed = write_download_list(
-        essay_id,
-        state["failures"],
-        skipped,
-        opened=state["papers"],
-    )
-    noted = _write_annotation(essay_id, state["papers"])
-    return listed, noted
+    step: str | None = None,
+    *,
+    fetch: Fetch | None = None,
+) -> dict[str, object]:
+    """Preview lists stored remaining addresses. Save fetches those addresses through ``fetch``."""
+    id_error = sequence_write_error(essay_id)
+    if id_error:
+        return refuse("essay-id", id_error)
+    phase = phase_refusal(step)
+    if phase:
+        return phase
+    blocked = guard_write_door(work_dir(essay_id))
+    if blocked:
+        return blocked
+    if not real_4a_bibliography(essay_id):
+        return refuse(
+            "annotated-bibliography",
+            "Confirm the annotated bibliography before fetching leftovers.",
+            wrote=False,
+        )
+    rows = leftover_addresses(essay_id)
+    payload = {"essay_id": essay_id, "urls": [item["url"] for item in rows]}
+    fingerprint = {"urls": payload["urls"]}
+    body: dict[str, Any] = {
+        "ok": True,
+        "essay_id": essay_id,
+        "step": step,
+        "wrote": False,
+        "stored": False,
+        "leftovers": rows,
+        "lookup": False,
+        "invent_forbid": True,
+    }
+    if not rows:
+        body["next"] = say(
+            "No leftover free-alternative address is already stored. Nothing was fetched."
+        )
+        if step == SAVE:
+            body["ok"] = True
+        return body
+    if step == PREVIEW:
+        body["digest"] = save_draft(essay_id, LEFTOVERS_TOOL, payload, fingerprint)
+        body["next"] = say(
+            "These leftover free alternatives were already found. "
+            "Say yes to fetch them. No new look-up is opened."
+        )
+        return body
+    ready = confirm_ready(essay_id, LEFTOVERS_TOOL, payload, fingerprint)
+    if ready.get("ok") is False:
+        ready["step"] = SAVE
+        ready["wrote"] = False
+        return ready
+    fetched = run_downloads(essay_id, rows, fetch=fetch, retry_known=True)
+    body["downloads"] = fetched
+    body["wrote"] = bool(fetched.get("wrote"))
+    body["stored"] = True
+    body["digest"] = ready["digest"]
+    saved = fetched.get("papers") or []
+    if saved:
+        body["next"] = say(
+            "Leftover free alternatives already found were fetched. Only a real PDF is kept."
+        )
+    else:
+        body["next"] = say("The stored leftover addresses were fetched. No new PDF was saved.")
+    consume_draft(essay_id, LEFTOVERS_TOOL, payload)
+    return body
+
+
+@guard_damaged_records
+def essay_download_leftovers(essay_id: str, step: str | None = None) -> dict[str, object]:
+    """Preview lists stored remaining addresses. Save fetches those addresses only."""
+    return download_leftovers(essay_id, step)

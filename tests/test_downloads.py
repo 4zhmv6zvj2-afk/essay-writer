@@ -433,3 +433,129 @@ def test_downloads_fetch_uses_single_attempt_and_caps_candidates_and_bytes(
     assert result["stopped"] is True
     assert result["stop_reason"] == "budget"
     assert fetched == ["https://example.org/1.pdf"]
+
+
+def test_end_to_end_downloads_and_leftovers_through_fetch_port(workspace: Path) -> None:
+    from essay_writer.research.download_state import SavedPdfIndex, load_download_state, pdf_stem
+    from essay_writer.research.downloads import (
+        download_leftovers,
+        essay_download_leftovers,
+        leftover_addresses,
+    )
+    from essay_writer.word.essay_draft import write_download_list
+    from essay_writer.workspace.paths import uploads_dir, work_dir
+    from essay_writer.workspace.state import load_state, save_state
+
+    seq = open_sequence()
+    confirm_download_words(seq, "Real PDF Leftover paper Collision paper Direct paper")
+
+    leftover_url = "https://publisher.example/leftover.pdf"
+    collision_url = "https://publisher.example/collision.pdf"
+    direct_url = "https://publisher.example/direct-saved.pdf"
+    first_calls: list[str] = []
+
+    def first_fetch(url: str) -> tuple[int, str | None, bytes]:
+        first_calls.append(url)
+        if url == PDF_URL:
+            return 200, "application/pdf", PDF
+        return 404, "text/html", b"<html>temporarily missing</html>"
+
+    initial = run_downloads(
+        seq,
+        [
+            {"url": PDF_URL, "doi": "10.1/good", "title": "Real PDF"},
+            {"url": leftover_url, "doi": "10.1/leftover", "title": "Leftover paper"},
+        ],
+        fetch=first_fetch,
+    )
+    assert initial["ok"] is True
+    assert first_calls == [PDF_URL, leftover_url]
+    assert [item["doi"] for item in initial["papers"]] == ["10.1/good"]
+    assert [item["url"] for item in initial["failures"]] == [leftover_url]
+
+    # Plant collision-suffix and direct-filename PDFs on disk to verify unified matching.
+    up = uploads_dir(seq)
+    (up / f"{pdf_stem('10.1/collision', collision_url)}-2.pdf").write_bytes(PDF)
+    (up / "direct-saved.pdf").write_bytes(PDF)
+
+    folder = work_dir(seq)
+    output = folder / "output"
+    output.mkdir(parents=True, exist_ok=True)
+    (output / "annotation.docx").write_bytes(b"PK annotated bibliography")
+    (folder / "search-results.json").write_text(
+        json.dumps(
+            {
+                "unpaywall": [
+                    {"doi": "https://doi.org/10.1/GOOD", "oa_url": "https://alt.example/good.pdf"},
+                    {"doi": "10.1/collision", "oa_url": collision_url},
+                    {"doi": "10.1/direct", "oa_url": direct_url},
+                    {"doi": "10.1/leftover", "oa_url": leftover_url},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    state = load_state(seq)
+    state["research"] = {
+        "summary": {
+            "sources": [
+                {"id": "s1", "doi": "10.1/good", "url": PDF_URL, "title": "Real PDF"},
+                {
+                    "id": "s2",
+                    "doi": "10.1/collision",
+                    "url": collision_url,
+                    "title": "Collision paper",
+                },
+                {"id": "s3", "doi": "10.1/direct", "url": direct_url, "title": "Direct paper"},
+                {
+                    "id": "s4",
+                    "doi": "10.1/leftover",
+                    "url": leftover_url,
+                    "title": "Leftover paper",
+                },
+            ]
+        },
+        "full": None,
+    }
+    save_state(seq, state)
+
+    index = SavedPdfIndex.for_sequence(seq)
+    assert index.matches(
+        {"doi": "https://doi.org/10.1/GOOD", "url": "https://alt.example/good.pdf"}
+    )
+    assert index.matches({"doi": "10.1/collision", "url": collision_url})
+    assert index.matches({"doi": "10.1/direct", "url": direct_url})
+    assert not index.matches({"doi": "10.1/leftover", "url": leftover_url})
+
+    rows = leftover_addresses(seq)
+    assert [row["url"] for row in rows] == [leftover_url]
+
+    preview = essay_download_leftovers(seq, "preview")
+    assert preview["ok"] is True
+    assert preview["wrote"] is False
+    assert [item["url"] for item in preview["leftovers"]] == [leftover_url]
+
+    retry_calls: list[str] = []
+
+    def retry_fetch(url: str) -> tuple[int, str | None, bytes]:
+        retry_calls.append(url)
+        assert url == leftover_url
+        return 200, "application/pdf", PDF
+
+    saved = download_leftovers(seq, "save", fetch=retry_fetch)
+    assert saved["ok"] is True
+    assert saved["wrote"] is True
+    assert retry_calls == [leftover_url]
+    persisted = load_download_state(seq)
+    assert {item["doi"] for item in persisted["papers"]} == {"10.1/good", "10.1/leftover"}
+    assert persisted["failures"] == []
+
+    # Direct write_download_list from word.essay_draft sees both papers as opened.
+    rel_list = write_download_list(
+        seq,
+        persisted["failures"],
+        [],
+        opened=persisted["papers"],
+    )
+    assert rel_list.endswith("download-list.docx")
+    assert "Nothing is waiting on this list." in _docx_text(workspace / rel_list)
