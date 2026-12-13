@@ -79,13 +79,13 @@ _REF_URL_OR_DOI = re.compile(r"\b(?:doi:|https?://)", re.IGNORECASE)
 
 
 def _has_available_ref_entry(normalized: str) -> bool:
-    for match in _REF_YEAR_PAREN.finditer(normalized):
-        tail = normalized[match.end() :]
-        if _REF_AVAILABLE_AT.search(tail) or _REF_RETRIEVED_FROM.search(tail):
-            return True
-        if _REF_ACCESSED.search(tail) and _REF_URL_OR_DOI.search(tail):
-            return True
-    return False
+    match = _REF_YEAR_PAREN.search(normalized)
+    if match is None:
+        return False
+    tail = normalized[match.end() :]
+    if _REF_AVAILABLE_AT.search(tail) or _REF_RETRIEVED_FROM.search(tail):
+        return True
+    return bool(_REF_ACCESSED.search(tail) and _REF_URL_OR_DOI.search(tail))
 
 
 _REF_PROSE_OPENERS = frozenset(
@@ -122,8 +122,8 @@ _INSTITUTION_PUBLISHER_WORDS = frozenset(
     ).split()
 )
 _REF_TRAILING_LOCATOR_OR_URL = re.compile(
-    r"(?:\s*,\s*pp?\.\s*\d+(?:\s*[-–—]\s*\d+)?|"
-    r"\s*\.\s*(?:Available\s+at:|Retrieved\s+from|doi:|https?://|\(\s*(?:Accessed|Viewed))[^\n]*)?\.?\s*$",
+    r"(?:,\s*pp?\.\s*\d+(?:\s*[-–—]\s*\d+)?|"
+    r"\.\s*(?:Available\s+at:|Retrieved\s+from|doi:|https?://|\(\s*(?:Accessed|Viewed))[^\n]*)\.?\s*$",
     re.IGNORECASE,
 )
 _REF_TAIL_STRONG_MARKERS = (
@@ -153,11 +153,14 @@ _MONTHS = (
     r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|"
     r"spring|summer|autumn|fall|winter)"
 )
+_DATE_PREFIX_UNIT = (
+    rf"(?:\d{{1,2}}\s+{_MONTHS}\s+|{_MONTHS}\s+\d{{1,2}},?\s+|{_MONTHS}\s+|(?:Q[1-4]|H[12]|FY)\s+)"
+)
 _PURE_DATE_PART = re.compile(
     rf"^(?:(?:in|since|from|before|after|until|by|to|up\s+to|through|during|around|circa|"
-    rf"c\.|between|as\s+of|accessed:?)\s+)?(?:{_MONTHS}\s+)?(?:\d{{1,2}}\s+{_MONTHS}\s+)?"
-    rf"(?:1[6-9]|20)\d{{2}}(?:\s*(?:[-–—/]|to|and)\s*(?:{_MONTHS}\s+)?"
-    rf"(?:\d{{1,2}}\s+{_MONTHS}\s+)?(?:\d{{1,4}}))?$",
+    rf"c\.|between|as\s+of|accessed:?)\s+)?{_DATE_PREFIX_UNIT}?"
+    rf"(?:1[6-9]|20)\d{{2}}(?:\s*(?:[-–—/]|to|and)\s*{_DATE_PREFIX_UNIT}?"
+    rf"(?:\d{{1,4}}))?$",
     re.IGNORECASE,
 )
 _PAREN_AUTHOR_YEAR = re.compile(
@@ -245,7 +248,7 @@ def _match_explicit_joint(clause: str) -> tuple[str, str] | None:
 
 
 _REPORTING_VERB_AFTER = re.compile(
-    r"^\s*(?:,\s*)?(?:(?:has|have|had)\s+)?(?:"
+    r"\s*(?:,\s*)?(?:(?:has|have|had)\s+)?(?:"
     r"argu(?:e|es|ed)|assert(?:s|ed)?|caution(?:s|ed)?|claim(?:s|ed)?|"
     r"conclud(?:e|es|ed)|contend(?:s|ed)?|demonstrat(?:e|es|ed)|"
     r"describ(?:e|es|ed)|discuss(?:es|ed)?|document(?:s|ed)?|"
@@ -266,17 +269,18 @@ _CITING_INTRO_BEFORE = re.compile(
     r"(?:\s+the)?\s*$",
     re.IGNORECASE,
 )
-_NON_AUTHOR_WORDS = frozenset(
+_NON_AUTHOR_WORDS = _REF_PROSE_OPENERS | frozenset(
     (
-        "act agreement april august autumn bank basin bill brief budget census chapter charter "
-        "city code compact conference convention council court crisis december declaration delta "
-        "directive downturn draft drought earthquake edition fall february figure flood forum "
-        "framework friday fund guide handbook hurricane index initiative january journal july "
-        "june law list manual march may model monday note november october order outbreak "
-        "pandemic plan policy press program programme project protocol recession regulation "
-        "report review river rule saturday sea section september spring standard state states "
-        "strategy study summer summit sunday survey table thursday times treaty tuesday union "
-        "update version war wednesday winter"
+        "a act agreement an april around august autumn bank basin bill brief budget census "
+        "chapter charter circa city code compact conference convention council court crisis "
+        "december declaration delta directive downturn draft drought earthquake edition fall "
+        "february figure flood forum framework friday fund guide handbook hurricane index "
+        "initiative into january journal july june law list manual march may model monday note "
+        "november october of order outbreak over overall pandemic plan policy press program "
+        "programme project protocol recession regulation report review river rule saturday sea "
+        "section september spring standard state states strategy study summer summit sunday "
+        "survey table that the these this those through thursday times to treaty tuesday under "
+        "union update version war wednesday winter"
     ).split()
 )
 
@@ -373,7 +377,7 @@ def parse_markers(text: str) -> MarkerScan:
             match = _NARRATIVE_MARKER.match(text, at)
             if match is not None:
                 end = match.end()
-                if end < length and text[end].isalnum():
+                if end < length and (text[end].isalnum() or text[end] == "@"):
                     bad_end = _broken_end(text, at)
                     broken.append(text[at:bad_end])
                     index = bad_end
@@ -400,7 +404,9 @@ def parse_markers(text: str) -> MarkerScan:
         chunk_end = length if end < 0 else end + 1
         chunk = text[bracket:chunk_end]
         if "@S" not in chunk:
-            index = bracket + 1 if end < 0 else chunk_end
+            if end < 0:
+                break
+            index = chunk_end
             continue
         if end < 0:
             broken.append(chunk)
@@ -533,17 +539,42 @@ def _is_publisher_phrase(publisher: str) -> bool:
     return has_letter
 
 
+def _tail_window_start(text: str, floor: int, end: int, max_tokens: int) -> int:
+    pos = end
+    tokens = 0
+    while pos > floor and tokens < max_tokens:
+        while pos > floor and text[pos - 1].isspace():
+            pos -= 1
+        if pos <= floor:
+            break
+        while pos > floor and not text[pos - 1].isspace():
+            pos -= 1
+        tokens += 1
+    return pos
+
+
+_PLACE_SEP = re.compile(r"(?:[.,?]|\]\.?)\s+")
+
+
 def _has_place_publisher_tail(rest: str) -> bool:
     trimmed = _REF_TRAILING_LOCATOR_OR_URL.sub("", rest).strip().rstrip(".")
-    if not trimmed:
+    if not trimmed or ":" not in trimmed:
         return False
-    for sep_match in re.finditer(r"(?:[.,?]|\]\.?)\s+", trimmed):
-        tail = trimmed[sep_match.end() :].strip()
-        if ":" not in tail:
-            continue
-        place, _, publisher = tail.partition(":")
-        if _is_place_phrase(place) and _is_publisher_phrase(publisher):
-            return True
+    colon_pos = trimmed.rfind(":")
+    while colon_pos >= 0:
+        publisher = trimmed[colon_pos + 1 :]
+        pub_tokens = publisher.strip().rstrip(".,").split()
+        if len(pub_tokens) > 10:
+            break
+        prev_colon = trimmed.rfind(":", 0, colon_pos)
+        if _is_publisher_phrase(publisher):
+            floor = prev_colon + 1
+            win_start = _tail_window_start(trimmed, floor, colon_pos, 10)
+            for sep_match in _PLACE_SEP.finditer(trimmed, win_start, colon_pos):
+                place = trimmed[sep_match.end() : colon_pos]
+                if _is_place_phrase(place):
+                    return True
+        colon_pos = prev_colon
     return False
 
 
@@ -601,6 +632,8 @@ def _is_reference_entry(normalized: str) -> bool:
     for year_pattern, unbracketed in ((_REF_YEAR_BRACKETED, False), (_REF_YEAR_UNBRACKETED, True)):
         for match in year_pattern.finditer(normalized):
             author_lead = normalized[: match.start()].strip()
+            if len(author_lead) > 260:
+                break
             rest = normalized[match.end() :].strip()
             author_kind = _classify_ref_author(author_lead)
             if author_kind is None:
@@ -668,21 +701,35 @@ def _is_paren_author_year(part: str) -> bool:
     return not all(word.casefold() in _NON_AUTHOR_WORDS for word in words)
 
 
+def _advance_clause_start(text: str, clause_start: int, scan_from: int, end: int) -> int:
+    start = clause_start
+    for sep in _CLAUSE_SEP.finditer(text, scan_from, end):
+        if sep.group(1) != ".":
+            start = sep.end()
+            continue
+        dot_pos = sep.start()
+        if dot_pos - start <= 2:
+            if _INITIAL_BEFORE_DOT.search(text[start:dot_pos]):
+                continue
+        elif (
+            text[dot_pos - 1].isascii()
+            and text[dot_pos - 1].isupper()
+            and (text[dot_pos - 2].isspace() or text[dot_pos - 2] in ".,-([/")
+        ):
+            continue
+        if _ABBR_BEFORE_DOT.search(text, max(start, dot_pos - 16), dot_pos):
+            continue
+        start = sep.end()
+    return start
+
+
 def _clause_before_year(line_prefix: str) -> str:
     """Return the current clause immediately before a bracketed year.
 
     Sentence-ending punctuation splits clauses, while initials (`T.`, `T.W.`,
     `T.-W.`) and citation/title abbreviations (`et al.`, `Dr.`) stay intact.
     """
-    start = 0
-    for sep in _CLAUSE_SEP.finditer(line_prefix):
-        if sep.group(1) != ".":
-            start = sep.end()
-            continue
-        before_dot = line_prefix[start : sep.start()]
-        if _INITIAL_BEFORE_DOT.search(before_dot) or _ABBR_BEFORE_DOT.search(before_dot):
-            continue
-        start = sep.end()
+    start = _advance_clause_start(line_prefix, 0, 0, len(line_prefix))
     return line_prefix[start:]
 
 
@@ -721,9 +768,24 @@ def _author_year_hits(masked_text: str, sources: Sequence[Mapping[str, Any]]) ->
             record(match.group(0))
 
     known_authors = _known_author_keys(sources)
+    clause_start = 0
+    prev_scan_end = 0
+    first_match = True
     for match in _NARRATIVE_YEAR_BRACKET.finditer(masked_text):
-        line_start = masked_text.rfind("\n", 0, match.start()) + 1
-        clause = _clause_before_year(masked_text[line_start : match.start()])
+        nl = masked_text.rfind("\n", 0 if first_match else prev_scan_end, match.start())
+        if nl >= 0:
+            line_start = nl + 1
+            clause_start = _advance_clause_start(masked_text, line_start, line_start, match.start())
+        elif first_match:
+            clause_start = _advance_clause_start(masked_text, 0, 0, match.start())
+        else:
+            clause_start = _advance_clause_start(
+                masked_text, clause_start, prev_scan_end, match.start()
+            )
+        first_match = False
+        prev_scan_end = match.start()
+        win_start = max(clause_start, match.start() - 400)
+        clause = masked_text[win_start : match.start()]
         if not clause.strip():
             continue
         matched_explicit = False
@@ -753,27 +815,33 @@ def _author_year_hits(masked_text: str, sources: Sequence[Mapping[str, Any]]) ->
             continue
 
         year_text = match.group("year").strip()
-        after_year = masked_text[match.end() :]
         tail = _CAP_TAIL.search(clause)
         if tail is not None:
             raw_phrase = tail.group(0).strip()
             phrase = _strip_possessive(raw_phrase)
             words = phrase.split()
             folded = [w.casefold() for w in words]
+            tail_abs_start = win_start + tail.start()
+            is_single_acronym = len(words) == 1 and words[0].isupper()
             if (
                 match.group("page")
                 or re.fullmatch(r"\d{4}[a-z]", year_text)
                 or year_text.casefold() in {"no date", "n.d."}
                 or phrase.casefold() in known_authors
                 or (len(words) <= 2 and folded[-1] in known_authors)
-                or (len(words) == 1 and folded[0] not in _NON_AUTHOR_WORDS)
                 or (
-                    len(words) >= 2
+                    len(words) == 1 and folded[0] not in _NON_AUTHOR_WORDS and not is_single_acronym
+                )
+                or (
+                    (len(words) >= 2 or is_single_acronym)
                     and folded[-1] not in _NON_AUTHOR_WORDS
                     and not all(w in _NON_AUTHOR_WORDS for w in folded)
                     and (
-                        _REPORTING_VERB_AFTER.match(after_year) is not None
-                        or _CITING_INTRO_BEFORE.search(clause[: tail.start()]) is not None
+                        _REPORTING_VERB_AFTER.match(masked_text, match.end()) is not None
+                        or _CITING_INTRO_BEFORE.search(
+                            masked_text[max(clause_start, tail_abs_start - 80) : tail_abs_start]
+                        )
+                        is not None
                     )
                 )
             ):
@@ -785,7 +853,8 @@ def _author_year_hits(masked_text: str, sources: Sequence[Mapping[str, Any]]) ->
         if org_match is None:
             continue
         raw_org = org_match.group("org").strip()
-        prefix_before_org = clause[: len(clause) - len(org_window) + org_match.start()]
+        org_abs_start = win_start + len(clause) - len(org_window) + org_match.start()
+        prefix_before_org = masked_text[max(clause_start, org_abs_start - 80) : org_abs_start]
         if raw_org.startswith("The "):
             raw_org = raw_org[4:]
             prefix_before_org = f"{prefix_before_org}the "
@@ -803,7 +872,7 @@ def _author_year_hits(masked_text: str, sources: Sequence[Mapping[str, Any]]) ->
             continue
         if (
             raw_org.casefold() in known_authors
-            or _REPORTING_VERB_AFTER.match(after_year) is not None
+            or _REPORTING_VERB_AFTER.match(masked_text, match.end()) is not None
             or _CITING_INTRO_BEFORE.search(prefix_before_org) is not None
         ):
             record(f"{org_match.group(0).strip()} {match.group(0)}")
