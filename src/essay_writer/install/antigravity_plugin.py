@@ -69,6 +69,8 @@ def render_plugin_manifest() -> dict[str, Any]:
             "Continue my essay",
             "Check where my essay is up to",
             "Check for Essay Writer updates",
+            "Set my writing voice profile",
+            "Move an essay between Grok Bot and Antigravity",
         ],
     }
 
