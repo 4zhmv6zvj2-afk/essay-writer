@@ -105,6 +105,13 @@ def test_operator_instructions_reload_antigravity_after_attach_and_streamline_st
     assert "toggle `[Essay Writer](customization://essay-writer)`" in step3
     assert "start a new chat" in step3_lower
     assert "mcp server loads" in step3_lower
+    assert "without ever skipping confirm" not in step3_lower
+    assert "stage 5" in step3_lower and "no confirm card" in step3_lower
+    assert 'essay_projects(view="continue")' in step3
+    assert "essay_health" in step3
+    assert "essay_gates(essay_id=" in step3
+    assert "download leftovers first" in step3_lower
+    assert "essay_download_remaining" in step3
 
     step4 = _section(
         doc,

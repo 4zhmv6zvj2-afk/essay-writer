@@ -53,7 +53,7 @@ Do not rename a diary column to the words mark scheme.
 ## draft
 - structure: I am shaping the structure and the body for {subject}.
 - nearly: The first draft for {subject} is nearly ready.
-- confirm: Open the Confirm card when the draft for {subject} is the one to save.
+- confirm: The first draft for {subject} is saved when written and ready for validation and review.
 
 ## quality
 - check: I am checking {subject} against {basis}.

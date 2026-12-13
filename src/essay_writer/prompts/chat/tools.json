@@ -112,12 +112,12 @@
     "read_only": false,
     "requires": [
       "essay_id",
+      "stage",
       "step",
       "confirmed validation"
     ],
     "optional": [
       "draft",
-      "stage",
       "previewFingerprint",
       "use_saved_draft"
     ],
@@ -350,7 +350,7 @@
       "previewFingerprint"
     ],
     "writes": "voice-profile.json in the app folder on save or clear",
-    "description": "Essay: essay_voice_profile. Read (read-only), save, or clear the student voice ceiling (preset or past-essay sample). Save and clear use Confirm two-step with previewFingerprint; preview writes nothing."
+    "description": "Essay: essay_voice_profile. Read (read-only), save, or clear the student voice ceiling. Save takes mode (preset | sample), with preset (esl_plain | standard) for presets or sample_paths / sample_text for past-essay samples. Save and clear use Confirm two-step with previewFingerprint; preview writes nothing."
   },
   {
     "id": "writing.sheet",
@@ -371,6 +371,6 @@
       "previewFingerprint"
     ],
     "writes": "writing-sheet.docx on create; student-outline/writing-sheet-draft.md on import",
-    "description": "Essay: essay_writing_sheet (Confirm two-step with previewFingerprint). Create a 1-page Word writing sheet for typing or Dictate, or import a completed sheet to lock student headings and prose. Preview writes nothing."
+    "description": "Essay: essay_writing_sheet (Confirm two-step with previewFingerprint). For action create, pass title and sections (each an object with heading) to build a 1-page Word writing sheet for typing or Dictate; for action import, extract a completed sheet to lock student headings and prose. Preview writes nothing."
   }
 ]
