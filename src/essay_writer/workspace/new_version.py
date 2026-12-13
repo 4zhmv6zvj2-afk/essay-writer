@@ -626,6 +626,28 @@ def _file_still_there(paper: dict[str, Any]) -> bool:
     return not path.is_symlink() and path.is_file()
 
 
+def _saved_source_papers(essay_id: str) -> list[dict[str, Any]]:
+    """Convert saved entries in sources.json into roll-forward paper rows."""
+    data = _read_json_dict(work_dir(essay_id) / "sources.json")
+    entries = data.get("entries")
+    if not isinstance(entries, list):
+        return []
+    found: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for raw in entries:
+        if not isinstance(raw, dict):
+            continue
+        row: dict[str, Any] = dict(raw)
+        if not row.get("path") and isinstance(row.get("locator"), str):
+            row["path"] = row["locator"]
+        paper = _clean_paper(row)
+        if paper is None or paper["id"] in seen:
+            continue
+        seen.add(paper["id"])
+        found.append(paper)
+    return found
+
+
 def choose_paper(essay_id: str, choice: object) -> dict[str, Any]:
     """Record keep, drop, or replace. Drop unlists. The PDF stays."""
 
@@ -665,14 +687,24 @@ def choose_paper(essay_id: str, choice: object) -> dict[str, Any]:
         )
     which = choice.get("paper") or choice.get("id") or choice.get("doi") or choice.get("url")
     record = load_record(essay_id)
-    if record is None:
+    saved_papers = _saved_source_papers(essay_id)
+    if record is None and not saved_papers:
         return refuse(
             "papers",
             "This sequence has no saved papers to keep, drop, or replace.",
             next="Choose keep, drop, or replace for a paper that is saved.",
         )
+    if record is None:
+        record = {"essay_id": essay_id, "papers": []}
+    else:
+        record.setdefault("essay_id", essay_id)
     papers = [item for item in record.get("papers") or [] if isinstance(item, dict)]
     paper = _match_paper(papers, which)
+    if paper is None and saved_papers:
+        matched_source = _match_paper(saved_papers, which)
+        if matched_source is not None:
+            papers.append(matched_source)
+            paper = matched_source
     if paper is None:
         return refuse(
             "papers",
