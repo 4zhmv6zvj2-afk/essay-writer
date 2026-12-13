@@ -959,3 +959,45 @@ def test_verify_accepts_doi_org_url_flags_extra_fabricated_refs_and_runs_linear_
     styled = style_reference_line(hostile)
     assert time.monotonic() - t0 < 0.25
     assert styled.text == hostile
+
+
+def test_author_year_present_accepts_harvard_qualifiers_and_rejects_intervening_prose() -> None:
+    """Negative-context guard: qualifiers match only immediately before (year) in author headers."""
+    # Valid Harvard author/org qualifier forms must pass.
+    valid_cases = (
+        ("Smith (ed.) (2020) argues.", "Smith", "2020"),
+        ("Smith, J. (ed.) (2019) Title.", "Smith", "2019"),
+        ("Smith, J. and Jones, B. (eds.) (2019) Title.", "Smith", "2019"),
+        ("World Health Organization (WHO) (2021) Report.", "Organization", "2021"),
+        ("World Health Organization (WHO) (2021) Report.", "World Health Organization", "2021"),
+        (
+            "World Health Organization (WHO) (2021) Report.",
+            "World Health Organization (WHO)",
+            "2021",
+        ),
+        ("van der Berg, A. and de la Cruz, M. (eds.) (2021) Water governance.", "Berg", "2021"),
+    )
+    for body, family, year in valid_cases:
+        assert sources_mod.author_year_present(body, family, year) is True, (body, family, year)
+
+    # Intervening prose between qualifier and (year), or between family and another author's qualifier, must fail.
+    negative_cases = (
+        ("Smith (ed.) discussed the later report (2020).", "Smith", "2020"),
+        ("Smith recommended Jones (ed.) (2020) for the course.", "Smith", "2020"),
+        (
+            "World Health Organization (WHO) reviewed the draft (2021).",
+            "World Health Organization (WHO)",
+            "2021",
+        ),
+        (
+            "World Health Organization (WHO) reviewed the draft (2021).",
+            "World Health Organization",
+            "2021",
+        ),
+        ("World Health Organization (WHO) reviewed the draft (2021).", "Organization", "2021"),
+        ("Earlier work cited Smith. Jones (ed.) (2020) confirmed this.", "Smith", "2020"),
+        ("Smith, J. (2019) Title with (2020) inside.", "Smith", "2020"),
+        ("Smith, J. (ed.) (2019) Title with (2020) inside.", "Smith", "2020"),
+    )
+    for body, family, year in negative_cases:
+        assert sources_mod.author_year_present(body, family, year) is False, (body, family, year)
