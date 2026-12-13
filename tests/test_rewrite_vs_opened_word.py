@@ -14,9 +14,9 @@ from essay_writer.brief.basics_opening import confirm_gate
 from essay_writer.brief.diary import section_plan_for
 from essay_writer.specialists.writer import document_word_band
 from essay_writer.stages.stage_launch import stage_launch
+from essay_writer.word.draft_record import evaluate_word_band
 from essay_writer.word.gates import essay_gates
 from essay_writer.word.review import essay_review
-from essay_writer.word.rewrite_baseline import rewrite_vs_opened_word
 from essay_writer.word.validate import essay_pack_validate
 from essay_writer.workspace.paths import essay_dir, work_dir
 
@@ -109,9 +109,9 @@ def test_opened_word_does_not_fail_a_looser_invented_band(workspace):
     reviewed = essay_review(seq, "9", "PASS", "preview")
     assert reviewed["ok"] is True, reviewed
     assert reviewed.get("refused") != "engagement"
-    offices = rewrite_vs_opened_word(seq, _words(2500), INVENTED, counter="words")
-    assert offices["waive_word"] is True
-    assert offices["document_still_fails"] is False
+    offices = evaluate_word_band(INVENTED, essay_id=seq, text=_words(2500))
+    assert offices.waived is True
+    assert offices.document_still_fails is False
 
     _brief(
         STATED,
@@ -172,10 +172,10 @@ def test_opened_word_does_not_fail_a_looser_invented_band(workspace):
     long_entry = _words(high + 300)
     draft_sections = [{"heading": row["name"], "body": long_entry} for row in invented_rows]
     _docx_sections(diary, [(row["heading"], row["body"]) for row in draft_sections])
-    section_decision = rewrite_vs_opened_word(
-        diary, long_entry, {}, sections=draft_sections, counter="words"
+    section_decision = evaluate_word_band(
+        {}, essay_id=diary, text=long_entry, sections=draft_sections
     )
-    assert invented_rows[0]["name"] in section_decision["waived_sections"]
+    assert invented_rows[0]["name"] in section_decision.waived_sections
     diary_gate = essay_gates(
         diary,
         {"essay_id": diary, "genre": "diary", "conclusion": "open", "sections": draft_sections},
@@ -205,9 +205,9 @@ def test_no_baseline_keeps_word_band_and_brief_gates(workspace):
     assert "1800" in _gate(open_gate, "word-band")["reason"]
     checked = essay_pack_validate(seq, pack, "preview")
     assert "word-count" in _codes(checked["blockers"])
-    absent = rewrite_vs_opened_word(seq, _words(2500), INVENTED, counter="words")
-    assert absent["baseline"] is False
-    assert absent["waive_word"] is False
+    absent = evaluate_word_band(INVENTED, essay_id=seq, text=_words(2500))
+    assert absent.baseline is False
+    assert absent.waived is False
 
     _brief(
         STATED,
@@ -239,11 +239,9 @@ def test_no_baseline_keeps_word_band_and_brief_gates(workspace):
     invented_rows = [row for row in plan["sections"] if row.get("from_brief") is False]
     long_entry = _words(invented_rows[0]["max"] + 300)
     draft_sections = [{"heading": row["name"], "body": long_entry} for row in invented_rows]
-    no_file = rewrite_vs_opened_word(
-        diary, long_entry, {}, sections=draft_sections, counter="words"
-    )
-    assert no_file["baseline"] is False
-    assert no_file["waived_sections"] == []
+    no_file = evaluate_word_band({}, essay_id=diary, text=long_entry, sections=draft_sections)
+    assert no_file.baseline is False
+    assert no_file.waived_sections == ()
     diary_gate = essay_gates(
         diary,
         {"essay_id": diary, "genre": "diary", "conclusion": "open", "sections": draft_sections},
@@ -319,8 +317,8 @@ def test_ac4_build_covered_cursor_and_grok_build(workspace):
     """AC4. Grok Bot and Grok Build call one rewrite gate."""
     seq = open_sequence(STUDY)
     _docx(seq, [_words(2500)])
-    shared = rewrite_vs_opened_word(seq, _words(2500), INVENTED, counter="words")
-    assert shared["waive_word"] is True
+    shared = evaluate_word_band(INVENTED, essay_id=seq, text=_words(2500))
+    assert shared.waived is True
     build_rules = stage_launch("8")["settings"]["rules"]
     assert "Do not tighten prose below what the opened Word file already says" in build_rules
     assert (

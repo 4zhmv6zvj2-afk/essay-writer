@@ -47,7 +47,7 @@ from essay_writer.brief.brief_contract import (
 )
 from essay_writer.brief.brief_io import begin_brief_ask, end_brief_ask
 from essay_writer.brief.outline_primary import outline_speech, read_outline
-from essay_writer.citations.writer_markers import check_writer_text
+from essay_writer.citations.writer_markers import check_writer
 from essay_writer.diagnostics.pack_backup import snapshot_after_stage_save
 from essay_writer.install.first_run import ensure_sequence_mac_folder
 from essay_writer.model_contract import ContractRefusal, parse_stage_draft, prose_of
@@ -1034,7 +1034,7 @@ def _check_writer_draft_gates(
         for candidate in (text, edited if isinstance(edited, str) else ""):
             if not candidate.strip():
                 continue
-            issue = check_writer_text(
+            issue = check_writer(
                 candidate,
                 entries,
                 require_known_ids=sources_written,

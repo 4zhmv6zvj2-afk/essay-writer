@@ -20,8 +20,7 @@ from essay_writer.research.research import essay_research_summary
 from essay_writer.specialists.writer import finish_first_draft
 from essay_writer.word.draft_record import (
     check_record_citations,
-    count_record_words,
-    draft_refusals,
+    prepare_draft,
     record_from_pack,
 )
 from essay_writer.word.gates import evaluate_gates
@@ -258,7 +257,10 @@ def test_converted_step1_records_pass_marker_checks(workspace: Path) -> None:
     for brief in BRIEFS:
         record, entries = _converted_step1(brief)
         opened = _opened_pages_for(brief, entries)
-        assert draft_refusals(record, entries, opened) == [], brief
+        ev = prepare_draft(record, sources=entries).evaluate(
+            opened_pages=opened, check_floor=False, check_cap=False
+        )
+        assert ev.refusals == (), brief
         check = check_record_citations(record, entries, opened_pages=opened)
         assert check["ok"] is True, (brief, check)
 
@@ -729,8 +731,8 @@ def test_exact_word_band_follows_requirements_record_and_stop_editing(workspace:
     rec_inc = record_from_pack(
         {"title": "T", "sections": [{"heading": "Intro", "paragraphs": [body_inc_20]}]}
     )
-    assert count_record_words(rec_inc, entries, exclude_citations=False) == 20
-    assert count_record_words(rec_inc, entries, exclude_citations=True) == 16
+    assert prepare_draft(rec_inc, sources=entries, exclude_citations=False).word_count == 20
+    assert prepare_draft(rec_inc, sources=entries, exclude_citations=True).word_count == 16
 
     pack_inc = {
         "essay_id": seq_exc,
@@ -1004,12 +1006,10 @@ def test_first_draft_word_count_is_exact_for_markers_without_editing(workspace: 
 
 
 def test_leftover_helpers_and_duplicate_citation_patterns_removed() -> None:
-    import inspect
-
     from essay_writer.brief import assignment_gate
     from essay_writer.citations import citation_limits, textutil
     from essay_writer.research import papers_to_download
-    from essay_writer.word import draft_record
+    from essay_writer.word import draft_record, gates, word
 
     for name in ("_CITATIONS_COUNT", "_CITATIONS_EXCLUDE", "_exclude_citations_from_text"):
         assert not hasattr(assignment_gate, name), name
@@ -1018,11 +1018,25 @@ def test_leftover_helpers_and_duplicate_citation_patterns_removed() -> None:
     for name in ("_subject_hole", "_PREP_BEFORE_NAME", "strip_withheld", "strip_token"):
         assert not hasattr(citation_limits, name), name
     assert not hasattr(textutil, "brief_file_word_rules")
-    assert not hasattr(draft_record, "_prepared_short_pool")
-    assert list(inspect.signature(draft_record.render_marker_text).parameters) == [
-        "text",
-        "sources",
-    ]
+    for name in (
+        "_prepared_short_pool",
+        "draft_refusals",
+        "read_markers",
+        "render_marker_text",
+        "count_record_words",
+    ):
+        assert not hasattr(draft_record, name), name
+    for name in (
+        "_SpanRenderer",
+        "_fallback_span_text",
+        "_source_cite_name",
+        "_prepare_count_sources",
+        "count_rendered_sections",
+        "count_rendered_body_words",
+    ):
+        assert not hasattr(gates, name), name
+    for name in ("_prepare_render_sources", "_span_in_text", "_sync_rendered_word_count"):
+        assert not hasattr(word, name), name
 
 
 def test_pack_word_rules_follow_requirements_record_and_fallback_when_silent(

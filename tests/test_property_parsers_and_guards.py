@@ -12,6 +12,7 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from essay_writer.citations.harvard import normalize_author, page_value_kind
+from essay_writer.citations.writer_markers import parse_markers
 from essay_writer.research import safe_url
 from essay_writer.research.sources import (
     canonical_doi,
@@ -21,7 +22,6 @@ from essay_writer.research.sources import (
     same_source,
 )
 from essay_writer.word.docx_primitives import open_docx_safe
-from essay_writer.word.draft_record import read_markers
 from essay_writer.workspace.sequence_handoff import _embedded_path_error, _validate_arcname
 
 _FAST = settings(database=None, max_examples=60, deadline=None)
@@ -113,15 +113,22 @@ def test_cite_open_page_value_kind_always_returns_valid_kind(text: str) -> None:
         max_size=160,
     )
 )
-def test_draft_record_read_markers_produces_valid_non_overlapping_spans(text: str) -> None:
-    spans, broken = read_markers(text)
-    assert isinstance(broken, list)
+def test_writer_markers_parse_markers_produces_valid_non_overlapping_1_based_spans(
+    text: str,
+) -> None:
+    scan = parse_markers(text)
+    assert isinstance(scan.broken, tuple)
     last_end = 0
-    for span in spans:
+    for span in scan.spans:
         assert 0 <= span.start < span.end <= len(text)
         assert span.start >= last_end
+        assert span.raw == text[span.start : span.end]
         last_end = span.end
         assert len(span.items) >= 1
+        for item in span.items:
+            assert item.source_id.startswith("S")
+            assert item.source_id[1:].isdigit()
+            assert not item.source_id[1:].startswith("0")
 
 
 @_FAST
