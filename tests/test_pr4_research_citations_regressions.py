@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 import urllib.response
 from email.message import Message
@@ -423,8 +424,9 @@ def test_doi_normalization_unified_across_resolvers_sources_search_and_saved_sou
 
     # resolvers.unpaywall_doi_url never double-encodes https://doi.org/
     url = resolvers.unpaywall_doi_url(raw_doi, "student@example.org")
-    assert url.startswith("https://api.unpaywall.org/v2/10.1000%2Fabc-123?")
-    assert "doi.org" not in url.split("?", 1)[0]
+    parsed_url = urllib.parse.urlsplit(url)
+    assert parsed_url.hostname == "api.unpaywall.org"
+    assert parsed_url.path == "/v2/10.1000%2Fabc-123"
 
     # resolvers.crossref_doi_lookup and doi_org_lookup normalize before URL construction.
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
@@ -434,7 +436,7 @@ def test_doi_normalization_unified_across_resolvers_sources_search_and_saved_sou
 
     def fake_lookup(target: str) -> dict[str, Any]:
         seen_urls.append(target)
-        if "api.crossref.org" in target:
+        if urllib.parse.urlsplit(target).hostname == "api.crossref.org":
             return {"message": {"DOI": canonical}}
         return {"values": [{"type": "URL", "data": {"value": "https://example.org/paper"}}]}
 
