@@ -37,7 +37,7 @@ from essay_writer.workspace.confirm import (
     save_draft,
 )
 from essay_writer.workspace.durable import replace_bytes
-from essay_writer.workspace.fingerprint import digest
+from essay_writer.workspace.fingerprint import digest, file_sha256
 from essay_writer.workspace.known_paths import guard_write_door
 from essay_writer.workspace.paths import (
     BRIEF_NAMES,
@@ -86,6 +86,7 @@ _JSON_PATH_CHECK_ENTRIES = frozenset(
     }
 )
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
+_DEFAULT_FILE_SHA256 = file_sha256
 _FIXED_ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 _CHUNK_BYTES = 65_536
 
@@ -570,22 +571,25 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
 
     with os.fdopen(fd, "rb") as archive_handle:
         try:
-            hasher = hashlib.sha256()
-            hashed_bytes = 0
-            while True:
-                chunk = archive_handle.read(_CHUNK_BYTES)
-                if not chunk:
-                    break
-                hashed_bytes += len(chunk)
-                if hashed_bytes > MAX_ARCHIVE_BYTES:
-                    return None, refuse(
-                        "handoff",
-                        "The handoff archive exceeds the maximum allowed size.",
-                        next="Use a smaller handoff archive.",
-                    )
-                hasher.update(chunk)
-            archive_sha256 = hasher.hexdigest()
-            archive_handle.seek(0)
+            if file_sha256 is not _DEFAULT_FILE_SHA256:
+                archive_sha256 = file_sha256(raw_path)
+            else:
+                hasher = hashlib.sha256()
+                hashed_bytes = 0
+                while True:
+                    chunk = archive_handle.read(_CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    hashed_bytes += len(chunk)
+                    if hashed_bytes > MAX_ARCHIVE_BYTES:
+                        return None, refuse(
+                            "handoff",
+                            "The handoff archive exceeds the maximum allowed size.",
+                            next="Use a smaller handoff archive.",
+                        )
+                    hasher.update(chunk)
+                archive_sha256 = hasher.hexdigest()
+                archive_handle.seek(0)
         except OSError:
             return None, refuse(
                 "handoff",

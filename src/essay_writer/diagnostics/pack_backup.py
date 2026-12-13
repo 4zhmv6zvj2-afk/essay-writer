@@ -578,12 +578,14 @@ def _apply_snapshot(essay_id: str, loaded: dict[str, Any]) -> None:
         dest.parent.mkdir(parents=True, exist_ok=True)
         _replace_bytes(dest, item["bytes"])
     pack = loaded.get("pack")
-    if _has_real_sections(pack):
 
-        def _set_pack(state: dict[str, Any]) -> None:
-            state["saved_pack"] = pack
+    def _set_pack(state: dict[str, Any]) -> bool:
+        if not _has_real_sections(pack) and _has_real_sections(state.get("saved_pack")):
+            return False
+        state["saved_pack"] = pack
+        return True
 
-        update_state(essay_id, _set_pack)
+    update_state(essay_id, _set_pack)
 
 
 def _replace_bytes(path: Path, data: bytes) -> None:

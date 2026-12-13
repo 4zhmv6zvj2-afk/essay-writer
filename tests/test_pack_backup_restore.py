@@ -192,7 +192,12 @@ def test_ac3_pack_restore_puts_reviews_and_pack_back(workspace):
     assert restored["reviews"] == ["paper-a", "paper-b"]
     assert _review_map(seq) == {"paper-a": REVIEW_A, "paper-b": REVIEW_B}
     assert (_output(seq) / "annotation-report.json").read_text(encoding="utf-8") == ANNOTATION
-    assert load_state(seq).get("saved_pack") is None
+    saved_pack = load_state(seq)["saved_pack"]
+    assert saved_pack["essay_id"] == seq
+    assert {row["paper_id"]: row["markdown"] for row in saved_pack["critical_reviews"]} == {
+        "paper-a": REVIEW_A,
+        "paper-b": REVIEW_B,
+    }
 
     shutil.rmtree(_output(seq) / "reviews")
     state = load_state(seq)
