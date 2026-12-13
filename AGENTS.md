@@ -19,5 +19,6 @@
 - `src/essay_writer/prompts/` and `src/essay_writer/stages/stage_llm.py`: regenerate snapshots (`tools/update_prompt_snapshot.py --write`) and docs (`tools/generate_docs.py --write`), then run `pytest -m contract -q`.
 - `src/essay_writer/` imports: `tests/test_import_graph.py` enforces exact `CYCLE_BREAKERS` and mutual-pair allowlists; update or shrink them when changing deferred imports.
 - Refusals (`workspace/confirm.py:refuse`): sync new or changed refusal codes and `next` text with `docs/refusals.md` and run `pytest tests/test_refusals.py -q`.
+- MCP tool parameters: when tightening a tool's required parameters (such as `previewFingerprint` or `step`), check `.github/workflows/ci.yml` (the wheel-install smoke test) and `tools/release_acceptance.py` in addition to `tests/`.
 - Root files and distribution: add any new tracked root file to `MANIFEST.in` so the sdist test job carries it.
 - Tracked-file hygiene: use RFC-reserved test email domains (`example.com`, `example.org`, `example.invalid`) and documented placeholder paths (`student`, `example`, `alice`, `bob`, `user`, `you`).

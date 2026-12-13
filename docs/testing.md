@@ -116,5 +116,9 @@ does not print it and the essay does not announce its referencing method.
   Word XML it produced. Do not assert on log lines or private helper names
   unless the name is the published contract.
 - Keep tests deterministic. No network in tests; the fixtures are local.
+- When stubbing `Path.stat()`, wrap or delegate from the real `os.stat_result`
+  (preserving `st_mode`) rather than hand-rolling a partial fake object: Python
+  3.12–3.13 `Path.is_file()` reads `st_mode` via `Path.stat()`, whereas Python
+  3.14–3.15 does not.
 - Prefer one test per behaviour over one test per branch. A test with no
   assertion is a bug.
