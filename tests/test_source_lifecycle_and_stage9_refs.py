@@ -350,7 +350,9 @@ def _setup_parent_for_roll_forward(
 def _clone_child(module: str, parent: str) -> str:
     draft = essay_sequence_new(module, "preview", parent=parent)
     assert draft["ok"] is True, draft
-    saved = essay_sequence_new(module, "save", parent=parent)
+    saved = essay_sequence_new(
+        module, "save", parent=parent, previewFingerprint=draft["previewFingerprint"]
+    )
     assert saved["ok"] is True, saved
     return str(saved["version_id"])
 

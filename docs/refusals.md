@@ -30,7 +30,7 @@ The where column is a file name. The test owns the codes.
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | downloads.py |
 | annotated-bibliography | Confirm the annotated bibliography before fetching leftovers. | refuse | The reason sentence names the next step. | downloads.py |
 | lock-choice | lockChoice must be revise, keep, or relock. | refuse | The reason sentence names the next step. | stage_state.py |
-| delete | Ask whether to delete the cloud workspace only, Mac-local copies only, or both. Say grokbot, local, or both. Nothing was removed. | refuse | The reason sentence names the next step. | projects.py |
+| delete | Choose whether to delete the essay workspace only, copies on your computer only, or both. Nothing was removed. | refuse | The reason sentence names the next step. | projects.py |
 | harvard-references | (built at the tool) | refuse | The reason sentence names the next step. | word/reference_gates.py |
 | seat | (built at the tool) | refuse | The reason sentence names the next step. | word/reference_gates.py |
 | preview | The latest Word file changed after the draft. Fresh preview required. | refuse | Ask me to show this step again, then save. | intake.py |
@@ -62,7 +62,7 @@ The where column is a file name. The test owns the codes.
 | snapshot-missing | (built at the tool) | refuse | The reason sentence names the next step. | pack_backup.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | pack_backup.py |
 | snapshot-missing | Name the snapshot to restore. Nothing was written. | refuse | The reason sentence names the next step. | pack_backup.py |
-| delete | Choose where to delete: grokbot for this essay workspace only, local for Word and zip files on your computer only, or both. Nothing was removed. | refuse | The reason sentence names the next step. | projects.py |
+| delete | Choose where to delete: essay workspace only, copies on your computer only, or both. Nothing was removed. | refuse | The reason sentence names the next step. | projects.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | projects.py |
 | projects | (built at the tool) | refuse | The reason sentence names the next step. | projects.py |
 | projects | view must be continue, new version from the edited file, archive, delete, or unarchive. | refuse | Send view as continue, new version from the edited file, archive, delete, or unarchive. | projects.py |
@@ -126,7 +126,7 @@ The where column is a file name. The test owns the codes.
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | new_version.py |
 | papers | Name the paper and whether to keep, drop, or replace it. | refuse | The reason sentence names the next step. | new_version.py |
 | papers | choice must be keep, drop, or replace. | refuse | Send keep, drop, or replace. | new_version.py |
-| papers | This sequence has no saved papers to keep, drop, or replace. | refuse | The reason sentence names the next step. | new_version.py |
+| papers | This sequence has no saved papers to keep, drop, or replace. | refuse | Gather or upload sources first, or continue without choosing papers to keep, drop, or replace. | new_version.py |
 | papers | That paper is not on this sequence. | refuse | Choose a paper that is on this sequence. | new_version.py |
 | version | Send a starting step from 1 to 10, including annotated-bibliography and critical-review. | refuse | Choose Step 1 or an available step from this version. | new_version.py |
 | setup | The file-work program stays where it is already installed. This step does not install it, and it does not install it on the Mac. Set up again without asking me to install it. | refuse | The reason sentence names the next step. | setup.py |
@@ -146,7 +146,7 @@ The where column is a file name. The test owns the codes.
 | copy | A saved copy is kept only after Word confirm for that same draft. | refuse | The reason sentence names the next step. | copy.py |
 | preview | The draft or its gathered files changed after Word. Validate and write Word again before the saved copy. | refuse | The reason sentence names the next step. | copy.py |
 | copy | That id is not a saved-copy id. | refuse | Choose an id from this saved copy. | copy.py |
-| copy | No saved copy for this essay. | refuse | Choose a draft from this saved copy. | copy.py |
+| copy | No saved copy for this essay. | refuse | Save a copy of a confirmed Word draft first, then ask to open it. | copy.py |
 | cross-essay | That saved copy is not this essay. | refuse | Choose a draft saved for this essay. | copy.py |
 | engagement | (built at the tool) | refuse | The reason sentence names the next step. | review.py |
 | assignment-gate | (built at the tool) | refuse | The reason sentence names the next step. | review.py |

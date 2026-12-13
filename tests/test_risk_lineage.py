@@ -44,7 +44,9 @@ def _outside(workspace: Path) -> Path:
 def _open(module: str, parent: str | None = None) -> dict:
     draft = essay_sequence_new(module, "preview", parent)
     assert draft["ok"] is True, draft
-    opened = essay_sequence_new(module, "save", parent)
+    opened = essay_sequence_new(
+        module, "save", parent, previewFingerprint=draft["previewFingerprint"]
+    )
     assert opened["ok"] is True, opened
     return opened
 

@@ -571,7 +571,11 @@ def test_full_mcp_stage1_to_10_writing_sheet_and_voice_profile(
         ver_save = _call_json(
             writer,
             "essay_version_new",
-            {"module": _MODULE, "step": "save"},
+            {
+                "module": _MODULE,
+                "step": "save",
+                "previewFingerprint": ver_prev["previewFingerprint"],
+            },
         )
         assert ver_save["ok"] is True, ver_save
         seq = str(ver_save["version_id"])

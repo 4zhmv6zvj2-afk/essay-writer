@@ -426,7 +426,9 @@ def test_ac4_closed_parent_notes_are_not_finals(workspace):
         )
     draft = essay_sequence_new(ESSAY, "preview", parent)
     assert draft["ok"] is True, draft
-    opened = essay_sequence_new(ESSAY, "save", parent)
+    opened = essay_sequence_new(
+        ESSAY, "save", parent, previewFingerprint=draft["previewFingerprint"]
+    )
     assert opened["ok"] is True, opened
     child = opened["version_id"]
     assert child == sequence_id(ESSAY, 3)

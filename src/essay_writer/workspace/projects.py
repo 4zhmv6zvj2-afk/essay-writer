@@ -573,6 +573,19 @@ def essay_projects(view: str, module: str | None = None) -> dict[str, Any]:
 
 
 def _owned_tree(path: Path, root: Path) -> Path | None:
+    if root.is_symlink() or path.is_symlink():
+        return None
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
+        return None
+    if not rel.parts or ".." in rel.parts:
+        return None
+    current = root
+    for part in rel.parts:
+        current = current / part
+        if current.is_symlink():
+            return None
     if not path.exists():
         return None
     resolved = path.resolve()
@@ -778,8 +791,8 @@ def _delete_where(where: object) -> str | dict[str, Any]:
             return text
     return refuse(
         "delete",
-        "Choose where to delete: grokbot for this essay workspace only, "
-        "local for Word and zip files on your computer only, or both. Nothing was removed.",
+        "Choose where to delete: essay workspace only, copies on your computer only, or both. "
+        "Nothing was removed.",
         next="Say whether to delete in the workspace only, on your computer only, or both.",
     )
 
@@ -1405,7 +1418,7 @@ def _delete_workspace_target(
         prior = read_last_saved(module)
         _remove_tree(sequence_dir(module, number), essay_dir(module))
         _remove_tree(kb1_sequence_dir(module, number), kb1_module_dir(module))
-        if prior == number:
+        if prior == number and not essay_dir(module).is_symlink():
             remaining = sequence_numbers(module)
             marker = last_saved_path(module)
             if remaining:
@@ -1459,8 +1472,8 @@ def delete_where_gate(
     if module_mac_deliverables_may_exist(module):
         return refuse(
             "delete",
-            "Ask whether to delete the cloud workspace only, Mac-local copies only, or both. "
-            "Say grokbot, local, or both. Nothing was removed.",
+            "Choose whether to delete the essay workspace only, copies on your computer only, "
+            "or both. Nothing was removed.",
             next=(
                 "Tell me whether to delete the workspace only, "
                 "the copies on your computer only, or both."
@@ -1700,8 +1713,14 @@ def _prepare_cloned_state(
     state["branched_from"] = old
     state["branch_reason"] = reason
     start_idx = STAGE_ORDER.index(start_stage) if start_stage in STAGE_ORDER else 0
+    state["shelf"] = {}
+    if start_idx < STAGE_ORDER.index("8"):
+        state.pop("user_feedback", None)
+        state["revisions"] = []
     if start_idx < STAGE_ORDER.index("6"):
-        state.pop("validations", None)
+        state["validations"] = {}
+        state.pop("saved_pack", None)
+        state.pop("first_draft", None)
         word_map = state.get("word")
         if isinstance(word_map, dict):
             state["word"] = {
@@ -2109,15 +2128,14 @@ def essay_sequence_new(
             )
         return body
 
-    if previewFingerprint is not None:
-        caller_fp = previewFingerprint.strip() if isinstance(previewFingerprint, str) else ""
-        if caller_fp != digest(payload):
-            return refuse(
-                "preview",
-                NO_MATCHING_DRAFT,
-                step=SAVE,
-                next="Ask me to show this step again, then save.",
-            )
+    caller_fp = previewFingerprint.strip() if isinstance(previewFingerprint, str) else ""
+    if caller_fp != digest(payload):
+        return refuse(
+            "preview",
+            NO_MATCHING_DRAFT,
+            step=SAVE,
+            next="Ask me to show this step again, then save.",
+        )
     ready = confirm_ready(module, SEQUENCE_NEW, payload, fingerprint)
     if ready.get("ok") is False:
         ready["step"] = SAVE

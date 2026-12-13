@@ -204,6 +204,7 @@ def test_ac3_pack_restore_puts_reviews_and_pack_back(workspace):
     state["saved_pack"] = {
         "essay_id": seq,
         "title": "Pack holds the reviews",
+        "sections": [{"heading": "Introduction", "body": "Draft body."}],
         "critical_reviews": [
             {"paper_id": "alpha", "markdown": PACK_ONLY_A},
             {"paper_id": "beta", "markdown": PACK_ONLY_B},
@@ -338,3 +339,54 @@ def test_ac6_build_covered_one_restore_door():
     assert door["confirm"] == "draft-then-confirm"
     assert snapshot_after_stage_save.__module__ == "essay_writer.diagnostics.pack_backup"
     assert snapshot_after_pack_validate.__module__ == "essay_writer.diagnostics.pack_backup"
+
+
+def test_stage_save_restore_does_not_poison_saved_pack_or_break_stage10(workspace):
+    """Restoring a sectionless stage-save snapshot keeps saved_pack clean and Stage 10 falls back to .docx."""
+    from docx import Document
+
+    from essay_writer.stages.late_chain import _load_stage10_pack
+
+    seq = open_sequence()
+    _plant_reports(seq)
+    _save_stage(seq, "1")
+    snap = _snapshots(seq)[0]
+
+    # Plant an existing real saved_pack AND a sequence .docx.
+    real_pack = {
+        "essay_id": seq,
+        "title": "Real validated draft",
+        "sections": [{"heading": "Introduction", "body": "Substantive argument body."}],
+    }
+    state = load_state(seq)
+    state["saved_pack"] = real_pack
+    save_state(seq, state)
+
+    shutil.rmtree(_output(seq) / "reviews")
+    prev = essay_pack_restore(seq, snap.name, "preview")
+    assert prev["ok"] is True, prev
+    restored = essay_pack_restore(seq, snap.name, "save")
+    assert restored["ok"] is True, restored
+    # Reviews are restored, and real saved_pack is NOT overwritten by the sectionless stage-1 snapshot.
+    assert _review_map(seq) == {"paper-a": REVIEW_A, "paper-b": REVIEW_B}
+    assert load_state(seq)["saved_pack"] == real_pack
+
+    # Even if a sectionless pseudo-pack already sits in state["saved_pack"], Stage 10 ignores it
+    # and falls back cleanly to the sequence .docx.
+    state = load_state(seq)
+    state["saved_pack"] = {"essay_id": seq, "stage": "1", "look": LOOK}
+    save_state(seq, state)
+
+    source_docx = _output(seq) / f"{seq}.docx"
+    doc = Document()
+    doc.add_heading("Introduction", level=1)
+    doc.add_paragraph("Recovered body paragraph from Word.")
+    doc.save(str(source_docx))
+
+    body: dict = {}
+    pack, pack_path, saved_pack_state, _refs = _load_stage10_pack(seq, source_docx, body)
+    assert pack is not None
+    assert saved_pack_state == "null"
+    assert pack_path in {"read_paragraphs", "read_citation_fields"}
+    assert pack["sections"][0]["heading"] == "Introduction"
+    assert "Recovered body paragraph from Word." in pack["sections"][0]["body"]

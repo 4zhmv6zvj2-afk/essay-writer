@@ -95,7 +95,9 @@ def _clean(text: str) -> None:
 def _open(module: str, parent: str | None = None) -> dict:
     draft = essay_sequence_new(module, "preview", parent)
     assert draft["ok"] is True, draft
-    opened = essay_sequence_new(module, "save", parent)
+    opened = essay_sequence_new(
+        module, "save", parent, previewFingerprint=draft["previewFingerprint"]
+    )
     assert opened["ok"] is True, opened
     return opened
 
@@ -772,3 +774,22 @@ def test_essay_copy_d3_typed_yes_saves_only_the_waiting_stage(workspace):
     assert "1" not in child_pointer["saved"]
     assert child_pointer["waiting_stage"] is None
     assert child_pointer["waiting_digest"] is None
+
+
+def test_copy_open_missing_copy_names_actionable_next_step(workspace):
+    from essay_writer.workspace.copy import essay_shelf_get
+
+    seq = _open(ESSAY)["version_id"]
+    missing = essay_shelf_get(seq, "pack-missing", "preview")
+    assert missing["ok"] is False
+    assert missing["refused"] == "copy"
+    assert missing["next"] == "Save a copy of a confirmed Word draft first, then ask to open it."
+
+    # Corrupt copy file returns the same actionable next step.
+    bad_file = work_dir(seq) / "copy" / "pack-corrupt.json"
+    bad_file.parent.mkdir(parents=True, exist_ok=True)
+    bad_file.write_text("{bad json", encoding="utf-8")
+    corrupt = essay_shelf_get(seq, "pack-corrupt", "preview")
+    assert corrupt["ok"] is False
+    assert corrupt["refused"] == "copy"
+    assert corrupt["next"] == "Save a copy of a confirmed Word draft first, then ask to open it."

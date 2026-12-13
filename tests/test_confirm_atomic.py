@@ -291,7 +291,7 @@ def test_new_sequence_returns_the_minted_stage1_card(workspace, monkeypatch):
     monkeypatch.setattr("essay_writer.stages.stage_run._run_card_only", card_run)
     drafted = essay_sequence_new(module, "preview")
     assert drafted["ok"] is True, drafted
-    opened = essay_sequence_new(module, "save")
+    opened = essay_sequence_new(module, "save", previewFingerprint=drafted["previewFingerprint"])
     assert opened["ok"] is True, opened
     assert calls == [
         {

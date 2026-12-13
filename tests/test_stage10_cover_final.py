@@ -136,11 +136,17 @@ def _kick(parent: str | None = None) -> str:
     assert draft["ok"] is True, draft
     opened = front_office_call(
         "essay_version_new",
-        {"module": MODULE, "step": "save", "parent": parent}
+        {
+            "module": MODULE,
+            "step": "save",
+            "parent": parent,
+            "previewFingerprint": draft["previewFingerprint"],
+        }
         if parent
         else {
             "module": MODULE,
             "step": "save",
+            "previewFingerprint": draft["previewFingerprint"],
         },
     )
     assert opened["ok"] is True, opened

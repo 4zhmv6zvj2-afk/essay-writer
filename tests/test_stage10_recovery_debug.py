@@ -424,10 +424,12 @@ def test_ac3_module_seq_null_saved_pack_matches_clear_cover_and_refs(
     )
     open_sequence(MODULE)
     parent = f"{MODULE}-1"
-    essay_sequence_new(MODULE, "preview", parent=parent)
-    essay_sequence_new(MODULE, "save", parent=parent)
-    essay_sequence_new(MODULE, "preview", parent=f"{MODULE}-2")
-    seq3 = essay_sequence_new(MODULE, "save", parent=f"{MODULE}-2")["version_id"]
+    p2 = essay_sequence_new(MODULE, "preview", parent=parent)
+    essay_sequence_new(MODULE, "save", parent=parent, previewFingerprint=p2["previewFingerprint"])
+    p3 = essay_sequence_new(MODULE, "preview", parent=f"{MODULE}-2")
+    seq3 = essay_sequence_new(
+        MODULE, "save", parent=f"{MODULE}-2", previewFingerprint=p3["previewFingerprint"]
+    )["version_id"]
     assert seq3.endswith("-3")
     body = _report_pack(seq3)
     essay_research_summary(seq3, TOPIC, "preview", body["sources"])

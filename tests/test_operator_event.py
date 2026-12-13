@@ -390,7 +390,12 @@ def test_new_sequence_confirm_records_no_guidance_only_incident(workspace) -> No
     draft = shell.call("essay_version_new", module=ESSAY, step="preview")
     assert draft["ok"] is True, draft
     assert draft["stored"] is False
-    opened = shell.call("essay_version_new", module=ESSAY, step="save")
+    opened = shell.call(
+        "essay_version_new",
+        module=ESSAY,
+        step="save",
+        previewFingerprint=draft["previewFingerprint"],
+    )
     assert opened["ok"] is True, opened
     assert opened["stored"] is True
     assert opened["version_id"] == SEQUENCE

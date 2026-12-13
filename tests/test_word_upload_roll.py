@@ -48,7 +48,9 @@ def _docx(path: Path, paragraphs: list[str], headings: list[str] | None = None) 
 def _confirm_new(module: str = MODULE, parent: str | None = None) -> dict:
     draft = essay_sequence_new(module, "preview", parent)
     assert draft["ok"] is True
-    return essay_sequence_new(module, "save", parent)
+    return essay_sequence_new(
+        module, "save", parent, previewFingerprint=draft["previewFingerprint"]
+    )
 
 
 def _port_output(module: str = MODULE, number: int = 1) -> Path:

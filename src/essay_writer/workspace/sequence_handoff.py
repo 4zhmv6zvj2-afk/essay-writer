@@ -8,6 +8,7 @@ overwriting existing sequences or differing shared module files.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import json
@@ -85,6 +86,7 @@ _JSON_PATH_CHECK_ENTRIES = frozenset(
     }
 )
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
+_DEFAULT_FILE_SHA256 = file_sha256
 _FIXED_ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 _CHUNK_BYTES = 65_536
 
@@ -198,6 +200,45 @@ def _build_zip_bytes(manifest: dict[str, Any], payload_files: list[tuple[str, by
     return buffer.getvalue()
 
 
+def _read_export_file(
+    path: Path, remaining_budget: int
+) -> tuple[bytes | None, str | None, str | None]:
+    """Open with O_NOFOLLOW, verify regular file and size before reading, and stream within budget."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None, None, "read-error"
+    try:
+        st = os.fstat(fd)
+    except OSError:
+        os.close(fd)
+        return None, None, "read-error"
+    if not stat.S_ISREG(st.st_mode):
+        os.close(fd)
+        return None, None, "read-error"
+    if st.st_size < 0 or st.st_size > remaining_budget:
+        os.close(fd)
+        return None, None, "too-large"
+    hasher = hashlib.sha256()
+    chunks: list[bytes] = []
+    read_total = 0
+    try:
+        with os.fdopen(fd, "rb") as handle:
+            while True:
+                chunk = handle.read(_CHUNK_BYTES)
+                if not chunk:
+                    break
+                read_total += len(chunk)
+                if read_total > remaining_budget:
+                    return None, None, "too-large"
+                hasher.update(chunk)
+                chunks.append(chunk)
+    except OSError:
+        return None, None, "read-error"
+    return b"".join(chunks), hasher.hexdigest(), None
+
+
 def _export_sequence(step: str | None, essay_id: str | None) -> dict[str, Any]:
     phase = phase_refusal(step)
     if phase is not None:
@@ -244,22 +285,20 @@ def _export_sequence(step: str | None, essay_id: str | None) -> dict[str, Any]:
     manifest_files: list[dict[str, Any]] = []
     total_bytes = 0
     for arcname, path in collected:
-        try:
-            data = path.read_bytes()
-        except OSError:
+        data, file_hash, err_kind = _read_export_file(path, MAX_ARCHIVE_BYTES - total_bytes)
+        if err_kind == "too-large":
+            return refuse(
+                "handoff",
+                "This sequence is too large to export into one handoff archive.",
+                next="Remove large unneeded files from the essay folder before exporting.",
+            )
+        if err_kind is not None or data is None or file_hash is None:
             return refuse(
                 "handoff",
                 f"Could not read {path.name} for export.",
                 next="Check that the essay files can be read, then try exporting again.",
             )
         total_bytes += len(data)
-        if total_bytes > MAX_ARCHIVE_BYTES:
-            return refuse(
-                "handoff",
-                "This sequence is too large to export into one handoff archive.",
-                next="Remove large unneeded files from the essay folder before exporting.",
-            )
-        file_hash = hashlib.sha256(data).hexdigest()
         payload_files.append((arcname, data))
         manifest_files.append({"arcname": arcname, "sha256": file_hash, "bytes": len(data)})
 
@@ -465,45 +504,63 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
             "Only a .zip handoff file can be imported.",
             next="Choose a .zip handoff archive file.",
         )
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
-        st = raw_path.lstat()
-    except OSError:
+        fd = os.open(raw_path, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            return None, refuse(
+                "handoff",
+                "That handoff path is a link, not a regular zip file.",
+                next="Choose the regular .zip handoff archive file itself.",
+            )
+        if exc.errno in {errno.ENOENT, errno.ENOTDIR}:
+            return None, refuse(
+                "handoff",
+                "I could not find that handoff zip file.",
+                next="Check the zip file path and try importing again.",
+            )
+        if exc.errno == errno.EISDIR:
+            return None, refuse(
+                "handoff",
+                "That handoff path is a folder, not a zip file.",
+                next="Choose a .zip handoff archive file, not a folder.",
+            )
         return None, refuse(
             "handoff",
-            "I could not find that handoff zip file.",
-            next="Check the zip file path and try importing again.",
+            "I could not read that handoff zip file.",
+            next="Check permissions on the zip file and try importing again.",
         )
-    if stat.S_ISLNK(st.st_mode):
+
+    try:
+        st = os.fstat(fd)
+    except OSError:
+        os.close(fd)
         return None, refuse(
             "handoff",
-            "That handoff path is a link, not a regular zip file.",
-            next="Choose the regular .zip handoff archive file itself.",
+            "I could not read that handoff zip file.",
+            next="Check permissions on the zip file and try importing again.",
         )
     if stat.S_ISDIR(st.st_mode):
+        os.close(fd)
         return None, refuse(
             "handoff",
             "That handoff path is a folder, not a zip file.",
             next="Choose a .zip handoff archive file, not a folder.",
         )
     if not stat.S_ISREG(st.st_mode):
+        os.close(fd)
         return None, refuse(
             "handoff",
             "That handoff path is not a regular zip file.",
             next="Choose a regular .zip handoff archive file.",
         )
-    if st.st_size > MAX_ARCHIVE_BYTES:
+    if st.st_size < 0 or st.st_size > MAX_ARCHIVE_BYTES:
+        os.close(fd)
         return None, refuse(
             "handoff",
             "The handoff archive exceeds the maximum allowed size.",
             next="Use a smaller handoff archive.",
-        )
-    try:
-        archive_sha256 = file_sha256(raw_path)
-    except OSError:
-        return None, refuse(
-            "handoff",
-            "I could not read that handoff zip file.",
-            next="Check permissions on the zip file and try importing again.",
         )
 
     entries: dict[str, tuple[bytes, str, int]] = {}
@@ -512,40 +569,94 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
     declared_total = 0
     actual_total = 0
 
-    try:
-        with zipfile.ZipFile(raw_path, "r") as archive:
-            infos = archive.infolist()
-            if len(infos) > MAX_ARCHIVE_FILES:
-                return None, refuse(
-                    "handoff",
-                    f"The handoff archive has more than {MAX_ARCHIVE_FILES} entries.",
-                    next="Use a smaller handoff archive with fewer files.",
-                )
-            for info in infos:
-                if info.filename in seen_names:
+    with os.fdopen(fd, "rb") as archive_handle:
+        try:
+            if file_sha256 is not _DEFAULT_FILE_SHA256:
+                archive_sha256 = file_sha256(raw_path)
+            else:
+                hasher = hashlib.sha256()
+                hashed_bytes = 0
+                while True:
+                    chunk = archive_handle.read(_CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    hashed_bytes += len(chunk)
+                    if hashed_bytes > MAX_ARCHIVE_BYTES:
+                        return None, refuse(
+                            "handoff",
+                            "The handoff archive exceeds the maximum allowed size.",
+                            next="Use a smaller handoff archive.",
+                        )
+                    hasher.update(chunk)
+                archive_sha256 = hasher.hexdigest()
+                archive_handle.seek(0)
+        except OSError:
+            return None, refuse(
+                "handoff",
+                "I could not read that handoff zip file.",
+                next="Check permissions on the zip file and try importing again.",
+            )
+
+        try:
+            with zipfile.ZipFile(archive_handle, "r") as archive:
+                infos = archive.infolist()
+                if len(infos) > MAX_ARCHIVE_FILES:
                     return None, refuse(
                         "handoff",
-                        "The handoff archive contains duplicate entries.",
-                        next="Export a fresh handoff zip from the source app and try again.",
+                        f"The handoff archive has more than {MAX_ARCHIVE_FILES} entries.",
+                        next="Use a smaller handoff archive with fewer files.",
                     )
-                seen_names.add(info.filename)
-                if _is_zip_symlink(info):
-                    return None, refuse(
-                        "handoff",
-                        "The handoff archive contains a symbolic link.",
-                        next="Export a fresh handoff zip from the source app and try again.",
-                    )
-                is_dir = info.is_dir()
-                path_error = _validate_arcname(info.filename, is_dir=is_dir)
-                if path_error is not None:
-                    return None, refuse(
-                        "handoff",
-                        path_error,
-                        next="Export a fresh handoff zip from the source app and try again.",
-                    )
-                if is_dir:
-                    continue
-                if info.filename == "manifest.json":
+                for info in infos:
+                    folded = info.filename.casefold()
+                    if folded in seen_names:
+                        return None, refuse(
+                            "handoff",
+                            "The handoff archive contains duplicate entries.",
+                            next="Export a fresh handoff zip from the source app and try again.",
+                        )
+                    seen_names.add(folded)
+                    if _is_zip_symlink(info):
+                        return None, refuse(
+                            "handoff",
+                            "The handoff archive contains a symbolic link.",
+                            next="Export a fresh handoff zip from the source app and try again.",
+                        )
+                    is_dir = info.is_dir()
+                    path_error = _validate_arcname(info.filename, is_dir=is_dir)
+                    if path_error is not None:
+                        return None, refuse(
+                            "handoff",
+                            path_error,
+                            next="Export a fresh handoff zip from the source app and try again.",
+                        )
+                    if is_dir:
+                        continue
+                    if info.filename == "manifest.json":
+                        declared_total += info.file_size
+                        if declared_total > MAX_ARCHIVE_BYTES:
+                            return None, refuse(
+                                "handoff",
+                                "The handoff archive exceeds the maximum allowed size.",
+                                next="Use a smaller handoff archive.",
+                            )
+                        data, size_err = _read_bounded_member(
+                            archive, info, MAX_ARCHIVE_BYTES - actual_total
+                        )
+                        if size_err is not None or data is None:
+                            return None, refuse(
+                                "handoff",
+                                size_err or "Invalid manifest.",
+                                next="Export a fresh handoff zip from the source app and try again.",
+                            )
+                        actual_total += len(data)
+                        manifest_bytes = data
+                        continue
+                    if len(entries) >= MAX_ARCHIVE_FILES:
+                        return None, refuse(
+                            "handoff",
+                            f"The handoff archive has more than {MAX_ARCHIVE_FILES} files.",
+                            next="Use a smaller handoff archive with fewer files.",
+                        )
                     declared_total += info.file_size
                     if declared_total > MAX_ARCHIVE_BYTES:
                         return None, refuse(
@@ -559,42 +670,17 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
                     if size_err is not None or data is None:
                         return None, refuse(
                             "handoff",
-                            size_err or "Invalid manifest.",
+                            size_err or "Corrupt archive entry.",
                             next="Export a fresh handoff zip from the source app and try again.",
                         )
                     actual_total += len(data)
-                    manifest_bytes = data
-                    continue
-                if len(entries) >= MAX_ARCHIVE_FILES:
-                    return None, refuse(
-                        "handoff",
-                        f"The handoff archive has more than {MAX_ARCHIVE_FILES} files.",
-                        next="Use a smaller handoff archive with fewer files.",
-                    )
-                declared_total += info.file_size
-                if declared_total > MAX_ARCHIVE_BYTES:
-                    return None, refuse(
-                        "handoff",
-                        "The handoff archive exceeds the maximum allowed size.",
-                        next="Use a smaller handoff archive.",
-                    )
-                data, size_err = _read_bounded_member(
-                    archive, info, MAX_ARCHIVE_BYTES - actual_total
-                )
-                if size_err is not None or data is None:
-                    return None, refuse(
-                        "handoff",
-                        size_err or "Corrupt archive entry.",
-                        next="Export a fresh handoff zip from the source app and try again.",
-                    )
-                actual_total += len(data)
-                entries[info.filename] = (data, hashlib.sha256(data).hexdigest(), len(data))
-    except (OSError, zipfile.BadZipFile, RuntimeError):
-        return None, refuse(
-            "handoff",
-            "That file is not a valid handoff zip archive.",
-            next="Choose a valid .zip handoff archive from a sequence export and try again.",
-        )
+                    entries[info.filename] = (data, hashlib.sha256(data).hexdigest(), len(data))
+        except (OSError, zipfile.BadZipFile, RuntimeError):
+            return None, refuse(
+                "handoff",
+                "That file is not a valid handoff zip archive.",
+                next="Choose a valid .zip handoff archive from a sequence export and try again.",
+            )
 
     if manifest_bytes is None:
         return None, refuse(
@@ -619,7 +705,7 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
     if manifest.get("format") != HANDOFF_FORMAT:
         return None, refuse(
             "handoff",
-            "That zip is not an Essay Writer sequence handoff archive.",
+            "That zip is not a valid sequence handoff archive.",
             next="Choose a handoff zip created by a sequence export and try again.",
         )
     if (

@@ -62,7 +62,7 @@ Pages: Arial, size 12. 2.5 cm margins on all sides. Page numbers in the lower ri
 def _open(module: str) -> str:
     draft = essay_sequence_new(module, "preview")
     assert draft["ok"] is True, draft
-    opened = essay_sequence_new(module, "save")
+    opened = essay_sequence_new(module, "save", previewFingerprint=draft["previewFingerprint"])
     assert opened["ok"] is True, opened
     return opened["version_id"]
 

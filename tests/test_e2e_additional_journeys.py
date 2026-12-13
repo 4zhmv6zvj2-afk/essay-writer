@@ -111,7 +111,11 @@ def _mcp_env(
 def _new_version(writer: MCPServer, module: str) -> str:
     prev = _call_json(writer, "essay_version_new", {"module": module, "step": "preview"})
     assert prev["ok"] is True, prev
-    saved = _call_json(writer, "essay_version_new", {"module": module, "step": "save"})
+    saved = _call_json(
+        writer,
+        "essay_version_new",
+        {"module": module, "step": "save", "previewFingerprint": prev["previewFingerprint"]},
+    )
     assert saved["ok"] is True, saved
     return str(saved["version_id"])
 

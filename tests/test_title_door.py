@@ -85,6 +85,7 @@ def _kick(module: str, parent: str | None = None) -> dict:
     assert draft["ok"] is True, draft
     assert "card" not in draft
     args["step"] = "save"
+    args["previewFingerprint"] = draft["previewFingerprint"]
     return front_office_call("essay_version_new", args)
 
 

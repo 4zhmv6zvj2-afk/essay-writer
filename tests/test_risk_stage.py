@@ -92,7 +92,9 @@ def _parent_with_stage2_lock() -> str:
     _brief()
     draft = essay_sequence_new(MODULE, "preview")
     assert draft["ok"] is True, draft
-    parent = essay_sequence_new(MODULE, "save")["version_id"]
+    parent = essay_sequence_new(MODULE, "save", previewFingerprint=draft["previewFingerprint"])[
+        "version_id"
+    ]
     _save_stage(parent, "1", _look(parent, "Task noted for the diary."))
     _save_stage(parent, "2", _look(parent, ENTRY_LOCK))
     return parent
@@ -101,7 +103,9 @@ def _parent_with_stage2_lock() -> str:
 def _child_ready(parent: str) -> tuple[str, dict]:
     draft = essay_sequence_new(MODULE, "preview", parent)
     assert draft["ok"] is True, draft
-    opened = essay_sequence_new(MODULE, "save", parent)
+    opened = essay_sequence_new(
+        MODULE, "save", parent, previewFingerprint=draft["previewFingerprint"]
+    )
     assert opened["ok"] is True, opened
     child = opened["version_id"]
     stage1 = essay_stage(child, "1", "preview", _look(child, "Child opens on stage 1."))

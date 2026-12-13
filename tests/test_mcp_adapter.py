@@ -137,8 +137,16 @@ def test_canonical_underscore_tools_are_callable_end_to_end(workspace):
     assert setup_preview["ok"] is True
     assert setup_preview["step"] == "preview"
 
-    _call_json(server, "essay_version_new", {"module": "MOD1004AA", "step": "preview"})
-    opened = _call_json(server, "essay_version_new", {"module": "MOD1004AA", "step": "save"})
+    ver_prev = _call_json(server, "essay_version_new", {"module": "MOD1004AA", "step": "preview"})
+    opened = _call_json(
+        server,
+        "essay_version_new",
+        {
+            "module": "MOD1004AA",
+            "step": "save",
+            "previewFingerprint": ver_prev["previewFingerprint"],
+        },
+    )
     seq = str(opened["version_id"])
 
     staged = _call_json(
