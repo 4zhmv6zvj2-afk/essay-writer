@@ -29,6 +29,9 @@ from essay_writer.workspace.paths import (
 
 READ_CHAR_CAP = 200_000
 _EXCLUDED_FILES = frozenset({"setup.json", "setup.secrets.json"})
+_SEQUENCE_TOP_ALLOWLIST = frozenset({"sources.json", "first-draft.md", "draft.json"})
+_SEQUENCE_JSON_ALLOWLIST = frozenset({"sources.json", "draft.json"})
+_SEQUENCE_READ_MAX_BYTES = 10 * 1024 * 1024
 DEFAULT_PAGE_IMAGE_DPI = 150
 MIN_PAGE_IMAGE_DPI = 72
 MAX_PAGE_IMAGE_DPI = 300
@@ -575,6 +578,134 @@ def _render_pdf_page_image(
     }
 
 
+def _is_allowed_sequence_rel(rel_parts: tuple[str, ...], essay_id: str) -> bool:
+    """True only for bounded, non-sensitive sequence review artifacts inside work_dir."""
+    if not rel_parts or any(part.startswith(".") for part in rel_parts):
+        return False
+    if len(rel_parts) == 1:
+        return rel_parts[0].casefold() in _SEQUENCE_TOP_ALLOWLIST
+    if len(rel_parts) == 2:
+        folder, filename = rel_parts
+        lower_folder = folder.casefold()
+        lower_file = filename.casefold()
+        if lower_folder == "tracking":
+            return lower_file.endswith(".md")
+        if lower_folder == "extracted-text":
+            return lower_file.endswith(".txt")
+        if lower_folder == "output":
+            return filename == f"{essay_id}.docx"
+        return False
+    if len(rel_parts) == 3:
+        return (
+            rel_parts[0].casefold() == "output"
+            and rel_parts[1].casefold() == "reviews"
+            and rel_parts[2].casefold().endswith(".md")
+        )
+    return False
+
+
+def _sequence_files(essay_id: str) -> list[dict[str, Any]]:
+    """List allowlisted review artifacts under this numbered sequence's work_dir."""
+    base = work_dir(essay_id)
+    if not base.is_dir():
+        return []
+    found: list[dict[str, Any]] = []
+    for path in sorted(base.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        rel = path.relative_to(base)
+        if not _is_allowed_sequence_rel(rel.parts, essay_id):
+            continue
+        if _has_symlink_component(path, base):
+            continue
+        found.append(
+            {
+                "name": rel.as_posix(),
+                "locator": relative(path),
+                "bytes": path.stat().st_size,
+                "sha256": file_sha256(path),
+            }
+        )
+    return found
+
+
+def _read_sequence_artifact(essay_id: str, name: str) -> dict[str, object]:
+    """Read one allowlisted review artifact inside work_dir(essay_id)."""
+    if sequence_number(essay_id) is None:
+        return refuse(
+            "files",
+            "sequence read needs a numbered sequence id, such as MOD1011AA-1",
+            next="Send a numbered essay ID such as MOD1011AA-1, then try again.",
+        )
+    base = work_dir(essay_id)
+    raw_candidate = base / name
+    try:
+        path = confine(base, name)
+    except ValueError as exc:
+        return refuse(
+            "cross-essay" if "escape" in str(exc) else "files",
+            str(exc),
+            next="Choose a file inside this essay's folder, then try again.",
+        )
+    if _has_symlink_component(raw_candidate, base) or path.is_symlink():
+        return refuse(
+            "files", "that file is not in this essay", next="Name a file that is in this essay."
+        )
+    try:
+        rel_parts = path.relative_to(base.resolve()).parts
+    except ValueError:
+        return refuse(
+            "cross-essay",
+            "path escapes this essay",
+            next="Choose a file inside this essay's folder, then try again.",
+        )
+    if not _is_allowed_sequence_rel(rel_parts, essay_id) or not path.is_file():
+        return refuse(
+            "files", "that file is not in this essay", next="Name a file that is in this essay."
+        )
+    if research_file(essay_id, str(path)) is None:
+        return refuse(
+            "invented",
+            "Do not invent a student folder path.",
+            next="Name a folder you chose. I will not invent one.",
+        )
+    try:
+        if path.name.casefold() in _SEQUENCE_JSON_ALLOWLIST:
+            if path.stat().st_size > _SEQUENCE_READ_MAX_BYTES:
+                raise ValueError(f"{path.name} exceeds the maximum readable file size.")
+            from essay_writer.citations.textutil import decode_stored_text
+
+            text = decode_stored_text(path.read_bytes())
+        else:
+            text = read_gathered_text(path, essay_id)
+    except (UnicodeDecodeError, ValueError) as exc:
+        return {
+            "ok": True,
+            "essay_id": essay_id,
+            "read_only": True,
+            "untrusted": True,
+            "locator": relative(path),
+            "sha256": file_sha256(path),
+            "bytes": path.stat().st_size,
+            "text": None,
+            "reason": str(exc),
+        }
+    truncated = len(text) > READ_CHAR_CAP
+    if truncated:
+        text = text[:READ_CHAR_CAP]
+    return {
+        "ok": True,
+        "essay_id": essay_id,
+        "read_only": True,
+        "untrusted": True,
+        "locator": relative(path),
+        "sha256": file_sha256(path),
+        "bytes": path.stat().st_size,
+        "text": text,
+        "truncated": truncated,
+    }
+
+
 def essay_originals(
     essay_id: str,
     action: str = "list",
@@ -599,13 +730,26 @@ def essay_originals(
         )
     if action == "page_image":
         return _render_pdf_page_image(essay_id, locator, page, dpi)
-    if kind not in {"upload", "brief"}:
+    if kind not in {"upload", "brief", "sequence"}:
         return refuse(
             "files",
-            "kind must be upload or brief",
-            next="Ask for either uploaded files or the assignment brief, then try again.",
+            "kind must be upload, brief, or sequence",
+            next="Ask for uploaded files, the assignment brief, or sequence files, then try again.",
         )
     if action == "list":
+        if kind == "sequence":
+            if sequence_number(essay_id) is None:
+                return refuse(
+                    "files",
+                    "sequence read needs a numbered sequence id, such as MOD1011AA-1",
+                    next="Send a numbered essay ID such as MOD1011AA-1, then try again.",
+                )
+            return {
+                "ok": True,
+                "essay_id": essay_id,
+                "read_only": True,
+                "sequence_files": _sequence_files(essay_id),
+            }
         from essay_writer.research.databases import database_view
         from essay_writer.research.saved_sources import writer_sources_lines
 
@@ -642,6 +786,8 @@ def essay_originals(
             "read needs the file name inside this essay",
             next="Name the file you want me to read from this essay, then try again.",
         )
+    if kind == "sequence":
+        return _read_sequence_artifact(essay_id, name)
     try:
         base = uploads_dir(essay_id) if kind == "upload" else essay_dir(essay_id)
         path = confine(base, name)
