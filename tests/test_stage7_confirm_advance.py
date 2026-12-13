@@ -488,9 +488,25 @@ def test_stage7_skip_means_no_change_and_opens_confirm(workspace: Path) -> None:
     """Saying skip / skip it / skip the questions keeps the draft and opens Confirm."""
     from essay_writer.stages.stage7 import answers_mean_no_change, answers_mean_skip
 
-    for phrase in ("skip", "Skip.", "skip it", "skip the questions"):
+    for phrase in (
+        "skip",
+        "Skip.",
+        "skip it",
+        "skip the questions",
+        "skip feedback",
+        "skip for now",
+    ):
         assert answers_mean_skip(phrase) is True
         assert answers_mean_no_change(phrase) is True
+
+    for non_skip in (
+        "skip the questions and rewrite the opening",
+        "skip ahead",
+        "skip section 2 and shorten the opening",
+        "please do not skip the 2024 emissions claim",
+    ):
+        assert answers_mean_skip(non_skip) is False, non_skip
+        assert answers_mean_no_change(non_skip) is False, non_skip
 
     seq = open_sequence()
     asked = _ask_stage7(seq)
@@ -521,3 +537,58 @@ def test_stage7_skip_means_no_change_and_opens_confirm(workspace: Path) -> None:
     assert saved["current"] == "8"
     assert "7" in load_pointer(seq)["saved"]
     assert "Status: final" in _stage_note(seq, "7")
+
+
+def test_stage7_draft_json_skips_references_cover_lines_and_keeps_mid_sentence_pass(
+    workspace: Path,
+) -> None:
+    """draft.json skips References sections and cover metadata; mid-sentence 'pass' notes stay usable."""
+    import json
+
+    from essay_writer.stages.stage7 import questions_for
+    from essay_writer.workspace.state import load_state, save_state
+
+    seq = open_sequence(OTHER)
+    draft_path = work_dir(seq) / "draft.json"
+    draft_path.parent.mkdir(parents=True, exist_ok=True)
+    draft_path.write_text(
+        json.dumps(
+            {
+                "title": "Urban Flood Defences",
+                "sections": [
+                    {
+                        "heading": "Introduction",
+                        "paragraphs": [
+                            "Date: 12 March 2024",
+                            "Urban flood defenses cut peak runoff by 22% in 2023 across three catchments.",
+                        ],
+                    },
+                    {
+                        "heading": "References",
+                        "body": "Smith, J. (2020) Corridor resilience in coastal logistics. Journal of Transport, 12(3), pp. 4-10.",
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    state = load_state(seq)
+    state.setdefault("eqr", {})["6"] = {
+        "verdict": "PASS",
+        "seat": "reviewer",
+        "findings": (
+            "Overall judgement: PASS.\n"
+            "The evidence does not pass the brief's threshold for Section 2."
+        ),
+    }
+    save_state(seq, state)
+
+    derived = questions_for(seq)
+    assert 2 <= len(derived) <= 4
+    joined = " ".join(derived)
+    assert "Introduction" in joined
+    assert "22%" in joined
+    assert "brief's threshold for Section 2" in joined
+    assert "Journal of Transport" not in joined
+    assert "Smith, J." not in joined
+    assert "Date: 12 March 2024" not in joined

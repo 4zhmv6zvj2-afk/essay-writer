@@ -129,20 +129,20 @@ _SKIP_PROBES = frozenset(
         "skip the questions",
         "skip questions",
         "skip question",
+        "skip feedback",
+        "skip for now",
     }
 )
 
 
 def answers_mean_skip(answers: str | None) -> bool:
-    """True when the reply is a request to skip the stage 7 questions (treated as no change)."""
+    """True when the reply is a standalone request to skip the stage 7 questions."""
     if not isinstance(answers, str):
         return False
     folded = re.sub(r"\s+", " ", answers).strip().casefold().strip(" .!?")
     if not folded or len(folded) > 48:
         return False
-    if folded in _SKIP_PROBES:
-        return True
-    return folded.startswith("skip ")
+    return folded in _SKIP_PROBES
 
 
 def _normalize_host_questions(questions: list[str] | None) -> list[str]:
@@ -358,16 +358,34 @@ def _draft_headings_and_paragraphs(essay_id: str) -> tuple[list[str], list[str]]
                 heading_val = section.get("heading")
                 if isinstance(heading_val, str) and heading_val.strip():
                     heading_clean = re.sub(r"\s+", " ", heading_val).strip()
-                    if heading_clean.casefold() not in _REFERENCE_HEADINGS:
-                        headings.append(heading_clean)
+                    if heading_clean.casefold() in _REFERENCE_HEADINGS:
+                        continue
+                    headings.append(heading_clean)
                 body_val = section.get("body")
                 if isinstance(body_val, str) and body_val.strip():
-                    paragraphs.append(re.sub(r"\s+", " ", body_val).strip())
+                    for raw_line in body_val.splitlines():
+                        line = re.sub(r"\s+", " ", raw_line).strip()
+                        if (
+                            not line
+                            or _is_cover_line(line, essay_id)
+                            or line.casefold() in _REFERENCE_HEADINGS
+                        ):
+                            continue
+                        paragraphs.append(line)
                 paras_val = section.get("paragraphs")
                 if isinstance(paras_val, list):
                     for para in paras_val:
-                        if isinstance(para, str) and para.strip():
-                            paragraphs.append(re.sub(r"\s+", " ", para).strip())
+                        if not isinstance(para, str) or not para.strip():
+                            continue
+                        for raw_line in para.splitlines():
+                            line = re.sub(r"\s+", " ", raw_line).strip()
+                            if (
+                                not line
+                                or _is_cover_line(line, essay_id)
+                                or line.casefold() in _REFERENCE_HEADINGS
+                            ):
+                                continue
+                            paragraphs.append(line)
     return headings, paragraphs
 
 
