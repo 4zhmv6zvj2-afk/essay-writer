@@ -57,6 +57,8 @@ def test_render_plugin_manifest_uses_only_valid_fields():
         "Continue my essay",
         "Check where my essay is up to",
         "Check for Essay Writer updates",
+        "Set my writing voice profile",
+        "Move an essay between Grok Bot and Antigravity",
     ]
 
 
@@ -129,9 +131,16 @@ def test_render_plugin_rules_covers_daily_student_ux_flows():
     assert "skip for now" in lowered or "skip-for-now" in lowered
     assert "essay_setup" in rules
     assert "acknowledge_skipped_searches" in rules
+    assert "acknowledge_skipped_searches=true" in rules
+    assert "without an extra refusal loop" in lowered
+    assert "right before stage 5" in lowered
+    assert "first-run setup" in lowered
 
     # 2. Step progress header, slow-step heads-up, and action-oriented buttons.
     assert "step x of 10" in lowered
+    assert "Step 4a of 10 — Annotated bibliography" in rules
+    assert "Step 4b of 10 — Critical review" in rules
+    assert "progress notes" in lowered and "multi-batch" in lowered
     assert "heads-up" in lowered
     assert "first draft" in lowered
     assert "action-oriented" in lowered
@@ -604,3 +613,5 @@ def test_antigravity_setup_guide_covers_prompts_xcode_check_and_uv_315():
     assert "--check-update" in doc
     assert "--update" in doc
     assert "customization://essay-writer" in doc
+    assert "acknowledge_skipped_searches=true" in doc
+    assert "right before stage 5" in doc.casefold()

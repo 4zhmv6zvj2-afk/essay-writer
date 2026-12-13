@@ -91,6 +91,36 @@ def test_operator_instructions_fetch_verify_sha256_before_unpack_and_forbid_sour
     assert fetch_pos < verify_pos < xcode_pos < unpack_pos < attach_pos
 
 
+def test_operator_instructions_reload_antigravity_after_attach_and_streamline_step_4() -> None:
+    doc = (REPO / "docs" / "antigravity-setup.md").read_text(encoding="utf-8")
+    step3 = _section(
+        doc,
+        "### 3. Unpack and Attach the Antigravity Plugin",
+        "### 4. Shared Folders and Optional Search Keys",
+    )
+    step3_lower = step3.casefold()
+    attach_pos = step3.rindex("--attach-antigravity")
+    reload_pos = step3_lower.index("quit and reopen antigravity")
+    assert attach_pos < reload_pos
+    assert "toggle `[Essay Writer](customization://essay-writer)`" in step3
+    assert "start a new chat" in step3_lower
+    assert "mcp server loads" in step3_lower
+
+    step4 = _section(
+        doc,
+        "### 4. Shared Folders and Optional Search Keys",
+        "## Updating Essay Writer (Zero-Terminal)",
+    )
+    step4_lower = step4.casefold()
+    assert "quick start" in step4_lower
+    assert "openalex-only" in step4_lower
+    assert "acknowledge_skipped_searches=true" in step4
+    assert "initial setup confirmation" in step4_lower
+    assert "right before stage 5" in step4_lower
+    assert "whenever the student asks" in step4_lower
+    assert "lightweight" in step4_lower
+
+
 def test_readme_antigravity_section_has_copy_ready_zero_github_prompt() -> None:
     readme = (REPO / "README.md").read_text(encoding="utf-8")
     section = _section(
